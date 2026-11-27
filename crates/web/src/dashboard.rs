@@ -609,6 +609,7 @@ pub(crate) fn own_machine(
         operations: listed,
         plans,
         progress,
+        accepts: Vec::new(),
     })
 }
 
