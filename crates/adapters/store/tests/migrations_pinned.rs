@@ -32,6 +32,11 @@ const PINNED: &[(i64, &str, &str)] = &[
         "hub commands",
         "4f63e2e4ee9a81060c21e601d03ac0cc69ed5ee0e71cae64c9c65aa3aad6825fa82a097674cf2d167f101afd5228763a",
     ),
+    (
+        4,
+        "machine version",
+        "965335406e6609e8b66526ba3b4ff629bbc6b45123861f869277a9e8b160b3a565246e6b5b39f15472504f9a4883380c",
+    ),
 ];
 
 /// The migration's file name, as `sqlx::migrate!` reads it: sqlx turns the

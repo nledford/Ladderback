@@ -8,8 +8,8 @@ use std::cmp::Ordering;
 
 use api::{MachineOutcomeDto, UiEvent};
 use domain::fleet::{
-    Accepts, AgentRecord, AgentReport, Happening, OPERATIONS_SHOWN, Pairing, PlansReport,
-    REPORTS_READ, ReportedOperation, ReportedProgress, Tombstone, latest_operations,
+    Accepts, AgentRecord, AgentReport, Happening, MachineVersion, OPERATIONS_SHOWN, Pairing,
+    PlansReport, REPORTS_READ, ReportedOperation, ReportedProgress, Tombstone, latest_operations,
     progress_shown,
 };
 use domain::{AgentId, Timestamp};
@@ -50,6 +50,7 @@ impl HubPairing {
     /// Every approved machine, oldest first, with its latest operations:
     /// none of a hub that takes no reports.
     pub async fn machines(&self) -> Result<Vec<Machine>, HubPairingError> {
+        let hub_version = MachineVersion::parse(&self.version).ok();
         let mut machines = Vec::new();
         for record in self.registry.agents().await? {
             if record.is_pending() {
@@ -71,6 +72,11 @@ impl HubPairing {
                 ),
             };
             let operations = latest_operations(&latest.reports, OPERATIONS_SHOWN);
+            let against_hub = record
+                .version
+                .as_ref()
+                .zip(hub_version.as_ref())
+                .and_then(|(version, hub)| version.against(hub));
             machines.push(Machine {
                 online: self.is_online(record.agent_id),
                 // A machine that didn't say and one that took none alike
@@ -81,7 +87,7 @@ impl HubPairing {
                 progress: progress_shown(&operations, progress),
                 operations,
                 plans,
-                against_hub: None,
+                against_hub,
             });
         }
         Ok(machines)
