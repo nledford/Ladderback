@@ -75,7 +75,7 @@ git diff -z --name-only --no-renames "$base...$head" > "$changed"
 merge_base=$(git merge-base "$base" "$head")
 
 # The crates a pull request mutates until 1.0 (decision 180): the Justfile's
-# `mutants_pr_packages`, the gated crates that enforce a safety invariant, as
+# `mutants_pr_packages`, the gated crates that enforce an invariant, as
 # the folders whose manifests name them. A list that can't be read, or a name
 # that is no crate under crates/, leaves none, and every gated crate is
 # mutated, as before decision 180.
