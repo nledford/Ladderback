@@ -1,0 +1,111 @@
+use super::*;
+
+/// Opens the repository and reports its ID, as a read: no operation, no
+/// log row, no slot.
+pub(super) async fn identify(
+    engine: &dyn Engine,
+    clock: &dyn Clock,
+    op: OperationId,
+    access: RepositoryAccess,
+) -> Result<RepositoryId, MaintenanceError> {
+    match run_read(engine, clock, op, Job::Identify(access)).await? {
+        EngineResult::Repository { id } => Ok(id),
+        _ => Err(MaintenanceError::Failed(FailureReason::EngineExited {
+            exit_code: None,
+        })),
+    }
+}
+
+/// Lists the repository's snapshots, as a read.
+pub(super) async fn list(
+    engine: &dyn Engine,
+    clock: &dyn Clock,
+    op: OperationId,
+    access: RepositoryAccess,
+) -> Result<Vec<SnapshotSummary>, MaintenanceError> {
+    match run_read(engine, clock, op, Job::Ls(access)).await? {
+        EngineResult::Snapshots(snapshots) => Ok(snapshots),
+        _ => Err(MaintenanceError::Failed(FailureReason::EngineExited {
+            exit_code: None,
+        })),
+    }
+}
+
+/// Runs a read-only job to its end and reports its result. A read not
+/// answered within [`READ_TIMEOUT`] is given up: dropping the job stops the
+/// engine.
+pub(crate) async fn run_read(
+    engine: &dyn Engine,
+    clock: &dyn Clock,
+    op: OperationId,
+    job: Job,
+) -> Result<EngineResult, MaintenanceError> {
+    within_read_timeout(clock, async {
+        let RunningJob { events, .. } = engine.run(op, job).await.map_err(engine_error)?;
+        let mut events = events.fuse();
+        while let Some(event) = events.next().await {
+            match event {
+                EngineEvent::Succeeded(result) => return Ok(result),
+                // A refusal after an identify is answered as a refusal before it.
+                EngineEvent::Failed(reason) => {
+                    return Err(EngineError::try_from(reason)
+                        .map_or_else(MaintenanceError::Failed, engine_error));
+                }
+                _ => {}
+            }
+        }
+        Err(MaintenanceError::Failed(FailureReason::EngineExited {
+            exit_code: None,
+        }))
+    })
+    .await
+}
+
+/// Awaits a read of the repository, giving it up when [`READ_TIMEOUT`] has
+/// passed on `clock` (dropping the read cancels what can be canceled).
+pub(crate) async fn within_read_timeout<T>(
+    clock: &dyn Clock,
+    read: impl Future<Output = Result<T, MaintenanceError>>,
+) -> Result<T, MaintenanceError> {
+    within(clock, READ_TIMEOUT, read).await
+}
+
+/// Awaits a read of the repository, giving it up when `limit` has passed on
+/// `clock`, as [`within_read_timeout`] does.
+pub(crate) async fn within<T>(
+    clock: &dyn Clock,
+    limit: SignedDuration,
+    read: impl Future<Output = Result<T, MaintenanceError>>,
+) -> Result<T, MaintenanceError> {
+    let give_up = clock.sleep_until(clock.now() + limit);
+    // The read first: one that is ready is never lost to a timer.
+    select_biased! {
+        result = pin!(read.fuse()) => result,
+        () = pin!(give_up.fuse()) => Err(MaintenanceError::TimedOut),
+    }
+}
+
+pub(crate) fn engine_error(error: EngineError) -> MaintenanceError {
+    match error {
+        EngineError::Unavailable { detail } => MaintenanceError::Engine { detail },
+        error @ (EngineError::StartTimedOut | EngineError::SecretsTooLargeToMask { .. }) => {
+            MaintenanceError::Failed(FailureReason::from(error))
+        }
+    }
+}
+
+pub(super) fn sources_failed(error: SourcesError) -> MaintenanceError {
+    let SourcesError::Unreadable { detail } = error;
+    MaintenanceError::Engine { detail }
+}
+
+pub(super) fn retention_failed(error: RetentionError, plan: &PlanId) -> MaintenanceError {
+    match error {
+        RetentionError::Engine { detail } => MaintenanceError::Engine { detail },
+        RetentionError::InvalidPolicy => MaintenanceError::InvalidRetention { plan: plan.clone() },
+    }
+}
+
+#[cfg(test)]
+#[cfg(feature = "fakes")]
+mod read_timeout_tests;
