@@ -18,7 +18,7 @@ type Files = Record<string, string | null>;
 type Lanes = Record<string, string>;
 
 // Commits `files` (null deletes one) on a branch off a base that holds
-// `setup`, and answers the script's exit status, lanes and message.
+// `repo` and `setup`, and answers the script's exit status, lanes and message.
 function lanes(files: Files, setup: Files = {}, ...args: string[]) {
   const dir = mkdtempSync(join(tmpdir(), "changed-paths-"));
   const git = (...gitArgs: string[]) => {
@@ -41,7 +41,7 @@ function lanes(files: Files, setup: Files = {}, ...args: string[]) {
     mkdirSync(join(dir, "scripts"));
     copyFileSync(script, join(dir, "scripts", "changed-paths.sh"));
     git("init", "-q", "-b", "main");
-    write({ "README.md": "base\n", ...setup });
+    write({ "README.md": "base\n", ...repo, ...setup });
     git("add", "-A");
     git("commit", "-q", "-m", "base");
     git("checkout", "-q", "-b", "change");
@@ -67,9 +67,24 @@ const redFirst = `behaviour`;
 
 const code = { "crates/domain/src/lib.rs": "fn f() {}\n" };
 
+const manifest = (name: string) => `[package]\nname = "${name}"\nversion = "0.1.0"\n`;
+
+// What every test's base holds: the Justfile's gated crates and the ones a
+// pull request mutates (decision 180), and their manifests; `web` is gated
+// but not mutated on a pull request.
+const repo: Files = {
+  Justfile:
+    'mutants_packages := "--package domain --package app --package secrets --package web"\n' +
+    'mutants_pr_packages := "--package domain --package app --package secrets"\n',
+  "crates/domain/Cargo.toml": manifest("domain"),
+  "crates/app/Cargo.toml": manifest("app"),
+  "crates/adapters/secrets/Cargo.toml": manifest("secrets"),
+  "crates/web/Cargo.toml": manifest("web"),
+};
+
 // The crates whose changed code a pull request's mutation shards test, unless
-// it changes CI itself (decision 180).
-const invariantCrates = "crates/domain crates/app crates/adapters/secrets";
+// it changes CI itself: `mutants_pr_packages`' folders, in git's order.
+const invariantCrates = "crates/adapters/secrets crates/app crates/domain";
 
 // What a change to CI itself, or one with no files, answers: every job.
 const everything = {
@@ -288,15 +303,44 @@ test("a change to CI itself under no-behavior-change runs every job but the muta
   assert.deepEqual(lanes({ Justfile: "x\n" }, {}, "no-behavior-change").lanes, { ...everything, mutants: "false" });
 });
 
-test("each invariant crate is a crate of this repository that the Justfile gates", () => {
+test("the Justfile's pull-request crates are gated crates of this repository", () => {
   const root = join(import.meta.dirname, "..");
-  const listed = /^invariant_crates=\((.*)\)$/m.exec(readFileSync(script, "utf8"))?.[1];
-  assert.equal(listed, invariantCrates);
-  const gated = /^mutants_packages := "(.*)"$/m.exec(readFileSync(join(root, "Justfile"), "utf8"))?.[1] ?? "";
-  for (const dir of invariantCrates.split(" ")) {
-    const name = /^name = "(.*)"$/m.exec(readFileSync(join(root, dir, "Cargo.toml"), "utf8"))?.[1];
-    assert.ok(name !== undefined && gated.split(" ").includes(name), `${dir} (${name}) is in mutants_packages`);
+  const justfile = readFileSync(join(root, "Justfile"), "utf8");
+  const list = (name: string) =>
+    (new RegExp(`^${name} := "(.*)"$`, "m").exec(justfile)?.[1] ?? "").split(" ").filter((word) => word !== "--package");
+  const gated = list("mutants_packages");
+  const names = spawnSync("git", ["-C", root, "ls-files", "crates"], { encoding: "utf8" })
+    .stdout.split("\n")
+    .filter((path) => path.endsWith("/Cargo.toml"))
+    .map((path) => /^name = "(.*)"$/m.exec(readFileSync(join(root, path), "utf8"))?.[1]);
+  const onPullRequests = list("mutants_pr_packages");
+  assert.ok(onPullRequests.length > 0, "the Justfile has mutants_pr_packages");
+  for (const name of onPullRequests) {
+    assert.ok(gated.includes(name), `${name} is in mutants_packages`);
+    assert.ok(names.includes(name), `${name} is a crate under crates/`);
   }
+});
+
+test("the pull request's crates are the ones the Justfile names", () => {
+  const justfile = 'mutants_pr_packages := "--package web --package domain"\n';
+  const result = lanes({ "crates/web/src/lib.rs": "fn f() {}\n" }, { Justfile: justfile });
+  assert.equal(result.lanes.mutants, "true");
+  assert.equal(result.lanes["mutants-crates"], "crates/domain crates/web");
+  assert.equal(lanes({ "crates/app/src/lib.rs": "fn f() {}\n" }, { Justfile: justfile }).lanes.mutants, "false");
+});
+
+test("a list of crates that can't be read mutates every gated crate", () => {
+  for (const justfile of [
+    "default:\n",
+    'mutants_pr_packages := ""\n',
+    'mutants_pr_packages := "--package domain --package ghost"\n',
+  ]) {
+    const result = lanes({ "crates/web/src/lib.rs": "fn f() {}\n" }, { Justfile: justfile });
+    assert.equal(result.lanes.mutants, "true", justfile);
+    assert.equal(result.lanes["mutants-crates"], "", justfile);
+  }
+  const docs = lanes({ "docs/x.md": "text\n" }, { Justfile: "default:\n" });
+  assert.equal(docs.lanes.mutants, "false", "docs still skip them");
 });
 
 test("the mutants run for the invariant crates' source alone", () => {
@@ -312,7 +356,7 @@ test("the mutants run for the invariant crates' source alone", () => {
     "crates/adapters/config/src/lib.rs",
     "crates/adapters/engine/src/lib.rs",
     "crates/adapters/store/src/lib.rs",
-    "crates/domain/Cargo.toml",
+    "crates/domain/build.rs",
     "crates/domain/tests/x.rs",
     "crates/domainx/src/lib.rs",
     "crates/domain/src/table.txt",
