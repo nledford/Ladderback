@@ -175,10 +175,12 @@ jobs:
   # a pull request runs each of the last four only when its paths name what
   # it checks, and every job when it changes CI itself (a workflow, an
   # action, the Justfile, a script); its mutation shards test the changed
-  # code of the invariant crates alone (`mutants-crates`; decision 180). A
+  # code of the Justfile's `mutants_pr_packages` alone (`mutants-crates`;
+  # decision 180). A
   # failure here leaves the outputs empty, and the jobs below run in full:
   # they skip only when this job says "true" (`docs-only`) or "false"
   # (`service`, `ui`, `macos`, `mutants`).
+  #
   # The user guide (docs/guide/) is docs, but its config.toml and keyring
   # examples and its list of MCP tools are tested (the `guide` test targets,
   # crates/adapters/config/tests/guide.rs and crates/adapters/mcp/tests/guide.rs):
@@ -911,7 +913,7 @@ jobs:
   # labeled `no-behavior-change`, and until 1.0 one that changes no invariant
   # crate's source, skip them ("false" in `mutants`); a failed `changes` runs
   # none, and the check below fails. Until 1.0 they mutate the changed code
-  # of the invariant crates alone (`mutants-crates`, through cargo-mutants'
+  # of the Justfile's `mutants_pr_packages` alone (`mutants-crates`, through cargo-mutants'
   # `--file`), and every gated crate's when the pull request changes CI
   # itself; the nightly run below mutates every gated crate (decision 180).
   mutants-shard:
