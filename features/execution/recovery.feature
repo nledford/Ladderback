@@ -7,8 +7,10 @@ Feature: Crash recovery
   A queued one never started, so it is the persistent queue's: a backup of a
   plan the configuration still has, on the repository it was queued for,
   runs again under its own ID, oldest first, and only the oldest of each
-  plan's: a plan never has two runs waiting. Anything else queued ends as
-  failed because the daemon stopped, and the agent says why. Each operation
+  plan's: a plan never has two runs waiting. A backup queued before its
+  repository's ID was known can't be told to be on that repository, so it
+  doesn't run again (#1711). Anything else queued ends as failed because
+  the daemon stopped, and the agent says why. Each operation
   a start ends as failed is announced as any failed operation is, to the
   notification rules for its failure, once: only after the log has its end,
   so a start that couldn't write the log announces nothing, and the next
@@ -52,6 +54,13 @@ Feature: Crash recovery
   Scenario: A queued backup whose plan now backs up to another repository ends as failed
     Given the log shows a backup of the plan "home" on the repository "nas" as queued
     And the plan "home" now backs up to the repository "offsite"
+    When the daemon starts again
+    Then the log shows the backup of the plan "home" as failed because the daemon stopped
+    And the agent said the queued backup of the plan "home" ended because its plan's repository changed
+    And nothing runs again
+
+  Scenario: A queued backup recorded before its repository's ID was known ends as failed
+    Given the log shows a backup of the plan "home" as queued before its repository's ID was known
     When the daemon starts again
     Then the log shows the backup of the plan "home" as failed because the daemon stopped
     And the agent said the queued backup of the plan "home" ended because its plan's repository changed
