@@ -10,8 +10,7 @@
 // Rows that vary only logic (an order, a format, a wording) are host tests.
 
 /** The most rows an `@ui` outline has without an axis comment: on
- *  2026-11-28, 104 of the 115 tables had at most 4, and the four at 6 each
- *  vary a browser axis (decision 181). */
+ *  2026-11-28, 105 of the 116 tables had at most 4 (decision 181). */
 export const MAX_UI_ROWS = 6;
 
 /** What an `@ui` outline's rows may vary: what only a browser renders or

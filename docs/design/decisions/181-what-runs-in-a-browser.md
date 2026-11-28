@@ -6,9 +6,9 @@
 
 The `@ui` suite was the largest share of CI's runner time: 1,070 scenarios an engine, about 3.7 s each a worker, each a page load in a real browser. Most check what only a browser can: focus, keyboard walks, axe-core, the accessibility tree, computed style and emulated media, layout at 320 px with 200% text, live regions, routing and the daemon's round trip. Some rows checked a pure function's answer one page load at a time, which a host test checks in milliseconds, and the gallery loaded each demo three times for three checks of the same page.
 
-- **The cap is 6.** On 2026-11-28, 104 of the 115 `@ui` Examples tables had at most 4 rows, and the four at 6 vary colors, direction, a rendered size or a page. Of the seven over 6, three were the gallery's, one row a demo; two vary a page, one the colors, and one mapped an address to a tab, which a host-tested function decides. A cap at 6 passes every table that varies an axis and stops the next one that grows by logic.
+- **The cap is 6.** On 2026-11-28, 105 of the 116 `@ui` Examples tables had at most 4 rows. Of the four at 6, three vary colors, direction or a rendered size, and one pages and a grant's state. Of the seven over 6, three were the gallery's, one row a demo; two vary a page, one the colors, and one mapped an address to a tab, which a host-tested function decides. A cap at 6 passes the tables that vary an axis and stops the next one that grows by logic.
 - **The comment names the axis from a fixed list** (`ui-tests/scripts/outline-rows.ts`: colors, forced colors, reduced motion, direction, width, text size, engine input, locale layout, page, component) and says why after a semicolon, so a reviewer reads the claim beside the rows it covers.
-- **One scenario a demo.** The three checks read the same page, and each keeps its own step, so a failure still names the demo and the check that failed.
+- **One scenario a demo.** The three checks read the same page, and each keeps its own step, so a failure still names the demo and the check that failed. Focus is checked last, so a demo whose address loses focus still has its scan and its snapshot checked.
 
 ## Consequences
 
