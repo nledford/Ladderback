@@ -50,16 +50,12 @@ test("@ui on the outline or on its Examples puts it under the cap", () => {
   assert.deepEqual(found(outline(MAX_UI_ROWS + 1, ["    @ui"]), ""), ["8 7"]);
 });
 
+test("@ui on a rule puts its outlines under the cap", () => {
+  assert.deepEqual(found(["  @ui", "  Rule: A rule", "", ...outline(MAX_UI_ROWS + 1)], ""), ["10 7"]);
+});
+
 test("the rows of every table of an outline count together", () => {
-  const body = [
-    ...outline(4),
-    "",
-    "    Examples:",
-    "      | demo |",
-    "      | Demo 4 |",
-    "      | Demo 5 |",
-    "      | Demo 6 |",
-  ];
+  const body = [...outline(4), "", "    Examples:", "      | demo |", "      | Demo 4 |", "      | Demo 5 |", "      | Demo 6 |"];
   assert.deepEqual(found(body), ["7 7", "14 7"]);
 });
 
