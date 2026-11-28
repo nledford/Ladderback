@@ -5,9 +5,11 @@
 //! says it listens. A run the scheduler starts once the daemon is back (the
 //! missed run of `features/execution/refused_run.feature`) is waited for.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use api::MsgArg;
+use config_adapter::FileConfigStore;
 use cucumber::{given, then, when};
 use domain::execution::{Operation, OperationKind, Target, Trigger};
 use domain::{OperationId, PlanId, RepositoryId, SignedDuration, Timestamp, Uuid};
@@ -15,7 +17,7 @@ use l10n::Localizer;
 use platform::SystemClock;
 use store::SqliteStore;
 
-use app::ports::{Clock, OperationStore, PlannedRun, ScheduleStore, Start};
+use app::ports::{Clock, ConfigStore, OperationStore, PlannedRun, ScheduleStore, Start};
 
 use super::events_steps::{self, Events};
 use super::operations_steps::{exchange_at, history_page, shows_status, start_backup};
@@ -84,17 +86,32 @@ async fn a_prune_left_running(agent: &mut Agent) {
         .note_started(id.as_uuid().hyphenated().to_string());
 }
 
+/// A backup of `plan` left queued, on the repository the daemon's
+/// configuration records for the plan: a backup queued before that ID was
+/// known ends at the next start instead of running (#1711).
 #[given(expr = "the log, while the daemon is down, shows a queued backup of the plan {string}")]
 async fn a_backup_left_queued(agent: &mut Agent, plan: String) {
     let id = OperationId::from_uuid(Uuid::from_u128(LEFT_QUEUED));
     let queued = Timestamp::from_second(SEEDED_QUEUED_AT).expect("a time");
+    let plan = PlanId::try_from(plan).expect("a plan ID");
+    let config = FileConfigStore::new(
+        Events::config_dir(agent).join("config.toml"),
+        Arc::new(SystemClock),
+    )
+    .load()
+    .await
+    .expect("the daemon's configuration reads");
+    let repository = config
+        .plan(&plan)
+        .and_then(|found| config.repository(&found.repository))
+        .and_then(|entry| entry.id.clone());
     let backup = Operation::queue(
         id,
         OperationKind::Backup,
         Trigger::Schedule,
         Target {
-            plan: Some(PlanId::try_from(plan).expect("a plan ID")),
-            repository: None,
+            plan: Some(plan),
+            repository,
         },
         queued,
     );

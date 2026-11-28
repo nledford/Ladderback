@@ -91,13 +91,22 @@ async fn a_resumed_backup_says_how_it_ended() {
     let (sender, ends) = app::retry::run_ends();
     runner.ends = sender;
     let operation = OperationId::from_uuid(Uuid::from_u128(0x7275));
+    // It was queued on the repository its entry records, as once the
+    // daemon opened it: a backup can be told to be on it only then (#1711).
+    let repository = domain::RepositoryId::parse(&"a".repeat(64)).expect("a repository ID");
+    let demo = domain::RepositoryAlias::parse("demo").expect("a repository alias");
+    let config = runner.config.load().await.expect("the configuration reads");
+    let read = config.repository(&demo).expect("the repository").clone();
+    app::ports::ConfigStore::record_id(&*runner.config, &demo, &read, &repository)
+        .await
+        .expect("the ID is recorded");
     let queued = domain::execution::Operation::queue(
         operation,
         OperationKind::Backup,
         Trigger::Retry,
         domain::execution::Target {
             plan: Some(domain::PlanId::parse("home").expect("a plan ID")),
-            repository: None,
+            repository: Some(repository),
         },
         domain::Timestamp::from_second(1_800_000_000).expect("a time"),
     );
