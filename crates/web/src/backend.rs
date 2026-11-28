@@ -14,7 +14,8 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use api::{
-    OperationStep, OperationSummaryDto, OperationsPageDto, ProgressUnit, UiEvent, WarningCode,
+    EventCursor, OperationStep, OperationSummaryDto, OperationsPageDto, ProgressUnit,
+    SequencedEvent, UiEvent, WarningCode,
 };
 
 /// The live progress of a running operation: the step it is in, when the
@@ -61,6 +62,8 @@ pub(crate) struct OperationRow {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct OperationsState {
     pub(crate) rows: Vec<OperationRow>,
+    /// The newest numbered event each row merged, by operation ID.
+    event_positions: HashMap<String, EventCursor>,
     /// The keyset cursor older operations follow, when any remain.
     pub(crate) next: Option<String>,
 }
@@ -80,6 +83,7 @@ impl OperationsState {
                     progress: None,
                 })
                 .collect(),
+            event_positions: HashMap::new(),
             next,
         }
     }
@@ -148,7 +152,7 @@ impl OperationsState {
                 operation,
                 finished_at,
             } => {
-                if let Some(row) = self.row_mut(operation) {
+                if let Some(row) = self.live_row_mut(operation) {
                     // A run that warned its way to the end is its own status,
                     // not a plain success the warnings merely accompany.
                     row.summary.status = if row.summary.warning_codes.is_empty() {
@@ -166,7 +170,7 @@ impl OperationsState {
                 args,
                 finished_at,
             } => {
-                if let Some(row) = self.row_mut(operation) {
+                if let Some(row) = self.live_row_mut(operation) {
                     row.summary.status = "failed".to_owned();
                     row.summary.failure_code = Some(*code);
                     row.summary.failure = Some(api::ErrorDto::from_positional(*code, args));
@@ -190,6 +194,31 @@ impl OperationsState {
             | UiEvent::OperationCanceled { .. }
             | UiEvent::ProposalChanged { .. } => {}
         }
+    }
+
+    /// Applies a numbered event only when it is newer than the event this row
+    /// already merged. An epoch change is a new daemon's stream.
+    pub(crate) fn apply_sequenced(&mut self, event: &SequencedEvent) {
+        let Some(operation) = operation_of(&event.event) else {
+            return;
+        };
+        let held = self.rows.iter().any(|row| row.summary.id == operation);
+        let newer = self
+            .event_positions
+            .get(operation)
+            .is_none_or(|last| last.epoch != event.epoch || event.seq > last.seq);
+        if held && newer {
+            self.apply(&event.event);
+            self.event_positions.insert(
+                operation.to_owned(),
+                EventCursor::new(event.epoch.clone(), event.seq),
+            );
+        }
+    }
+
+    /// Forgets the ordering from an earlier daemon start before a resync read.
+    pub(crate) fn clear_event_positions(&mut self) {
+        self.event_positions.clear();
     }
 
     /// Merges a page the page just re-read: the settle-poll after a cancel
@@ -266,6 +295,8 @@ impl OperationsState {
         live.reverse();
         rows.splice(0..0, live);
         self.rows = rows;
+        self.event_positions
+            .retain(|operation, _| self.rows.iter().any(|row| row.summary.id == *operation));
         self.next = page.next;
     }
 
@@ -354,9 +385,11 @@ pub(crate) fn reconnect_backoff(attempt: u32) -> Duration {
 const SHIFTS_TO_THE_CAP: u32 = 5;
 
 /// The events stream's URL: the page's own origin, over WebSocket. `http` is
-/// the prefix of `https` too, so both schemes become their WebSocket one.
-pub(crate) fn events_url(base: &str) -> String {
-    format!("{}/api/v1/events", base.trim_end_matches('/')).replacen("http", "ws", 1)
+pub(crate) fn events_url(base: &str, after: Option<&EventCursor>) -> String {
+    let url = format!("{}/api/v1/events", base.trim_end_matches('/')).replacen("http", "ws", 1);
+    after.map_or(url.clone(), |after| {
+        format!("{url}?after={}.{}", after.epoch, after.seq)
+    })
 }
 
 /// Whether `status` is an operation's last: anything but queued or running.
@@ -388,6 +421,28 @@ pub(crate) fn asks_for_a_reread(event: &UiEvent) -> bool {
         event,
         UiEvent::OperationSucceeded { .. } | UiEvent::OperationFailed { .. }
     )
+}
+
+/// The operation one live event belongs to, if it is an operation event.
+fn operation_of(event: &UiEvent) -> Option<&str> {
+    match event {
+        UiEvent::OperationStarted { operation, .. }
+        | UiEvent::OperationProgress { operation, .. }
+        | UiEvent::OperationWarning { operation, .. }
+        | UiEvent::OperationSucceeded { operation, .. }
+        | UiEvent::OperationFailed { operation, .. }
+        | UiEvent::OperationCanceled { operation, .. }
+        | UiEvent::BackupRetrying { operation, .. } => Some(operation),
+        UiEvent::MachineOnline { .. }
+        | UiEvent::MachineOffline { .. }
+        | UiEvent::MachinePending { .. }
+        | UiEvent::MachineApproved { .. }
+        | UiEvent::MachineRemoved { .. }
+        | UiEvent::MachineReported { .. }
+        | UiEvent::MachinePlans { .. }
+        | UiEvent::MachineProgress { .. }
+        | UiEvent::ProposalChanged { .. } => None,
+    }
 }
 
 /// How long a re-read waits for the history before it counts as no answer: a
@@ -1049,17 +1104,24 @@ mod tests {
     #[test]
     fn the_events_url_is_the_origin_over_websocket() {
         assert_eq!(
-            events_url("http://127.0.0.1:8080"),
+            events_url("http://127.0.0.1:8080", None),
             "ws://127.0.0.1:8080/api/v1/events"
         );
         assert_eq!(
-            events_url("https://demo.example"),
+            events_url("https://demo.example", None),
             "wss://demo.example/api/v1/events"
         );
         assert_eq!(
-            events_url("https://demo.example/"),
+            events_url("https://demo.example/", None),
             "wss://demo.example/api/v1/events",
             "a trailing slash is not doubled"
+        );
+        assert_eq!(
+            events_url(
+                "https://demo.example",
+                Some(&api::EventCursor::new("epoch".to_owned(), 7))
+            ),
+            "wss://demo.example/api/v1/events?after=epoch.7"
         );
     }
 

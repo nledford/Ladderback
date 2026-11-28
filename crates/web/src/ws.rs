@@ -23,8 +23,8 @@ use crate::session::{
 };
 use crate::visit::Visit;
 use api::{
-    ErrorCode, MsgArg, OperationDetailDto, OperationsPageDto, SessionDto, SignInDto,
-    SignInStateDto, UiEvent,
+    ErrorCode, EventCursor, EventStreamControl, MsgArg, OperationDetailDto, OperationsPageDto,
+    SequencedEvent, SessionDto, SignInDto, SignInStateDto, UiEvent,
 };
 use futures::channel::oneshot;
 use futures::{FutureExt, Sink, StreamExt};
@@ -654,52 +654,42 @@ pub(crate) fn watch(
         visit
             .clone()
             .during(async move {
-                let mut attempt = 0u32;
-                // The first answer builds the state; every answer after a disconnect
-                // merges into it (§4.4): a status an event advanced is never handed
-                // back to the store's lagging write, and a live row the store has
-                // not written yet stays.
                 let mut first = true;
-                // Shared by every round, so a reconnect never runs a second re-read
-                // beside one still out.
+                let mut attempt = 0u32;
                 let rereads = Rc::new(Cell::new(Rereads::default()));
-                // The first read is the page opening; every later one, a reconnect's
-                // or a retry's, is the page's own.
-                let mut asked = Asked::ByPerson;
+                let cursor = Rc::new(RefCell::new(None));
+                // The first read builds the page. Thereafter the stream
+                // replays what it missed, or explicitly asks for a re-read.
                 loop {
-                    let url = format!("{base}/api/v1/operations");
-                    let read = got_as::<OperationsPageDto>(&url, asked, None).await;
-                    asked = Asked::OnItsOwn;
-                    match read {
-                        Some(Got::Read(page)) => {
-                            attempt = 0;
-                            refused.set(None);
-                            phase.set(Phase::Ready);
-                            if first {
+                    if first {
+                        let url = format!("{base}/api/v1/operations");
+                        match got_as::<OperationsPageDto>(&url, Asked::ByPerson, None).await {
+                            Some(Got::Read(page)) => {
+                                attempt = 0;
+                                refused.set(None);
+                                phase.set(Phase::Ready);
                                 first = false;
                                 state
                                     .set(OperationsState::from_history(page.operations, page.next));
-                            } else {
-                                state.update(|state| state.merge(page));
                             }
-                            stream(&base, &state, &rereads, &lasting).await;
-                            // The stream ended: a closed socket is a failure like any
-                            // other, and the next round waits for it.
-                            attempt += 1;
-                            sleep(reconnect_backoff(attempt)).await;
-                        }
-                        Some(Got::Refused(code, args, detail)) => {
-                            attempt += 1;
-                            refused.set(Some(say(code, &args, detail.as_deref())));
-                            phase.set(Phase::Ready);
-                            sleep(reconnect_backoff(attempt)).await;
-                        }
-                        None => {
-                            attempt += 1;
-                            phase.set(Phase::Unreachable);
-                            sleep(reconnect_backoff(attempt)).await;
+                            Some(Got::Refused(code, args, detail)) => {
+                                attempt = attempt.saturating_add(1);
+                                refused.set(Some(say(code, &args, detail.as_deref())));
+                                phase.set(Phase::Ready);
+                                sleep(reconnect_backoff(attempt)).await;
+                                continue;
+                            }
+                            None => {
+                                attempt = attempt.saturating_add(1);
+                                phase.set(Phase::Unreachable);
+                                sleep(reconnect_backoff(attempt)).await;
+                                continue;
+                            }
                         }
                     }
+                    stream(&base, &state, &rereads, &lasting, &cursor).await;
+                    attempt = attempt.saturating_add(1);
+                    sleep(reconnect_backoff(attempt)).await;
                 }
             })
             .map(|_| ()),
@@ -721,8 +711,9 @@ async fn stream(
     state: &RwSignal<OperationsState>,
     rereads: &Rc<Cell<Rereads>>,
     visit: &Visit,
+    cursor: &Rc<RefCell<Option<EventCursor>>>,
 ) {
-    let Ok(mut socket) = WebSocket::open(&events_url(base)) else {
+    let Ok(mut socket) = WebSocket::open(&events_url(base, cursor.borrow().as_ref())) else {
         return;
     };
     // Ready once the socket has opened or failed: gloo wakes it on either.
@@ -730,14 +721,26 @@ async fn stream(
     if !matches!(socket.state(), State::Open) {
         return;
     }
-    reread(base, *state, Rc::clone(rereads), visit);
+    if cursor.borrow().is_none() {
+        reread(base, *state, Rc::clone(rereads), visit);
+    }
     while let Some(Ok(message)) = socket.next().await {
-        if let Message::Text(text) = message
-            && let Ok(event) = serde_json::from_str::<UiEvent>(&text)
-        {
-            state.update(|state| state.apply(&event));
-            if asks_for_a_reread(&event) {
+        if let Message::Text(text) = message {
+            if let Ok(EventStreamControl::Resync { epoch, seq, .. }) = serde_json::from_str(&text) {
+                *cursor.borrow_mut() = Some(EventCursor::new(epoch, seq));
+                state.update(OperationsState::clear_event_positions);
                 reread(base, *state, Rc::clone(rereads), visit);
+            } else if let Ok(event) = serde_json::from_str::<SequencedEvent>(&text) {
+                *cursor.borrow_mut() = Some(EventCursor::new(event.epoch.clone(), event.seq));
+                state.update(|state| state.apply_sequenced(&event));
+                if asks_for_a_reread(&event.event) {
+                    reread(base, *state, Rc::clone(rereads), visit);
+                }
+            } else if let Ok(event) = serde_json::from_str::<UiEvent>(&text) {
+                state.update(|state| state.apply(&event));
+                if asks_for_a_reread(&event) {
+                    reread(base, *state, Rc::clone(rereads), visit);
+                }
             }
         }
     }
@@ -756,7 +759,7 @@ pub(crate) fn listen(
     opened: impl Fn() + 'static,
     heard: impl Fn(UiEvent) + 'static,
 ) {
-    let url = events_url(base);
+    let url = events_url(base, None);
     spawn_local(
         visit
             .clone()
@@ -767,9 +770,7 @@ pub(crate) fn listen(
                         attempt = 0;
                         opened();
                         while let Some(Ok(message)) = socket.next().await {
-                            if let Message::Text(text) = message
-                                && let Ok(event) = serde_json::from_str::<UiEvent>(&text)
-                            {
+                            if let Some(event) = event_from_message(message) {
                                 heard(event);
                             }
                         }
@@ -780,6 +781,16 @@ pub(crate) fn listen(
             })
             .map(|_| ()),
     );
+}
+
+fn event_from_message(message: Message) -> Option<UiEvent> {
+    let Message::Text(text) = message else {
+        return None;
+    };
+    serde_json::from_str::<SequencedEvent>(&text)
+        .map(|event| event.event)
+        .or_else(|_| serde_json::from_str(&text))
+        .ok()
 }
 
 /// The events stream at `url`, once it has opened; `None` when it failed to.

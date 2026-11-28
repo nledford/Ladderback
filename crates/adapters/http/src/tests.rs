@@ -9,6 +9,7 @@ use http_body_util::BodyExt;
 use tower::ServiceExt;
 
 use super::*;
+use api::UiEvent;
 use app::fakes::InMemoryEventBus;
 
 struct Files(HashMap<&'static str, &'static str>);
@@ -631,6 +632,8 @@ async fn the_events_handshake_upgrades_and_carries_events() {
         event,
         serde_json::json!({
             "type": "operation-started",
+            "epoch": "test",
+            "seq": 1,
             "operation": "018f0000-0000-7000-8000-000000000001",
             "repository": null,
             "started_at": "2026-11-09T10:00:00Z",

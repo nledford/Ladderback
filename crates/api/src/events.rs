@@ -186,5 +186,32 @@ pub struct SequencedEvent {
     pub event: UiEvent,
 }
 
+/// Why the daemon cannot replay a page's requested event position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum EventResyncReason {
+    /// The requested event has fallen out of the bounded replay ring.
+    TooOld,
+    /// The requested event belongs to an earlier daemon start.
+    OtherEpoch,
+}
+
+/// A WebSocket message that tells a page to read its history before merging
+/// subsequent live events.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum EventStreamControl {
+    /// No replay is available; this cursor is the new stream's baseline.
+    #[serde(rename = "events-resync")]
+    Resync {
+        /// Why the daemon could not replay the requested position.
+        reason: EventResyncReason,
+        /// The current daemon epoch.
+        epoch: String,
+        /// The last event sequence in `epoch`.
+        seq: u64,
+    },
+}
+
 #[cfg(test)]
 mod tests;

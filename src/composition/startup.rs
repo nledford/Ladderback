@@ -43,6 +43,7 @@ use secrets::SystemSecrets;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use store::{OpenError, SqliteStore};
+use uuid::Uuid;
 
 use super::catalog::ConfigCatalog;
 use super::key_files::KeyFilesLeftOut;
@@ -684,7 +685,8 @@ async fn state_over(
     let schedules: Arc<dyn ScheduleStore> = Arc::<SqliteStore>::clone(&log.store);
     // The bus and the notification rules come first, so that recovery can
     // announce each operation it ends (decision 91).
-    let bus: Arc<dyn EventBus> = Arc::new(BroadcastEventBus::new());
+    let bus: Arc<dyn EventBus> =
+        Arc::new(BroadcastEventBus::with_epoch(Uuid::new_v4().to_string()));
     // One for maintenance, its pause watch, the catalog and the sync with a
     // hub alike: the floor the sync's take of the hub's grants sets is the
     // one maintenance judges a lease by (I1, decision 151).

@@ -132,16 +132,10 @@ The events WebSocket answers a client's ping with a pong, so a live page survive
 
 **Settled in the live-pages build** (`crates/web/src/backend.rs`, `ws.rs`, `operations_page.rs`):
 
-- **State model.** Each live page holds its state in one `RwSignal`. The operations page's is `OperationsState`: the history rows (newest first) plus the live progress of a run still going. The initial REST fetch builds it; every `UiEvent` is applied to it by a pure function (`apply`) in the host-tested module, so a missed event cannot be represented wrongly; an event about an operation the state doesn't hold is ignored — the reconnect's re-fetch brings the whole story, never a half-invented row. A history or a re-read that names an operation twice is held once, as first named, and a re-read's missing runs come first by the instant they were queued, never by its text (#138).
+- **State model.** Each live page holds its state in one `RwSignal`. The operations page's is `OperationsState`: the history rows (newest first) plus the live progress of a run still going. The initial REST fetch builds it; every numbered `UiEvent` is applied to it by a pure function in the host-tested module. An event about an operation the state doesn't hold is ignored, and a row merges only an event newer than its own last sequence.
 
-  Nor does an event take a row back, whatever order it and a read of the history arrive in: a start moves only a queued row, and progress and warnings reach only a row that has not ended.
-
-  A run that warned on its way to the end becomes `succeeded-with-warnings`, not a plain success. A `failed` event keeps its typed code for rendering through the catalog.
-- **Reconnect and merging.** The socket dropping is a failure like any other: after `reconnect_backoff(attempt)` (doubling from 1 s, capped at 30 s) the loop re-fetches the whole history and resumes the stream; a fetch that fails leaves the page in `Phase::Unreachable` and the loop keeps trying, so a daemon that comes back is a page that heals.
-
-  Each stream that opens, the first and every reconnect's, reads the history once more (decision 68): the page hears nothing told before its stream opened, such as the start of a run its first read had queued (#305). The first read does not wait for the stream, and events heard while the later one is out are applied as they come.
-
-  The re-fetched page is `merge`d: the store's page is the truth for what it holds, but a status an event advanced is never regressed (the store can answer with what it held before news the stream has told since, and an end event can beat it when the log lost its final write), and a live row the page doesn't hold yet stays, newest — dropping it would unshow a run the reader is watching.
+  A start moves only a queued row, and progress, warnings and ends reach only a row that has not ended. A warning code is held once, and a `failed` event keeps its typed code for rendering through the catalog.
+- **Reconnect and merging.** The socket dropping waits `reconnect_backoff(attempt)` (doubling from 1 s, capped at 30 s), then opens with the last epoch and sequence it saw. The daemon atomically replays its bounded recent events before live ones. A replay from another epoch or outside the ring sends `events-resync`; only that response reads history and clears the row event positions before merging it.
 
   At the stage the page's row already has, a run still going keeps its status, start and progress as the events left them and gains the warning codes the store has and the row lacks: mid-run, that is a before-hook's warning told before the page's stream was open (#328, #369) or a secret file other users can read that the run's start met (#386), which no event tells and the run's start write puts in the store; a run's other warnings reach the store only with its end.
 

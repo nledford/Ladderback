@@ -62,7 +62,7 @@ pub use engine::{
     RestoreSummary, RestoreTarget, RewriteJob, RewriteSummary, RunningJob, SavedEntry,
     SnapshotSummary,
 };
-pub use event_bus::{EVENT_BUFFER, EventBus};
+pub use event_bus::{EVENT_BUFFER, EventBus, EventSubscription};
 pub use full_disk_access::FullDiskAccessProbe;
 pub use hooks::{
     HOOK_TIMEOUT, HookContext, HookOutcome, HookOutput, HookPhase, HookRunner, HookSetup,
