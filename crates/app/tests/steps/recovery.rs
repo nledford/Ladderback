@@ -257,8 +257,20 @@ async fn backup_running_with_warnings(agent: &mut Agent, plan: String, count: us
     agent.recovery.remember(&op, Some(&plan), None, None);
 }
 
+/// A backup queued on the repository "nas", on which the scenario's
+/// configuration puts every plan it doesn't move, with that repository's
+/// ID known.
 #[given(expr = "the log shows a backup of the plan {string} as queued")]
 async fn backup_queued(agent: &mut Agent, plan: String) {
+    backup_queued_on(agent, plan, "nas".to_owned()).await;
+}
+
+/// A backup queued before its repository's ID was known: its operation
+/// names no repository (#1711).
+#[given(
+    expr = "the log shows a backup of the plan {string} as queued before its repository's ID was known"
+)]
+async fn backup_queued_unnamed(agent: &mut Agent, plan: String) {
     let op = agent
         .recovery
         .queue(OperationKind::Backup, Some(&plan), None);

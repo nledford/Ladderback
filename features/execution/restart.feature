@@ -44,6 +44,7 @@ Feature: Restarting after a crash
   @e2e
   Scenario: A backup a stopped daemon left queued runs after the next start
     Given Ladderback is serving on loopback with the plan "home"
+    And the configuration records the repository's ID
     And the daemon is killed
     And the log, while the daemon is down, shows a queued backup of the plan "home"
     When Ladderback is started again on the same folders
