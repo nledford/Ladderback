@@ -62,6 +62,13 @@ When("I open the {string} demo", async function (this: BrowserWorld, demo: strin
   await expect(heading).toHaveAccessibleName(demo);
 });
 
+// The same address, with no check of focus: a scenario that checks the demo
+// several ways checks focus as its last step, so a page that loses its focus
+// on the heading still has its other checks run (decision 181).
+When("I open the address of the {string} demo", async function (this: BrowserWorld, demo: string) {
+  await this.open(`/_gallery#${demoAnchor(demo)}`);
+});
+
 // The same in a locale of choice. A pseudolocale renames the demo's heading,
 // so the anchor is the English heading's, and only in en-US is the heading's
 // name the demo's.

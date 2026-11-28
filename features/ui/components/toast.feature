@@ -141,6 +141,7 @@ Feature: The toast
     And I press Enter
     Then the toast lies on <fill> with its words, its icon and its Dismiss button in <words>, edged 1 pixel wide in <edge>
 
+    # Browser axis: colors; each tone's computed fill, words and edge in light and in dark colors.
     Examples:
       | tone    | colors       | button                    | fill         | words        | edge      |
       | primary | light colors | Queue a demo check        | --surface    | --fg         | --accent  |

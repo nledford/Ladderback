@@ -85,6 +85,7 @@ Feature: The Full Disk Access warning on every page
     And the page shows a warning banner that says "so backups leave out Mail, Messages, Safari and other programs' data"
     And the page has no accessibility violations
 
+    # Browser axis: page; the banner, its link and the axe-core scan on each page the navigation reaches.
     Examples:
       | page         |
       | /            |

@@ -12,11 +12,14 @@
 //
 // Fails too if an `@ui` scenario's keyboard walk crosses the header to reach
 // the page's content (§4.4, skip-to-content.ts), which the walk's run-time
-// guard would fail only in a browser.
+// guard would fail only in a browser, and if an `@ui` outline has more rows
+// than outline-rows.ts allows without naming the browser axis they vary
+// (development.md §13.2, decision 181).
 
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { MAX_UI_ROWS, oversizedOutlines } from "./outline-rows.ts";
 import { headerTargets, walksWithoutSkip } from "./skip-to-content.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -46,10 +49,18 @@ const catalog = await Promise.all(
 );
 const header = headerTargets(catalog.join("\n"));
 let crossings = 0;
+let oversized = 0;
 for (const entry of (await readdir(featuresDir, { recursive: true })).sort()) {
   if (!entry.endsWith(".feature")) continue;
   const file = path.join(featuresDir, entry);
-  for (const { line, step, from } of walksWithoutSkip(await readFile(file, "utf8"), header)) {
+  const feature = await readFile(file, "utf8");
+  for (const { line, rows } of oversizedOutlines(feature)) {
+    oversized += 1;
+    console.error(
+      `${path.relative(process.cwd(), file)}:${line}: this @ui outline has ${rows} rows, over ${MAX_UI_ROWS}: move the rows that vary only logic to host tests, or name the browser axis the rows vary in a comment just above these Examples ("# Browser axis: width; why").`,
+    );
+  }
+  for (const { line, step, from } of walksWithoutSkip(feature, header)) {
     crossings += 1;
     const where = `${path.relative(process.cwd(), file)}:${line}`;
     const advice = {
@@ -64,5 +75,7 @@ for (const entry of (await readdir(featuresDir, { recursive: true })).sort()) {
 }
 if (crossings > 0)
   console.error(`${crossings} walk(s) to the page's content cross the header (docs/design/components/web-ui.md §4.4).`);
+if (oversized > 0)
+  console.error(`${oversized} @ui Examples table(s) over the row cap (docs/design/development.md §13.2, decision 181).`);
 
-if (failures + crossings > 0) process.exit(1);
+if (failures + crossings + oversized > 0) process.exit(1);
