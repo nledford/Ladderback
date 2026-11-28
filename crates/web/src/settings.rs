@@ -154,77 +154,46 @@ fn SettingsTabs(localizer: Arc<Localizer>, hub: bool) -> impl IntoView {
     let mut sections = Vec::new();
     if let Some(width) = use_context::<RwSignal<PageWidth>>() {
         let panel = view! { <PageWidthSection localizer=Arc::clone(&localizer) width=width /> };
-        sections.push((
-            Section::PageWidth,
-            msg::UI_PAGE_WIDTH_HEADING,
-            panel.into_any(),
-        ));
+        sections.push((Section::PageWidth, panel.into_any()));
     }
     if matches!(standing, Some(Standing::Off | Standing::SignedIn)) {
         let password =
             view! { <AdminPassword localizer=Arc::clone(&localizer) on=!off waiting=waiting /> };
         let signing_in = view! { <SignInSection localizer=Arc::clone(&localizer) on=!off /> };
-        sections.push((
-            Section::AdminPassword,
-            msg::UI_ADMIN_PASSWORD_HEADING,
-            password.into_any(),
-        ));
-        sections.push((
-            Section::SigningIn,
-            msg::UI_SIGNING_IN_HEADING,
-            signing_in.into_any(),
-        ));
+        sections.push((Section::AdminPassword, password.into_any()));
+        sections.push((Section::SigningIn, signing_in.into_any()));
     }
     let tokens = view! { <ApiTokens localizer=Arc::clone(&localizer) /> };
-    sections.push((
-        Section::ApiTokens,
-        msg::UI_API_TOKENS_HEADING,
-        tokens.into_any(),
-    ));
+    sections.push((Section::ApiTokens, tokens.into_any()));
     // Whether the daemon has read what AI agents may do, so the AI agents'
     // panel holds its choices and its first choice is the stop after its tab.
     let ai_agents_read = RwSignal::new(false);
     let ai_agents =
         view! { <AiAgentsSection localizer=Arc::clone(&localizer) on=!off read=ai_agents_read /> };
-    sections.push((
-        Section::AiAgents,
-        msg::UI_AI_AGENTS_TAB,
-        ai_agents.into_any(),
-    ));
+    sections.push((Section::AiAgents, ai_agents.into_any()));
     if hub {
         let agents = view! { <agents::Agents localizer=Arc::clone(&localizer) on=signed_in /> };
-        sections.push((Section::Agents, msg::UI_AGENTS_HEADING, agents.into_any()));
+        sections.push((Section::Agents, agents.into_any()));
     }
     let restart = view! { <RestartSection localizer=Arc::clone(&localizer) /> };
     let allowlist = view! { <DryRunAllowlistSection localizer=Arc::clone(&localizer) /> };
-    sections.push((
-        Section::DryRunAllowlist,
-        msg::UI_DRY_RUN_ALLOWLIST_HEADING,
-        allowlist.into_any(),
-    ));
-    sections.push((
-        Section::Restart,
-        msg::UI_RESTART_HEADING,
-        restart.into_any(),
-    ));
+    sections.push((Section::DryRunAllowlist, allowlist.into_any()));
+    sections.push((Section::Restart, restart.into_any()));
 
     let named = Section::named(&page::address_fragment());
-    let tab = |section: Section, words: MessageId, panel: AnyView| {
+    let tab = |section: Section, panel: AnyView| {
         let holds = Signal::derive(move || section.holds(signed_in, ai_agents_read.get()));
-        Tab::new(text(&localizer, words), holds, panel).selected_at_start(named == Some(section))
+        Tab::new(text(&localizer, section.tab()), holds, panel)
+            .selected_at_start(named == Some(section))
     };
     let language = view! { <LanguageSection localizer=Arc::clone(&localizer) /> };
-    let first = tab(
-        Section::Language,
-        msg::UI_LANGUAGE_HEADING,
-        language.into_any(),
-    );
+    let first = tab(Section::Language, language.into_any());
     let shown: Rc<[Section]> = std::iter::once(Section::Language)
-        .chain(sections.iter().map(|(section, _, _)| *section))
+        .chain(sections.iter().map(|(section, _)| *section))
         .collect();
     let rest = sections
         .into_iter()
-        .map(|(section, words, panel)| tab(section, words, panel))
+        .map(|(section, panel)| tab(section, panel))
         .collect();
     let selected = RwSignal::new(0_usize);
     // The address changed while the page is open, its fragment alone, as

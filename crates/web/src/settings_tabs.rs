@@ -3,6 +3,8 @@
 //! panel is a Tab stop of its own. Host-tested here; `settings.rs` is the
 //! glue that draws the tabs, and `page.rs` reads and writes the address.
 
+use l10n::{MessageId, msg};
+
 use crate::components::tabs::Holds;
 
 /// A section of Settings, each a tab of its own, in the order the tabs
@@ -64,6 +66,21 @@ impl Section {
         }
     }
 
+    /// The words of the section's tab.
+    pub(crate) const fn tab(self) -> MessageId {
+        match self {
+            Self::Language => msg::UI_LANGUAGE_HEADING,
+            Self::PageWidth => msg::UI_PAGE_WIDTH_HEADING,
+            Self::AdminPassword => msg::UI_ADMIN_PASSWORD_HEADING,
+            Self::SigningIn => msg::UI_SIGNING_IN_HEADING,
+            Self::ApiTokens => msg::UI_API_TOKENS_HEADING,
+            Self::AiAgents => msg::UI_AI_AGENTS_TAB,
+            Self::Agents => msg::UI_AGENTS_HEADING,
+            Self::DryRunAllowlist => msg::UI_DRY_RUN_ALLOWLIST_HEADING,
+            Self::Restart => msg::UI_RESTART_HEADING,
+        }
+    }
+
     /// The section the fragment `hash` of the page's address names, as
     /// `Location.hash` gives it (`#api-tokens`, or empty for none), or `None`
     /// when it names none. The address is outside input: anything but a
@@ -119,6 +136,32 @@ pub(crate) fn tab_named(hash: &str, shown: &[Section]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::routes::text_with;
+    use l10n::Localizer;
+
+    // The rows of the `@ui` outline "A section's address opens Settings at
+    // its tab" (features/ui/settings.feature) but one, which stays as the
+    // check that the page selects the tab named here (decision 181).
+    #[test]
+    fn a_section_s_address_opens_settings_at_its_tab() {
+        let localizer = Localizer::new(&[]);
+        let tab = |hash: &str| {
+            Section::named(hash).map(|section| text_with(&localizer, section.tab(), &[]))
+        };
+        for (hash, name) in [
+            ("#language", "Language"),
+            ("#page-width", "Page width"),
+            ("#admin-password", "Admin password"),
+            ("#signing-in", "Signing in"),
+            ("#api-tokens", "API tokens"),
+            ("#ai-agents", "AI agents"),
+            ("#machines", "Machines"),
+            ("#dry-run-allowlist", "Dry-run allowlist"),
+            ("#restart", "Restart Ladderback"),
+        ] {
+            assert_eq!(tab(hash).as_deref(), Some(name), "{hash}");
+        }
+    }
 
     #[test]
     fn each_section_has_a_name_of_its_own_in_its_address() {
