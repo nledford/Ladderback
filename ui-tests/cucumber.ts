@@ -4,7 +4,11 @@
 // one, so every call names this file: `--config cucumber.ts` (the Justfile,
 // package.json and scripts/red-first.ts).
 
+import path from "node:path";
+
 import type { IConfiguration } from "@cucumber/cucumber/api";
+
+import { shardFiles } from "../scripts/ui-shards.ts";
 
 // Each worker runs a browser and a debug daemon, so past a few they only take
 // cores from one another (6 already lost a scenario to focus timing); the cap
@@ -28,8 +32,21 @@ function workers(): number {
   return count === 1 ? 0 : count;
 }
 
+/** The feature files to read: every one, or, when `LADDERBACK_UI_SHARD` names
+ *  a shard (`2/3`, as CI's UI jobs set it), that shard's, split by each file's
+ *  measured time in the engine `LADDERBACK_UI_BROWSER` picks
+ *  (`scripts/ui-shards.ts`). Not cucumber-js's own `--shard`, which deals the
+ *  scenarios out by count. Paths on the command line can't narrow the run
+ *  instead: cucumber-js adds them to these. */
+function paths(): string[] {
+  const shard = process.env.LADDERBACK_UI_SHARD;
+  if (!shard) return ["../features/**/*.feature"];
+  const root = path.resolve(import.meta.dirname, "..");
+  return shardFiles(root, process.env.LADDERBACK_UI_BROWSER || "chromium", shard).map((file) => `../${file}`);
+}
+
 const config: Partial<IConfiguration> = {
-  paths: ["../features/**/*.feature"],
+  paths: paths(),
   // Not `*.test.ts`: those are `node --test` files, which would run their
   // tests in cucumber-js's process (`just test-ui` runs them first).
   import: ["support/**/!(*.test).ts", "steps/**/*.ts"],

@@ -509,11 +509,12 @@ jobs:
         run: rm -rf target
 
   # The same journeys in Firefox and WebKit run as `ui-engines` below; this
-  # job stays Chromium alone. It runs the scenarios in three shards, because
-  # one runner took 16 to 26 minutes for all of them in November 2026, and
-  # WebKit's run reached its step limit once; two shards still took 13 to 22
-  # minutes each, and set a pull request's wall time with Firefox and WebKit
-  # (decision 172). Each runs on `ui-build`'s build and builds nothing: no
+  # job stays Chromium alone. It runs the scenarios in three shards of about
+  # equal measured time (scripts/ui-shards.ts), because one runner took 16 to
+  # 26 minutes for all of them in November 2026, and WebKit's run reached its
+  # step limit once; two shards still took 13 to 22 minutes each, and set a
+  # pull request's wall time with Firefox and WebKit (decision 172). Each
+  # runs on `ui-build`'s build and builds nothing: no
   # Rust toolchain, no build cache. The shards' names are not the required
   # one: the `ui` job below is, and reports for all three (a matrix job that
   # its own `if` skips never creates the check the ruleset names; see `check`
@@ -564,12 +565,13 @@ jobs:
       # leaves about 9 for the uploads. A step that ends after more than 26
       # minutes (75% of 35, 1575 seconds) warns, so a slowing suite shows
       # before it times out; a step that is cut off at 35 reports no warning,
-      # as the timeout is the report. The recipe passes `--shard` on to
-      # cucumber-js.
+      # as the timeout is the report. `LADDERBACK_UI_SHARD` picks the shard's
+      # feature files, split by their measured times (ui-tests/cucumber.ts,
+      # scripts/ui-shards.ts).
       - run: |
           start=$SECONDS
           status=0
-          just test-ui-built --shard "$SHARD/3" || status=$?
+          just test-ui-built || status=$?
           elapsed=$((SECONDS - start))
           if [ "$elapsed" -gt 1575 ]; then
             echo "::warning title=Slow UI journeys::just test-ui-built took $((elapsed / 60)) min $((elapsed % 60)) s, over 75% of its 35-minute limit (26 min 15 s). Chromium shard $SHARD of 3 is close to timing out."
@@ -577,6 +579,7 @@ jobs:
           exit "$status"
         env:
           SHARD: ${{ matrix.shard }}
+          LADDERBACK_UI_SHARD: ${{ matrix.shard }}/3
           LADDERBACK_BIN: ${{ steps.build.outputs.binary }}
         timeout-minutes: 35
       # The JUnit report of every run that got this far, passed or failed,
@@ -706,7 +709,7 @@ jobs:
       - run: |
           start=$SECONDS
           status=0
-          just test-ui-built --shard "$SHARD/3" || status=$?
+          just test-ui-built || status=$?
           elapsed=$((SECONDS - start))
           if [ "$elapsed" -gt 1575 ]; then
             echo "::warning title=Slow UI journeys::just test-ui-built took $((elapsed / 60)) min $((elapsed % 60)) s, over 75% of its 35-minute limit (26 min 15 s). $ENGINE shard $SHARD of 3 is close to timing out."
@@ -714,6 +717,7 @@ jobs:
           exit "$status"
         env:
           SHARD: ${{ matrix.shard }}
+          LADDERBACK_UI_SHARD: ${{ matrix.shard }}/3
           ENGINE: ${{ matrix.name }}
           LADDERBACK_BIN: ${{ steps.build.outputs.binary }}
         timeout-minutes: 35
