@@ -1432,6 +1432,23 @@ async fn the_sync_loop_tells_unchanged_plans_once_a_connection() {
         next_wait(clock).await;
     }
 
+    /// Steps through the loop's waits until `done`, for at most 200 of them:
+    /// passing [`PLANS_CHECK`] takes about 30, one every
+    /// [`crate::sync::POLL`], and a reconnection about 16, as a dropped link
+    /// is found at the next heartbeat, at most
+    /// [`domain::fleet::HEARTBEAT_EVERY`] / [`crate::sync::POLL`] waits away,
+    /// then one backoff. A clock or a connection that never gets there fails
+    /// the test rather than holding it up.
+    async fn step_until(clock: &FakeClock, done: impl Fn() -> bool, what: &str) {
+        for _ in 0..200 {
+            if done() {
+                return;
+            }
+            step(clock).await;
+        }
+        panic!("{what} within 200 of the sync loop's waits");
+    }
+
     let hub = keeping_reports(1);
     let (sync, connector, clock) = syncing_plans(&hub).await;
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
@@ -1449,9 +1466,12 @@ async fn the_sync_loop_tells_unchanged_plans_once_a_connection() {
     next_wait(&clock).await;
     assert_eq!(plans_snapshots(&connector), 1, "the first look");
     let held = clock.monotonic();
-    while clock.monotonic() - held <= PLANS_CHECK {
-        step(&clock).await;
-    }
+    step_until(
+        &clock,
+        || clock.monotonic() - held > PLANS_CHECK,
+        "the plans check never passed",
+    )
+    .await;
     assert_eq!(
         plans_snapshots(&connector),
         1,
@@ -1460,9 +1480,12 @@ async fn the_sync_loop_tells_unchanged_plans_once_a_connection() {
     connector.drop_links().await;
     // Each step ends once the loop waits again, so the next connection's
     // first look is done once it holds.
-    while connector.open_links() == 0 {
-        step(&clock).await;
-    }
+    step_until(
+        &clock,
+        || connector.open_links() > 0,
+        "the agent never connected again",
+    )
+    .await;
     assert_eq!(
         plans_snapshots(&connector),
         2,
