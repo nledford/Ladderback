@@ -183,9 +183,10 @@ impl HubPairing {
         queue
     }
 
-    /// The machine `agent`'s connection `connection` ended: when it is the
-    /// machine's live one, the machine is offline, the registry keeps now
-    /// as when the hub last heard from it, and the browsers hear it.
+    /// The machine `agent`'s connection `connection` ended: the commands
+    /// sent on it go unanswered, and when it is the machine's live one, the
+    /// machine is offline, the registry keeps now as when the hub last heard
+    /// from it, and the browsers hear it.
     pub async fn went_away(&self, agent: AgentId, connection: u64) {
         let _telling = self.presence.telling.lock().await;
         let ended = {
@@ -209,6 +210,11 @@ impl HubPairing {
                 log::warn!("the hub couldn't keep when it last heard from a machine: {error:?}");
             }
             self.tell(self.heard(agent, false)).await;
+        } else {
+            // Not the live one, as one a newer connection replaced: an ask
+            // that read it just before the swap sent its command there once
+            // the replacement forgot its commands (#1686).
+            self.forget_commands_on(agent, connection);
         }
     }
 
