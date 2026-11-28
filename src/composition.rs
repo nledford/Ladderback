@@ -73,12 +73,14 @@ fn operation_id_from_timestamp(timestamp: Timestamp) -> OperationId {
     OperationId::from_uuid(Uuid::new_v7(timestamp))
 }
 
+fn new_operation_from(context: &Mutex<ContextV7>) -> OperationId {
+    let context = context.lock().unwrap_or_else(PoisonError::into_inner);
+    operation_id_from_timestamp(Timestamp::now(&*context))
+}
+
 /// A fresh operation ID whose UUIDv7 counter preserves same-millisecond order.
 pub(super) fn new_operation() -> OperationId {
-    let context = OPERATION_CONTEXT
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    operation_id_from_timestamp(Timestamp::now(&*context))
+    new_operation_from(&OPERATION_CONTEXT)
 }
 
 /// Why the daemon cannot serve, as a message for the person who started it.

@@ -74,11 +74,36 @@ mod secret_reads;
 pub(super) mod service_support;
 mod stats;
 mod support;
+mod upgrades;
 #[test]
 fn operation_ids_from_one_millisecond_are_ordered() {
     let context = ContextV7::new();
     let first = super::operation_id_from_timestamp(Timestamp::from_unix(&context, 1, 0));
     let second = super::operation_id_from_timestamp(Timestamp::from_unix(&context, 1, 0));
 
+    assert!(first.as_uuid() < second.as_uuid());
+}
+
+#[test]
+fn generated_operation_ids_are_monotonic() {
+    let first = super::new_operation();
+    let second = super::new_operation();
+
+    assert!(first.as_uuid() < second.as_uuid());
+}
+
+#[test]
+fn operation_generator_recovers_poisoned_context() {
+    let context = std::sync::Arc::new(std::sync::Mutex::new(ContextV7::new()));
+    let poisoned = std::sync::Arc::clone(&context);
+    let panic = std::thread::spawn(move || {
+        let _guard = poisoned.lock().expect("the test lock starts healthy");
+        panic!("poison the test context");
+    })
+    .join();
+    assert!(panic.is_err());
+
+    let first = super::new_operation_from(&context);
+    let second = super::new_operation_from(&context);
     assert!(first.as_uuid() < second.as_uuid());
 }
