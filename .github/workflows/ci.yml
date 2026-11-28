@@ -168,12 +168,19 @@ env:
   __CARGO_TEMPORARY_BUILD_DIR_NEW_LAYOUT_OPT_OUT: 1
 
 jobs:
-  # Tells a docs-only pull request from one that touches code, one that can
-  # change what the `service` jobs check from one that can't, and one that can
-  # change what the Firefox and WebKit journeys check from one that can't
-  # (scripts/changed-paths.sh says how), so the jobs below can skip work. A
-  # failure here leaves the outputs empty, and the jobs below run: they skip
-  # only when this job says "true" (`docs-only`) or "false" (`service`, `ui`).
+  # Sorts a pull request into the lanes the jobs below read
+  # (scripts/changed-paths.sh says how), so they can skip work: docs-only or
+  # code, and whether the `service` jobs, the Firefox and WebKit journeys,
+  # the steps of `Check (macos-latest)` and the mutation shards run. Until 1.0
+  # a pull request runs each of the last four only when its paths name what
+  # it checks, and every job when it changes CI itself (a workflow, an
+  # action, the Justfile, a script); its mutation shards test the changed
+  # code of the Justfile's `mutants_pr_packages` alone (`mutants-crates`;
+  # decision 180). A
+  # failure here leaves the outputs empty, and the jobs below run in full:
+  # they skip only when this job says "true" (`docs-only`) or "false"
+  # (`service`, `ui`, `macos`, `mutants`).
+  #
   # The user guide (docs/guide/) is docs, but its config.toml and keyring
   # examples and its list of MCP tools are tested (the `guide` test targets,
   # crates/adapters/config/tests/guide.rs and crates/adapters/mcp/tests/guide.rs):
@@ -183,7 +190,8 @@ jobs:
   # request's labels, from the API when it runs, not from the event, so a
   # re-run sees them as they are: `no-behavior-change` says "false" in
   # `mutants`, which skips the pull request's mutation testing alone, and
-  # beside `behaviour` fails this job with a message that says so. A failure
+  # beside `behaviour` fails this job with a message that says so; `browsers`
+  # says "true" in `ui`, which runs the Firefox and WebKit journeys. A failure
   # here runs no mutation shard and fails `Mutation testing (changed code)`.
   # No label event starts this workflow: a label counts from the next push or
   # re-run. It also estimates how many mutation shards the change needs.
@@ -202,7 +210,9 @@ jobs:
       guide: ${{ steps.diff.outputs.guide }}
       service: ${{ steps.diff.outputs.service }}
       ui: ${{ steps.diff.outputs.ui }}
+      macos: ${{ steps.diff.outputs.macos }}
       mutants: ${{ steps.diff.outputs.mutants }}
+      mutants-crates: ${{ steps.diff.outputs.mutants-crates }}
       mutant-shards: ${{ steps.diff.outputs.mutant-shards }}
       mutant-shard-count: ${{ steps.diff.outputs.mutant-shard-count }}
     steps:
@@ -230,12 +240,16 @@ jobs:
           fi
           tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/lanes"
           # The mutation shards (`mutants-shard`): one to four by the lines
-          # the change touches in the gated crates' source. A docs-only
-          # change, or one labeled `no-behavior-change`, skips them. If the
-          # estimate fails, it writes nothing, and the shards fall back to
-          # four, the most there are.
+          # the change touches in the source of the crates they mutate
+          # (`mutants-crates`; empty is every gated crate). A docs-only
+          # change, one labeled `no-behavior-change`, and one that touches
+          # no invariant crate's source skip them. If the estimate fails, it
+          # writes nothing, and the shards fall back to four, the most there
+          # are.
           if grep -qx 'mutants=true' "$RUNNER_TEMP/lanes"; then
-            if estimate=$(scripts/estimate-mutant-shards.sh "$BASE_SHA" "$HEAD_SHA"); then
+            crates=$(sed -n 's/^mutants-crates=//p' "$RUNNER_TEMP/lanes")
+            # shellcheck disable=SC2086 # the crates' folders are words
+            if estimate=$(scripts/estimate-mutant-shards.sh "$BASE_SHA" "$HEAD_SHA" $crates); then
               echo "$estimate" >> "$GITHUB_OUTPUT"
             else
               echo "::warning::The mutation shard estimate failed, so the pull request runs four shards."
@@ -250,18 +264,32 @@ jobs:
     # requires ("Check (ubuntu-latest)", "Check (macos-latest)"), so they would
     # stay "Expected" and block the merge. ui and mutants have fixed names and
     # skip as whole jobs.
+    #
+    # Until 1.0 a pull request whose paths macOS builds no differently from
+    # Linux (`macos` is "false"; decision 180) skips the macOS leg the same
+    # way, with every step off, and moves it to the Linux runner image, which
+    # has the larger pool, so it reports `Check (macos-latest)` as passing in
+    # seconds without waiting for a macOS runner: `skip` and `os` below
+    # (decision 124's item 5). A separate job of the same name would leave two
+    # checks under it when the leg runs.
     if: ${{ !cancelled() && github.event_name != 'schedule' }}
     strategy:
       fail-fast: false
       # `name` is the leg's name in the check the ruleset requires, so it
       # stays `ubuntu-latest` and `macos-latest`; `os` is the runner image,
       # pinned, and a pull request of its own bumps it (development.md §13.8).
+      # `skip` is the string "true" for a leg a pull request turns off, and
+      # every step that can run on a pull request starts its `if` with
+      # `matrix.skip != 'true'` (the push-only step needs no such guard: a
+      # push has no `changes`, so `skip` is "false").
       matrix:
         include:
           - name: ubuntu-latest
             os: ubuntu-26.04
+            skip: "false"
           - name: macos-latest
-            os: macos-26
+            os: ${{ needs.changes.outputs.macos == 'false' && 'ubuntu-26.04' || 'macos-26' }}
+            skip: ${{ needs.changes.outputs.macos == 'false' && 'true' || 'false' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -271,16 +299,17 @@ jobs:
       # decision-index and component-index checks below, which `just lint`
       # runs for the rest, and, when it touches the guide, the guide's example
       # tests.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: matrix.skip != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - if: needs.changes.outputs.docs-only == 'true'
+      - if: matrix.skip != 'true' && needs.changes.outputs.docs-only == 'true'
         run: scripts/check-doc-paths.sh
       # The toolchain, the build cache (allowed to fail: an outage runs the
       # build uncached, and so for every job's setup-rust below) and the tools.
       # A docs-only pull request that touches the guide sets it up on Linux,
       # for the guide's example tests below.
-      - if: needs.changes.outputs.docs-only != 'true' || (needs.changes.outputs.guide == 'true' && runner.os == 'Linux')
+      - if: matrix.skip != 'true' && (needs.changes.outputs.docs-only != 'true' || (needs.changes.outputs.guide == 'true' && runner.os == 'Linux'))
         uses: $/.github/actions/setup-rust
         with:
           tools: just,cargo-nextest
@@ -293,7 +322,7 @@ jobs:
       # component-index checks. Every setup-node reads Node's major version from
       # ui-tests/.nvmrc, which a pull request of its own bumps (development.md
       # §13.8).
-      - if: runner.os == 'Linux'
+      - if: matrix.skip != 'true' && runner.os == 'Linux'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: ui-tests/.nvmrc
@@ -303,32 +332,32 @@ jobs:
       # for the user docs site's build and link check (`just docs-site`). An
       # empty read fails here rather than install whatever mdBook is newest.
       - id: mdbook
-        if: runner.os == 'Linux'
+        if: matrix.skip != 'true' && runner.os == 'Linux'
         run: |
           version=$(sed -n 's/^mdbook_version := "\(.*\)"$/\1/p' Justfile)
           test -n "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - if: runner.os == 'Linux'
+      - if: matrix.skip != 'true' && runner.os == 'Linux'
         uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
         with:
           tool: mdbook@${{ steps.mdbook.outputs.version }}
       # `just docs-site`'s three lines, for a docs-only pull request.
-      - if: needs.changes.outputs.docs-only == 'true' && runner.os == 'Linux'
+      - if: matrix.skip != 'true' && needs.changes.outputs.docs-only == 'true' && runner.os == 'Linux'
         run: mdbook build docs/guide && node scripts/check-site-links.ts && node scripts/check-theme-override.ts
-      - if: needs.changes.outputs.docs-only == 'true' && runner.os == 'Linux'
+      - if: matrix.skip != 'true' && needs.changes.outputs.docs-only == 'true' && runner.os == 'Linux'
         run: node scripts/check-paragraph-length.ts
-      - if: needs.changes.outputs.docs-only == 'true' && runner.os == 'Linux'
+      - if: matrix.skip != 'true' && needs.changes.outputs.docs-only == 'true' && runner.os == 'Linux'
         run: node scripts/check-american-spelling.ts
-      - if: needs.changes.outputs.docs-only == 'true' && runner.os == 'Linux'
+      - if: matrix.skip != 'true' && needs.changes.outputs.docs-only == 'true' && runner.os == 'Linux'
         run: node scripts/decision-index.ts
-      - if: needs.changes.outputs.docs-only == 'true' && runner.os == 'Linux'
+      - if: matrix.skip != 'true' && needs.changes.outputs.docs-only == 'true' && runner.os == 'Linux'
         run: node scripts/component-index.ts
       # The guide's examples and list of MCP tools (the `guide` test targets,
       # crates/adapters/config/tests/guide.rs and crates/adapters/mcp/tests/guide.rs),
       # for a docs-only pull request that touches the guide: those test targets
       # alone, with `--workspace` for the features every other build uses. Any
       # other pull request runs them in `just test`.
-      - if: needs.changes.outputs.docs-only == 'true' && needs.changes.outputs.guide == 'true' && runner.os == 'Linux'
+      - if: matrix.skip != 'true' && needs.changes.outputs.docs-only == 'true' && needs.changes.outputs.guide == 'true' && runner.os == 'Linux'
         run: cargo nextest run --workspace --test guide
         env:
           NEXTEST_PROFILE: ci
@@ -337,9 +366,9 @@ jobs:
       # falls back to cargo-binstall at that version, which takes the
       # release's prebuilt binary, as for wasm-bindgen in red-first.yml.
       - id: leptosfmt
-        if: needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
+        if: matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
         run: echo "version=$(just --evaluate leptosfmt_version)" >> "$GITHUB_OUTPUT"
-      - if: needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
+      - if: matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
         uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
         with:
           tool: leptosfmt@${{ steps.leptosfmt.outputs.version }}
@@ -347,40 +376,40 @@ jobs:
       # `cargo_mutants_version` line says why), for `just lint`'s check of the
       # mutants exclusions, on Linux alone, where `lint` runs.
       - id: cargo-mutants
-        if: needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
+        if: matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
         run: echo "version=$(just --evaluate cargo_mutants_version)" >> "$GITHUB_OUTPUT"
-      - if: needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
+      - if: matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
         uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
         with:
           tool: cargo-mutants@${{ steps.cargo-mutants.outputs.version }}
       # The rustic CLI the profile golden tests compare against (§6.2): the
       # official release, checked against the SHA-256 the script pins.
-      - if: needs.changes.outputs.docs-only != 'true'
+      - if: matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true'
         run: scripts/install-rustic.sh
       # The one job that saves npm's cache on a push to main (the header
       # comment's table).
-      - if: needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
+      - if: matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
         uses: $/.github/actions/npm-ci
-      - if: needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
+      - if: matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
         run: just fmt-check
       # shellcheck for `just lint`: the official release, checked against the
       # SHA-256 the script pins, ahead of the runner's own copy on the PATH.
-      - if: needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
+      - if: matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
         run: scripts/install-shellcheck.sh
-      - if: needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
+      - if: matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
         run: just lint
-      - if: needs.changes.outputs.docs-only != 'true' && runner.os != 'Linux'
+      - if: matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true' && runner.os != 'Linux'
         run: just clippy
-      - if: needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
+      - if: matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
         run: just architecture
-      - if: needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
+      - if: matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
         run: just test-contrast
       # The ci profile (.config/nextest.toml) retries, reports flaky tests and
       # writes the JUnit report. The step has a limit of its own, below the
       # job's 45 minutes: a hang (#638) then fails the step, which keeps its
       # log, where canceling the job at its limit discarded it. The figure is
       # measured in development.md §13.8.
-      - if: needs.changes.outputs.docs-only != 'true'
+      - if: matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true'
         run: just test
         timeout-minutes: 30
         env:
@@ -398,7 +427,7 @@ jobs:
       # Kept 14 days, not the repository's default of 90: a report is read
       # while its failure is fresh, and two weeks still covers a run looked at
       # after a week away. The same holds for both `mutants.out` uploads below.
-      - if: always() && needs.changes.outputs.docs-only != 'true'
+      - if: always() && matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: junit-${{ matrix.name }}
@@ -523,12 +552,13 @@ jobs:
   # a clean record. Their steps are the shards', through the same actions, but
   # restore-only: the `ui-shard` jobs save trunk's cache; change both together.
   #
-  # A pull request runs them only when `changes` doesn't say its paths are out
-  # of the UI's reach (the `ui` output), as the `service` jobs do: each job
-  # waited a median of 22 (Firefox) and 39 (WebKit) minutes for a runner in
-  # November 2026, and ran about 30 each, before they were sharded. The jobs
-  # also run when `changes` failed or was skipped (a push to main), so main
-  # keeps all three engines. A job its `if` skips
+  # A pull request runs them only when `changes` says "true" in `ui`: until
+  # 1.0, when it touches the web UI (crates/web/) or the journeys' own code
+  # (ui-tests/), changes CI itself, or carries the `browsers` label (decision
+  # 180). Each job waited a median of 22 (Firefox) and 39 (WebKit) minutes
+  # for a runner in November 2026, and ran about 30 each, before they were
+  # sharded. The jobs also run when `changes` failed or was skipped (a push
+  # to main, a manual run), so main keeps all three engines. A job its `if` skips
   # can't expand its matrix, so a pull request that skips them shows one
   # skipped check named `UI journeys (${{ matrix.name }} ${{ matrix.shard }}/3, axe-core, keyboard)`,
   # not one per engine and shard; neither is a required check.
@@ -707,14 +737,15 @@ jobs:
   # running service, remove. Both fail, never skip, when no manager answers.
   # Not a required check: the maintainer may add it to the ruleset once it has
   # a clean record (development.md §13.8). A pull request runs it only when the
-  # `changes` job doesn't say its paths are out of reach of it (the `service`
-  # output).
+  # `changes` job says "true" in `service`: until 1.0, when it touches the
+  # platform adapter, scripts/service-contract.sh or src/service.rs, or
+  # changes CI itself (decision 180).
   service:
     name: Service managers (${{ matrix.name }})
     needs: changes
     # On a pull request, only when `changes` doesn't say "false": the jobs
-    # also run when it failed or was skipped (pushes to main). Not on the
-    # nightly run, as before.
+    # also run when it failed or was skipped (pushes to main, manual runs).
+    # Not on the nightly run, as before.
     if: ${{ !cancelled() && github.event_name != 'schedule' && needs.changes.outputs.service != 'false' }}
     strategy:
       fail-fast: false
@@ -878,9 +909,13 @@ jobs:
   # the 60-minute limit on a large change (#443: 371 mutants), so a shard
   # takes every nth mutant (round-robin, which spreads the slow `app` mutants
   # evenly) within that limit. If `changes` gives no estimate, the matrix is
-  # the four shards this job always ran. A docs-only pull request, or one
-  # labeled `no-behavior-change`, skips them ("false" in `mutants`); a failed
-  # `changes` runs none, and the check below fails.
+  # the four shards this job always ran. A docs-only pull request, one
+  # labeled `no-behavior-change`, and until 1.0 one that changes no invariant
+  # crate's source, skip them ("false" in `mutants`); a failed `changes` runs
+  # none, and the check below fails. Until 1.0 they mutate the changed code
+  # of the Justfile's `mutants_pr_packages` alone (`mutants-crates`, through cargo-mutants'
+  # `--file`), and every gated crate's when the pull request changes CI
+  # itself; the nightly run below mutates every gated crate (decision 180).
   mutants-shard:
     name: Mutation testing (shard ${{ matrix.shard }} of ${{ needs.changes.outputs.mutant-shard-count || '4' }})
     needs: changes
@@ -909,11 +944,15 @@ jobs:
       # Two mutants at a time: each builds in its own copy of the tree, and the
       # runner has four cores. `--caught --unviable` print every outcome as it
       # comes, so a shard that runs out of time shows how far it got.
-      - run: just mutants "origin/$BASE_REF" --jobs 2 --shard "$SHARD/$SHARDS" --sharding round-robin --caught --unviable
+      - run: |
+          files=()
+          for crate in $CRATES; do files+=(--file "$crate/**"); done
+          just mutants "origin/$BASE_REF" --jobs 2 --shard "$SHARD/$SHARDS" --sharding round-robin --caught --unviable "${files[@]}"
         env:
           BASE_REF: ${{ github.base_ref }}
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ needs.changes.outputs.mutant-shard-count || '4' }}
+          CRATES: ${{ needs.changes.outputs.mutants-crates }}
       # On a timeout too, which GitHub reports as a cancel, not a failure.
       - if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -928,8 +967,9 @@ jobs:
   # timeout ends a job as canceled) or was canceled, since GitHub counts a
   # skipped required check as passing. A superseded run's summary then fails
   # on a stale commit, which is harmless. It skips only when `changes` says
-  # "false" in `mutants` (a docs-only pull request, or the label
-  # `no-behavior-change`), which GitHub counts as passing; a failed `changes`
+  # "false" in `mutants` (a docs-only pull request, the label
+  # `no-behavior-change`, or until 1.0 no change to an invariant crate's
+  # source), which GitHub counts as passing; a failed `changes`
   # says nothing, and this job runs and fails.
   mutants:
     name: Mutation testing (changed code)
