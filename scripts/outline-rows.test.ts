@@ -100,7 +100,55 @@ test("an axis comment without its reason doesn't count", () => {
   assert.deepEqual(found(outline(9, ["    # Browser axis: width;"])), ["8 9"]);
 });
 
-test("comments and blank lines inside a table aren't rows", () => {
-  const body = [...outline(MAX_UI_ROWS), "      # The last rows.", "", "  Scenario: Another", "    When I open the web UI"];
-  assert.deepEqual(found(body), []);
+test("comments and blank lines inside a table aren't rows, and the rows after them count", () => {
+  const more = (rows: number) => Array.from({ length: rows }, (_, row) => `      | More ${row} |`);
+  assert.deepEqual(found([...outline(3), "      # More rows.", "", ...more(MAX_UI_ROWS - 3)]), []);
+  assert.deepEqual(found([...outline(3), "      # More rows.", "", ...more(MAX_UI_ROWS - 2)]), ["7 7"]);
+});
+
+test("an outline written with any scenario keyword is under the cap", () => {
+  const [, ...rest] = outline(MAX_UI_ROWS + 1);
+  for (const keyword of ["Scenario", "Example", "Scenario Template"])
+    assert.deepEqual(found([`  ${keyword}: The "<demo>" demo`, ...rest]), ["7 7"], keyword);
+  const scenarios = outline(MAX_UI_ROWS + 1).map((line) => line.replace("Examples:", "Scenarios:"));
+  assert.deepEqual(found(scenarios), ["7 7"]);
+});
+
+test("a description under the Examples doesn't end its table", () => {
+  const [first, second, blank, , ...table] = outline(MAX_UI_ROWS + 1);
+  const body = [first ?? "", second ?? "", blank ?? "", "    Examples: demos", "      Each row is a demo.", ...table];
+  assert.deepEqual(found(body), ["7 7"]);
+});
+
+test("what a doc string holds is no Gherkin", () => {
+  for (const fence of ['"""', "```"]) {
+    const [first, , ...rest] = outline(MAX_UI_ROWS + 1);
+    const quoted = [
+      "    When I paste",
+      `      ${fence}`,
+      "      Feature: quoted",
+      "      Scenario: quoted",
+      "      | not a row |",
+      `      ${fence}`,
+    ];
+    assert.deepEqual(found([first ?? "", ...quoted, ...rest]), ["12 7"], fence);
+  }
+});
+
+test("a feature with Windows line endings is read the same", () => {
+  const feature = ["@ui", "Feature: A page", "", ...outline(MAX_UI_ROWS + 1)].join("\r\n");
+  assert.deepEqual(oversizedOutlines(feature), [{ line: 7, rows: MAX_UI_ROWS + 1 }]);
+});
+
+test("only the tag @ui itself puts an outline under the cap", () => {
+  for (const tag of ["@uiless", "@ui-only"]) assert.deepEqual(found(outline(MAX_UI_ROWS + 1), tag), [], tag);
+});
+
+test("tags belong to the element right after them", () => {
+  assert.deepEqual(found([...outline(1, ["    @ui"]), "", ...outline(MAX_UI_ROWS + 1)], ""), []);
+});
+
+test("an outline ends where the next scenario starts", () => {
+  assert.deepEqual(found([...outline(MAX_UI_ROWS + 1), "", ...outline(1)]), ["7 7"]);
+  assert.deepEqual(found([...outline(MAX_UI_ROWS), "", "  Scenario: Another", "    Given these:", "      | a |", "      | b |"]), []);
 });

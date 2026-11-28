@@ -44,10 +44,13 @@ interface Table {
   axis: boolean;
 }
 
+/** The tag `@ui` itself among an element's tags, not `@uiless`. */
+const UI_TAG = /(^|\s)@ui(\s|$)/;
+
 /** The Examples tables of `feature`'s `@ui` outlines over MAX_UI_ROWS rows
  *  that have no axis comment directly above them (above their tags too). */
 export function oversizedOutlines(feature: string): Oversized[] {
-  const lines = feature.split("\n").map((text) => text.trim());
+  const lines = feature.split(/\r?\n/).map((text) => text.trim());
   const findings: Oversized[] = [];
   let featureTags = "";
   let ruleTags = "";
@@ -55,6 +58,8 @@ export function oversizedOutlines(feature: string): Oversized[] {
   let outline: { ui: boolean; tables: Table[] } | undefined;
   let table: Table | undefined;
   let header = false;
+  // The fence of the doc string the line is in, whose lines are no Gherkin.
+  let fence: string | undefined;
 
   const close = (): void => {
     if (outline === undefined) return;
@@ -64,6 +69,15 @@ export function oversizedOutlines(feature: string): Oversized[] {
   };
 
   lines.forEach((text, index) => {
+    if (fence !== undefined) {
+      if (text.startsWith(fence)) fence = undefined;
+      return;
+    }
+    const opened = /^("""|```)/.exec(text)?.[1];
+    if (opened !== undefined) {
+      fence = opened;
+      return;
+    }
     if (text.startsWith("|")) {
       if (table === undefined) return;
       if (header) header = false;
@@ -71,29 +85,32 @@ export function oversizedOutlines(feature: string): Oversized[] {
       return;
     }
     if (text.startsWith("#") || text === "") return;
-    table = undefined;
     if (text.startsWith("@")) {
+      table = undefined;
       pending += ` ${text}`;
       return;
     }
     const keyword = /^(Feature|Rule|Background|Scenario Outline|Scenario Template|Scenario|Example|Examples|Scenarios):/.exec(
       text,
     )?.[1];
+    // A line under no keyword is a step, or a description, as under an
+    // Examples' name, which leaves its table open.
+    if (keyword === undefined) return;
+    table = undefined;
     if (keyword === "Feature") featureTags = pending;
     if (keyword === "Rule") ruleTags = pending;
-    if (keyword === "Scenario Outline" || keyword === "Scenario Template") {
-      close();
-      outline = { ui: /@ui\b/.test(featureTags + ruleTags + pending), tables: [] };
-    } else if (keyword === "Examples" || keyword === "Scenarios") {
-      if (outline !== undefined && (outline.ui || /@ui\b/.test(pending))) {
+    if (keyword === "Examples" || keyword === "Scenarios") {
+      if (outline !== undefined && (outline.ui || UI_TAG.test(pending))) {
         let above = index - 1;
         while (above >= 0 && (lines[above] ?? "").startsWith("@")) above -= 1;
         table = { line: index + 1, rows: 0, axis: AXIS_COMMENT.test(lines[above] ?? "") };
         outline.tables.push(table);
         header = true;
       }
-    } else if (keyword !== undefined) {
+    } else if (keyword.startsWith("Scenario") || keyword === "Example") {
+      // Any scenario with Examples runs as an outline.
       close();
+      outline = { ui: UI_TAG.test(featureTags + ruleTags + pending), tables: [] };
     }
     pending = "";
   });
