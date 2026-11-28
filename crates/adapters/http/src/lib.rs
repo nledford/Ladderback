@@ -80,7 +80,7 @@ pub use serving::{ServedListener, serve_connections};
 pub use sign_in::{COOKIE_NAME, CSRF_HEADER, SignIn};
 pub use sync::SyncHub;
 
-use api::{EventCursor, EventStreamControl};
+use api::EventCursor;
 use app::ports::{EventBus, EventSubscription};
 use async_trait::async_trait;
 use domain::access::permissions::{Permission, Permissions};
@@ -812,15 +812,18 @@ const EVENTS_CLIENT_MAX_MESSAGE: usize = 1024;
 /// token no longer allowed Backups, stops its stream within this long.
 const SESSION_RECHECK: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// The last events position a reconnecting page received.
+/// What a reconnecting page asks of the events stream: `after`, the last
+/// position it read, as `epoch.seq`.
 #[derive(Deserialize, Default)]
 struct EventParams {
     after: Option<String>,
 }
 
 /// The live-updates WebSocket (technical design §4.4): one per tab, carrying
-/// [`api::UiEvent`]s. It sends nothing until an event arrives — the first state
-/// comes over REST — and the client is dropped when a send fails. The
+/// numbered [`api::UiEvent`]s. It sends nothing until an event arrives — the
+/// first state comes over REST — but to a page that resumes after a position
+/// the bus can no longer replay, which is told `events-resync` first
+/// (decision 179); and the client is dropped when a send fails. The
 /// request checks have already allowed this handshake: a foreign `Origin`
 /// never reaches here. The stream ends when the session that opened it
 /// does, or when the program that opened it may no longer see backups, and
@@ -833,6 +836,8 @@ async fn events(
     token: Option<axum::Extension<api_tokens::TokenOf>>,
     granted: Option<axum::Extension<api_tokens::Granted>>,
 ) -> Response {
+    // A position that doesn't parse is none the bus gave, so it is one of
+    // no epoch, which the bus answers with a resync like any other's.
     let after = params.after.map(|after| {
         EventCursor::parse(&after).unwrap_or_else(|| EventCursor::new(String::new(), 0))
     });
@@ -894,13 +899,8 @@ async fn forward(
     opener: Option<Opener>,
     mut shown: Permissions,
 ) {
-    if let Some(reason) = subscription.resync {
-        let control = EventStreamControl::Resync {
-            reason,
-            epoch: subscription.cursor.epoch,
-            seq: subscription.cursor.seq,
-        };
-        let Ok(text) = serde_json::to_string(&control) else {
+    if let Some(resync) = subscription.resync {
+        let Ok(text) = serde_json::to_string(&resync) else {
             return;
         };
         if socket.send(Message::Text(text.into())).await.is_err() {

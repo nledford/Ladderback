@@ -5,26 +5,36 @@
 //! operation starting, moving forward, warning, ending; an agent coming or
 //! going. The daemon subscribes once per events-WebSocket client and forwards
 //! what it reads unchanged — coalescing is the worker's, once (§4.1).
+//!
+//! The bus numbers each event within its epoch, which names one daemon
+//! start, and keeps its newest events, so a page that reconnects with the
+//! last position it read gets what it missed, or is told to read the history
+//! instead (decision 179).
 
-use api::{EventCursor, EventResyncReason, SequencedEvent, UiEvent};
+use api::{EventCursor, EventStreamControl, SequencedEvent, UiEvent};
 use async_trait::async_trait;
 use futures::{StreamExt, stream::BoxStream};
 
-/// How many events each subscriber's buffer holds. A subscriber that reads
-/// this far behind loses the oldest [`UiEvent::OperationProgress`] events
-/// first; the state changes (started, warning, succeeded, failed, agent
-/// online/offline) are kept, so a lagging page's picture of *what happened*
-/// stays whole even when its picture of *how far along* has holes.
+/// How many live events each subscriber's buffer holds. A subscriber that
+/// reads this far behind loses the oldest [`UiEvent::OperationProgress`]
+/// events first; the state changes (started, warning, succeeded, failed,
+/// agent online/offline) are kept, so a lagging page's picture of *what
+/// happened* stays whole even when its picture of *how far along* has holes.
 pub const EVENT_BUFFER: usize = 256;
 
-/// The bounded recent-events replay a subscription gets before its live
-/// stream. A resync says the caller's cursor was not in that replay.
+/// How many of its newest events a bus keeps to replay to a subscriber that
+/// resumes after a position: one buffer's worth.
+pub const EVENT_REPLAY_BUFFER: usize = EVENT_BUFFER;
+
+/// What a subscriber gets: the instruction it is told before its stream,
+/// if any, and the stream, which replays what followed the position it
+/// resumed after and then follows new events, with nothing lost or repeated
+/// between the two.
 pub struct EventSubscription {
-    /// The reason history must be read before applying the stream, if any.
-    pub resync: Option<EventResyncReason>,
-    /// The newest sequence known when the subscription began.
-    pub cursor: EventCursor,
-    /// The replay followed atomically by new live events.
+    /// An `events-resync`, when the position the subscriber resumed after
+    /// can't be replayed: it reads the history before it trusts the stream.
+    pub resync: Option<EventStreamControl>,
+    /// The numbered events, the replay first.
     pub stream: BoxStream<'static, SequencedEvent>,
 }
 
@@ -34,27 +44,21 @@ pub trait EventBus: Send + Sync {
     /// Hands `event` to every current subscriber.
     async fn publish(&self, event: UiEvent);
 
-    /// The events published from now on, in order, as a stream of its own
-    /// that outlives the bus it came from. [`EVENT_BUFFER`] events can wait
-    /// per subscriber.
-    async fn subscribe(&self) -> BoxStream<'static, UiEvent>;
+    /// The events published from now on, numbered, in order, as a stream of
+    /// its own that outlives the bus it came from. With `after`, the
+    /// position a subscriber last read, it first replays the events that
+    /// followed it while the bus still holds them all; a position from
+    /// another epoch, one older than the events the bus holds or one it
+    /// never gave is answered with a resync, and nothing is replayed.
+    /// [`EVENT_BUFFER`] events can wait per subscriber.
+    async fn subscribe_from(&self, after: Option<EventCursor>) -> EventSubscription;
 
-    /// Replays what followed `after` when this bus can still name it, then
-    /// follows live events. An implementation without replay requests a
-    /// history resync after a reconnect.
-    async fn subscribe_from(&self, after: Option<EventCursor>) -> EventSubscription {
-        EventSubscription {
-            resync: after.map(|_| EventResyncReason::TooOld),
-            cursor: EventCursor::new(String::new(), 0),
-            stream: self
-                .subscribe()
-                .await
-                .map(|event| SequencedEvent {
-                    epoch: String::new(),
-                    seq: 0,
-                    event,
-                })
-                .boxed(),
-        }
+    /// The events published from now on, in order, without their numbers.
+    async fn subscribe(&self) -> BoxStream<'static, UiEvent> {
+        self.subscribe_from(None)
+            .await
+            .stream
+            .map(|event| event.event)
+            .boxed()
     }
 }

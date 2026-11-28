@@ -221,13 +221,12 @@ mod tests {
     };
     use domain::planning::AgentConfig;
     use domain::{OperationId, PlanId, Timestamp, Uuid};
-    use futures::stream::BoxStream;
 
     use super::{QueuedEnd, RecoverOperations};
     use crate::fakes::InMemoryOperationStore;
     use crate::ports::{
-        EngineResult, EventBus, HistoryPage, HistoryQuery, OperationDetail, OperationRecord,
-        OperationStore, Recovered, Start, StoreError,
+        EngineResult, EventBus, EventSubscription, HistoryPage, HistoryQuery, OperationDetail,
+        OperationRecord, OperationStore, Recovered, Start, StoreError,
     };
     use crate::schedule::{PlanRuns, ScheduleReport};
 
@@ -253,8 +252,11 @@ mod tests {
                 .push(event);
         }
 
-        async fn subscribe(&self) -> BoxStream<'static, UiEvent> {
-            Box::pin(futures::stream::empty())
+        async fn subscribe_from(&self, _after: Option<api::EventCursor>) -> EventSubscription {
+            EventSubscription {
+                resync: None,
+                stream: Box::pin(futures::stream::empty()),
+            }
         }
     }
 

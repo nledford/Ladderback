@@ -10,15 +10,15 @@ use app::execution::RunOperation;
 use app::fakes::InMemoryOperationStore;
 use app::maintenance::RunMaintenance;
 use app::ports::{
-    EngineResult, EventBus, HistoryPage, HistoryQuery, OperationDetail, OperationRecord,
-    OperationStore, Start, StoreError,
+    EngineResult, EventBus, EventSubscription, HistoryPage, HistoryQuery, OperationDetail,
+    OperationRecord, OperationStore, Start, StoreError,
 };
 use async_trait::async_trait;
 use cucumber::{given, then};
 use domain::execution::{Operation, OperationStatus};
 use domain::{OperationId, Uuid};
 use futures::future;
-use futures::stream::{self, BoxStream, StreamExt};
+use futures::stream::{self, StreamExt};
 
 use super::Agent;
 
@@ -61,8 +61,11 @@ impl EventBus for Page {
             .push(Heard { news, read });
     }
 
-    async fn subscribe(&self) -> BoxStream<'static, UiEvent> {
-        stream::empty().boxed()
+    async fn subscribe_from(&self, _after: Option<api::EventCursor>) -> EventSubscription {
+        EventSubscription {
+            resync: None,
+            stream: stream::empty().boxed(),
+        }
     }
 }
 

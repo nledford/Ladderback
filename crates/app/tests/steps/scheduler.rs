@@ -15,7 +15,9 @@ use app::fakes::{
     FakeClock, FakeNetwork, FakeNetworkLink, FakePower, InMemoryConfigStore, InMemoryScheduleStore,
     SeededRandom,
 };
-use app::ports::{Clock, ConfigStore, EventBus, PendingRetry, PlannedRun, ScheduleStore};
+use app::ports::{
+    Clock, ConfigStore, EventBus, EventSubscription, PendingRetry, PlannedRun, ScheduleStore,
+};
 use app::queue::{MaintenanceQueue, Place, RunQueue};
 use app::retry::{RunEnd, RunEndSender, RunEnds, RunOutcome, run_ends};
 use app::schedule::{PlanRuns, ScheduleReport, Scheduler};
@@ -38,7 +40,6 @@ use domain::{
 use futures::FutureExt;
 use futures::channel::oneshot;
 use futures::future::{BoxFuture, Either, select};
-use futures::stream::BoxStream;
 
 use super::Agent;
 
@@ -68,8 +69,11 @@ impl EventBus for RecordingEvents {
             .push(event);
     }
 
-    async fn subscribe(&self) -> BoxStream<'static, UiEvent> {
-        Box::pin(futures::stream::empty())
+    async fn subscribe_from(&self, _after: Option<api::EventCursor>) -> EventSubscription {
+        EventSubscription {
+            resync: None,
+            stream: Box::pin(futures::stream::empty()),
+        }
     }
 }
 
