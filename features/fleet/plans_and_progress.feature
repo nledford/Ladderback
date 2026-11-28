@@ -1,9 +1,10 @@
 Feature: A machine's plans and its running operation's progress reach its hub
   An approved machine tells its hub its plans, each with its last run and its
   next planned run, each time it connects and whenever they change, and the
-  progress of an operation it runs, at most every 5 seconds. The hub keeps
-  the latest of each, and shows a progress only while the machine's reports
-  say its operation runs
+  progress of an operation it runs, at most every 5 seconds. A machine with
+  more plans than one report holds reports its first, as many as fit, and
+  says how many it left out. The hub keeps the latest of each, and shows a
+  progress only while the machine's reports say its operation runs
   (technical design §7.2).
 
   Background:
@@ -23,6 +24,11 @@ Feature: A machine's plans and its running operation's progress reach its hub
     When the agent reconnects to its hub
     Then the hub was sent the agent's plans twice
     And the hub shows the agent's plans "photos" and "documents", in that order
+
+  Scenario: A machine with more plans than one report holds reports those that fit and says how many it left out
+    Given the agent has 18 more plans
+    When the agent's sync with its hub runs
+    Then the hub shows the agent's first 16 plans, in its configuration's order, and that it left out 4
 
   Scenario: A change to the plans reaches the hub
     Given the agent's sync with its hub ran
