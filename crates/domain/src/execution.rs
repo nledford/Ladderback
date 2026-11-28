@@ -666,19 +666,32 @@ pub struct Target {
 
 impl Target {
     /// Whether a job that opens `repository` (`None`: a repository whose ID
-    /// isn't known yet) works on the repository this target names. A target
-    /// that names none was made before its repository's ID was known, so no
-    /// repository can be told apart from it.
+    /// isn't known yet) works on the repository this target names: only
+    /// when both name one, and the same. A target that names none was made
+    /// before its repository's ID was known, and a job that names none
+    /// opens a repository whose ID isn't known yet: neither can be told to
+    /// be on the other, so neither counts as on it. A run refuses rather
+    /// than runs on a repository it can't tell is the one it was queued
+    /// for, or waited for (#1711).
     pub fn is_on(&self, repository: Option<&RepositoryId>) -> bool {
         self.repository
             .as_ref()
-            .is_none_or(|named| Some(named) == repository)
+            .is_some_and(|named| Some(named) == repository)
     }
 
     /// How the plan of a backup on this target is lost to it under
-    /// `config`, or `None` when the backup can run there (#1711).
-    pub fn plan_lost(&self, _config: &AgentConfig) -> Option<PlanLost> {
-        todo!("#1711")
+    /// `config`, or `None` when the backup can run there: its plan is
+    /// configured, and backs up to the repository this target is on
+    /// ([`Self::is_on`]). A backup the queue took up again and a scheduled
+    /// run that waited for its keyring are both told by this (#1711).
+    pub fn plan_lost(&self, config: &AgentConfig) -> Option<PlanLost> {
+        let Some(plan) = self.plan.as_ref().and_then(|plan| config.plan(plan)) else {
+            return Some(PlanLost::Gone);
+        };
+        let repository = config
+            .repository(&plan.repository)
+            .and_then(|repository| repository.id.as_ref());
+        (!self.is_on(repository)).then_some(PlanLost::Moved)
     }
 }
 

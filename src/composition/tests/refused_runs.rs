@@ -1553,6 +1553,42 @@ async fn a_scheduled_run_on_a_repository_whose_id_is_not_recorded_is_refused_at_
     assert_eq!(jobs(&scripted), 0, "the engine was never asked");
 }
 
+/// A scheduled run that waited for its keyring, whose repository's entry
+/// no longer records an ID once the keyring is unlocked — the person
+/// rewrote it under the same alias — doesn't start: the repository it
+/// opens now can't be told to be the one whose keyring the run waited
+/// for, as a queued backup's can't (#1711).
+#[tokio::test]
+async fn a_run_whose_repository_no_longer_records_its_id_once_it_waited_does_not_start() {
+    capture();
+    let started = domain::Timestamp::from_second(1_800_000_000).expect("a timestamp");
+    let clock = Arc::new(FakeClock::new(started));
+    let secrets = Arc::new(FakeSecrets::new());
+    keyring_locked_until(
+        &secrets,
+        &clock,
+        started + domain::SignedDuration::from_secs(60),
+    );
+    let store = Arc::new(app::fakes::InMemoryOperationStore::new());
+    let (runner, _heard, scripted, home) =
+        keyring_parked_runner(secrets, clock.clone(), store).await;
+    let place = runner
+        .queue
+        .push(&home, domain::planning::Concurrency::default());
+    let unlock = app::secrets::UnlockWait::new(
+        clock.clone(),
+        started + domain::SignedDuration::from_secs(600),
+    );
+    PlanRuns::start(&runner, &home, Trigger::Schedule, place, Some(unlock)).await;
+    until_it_waits(&clock).await;
+
+    let config = runner.config.load().await.expect("the configuration reads");
+    save_config(&runner, &with_demo(&config, |entry| entry.id = None)).await;
+    clock.advance(domain::SignedDuration::from_secs(60));
+    until_logged(&["home", "didn't start", "another repository"]).await;
+    assert_eq!(jobs(&scripted), 0, "the engine was never asked");
+}
+
 /// A queued backup whose run waited for its keyring, whose plan kept its
 /// alias while the repository behind the alias changed, ends unrun, and
 /// the other repository's password isn't read for it (#1221, decision
