@@ -24,7 +24,9 @@ use api::{EventCursor, EventResyncReason, EventStreamControl, SequencedEvent, Ui
 use async_trait::async_trait;
 use futures::{Stream, StreamExt};
 
-use crate::ports::{EVENT_BUFFER, EVENT_REPLAY_BUFFER, EventBus, EventSubscription};
+use crate::ports::{
+    EVENT_BUFFER, EVENT_REPLAY_BUFFER, EventBus, EventSubscription, Random, RandomUnavailable,
+};
 
 /// Broadcasts live updates to any number of subscribers.
 ///
@@ -69,6 +71,14 @@ impl BroadcastEventBus {
             epoch,
             state: Mutex::new(State::default()),
         }
+    }
+
+    /// Makes the bus of this daemon start: its epoch is 64 hex digits drawn
+    /// from `random`, so no other start, of this daemon or any, numbers its
+    /// events in the same one (decision 179). A platform that gives no
+    /// random bytes gives no bus, and the daemon doesn't start.
+    pub fn for_this_start(random: &dyn Random) -> Result<Self, RandomUnavailable> {
+        todo!("{random:p}")
     }
 
     fn subscribe_from_locked(
@@ -283,6 +293,46 @@ mod tests {
     use futures::StreamExt;
 
     use super::*;
+    use crate::fakes::SeededRandom;
+    use domain::execution::next_run::RandomDraw;
+
+    /// A platform that gives no random bytes.
+    struct NoRandomness;
+
+    impl Random for NoRandomness {
+        fn draw(&self) -> RandomDraw {
+            panic!("a bus draws no jitter")
+        }
+
+        fn token(&self) -> Result<[u8; domain::access::TOKEN_BYTES], RandomUnavailable> {
+            Err(RandomUnavailable("no entropy".to_owned()))
+        }
+    }
+
+    #[tokio::test]
+    async fn each_start_numbers_its_events_in_an_epoch_drawn_from_the_random_port() {
+        let bus = BroadcastEventBus::for_this_start(&SeededRandom::new(7))
+            .unwrap_or_else(|unavailable| panic!("a seeded draw: {unavailable:?}"));
+        let mut stream = bus.subscribe_from(None).await.stream;
+        bus.publish(UiEvent::MachineOnline {
+            machine: "demo".to_owned(),
+            at: "2026-11-09T10:00:00Z".to_owned(),
+        })
+        .await;
+        assert_eq!(
+            stream.next().await.map(|event| event.epoch),
+            Some("0700000000000000".repeat(domain::access::TOKEN_BYTES / 8)),
+            "the token's bytes, as lower-case hex digits"
+        );
+    }
+
+    #[test]
+    fn a_start_with_no_random_bytes_has_no_bus() {
+        assert_eq!(
+            BroadcastEventBus::for_this_start(&NoRandomness).err(),
+            Some(RandomUnavailable("no entropy".to_owned()))
+        );
+    }
 
     #[tokio::test]
     async fn a_reconnect_replays_events_that_follow_its_last_sequence() {
