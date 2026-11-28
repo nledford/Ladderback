@@ -34,6 +34,11 @@ const PINNED: &[(i64, &str, &str)] = &[
     ),
     (
         4,
+        "plans last success",
+        "a114c36e9d9ec26a848c79a7f8408b86d38a17fab23251577f011c2eeaf11e7a9db9f742985aa4605b6cb72f8fcf3b5c",
+    ),
+    (
+        5,
         "machine version",
         "965335406e6609e8b66526ba3b4ff629bbc6b45123861f869277a9e8b160b3a565246e6b5b39f15472504f9a4883380c",
     ),

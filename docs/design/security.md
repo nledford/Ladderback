@@ -13,6 +13,8 @@ What this section defends against instead:
 
 I4 is unchanged, for reasons that reach beyond the person's own user: argv is visible to other users; environments are handed to hooks and the programs they start; logs, templates, sync messages and the UI leave the person's control. The rules that keep secrets out of the data folder stand too (repository passwords in the keyring, the generated password of decision 89 only in the daemon's memory), because the data folder can be copied, synced or backed up off the machine; they aren't a defense against the person's own programs. The Justfile's recipes are development tools for contributors who know the risks, so they may read the daemon's local state directly (#699).
 
+**The default deployment** (§16, decision 182) is a person's own servers and computers on their own local network, with no access from the internet. A review rates each finding by what it reaches there first; one that needs the daemon reachable from the internet, or one of the person's machines already compromised, is low unless it reaches further. The local network itself isn't trusted: its other devices are among the machines listed above, and access from the internet through a reverse proxy or a tunnel stays supported under this section's rules.
+
 ### 10.1 Web UI
 
 This section decides who may use the web UI and the API, what every request is checked for, and what the daemon says and refuses when it listens beyond the machine.

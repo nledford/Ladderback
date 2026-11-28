@@ -1,0 +1,867 @@
+use super::*;
+
+impl RunMaintenance {
+    /// Whether a manual check reads every pack's data. It doesn't: a check a
+    /// person starts reads the repository's structure only.
+    const CHECK_READS_DATA: bool = false;
+
+    /// Decides what the run does, from reads alone: the configuration, the
+    /// repository's ID and, for a forget, an adoption or a prune, its
+    /// snapshots, which also tell the other hosts a run warns of (§7.3).
+    /// Nothing is stored, no I7 slot is taken and no engine job is left
+    /// running, so a caller that is dropped here, because the client that
+    /// asked went away, has left nothing behind. Every refusal that doesn't
+    /// need the slot (an unknown repository, one this agent doesn't maintain,
+    /// a policy that keeps nothing, an adoption that matches no group, a
+    /// listing that failed) is made here, before the log is touched, and each
+    /// read gives up after [`READ_TIMEOUT`].
+    pub async fn assess(
+        &self,
+        op: OperationId,
+        alias: &RepositoryAlias,
+        kind: MaintenanceKind,
+    ) -> Result<MaintenanceAssessment, MaintenanceError> {
+        self.assess_with(op, alias, kind, None).await
+    }
+
+    /// [`assess`](Self::assess) for a run a person reviewed: refused with
+    /// [`MaintenanceError::SelectionChanged`], before the slot is taken, when
+    /// what the run would act on is not what `selection` names. Nothing is
+    /// removed or rewritten then. A prune and a check select nothing, so a
+    /// selection holds them to nothing.
+    pub async fn assess_previewed(
+        &self,
+        op: OperationId,
+        alias: &RepositoryAlias,
+        kind: MaintenanceKind,
+        selection: &SelectionToken,
+    ) -> Result<MaintenanceAssessment, MaintenanceError> {
+        self.assess_with(op, alias, kind, Some(selection)).await
+    }
+
+    async fn assess_with(
+        &self,
+        op: OperationId,
+        alias: &RepositoryAlias,
+        kind: MaintenanceKind,
+        held: Option<&SelectionToken>,
+    ) -> Result<MaintenanceAssessment, MaintenanceError> {
+        self.machine_maintains(&kind)?;
+        // Only reads run before the slot is taken, and none before this
+        // agent is found to maintain the repository.
+        let config = self.maintained(alias).await?;
+        let (access, secret_warnings) = self.identified(op, &config, alias).await?;
+        self.leased(alias, access.id.as_ref()).await?;
+        if matches!(kind, MaintenanceKind::Prune) {
+            self.unheld(alias, access.id.as_ref()).await?;
+        }
+
+        let (other_hosts, partition, job) = match kind {
+            MaintenanceKind::Forget => {
+                let (partition, forget) = self.forget_of(op, &config, alias, &access).await?;
+                held_to(held, || forget.selection())?;
+                (
+                    // The forget's own listing tells the hosts.
+                    self.other_hosts_in(&config, alias, &partition).await,
+                    Some(partition),
+                    Job::Forget(ForgetJob {
+                        repository: access,
+                        ids: forget.removal(),
+                    }),
+                )
+            }
+            MaintenanceKind::Adopt(adoption) => {
+                let (partition, snapshots) = self
+                    .adoption_of(op, &config, alias, &access, &adoption)
+                    .await?;
+                let adopt = AdoptPreview {
+                    into: adoption.into.clone(),
+                    snapshots,
+                };
+                held_to(held, || adopt.selection())?;
+                let ids = adopt
+                    .snapshots
+                    .iter()
+                    .map(|snapshot| snapshot.id.clone())
+                    .collect();
+                let tags = PlanTags::new(adoption.into, self.agent);
+                (
+                    self.other_hosts_in(&config, alias, &partition).await,
+                    Some(partition),
+                    Job::Rewrite(RewriteJob {
+                        repository: access,
+                        ids,
+                        tags,
+                    }),
+                )
+            }
+            MaintenanceKind::Prune => (
+                self.listed_other_hosts(op, &config, alias, &access).await?,
+                None,
+                Job::Prune(PruneJob {
+                    repository: access,
+                    keep_delete: default_keep_delete(),
+                }),
+            ),
+            MaintenanceKind::Check => (
+                // A check only reads, so it lists nothing and warns of nothing.
+                OtherHosts::default(),
+                None,
+                Job::Check(CheckJob {
+                    repository: access,
+                    read_data: Self::CHECK_READS_DATA,
+                }),
+            ),
+        };
+
+        Ok(MaintenanceAssessment {
+            operation: op,
+            alias: alias.clone(),
+            job,
+            partition,
+            other_hosts,
+            secret_warnings,
+        })
+    }
+
+    /// What `kind` would do, decided from a read of the repository and told
+    /// before anything runs: a read like a snapshot listing, so it takes no
+    /// I7 slot and writes nothing to the operation log. A forget and an
+    /// adoption return the snapshots they would act on and a selection a
+    /// later [`assess_previewed`](Self::assess_previewed) can be held to.
+    /// The decision is the one [`assess`](Self::assess) makes, so what a
+    /// person reviews is what a run acts on.
+    pub async fn preview(
+        &self,
+        op: OperationId,
+        alias: &RepositoryAlias,
+        kind: &MaintenanceKind,
+    ) -> Result<Previewed, MaintenanceError> {
+        self.machine_maintains(kind)?;
+        let (preview, other_hosts) = match kind {
+            MaintenanceKind::Check => {
+                // A check needs nothing of the repository to say what it
+                // does, only that this agent maintains it. It only reads, so
+                // it lists nothing and warns of nothing.
+                self.maintained(alias).await?;
+                Ok::<_, MaintenanceError>((
+                    MaintenancePreview::Check(CheckPreview {
+                        read_data: Self::CHECK_READS_DATA,
+                    }),
+                    OtherHosts::default(),
+                ))
+            }
+            MaintenanceKind::Forget => {
+                let config = self.maintained(alias).await?;
+                let access = self.open(&config, alias).await?;
+                let (partition, forget) = self.forget_of(op, &config, alias, &access).await?;
+                Ok((
+                    MaintenancePreview::Forget(forget),
+                    self.other_hosts_in(&config, alias, &partition).await,
+                ))
+            }
+            MaintenanceKind::Adopt(adoption) => {
+                let config = self.maintained(alias).await?;
+                let access = self.open(&config, alias).await?;
+                let (partition, snapshots) = self
+                    .adoption_of(op, &config, alias, &access, adoption)
+                    .await?;
+                Ok((
+                    MaintenancePreview::Adopt(AdoptPreview {
+                        into: adoption.into.clone(),
+                        snapshots,
+                    }),
+                    self.other_hosts_in(&config, alias, &partition).await,
+                ))
+            }
+            MaintenanceKind::Prune => {
+                // Opened as the prune opens it, so through the cache.
+                let config = self.maintained(alias).await?;
+                let (access, _) = self.identified(op, &config, alias).await?;
+                let other_hosts = self.listed_other_hosts(op, &config, alias, &access).await?;
+                let keep_delete = default_keep_delete();
+                let job = Job::PrunePlan(PruneJob {
+                    repository: access,
+                    keep_delete,
+                });
+                let EngineResult::PrunePlan(plan) =
+                    run_read(self.engine.as_ref(), self.clock.as_ref(), op, job).await?
+                else {
+                    return Err(MaintenanceError::Failed(FailureReason::EngineExited {
+                        exit_code: None,
+                    }));
+                };
+                Ok((
+                    MaintenancePreview::Prune(PrunePreview {
+                        packs_marked: plan.packs_marked,
+                        packs_deleted: plan.packs_deleted,
+                        packs_recovered: plan.packs_recovered,
+                        bytes_deleted: plan.bytes_deleted,
+                        keep_delete,
+                    }),
+                    other_hosts,
+                ))
+            }
+        }?;
+        Ok(Previewed {
+            preview,
+            other_hosts,
+        })
+    }
+
+    /// What a forget would do to the repository `alias` under the
+    /// configuration `before` and under `after`, from one listing of it, as
+    /// a proposal's forget preview tells it (§16, decision 89, point 8). A
+    /// side under which this agent doesn't maintain the repository forgets
+    /// nothing and isn't evaluated; with neither, the repository isn't
+    /// read. A side whose forget a policy keeping nothing would refuse is
+    /// told as such, beside the other side. A read like
+    /// [`preview`](Self::preview): no I7 slot, nothing in the operation
+    /// log, nothing removed. Its listing holds one of `turns`, the daemon's
+    /// turns to list a repository (#710).
+    pub async fn compare_forget(
+        &self,
+        op: OperationId,
+        before: &AgentConfig,
+        after: &AgentConfig,
+        alias: &RepositoryAlias,
+        turns: &ReadTurns,
+    ) -> Result<ForgetComparison, MaintenanceError> {
+        let maintains = |config: &AgentConfig| {
+            config
+                .repository(alias)
+                .is_some_and(|entry| Ownership::owned_here(entry.maintenance))
+        };
+        let before_plans = maintains(before).then(|| plans_of(before, alias));
+        let after_plans = maintains(after).then(|| plans_of(after, alias));
+        // The repository is opened as the configuration a forget would
+        // then run under holds it.
+        let config = match (&before_plans, &after_plans) {
+            (None, None) => {
+                return Ok(ForgetComparison {
+                    before: ForgetSide::NotMaintained,
+                    after: ForgetSide::NotMaintained,
+                });
+            }
+            (_, Some(_)) => after,
+            (Some(_), None) => before,
+        };
+        // A copied data folder's forget would take the other computer's
+        // snapshots for its own: told as its forget preview is (decision
+        // 144), before the repository is opened.
+        self.machine_maintains(&MaintenanceKind::Forget)?;
+        let access = self.open(config, alias).await?;
+        // The listing holds one of the daemon's turns to list, as the
+        // snapshot list's does (#710): the wait counts against the read
+        // timeout, and a turn that comes once the time is up starts no
+        // worker. The turn ends with the listing; the retention reads after
+        // it run in the daemon, not in a worker reading the whole index.
+        let deadline = self.clock.now() + READ_TIMEOUT;
+        let listing = async {
+            let _turn = turns.turn().await;
+            if self.clock.now() >= deadline {
+                return Err(MaintenanceError::TimedOut);
+            }
+            self.listed(op, access.clone()).await
+        };
+        let give_up = self.clock.sleep_until(deadline);
+        // The listing first: one that is ready is never lost to a timer. Its
+        // snapshots are partitioned for each side's plans, then dropped
+        // before the retention reads.
+        let snapshots = select_biased! {
+            listed = pin!(listing.fuse()) => listed?,
+            () = pin!(give_up.fuse()) => return Err(MaintenanceError::TimedOut),
+        };
+        let partitioned = |plans: Vec<ManagedPlan>| {
+            let partition = ForgetSelection::partition(&snapshots, &self.agent, &plans);
+            (plans, partition)
+        };
+        let before_side = before_plans.map(partitioned);
+        let after_side = after_plans.map(partitioned);
+        drop(snapshots);
+        let mut opened = None;
+        let mut side = async |plans_side: Option<(Vec<ManagedPlan>, Partition)>| {
+            let Some((plans, partition)) = plans_side else {
+                return Ok(ForgetSide::NotMaintained);
+            };
+            // A policy keeping nothing refuses that side's forget, which
+            // then removes nothing; the other side is still told.
+            match self
+                .forget_over(op, &access, &mut opened, &plans, &partition)
+                .await
+            {
+                Ok(preview) => Ok(ForgetSide::Forgets(preview)),
+                Err(MaintenanceError::KeepsNothing { plan }) => {
+                    Ok(ForgetSide::KeepsNothing { plan })
+                }
+                Err(error) => Err(error),
+            }
+        };
+        let before = side(before_side).await?;
+        let after = side(after_side).await?;
+        Ok(ForgetComparison { before, after })
+    }
+
+    /// The repository's snapshots grouped by who owns them (§7.3), as a
+    /// read: every plan of this agent on the repository, the history no plan
+    /// of this agent owns, and for each group of it the plans that could
+    /// take it. A read, so it is answered whoever maintains the repository.
+    pub async fn groups(
+        &self,
+        op: OperationId,
+        alias: &RepositoryAlias,
+    ) -> Result<RepositoryGroups, MaintenanceError> {
+        let config = self.load().await?;
+        let access = self.open(&config, alias).await?;
+        let managed = plans_of(&config, alias);
+        let partition = self.partitioned(op, access, &managed).await?;
+        let plans = repository_plans(&config, alias);
+        // Only an unmanaged group is matched by a plan's sources, so only
+        // then does the engine's own spelling of them need asking. A plan
+        // whose sources can't be read claims nothing.
+        let normalized: Vec<Plan> = if partition.unmanaged.is_empty() {
+            Vec::new()
+        } else {
+            self.normalized(&plans)
+                .await
+                .into_iter()
+                .filter_map(|(_, result)| result.ok())
+                .collect()
+        };
+        let other_hosts = self.other_hosts_in(&config, alias, &partition).await;
+        // Which plan takes orphaned history is the person's choice, so every
+        // plan of the repository is offered, to a group an adoption can name:
+        // it names both tags, so a group missing one can't be adopted.
+        let every_plan: Vec<PlanId> = plans.iter().map(|plan| plan.id.clone()).collect();
+        let mut owned = partition.managed;
+        let claimants = AdoptSelection::claimants(
+            &partition.unmanaged,
+            config.agent(),
+            &self.hostname,
+            &normalized,
+        );
+        Ok(RepositoryGroups {
+            plans: managed
+                .iter()
+                .map(|plan| PlanHistory {
+                    plan: plan.plan.clone(),
+                    snapshots: owned
+                        .iter()
+                        .position(|group| group.plan == plan.plan)
+                        .map_or_default(|at| owned.swap_remove(at).snapshots),
+                })
+                .collect(),
+            orphaned: partition
+                .orphaned
+                .into_iter()
+                .map(|group| OrphanedHistory {
+                    adopt_into: if group.agent.is_some() && group.plan.is_some() {
+                        every_plan.clone()
+                    } else {
+                        Vec::new()
+                    },
+                    group,
+                })
+                .collect(),
+            unmanaged: partition
+                .unmanaged
+                .into_iter()
+                .zip(claimants)
+                .map(|(group, adopt_into)| UnmanagedHistory { group, adopt_into })
+                .collect(),
+            other_hosts,
+        })
+    }
+
+    /// The configuration, as it is now.
+    pub(super) async fn load(&self) -> Result<AgentConfig, MaintenanceError> {
+        self.config
+            .load()
+            .await
+            .map_err(|error| MaintenanceError::Unavailable(Box::new(error)))
+    }
+
+    /// The configuration, once it shows that this agent maintains the
+    /// repository `alias` (I1, §7.3): refused with
+    /// [`MaintenanceError::NotOwner`] otherwise, before anything else is
+    /// asked of the repository.
+    pub(super) async fn maintained(
+        &self,
+        alias: &RepositoryAlias,
+    ) -> Result<AgentConfig, SlotRefused> {
+        let config = self
+            .config
+            .load()
+            .await
+            .map_err(|error| SlotRefused::Unavailable(Box::new(error)))?;
+        let repository = config
+            .repository(alias)
+            .ok_or(SlotRefused::UnknownRepository)?;
+        if !Ownership::owned_here(repository.maintenance) {
+            return Err(SlotRefused::NotOwner);
+        }
+        Ok(config)
+    }
+
+    /// The access to the repository `alias` names in `config`. The access
+    /// names the repository ID the configuration recorded for it, when it
+    /// recorded one, so the engine opens that repository or none (§7.3),
+    /// and the entry it was made from, so the ID it opens is recorded in an
+    /// entry that records none (§6.1, decision 57).
+    async fn open(
+        &self,
+        config: &AgentConfig,
+        alias: &RepositoryAlias,
+    ) -> Result<RepositoryAccess, MaintenanceError> {
+        Ok(self.resolved(config, alias).await?.access)
+    }
+
+    /// As [`open`](Self::open), with what reading the secrets told.
+    async fn resolved(
+        &self,
+        config: &AgentConfig,
+        alias: &RepositoryAlias,
+    ) -> Result<ResolvedRepository, MaintenanceError> {
+        let repository = config
+            .repository(alias)
+            .ok_or(MaintenanceError::UnknownRepository)?;
+        self.resolve
+            .resolve_saved(alias, repository)
+            .await
+            .map_err(MaintenanceError::Resolve)
+    }
+
+    /// As [`open`](Self::open), with the access naming the repository's ID,
+    /// as a run opens it: the ID names the repository in the log, which is
+    /// what I7 holds it by, and the engine gives a job the repository's
+    /// cache by it. A read reports it. Comes with what reading the secrets
+    /// told, which a run carries (#386).
+    async fn identified(
+        &self,
+        op: OperationId,
+        config: &AgentConfig,
+        alias: &RepositoryAlias,
+    ) -> Result<(RepositoryAccess, Vec<Warning>), MaintenanceError> {
+        let ResolvedRepository {
+            mut access,
+            warnings,
+        } = self.resolved(config, alias).await?;
+        let id = identify(
+            self.engine.as_ref(),
+            self.clock.as_ref(),
+            op,
+            access.clone(),
+        )
+        .await?;
+        access.id = Some(id);
+        Ok((
+            access,
+            warnings.iter().map(SecretWarning::warning).collect(),
+        ))
+    }
+
+    /// Refuses a run on `repository`, the one the configuration's `alias`
+    /// opened, while this machine is paired with a hub and holds no live
+    /// lease on it, and logs why (I1, §7.3). Otherwise it answers the
+    /// lease's epoch, `None` when the machine isn't paired.
+    pub(super) async fn leased(
+        &self,
+        alias: &RepositoryAlias,
+        repository: Option<&RepositoryId>,
+    ) -> Result<Option<LeaseEpoch>, SlotRefused> {
+        let Some(leases) = &self.leases else {
+            return Ok(None);
+        };
+        leases.permits(repository).await.map_err(|why| {
+            log::warn!(
+                "maintenance of {} refused (maintenance-no-lease): this machine is paired \
+                 with a hub and {}",
+                alias.as_str(),
+                no_lease_because(&why)
+            );
+            SlotRefused::NoLease(why)
+        })
+    }
+
+    /// Refuses a prune of `repository` the hub holds, as another machine
+    /// may be backing up to it (§7.3, layer 2; §16, decision 166): checked
+    /// at the start only, as a backup that starts later reads the index the
+    /// prune left. A machine that isn't paired is never held. A refusal is
+    /// logged.
+    pub(super) async fn unheld(
+        &self,
+        alias: &RepositoryAlias,
+        repository: Option<&RepositoryId>,
+    ) -> Result<(), SlotRefused> {
+        let Some(leases) = &self.leases else {
+            return Ok(());
+        };
+        if leases.prune_held(repository).await {
+            log::warn!(
+                "prune of {} refused (maintenance-prune-held): this machine is paired with a \
+                 hub, and another machine may be backing up to the repository",
+                alias.as_str()
+            );
+            return Err(SlotRefused::PruneHeld);
+        }
+        Ok(())
+    }
+
+    /// Whether a prune that has come to its first delete may delete: while
+    /// this machine may still maintain `repository` under `started`, the
+    /// lease the run started under, judged again now, never renewed (§7.3;
+    /// §16, decision 161). A lease granted again since, at a new epoch, may
+    /// have let another machine maintain the repository meanwhile, so it
+    /// refuses, as does a machine paired or unpaired since. A machine that
+    /// isn't paired, and wasn't, always may. A refusal is logged with why.
+    pub(super) async fn deletion(
+        &self,
+        operation: &Operation,
+        repository: Option<&RepositoryId>,
+        started: Option<LeaseEpoch>,
+    ) -> Deletion {
+        let Some(leases) = &self.leases else {
+            return Deletion::Permitted;
+        };
+        let why = match leases.permits(repository).await {
+            Ok(now) if now == started => return Deletion::Permitted,
+            Ok(now) => match (started, now) {
+                (Some(_), Some(_)) => {
+                    "holds a lease granted since the run started, not the one \
+                                       it started under"
+                }
+                (Some(_), None) => "was unpaired from its hub since the run started",
+                (None, _) => "was paired with a hub since the run started",
+            }
+            .to_owned(),
+            Err(why) => format!("is paired with a hub and {}", no_lease_because(&why)),
+        };
+        log::warn!(
+            "prune of {} deletes nothing (maintenance-lease-lapsed): this machine {why}",
+            operation
+                .repository_alias()
+                .map_or("the repository", RepositoryAlias::as_str),
+        );
+        Deletion::Refused
+    }
+
+    /// The repository's snapshots, from one listing.
+    async fn listed(
+        &self,
+        op: OperationId,
+        access: RepositoryAccess,
+    ) -> Result<Vec<Snapshot>, MaintenanceError> {
+        Ok(list(self.engine.as_ref(), self.clock.as_ref(), op, access)
+            .await?
+            .iter()
+            .map(selected)
+            .collect())
+    }
+
+    /// The repository's snapshots partitioned by who owns them, from one
+    /// listing. The listing and the copies the partition is made from are
+    /// dropped before this returns, so the long reads that follow (a plan's
+    /// retention) don't hold them.
+    async fn partitioned(
+        &self,
+        op: OperationId,
+        access: RepositoryAccess,
+        plans: &[ManagedPlan],
+    ) -> Result<Partition, MaintenanceError> {
+        let snapshots = self.listed(op, access).await?;
+        Ok(ForgetSelection::partition(&snapshots, &self.agent, plans))
+    }
+
+    /// What a forget would do to the repository, from one listing of it. A
+    /// preview and a run are both made from this value, so what a person
+    /// reviews is what a run removes (I6).
+    async fn forget_of(
+        &self,
+        op: OperationId,
+        config: &AgentConfig,
+        alias: &RepositoryAlias,
+        access: &RepositoryAccess,
+    ) -> Result<(Partition, ForgetPreview), MaintenanceError> {
+        let plans = plans_of(config, alias);
+        let partition = self.partitioned(op, access.clone(), &plans).await?;
+        let forget = self
+            .forget_over(op, access, &mut None, &plans, &partition)
+            .await?;
+        Ok((partition, forget))
+    }
+
+    /// What each of `plans`' policies would remove of its group in
+    /// `partition`. Retention opens the repository in process once, kept in
+    /// `opened` for the next evaluation.
+    async fn forget_over(
+        &self,
+        op: OperationId,
+        access: &RepositoryAccess,
+        opened: &mut Option<RepositoryAccess>,
+        plans: &[ManagedPlan],
+        partition: &Partition,
+    ) -> Result<ForgetPreview, MaintenanceError> {
+        let mut removals = Vec::new();
+        for plan in plans {
+            let Some(group) = partition
+                .managed
+                .iter()
+                .find(|group| group.plan == plan.plan)
+            else {
+                // A plan with no snapshots has nothing a policy could
+                // remove, so its policy refuses nothing.
+                continue;
+            };
+            // Checked per group, before anything is selected: a policy that
+            // would keep nothing removes the plan's whole history, which is
+            // the user's decision to make explicitly, not a rule's.
+            if plan.policy.keeps_nothing() {
+                return Err(MaintenanceError::KeepsNothing {
+                    plan: plan.plan.clone(),
+                });
+            }
+            // An empty policy keeps everything (§6.1), so the plan loses
+            // nothing. It is never evaluated: rustic's retention refuses a
+            // policy that sets no `keep-*` option.
+            if plan.policy.is_empty() {
+                continue;
+            }
+            let at = match opened.take() {
+                Some(at) => at,
+                None => self.in_process(op, access).await?,
+            };
+            let ids = within_read_timeout(
+                self.clock.as_ref(),
+                self.retention
+                    .removes(&at, &plan.policy, &group.snapshots)
+                    .map(|answer| answer.map_err(|error| retention_failed(error, &plan.plan))),
+            )
+            .await?;
+            *opened = Some(at);
+            removals.push((plan.plan.clone(), ids));
+        }
+        Ok(ForgetPreview::new(partition, removals))
+    }
+
+    /// The snapshots an adoption would rewrite, newest first, from one
+    /// listing of the repository.
+    async fn adoption_of(
+        &self,
+        op: OperationId,
+        config: &AgentConfig,
+        alias: &RepositoryAlias,
+        access: &RepositoryAccess,
+        adoption: &Adoption,
+    ) -> Result<(Partition, Vec<Snapshot>), MaintenanceError> {
+        // Only a plan of this repository can take history: a plan of another
+        // repository, or none at all, would leave the rewritten snapshots
+        // orphaned again.
+        let plans = repository_plans(config, alias);
+        if !plans.iter().any(|plan| plan.id == adoption.into) {
+            return Err(MaintenanceError::UnknownPlan {
+                plan: adoption.into.clone(),
+            });
+        }
+        let managed = plans_of(config, alias);
+        let partition = self.partitioned(op, access.clone(), &managed).await?;
+        let group = match &adoption.from {
+            AdoptionSource::Orphaned { agent, plan } => {
+                AdoptSelection::orphaned(&partition, agent, plan)
+                    .ok_or(MaintenanceError::AdoptionNoMatch)?
+                    .snapshots
+                    .clone()
+            }
+            AdoptionSource::Unmanaged => {
+                let mut normalized = Vec::new();
+                for (id, result) in self.normalized(&plans).await {
+                    match result {
+                        Ok(plan) => normalized.push(plan),
+                        // Only the destination has to be readable: a plan
+                        // whose sources can't be read matches nothing.
+                        Err(error) if id == adoption.into => return Err(sources_failed(error)),
+                        Err(_) => {}
+                    }
+                }
+                let into = normalized
+                    .iter()
+                    .find(|plan| plan.id == adoption.into)
+                    .ok_or(MaintenanceError::UnknownPlan {
+                        plan: adoption.into.clone(),
+                    })?;
+                AdoptSelection::unmanaged(
+                    &partition,
+                    config.agent(),
+                    &self.hostname,
+                    into,
+                    &normalized,
+                )
+                .map_err(|refusal| match refusal {
+                    AdoptionRefusal::NoMatch => MaintenanceError::AdoptionNoMatch,
+                    AdoptionRefusal::Ambiguous { plans } => {
+                        MaintenanceError::AdoptionAmbiguous { plans }
+                    }
+                })?
+                .snapshots
+                .clone()
+            }
+        };
+        Ok((partition, group))
+    }
+
+    /// Each of `plans` with its sources as the engine records them, so
+    /// matching an unmanaged group compares like with like: rustic resolves
+    /// symlinks when it records a snapshot's paths. A plan whose sources
+    /// can't be read (a drive that is not mounted, a folder renamed) fails
+    /// alone, and the others are unaffected.
+    async fn normalized(&self, plans: &[Plan]) -> Vec<(PlanId, Result<Plan, SourcesError>)> {
+        futures::future::join_all(plans.iter().map(|plan| async {
+            let normalized = self
+                .sources
+                .normalized(&plan.sources)
+                .await
+                .map(|sources| Plan {
+                    sources,
+                    ..plan.clone()
+                });
+            (plan.id.clone(), normalized)
+        }))
+        .await
+    }
+
+    /// Whether this machine, paired with a hub, holds no live lease on the
+    /// repository `alias`, so it forgets and prunes nothing there and warns
+    /// of no other host (#1671): never for a machine that isn't paired.
+    async fn unleased(&self, config: &AgentConfig, alias: &RepositoryAlias) -> bool {
+        let id = config.repository(alias).and_then(|entry| entry.id.as_ref());
+        match &self.leases {
+            Some(leases) => leases.permits(id).await.is_err(),
+            None => false,
+        }
+    }
+
+    /// The other hosts of the repository `alias` among the snapshots one
+    /// listing of it was partitioned from (§7.3); none on a paired machine
+    /// that holds no lease on it.
+    async fn other_hosts_in(
+        &self,
+        config: &AgentConfig,
+        alias: &RepositoryAlias,
+        partition: &Partition,
+    ) -> OtherHosts {
+        if self.unleased(config, alias).await {
+            return OtherHosts::default();
+        }
+        let snapshots = partition
+            .managed
+            .iter()
+            .flat_map(|group| &group.snapshots)
+            .chain(partition.orphaned.iter().flat_map(|group| &group.snapshots))
+            .chain(
+                partition
+                    .unmanaged
+                    .iter()
+                    .flat_map(|group| &group.snapshots),
+            );
+        OtherHosts::of(
+            config,
+            alias,
+            &self.agent,
+            &self.hostname,
+            self.clock.now(),
+            snapshots,
+        )
+    }
+
+    /// The other hosts of the repository `alias`, for a run that lists
+    /// nothing of its own (a prune): a listing of it. Only a repository this
+    /// agent maintains gets this far. A paired machine that holds no lease
+    /// on it lists nothing and warns of no other host.
+    async fn listed_other_hosts(
+        &self,
+        op: OperationId,
+        config: &AgentConfig,
+        alias: &RepositoryAlias,
+        access: &RepositoryAccess,
+    ) -> Result<OtherHosts, MaintenanceError> {
+        if self.unleased(config, alias).await {
+            return Ok(OtherHosts::default());
+        }
+        let snapshots: Vec<Snapshot> = list(
+            self.engine.as_ref(),
+            self.clock.as_ref(),
+            op,
+            access.clone(),
+        )
+        .await?
+        .iter()
+        .map(selected)
+        .collect();
+        Ok(OtherHosts::of(
+            config,
+            alias,
+            &self.agent,
+            &self.hostname,
+            self.clock.now(),
+            &snapshots,
+        ))
+    }
+}
+
+/// The plans of `config` that back up the repository `alias`, with their
+/// retention policies: what a forget run on that repository manages.
+fn plans_of(config: &AgentConfig, alias: &RepositoryAlias) -> Vec<ManagedPlan> {
+    config
+        .plans()
+        .iter()
+        .filter(|plan| plan.repository == *alias)
+        .map(|plan| ManagedPlan {
+            plan: plan.id.clone(),
+            policy: plan.retention.clone(),
+        })
+        .collect()
+}
+
+/// The plans of `config` that back up the repository `alias`.
+fn repository_plans(config: &AgentConfig, alias: &RepositoryAlias) -> Vec<Plan> {
+    config
+        .plans()
+        .iter()
+        .filter(|plan| plan.repository == *alias)
+        .cloned()
+        .collect()
+}
+
+/// Refuses a run that is held to a selection other than the one it would
+/// now act on: the repository changed after the person reviewed it. `now`
+/// is only worked out when the run is held to one: it reads every snapshot
+/// of the selection.
+fn held_to(
+    held: Option<&SelectionToken>,
+    now: impl FnOnce() -> SelectionToken,
+) -> Result<(), MaintenanceError> {
+    match held {
+        Some(held) if *held != now() => Err(MaintenanceError::SelectionChanged),
+        _ => Ok(()),
+    }
+}
+
+/// One snapshot of a listing, as the selection reads it.
+fn selected(summary: &SnapshotSummary) -> Snapshot {
+    Snapshot {
+        id: summary.id.clone(),
+        time: summary.time,
+        offset: summary.offset,
+        hostname: summary.hostname.clone(),
+        label: summary.label.clone(),
+        tags: summary.tags.clone(),
+        paths: summary.paths.clone(),
+    }
+}
+
+#[cfg(test)]
+#[cfg(feature = "fakes")]
+mod config_tests;
+
+#[cfg(test)]
+#[cfg(feature = "fakes")]
+mod secret_tests;

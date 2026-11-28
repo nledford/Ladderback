@@ -1,0 +1,381 @@
+use super::*;
+
+/// The `keep-delete` a manual prune uses when nothing else says: six days,
+/// just under the weekly interval a prune is expected to run on (§7.3).
+#[expect(
+    clippy::expect_used,
+    reason = "six days is always at least rustic's own 23-hour minimum"
+)]
+pub fn default_keep_delete() -> KeepDelete {
+    KeepDelete::new(SignedDuration::from_hours(24 * 6))
+        .expect("six days is never shorter than rustic's own minimum")
+}
+
+/// How long `assess` waits for each of its reads (the repository's ID, its
+/// snapshot list, each plan's retention) before it gives up. A repository
+/// that never answers would otherwise hold the caller's request open for ever.
+pub const READ_TIMEOUT: SignedDuration = SignedDuration::from_mins(10);
+
+/// Which maintenance operation to run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MaintenanceKind {
+    Forget,
+    /// Rewrites one foreign group with the tags of `into`, the plan it
+    /// becomes history of (§7.3, step 3).
+    Adopt(Adoption),
+    Prune,
+    Check,
+}
+
+/// One adoption: the group to rewrite, and the plan it becomes history of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Adoption {
+    pub from: AdoptionSource,
+    pub into: PlanId,
+}
+
+/// The group an adoption rewrites.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AdoptionSource {
+    /// The orphaned group these two tags name: another agent's plan, or a
+    /// plan this configuration no longer has.
+    Orphaned {
+        /// The `ladderback-machine:` tag's text.
+        agent: String,
+        /// The `ladderback-plan:` tag's text.
+        plan: String,
+    },
+    /// The unmanaged group whose host, label and paths equal the destination
+    /// plan's host, label and sources.
+    Unmanaged,
+}
+
+/// Why a maintenance run was refused before it started. A typed code, never
+/// a sentence (§8.4).
+#[derive(Debug, PartialEq)]
+pub enum MaintenanceError {
+    /// The configuration holds no repository under the alias asked for.
+    UnknownRepository,
+    /// This agent doesn't maintain the repository: its entry doesn't ask for
+    /// `local` (I1, §7.3). Refused before the engine is asked anything.
+    NotOwner,
+    /// This machine is paired with a hub and holds no live lease on the
+    /// repository from it (I1, §7.3): it never heard a grant, its hub
+    /// granted the lease to no one or another agent, or the lease ran out
+    /// on the hub's time. Refused before anything is stored.
+    NoLease(NoLease),
+    /// The hub holds the prune: this machine is paired with it, and another
+    /// machine may be backing up to the repository, or this machine hasn't
+    /// heard from its hub in the last 90 seconds (§7.3, layer 2; §16,
+    /// decision 166). Refused before anything is stored.
+    PruneHeld,
+    /// The configuration couldn't be read or used: the store's own report,
+    /// which says where a mistake is and never holds a value of the file,
+    /// so a route refuses it as a save of it is refused (#347).
+    Unavailable(Box<ConfigError>),
+    Resolve(ResolveError),
+    /// The repository couldn't be opened to learn its ID or list its
+    /// snapshots. `detail` is the engine's own message.
+    Engine {
+        detail: String,
+    },
+    /// The listing or the identify failed.
+    Failed(FailureReason),
+    /// A read of the repository (its ID, its snapshot list) was not answered
+    /// within [`READ_TIMEOUT`]. Nothing was stored and the engine was
+    /// stopped.
+    TimedOut,
+    /// A plan's policy is set and would keep nothing: the run is refused
+    /// before anything is removed, and the plan is named.
+    KeepsNothing {
+        plan: PlanId,
+    },
+    /// The configuration holds no plan to adopt into, under the repository
+    /// asked about. The argument `plan` names it.
+    UnknownPlan {
+        plan: PlanId,
+    },
+    /// The group an adoption named matches no plan of this agent: nothing
+    /// was written.
+    AdoptionNoMatch,
+    /// More than one plan matches the group an adoption named. The plans
+    /// are named; which one the history belongs to is the owner's decision.
+    AdoptionAmbiguous {
+        plans: Vec<PlanId>,
+    },
+    /// Another maintenance operation, `running`, already holds the
+    /// repository (I7): nothing ran and nothing was stored.
+    Busy {
+        running: OperationId,
+    },
+    /// The operation log couldn't be written.
+    Store(StoreError),
+    /// A run was asked to act on the snapshots a preview named, and what it
+    /// would act on now is not that: the repository changed in between.
+    /// Nothing was removed or rewritten; preview again.
+    SelectionChanged,
+    /// A plan's retention policy is not one the engine accepts, so what it
+    /// would remove can't be told: the run is refused before anything is
+    /// removed, and the plan is named.
+    InvalidRetention {
+        plan: PlanId,
+    },
+    /// The data folder was copied from another computer, or a new machine
+    /// ID was taken for the copy and is used from the next start: this
+    /// machine keeps backing up and runs no forget, prune or adoption, nor
+    /// previews one, lest it take another computer's snapshots for its own
+    /// (I1, I6). Refused before the repository is opened.
+    DataFolderCopied,
+    /// A restart that waits for the running operations holds the
+    /// maintenance queue, and starts no new run until the daemon is back
+    /// (decision 94; decision 75, point 8). Nothing was stored.
+    RestartPending,
+}
+
+/// Why a run couldn't take its repository's slot (I7), when it started or
+/// when its turn came: a start's own refusals, each told as the
+/// [`MaintenanceError`] of its name.
+#[derive(Debug)]
+pub(super) enum SlotRefused {
+    UnknownRepository,
+    NotOwner,
+    NoLease(NoLease),
+    PruneHeld,
+    Unavailable(Box<ConfigError>),
+    Busy { running: OperationId },
+    Store(StoreError),
+}
+
+impl From<SlotRefused> for MaintenanceError {
+    fn from(refused: SlotRefused) -> Self {
+        match refused {
+            SlotRefused::UnknownRepository => Self::UnknownRepository,
+            SlotRefused::NotOwner => Self::NotOwner,
+            SlotRefused::NoLease(why) => Self::NoLease(why),
+            SlotRefused::PruneHeld => Self::PruneHeld,
+            SlotRefused::Unavailable(error) => Self::Unavailable(error),
+            SlotRefused::Busy { running } => Self::Busy { running },
+            SlotRefused::Store(error) => Self::Store(error),
+        }
+    }
+}
+
+impl SlotRefused {
+    /// How a run that waited for its turn ends when this refused it the
+    /// slot (decision 75, point 8): failed with the refusal, as a start then
+    /// would have been refused, or with a configuration that can't be used.
+    /// A start the log itself refused is its error instead: the run stays
+    /// queued, and the next start ends it (decision 73).
+    pub(super) fn failure(self, alias: &RepositoryAlias) -> Result<FailureReason, StoreError> {
+        let alias = alias.clone();
+        let refusal = match self {
+            Self::UnknownRepository => TurnRefusal::RepositoryUnknown { alias },
+            Self::NotOwner => TurnRefusal::NotOwner { alias },
+            Self::NoLease(_) => TurnRefusal::NoLease { alias },
+            Self::PruneHeld => TurnRefusal::PruneHeld { alias },
+            Self::Busy { running } => TurnRefusal::Busy { running },
+            Self::Unavailable(_) => return Ok(FailureReason::ConfigUnusable),
+            Self::Store(error) => return Err(error),
+        };
+        Ok(FailureReason::TurnRefused(refusal))
+    }
+}
+
+/// A maintenance run with every decision made and its I7 slot held: the
+/// engine has not been started yet. `execute` runs it to its end.
+pub struct PreparedMaintenance {
+    pub(super) operation: Operation,
+    pub(super) job: Job,
+    /// What the forget selection found, for the run's own record; `None`
+    /// for prune and check.
+    pub(super) partition: Option<Partition>,
+    /// The epoch of the lease the run started under; `None` on a machine
+    /// that isn't paired. A prune deletes only under the same (§16,
+    /// decision 161).
+    pub(super) lease: Option<LeaseEpoch>,
+    /// The run's place in the maintenance queue, kept until `execute` ends,
+    /// however it ends, so the next run waits for this one (decision 75,
+    /// point 8); `None` for a run [`RunMaintenance::start`] started outside
+    /// the queue.
+    pub(super) place: Option<Place>,
+}
+
+impl PreparedMaintenance {
+    /// The operation as it stands: running, and holding its repository.
+    pub fn operation(&self) -> &Operation {
+        &self.operation
+    }
+
+    /// What the selection found in the repository, when the run is a forget.
+    pub fn partition(&self) -> Option<&Partition> {
+        self.partition.as_ref()
+    }
+}
+
+/// A maintenance run with every decision made and nothing held: no row in
+/// the log and no engine job left running. [`RunMaintenance::start`] takes
+/// its repository's I7 slot.
+pub struct MaintenanceAssessment {
+    pub(super) operation: OperationId,
+    /// The alias the run was asked under, which the log keeps with it.
+    pub(super) alias: RepositoryAlias,
+    pub(super) job: Job,
+    pub(super) partition: Option<Partition>,
+    pub(super) other_hosts: OtherHosts,
+    /// What reading the repository's secrets told (#386): the run carries
+    /// them from its start.
+    pub(super) secret_warnings: Vec<Warning>,
+}
+
+impl MaintenanceAssessment {
+    /// The other hosts the repository holds snapshots from, when it is
+    /// maintained here (§7.3): the run carries them as a warning. A check
+    /// only reads, so it has none.
+    pub fn other_hosts(&self) -> &OtherHosts {
+        &self.other_hosts
+    }
+}
+
+/// An assessed run with its place in the maintenance queue (decision 75,
+/// point 8): its turn came at once, or it waits for it, in the log as
+/// queued.
+pub enum Queued {
+    /// Its turn came at once: [`RunMaintenance::start_turn`] takes its
+    /// repository's slot, as [`RunMaintenance::start`] does.
+    Turn(TurnNow),
+    /// It waits for its turn, in the log as queued:
+    /// [`RunMaintenance::run_waiting`] runs it once its turn comes.
+    Waiting(WaitingMaintenance),
+}
+
+/// A run whose turn came as it took its place.
+pub struct TurnNow {
+    pub(super) assessment: MaintenanceAssessment,
+    pub(super) place: Place,
+}
+
+/// A run waiting for its turn, in the log as queued.
+pub struct WaitingMaintenance {
+    pub(super) assessment: MaintenanceAssessment,
+    /// Boxed, as a waiting run is otherwise much larger than one whose turn
+    /// came at once.
+    pub(super) operation: Box<Operation>,
+    pub(super) place: Place,
+}
+
+/// What a run would do, decided and not yet done (§7.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MaintenancePreview {
+    /// What each plan's policy lets go, and the history left alone.
+    Forget(ForgetPreview),
+    /// The snapshots an adoption would rewrite.
+    Adopt(AdoptPreview),
+    /// What a prune would do, from a dry run of the engine's own plan.
+    Prune(PrunePreview),
+    /// A check changes nothing.
+    Check(CheckPreview),
+}
+
+impl MaintenancePreview {
+    /// The selection a start must carry for the run to act on what this
+    /// preview showed: a forget's and an adoption's; none for a prune or a
+    /// check, which select nothing.
+    pub fn selection(&self) -> Option<SelectionToken> {
+        match self {
+            Self::Forget(forget) => Some(forget.selection()),
+            Self::Adopt(adopt) => Some(adopt.selection()),
+            Self::Prune(_) | Self::Check(_) => None,
+        }
+    }
+}
+
+/// A preview, and the other hosts the repository holds snapshots from when
+/// it is maintained here (§7.3), which the person reviewing the run is told
+/// of. A check only reads, so its preview names none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Previewed {
+    pub preview: MaintenancePreview,
+    pub other_hosts: OtherHosts,
+}
+
+/// The snapshots an adoption would rewrite with the tags of `into`, newest
+/// first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AdoptPreview {
+    pub into: PlanId,
+    pub snapshots: Vec<Snapshot>,
+}
+
+impl AdoptPreview {
+    /// The fingerprint of what the adoption rewrites and where it goes.
+    pub fn selection(&self) -> SelectionToken {
+        SelectionToken::of_adoption(
+            &self.into,
+            self.snapshots.iter().map(|snapshot| &snapshot.id),
+        )
+    }
+}
+
+/// What a prune would do, as the engine's own dry-run plan counts it. The
+/// plan is computed again when the prune runs, so these are estimates: the
+/// repository can change in between.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PrunePreview {
+    /// Packs the prune would mark for deletion: unused ones and ones to
+    /// repack.
+    pub packs_marked: u64,
+    /// Packs it would delete now: marked by an earlier prune and past
+    /// `keep_delete`.
+    pub packs_deleted: u64,
+    /// Packs an earlier prune marked that something uses again: this one
+    /// would mark them for recovery, or bring back the ones marked for
+    /// recovery at least `keep_delete` ago.
+    pub packs_recovered: u64,
+    /// The bytes the deletions would free.
+    pub bytes_deleted: u64,
+    /// How long a pack stays marked before a later prune deletes it (I2).
+    pub keep_delete: KeepDelete,
+}
+
+/// What a check would do: it reads, and changes nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CheckPreview {
+    /// Whether it reads every pack's data. A manual check reads the
+    /// repository's structure only.
+    pub read_data: bool,
+}
+
+/// One plan of this agent, and the snapshots it owns, newest first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlanHistory {
+    pub plan: PlanId,
+    pub snapshots: Vec<Snapshot>,
+}
+
+/// History carrying `ladderback-` tags no plan of this agent owns, and the
+/// plans of the repository that could take it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OrphanedHistory {
+    pub group: OrphanedGroup,
+    pub adopt_into: Vec<PlanId>,
+}
+
+/// Untagged history, and the plans whose host, label and sources equal its.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnmanagedHistory {
+    pub group: UnmanagedGroup,
+    pub adopt_into: Vec<PlanId>,
+}
+
+/// A repository's snapshots by who owns them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RepositoryGroups {
+    /// Every plan of this agent on the repository, in the configuration's
+    /// order, the ones with no snapshots too.
+    pub plans: Vec<PlanHistory>,
+    pub orphaned: Vec<OrphanedHistory>,
+    pub unmanaged: Vec<UnmanagedHistory>,
+    /// The hosts other than this one that the repository holds snapshots
+    /// from, when it is maintained here (§7.3).
+    pub other_hosts: OtherHosts,
+}
