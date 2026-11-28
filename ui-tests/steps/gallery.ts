@@ -647,7 +647,7 @@ const SNAPSHOTS: Record<string, string> = {
       - heading "demo-hub This hub" [level=3]
       - paragraph: Online now.
       - paragraph: Succeeded
-      - term: Last backup
+      - term: Last good backup
       - definition:
         - time: 11/9/26, 9:00:00 AM
       - term: Next run
@@ -666,7 +666,10 @@ const SNAPSHOTS: Record<string, string> = {
         - text: ⁨The last run of ⁨photos⁩ failed.⁩
       - paragraph: Last connected ⁨11/8/26, 6:30:00 PM⁩.
       - paragraph: Failed
-      - term: Last backup
+      - term: Last good backup
+      - definition:
+        - time: 11/5/26, 6:00:00 PM
+      - term: Last run
       - definition:
         - time: 11/8/26, 6:00:00 PM
       - term: Next run
@@ -681,7 +684,7 @@ const SNAPSHOTS: Record<string, string> = {
       - paragraph: Online now.
       - paragraph: Running
       - progressbar "Progress of the operation running on ⁨demo-desktop⁩": Backing up… 25%
-      - term: Last backup
+      - term: Last good backup
       - definition: None yet
       - term: Next run
       - definition: None planned

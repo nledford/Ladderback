@@ -474,12 +474,20 @@ fn card_fact_list(
             )
         },
     );
-    vec![
+    let last_run = facts.last_run.as_deref().map(|raw| {
+        let (words, time) = at(raw);
         CardFact {
-            term: t(msg::UI_MACHINE_CARD_LAST_BACKUP),
-            words: backup,
-            time: backup_at,
-        },
+            term: t(msg::UI_MACHINE_CARD_LAST_RUN),
+            words,
+            time,
+        }
+    });
+    let last_good = CardFact {
+        term: t(msg::UI_MACHINE_CARD_LAST_BACKUP),
+        words: backup,
+        time: backup_at,
+    };
+    let rest = [
         CardFact {
             term: t(msg::UI_MACHINE_CARD_NEXT_RUN),
             words: next,
@@ -490,7 +498,11 @@ fn card_fact_list(
             words: plans,
             time: None,
         },
-    ]
+    ];
+    std::iter::once(last_good)
+        .chain(last_run)
+        .chain(rest)
+        .collect()
 }
 
 /// The card of `first`, a machine as the page first showed it, kept as the

@@ -409,6 +409,11 @@ fn ended(status: &str) -> bool {
     !matches!(status, "queued" | "running")
 }
 
+/// Whether a run in `status` backed up: it succeeded, with warnings or not.
+fn good(status: &str) -> bool {
+    matches!(status, "succeeded" | "succeeded-with-warnings")
+}
+
 /// The last good backup of a machine with `listed` plans, the latest of
 /// their last successes and good last runs, and its `last` run that ended
 /// where that didn't succeed (#1726).
@@ -416,12 +421,22 @@ fn backups<'a>(
     listed: &'a [MachinePlanDto],
     last: Option<(&'a str, &'a str)>,
 ) -> (Option<&'a str>, Option<&'a str>) {
-    todo!("{listed:?} {last:?}")
+    let last_good = listed
+        .iter()
+        .flat_map(|plan| {
+            let run = plan.last_run.as_ref().filter(|run| good(&run.status));
+            [plan.last_success.as_deref(), run.map(|run| run.at.as_str())]
+        })
+        .flatten()
+        .max_by_key(|at| millis(at));
+    let last_run = last.filter(|(_, status)| !good(status)).map(|(at, _)| at);
+    (last_good, last_run)
 }
 
-/// What the card of `machine` tells at `now_ms`: its status, when its
-/// latest run that ended did, a plan's last success standing in for its
-/// last run while that waits or runs (#1693), its earliest next run, how
+/// What the card of `machine` tells at `now_ms`: its status, from its
+/// latest run that ended, a plan's last success standing in for its last
+/// run while that waits or runs (#1693), its last good backup and the run
+/// after it that didn't succeed (#1726), its earliest next run, how
 /// many plans it has, and why it needs attention, the first reason that
 /// holds (decision 175): offline past a planned run, a plan's last run
 /// failed, or a planned run past due while nothing runs. A run counts as
