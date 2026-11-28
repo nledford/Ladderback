@@ -415,19 +415,22 @@ fn good(status: &str) -> bool {
 }
 
 /// The last good backup of a machine with `listed` plans, the latest of
-/// their last successes and good last runs, and its `last` run that ended
-/// where that didn't succeed (#1726).
+/// their last successes, each a plan's good last run where it reports none,
+/// as a 0.6.0 machine doesn't; a later run that succeeded, such as an
+/// adopt, backed nothing up. And its `last` run that ended where that
+/// didn't succeed (#1726).
 fn backups<'a>(
     listed: &'a [MachinePlanDto],
     last: Option<(&'a str, &'a str)>,
 ) -> (Option<&'a str>, Option<&'a str>) {
     let last_good = listed
         .iter()
-        .flat_map(|plan| {
+        .filter_map(|plan| {
             let run = plan.last_run.as_ref().filter(|run| good(&run.status));
-            [plan.last_success.as_deref(), run.map(|run| run.at.as_str())]
+            plan.last_success
+                .as_deref()
+                .or(run.map(|run| run.at.as_str()))
         })
-        .flatten()
         .max_by_key(|at| millis(at));
     let last_run = last.filter(|(_, status)| !good(status)).map(|(at, _)| at);
     (last_good, last_run)
@@ -683,10 +686,10 @@ pub(crate) fn own_machine(
 }
 
 /// Each of the hub's own operations and its status, as its plans' status
-/// was last read for (decision 175). The card's status and last backup
-/// come from that status, so the page reads it on opening, and again each
-/// time an operation comes or its status changes; progress changes
-/// neither.
+/// was last read for (decision 175). The card's status and last good
+/// backup come from that status, so the page reads it on opening, and
+/// again each time an operation comes or its status changes; progress
+/// changes neither.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct OwnStory(Option<Vec<(String, String)>>);
 
