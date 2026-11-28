@@ -226,7 +226,7 @@ async fn what_the_schedule_did_not_start_or_was_owed_is_owed_nothing(store: &dyn
         )),
         "each ends, and no run is queued for any"
     );
-    assert_eq!(detail(store, 0x7bff).await, None);
+    assert_eq!(read(store, id(0x7bff)).await, None, "no run is owed");
 }
 
 /// The IDs of the queued operations recovery hands back, in its order.
@@ -331,6 +331,9 @@ async fn a_running_operation_ends_failed_and_keeps_all_else(store: &dyn Operatio
         },
         "nothing but its status changed"
     );
+    // The catch-up backup is owed a run (decision 183), which later cases
+    // mustn't find queued.
+    clear_queue(store).await;
 }
 
 async fn a_queued_operation_stays_queued_and_is_handed_back(store: &dyn OperationStore) {
@@ -483,10 +486,16 @@ async fn each_ended_operation_is_named_and_a_second_recovery_finds_nothing(
     )
     .await;
 
+    let found = recovered(store).await;
     assert_eq!(
-        recovered(store).await.map(|found| found.ended),
+        found.as_ref().map(|found| found.ended.clone()),
         Some(vec![id(0x7302), id(0x7303), id(0x7305), id(0x7306)]),
         "every running operation is ended, and only those, oldest first"
+    );
+    assert_eq!(
+        found.as_ref().map(|found| found.owed.clone()),
+        Some(vec![id(0x7302)]),
+        "only the scheduled backup of a plan is owed a run (decision 183)"
     );
     for n in [0x7302, 0x7303, 0x7305, 0x7306] {
         assert_eq!(
@@ -495,9 +504,18 @@ async fn each_ended_operation_is_named_and_a_second_recovery_finds_nothing(
             "operation {n:#x} ended failed"
         );
     }
+    let owed_run = found
+        .iter()
+        .flat_map(|found| &found.queued)
+        .filter(|record| record.trigger == Trigger::Owed)
+        .map(|record| record.id)
+        .collect::<Vec<_>>();
+    assert_eq!(owed_run.len(), 1, "the owed run is queued");
+    let mut still_queued = queued_ids(store).await.unwrap_or_default();
+    still_queued.retain(|queued| !owed_run.contains(queued));
     assert_eq!(
-        queued_ids(store).await,
-        Some(vec![id(0x7300), id(0x7301), id(0x7304)]),
+        still_queued,
+        vec![id(0x7300), id(0x7301), id(0x7304)],
         "the queued ones stay queued"
     );
 

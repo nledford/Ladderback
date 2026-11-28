@@ -94,8 +94,7 @@ impl NextRun {
     /// `backup.missed` (#415, decision 183); one that is caught up reports
     /// its own outcome.
     pub fn missed(schedule: &Schedule, planned: Timestamp, now: Timestamp) -> bool {
-        let _ = (schedule, planned, now);
-        todo!("#415")
+        planned <= now && !schedule.catch_up()
     }
 
     fn scheduled(moment: Timestamp, jitter: SignedDuration) -> Result<Self, NoNextRun> {

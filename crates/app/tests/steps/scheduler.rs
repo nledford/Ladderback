@@ -387,7 +387,7 @@ impl RecordingRuns {
                     trigger.clone(),
                     Target {
                         plan: Some(plan.clone()),
-                        repository: None,
+                        repository: Some(demo_repository_id()),
                     },
                     clock.now(),
                 )
@@ -722,10 +722,16 @@ fn alias() -> RepositoryAlias {
     RepositoryAlias::parse("nas").expect("an alias")
 }
 
+/// The ID of the demo repository, which each run of the fake backs up to,
+/// so a queued run of a plan on it is still the plan's (#1711).
+fn demo_repository_id() -> RepositoryId {
+    RepositoryId::parse(&"de".repeat(32)).expect("a repository ID")
+}
+
 fn demo_repository() -> RepositoryConfig {
     RepositoryConfig {
         locations: Default::default(),
-        id: None,
+        id: Some(demo_repository_id()),
         settings: RepositorySettings {
             repository: "/srv/demo-repo".to_owned(),
             repo_hot: None,

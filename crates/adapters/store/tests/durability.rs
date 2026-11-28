@@ -152,7 +152,7 @@ async fn reopening_does_not_apply_the_migrations_again() {
     let versions: Vec<i64> = first.iter().map(|row| row.0).collect();
     assert_eq!(
         versions,
-        [1, 2, 3, 4],
+        [1, 2, 3, 4, 6],
         "the baseline, then each after it: {first:?}"
     );
     assert!(
@@ -280,7 +280,7 @@ async fn a_0_6_0_log_holding_operations_takes_the_hub_commands_migration() {
         .into_iter()
         .map(|(version, ..)| version)
         .collect();
-    assert_eq!(versions, [1, 2, 3, 4]);
+    assert_eq!(versions, [1, 2, 3, 4, 6]);
     let trigger = async |n| {
         store
             .get(id(n))
@@ -290,4 +290,153 @@ async fn a_0_6_0_log_holding_operations_takes_the_hub_commands_migration() {
     };
     assert_eq!(trigger(0x60).await, Some(Trigger::Manual));
     assert_eq!(trigger(0x61).await, Some(Trigger::Hub { asked_by: None }));
+}
+
+/// Every row of `table`, each column through SQLite's `quote`, in rowid
+/// order: what a rebuild must keep, byte for byte.
+async fn dump(conn: &mut sqlx::SqliteConnection, table: &str) -> Vec<String> {
+    let columns: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
+        .bind(table)
+        .fetch_all(&mut *conn)
+        .await
+        .expect("the columns are read");
+    let quoted = columns
+        .iter()
+        .map(|column| format!("quote(\"{column}\")"))
+        .collect::<Vec<_>>()
+        .join(" || '|' || ");
+    // The table names are the test's own and the column names SQLite's.
+    let mut rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT {quoted} FROM {table} ORDER BY rowid"
+    )))
+    .fetch_all(&mut *conn)
+    .await
+    .expect("the rows are read");
+    rows.insert(0, columns.join(","));
+    rows
+}
+
+/// The indexes on `table`, by name and the statement that made each.
+async fn indexes(conn: &mut sqlx::SqliteConnection, table: &str) -> Vec<(String, Option<String>)> {
+    sqlx::query_as(
+        "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? ORDER BY name",
+    )
+    .bind(table)
+    .fetch_all(conn)
+    .await
+    .expect("the indexes are read")
+}
+
+/// A log holding operations of every shape, and the warnings that point at
+/// them, takes migration 0006, which rebuilds the operations table to allow
+/// the owed trigger (decision 183): every row of both tables reads back as it
+/// was, the indexes are the same, the warnings' foreign key still holds and
+/// still cascades, and an owed row is now allowed.
+#[tokio::test]
+async fn a_log_holding_operations_takes_the_owed_trigger_migration_with_every_row_kept() {
+    use std::borrow::Cow;
+
+    use sqlx::migrate::Migrator;
+    use sqlx::sqlite::SqliteConnectOptions;
+    use sqlx::{ConnectOptions as _, Connection as _};
+
+    static MIGRATOR: Migrator = sqlx::migrate!("../../../migrations");
+    let scratch = Scratch::new();
+    let before_owed = Migrator {
+        migrations: Cow::Owned(
+            MIGRATOR
+                .iter()
+                .filter(|migration| migration.version < 6)
+                .cloned()
+                .collect(),
+        ),
+        ..Migrator::DEFAULT
+    };
+    let connect = async || {
+        SqliteConnectOptions::new()
+            .filename(scratch.path())
+            .create_if_missing(true)
+            .connect()
+            .await
+            .expect("the log is opened directly")
+    };
+    let mut raw = connect().await;
+    before_owed
+        .run(&mut raw)
+        .await
+        .expect("the migrations before 0006 are applied");
+    for statement in [
+        r#"INSERT INTO operations (id, kind, plan_id, repo_uuid, "trigger", status, queued_at,
+             started_at, finished_at, snapshot_id, summary_json, warning_count, location_no,
+             locations_json)
+           VALUES ('01J00000000000000000000060', 'backup', 'p1', 'r1', 'schedule',
+             'succeeded_with_warnings', 1, 2, 3, 'snap', '{"files":1}', 2, 1, '[1,2]')"#,
+        r#"INSERT INTO operations (id, kind, "trigger", status, queued_at, started_at,
+             finished_at, error_code, error_args, error_detail)
+           VALUES ('01J00000000000000000000061', 'prune', 'retry', 'failed', 4, 5, 6,
+             'daemon-stopped', '{}', 'stopped')"#,
+        r#"INSERT INTO operations (id, kind, "trigger", status, queued_at, token_id, token_label,
+             repo_alias, entry, restored_to)
+           VALUES ('01J00000000000000000000062', 'restore', 'api-token', 'queued', 7, 't1',
+             'label', 'alias', '/a', '/b')"#,
+        r#"INSERT INTO operations (id, kind, "trigger", status, queued_at, started_at, hub_session)
+           VALUES ('01J00000000000000000000063', 'check', 'hub', 'running', 8, 9,
+             '0123456789abcdef')"#,
+        r#"INSERT INTO op_warnings (op_id, item, during, code, detail)
+           VALUES ('01J00000000000000000000060', NULL, 'backup', 'w1', 'd1'),
+                  ('01J00000000000000000000060', '', NULL, NULL, NULL)"#,
+    ] {
+        sqlx::query(statement)
+            .execute(&mut raw)
+            .await
+            .expect("a row of the log before 0006 is written");
+    }
+    let operations = dump(&mut raw, "operations").await;
+    let warnings = dump(&mut raw, "op_warnings").await;
+    let operation_indexes = indexes(&mut raw, "operations").await;
+    raw.close().await.expect("the direct connection closes");
+
+    scratch.open().await.close().await;
+
+    let mut raw = connect().await;
+    let applied: Vec<i64> =
+        sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
+            .fetch_all(&mut raw)
+            .await
+            .expect("the migrations are read");
+    assert_eq!(applied.last(), Some(&6), "0006 is applied: {applied:?}");
+    assert_eq!(dump(&mut raw, "operations").await, operations);
+    assert_eq!(dump(&mut raw, "op_warnings").await, warnings);
+    assert_eq!(indexes(&mut raw, "operations").await, operation_indexes);
+    let broken: Vec<String> = sqlx::query_scalar("SELECT \"table\" FROM pragma_foreign_key_check")
+        .fetch_all(&mut raw)
+        .await
+        .expect("the foreign keys are checked");
+    assert!(
+        broken.is_empty(),
+        "no warning lost its operation: {broken:?}"
+    );
+    sqlx::query(
+        r#"INSERT INTO operations (id, kind, "trigger", status, queued_at)
+           VALUES ('01J00000000000000000000064', 'backup', 'owed', 'queued', 10)"#,
+    )
+    .execute(&mut raw)
+    .await
+    .expect("an owed row is allowed after 0006");
+    sqlx::query("PRAGMA foreign_keys = ON")
+        .execute(&mut raw)
+        .await
+        .expect("foreign keys are on");
+    sqlx::query("DELETE FROM operations WHERE id = '01J00000000000000000000060'")
+        .execute(&mut raw)
+        .await
+        .expect("an operation is deleted");
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM op_warnings")
+        .fetch_one(&mut raw)
+        .await
+        .expect("the warnings are counted");
+    assert_eq!(
+        left, 0,
+        "the warnings' foreign key still cascades to the rebuilt table"
+    );
 }

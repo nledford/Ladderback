@@ -21,9 +21,20 @@ Feature: Every backup a plan's schedule owes is reported once
 
     Examples:
       | how                                                         | report           |
+      | in a success                                                | backup.succeeded |
+      | in a success with warnings                                  | backup.warning   |
+      | failed with the code operation-failed                       | backup.failed    |
+      | failed with the code engine-exited                          | backup.failed    |
+      | failed with the code hook-failed                            | backup.failed    |
+      | failed with the code repository-config-not-found            | backup.failed    |
+      | failed with the code no-location-usable                     | backup.failed    |
+      | past its deadline                                           | backup.failed    |
+      | refused before it started                                   | backup.failed    |
       | cut off by an orderly stop                                  | backup.succeeded |
       | cut off by a crash                                          | backup.succeeded |
       | cut off by an orderly stop, on a plan that doesn't catch up | backup.missed    |
       | cut off by a crash, on a plan that doesn't catch up         | backup.missed    |
       | in a sleep past its slot                                    | backup.succeeded |
       | in a sleep past its slot, on a plan that doesn't catch up   | backup.missed    |
+      | superseded by a later run of its plan                       | nothing          |
+      | canceled by a person                                        | nothing          |

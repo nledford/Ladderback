@@ -14,7 +14,10 @@ Feature: Crash recovery
   a start ends as failed is announced as any failed operation is, to the
   notification rules for its failure, once: only after the log has its end,
   so a start that couldn't write the log announces nothing, and the next
-  start finds nothing left to announce.
+  start finds nothing left to announce. A backup the schedule started is
+  owed a run instead, whose outcome is its report (decision 183,
+  owed_run.feature), so the announcements here are of backups a person
+  started.
 
   Scenario: A backup the log shows as running is shown as failed
     Given the log shows a backup of the plan "home" as running
@@ -176,7 +179,7 @@ Feature: Crash recovery
   Scenario: A backup the daemon stopped during is announced as failed
     Given a webhook channel "ops"
     And a rule "failures" that sends "backup.failed" to "ops"
-    And the log shows a backup of the plan "home" as running
+    And the log shows a backup a person started of the plan "home" as running
     When the daemon starts again
     Then "ops" is sent "backup.failed" for the plan "home" with the code "daemon-stopped"
 
@@ -198,7 +201,7 @@ Feature: Crash recovery
   Scenario: An operation a start ended is announced once, however often the daemon starts again
     Given a webhook channel "ops"
     And a rule "failures" that sends "backup.failed" to "ops"
-    And the log shows a backup of the plan "home" as running
+    And the log shows a backup a person started of the plan "home" as running
     When the daemon starts again
     And the daemon starts again
     Then "ops" is sent "backup.failed" for the plan "home" with the code "daemon-stopped"
@@ -208,14 +211,14 @@ Feature: Crash recovery
     And a rule "failures" that sends "backup.failed, check.failed" to "ops"
     And the log shows a backup of the plan "home" that ended as failed because the repository was unreachable
     And the log shows a backup of the plan "docs" as queued
-    And the log shows a backup of the plan "photos" as running
+    And the log shows a backup a person started of the plan "photos" as running
     When the daemon starts again
     Then "ops" is sent "backup.failed" for the plan "photos" with the code "daemon-stopped"
 
   Scenario: A start that couldn't write the log announces nothing, and the next start announces the end
     Given a webhook channel "ops"
     And a rule "failures" that sends "backup.failed" to "ops"
-    And the log shows a backup of the plan "home" as running
+    And the log shows a backup a person started of the plan "home" as running
     When the daemon starts again on a log that cannot be written
     Then no channel is sent anything
     When the daemon starts again

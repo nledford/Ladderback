@@ -101,8 +101,7 @@ impl RetrySchedule {
     /// fail and decide (decision 76).
     pub fn retried(trigger: &Trigger) -> bool {
         match trigger {
-            Trigger::Schedule | Trigger::CatchUp | Trigger::Retry => true,
-            Trigger::Owed => todo!("decision 183"),
+            Trigger::Schedule | Trigger::CatchUp | Trigger::Retry | Trigger::Owed => true,
             Trigger::Manual | Trigger::Hub { .. } | Trigger::Mcp | Trigger::ApiToken { .. } => {
                 false
             }

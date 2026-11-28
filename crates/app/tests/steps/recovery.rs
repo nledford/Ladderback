@@ -237,6 +237,24 @@ async fn backup_running(agent: &mut Agent, plan: String) {
     agent.recovery.remember(&op, Some(&plan), None, None);
 }
 
+/// A backup a person started, which no stop or crash owes a run (decision
+/// 183): the start that ends it announces its failure.
+#[given(expr = "the log shows a backup a person started of the plan {string} as running")]
+async fn backup_by_hand_running(agent: &mut Agent, plan: String) {
+    let mut op = Operation::queue(
+        agent.recovery.next_id(),
+        OperationKind::Backup,
+        Trigger::Manual,
+        Target {
+            plan: Some(plan_id(&plan)),
+            repository: None,
+        },
+        at(0),
+    );
+    start(agent, &mut op).await;
+    agent.recovery.remember(&op, Some(&plan), None, None);
+}
+
 #[given(
     expr = "the log shows a backup of the plan {string} as running with {int} warning(s) recorded"
 )]

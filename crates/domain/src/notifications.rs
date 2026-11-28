@@ -22,7 +22,8 @@ use jiff::Timestamp;
 
 pub use template::{MAX_TEMPLATE_BYTES, Template};
 
-use crate::execution::{FailureReason, OperationKind, OperationStatus, Target, WarningKind};
+use crate::execution::owed::FailureReport;
+use crate::execution::{OperationKind, OperationStatus, Target, WarningKind};
 use crate::fleet::Hostname;
 use crate::planning::{InvalidValue, ValueKind, Violation, is_relative_program};
 use crate::secrets::SecretRef;
@@ -137,8 +138,8 @@ impl EventKind {
         match self {
             Self::BackupStarted => Ping::Start,
             Self::BackupSucceeded | Self::BackupWarning | Self::MachineOnline => Ping::Success,
-            Self::BackupMissed => todo!("#415"),
-            Self::BackupFailed
+            Self::BackupMissed
+            | Self::BackupFailed
             | Self::BackupRetrying
             | Self::ForgetFailed
             | Self::PruneFailed
@@ -238,16 +239,15 @@ impl Event {
     /// way to a newer run of its plan, whose newer run tells its own end
     /// (#1245), and one whose plan was deleted, or now backs up to another
     /// repository, while it waited for its keyring, the person's own change
-    /// (#1293).
+    /// (#1293). An owed run the queue dropped tells `backup.missed`
+    /// instead, which the queue makes ([`Self::missed`], decision 183).
     pub fn ended(subject: Subject<'_>, outcome: Outcome, at: Timestamp) -> Option<Self> {
-        if matches!(
-            subject.status,
-            OperationStatus::Failed {
-                reason: FailureReason::Superseded
-                    | FailureReason::PlanRemoved
-                    | FailureReason::PlanMoved
-            }
-        ) {
+        if let OperationStatus::Failed { reason } = subject.status
+            && matches!(
+                reason.report(),
+                FailureReport::Withdrawn | FailureReport::Missed
+            )
+        {
             return None;
         }
         let kind = EventKind::ended(subject.kind, outcome)?;
@@ -293,8 +293,16 @@ impl Event {
     /// its alias here, that was to run at `at` and was missed (#415,
     /// decision 183): no operation tells it, as none ran.
     pub fn missed(plan: PlanId, repository: Option<RepositoryAlias>, at: Timestamp) -> Self {
-        let _ = (plan, repository, at);
-        todo!("#415")
+        Self {
+            kind: EventKind::BackupMissed,
+            operation: None,
+            plan: Some(plan),
+            repository,
+            at,
+            codes: Vec::new(),
+            attempt: None,
+            machine: None,
+        }
     }
 
     /// The event of a paired machine's maintenance of `repository`, by its

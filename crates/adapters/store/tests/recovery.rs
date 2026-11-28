@@ -8,7 +8,7 @@ mod support;
 use std::assert_matches;
 
 use app::ports::{OperationDetail, OperationRecord, OperationStore, Start, StoreError};
-use domain::execution::{FailureReason, OperationKind, OperationStatus};
+use domain::execution::{FailureReason, OperationKind, OperationStatus, Trigger};
 use support::*;
 
 /// How many running operations recovery ended, or why it couldn't.
@@ -58,10 +58,28 @@ async fn an_operation_a_closed_store_left_running_is_ended_and_a_queued_one_hand
         vec![running.id()],
         "the running operation is ended"
     );
+    // The scheduled backup the stop cut off is owed one run, queued behind
+    // the one that was waiting (decision 183).
+    let [queued, owed] = recovered.queued.as_slice() else {
+        panic!("the queued one and the owed run: {:?}", recovered.queued);
+    };
     assert_eq!(
-        recovered.queued,
-        vec![OperationRecord::of(&waiting, None)],
+        queued,
+        &OperationRecord::of(&waiting, None),
         "the queued one is handed back as it was queued"
+    );
+    assert_eq!(
+        (
+            owed.trigger.clone(),
+            owed.status.clone(),
+            owed.target.clone()
+        ),
+        (
+            Trigger::Owed,
+            OperationStatus::Queued,
+            running.target().clone()
+        ),
+        "the cut-off scheduled backup is owed a run of its plan"
     );
     assert_eq!(recovered.unreadable_ended, Vec::new());
     assert_eq!(recovered.unreadable_queued, Vec::new());
@@ -84,7 +102,10 @@ async fn an_operation_a_closed_store_left_running_is_ended_and_a_queued_one_hand
         .await
         .expect("recovery works");
     assert_eq!(again.ended, Vec::new(), "nothing is left to end");
-    assert_eq!(again.queued, vec![OperationRecord::of(&waiting, None)]);
+    assert_eq!(
+        again.queued, recovered.queued,
+        "the owed run is queued once, not again"
+    );
     third.close().await;
 }
 

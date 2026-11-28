@@ -1022,7 +1022,8 @@ impl PlanRuns for PlanRunner {
             },
             None => Err(Unbuilt::Refused(StartError::UnknownPlan)),
         };
-        // A queued run the schedule started or caught up on, whose
+        // A queued run the schedule started or caught up on, or the owed run
+        // a stop queued for one (decision 183), whose
         // repository password is in a locked keyring with the plan's next
         // kept run to wait within, parks on a task of its own when its plan
         // still backs up to the repository it was recorded on — its
@@ -1033,8 +1034,10 @@ impl PlanRuns for PlanRunner {
         // it ends.
         let built = match (built, operation.target().plan.clone(), unlock) {
             (Err(Unbuilt::Secret(secret)), Some(plan), Some(unlock))
-                if matches!(trigger, Trigger::Schedule | Trigger::CatchUp)
-                    && secret.waits_for_unlock
+                if matches!(
+                    trigger,
+                    Trigger::Schedule | Trigger::CatchUp | Trigger::Owed
+                ) && secret.waits_for_unlock
                     && operation.target().is_on(secret.target.repository.as_ref()) =>
             {
                 let cancel = self.cancel_switch(operation.id());

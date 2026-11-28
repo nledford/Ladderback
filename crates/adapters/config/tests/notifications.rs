@@ -394,11 +394,11 @@ fn a_value_a_channel_or_rule_refuses_is_reported_where_it_is_written() {
         ),
         (
             with(&format!(
-                "{channel}\n[notifications.rules.failures]\nevents = [\"backup.failed\", \"backup.missed\"]\nchannel = \"ops\"\n"
+                "{channel}\n[notifications.rules.failures]\nevents = [\"backup.failed\", \"backup.lost\"]\nchannel = \"ops\"\n"
             )),
             "notifications.rules.failures.events[1]",
             ValueKind::NotificationEvent,
-            "\"backup.missed\"",
+            "\"backup.lost\"",
         ),
         (
             with(&format!(

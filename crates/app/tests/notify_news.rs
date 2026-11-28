@@ -89,6 +89,15 @@ fn config() -> AgentConfig {
 
 /// [`config`], its channel "ops" being `ops`.
 fn config_sending_to(ops: Channel) -> AgentConfig {
+    config_telling(
+        ops,
+        BTreeSet::from([EventKind::BackupStarted, EventKind::BackupFailed]),
+    )
+}
+
+/// [`config`], its channel "ops" being `ops` and its rule "ops" sending
+/// the events `kinds`.
+fn config_telling(ops: Channel, kinds: BTreeSet<EventKind>) -> AgentConfig {
     let repository = RepositoryConfig {
         locations: Default::default(),
         id: None,
@@ -110,13 +119,7 @@ fn config_sending_to(ops: Channel) -> AgentConfig {
         BTreeMap::from([(channel.clone(), ops)]),
         BTreeMap::from([(
             RuleName::parse("ops").expect("a rule name"),
-            Rule::new(
-                BTreeSet::from([EventKind::BackupStarted, EventKind::BackupFailed]),
-                channel,
-                BTreeSet::new(),
-                None,
-            )
-            .expect("a rule"),
+            Rule::new(kinds, channel, BTreeSet::new(), None).expect("a rule"),
         )]),
     )
     .expect("the rule sends to its channel");
@@ -144,6 +147,59 @@ fn backup(number: u128, at: Timestamp) -> Operation {
     );
     operation.start(at).expect("a queued backup starts");
     operation
+}
+
+/// A missed run is told on the repository its plan backs up to (#415,
+/// decision 183).
+#[tokio::test]
+async fn a_missed_run_is_told_on_its_plans_repository() {
+    let store = InMemoryConfigStore::new();
+    let ops = Channel::new(
+        ChannelKind::Webhook,
+        SecretRef::Env("DEMO_OPS_URL".to_owned()),
+        None,
+    )
+    .expect("a channel");
+    store
+        .save(&config_telling(
+            ops,
+            BTreeSet::from([EventKind::BackupMissed]),
+        ))
+        .await
+        .expect("saved");
+    let secrets = FakeSecrets::new();
+    secrets.set_env("DEMO_OPS_URL", "http://127.0.0.1/ops");
+    let channel = Arc::new(RecordingNotifier::new());
+    let notify = Notify::new(
+        Arc::new(store),
+        Arc::new(InMemoryOperationStore::new()),
+        Arc::new(secrets),
+        channel.clone(),
+    );
+
+    let reports = notify
+        .tell(UiEvent::BackupMissed {
+            plan: plan().as_str().to_owned(),
+            at: t(0).to_string(),
+        })
+        .await;
+
+    assert_eq!(reports, []);
+    let told: Vec<(EventKind, Option<PlanId>, Option<RepositoryAlias>)> = channel
+        .delivered()
+        .iter()
+        .map(|notification| {
+            (
+                notification.event.kind,
+                notification.event.plan.clone(),
+                notification.event.repository.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        told,
+        [(EventKind::BackupMissed, Some(plan()), Some(alias()))]
+    );
 }
 
 #[tokio::test]

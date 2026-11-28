@@ -12,7 +12,7 @@ CREATE TABLE operations (           -- also the job queue (status = 'queued')
   locations_json TEXT,            -- every location of the entry as the run saw it: position, address as written with credentials masked (at most 256 bytes), outcome code (`not-tried` after the one used); local to the agent, never synced; NULL as above
   entry TEXT,                     -- restore/download: the snapshot entry it read, `/` + its path from the top, the repository's secrets masked, at most 1 KiB (#847); NULL otherwise
   restored_to TEXT,               -- restore: '' in place, else the new folder it wrote into, the repository's secrets masked, at most 1 KiB (#813); NULL otherwise
-  trigger TEXT NOT NULL,          -- schedule|manual|catch-up|retry|hub|mcp|api-token
+  trigger TEXT NOT NULL,          -- schedule|manual|catch-up|retry|owed|hub|mcp|api-token
   token_id TEXT, token_label TEXT, -- the API token an api-token trigger names (decision 93)
   hub_session TEXT,               -- the tag of the hub session a hub trigger names, 16 lower-case hex digits (decision 176)
   status TEXT NOT NULL,           -- queued|running|succeeded|succeeded_with_warnings|failed|cancelled
@@ -134,7 +134,7 @@ A copy that fails is `OpenError::BaselineCopy`, whose `CopyFailure` cause says w
 
 **Released migrations are append-only.** Every installed database records each applied migration's sqlx checksum and the store refuses to open one whose file has since changed, so a released migration is never edited, renamed or removed: a change is a new migration. `crates/adapters/store/tests/migrations_pinned.rs` pins each migration's checksum and fails on any such edit, or on a migration it doesn't list; adding a migration adds its line there in the same PR (#1068). The baseline replaced every migration once, before the first release (decision 165); from the first release on, the rule holds again.
 
-**Migrations after the baseline.** `0002_diverged_epochs.sql` adds `sync_watermarks.diverged`, a 0/1 flag set when a machine's report at a place the hub took isn't the one taken there, and an index on `sync_reports (machine_id, epoch, seq)` to read that report ([decision 177](decisions/177-a-restored-outbox-starts-a-new-epoch.md)). `0004_plans_last_success.sql` adds `sync_plans.last_success_at`, when a plan a machine reported last backed up successfully, in seconds since the Unix epoch, NULL when the machine reported none (#1693, §7.2).
+**Migrations after the baseline.** `0002_diverged_epochs.sql` adds `sync_watermarks.diverged`, a 0/1 flag set when a machine's report at a place the hub took isn't the one taken there, and an index on `sync_reports (machine_id, epoch, seq)` to read that report ([decision 177](decisions/177-a-restored-outbox-starts-a-new-epoch.md)). `0004_plans_last_success.sql` adds `sync_plans.last_success_at`, when a plan a machine reported last backed up successfully, in seconds since the Unix epoch, NULL when the machine reported none (#1693, §7.2). `0006_owed_trigger.sql` adds `owed` to the values `operations.trigger` allows, for the owed run ([decision 183](decisions/183-a-backup-a-stop-cut-off-is-owed-once.md)). SQLite can't widen a `CHECK` in place, so it rebuilds the table as SQLite's twelve steps say, with foreign keys off so `op_warnings` keeps its rows: every row, the columns, their order and the indexes are kept as they were.
 
 **The hub's tables ship in every build,** as the hub does from the MVP's release; a release before it held them empty (§16, decision 122).
 

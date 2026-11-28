@@ -335,7 +335,7 @@ impl FailureReason {
             Self::Superseded => "superseded",
             Self::PlanRemoved => "plan-removed",
             Self::PlanMoved => "plan-moved",
-            Self::OwedRunMissed => todo!("decision 183"),
+            Self::OwedRunMissed => "owed-run-missed",
             Self::ConfigUnusable => "config-unusable",
             Self::KeyFilesNotLeftOut => "key-files-not-left-out",
             Self::NoLocationUsable => "no-location-usable",
@@ -663,10 +663,14 @@ pub enum Trigger {
 
 impl Trigger {
     /// Whether nobody is waiting on the run's answer: the schedule started
-    /// it, late after a wake or as a retry. Only such a run waits for the
-    /// session's keyring service while the daemon starts (§5).
+    /// it, late after a wake, as a retry or as the run a stop owed it. Only
+    /// such a run waits for the session's keyring service while the daemon
+    /// starts (§5).
     pub fn is_unattended(&self) -> bool {
-        matches!(self, Self::Schedule | Self::CatchUp | Self::Retry)
+        matches!(
+            self,
+            Self::Schedule | Self::CatchUp | Self::Retry | Self::Owed
+        )
     }
 }
 

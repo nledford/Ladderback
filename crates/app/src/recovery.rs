@@ -174,11 +174,17 @@ impl RecoverOperations {
                 why,
             });
             // A queued operation never ends otherwise: fail is allowed. A
-            // start whose write is refused leaves it queued for the next.
-            if let Err(error) = self
-                .end_queued(operation, FailureReason::DaemonStopped, now)
-                .await
-            {
+            // start whose write is refused leaves it queued for the next. An
+            // owed run that doesn't run is withdrawn, never cut off: a run of
+            // its plan goes ahead in its place, or the plan was deleted or
+            // moved, and its end is told to no one (decision 183, I8).
+            let reason = match (&record.trigger, why) {
+                (Trigger::Owed, QueuedEnd::PlanRunsAgain) => FailureReason::Superseded,
+                (Trigger::Owed, QueuedEnd::PlanGone) => FailureReason::PlanRemoved,
+                (Trigger::Owed, QueuedEnd::RepositoryChanged) => FailureReason::PlanMoved,
+                _ => FailureReason::DaemonStopped,
+            };
+            if let Err(error) = self.end_queued(operation, reason, now).await {
                 runs.report(ScheduleReport::Store(error));
             }
         }
@@ -683,6 +689,198 @@ mod tests {
             at(20),
         );
         assert_eq!(recovered.queued, vec![OperationRecord::of(&owed, None)]);
+    }
+
+    /// An owed run whose plan was deleted while the agent was down is
+    /// withdrawn, told to no one: nothing was cut off at this start
+    /// (decision 183, I8).
+    #[tokio::test]
+    async fn an_owed_run_of_a_deleted_plan_is_withdrawn_and_told_to_no_one() {
+        let store = Arc::new(InMemoryOperationStore::new());
+        let owed = Operation::queue(
+            owed_id(),
+            OperationKind::Backup,
+            Trigger::Owed,
+            Target {
+                plan: Some(PlanId::parse("home").unwrap()),
+                repository: None,
+            },
+            at(0),
+        );
+        store.save(&owed, None).await.unwrap();
+        let bus = Arc::new(Published::default());
+
+        RecoverOperations::new(store.clone())
+            .with_events(bus.clone())
+            .resume(
+                vec![OperationRecord::of(&owed, None)],
+                Some(&AgentConfig::default()),
+                &std::collections::BTreeMap::new(),
+                &Recording::default(),
+                at(10),
+            )
+            .await;
+
+        let status = store.get(owed.id()).await.unwrap().unwrap().record.status;
+        assert_eq!(
+            status,
+            OperationStatus::Failed {
+                reason: FailureReason::PlanRemoved
+            }
+        );
+        assert!(
+            !bus.news().contains(&daemon_stopped(owed.id(), at(10))),
+            "it isn't told as cut off: {:?}",
+            bus.news()
+        );
+    }
+
+    /// The repository a test's configured plan `home` backs up to.
+    fn nas_id() -> domain::RepositoryId {
+        domain::RepositoryId::parse(&"ab".repeat(32)).unwrap()
+    }
+
+    /// A configuration with the plan `home`, scheduled daily and making up
+    /// the runs it missed, backing up to the repository [`nas_id`].
+    fn home_on_nas() -> AgentConfig {
+        use domain::planning::{
+            AgentSettings, CronExpression, Hooks, Plan, RepositoryConfig, RepositorySettings,
+            Schedule, Source,
+        };
+        use domain::secrets::{FileRead, SecretRef};
+        let nas = domain::RepositoryAlias::parse("nas").unwrap();
+        let repository = RepositoryConfig {
+            locations: Default::default(),
+            id: Some(nas_id()),
+            settings: RepositorySettings {
+                repository: "/srv/demo-repo".to_owned(),
+                repo_hot: None,
+                password: SecretRef::File {
+                    path: "/srv/demo-password".to_owned(),
+                    read: FileRead::FirstLine,
+                },
+                options: std::collections::BTreeMap::new(),
+                options_hot: std::collections::BTreeMap::new(),
+                options_cold: std::collections::BTreeMap::new(),
+            },
+            maintenance: Default::default(),
+            group_by: Default::default(),
+            hooks: Hooks::default(),
+        };
+        let mut home = Plan::new(
+            PlanId::parse("home").unwrap(),
+            nas.clone(),
+            vec![Source::parse("/home/demo").unwrap()],
+        );
+        home.schedule =
+            Some(Schedule::new(CronExpression::parse("0 3 * * *").unwrap()).with_catch_up(true));
+        AgentConfig::new(
+            AgentSettings::default(),
+            Hooks::default(),
+            std::collections::BTreeMap::from([(nas, repository)]),
+            vec![home],
+        )
+        .unwrap()
+    }
+
+    /// A backup of `home` on `repository`, queued by `trigger` and saved
+    /// in `store`.
+    async fn home_backup(
+        store: &InMemoryOperationStore,
+        id: OperationId,
+        trigger: Trigger,
+        repository: Option<domain::RepositoryId>,
+    ) -> Operation {
+        let operation = Operation::queue(
+            id,
+            OperationKind::Backup,
+            trigger,
+            Target {
+                plan: Some(PlanId::parse("home").unwrap()),
+                repository,
+            },
+            at(0),
+        );
+        store.save(&operation, None).await.unwrap();
+        operation
+    }
+
+    /// An owed run behind a backup of its plan a person queued is
+    /// withdrawn as superseded, told to no one: the queued backup runs in
+    /// its place (decision 183, I8).
+    #[tokio::test]
+    async fn an_owed_run_behind_a_queued_backup_of_its_plan_is_superseded() {
+        let store = Arc::new(InMemoryOperationStore::new());
+        let manual = home_backup(
+            &store,
+            OperationId::from_uuid(Uuid::from_u128(0x27a0)),
+            Trigger::Manual,
+            Some(nas_id()),
+        )
+        .await;
+        let owed = home_backup(&store, owed_id(), Trigger::Owed, Some(nas_id())).await;
+        let bus = Arc::new(Published::default());
+
+        RecoverOperations::new(store.clone())
+            .with_events(bus.clone())
+            .resume(
+                vec![
+                    OperationRecord::of(&manual, None),
+                    OperationRecord::of(&owed, None),
+                ],
+                Some(&home_on_nas()),
+                &std::collections::BTreeMap::new(),
+                &Recording::default(),
+                at(10),
+            )
+            .await;
+
+        let status = store.get(owed.id()).await.unwrap().unwrap().record.status;
+        assert_eq!(
+            status,
+            OperationStatus::Failed {
+                reason: FailureReason::Superseded
+            }
+        );
+        assert!(
+            !bus.news().contains(&daemon_stopped(owed.id(), at(10))),
+            "it isn't told as cut off: {:?}",
+            bus.news()
+        );
+    }
+
+    /// An owed run whose plan now backs up to another repository is
+    /// withdrawn as moved, told to no one (decision 183, I8).
+    #[tokio::test]
+    async fn an_owed_run_of_a_moved_plan_is_withdrawn_and_told_to_no_one() {
+        let store = Arc::new(InMemoryOperationStore::new());
+        let other = domain::RepositoryId::parse(&"cd".repeat(32)).unwrap();
+        let owed = home_backup(&store, owed_id(), Trigger::Owed, Some(other)).await;
+        let bus = Arc::new(Published::default());
+
+        RecoverOperations::new(store.clone())
+            .with_events(bus.clone())
+            .resume(
+                vec![OperationRecord::of(&owed, None)],
+                Some(&home_on_nas()),
+                &std::collections::BTreeMap::new(),
+                &Recording::default(),
+                at(10),
+            )
+            .await;
+
+        let status = store.get(owed.id()).await.unwrap().unwrap().record.status;
+        assert_eq!(
+            status,
+            OperationStatus::Failed {
+                reason: FailureReason::PlanMoved
+            }
+        );
+        assert!(
+            !bus.news().contains(&daemon_stopped(owed.id(), at(10))),
+            "it isn't told as cut off: {:?}",
+            bus.news()
+        );
     }
 
     #[tokio::test]

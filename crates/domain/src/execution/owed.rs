@@ -37,7 +37,36 @@ impl FailureReason {
     /// How a backup that failed for this reason is reported (I8). The match
     /// names every reason, so a new one is classified before it compiles.
     pub fn report(&self) -> FailureReport {
-        todo!("decision 183")
+        match self {
+            Self::DaemonStopped | Self::DaemonShutDown => FailureReport::CutOff,
+            Self::Superseded | Self::PlanRemoved | Self::PlanMoved => FailureReport::Withdrawn,
+            Self::OwedRunMissed => FailureReport::Missed,
+            Self::EngineUnavailable { .. }
+            | Self::JobRejected { .. }
+            | Self::EngineExited { .. }
+            | Self::EngineFailed { .. }
+            | Self::ProtocolViolated { .. }
+            | Self::DeadlinePassed
+            | Self::RepositoryExists
+            | Self::RepositoryReplaced
+            | Self::RepositoryNotFound
+            | Self::RepositoryConfigNotFound { .. }
+            | Self::CredentialsRefused { .. }
+            | Self::EngineStartTimedOut
+            | Self::EngineExitTimedOut
+            | Self::HookFailed { .. }
+            | Self::SecretsTooLargeToMask { .. }
+            | Self::ConfigUnusable
+            | Self::KeyFilesNotLeftOut
+            | Self::NoLocationUsable
+            | Self::RestoreTargetUnwritable
+            | Self::NoLocationRuleHolds
+            | Self::PasswordNotAccepted
+            | Self::SecretRefused { .. }
+            | Self::LeaseLapsed
+            | Self::DeletionUnanswered
+            | Self::TurnRefused(_) => FailureReport::Failed,
+        }
     }
 }
 
@@ -67,8 +96,16 @@ impl OwedRun {
     /// announced (decision 91). A run a person, the hub or another program
     /// asked for is theirs (decision 76, point 4).
     pub fn owed(kind: OperationKind, trigger: &Trigger, reason: &FailureReason) -> bool {
-        let _ = (kind, trigger, reason);
-        todo!("decision 183")
+        kind == OperationKind::Backup
+            && match trigger {
+                Trigger::Schedule | Trigger::CatchUp | Trigger::Retry => {
+                    reason.report() == FailureReport::CutOff
+                }
+                Trigger::Owed => *reason == FailureReason::DaemonShutDown,
+                Trigger::Manual | Trigger::Hub { .. } | Trigger::Mcp | Trigger::ApiToken { .. } => {
+                    false
+                }
+            }
     }
 
     /// The owed run, queued at `at` under the ID `id` makes, of a run of
@@ -83,8 +120,17 @@ impl OwedRun {
         id: impl FnOnce() -> OperationId,
         at: Timestamp,
     ) -> Option<Operation> {
-        let _ = (kind, trigger, target, reason, id, at);
-        todo!("decision 183")
+        if !Self::owed(kind, trigger, reason) {
+            return None;
+        }
+        target.plan.as_ref()?;
+        Some(Operation::queue(
+            id(),
+            OperationKind::Backup,
+            Trigger::Owed,
+            target.clone(),
+            at,
+        ))
     }
 
     /// Whether an owed run of a plan on `schedule` runs when the agent
@@ -97,8 +143,14 @@ impl OwedRun {
         next_run: Option<Timestamp>,
         now: Timestamp,
     ) -> Result<(), OwedMissed> {
-        let _ = (schedule, next_run, now);
-        todo!("decision 183")
+        let schedule = schedule.ok_or(OwedMissed::Unscheduled)?;
+        if !schedule.catch_up() {
+            return Err(OwedMissed::NoCatchUp);
+        }
+        match next_run {
+            Some(next) if next <= now => Err(OwedMissed::NextRunFirst),
+            _ => Ok(()),
+        }
     }
 }
 

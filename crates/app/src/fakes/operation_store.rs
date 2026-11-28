@@ -228,3 +228,20 @@ pub fn next_owed_id() -> OperationId {
     let made = MADE.fetch_add(1, Ordering::Relaxed);
     OperationId::from_uuid(Uuid::from_u128((1 << 120) + u128::from(made)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::next_owed_id;
+
+    /// Each owed run's ID is new, later than the last, and after every ID
+    /// a test names by a small number.
+    #[test]
+    fn owed_ids_are_made_in_turn_after_the_small_ones() {
+        let first = next_owed_id().as_uuid().as_u128();
+        let second = next_owed_id().as_uuid().as_u128();
+
+        assert!(first >= 1 << 120, "{first:#x}");
+        assert!(second > first, "{first:#x} then {second:#x}");
+        assert!(second - first < 1 << 64, "{first:#x} then {second:#x}");
+    }
+}

@@ -84,6 +84,18 @@ Feature: A scheduled backup a stop or a crash cut off is owed once
     Then the runs of the plan "home" started at "2026-06-10 03:00+00:00"
     And no channel is sent anything
 
+  Scenario: A backup a person queues behind the cut-off run leaves one run of the plan at the start, and nothing is told failed
+    Given the agent starts at "2026-06-10 02:50+00:00"
+    And the plan "home" is scheduled "0 3 * * *"
+    And a run of the plan "home" takes 30 minutes
+    When the agent serves until "2026-06-10 03:10+00:00"
+    And a person starts a backup of the plan "home"
+    And an update stops the agent
+    And the agent starts again at "2026-06-10 03:12+00:00"
+    And the agent serves until "2026-06-10 04:00+00:00"
+    Then the runs of the plan "home" started at "2026-06-10 03:00+00:00, 2026-06-10 03:12+00:00"
+    And "ops" is sent only "backup.succeeded" for the plan "home"
+
   Scenario: A crash during a nightly backup runs it again once after the start
     Given the agent starts at "2026-06-10 02:50+00:00"
     And the plan "home" is scheduled "0 3 * * *"
