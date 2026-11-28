@@ -11,7 +11,7 @@
 //! a silent empty configuration or a panic.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use api::{ErrorCode, MsgArg, UiEvent, WarningCode};
 use app::announce::failure;
@@ -43,6 +43,8 @@ use platform::data_dir_lock::DataDirLock;
 use platform::dirs;
 use store::SqliteStore;
 
+use uuid::{ContextV7, Timestamp, Uuid};
+
 mod catalog;
 mod downloads;
 mod dry_runs;
@@ -63,9 +65,20 @@ pub(crate) mod upgrade;
 
 use startup::Background;
 
-#[cfg(test)]
-fn operation_id_from_timestamp(_timestamp: uuid::Timestamp) -> OperationId {
-    todo!()
+/// The process-wide UUIDv7 state. Its counter makes operation IDs strictly
+/// increasing when several are created in one millisecond (RFC 9562 §6.2).
+static OPERATION_CONTEXT: Mutex<ContextV7> = Mutex::new(ContextV7::new());
+
+fn operation_id_from_timestamp(timestamp: Timestamp) -> OperationId {
+    OperationId::from_uuid(Uuid::new_v7(timestamp))
+}
+
+/// A fresh operation ID whose UUIDv7 counter preserves same-millisecond order.
+pub(super) fn new_operation() -> OperationId {
+    let context = OPERATION_CONTEXT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    operation_id_from_timestamp(Timestamp::now(&*context))
 }
 
 /// Why the daemon cannot serve, as a message for the person who started it.

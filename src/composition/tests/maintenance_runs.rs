@@ -8,7 +8,7 @@ use super::*;
 async fn assert_the_repository_takes_another_check(runner: &PlanRunner, what: &str) {
     let now = domain::Timestamp::from_second(1_800_000_100).expect("a timestamp");
     let mut check = domain::execution::Operation::queue(
-        OperationId::from_uuid(Uuid::now_v7()),
+        new_operation(),
         OperationKind::Check,
         Trigger::Manual,
         domain::execution::Target {
@@ -365,7 +365,7 @@ async fn a_maintenance_start_that_waits_for_its_turn_answers_that_it_waits() {
         .maintenance_queue
         .unless_going_as(
             &domain::RepositoryAlias::parse("elsewhere").expect("an alias"),
-            OperationId::from_uuid(Uuid::now_v7()),
+            new_operation(),
             domain::planning::Concurrency::default(),
         )
         .expect("another repository's run takes the one slot");
