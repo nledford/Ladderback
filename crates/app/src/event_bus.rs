@@ -303,7 +303,7 @@ impl Stream for Subscriber {
 
 #[cfg(test)]
 mod tests {
-    use futures::StreamExt;
+    use futures::{FutureExt, StreamExt};
 
     use super::*;
     use crate::fakes::SeededRandom;
@@ -333,7 +333,11 @@ mod tests {
         })
         .await;
         assert_eq!(
-            stream.next().await.map(|event| event.epoch),
+            stream
+                .next()
+                .now_or_never()
+                .flatten()
+                .map(|event| event.epoch),
             Some("0700000000000000".repeat(domain::access::TOKEN_BYTES / 8)),
             "the token's bytes, as lower-case hex digits"
         );
@@ -363,7 +367,7 @@ mod tests {
             .stream;
 
         assert_eq!(
-            resumed.next().await,
+            resumed.next().now_or_never().flatten(),
             Some(SequencedEvent {
                 epoch: "test".to_owned(),
                 seq: 1,
@@ -410,6 +414,14 @@ mod tests {
             .subscribe_from(Some(EventCursor::new("test".to_owned(), 1)))
             .await;
         assert!(boundary.resync.is_none());
-        assert_eq!(boundary.stream.next().await.map(|event| event.seq), Some(2));
+        assert_eq!(
+            boundary
+                .stream
+                .next()
+                .now_or_never()
+                .flatten()
+                .map(|event| event.seq),
+            Some(2)
+        );
     }
 }
