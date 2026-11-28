@@ -169,11 +169,19 @@ impl EventCursor {
         Self { epoch, seq }
     }
 
-    /// Reads the compact `epoch.seq` form an events WebSocket query carries.
+    /// Reads the compact `epoch.seq` form an events WebSocket query carries:
+    /// an epoch of 1 to [`Self::MAX_EPOCH_LEN`] ASCII letters and digits, and
+    /// a sequence of ASCII digits that fits a `u64`. Anything else names no
+    /// position a daemon gave.
     pub fn parse(value: &str) -> Option<Self> {
         let (epoch, seq) = value.rsplit_once('.')?;
-        let seq = seq.parse().ok()?;
-        (!epoch.is_empty()).then(|| Self::new(epoch.to_owned(), seq))
+        let epoch_is_one = !epoch.is_empty()
+            && epoch.len() <= Self::MAX_EPOCH_LEN
+            && epoch.bytes().all(|byte| byte.is_ascii_alphanumeric());
+        if !epoch_is_one || !seq.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        Some(Self::new(epoch.to_owned(), seq.parse().ok()?))
     }
 }
 
