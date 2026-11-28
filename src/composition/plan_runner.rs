@@ -33,7 +33,8 @@ use uuid::Uuid;
 
 use super::key_files::KeyFilesLeftOut;
 use super::{
-    CancelRegistry, maintenance, refusal_redactor, refusal_with, runs, summary, warning_code,
+    CancelRegistry, maintenance, new_operation, refusal_redactor, refusal_with, runs, summary,
+    warning_code,
 };
 use app::ports::config_unusable;
 
@@ -263,8 +264,9 @@ impl PlanRunner {
             setup,
             warnings,
         } = built;
-        // A UUIDv7: the log orders by ID, so the newest run is the highest.
-        let operation = OperationId::from_uuid(Uuid::now_v7());
+        // A UUIDv7 with a monotonic counter: the log orders by ID, so the
+        // newest run is the highest, including within one millisecond.
+        let operation = new_operation();
         let cancel = self.cancel_switch(operation);
         let use_case = self.backup_use_case(setup);
         // Recorded as queued before the answer is spent, so a cancel that
@@ -774,7 +776,7 @@ impl PlanRunner {
             target,
             ..
         } = secret;
-        let operation = OperationId::from_uuid(Uuid::now_v7());
+        let operation = new_operation();
         log::warn!(
             "{} of plan {} didn't start, and ends as failed operation {}: {}",
             run_named(trigger),
@@ -1549,8 +1551,9 @@ impl app::hub_commands::HubRuns for PlanRunner {
             .queue
             .by_hand(plan, config.agent().concurrency)
             .map_err(|RunWaiting| HubRunRefused::RunWaiting)?;
-        // A UUIDv7: the log orders by ID, so the newest run is the highest.
-        let id = OperationId::from_uuid(Uuid::now_v7());
+        // A UUIDv7 with a monotonic counter: the log orders by ID, so the
+        // newest run is the highest, including within one millisecond.
+        let id = new_operation();
         let cancel = self.cancel_switch(id);
         let runner = self.clone();
         let plan = plan.clone();

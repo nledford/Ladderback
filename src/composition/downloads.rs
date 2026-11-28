@@ -10,12 +10,11 @@ use app::maintenance::MaintenanceError;
 use app::ports::{Clock, ConfigStore, Random};
 use async_trait::async_trait;
 use domain::restore::download::DownloadTicket;
-use domain::{OperationId, RepositoryAlias, SignedDuration};
+use domain::{RepositoryAlias, SignedDuration};
 use http_adapter::{DownloadRefusal, DownloadStart, HandOff, MaintenanceRefusal, SignIn};
-use uuid::Uuid;
 
 use super::plan_runner::PlanRunner;
-use super::{maintenance, runs};
+use super::{maintenance, new_operation, runs};
 
 /// How often the downloads whose minute ran out are given up, when no
 /// other download asks first: their engine jobs stop and their turns are
@@ -146,7 +145,7 @@ impl http_adapter::Downloads for DownloadService {
             address,
             confirmation,
         };
-        let operation = OperationId::from_uuid(Uuid::now_v7());
+        let operation = new_operation();
         let downloads = Arc::clone(&self.downloads);
         let config = Arc::clone(&self.config);
         let started = tokio::spawn(async move {
