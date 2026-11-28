@@ -89,8 +89,8 @@ impl OperationsState {
     /// initial fetch brings back, never a half-invented row. Nor does an
     /// event take a row back: the page reads the history again once its
     /// stream is open (#305), so news told before that read can arrive after
-    /// it. A start moves only a queued row, and progress and warnings reach
-    /// only a row that has not ended.
+    /// it. A start moves only a queued row, and progress, warnings and ends
+    /// reach only a row that has not ended.
     pub(crate) fn apply(&mut self, event: &UiEvent) {
         match event {
             UiEvent::OperationStarted {
@@ -148,7 +148,7 @@ impl OperationsState {
                 operation,
                 finished_at,
             } => {
-                if let Some(row) = self.row_mut(operation) {
+                if let Some(row) = self.live_row_mut(operation) {
                     // A run that warned its way to the end is its own status,
                     // not a plain success the warnings merely accompany.
                     row.summary.status = if row.summary.warning_codes.is_empty() {
@@ -166,7 +166,7 @@ impl OperationsState {
                 args,
                 finished_at,
             } => {
-                if let Some(row) = self.row_mut(operation) {
+                if let Some(row) = self.live_row_mut(operation) {
                     row.summary.status = "failed".to_owned();
                     row.summary.failure_code = Some(*code);
                     row.summary.failure = Some(api::ErrorDto::from_positional(*code, args));
@@ -940,6 +940,33 @@ mod tests {
             Some("2026-11-09T10:05:00Z")
         );
         assert_eq!(row.progress, None, "progress is transient");
+    }
+
+    #[test]
+    fn a_late_end_event_does_not_overwrite_a_rereads_failure_code() {
+        for event in [
+            UiEvent::OperationSucceeded {
+                operation: id(FIRST),
+                finished_at: "2026-11-09T10:05:01Z".to_owned(),
+            },
+            UiEvent::OperationFailed {
+                operation: id(FIRST),
+                code: ErrorCode::EngineUnavailable,
+                args: vec![api::MsgArg::Text("the late event".to_owned())],
+                finished_at: "2026-11-09T10:05:01Z".to_owned(),
+            },
+        ] {
+            let mut failed = summary(FIRST, "failed", true, true);
+            failed.failure_code = Some(ErrorCode::RepositoryUnknown);
+            failed.failure = Some(api::ErrorDto::new(ErrorCode::RepositoryUnknown, [], None));
+            // The history re-read completes before the end event it asked for.
+            let mut state = OperationsState::from_history(vec![failed], None);
+            let reread = state.clone();
+
+            state.apply(&event);
+
+            assert_eq!(state, reread, "{event:?}");
+        }
     }
 
     #[test]
