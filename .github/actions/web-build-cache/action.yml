@@ -15,9 +15,10 @@
 #   does and for its reason (#727): Cargo never deletes an artifact it stops
 #   using, so a push to main restores only an entry of its own manifest hash,
 #   and the entry doesn't grow between changes to those files. Pull requests
-#   fall back to the newest entry of any hash. Then a hash of crates/web, so
-#   main saves again when the UI changes, and the entry stays close to the
-#   tree pull requests build.
+#   fall back to the newest entry of any hash. Then a hash of crates/web and
+#   the workspace crates its wasm32 build compiles (`api`, `l10n`: its normal
+#   dependencies in `cargo metadata`), so main saves again when any of them
+#   changes, and the entry stays close to the tree pull requests build.
 # - trunk's tools (wasm-bindgen and wasm-opt), which trunk downloads from
 #   GitHub releases on a cold build: during a releases outage those 504 and
 #   fail the job. Keyed on the lockfile, which pins wasm-bindgen.
@@ -46,7 +47,7 @@ runs:
       shell: bash
       env:
         MANIFESTS: ${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'Cargo.toml', 'crates/**/Cargo.toml') }}
-        WEB: ${{ hashFiles('crates/web/**', '!crates/web/dist/**', '!crates/web/node_modules/**', '!crates/web/tw-out.css') }}
+        WEB: ${{ hashFiles('crates/web/**', 'crates/api/**', 'crates/l10n/**', '!crates/web/dist/**', '!crates/web/node_modules/**', '!crates/web/tw-out.css') }}
         LOCK: ${{ hashFiles('Cargo.lock') }}
         # Only a push to main saves, so only it must not start from another
         # manifest hash's build.

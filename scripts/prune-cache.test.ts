@@ -226,6 +226,10 @@ const real: Record<string, { keep: number; keys: string[] }> = {
     ],
   },
   "^trunk-tools-Linux-": { keep: 1, keys: [`trunk-tools-Linux-${lock}`, `trunk-tools-Linux-${lock.replace("a", "b")}`] },
+  "^web-build-Linux-": {
+    keep: 1,
+    keys: [`web-build-Linux-m3459b49abe91-${sha.slice(0, 12)}`, `web-build-Linux-m3459b49abe91-${sha.slice(1, 13)}`],
+  },
   "^node-cache-Linux-x64-npm-": {
     keep: 1,
     keys: [`node-cache-Linux-x64-npm-${lock}`, `node-cache-Linux-x64-npm-${lock.replace("a", "b")}`],
