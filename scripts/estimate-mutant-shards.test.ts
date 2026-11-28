@@ -84,12 +84,13 @@ function repo(setup: Files = {}) {
       mkdirSync(dirname(join(dir, to)), { recursive: true });
       git("mv", from, to);
     },
-    // Commits `files` and answers what the script says about the change.
-    estimate(files: Files) {
+    // Commits `files` and answers what the script says about the change,
+    // given `crates` after BASE and HEAD.
+    estimate(files: Files, ...crates: string[]) {
       write(files);
       git("add", "-A");
       git("commit", "-q", "-m", "change");
-      const result = spawnSync("bash", [join(dir, "scripts", "estimate-mutant-shards.sh"), "main", "HEAD"], {
+      const result = spawnSync("bash", [join(dir, "scripts", "estimate-mutant-shards.sh"), "main", "HEAD", ...crates], {
         encoding: "utf8",
       });
       const count = /^mutant-shard-count=(\d+)$/m.exec(result.stdout)?.[1];
@@ -100,14 +101,36 @@ function repo(setup: Files = {}) {
   };
 }
 
-function estimate(files: Files, setup: Files = {}) {
+function estimate(files: Files, setup: Files = {}, ...crates: string[]) {
   const r = repo(setup);
   try {
-    return r.estimate(files);
+    return r.estimate(files, ...crates);
   } finally {
     r.done();
   }
 }
+
+test("crates given after BASE and HEAD narrow the count to their source", () => {
+  const web = { "crates/web/src/lib.rs": lines(5000) };
+  assert.equal(estimate(web).count, 4, "every gated crate by default");
+  const narrowed = estimate(web, {}, "crates/domain");
+  assert.equal(narrowed.count, 1, narrowed.why);
+  assert.equal(estimate({ ...web, "crates/domain/src/lib.rs": lines(1200) }, {}, "crates/domain").count, 3);
+  assert.equal(estimate({ "crates/web/src/lib.rs": lines(1200) }, {}, "crates/domain", "crates/web").count, 3);
+});
+
+test("a given crate outside the gate adds nothing", () => {
+  const result = estimate({ "crates/other/src/lib.rs": lines(5000) }, {}, "crates/other", "crates/domain");
+  assert.equal(result.count, 1, result.why);
+  const none = estimate({ "crates/other/src/lib.rs": lines(5000), "crates/web/src/lib.rs": lines(5000) }, {}, "crates/other");
+  assert.equal(none.count, 1, none.why);
+  assert.match(none.why, /no gated crate among those given/);
+});
+
+test("given crates still get four shards when the gate can't be read", () => {
+  const result = estimate({ "crates/domain/src/lib.rs": lines(3) }, { Justfile: "fmt:\n    cargo fmt\n" }, "crates/domain");
+  assert.equal(result.count, 4);
+});
 
 test("a change with no gated Rust gets one shard", () => {
   const result = estimate({

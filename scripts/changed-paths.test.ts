@@ -62,7 +62,27 @@ function lanes(files: Files, setup: Files = {}, ...args: string[]) {
   }
 }
 
-test("a change to docs and Markdown alone is docs-only and reaches neither the services nor the UI", () => {
+// The red-first label, which keeps its British spelling (AGENTS.md).
+const redFirst = `behaviour`;
+
+const code = { "crates/domain/src/lib.rs": "fn f() {}\n" };
+
+// The crates whose changed code a pull request's mutation shards test, unless
+// it changes CI itself (decision 180).
+const invariantCrates = "crates/domain crates/app crates/adapters/secrets";
+
+// What a change to CI itself, or one with no files, answers: every job.
+const everything = {
+  "docs-only": "false",
+  guide: "false",
+  service: "true",
+  ui: "true",
+  macos: "true",
+  mutants: "true",
+  "mutants-crates": "",
+};
+
+test("a change to docs and Markdown alone is docs-only and reaches neither the services, the engines nor macOS", () => {
   const result = lanes({
     "docs/design/x.md": "text\n",
     "README.md": "changed\n",
@@ -70,12 +90,28 @@ test("a change to docs and Markdown alone is docs-only and reaches neither the s
     ".github/ISSUE_TEMPLATE/bug.yml": "name: bug\n",
   });
   assert.equal(result.status, 0);
-  assert.deepEqual(result.lanes, { "docs-only": "true", guide: "false", service: "false", ui: "false", mutants: "false" });
+  assert.deepEqual(result.lanes, {
+    "docs-only": "true",
+    guide: "false",
+    service: "false",
+    ui: "false",
+    macos: "false",
+    mutants: "false",
+    "mutants-crates": invariantCrates,
+  });
 });
 
 test("a change to the guide alone, or with other docs, is docs-only and runs the guide's example tests", () => {
   const alone = lanes({ "docs/guide/first-plan.md": "text\n" });
-  assert.deepEqual(alone.lanes, { "docs-only": "true", guide: "true", service: "false", ui: "false", mutants: "false" });
+  assert.deepEqual(alone.lanes, {
+    "docs-only": "true",
+    guide: "true",
+    service: "false",
+    ui: "false",
+    macos: "false",
+    mutants: "false",
+    "mutants-crates": invariantCrates,
+  });
   const withDocs = lanes({ "docs/guide/book.toml": "[book]\n", "docs/design/x.md": "text\n", "README.md": "changed\n" });
   assert.equal(withDocs.lanes["docs-only"], "true");
   assert.equal(withDocs.lanes.guide, "true");
@@ -94,37 +130,182 @@ test("Markdown under crates/ counts as code", () => {
   assert.equal(lanes({ "crates/domain/README.md": "text\n" }).lanes["docs-only"], "false");
 });
 
-test("a path the script doesn't know counts as code and reaches the services", () => {
-  const result = lanes({ "tools/new.py": "print()\n" });
-  assert.equal(result.lanes["docs-only"], "false");
-  assert.equal(result.lanes.service, "true");
+test("a path the script doesn't know counts as code and reaches neither the services, the engines, macOS nor the mutants", () => {
+  assert.deepEqual(lanes({ "tools/new.py": "print()\n" }).lanes, {
+    "docs-only": "false",
+    guide: "false",
+    service: "false",
+    ui: "false",
+    macos: "false",
+    mutants: "false",
+    "mutants-crates": invariantCrates,
+  });
 });
 
-test("the web UI turns on the engines and stays out of the services' reach", () => {
-  const result = lanes({ "crates/web/src/lib.rs": "fn f() {}\n" });
-  assert.deepEqual(result.lanes, { "docs-only": "false", guide: "false", service: "false", ui: "true", mutants: "true" });
+test("the web UI turns on the engines alone", () => {
+  assert.deepEqual(lanes({ "crates/web/src/lib.rs": "fn f() {}\n" }).lanes, {
+    "docs-only": "false",
+    guide: "false",
+    service: "false",
+    ui: "true",
+    macos: "false",
+    mutants: "false",
+    "mutants-crates": invariantCrates,
+  });
 });
 
-test("the platform adapter reaches the services, not the engines", () => {
+test("what the engines render differently, and what installs them, turns them on", () => {
+  for (const path of [
+    "crates/web/style.css",
+    "crates/web/index.html",
+    "crates/web/tailwind.css",
+    "crates/web/src/components/button.rs",
+    "ui-tests/steps/x.ts",
+    "ui-tests/support/world.ts",
+    "ui-tests/package.json",
+    ".github/actions/browser/action.yml",
+    ".github/actions/npm-ci/action.yml",
+    "scripts/install-browser.sh",
+    "scripts/web-packages.sh",
+  ]) {
+    assert.equal(lanes({ [path]: "x\n" }).lanes.ui, "true", path);
+  }
+});
+
+test("the text, the server and the scenarios leave the engines to main", () => {
+  for (const path of [
+    "crates/l10n/src/lib.rs",
+    "crates/l10n/locales/en-US/ui.ftl",
+    "crates/adapters/http/src/lib.rs",
+    "crates/adapters/http/src/response_headers.rs",
+    "crates/adapters/http/src/sign_in.rs",
+    "crates/adapters/http/src/downloads.rs",
+    "crates/adapters/http/src/request_checks.rs",
+    "features/ui/x.feature",
+    "rust-toolchain.toml",
+    "DESIGN.md",
+  ]) {
+    assert.equal(lanes({ [path]: "x\n" }).lanes.ui, "false", path);
+  }
+  assert.equal(lanes({ "features/a/x.feature": "@ui\nFeature: x\n" }).lanes.ui, "false", "an @ui scenario elsewhere");
+});
+
+test("the browsers label turns on the engines, whatever its case", () => {
+  assert.equal(lanes(code, {}, "browsers").lanes.ui, "true");
+  assert.equal(lanes(code, {}, "Browsers").lanes.ui, "true");
+  assert.equal(lanes(code, {}, "browser", "no browsers").lanes.ui, "false", "a label that only resembles it");
+  assert.equal(lanes(code).lanes.ui, "false");
+});
+
+test("the platform adapter reaches the services and macOS, not the engines", () => {
   const result = lanes({ "crates/adapters/platform/src/lib.rs": "fn f() {}\n" });
   assert.equal(result.lanes.service, "true");
+  assert.equal(result.lanes.macos, "true");
   assert.equal(result.lanes.ui, "false");
 });
 
-test("a feature file outside features/ui/ turns on the engines only when it holds an @ui scenario", () => {
-  assert.equal(lanes({ "features/a/x.feature": "@ui\nFeature: x\n" }).lanes.ui, "true");
-  assert.equal(lanes({ "features/a/x.feature": "@e2e\nFeature: x\n" }).lanes.ui, "false");
-  assert.equal(lanes({ "features/a/x.feature": null }, { "features/a/x.feature": "@ui\nFeature: x\n" }).lanes.ui, "false");
+test("the services run for their adapter, their script and the install-service code alone", () => {
+  for (const path of ["crates/adapters/platform/src/launchd.rs", "scripts/service-contract.sh", "src/service.rs"]) {
+    assert.equal(lanes({ [path]: "x\n" }).lanes.service, "true", path);
+  }
+  for (const path of [
+    "src/main.rs",
+    "src/composition.rs",
+    "Cargo.lock",
+    "Cargo.toml",
+    "crates/domain/Cargo.toml",
+    "crates/web/src/lib.rs",
+  ]) {
+    assert.equal(lanes({ [path]: "x\n" }).lanes.service, "false", path);
+  }
+});
+
+test("what macOS builds differently turns on its Check", () => {
+  for (const path of [
+    "crates/adapters/platform/src/lib.rs",
+    "crates/adapters/secrets/src/lib.rs",
+    "crates/adapters/secrets/Cargo.toml",
+    "src/service.rs",
+    "src/main.rs",
+    "Cargo.toml",
+    "crates/domain/Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+    ".cargo/config.toml",
+    ".cargo/mutants.toml",
+  ]) {
+    assert.equal(lanes({ [path]: "x\n" }).lanes.macos, "true", path);
+  }
+  for (const path of ["crates/domain/src/lib.rs", "crates/web/style.css", "features/ui/x.feature", "src/composition.rs"]) {
+    assert.equal(lanes({ [path]: "fn f() {}\n" }).lanes.macos, "false", path);
+  }
+});
+
+test("a Rust file that names an operating system turns on macOS's Check", () => {
+  const file = "crates/domain/src/paths.rs";
+  assert.equal(lanes({ [file]: '#[cfg(target_os = "linux")]\nfn f() {}\n' }).lanes.macos, "true", "target_os");
+  assert.equal(lanes({ [file]: "// The keychain on macOS\nfn f() {}\n" }).lanes.macos, "true", "macOS, in any case");
+  assert.equal(lanes({ [file]: "fn f() {}\n" }).lanes.macos, "false");
+  assert.equal(lanes({ "ui-tests/steps/x.ts": "// macOS\n" }).lanes.macos, "false", "only a Rust file is read");
+});
+
+test("a deleted Rust file counts by what it held", () => {
+  const file = "crates/domain/src/paths.rs";
+  assert.equal(lanes({ [file]: null }, { [file]: '#[cfg(target_os = "macos")]\nfn f() {}\n' }).lanes.macos, "true");
+  assert.equal(lanes({ [file]: null }, { [file]: "fn f() {}\n" }).lanes.macos, "false");
+});
+
+test("a change to CI itself runs every job", () => {
+  for (const path of [
+    ".github/workflows/ci.yml",
+    ".github/workflows/red-first.yml",
+    ".github/actions/setup-rust/action.yml",
+    "Justfile",
+    "scripts/new.sh",
+    "scripts/check-crate-graph.ts",
+  ]) {
+    assert.deepEqual(lanes({ [path]: "x\n" }).lanes, everything, path);
+  }
+  const withCode = lanes({ "scripts/new.sh": "x\n", "crates/web/src/lib.rs": "fn f() {}\n" });
+  assert.deepEqual(withCode.lanes, everything);
+});
+
+test("Markdown among the scripts is docs, not a change to CI", () => {
+  const result = lanes({ "scripts/README.md": "text\n" });
+  assert.equal(result.lanes["docs-only"], "true");
+  assert.equal(result.lanes.mutants, "false");
+  assert.equal(result.lanes.ui, "false");
 });
 
 test("a change with no files runs every job", () => {
-  assert.deepEqual(lanes({}).lanes, { "docs-only": "false", guide: "false", service: "true", ui: "true", mutants: "true" });
+  assert.deepEqual(lanes({}).lanes, everything);
 });
 
-// The red-first label, which keeps its British spelling (AGENTS.md).
-const redFirst = `behaviour`;
+test("a change to CI itself under no-behavior-change runs every job but the mutants", () => {
+  assert.deepEqual(lanes({ Justfile: "x\n" }, {}, "no-behavior-change").lanes, { ...everything, mutants: "false" });
+});
 
-const code = { "crates/domain/src/lib.rs": "fn f() {}\n" };
+test("the mutants run for the invariant crates' source alone", () => {
+  for (const path of ["crates/domain/src/lib.rs", "crates/app/src/plans.rs", "crates/adapters/secrets/src/keyring.rs"]) {
+    const result = lanes({ [path]: "fn f() {}\n" });
+    assert.equal(result.lanes.mutants, "true", path);
+    assert.equal(result.lanes["mutants-crates"], invariantCrates, path);
+  }
+  for (const path of [
+    "crates/web/src/lib.rs",
+    "crates/l10n/src/lib.rs",
+    "crates/api/src/lib.rs",
+    "crates/adapters/config/src/lib.rs",
+    "crates/adapters/engine/src/lib.rs",
+    "crates/adapters/store/src/lib.rs",
+    "crates/domain/Cargo.toml",
+    "crates/domain/tests/x.rs",
+    "crates/domainx/src/lib.rs",
+    "src/main.rs",
+  ]) {
+    assert.equal(lanes({ [path]: "fn f() {}\n" }).lanes.mutants, "false", path);
+  }
+});
 
 test("a change to code runs its mutation testing, with or without other labels", () => {
   assert.equal(lanes(code).lanes.mutants, "true");
@@ -134,7 +315,15 @@ test("a change to code runs its mutation testing, with or without other labels",
 test("the no-behavior-change label turns off the mutation testing and nothing else", () => {
   const result = lanes(code, {}, "documentation", "no-behavior-change");
   assert.equal(result.status, 0);
-  assert.deepEqual(result.lanes, { "docs-only": "false", guide: "false", service: "true", ui: "false", mutants: "false" });
+  assert.deepEqual(result.lanes, {
+    "docs-only": "false",
+    guide: "false",
+    service: "false",
+    ui: "false",
+    macos: "false",
+    mutants: "false",
+    "mutants-crates": invariantCrates,
+  });
 });
 
 test("a label that only resembles no-behavior-change leaves the mutation testing on", () => {
