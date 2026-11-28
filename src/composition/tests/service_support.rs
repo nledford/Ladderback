@@ -261,7 +261,7 @@ pub(super) async fn imported(config: &dyn ConfigStore) {
 pub(super) async fn backed_up(operations: &dyn OperationStore, end: Result<(), FailureReason>) {
     let at = domain::Timestamp::UNIX_EPOCH;
     let mut backup = domain::execution::Operation::queue(
-        OperationId::from_uuid(Uuid::now_v7()),
+        new_operation(),
         domain::execution::OperationKind::Backup,
         domain::execution::Trigger::Manual,
         domain::execution::Target {

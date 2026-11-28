@@ -317,6 +317,7 @@ fn plan(name: &str, last: Option<(&str, i64)>, next: Option<i64>) -> MachinePlan
             at: at(minutes),
             status: status.to_owned(),
         }),
+        last_success: None,
         next_run: next.map(at),
     }
 }
@@ -435,6 +436,55 @@ fn a_machine_whose_newer_operation_ended_while_an_older_one_runs_reads_running()
         assert_eq!(facts.next_run, NextRun::At(at(-10)), "ended one at {place}");
         assert_eq!(facts.attention, None, "ended one at {place}");
     }
+}
+
+/// While each plan of a paired machine waits or runs again, its card still
+/// tells its last backup: a plan's last success, as succeeded, where its
+/// last run hasn't ended, the latest of every plan's (#1693). A plan whose
+/// last run ended tells that run, not its older last success.
+#[test]
+fn a_card_tells_the_last_success_while_each_plan_waits_or_runs_again() {
+    let succeeded = |mut plan: MachinePlanDto, minutes: i64| {
+        plan.last_success = Some(at(minutes));
+        plan
+    };
+    let waiting = online(with_plans(
+        machine("demo-laptop", AT),
+        vec![
+            succeeded(plan("documents", Some(("queued", -2)), Some(60)), -90),
+            succeeded(plan("photos", Some(("running", -1)), None), -30),
+            succeeded(plan("music", Some(("cancelled", -40)), None), -100),
+        ],
+        0,
+    ));
+    assert_eq!(
+        card_facts(&waiting, AT_MS),
+        CardFacts {
+            status: CardStatus::Last("succeeded".to_owned()),
+            last_backup: Some(at(-30)),
+            next_run: NextRun::At(at(60)),
+            plans: Some(3),
+            attention: None,
+        }
+    );
+    let busy = card_facts(&running(waiting), AT_MS);
+    assert_eq!(
+        (busy.status, busy.last_backup),
+        (CardStatus::Running, Some(at(-30)))
+    );
+    let ended = online(with_plans(
+        machine("demo-laptop", AT),
+        vec![succeeded(
+            plan("music", Some(("cancelled", -40)), None),
+            -100,
+        )],
+        0,
+    ));
+    let facts = card_facts(&ended, AT_MS);
+    assert_eq!(
+        (facts.status, facts.last_backup),
+        (CardStatus::Last("cancelled".to_owned()), Some(at(-40)))
+    );
 }
 
 /// An offline machine whose planned run is more than five minutes past
@@ -741,11 +791,11 @@ fn the_hubs_own_machine_reads_as_a_paired_one_does() {
     );
 }
 
-/// While a plan of the hub's own runs or waits in the queue, its card's
-/// last run is the plan's last success, which its status tells, so the
-/// card never says no backup has ended while one runs.
+/// A plan of the hub's own tells its last run as it is, queued or running
+/// too, and its last success beside it, as a paired machine's plan does,
+/// so its card and its page read it as they read a paired one's (#1693).
 #[test]
-fn the_hubs_own_plan_that_runs_again_reads_its_last_success() {
+fn the_hubs_own_plan_tells_its_last_run_and_its_last_success() {
     let standing = |status: &str, success: Option<i64>| api::PlanStatusDto {
         plan: api::PlanSummaryDto {
             id: "documents".to_owned(),
@@ -777,14 +827,22 @@ fn the_hubs_own_plan_that_runs_again_reads_its_last_success() {
         .and_then(|own| own.plans)
         .map(|plans| plans.plans)
     };
+    let documents = |last: (&str, i64), success: Option<i64>| MachinePlanDto {
+        last_success: success.map(at),
+        ..plan("documents", Some(last), None)
+    };
     assert_eq!(
         read(standing("running", Some(-1500))),
-        Some(vec![plan("documents", Some(("succeeded", -1500)), None)])
+        Some(vec![documents(("running", -2), Some(-1500))])
     );
     assert_eq!(
         read(standing("queued", None)),
-        Some(vec![plan("documents", None, None)]),
-        "never succeeded: no last run yet"
+        Some(vec![documents(("queued", -3), None)]),
+        "never succeeded: no last success yet"
+    );
+    assert_eq!(
+        read(standing("failed", Some(-1500))),
+        Some(vec![documents(("failed", -1), Some(-1500))])
     );
 }
 
@@ -923,4 +981,99 @@ fn a_paused_page_stays_ready_once_the_hubs_own_was_read() {
         State::Loading,
         "the pause holds the page as it was: waiting"
     );
+}
+
+/// The read of the hub's own machine unanswered past its patience shows
+/// the approved machines without it and says so, until the read answers
+/// (#1692).
+#[test]
+fn an_unanswered_read_of_the_hubs_own_shows_the_approved_machines_until_it_answers() {
+    let fleet = Fleet::new();
+    fleet.machines.set(vec![machine("demo-a", AT)]);
+    fleet.state.set(State::Ready);
+    assert!(!fleet.own_unread().get_untracked());
+    fleet.own_unanswered();
+    assert_eq!(fleet.shown_state().get_untracked(), State::Ready);
+    assert!(fleet.own_unread().get_untracked());
+    assert_eq!(fleet.own_id().get_untracked(), None);
+    let names: Vec<String> = fleet
+        .shown()
+        .get_untracked()
+        .into_iter()
+        .map(|machine| machine.hostname)
+        .collect();
+    assert_eq!(names, ["demo-a"]);
+    fleet
+        .own
+        .set(Own::Read(Some(Box::new(machine("demo-hub", AT)))));
+    assert!(!fleet.own_unread().get_untracked());
+    assert_eq!(fleet.shown().get_untracked().len(), 2);
+}
+
+/// A later unanswered read never takes back the hub's own machine once it
+/// was read, nor its absence when the hub didn't say who it is.
+#[test]
+fn an_unanswered_read_keeps_the_hubs_own_once_read() {
+    let fleet = Fleet::new();
+    fleet.state.set(State::Ready);
+    fleet
+        .own
+        .set(Own::Read(Some(Box::new(machine("demo-hub", AT)))));
+    fleet.own_unanswered();
+    assert!(!fleet.own_unread().get_untracked());
+    assert_eq!(fleet.shown().get_untracked().len(), 1);
+
+    let nameless = Fleet::new();
+    nameless.own.set(Own::Read(None));
+    nameless.own_unanswered();
+    assert_eq!(nameless.own.get_untracked(), Own::Read(None));
+}
+
+/// A paused page shows what it held of the hub's own machine: unread, or
+/// still waiting.
+#[test]
+fn a_paused_page_holds_whether_the_hubs_own_was_unread() {
+    let fleet = Fleet::new();
+    fleet.state.set(State::Ready);
+    fleet.own_unanswered();
+    fleet.pause();
+    fleet
+        .own
+        .set(Own::Read(Some(Box::new(machine("demo-hub", AT)))));
+    assert!(fleet.own_unread().get_untracked());
+    let _ = fleet.resume();
+    assert!(!fleet.own_unread().get_untracked());
+}
+
+/// The hub's own read going unanswered, or answering that it names no
+/// machine, changes no card, so a pause counts no change for it; its card
+/// coming counts one.
+#[test]
+fn a_pause_counts_the_hubs_own_by_its_card() {
+    let fleet = Fleet::new();
+    fleet.state.set(State::Ready);
+    fleet.pause();
+    fleet.own_unanswered();
+    assert_eq!(fleet.pending(), 0);
+    fleet.own.set(Own::Read(None));
+    assert_eq!(fleet.pending(), 0);
+    assert_eq!(fleet.resume(), resumed(0));
+
+    fleet.pause();
+    fleet
+        .own
+        .set(Own::Read(Some(Box::new(machine("demo-hub", AT)))));
+    assert_eq!(fleet.resume(), resumed(1));
+}
+
+/// A machine's page is a page not found only once the machines and the
+/// hub's own are read and it is neither: while the hub's own is unread, it
+/// may be the hub's (#1692).
+#[test]
+fn a_machines_page_is_not_found_only_once_the_hubs_own_was_read() {
+    assert!(not_found(State::Ready, false, false));
+    assert!(!not_found(State::Ready, false, true));
+    assert!(!not_found(State::Ready, true, false));
+    assert!(!not_found(State::Loading, false, false));
+    assert!(!not_found(State::Unreachable, false, false));
 }

@@ -10,8 +10,10 @@ Feature: A run whose keyring is locked waits for it to be unlocked
   never waiting past its successor, and is refused once as locked. A
   keyring with no service to ask still waits only while the daemon starts
   (decision 116), and one whose unlock prompt was dismissed is refused as
-  locked at once, never waited on. Stopping the daemon ends the wait, and a
-  person who asked is answered at once (#1221).
+  locked at once, never waited on. A run on a repository whose entry
+  records no ID is refused at once too: once the wait was over it couldn't
+  be told to be on that repository (#1711). Stopping the daemon ends the
+  wait, and a person who asked is answered at once (#1221).
 
   Background:
     Given the daemon started a moment ago

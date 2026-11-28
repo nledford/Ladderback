@@ -8,7 +8,8 @@ Feature: A scheduled run refused before it starts
   secret was looked for and never a secret, and the plan's retries follow it
   as they follow any failed scheduled run. A backup left queued when the
   daemon stopped, and refused the same way when the next start takes it up
-  again, ends failed with that refusal too, not because the daemon stopped.
+  again, ends failed with that refusal too, not because the daemon stopped
+  (one queued before its repository's ID was known ends instead, #1711).
   A keyring or a password file that doesn't answer within the time limit is
   refused as that, with the limit's seconds, never as a source that can't be
   read: on macOS, a keychain prompt nobody answered is the usual cause.
@@ -69,6 +70,7 @@ Feature: A scheduled run refused before it starts
 
       [repositories.demo]
       repository = "/srv/demo-repo"
+      repository-id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       password-file = "/nonexistent/ladderback-demo/password"
 
       [[plans]]

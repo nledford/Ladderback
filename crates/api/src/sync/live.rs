@@ -7,21 +7,26 @@ use serde::{Deserialize, Serialize};
 use super::{UnreadableFrame, written};
 
 /// The payload of the agent's `PlansSnapshot`: its plans in its
-/// configuration's order, at most `domain::fleet::MAX_PLANS_REPORTED`, and
-/// how many more it has.
+/// configuration's order, at most `domain::fleet::MAX_PLANS_REPORTED` and
+/// as many as fit one frame, and how many more it has.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlansPayload {
     pub plans: Vec<PlanPayload>,
     pub left_out: u64,
 }
 
-/// One plan of a `PlansSnapshot`: its ID, its last run and its next run, in
-/// seconds since the Unix epoch, each left out when it has none.
+/// One plan of a `PlansSnapshot`: its ID, its last run, when its last
+/// successful backup ended (`ok`, #1693) and its next run, in seconds since
+/// the Unix epoch, each left out when it has none. `ok` is short so a full
+/// snapshot still fits one frame. A field a later release adds is read
+/// past, as a 0.6.0 hub reads past `ok`, which a 0.6.0 machine leaves out.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanPayload {
     pub plan: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last: Option<LastRunPayload>,
+    #[serde(rename = "ok", default, skip_serializing_if = "Option::is_none")]
+    pub last_success: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<u64>,
 }

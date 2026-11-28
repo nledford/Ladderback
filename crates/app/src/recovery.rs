@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use domain::execution::{FailureReason, Operation, OperationKind, Target};
+use domain::execution::{FailureReason, Operation, OperationKind, PlanLost, Target};
 use domain::planning::AgentConfig;
 use domain::{PlanId, Timestamp};
 
@@ -22,7 +22,8 @@ pub enum QueuedEnd {
     /// The backup's plan is no longer configured.
     PlanGone,
     /// The backup's plan now backs up to another repository than the one the
-    /// operation was queued for.
+    /// operation was queued for, or the operation was queued before its
+    /// repository's ID was known and can't be told to be on it (#1711).
     RepositoryChanged,
     /// An older queued backup of the same plan runs again: a plan never has
     /// two runs waiting (decision 75), and that one backs up the sources as
@@ -114,7 +115,7 @@ impl RecoverOperations {
                 continue;
             };
             let why = match (record.kind, config) {
-                (OperationKind::Backup, Some(config)) => match plan_lost(&record.target, config) {
+                (OperationKind::Backup, Some(config)) => match record.target.plan_lost(config) {
                     // The oldest that can run is the one kept: a backup whose
                     // repository changed takes no later one with it.
                     None if resumed.insert(record.target.plan.clone()) => {
@@ -169,40 +170,19 @@ impl RecoverOperations {
     }
 }
 
-/// How a queued backup's plan was lost to it since it was queued.
-enum PlanLost {
-    /// The plan is no longer configured.
-    Gone,
-    /// The plan now backs up to another repository than the one the backup
-    /// was queued for.
-    Moved,
-}
-
-/// How the plan of a queued backup on `target` is lost to it under
-/// `config`, or `None` when the backup can run: its plan is configured, and
-/// backs up to the repository the backup was queued for.
-fn plan_lost(target: &Target, config: &AgentConfig) -> Option<PlanLost> {
-    let Some(plan) = target.plan.as_ref().and_then(|plan| config.plan(plan)) else {
-        return Some(PlanLost::Gone);
-    };
-    let repository = config
-        .repository(&plan.repository)
-        .and_then(|repository| repository.id.as_ref());
-    (!target.is_on(repository)).then_some(PlanLost::Moved)
-}
-
 /// The reason a queued backup on `target`, which a start took up again and
 /// which waited for its keyring, ends with once the wait is over, or `None`
 /// when it can run under `config`: `config-unusable` when the configuration
 /// can't be read or used (`None`), `plan-removed` when its plan was deleted
 /// and `plan-moved` when the plan now backs up to another repository than
-/// the one the backup was queued for. Never `daemon-stopped`, which would
+/// the one the backup was queued for, or one it can't be told to be on
+/// ([`Target::plan_lost`], #1711). Never `daemon-stopped`, which would
 /// say the daemon stopped during it (decision 135, #1293).
 pub fn waited_end(target: &Target, config: Option<&AgentConfig>) -> Option<FailureReason> {
     let Some(config) = config else {
         return Some(FailureReason::ConfigUnusable);
     };
-    plan_lost(target, config).map(|lost| match lost {
+    target.plan_lost(config).map(|lost| match lost {
         PlanLost::Gone => FailureReason::PlanRemoved,
         PlanLost::Moved => FailureReason::PlanMoved,
     })

@@ -30,14 +30,28 @@ struct Held {
     now: i64,
 }
 
-/// What the page has read of the hub's own machine: nothing yet, or its
-/// card's machine, none when the hub didn't say who it is (decision 175).
-/// Boxed so that a `Waiting` doesn't take a whole machine's room.
+/// What the page has read of the hub's own machine: nothing yet, its
+/// card's machine, none when the hub didn't say who it is (decision 175),
+/// or nothing, its read gone unanswered past its patience while the page
+/// asks again (#1692). Boxed so that a `Waiting` doesn't take a whole
+/// machine's room.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Own {
     #[default]
     Waiting,
     Read(Option<Box<HubMachineDto>>),
+    Unanswered,
+}
+
+impl Own {
+    /// The card the hub's own machine shows, if any: a pause counts a
+    /// change of it, not of a read that changes no card.
+    fn card(&self) -> Option<&HubMachineDto> {
+        match self {
+            Self::Read(Some(machine)) => Some(machine),
+            Self::Read(None) | Self::Waiting | Self::Unanswered => None,
+        }
+    }
 }
 
 /// The machines as the hub last listed them, whether a read has answered,
@@ -69,12 +83,7 @@ impl Fleet {
     /// The machine ID of the hub's own card, as the page shows it.
     pub(crate) fn own_id(self) -> Signal<Option<String>> {
         let own = self.shown_own();
-        Signal::derive(move || {
-            own.with(|own| match own {
-                Own::Read(Some(machine)) => Some(machine.machine_id.clone()),
-                Own::Read(None) | Own::Waiting => None,
-            })
-        })
+        Signal::derive(move || own.with(|own| own.card().map(|machine| machine.machine_id.clone())))
     }
 
     /// The time the cards the page shows are read at.
@@ -93,6 +102,22 @@ impl Fleet {
                 .with(|held| held.as_ref().map(|held| held.own.clone()))
                 .unwrap_or_else(|| self.own.get())
         })
+    }
+
+    /// Notes that the read of the hub's own machine went unanswered past its
+    /// patience: a page still waiting for it shows the approved machines
+    /// without it, and one that has read it keeps it. A page gone already
+    /// takes no note.
+    pub(crate) fn own_unanswered(self) {
+        if self.own.try_with_untracked(|own| *own == Own::Waiting) == Some(true) {
+            let _ = self.own.try_set(Own::Unanswered);
+        }
+    }
+
+    /// Whether the page shows that the hub's own machine couldn't be read.
+    pub(crate) fn own_unread(self) -> Signal<bool> {
+        let own = self.shown_own();
+        Signal::derive(move || own.with(|own| *own == Own::Unanswered))
     }
 
     /// Holds the machines as they are now; a page already paused keeps the
@@ -166,7 +191,9 @@ impl Fleet {
             held.as_ref().map_or(0, |held| {
                 self.machines
                     .with(|machines| changes_since(&held.machines, machines))
-                    + self.own.with(|own| usize::from(*own != held.own))
+                    + self
+                        .own
+                        .with(|own| usize::from(own.card() != held.own.card()))
             })
         })
     }
@@ -176,10 +203,19 @@ impl Fleet {
             held.as_ref().map_or(0, |held| {
                 self.machines
                     .with_untracked(|machines| changes_since(&held.machines, machines))
-                    + self.own.with_untracked(|own| usize::from(*own != held.own))
+                    + self
+                        .own
+                        .with_untracked(|own| usize::from(own.card() != held.own.card()))
             })
         })
     }
+}
+
+/// Whether a machine's page is a page not found: the machines are read,
+/// the machine its address names isn't among them, and the hub's own
+/// machine, which it may be, was read too, not left unanswered (#1692).
+pub(crate) fn not_found(state: State, found: bool, own_unread: bool) -> bool {
+    state == State::Ready && !found && !own_unread
 }
 
 /// Whether `event` asks the dashboard to read its machines again: a
@@ -349,7 +385,8 @@ pub(crate) enum NextRun {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CardFacts {
     pub(crate) status: CardStatus,
-    /// When the latest run that ended, ended.
+    /// When the latest run that ended, ended, or a plan's last success
+    /// while its last run waits or runs.
     pub(crate) last_backup: Option<String>,
     pub(crate) next_run: NextRun,
     /// How many plans it has, those it left out among them; none before it
@@ -370,11 +407,12 @@ fn ended(status: &str) -> bool {
 }
 
 /// What the card of `machine` tells at `now_ms`: its status, when its
-/// latest run that ended did, its earliest next run, how many plans it has,
-/// and why it needs attention, the first reason that holds (decision 175):
-/// offline past a planned run, a plan's last run failed, or a planned run
-/// past due while nothing runs. A run counts as due once it is more than
-/// [`DUE_AFTER_MS`] past.
+/// latest run that ended did, a plan's last success standing in for its
+/// last run while that waits or runs (#1693), its earliest next run, how
+/// many plans it has, and why it needs attention, the first reason that
+/// holds (decision 175): offline past a planned run, a plan's last run
+/// failed, or a planned run past due while nothing runs. A run counts as
+/// due once it is more than [`DUE_AFTER_MS`] past.
 pub(crate) fn card_facts(machine: &HubMachineDto, now_ms: i64) -> CardFacts {
     let listed: &[MachinePlanDto] = machine
         .plans
@@ -387,9 +425,11 @@ pub(crate) fn card_facts(machine: &HubMachineDto, now_ms: i64) -> CardFacts {
             .any(|operation| operation.outcome == MachineOutcomeDto::Running);
     let last = listed
         .iter()
-        .filter_map(|plan| plan.last_run.as_ref())
-        .filter(|run| ended(&run.status))
-        .max_by_key(|run| millis(&run.at));
+        .filter_map(|plan| match plan.last_run.as_ref() {
+            Some(run) if ended(&run.status) => Some((run.at.as_str(), run.status.as_str())),
+            _ => plan.last_success.as_deref().map(|at| (at, "succeeded")),
+        })
+        .max_by_key(|(at, _)| millis(at));
     let next = listed
         .iter()
         .filter_map(|plan| {
@@ -401,8 +441,8 @@ pub(crate) fn card_facts(machine: &HubMachineDto, now_ms: i64) -> CardFacts {
     let status = if running {
         CardStatus::Running
     } else {
-        last.map_or(CardStatus::Never, |run| {
-            CardStatus::Last(run.status.clone())
+        last.map_or(CardStatus::Never, |(_, status)| {
+            CardStatus::Last(status.to_owned())
         })
     };
     let next_run = match (next, due) {
@@ -431,7 +471,7 @@ pub(crate) fn card_facts(machine: &HubMachineDto, now_ms: i64) -> CardFacts {
     };
     CardFacts {
         status,
-        last_backup: last.map(|run| run.at.clone()),
+        last_backup: last.map(|(at, _)| at.to_owned()),
         next_run,
         plans: machine.plans.as_ref().map(|plans| {
             u64::try_from(plans.plans.len())
@@ -530,9 +570,10 @@ fn own_outcome(status: &str) -> Option<MachineOutcomeDto> {
 /// The hub's own machine as a card shows one (decision 175): who
 /// `identity` says it is, online, since the page reads it from the hub
 /// itself; its plans from its `status` once read, each one's last run when
-/// it ended, or else, while it waits or runs again, its last success; its
-/// latest `operations` that started, newest first, and the progress of the
-/// one that runs. None without a machine ID or a hostname.
+/// it ended, or else started or was queued, and its last success, as a
+/// paired machine reports them; its latest `operations` that started,
+/// newest first, and the progress of the one that runs. None without a
+/// machine ID or a hostname.
 pub(crate) fn own_machine(
     identity: &MachineDto,
     status: Option<&StatusDto>,
@@ -546,21 +587,19 @@ pub(crate) fn own_machine(
             .iter()
             .map(|plan| MachinePlanDto {
                 plan: plan.plan.id.clone(),
-                last_run: match plan.last.as_ref() {
-                    Some(last) if ended(&last.status) => Some(MachinePlanRunDto {
-                        at: last
-                            .finished_at
-                            .as_ref()
-                            .or(last.started_at.as_ref())
-                            .unwrap_or(&last.queued_at)
-                            .clone(),
-                        status: last.status.clone(),
-                    }),
-                    _ => plan.last_success.as_ref().map(|success| MachinePlanRunDto {
-                        at: success.finished_at.clone(),
-                        status: "succeeded".to_owned(),
-                    }),
-                },
+                last_run: plan.last.as_ref().map(|last| MachinePlanRunDto {
+                    at: last
+                        .finished_at
+                        .as_ref()
+                        .or(last.started_at.as_ref())
+                        .unwrap_or(&last.queued_at)
+                        .clone(),
+                    status: last.status.clone(),
+                }),
+                last_success: plan
+                    .last_success
+                    .as_ref()
+                    .map(|success| success.finished_at.clone()),
                 next_run: plan.plan.next_run.clone(),
             })
             .collect(),

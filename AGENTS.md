@@ -74,7 +74,7 @@ Each fact lives in one file. Link to it rather than copying it. The design docum
 - Resolved secrets never appear in argv, environments, logs, templates, sync messages or the UI (I4).
 - Forget deletes only snapshots a plan owns or the user explicitly selected (I6).
 
-**Who is trusted** ([decision 99](docs/design/decisions/99-who-is-trusted.md)): the person and every program running as their operating-system user, AI tools included, are trusted with Ladderback's local data, its files and its SQLite store. Security work defends the network, other users of the machine, a repository's storage and outside text, and I4 holds regardless. A finding that needs a program already running as that user isn't a vulnerability. The Justfile's recipes are development tools: they must be correct and fail safely, nothing more.
+**Who is trusted** ([decision 99](docs/design/decisions/99-who-is-trusted.md)): the person and every program running as their operating-system user, AI tools included, are trusted with Ladderback's local data, its files and its SQLite store. Security work defends the network, other users of the machine, a repository's storage and outside text, and I4 holds regardless. A finding that needs a program already running as that user isn't a vulnerability. The Justfile's recipes are development tools: they must be correct and fail safely, nothing more. Rate a finding by the default deployment ([decision 182](docs/design/decisions/182-the-default-deployment-is-a-home-network.md)): the person's own machines on their own local network, with no access from the internet; the network's other devices are still untrusted.
 
 ## Never crash
 

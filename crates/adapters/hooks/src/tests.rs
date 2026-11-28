@@ -664,13 +664,17 @@ async fn the_call_waits_to_let_go_of_the_pipes_off_the_runtime() {
 /// The call returns once the killed hook is reaped, not when the SIGKILL is
 /// sent: here the SIGKILL takes a while to arrive, as it does for a hook that
 /// is busy in the kernel, and the call waits for it. (The SIGTERM is not
-/// delivered at all, so the hook is still there when the grace is over.)
+/// delivered at all, so the hook is still there when the grace is over.) The
+/// wait is measured from the SIGKILL's sending, on its own: how long the
+/// start took on a loaded machine says nothing of it.
 #[tokio::test]
 async fn the_call_waits_for_a_killed_hook_to_be_reaped() {
     let delay = Duration::from_millis(400);
     let (timeout, grace) = (Duration::from_millis(300), Duration::from_millis(300));
+    let sent = Mutex::new(None);
     let late = |group: Pid, signal: Signal| {
         if signal == Signal::SIGKILL {
+            *sent.lock().unwrap() = Some(Instant::now());
             std::thread::spawn(move || {
                 std::thread::sleep(delay);
                 let _ = killpg(group, Signal::SIGKILL);
@@ -686,14 +690,15 @@ async fn the_call_waits_for_a_killed_hook_to_be_reaped() {
     let entry = sh("exec sleep 60", &scratch.path().join("log"));
     let runner = ProcessHookRunner::with_timeout(timeout);
     let context = context();
-    let started = Instant::now();
     let call = runner.spawn_and_wait_with(&entry, &context, &stop);
     let (status, _) = within(Duration::from_secs(5), call).await;
-    let elapsed = started.elapsed();
+    let returned = Instant::now();
     assert_eq!(status, HookStatus::TimedOut);
+    let sent = sent.lock().unwrap().expect("the SIGKILL was sent");
     assert!(
-        elapsed >= timeout + grace + delay,
-        "the call did not wait for the hook: {elapsed:?}"
+        returned.duration_since(sent) >= delay,
+        "the call returned {:?} after the SIGKILL was sent, before the hook was reaped",
+        returned.duration_since(sent)
     );
 }
 

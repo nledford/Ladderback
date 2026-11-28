@@ -11,10 +11,10 @@ use super::{EpochSeconds, WireName};
 use crate::execution::OperationStatus;
 use crate::{OperationId, PlanId, Timestamp};
 
-/// The most plans one `PlansSnapshot` holds: with every plan ID at its
-/// longest, every last run and next run told, the snapshot still fits one
-/// frame of the sync (`api::sync::MAX_FRAME_BYTES`). A machine with more
-/// says how many it left out.
+/// The most plans one `PlansSnapshot` holds; a hub refuses a snapshot with
+/// more. A machine with more says how many it left out, and one whose
+/// plans don't all fit one frame of the sync (`api::sync::MAX_FRAME_BYTES`)
+/// leaves out its last plans until they do, counted the same way (#1698).
 pub const MAX_PLANS_REPORTED: usize = 16;
 
 /// How a plan's last run stands, as the machine's operation log tells it.
@@ -95,18 +95,22 @@ impl LastRun {
     }
 }
 
-/// One plan as its machine reports it: its ID, its last run, none when it
-/// never ran, and its next planned run, none when it has no schedule or the
-/// scheduler planned none.
+/// One plan as its machine reports it: its ID; its last run, none when it
+/// never ran; when its last successful backup, with or without warnings,
+/// ended, however far back, none when it has had none (#1693), so the hub
+/// still tells it while a later run waits or runs; and its next planned
+/// run, none when it has no schedule or the scheduler planned none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReportedPlan {
     pub plan: PlanId,
     pub last: Option<LastRun>,
+    pub last_success: Option<EpochSeconds>,
     pub next_run: Option<EpochSeconds>,
 }
 
 /// A machine's plans, in the order its configuration writes them: at most
-/// [`MAX_PLANS_REPORTED`], and how many more it has.
+/// [`MAX_PLANS_REPORTED`], and how many more it has, past that cap or left
+/// out to fit the message that carries the report.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlansReport {
     plans: Vec<ReportedPlan>,
@@ -138,6 +142,17 @@ impl PlansReport {
     /// How many of the machine's plans the report leaves out.
     pub const fn left_out(&self) -> u64 {
         self.left_out
+    }
+
+    /// Leaves out the last plan reported, counted with the rest, as when
+    /// the report doesn't fit the message that carries it: false, and the
+    /// report unchanged, when it reports no plan.
+    pub fn leave_out_last(&mut self) -> bool {
+        if self.plans.pop().is_none() {
+            return false;
+        }
+        self.left_out = self.left_out.saturating_add(1);
+        true
     }
 }
 

@@ -16,19 +16,17 @@ use app::repositories::{
 };
 use app::secrets::{Field, ResolveRepository};
 use async_trait::async_trait;
-use domain::OperationId;
 use domain::RepositoryAlias;
 use domain::execution::FailureReason;
 use domain::planning::{Maintenance, RepositoryField, RepositorySettings};
 use domain::secrets::{FileRead, KeyringEntry, SecretRef, SecretValue};
 use http_adapter::{Repositories, RepositoriesError, SecretRefusal};
 use secrets::SystemSecrets;
-use uuid::Uuid;
 
 use super::startup::log_location;
 use super::{
-    FailureRefusal, failure_redactor, failure_refusal, locations_tried, redacted_location,
-    secret_refusal, too_much_to_mask, unavailable,
+    FailureRefusal, failure_redactor, failure_refusal, locations_tried, new_operation,
+    redacted_location, secret_refusal, too_much_to_mask, unavailable,
 };
 use app::ports::config_unusable;
 
@@ -332,11 +330,6 @@ impl Repositories for RepositoryService {
         };
         api::RepositoryNotesDto { notes }
     }
-}
-
-/// A fresh operation ID: a UUIDv7, as every operation of the daemon has.
-pub(super) fn new_operation() -> OperationId {
-    OperationId::from_uuid(Uuid::now_v7())
 }
 
 /// A request's settings as domain values, read as the configuration reader

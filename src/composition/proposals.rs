@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use api::{ChangeProblem, ErrorCode, PlanProblem, ProposalChangeDto};
 use app::maintenance::RunMaintenance;
+use app::ports::config_unusable;
 use app::ports::{
     ConfigError, ConfigStore, EventBus, Problem, ProposalStore, Random as _, RandomUnavailable,
 };
@@ -18,20 +19,19 @@ use app::repositories::ConfigWrites;
 use app::schedule::ConfigChanged;
 use async_trait::async_trait;
 use config_adapter::FileConfigStore;
+use domain::PlanId;
 use domain::planning::{
     ChangeRefused, ConfigChange, DiffHash, ForgetDigest, MAX_CHANGES, MAX_PENDING,
     MAX_RATIONALE_CHARS, PlanSetting, Proposal, ProposalId, ProposalRefused, ProposalWarning,
     Proposer, Rationale, RejectionRefused, RevisionKey, Shown, ShownRevision, SummaryLine, TooSoon,
     short_proposal_id,
 };
-use domain::{OperationId, PlanId};
 use http_adapter::{Approval, PlansError, ProposalsError, SignIn};
 use platform::SystemClock;
 use platform::random::OsRandom;
-use uuid::Uuid;
 
+use super::new_operation;
 use super::plans::{problem_of, violated};
-use app::ports::config_unusable;
 
 /// What the proposals are kept and applied over, kept apart from the
 /// service so the daemon builds the service again once sign-in is
@@ -224,7 +224,7 @@ impl http_adapter::Proposals for ProposalService {
         id: String,
     ) -> Result<api::ProposalForgetPreviewDto, ProposalsError> {
         let named = named(&id)?;
-        let operation = OperationId::from_uuid(Uuid::now_v7());
+        let operation = new_operation();
         let previewed = self
             .proposals
             .forget_preview(&named, operation, &self.maintenance)
@@ -276,7 +276,7 @@ impl http_adapter::Proposals for ProposalService {
             confirmation: approval.confirmation,
             address: approval.address,
         };
-        let operation = OperationId::from_uuid(Uuid::now_v7());
+        let operation = new_operation();
         // In a task of its own: a browser that hangs up drops this future,
         // never an apply halfway (decision 89).
         let proposals = Arc::clone(&self.proposals);
@@ -726,7 +726,7 @@ sources = ["/home/demo"]
                         .expect("a confirmation"),
                     address: IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10)),
                 },
-                OperationId::from_uuid(Uuid::now_v7()),
+                new_operation(),
                 &service.maintenance,
             )
             .await

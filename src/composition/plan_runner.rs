@@ -23,7 +23,7 @@ use domain::execution::FailureReason;
 use domain::execution::deadline::backup_budget;
 use domain::execution::plan_tags::PlanTags;
 use domain::execution::queue::RunWaiting;
-use domain::execution::{Target, Trigger};
+use domain::execution::{PlanLost, Target, Trigger};
 use domain::secrets::SecretWarning;
 use domain::{AgentId, OperationId, PlanId};
 use http_adapter::{MaintenanceRefusal, Operations, SecretRefusal, StartError};
@@ -33,7 +33,8 @@ use uuid::Uuid;
 
 use super::key_files::KeyFilesLeftOut;
 use super::{
-    CancelRegistry, maintenance, refusal_redactor, refusal_with, runs, summary, warning_code,
+    CancelRegistry, maintenance, new_operation, refusal_redactor, refusal_with, runs, summary,
+    warning_code,
 };
 use app::ports::config_unusable;
 
@@ -263,8 +264,9 @@ impl PlanRunner {
             setup,
             warnings,
         } = built;
-        // A UUIDv7: the log orders by ID, so the newest run is the highest.
-        let operation = OperationId::from_uuid(Uuid::now_v7());
+        // A UUIDv7 with a monotonic counter: the log orders by ID, so the
+        // newest run is the highest, including within one millisecond.
+        let operation = new_operation();
         let cancel = self.cancel_switch(operation);
         let use_case = self.backup_use_case(setup);
         // Recorded as queued before the answer is spent, so a cancel that
@@ -390,34 +392,35 @@ impl PlanRunner {
     /// with that wait armed, is built again from the configuration as it
     /// stands once the keyring is unlocked, runs in a place it takes then,
     /// or is refused as any run of the schedule is (#1221). `refused` is
-    /// the refusal that parked it, and `refused_on` the repository it was
-    /// refused for, as the configuration it started under named it: a plan
-    /// that backs up to another by now doesn't start, and none of its
-    /// secrets is resolved to find out (#1247 is whether it should run on
-    /// the new one). A deleted plan's run doesn't start, whatever its
-    /// bound, as a queued backup's doesn't (#1317). A plan whose next run
-    /// is due by the time the parked task looks stays refused as it was:
-    /// no read taken after that bound lets the run go on.
+    /// the refusal that parked it, on the repository it was refused for as
+    /// the configuration it started under named it: a plan deleted by now
+    /// doesn't start, whatever its bound, as a queued backup's doesn't
+    /// (#1317), and one that backs up to another repository by now doesn't
+    /// either, told as a queued backup's is ([`Target::plan_lost`],
+    /// #1711), with none of its secrets resolved to find out (#1247 is
+    /// whether it should run on the new one). A plan whose next run is due
+    /// by the time the parked task looks stays refused as it was: no read
+    /// taken after that bound lets the run go on.
     async fn start_parked(
         &self,
         plan: PlanId,
         trigger: Trigger,
         unlock: UnlockWait,
         refused: SecretUnbuilt,
-        refused_on: Option<PlanRepository>,
     ) {
         let Some(config) = self.config_for_a_run(&plan, &trigger).await else {
             return;
         };
-        let Some(on) = PlanRepository::of(&config, &plan) else {
-            log_not_started(&plan, &trigger, &StartError::UnknownPlan);
-            return;
-        };
-        if let Some(then) = &refused_on
-            && on.is_other_than(then)
-        {
-            log_moved(&plan, &trigger);
-            return;
+        match refused.target.plan_lost(&config) {
+            Some(PlanLost::Gone) => {
+                log_not_started(&plan, &trigger, &StartError::UnknownPlan);
+                return;
+            }
+            Some(PlanLost::Moved) => {
+                log_moved(&plan, &trigger);
+                return;
+            }
+            None => {}
         }
         if unlock.has_passed() {
             self.refused_for_secret(&plan, &trigger, refused).await;
@@ -426,10 +429,7 @@ impl PlanRunner {
         // The place it waited in was given up, and nothing is taken while
         // it waits: one of its own may have run meanwhile.
         let rebuilt = match self.backup_of(&config, &plan, &trigger, Some(unlock)).await {
-            Ok(waited) => {
-                self.rebuilt_after_wait(&config, &waited, &plan, &trigger)
-                    .await
-            }
+            Ok(waited) => self.rebuilt_after_wait(&waited, &plan, &trigger).await,
             Err(unbuilt) => Err(unbuilt),
         };
         match rebuilt {
@@ -456,14 +456,14 @@ impl PlanRunner {
     /// ended unlocked, from the configuration as it stands now, with the
     /// queue's limit it says: the wait can last hours, and the plan may
     /// have been deleted, changed or moved meanwhile (#1221). `waited` is
-    /// the build the wait ended with, from `waited_config`. The keyring
-    /// answers at once now, so nothing waits again. `None` when the plan
-    /// now backs up to another repository than the one whose keyring it
-    /// waited for: that is told before the build, so the other
-    /// repository's secrets aren't resolved for a run that won't run.
+    /// the build the wait ended with. The keyring answers at once now, so
+    /// nothing waits again. `None` when the plan now backs up to another
+    /// repository than the one whose keyring it waited for, or one it
+    /// can't be told to be on ([`Target::plan_lost`], #1711): that is told
+    /// before the build, so the other repository's secrets aren't resolved
+    /// for a run that won't run.
     async fn rebuilt_after_wait(
         &self,
-        waited_config: &domain::planning::AgentConfig,
         waited: &BuiltBackup,
         plan: &PlanId,
         trigger: &Trigger,
@@ -475,17 +475,13 @@ impl PlanRunner {
         })?;
         // The recorded IDs say whether the repository behind the plan's
         // alias is another: an alias can stay while what it names changes.
-        // A deleted plan is left to the build, which refuses it.
-        if let Some(now) = PlanRepository::of(&fresh, plan)
-            && PlanRepository::of(waited_config, plan)
-                .as_ref()
-                .is_none_or(|then| now.is_other_than(then))
-        {
+        // The build below names the ID `fresh` records, so nothing after it
+        // can differ. A deleted plan is left to the build, which refuses it.
+        if waited.job.target().plan_lost(&fresh) == Some(PlanLost::Moved) {
             return Ok(None);
         }
         let built = self.backup_of(&fresh, plan, trigger, None).await?;
-        let same_repository = built.job.target().repository == waited.job.target().repository;
-        Ok(same_repository.then(|| (built, fresh.agent().concurrency)))
+        Ok(Some((built, fresh.agent().concurrency)))
     }
 
     /// A queued backup parked waiting for its keyring to be unlocked, on a
@@ -631,32 +627,23 @@ impl PlanRunner {
             return Waited::Refused(refused);
         }
         let rebuilt = match self.backup_of(&config, plan, trigger, Some(unlock)).await {
-            Ok(waited) => {
-                self.rebuilt_after_wait(&config, &waited, plan, trigger)
-                    .await
-            }
+            Ok(waited) => self.rebuilt_after_wait(&waited, plan, trigger).await,
             Err(unbuilt) => Err(unbuilt),
         };
+        // The operation's repository is the one `config` records
+        // (`waited_end` above), and a rebuilt run is on the repository its
+        // waited job opened (`rebuilt_after_wait`), so every run built or
+        // refused here is on the operation's repository (#1711).
         match rebuilt {
-            Ok(Some((built, limit)))
-                if operation
-                    .target()
-                    .is_on(built.job.target().repository.as_ref()) =>
-            {
-                Waited::Runs(Box::new(built), limit)
-            }
+            Ok(Some((built, limit))) => Waited::Runs(Box::new(built), limit),
             // The keyring never unlocked within the bound, or another
             // secret of the repository is refused: the queued backup ends
             // failed with the refusal, as a resumed one always did (§5,
             // #490), so retries follow it.
-            Err(Unbuilt::Secret(secret))
-                if operation.target().is_on(secret.target.repository.as_ref()) =>
-            {
-                Waited::Refused(*secret)
-            }
+            Err(Unbuilt::Secret(secret)) => Waited::Refused(*secret),
             // The plan moved to another repository while the run waited:
             // it isn't run there under a record of the old.
-            Ok(_) | Err(Unbuilt::Secret(_)) => Waited::Unrunnable(
+            Ok(None) => Waited::Unrunnable(
                 FailureReason::PlanMoved,
                 "its plan now backs up to another repository".to_owned(),
             ),
@@ -774,7 +761,7 @@ impl PlanRunner {
             target,
             ..
         } = secret;
-        let operation = OperationId::from_uuid(Uuid::now_v7());
+        let operation = new_operation();
         log::warn!(
             "{} of plan {} didn't start, and ends as failed operation {}: {}",
             run_named(trigger),
@@ -819,40 +806,13 @@ pub(super) enum Waited {
     Unrunnable(FailureReason, String),
 }
 
-/// The repository a plan backs up to, as a configuration names it: the
-/// alias, and the ID its entry records once the daemon opened it.
-struct PlanRepository {
-    alias: domain::RepositoryAlias,
-    id: Option<domain::RepositoryId>,
-}
-
-impl PlanRepository {
-    /// The repository `plan` backs up to in `config`; `None` when the
-    /// plan, or the repository it names, isn't there.
-    fn of(config: &domain::planning::AgentConfig, plan: &PlanId) -> Option<Self> {
-        let alias = config.plan(plan)?.repository.clone();
-        let id = config.repository(&alias)?.id.clone();
-        Some(Self { alias, id })
-    }
-
-    /// Whether this is another repository than `then` was. Entries that
-    /// both record an ID are told apart by it, since an alias can stay
-    /// while the repository behind it changes, and change while it
-    /// doesn't; otherwise the alias is all there is to go by.
-    fn is_other_than(&self, then: &Self) -> bool {
-        match (&self.id, &then.id) {
-            (Some(now), Some(then)) => now != then,
-            _ => self.alias != then.alias,
-        }
-    }
-}
-
 /// Logs that plan `plan`'s parked run didn't start: the plan backs up to
-/// another repository than the one whose keyring it waited for.
+/// another repository than the one whose keyring it waited for, or to one
+/// whose ID isn't recorded, which can't be told to be that one (#1711).
 fn log_moved(plan: &PlanId, trigger: &Trigger) {
     log::warn!(
         "{} of plan {} didn't start: the plan now backs up to another repository than \
-         the one whose keyring it waited for",
+         the one whose keyring it waited for, or to one whose ID isn't recorded",
         run_named(trigger),
         plan.as_str()
     );
@@ -1015,7 +975,13 @@ impl PlanRuns for PlanRunner {
                 self.run_built(built, trigger, place).await;
             }
             Err(Unbuilt::Secret(secret)) => match (unlock, secret.waits_for_unlock) {
-                (Some(unlock), true) if trigger.is_unattended() => {
+                // A run whose repository's ID isn't recorded yet can't be
+                // told, once the wait is over, to be on the repository whose
+                // keyring it waited for, so it would never run: it is
+                // refused at once, as a run that can't wait is (#1711).
+                (Some(unlock), true)
+                    if trigger.is_unattended() && secret.target.plan_lost(&config).is_none() =>
+                {
                     // The wait can outlast the scheduler's turn and the
                     // run's place in the queue: both go on without it, and
                     // the run takes a new place once the keyring is
@@ -1024,12 +990,9 @@ impl PlanRuns for PlanRunner {
                     drop(place);
                     let runner = self.clone();
                     let plan = plan.clone();
-                    let refused_on = PlanRepository::of(&config, &plan);
                     let frozen = self.runs.clone();
                     tokio::spawn(frozen.until_frozen(async move {
-                        runner
-                            .start_parked(plan, trigger, unlock, *secret, refused_on)
-                            .await;
+                        runner.start_parked(plan, trigger, unlock, *secret).await;
                     }));
                 }
                 _ => {
@@ -1549,8 +1512,9 @@ impl app::hub_commands::HubRuns for PlanRunner {
             .queue
             .by_hand(plan, config.agent().concurrency)
             .map_err(|RunWaiting| HubRunRefused::RunWaiting)?;
-        // A UUIDv7: the log orders by ID, so the newest run is the highest.
-        let id = OperationId::from_uuid(Uuid::now_v7());
+        // A UUIDv7 with a monotonic counter: the log orders by ID, so the
+        // newest run is the highest, including within one millisecond.
+        let id = new_operation();
         let cancel = self.cancel_switch(id);
         let runner = self.clone();
         let plan = plan.clone();

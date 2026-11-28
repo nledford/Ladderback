@@ -21,6 +21,7 @@ fn plan(name: &str, last: Option<LastRun>, next: Option<u64>) -> ReportedPlan {
     ReportedPlan {
         plan: PlanId::parse(name).unwrap(),
         last,
+        last_success: None,
         next_run: next.map(EpochSeconds::from_seconds),
     }
 }
@@ -28,14 +29,17 @@ fn plan(name: &str, last: Option<LastRun>, next: Option<u64>) -> ReportedPlan {
 fn report() -> PlansReport {
     PlansReport::from_parts(
         vec![
-            plan(
-                "home",
-                Some(LastRun {
-                    at: EpochSeconds::from_seconds(1_800_000_000),
-                    outcome: LastRunOutcome::SucceededWithWarnings,
-                }),
-                Some(1_800_003_600),
-            ),
+            ReportedPlan {
+                last_success: Some(EpochSeconds::from_seconds(1_799_990_000)),
+                ..plan(
+                    "home",
+                    Some(LastRun {
+                        at: EpochSeconds::from_seconds(1_800_000_000),
+                        outcome: LastRunOutcome::Running,
+                    }),
+                    Some(1_800_003_600),
+                )
+            },
             plan("photos", None, None),
         ],
         3,
@@ -49,11 +53,36 @@ fn a_snapshot_of_plans_reads_back_as_it_was_written() {
     assert_eq!(
         String::from_utf8(bytes.clone()).unwrap(),
         concat!(
-            r#"{"plans":[{"plan":"home","last":{"at":1800000000,"outcome":"succeeded-with-warnings"},"#,
-            r#""next":1800003600},{"plan":"photos"}],"left_out":3}"#
+            r#"{"plans":[{"plan":"home","last":{"at":1800000000,"outcome":"running"},"#,
+            r#""ok":1799990000,"next":1800003600},{"plan":"photos"}],"left_out":3}"#
         )
     );
     assert_eq!(read_plans(&bytes), Ok(report()));
+}
+
+/// A 0.6.0 machine's snapshot, which tells no last success, reads with
+/// none; a field a later release adds is read past, as a 0.6.0 hub reads
+/// past `ok`, its last success (#1693).
+#[test]
+fn a_snapshot_without_a_last_success_or_with_a_field_this_build_doesnt_know_reads() {
+    let from_0_6_0 = concat!(
+        r#"{"plans":[{"plan":"home","last":{"at":1800000000,"outcome":"running"},"#,
+        r#""next":1800003600}],"left_out":0}"#
+    );
+    let read = read_plans(from_0_6_0.as_bytes()).unwrap();
+    assert_eq!(
+        read.plans().first().map(|plan| plan.last_success),
+        Some(None)
+    );
+    let later = concat!(
+        r#"{"plans":[{"plan":"home","ok":1799990000,"later":{"at":1}}],"#,
+        r#""left_out":0,"later":[]}"#
+    );
+    let read = read_plans(later.as_bytes()).unwrap();
+    assert_eq!(
+        read.plans().first().map(|plan| plan.last_success),
+        Some(Some(EpochSeconds::from_seconds(1_799_990_000)))
+    );
 }
 
 /// The last second a timestamp holds, the latest time a machine can send.
@@ -73,7 +102,10 @@ fn the_largest_snapshot_fits_one_frame() {
         outcome: LastRunOutcome::SucceededWithWarnings,
     };
     let plans = (0..MAX_PLANS_REPORTED)
-        .map(|n| plan(&longest(n), Some(last), Some(latest())))
+        .map(|n| ReportedPlan {
+            last_success: Some(EpochSeconds::from_seconds(latest())),
+            ..plan(&longest(n), Some(last), Some(latest()))
+        })
         .collect();
     let report = PlansReport::from_parts(plans, largest).unwrap();
     assert_eq!(read_plans(&plans_payload(&report)), Ok(report.clone()));
@@ -95,6 +127,75 @@ fn the_largest_snapshot_fits_one_frame() {
     ));
 }
 
+/// The bytes of the frame `report` goes in at its longest: the largest
+/// sequence number and a signature the frame writes at its longest.
+fn frame_bytes(report: &PlansReport) -> usize {
+    agent_envelope_frame(&AgentEnvelope {
+        kind: plans_kind(),
+        seq: u64::MAX,
+        payload: plans_payload(report),
+        signature: longest_signature(),
+    })
+    .to_text()
+    .len()
+}
+
+/// A full snapshot of the largest plans: every plan ID at its longest,
+/// every time at its latest, a last success included, and 3 plans past the
+/// cap left out.
+fn largest_plans() -> PlansReport {
+    let longest = |n: usize| format!("{}{n:02}", "p".repeat(62));
+    let last = LastRun {
+        at: EpochSeconds::from_seconds(latest()),
+        outcome: LastRunOutcome::SucceededWithWarnings,
+    };
+    let plans = (0..MAX_PLANS_REPORTED)
+        .map(|n| ReportedPlan {
+            last_success: Some(EpochSeconds::from_seconds(latest())),
+            ..plan(&longest(n), Some(last), Some(latest()))
+        })
+        .collect();
+    PlansReport::from_parts(plans, 3).unwrap()
+}
+
+/// `report`'s first `kept` plans, the others counted as left out.
+fn first(report: &PlansReport, kept: usize) -> PlansReport {
+    let others = u64::try_from(report.plans().len() - kept).unwrap();
+    PlansReport::from_parts(report.plans()[..kept].to_vec(), report.left_out() + others).unwrap()
+}
+
+/// A snapshot whose frame would pass the limit keeps its first plans, in
+/// the configuration's order, while the frame fits, and counts each plan
+/// it leaves out with those past the cap (#1698).
+#[test]
+fn plans_past_one_frame_are_left_out_from_the_last_and_counted() {
+    let largest = largest_plans();
+    for kept in [MAX_PLANS_REPORTED, 10, 1, 0] {
+        let fits = first(&largest, kept);
+        let limit = frame_bytes(&fits);
+        let sent = plans_within(largest.clone(), limit);
+        assert_eq!(sent, fits, "a limit of {limit} bytes");
+        assert!(frame_bytes(&sent) <= limit);
+    }
+    for kept in [MAX_PLANS_REPORTED, 10, 1] {
+        let limit = frame_bytes(&first(&largest, kept)) - 1;
+        assert_eq!(
+            plans_within(largest.clone(), limit),
+            first(&largest, kept - 1),
+            "a limit of {limit} bytes"
+        );
+    }
+    assert_eq!(plans_within(largest.clone(), 0), first(&largest, 0));
+}
+
+/// In the frame the sync sends, the largest snapshot goes whole, and so
+/// does a small one.
+#[test]
+fn the_largest_snapshot_goes_whole_in_the_frame_the_sync_sends() {
+    assert_eq!(plans_in_one_frame(largest_plans()), largest_plans());
+    assert_eq!(plans_in_one_frame(report()), report());
+}
+
 #[test]
 fn a_snapshot_with_too_many_plans_or_a_field_that_isnt_one_is_refused() {
     let names: Vec<String> = (0..=MAX_PLANS_REPORTED).map(|n| format!("p{n}")).collect();
@@ -111,10 +212,14 @@ fn a_snapshot_with_too_many_plans_or_a_field_that_isnt_one_is_refused() {
         r#"{"plans":[]}"#.to_owned(),
         r#"{"plans":[],"left_out":9223372036854775808}"#.to_owned(),
         r#"{"plans":[{"plan":"home","next":9223372036854775808}],"left_out":0}"#.to_owned(),
+        r#"{"plans":[{"plan":"home","ok":9223372036854775808}],"left_out":0}"#
+            .to_owned(),
+        r#"{"plans":[{"plan":"home","ok":-1}],"left_out":0}"#.to_owned(),
         r#"{"plans":[{"plan":"home","last":{"at":9223372036854775808,"outcome":"failed"}}],"left_out":0}"#
             .to_owned(),
         // Past the last second a timestamp holds, in year 9999.
         r#"{"plans":[{"plan":"home","next":253402300800}],"left_out":0}"#.to_owned(),
+        r#"{"plans":[{"plan":"home","ok":253402300800}],"left_out":0}"#.to_owned(),
         r#"{"plans":[{"plan":"home","last":{"at":253402300800,"outcome":"failed"}}],"left_out":0}"#
             .to_owned(),
     ];

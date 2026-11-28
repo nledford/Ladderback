@@ -13,13 +13,12 @@ use async_trait::async_trait;
 use domain::browse::FolderPath;
 use domain::planning::RestoreFolder;
 use domain::restore::{RestoreOrigin, RestoreRefused};
-use domain::{OperationId, RepositoryAlias, SnapshotId};
+use domain::{RepositoryAlias, SnapshotId};
 use http_adapter::{MaintenanceRefusal, RestoreRefusal, RestoreStart, SignIn};
 use platform::SystemClock;
-use uuid::Uuid;
 
 use super::plan_runner::PlanRunner;
-use super::{CancelRegistry, maintenance, runs};
+use super::{CancelRegistry, maintenance, new_operation, runs};
 
 /// The restores of the agent: one use case, so one restore runs at a time.
 pub(super) struct RestoreService {
@@ -116,7 +115,7 @@ impl http_adapter::Restores for RestoreService {
         entry: FolderPath,
     ) -> Result<api::RestorePreviewDto, RestoreRefusal> {
         let alias = alias_of(&repository)?;
-        let operation = OperationId::from_uuid(Uuid::now_v7());
+        let operation = new_operation();
         match self
             .restores
             .preview_in_place(operation, &alias, snapshot, entry, RestoreOrigin::LocalUi)
@@ -169,7 +168,7 @@ impl http_adapter::Restores for RestoreService {
             address,
             confirmation,
         };
-        let operation = OperationId::from_uuid(Uuid::now_v7());
+        let operation = new_operation();
         let (started, wait_for_start) = futures::channel::oneshot::channel();
         let restores = Arc::clone(&self.restores);
         let registry = Arc::clone(&self.registry);

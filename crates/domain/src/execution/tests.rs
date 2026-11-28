@@ -205,11 +205,113 @@ fn a_target_is_on_the_repository_it_names_and_on_no_other() {
     assert!(!named.is_on(None));
 }
 
+/// A target made before its repository's ID was known can't be told to be
+/// on any repository, so it counts as on none: a run refuses rather than
+/// runs on a repository it can't tell is its own (#1711).
 #[test]
-fn a_target_that_names_no_repository_is_on_any() {
+fn a_target_that_names_no_repository_is_on_none() {
     let unnamed = on(None);
-    assert!(unnamed.is_on(Some(&repository("a"))));
-    assert!(unnamed.is_on(None));
+    assert!(!unnamed.is_on(Some(&repository("a"))));
+    assert!(!unnamed.is_on(None));
+}
+
+/// A configuration with the plans `plans`, each on the repository `nas`,
+/// whose entry records `id` when it is known.
+fn nas_config(plans: &[&str], id: Option<RepositoryId>) -> AgentConfig {
+    let nas = RepositoryAlias::parse("nas").unwrap();
+    let entry = crate::planning::RepositoryConfig {
+        locations: Default::default(),
+        id,
+        settings: crate::planning::RepositorySettings {
+            repository: "/srv/nas".to_owned(),
+            repo_hot: None,
+            password: crate::secrets::SecretRef::Env("DEMO_PASSWORD".to_owned()),
+            options: Default::default(),
+            options_hot: Default::default(),
+            options_cold: Default::default(),
+        },
+        maintenance: crate::planning::Maintenance::None,
+        group_by: Default::default(),
+        hooks: Default::default(),
+    };
+    let plans = plans
+        .iter()
+        .map(|plan| {
+            crate::planning::Plan::new(
+                PlanId::parse(plan).unwrap(),
+                nas.clone(),
+                vec![crate::planning::Source::parse("/home/demo").unwrap()],
+            )
+        })
+        .collect();
+    AgentConfig::new(
+        Default::default(),
+        Default::default(),
+        [(nas, entry)].into(),
+        plans,
+    )
+    .unwrap()
+}
+
+fn home_on(repository: Option<RepositoryId>) -> Target {
+    Target {
+        plan: Some(PlanId::parse("home").unwrap()),
+        repository,
+    }
+}
+
+/// A backup whose plan still backs up to the repository it is on can run:
+/// nothing of its plan is lost to it.
+#[test]
+fn a_plan_on_the_repository_its_backup_names_is_not_lost() {
+    let config = nas_config(&["home"], Some(repository("a")));
+    assert_eq!(home_on(Some(repository("a"))).plan_lost(&config), None);
+}
+
+/// A plan no longer configured is gone, and so is the plan of a target
+/// that names none.
+#[test]
+fn a_plan_no_longer_configured_is_gone() {
+    let config = nas_config(&["docs"], Some(repository("a")));
+    assert_eq!(
+        home_on(Some(repository("a"))).plan_lost(&config),
+        Some(PlanLost::Gone)
+    );
+    assert_eq!(
+        on(Some(repository("a"))).plan_lost(&config),
+        Some(PlanLost::Gone)
+    );
+}
+
+/// A plan whose repository records another ID than the one its backup is
+/// on moved, whatever its alias.
+#[test]
+fn a_plan_whose_repository_records_another_id_moved() {
+    let config = nas_config(&["home"], Some(repository("b")));
+    assert_eq!(
+        home_on(Some(repository("a"))).plan_lost(&config),
+        Some(PlanLost::Moved)
+    );
+}
+
+/// Where the backup or the plan's repository records no ID, the two can't
+/// be told to be one repository, so the plan counts as moved: the run
+/// refuses rather than runs on a repository whose keyring it didn't wait
+/// for, whether it was queued or waited (#1711).
+#[test]
+fn a_plan_counts_as_moved_when_either_side_records_no_id() {
+    for (target, entry) in [
+        (Some(repository("a")), None),
+        (None, Some(repository("a"))),
+        (None, None),
+    ] {
+        let config = nas_config(&["home"], entry.clone());
+        assert_eq!(
+            home_on(target.clone()).plan_lost(&config),
+            Some(PlanLost::Moved),
+            "a backup on {target:?} of a plan on {entry:?}"
+        );
+    }
 }
 
 fn queued_on(repository: Option<RepositoryId>) -> Operation {
