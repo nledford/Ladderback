@@ -169,7 +169,10 @@ impl EventBus for BroadcastEventBus {
         state
             .subscribers
             .retain(|queue| Weak::upgrade(queue).is_some());
-        let queue = Arc::new(Queue::with_replay(VecDeque::new(), WhenFull::LosesItsOldest));
+        let queue = Arc::new(Queue::with_replay(
+            VecDeque::new(),
+            WhenFull::LosesItsOldest,
+        ));
         state.subscribers.push(Arc::downgrade(&queue));
         Subscriber { queue }.map(|event| event.event).boxed()
     }

@@ -613,9 +613,8 @@ mod tests {
         events_url, queued, reconnect_backoff, succeeded,
     };
     use api::{
-        ErrorCode, EventResyncReason, EventStreamControl, OperationResultDto,
-        OperationSummaryDto, OperationsPageDto, ProgressUnit, SequencedEvent, UiEvent,
-        WarningCode,
+        ErrorCode, EventResyncReason, EventStreamControl, OperationResultDto, OperationSummaryDto,
+        OperationsPageDto, ProgressUnit, SequencedEvent, UiEvent, WarningCode,
     };
 
     /// The full operation ID of a test operation.
@@ -2026,7 +2025,11 @@ mod tests {
         state.apply_sequenced(&numbered("e1", 5, counted(FIRST, 3)));
         state.apply_sequenced(&numbered("e1", 5, counted(FIRST, 1)));
         state.apply_sequenced(&numbered("e1", 4, counted(FIRST, 2)));
-        assert_eq!(count(&state, FIRST), Some(3), "a replayed event is old news");
+        assert_eq!(
+            count(&state, FIRST),
+            Some(3),
+            "a replayed event is old news"
+        );
         state.apply_sequenced(&numbered("e1", 6, counted(FIRST, 4)));
         assert_eq!(count(&state, FIRST), Some(4), "a newer one is not");
     }
@@ -2055,7 +2058,9 @@ mod tests {
         ));
         state.apply_sequenced(&start);
         assert_eq!(
-            state.row(&id(SECOND)).map(|row| row.summary.status.as_str()),
+            state
+                .row(&id(SECOND))
+                .map(|row| row.summary.status.as_str()),
             Some("running"),
             "the start the page heard before it held the row still moves it"
         );
@@ -2068,7 +2073,10 @@ mod tests {
         state.apply_sequenced(&numbered("e1", 5, counted(FIRST, 3)));
         state.apply_sequenced(&numbered("e1", 6, finished(FIRST)));
         state.merge(page(Vec::new(), None));
-        assert!(state.row(&id(FIRST)).is_none(), "an end the page lacks goes");
+        assert!(
+            state.row(&id(FIRST)).is_none(),
+            "an end the page lacks goes"
+        );
         assert!(
             state.event_positions.is_empty(),
             "and so does its position, or the positions would grow with the history"

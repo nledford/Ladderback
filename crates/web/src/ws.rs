@@ -783,7 +783,10 @@ async fn stream(
             continue;
         };
         match connection.heard(&text) {
-            Heard::Event { event, reread: asks } => {
+            Heard::Event {
+                event,
+                reread: asks,
+            } => {
                 state.update(|state| state.apply_sequenced(&event));
                 if asks {
                     reread(base, *state, Rc::clone(rereads), visit);

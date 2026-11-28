@@ -318,29 +318,32 @@ export class ScriptedDaemon {
       await route.fulfill({ response, json });
     });
     // By its path: a stream that resumes asks for it with `?after=`.
-    await context.routeWebSocket((url) => url.pathname === "/api/v1/events", async (stream) => {
-      // The page sees its stream open once this handler returns.
-      if (this.#holdTheOpening) {
-        this.#holdTheOpening = false;
-        const { promise, resolve } = Promise.withResolvers<void>();
-        this.#openTheHeld = resolve;
+    await context.routeWebSocket(
+      (url) => url.pathname === "/api/v1/events",
+      async (stream) => {
+        // The page sees its stream open once this handler returns.
+        if (this.#holdTheOpening) {
+          this.#holdTheOpening = false;
+          const { promise, resolve } = Promise.withResolvers<void>();
+          this.#openTheHeld = resolve;
+          this.#changed.notify();
+          await promise;
+        }
+        this.#stream = stream;
+        this.#readsSinceTheOpening = 0;
+        this.#open.add(stream);
+        this.#streamsOpened += 1;
+        this.#resume(stream);
         this.#changed.notify();
-        await promise;
-      }
-      this.#stream = stream;
-      this.#readsSinceTheOpening = 0;
-      this.#open.add(stream);
-      this.#streamsOpened += 1;
-      this.#resume(stream);
-      this.#changed.notify();
-      // The page closing its stream; the daemon's own drop is `dropTheStream`.
-      // A step after it waits for the page's next stream, never this one.
-      stream.onClose(() => {
-        this.#open.delete(stream);
-        if (this.#stream === stream) this.#stream = null;
-        this.#changed.notify();
-      });
-    });
+        // The page closing its stream; the daemon's own drop is `dropTheStream`.
+        // A step after it waits for the page's next stream, never this one.
+        stream.onClose(() => {
+          this.#open.delete(stream);
+          if (this.#stream === stream) this.#stream = null;
+          this.#changed.notify();
+        });
+      },
+    );
   }
 
   /** Sends a stream that resumes after a position what the page missed: the
