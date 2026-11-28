@@ -199,10 +199,13 @@ impl OperationsState {
     }
 
     /// Applies a numbered event only when it is newer than the event this row
-    /// already merged, as `apply` does, so a replay that overlaps what the
-    /// page heard changes nothing twice. Another epoch is another daemon
-    /// start, whose numbers start over. A row the page doesn't hold keeps no
-    /// position: the history that brings it brings what came before.
+    /// already merged, as `apply` does. Within one epoch the daemon's frames
+    /// only increase, so no supported path repeats an event: this guards a
+    /// row against a stream that does, by a daemon's bug or a later change
+    /// (decision 179). What makes a replay after a read harmless is `apply`'s
+    /// own rules. Another epoch is another daemon start, whose numbers start
+    /// over. A row the page doesn't hold keeps no position: the history that
+    /// brings it brings what came before.
     pub(crate) fn apply_sequenced(&mut self, event: &SequencedEvent) {
         let Some(operation) = operation_of(&event.event) else {
             return;
@@ -390,9 +393,10 @@ const SHIFTS_TO_THE_CAP: u32 = 5;
 /// `after`, the stream resumes after that position.
 pub(crate) fn events_url(base: &str, after: Option<&EventCursor>) -> String {
     let url = format!("{}/api/v1/events", base.trim_end_matches('/')).replacen("http", "ws", 1);
-    after.map_or(url.clone(), |after| {
-        format!("{url}?after={}.{}", after.epoch, after.seq)
-    })
+    match after {
+        Some(after) => format!("{url}?after={}.{}", after.epoch, after.seq),
+        None => url,
+    }
 }
 
 /// The operations page's connection to the daemon (§4.4, decision 179).
@@ -2080,6 +2084,21 @@ mod tests {
         assert!(
             state.event_positions.is_empty(),
             "and so does its position, or the positions would grow with the history"
+        );
+    }
+
+    #[test]
+    fn a_merge_keeps_the_position_of_every_row_it_keeps() {
+        let mut state =
+            OperationsState::from_history(vec![summary(FIRST, "running", true, false)], None);
+        state.apply_sequenced(&numbered("e1", 5, counted(FIRST, 3)));
+        state.merge(page(vec![summary(FIRST, "running", true, false)], None));
+        let merged = state.clone();
+        // A stream that tells the fifth event again, with another count.
+        state.apply_sequenced(&numbered("e1", 5, counted(FIRST, 4)));
+        assert_eq!(
+            state, merged,
+            "a repeated frame changes nothing after a merge"
         );
     }
 }
