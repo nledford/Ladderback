@@ -292,6 +292,51 @@ async fn session_ended(sent: Dismissals, asked: Asked) -> bool {
     signed_in.await.unwrap_or(false)
 }
 
+/// The one deadline of a request sent with a patience (#1718): an abort
+/// signal its timer aborts once the patience is over, which every send of
+/// the request and its read of a fresh token carry, so the patience covers
+/// them all rather than each. Dropping it cancels the timer, so a request
+/// answered in time is never aborted. Without a patience, it holds nothing.
+struct Deadline {
+    controller: Option<web_sys::AbortController>,
+    _timer: Option<gloo_timers::callback::Timeout>,
+}
+
+impl Deadline {
+    /// A deadline `patience` from now, or none without one; `None` when the
+    /// browser can't make an abort controller.
+    fn new(patience: Option<Duration>) -> Option<Self> {
+        let Some(patience) = patience else {
+            return Some(Self {
+                controller: None,
+                _timer: None,
+            });
+        };
+        let controller = web_sys::AbortController::new().ok()?;
+        let aborted = controller.clone();
+        let millis = u32::try_from(patience.as_millis()).unwrap_or(u32::MAX);
+        let timer = gloo_timers::callback::Timeout::new(millis, move || aborted.abort());
+        Some(Self {
+            controller: Some(controller),
+            _timer: Some(timer),
+        })
+    }
+
+    /// The signal a send under this deadline carries.
+    fn signal(&self) -> Option<web_sys::AbortSignal> {
+        self.controller
+            .as_ref()
+            .map(web_sys::AbortController::signal)
+    }
+
+    /// Whether the patience is over.
+    fn passed(&self) -> bool {
+        self.controller
+            .as_ref()
+            .is_some_and(|controller| controller.signal().aborted())
+    }
+}
+
 /// Sends the request `make` builds, with the CSRF token and the abort signal
 /// it is given, and reads the answer's status and text. A refusal for want
 /// of a session waits for the reader to sign in again, then builds and sends
@@ -299,26 +344,20 @@ async fn session_ended(sent: Dismissals, asked: Asked) -> bool {
 /// token, as after signing in again in another tab, reads the session's
 /// current token and sends it once more. The daemon refused either before
 /// any route ran, so the request did nothing the first time
-/// (`Resend::after` decides). With `patience`, a send that takes longer is
-/// aborted, and that is `None`, as no answer is.
+/// (`Resend::after` decides). With `patience`, one deadline covers the send,
+/// the read of a fresh token and the send again: what isn't answered by then
+/// is aborted, and that is `None`, as no answer is (#1718). A sign-in again
+/// is the person's to take as long as they need, so the request sent after
+/// it has the whole patience again.
 async fn send(
     patience: Option<Duration>,
     asked: Asked,
     make: impl Fn(Option<&str>, Option<&web_sys::AbortSignal>) -> Option<Request>,
 ) -> Option<(u16, String)> {
     let mut token_read = false;
+    let mut deadline = Deadline::new(patience)?;
     loop {
-        let controller = match patience {
-            Some(_) => Some(web_sys::AbortController::new().ok()?),
-            None => None,
-        };
-        let signal = controller.as_ref().map(web_sys::AbortController::signal);
-        // Dropping the timer cancels it, so it ends with the send: an answer
-        // in time is never aborted.
-        let _deadline = patience.zip(controller).map(|(patience, controller)| {
-            let millis = u32::try_from(patience.as_millis()).unwrap_or(u32::MAX);
-            gloo_timers::callback::Timeout::new(millis, move || controller.abort())
-        });
+        let signal = deadline.signal();
         let (csrf, standing) =
             SESSION.with_borrow(|session| (session.csrf.clone(), session.dismissals));
         let sent = now_ms();
@@ -328,6 +367,7 @@ async fn send(
         match Resend::after(status, &text, token_read) {
             Resend::OnceSignedIn => {
                 if session_ended(standing, asked).await {
+                    deadline = Deadline::new(patience)?;
                     continue;
                 }
             }
@@ -336,8 +376,11 @@ async fn send(
                 // Reading the session is a use, which gives the page the
                 // session's current token and lease; a session that has ended
                 // meanwhile is refused as such when the request is sent again.
-                if session().await.is_some() {
+                if session_within(signal.as_ref()).await.is_some() {
                     continue;
+                }
+                if deadline.passed() {
+                    return None;
                 }
             }
             Resend::No if asked == Asked::ByPerson => used(sent),
@@ -504,8 +547,16 @@ fn sorted(status: u16, text: &str) -> Option<Posted> {
 /// then on; a signed-out answer says whether the sign-in form offers Keep me
 /// signed in. `None` is no answer the page could read.
 pub(crate) async fn session() -> Option<SessionDto> {
+    session_within(None).await
+}
+
+/// Reads the session as [`session`] does, aborted by `signal`, the deadline
+/// of the request that reads it for a fresh token (#1718); an aborted read
+/// is `None`.
+async fn session_within(signal: Option<&web_sys::AbortSignal>) -> Option<SessionDto> {
     let sent = now_ms();
     let response = Request::get(&format!("{}{SESSION_PATH}", origin()))
+        .abort_signal(signal)
         .send()
         .await
         .ok()?;
