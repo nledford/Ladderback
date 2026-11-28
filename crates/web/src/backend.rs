@@ -943,6 +943,25 @@ mod tests {
     }
 
     #[test]
+    fn a_late_end_event_does_not_overwrite_a_rereads_failure_code() {
+        let mut failed = summary(FIRST, "failed", true, true);
+        failed.failure_code = Some(ErrorCode::RepositoryUnknown);
+        failed.failure = Some(api::ErrorDto::new(ErrorCode::RepositoryUnknown, [], None));
+        // The history re-read completes before the end event it asked for.
+        let mut state = OperationsState::from_history(vec![failed], None);
+        let reread = state.clone();
+
+        state.apply(&UiEvent::OperationFailed {
+            operation: id(FIRST),
+            code: ErrorCode::EngineUnavailable,
+            args: vec![api::MsgArg::Text("the late event".to_owned())],
+            finished_at: "2026-11-09T10:05:01Z".to_owned(),
+        });
+
+        assert_eq!(state, reread);
+    }
+
+    #[test]
     fn a_warning_is_recorded_and_a_success_after_warnings_is_its_own_status() {
         let mut state =
             OperationsState::from_history(vec![summary(FIRST, "running", true, false)], None);
