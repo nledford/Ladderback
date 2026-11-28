@@ -19,11 +19,10 @@ use domain::maintenance::{
     ForgetComparison, ForgetSide, OtherHosts, PlanForget, SelectionToken, Snapshot, StatsReading,
     Tally,
 };
-use domain::{OperationId, PlanId, RepositoryAlias};
+use domain::{PlanId, RepositoryAlias};
 use http_adapter::{MaintenanceRefusal, MaintenanceRequest};
 use platform::SystemClock;
 use secrets::SystemSecrets;
-use uuid::Uuid;
 
 use super::plan_runner::PlanRunner;
 use super::{FailureRefusal, failure_refusal, new_operation, secret_refusal};
@@ -655,8 +654,9 @@ mod tests {
     use domain::maintenance::{
         ForgetPreview, LeftAlone, OrphanedGroup, PlanForget, UnmanagedGroup,
     };
-    use domain::{SignedDuration, SnapshotId};
+    use domain::{OperationId, SignedDuration, SnapshotId};
     use http_adapter::SecretRefusal;
+    use uuid::Uuid;
 
     use super::super::text;
     use super::*;
