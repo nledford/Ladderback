@@ -78,7 +78,14 @@ impl BroadcastEventBus {
     /// events in the same one (decision 179). A platform that gives no
     /// random bytes gives no bus, and the daemon doesn't start.
     pub fn for_this_start(random: &dyn Random) -> Result<Self, RandomUnavailable> {
-        todo!("{random:p}")
+        use std::fmt::Write as _;
+        let token = random.token()?;
+        let mut epoch = String::with_capacity(token.len() * 2);
+        for byte in token {
+            // Writing to a `String` can't fail.
+            let _ = write!(epoch, "{byte:02x}");
+        }
+        Ok(Self::with_epoch(epoch))
     }
 
     fn subscribe_from_locked(
