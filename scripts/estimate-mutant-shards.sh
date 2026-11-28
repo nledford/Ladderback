@@ -4,9 +4,13 @@
 # apart needs no toolchain and no runner of its own: `ci.yml`'s `changes` job
 # runs this and appends its output to `$GITHUB_OUTPUT`.
 #
-#   scripts/estimate-mutant-shards.sh BASE HEAD
+#   scripts/estimate-mutant-shards.sh BASE HEAD [DIR…]
 #
 # BASE and HEAD are commits; the diff is the pull request's (`BASE...HEAD`).
+# Each DIR, a crate's folder (`crates/domain`), narrows the count to the
+# gated crates among them, the ones a pull request's shards mutate until 1.0
+# (decision 180); with none, every gated crate counts.
+#
 # Output on stdout, two lines for `$GITHUB_OUTPUT`, and one line on stderr
 # that says why:
 #
@@ -45,12 +49,14 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-if (($# != 2)); then
-  echo "usage: $0 BASE HEAD" >&2
+if (($# < 2)); then
+  echo "usage: $0 BASE HEAD [DIR…]" >&2
   exit 2
 fi
 base=$1
 head=$2
+shift 2
+given=" $* "
 
 lines_per_shard=590
 max_shards=4
@@ -108,6 +114,20 @@ set -- $packages
 if ((${#dirs[@]} == 0 || ${#dirs[@]} != $#)); then
   emit "$max_shards" "the Justfile's gated packages don't match the crates' manifests"
   exit 0
+fi
+# The gated crates among those given, if any were.
+if [[ $given != "  " ]]; then
+  narrowed=()
+  for dir in "${dirs[@]}"; do
+    case "$given" in
+      *" $dir "*) narrowed+=("$dir") ;;
+    esac
+  done
+  if ((${#narrowed[@]} == 0)); then
+    emit 1 "no gated crate among those given"
+    exit 0
+  fi
+  dirs=("${narrowed[@]}")
 fi
 
 # Regexes: a gated file, and an excluded one (a glob's `**` crosses folders,
