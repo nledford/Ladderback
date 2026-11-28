@@ -322,7 +322,7 @@ async fn another_plan_runs_while_a_run_waits_for_the_keyring_to_be_unlocked() {
                 demo.clone(),
                 domain::planning::RepositoryConfig {
                     locations: Default::default(),
-                    id: None,
+                    id: Some(repository_id()),
                     settings: RepositorySettings {
                         repository: "/srv/demo-repo".to_owned(),
                         repo_hot: None,
@@ -536,7 +536,7 @@ async fn a_resumed_run_waits_for_the_keyring_to_be_unlocked() {
     let store = Arc::new(app::fakes::InMemoryOperationStore::new());
     let (runner, heard, scripted, home) =
         keyring_parked_runner(secrets, clock.clone(), store.clone()).await;
-    let queued = queued_home_backup(0x1221, None);
+    let queued = queued_home_backup(0x1221, Some(repository_id()));
     store
         .save(&queued, None)
         .await
@@ -604,7 +604,7 @@ async fn a_resumed_run_of_a_plan_with_no_next_run_is_refused_at_once() {
     let store = Arc::new(app::fakes::InMemoryOperationStore::new());
     let (runner, heard, scripted, home) =
         keyring_parked_runner(secrets, clock, store.clone()).await;
-    let queued = queued_home_backup(0x1222, None);
+    let queued = queued_home_backup(0x1222, Some(repository_id()));
     store
         .save(&queued, None)
         .await
@@ -715,7 +715,7 @@ async fn a_resumed_run_that_gives_way_to_a_newer_run_ends_superseded() {
     let store = Arc::new(app::fakes::InMemoryOperationStore::new());
     let (runner, _heard, scripted, home) =
         keyring_parked_runner(secrets, clock.clone(), store.clone()).await;
-    let queued = queued_home_backup(0x1245, None);
+    let queued = queued_home_backup(0x1245, Some(repository_id()));
     store
         .save(&queued, None)
         .await
@@ -774,7 +774,7 @@ async fn a_resumed_run_whose_plan_moved_is_not_parked_for_the_keyring() {
     let store = Arc::new(app::fakes::InMemoryOperationStore::new());
     let (runner, _heard, scripted, _home) =
         keyring_parked_runner(secrets, clock.clone(), store.clone()).await;
-    let queued = queued_home_backup(0x1225, Some(repository_id()));
+    let queued = queued_home_backup(0x1225, Some(other_id()));
     store
         .save(&queued, None)
         .await
@@ -1005,12 +1005,6 @@ async fn save_config(runner: &PlanRunner, config: &domain::planning::AgentConfig
         .expect("the configuration saves");
 }
 
-/// The repository `demo` as the daemon found it once it opened it: it
-/// records its ID.
-fn demo_opened(entry: &mut domain::planning::RepositoryConfig) {
-    entry.id = Some(repository_id());
-}
-
 /// The repository `demo` as the person rewrote it to name the repository
 /// `other`, under the same alias: another ID, another password.
 fn demo_now_other(entry: &mut domain::planning::RepositoryConfig) {
@@ -1206,7 +1200,7 @@ async fn a_resumed_run_whose_plan_moved_while_it_waited_ends_unrun() {
     let store = Arc::new(app::fakes::InMemoryOperationStore::new());
     let (runner, _heard, scripted, _home) =
         keyring_parked_runner(secrets.clone(), clock.clone(), store.clone()).await;
-    let queued = queued_home_backup(0x1223, None);
+    let queued = queued_home_backup(0x1223, Some(repository_id()));
     store
         .save(&queued, None)
         .await
@@ -1259,7 +1253,7 @@ async fn a_resumed_run_whose_plan_was_deleted_while_it_waited_ends_plan_removed(
     let store = Arc::new(app::fakes::InMemoryOperationStore::new());
     let (runner, _heard, scripted, home) =
         keyring_parked_runner(secrets, clock.clone(), store.clone()).await;
-    let queued = queued_home_backup(0x1293, None);
+    let queued = queued_home_backup(0x1293, Some(repository_id()));
     store
         .save(&queued, None)
         .await
@@ -1327,7 +1321,7 @@ async fn ends_config_unusable_when_readable(readable: usize, id: u128) {
         readable,
         loads: std::sync::atomic::AtomicUsize::new(0),
     });
-    let queued = queued_home_backup(id, None);
+    let queued = queued_home_backup(id, Some(repository_id()));
     store
         .save(&queued, None)
         .await
@@ -1377,7 +1371,7 @@ async fn a_parked_resumed_run_whose_plan_was_deleted_ends_plan_removed_past_its_
         config.clone(),
         config.remove_plan(&home).expect("a valid change"),
     ));
-    let queued = queued_home_backup(0x1296, None);
+    let queued = queued_home_backup(0x1296, Some(repository_id()));
     store
         .save(&queued, None)
         .await
@@ -1484,8 +1478,6 @@ async fn a_run_whose_alias_now_names_another_repository_reads_no_new_password() 
     let store = Arc::new(app::fakes::InMemoryOperationStore::new());
     let (runner, _heard, scripted, home) =
         keyring_parked_runner(secrets.clone(), clock.clone(), store).await;
-    let config = runner.config.load().await.expect("the configuration reads");
-    save_config(&runner, &with_demo(&config, demo_opened)).await;
     let place = runner
         .queue
         .push(&home, domain::planning::Concurrency::default());
@@ -1509,6 +1501,58 @@ async fn a_run_whose_alias_now_names_another_repository_reads_no_new_password() 
     );
 }
 
+/// A scheduled run refused as locked on a repository whose entry records
+/// no ID yet isn't parked for its keyring: once the wait was over it
+/// couldn't be told to be on the repository whose keyring it waited for,
+/// so it would never run (#1711). It is refused at once, as a run that
+/// can't wait is: one failed operation that says the keyring is locked.
+#[tokio::test]
+async fn a_scheduled_run_on_a_repository_whose_id_is_not_recorded_is_refused_at_once() {
+    capture();
+    let started = domain::Timestamp::from_second(1_800_000_000).expect("a timestamp");
+    let clock = Arc::new(FakeClock::new(started));
+    let secrets = Arc::new(FakeSecrets::new());
+    keyring_locked_until(
+        &secrets,
+        &clock,
+        started + domain::SignedDuration::from_secs(60),
+    );
+    let store = Arc::new(app::fakes::InMemoryOperationStore::new());
+    let (runner, _heard, scripted, home) =
+        keyring_parked_runner(secrets, clock.clone(), store.clone()).await;
+    let config = runner.config.load().await.expect("the configuration reads");
+    save_config(&runner, &with_demo(&config, |entry| entry.id = None)).await;
+    let place = runner
+        .queue
+        .push(&home, domain::planning::Concurrency::default());
+    let unlock = app::secrets::UnlockWait::new(
+        clock.clone(),
+        started + domain::SignedDuration::from_secs(600),
+    );
+    PlanRuns::start(&runner, &home, Trigger::Schedule, place, Some(unlock)).await;
+
+    let history = store
+        .list(&app::ports::HistoryQuery::default())
+        .await
+        .expect("the log reads");
+    let [record] = history.operations.as_slice() else {
+        panic!("one operation is recorded at once: {history:?}")
+    };
+    assert!(
+        matches!(
+            &record.status,
+            domain::execution::OperationStatus::Failed {
+                reason: domain::execution::FailureReason::SecretRefused {
+                    refusal: domain::execution::refusal::SettingRefusal::SecretKeyringLocked { .. },
+                    ..
+                },
+            }
+        ),
+        "refused as locked, at once: {record:?}"
+    );
+    assert_eq!(jobs(&scripted), 0, "the engine was never asked");
+}
+
 /// A queued backup whose run waited for its keyring, whose plan kept its
 /// alias while the repository behind the alias changed, ends unrun, and
 /// the other repository's password isn't read for it (#1221, decision
@@ -1527,8 +1571,6 @@ async fn a_resumed_run_whose_alias_now_names_another_repository_reads_no_new_pas
     let store = Arc::new(app::fakes::InMemoryOperationStore::new());
     let (runner, _heard, scripted, _home) =
         keyring_parked_runner(secrets.clone(), clock.clone(), store.clone()).await;
-    let config = runner.config.load().await.expect("the configuration reads");
-    save_config(&runner, &with_demo(&config, demo_opened)).await;
     let queued = queued_home_backup(0x1226, Some(repository_id()));
     store
         .save(&queued, None)
@@ -1626,10 +1668,7 @@ async fn a_parked_resumed_run_whose_plan_moved_before_it_waited_reads_no_new_pas
     let store = Arc::new(app::fakes::InMemoryOperationStore::new());
     let (mut runner, _heard, scripted, _home) =
         keyring_parked_runner(secrets.clone(), clock.clone(), store.clone()).await;
-    let config = with_demo(
-        &runner.config.load().await.expect("the configuration reads"),
-        demo_opened,
-    );
+    let config = runner.config.load().await.expect("the configuration reads");
     runner.config = Arc::new(ChangesAfterFirstLoad::new(
         config.clone(),
         home_on_other(&config),
@@ -1729,7 +1768,7 @@ async fn a_parked_resumed_run_whose_bound_passed_stays_refused_as_locked() {
     let store = Arc::new(app::fakes::InMemoryOperationStore::new());
     let (runner, _heard, scripted, _home) =
         keyring_parked_runner(secrets.clone(), clock.clone(), store.clone()).await;
-    let queued = queued_home_backup(0x1228, None);
+    let queued = queued_home_backup(0x1228, Some(repository_id()));
     store
         .save(&queued, None)
         .await
@@ -1827,7 +1866,7 @@ async fn a_resumed_run_whose_unlock_prompt_was_dismissed_is_refused_as_locked_an
     let store = Arc::new(app::fakes::InMemoryOperationStore::new());
     let (runner, _heard, scripted, _home) =
         keyring_parked_runner(secrets.clone(), clock.clone(), store.clone()).await;
-    let queued = queued_home_backup(0x993, None);
+    let queued = queued_home_backup(0x993, Some(repository_id()));
     store
         .save(&queued, None)
         .await
@@ -1877,7 +1916,7 @@ async fn a_resumed_run_waiting_for_its_keyring_can_be_canceled() {
     let store = Arc::new(app::fakes::InMemoryOperationStore::new());
     let (runner, _heard, scripted, _home) =
         keyring_parked_runner(secrets, clock.clone(), store.clone()).await;
-    let queued = queued_home_backup(0x1224, None);
+    let queued = queued_home_backup(0x1224, Some(repository_id()));
     store
         .save(&queued, None)
         .await
@@ -1930,7 +1969,7 @@ async fn a_cancel_as_a_resumed_runs_wait_ends_ends_it_canceled() {
         Arc::new(BroadcastEventBus::new()),
     )
     .await;
-    let queued = queued_home_backup(0x1248, None);
+    let queued = queued_home_backup(0x1248, Some(repository_id()));
     store
         .save(&queued, None)
         .await
@@ -1975,7 +2014,7 @@ async fn a_resumed_run_whose_wait_ended_unrun_ends_as_it_answered_and_refuses_a_
         Arc::new(BroadcastEventBus::new()),
     )
     .await;
-    let queued = queued_home_backup(0x1249, None);
+    let queued = queued_home_backup(0x1249, Some(repository_id()));
     store
         .save(&queued, None)
         .await
@@ -2140,7 +2179,9 @@ async fn a_refused_runs_history_row_says_what_the_command_said_masked_as_its_ref
     assert!(!wire.contains("canary-from-a-file"), "{wire}");
 }
 
-/// A runner for the plan `home` on the repository `demo` of `settings`.
+/// A runner for the plan `home` on the repository `demo` of `settings`,
+/// whose entry records the ID [`repository_id`], as once the daemon opened
+/// it: a run can be told to be on it (#1711).
 async fn refused_runner(
     settings: domain::planning::RepositorySettings,
     store: Arc<dyn OperationStore>,
@@ -2160,7 +2201,7 @@ async fn refused_runner(
             alias.clone(),
             domain::planning::RepositoryConfig {
                 locations: Default::default(),
-                id: None,
+                id: Some(repository_id()),
                 settings,
                 maintenance: domain::planning::Maintenance::Local,
                 group_by: Default::default(),
@@ -2335,7 +2376,7 @@ async fn a_resumed_backup_refused_for_its_secret_ends_with_the_refusal() {
     let mut page = events.subscribe().await;
     let (runner, heard, scripted, plan) =
         refused_password_runner(UNSET, store.clone(), events).await;
-    let queued = queued_home_backup(0x0490, None);
+    let queued = queued_home_backup(0x0490, Some(repository_id()));
     store
         .save(&queued, None)
         .await
@@ -2429,7 +2470,7 @@ async fn a_resumed_backups_refusal_is_kept_masked_of_the_repositorys_secrets() {
     let store = Arc::new(app::fakes::InMemoryOperationStore::new());
     let (runner, _heard, _, _) =
         refused_runner(settings, store.clone(), Arc::new(BroadcastEventBus::new())).await;
-    let queued = queued_home_backup(0x0491, None);
+    let queued = queued_home_backup(0x0491, Some(repository_id()));
     store
         .save(&queued, None)
         .await
@@ -2500,7 +2541,7 @@ async fn started_and_resumed_backups_carry_the_warnings_their_secrets_gave() {
         .push(&plan, domain::planning::Concurrency::default());
     PlanRuns::start(&runner, &plan, Trigger::Schedule, place, None).await;
     let started = next_end().await.operation;
-    let queued = queued_home_backup(0x0539, None);
+    let queued = queued_home_backup(0x0539, Some(repository_id()));
     store
         .save(&queued, None)
         .await

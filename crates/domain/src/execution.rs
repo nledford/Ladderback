@@ -17,6 +17,7 @@ pub mod wake;
 
 use serde::{Deserialize, Serialize};
 
+use crate::planning::AgentConfig;
 use crate::{OperationId, PlanId, RepositoryAlias, RepositoryId, SignedDuration, Timestamp};
 
 /// The most warnings one operation keeps (technical design §9). Warnings
@@ -673,6 +674,23 @@ impl Target {
             .as_ref()
             .is_none_or(|named| Some(named) == repository)
     }
+
+    /// How the plan of a backup on this target is lost to it under
+    /// `config`, or `None` when the backup can run there (#1711).
+    pub fn plan_lost(&self, _config: &AgentConfig) -> Option<PlanLost> {
+        todo!("#1711")
+    }
+}
+
+/// How a backup's plan was lost to it since the backup was queued or its
+/// run started ([`Target::plan_lost`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlanLost {
+    /// The plan is no longer configured.
+    Gone,
+    /// The plan now backs up to another repository than the one the
+    /// backup's target is on, or one it can't be told to be on.
+    Moved,
 }
 
 /// One run of one action. Aggregate root of the Execution context.
