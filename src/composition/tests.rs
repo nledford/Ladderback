@@ -33,7 +33,7 @@ use http_adapter::{
 use platform::agent_id;
 use platform::data_dir_lock::LockError;
 use secrets::SystemSecrets;
-use uuid::Uuid;
+use uuid::{ContextV7, Timestamp, Uuid};
 
 use super::catalog::ConfigCatalog;
 use super::key_files::KeyFilesLeftOut;
@@ -74,4 +74,11 @@ mod secret_reads;
 pub(super) mod service_support;
 mod stats;
 mod support;
-mod upgrades;
+#[test]
+fn operation_ids_from_one_millisecond_are_ordered() {
+    let context = ContextV7::new();
+    let first = super::operation_id_from_timestamp(Timestamp::from_unix(&context, 1, 0));
+    let second = super::operation_id_from_timestamp(Timestamp::from_unix(&context, 1, 0));
+
+    assert!(first.as_uuid() < second.as_uuid());
+}

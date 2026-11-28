@@ -63,6 +63,11 @@ pub(crate) mod upgrade;
 
 use startup::Background;
 
+#[cfg(test)]
+fn operation_id_from_timestamp(_timestamp: uuid::Timestamp) -> OperationId {
+    todo!()
+}
+
 /// Why the daemon cannot serve, as a message for the person who started it.
 pub(crate) struct Refused {
     pub(crate) message: MessageId,
