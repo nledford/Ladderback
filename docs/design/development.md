@@ -348,6 +348,15 @@ A new workspace crate takes these steps, the third once a release holds it:
 4. Its row in the crate graph in `scripts/check-crate-graph.ts` (an adapter takes the adapters' row) and its edges in §3.2, which change together; `just architecture` fails for a workspace crate with no row. If it owns a foreign model, its entry in that file's `OWNERS` too.
 5. If its code is gated, §13.7.3.
 
+#### 13.7.7 A store migration
+
+A new migration, `migrations/NNNN_<slug>.sql` (data-model.md, "The operation log"), takes these steps:
+
+1. Its number is the next after the highest on `main` when its branch rebases or merges `main` before it merges, as a decision's is (§16). Branches open at the same time can't see each other's migrations, and two migration files with the same number but different names never conflict in git, so a clash can reach `main` unseen unless the `PINNED` lines happen to conflict. The branch that merges second renumbers: the file (`git mv`; its checksum stays, since its contents don't change), its line in `PINNED` in `crates/adapters/store/tests/migrations_pinned.rs`, the version lists in `crates/adapters/store/tests/durability.rs`, and its name in data-model.md.
+2. Its line in `PINNED` in the same change: a released migration is never edited, renamed or removed (data-model.md, "Released migrations are append-only"). Renumbering under step 1 is allowed only while no release holds it.
+3. What it adds, in data-model.md.
+4. If it rebuilds a table (a new `kind`, `trigger` or `status` widens a `CHECK`), a store test that migrates a log holding rows of that table through it and reads them back unchanged.
+
 ### 13.8 Pull requests and merging
 
 `AGENTS.md` carries the short form of the rules every pull request follows. This section is the full text for stacking, titles, hotfixes, break-glass, the required check names, what a docs-only or guide-only pull request runs, the `Check` jobs' test step limit, CI's pinned Node and runner images, the `release` label, the jobs on the real service managers, the docs site's workflow, and the Firefox and WebKit journeys.
