@@ -125,6 +125,8 @@ test("a given crate outside the gate adds nothing", () => {
   const none = estimate({ "crates/other/src/lib.rs": lines(5000), "crates/web/src/lib.rs": lines(5000) }, {}, "crates/other");
   assert.equal(none.count, 1, none.why);
   assert.match(none.why, /no gated crate among those given/);
+  const prefix = estimate({ "crates/domain/src/lib.rs": lines(5000) }, {}, "crates/domainx", "crates/dom");
+  assert.equal(prefix.count, 1, "a folder that only starts like a gated one is no match");
 });
 
 test("given crates still get four shards when the gate can't be read", () => {

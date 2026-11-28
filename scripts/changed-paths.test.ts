@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -249,10 +249,13 @@ test("a Rust file that names an operating system turns on macOS's Check", () => 
   assert.equal(lanes({ "ui-tests/steps/x.ts": "// macOS\n" }).lanes.macos, "false", "only a Rust file is read");
 });
 
-test("a deleted Rust file counts by what it held", () => {
+test("a Rust file counts by what it held as well as what it holds", () => {
   const file = "crates/domain/src/paths.rs";
-  assert.equal(lanes({ [file]: null }, { [file]: '#[cfg(target_os = "macos")]\nfn f() {}\n' }).lanes.macos, "true");
+  const linuxOnly = '#[cfg(target_os = "linux")]\nfn f() {}\n';
+  assert.equal(lanes({ [file]: null }, { [file]: '#[cfg(target_os = "macos")]\nfn f() {}\n' }).lanes.macos, "true", "deleted");
   assert.equal(lanes({ [file]: null }, { [file]: "fn f() {}\n" }).lanes.macos, "false");
+  assert.equal(lanes({ [file]: "fn f() {}\n" }, { [file]: linuxOnly }).lanes.macos, "true", "a cfg the change takes out");
+  assert.equal(lanes({ [file]: "fn g() {}\n" }, { [file]: "fn f() {}\n" }).lanes.macos, "false");
 });
 
 test("a change to CI itself runs every job", () => {
@@ -285,6 +288,17 @@ test("a change to CI itself under no-behavior-change runs every job but the muta
   assert.deepEqual(lanes({ Justfile: "x\n" }, {}, "no-behavior-change").lanes, { ...everything, mutants: "false" });
 });
 
+test("each invariant crate is a crate of this repository that the Justfile gates", () => {
+  const root = join(import.meta.dirname, "..");
+  const listed = /^invariant_crates=\((.*)\)$/m.exec(readFileSync(script, "utf8"))?.[1];
+  assert.equal(listed, invariantCrates);
+  const gated = /^mutants_packages := "(.*)"$/m.exec(readFileSync(join(root, "Justfile"), "utf8"))?.[1] ?? "";
+  for (const dir of invariantCrates.split(" ")) {
+    const name = /^name = "(.*)"$/m.exec(readFileSync(join(root, dir, "Cargo.toml"), "utf8"))?.[1];
+    assert.ok(name !== undefined && gated.split(" ").includes(name), `${dir} (${name}) is in mutants_packages`);
+  }
+});
+
 test("the mutants run for the invariant crates' source alone", () => {
   for (const path of ["crates/domain/src/lib.rs", "crates/app/src/plans.rs", "crates/adapters/secrets/src/keyring.rs"]) {
     const result = lanes({ [path]: "fn f() {}\n" });
@@ -301,6 +315,7 @@ test("the mutants run for the invariant crates' source alone", () => {
     "crates/domain/Cargo.toml",
     "crates/domain/tests/x.rs",
     "crates/domainx/src/lib.rs",
+    "crates/domain/src/table.txt",
     "src/main.rs",
   ]) {
     assert.equal(lanes({ [path]: "fn f() {}\n" }).lanes.mutants, "false", path);
