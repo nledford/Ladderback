@@ -24,7 +24,7 @@ The pause shows from the moment you turn maintenance on with **Turn on maintenan
 
 Once maintenance of a repository has been paused for 14 days, the machine sends the notification event `repo.maintenance_paused` once, to each rule that names it, so a machine that lost its hub doesn't go unnoticed.
 
-`maintenance = "hub"` in a repository's entry leaves it to the hub, and the Repositories page says **Left to the hub to maintain.** The hub doesn't maintain repositories itself yet, so nothing maintains such a repository.
+`maintenance = "hub"` in a repository's entry leaves it to the hub, and the Repositories page says **Left to the hub to maintain.** The hub doesn't maintain repositories itself yet, so nothing maintains such a repository. Since it is left to Ladderback, its **Snapshots** page still warns not to run `forget`, `prune`, `rewrite` or `repair` on it with restic or the rustic command line ([Getting started](getting-started.md#5-restore-a-file)).
 
 ## When a prune waits for another machine's backup
 

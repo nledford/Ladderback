@@ -57,6 +57,8 @@ A restore into a new folder never touches the original files, and no restore del
 
 The same **Snapshots** page has the repository's maintenance. **Forget snapshots** shows which snapshots your plan's keep policy would remove, and removes nothing until you confirm. Forgetting frees no disk space by itself: **Prune unused data** does, by marking the data no snapshot uses any more, which a later prune deletes after the wait it names.
 
+While Ladderback maintains a repository, nothing else may, and the page warns of it. Don't run `forget`, `prune`, `rewrite` or `repair` on the repository with restic or the rustic command line: only one place may maintain a repository, and Ladderback can't stop them. A `restic prune` deletes at once data that Ladderback keeps for a while in case a backup still needs it, which can break snapshots. A `restic check` is safe, but don't run the `restic prune` it suggests. A repository that no one maintains from this machine or its hub says the same as information, in case Ladderback maintains it from another machine.
+
 ## 6. Turn sign-in on
 
 Until it has an admin password, Ladderback asks nobody to sign in: anyone using this computer can open it, and the start page says so. Open **Settings**, then its **Admin password** tab. Type a password of at least 8 characters into **New password** and **New password again**, and press **Set the admin password**. The page says **Admin password set. Restart Ladderback to turn sign-in on.**

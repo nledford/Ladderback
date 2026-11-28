@@ -449,3 +449,7 @@ Then("the page shows no error alert containing {string}", async function (this: 
 Then("the page shows no warning alert containing {string}", async function (this: BrowserWorld, needle: string) {
   await pageShowsNoAlert(this, "warning", needle);
 });
+
+Then("the page shows no information alert containing {string}", async function (this: BrowserWorld, needle: string) {
+  await pageShowsNoAlert(this, "primary", needle);
+});
