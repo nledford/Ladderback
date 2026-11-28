@@ -840,6 +840,92 @@ async fn the_end_of_a_live_connection_is_kept_as_when_the_machine_was_last_heard
     assert_eq!(last_seen().await, Timestamp::from_second(NOW).unwrap());
 }
 
+/// A person's ask on loopback that machine `agent` run `photos`.
+fn photos_asked_of(agent: AgentId) -> crate::pairing::CommandAsk {
+    crate::pairing::CommandAsk {
+        agent,
+        command: domain::fleet::HubCommand::RunPlan {
+            plan: domain::PlanId::parse("photos").unwrap(),
+        },
+        asked_by: None,
+        beyond_loopback: false,
+    }
+}
+
+/// A command asked of a machine just as its newer connection replaces the
+/// older is sent on the newer one and waits there for its answer, which
+/// the person hears; only the commands sent on the older connection go
+/// unanswered, at once (decision 176; #1686).
+#[tokio::test]
+async fn a_command_asked_as_its_machine_reconnects_hears_the_answer() {
+    use crate::hub_commands::CommandAnswer;
+    use crate::pairing::CommandAskRefused;
+    use crate::pairing::wire::{command_result_payload, read_command};
+    use domain::fleet::Accepts;
+    use futures::FutureExt as _;
+
+    type Asked =
+        std::pin::Pin<Box<dyn Future<Output = Result<CommandAnswer, CommandAskRefused>> + Send>>;
+
+    let hub = hub();
+    paired(&hub, 1).await;
+    approve(&hub, 1).await;
+    let agent = agent_id(1);
+    let mut older = hub
+        .pairing
+        .went_live_taking(agent, 1, Box::new(|| {}), Some(Accepts::all()))
+        .await;
+    let mut on_older = Box::pin(hub.pairing.command_asked(photos_asked_of(agent)));
+    assert!(futures::poll!(on_older.as_mut()).is_pending());
+    assert!(
+        older.next().now_or_never().flatten().is_some(),
+        "sent on the older connection"
+    );
+
+    // Asked between the swap and what the hub does after it.
+    let racing: Arc<Mutex<Option<Asked>>> = Arc::default();
+    let asked = racing.clone();
+    let pairing = hub.pairing.clone();
+    *hub.pairing.presence.at_swap.lock().unwrap() = Some(Box::new(move || {
+        let mut ask: Asked =
+            Box::pin(async move { pairing.command_asked(photos_asked_of(agent)).await });
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(ask.as_mut().poll(&mut context).is_pending(), "refused");
+        *asked.lock().unwrap() = Some(ask);
+    }));
+    let mut newer = hub
+        .pairing
+        .went_live_taking(agent, 2, Box::new(|| {}), Some(Accepts::all()))
+        .await;
+    assert_eq!(
+        on_older.now_or_never(),
+        Some(Err(CommandAskRefused::NoAnswer)),
+        "the older connection answers none of its commands"
+    );
+    let raced = racing
+        .lock()
+        .unwrap()
+        .take()
+        .expect("no ask raced the swap");
+    let sent = newer
+        .next()
+        .now_or_never()
+        .flatten()
+        .expect("the racing ask was sent on the newer connection");
+    let request = read_command(&sent.kind, &sent.payload).unwrap().unwrap();
+    let started = CommandAnswer::Started(op(0x0e));
+    assert_eq!(
+        hub.pairing
+            .take_command_result(agent, &command_result_payload(request.id, &started)),
+        Ok(None)
+    );
+    assert_eq!(
+        raced.now_or_never(),
+        Some(Ok(started)),
+        "the person hears the machine's answer"
+    );
+}
+
 /// A machine's progress reads as the API tells it: its step and unit by
 /// their names, and its time as the API writes times. A time past what a
 /// timestamp holds reads as none.

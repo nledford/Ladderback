@@ -82,12 +82,30 @@ pub(super) struct Presence {
     /// [`HUB_COMMANDS_PER_HOUR`](domain::fleet::HUB_COMMANDS_PER_HOUR) for
     /// each; kept while the hub runs, across the machine's connections.
     pub(super) sent: Mutex<HashMap<AgentId, VecDeque<SignedDuration>>>,
+    /// What a test runs once, at the next connection that replaces a live
+    /// one, right after the swap: an ask racing the replacement, which a
+    /// test can't place there otherwise (#1686).
+    #[cfg(test)]
+    pub(super) at_swap: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Presence {
     /// The offline alerts, which no one holds across an `await`.
     pub(super) fn alerts(&self) -> MutexGuard<'_, OfflineAlerts> {
         self.alerts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Runs what a test set to run at the next swap, if anything.
+    #[cfg(test)]
+    fn swapped(&self) {
+        let at_swap = self
+            .at_swap
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(at_swap) = at_swap {
+            at_swap();
+        }
     }
 }
 
@@ -135,6 +153,8 @@ impl HubPairing {
         let was_online = replaced.is_some();
         // Closed outside the lock: what closes it may take its own.
         if let Some(older) = replaced {
+            #[cfg(test)]
+            self.presence.swapped();
             // The older connection answers none of the commands sent on it.
             self.forget_commands(agent);
             (older.close)();
