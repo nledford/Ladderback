@@ -622,6 +622,10 @@ impl EventBus for NotesNews {
             stream: stream::empty().boxed(),
         }
     }
+
+    async fn subscribe(&self) -> BoxStream<'static, UiEvent> {
+        stream::empty().boxed()
+    }
 }
 
 /// One hook of each of the four lists, at the agent level.

@@ -1,8 +1,10 @@
 //! The daemon's broadcast event bus: the real [`EventBus`] behind the port
 //! (technical design §4.2, §4.4). Each subscriber holds its own queue of at
-//! most [`EVENT_BUFFER`] events; a queue that fills loses the oldest progress
-//! events first, so a lagging page's picture of *what happened* stays whole
-//! even when its picture of *how far along* has holes.
+//! most [`EVENT_BUFFER`] live events; a queue that fills loses the oldest
+//! progress events first, so a lagging page's picture of *what happened*
+//! stays whole even when its picture of *how far along* has holes. A queue
+//! with no progress left to lose ends its stream rather than lose a state
+//! change, and its page resumes from the last position it read.
 //!
 //! The bus numbers each event it publishes within its epoch, one per daemon
 //! start, and keeps its newest [`EVENT_REPLAY_BUFFER`] events, so a page that
@@ -78,9 +80,9 @@ impl BroadcastEventBus {
             .subscribers
             .retain(|queue| Weak::upgrade(queue).is_some());
         let (resync, replay) = match after {
-            None => (None, Vec::new()),
+            None => (None, VecDeque::new()),
             Some(after) if after.epoch != self.epoch => {
-                (Some(EventResyncReason::OtherEpoch), Vec::new())
+                (Some(EventResyncReason::OtherEpoch), VecDeque::new())
             }
             Some(after) if replay_available(&state.replay, after.seq, state.sequence) => (
                 None,
@@ -91,12 +93,9 @@ impl BroadcastEventBus {
                     .cloned()
                     .collect(),
             ),
-            Some(_) => (Some(EventResyncReason::TooOld), Vec::new()),
+            Some(_) => (Some(EventResyncReason::TooOld), VecDeque::new()),
         };
-        let queue = Arc::new(Queue::default());
-        for event in replay {
-            queue.push(event);
-        }
+        let queue = Arc::new(Queue::with_replay(replay, WhenFull::Ends));
         state.subscribers.push(Arc::downgrade(&queue));
         EventSubscription {
             resync: resync.map(|reason| EventStreamControl::Resync {
@@ -144,49 +143,116 @@ impl EventBus for BroadcastEventBus {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         self.subscribe_from_locked(&mut state, after)
     }
+
+    async fn subscribe(&self) -> futures::stream::BoxStream<'static, UiEvent> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state
+            .subscribers
+            .retain(|queue| Weak::upgrade(queue).is_some());
+        let queue = Arc::new(Queue::with_replay(VecDeque::new(), WhenFull::LosesItsOldest));
+        state.subscribers.push(Arc::downgrade(&queue));
+        Subscriber { queue }.map(|event| event.event).boxed()
+    }
+}
+
+/// What a queue with no progress left to lose does with a state change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WhenFull {
+    /// Its stream ends: its reader, a page, resumes from the last position
+    /// it read, and is replayed or resynced the rest.
+    Ends,
+    /// It loses its oldest state change: its reader, in the daemon, has no
+    /// position to resume from.
+    LosesItsOldest,
 }
 
 /// One subscriber's events, and what wakes it.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Queue {
-    events: Mutex<VecDeque<SequencedEvent>>,
+    /// How many events it holds at most: the replay it started with and
+    /// [`EVENT_BUFFER`] live ones.
+    capacity: usize,
+    when_full: WhenFull,
+    held: Mutex<Held>,
     waker: futures::task::AtomicWaker,
 }
 
+/// What a queue holds, under its lock.
+#[derive(Debug)]
+struct Held {
+    events: VecDeque<SequencedEvent>,
+    /// Whether it had to lose a state change: it then holds nothing more,
+    /// and its stream ends.
+    lagged: bool,
+}
+
 impl Queue {
-    /// Puts `event` at the end, keeping the queue at [`EVENT_BUFFER`] events
-    /// by dropping the oldest progress first, and wakes the subscriber.
+    /// A queue that starts with `replay`, holds [`EVENT_BUFFER`] live events
+    /// besides, and does `when_full` once it has no progress left to lose.
+    fn with_replay(mut replay: VecDeque<SequencedEvent>, when_full: WhenFull) -> Self {
+        let capacity = replay.len() + EVENT_BUFFER;
+        replay.reserve(EVENT_BUFFER);
+        Self {
+            capacity,
+            when_full,
+            held: Mutex::new(Held {
+                events: replay,
+                lagged: false,
+            }),
+            waker: futures::task::AtomicWaker::new(),
+        }
+    }
+
+    /// Puts `event` at the end, keeping the queue at its capacity by
+    /// dropping the oldest progress first, and wakes the subscriber.
     fn push(&self, event: SequencedEvent) {
-        let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
-        if events.len() >= EVENT_BUFFER {
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        if held.lagged {
+            return;
+        }
+        if held.events.len() >= self.capacity {
             // A full queue keeps a state change (started, warning, ended, an
             // agent coming or going) at the cost of the oldest progress; a
             // progress event finds room only by displacing older progress,
-            // and when there is none to displace it is dropped.
-            let oldest_progress = events
+            // and when there is none to displace it is dropped. A state
+            // change that finds none either ends a numbered stream, whose
+            // subscriber reads nothing after the gap and resumes from before
+            // it, or displaces the oldest state change of a daemon reader's.
+            let oldest_progress = held
+                .events
                 .iter()
                 .position(|queued| matches!(queued.event, UiEvent::OperationProgress { .. }));
             match oldest_progress {
                 Some(at) => {
-                    events.remove(at);
+                    held.events.remove(at);
                 }
                 None if matches!(event.event, UiEvent::OperationProgress { .. }) => return,
+                None if self.when_full == WhenFull::LosesItsOldest => {
+                    held.events.pop_front();
+                }
                 None => {
-                    events.pop_front();
+                    held.lagged = true;
+                    held.events.clear();
+                    drop(held);
+                    self.waker.wake();
+                    return;
                 }
             }
         }
-        events.push_back(event);
-        drop(events);
+        held.events.push_back(event);
+        drop(held);
         self.waker.wake();
     }
 
-    /// The oldest event that is still there.
-    fn pop(&self) -> Option<SequencedEvent> {
-        self.events
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .pop_front()
+    /// The oldest event that is still there; the end, once the queue
+    /// lagged; or nothing yet.
+    fn pop(&self) -> Poll<Option<SequencedEvent>> {
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        match held.events.pop_front() {
+            Some(event) => Poll::Ready(Some(event)),
+            None if held.lagged => Poll::Ready(None),
+            None => Poll::Pending,
+        }
     }
 }
 
@@ -202,16 +268,13 @@ impl Stream for Subscriber {
         self: std::pin::Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
     ) -> Poll<Option<SequencedEvent>> {
-        if let Some(event) = self.queue.pop() {
-            return Poll::Ready(Some(event));
+        if let ready @ Poll::Ready(_) = self.queue.pop() {
+            return ready;
         }
         self.queue.waker.register(cx.waker());
         // An event pushed between the empty check and the registration is
         // still delivered: waking a registered waker is what push does.
-        if let Some(event) = self.queue.pop() {
-            return Poll::Ready(Some(event));
-        }
-        Poll::Pending
+        self.queue.pop()
     }
 }
 

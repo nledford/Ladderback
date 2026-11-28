@@ -258,6 +258,10 @@ mod tests {
                 stream: Box::pin(futures::stream::empty()),
             }
         }
+
+        async fn subscribe(&self) -> futures::stream::BoxStream<'static, UiEvent> {
+            Box::pin(futures::stream::empty())
+        }
     }
 
     /// The news that `id` failed because the daemon stopped, told at `at`.

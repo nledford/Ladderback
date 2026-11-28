@@ -67,6 +67,10 @@ impl EventBus for Page {
             stream: stream::empty().boxed(),
         }
     }
+
+    async fn subscribe(&self) -> stream::BoxStream<'static, UiEvent> {
+        stream::empty().boxed()
+    }
 }
 
 /// How the log treats the write of an operation's end.

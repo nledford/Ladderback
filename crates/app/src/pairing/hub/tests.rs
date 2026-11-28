@@ -38,6 +38,10 @@ impl EventBus for Told {
             stream: Box::pin(futures::stream::empty()),
         }
     }
+
+    async fn subscribe(&self) -> futures::stream::BoxStream<'static, UiEvent> {
+        Box::pin(futures::stream::empty())
+    }
 }
 
 impl Told {

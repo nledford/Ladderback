@@ -75,6 +75,10 @@ impl EventBus for RecordingEvents {
             stream: Box::pin(futures::stream::empty()),
         }
     }
+
+    async fn subscribe(&self) -> futures::stream::BoxStream<'static, UiEvent> {
+        Box::pin(futures::stream::empty())
+    }
 }
 
 /// A run the scheduler started.

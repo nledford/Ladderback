@@ -516,6 +516,10 @@ impl EventBus for Notifying {
             stream: Box::pin(futures::stream::empty()),
         }
     }
+
+    async fn subscribe(&self) -> futures::stream::BoxStream<'static, UiEvent> {
+        Box::pin(futures::stream::empty())
+    }
 }
 
 /// What the agent says when the queue ends an operation, as the scenario
