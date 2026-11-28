@@ -10,6 +10,17 @@ root := justfile_directory()
 # is mutated whole by the `mutants` run of the pull request that adds it.
 mutants_packages := "--package domain --package app --package api --package l10n --package config-adapter --package web --package hooks --package interop --package secrets --package spawn-gate --package notify-adapter --package mcp --package releases-adapter --package signing-adapter --package tls-adapter"
 
+# The gated crates a pull request's mutation testing covers until 1.0
+# (decision 180): those that enforce a safety invariant (the "Enforced by"
+# column of the design README's §0). `domain` (I1's leases, I3's deadline, I4,
+# I6's owner tags), `app` (I1's registry, I3's stop, I4's `Redactor`, I6, I7),
+# `secrets` (I4: resolving secrets), `hooks` (I4: scrubbed hook environments),
+# `config-adapter` and `interop` (I4: scrubbed error messages) and
+# `spawn-gate` (I4: no child holds another's pipes, decision 58). A crate
+# joins when it starts enforcing an invariant; the other gated crates are left
+# to the nightly run. `scripts/changed-paths.sh` reads it.
+mutants_pr_packages := "--package domain --package app --package secrets --package hooks --package config-adapter --package interop --package spawn-gate"
+
 # The cargo flags a release build is made with (technical design §12.1): the
 # development pseudolocales and the component gallery stay out. `architecture`
 # checks a build with them, and release packaging must pass them too: `trunk

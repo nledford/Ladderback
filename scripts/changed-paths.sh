@@ -74,12 +74,22 @@ trap 'rm -f "$changed"' EXIT
 git diff -z --name-only --no-renames "$base...$head" > "$changed"
 merge_base=$(git merge-base "$base" "$head")
 
-# The crates that hold the safety invariants (I1 to I7) and are in the
-# Justfile's `mutants_packages`: a pull request mutates their changed code
-# alone, and the nightly run every gated crate (decision 180). `engine` and
-# `store` hold invariants too but aren't gated, so nothing mutates them; a
-# crate of theirs that joins the gate joins this list.
-invariant_crates=(crates/domain crates/app crates/adapters/secrets)
+# The crates a pull request mutates until 1.0 (decision 180): the Justfile's
+# `mutants_pr_packages`, the gated crates that enforce a safety invariant, as
+# the folders whose manifests name them. A list that can't be read, or a name
+# that is no crate under crates/, leaves none, and every gated crate is
+# mutated, as before decision 180.
+pr_packages=" $(sed -n 's/^mutants_pr_packages := "\(.*\)"$/\1/p' Justfile 2> /dev/null | sed 's/--package//g' | xargs || true) "
+read -ra pr_names <<< "$pr_packages"
+invariant_crates=()
+while IFS= read -r manifest; do
+  name=$(sed -n 's/^name = "\(.*\)"$/\1/p' "$manifest" 2> /dev/null | head -n 1)
+  case "$pr_packages" in
+    *" $name "*) invariant_crates+=("$(dirname "$manifest")") ;;
+  esac
+done < <(git ls-files -- crates | grep '/Cargo\.toml$' || true)
+pr_list_read=true
+if ((${#invariant_crates[@]} == 0 || ${#invariant_crates[@]} != ${#pr_names[@]})); then pr_list_read=false; fi
 
 # Whether a Rust file names an operating system (`cfg(target_os = …)`, a
 # comment on macOS) as it is in the checked-out tree or as it was at the
@@ -157,6 +167,7 @@ if [[ $ci == true ]]; then
   service=true ui=true macos=true mutants=true mutants_crates=''
 fi
 if [[ $browsers == true ]]; then ui=true; fi
+if [[ $pr_list_read == false ]]; then mutants=true mutants_crates=''; fi
 if [[ $docs_only == true || $no_behavior_change == true ]]; then mutants=false; fi
 
 echo "docs-only=$docs_only"
