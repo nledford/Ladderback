@@ -279,6 +279,14 @@ Feature: The hub gives each repository at most one maintenance owner
     And nobody holds the lease on "photos"
     And "laptop" may maintain "photos"
 
+  Scenario: A hub restored from a backup that holds a lease renews it to its holder, not in recovery mode
+    Given "laptop" claims the repository "photos" and hears the hub's grants
+    And the hub's database is backed up
+    When the hub is restored from that backup and starts
+    And "laptop" claims the repository "photos"
+    Then the hub isn't in recovery mode
+    And "laptop" holds the lease on "photos" at epoch 1, for 7 days from now
+
   Scenario: A restored hub that hears of a lease it granted after the backup grants nothing until a person confirms
     Given "laptop" reported the repository "photos" without claiming it
     And the hub's database is backed up

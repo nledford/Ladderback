@@ -994,6 +994,49 @@ impl crate::ports::Outbox for UnreadablePositionOutbox {
     }
 }
 
+/// An outbox whose position can be read but whose reports can't, as when
+/// the store fails a read after the session opened.
+struct UnreadableReportsOutbox(crate::fakes::InMemoryOutbox);
+
+#[async_trait]
+impl crate::ports::Outbox for UnreadableReportsOutbox {
+    async fn append(
+        &self,
+        report: &domain::fleet::AgentReport,
+    ) -> Result<crate::ports::Appended, crate::ports::StoreError> {
+        self.0.append(report).await
+    }
+
+    async fn unacknowledged(
+        &self,
+        _: Option<domain::fleet::ReportSeq>,
+        _: usize,
+    ) -> Result<Vec<crate::ports::OutboxEntry>, crate::ports::StoreError> {
+        Err(unreadable())
+    }
+
+    async fn acknowledge(
+        &self,
+        epoch: domain::fleet::OutboxEpoch,
+        through: domain::fleet::ReportSeq,
+    ) -> Result<(), crate::ports::StoreError> {
+        self.0.acknowledge(epoch, through).await
+    }
+
+    async fn position(
+        &self,
+    ) -> Result<Option<domain::fleet::OutboxPosition>, crate::ports::StoreError> {
+        self.0.position().await
+    }
+
+    async fn start_epoch(
+        &self,
+        from: domain::fleet::OutboxEpoch,
+    ) -> Result<Option<domain::fleet::OutboxEpoch>, crate::ports::StoreError> {
+        self.0.start_epoch(from).await
+    }
+}
+
 /// A restored machine whose outbox position can't be read ends the session
 /// as a store failure with nothing sent, rather than connecting as a 0.6.0
 /// machine whose reports at places the hub took are acknowledged and let
@@ -1141,8 +1184,9 @@ async fn warned_by_the_sync_loop(
 }
 
 /// The agent's sync loop logs a streak of failures once, at its first: a hub
-/// it can't reach, an outbox it can't read, and a configuration it can't
-/// read its leases from, aren't logged at every retry.
+/// it can't reach, an outbox it can't read, before a session or during one,
+/// and a configuration it can't read its leases from, aren't logged at every
+/// retry.
 #[tokio::test]
 async fn the_sync_loop_logs_a_streak_of_failures_once() {
     use crate::ports::Outbox as _;
@@ -1197,6 +1241,28 @@ async fn the_sync_loop_logs_a_streak_of_failures_once() {
     let warned = warned_by_the_sync_loop(sync, &clock, 3).await;
     assert_eq!(warned.len(), 1, "{warned:?}");
     assert!(warned[0].starts_with("the agent's reports didn't reach its hub: Store"));
+
+    // An outbox whose reports it can't read once the session is open leaves
+    // the connection held, and each look at the reports fails: one streak,
+    // one warning.
+    let hub = keeping_reports(3);
+    let identity = approved(&hub).await;
+    let sync = SyncWithHub::new(
+        connecting(
+            identity,
+            Arc::new(LoopbackHubConnector::to(hub.pairing.clone())),
+        ),
+        Arc::new(UnreadableReportsOutbox(crate::fakes::InMemoryOutbox::new(
+            OutboxEpoch::from_uuid(Uuid::from_u128(0xe1)),
+        ))),
+        clock.clone(),
+        agent_id(1),
+        hostname(1),
+        None,
+    );
+    let warned = warned_by_the_sync_loop(sync, &clock, 3).await;
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert!(warned[0].starts_with("the outbox couldn't be read"));
 
     // A configuration it can't read leaves the leases unasked at every look
     // of the one connection it holds to a hub that approved it.
@@ -1366,6 +1432,23 @@ async fn the_sync_loop_tells_unchanged_plans_once_a_connection() {
         next_wait(clock).await;
     }
 
+    /// Steps through the loop's waits until `done`, for at most 200 of them:
+    /// passing [`PLANS_CHECK`] takes about 30, one every
+    /// [`crate::sync::POLL`], and a reconnection about 16, as a dropped link
+    /// is found at the next heartbeat, at most
+    /// [`domain::fleet::HEARTBEAT_EVERY`] / [`crate::sync::POLL`] waits away,
+    /// then one backoff. A clock or a connection that never gets there fails
+    /// the test rather than holding it up.
+    async fn step_until(clock: &FakeClock, done: impl Fn() -> bool, what: &str) {
+        for _ in 0..200 {
+            if done() {
+                return;
+            }
+            step(clock).await;
+        }
+        panic!("{what} within 200 of the sync loop's waits");
+    }
+
     let hub = keeping_reports(1);
     let (sync, connector, clock) = syncing_plans(&hub).await;
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
@@ -1383,9 +1466,12 @@ async fn the_sync_loop_tells_unchanged_plans_once_a_connection() {
     next_wait(&clock).await;
     assert_eq!(plans_snapshots(&connector), 1, "the first look");
     let held = clock.monotonic();
-    while clock.monotonic() - held <= PLANS_CHECK {
-        step(&clock).await;
-    }
+    step_until(
+        &clock,
+        || clock.monotonic() - held > PLANS_CHECK,
+        "the plans check never passed",
+    )
+    .await;
     assert_eq!(
         plans_snapshots(&connector),
         1,
@@ -1394,9 +1480,12 @@ async fn the_sync_loop_tells_unchanged_plans_once_a_connection() {
     connector.drop_links().await;
     // Each step ends once the loop waits again, so the next connection's
     // first look is done once it holds.
-    while connector.open_links() == 0 {
-        step(&clock).await;
-    }
+    step_until(
+        &clock,
+        || connector.open_links() > 0,
+        "the agent never connected again",
+    )
+    .await;
     assert_eq!(
         plans_snapshots(&connector),
         2,
