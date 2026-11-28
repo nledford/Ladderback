@@ -573,8 +573,14 @@ pub(crate) fn maintainer_note(maintenance: RepositoryMaintenanceDto, paused: boo
 /// which nothing here can tell apart, so the page tells, as information, that
 /// they mustn't in the first case.
 pub(crate) fn restic_warning(maintenance: RepositoryMaintenanceDto) -> (MessageId, AlertTone) {
-    let _ = maintenance;
-    todo!()
+    match maintenance {
+        RepositoryMaintenanceDto::Local | RepositoryMaintenanceDto::Hub => {
+            (msg::UI_MAINTENANCE_RESTIC, AlertTone::Warning)
+        }
+        RepositoryMaintenanceDto::None => {
+            (msg::UI_MAINTENANCE_RESTIC_ELSEWHERE, AlertTone::Primary)
+        }
+    }
 }
 
 /// The notes a repository's row carries, one per warning, as the catalog
