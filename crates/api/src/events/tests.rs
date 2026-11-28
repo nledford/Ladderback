@@ -381,3 +381,58 @@ fn a_cursor_reads_an_epoch_of_letters_and_digits_and_a_sequence_of_digits() {
         assert_eq!(EventCursor::parse(&hostile), None, "{hostile:?}");
     }
 }
+
+#[test]
+fn a_numbered_event_carries_its_epoch_and_sequence_beside_its_fields() {
+    let event = SequencedEvent {
+        epoch: "0a1b".into(),
+        seq: 7,
+        event: started(),
+    };
+    let wire = to_value(&event).unwrap();
+    assert_eq!(
+        wire,
+        serde_json::json!({
+            "type": "operation-started",
+            "epoch": "0a1b",
+            "seq": 7,
+            "operation": "018f0000-0000-7000-8000-000000000001",
+            "repository": "home.demo",
+            "started_at": "2026-11-09T10:00:00Z",
+        })
+    );
+    assert!(
+        from_value::<EventStreamControl>(wire.clone()).is_err(),
+        "an event is no instruction to read the history"
+    );
+    assert_eq!(from_value::<SequencedEvent>(wire).unwrap(), event);
+}
+
+#[test]
+fn a_resync_says_why_and_where_the_stream_starts() {
+    for (reason, word) in [
+        (EventResyncReason::TooOld, "too-old"),
+        (EventResyncReason::OtherEpoch, "other-epoch"),
+    ] {
+        let control = EventStreamControl::Resync {
+            reason,
+            epoch: "0a1b".into(),
+            seq: 7,
+        };
+        let wire = to_value(&control).unwrap();
+        assert_eq!(
+            wire,
+            serde_json::json!({
+                "type": "events-resync",
+                "reason": word,
+                "epoch": "0a1b",
+                "seq": 7,
+            })
+        );
+        assert!(
+            from_value::<SequencedEvent>(wire.clone()).is_err(),
+            "a resync is no event"
+        );
+        assert_eq!(from_value::<EventStreamControl>(wire).unwrap(), control);
+    }
+}
