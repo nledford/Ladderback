@@ -53,6 +53,7 @@ struct State {
     subscribers: Vec<Weak<Queue>>,
 }
 
+#[cfg(any(test, feature = "fakes"))]
 impl Default for BroadcastEventBus {
     fn default() -> Self {
         Self::new()
@@ -60,13 +61,15 @@ impl Default for BroadcastEventBus {
 }
 
 impl BroadcastEventBus {
-    /// Makes the test bus's stable epoch.
+    /// A bus for tests, whose epoch is always `test`, so what it tells can
+    /// be written down; never a daemon's, which `for_this_start` makes.
+    #[cfg(any(test, feature = "fakes"))]
     pub fn new() -> Self {
         Self::with_epoch("test".to_owned())
     }
 
     /// Makes a bus for one daemon start, identified by `epoch`.
-    pub fn with_epoch(epoch: String) -> Self {
+    fn with_epoch(epoch: String) -> Self {
         Self {
             epoch,
             state: Mutex::new(State::default()),
