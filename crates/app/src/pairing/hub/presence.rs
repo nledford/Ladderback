@@ -51,10 +51,11 @@ struct Live {
     commands: mpsc::Sender<OutgoingCommand>,
 }
 
-/// A command the hub waits for a machine to answer: the machine, and
-/// where its answer goes.
+/// A command the hub waits for a machine to answer: the machine, the
+/// connection the command went out on, and where its answer goes.
 pub(super) struct Awaited {
     pub(super) agent: AgentId,
+    pub(super) connection: u64,
     pub(super) answer: oneshot::Sender<CommandAnswer>,
 }
 
@@ -155,8 +156,9 @@ impl HubPairing {
         if let Some(older) = replaced {
             #[cfg(test)]
             self.presence.swapped();
-            // The older connection answers none of the commands sent on it.
-            self.forget_commands(agent);
+            // The older connection answers none of the commands sent on it;
+            // one asked of this one since the swap waits for its answer here.
+            self.forget_commands_on(agent, older.connection);
             (older.close)();
         }
         // Read after the connection is in the table: a removal that let go
@@ -231,18 +233,18 @@ impl HubPairing {
             .and_then(|held| held.accepts.clone())
     }
 
-    /// What the live machine `agent` takes and where its commands go; none
-    /// while it is offline.
+    /// The live machine's `agent` connection, what the machine takes on it
+    /// and where its commands go, read together; none while it is offline.
     pub(super) fn command_line(
         &self,
         agent: AgentId,
-    ) -> Option<(Option<Accepts>, mpsc::Sender<OutgoingCommand>)> {
+    ) -> Option<(u64, Option<Accepts>, mpsc::Sender<OutgoingCommand>)> {
         self.presence
             .live
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(&agent)
-            .map(|held| (held.accepts.clone(), held.commands.clone()))
+            .map(|held| (held.connection, held.accepts.clone(), held.commands.clone()))
     }
 
     /// The machines the hub holds a connection of, but `agent`.
@@ -273,6 +275,16 @@ impl HubPairing {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|_, awaited| awaited.agent != agent);
+    }
+
+    /// Lets go of the answers awaited of `agent` on its connection
+    /// `connection`: their askers hear none.
+    fn forget_commands_on(&self, agent: AgentId, connection: u64) {
+        self.presence
+            .awaited
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|_, awaited| (awaited.agent, awaited.connection) != (agent, connection));
     }
 
     /// Closes the machine `agent`'s live connection, if the hub holds one,
