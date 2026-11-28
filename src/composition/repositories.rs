@@ -16,7 +16,6 @@ use app::repositories::{
 };
 use app::secrets::{Field, ResolveRepository};
 use async_trait::async_trait;
-use domain::OperationId;
 use domain::RepositoryAlias;
 use domain::execution::FailureReason;
 use domain::planning::{Maintenance, RepositoryField, RepositorySettings};

@@ -29,7 +29,6 @@ use domain::planning::{
 use http_adapter::{Approval, PlansError, ProposalsError, SignIn};
 use platform::SystemClock;
 use platform::random::OsRandom;
-use uuid::Uuid;
 
 use super::new_operation;
 use super::plans::{problem_of, violated};
