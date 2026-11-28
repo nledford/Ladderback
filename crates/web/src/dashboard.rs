@@ -385,9 +385,12 @@ pub(crate) enum NextRun {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CardFacts {
     pub(crate) status: CardStatus,
-    /// When the latest run that ended, ended, or a plan's last success
-    /// while its last run waits or runs.
-    pub(crate) last_backup: Option<String>,
+    /// When its last good backup ended: the latest of its plans' last
+    /// successes and last runs that succeeded (#1726).
+    pub(crate) last_good: Option<String>,
+    /// When the latest run that ended did, where it didn't succeed and so
+    /// isn't the last good backup: the failure beside it.
+    pub(crate) last_run: Option<String>,
     pub(crate) next_run: NextRun,
     /// How many plans it has, those it left out among them; none before it
     /// reported them.
@@ -404,6 +407,16 @@ fn millis(at: &str) -> Option<i64> {
 /// Whether a run in `status` has ended: one queued or running hasn't.
 fn ended(status: &str) -> bool {
     !matches!(status, "queued" | "running")
+}
+
+/// The last good backup of a machine with `listed` plans, the latest of
+/// their last successes and good last runs, and its `last` run that ended
+/// where that didn't succeed (#1726).
+fn backups<'a>(
+    listed: &'a [MachinePlanDto],
+    last: Option<(&'a str, &'a str)>,
+) -> (Option<&'a str>, Option<&'a str>) {
+    todo!("{listed:?} {last:?}")
 }
 
 /// What the card of `machine` tells at `now_ms`: its status, when its
@@ -430,6 +443,7 @@ pub(crate) fn card_facts(machine: &HubMachineDto, now_ms: i64) -> CardFacts {
             _ => plan.last_success.as_deref().map(|at| (at, "succeeded")),
         })
         .max_by_key(|(at, _)| millis(at));
+    let (last_good, last_run) = backups(listed, last);
     let next = listed
         .iter()
         .filter_map(|plan| {
@@ -471,7 +485,8 @@ pub(crate) fn card_facts(machine: &HubMachineDto, now_ms: i64) -> CardFacts {
     };
     CardFacts {
         status,
-        last_backup: last.map(|(at, _)| at.to_owned()),
+        last_good: last_good.map(str::to_owned),
+        last_run: last_run.map(str::to_owned),
         next_run,
         plans: machine.plans.as_ref().map(|plans| {
             u64::try_from(plans.plans.len())

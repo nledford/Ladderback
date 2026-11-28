@@ -366,7 +366,8 @@ fn a_card_tells_the_last_backup_the_next_run_and_the_plans() {
         card_facts(&laptop, AT_MS),
         CardFacts {
             status: CardStatus::Last("succeeded-with-warnings".to_owned()),
-            last_backup: Some(at(-20)),
+            last_good: Some(at(-20)),
+            last_run: None,
             next_run: NextRun::At(at(30)),
             plans: Some(5),
             attention: None,
@@ -402,7 +403,8 @@ fn a_running_machine_reads_running_and_one_that_never_ran_reads_never() {
         card_facts(&quiet, AT_MS),
         CardFacts {
             status: CardStatus::Never,
-            last_backup: None,
+            last_good: None,
+            last_run: None,
             next_run: NextRun::NotPlanned,
             plans: None,
             attention: None,
@@ -439,9 +441,10 @@ fn a_machine_whose_newer_operation_ended_while_an_older_one_runs_reads_running()
 }
 
 /// While each plan of a paired machine waits or runs again, its card still
-/// tells its last backup: a plan's last success, as succeeded, where its
-/// last run hasn't ended, the latest of every plan's (#1693). A plan whose
-/// last run ended tells that run, not its older last success.
+/// tells its last good backup: a plan's last success, as succeeded, where
+/// its last run hasn't ended, the latest of every plan's (#1693). A plan
+/// whose last run ended and didn't succeed tells that run beside its older
+/// last success (#1726).
 #[test]
 fn a_card_tells_the_last_success_while_each_plan_waits_or_runs_again() {
     let succeeded = |mut plan: MachinePlanDto, minutes: i64| {
@@ -461,7 +464,8 @@ fn a_card_tells_the_last_success_while_each_plan_waits_or_runs_again() {
         card_facts(&waiting, AT_MS),
         CardFacts {
             status: CardStatus::Last("succeeded".to_owned()),
-            last_backup: Some(at(-30)),
+            last_good: Some(at(-30)),
+            last_run: None,
             next_run: NextRun::At(at(60)),
             plans: Some(3),
             attention: None,
@@ -469,8 +473,8 @@ fn a_card_tells_the_last_success_while_each_plan_waits_or_runs_again() {
     );
     let busy = card_facts(&running(waiting), AT_MS);
     assert_eq!(
-        (busy.status, busy.last_backup),
-        (CardStatus::Running, Some(at(-30)))
+        (busy.status, busy.last_good, busy.last_run),
+        (CardStatus::Running, Some(at(-30)), None)
     );
     let ended = online(with_plans(
         machine("demo-laptop", AT),
@@ -482,8 +486,61 @@ fn a_card_tells_the_last_success_while_each_plan_waits_or_runs_again() {
     ));
     let facts = card_facts(&ended, AT_MS);
     assert_eq!(
-        (facts.status, facts.last_backup),
-        (CardStatus::Last("cancelled".to_owned()), Some(at(-40)))
+        (facts.status, facts.last_good, facts.last_run),
+        (
+            CardStatus::Last("cancelled".to_owned()),
+            Some(at(-100)),
+            Some(at(-40))
+        )
+    );
+}
+
+/// A machine whose plan succeeded on Monday and failed on Wednesday tells
+/// Monday as its last good backup and Wednesday's failure beside it, the
+/// latest good backup of any plan; one that never backed up has no last
+/// good backup but still tells its failure (#1726).
+#[test]
+fn a_card_tells_the_last_good_backup_beside_a_failure_after_it() {
+    const DAY: i64 = 24 * 60;
+    let mut documents = plan("documents", Some(("failed", -60)), Some(30));
+    documents.last_success = Some(at(-60 - 2 * DAY));
+    let photos = plan("photos", Some(("succeeded", -60 - 3 * DAY)), None);
+    let laptop = online(with_plans(
+        machine("demo-laptop", AT),
+        vec![photos, documents],
+        0,
+    ));
+    let facts = card_facts(&laptop, AT_MS);
+    assert_eq!(
+        (facts.status, facts.last_good, facts.last_run),
+        (
+            CardStatus::Last("failed".to_owned()),
+            Some(at(-60 - 2 * DAY)),
+            Some(at(-60))
+        )
+    );
+
+    let first = online(with_plans(
+        machine("demo-desktop", AT),
+        vec![plan("documents", Some(("failed", -5)), None)],
+        0,
+    ));
+    let facts = card_facts(&first, AT_MS);
+    assert_eq!((facts.last_good, facts.last_run), (None, Some(at(-5))));
+
+    let later = online(with_plans(
+        machine("demo-desktop", AT),
+        vec![
+            plan("documents", Some(("failed", -60)), None),
+            plan("photos", Some(("succeeded-with-warnings", -5)), None),
+        ],
+        0,
+    ));
+    let facts = card_facts(&later, AT_MS);
+    assert_eq!(
+        (facts.last_good, facts.last_run),
+        (Some(at(-5)), None),
+        "a failure older than the last good backup isn't the last run"
     );
 }
 

@@ -449,7 +449,7 @@ fn card_fact_list(
     let t = |id| text(localizer, id);
     let at = |raw: &str| (shown(raw), Some(raw.to_owned()));
     let (backup, backup_at) = facts
-        .last_backup
+        .last_good
         .as_deref()
         .map_or_else(|| (t(msg::UI_MACHINE_CARD_NO_BACKUP), None), at);
     let (next, next_at) = match &facts.next_run {

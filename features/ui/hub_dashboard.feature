@@ -45,7 +45,7 @@ Feature: The hub's dashboard of its machines
     And the page shows no machine named "demo-tablet"
     And the page has no accessibility violations
 
-  Scenario: Each card tells its machine's status, last backup, next run and plans
+  Scenario: Each card tells its machine's status, last good backup, next run and plans
     Given a hub with sign-in off
     And a machine named "demo-laptop" is approved on the hub
     And a machine named "demo-desktop" is approved on the hub
@@ -61,13 +61,32 @@ Feature: The hub's dashboard of its machines
     When I open the web UI
     Then the card "demo-laptop" tells its status "Succeeded"
     And the card "demo-laptop" tells "Plans": "3"
-    And the card "demo-laptop" tells its "Last backup" and "Next run" as times
+    And the card "demo-laptop" tells its "Last good backup" and "Next run" as times
     And the card "demo-laptop" has no attention mark
     And the card "demo-desktop" tells its status "Running"
     And the progress bar "Progress of the operation running on demo-desktop" shows 25 percent
     And the card "demo-tablet" tells its status "Not run yet"
     And the card "demo-tablet" tells "Plans": "Not reported yet"
     And the page has no live region but the announcer's
+    And the page has no accessibility violations
+
+  # Monday's backup succeeded, Wednesday's failed, an hour ago (#1726).
+  Scenario: A card tells its machine's last good backup beside the failed run after it
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And a machine named "demo-desktop" is approved on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run | last run minutes ago | last success minutes ago | next run in minutes |
+      | documents | failed   | 60                   | 2940                     | 30                  |
+    And "demo-desktop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run | last run minutes ago | last success minutes ago | next run in minutes |
+      | documents | failed   | 5                    |                          | 30                  |
+    When I open the web UI
+    Then the card "demo-laptop" tells its status "Failed"
+    And the card "demo-laptop" tells its "Last good backup" as 2940 minutes ago
+    And the card "demo-laptop" tells its "Last run" as 60 minutes ago
+    And the card "demo-desktop" tells "Last good backup": "None yet"
+    And the card "demo-desktop" tells its "Last run" as 5 minutes ago
     And the page has no accessibility violations
 
   Scenario: The sentence names an offline machine past its schedule, whose card is marked with words
