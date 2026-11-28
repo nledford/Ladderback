@@ -12,14 +12,17 @@
 #   docs-only=true|false   every path is docs, which skip the code suites
 #   guide=true|false       a path is in the user guide, docs/guide/
 #   service=true|false     a path can change what the `service` jobs check
-#   ui=true|false          a path can change what Firefox and WebKit see
+#   ui=true|false          Firefox and WebKit run
+#   macos=true|false       `Check (macos-latest)` runs its steps
 #   mutants=true|false     the pull request's mutation testing runs
+#   mutants-crates=DIR…    the crates it mutates; empty is every gated crate
 #
-# Anything that isn't clearly docs counts as code, and anything that isn't
-# clearly outside the service jobs' reach counts as inside it: the jobs run
-# unless this says "true" (`docs-only`) or "false" (`service`, `mutants`).
-# The `ui` lane is the other way round: false unless a path names the UI,
-# because Chromium's required job covers the rest. The user guide is docs,
+# Until 1.0 a pull request runs less than `main` does (decision 180): the
+# `service`, `ui`, `macos` and `mutants` lanes are false unless a path names
+# what they check. A change to CI itself (a workflow, an action, the
+# Justfile, a script) and a change with no files run every job. Anything
+# that isn't clearly docs counts as code. The jobs run unless this says
+# "true" (`docs-only`) or "false" (the others). The user guide is docs,
 # but its config.toml and keyring examples, and its list of MCP tools, are
 # tested (the `guide` test targets, crates/adapters/config/tests/guide.rs and
 # crates/adapters/mcp/tests/guide.rs): a docs-only change that touches it
@@ -27,14 +30,15 @@
 # the web UI links to counts as code, since a UI journey checks the heading
 # the link leads to (features/ui/pairing_dialog.feature), and so do the
 # site's theme scripts, which Biome checks in `just lint`. A failure prints
-# nothing, and the jobs then run as for code. A `.feature` file, and the web
+# nothing, and the jobs then run as for code. A Rust file, and the web
 # UI's links, are read from the checked-out tree, which is what the jobs run
 # on.
 #
-# The labels (decision 171): `no-behavior-change` turns the pull request's
-# mutation testing off, as a docs-only change does. Beside `behaviour` it is a
-# contradiction: the script prints nothing, says so on stderr and fails, and
-# so does the `changes` job, which fails the required mutation check.
+# The labels (decisions 171 and 180): `no-behavior-change` turns the pull
+# request's mutation testing off, as a docs-only change does. Beside
+# `behaviour` it is a contradiction: the script prints nothing, says so on
+# stderr and fails, and so does the `changes` job, which fails the required
+# mutation check. `browsers` turns on Firefox and WebKit whatever the paths.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -49,11 +53,13 @@ shift 2
 
 no_behavior_change=false
 red_first=false
+browsers=false
 # Case-insensitive, as red-first.yml's `contains()` is.
 for label in "$@"; do
   case "$(printf '%s' "$label" | tr '[:upper:]' '[:lower:]')" in
     no-behavior-change) no_behavior_change=true ;;
     'behaviour') red_first=true ;;
+    browsers) browsers=true ;;
   esac
 done
 if [[ $no_behavior_change == true && $red_first == true ]]; then
@@ -64,11 +70,33 @@ fi
 changed=$(mktemp)
 trap 'rm -f "$changed"' EXIT
 git diff -z --name-only --no-renames "$base...$head" > "$changed"
+merge_base=$(git merge-base "$base" "$head")
+
+# The crates that hold the safety invariants (I1 to I7) and are in the
+# Justfile's `mutants_packages`: a pull request mutates their changed code
+# alone, and the nightly run every gated crate (decision 180). `engine` and
+# `store` hold invariants too but aren't gated, so nothing mutates them; a
+# crate of theirs that joins the gate joins this list.
+invariant_crates=(crates/domain crates/app crates/adapters/secrets)
+
+# Whether a Rust file names an operating system (`cfg(target_os = …)`, a
+# comment on macOS), as it is in the checked-out tree, or as it was at the
+# merge base when the change deletes it.
+names_an_os() {
+  if [[ -e $1 ]]; then
+    grep -qiE 'target_os|macos' "$1"
+  else
+    grep -qiE 'target_os|macos' < <(git show "$merge_base:$1" 2> /dev/null || true)
+  fi
+}
 
 docs_only=true
 guide=false
 service=false
 ui=false
+macos=false
+invariant=false
+ci=false
 count=0
 while IFS= read -r -d '' file; do
   count=$((count + 1))
@@ -83,41 +111,57 @@ while IFS= read -r -d '' file; do
     docs/* | LICENSE* | .github/ISSUE_TEMPLATE/* | *.md) ;;
     *) docs_only=false ;;
   esac
-  # What the `service` jobs run (#995): `install-service` against the real
-  # service managers. The first two arms name what they exercise; the third
-  # names what they can't reach (the web UI, the UI tests and their
-  # scenarios, the TypeScript tooling, docs) and is the only way to stay
-  # false. Every other path, a new one too, runs the jobs.
+  # A change to CI itself: what the jobs run and how. It runs every job, so
+  # the jobs it may alter run before the merge (decision 124's item 7, #1295).
+  # It covers the scripts and actions the lanes below would name too
+  # (scripts/service-contract.sh, scripts/install-browser.sh,
+  # scripts/web-packages.sh, .github/actions/browser/, .github/actions/npm-ci/).
   case "$file" in
-    crates/adapters/platform/* | scripts/service-contract.sh | src/service.rs | src/main.rs) service=true ;;
-    .github/workflows/* | .github/actions/* | Justfile | Cargo.lock | Cargo.toml | */Cargo.toml) service=true ;;
-    crates/web/* | ui-tests/* | features/ui/* | scripts/*.ts | docs/* | LICENSE* | .github/ISSUE_TEMPLATE/* | *.md) ;;
-    *) service=true ;;
+    *.md) ;;
+    .github/workflows/* | .github/actions/* | Justfile | scripts/*) ci=true ;;
+  esac
+  # What the `service` jobs run (#995): `install-service` against the real
+  # service managers, through the platform adapter.
+  case "$file" in
+    crates/adapters/platform/* | src/service.rs) service=true ;;
   esac
   # What the Firefox and WebKit journeys (`ui-engines`) can see that
-  # Chromium's can't: what the page is made of, how it is served and styled,
-  # and what the browser formats (the l10n crate's `Intl` calls differ by
-  # engine), signs in with and downloads. Only a path named here turns them
-  # on; every other path leaves them off. A `.feature` outside features/ui/
-  # counts only when it holds an `@ui` scenario, in the checked-out tree (a
-  # deleted file has none).
+  # Chromium's can't: what the page is made of and styled with, and the
+  # journeys' own code and Playwright. The text, the server and the scenarios
+  # are left to main's run, where all three engines run.
   case "$file" in
-    crates/web/* | ui-tests/* | features/ui/*) ui=true ;;
-    crates/l10n/*) ui=true ;;
-    crates/adapters/http/src/lib.rs | crates/adapters/http/src/response_headers.rs) ui=true ;;
-    crates/adapters/http/src/sign_in.rs | crates/adapters/http/src/downloads.rs | crates/adapters/http/src/request_checks.rs) ui=true ;;
-    rust-toolchain.toml | scripts/web-packages.sh | scripts/install-browser.sh) ui=true ;;
-    .github/workflows/ci.yml | .github/actions/browser/* | .github/actions/npm-ci/*) ui=true ;;
-    features/*.feature) if grep -Eq '@ui([[:space:]]|$)' "$file" 2> /dev/null; then ui=true; fi ;;
+    crates/web/* | ui-tests/*) ui=true ;;
   esac
+  # What macOS builds differently from Linux: the platform and secrets
+  # adapters (launchd, the keychain), the install-service code and the
+  # composition root, the dependencies and the toolchain, Cargo's settings,
+  # and any Rust file that names an operating system.
+  case "$file" in
+    crates/adapters/platform/* | crates/adapters/secrets/* | src/service.rs | src/main.rs) macos=true ;;
+    Cargo.toml | */Cargo.toml | Cargo.lock | rust-toolchain.toml | .cargo/*) macos=true ;;
+    *.rs) if [[ $macos == false ]] && names_an_os "$file"; then macos=true; fi ;;
+  esac
+  # Source an invariant crate's mutants come from: its `src/`.
+  for crate in "${invariant_crates[@]}"; do
+    if [[ $file == "$crate"/src/*.rs ]]; then invariant=true; fi
+  done
 done < "$changed"
-# A change with no files isn't a docs change, and runs the jobs.
-if ((count == 0)); then docs_only=false service=true ui=true; fi
-mutants=true
+
+mutants=$invariant
+mutants_crates="${invariant_crates[*]}"
+# A change with no files isn't a docs change, and runs every job, as a change
+# to CI does.
+if ((count == 0)); then docs_only=false ci=true; fi
+if [[ $ci == true ]]; then
+  service=true ui=true macos=true mutants=true mutants_crates=''
+fi
+if [[ $browsers == true ]]; then ui=true; fi
 if [[ $docs_only == true || $no_behavior_change == true ]]; then mutants=false; fi
 
 echo "docs-only=$docs_only"
 echo "guide=$guide"
 echo "service=$service"
 echo "ui=$ui"
+echo "macos=$macos"
 echo "mutants=$mutants"
+echo "mutants-crates=$mutants_crates"
