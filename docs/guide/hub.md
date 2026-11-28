@@ -6,7 +6,9 @@ The MVP's release is the first with hubs ([decision 122](https://github.com/nled
 
 ## What crosses the network
 
-A paired machine tells its hub its hostname, its time zone, its clock and its version of Ladderback, with a fingerprint of its computer's identifier that tells two computers apart but never gives the identifier back; when each of its operations started and ended and how it came out, with a failure's error code but never its arguments; its plans' names, with how and when each last ran and when it runs next; and the progress of the operation it runs. For each repository it uses, it sends the repository's ID, whether it asks to maintain it, whether it holds another machine's recent snapshots, and the highest lease the hub granted it there, with the hub's signature. The hub answers with its approval and its leases.
+A paired machine tells its hub its hostname, its time zone, its clock and its version of Ladderback, with a fingerprint of its computer's identifier that tells two computers apart but never gives the identifier back; when each of its operations started and ended and how it came out, with a failure's error code but never its arguments; its plans' names, with how and when each last ran and when it runs next; the progress of the operation it runs; and which of the hub's commands it takes.
+
+For each repository it uses, the machine sends the repository's ID, whether it asks to maintain it, whether it holds another machine's recent snapshots, and the highest lease the hub granted it there, with the hub's signature. The hub answers with its approval and its leases, and, when you ask it to, with a command to run or cancel a backup ([The hub's commands](hub-commands.md)).
 
 No password, secret key, file name or path crosses: the hub never asks a machine for its secrets, and keeps its own. The two exchange only the public halves of their keys, at pairing. Both sides prove who they are on every connection, and every message after that is signed ([decision 120](https://github.com/nledford/Ladderback/blob/main/docs/design/decisions/120-agent-hub-connection-security.md) has the details).
 
@@ -85,20 +87,7 @@ The machine moves to **Approved machines**, and shows on the Dashboard at once. 
 
 ## The Dashboard
 
-The hub's **Dashboard** is its start page: **Ladderback** at the top of every page leads there, and so does the link **See the machines on the dashboard** on its **Machines** tab. Notices, such as sign-in being off, come first. Then a sentence says how many machines there are and links each one that needs attention, and a card shows each machine: the hub's own first, marked **This hub**, then each approved machine in the order you approved them. A card shows:
-
-- **Needs attention** and why, first, when the machine is offline more than 5 minutes past a planned run, a plan's last run failed, or a planned run is more than 5 minutes past and hasn't run.
-- **Online now**, or **Last connected** and when. A running machine holds one connection to its hub and sends something on it at least every 30 seconds. The hub closes a connection that sent nothing for 90 seconds, so a machine that sleeps, shuts down or loses the network shows when it last connected within 90 seconds. After the hub restarts, each machine shows when it last connected until it connects again.
-- How its latest run came out, or **Running** and the progress of the operation it runs.
-- **Last backup**, **Next run**, and how many **Plans** it has.
-
-**Back up** and the hub's name, on the hub's own card, starts a backup of the plan you choose. **Open** and the machine's name leads to the machine's page, which shows:
-
-- **Plans of** the machine, as it last reported them: how and when each last ran, and when it runs next.
-- **Latest operations of** the machine, newest first: when each started and ended, its result, and a failure's error code. A machine keeps its reports while it can't reach the hub and sends them in order once it can. When the hub let go of a machine's oldest reports to stay within its limit, the page says so.
-- The progress of the operation the machine runs.
-
-Times read in your browser's time zone, with the machine's own beside them when the two differ. **Pause live updates** holds the Dashboard, or a machine's page, still until you press it again. The hub's own page shows its own plans and operations, which its **Plans** and **Operations** pages show too, as on any machine. A bookmark of the hub's `/dashboard` from 0.6.0-rc.1 leads to the start page.
+The hub's **Dashboard** is its start page, with a card for each machine, the hub's own first. [The hub's dashboard](hub-dashboard.md) says what each card and each machine's page shows.
 
 ## Removing a machine
 
@@ -119,6 +108,8 @@ The machine drops the leases it held from that hub and forgets the hub's key. It
 ## Upgrading before 1.0
 
 Until 1.0.0, a release may change how machines and the hub talk to each other, as [the README's warning](https://github.com/nledford/Ladderback/blob/main/README.md) says. Such a release raises the minor version, as 0.6 to 0.7, and its entry in [CHANGELOG.md](https://github.com/nledford/Ladderback/blob/main/CHANGELOG.md) lists the change under **Breaking**, with the steps to upgrade, which may be pairing each machine again. Read it before you upgrade the hub or any machine.
+
+**From 0.6.0 to 0.7.0,** install 0.7.0 and start it; there are no other steps. A hub and its machines can be upgraded in any order, and a 0.6.0 machine pairs and reports to a 0.7.0 hub as before, but takes none of [the hub's commands](hub-commands.md) until it is upgraded too. Going back to 0.6.0 afterward needs a copy of the data folder made before the upgrade ([operations §12.1](https://github.com/nledford/Ladderback/blob/main/docs/design/operations.md#121-versioning-and-releases)).
 
 **From 0.5.0 to 0.6.0,** install 0.6.0 and start it; there are no other steps. On its first start, each machine keeps its machine ID and key, and copies its operation log into the new schema. The old log is kept beside the new one as `ladderback.db.before-baseline`, which you can delete once you no longer want it. A log that can't be copied is left as it was, and Ladderback says why: a full disk or a busy file is tried again at the next start, while a log whose own rows can't be copied fails the same way every time, and the message asks you to report it. A command such as `ladderback pair` or `ladderback hub-status`, run while 0.5.0 still runs, is refused and changes nothing: stop 0.5.0 first.
 

@@ -55,7 +55,9 @@ A backup you have never restored from is only a promise, so restore one file now
 
 A restore into a new folder never touches the original files, and no restore deletes a file. Delete the restored copy once you have checked it.
 
-The same **Snapshots** page has the repository's maintenance. **Forget snapshots** shows which snapshots your plan's keep policy would remove, and removes nothing until you confirm. Forgetting frees no disk space by itself: **Prune unused data** does, by marking the data no snapshot uses any more, which a later prune deletes after the wait it names.
+The same **Snapshots** page has the repository's maintenance. **Forget snapshots** shows which snapshots your plan's keep policy would remove, and removes nothing until you confirm. Forgetting frees no disk space by itself: **Prune unused data** does, by marking the data no snapshot uses any more, which a later prune deletes after the wait it names. A machine runs one forget, prune or check at a time, and the page says when one waits its turn; backups don't wait for it.
+
+Leave a repository's maintenance to Ladderback: don't run forget, prune, rewrite or repair on it with restic or the rustic command line. A restic prune deletes at once data that Ladderback keeps for a while in case a backup still needs it. The section **Maintenance of** the repository says so too.
 
 ## 6. Turn sign-in on
 
@@ -69,3 +71,4 @@ What the web UI can't do yet:
 
 - **Forget and prune don't run on a schedule yet.** Your plan's keep policy takes effect when you press **Forget snapshots** on the Snapshots page, and the space comes back when you press **Prune unused data**, then again after the wait it names. Until you do, the repository only grows.
 - **Restores into a new folder go into `ladderback-restore` in your home folder.** The web UI can't choose another folder; `restore-folder` in the `[agent]` table of `config.toml` can ([technical design §6.1](https://github.com/nledford/Ladderback/blob/main/docs/design/scheduling-and-config.md#61-source-of-truth)).
+- **No page warns yet that restic mustn't maintain a repository Ladderback maintains** ([#1727](https://github.com/nledford/Ladderback/issues/1727)).
