@@ -199,7 +199,10 @@ impl OperationsState {
     }
 
     /// Applies a numbered event only when it is newer than the event this row
-    /// already merged. An epoch change is a new daemon's stream.
+    /// already merged, as `apply` does, so a replay that overlaps what the
+    /// page heard changes nothing twice. Another epoch is another daemon
+    /// start, whose numbers start over. A row the page doesn't hold keeps no
+    /// position: the history that brings it brings what came before.
     pub(crate) fn apply_sequenced(&mut self, event: &SequencedEvent) {
         let Some(operation) = operation_of(&event.event) else {
             return;
@@ -219,9 +222,10 @@ impl OperationsState {
     }
 
     /// Merges a page the page just re-read: the settle-poll after a cancel
-    /// (the page takes no news from a cancel's `UiEvent`), the re-read a run's end asks for,
-    /// the one each opened stream starts and the refetch a reconnect starts
-    /// from. The page is the source of truth for what it holds, but it never
+    /// (the page takes no news from a cancel's `UiEvent`), the re-read a run's
+    /// end asks for, the one the first stream starts as it opens, a resync's,
+    /// and the refetch each reconnect starts from. The page is the source of
+    /// truth for what it holds, but it never
     /// regresses a status an event advanced — the store can answer with what
     /// it held before the news the stream told since — and a live row the
     /// page doesn't hold yet stays, newest: dropping it would unshow a run
@@ -437,39 +441,52 @@ impl Connection {
     /// the first, which opens the page. Every later one is the page's own,
     /// which keeps no session alive (§10.1).
     pub(crate) fn asks_for_the_person(&mut self) -> bool {
-        todo!()
+        !std::mem::replace(&mut self.read, true)
     }
 
     /// The daemon answered with the history: whether it builds the page, as
     /// the first answer does, rather than merging into it.
     pub(crate) fn builds(&mut self) -> bool {
-        todo!()
+        !std::mem::replace(&mut self.built, true)
     }
 
     /// How long to wait before the next round, after a reading that got no
     /// history or a stream that dropped or never opened: longer each round
     /// in a row that opened no stream.
     pub(crate) fn wait(&mut self) -> Duration {
-        todo!()
+        self.attempt = self.attempt.saturating_add(1);
+        reconnect_backoff(self.attempt)
     }
 
     /// The URL of the next stream, which resumes after the last position the
     /// page read.
     pub(crate) fn events_url(&self, base: &str) -> String {
-        todo!()
+        events_url(base, self.position.as_ref())
     }
 
     /// The stream opened: the wait starts over, and the page reads the
     /// history again when the stream resumes after no position, since it
     /// can't replay what was told before it opened (#305).
     pub(crate) fn opened(&mut self) -> bool {
-        todo!()
+        self.attempt = 0;
+        self.position.is_none()
     }
 
     /// The stream brought `frame`: the position it reached, and what the
     /// page does with it.
     pub(crate) fn heard(&mut self, frame: &str) -> Heard {
-        todo!()
+        match serde_json::from_str::<Frame>(frame) {
+            Ok(Frame::Control(EventStreamControl::Resync { epoch, seq, .. })) => {
+                self.position = Some(EventCursor::new(epoch, seq));
+                Heard::Resync
+            }
+            Ok(Frame::Event(event)) => {
+                self.position = Some(EventCursor::new(event.epoch.clone(), event.seq));
+                let reread = asks_for_a_reread(&event.event);
+                Heard::Event { event, reread }
+            }
+            Err(_) => Heard::Nothing,
+        }
     }
 }
 
