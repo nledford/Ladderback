@@ -18,7 +18,9 @@ Feature: A machine's page on the hub
   approved, and on a machine that isn't a hub. While the hub doesn't say
   which machine it is, an approved machine's page shows, and any other
   says so in place of a page not found, since it may be the hub's own
-  (#1692).
+  (#1692). That sentence, and the one that says the hub didn't answer, are
+  said politely through the announcer once each time they appear, as the
+  dashboard says them (WCAG 4.1.3).
 
   Scenario: A machine's page shows its latest operations, a failure's code and the reports let go of
     Given a hub with sign-in off
@@ -120,7 +122,17 @@ Feature: A machine's page on the hub
     Then the main heading reads "Page not found"
     And the page has no accessibility violations
 
-  Scenario: A machine's page shows while the hub doesn't say which machine it is, and another says so
+  Scenario: A machine's page the hub didn't answer says so politely, and asks again until it does
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And the hub fails its first two answers about its machines
+    When I open the page of the machine "demo-laptop"
+    Then the page says "The hub didn't answer, so its machines can't be shown. The page asks again in a few seconds."
+    And the polite region reads "The hub didn't answer, so its machines can't be shown. The page asks again in a few seconds."
+    And the polite region keeps reading "The hub didn't answer, so its machines can't be shown. The page asks again in a few seconds."
+    And the main heading reads "demo-laptop"
+
+  Scenario: A machine's page shows while the hub doesn't say which machine it is, and another says so politely
     Given a hub with sign-in off
     And a machine named "demo-laptop" is approved on the hub
     And the hub doesn't answer when asked which machine it is
@@ -129,6 +141,8 @@ Feature: A machine's page on the hub
     And no region of the page is busy
     When I open the address "/machines/018f0000-0000-7000-8000-00000000dead"
     Then the page says "The hub didn't say which machine it is, so this hub's own machine can't be shown. The page asks again in a few seconds."
+    And the polite region reads "The hub didn't say which machine it is, so this hub's own machine can't be shown. The page asks again in a few seconds."
+    And the polite region keeps reading "The hub didn't say which machine it is, so this hub's own machine can't be shown. The page asks again in a few seconds."
     And the main heading reads "Machine"
     And the page has no accessibility violations
 
