@@ -19,14 +19,13 @@ use domain::maintenance::{
     ForgetComparison, ForgetSide, OtherHosts, PlanForget, SelectionToken, Snapshot, StatsReading,
     Tally,
 };
-use domain::{OperationId, PlanId, RepositoryAlias};
+use domain::{PlanId, RepositoryAlias};
 use http_adapter::{MaintenanceRefusal, MaintenanceRequest};
 use platform::SystemClock;
 use secrets::SystemSecrets;
-use uuid::Uuid;
 
 use super::plan_runner::PlanRunner;
-use super::{FailureRefusal, failure_refusal, secret_refusal};
+use super::{FailureRefusal, failure_refusal, new_operation, secret_refusal};
 
 impl PlanRunner {
     /// The maintenance use case over this runner's parts.
@@ -139,7 +138,7 @@ pub(super) async fn start(
     let kind = kind_of(request)?;
     let held = selection.as_deref().map(held_of).transpose()?;
     let use_case = runner.maintenance();
-    let operation = OperationId::from_uuid(Uuid::now_v7());
+    let operation = new_operation();
     let assessed = match &held {
         Some(token) => {
             use_case
@@ -218,7 +217,7 @@ pub(super) async fn preview(
 ) -> Result<api::MaintenancePreviewDto, MaintenanceRefusal> {
     let alias = alias_of(&repository)?;
     let kind = kind_of(request)?;
-    let operation = OperationId::from_uuid(Uuid::now_v7());
+    let operation = new_operation();
     let preview = runner.maintenance().preview(operation, &alias, &kind).await;
     let preview = told(runner, &alias, preview).await?;
     Ok(preview_dto(&alias, &preview.preview).warned(other_hosts_warnings(&preview.other_hosts)))
@@ -231,7 +230,7 @@ pub(super) async fn groups(
     repository: String,
 ) -> Result<api::SnapshotGroupsDto, MaintenanceRefusal> {
     let alias = alias_of(&repository)?;
-    let operation = OperationId::from_uuid(Uuid::now_v7());
+    let operation = new_operation();
     let groups = runner.maintenance().groups(operation, &alias).await;
     let groups = told(runner, &alias, groups).await?;
     Ok(groups_dto(&alias, &groups))
@@ -267,7 +266,7 @@ pub(super) async fn read_stats(
     repository: String,
 ) -> Result<api::StatsReadingDto, MaintenanceRefusal> {
     let (alias, entry) = configured(runner, &repository).await?;
-    let operation = OperationId::from_uuid(Uuid::now_v7());
+    let operation = new_operation();
     match runner.stats_reader().read(operation, &alias, &entry).await {
         Ok(reading) => Ok(reading_dto(&reading)),
         Err(error) => Err(refusal(runner.config.as_ref(), &alias, maintenance_error(error)).await),
@@ -655,8 +654,9 @@ mod tests {
     use domain::maintenance::{
         ForgetPreview, LeftAlone, OrphanedGroup, PlanForget, UnmanagedGroup,
     };
-    use domain::{SignedDuration, SnapshotId};
+    use domain::{OperationId, SignedDuration, SnapshotId};
     use http_adapter::SecretRefusal;
+    use uuid::Uuid;
 
     use super::super::text;
     use super::*;

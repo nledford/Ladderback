@@ -28,16 +28,15 @@ use domain::planning::{
     RepositorySettings, RuleNote,
 };
 use domain::secrets::SecretRef;
-use domain::{OperationId, PlanId, SnapshotId};
+use domain::{PlanId, SnapshotId};
 use http_adapter::{Catalog, CatalogError, FolderError, SecretRefusal, SnapshotsError};
 use platform::SystemClock;
 use secrets::SystemSecrets;
-use uuid::Uuid;
 
 use super::{
     exposed_args, failure_redactor, inline_secret_warning, inline_secret_warnings,
-    log_secret_warning, maintenance, never_matching_glob_warnings, redacted_location,
-    secret_refusal, summary, text, too_much_to_mask,
+    log_secret_warning, maintenance, never_matching_glob_warnings, new_operation,
+    redacted_location, secret_refusal, summary, text, too_much_to_mask,
 };
 
 /// The catalog the API asks of the daemon (§4.2): the configuration's plans,
@@ -255,7 +254,7 @@ impl Catalog for ConfigCatalog {
                 .telling(Arc::new(log_secret_warning)),
             Arc::clone(&self.listings),
         )
-        .list(OperationId::from_uuid(Uuid::now_v7()), &alias, repository)
+        .list(new_operation(), &alias, repository)
         .await;
         let listed = match listing {
             Ok(listed) => listed,
@@ -303,7 +302,7 @@ impl Catalog for ConfigCatalog {
             Arc::clone(&self.reads),
         )
         .folder(
-            OperationId::from_uuid(Uuid::now_v7()),
+            new_operation(),
             &alias,
             repository,
             snapshot,
@@ -357,7 +356,7 @@ impl Catalog for ConfigCatalog {
             Arc::clone(&self.reads),
         )
         .find(
-            OperationId::from_uuid(Uuid::now_v7()),
+            new_operation(),
             &alias,
             repository,
             pattern.clone(),
