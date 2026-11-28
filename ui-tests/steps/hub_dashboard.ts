@@ -458,6 +458,12 @@ Then(
   },
 );
 
+// Its facts' terms, each in its place and none else.
+Then("the card {string} tells, in order:", async function (this: BrowserWorld, hostname: string, expected: DataTable) {
+  const terms = machineCard(this, hostname).getByRole("term");
+  await expect(terms).toHaveText(expected.hashes().map((row) => namePattern(row.term ?? "")));
+});
+
 Then("the card {string} has no attention mark", async function (this: BrowserWorld, hostname: string) {
   const card = machineCard(this, hostname);
   await expect(card).toHaveCount(1);

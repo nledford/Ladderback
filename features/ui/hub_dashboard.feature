@@ -85,6 +85,12 @@ Feature: The hub's dashboard of its machines
     Then the card "demo-laptop" tells its status "Failed"
     And the card "demo-laptop" tells its "Last good backup" as 2940 minutes ago
     And the card "demo-laptop" tells its "Last run" as 60 minutes ago
+    And the card "demo-laptop" tells, in order:
+      | term             |
+      | Last good backup |
+      | Last run         |
+      | Next run         |
+      | Plans            |
     And the card "demo-desktop" tells "Last good backup": "None yet"
     And the card "demo-desktop" tells its "Last run" as 5 minutes ago
     And the page has no accessibility violations

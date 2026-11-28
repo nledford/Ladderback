@@ -542,6 +542,15 @@ fn a_card_tells_the_last_good_backup_beside_a_failure_after_it() {
         (Some(at(-5)), None),
         "a failure older than the last good backup isn't the last run"
     );
+
+    let mut adopted = plan("documents", Some(("succeeded", -5)), None);
+    adopted.last_success = Some(at(-100));
+    let adopted = online(with_plans(machine("demo-laptop", AT), vec![adopted], 0));
+    assert_eq!(
+        card_facts(&adopted, AT_MS).last_good,
+        Some(at(-100)),
+        "a plan's last success, not a later run that succeeded but backed nothing up"
+    );
 }
 
 /// An offline machine whose planned run is more than five minutes past
