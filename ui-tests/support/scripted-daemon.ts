@@ -95,6 +95,14 @@ export class ScriptedDaemon {
   #reads: "answered" | "refused" | "unanswered" = "answered";
   /** Tells the steps waiting on what the page did of each thing it does. */
   #changed = new Signal();
+  /** The daemon start this daemon numbers its events in, and the number of
+   *  the last one it told: what a page that resumes its stream gives back. */
+  #epoch = "scripted1";
+  #starts = 1;
+  #seq = 0;
+  /** Every event told since the daemon last started, numbered, oldest
+   *  first: what it replays to a stream that resumes after one of them. */
+  #told: Array<Record<string, unknown>> = [];
 
   /** Adds a backup of `plan` to the history, newer than every one before it.
    *  Its instants are RFC 3339, UTC; the one that has not happened yet is
@@ -309,7 +317,8 @@ export class ScriptedDaemon {
       }
       await route.fulfill({ response, json });
     });
-    await context.routeWebSocket("**/api/v1/events", async (stream) => {
+    // By its path: a stream that resumes asks for it with `?after=`.
+    await context.routeWebSocket((url) => url.pathname === "/api/v1/events", async (stream) => {
       // The page sees its stream open once this handler returns.
       if (this.#holdTheOpening) {
         this.#holdTheOpening = false;
@@ -322,6 +331,7 @@ export class ScriptedDaemon {
       this.#readsSinceTheOpening = 0;
       this.#open.add(stream);
       this.#streamsOpened += 1;
+      this.#resume(stream);
       this.#changed.notify();
       // The page closing its stream; the daemon's own drop is `dropTheStream`.
       // A step after it waits for the page's next stream, never this one.
@@ -331,6 +341,35 @@ export class ScriptedDaemon {
         this.#changed.notify();
       });
     });
+  }
+
+  /** Sends a stream that resumes after a position what the page missed: the
+   *  events told after it, as the daemon replays them, or, after a position
+   *  of another start or one this start never gave, a resync, which has the
+   *  page read the history again (decision 179). */
+  #resume(stream: WebSocketRoute): void {
+    const after = new URL(stream.url()).searchParams.get("after");
+    if (after === null) return;
+    const dot = after.lastIndexOf(".");
+    const epoch = after.slice(0, dot);
+    const seq = Number(after.slice(dot + 1));
+    if (epoch !== this.#epoch || !(seq <= this.#seq)) {
+      const reason = epoch === this.#epoch ? "too-old" : "other-epoch";
+      stream.send(JSON.stringify({ type: "events-resync", reason, epoch: this.#epoch, seq: this.#seq }));
+      return;
+    }
+    for (const told of this.#told) {
+      if (Number(told.seq) > seq) stream.send(JSON.stringify(told));
+    }
+  }
+
+  /** The daemon starts again: it numbers its events anew, in a start of
+   *  their own, and has none from before to replay. */
+  restarts(): void {
+    this.#starts += 1;
+    this.#epoch = `scripted${this.#starts}`;
+    this.#seq = 0;
+    this.#told = [];
   }
 
   /** Has this daemon answer each start the page asks for: the backup is
@@ -470,6 +509,25 @@ export class ScriptedDaemon {
     this.#backupOf(plan)["warning-codes"].push("hook-warning");
   }
 
+  /** The backup of `plan` reports `steps` steps of progress, as `progresses`
+   *  does, while the page has asked for its events stream and it is not open
+   *  yet: the daemon numbers the news and keeps it to replay. */
+  async progressesUnheard(plan: string, steps: number): Promise<void> {
+    await this.#untilAStreamIsHeld();
+    const operation = this.#backupOf(plan).id;
+    for (let current = 1; current <= steps; current += 1) {
+      this.#number({ type: "operation-progress", operation, current, total: steps });
+    }
+  }
+
+  /** The backup of `plan` succeeds, as `succeeds` has it, while the page has
+   *  asked for its events stream and it is not open yet: the daemon numbers
+   *  the news and keeps it to replay. */
+  async succeedsUnheard(plan: string, files: number, finishedAt: string): Promise<void> {
+    await this.#untilAStreamIsHeld();
+    this.#number(this.#succeed(plan, files, finishedAt));
+  }
+
   /** The history has the backup of `plan` running since `startedAt`. */
   #begin(plan: string, startedAt: string): void {
     const backup = this.#backupOf(plan);
@@ -531,9 +589,19 @@ export class ScriptedDaemon {
     return this.#stream;
   }
 
-  /** Tells the page `event` over its events stream, once it has one open. */
+  /** Tells the page `event` over its events stream, once it has one open,
+   *  numbered as the daemon numbers each event it tells. */
   async #tell(event: Record<string, unknown>): Promise<void> {
-    (await this.#openStream()).send(JSON.stringify(event));
+    const stream = await this.#openStream();
+    stream.send(JSON.stringify(this.#number(event)));
+  }
+
+  /** `event`, numbered next in this daemon's start and kept to replay. */
+  #number(event: Record<string, unknown>): Record<string, unknown> {
+    this.#seq += 1;
+    const told = { ...event, epoch: this.#epoch, seq: this.#seq };
+    this.#told.push(told);
+    return told;
   }
 
   /** The backup of `plan` begins: its log says it is running before the page
@@ -594,11 +662,17 @@ export class ScriptedDaemon {
    *  The event carries no result: the page has to read the history again to
    *  show it. */
   async succeeds(plan: string, files: number, finishedAt: string): Promise<void> {
+    await this.#tell(this.#succeed(plan, files, finishedAt));
+  }
+
+  /** The history has the backup of `plan` succeeded with `files` files, as
+   *  `succeeds` has it, and the news of it that the daemon tells. */
+  #succeed(plan: string, files: number, finishedAt: string): Record<string, unknown> {
     const backup = this.#backupOf(plan);
     backup.status = backup["warning-codes"].length === 0 ? "succeeded" : "succeeded-with-warnings";
     backup["finished-at"] = finishedAt;
     backup.result = { type: "backup", files, bytes: 4096, "duration-ms": 1000 };
-    await this.#tell({ type: "operation-succeeded", operation: backup.id, finished_at: finishedAt });
+    return { type: "operation-succeeded", operation: backup.id, finished_at: finishedAt };
   }
 
   /** The backup of `plan` fails, the engine's own failure: its log has the

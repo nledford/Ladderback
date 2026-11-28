@@ -311,6 +311,33 @@ Feature: Each row of the Operations page names its operation and says what it di
     Then the row "demo-home" of the table "Operations" lists "3 files" in its "Result" column
     And the row "demo-docs" of the table "Operations" lists "5 files" in its "Result" column
 
+  # A page whose events stream drops resumes it after the last event it
+  # read, and the daemon replays what it told meanwhile, progress too,
+  # which the history doesn't keep (decision 179).
+  Scenario: Progress told while the page's events stream was down reaches the page
+    Given the daemon reports a queued backup of "demo-home"
+    When I open the address "/operations"
+    And the daemon reports that the backup of "demo-home" has started
+    And the row "demo-home" of the table "Operations" shows "Running" in its "Status" column
+    And the daemon holds back the opening of the page's events stream
+    And the daemon's events stream drops
+    And the backup of "demo-home" reports 4 steps of progress before the page's events stream is open
+    And the daemon opens the events stream it held back
+    Then the progress bar "Backup progress of demo-home" shows 100 percent
+
+  # A daemon that started again numbers its events anew, so it can't replay
+  # what a page missed since a position of the start before: it tells the
+  # page to read the history again, which has the run's end (decision 179).
+  Scenario: A run that ends while the daemon starts again shows what it did
+    Given the daemon reports a running backup of "demo-home"
+    When I open the address "/operations"
+    And the daemon reports 2 steps of progress of the backup of "demo-home"
+    And the progress bar "Backup progress of demo-home" shows 100 percent
+    And the daemon holds back the opening of the page's events stream
+    And the daemon starts again, and its events stream drops
+    And the backup of "demo-home" succeeds with 3 files before the page's events stream is open
+    And the daemon opens the events stream it held back
+    Then the row "demo-home" of the table "Operations" lists "3 files" in its "Result" column
 
   # A run can start while the page is still opening its events stream, so
   # the news of the start goes out before the page listens (#305). The page
