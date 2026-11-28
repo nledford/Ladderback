@@ -17,11 +17,11 @@ Feature: The component gallery
     When I open the "Announcer" demo
     Then focus is on the heading "Announcer"
 
-  Scenario Outline: The address of the "<demo>" demo puts focus on its heading, and the demo has no accessibility violations and keeps its ARIA snapshot
-    When I open the "<demo>" demo
-    Then focus is on the heading "<demo>"
-    And the "<demo>" demo has no accessibility violations
+  Scenario Outline: The "<demo>" demo has no accessibility violations, keeps its ARIA snapshot, and its address puts focus on its heading
+    When I open the address of the "<demo>" demo
+    Then the "<demo>" demo has no accessibility violations
     And the "<demo>" demo matches its ARIA snapshot
+    And focus is on the heading "<demo>"
 
     # Browser axis: component; each row is one demo of the gallery, loaded once for its three checks.
     Examples:

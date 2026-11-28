@@ -69,14 +69,14 @@ Feature: Settings shows its sections as tabs
 
   # Which tab each section's address names is a host test
   # (settings_tabs::tests::a_section_s_address_opens_settings_at_its_tab);
-  # this scenario checks that the page opens at the tab it names (decision
-  # 181).
+  # this scenario checks that the page opens at the tab it names, at the one
+  # section no other scenario opens by its address (decision 181).
   Scenario: A section's address opens Settings at its tab
     Given a daemon with sign-in on and the admin password "demo-admin-pass"
     And the admin is signed in with "demo-admin-pass"
-    When I open the address "/settings#api-tokens"
-    Then the tab "API tokens" is selected and the one Tab stop of its list
-    And the tab "API tokens" shows its panel, and every other panel of its list is drawn but hidden
+    When I open the address "/settings#dry-run-allowlist"
+    Then the tab "Dry-run allowlist" is selected and the one Tab stop of its list
+    And the tab "Dry-run allowlist" shows its panel, and every other panel of its list is drawn but hidden
 
   Scenario: An address that names no section opens Settings at its first tab
     When I open the address "/settings#backups"
