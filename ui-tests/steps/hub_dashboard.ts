@@ -234,11 +234,12 @@ Then("the page no longer says {string}", async function (this: BrowserWorld, tex
 });
 
 // A button the page made busy while its request was on its way is no
-// longer busy, so it can be pressed again (#1690).
+// longer busy, so it can be pressed again (#1690): enabled, which neither a
+// `disabled` button nor an `aria-disabled` one is.
 Then("the button {string} can be pressed again", async function (this: BrowserWorld, name: string) {
   const button = this.page.getByRole("button", { name: namePattern(name) });
   await expect(button).toHaveCount(1);
-  await expect(button).not.toHaveAttribute("aria-disabled");
+  await expect(button).toBeEnabled();
 });
 
 // Each row by its result's badge and its error code, in the order the
