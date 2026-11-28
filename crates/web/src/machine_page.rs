@@ -22,6 +22,7 @@ use crate::components::alert::rules::AlertTone;
 use crate::components::skeleton::rules::Awaited;
 use crate::components::{
     Alert, Column, Name, Progress, Sentences, State, StatusBadge, Table, first_load, paced,
+    say_when_shown,
 };
 use crate::dashboard::{
     Fleet, connection_line, no_plans, not_found, outcome_badge, progress_reading,
@@ -107,6 +108,19 @@ fn MachinePage(localizer: Arc<Localizer>) -> impl IntoView {
     let loading = text(&localizer, msg::UI_DASHBOARD_LOADING);
     let unreachable = text(&localizer, msg::UI_DASHBOARD_UNREACHABLE);
     let own_unanswered = text(&localizer, msg::UI_DASHBOARD_OWN_UNANSWERED);
+    // The two sentences that stand in for what the hub didn't answer show
+    // with no change of focus, so each is said once as it appears (4.1.3),
+    // as the dashboard says them.
+    say_when_shown(
+        Signal::derive(move || state.get() == State::Unreachable),
+        unreachable.clone(),
+    );
+    say_when_shown(
+        Signal::derive(move || {
+            state.get() == State::Ready && found.with(Option::is_none) && own_unread.get()
+        }),
+        own_unanswered.clone(),
+    );
     move || {
         if missing.get() {
             return view! { <NotFound localizer=Arc::clone(&localizer) /> }.into_any();
