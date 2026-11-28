@@ -352,3 +352,32 @@ fn an_event_of_an_unknown_type_is_not_one() {
     let wire = serde_json::json!({"type": "operation-paused"});
     assert!(from_value::<UiEvent>(wire).is_err());
 }
+
+#[test]
+fn a_cursor_reads_an_epoch_of_letters_and_digits_and_a_sequence_of_digits() {
+    let longest = "f".repeat(EventCursor::MAX_EPOCH_LEN);
+    assert_eq!(
+        EventCursor::parse("0a1b.7"),
+        Some(EventCursor::new("0a1b".into(), 7))
+    );
+    assert_eq!(
+        EventCursor::parse(&format!("{longest}.0")),
+        Some(EventCursor::new(longest.clone(), 0)),
+        "an epoch as long as a daemon's is read"
+    );
+    for hostile in [
+        format!("{longest}f.1"),
+        "0a1b.+5".to_owned(),
+        "0a1b.-5".to_owned(),
+        "0a1b. 5".to_owned(),
+        "0a1b.18446744073709551616".to_owned(),
+        "0a1b.".to_owned(),
+        ".5".to_owned(),
+        "0a1b".to_owned(),
+        "0a-1b.5".to_owned(),
+        "0a.1b.5".to_owned(),
+        "0á1b.5".to_owned(),
+    ] {
+        assert_eq!(EventCursor::parse(&hostile), None, "{hostile:?}");
+    }
+}

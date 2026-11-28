@@ -161,6 +161,9 @@ pub struct EventCursor {
 }
 
 impl EventCursor {
+    /// The longest epoch a cursor can name: a daemon's is 64 hex digits.
+    pub const MAX_EPOCH_LEN: usize = 64;
+
     /// Makes a cursor from the daemon epoch and its event sequence.
     pub const fn new(epoch: String, seq: u64) -> Self {
         Self { epoch, seq }
