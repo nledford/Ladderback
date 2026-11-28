@@ -311,6 +311,7 @@ Feature: Each row of the Operations page names its operation and says what it di
     Then the row "demo-home" of the table "Operations" lists "3 files" in its "Result" column
     And the row "demo-docs" of the table "Operations" lists "5 files" in its "Result" column
 
+
   # A run can start while the page is still opening its events stream, so
   # the news of the start goes out before the page listens (#305). The page
   # reads the history once its stream is open, and the run shows as running

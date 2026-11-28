@@ -150,5 +150,41 @@ pub enum UiEvent {
     },
 }
 
+/// A position in one daemon start's live-events stream. The epoch changes
+/// when the daemon starts, and `seq` rises for each event it publishes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventCursor {
+    /// The daemon start that numbered the event.
+    pub epoch: String,
+    /// The event's position within `epoch`.
+    pub seq: u64,
+}
+
+impl EventCursor {
+    /// Makes a cursor from the daemon epoch and its event sequence.
+    pub const fn new(epoch: String, seq: u64) -> Self {
+        Self { epoch, seq }
+    }
+
+    /// Reads the compact `epoch.seq` form an events WebSocket query carries.
+    pub fn parse(value: &str) -> Option<Self> {
+        let (epoch, seq) = value.rsplit_once('.')?;
+        let seq = seq.parse().ok()?;
+        (!epoch.is_empty()).then(|| Self::new(epoch.to_owned(), seq))
+    }
+}
+
+/// One UI event with its position in the daemon's live-events stream.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SequencedEvent {
+    /// The daemon start that published this event.
+    pub epoch: String,
+    /// The event's increasing position within `epoch`.
+    pub seq: u64,
+    /// The event's user-visible change.
+    #[serde(flatten)]
+    pub event: UiEvent,
+}
+
 #[cfg(test)]
 mod tests;

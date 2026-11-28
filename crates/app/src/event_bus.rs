@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::task::Poll;
 
-use api::UiEvent;
+use api::{EventCursor, SequencedEvent, UiEvent};
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 use futures::{Stream, StreamExt};
@@ -34,6 +34,11 @@ pub struct BroadcastEventBus {
 impl BroadcastEventBus {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Replays the events that followed `after`, then follows new events.
+    pub async fn subscribe_after(&self, _after: EventCursor) -> BoxStream<'static, SequencedEvent> {
+        todo!("the events stream cannot resume after a reconnect yet")
     }
 }
 
@@ -127,5 +132,36 @@ impl Stream for Subscriber {
             return Poll::Ready(Some(event));
         }
         Poll::Pending
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use futures::StreamExt;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_reconnect_replays_events_that_follow_its_last_sequence() {
+        let bus = BroadcastEventBus::new();
+        let event = UiEvent::OperationStarted {
+            operation: "018f0000-0000-7000-8000-000000000001".to_owned(),
+            repository: None,
+            started_at: "2026-11-09T10:00:00Z".to_owned(),
+        };
+        bus.publish(event.clone()).await;
+
+        let mut resumed = bus
+            .subscribe_after(EventCursor::new("test".to_owned(), 0))
+            .await;
+
+        assert_eq!(
+            resumed.next().await,
+            Some(SequencedEvent {
+                epoch: "test".to_owned(),
+                seq: 1,
+                event,
+            })
+        );
     }
 }
