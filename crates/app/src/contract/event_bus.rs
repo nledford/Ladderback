@@ -37,6 +37,7 @@ pub async fn run(harness: &dyn EventBusHarness) {
     a_position_of_another_epoch_is_answered_with_a_resync(harness).await;
     a_position_the_bus_never_gave_is_answered_with_a_resync(harness).await;
     the_replay_reaches_back_one_replay_buffer_and_no_further(harness).await;
+    a_full_replay_leaves_room_for_live_events(harness).await;
 }
 
 fn operation(suffix: &str) -> String {
@@ -207,37 +208,63 @@ async fn a_lagging_subscriber_loses_progress_first(harness: &dyn EventBusHarness
     );
 }
 
-/// A queue full of state changes still takes one more state change (the
-/// oldest leaves) and never takes a progress event at a state change's cost.
+/// A queue full of state changes drops a progress event; a numbered stream
+/// ends rather than lose a state change, and a daemon reader's, which has
+/// no position to resume from, loses its oldest.
 async fn a_lagging_subscriber_never_gives_up_a_state_change_for_progress(
     harness: &dyn EventBusHarness,
 ) {
     let bus = harness.bus();
-    let mut stalled = bus.subscribe().await;
-
-    // More state changes than one buffer: the newest state change still
-    // arrives, displacing the oldest state change.
-    let operations: Vec<String> = (0..(EVENT_BUFFER + 1))
-        .map(|n| operation(&format!("{n:02}")))
+    let finishes: Vec<UiEvent> = (0..EVENT_BUFFER)
+        .map(|n| succeeded(&operation(&format!("{n:02}"))))
         .collect();
-    let finishes: Vec<UiEvent> = operations.iter().map(|op| succeeded(op)).collect();
-    publish_all(&bus, &finishes).await;
-    let seen = take(&mut stalled, operations.len()).await;
-    assert_eq!(
-        seen.last(),
-        finishes.last(),
-        "a state change is never dropped, not even for other state changes"
-    );
 
     // A progress event arrives while the queue holds nothing but state
     // changes: it is the progress that goes, not the state changes.
+    let mut full = bus.subscribe().await;
     publish_all(&bus, &finishes).await;
     publish_all(&bus, &[progress(&operation("00"), 0)]).await;
-    let seen = take(&mut stalled, operations.len()).await;
     assert_eq!(
-        Some(seen.as_slice()),
-        finishes.get(1..),
+        take(&mut full, EVENT_BUFFER + 1).await,
+        finishes,
         "progress is dropped before any state change is"
+    );
+
+    // Two state changes more than the queue holds.
+    let mut daemon_reader = bus.subscribe().await;
+    let mut stalled = bus.subscribe_from(None).await.stream;
+    let more = [started(&operation("00")), succeeded(&operation("01"))];
+    publish_all(&bus, &finishes).await;
+    publish_all(&bus, &more).await;
+    assert!(
+        matches!(stalled.next().now_or_never(), Some(None)),
+        "a numbered stream that would lose a state change ends before the gap, so its \
+         reader resumes from the last position it read"
+    );
+    assert_eq!(
+        take(&mut daemon_reader, EVENT_BUFFER + 1).await,
+        [finishes.get(2..).unwrap_or_default(), more.as_slice()].concat(),
+        "a daemon reader's stream goes on, without its oldest state changes"
+    );
+}
+
+/// A subscriber that resumes is replayed up to [`EVENT_REPLAY_BUFFER`]
+/// events, and its queue holds them besides [`EVENT_BUFFER`] live ones.
+async fn a_full_replay_leaves_room_for_live_events(harness: &dyn EventBusHarness) {
+    let bus = harness.bus();
+    let first = publish_at(&bus, online(0)).await;
+    let missed: Vec<UiEvent> = (1..=EVENT_REPLAY_BUFFER).map(online).collect();
+    publish_all(&bus, &missed).await;
+
+    let mut resumed = bus.subscribe_from(Some(first)).await;
+    let live: Vec<UiEvent> = (0..EVENT_BUFFER)
+        .map(|n| online(EVENT_REPLAY_BUFFER + 1 + n))
+        .collect();
+    publish_all(&bus, &live).await;
+    assert_eq!(
+        events(&take(&mut resumed.stream, EVENT_REPLAY_BUFFER + EVENT_BUFFER + 1).await),
+        [missed, live].concat(),
+        "the whole replay and a buffer of live events wait for a subscriber that resumed"
     );
 }
 
@@ -307,10 +334,9 @@ async fn a_subscriber_resumes_from_the_start_of_a_bus_that_published_nothing(
     let stranger = bus
         .subscribe_from(Some(EventCursor::new("0".into(), 0)))
         .await;
-    let start = match stranger.resync {
-        Some(EventStreamControl::Resync { epoch, seq, .. }) => Some(EventCursor::new(epoch, seq)),
-        None => None,
-    };
+    let start = stranger
+        .resync
+        .map(|EventStreamControl::Resync { epoch, seq, .. }| EventCursor::new(epoch, seq));
     assert!(
         start.is_some(),
         "a position of another epoch is answered with a resync"
