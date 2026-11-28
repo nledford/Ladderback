@@ -168,6 +168,9 @@ pub(super) fn no_lease_because(why: &NoLease) -> &'static str {
 #[cfg(feature = "fakes")]
 mod place_tests;
 
+/// A start reads again, under the configuration's write lock, that this
+/// agent maintains the repository, so a change of who maintains it never
+/// lands between that read and the slot (I1, decision 48).
 #[cfg(test)]
 #[cfg(feature = "fakes")]
 mod start_tests;

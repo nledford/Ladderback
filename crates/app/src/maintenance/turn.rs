@@ -76,6 +76,8 @@ impl RunMaintenance {
     }
 }
 
+/// A forget preview's read of a repository takes its turn from the turns
+/// every listing of the daemon shares (#967, #710), as a listing does.
 #[cfg(test)]
 #[cfg(feature = "fakes")]
 mod turn_tests;
