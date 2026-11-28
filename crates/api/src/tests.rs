@@ -306,6 +306,7 @@ fn a_code_declares_the_arguments_its_producers_send() {
         ErrorCode::Superseded,
         ErrorCode::PlanRemoved,
         ErrorCode::PlanMoved,
+        ErrorCode::OwedRunMissed,
         ErrorCode::ConfigUnusable,
         ErrorCode::HostNotAllowed,
         ErrorCode::OriginNotAllowed,

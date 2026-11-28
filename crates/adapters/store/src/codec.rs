@@ -80,6 +80,7 @@ pub(crate) fn trigger_text(trigger: &Trigger) -> &'static str {
         Trigger::Manual => "manual",
         Trigger::CatchUp => "catch-up",
         Trigger::Retry => "retry",
+        Trigger::Owed => todo!("decision 183"),
         Trigger::Hub { .. } => "hub",
         Trigger::Mcp => "mcp",
         Trigger::ApiToken { .. } => API_TOKEN,
@@ -241,6 +242,7 @@ pub(crate) fn encode_failure(
         FailureReason::Superseded => ("superseded", Vec::new(), None),
         FailureReason::PlanRemoved => ("plan-removed", Vec::new(), None),
         FailureReason::PlanMoved => ("plan-moved", Vec::new(), None),
+        FailureReason::OwedRunMissed => todo!("decision 183"),
         FailureReason::ConfigUnusable => ("config-unusable", Vec::new(), None),
         FailureReason::KeyFilesNotLeftOut => ("key-files-not-left-out", Vec::new(), None),
         FailureReason::NoLocationUsable => ("no-location-usable", Vec::new(), None),
@@ -1101,6 +1103,23 @@ mod tests {
             };
             assert_eq!(back, reason);
         }
+    }
+
+    /// An owed run reads back as owed, and one the queue dropped as missed,
+    /// not as a stopped daemon (decision 183).
+    #[test]
+    fn an_owed_run_and_its_miss_round_trip() {
+        assert_eq!(trigger_text(&Trigger::Owed), "owed");
+        assert_eq!(trigger_from_text("owed"), Some(Trigger::Owed));
+        let columns = encode_failure(&FailureReason::OwedRunMissed)
+            .expect("a failure with no arguments encodes");
+        assert_eq!(columns.code, "owed-run-missed");
+        assert_eq!(columns.args, "[]");
+        let back = match decode_failure(Some(columns.code), Some(&columns.args), columns.detail) {
+            Ok(reason) => reason,
+            Err(bad) => panic!("the written columns decode: {} {}", bad.column, bad.why),
+        };
+        assert_eq!(back, FailureReason::OwedRunMissed);
     }
 
     /// A run the schedule started that was refused for a setting, for each

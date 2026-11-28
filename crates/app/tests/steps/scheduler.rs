@@ -1,22 +1,32 @@
-//! Steps for `features/execution/scheduler.feature`, `overlap.feature` and
-//! `retry.feature`: the scheduler's loop, run as `serve` runs it, on a manual
-//! fake clock the steps move from one of its sleeps to the next, with the
-//! in-memory configuration and schedule stores, a scripted power supply and
+//! Steps for `features/execution/scheduler.feature`, `overlap.feature`,
+//! `retry.feature`, `owed_run.feature` and `scheduled_outcome.feature`: the
+//! scheduler's loop, run as `serve` runs it, on a manual fake clock the
+//! steps move from one of its sleeps to the next, with the in-memory
+//! configuration, schedule and operation stores, a scripted power supply and
 //! network, the agent's one queue of backups, and in place of the backups a
 //! recording of the runs it starts, each of which takes its turn in the
-//! queue, then as long as the scenario says, and ends as it says.
+//! queue, is saved in the operation log as it starts, then takes as long as
+//! the scenario says, and ends as it says, announced on a bus the scenario's
+//! notification rules hear. An update stops the agent as the daemon's
+//! orderly stop does, a crash writes nothing, and the agent starts again as
+//! the daemon does: it recovers the log, then takes up what is queued.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::pin::pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use api::UiEvent;
+use app::announce::end_of;
 use app::fakes::{
-    FakeClock, FakeNetwork, FakeNetworkLink, FakePower, InMemoryConfigStore, InMemoryScheduleStore,
-    SeededRandom,
+    FakeClock, FakeNetwork, FakeNetworkLink, FakePower, InMemoryConfigStore,
+    InMemoryOperationStore, InMemoryScheduleStore, SeededRandom, next_owed_id,
 };
-use app::ports::{Clock, ConfigStore, EventBus, PendingRetry, PlannedRun, ScheduleStore};
+use app::notifications::Notify;
+use app::ports::{
+    Clock, ConfigStore, EventBus, OperationStore, Owing, PendingRetry, PlannedRun, ScheduleStore,
+};
 use app::queue::{MaintenanceQueue, Place, RunQueue};
+use app::recovery::RecoverOperations;
 use app::retry::{RunEnd, RunEndSender, RunEnds, RunOutcome, run_ends};
 use app::schedule::{PlanRuns, ScheduleReport, Scheduler};
 use app::secrets::UnlockWait;
@@ -25,7 +35,9 @@ use cucumber::{given, then, when};
 use domain::execution::conditions::{PowerSource, UnmetCondition};
 use domain::execution::queue::{Overlapping, RunWaiting};
 use domain::execution::retry::{NoRetry, RetryScheduled};
-use domain::execution::{Operation, Trigger};
+use domain::execution::{
+    FailureReason, Operation, OperationKind, Target, Trigger, Warning, WarningKind,
+};
 use domain::planning::{
     AgentConfig, AgentSettings, Concurrency, CronExpression, Hooks, LocationRule, NetworkKind,
     Overlap, Plan, RepositoryConfig, RepositorySettings, RetryPolicy, Schedule, ScheduleZone,
@@ -46,26 +58,43 @@ use super::Agent;
 /// that spins without sleeping fails instead of hanging.
 const MOST_TURNS: u32 = 100_000;
 
-/// What the scheduler announced, in order.
+/// What the scheduler and the runs announced, in order, each told to the
+/// scenario's notification rules as it is published, once the agent starts.
 #[derive(Default)]
-pub struct RecordingEvents(Mutex<Vec<UiEvent>>);
+pub struct RecordingEvents {
+    published: Mutex<Vec<UiEvent>>,
+    notify: Mutex<Option<Arc<Notify>>>,
+}
 
 impl RecordingEvents {
     pub(super) fn published(&self) -> Vec<UiEvent> {
-        self.0
+        self.published
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// Tells `notify` of each piece of news published from now on.
+    fn heard_by(&self, notify: Notify) {
+        *self.notify.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(notify));
     }
 }
 
 #[async_trait]
 impl EventBus for RecordingEvents {
     async fn publish(&self, event: UiEvent) {
-        self.0
+        self.published
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(event);
+            .push(event.clone());
+        let notify = self
+            .notify
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(notify) = notify {
+            notify.tell(event).await;
+        }
     }
 
     async fn subscribe(&self) -> BoxStream<'static, UiEvent> {
@@ -83,18 +112,23 @@ pub struct Started {
 
 /// What the scheduler and the queue asked of the backups: the runs they
 /// started, the queued operations they ran again, and what they said. A run
-/// started is recorded when its turn comes, and holds its place for as long
-/// as the scenario says a run of its plan takes.
+/// started is recorded when its turn comes, saved in the log as running,
+/// and holds its place for as long as the scenario says a run of its plan
+/// takes; its end is saved and announced, then said to the scheduler.
 pub struct RecordingRuns {
     clock: Arc<dyn Clock>,
     started: Arc<Mutex<Vec<Started>>>,
     resumed: Mutex<Vec<Operation>>,
     reports: Mutex<Vec<ScheduleReport>>,
     /// How long a run of each plan takes; one not listed ends at once.
-    takes: Mutex<BTreeMap<PlanId, SignedDuration>>,
+    takes: Arc<Mutex<BTreeMap<PlanId, SignedDuration>>>,
     /// How the runs of each plan end, in order, and how every run after
     /// them ends; a plan not listed succeeds.
     outcomes: Arc<Mutex<BTreeMap<PlanId, Outcomes>>>,
+    /// The operation log the runs are saved in.
+    store: Arc<InMemoryOperationStore>,
+    /// Where the runs announce how they ended.
+    events: Arc<RecordingEvents>,
     /// Where each run says how it ended, as the daemon's runs do.
     ends: RunEndSender,
     /// What the scheduler reads the ends from, until it serves.
@@ -109,25 +143,102 @@ pub struct RecordingRuns {
 /// How a plan's runs end: the listed ones in order, then every other one
 /// as `rest`.
 struct Outcomes {
-    listed: VecDeque<RunOutcome>,
-    rest: RunOutcome,
+    listed: VecDeque<Ending>,
+    rest: Ending,
+}
+
+/// How a run ends, as its operation records it.
+#[derive(Clone)]
+enum Ending {
+    Succeeded,
+    /// It succeeded with a warning.
+    Warned,
+    Failed(FailureReason),
+    Canceled,
+}
+
+impl Ending {
+    /// A failure as the engine reports one.
+    fn failed() -> Self {
+        Self::Failed(FailureReason::EngineFailed {
+            detail: "the backup failed".to_owned(),
+        })
+    }
+
+    /// How the scheduler hears of it.
+    fn outcome(&self) -> RunOutcome {
+        match self {
+            Self::Succeeded | Self::Warned => RunOutcome::Succeeded,
+            Self::Failed(_) => RunOutcome::Failed,
+            Self::Canceled => RunOutcome::Canceled,
+        }
+    }
+
+    /// Ends `operation`, running, at `at`.
+    fn end(&self, operation: &mut Operation, at: Timestamp) {
+        let ended = match self {
+            Self::Succeeded => operation.succeed(at),
+            Self::Warned => operation
+                .record_warning(Warning {
+                    kind: WarningKind::SourceUnreadable,
+                    item: Some("/home/demo/locked".to_owned()),
+                    during: "backup".to_owned(),
+                    detail: "permission denied".to_owned(),
+                })
+                .and_then(|()| operation.succeed(at)),
+            Self::Failed(reason) => operation.fail(reason.clone(), at),
+            Self::Canceled => operation.cancel(at),
+        };
+        ended.expect("a running run ends");
+    }
 }
 
 impl RecordingRuns {
     pub fn new(clock: Arc<dyn Clock>) -> Self {
+        Self::logging(clock, Arc::default(), Arc::default())
+    }
+
+    /// Runs saved in `store` and announced on `events`.
+    fn logging(
+        clock: Arc<dyn Clock>,
+        store: Arc<InMemoryOperationStore>,
+        events: Arc<RecordingEvents>,
+    ) -> Self {
         let (ends, to_read) = run_ends();
         Self {
             clock,
             started: Arc::default(),
             resumed: Mutex::default(),
             reports: Mutex::default(),
-            takes: Mutex::default(),
+            takes: Arc::default(),
             outcomes: Arc::default(),
+            store,
+            events,
             ends,
             to_read: Mutex::new(Some(to_read)),
             going: Mutex::default(),
             by_hand: Mutex::default(),
         }
+    }
+
+    /// The runs of the agent started again on `clock`: what was started,
+    /// how long runs take and how the ones not ended yet end carry over;
+    /// the runs going are gone.
+    fn restarted(&self, clock: Arc<dyn Clock>) -> Self {
+        Self {
+            started: Arc::clone(&self.started),
+            takes: Arc::clone(&self.takes),
+            outcomes: Arc::clone(&self.outcomes),
+            ..Self::logging(clock, Arc::clone(&self.store), Arc::clone(&self.events))
+        }
+    }
+
+    /// Drops every run going, as a stop or a crash does.
+    fn drop_going(&self) {
+        self.going
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
     }
 
     /// The ends the scheduler reads; there is one reader.
@@ -139,7 +250,7 @@ impl RecordingRuns {
             .expect("one scheduler reads the ends")
     }
 
-    fn end_as(&self, plan: PlanId, listed: Vec<RunOutcome>, rest: RunOutcome) {
+    fn end_as(&self, plan: PlanId, listed: Vec<Ending>, rest: Ending) {
         self.outcomes
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -188,7 +299,7 @@ impl RecordingRuns {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(cancel);
-        self.run(plan, Trigger::Manual, place, Some(canceled));
+        self.run(plan, Trigger::Manual, place, Some(canceled), None);
     }
 
     /// Cancels the run a person started last, which waits for its turn.
@@ -206,17 +317,21 @@ impl RecordingRuns {
 
     /// Runs `plan` in `place`, once its turn comes, as long as the scenario
     /// says, and says how it ended; or, canceled through `cancel` before
-    /// its turn, gives up its place and says it was canceled.
+    /// its turn, gives up its place and says it was canceled. The run is
+    /// `resumed`, a queued operation taken up again, or a new one.
     fn run(
         &self,
         plan: &PlanId,
         trigger: Trigger,
         mut place: Place,
         cancel: Option<oneshot::Receiver<()>>,
+        resumed: Option<Operation>,
     ) {
         let clock = Arc::clone(&self.clock);
         let started = Arc::clone(&self.started);
         let outcomes = Arc::clone(&self.outcomes);
+        let store = Arc::clone(&self.store);
+        let events = Arc::clone(&self.events);
         let ends = self.ends.clone();
         let plan = plan.clone();
         let how_long = self
@@ -264,24 +379,54 @@ impl RecordingRuns {
                 });
                 started.len()
             };
+            // A run of the fake is numbered by its start.
+            let mut operation = resumed.unwrap_or_else(|| {
+                Operation::queue(
+                    OperationId::from_uuid(uuid::Uuid::from_u128(number as u128)),
+                    OperationKind::Backup,
+                    trigger.clone(),
+                    Target {
+                        plan: Some(plan.clone()),
+                        repository: None,
+                    },
+                    clock.now(),
+                )
+            });
+            operation.start(clock.now()).expect("a queued run starts");
+            store
+                .save(&operation, None)
+                .await
+                .expect("the log takes the start");
             if how_long > SignedDuration::ZERO {
                 clock.sleep(how_long).await;
             }
-            let outcome = outcomes
+            let ending = outcomes
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .get_mut(&plan)
-                .map_or(RunOutcome::Succeeded, |outcomes| {
-                    outcomes.listed.pop_front().unwrap_or(outcomes.rest)
+                .map_or(Ending::Succeeded, |outcomes| {
+                    outcomes
+                        .listed
+                        .pop_front()
+                        .unwrap_or_else(|| outcomes.rest.clone())
                 });
+            ending.end(&mut operation, clock.now());
+            store
+                .save(&operation, None)
+                .await
+                .expect("the log takes the end");
             // The place goes before the run says how it ended, as a run of
-            // the daemon's gives it up before it returns.
+            // the daemon's gives it up before it returns; its end is
+            // announced before the scheduler hears it, as the daemon's is.
             drop(place);
+            if let Some(end) = end_of(&operation) {
+                events.publish(end).await;
+            }
             ends.send(RunEnd {
-                operation: OperationId::from_uuid(uuid::Uuid::from_u128(number as u128)),
+                operation: operation.id(),
                 plan,
                 trigger: trigger.clone(),
-                outcome,
+                outcome: ending.outcome(),
             });
         };
         self.going
@@ -321,7 +466,7 @@ impl PlanRuns for RecordingRuns {
         place: Place,
         _unlock: Option<UnlockWait>,
     ) {
-        self.run(plan, trigger, place, None);
+        self.run(plan, trigger, place, None, None);
     }
 
     async fn resume(&self, operation: Operation, _unlock: Option<UnlockWait>) {
@@ -344,6 +489,8 @@ pub struct SchedulerWorld {
     zone: TimeZone,
     config: Arc<InMemoryConfigStore>,
     schedules: Arc<InMemoryScheduleStore>,
+    /// The operation log, which outlasts a stop and a crash.
+    store: Arc<InMemoryOperationStore>,
     power: Arc<FakePower>,
     network: Arc<FakeNetwork>,
     /// The machine's network link, which the steps about the network the
@@ -352,7 +499,7 @@ pub struct SchedulerWorld {
     runs: Arc<RecordingRuns>,
     /// The queue the scheduler's runs and a person's take their turns in.
     queue: Arc<RunQueue>,
-    /// What the scheduler announced.
+    /// What the scheduler and the runs announced.
     events: Arc<RecordingEvents>,
     /// The agent's concurrency limit.
     concurrency: Concurrency,
@@ -373,21 +520,28 @@ pub struct SchedulerWorld {
 impl Default for SchedulerWorld {
     fn default() -> Self {
         let clock = Arc::new(FakeClock::new(time("2026-06-10 00:00+00:00")));
+        let store = Arc::new(InMemoryOperationStore::new());
+        let events = Arc::new(RecordingEvents::default());
         Self {
-            runs: Arc::new(RecordingRuns::new(clock.clone())),
+            runs: Arc::new(RecordingRuns::logging(
+                clock.clone(),
+                store.clone(),
+                events.clone(),
+            )),
             queue: Arc::new(RunQueue::new()),
             concurrency: Concurrency::default(),
             clock,
             zone: TimeZone::UTC,
             config: Arc::new(InMemoryConfigStore::new()),
             schedules: Arc::new(InMemoryScheduleStore::new()),
+            store,
             power: Arc::new(FakePower::new()),
             network: Arc::new(FakeNetwork::new()),
             link: Arc::new(FakeNetworkLink::new()),
             plans: Vec::new(),
             rule: None,
             serving: None,
-            events: Arc::default(),
+            events,
             woke_at: None,
             network_back_at: None,
             by_hand: Vec::new(),
@@ -501,6 +655,57 @@ impl SchedulerWorld {
             .filter(|run| run.plan == plan)
             .collect()
     }
+
+    /// Stops the scheduler's loop and every run going, writing nothing, as
+    /// the process ending does.
+    fn halt(&mut self) {
+        self.serving = None;
+        self.runs.drop_going();
+    }
+
+    /// Starts the agent again at `at`, as the daemon starts: it recovers
+    /// the log, ending what a crash left running, then takes up what is
+    /// queued, each queued backup bound by its plan's next planned run.
+    async fn start_again(&mut self, at: Timestamp) {
+        self.clock = Arc::new(FakeClock::new(at));
+        self.runs = Arc::new(self.runs.restarted(self.clock.clone()));
+        self.queue = Arc::new(RunQueue::new());
+        self.woke_at = None;
+        let recovery = RecoverOperations::new(self.store.clone()).with_events(self.events.clone());
+        let recovered = recovery
+            .recover(at, &next_owed_id)
+            .await
+            .expect("the log recovers");
+        let config = self.config.load().await.expect("the configuration loads");
+        let clock: Arc<dyn Clock> = self.clock.clone();
+        let unlock_of = self
+            .schedules
+            .planned_runs()
+            .await
+            .expect("the schedule store answers")
+            .into_iter()
+            .map(|run| (run.plan, UnlockWait::new(clock.clone(), run.at)))
+            .collect();
+        recovery
+            .resume(
+                recovered.queued,
+                Some(&config),
+                &unlock_of,
+                self.runs.as_ref(),
+                at,
+            )
+            .await;
+        for operation in self.runs.resumed() {
+            let plan = operation
+                .target()
+                .plan
+                .clone()
+                .expect("a queued backup of a plan");
+            let place = self.queue.push(&plan, self.concurrency);
+            let trigger = operation.trigger().clone();
+            self.runs.run(&plan, trigger, place, None, Some(operation));
+        }
+    }
 }
 
 /// A time as the scenario writes it: `2026-06-10 03:00+02:00`.
@@ -613,10 +818,19 @@ fn machine_zone(agent: &mut Agent, name: String) {
 }
 
 #[given(expr = "the agent starts at {string}")]
-fn starts_at(agent: &mut Agent, text: String) {
+async fn starts_at(agent: &mut Agent, text: String) {
+    let notify = agent
+        .notifications
+        .notify_over(agent.scheduler.store.clone())
+        .await;
     let world = &mut agent.scheduler;
+    world.events.heard_by(notify);
     world.clock = Arc::new(FakeClock::new(time(&text)));
-    world.runs = Arc::new(RecordingRuns::new(world.clock.clone()));
+    world.runs = Arc::new(RecordingRuns::logging(
+        world.clock.clone(),
+        world.store.clone(),
+        world.events.clone(),
+    ));
 }
 
 #[given(expr = "the plan {string} is scheduled {string}")]
@@ -868,11 +1082,11 @@ async fn retries_no_more(agent: &mut Agent, name: String) {
     agent.scheduler.save().await;
 }
 
-fn outcome(text: &str) -> RunOutcome {
+fn outcome(text: &str) -> Ending {
     match text {
-        "failed" => RunOutcome::Failed,
-        "succeeded" => RunOutcome::Succeeded,
-        "canceled" => RunOutcome::Canceled,
+        "failed" => Ending::failed(),
+        "succeeded" => Ending::Succeeded,
+        "canceled" => Ending::Canceled,
         other => panic!("{other:?} is no way for a run to end"),
     }
 }
@@ -883,7 +1097,7 @@ fn runs_end(agent: &mut Agent, name: String, outcomes: String) {
     agent
         .scheduler
         .runs
-        .end_as(plan_id(&name), listed, RunOutcome::Succeeded);
+        .end_as(plan_id(&name), listed, Ending::Succeeded);
 }
 
 #[given(expr = "every run of the plan {string} fails")]
@@ -891,7 +1105,165 @@ fn every_run_fails(agent: &mut Agent, name: String) {
     agent
         .scheduler
         .runs
-        .end_as(plan_id(&name), Vec::new(), RunOutcome::Failed);
+        .end_as(plan_id(&name), Vec::new(), Ending::failed());
+}
+
+#[when("an update stops the agent")]
+fn update_stops(agent: &mut Agent) {
+    let world = &mut agent.scheduler;
+    world.halt();
+    world.store.end_running(
+        &FailureReason::DaemonShutDown,
+        &Owing {
+            at: world.clock.now(),
+            id: &next_owed_id,
+        },
+    );
+}
+
+#[when("the agent crashes")]
+fn crashes(agent: &mut Agent) {
+    agent.scheduler.halt();
+}
+
+#[when(expr = "the agent starts again at {string}")]
+async fn starts_again(agent: &mut Agent, text: String) {
+    agent.scheduler.start_again(time(&text)).await;
+}
+
+/// The failure a scheduled backup of the I8 table ends in, by its code.
+fn failure_of(code: &str) -> FailureReason {
+    match code {
+        "operation-failed" => FailureReason::EngineFailed {
+            detail: "the backup failed".to_owned(),
+        },
+        "engine-exited" => FailureReason::EngineExited { exit_code: Some(1) },
+        "hook-failed" => FailureReason::HookFailed {
+            hook: None,
+            ended: None,
+        },
+        "repository-config-not-found" => FailureReason::RepositoryConfigNotFound {
+            detail: "no config file".to_owned(),
+        },
+        "no-location-usable" => FailureReason::NoLocationUsable,
+        other => panic!("{other:?} is no failure code of the table"),
+    }
+}
+
+/// One way a scheduled backup ends (invariant I8): the plan's 03:00 run,
+/// with the agent started at 02:50, played out until the outcome is told.
+#[when(expr = "the scheduled backup of the plan {string} ends {string}")]
+async fn scheduled_backup_ends(agent: &mut Agent, name: String, how: String) {
+    let how = match how.strip_suffix(", on a plan that doesn't catch up") {
+        Some(how) => {
+            no_catch_up(agent, name.clone()).await;
+            how.to_owned()
+        }
+        None => how,
+    };
+    let plan = plan_id(&name);
+    let ending = match how.as_str() {
+        "in a success" => Some(Ending::Succeeded),
+        "in a success with warnings" => Some(Ending::Warned),
+        "past its deadline" => Some(Ending::Failed(FailureReason::DeadlinePassed)),
+        "refused before it started" => Some(Ending::Failed(FailureReason::KeyFilesNotLeftOut)),
+        "superseded by a later run of its plan" => Some(Ending::Failed(FailureReason::Superseded)),
+        "canceled by a person" => Some(Ending::Canceled),
+        failed => failed
+            .strip_prefix("failed with the code ")
+            .map(|code| Ending::Failed(failure_of(code))),
+    };
+    let world = &mut agent.scheduler;
+    if let Some(ending) = ending {
+        world.runs.end_as(plan, vec![ending], Ending::Succeeded);
+        world.serve_until(time("2026-06-10 03:30+00:00"));
+        return;
+    }
+    match how.as_str() {
+        "cut off by an orderly stop" | "cut off by a crash" => {
+            world.runs.takes(plan, SignedDuration::from_mins(30));
+            world.serve_until(time("2026-06-10 03:10+00:00"));
+            if how == "cut off by a crash" {
+                crashes(agent);
+            } else {
+                update_stops(agent);
+            }
+            let world = &mut agent.scheduler;
+            world.start_again(time("2026-06-10 03:12+00:00")).await;
+            world.serve_until(time("2026-06-10 04:00+00:00"));
+        }
+        "in a sleep past its slot" => {
+            world.serve_until(time("2026-06-10 02:55+00:00"));
+            sleeps_until(agent, "2026-06-10 04:00+00:00".to_owned());
+            agent.scheduler.serve_until(time("2026-06-10 04:30+00:00"));
+        }
+        other => panic!("{other:?} is no way the table ends a scheduled backup"),
+    }
+}
+
+#[then(expr = "the plan {string} ran the run it was owed at {string}")]
+fn ran_owed(agent: &mut Agent, name: String, text: String) {
+    let owed: Vec<Timestamp> = agent
+        .scheduler
+        .started(&name)
+        .into_iter()
+        .filter(|run| run.trigger == Trigger::Owed)
+        .map(|run| run.at)
+        .collect();
+    assert_eq!(owed, vec![time(&text)]);
+}
+
+#[then(expr = "the plan {string} didn't run the run it was owed")]
+fn did_not_run_owed(agent: &mut Agent, name: String) {
+    let started = agent.scheduler.started(&name);
+    assert!(
+        started.iter().all(|run| run.trigger != Trigger::Owed),
+        "the plan ran {started:?}"
+    );
+}
+
+/// The events sent to `channel` for the plan `plan`, in order: their names
+/// and times.
+fn sent_for(agent: &Agent, channel: &str, plan: &str) -> Vec<(String, Timestamp)> {
+    agent
+        .notifications
+        .sent_to(channel)
+        .into_iter()
+        .filter(|sent| sent.event.plan.as_ref().map(PlanId::as_str) == Some(plan))
+        .map(|sent| (sent.event.kind.name().to_owned(), sent.event.at))
+        .collect()
+}
+
+#[then(expr = "{string} is sent, in order, {string} for the plan {string}")]
+fn sent_in_order(agent: &mut Agent, channel: String, events: String, plan: String) {
+    let told: Vec<String> = sent_for(agent, &channel, &plan)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(told, events.split(", ").collect::<Vec<_>>());
+}
+
+#[then(expr = "{string} is sent {string} for the plan {string} at {string}")]
+fn sent_at(agent: &mut Agent, channel: String, event: String, plan: String, at: String) {
+    let told: Vec<Timestamp> = sent_for(agent, &channel, &plan)
+        .into_iter()
+        .filter(|(name, _)| *name == event)
+        .map(|(_, at)| at)
+        .collect();
+    assert_eq!(told, vec![time(&at)]);
+}
+
+#[then(expr = "the one outcome {string} is told of the plan {string} is {string}")]
+fn one_outcome(agent: &mut Agent, channel: String, plan: String, report: String) {
+    let told: Vec<String> = sent_for(agent, &channel, &plan)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    let expected: Vec<String> = match report.as_str() {
+        "nothing" => Vec::new(),
+        report => vec![report.to_owned()],
+    };
+    assert_eq!(told, expected);
 }
 
 #[given(

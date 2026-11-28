@@ -4,13 +4,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use domain::execution::{FailureReason, Operation, OperationKind, PlanLost, Target};
+use api::UiEvent;
+use domain::execution::owed::{OwedMissed, OwedRun};
+use domain::execution::{FailureReason, Operation, OperationKind, PlanLost, Target, Trigger};
 use domain::planning::AgentConfig;
-use domain::{PlanId, Timestamp};
+use domain::{OperationId, PlanId, Timestamp};
 
 use crate::announce::{self, announce_end};
-use crate::ports::{EventBus, OperationRecord, OperationStore, Recovered, StoreError};
+use crate::ports::{EventBus, OperationRecord, OperationStore, Owing, Recovered, StoreError};
 use crate::schedule::{PlanRuns, ScheduleReport};
+use crate::secrets::UnlockWait;
 
 /// Why the persistent queue can't run a queued operation again at the start,
 /// so that it ends as failed with [`FailureReason::DaemonStopped`]
@@ -31,6 +34,12 @@ pub enum QueuedEnd {
     PlanRunsAgain,
     /// Not a backup: the log doesn't keep the job of any other kind.
     JobNotKept,
+    /// A run owed for a scheduled backup a stop or a crash cut off whose
+    /// plan's next scheduled run came first, or whose plan doesn't make up
+    /// for runs it missed: it ends as failed with
+    /// [`FailureReason::OwedRunMissed`], and is reported missed (decision
+    /// 183).
+    OwedRunMissed(OwedMissed),
 }
 
 /// Ends every operation the log still shows as running, as failed with
@@ -69,16 +78,29 @@ impl RecoverOperations {
         self
     }
 
-    /// Ends the running operations, announces each as failed at `now`, and
-    /// returns them and the queued ones, oldest first. An error means the
-    /// log could not be changed and nothing was, so nothing is announced:
-    /// the daemon refuses to start rather than serve with a repository held
-    /// for good.
-    pub async fn recover(&self, now: Timestamp) -> Result<Recovered, StoreError> {
-        let recovered = self.store.recover(&FailureReason::DaemonStopped).await?;
+    /// Ends the running operations, queues the run each is owed at `now`
+    /// under an ID `id` makes (decision 183), announces each one ended that
+    /// isn't owed a run as failed at `now`, and returns them and the queued
+    /// ones, the owed runs among them, oldest first. One owed a run reports
+    /// by that run's outcome: nothing is announced at the stop. An error
+    /// means the log could not be changed and nothing was, so nothing is
+    /// announced: the daemon refuses to start rather than serve with a
+    /// repository held for good.
+    pub async fn recover(
+        &self,
+        now: Timestamp,
+        id: &(dyn Fn() -> OperationId + Send + Sync),
+    ) -> Result<Recovered, StoreError> {
+        let owing = Owing { at: now, id };
+        let recovered = self
+            .store
+            .recover(&FailureReason::DaemonStopped, &owing)
+            .await?;
         if let Some(events) = &self.events {
             for &id in &recovered.ended {
-                events.publish(announce::daemon_stopped(id, now)).await;
+                if !recovered.owed.contains(&id) {
+                    events.publish(announce::daemon_stopped(id, now)).await;
+                }
             }
         }
         Ok(recovered)
@@ -88,9 +110,13 @@ impl RecoverOperations {
     /// `config` still has, on the repository it was queued for, under its
     /// own ID and trigger (decision 73): a plan never has two runs waiting
     /// (decision 75), and that one backs up the sources as they are when it
-    /// starts. `config` is `None` when the configuration can't be read. A
-    /// queued operation the queue can't run again, or a later backup of a
-    /// plan that runs again, ends as failed with
+    /// starts. `config` is `None` when the configuration can't be read. An
+    /// owed run whose plan's next scheduled run, as `unlock_of` bounds it,
+    /// came first, or whose plan has no schedule or doesn't make up for
+    /// runs it missed, ends as failed with [`FailureReason::OwedRunMissed`]
+    /// at `now` and is announced as `backup.missed` once the log has its
+    /// end (decision 183). A queued operation the queue can't run again, or
+    /// a later backup of a plan that runs again, ends as failed with
     /// [`FailureReason::DaemonStopped`] at `now`, as decision 40 ended every
     /// queued one, `runs` is told why ([`QueuedEnd`]), and the end is
     /// announced once the log has it. A write the log refuses is reported
@@ -116,19 +142,26 @@ impl RecoverOperations {
             };
             let why = match (record.kind, config) {
                 (OperationKind::Backup, Some(config)) => match record.target.plan_lost(config) {
-                    // The oldest that can run is the one kept: a backup whose
-                    // repository changed takes no later one with it.
-                    None if resumed.insert(record.target.plan.clone()) => {
-                        let unlock = record
-                            .target
-                            .plan
-                            .as_ref()
-                            .and_then(|plan| unlock_of.get(plan))
-                            .cloned();
-                        runs.resume(operation, unlock).await;
-                        continue;
+                    None => {
+                        if let Some(missed) = owed_missed(&record, config, unlock_of, now) {
+                            self.miss_owed(&record, operation, missed, runs, now).await;
+                            continue;
+                        }
+                        // The oldest that can run is the one kept: a backup
+                        // whose repository changed takes no later one with
+                        // it.
+                        if resumed.insert(record.target.plan.clone()) {
+                            let unlock = record
+                                .target
+                                .plan
+                                .as_ref()
+                                .and_then(|plan| unlock_of.get(plan))
+                                .cloned();
+                            runs.resume(operation, unlock).await;
+                            continue;
+                        }
+                        QueuedEnd::PlanRunsAgain
                     }
-                    None => QueuedEnd::PlanRunsAgain,
                     Some(PlanLost::Gone) => QueuedEnd::PlanGone,
                     Some(PlanLost::Moved) => QueuedEnd::RepositoryChanged,
                 },
@@ -151,6 +184,42 @@ impl RecoverOperations {
         }
     }
 
+    /// Ends `operation`, the owed run `record` holds, which `missed` drops
+    /// (decision 183): `runs` is told why, it ends as failed with
+    /// [`FailureReason::OwedRunMissed`] at `now`, and once the log has the
+    /// end, `backup.missed` is announced for its plan at the time it was
+    /// owed. A write the log refuses is reported through `runs`, announces
+    /// nothing and leaves it queued for the next start.
+    async fn miss_owed(
+        &self,
+        record: &OperationRecord,
+        operation: Operation,
+        missed: OwedMissed,
+        runs: &dyn PlanRuns,
+        now: Timestamp,
+    ) {
+        runs.report(ScheduleReport::QueuedEnded {
+            operation: record.id,
+            kind: record.kind,
+            why: QueuedEnd::OwedRunMissed(missed),
+        });
+        if let Err(error) = self
+            .end_queued(operation, FailureReason::OwedRunMissed, now)
+            .await
+        {
+            runs.report(ScheduleReport::Store(error));
+            return;
+        }
+        if let (Some(events), Some(plan)) = (&self.events, &record.target.plan) {
+            events
+                .publish(UiEvent::BackupMissed {
+                    plan: plan.as_str().to_owned(),
+                    at: record.queued_at.to_string(),
+                })
+                .await;
+        }
+    }
+
     /// Ends `operation`, a queued operation that can't run, as failed with
     /// `reason` at `now`, and announces the end once the log has it. An
     /// operation no longer queued is left as it is. A write the log refuses
@@ -168,6 +237,29 @@ impl RecoverOperations {
         announce_end(self.events.as_deref(), &operation).await;
         Ok(())
     }
+}
+
+/// Why the owed run `record` holds is dropped rather than run once the agent
+/// serves again at `now` under `config` (decision 183), its plan's next
+/// scheduled run being the bound `unlock_of` holds for it: `None` when it
+/// runs, or isn't an owed run.
+fn owed_missed(
+    record: &OperationRecord,
+    config: &AgentConfig,
+    unlock_of: &BTreeMap<PlanId, UnlockWait>,
+    now: Timestamp,
+) -> Option<OwedMissed> {
+    if record.trigger != Trigger::Owed {
+        return None;
+    }
+    let plan = record.target.plan.as_ref()?;
+    let schedule = config
+        .plans()
+        .iter()
+        .find(|held| held.id == *plan)
+        .and_then(|held| held.schedule.as_ref());
+    let next_run = unlock_of.get(plan).map(UnlockWait::until);
+    OwedRun::fate(schedule, next_run, now).err()
 }
 
 /// The reason a queued backup on `target`, which a start took up again and
@@ -282,8 +374,12 @@ mod tests {
             self.0.running_maintenance(repository).await
         }
 
-        async fn recover(&self, reason: &FailureReason) -> Result<Recovered, StoreError> {
-            self.0.recover(reason).await
+        async fn recover(
+            &self,
+            reason: &FailureReason,
+            owing: &crate::ports::Owing<'_>,
+        ) -> Result<Recovered, StoreError> {
+            self.0.recover(reason, owing).await
         }
     }
 
@@ -511,7 +607,7 @@ mod tests {
         let mut operation = Operation::queue(
             OperationId::from_uuid(Uuid::from_u128(0x2750 + n)),
             kind,
-            Trigger::Schedule,
+            Trigger::Manual,
             Target {
                 plan: plan.map(|plan| PlanId::parse(plan).unwrap()),
                 repository: None,
@@ -535,8 +631,8 @@ mod tests {
         let bus = Arc::new(Published::default());
         let recovery = RecoverOperations::new(store.clone()).with_events(bus.clone());
 
-        recovery.recover(at(20)).await.unwrap();
-        recovery.recover(at(30)).await.unwrap();
+        recovery.recover(at(20), &owed_id).await.unwrap();
+        recovery.recover(at(30), &owed_id).await.unwrap();
 
         assert_eq!(
             bus.news(),
@@ -546,6 +642,47 @@ mod tests {
             ],
             "each operation the first start ended, by ID, and nothing the second start found"
         );
+    }
+
+    /// The ID of the run a test's recovery owes.
+    fn owed_id() -> OperationId {
+        OperationId::from_uuid(Uuid::from_u128(0x2790))
+    }
+
+    /// Decision 183: a scheduled backup a start ends is owed a run, queued
+    /// at the start's time, and is announced at no stop: the owed run's
+    /// outcome is its report.
+    #[tokio::test]
+    async fn a_scheduled_backup_a_start_ends_is_owed_a_run_and_announced_at_no_stop() {
+        let store = Arc::new(InMemoryOperationStore::new());
+        let mut cut_off = Operation::queue(
+            OperationId::from_uuid(Uuid::from_u128(0x2780)),
+            OperationKind::Backup,
+            Trigger::Schedule,
+            Target {
+                plan: Some(PlanId::parse("home").unwrap()),
+                repository: None,
+            },
+            at(0),
+        );
+        cut_off.start(at(1)).unwrap();
+        store.save(&cut_off, None).await.unwrap();
+        let bus = Arc::new(Published::default());
+        let recovery = RecoverOperations::new(store.clone()).with_events(bus.clone());
+
+        let recovered = recovery.recover(at(20), &owed_id).await.unwrap();
+
+        assert_eq!(bus.news(), Vec::new(), "nothing is announced at the stop");
+        assert_eq!(recovered.ended, vec![cut_off.id()]);
+        assert_eq!(recovered.owed, vec![cut_off.id()]);
+        let owed = Operation::queue(
+            owed_id(),
+            OperationKind::Backup,
+            Trigger::Owed,
+            cut_off.target().clone(),
+            at(20),
+        );
+        assert_eq!(recovered.queued, vec![OperationRecord::of(&owed, None)]);
     }
 
     #[tokio::test]

@@ -869,6 +869,7 @@ pub(super) fn run_named(trigger: &Trigger) -> std::borrow::Cow<'static, str> {
         Trigger::Manual => "the manual run".into(),
         Trigger::CatchUp => "the catch-up run".into(),
         Trigger::Retry => "the retry".into(),
+        Trigger::Owed => "the run a stop or a crash owed".into(),
         Trigger::Hub { asked_by: None } => "the hub's run".into(),
         // The tag is a hash of the session's digest, never the session's
         // secret (I4).

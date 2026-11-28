@@ -46,6 +46,11 @@ pub enum EventKind {
     /// A backup failed, and the agent retries it: the scheduler planned
     /// one of the plan's retries (§5, decision 76).
     BackupRetrying,
+    /// A backup the plan's schedule owed didn't run and won't be made up
+    /// for: a planned run the agent found passed, on a plan that doesn't
+    /// catch up, or an owed run a stop or a crash left that the queue
+    /// dropped (#415, decision 183). Told once per run missed.
+    BackupMissed,
     ForgetFailed,
     PruneFailed,
     CheckFailed,
@@ -83,12 +88,13 @@ pub enum Ping {
 
 impl EventKind {
     /// Every event, in the order rules list them.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::BackupStarted,
         Self::BackupSucceeded,
         Self::BackupWarning,
         Self::BackupFailed,
         Self::BackupRetrying,
+        Self::BackupMissed,
         Self::ForgetFailed,
         Self::PruneFailed,
         Self::CheckFailed,
@@ -107,6 +113,7 @@ impl EventKind {
             Self::BackupWarning => "backup.warning",
             Self::BackupFailed => "backup.failed",
             Self::BackupRetrying => "backup.retrying",
+            Self::BackupMissed => "backup.missed",
             Self::ForgetFailed => "forget.failed",
             Self::PruneFailed => "prune.failed",
             Self::CheckFailed => "check.failed",
@@ -130,6 +137,7 @@ impl EventKind {
         match self {
             Self::BackupStarted => Ping::Start,
             Self::BackupSucceeded | Self::BackupWarning | Self::MachineOnline => Ping::Success,
+            Self::BackupMissed => todo!("#415"),
             Self::BackupFailed
             | Self::BackupRetrying
             | Self::ForgetFailed
@@ -279,6 +287,14 @@ impl Event {
                 at,
             )
         })
+    }
+
+    /// The event of the run of `plan`, on the repository `repository` by
+    /// its alias here, that was to run at `at` and was missed (#415,
+    /// decision 183): no operation tells it, as none ran.
+    pub fn missed(plan: PlanId, repository: Option<RepositoryAlias>, at: Timestamp) -> Self {
+        let _ = (plan, repository, at);
+        todo!("#415")
     }
 
     /// The event of a paired machine's maintenance of `repository`, by its

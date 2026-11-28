@@ -169,6 +169,9 @@ error-plan-removed = This backup's plan was deleted while the backup waited for 
 # A queued backup's plan now backs up to another repository than the one the backup was queued for, so it never ran.
 error-plan-moved = This backup's plan now backs up to another { -repository } than the one this backup was queued for, so this backup didn't run. Nothing was written.
 
+# A backup owed for a scheduled run that a stop or a crash cut off didn't run, as the plan's next scheduled run came first or the plan doesn't make up for runs it missed.
+error-owed-run-missed = This backup was to make up for a scheduled backup that a stop or a crash of { -brand-name } cut off, and it didn't run: the plan's next scheduled backup came first, or the plan doesn't make up for backups it missed. Nothing was written.
+
 # The configuration couldn't be read or used when a queued backup that waited for its keyring was to run, so the backup never ran.
 error-config-unusable = { -brand-name } couldn't read or use its configuration file when this backup, which waited for the keyring to be unlocked, was to run, so the backup didn't run. Nothing was written. { -brand-name }'s log says what was wrong with the file: fix it, then run the backup again.
 

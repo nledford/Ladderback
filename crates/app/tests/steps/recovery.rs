@@ -452,7 +452,9 @@ async fn recovery(agent: &Agent, store: Arc<dyn OperationStore>) -> RecoverOpera
 #[when("the daemon starts again")]
 async fn daemon_starts_again(agent: &mut Agent) {
     let recovery = recovery(agent, agent.store.clone()).await;
-    let recovered = recovery.recover(agent.clock.now()).await;
+    let recovered = recovery
+        .recover(agent.clock.now(), &app::fakes::next_owed_id)
+        .await;
     agent.recovery.starts.push(
         recovered
             .as_ref()
@@ -504,7 +506,9 @@ async fn keyring_unlocked_after_wait(agent: &mut Agent, plan: String) {
 #[when("the daemon starts again on a log that cannot be written")]
 async fn daemon_starts_on_unwritable_log(agent: &mut Agent) {
     let recovery = recovery(agent, Arc::new(UnwritableLog(agent.store.clone()))).await;
-    let recovered = recovery.recover(agent.clock.now()).await;
+    let recovered = recovery
+        .recover(agent.clock.now(), &app::fakes::next_owed_id)
+        .await;
     agent
         .recovery
         .starts
@@ -807,7 +811,11 @@ impl OperationStore for UnwritableLog {
         self.0.running_maintenance(repository).await
     }
 
-    async fn recover(&self, _reason: &FailureReason) -> Result<app::ports::Recovered, StoreError> {
+    async fn recover(
+        &self,
+        _reason: &FailureReason,
+        _owing: &app::ports::Owing<'_>,
+    ) -> Result<app::ports::Recovered, StoreError> {
         Err(StoreError::Unavailable {
             detail: "the log cannot be written".to_owned(),
         })

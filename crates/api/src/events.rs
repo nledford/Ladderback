@@ -93,6 +93,14 @@ pub enum UiEvent {
         attempts: u32,
         at: String,
     },
+    /// A backup the plan `plan`'s schedule owed didn't run and won't be
+    /// made up for (`backup.missed`, §11): a planned run the agent found
+    /// passed when it started or woke, on a plan that doesn't catch up
+    /// (#415), or a run a stop or a crash cut off that the queue dropped
+    /// (decision 183). `at` is when the run was to run: the planned run's
+    /// moment, or when the stop or the crash's start owed the run. Told
+    /// once per run missed.
+    BackupMissed { plan: String, at: String },
     /// The machine `machine` came online at `at` (RFC 3339): the hub holds
     /// its sync connection (§7.2; §16, decision 159). A page that shows the
     /// hub's machines reads them again on hearing it.

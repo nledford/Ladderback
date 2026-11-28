@@ -40,12 +40,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use app::ports::{
-    EngineResult, HistoryPage, HistoryQuery, OperationDetail, OperationStore, PendingRetry,
+    EngineResult, HistoryPage, HistoryQuery, OperationDetail, OperationStore, Owing, PendingRetry,
     PlannedRun, Recovered, ReleaseCheck, ScheduleStore, Start, StoreError, maintained_repository,
 };
 use async_trait::async_trait;
 use domain::execution::locations::LocationsRecord;
 use domain::execution::logged_entry::{LoggedEntry, RestoredTo};
+use domain::execution::owed::OwedRun;
 use domain::execution::retry::RetryScheduled;
 use domain::execution::{
     FailureReason, MAX_STORED_WARNINGS, Operation, OperationStatus, Trigger, warning_kinds,
@@ -250,13 +251,16 @@ impl SqliteStore {
     /// given up at its bound drops it, ends none unless the transaction had
     /// committed. Queued and finished operations are left as they were, and
     /// a running maintenance operation stops holding its repository (I7).
+    /// A backup the schedule started that the stop cuts off is owed a run,
+    /// queued in the same transaction at `owing.at`, the stop's time, under
+    /// an ID `owing.id` makes (decision 183).
     pub async fn close_ending_running(
         &self,
         reason: &FailureReason,
-        at: Timestamp,
+        owing: &Owing<'_>,
     ) -> Result<usize, StoreError> {
         let _alone = self.calls.write().await;
-        let ended = self.end_running_alone(reason, at).await;
+        let ended = self.end_running_alone(reason, owing).await;
         self.pool.close().await;
         ended
     }
@@ -266,14 +270,14 @@ impl SqliteStore {
     async fn end_running_alone(
         &self,
         reason: &FailureReason,
-        at: Timestamp,
+        owing: &Owing<'_>,
     ) -> Result<usize, StoreError> {
         let mut conn = self.pool.acquire().await.map_err(unavailable)?;
         let mut tx = conn
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(unavailable)?;
-        let ended = fail_running(&mut tx, reason, Some(at)).await?;
+        let (ended, _) = fail_running_owing(&mut tx, reason, Some(owing.at), owing).await?;
         tx.commit().await.map_err(unavailable)?;
         Ok(ended.len())
     }
@@ -351,6 +355,42 @@ async fn fail_running(
         .fetch_all(conn)
         .await
         .map_err(unavailable)
+}
+
+/// Ends every running operation as [`fail_running`] does, and queues, in the
+/// caller's transaction, the run each one it ends is owed (decision 183), at
+/// `owing.at` under an ID `owing.id` makes. Returns the rows it ended, and
+/// the IDs of those owed a run, oldest first. A row that can't be read is
+/// ended all the same and owed nothing: what it was is unknown.
+async fn fail_running_owing(
+    conn: &mut SqliteConnection,
+    reason: &FailureReason,
+    at: Option<Timestamp>,
+    owing: &Owing<'_>,
+) -> Result<(Vec<sqlx::sqlite::SqliteRow>, Vec<OperationId>), StoreError> {
+    let ended = fail_running(conn, reason, at).await?;
+    let mut owed = Vec::new();
+    for row in &ended {
+        let Ok(was) = row::ended(row) else {
+            continue;
+        };
+        let run = OwedRun::of(
+            was.kind,
+            &was.trigger,
+            &was.target,
+            reason,
+            owing.id,
+            owing.at,
+        );
+        if let Some(run) = run {
+            let encoded = Encoded::new(&run, None)?;
+            write(conn, &run, &encoded).await?;
+            owed.push(was.id);
+        }
+    }
+    // RETURNING follows no order; IDs sort in time order (UUIDv7).
+    owed.sort_unstable();
+    Ok((ended, owed))
 }
 
 /// A database or connection failure.
@@ -755,18 +795,23 @@ impl OperationStore for SqliteStore {
         found.as_ref().map(row::operation_id).transpose()
     }
 
-    async fn recover(&self, reason: &FailureReason) -> Result<Recovered, StoreError> {
+    async fn recover(
+        &self,
+        reason: &FailureReason,
+        owing: &Owing<'_>,
+    ) -> Result<Recovered, StoreError> {
         let _call = self.call().await;
         let mut conn = self.pool.acquire().await.map_err(unavailable)?;
-        // One transaction under the write lock: every running row ends or
-        // none does, and no save lands between the ends and the read of the
-        // queue. Dropped before the commit, it rolls back.
+        // One transaction under the write lock: every running row ends and
+        // each owed run is queued, or none is, and no save lands between
+        // the ends and the read of the queue. Dropped before the commit, it
+        // rolls back.
         let mut tx = conn
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(unavailable)?;
         // When the daemon stopped is unknown: no finish time (decision 40).
-        let ended = fail_running(&mut tx, reason, None).await?;
+        let (ended, owed) = fail_running_owing(&mut tx, reason, None, owing).await?;
         let rows = sqlx::query(sql::LIST_QUEUED)
             .persistent(true)
             .fetch_all(&mut *tx)
@@ -776,7 +821,10 @@ impl OperationStore for SqliteStore {
         // A row that can't be read is no reason to refuse the start: it is
         // reported, a running one ended all the same and a queued one left
         // queued as it is.
-        let mut recovered = Recovered::default();
+        let mut recovered = Recovered {
+            owed,
+            ..Recovered::default()
+        };
         for row in &ended {
             match row::operation_id(row) {
                 Ok(id) => recovered.ended.push(id),

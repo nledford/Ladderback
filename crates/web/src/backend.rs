@@ -187,6 +187,7 @@ impl OperationsState {
             | UiEvent::MachinePlans { .. }
             | UiEvent::MachineProgress { .. }
             | UiEvent::BackupRetrying { .. }
+            | UiEvent::BackupMissed { .. }
             | UiEvent::OperationCanceled { .. }
             | UiEvent::ProposalChanged { .. } => {}
         }

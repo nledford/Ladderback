@@ -194,8 +194,9 @@ impl OperationStore for Held {
     async fn recover(
         &self,
         reason: &domain::execution::FailureReason,
+        owing: &app::ports::Owing<'_>,
     ) -> Result<app::ports::Recovered, StoreError> {
-        self.inner.recover(reason).await
+        self.inner.recover(reason, owing).await
     }
 
     async fn save(
@@ -425,8 +426,9 @@ impl OperationStore for RefusesTheStart {
     async fn recover(
         &self,
         reason: &domain::execution::FailureReason,
+        owing: &app::ports::Owing<'_>,
     ) -> Result<app::ports::Recovered, StoreError> {
-        self.0.recover(reason).await
+        self.0.recover(reason, owing).await
     }
 
     async fn save(
@@ -529,8 +531,9 @@ impl OperationStore for NotesWrites {
     async fn recover(
         &self,
         reason: &domain::execution::FailureReason,
+        owing: &app::ports::Owing<'_>,
     ) -> Result<app::ports::Recovered, StoreError> {
-        self.inner.recover(reason).await
+        self.inner.recover(reason, owing).await
     }
 
     async fn save(
