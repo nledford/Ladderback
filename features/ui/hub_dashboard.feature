@@ -14,7 +14,9 @@ Feature: The hub's dashboard of its machines
   card links to its machine's page, where its latest operations and plans
   are (features/ui/machine_page.feature), and the hub's own card has a Back
   up menu that starts a backup of one of its plans, and says when the hub
-  didn't answer that the backup didn't start. While the hub doesn't say
+  didn't answer that the backup didn't start: one patience covers the start,
+  and, when the hub refuses its token, the read of a fresh one and the start
+  sent again (#1718). While the hub doesn't say
   which machine it is, the approved machines show without its own card,
   with a sentence saying so, until it answers (#1692). Both that sentence and
   the one that says the hub didn't answer are said politely through the
@@ -154,6 +156,36 @@ Feature: The hub's dashboard of its machines
     When I press Enter
     Then the button "Start backup of demo-home" can be pressed again
     And the page has no accessibility violations
+
+  Scenario: The hub's own Back up menu says the backup didn't start when the hub refuses its token and then doesn't answer the read of a fresh one
+    Given a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And the hub refuses the token of a request to start a backup after 10 seconds, then doesn't answer the page's read of its session
+    When I open the web UI
+    And I skip to the content
+    And I press Tab until focus is on the hub's own Back up button
+    And I press Enter
+    And I press Tab until focus is on the button "Start backup of demo-home"
+    And I press Enter
+    Then the page shows an error alert containing "The backup didn't start because the hub couldn't be reached."
+    And the page said so within 19 seconds of the hub getting the start
+    And focus is on the hub's own Back up button
+    When I press Enter
+    Then the button "Start backup of demo-home" can be pressed again
+
+  Scenario: The hub's own Back up menu gives a start refused for its token one patience in all, the start sent again included
+    Given a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And the hub refuses the token of a request to start a backup after 10 seconds, then doesn't answer the start sent again
+    When I open the web UI
+    And I skip to the content
+    And I press Tab until focus is on the hub's own Back up button
+    And I press Enter
+    And I press Tab until focus is on the button "Start backup of demo-home"
+    And I press Enter
+    Then the page shows an error alert containing "The backup didn't start because the hub couldn't be reached."
+    And the page said so within 19 seconds of the hub getting the start
+    And focus is on the hub's own Back up button
+    When I press Enter
+    Then the button "Start backup of demo-home" can be pressed again
 
   Scenario Outline: The hub's own Back up menu opens inside the window on a narrow page, at <size> percent text
     Given a viewport of 320 by 640 pixels

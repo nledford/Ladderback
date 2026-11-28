@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { type DataTable, Given, Then, When } from "@cucumber/cucumber";
 import type { Locator } from "playwright";
@@ -151,6 +152,80 @@ Given("the hub doesn't answer a request to start a backup", function (this: Brow
       }
     });
   });
+});
+
+/** When the hub got the page's first request to start a backup, per
+ *  scenario: set by the steps that refuse its token. */
+const startGot = new WeakMap<BrowserWorld, number>();
+
+/** A refusal of the request's CSRF token, as the daemon's request checks
+ *  answer one sent with a token the session no longer has. */
+const TOKEN_REFUSED = { status: 403, contentType: "application/json", body: JSON.stringify({ code: "csrf-token-invalid" }) };
+
+// The hub holds the page's first request to start a backup for `seconds`,
+// then refuses it for its CSRF token, as after signing in again in another
+// tab, and never answers the page's read of its session for a fresh token:
+// each read after the refusal is held, never fulfilled, as from a daemon
+// that hangs (#1718). The read then has only what is left of the start's
+// patience, never one of its own.
+Given(
+  "the hub refuses the token of a request to start a backup after {int} seconds, then doesn't answer the page's read of its session",
+  function (this: BrowserWorld, seconds: number) {
+    let got = false;
+    let refused = false;
+    this.contextRoutes.push(async (context) => {
+      await context.route("**/api/v1/operations", async (route) => {
+        if (route.request().method() !== "POST" || got) {
+          await route.fallback();
+          return;
+        }
+        got = true;
+        startGot.set(this, Date.now());
+        await sleep(seconds * 1000);
+        refused = true;
+        await route.fulfill(TOKEN_REFUSED).catch(() => {});
+      });
+      await context.route("**/api/v1/session", async (route) => {
+        if (!refused) {
+          await route.fallback();
+        }
+      });
+    });
+  },
+);
+
+// The hub holds the page's first request to start a backup for `seconds`,
+// then refuses it for its CSRF token; it answers the page's read of its
+// session, and never answers the start sent again with the fresh token,
+// which is held, as from a daemon that hangs (#1718).
+Given(
+  "the hub refuses the token of a request to start a backup after {int} seconds, then doesn't answer the start sent again",
+  function (this: BrowserWorld, seconds: number) {
+    let got = false;
+    this.contextRoutes.push(async (context) => {
+      await context.route("**/api/v1/operations", async (route) => {
+        if (route.request().method() !== "POST") {
+          await route.fallback();
+          return;
+        }
+        if (got) return;
+        got = true;
+        startGot.set(this, Date.now());
+        await sleep(seconds * 1000);
+        await route.fulfill(TOKEN_REFUSED).catch(() => {});
+      });
+    });
+  },
+);
+
+// The page gave up on the start no later than `seconds` after the hub got
+// it: one patience covers the start, the read of a fresh token and the
+// start sent again, never one for each (#1718).
+Then("the page said so within {int} seconds of the hub getting the start", function (this: BrowserWorld, seconds: number) {
+  const got = startGot.get(this);
+  assert.ok(got !== undefined, "the hub never got a request to start a backup");
+  const took = Date.now() - got;
+  assert.ok(took <= seconds * 1000, `the page said so ${took} ms after the hub got the start`);
 });
 
 // A sentence the page showed is gone.
