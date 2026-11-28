@@ -31,13 +31,19 @@ head=$(git -C "$root" rev-parse HEAD)
 dist="$root/crates/web/dist"
 
 # The binary's `--version` ends in the checkout's commit, cut as the binary
-# cuts it (`SHORT_COMMIT` in crates/api/src/status.rs).
+# cuts it (`SHORT_COMMIT` in crates/api/src/status.rs), or, for a clean build
+# at its release tag, names no commit (`ladderback 0.7.0`, BuildDto::display);
+# that one passes only when the tag `v<version>` points at the checkout.
 check_binary() {
     local version
     version=$("$1" --version) || die "$1 --version failed"
     case "$version" in
         *"+${head:0:7}") ;;
-        *) die "$1 says '$version', not a build of $head with no change to the tree" ;;
+        *+*) die "$1 says '$version', not a build of $head with no change to the tree" ;;
+        *)
+            git -C "$root" tag --points-at HEAD | grep -qxF "v${version##* }" ||
+                die "$1 says '$version', not a build of $head with no change to the tree"
+            ;;
     esac
 }
 

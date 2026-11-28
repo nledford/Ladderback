@@ -451,9 +451,11 @@ jobs:
   # checkout both when it packs and when a shard unpacks. The wasm build
   # starts warm (.github/actions/web-build-cache, which this job saves on
   # main), and the host build from Check's (setup-rust). The artifact is kept
-  # 3 days, long enough for `gh run rerun --failed`; a rerun after that fails
-  # at the download, and a rerun of the whole run builds again. Not a required
-  # check: `ui` below reports a failed build in the required one.
+  # 3 days, long enough for `gh run rerun --failed`, whose shards download
+  # the first attempt's build; a rerun of the whole run builds again and
+  # replaces it (`overwrite`), and a rerun of a shard after the 3 days fails
+  # at the download. Not a required check: `ui` below reports a failed build
+  # in the required one.
   ui-build:
     name: UI build (web UI with the gallery, debug binary)
     needs: changes
@@ -483,6 +485,7 @@ jobs:
           path: ${{ runner.temp }}/ui-build.tar
           if-no-files-found: error
           retention-days: 3
+          overwrite: true
       # Saved here, after a build that passed, and only from main: a pull
       # request's entry would be one no other pull request reads. A failed
       # save fails nothing; the next push saves again.
@@ -500,8 +503,9 @@ jobs:
         with:
           path: ~/.cache/trunk
           key: ${{ steps.web-cache.outputs.tools-key }}
-      # Leaves the build cache to `Check (ubuntu-latest)` (top of this file).
-      - if: github.event_name == 'push'
+      # Leaves the build cache to `Check (ubuntu-latest)` (top of this file),
+      # after a failed build too.
+      - if: ${{ !cancelled() && github.event_name == 'push' }}
         run: rm -rf target
 
   # The same journeys in Firefox and WebKit run as `ui-engines` below; this
@@ -606,8 +610,9 @@ jobs:
   # check of the name the ruleset requires, only an unexpanded one, so this
   # job, which is not a matrix, is the one skipped then: a docs-only pull
   # request skips it with the shards, as `mutants` does. Keep the rest of
-  # this `if` the same as the shards'. `cache-prune` waits for it, and so for
-  # the build and every shard.
+  # this `if` the same as the shards', but for their `ui-build.result`
+  # clause: with it, a failed build would skip this job, and so pass it.
+  # `cache-prune` waits for it, and so for the build and every shard.
   ui:
     name: UI journeys (Chromium, axe-core, keyboard)
     needs: [changes, ui-build, ui-shard]

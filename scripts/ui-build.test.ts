@@ -14,7 +14,11 @@ import { test } from "node:test";
 const script = path.join(import.meta.dirname, "ui-build.sh");
 
 function git(dir: string, ...args: string[]): string {
-  const result = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], {
+  const config = ["user.name=t", "user.email=t@example.com", "commit.gpgsign=false", "tag.gpgsign=false"].flatMap((pair) => [
+    "-c",
+    pair,
+  ]);
+  const result = spawnSync("git", [...config, ...args], {
     cwd: dir,
     encoding: "utf8",
   });
@@ -73,6 +77,21 @@ test("a binary of another commit, or of a changed tree, doesn't pack", () => {
       assert.match(packed.stderr, /not a build of/);
       assert.ok(!existsSync(archive), version);
     }
+  });
+});
+
+test("a clean build at its release tag, whose version names no commit, packs; one at another version's tag doesn't", () => {
+  checkout((dir, _head, binary) => {
+    const archive = path.join(dir, "out", "ui-build.tar");
+    git(dir, "tag", "v0.6.0");
+    const other = ui(dir, "pack", archive, binary("0.7.0"));
+    assert.notEqual(other.status, 0);
+    assert.match(other.stderr, /not a build of/);
+    git(dir, "tag", "v0.7.0");
+    const packed = ui(dir, "pack", archive, binary("0.7.0"));
+    assert.equal(packed.status, 0, packed.stderr);
+    const unpacked = ui(dir, "unpack", archive, path.join(dir, "out", "unpacked"));
+    assert.equal(unpacked.status, 0, unpacked.stderr);
   });
 });
 
