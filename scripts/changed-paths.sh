@@ -20,19 +20,21 @@
 # Until 1.0 a pull request runs less than `main` does (decision 180): the
 # `service`, `ui`, `macos` and `mutants` lanes are false unless a path names
 # what they check. A change to CI itself (a workflow, an action, the
-# Justfile, a script) and a change with no files run every job. Anything
-# that isn't clearly docs counts as code. The jobs run unless this says
-# "true" (`docs-only`) or "false" (the others). The user guide is docs,
+# Justfile, a script) and a change with no files run every job. A Rust file
+# is read as it is in the checked-out tree, which is what the jobs run on,
+# and as it was at the merge base.
+#
+# Anything that isn't clearly docs counts as code. The jobs run unless this
+# says "true" (`docs-only`) or "false" (the others). The user guide is docs,
 # but its config.toml and keyring examples, and its list of MCP tools, are
 # tested (the `guide` test targets, crates/adapters/config/tests/guide.rs and
 # crates/adapters/mcp/tests/guide.rs): a docs-only change that touches it
 # runs those tests, and a change to code runs them with the rest. A guide page
 # the web UI links to counts as code, since a UI journey checks the heading
 # the link leads to (features/ui/pairing_dialog.feature), and so do the
-# site's theme scripts, which Biome checks in `just lint`. A failure prints
-# nothing, and the jobs then run as for code. A Rust file, and the web
-# UI's links, are read from the checked-out tree, which is what the jobs run
-# on.
+# site's theme scripts, which Biome checks in `just lint`; the web UI's links
+# are read from the checked-out tree. A failure prints nothing, and the jobs
+# then run as for code.
 #
 # The labels (decisions 171 and 180): `no-behavior-change` turns the pull
 # request's mutation testing off, as a docs-only change does. Beside
@@ -80,14 +82,13 @@ merge_base=$(git merge-base "$base" "$head")
 invariant_crates=(crates/domain crates/app crates/adapters/secrets)
 
 # Whether a Rust file names an operating system (`cfg(target_os = …)`, a
-# comment on macOS), as it is in the checked-out tree, or as it was at the
-# merge base when the change deletes it.
+# comment on macOS) as it is in the checked-out tree or as it was at the
+# merge base, so a change that takes a `cfg(target_os = …)` out counts too.
 names_an_os() {
-  if [[ -e $1 ]]; then
-    grep -qiE 'target_os|macos' "$1"
-  else
-    grep -qiE 'target_os|macos' < <(git show "$merge_base:$1" 2> /dev/null || true)
-  fi
+  grep -qiE 'target_os|macos' < <(
+    cat -- "$1" 2> /dev/null || true
+    git show "$merge_base:$1" 2> /dev/null || true
+  )
 }
 
 docs_only=true
