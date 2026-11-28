@@ -728,7 +728,6 @@ async fn stream(
         if let Message::Text(text) = message {
             if let Ok(EventStreamControl::Resync { epoch, seq, .. }) = serde_json::from_str(&text) {
                 *cursor.borrow_mut() = Some(EventCursor::new(epoch, seq));
-                state.update(OperationsState::clear_event_positions);
                 reread(base, *state, Rc::clone(rereads), visit);
             } else if let Ok(event) = serde_json::from_str::<SequencedEvent>(&text) {
                 *cursor.borrow_mut() = Some(EventCursor::new(event.epoch.clone(), event.seq));
