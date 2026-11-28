@@ -601,6 +601,17 @@ try *args: build
 [positional-arguments]
 test-ui *args: web-test _ui-deps
     cargo build
+    '{{ just_executable() }}' test-ui-built "$@"
+
+# `test-ui` without its two builds: the web UI already in crates/web/dist, and
+# the binary `LADDERBACK_BIN` names (or the one cargo built last). CI's UI
+# shards run this, each on the build ci.yml's `ui-build` job made once for the
+# run (scripts/ui-build.sh); locally it runs the scenarios again with no
+# rebuild. Its arguments and variables are `test-ui`'s.
+[doc('Run the UI tooling browser tests, then the @ui scenarios, against the web UI and binary already built.')]
+[group('test')]
+[positional-arguments]
+test-ui-built *args: _ui-deps
     shopt -s failglob && cd ui-tests && rm -rf reports && case "${1:-}" in chromium | firefox | webkit) export LADDERBACK_UI_BROWSER="$1"; shift ;; esac && node --test support/*.browser.test.ts && node_modules/.bin/cucumber-js --config cucumber.ts "$@"
 
 # Installs the UI test dependencies when they are missing or older than the

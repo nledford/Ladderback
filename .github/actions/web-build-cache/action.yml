@@ -1,0 +1,82 @@
+# The warm build of the web UI (#994), for ci.yml's `ui-build` job, which
+# builds it for every UI shard of a run, and red-first.yml, whose trees start
+# from a copy of the target dir. Use it after setup-rust, as
+# `uses: $/.github/actions/web-build-cache`. It restores two caches and saves
+# neither: `ui-build` saves them on a push to main, under the keys this action
+# gives, after a build that passed (a composite action has no step that runs
+# when the job ends).
+#
+# - The build: trunk's wasm32 build of crates/web (`just web-test`, the
+#   release profile), and the release profile's host build beside it, the
+#   build scripts and proc macros that wasm32 build runs: without them Cargo
+#   rebuilds every crate that uses one. 0.17 GB compressed (zstd, measured
+#   2026-11-28); mbx's entries (setup-rust) hold neither. The key holds a hash
+#   of the manifests, the lockfile and the toolchain file, as setup-rust's
+#   does and for its reason (#727): Cargo never deletes an artifact it stops
+#   using, so a push to main restores only an entry of its own manifest hash,
+#   and the entry doesn't grow between changes to those files. Pull requests
+#   fall back to the newest entry of any hash. Then a hash of crates/web, so
+#   main saves again when the UI changes, and the entry stays close to the
+#   tree pull requests build.
+# - trunk's tools (wasm-bindgen and wasm-opt), which trunk downloads from
+#   GitHub releases on a cold build: during a releases outage those 504 and
+#   fail the job. Keyed on the lockfile, which pins wasm-bindgen.
+#
+# ci.yml's `cache-prune` job lists both families, and its header comment's
+# table counts them.
+name: Web UI build cache
+description: Restores the warm wasm32 build of the web UI and trunk's tools; saves nothing.
+outputs:
+  build-key:
+    description: The key a push to main saves the build under.
+    value: ${{ steps.keys.outputs.build }}
+  build-hit:
+    description: '"true" when an entry of exactly that key was restored.'
+    value: ${{ steps.build.outputs.cache-hit }}
+  tools-key:
+    description: The key a push to main saves trunk's tools under.
+    value: ${{ steps.keys.outputs.tools }}
+  tools-hit:
+    description: '"true" when an entry of exactly that key was restored.'
+    value: ${{ steps.tools.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - id: keys
+      shell: bash
+      env:
+        MANIFESTS: ${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'Cargo.toml', 'crates/**/Cargo.toml') }}
+        WEB: ${{ hashFiles('crates/web/**', '!crates/web/dist/**', '!crates/web/node_modules/**', '!crates/web/tw-out.css') }}
+        LOCK: ${{ hashFiles('Cargo.lock') }}
+        # Only a push to main saves, so only it must not start from another
+        # manifest hash's build.
+        SAVES: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+      run: |
+        own="web-build-$RUNNER_OS-m${MANIFESTS:0:12}-"
+        {
+          echo "build=$own${WEB:0:12}"
+          echo "build-restore<<EOF"
+          echo "$own"
+          if [ "$SAVES" != true ]; then
+            echo "web-build-$RUNNER_OS-m"
+          fi
+          echo "EOF"
+          echo "tools=trunk-tools-$RUNNER_OS-$LOCK"
+        } >> "$GITHUB_OUTPUT"
+    # A cache outage leaves a cold build, slower and still correct.
+    - id: build
+      continue-on-error: true
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          target/wasm32-unknown-unknown/release
+          target/release
+        key: ${{ steps.keys.outputs.build }}
+        restore-keys: ${{ steps.keys.outputs.build-restore }}
+    - id: tools
+      continue-on-error: true
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/trunk
+        key: ${{ steps.keys.outputs.tools }}
+        restore-keys: trunk-tools-${{ runner.os }}-
