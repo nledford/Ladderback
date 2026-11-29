@@ -7,6 +7,40 @@ All notable changes to Ladderback are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0](https://github.com/nledford/Ladderback/compare/v0.6.0...v0.7.0) - 2026-11-29
+
+### Upgrading from 0.6.0
+
+Install 0.7.0 and start it; there are no other steps. A hub and its machines can be upgraded in any order: a 0.6.0 machine pairs and reports to a 0.7.0 hub as before, but takes none of the hub's commands until it runs 0.7.0 too. Going back to 0.6.0 afterward needs a copy of the data folder made before the upgrade ([Upgrading before 1.0](https://github.com/nledford/Ladderback/blob/main/docs/guide/hub.md#upgrading-before-10)).
+
+### Added
+
+- Keep a daily copy of the database ([#1677](https://github.com/nledford/Ladderback/pull/1677))
+- Maintenance runs wait their turn under maintenance-concurrency, so a long prune no longer holds up backups ([#1682](https://github.com/nledford/Ladderback/pull/1682))
+- The hub's dashboard shows a card for each machine, the hub's own first ([#1694](https://github.com/nledford/Ladderback/pull/1694), [#1716](https://github.com/nledford/Ladderback/pull/1716))
+- The hub starts and cancels a machine's backups ([#1683](https://github.com/nledford/Ladderback/pull/1683))
+- Each machine card shows its version, and notes one older or newer than the hub ([#1717](https://github.com/nledford/Ladderback/pull/1717))
+- Live updates catch up on what they missed after the connection comes back ([#1742](https://github.com/nledford/Ladderback/pull/1742))
+
+### Fixed
+
+- A machine restored from an older database starts a new epoch, so the hub keeps its reports ([#1684](https://github.com/nledford/Ladderback/pull/1684))
+- A paired machine without its hub's lease shows maintenance as paused at once ([#1696](https://github.com/nledford/Ladderback/pull/1696))
+- Wrap a wide table's caption within its frame on a small screen ([#1697](https://github.com/nledford/Ladderback/pull/1697))
+- A machine tells its hub its plans again each time it reconnects ([#1704](https://github.com/nledford/Ladderback/pull/1704))
+- The Repositories page says who maintains each repository with the Password column hidden ([#1688](https://github.com/nledford/Ladderback/pull/1688))
+- A restarted hub waits for every approved machine before it grants maintenance ([#1708](https://github.com/nledford/Ladderback/pull/1708))
+- Operations started in the same millisecond keep their order in the history ([#1735](https://github.com/nledford/Ladderback/pull/1735))
+- A failed operation keeps its failure when a late update arrives after the history is read again ([#1737](https://github.com/nledford/Ladderback/pull/1737))
+- A machine reports the plans that fit one message and counts the rest as left out ([#1702](https://github.com/nledford/Ladderback/pull/1702))
+- A parked run and a resumed run tell a moved plan by one rule ([#1740](https://github.com/nledford/Ladderback/pull/1740))
+- Show the hub's machines when it doesn't say which it is, and say when a backup's start goes unanswered ([#1715](https://github.com/nledford/Ladderback/pull/1715))
+- A paired machine's card keeps its last backup while its plan runs again ([#1700](https://github.com/nledford/Ladderback/pull/1700))
+- A repository's page warns that restic mustn't maintain it ([#1739](https://github.com/nledford/Ladderback/pull/1739))
+- A hub command asked as its machine reconnects hears its answer ([#1741](https://github.com/nledford/Ladderback/pull/1741))
+- A backup an update or restart cut off runs again once, and one it can't make up is reported missed ([#1759](https://github.com/nledford/Ladderback/pull/1759))
+- A machine card shows its last good backup after a failed run ([#1758](https://github.com/nledford/Ladderback/pull/1758))
+
 ## [0.6.0](https://github.com/nledford/Ladderback/compare/v0.5.0...v0.6.0) - 2026-11-27
 
 ### Upgrading from 0.5.0
