@@ -587,7 +587,10 @@ try *args: build
 # Playwright's engines (`chromium`, `firefox`, `webkit`) picks the browser, as
 # in `just test-ui webkit --name 'Sign in'`; without one, `LADDERBACK_UI_BROWSER`
 # picks it, and Chromium when that is unset. `LADDERBACK_UI_WORKERS` sets how
-# many scenarios run at once (3 when unset; 1 runs them one at a time). The rest
+# many scenarios run at once (3 when unset; 1 runs them one at a time).
+# `LADDERBACK_UI_SHARD` (`2/3`) runs one of CI's shards: the feature files
+# `scripts/ui-shards.ts` gives it, split by their times in
+# `ui-tests/timings.json` (`just ui-timings`). The rest
 # go to cucumber-js. Before the scenarios, `node --test` runs the tests of the
 # UI test tooling that need a browser (`ui-tests/support/*.browser.test.ts`) in
 # the same engine; a failure there stops the recipe, and so does a pattern that
@@ -601,7 +604,49 @@ try *args: build
 [positional-arguments]
 test-ui *args: web-test _ui-deps
     cargo build
+    '{{ just_executable() }}' test-ui-built "$@"
+
+# `test-ui` without its two builds: the web UI already in crates/web/dist, and
+# the binary `LADDERBACK_BIN` names (or the one cargo built last). CI's UI
+# shards run this, each on the build ci.yml's `ui-build` job made once for the
+# run (scripts/ui-build.sh); locally it runs the scenarios again with no
+# rebuild. Its arguments and variables are `test-ui`'s.
+[doc('Run the UI tooling browser tests, then the @ui scenarios, against the web UI and binary already built.')]
+[group('test')]
+[positional-arguments]
+test-ui-built *args: _ui-deps
     shopt -s failglob && cd ui-tests && rm -rf reports && case "${1:-}" in chromium | firefox | webkit) export LADDERBACK_UI_BROWSER="$1"; shift ;; esac && node --test support/*.browser.test.ts && node_modules/.bin/cucumber-js --config cucumber.ts "$@"
+
+# Refreshes ui-tests/timings.json, the times CI's UI shards are split by
+# (scripts/ui-shards.ts), from the JUnit reports a CI run's UI shards uploaded
+# (`ui-junit-<engine>-<shard>`): `just ui-timings 46199482515`, a run that ran
+# every shard of all three engines, a push to main or a pull request that
+# changes CI. It writes nothing unless the run has the reports of all nine
+# shards: an engine's table is replaced whole, and a shard that stopped before
+# its report would leave its files out. A file the reports don't time is
+# listed; the shards count it as the median file until the next refresh.
+# Needs `gh`. Commit the table on its own, after a change adds, removes or
+# slows feature files.
+[doc('Refresh ui-tests/timings.json from the UI shards JUnit reports of a CI run.')]
+[group('test')]
+[positional-arguments]
+ui-timings run:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    scratch=$(mktemp -d)
+    trap 'rm -rf "$scratch"' EXIT
+    gh run download "$1" --pattern 'ui-junit-*' --dir "$scratch"
+    for engine in chromium firefox webkit; do
+        for shard in 1 2 3; do
+            if [ ! -f "$scratch/ui-junit-$engine-$shard/junit.xml" ]; then
+                echo "ui-timings: run $1 has no JUnit report of $engine shard $shard of 3; use a run whose UI shards all finished" >&2
+                exit 1
+            fi
+        done
+    done
+    for engine in chromium firefox webkit; do
+        node scripts/ui-timings.ts "$engine" "$scratch/ui-junit-$engine-"{1,2,3}/junit.xml
+    done
 
 # Installs the UI test dependencies when they are missing or older than the
 # lockfile, as in a new worktree: node_modules isn't tracked.

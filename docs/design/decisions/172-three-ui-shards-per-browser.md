@@ -4,6 +4,8 @@
 
 **Amended 2026-11-28 (the maintainer):** until `1.0.0`, [decision 180](180-pull-request-ci-until-1-0.md) overturns item 2 and, in part, the options this record rejected: a pull request runs Firefox and WebKit only for the web UI and the journeys' own code, macOS's `Check` steps only for what macOS builds differently, and its mutants only in the invariant crates; the release-build tests stay. The rest of this record is kept as it was decided.
 
+**Amended 2026-11-28 (#994, the maintainer's decision on the issue):** the shards no longer build. One `UI build` job per run builds the web UI and the binary, and every shard of every engine runs `just test-ui-built` on that build ([development.md §13.8](../development.md#138-pull-requests-and-merging)). The required aggregate keeps its name and also needs the build.
+
 ## Why
 
 - **The journeys set the wall time.** On the full pull request runs of #1647 and #1657, a run took 26 to 30 minutes, and the browser shards set it: Firefox's took 18 to 29 minutes, WebKit's 17 to 20 and Chromium's 13 to 22, against 11 to 13 for Linux's `Check` and 19 for macOS's. A third shard cuts each to about two thirds.
