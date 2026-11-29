@@ -356,7 +356,7 @@ A new workspace crate takes these steps, the third once a release holds it:
 A new migration, `migrations/NNNN_<slug>.sql` (data-model.md, "The operation log"), takes these steps:
 
 1. Its number is the next after the highest on `main` when its branch rebases or merges `main` before it merges, as a decision's is (§16). Branches open at the same time can't see each other's migrations, and two migration files with the same number but different names never conflict in git, so a clash can reach `main` unseen unless the `PINNED` lines happen to conflict. The branch that merges second renumbers: the file (`git mv`; its checksum stays, since its contents don't change), its line in `PINNED` in `crates/adapters/store/tests/migrations_pinned.rs`, the version lists in `crates/adapters/store/tests/durability.rs`, and its name in data-model.md.
-2. Its line in `PINNED` in the same change: a released migration is never edited, renamed or removed (data-model.md, "Released migrations are append-only"). Renumbering under step 1 is allowed only while no release holds it.
+2. Its line in `PINNED` in the same change: once merged, a migration is never edited, renamed, removed or folded, and a fix is a new migration (data-model.md, "Merged migrations are append-only", which gives the reason). Renumbering under step 1 is allowed only before it merges.
 3. What it adds, in data-model.md.
 4. If it rebuilds a table (a new `kind`, `trigger` or `status` widens a `CHECK`), a store test that migrates a log holding rows of that table through it and reads them back unchanged.
 
