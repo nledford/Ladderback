@@ -69,15 +69,6 @@ pub enum MaintenanceError {
     /// heard from its hub in the last 90 seconds (§7.3, layer 2; §16,
     /// decision 166). Refused before anything is stored.
     PruneHeld,
-    /// A scheduled prune, or a scheduled check that reads data, found
-    /// backups to the repository going: the hub holds it, as another
-    /// machine may be backing up to it, or this machine is backing up to it
-    /// itself (decision 184, point 5). `repository` is its ID, when it was
-    /// learned. Only a run the repository's own schedule started meets
-    /// this, and it waits rather than ends. Nothing is stored.
-    HeldByBackups {
-        repository: Option<RepositoryId>,
-    },
     /// The configuration couldn't be read or used: the store's own report,
     /// which says where a mistake is and never holds a value of the file,
     /// so a route refuses it as a save of it is refused (#347).
@@ -278,9 +269,9 @@ pub struct DueMaintenance {
 /// How a scheduled run's wait for its place ended
 /// ([`RunMaintenance::queue_scheduled`]): it has its place, kept with what
 /// admitted its last try, or its next occurrence came first and it was
-/// skipped.
+/// skipped. The place is boxed, as it is much larger than a skip.
 pub enum ScheduledStart<G> {
-    Queued { queued: Queued, admitted: G },
+    Queued { queued: Box<Queued>, admitted: G },
     Skipped(SkippedRun),
 }
 

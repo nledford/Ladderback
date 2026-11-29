@@ -523,7 +523,7 @@ fn comes_due(agent: &mut Agent, kind: String, name: String, days: i64) {
             .await
         {
             Ok(ScheduledStart::Queued { queued, .. }) => {
-                run_queued(&use_case, operation, queued).await
+                run_queued(&use_case, operation, *queued).await
             }
             Ok(ScheduledStart::Skipped(skipped)) => Outcome::Skipped(skipped),
             Err(refused) => Outcome::Refused(refused),

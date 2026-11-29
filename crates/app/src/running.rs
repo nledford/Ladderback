@@ -69,7 +69,13 @@ impl RunningBackups {
     /// repository whose own ID isn't known. A scheduled prune, or a check
     /// that reads data, waits for them (decision 184, point 5).
     pub fn backing_up_to(&self, repository: Option<&RepositoryId>) -> bool {
-        todo!("{repository:?}")
+        let kept = self.kept();
+        match repository {
+            None => !kept.is_empty(),
+            Some(repository) => kept
+                .values()
+                .any(|to| to.as_ref().is_none_or(|to| to == repository)),
+        }
     }
 
     fn kept(&self) -> std::sync::MutexGuard<'_, BTreeMap<OperationId, Option<RepositoryId>>> {
