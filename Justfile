@@ -587,7 +587,8 @@ try *args: build
 # Playwright's engines (`chromium`, `firefox`, `webkit`) picks the browser, as
 # in `just test-ui webkit --name 'Sign in'`; without one, `LADDERBACK_UI_BROWSER`
 # picks it, and Chromium when that is unset. `LADDERBACK_UI_WORKERS` sets how
-# many scenarios run at once (3 when unset; 1 runs them one at a time).
+# many scenarios run at once (3 when unset; CI's UI jobs set 4; 1 runs them
+# one at a time).
 # `LADDERBACK_UI_SHARD` (`2/3`) runs one of CI's shards: the feature files
 # `scripts/ui-shards.ts` gives it, split by their times in
 # `ui-tests/timings.json` (`just ui-timings`). The rest

@@ -580,6 +580,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           LADDERBACK_UI_SHARD: ${{ matrix.shard }}/3
+          LADDERBACK_UI_WORKERS: "4"
           LADDERBACK_BIN: ${{ steps.build.outputs.binary }}
         timeout-minutes: 35
       # The JUnit report of every run that got this far, passed or failed,
@@ -718,6 +719,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           LADDERBACK_UI_SHARD: ${{ matrix.shard }}/3
+          LADDERBACK_UI_WORKERS: "4"
           ENGINE: ${{ matrix.name }}
           LADDERBACK_BIN: ${{ steps.build.outputs.binary }}
         timeout-minutes: 35
