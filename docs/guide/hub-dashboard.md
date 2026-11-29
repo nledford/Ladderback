@@ -2,6 +2,8 @@
 
 The hub's **Dashboard** is its start page: **Ladderback** at the top of every page leads there, and so does the link **See the machines on the dashboard** on its **Machines** tab. Notices, such as sign-in being off, come first. Then a sentence says how many machines there are and links each one that needs attention, and a card shows each machine: the hub's own first, marked **This hub**, then each approved machine in the order you approved them. [The hub](hub.md) says how to set one up and pair machines with it.
 
+![The hub's Dashboard with three machines, none of which needs attention: demo-hub, marked This hub, then demo-laptop and demo-server. Each card says the machine is online now and its latest run succeeded, and shows its last good backup, its next run, its 2 plans and its version, 0.7.0. The hub's own card has a button to back it up.](hub-dashboard.png)
+
 ## A machine's card
 
 A card is headed by the machine's hostname, and shows:
