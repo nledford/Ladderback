@@ -60,6 +60,7 @@ fn repository(path: &str, id: Option<RepositoryId>, maintenance: Maintenance) ->
         maintenance,
         group_by: GroupBy::default(),
         hooks: Hooks::default(),
+        schedules: Default::default(),
     }
 }
 

@@ -76,7 +76,7 @@ impl RunMaintenance {
         Operation::queue(
             assessment.operation,
             assessment.job.kind(),
-            Trigger::Manual,
+            assessment.trigger.clone(),
             assessment.job.target(),
             self.clock.now(),
         )
@@ -99,6 +99,7 @@ impl RunMaintenance {
             partition,
             other_hosts,
             secret_warnings,
+            trigger: _,
         } = assessment;
         // Read again under the configuration's write lock, held until the
         // slot is taken: maintenance turned off after the assessment, or

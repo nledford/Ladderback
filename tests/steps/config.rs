@@ -207,6 +207,7 @@ fn repository_at(location: String) -> RepositoryConfig {
         maintenance: Maintenance::default(),
         group_by: GroupBy::default(),
         hooks: Hooks::default(),
+        schedules: Default::default(),
     }
 }
 

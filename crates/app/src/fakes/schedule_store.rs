@@ -3,9 +3,12 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use domain::execution::retry::RetryScheduled;
-use domain::{PlanId, Timestamp};
+use domain::planning::ScheduledMaintenance;
+use domain::{PlanId, RepositoryAlias, Timestamp};
 
-use crate::ports::{PendingRetry, PlannedRun, ReleaseCheck, ScheduleStore, StoreError};
+use crate::ports::{
+    PendingRetry, PlannedMaintenance, PlannedRun, ReleaseCheck, ScheduleStore, StoreError,
+};
 
 /// The planned runs and pending retries, kept in memory, for use-case tests
 /// and acceptance scenarios. It keeps what the real store keeps, to the
@@ -15,6 +18,7 @@ pub struct InMemoryScheduleStore {
     kept: Mutex<BTreeMap<PlanId, Timestamp>>,
     retries: Mutex<BTreeMap<PlanId, RetryScheduled>>,
     release_check: Mutex<Option<ReleaseCheck>>,
+    maintenance: Mutex<BTreeMap<(RepositoryAlias, ScheduledMaintenance), Timestamp>>,
 }
 
 impl InMemoryScheduleStore {
@@ -30,6 +34,14 @@ impl InMemoryScheduleStore {
 
     fn retries(&self) -> MutexGuard<'_, BTreeMap<PlanId, RetryScheduled>> {
         self.retries.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn maintenance(
+        &self,
+    ) -> MutexGuard<'_, BTreeMap<(RepositoryAlias, ScheduledMaintenance), Timestamp>> {
+        self.maintenance
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -108,5 +120,21 @@ impl ScheduleStore for InMemoryScheduleStore {
             update: check.update.clone(),
         });
         Ok(())
+    }
+
+    async fn planned_maintenance(&self) -> Result<Vec<PlannedMaintenance>, StoreError> {
+        todo!()
+    }
+
+    async fn plan_maintenance(&self, run: &PlannedMaintenance) -> Result<(), StoreError> {
+        todo!()
+    }
+
+    async fn unplan_maintenance(
+        &self,
+        repository: &RepositoryAlias,
+        kind: ScheduledMaintenance,
+    ) -> Result<(), StoreError> {
+        todo!()
     }
 }

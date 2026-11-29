@@ -240,6 +240,7 @@ fn nas_config(plans: &[&str], id: Option<RepositoryId>) -> AgentConfig {
         maintenance: crate::planning::Maintenance::None,
         group_by: Default::default(),
         hooks: Default::default(),
+        schedules: Default::default(),
     };
     let plans = plans
         .iter()

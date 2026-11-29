@@ -176,6 +176,7 @@ mod tests {
             maintenance: Maintenance::Local,
             group_by: Default::default(),
             hooks: Default::default(),
+            schedules: Default::default(),
         };
         AgentConfig::new(
             Default::default(),

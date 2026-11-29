@@ -115,6 +115,17 @@ table! {
         hooks: HooksTable,
         when: Vec<AlternativeTable>,
         locations: Vec<LocationTable>,
+        check: CheckTable,
+    }
+}
+
+table! {
+    /// `[repositories.<alias>.check]`: when the repository's maintenance
+    /// owner checks it, and how much of its data the check reads
+    /// (decision 184). `schedule` is required.
+    CheckTable {
+        schedule: ScheduleTable,
+        read_data_subset: String,
     }
 }
 

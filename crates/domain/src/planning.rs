@@ -16,6 +16,7 @@ mod hooks;
 mod link;
 mod local_paths;
 mod location;
+mod maintenance_schedule;
 mod names;
 mod plan;
 mod proposal;
@@ -45,6 +46,9 @@ pub use local_paths::{
 pub use location::{
     ExposedCredentials, LOCATION_PROBE_SECONDS, Location, LocationWarning, Locations,
     MAX_LOCATIONS, MAX_RECORDED_ADDRESS_BYTES, MixedLinkNote, RuleNote, check_location_count,
+};
+pub use maintenance_schedule::{
+    DataRead, MaintenanceSchedules, Part, ScheduledCheck, ScheduledMaintenance, Share,
 };
 pub use names::{GlobFile, Hostname, Locale, RestoreFolder, Source};
 pub use plan::{Overlap, Plan, RetryPolicy};
@@ -137,6 +141,10 @@ pub enum ValueKind {
     PermissionLevel,
     /// `[serve] listen`: not an address with a port, such as `[::]:9898`.
     ListenAddress,
+    /// A check's `read-data-subset`: not `all`, a share from more than 0% to
+    /// 100% with at most two decimals, nor a part `n/m` from `1/m` to `m/m`;
+    /// in a schedule's `[check]`, not a part at all.
+    DataSubset,
 }
 
 /// A value the model refuses. `value` is the text as it was written, except

@@ -571,6 +571,27 @@ fn cases() -> Vec<Case> {
             )),
         ),
         broken(
+            "a check that read a part no check reads",
+            "summary_json",
+            bad_summary(&format!(
+                r#"{{"type":"check","repository":"{REPOSITORY_HEX}","errors":0,"warnings":0,"read":"6/5"}}"#
+            )),
+        ),
+        broken(
+            "a check that read something that is no subset",
+            "summary_json",
+            bad_summary(&format!(
+                r#"{{"type":"check","repository":"{REPOSITORY_HEX}","errors":0,"warnings":0,"read":"some"}}"#
+            )),
+        ),
+        broken(
+            "a check whose read is a number",
+            "summary_json",
+            bad_summary(&format!(
+                r#"{{"type":"check","repository":"{REPOSITORY_HEX}","errors":0,"warnings":0,"read":5}}"#
+            )),
+        ),
+        broken(
             "a summary with an invalid repository ID",
             "summary_json",
             bad_summary(r#"{"type":"repository","id":"abc"}"#),
@@ -1125,6 +1146,100 @@ async fn a_pending_retry_this_version_did_not_write_is_reported() {
         assert!(report.contains("demo-home"), "{name}: {report}");
         assert!(report.contains(column), "{name}: {report}");
     }
+}
+
+/// A planned maintenance run this version didn't write is reported, naming
+/// the column and, where it reads, the repository, never read as some other
+/// run (decision 184).
+#[tokio::test]
+async fn a_planned_maintenance_run_this_version_did_not_write_is_reported() {
+    for (name, column, alias, kind, next_run) in [
+        (
+            "an alias that is no alias",
+            "alias",
+            "Demo NAS!",
+            "check",
+            ms(0),
+        ),
+        (
+            "a kind no version knows",
+            "kind",
+            "demo-nas",
+            "verify",
+            ms(0),
+        ),
+        // The schema admits a prune ahead of the build that plans it
+        // (decision 184, slice 2); that build adds a migration too, so this
+        // one never opens its log, and a prune here is damage.
+        (
+            "a kind this build doesn't plan",
+            "kind",
+            "demo-nas",
+            "prune",
+            ms(0),
+        ),
+        (
+            "a time past the last timestamp",
+            "next_run",
+            "demo-nas",
+            "check",
+            i64::MAX,
+        ),
+        (
+            "a time before the first timestamp",
+            "next_run",
+            "demo-nas",
+            "check",
+            i64::MIN,
+        ),
+    ] {
+        let scratch = Scratch::new();
+        let store = scratch.open().await;
+        let mut raw = scratch.unchecked().await;
+        sqlx::query(
+            "INSERT INTO maintenance_schedule_state (alias, kind, next_run) VALUES (?, ?, ?)",
+        )
+        .bind(alias)
+        .bind(kind)
+        .bind(next_run)
+        .execute(&mut raw)
+        .await
+        .expect("the raw maintenance run is inserted");
+        let report = corrupt(store.planned_maintenance().await, name);
+        assert!(report.contains(column), "{name}: {report}");
+        if column != "alias" {
+            assert!(report.contains("demo-nas"), "{name}: {report}");
+        }
+    }
+}
+
+/// Forgetting a repository's planned check forgets that run alone: a row of
+/// another kind is left as it was.
+#[tokio::test]
+async fn forgetting_a_planned_check_leaves_a_run_of_another_kind() {
+    let scratch = Scratch::new();
+    let store = scratch.open().await;
+    let mut raw = scratch.raw().await;
+    sqlx::query(
+        "INSERT INTO maintenance_schedule_state (alias, kind, next_run) VALUES ('demo-nas', 'prune', ?), ('demo-nas', 'check', ?)",
+    )
+    .bind(ms(0))
+    .bind(ms(60))
+    .execute(&mut raw)
+    .await
+    .expect("the raw maintenance runs are inserted");
+    let nas = domain::RepositoryAlias::parse("demo-nas").expect("a valid alias");
+    assert_eq!(
+        store
+            .unplan_maintenance(&nas, domain::planning::ScheduledMaintenance::Check)
+            .await,
+        Ok(())
+    );
+    let kept: Vec<String> = sqlx::query_scalar("SELECT kind FROM maintenance_schedule_state")
+        .fetch_all(&mut raw)
+        .await
+        .expect("the kept runs are read");
+    assert_eq!(kept, ["prune"], "the prune's row is left as it was");
 }
 
 /// An API token row this version didn't write is reported, naming the token

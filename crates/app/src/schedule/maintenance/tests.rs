@@ -1,0 +1,258 @@
+//! The maintenance schedules' answers to a schedule store that fails and to
+//! a schedule with no run left: each is reported, and the loop goes on with
+//! what it holds.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use async_trait::async_trait;
+use domain::execution::{Operation, Trigger};
+use domain::planning::{
+    AgentConfig, AgentSettings, CronExpression, DataRead, Hooks, Maintenance, MaintenanceSchedules,
+    RepositoryConfig, RepositorySettings, Schedule, ScheduledCheck, ScheduledMaintenance,
+};
+use domain::secrets::{FileRead, SecretRef};
+use domain::{PlanId, RepositoryAlias, TimeZone, Timestamp};
+
+use super::super::{PlanRuns, ScheduleReport, Scheduler};
+use crate::fakes::{
+    FakeClock, FakeNetwork, FakePower, InMemoryConfigStore, InMemoryScheduleStore, SeededRandom,
+};
+use crate::ports::{
+    PendingRetry, PlannedMaintenance, PlannedRun, ReleaseCheck, ScheduleStore, StoreError,
+};
+use crate::queue::{MaintenanceQueue, Place, RunQueue};
+use crate::secrets::UnlockWait;
+
+/// What the scheduler said.
+#[derive(Default)]
+struct Said(Mutex<Vec<ScheduleReport>>);
+
+impl Said {
+    fn reports(&self) -> Vec<ScheduleReport> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+#[async_trait]
+impl PlanRuns for Said {
+    async fn start(&self, _: &PlanId, _: Trigger, _: Place, _: Option<UnlockWait>) {}
+
+    async fn resume(&self, _: Operation, _: Option<UnlockWait>) {}
+
+    async fn start_scheduled_maintenance(
+        &self,
+        _: &RepositoryAlias,
+        _: ScheduledMaintenance,
+        _: Trigger,
+    ) {
+    }
+
+    fn report(&self, report: ScheduleReport) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(report);
+    }
+}
+
+/// A schedule store whose database is locked: every read and write fails.
+struct LockedSchedules;
+
+fn locked() -> StoreError {
+    StoreError::Unavailable {
+        detail: "the database is locked".to_owned(),
+    }
+}
+
+#[async_trait]
+impl ScheduleStore for LockedSchedules {
+    async fn planned_runs(&self) -> Result<Vec<PlannedRun>, StoreError> {
+        Err(locked())
+    }
+
+    async fn plan_run(&self, _: &PlannedRun) -> Result<(), StoreError> {
+        Err(locked())
+    }
+
+    async fn unplan(&self, _: &PlanId) -> Result<(), StoreError> {
+        Err(locked())
+    }
+
+    async fn pending_retries(&self) -> Result<Vec<PendingRetry>, StoreError> {
+        Err(locked())
+    }
+
+    async fn keep_retry(&self, _: &PendingRetry) -> Result<(), StoreError> {
+        Err(locked())
+    }
+
+    async fn drop_retry(&self, _: &PlanId) -> Result<(), StoreError> {
+        Err(locked())
+    }
+
+    async fn release_check(&self) -> Result<Option<ReleaseCheck>, StoreError> {
+        Err(locked())
+    }
+
+    async fn keep_release_check(&self, _: &ReleaseCheck) -> Result<(), StoreError> {
+        Err(locked())
+    }
+
+    async fn planned_maintenance(&self) -> Result<Vec<PlannedMaintenance>, StoreError> {
+        Err(locked())
+    }
+
+    async fn plan_maintenance(&self, _: &PlannedMaintenance) -> Result<(), StoreError> {
+        Err(locked())
+    }
+
+    async fn unplan_maintenance(
+        &self,
+        _: &RepositoryAlias,
+        _: ScheduledMaintenance,
+    ) -> Result<(), StoreError> {
+        Err(locked())
+    }
+}
+
+fn at(text: &str) -> Timestamp {
+    text.parse().unwrap()
+}
+
+fn nas() -> RepositoryAlias {
+    RepositoryAlias::parse("nas").unwrap()
+}
+
+fn scheduler(schedules: Arc<dyn ScheduleStore>, said: Arc<Said>) -> Scheduler {
+    Scheduler {
+        clock: Arc::new(FakeClock::new(at("2026-06-10T00:00:00Z"))),
+        random: Arc::new(SeededRandom::new(7)),
+        schedules,
+        config: Arc::new(InMemoryConfigStore::new()),
+        power: Arc::new(FakePower::new()),
+        network: Arc::new(FakeNetwork::new()),
+        link: Arc::new(crate::fakes::FakeNetworkLink::new()),
+        runs: said,
+        queue: Arc::new(RunQueue::new()),
+        maintenance: Arc::new(MaintenanceQueue::new()),
+        zone: TimeZone::UTC,
+        ends: crate::retry::run_ends().1,
+        events: Arc::new(crate::fakes::InMemoryEventBus::new()),
+        changes: super::super::config_changes().1,
+    }
+}
+
+/// A configuration whose repository `nas` is maintained here and checked
+/// on `cron`, or not checked on a schedule for `None`.
+fn checked_on(cron: Option<&str>) -> AgentConfig {
+    let repository = RepositoryConfig {
+        locations: Default::default(),
+        id: None,
+        settings: RepositorySettings {
+            repository: "/srv/demo-repo".to_owned(),
+            repo_hot: None,
+            password: SecretRef::File {
+                path: "/srv/demo-password".to_owned(),
+                read: FileRead::FirstLine,
+            },
+            options: BTreeMap::new(),
+            options_hot: BTreeMap::new(),
+            options_cold: BTreeMap::new(),
+        },
+        maintenance: Maintenance::Local,
+        group_by: Default::default(),
+        hooks: Hooks::default(),
+        schedules: MaintenanceSchedules {
+            check: cron.map(|cron| ScheduledCheck {
+                schedule: Schedule::new(CronExpression::parse(cron).unwrap()),
+                read: DataRead::Structure,
+            }),
+        },
+    };
+    AgentConfig::new(
+        AgentSettings::default(),
+        Hooks::default(),
+        BTreeMap::from([(nas(), repository)]),
+        Vec::new(),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn kept_checks_the_store_cannot_read_are_reported_and_none_is_resumed() {
+    let said = Arc::new(Said::default());
+    let scheduler = scheduler(Arc::new(LockedSchedules), Arc::clone(&said));
+
+    let plans = scheduler.maintenance_plans().await;
+
+    assert_eq!(plans.kept, Some(BTreeMap::new()));
+    assert_eq!(said.reports(), vec![ScheduleReport::Store(locked())]);
+}
+
+#[tokio::test]
+async fn a_check_the_store_cannot_keep_or_forget_is_reported_and_the_loop_goes_on() {
+    let said = Arc::new(Said::default());
+    let scheduler = scheduler(Arc::new(LockedSchedules), Arc::clone(&said));
+    let mut plans = super::MaintenancePlans::default();
+
+    scheduler
+        .refresh_maintenance(
+            &checked_on(Some("0 4 * * 0")),
+            &mut plans,
+            at("2026-06-10T00:00:00Z"),
+        )
+        .await;
+    // Held, though not kept: it still runs on time while the agent serves.
+    assert_eq!(
+        plans.next_at().collect::<Vec<_>>(),
+        vec![at("2026-06-14T04:00:00Z")]
+    );
+    assert_eq!(said.reports(), vec![ScheduleReport::Store(locked())]);
+
+    scheduler
+        .refresh_maintenance(&checked_on(None), &mut plans, at("2026-06-11T00:00:00Z"))
+        .await;
+    assert_eq!(plans.next_at().count(), 0);
+    assert_eq!(
+        said.reports(),
+        vec![
+            ScheduleReport::Store(locked()),
+            ScheduleReport::Store(locked())
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_check_with_no_run_left_is_reported_and_forgotten() {
+    let said = Arc::new(Said::default());
+    let schedules = Arc::new(InMemoryScheduleStore::new());
+    let scheduler = scheduler(schedules.clone(), Arc::clone(&said));
+    let mut plans = super::MaintenancePlans::default();
+    scheduler
+        .refresh_maintenance(
+            &checked_on(Some("0 4 * * 0")),
+            &mut plans,
+            at("2026-06-10T00:00:00Z"),
+        )
+        .await;
+    assert_eq!(schedules.planned_maintenance().await.unwrap().len(), 1);
+
+    // Its schedule changes at the last instant there is: no moment follows.
+    scheduler
+        .refresh_maintenance(&checked_on(Some("0 5 * * *")), &mut plans, Timestamp::MAX)
+        .await;
+
+    assert_eq!(
+        said.reports(),
+        vec![ScheduleReport::MaintenanceNoNextRun {
+            repository: nas(),
+            kind: ScheduledMaintenance::Check,
+        }]
+    );
+    assert_eq!(plans.next_at().count(), 0);
+    assert_eq!(schedules.planned_maintenance().await.unwrap(), Vec::new());
+}

@@ -196,6 +196,7 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 bytes_deleted: r.bytes_deleted,
             }),
             OpResult::Check(r) => EngineResult::Check(CheckSummary {
+                read: r.read,
                 repository: r.repository,
                 errors: r.errors,
                 warnings: r.warnings,

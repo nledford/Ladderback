@@ -649,6 +649,7 @@ pub(crate) async fn save_daemon_config_in(agent: &Agent, dir: &Path, keep_last: 
                 maintenance: domain::planning::Maintenance::Local,
                 group_by: Default::default(),
                 hooks: Default::default(),
+                schedules: Default::default(),
             },
         )]),
         vec![plan],

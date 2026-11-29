@@ -14,6 +14,7 @@ use app::ports::{
 use domain::browse::FolderPage;
 use domain::find::SearchAnswer;
 use domain::maintenance::RepositoryStats;
+use domain::planning::DataRead;
 use domain::{RepositoryId, SnapshotId, Timestamp};
 use serde::{Deserialize, Serialize};
 
@@ -59,6 +60,11 @@ pub(crate) enum Summary {
         repository: RepositoryId,
         errors: u64,
         warnings: u64,
+        /// What it read of the data beyond the structure, as its text
+        /// (decision 184). Absent from a summary an earlier build wrote, which
+        /// read only the structure, and read as that.
+        #[serde(default)]
+        read: DataRead,
     },
     Forget {
         repository: RepositoryId,
@@ -202,6 +208,7 @@ impl From<&EngineResult> for Summary {
                 repository: summary.repository.clone(),
                 errors: summary.errors,
                 warnings: summary.warnings,
+                read: summary.read,
             },
             EngineResult::Snapshots(snapshots) => Self::Snapshots {
                 snapshots: snapshots
@@ -325,10 +332,12 @@ impl From<Summary> for EngineResult {
                 repository,
                 errors,
                 warnings,
+                read,
             } => Self::Check(CheckSummary {
                 repository,
                 errors,
                 warnings,
+                read,
             }),
             Summary::Stats {
                 snapshots,

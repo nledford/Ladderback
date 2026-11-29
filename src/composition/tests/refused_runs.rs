@@ -39,6 +39,7 @@ async fn a_backup_started_by_hand_and_refused_for_its_secret_says_why_in_the_log
                 maintenance: domain::planning::Maintenance::None,
                 group_by: Default::default(),
                 hooks: Default::default(),
+                schedules: Default::default(),
             },
         )]),
         vec![domain::planning::Plan::new(
@@ -334,6 +335,7 @@ async fn another_plan_runs_while_a_run_waits_for_the_keyring_to_be_unlocked() {
                     maintenance: domain::planning::Maintenance::Local,
                     group_by: Default::default(),
                     hooks: Default::default(),
+                    schedules: Default::default(),
                 },
             ),
             (
@@ -354,6 +356,7 @@ async fn another_plan_runs_while_a_run_waits_for_the_keyring_to_be_unlocked() {
                     maintenance: domain::planning::Maintenance::Local,
                     group_by: Default::default(),
                     hooks: Default::default(),
+                    schedules: Default::default(),
                 },
             ),
         ]),
@@ -1140,6 +1143,7 @@ fn home_on_other(config: &domain::planning::AgentConfig) -> domain::planning::Ag
             maintenance: domain::planning::Maintenance::Local,
             group_by: Default::default(),
             hooks: Default::default(),
+            schedules: Default::default(),
         },
     );
     let home = PlanId::parse("home").expect("a plan id");
@@ -2262,6 +2266,7 @@ async fn refused_runner(
                 maintenance: domain::planning::Maintenance::Local,
                 group_by: Default::default(),
                 hooks: Default::default(),
+                schedules: Default::default(),
             },
         )]),
         vec![domain::planning::Plan::new(

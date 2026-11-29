@@ -610,6 +610,7 @@ async fn save(
             maintenance,
             group_by: Default::default(),
             hooks: Default::default(),
+            schedules: Default::default(),
         },
     );
     // [`unused`] has refused a second alias for the repository, and the
@@ -1666,6 +1667,7 @@ mod tests {
             maintenance: Maintenance::None,
             group_by: Default::default(),
             hooks: Default::default(),
+            schedules: Default::default(),
         };
         let source = domain::planning::Source::parse("/home/demo")
             .unwrap_or_else(|e| panic!("a source: {e:?}"));

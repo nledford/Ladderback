@@ -16,10 +16,10 @@ use app::ports::{
 use app::queue::MaintenanceQueue;
 use async_trait::async_trait;
 use cucumber::{given, then, when};
-use domain::execution::OperationStatus;
+use domain::execution::{OperationStatus, Trigger};
 use domain::planning::{
-    AgentConfig, AgentSettings, Concurrency, GroupBy, Hooks, Maintenance, RepositoryConfig,
-    RepositorySettings, Source,
+    AgentConfig, AgentSettings, Concurrency, CronExpression, DataRead, GroupBy, Hooks, Maintenance,
+    RepositoryConfig, RepositorySettings, Schedule, ScheduledCheck, ScheduledMaintenance, Source,
 };
 use domain::secrets::{SecretRef, SecretValue};
 use domain::{OperationId, RepositoryAlias, RepositoryId, Timestamp, Uuid};
@@ -125,6 +125,8 @@ fn kind_of(kind: &str) -> MaintenanceKind {
 struct Held {
     releases: Mutex<BTreeMap<String, Arc<Notify>>>,
     ran: Mutex<Vec<(String, String)>>,
+    /// What each check was asked to read, by its repository's location.
+    reads: Mutex<Vec<(String, DataRead)>>,
 }
 
 impl Held {
@@ -171,6 +173,13 @@ impl Engine for Held {
             ),
             Job::Check(job) => (
                 EngineResult::Check(CheckSummary {
+                    read: {
+                        self.reads
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .push((job.repository.repository.clone(), job.read));
+                        job.read
+                    },
                     repository: id_at(&job.repository.repository),
                     errors: 0,
                     warnings: 0,
@@ -271,28 +280,45 @@ async fn settle() {
     }
 }
 
+/// The entry of the repository `name`, maintained by this agent.
+fn maintained_here(name: &str) -> RepositoryConfig {
+    RepositoryConfig {
+        locations: Default::default(),
+        id: None,
+        settings: RepositorySettings {
+            repository: location(name),
+            repo_hot: None,
+            password: SecretRef::Inline(SecretValue::new("demo-password")),
+            options: Default::default(),
+            options_hot: Default::default(),
+            options_cold: Default::default(),
+        },
+        maintenance: Maintenance::Local,
+        group_by: GroupBy::default(),
+        hooks: Hooks::default(),
+        schedules: Default::default(),
+    }
+}
+
+#[given(expr = "the repository {string} is maintained here and its check reads {string}")]
+async fn check_reads(agent: &mut Agent, name: String, read: String) {
+    let mut entry = maintained_here(&name);
+    entry.schedules.check = Some(ScheduledCheck {
+        schedule: Schedule::new(CronExpression::parse("0 4 * * 0").expect("a cron expression")),
+        read: read.parse().expect("the scenario's read is valid"),
+    });
+    let world = &mut agent.maintenance_queue;
+    world.repositories.insert(alias(&name), entry);
+    world.save().await;
+}
+
 #[given(expr = "the repositories {string} and {string} are maintained by this agent")]
 async fn two_repositories(agent: &mut Agent, first: String, second: String) {
     let world = &mut agent.maintenance_queue;
     for name in [first, second] {
-        world.repositories.insert(
-            alias(&name),
-            RepositoryConfig {
-                locations: Default::default(),
-                id: None,
-                settings: RepositorySettings {
-                    repository: location(&name),
-                    repo_hot: None,
-                    password: SecretRef::Inline(SecretValue::new("demo-password")),
-                    options: Default::default(),
-                    options_hot: Default::default(),
-                    options_cold: Default::default(),
-                },
-                maintenance: Maintenance::Local,
-                group_by: GroupBy::default(),
-                hooks: Hooks::default(),
-            },
-        );
+        world
+            .repositories
+            .insert(alias(&name), maintained_here(&name));
     }
     world.save().await;
 }
@@ -306,16 +332,53 @@ async fn maintenance_limit(agent: &mut Agent, limit: i64) {
 
 #[when(expr = "a {word} of the repository {string} is started")]
 async fn started(agent: &mut Agent, kind: String, repository: String) {
+    Box::pin(start(agent, kind, repository, None)).await;
+}
+
+#[when(expr = "a person starts a check of the repository {string}")]
+async fn person_starts_check(agent: &mut Agent, repository: String) {
+    Box::pin(start(agent, "check".to_owned(), repository, None)).await;
+}
+
+#[when(expr = "the schedule starts a check of the repository {string}")]
+async fn schedule_starts_check(agent: &mut Agent, repository: String) {
+    start(
+        agent,
+        "check".to_owned(),
+        repository,
+        Some(Trigger::Schedule),
+    )
+    .await;
+}
+
+/// Starts a `kind` of `repository`: a person's, or the repository's own
+/// schedule's when `scheduled` names its trigger.
+async fn start(agent: &mut Agent, kind: String, repository: String, scheduled: Option<Trigger>) {
     let use_case = use_case(agent);
     let world = &mut agent.maintenance_queue;
     world.made += 1;
     let id = OperationId::from_uuid(Uuid::from_u128(
         0x0190_0000_0000_7000_8000_0000_0000_0000 + world.made,
     ));
-    let assessment = use_case
-        .assess(id, &alias(&repository), kind_of(&kind))
-        .await
-        .expect("the run is assessed");
+    let assessed = match scheduled {
+        Some(trigger) => {
+            assert_eq!(kind, "check", "a schedule starts checks only");
+            use_case
+                .assess_scheduled(
+                    id,
+                    &alias(&repository),
+                    ScheduledMaintenance::Check,
+                    trigger,
+                )
+                .await
+        }
+        None => {
+            use_case
+                .assess(id, &alias(&repository), kind_of(&kind))
+                .await
+        }
+    };
+    let assessment = assessed.expect("the run is assessed");
     match use_case.queue(assessment).await {
         Ok(Queued::Turn(turn)) => {
             let prepared = use_case
@@ -490,4 +553,42 @@ async fn refused_unlisted(agent: &mut Agent) {
 async fn counted_running(agent: &mut Agent, count: usize) {
     settle().await;
     assert_eq!(agent.maintenance_queue.queue().running(), count);
+}
+
+#[then(expr = "the check of the repository {string} is recorded with the trigger {string}")]
+async fn recorded_with_trigger(agent: &mut Agent, repository: String, trigger: String) {
+    let id = agent.maintenance_queue.run("check", &repository);
+    let detail = agent
+        .store
+        .get(id)
+        .await
+        .expect("the log answers")
+        .expect("the log holds the check");
+    let expected = match trigger.as_str() {
+        "schedule" => Trigger::Schedule,
+        "manual" => Trigger::Manual,
+        other => panic!("the scenario expects a trigger these steps don't know: {other}"),
+    };
+    assert_eq!(detail.record.trigger, expected);
+}
+
+#[then(expr = "the check read {string} of the repository's data")]
+async fn check_read(agent: &mut Agent, read: String) {
+    let expected: DataRead = read.parse().expect("the scenario's read is valid");
+    for _ in 0..PATIENCE {
+        let reads = agent
+            .maintenance_queue
+            .engine
+            .reads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some((_, read)) = reads.first() {
+            assert_eq!(reads.len(), 1, "one check ran");
+            assert_eq!(*read, expected);
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+    panic!("no check ran");
 }

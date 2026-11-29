@@ -57,6 +57,7 @@ async fn maintaining_one() -> Arc<InMemoryConfigStore> {
         maintenance: Maintenance::Local,
         group_by: Default::default(),
         hooks: Default::default(),
+        schedules: Default::default(),
     };
     let alias = domain::RepositoryAlias::parse("demo").unwrap();
     let config = AgentConfig::new(

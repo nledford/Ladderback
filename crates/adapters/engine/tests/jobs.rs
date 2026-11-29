@@ -3,6 +3,7 @@
 
 mod support;
 
+use domain::planning::DataRead;
 use std::assert_matches;
 use std::fs::{self, File, FileTimes};
 use std::time::{Duration, SystemTime};
@@ -306,7 +307,7 @@ async fn a_check_counts_what_it_found_by_level() {
         backup_job(&location, &scratch.source(), "daily", HOUR),
     )
     .await;
-    let clean = run_to_end(&engine, check_job(&location, true)).await;
+    let clean = run_to_end(&engine, check_job(&location, DataRead::All)).await;
     let EngineResult::Check(summary) = succeeded(&clean) else {
         panic!("not a check result: {clean:?}");
     };
@@ -319,12 +320,80 @@ async fn a_check_counts_what_it_found_by_level() {
         .join("ab")
         .join("ab".repeat(32));
     write_file(&stray, b"not a pack");
-    let dirty = run_to_end(&engine, check_job(&location, false)).await;
+    let dirty = run_to_end(&engine, check_job(&location, DataRead::Structure)).await;
     let EngineResult::Check(summary) = succeeded(&dirty) else {
         panic!("a check that ran to its end must succeed: {dirty:?}");
     };
     assert_eq!(summary.errors, 0, "{summary:?}");
     assert!(summary.warnings >= 1, "{summary:?}");
+}
+
+/// A check reads the data its `read` names, beyond the structure, and its
+/// summary says what it read (decision 184): a data pack whose bytes changed
+/// but whose size didn't passes a check of the structure and fails one that
+/// reads it, whole or as the one part of one.
+#[tokio::test]
+async fn a_check_reads_the_data_its_read_names_and_says_what_it_read() {
+    let scratch = Scratch::new();
+    let location = scratch.local();
+    location.init();
+    // Far bigger than the one tree, and noise, which no compression
+    // shrinks, so the biggest pack holds the data.
+    let mut state = 0x2545_f491_u32;
+    let contents: Vec<u8> = (0..64 * 1024)
+        .map(|_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            state.to_be_bytes()[0]
+        })
+        .collect();
+    write_file(scratch.source().join("a.bin"), &contents);
+    let engine = engine();
+    backed_up(
+        &run_to_end(
+            &engine,
+            backup_job(&location, &scratch.source(), "daily", HOUR),
+        )
+        .await,
+    );
+    flip_a_byte_of_the_biggest_pack(&scratch.repo_dir().join("data"));
+
+    for (read, damage_found) in [
+        (DataRead::Structure, false),
+        (DataRead::All, true),
+        (read_subset("1/1"), true),
+        (read_subset("100%"), true),
+    ] {
+        let events = run_to_end(&engine, check_job(&location, read)).await;
+        let EngineResult::Check(summary) = succeeded(&events) else {
+            panic!("not a check result: {events:?}");
+        };
+        assert_eq!(summary.read, read, "{summary:?}");
+        assert_eq!(
+            summary.errors > 0,
+            damage_found,
+            "{read}: {summary:?} {:?}",
+            warnings(&events)
+        );
+    }
+}
+
+fn read_subset(text: &str) -> DataRead {
+    DataRead::parse_subset(text).unwrap_or_else(|error| panic!("{text}: {error}"))
+}
+
+/// Changes one byte in the middle of the biggest pack under `data`, keeping
+/// its size.
+fn flip_a_byte_of_the_biggest_pack(data: &std::path::Path) {
+    let biggest = fs::read_dir(data)
+        .unwrap()
+        .flat_map(|folder| fs::read_dir(folder.unwrap().path()).unwrap())
+        .map(|pack| pack.unwrap().path())
+        .max_by_key(|path| fs::metadata(path).unwrap().len())
+        .unwrap_or_else(|| panic!("no pack under {}", data.display()));
+    let mut bytes = fs::read(&biggest).unwrap();
+    let middle = bytes.len() / 2;
+    *bytes.get_mut(middle).expect("a byte in the middle") ^= 0xff;
+    fs::write(&biggest, bytes).unwrap();
 }
 
 /// The warnings among a run's `events`.
@@ -367,7 +436,7 @@ async fn a_check_reports_each_thing_it_found_as_a_warning_in_rustics_words() {
     let location = scratch.local();
     let engine = engine();
     with_a_stray_pack(&scratch, &location, &engine).await;
-    let events = run_to_end(&engine, check_job(&location, false)).await;
+    let events = run_to_end(&engine, check_job(&location, DataRead::Structure)).await;
     let EngineResult::Check(summary) = succeeded(&events) else {
         panic!("not a check result: {events:?}");
     };
@@ -406,7 +475,7 @@ async fn a_check_that_finds_damage_reports_each_error_and_still_ends() {
             fs::remove_file(pack.unwrap().path()).unwrap();
         }
     }
-    let events = run_to_end(&engine, check_job(&location, false)).await;
+    let events = run_to_end(&engine, check_job(&location, DataRead::Structure)).await;
     let EngineResult::Check(summary) = succeeded(&events) else {
         panic!("a check that ran to its end must succeed: {events:?}");
     };
@@ -427,7 +496,7 @@ async fn what_a_check_found_hides_the_jobs_secrets() {
     let location = scratch.local();
     let engine = engine();
     with_a_stray_pack(&scratch, &location, &engine).await;
-    let mut job = check_job(&location, false);
+    let mut job = check_job(&location, DataRead::Structure);
     let Job::Check(check) = &mut job else {
         panic!("not a check job");
     };
@@ -627,7 +696,7 @@ async fn i1_a_prune_asks_at_its_first_delete_and_told_no_deletes_nothing() {
         !gone(&pack_files(&scratch.repo_dir())).is_empty(),
         "a prune told yes deleted nothing"
     );
-    let events = run_to_end(&engine, check_job(&location, true)).await;
+    let events = run_to_end(&engine, check_job(&location, DataRead::All)).await;
     succeeded(&events);
 }
 
@@ -768,7 +837,7 @@ async fn every_job_that_opens_a_repository_names_its_id_when_it_starts() {
             Job::Identify(location.access(PASSWORD)),
             Job::Ls(location.access(PASSWORD)),
             backup_job(&location, &scratch.source(), "daily", HOUR),
-            check_job(&location, false),
+            check_job(&location, DataRead::Structure),
             Job::Forget(ForgetJob {
                 repository: location.access(PASSWORD),
                 ids: Vec::new(),
@@ -856,7 +925,7 @@ async fn a_check_and_a_prune_name_their_steps() {
         .await,
     );
 
-    let checked = run_to_end(&engine, check_job(&location, true)).await;
+    let checked = run_to_end(&engine, check_job(&location, DataRead::All)).await;
     succeeded(&checked);
     let steps = steps_of(&checked);
     assert!(

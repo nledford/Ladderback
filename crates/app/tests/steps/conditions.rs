@@ -105,6 +105,7 @@ fn on_ac(agent: &mut Agent) {
 #[given("the machine can't tell what powers it")]
 fn power_unknown(agent: &mut Agent) {
     agent.conditions.power.set(Err(unreadable()));
+    agent.scheduler.power().set(Err(unreadable()));
 }
 
 #[when(expr = "the plan {string} is due")]

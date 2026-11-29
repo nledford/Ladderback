@@ -8,11 +8,11 @@
 //!
 //! The configurations are drawn over every table of the file: `[agent]`,
 //! `[hooks]`, repositories with their further locations and the rules of
-//! each, plans with schedules, retries, filters, retention and hooks, and
-//! notification channels and rules. Free text (labels, globs, options,
-//! arguments, network names, environment variables) is drawn from what TOML
-//! has to quote or escape, control characters and text that isn't ASCII, and
-//! a plan's label is as often empty as missing.
+//! each and their scheduled check, plans with schedules, retries, filters,
+//! retention and hooks, and notification channels and rules. Free text
+//! (labels, globs, options, arguments, network names, environment variables)
+//! is drawn from what TOML has to quote or escape, control characters and
+//! text that isn't ASCII, and a plan's label is as often empty as missing.
 //!
 //! Each value is made by the domain's own constructor. The reader holds a
 //! file to some rules the domain's types don't, and the app checks them
@@ -34,12 +34,13 @@ use domain::notifications::{
 };
 use domain::planning::HubCommands;
 use domain::planning::{
-    AgentConfig, AgentSettings, Alternative, Cadence, Concurrency, CronExpression, DryRunAllowlist,
-    DryRunFolder, GlobFile, GroupBy, HookEntry, Hooks, Hostname, Interval, KeepCount, KeepWithin,
-    Locale, Location, LocationRule, Locations, MAX_DURATION, MAX_LOCATIONS, MAX_NETWORK_NAMES,
-    MAX_RULE_ALTERNATIVES, MIN_INTERVAL, Maintenance, NameFilter, NetworkKind, NetworkName, Nice,
-    OnFailure, Overlap, Plan, RepositoryConfig, RestoreFolder, RetentionPolicy, RetryPolicy,
-    Schedule, ServeSettings, Source, SourceFilter, UpdateCheck,
+    AgentConfig, AgentSettings, Alternative, Cadence, Concurrency, CronExpression, DataRead,
+    DryRunAllowlist, DryRunFolder, GlobFile, GroupBy, HookEntry, Hooks, Hostname, Interval,
+    KeepCount, KeepWithin, Locale, Location, LocationRule, Locations, MAX_DURATION, MAX_LOCATIONS,
+    MAX_NETWORK_NAMES, MAX_RULE_ALTERNATIVES, MIN_INTERVAL, Maintenance, MaintenanceSchedules,
+    NameFilter, NetworkKind, NetworkName, Nice, OnFailure, Overlap, Plan, RepositoryConfig,
+    RestoreFolder, RetentionPolicy, RetryPolicy, Schedule, ScheduledCheck, ServeSettings, Source,
+    SourceFilter, UpdateCheck,
 };
 use domain::secrets::{CommandLine, FileRead, KeyringEntry, SecretRef, SecretValue};
 use domain::{PlanId, RepositoryAlias, RepositoryId};
@@ -411,6 +412,28 @@ fn schedule() -> impl Strategy<Value = Schedule> {
         })
 }
 
+/// What a scheduled check reads: the structure, all, or a share anywhere
+/// from 0.01% to 100%, as `read-data-subset` says them; a schedule takes no
+/// part (decision 184).
+fn data_read() -> impl Strategy<Value = DataRead> {
+    let subset = |text: String| {
+        DataRead::parse_scheduled_subset(&text).expect("a subset drawn in its range")
+    };
+    prop_oneof![
+        Just(DataRead::Structure),
+        Just(DataRead::All),
+        (1_u16..=10_000).prop_map(move |hundredths| subset(format!(
+            "{}.{:02}%",
+            hundredths / 100,
+            hundredths % 100
+        ))),
+    ]
+}
+
+fn scheduled_check() -> impl Strategy<Value = ScheduledCheck> {
+    (schedule(), data_read()).prop_map(|(schedule, read)| ScheduledCheck { schedule, read })
+}
+
 fn retry() -> impl Strategy<Value = RetryPolicy> {
     let most = i64::from(RetryPolicy::MAX_ATTEMPTS);
     let attempts = prop_oneof![Just(1), Just(most), 1..=most];
@@ -738,6 +761,7 @@ struct DrawnRepository {
     maintenance: Maintenance,
     group_by: GroupBy,
     hooks: Hooks,
+    check: Option<ScheduledCheck>,
 }
 
 impl DrawnRepository {
@@ -762,6 +786,7 @@ impl DrawnRepository {
             maintenance: self.maintenance,
             group_by: self.group_by,
             hooks: self.hooks,
+            schedules: MaintenanceSchedules { check: self.check },
         }
     }
 }
@@ -785,10 +810,17 @@ fn repository() -> impl Strategy<Value = DrawnRepository> {
     });
     (
         (location(), further, password()),
-        (id, any::<bool>(), maintenance, group_by, hooks()),
+        (
+            id,
+            any::<bool>(),
+            maintenance,
+            group_by,
+            hooks(),
+            weighted(0.4, scheduled_check()),
+        ),
     )
         .prop_map(
-            |((first, further, password), (id, recorded, maintenance, group_by, hooks))| {
+            |((first, further, password), (id, recorded, maintenance, group_by, hooks, check))| {
                 DrawnRepository {
                     first,
                     further,
@@ -798,6 +830,7 @@ fn repository() -> impl Strategy<Value = DrawnRepository> {
                     maintenance,
                     group_by,
                     hooks,
+                    check,
                 }
             },
         )

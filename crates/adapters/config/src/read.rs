@@ -12,23 +12,24 @@ use domain::notifications::{
     Rule, RuleName, Template, Username,
 };
 use domain::planning::{
-    AgentConfig, AgentSettings, Alternative, Cadence, Concurrency, CronExpression, DryRunAllowlist,
-    DryRunFolder, GlobFile, GroupBy, HookEntry, Hooks, Hostname, Interval, InvalidValue, KeepCount,
-    KeepWithin, Locale, Location, LocationRule, Locations, MAX_DRY_RUN_FOLDERS, MAX_LOCATIONS,
-    MAX_NETWORK_NAMES, MAX_RULE_ALTERNATIVES, Maintenance, NameFilter, NetworkKind, NetworkName,
-    Nice, OnFailure, Overlap, Plan, RepositoryConfig, RepositoryField, RepositorySettings,
-    RestoreFolder, RetentionPolicy, RetryPolicy, Schedule, ServeSettings, Source, SourceFilter,
-    UpdateCheck, ValueKind, Violation, check_location, check_location_count, check_option_value,
-    check_options, parse_duration,
+    AgentConfig, AgentSettings, Alternative, Cadence, Concurrency, CronExpression, DataRead,
+    DryRunAllowlist, DryRunFolder, GlobFile, GroupBy, HookEntry, Hooks, Hostname, Interval,
+    InvalidValue, KeepCount, KeepWithin, Locale, Location, LocationRule, Locations,
+    MAX_DRY_RUN_FOLDERS, MAX_LOCATIONS, MAX_NETWORK_NAMES, MAX_RULE_ALTERNATIVES, Maintenance,
+    MaintenanceSchedules, NameFilter, NetworkKind, NetworkName, Nice, OnFailure, Overlap, Plan,
+    RepositoryConfig, RepositoryField, RepositorySettings, RestoreFolder, RetentionPolicy,
+    RetryPolicy, Schedule, ScheduledCheck, ServeSettings, Source, SourceFilter, UpdateCheck,
+    ValueKind, Violation, check_location, check_location_count, check_option_value, check_options,
+    parse_duration,
 };
 use domain::secrets::{CommandLine, FileRead, KeyringEntry, SecretRef, SecretValue};
 use domain::{InvalidId, PlanId, RepositoryAlias, RepositoryId};
 
 use crate::locate::{Doc, Path, key_span, position, value_span};
 use crate::tables::{
-    AgentTable, AlternativeTable, ChannelTable, FileTable, HookEntryTable, HookValue, HooksTable,
-    LocationTable, NotificationsTable, PlanTable, RepositoryTable, RetentionTable, RetryTable,
-    RuleTable, ScheduleTable, ServeTable, WithoutTokenTable,
+    AgentTable, AlternativeTable, ChannelTable, CheckTable, FileTable, HookEntryTable, HookValue,
+    HooksTable, LocationTable, NotificationsTable, PlanTable, RepositoryTable, RetentionTable,
+    RetryTable, RuleTable, ScheduleTable, ServeTable, WithoutTokenTable,
 };
 use crate::zone::schedule_zone;
 
@@ -345,6 +346,7 @@ fn repository(
         hooks: hooks_table,
         when,
         locations,
+        check,
     } = table;
     let repository = reader.required(path, "repository", repository)?;
     location_values(
@@ -404,6 +406,11 @@ fn repository(
         maintenance,
         group_by,
         hooks: hooks(reader, &path.key("hooks"), hooks_table.unwrap_or_default())?,
+        schedules: MaintenanceSchedules {
+            check: check
+                .map(|check| check_of(reader, &path.key("check"), check))
+                .transpose()?,
+        },
     };
     if let Some(index) = entry.repeated_location() {
         return Err(reader.refuse(
@@ -412,6 +419,12 @@ fn repository(
         ));
     }
     Ok(entry)
+}
+
+/// `[repositories.<alias>.check]` (decision 184): its schedule, and what the
+/// check reads, the structure only unless `read-data-subset` says more.
+fn check_of(reader: &Reader<'_, '_>, path: &Path, table: CheckTable) -> Read<ScheduledCheck> {
+    todo!()
 }
 
 /// Checks the values of one location, at `path`, its table: its

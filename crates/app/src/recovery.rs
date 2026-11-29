@@ -419,6 +419,14 @@ mod tests {
                 .push(operation);
         }
 
+        async fn start_scheduled_maintenance(
+            &self,
+            _: &domain::RepositoryAlias,
+            _: domain::planning::ScheduledMaintenance,
+            _: domain::execution::Trigger,
+        ) {
+        }
+
         fn report(&self, report: ScheduleReport) {
             self.reports
                 .lock()
@@ -772,6 +780,7 @@ mod tests {
             maintenance: Default::default(),
             group_by: Default::default(),
             hooks: Hooks::default(),
+            schedules: Default::default(),
         };
         let mut home = Plan::new(
             PlanId::parse("home").unwrap(),

@@ -92,6 +92,7 @@ impl From<InvalidValue> for Refusal {
             ValueKind::ChannelUsername => "channel-username",
             ValueKind::PermissionLevel => "permission-level",
             ValueKind::ListenAddress => "listen",
+            ValueKind::DataSubset => "read-data-subset",
         };
         Self {
             kind,
@@ -252,6 +253,7 @@ fn a_repository(agent: &mut Agent, name: String) {
             maintenance: Maintenance::default(),
             group_by: GroupBy::default(),
             hooks: Hooks::default(),
+            schedules: Default::default(),
         },
     );
 }

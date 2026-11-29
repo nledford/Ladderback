@@ -185,6 +185,7 @@ fn config_recording(
         maintenance: Default::default(),
         group_by: Default::default(),
         hooks: Default::default(),
+        schedules: Default::default(),
     };
     AgentConfig::new(
         Default::default(),
@@ -1047,6 +1048,7 @@ async fn configured_twice(agent: &mut super::Agent, name: String, other: String)
         maintenance: Default::default(),
         group_by: Default::default(),
         hooks: Default::default(),
+        schedules: Default::default(),
     };
     let config = AgentConfig::new(
         Default::default(),
@@ -1122,7 +1124,7 @@ async fn job_of(agent: &super::Agent, kind: &str, name: &str) -> Job {
         }),
         "check" => Job::Check(CheckJob {
             repository,
-            read_data: false,
+            read: domain::planning::DataRead::Structure,
         }),
         "prune" => Job::Prune(PruneJob {
             repository,

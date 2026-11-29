@@ -801,6 +801,7 @@ mod tests {
             maintenance: super::super::Maintenance::None,
             group_by: super::super::GroupBy::default(),
             hooks: super::super::Hooks::default(),
+            schedules: Default::default(),
         };
         assert_eq!(entry.location_count(), 1);
         assert!(!entry.has_several_locations());
@@ -1025,6 +1026,7 @@ mod tests {
             maintenance: super::super::Maintenance::None,
             group_by: super::super::GroupBy::default(),
             hooks: super::super::Hooks::default(),
+            schedules: Default::default(),
         }
     }
 

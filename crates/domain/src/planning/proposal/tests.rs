@@ -47,6 +47,7 @@ fn config_over(repositories: &[&str], plans: &[&str]) -> AgentConfig {
         maintenance: Maintenance::None,
         group_by: GroupBy::default(),
         hooks: Hooks::default(),
+        schedules: Default::default(),
     };
     AgentConfig::new(
         Default::default(),

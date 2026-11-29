@@ -1043,6 +1043,7 @@ mod tests {
             maintenance: Maintenance::None,
             group_by: GroupBy::default(),
             hooks: Hooks::default(),
+            schedules: Default::default(),
         };
         let alias = RepositoryAlias::parse("nas").expect("an alias");
         resolve
@@ -1152,6 +1153,7 @@ mod tests {
                 maintenance: Maintenance::None,
                 group_by: GroupBy::default(),
                 hooks: Hooks::default(),
+                schedules: Default::default(),
             },
         };
         let probed = Arc::new(Mutex::new(Vec::new()));
@@ -1364,6 +1366,7 @@ mod tests {
                 maintenance: Maintenance::None,
                 group_by: GroupBy::default(),
                 hooks: Hooks::default(),
+                schedules: Default::default(),
             },
         };
         let mut tested = choose.test_each(op(), &saved).boxed();

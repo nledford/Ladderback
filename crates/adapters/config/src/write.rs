@@ -12,17 +12,17 @@ use app::ports::{ConfigError, Problem};
 use domain::access::permissions::{Permission, Permissions};
 use domain::notifications::{Auth, Channel, Notifications, Rule};
 use domain::planning::{
-    AgentConfig, AgentSettings, Cadence, GlobFile, GroupBy, HookEntry, Hooks, KeepCount,
+    AgentConfig, AgentSettings, Cadence, DataRead, GlobFile, GroupBy, HookEntry, Hooks, KeepCount,
     KeepWithin, Location, LocationRule, Maintenance, NameFilter, NetworkName, Overlap, Plan,
-    RepositoryConfig, RetentionPolicy, RetryPolicy, Schedule, ServeSettings, UpdateCheck,
-    format_duration,
+    RepositoryConfig, RetentionPolicy, RetryPolicy, Schedule, ScheduledCheck, ServeSettings,
+    UpdateCheck, format_duration,
 };
 use domain::secrets::{FileRead, SecretRef};
 
 use crate::tables::{
-    AgentTable, AlternativeTable, ChannelTable, FileTable, HookEntryTable, HookValue, HooksTable,
-    LocationTable, NotificationsTable, PlanTable, Repositories, RepositoryTable, RetentionTable,
-    RetryTable, RuleTable, ScheduleTable, ServeTable, WithoutTokenTable,
+    AgentTable, AlternativeTable, ChannelTable, CheckTable, FileTable, HookEntryTable, HookValue,
+    HooksTable, LocationTable, NotificationsTable, PlanTable, Repositories, RepositoryTable,
+    RetentionTable, RetryTable, RuleTable, ScheduleTable, ServeTable, WithoutTokenTable,
 };
 
 /// `value` unless it is empty, which isn't written.
@@ -36,9 +36,9 @@ fn glob_files(files: &[GlobFile]) -> Option<Vec<String>> {
 }
 
 /// The text of `tables`: `schema`, then `[agent]`, `[serve]` and `[hooks]`,
-/// a table for each repository with a `[[…locations]]` table for each further
-/// location, a table for each plan with its `[plans.retention]`, and
-/// a table for each notification channel and rule.
+/// a table for each repository with its `[…check]` and a `[[…locations]]`
+/// table for each further location, a table for each plan with its
+/// `[plans.retention]`, and a table for each notification channel and rule.
 /// `Err` holds what `toml` said when it couldn't write a value.
 pub(crate) fn text(tables: &FileTable) -> Result<String, String> {
     let toml::Value::Table(root) = inline_value(tables)? else {
@@ -58,7 +58,7 @@ pub(crate) fn text(tables: &FileTable) -> Result<String, String> {
                             &format!("repositories.{alias}"),
                             false,
                             table,
-                            &["locations"],
+                            &["check", "locations"],
                         )?;
                     }
                 }
@@ -416,6 +416,7 @@ fn repository_table(repository: &RepositoryConfig) -> Result<RepositoryTable, &'
                 .map(location_table)
                 .collect()
         }),
+        check: repository.schedules.check.as_ref().map(check_table),
         ..RepositoryTable::default()
     };
     match &settings.password {
@@ -434,6 +435,12 @@ fn repository_table(repository: &RepositoryConfig) -> Result<RepositoryTable, &'
         SecretRef::Env(name) => table.password_env = Some(name.clone()),
     }
     Ok(table)
+}
+
+/// `[repositories.<alias>.check]` (decision 184): `read-data-subset` left
+/// out for a check of the structure only, which is what it says.
+fn check_table(check: &ScheduledCheck) -> CheckTable {
+    todo!()
 }
 
 /// A location after the first, as its `[[repositories.<alias>.locations]]`

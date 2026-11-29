@@ -107,7 +107,7 @@ fn prepared(queue: &MaintenanceQueue) -> (PreparedMaintenance, Place) {
             id: None,
             entry: None,
         },
-        read_data: false,
+        read: domain::planning::DataRead::Structure,
     });
     let prepared = PreparedMaintenance {
         operation,

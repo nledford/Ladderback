@@ -41,7 +41,8 @@ use std::time::Duration;
 
 use app::ports::{
     EngineResult, HistoryPage, HistoryQuery, OperationDetail, OperationStore, Owing, PendingRetry,
-    PlannedRun, Recovered, ReleaseCheck, ScheduleStore, Start, StoreError, maintained_repository,
+    PlannedMaintenance, PlannedRun, Recovered, ReleaseCheck, ScheduleStore, Start, StoreError,
+    maintained_repository,
 };
 use async_trait::async_trait;
 use domain::execution::locations::LocationsRecord;
@@ -51,6 +52,7 @@ use domain::execution::retry::RetryScheduled;
 use domain::execution::{
     FailureReason, MAX_STORED_WARNINGS, Operation, OperationStatus, Trigger, warning_kinds,
 };
+use domain::planning::ScheduledMaintenance;
 use domain::{OperationId, PlanId, RepositoryAlias, RepositoryId, Timestamp};
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
@@ -926,5 +928,21 @@ impl ScheduleStore for SqliteStore {
             .await
             .map_err(unavailable)?;
         Ok(())
+    }
+
+    async fn planned_maintenance(&self) -> Result<Vec<PlannedMaintenance>, StoreError> {
+        todo!()
+    }
+
+    async fn plan_maintenance(&self, run: &PlannedMaintenance) -> Result<(), StoreError> {
+        todo!()
+    }
+
+    async fn unplan_maintenance(
+        &self,
+        repository: &RepositoryAlias,
+        kind: ScheduledMaintenance,
+    ) -> Result<(), StoreError> {
+        todo!()
     }
 }

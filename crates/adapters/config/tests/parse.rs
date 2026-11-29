@@ -8,10 +8,10 @@ use std::assert_matches;
 use app::ports::{CadenceProblem, ConfigError, PasswordProblem, Position, Problem};
 use config_adapter::{MigrationError, Schemas};
 use domain::planning::{
-    AgentSettings, Cadence, Concurrency, CronExpression, GroupBy, HookEntry, Hooks, Hostname,
-    Interval, KeepCount, KeepWithin, Locale, Maintenance, Nice, OnFailure, Overlap, Plan,
-    RetentionPolicy, RetryPolicy, Schedule, ScheduleZone, ServeSettings, Source, SourceFilter,
-    ValueKind, Violation,
+    AgentSettings, Cadence, Concurrency, CronExpression, DataRead, GroupBy, HookEntry, Hooks,
+    Hostname, Interval, KeepCount, KeepWithin, Locale, Maintenance, Nice, OnFailure, Overlap, Plan,
+    RetentionPolicy, RetryPolicy, Schedule, ScheduleZone, ScheduledCheck, ServeSettings, Source,
+    SourceFilter, ValueKind, Violation,
 };
 use domain::secrets::{
     CommandLine, FileRead, KeyringEntry, MAX_LOCATION_BYTES, MAX_OPTION_VALUE_BYTES, MAX_OPTIONS,
@@ -349,6 +349,108 @@ fn a_repository_says_who_maintains_it_and_how_snapshots_are_grouped() {
             tags: true
         }
     );
+}
+
+/// The `nas` repository with a `[repositories.nas.check]` table of `lines`
+/// (decision 184).
+fn checked(lines: &str) -> String {
+    format!(
+        "{}\n[repositories.nas.check]\n{lines}",
+        repository_with("password-env = \"X\"\n")
+    )
+}
+
+fn check_of(lines: &str) -> Option<ScheduledCheck> {
+    let parsed = parsed(&checked(lines)).expect("the file is valid");
+    parsed.config.repositories()[&alias("nas")]
+        .schedules
+        .check
+        .clone()
+}
+
+fn subset(text: &str) -> DataRead {
+    DataRead::parse_subset(text).unwrap_or_else(|error| panic!("{text}: {error:?}"))
+}
+
+#[test]
+fn a_check_table_says_when_the_check_runs_and_reads_the_structure_without_a_subset() {
+    assert_eq!(
+        check_of("schedule = { cron = \"0 3 * * 0\" }\n"),
+        Some(ScheduledCheck {
+            schedule: Schedule::new(CronExpression::parse("0 3 * * 0").expect("a cron")),
+            read: DataRead::Structure,
+        })
+    );
+    assert_eq!(
+        check_of(
+            "schedule = { every = \"6h\", timezone = \"europe/BERLIN\", jitter = \"90s\", \
+             catch-up = false, on-ac-power = true }\n"
+        ),
+        Some(ScheduledCheck {
+            schedule: Schedule::new(Cadence::Every(
+                Interval::new(SignedDuration::from_hours(6)).expect("an interval")
+            ))
+            .with_zone(zone("Europe/Berlin"))
+            .with_jitter(SignedDuration::from_secs(90))
+            .expect("a jitter")
+            .with_catch_up(false)
+            .with_on_ac_power(true),
+            read: DataRead::Structure,
+        })
+    );
+}
+
+#[test]
+fn a_check_reads_all_or_a_share_of_the_data() {
+    for (text, read) in [
+        ("all", DataRead::All),
+        ("5%", subset("5%")),
+        ("12.5%", subset("12.5%")),
+        ("0.01%", subset("0.01%")),
+        ("100%", subset("100%")),
+    ] {
+        let check = check_of(&format!(
+            "schedule = {{ cron = \"@weekly\" }}\nread-data-subset = \"{text}\"\n"
+        ))
+        .expect("a check");
+        assert_eq!(check.read, read, "{text}");
+        assert_ne!(check.read, DataRead::Structure, "{text}");
+    }
+}
+
+#[test]
+fn a_check_table_is_written_back_as_it_was_read() {
+    let file = std::path::Path::new(FILE);
+    for (lines, written) in [
+        (
+            "schedule = { cron = \"0 3 * * 0\" }\n",
+            "\n[repositories.nas.check]\nschedule = { cron = \"0 3 * * 0\" }\n",
+        ),
+        (
+            "schedule = { every = \"1h\" }\nread-data-subset = \"12.50%\"\n",
+            "\n[repositories.nas.check]\nschedule = { every = \"1h\" }\nread-data-subset = \"12.5%\"\n",
+        ),
+    ] {
+        let config = parsed(&checked(lines)).expect("valid").config;
+        let text = config_adapter::render(file, &config).expect("written");
+        assert!(text.ends_with(written), "{lines}: {text}");
+        assert_eq!(
+            parsed(&text).expect("what was written is valid").config,
+            config
+        );
+    }
+}
+
+#[test]
+fn a_check_table_without_a_schedule_is_refused_at_the_missing_key() {
+    let text = checked("read-data-subset = \"5%\"\n");
+    let error = invalid(parsed(&text));
+    assert_eq!(error.problem, Problem::MissingKey);
+    assert_eq!(
+        error.key.as_deref(),
+        Some("repositories.nas.check.schedule")
+    );
+    assert_eq!(error.file, FILE);
 }
 
 #[test]
@@ -763,6 +865,31 @@ fn a_value_the_model_refuses_is_reported_with_its_key_and_its_place() {
             "repositories.nas.group-by",
             ValueKind::GroupBy,
             "\"color\"",
+        ),
+        refused(
+            checked("schedule = { cron = \"@weekly\" }\nread-data-subset = \"5.123%\"\n"),
+            "repositories.nas.check.read-data-subset",
+            ValueKind::DataSubset,
+            "\"5.123%\"",
+        ),
+        refused(
+            checked("schedule = { cron = \"@weekly\" }\nread-data-subset = \"0/7\"\n"),
+            "repositories.nas.check.read-data-subset",
+            ValueKind::DataSubset,
+            "\"0/7\"",
+        ),
+        // A valid part, which a schedule would read the same on every run.
+        refused(
+            checked("schedule = { cron = \"@weekly\" }\nread-data-subset = \"2/7\"\n"),
+            "repositories.nas.check.read-data-subset",
+            ValueKind::DataSubset,
+            "\"2/7\"",
+        ),
+        refused(
+            checked("schedule = { cron = \"every day\" }\n"),
+            "repositories.nas.check.schedule.cron",
+            ValueKind::Cron,
+            "\"every day\"",
         ),
     ];
     assert_refused_where_written(rows);
@@ -1223,6 +1350,11 @@ fn an_unknown_key_is_reported_with_its_file_and_line() {
             repository_with("password-env = \"X\"\nprune-everything = true\n"),
             "repositories.nas.prune-everything",
             Some("prune-everything"),
+        ),
+        unknown(
+            checked("schedule = { cron = \"@weekly\" }\nread-all = true\n"),
+            "repositories.nas.check.read-all",
+            Some("read-all"),
         ),
         // Not modeled yet: refused rather than silently ignored.
         unknown(

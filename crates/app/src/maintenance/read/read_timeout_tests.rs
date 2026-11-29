@@ -138,6 +138,7 @@ async fn a_read_the_engine_refuses_after_its_identify_is_refused_as_the_engine_r
             maintenance: Maintenance::None,
             group_by: Default::default(),
             hooks: Default::default(),
+            schedules: Default::default(),
         },
     });
     let clock = FakeClock::new(Timestamp::UNIX_EPOCH);

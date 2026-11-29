@@ -45,6 +45,7 @@ fn repository(name: &str) -> RepositoryConfig {
         maintenance: Maintenance::None,
         group_by: Default::default(),
         hooks: Default::default(),
+        schedules: Default::default(),
     }
 }
 

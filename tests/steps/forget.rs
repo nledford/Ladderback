@@ -129,6 +129,7 @@ async fn save_config(agent: &mut Agent, retention: RetentionPolicy) {
             maintenance: Maintenance::Local,
             group_by: GroupBy::default(),
             hooks: Hooks::default(),
+            schedules: Default::default(),
         },
     );
     let config = AgentConfig::new(

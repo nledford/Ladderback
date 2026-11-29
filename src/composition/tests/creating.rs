@@ -440,6 +440,7 @@ async fn offers_listed(
         maintenance: Default::default(),
         group_by: Default::default(),
         hooks: Default::default(),
+        schedules: Default::default(),
     };
     let plan = domain::planning::Plan::new(
         domain::PlanId::parse("demo-home").expect("a plan ID"),
