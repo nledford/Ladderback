@@ -116,15 +116,17 @@ pub(crate) const LIST_WARNING_KINDS: &str = concat!(
 
 /// Ends every running operation as failed (startup recovery, and the
 /// daemon's orderly stop), and nothing else about it but its finish time:
-/// not its start, warnings or target, and returns the ID of each it ended,
-/// in no set order. Parameters: `status`, `error_code`, `error_args`,
+/// not its start, warnings or target, and returns the ID, kind, trigger and
+/// target of each it ended, in no set order, so the run each is owed can be
+/// queued (decision 183). Parameters: `status`, `error_code`, `error_args`,
 /// `error_detail`, `finished_at` (NULL for recovery, which doesn't know when
 /// the daemon stopped), then the status it ends, running. A
 /// running maintenance row stops being one, so the one-maintenance index
 /// stops holding its repository.
 pub(crate) const FAIL_RUNNING: &str = concat!(
     "UPDATE operations SET status = ?, error_code = ?, error_args = ?, error_detail = ?, ",
-    "finished_at = ? WHERE status = ? RETURNING id"
+    "finished_at = ? WHERE status = ? ",
+    "RETURNING id, kind, plan_id, repo_uuid, \"trigger\", token_id, token_label, hub_session"
 );
 
 /// The persistent queue (§5), oldest first: the queued operations by ID,
@@ -431,7 +433,7 @@ pub(crate) mod hub {
     macro_rules! select_agents {
         ($($clause:literal),+ $(,)?) => {
             concat!(
-                "SELECT id, pubkey, hostname, status, status_at, counter, last_seen, zone ",
+                "SELECT id, pubkey, hostname, status, status_at, counter, last_seen, zone, version ",
                 "FROM machines",
                 $($clause),+
             )
@@ -503,24 +505,29 @@ pub(crate) mod hub {
     pub(crate) const ALL_AGENTS: &str = select_agents!(" ORDER BY rowid");
 
     /// Keeps a new agent. Parameters, in order: `id`, `pubkey`, `hostname`,
-    /// `hostname_key`, `status`, `status_at`, `counter`, `last_seen`, `zone`.
+    /// `hostname_key`, `status`, `status_at`, `counter`, `last_seen`, `zone`,
+    /// `version`.
     pub(crate) const INSERT_AGENT: &str = concat!(
         "INSERT INTO machines (id, pubkey, hostname, hostname_key, status, status_at, counter, ",
-        "last_seen, zone) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        "last_seen, zone, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     );
 
     /// Writes an agent's record over the one kept under its ID, every
     /// column but the ID. Parameters, in order: `pubkey`, `hostname`,
     /// `hostname_key`, `status`, `status_at`, `counter`, `last_seen`,
-    /// `zone`, `id`.
+    /// `zone`, `version`, `id`.
     pub(crate) const UPDATE_AGENT: &str = concat!(
         "UPDATE machines SET pubkey = ?, hostname = ?, hostname_key = ?, status = ?, ",
-        "status_at = ?, counter = ?, last_seen = ?, zone = ? WHERE id = ?"
+        "status_at = ?, counter = ?, last_seen = ?, zone = ?, version = ? WHERE id = ?"
     );
 
     /// Keeps the machine zone an agent reported, NULL for none, over the
     /// one it held. Parameters: the zone, the agent ID.
     pub(crate) const RECORD_ZONE: &str = "UPDATE machines SET zone = ? WHERE id = ?";
+
+    /// Keeps the version of Ladderback an agent's `Hello` named, NULL for
+    /// none, over the one it held. Parameters: the version, the agent ID.
+    pub(crate) const RECORD_VERSION: &str = "UPDATE machines SET version = ? WHERE id = ?";
 
     /// Keeps when the hub last heard from an agent: when its live
     /// connection ended (decision 159). Parameters: the time in

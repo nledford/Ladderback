@@ -1948,6 +1948,12 @@ ui-maintenance-body = Each of these shows what it would do first. Nothing change
 # What the maintenance section says instead, with no buttons but the one that turns maintenance from this machine on, of a repository this machine does not maintain: its entry asks for maintenance by the hub or by nothing.
 ui-maintenance-elsewhere = This { -machine } does not maintain this repository, so it cannot forget, prune or check it, or adopt history into its plans.
 
+# A warning on a repository's page while its entry leaves its maintenance to Ladderback, from this machine or by the hub (invariant I5, technical design §7.3). forget, prune, rewrite and repair are the names of restic's and rustic's commands. rustic ignores restic's locks and Ladderback can't stop either program, so only one place, Ladderback, may maintain the repository. A Ladderback prune keeps the data it frees for a while, in case a backup still running needs it; a restic prune deletes it at once. A restic check changes nothing, but it reports that kept data and suggests a restic prune.
+ui-maintenance-restic = Leave this { -repository }'s maintenance to { -brand-name }: don't run { "forget" }, { "prune" }, { "rewrite" } or { "repair" } on it with { "restic" } or the { "rustic" } command line. Only one place may maintain a { -repository }, and { -brand-name } can't stop them. A { "restic prune" } deletes at once data that { -brand-name } keeps for a while in case a backup still needs it, which can break { -snapshot(form: "other") }. A { "restic check" } is safe, but don't run the prune it suggests.
+
+# Information on a repository's page while its entry asks nobody here to maintain it, so Ladderback may maintain it from another machine, or something outside Ladderback, such as a cron job, may: nothing here can tell which. It says what ui-maintenance-restic says, for the first case.
+ui-maintenance-restic-elsewhere = If { -brand-name } maintains this { -repository } from another { -machine }, don't run { "forget" }, { "prune" }, { "rewrite" } or { "repair" } on it with { "restic" } or the { "rustic" } command line. Only one place may maintain a { -repository }, and a { "restic prune" } deletes at once data that { -brand-name } keeps for a while in case a backup still needs it, which can break { -snapshot(form: "other") }.
+
 # A warning above the maintenance section's buttons when this paired machine holds no lease on the repository from its hub, so the hub has it maintain nothing (technical design §7.3). It goes once the hub grants a lease.
 # $since (instant): since when maintenance is paused, read in the viewer's zone.
 ui-maintenance-paused = Maintenance from this { -machine } has been paused since { DATETIME($since, dateStyle: "medium") }, because it holds no lease on this repository from its { -hub }. It starts again once the { -hub } grants one.
@@ -4099,12 +4105,13 @@ ui-machine-card-failed = The last run of { $plan } failed.
 # $due (string): when the run was planned for, as ui-instant or ui-dashboard-time-elsewhere writes it.
 ui-machine-card-due = { $plan } was due { $due } and hasn't run.
 
-# The terms of a card's facts: when its last backup ended, when it runs next, and how many plans it has.
-ui-machine-card-last-backup = Last backup
+# The terms of a card's facts: when its last good backup ended, when its last run ended where that run didn't succeed, when it runs next, and how many plans it has.
+ui-machine-card-last-backup = Last good backup
+ui-machine-card-last-run = Last run
 ui-machine-card-next-run = Next run
 ui-machine-card-plans = Plans
 
-# A card's last backup when none of its plans has run.
+# A card's last good backup when none of its plans has backed up yet.
 ui-machine-card-no-backup = None yet
 
 # A card's next run when the earliest of its plans' fell due and hasn't run.
@@ -4117,6 +4124,24 @@ ui-machine-card-plan-count = { $count }
 
 # A card's plans before its machine reported them.
 ui-machine-card-plans-unreported = Not reported yet
+
+# The term of a card's version of Ladderback: the version its machine runs, as its latest Hello gave it (#1707).
+ui-machine-card-version = Version
+
+# A card's version when it is the hub's own release, or doesn't read as a release number.
+# $version (string): the version as the machine wrote it, such as 0.6.0, or 0.6.0+3f937cf between releases.
+ui-machine-card-version-shown = { $version }
+
+# A card's version when it is older than the hub's own. The words after the version are a quiet note.
+# $version (string): the version as the machine wrote it, such as 0.6.0.
+ui-machine-card-version-older = { $version } Older than the { -hub }.
+
+# A card's version when it is newer than the hub's own, so the hub is the one to upgrade. The words after the version are a quiet note.
+# $version (string): the version as the machine wrote it, such as 0.8.0.
+ui-machine-card-version-newer = { $version } Newer than the { -hub }.
+
+# A card's version before its machine gave one.
+ui-machine-card-version-unreported = Not reported yet
 
 # The link on a card to its machine's page.
 # $hostname (string): the machine's name.

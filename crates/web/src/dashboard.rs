@@ -9,8 +9,9 @@
 //! while it is paused and shows the copy; resuming drops it.
 
 use api::{
-    HubMachineDto, IanaZone, MachineDto, MachineOperationDto, MachineOutcomeDto, MachinePlanDto,
-    MachinePlanRunDto, MachinePlansDto, MachineProgressDto, MsgArg, StatusDto, UiEvent,
+    AgainstHubDto, HubMachineDto, IanaZone, MachineDto, MachineOperationDto, MachineOutcomeDto,
+    MachinePlanDto, MachinePlanRunDto, MachinePlansDto, MachineProgressDto, MachineVersionDto,
+    MsgArg, StatusDto, UiEvent,
 };
 use l10n::{MessageId, msg};
 use leptos::prelude::*;
@@ -385,9 +386,12 @@ pub(crate) enum NextRun {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CardFacts {
     pub(crate) status: CardStatus,
-    /// When the latest run that ended, ended, or a plan's last success
-    /// while its last run waits or runs.
-    pub(crate) last_backup: Option<String>,
+    /// When its last good backup ended: the latest of its plans' last
+    /// successes and last runs that succeeded (#1726).
+    pub(crate) last_good: Option<String>,
+    /// When the latest run that ended did, where it didn't succeed and so
+    /// isn't the last good backup: the failure beside it.
+    pub(crate) last_run: Option<String>,
     pub(crate) next_run: NextRun,
     /// How many plans it has, those it left out among them; none before it
     /// reported them.
@@ -406,9 +410,37 @@ fn ended(status: &str) -> bool {
     !matches!(status, "queued" | "running")
 }
 
-/// What the card of `machine` tells at `now_ms`: its status, when its
-/// latest run that ended did, a plan's last success standing in for its
-/// last run while that waits or runs (#1693), its earliest next run, how
+/// Whether a run in `status` backed up: it succeeded, with warnings or not.
+fn good(status: &str) -> bool {
+    matches!(status, "succeeded" | "succeeded-with-warnings")
+}
+
+/// The last good backup of a machine with `listed` plans, the latest of
+/// their last successes, each a plan's good last run where it reports none,
+/// as a 0.6.0 machine doesn't; a later run that succeeded, such as an
+/// adopt, backed nothing up. And its `last` run that ended where that
+/// didn't succeed (#1726).
+fn backups<'a>(
+    listed: &'a [MachinePlanDto],
+    last: Option<(&'a str, &'a str)>,
+) -> (Option<&'a str>, Option<&'a str>) {
+    let last_good = listed
+        .iter()
+        .filter_map(|plan| {
+            let run = plan.last_run.as_ref().filter(|run| good(&run.status));
+            plan.last_success
+                .as_deref()
+                .or(run.map(|run| run.at.as_str()))
+        })
+        .max_by_key(|at| millis(at));
+    let last_run = last.filter(|(_, status)| !good(status)).map(|(at, _)| at);
+    (last_good, last_run)
+}
+
+/// What the card of `machine` tells at `now_ms`: its status, from its
+/// latest run that ended, a plan's last success standing in for its last
+/// run while that waits or runs (#1693), its last good backup and the run
+/// after it that didn't succeed (#1726), its earliest next run, how
 /// many plans it has, and why it needs attention, the first reason that
 /// holds (decision 175): offline past a planned run, a plan's last run
 /// failed, or a planned run past due while nothing runs. A run counts as
@@ -430,6 +462,7 @@ pub(crate) fn card_facts(machine: &HubMachineDto, now_ms: i64) -> CardFacts {
             _ => plan.last_success.as_deref().map(|at| (at, "succeeded")),
         })
         .max_by_key(|(at, _)| millis(at));
+    let (last_good, last_run) = backups(listed, last);
     let next = listed
         .iter()
         .filter_map(|plan| {
@@ -471,7 +504,8 @@ pub(crate) fn card_facts(machine: &HubMachineDto, now_ms: i64) -> CardFacts {
     };
     CardFacts {
         status,
-        last_backup: last.map(|(at, _)| at.to_owned()),
+        last_good: last_good.map(str::to_owned),
+        last_run: last_run.map(str::to_owned),
         next_run,
         plans: machine.plans.as_ref().map(|plans| {
             u64::try_from(plans.plans.len())
@@ -479,6 +513,26 @@ pub(crate) fn card_facts(machine: &HubMachineDto, now_ms: i64) -> CardFacts {
                 .saturating_add(plans.left_out)
         }),
         attention,
+    }
+}
+
+/// What a card says of its machine's version (#1707): as the machine
+/// wrote it, with a quiet note after it when it is older or newer than the
+/// hub's own; that it hasn't given one yet.
+pub(crate) fn version_words(version: Option<&MachineVersionDto>) -> Words {
+    let Some(version) = version else {
+        return Words {
+            id: msg::UI_MACHINE_CARD_VERSION_UNREPORTED,
+            args: Vec::new(),
+        };
+    };
+    Words {
+        id: match version.against_hub {
+            None => msg::UI_MACHINE_CARD_VERSION_SHOWN,
+            Some(AgainstHubDto::Older) => msg::UI_MACHINE_CARD_VERSION_OLDER,
+            Some(AgainstHubDto::Newer) => msg::UI_MACHINE_CARD_VERSION_NEWER,
+        },
+        args: vec![("version", MsgArg::Text(version.version.clone()))],
     }
 }
 
@@ -569,15 +623,17 @@ fn own_outcome(status: &str) -> Option<MachineOutcomeDto> {
 
 /// The hub's own machine as a card shows one (decision 175): who
 /// `identity` says it is, online, since the page reads it from the hub
-/// itself; its plans from its `status` once read, each one's last run when
-/// it ended, or else started or was queued, and its last success, as a
-/// paired machine reports them; its latest `operations` that started,
-/// newest first, and the progress of the one that runs. None without a
-/// machine ID or a hostname.
+/// itself; its `version`, the hub's own build as the footer shows it, with
+/// no note, since it is the hub's; its plans from its `status` once read,
+/// each one's last run when it ended, or else started or was queued, and
+/// its last success, as a paired machine reports them; its latest
+/// `operations` that started, newest first, and the progress of the one
+/// that runs. None without a machine ID or a hostname.
 pub(crate) fn own_machine(
     identity: &MachineDto,
     status: Option<&StatusDto>,
     operations: &OperationsState,
+    version: Option<&str>,
 ) -> Option<HubMachineDto> {
     let machine_id = identity.machine_id.clone()?;
     let hostname = identity.hostname.clone()?;
@@ -644,6 +700,10 @@ pub(crate) fn own_machine(
         last_seen: String::new(),
         online: true,
         zone: identity.zone.clone(),
+        version: version.map(|version| MachineVersionDto {
+            version: version.to_owned(),
+            against_hub: None,
+        }),
         reports_dropped: 0,
         operations: listed,
         plans,
@@ -653,10 +713,10 @@ pub(crate) fn own_machine(
 }
 
 /// Each of the hub's own operations and its status, as its plans' status
-/// was last read for (decision 175). The card's status and last backup
-/// come from that status, so the page reads it on opening, and again each
-/// time an operation comes or its status changes; progress changes
-/// neither.
+/// was last read for (decision 175). The card's status and last good
+/// backup come from that status, so the page reads it on opening, and
+/// again each time an operation comes or its status changes; progress
+/// changes neither.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct OwnStory(Option<Vec<(String, String)>>);
 

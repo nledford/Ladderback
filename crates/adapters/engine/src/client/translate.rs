@@ -334,6 +334,7 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 | ErrorCode::Superseded
                 | ErrorCode::PlanRemoved
                 | ErrorCode::PlanMoved
+                | ErrorCode::OwedRunMissed
                 | ErrorCode::ConfigUnusable
                 | ErrorCode::NoLocationUsable
                 | ErrorCode::NoLocationRuleHolds
@@ -743,6 +744,7 @@ mod tests {
             ErrorCode::Superseded,
             ErrorCode::PlanRemoved,
             ErrorCode::PlanMoved,
+            ErrorCode::OwedRunMissed,
             ErrorCode::ConfigUnusable,
             ErrorCode::Unknown,
         ] {
@@ -881,6 +883,7 @@ mod tests {
             ErrorCode::Superseded,
             ErrorCode::PlanRemoved,
             ErrorCode::PlanMoved,
+            ErrorCode::OwedRunMissed,
             ErrorCode::ConfigUnusable,
             ErrorCode::Unknown,
         ] {

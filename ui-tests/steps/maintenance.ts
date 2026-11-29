@@ -360,6 +360,17 @@ Given("the repository {string} has no maintenance setting", async function (this
   await writeFile(file, config.replace(setting, ""));
 });
 
+// A repository whose entry asks the hub to maintain it (§7.3): this machine
+// doesn't, and the hub will once it maintains repositories itself.
+Given("the repository {string} is left to the hub to maintain", async function (this: BrowserWorld, alias: string) {
+  assert.equal(alias, ALIAS, `only the repository ${ALIAS} is served`);
+  const file = configPath(this);
+  const config = await readFile(file, "utf8");
+  const setting = /^maintenance = .*$/m;
+  assert.match(config, setting, "the config sets no maintenance to replace");
+  await writeFile(file, config.replace(setting, 'maintenance = "hub"'));
+});
+
 /** Presses Tab until the button the locator finds, once, has focus. The
  *  page reads the history it lists from the daemon, so a button made from it
  *  is not there when the presses would begin: they begin when it is. */

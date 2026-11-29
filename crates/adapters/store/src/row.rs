@@ -20,7 +20,7 @@ use domain::access::{KeptSession, PasswordFingerprint, SessionDigest, SessionLen
 use domain::execution::locations::LocationsRecord;
 use domain::execution::logged_entry::{LoggedEntry, RestoredTo};
 use domain::execution::retry::RetryScheduled;
-use domain::execution::{OperationStatus, Target, Trigger, Warning, WarningKind};
+use domain::execution::{OperationKind, OperationStatus, Target, Trigger, Warning, WarningKind};
 use domain::maintenance::{RepositoryStats, StatsReading};
 use domain::planning::{
     ConfigRevision, ProposalId, ProposalStatus, Proposer, Rationale, RejectReason,
@@ -456,6 +456,41 @@ pub(crate) fn operation_id(row: &SqliteRow) -> Result<OperationId, StoreError> {
     let id_text = reader.required_text("id")?;
     reader.scope = format!("operation {}", shown(&id_text));
     reader.operation_id(&id_text)
+}
+
+/// What a running operation an orderly stop or recovery ended was, as far
+/// as the run it may be owed needs it (decision 183).
+pub(crate) struct Ended {
+    pub(crate) id: OperationId,
+    pub(crate) kind: OperationKind,
+    pub(crate) trigger: Trigger,
+    pub(crate) target: Target,
+}
+
+/// The row of an operation an orderly stop or recovery ended, as
+/// `FAIL_RUNNING` returns it.
+pub(crate) fn ended(row: &SqliteRow) -> Result<Ended, StoreError> {
+    let mut reader = Reader {
+        row,
+        scope: "an operation".to_owned(),
+    };
+    let id_text = reader.required_text("id")?;
+    reader.scope = format!("operation {}", shown(&id_text));
+    let id = reader.operation_id(&id_text)?;
+    let kind = reader.required_text("kind")?;
+    let kind = codec::kind_from_text(&kind)
+        .ok_or_else(|| reader.corrupt("kind", format!("{} is not a kind", shown(&kind))))?;
+    let trigger = reader.trigger()?;
+    let target = Target {
+        plan: reader.id_of("plan_id", "plan ID", PlanId::parse)?,
+        repository: reader.id_of("repo_uuid", "repository ID", RepositoryId::parse)?,
+    };
+    Ok(Ended {
+        id,
+        kind,
+        trigger,
+        target,
+    })
 }
 
 /// An operation's row, as history lists it.

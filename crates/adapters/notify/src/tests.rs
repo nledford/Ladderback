@@ -318,6 +318,7 @@ fn each_event_has_a_title_that_says_what_happened() {
             "Backup finished with warnings",
             "Backup failed",
             "Backup will be retried",
+            "Backup missed",
             "Forgetting old snapshots failed",
             "Prune failed",
             "Check failed",

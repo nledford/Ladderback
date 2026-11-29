@@ -319,6 +319,19 @@ fn default_message(localizer: &Localizer, event: &Event) -> String {
                 ],
             )
         }
+        EventKind::BackupMissed => (
+            msg::NOTIFY_BACKUP_MISSED,
+            vec![
+                ("plan", MsgArg::Text(plan)),
+                (
+                    "at",
+                    MsgArg::Timestamp {
+                        utc_ms: event.at.as_millisecond(),
+                        zone: None,
+                    },
+                ),
+            ],
+        ),
         EventKind::ForgetFailed => (
             msg::NOTIFY_FORGET_FAILED,
             vec![
@@ -388,6 +401,7 @@ fn title(localizer: &Localizer, kind: EventKind) -> String {
         EventKind::BackupWarning => msg::NOTIFY_TITLE_BACKUP_WARNING,
         EventKind::BackupFailed => msg::NOTIFY_TITLE_BACKUP_FAILED,
         EventKind::BackupRetrying => msg::NOTIFY_TITLE_BACKUP_RETRYING,
+        EventKind::BackupMissed => msg::NOTIFY_TITLE_BACKUP_MISSED,
         EventKind::ForgetFailed => msg::NOTIFY_TITLE_FORGET_FAILED,
         EventKind::PruneFailed => msg::NOTIFY_TITLE_PRUNE_FAILED,
         EventKind::CheckFailed => msg::NOTIFY_TITLE_CHECK_FAILED,

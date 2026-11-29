@@ -30,6 +30,11 @@ notify-backup-failed = The backup of { $plan } failed ({ $code }).
 # $at (instant): when the retry runs, read in UTC; the zone's name follows it.
 notify-backup-retrying = The backup of { $plan } failed ({ $code }). Retry { $attempt } of { $attempts } runs at { DATETIME($at) } { DATETIME($at, timeZoneName: "short") }.
 
+# A backup the plan's schedule owed didn't run and won't be made up for: the machine was asleep or the agent off at its time on a plan that doesn't make up for missed backups, or a stop or a crash cut it off and it couldn't run again in time.
+# $plan (text): the plan's ID, such as home.
+# $at (instant): when the backup was to run, read in UTC; the zone's name follows it.
+notify-backup-missed = The backup of { $plan } that was to run at { DATETIME($at) } { DATETIME($at, timeZoneName: "short") } was missed, and won't be made up for.
+
 # A forget of old snapshots failed.
 # $repository (text): the repository's alias, such as nas, or the operation's ID when the machine has none for it.
 # $code (text): the failure's code, such as operation-failed, or none when it is unknown.
@@ -84,6 +89,9 @@ notify-title-backup-failed = Backup failed
 
 # The title of a notification that a backup failed and the machine will run it again.
 notify-title-backup-retrying = Backup will be retried
+
+# The title of a notification that a backup the schedule owed was missed.
+notify-title-backup-missed = Backup missed
 
 # The title of a notification that a forget of old snapshots failed.
 notify-title-forget-failed = Forgetting old snapshots failed

@@ -98,6 +98,7 @@ fn each_event_is_named_as_section_11_names_it_and_read_back_by_that_name() {
             "backup.warning",
             "backup.failed",
             "backup.retrying",
+            "backup.missed",
             "forget.failed",
             "prune.failed",
             "check.failed",
@@ -118,7 +119,7 @@ fn a_name_that_is_no_event_is_refused() {
         "",
         "backup",
         "Backup.Failed",
-        "backup.missed",
+        "backup.skipped",
         "backup.failed ",
     ] {
         let refused = EventKind::parse(text).unwrap_err();
@@ -247,6 +248,15 @@ fn a_backup_whose_plan_was_deleted_or_moved_while_it_waited_is_no_event() {
             "{reason:?}"
         );
     }
+}
+
+/// An owed run the queue dropped tells no `backup.failed`: the queue tells
+/// `backup.missed` for it (decision 183).
+#[test]
+fn an_owed_run_that_was_missed_is_no_failure_event() {
+    let mut dropped = operation(OperationKind::Backup, Some("home"));
+    dropped.fail(FailureReason::OwedRunMissed, at()).unwrap();
+    assert_eq!(Event::ended(subject(&dropped), Outcome::Failed, at()), None);
 }
 
 /// A backup that couldn't run once it waited, for a configuration that
@@ -917,6 +927,37 @@ fn paused_maintenance_tells_its_repository_and_since_when_and_no_operation_plan_
     assert_eq!(
         template.render(&event),
         "repo.maintenance_paused photos [] [] 2026-11-12T09:30:00Z"
+    );
+}
+
+/// #415: a missed run tells its plan, its repository and when it was to
+/// run, and no operation: none ran. It pings fail, as a failure does.
+#[test]
+fn a_missed_run_tells_its_plan_and_when_it_was_to_run_and_pings_fail() {
+    let repository = RepositoryAlias::parse("nas").unwrap();
+    let event = Event::missed(plan("home"), Some(repository.clone()), at());
+    assert_eq!(
+        event,
+        Event {
+            kind: EventKind::BackupMissed,
+            operation: None,
+            plan: Some(plan("home")),
+            repository: Some(repository),
+            at: at(),
+            codes: Vec::new(),
+            attempt: None,
+            machine: None,
+        }
+    );
+    assert_eq!(
+        EventKind::parse("backup.missed"),
+        Ok(EventKind::BackupMissed)
+    );
+    assert_eq!(event.kind.ping(), Ping::Fail);
+    let template = Template::parse("{event} {plan} {repository} [{operation}] {time}").unwrap();
+    assert_eq!(
+        template.render(&event),
+        "backup.missed home nas [] 2026-11-12T09:30:00Z"
     );
 }
 

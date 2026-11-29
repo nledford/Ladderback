@@ -187,6 +187,7 @@ impl OperationStore for Broken {
     async fn recover(
         &self,
         _: &domain::execution::FailureReason,
+        _: &app::ports::Owing<'_>,
     ) -> Result<app::ports::Recovered, StoreError> {
         Err(self.0.clone())
     }

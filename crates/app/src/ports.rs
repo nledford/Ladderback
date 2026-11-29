@@ -62,7 +62,7 @@ pub use engine::{
     RestoreSummary, RestoreTarget, RewriteJob, RewriteSummary, RunningJob, SavedEntry,
     SnapshotSummary,
 };
-pub use event_bus::{EVENT_BUFFER, EventBus};
+pub use event_bus::{EVENT_BUFFER, EVENT_REPLAY_BUFFER, EventBus, EventSubscription};
 pub use full_disk_access::FullDiskAccessProbe;
 pub use hooks::{
     HOOK_TIMEOUT, HookContext, HookOutcome, HookOutput, HookPhase, HookRunner, HookSetup,
@@ -77,7 +77,7 @@ pub use notifier::{
 };
 pub use operation_store::{
     DEFAULT_PAGE_SIZE, HistoryPage, HistoryQuery, MAX_PAGE_SIZE, OperationDetail, OperationRecord,
-    OperationStore, PageSize, Recovered, Start, StoreError, maintained_repository,
+    OperationStore, Owing, PageSize, Recovered, Start, StoreError, maintained_repository,
 };
 pub use outbox::{Appended, Ingested, LatestReports, Outbox, OutboxEntry, ReportInbox};
 pub use ownership_registry::{ClaimDecision, OwnershipRegistry};

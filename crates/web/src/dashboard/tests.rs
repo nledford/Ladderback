@@ -9,6 +9,7 @@ fn machine(hostname: &str, last_seen: &str) -> HubMachineDto {
         last_seen: last_seen.to_owned(),
         online: false,
         zone: None,
+        version: None,
         reports_dropped: 0,
         operations: Vec::new(),
         plans: None,
@@ -366,7 +367,8 @@ fn a_card_tells_the_last_backup_the_next_run_and_the_plans() {
         card_facts(&laptop, AT_MS),
         CardFacts {
             status: CardStatus::Last("succeeded-with-warnings".to_owned()),
-            last_backup: Some(at(-20)),
+            last_good: Some(at(-20)),
+            last_run: None,
             next_run: NextRun::At(at(30)),
             plans: Some(5),
             attention: None,
@@ -402,7 +404,8 @@ fn a_running_machine_reads_running_and_one_that_never_ran_reads_never() {
         card_facts(&quiet, AT_MS),
         CardFacts {
             status: CardStatus::Never,
-            last_backup: None,
+            last_good: None,
+            last_run: None,
             next_run: NextRun::NotPlanned,
             plans: None,
             attention: None,
@@ -439,9 +442,10 @@ fn a_machine_whose_newer_operation_ended_while_an_older_one_runs_reads_running()
 }
 
 /// While each plan of a paired machine waits or runs again, its card still
-/// tells its last backup: a plan's last success, as succeeded, where its
-/// last run hasn't ended, the latest of every plan's (#1693). A plan whose
-/// last run ended tells that run, not its older last success.
+/// tells its last good backup: a plan's last success, as succeeded, where
+/// its last run hasn't ended, the latest of every plan's (#1693). A plan
+/// whose last run ended and didn't succeed tells that run beside its older
+/// last success (#1726).
 #[test]
 fn a_card_tells_the_last_success_while_each_plan_waits_or_runs_again() {
     let succeeded = |mut plan: MachinePlanDto, minutes: i64| {
@@ -461,7 +465,8 @@ fn a_card_tells_the_last_success_while_each_plan_waits_or_runs_again() {
         card_facts(&waiting, AT_MS),
         CardFacts {
             status: CardStatus::Last("succeeded".to_owned()),
-            last_backup: Some(at(-30)),
+            last_good: Some(at(-30)),
+            last_run: None,
             next_run: NextRun::At(at(60)),
             plans: Some(3),
             attention: None,
@@ -469,8 +474,8 @@ fn a_card_tells_the_last_success_while_each_plan_waits_or_runs_again() {
     );
     let busy = card_facts(&running(waiting), AT_MS);
     assert_eq!(
-        (busy.status, busy.last_backup),
-        (CardStatus::Running, Some(at(-30)))
+        (busy.status, busy.last_good, busy.last_run),
+        (CardStatus::Running, Some(at(-30)), None)
     );
     let ended = online(with_plans(
         machine("demo-laptop", AT),
@@ -482,8 +487,70 @@ fn a_card_tells_the_last_success_while_each_plan_waits_or_runs_again() {
     ));
     let facts = card_facts(&ended, AT_MS);
     assert_eq!(
-        (facts.status, facts.last_backup),
-        (CardStatus::Last("cancelled".to_owned()), Some(at(-40)))
+        (facts.status, facts.last_good, facts.last_run),
+        (
+            CardStatus::Last("cancelled".to_owned()),
+            Some(at(-100)),
+            Some(at(-40))
+        )
+    );
+}
+
+/// A machine whose plan succeeded on Monday and failed on Wednesday tells
+/// Monday as its last good backup and Wednesday's failure beside it, the
+/// latest good backup of any plan; one that never backed up has no last
+/// good backup but still tells its failure (#1726).
+#[test]
+fn a_card_tells_the_last_good_backup_beside_a_failure_after_it() {
+    const DAY: i64 = 24 * 60;
+    let mut documents = plan("documents", Some(("failed", -60)), Some(30));
+    documents.last_success = Some(at(-60 - 2 * DAY));
+    let photos = plan("photos", Some(("succeeded", -60 - 3 * DAY)), None);
+    let laptop = online(with_plans(
+        machine("demo-laptop", AT),
+        vec![photos, documents],
+        0,
+    ));
+    let facts = card_facts(&laptop, AT_MS);
+    assert_eq!(
+        (facts.status, facts.last_good, facts.last_run),
+        (
+            CardStatus::Last("failed".to_owned()),
+            Some(at(-60 - 2 * DAY)),
+            Some(at(-60))
+        )
+    );
+
+    let first = online(with_plans(
+        machine("demo-desktop", AT),
+        vec![plan("documents", Some(("failed", -5)), None)],
+        0,
+    ));
+    let facts = card_facts(&first, AT_MS);
+    assert_eq!((facts.last_good, facts.last_run), (None, Some(at(-5))));
+
+    let later = online(with_plans(
+        machine("demo-desktop", AT),
+        vec![
+            plan("documents", Some(("failed", -60)), None),
+            plan("photos", Some(("succeeded-with-warnings", -5)), None),
+        ],
+        0,
+    ));
+    let facts = card_facts(&later, AT_MS);
+    assert_eq!(
+        (facts.last_good, facts.last_run),
+        (Some(at(-5)), None),
+        "a failure older than the last good backup isn't the last run"
+    );
+
+    let mut adopted = plan("documents", Some(("succeeded", -5)), None);
+    adopted.last_success = Some(at(-100));
+    let adopted = online(with_plans(machine("demo-laptop", AT), vec![adopted], 0));
+    assert_eq!(
+        card_facts(&adopted, AT_MS).last_good,
+        Some(at(-100)),
+        "a plan's last success, not a later run that succeeded but backed nothing up"
     );
 }
 
@@ -737,13 +804,26 @@ fn the_hubs_own_machine_reads_as_a_paired_one_does() {
     if let Some(row) = operations.rows.get_mut(1) {
         row.progress = Some(reading);
     }
-    let Some(own) = own_machine(&identity(Some("agent-hub")), Some(&status), &operations) else {
+    let Some(own) = own_machine(
+        &identity(Some("agent-hub")),
+        Some(&status),
+        &operations,
+        Some("0.6.0+3f937cf"),
+    ) else {
         panic!("the hub's own machine isn't shown");
     };
     assert_eq!(own.machine_id, "agent-hub");
     assert_eq!(own.hostname, "demo-hub");
     assert!(own.online);
     assert_eq!(own.zone.as_deref(), Some("Europe/Berlin"));
+    assert_eq!(
+        own.version,
+        Some(MachineVersionDto {
+            version: "0.6.0+3f937cf".to_owned(),
+            against_hub: None,
+        }),
+        "the hub's own build, with no note"
+    );
     assert_eq!(own.reports_dropped, 0);
     assert_eq!(
         own.plans,
@@ -782,11 +862,12 @@ fn the_hubs_own_machine_reads_as_a_paired_one_does() {
     // Before its status is read, the hub hasn't told its plans; without a
     // machine ID, it has no card.
     assert_eq!(
-        own_machine(&identity(Some("agent-hub")), None, &operations).and_then(|own| own.plans),
+        own_machine(&identity(Some("agent-hub")), None, &operations, None)
+            .and_then(|own| own.plans),
         None
     );
     assert_eq!(
-        own_machine(&identity(None), Some(&status), &operations),
+        own_machine(&identity(None), Some(&status), &operations, None),
         None
     );
 }
@@ -823,6 +904,7 @@ fn the_hubs_own_plan_tells_its_last_run_and_its_last_success() {
             &identity(Some("agent-hub")),
             Some(&status),
             &OperationsState::default(),
+            None,
         )
         .and_then(|own| own.plans)
         .map(|plans| plans.plans)
@@ -854,7 +936,7 @@ fn the_hubs_own_canceled_operation_reads_canceled() {
         vec![summary_of("op-1", "documents", "cancelled", -10)],
         None,
     );
-    let own = own_machine(&identity(Some("agent-hub")), None, &operations);
+    let own = own_machine(&identity(Some("agent-hub")), None, &operations, None);
     assert_eq!(
         own.map(|own| own.operations),
         Some(vec![MachineOperationDto {
@@ -980,6 +1062,46 @@ fn a_paused_page_stays_ready_once_the_hubs_own_was_read() {
         waiting.shown_state().get_untracked(),
         State::Loading,
         "the pause holds the page as it was: waiting"
+    );
+}
+
+/// A card's version reads as its machine wrote it, with the note "Older
+/// than the hub." or "Newer than the hub." after it when it is, none when
+/// it is the hub's release or doesn't read as one, and "Not reported yet"
+/// before the machine gave one (#1707).
+#[test]
+fn a_cards_version_reads_as_written_with_a_note_when_older_or_newer() {
+    let version = |against_hub| MachineVersionDto {
+        version: "0.6.0+3f937cf".to_owned(),
+        against_hub,
+    };
+    let written = || vec![("version", MsgArg::Text("0.6.0+3f937cf".to_owned()))];
+    for (told, id) in [
+        (None, msg::UI_MACHINE_CARD_VERSION_SHOWN),
+        (
+            Some(AgainstHubDto::Older),
+            msg::UI_MACHINE_CARD_VERSION_OLDER,
+        ),
+        (
+            Some(AgainstHubDto::Newer),
+            msg::UI_MACHINE_CARD_VERSION_NEWER,
+        ),
+    ] {
+        assert_eq!(
+            version_words(Some(&version(told))),
+            Words {
+                id,
+                args: written()
+            },
+            "{told:?}"
+        );
+    }
+    assert_eq!(
+        version_words(None),
+        Words {
+            id: msg::UI_MACHINE_CARD_VERSION_UNREPORTED,
+            args: Vec::new()
+        }
     );
 }
 

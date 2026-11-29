@@ -22,7 +22,8 @@ use jiff::Timestamp;
 
 pub use template::{MAX_TEMPLATE_BYTES, Template};
 
-use crate::execution::{FailureReason, OperationKind, OperationStatus, Target, WarningKind};
+use crate::execution::owed::FailureReport;
+use crate::execution::{OperationKind, OperationStatus, Target, WarningKind};
 use crate::fleet::Hostname;
 use crate::planning::{InvalidValue, ValueKind, Violation, is_relative_program};
 use crate::secrets::SecretRef;
@@ -46,6 +47,11 @@ pub enum EventKind {
     /// A backup failed, and the agent retries it: the scheduler planned
     /// one of the plan's retries (§5, decision 76).
     BackupRetrying,
+    /// A backup the plan's schedule owed didn't run and won't be made up
+    /// for: a planned run the agent found passed, on a plan that doesn't
+    /// catch up, or an owed run a stop or a crash left that the queue
+    /// dropped (#415, decision 183). Told once per run missed.
+    BackupMissed,
     ForgetFailed,
     PruneFailed,
     CheckFailed,
@@ -83,12 +89,13 @@ pub enum Ping {
 
 impl EventKind {
     /// Every event, in the order rules list them.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::BackupStarted,
         Self::BackupSucceeded,
         Self::BackupWarning,
         Self::BackupFailed,
         Self::BackupRetrying,
+        Self::BackupMissed,
         Self::ForgetFailed,
         Self::PruneFailed,
         Self::CheckFailed,
@@ -107,6 +114,7 @@ impl EventKind {
             Self::BackupWarning => "backup.warning",
             Self::BackupFailed => "backup.failed",
             Self::BackupRetrying => "backup.retrying",
+            Self::BackupMissed => "backup.missed",
             Self::ForgetFailed => "forget.failed",
             Self::PruneFailed => "prune.failed",
             Self::CheckFailed => "check.failed",
@@ -130,7 +138,8 @@ impl EventKind {
         match self {
             Self::BackupStarted => Ping::Start,
             Self::BackupSucceeded | Self::BackupWarning | Self::MachineOnline => Ping::Success,
-            Self::BackupFailed
+            Self::BackupMissed
+            | Self::BackupFailed
             | Self::BackupRetrying
             | Self::ForgetFailed
             | Self::PruneFailed
@@ -230,16 +239,15 @@ impl Event {
     /// way to a newer run of its plan, whose newer run tells its own end
     /// (#1245), and one whose plan was deleted, or now backs up to another
     /// repository, while it waited for its keyring, the person's own change
-    /// (#1293).
+    /// (#1293). An owed run the queue dropped tells `backup.missed`
+    /// instead, which the queue makes ([`Self::missed`], decision 183).
     pub fn ended(subject: Subject<'_>, outcome: Outcome, at: Timestamp) -> Option<Self> {
-        if matches!(
-            subject.status,
-            OperationStatus::Failed {
-                reason: FailureReason::Superseded
-                    | FailureReason::PlanRemoved
-                    | FailureReason::PlanMoved
-            }
-        ) {
+        if let OperationStatus::Failed { reason } = subject.status
+            && matches!(
+                reason.report(),
+                FailureReport::Withdrawn | FailureReport::Missed
+            )
+        {
             return None;
         }
         let kind = EventKind::ended(subject.kind, outcome)?;
@@ -279,6 +287,22 @@ impl Event {
                 at,
             )
         })
+    }
+
+    /// The event of the run of `plan`, on the repository `repository` by
+    /// its alias here, that was to run at `at` and was missed (#415,
+    /// decision 183): no operation tells it, as none ran.
+    pub fn missed(plan: PlanId, repository: Option<RepositoryAlias>, at: Timestamp) -> Self {
+        Self {
+            kind: EventKind::BackupMissed,
+            operation: None,
+            plan: Some(plan),
+            repository,
+            at,
+            codes: Vec::new(),
+            attempt: None,
+            machine: None,
+        }
     }
 
     /// The event of a paired machine's maintenance of `repository`, by its

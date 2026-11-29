@@ -15,6 +15,7 @@ use api::{
 use l10n::{Localizer, MessageId, msg};
 
 use crate::components::SummaryItem;
+use crate::components::alert::rules::AlertTone;
 use crate::ws::Phase;
 
 /// A field of the form, in the order the page shows them.
@@ -561,6 +562,24 @@ pub(crate) fn maintainer_note(maintenance: RepositoryMaintenanceDto, paused: boo
         RepositoryMaintenanceDto::Local => msg::UI_REPOSITORY_MAINTAINED_HERE,
         RepositoryMaintenanceDto::Hub => msg::UI_REPOSITORY_MAINTAINED_BY_HUB,
         RepositoryMaintenanceDto::None => msg::UI_REPOSITORY_MAINTAINED_BY_NOBODY,
+    }
+}
+
+/// What a repository's page says to keep restic and the rustic command line
+/// from maintaining it (I5), and in which tone. An entry that asks this
+/// machine or the hub to maintain it leaves it to Ladderback, so the page
+/// warns that they mustn't. One that asks nobody may leave it to Ladderback
+/// on another machine or to something outside Ladderback, such as a cron job,
+/// which nothing here can tell apart, so the page tells, as information, that
+/// they mustn't in the first case.
+pub(crate) fn restic_warning(maintenance: RepositoryMaintenanceDto) -> (MessageId, AlertTone) {
+    match maintenance {
+        RepositoryMaintenanceDto::Local | RepositoryMaintenanceDto::Hub => {
+            (msg::UI_MAINTENANCE_RESTIC, AlertTone::Warning)
+        }
+        RepositoryMaintenanceDto::None => {
+            (msg::UI_MAINTENANCE_RESTIC_ELSEWHERE, AlertTone::Primary)
+        }
     }
 }
 
@@ -1270,6 +1289,27 @@ mod tests {
                 id,
                 "{maintenance:?} {paused}"
             );
+        }
+    }
+
+    #[test]
+    fn a_repository_left_to_ladderback_warns_off_restic_and_one_left_to_nobody_says_when_to_keep_off()
+     {
+        for (maintenance, said) in [
+            (
+                RepositoryMaintenanceDto::Local,
+                (msg::UI_MAINTENANCE_RESTIC, AlertTone::Warning),
+            ),
+            (
+                RepositoryMaintenanceDto::Hub,
+                (msg::UI_MAINTENANCE_RESTIC, AlertTone::Warning),
+            ),
+            (
+                RepositoryMaintenanceDto::None,
+                (msg::UI_MAINTENANCE_RESTIC_ELSEWHERE, AlertTone::Primary),
+            ),
+        ] {
+            assert_eq!(restic_warning(maintenance), said, "{maintenance:?}");
         }
     }
 

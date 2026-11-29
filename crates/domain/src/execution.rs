@@ -7,6 +7,7 @@ pub mod full_disk_access;
 pub mod locations;
 pub mod logged_entry;
 pub mod next_run;
+pub mod owed;
 pub mod plan_tags;
 #[cfg(test)]
 mod properties;
@@ -110,6 +111,7 @@ impl OperationStatus {
                 | Why::Superseded
                 | Why::PlanRemoved
                 | Why::PlanMoved
+                | Why::OwedRunMissed
                 | Why::ConfigUnusable
                 | Why::KeyFilesNotLeftOut
                 | Why::RestoreTargetUnwritable
@@ -222,6 +224,12 @@ pub enum FailureReason {
     /// one the backup was queued for, found once its wait for its keyring
     /// was over, so it didn't run there (decision 135, #1293).
     PlanMoved,
+    /// A backup owed for a scheduled run a stop or a crash cut off
+    /// ([`Trigger::Owed`]) didn't run: the plan's next scheduled run came
+    /// first, or the plan doesn't make up for runs it missed, so it was
+    /// dropped from the queue once the agent started, and reported missed
+    /// (decision 183).
+    OwedRunMissed,
     /// The configuration couldn't be read or used once a queued backup's
     /// wait for its keyring was over, so the backup didn't run (decision
     /// 135, #1293).
@@ -327,6 +335,7 @@ impl FailureReason {
             Self::Superseded => "superseded",
             Self::PlanRemoved => "plan-removed",
             Self::PlanMoved => "plan-moved",
+            Self::OwedRunMissed => "owed-run-missed",
             Self::ConfigUnusable => "config-unusable",
             Self::KeyFilesNotLeftOut => "key-files-not-left-out",
             Self::NoLocationUsable => "no-location-usable",
@@ -633,6 +642,11 @@ pub enum Trigger {
     /// A scheduled run that was missed while the agent was off, started late.
     CatchUp,
     Retry,
+    /// A run owed for one the schedule started, on time, to catch up or as
+    /// a retry, that an orderly stop or a crash cut off: queued in the same
+    /// write that ended the run cut off, and run once the agent serves
+    /// again (decision 183).
+    Owed,
     /// The hub asked for it: the tag of the hub's session that asked, when
     /// the hub named one, never anything secret (I4, decision 176).
     Hub {
@@ -649,10 +663,14 @@ pub enum Trigger {
 
 impl Trigger {
     /// Whether nobody is waiting on the run's answer: the schedule started
-    /// it, late after a wake or as a retry. Only such a run waits for the
-    /// session's keyring service while the daemon starts (§5).
+    /// it, late after a wake, as a retry or as the run a stop owed it. Only
+    /// such a run waits for the session's keyring service while the daemon
+    /// starts (§5).
     pub fn is_unattended(&self) -> bool {
-        matches!(self, Self::Schedule | Self::CatchUp | Self::Retry)
+        matches!(
+            self,
+            Self::Schedule | Self::CatchUp | Self::Retry | Self::Owed
+        )
     }
 }
 

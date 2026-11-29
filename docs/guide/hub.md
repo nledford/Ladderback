@@ -90,7 +90,7 @@ The hub's **Dashboard** is its start page: **Ladderback** at the top of every pa
 - **Needs attention** and why, first, when the machine is offline more than 5 minutes past a planned run, a plan's last run failed, or a planned run is more than 5 minutes past and hasn't run.
 - **Online now**, or **Last connected** and when. A running machine holds one connection to its hub and sends something on it at least every 30 seconds. The hub closes a connection that sent nothing for 90 seconds, so a machine that sleeps, shuts down or loses the network shows when it last connected within 90 seconds. After the hub restarts, each machine shows when it last connected until it connects again.
 - How its latest run came out, or **Running** and the progress of the operation it runs.
-- **Last backup**, **Next run**, and how many **Plans** it has.
+- **Last good backup**, or **None yet** before any plan has backed up (or, for a machine still on 0.6.0, when its latest run didn't succeed); **Last run** too when the latest run failed or was canceled, so a failure never hides when the machine last backed up; **Next run**; and how many **Plans** it has.
 
 **Back up** and the hub's name, on the hub's own card, starts a backup of the plan you choose. **Open** and the machine's name leads to the machine's page, which shows:
 

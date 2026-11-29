@@ -19,6 +19,7 @@ impl OperationStore for Stalled {
     async fn recover(
         &self,
         _reason: &domain::execution::FailureReason,
+        _owing: &crate::ports::Owing<'_>,
     ) -> Result<crate::ports::Recovered, StoreError> {
         futures::future::pending().await
     }
@@ -117,7 +118,10 @@ async fn a_write_the_log_answers_is_not_noted() {
 async fn a_stalled_log_never_answers_a_recovery_either() {
     let answered = tokio::time::timeout(
         std::time::Duration::from_millis(100),
-        Stalled.recover(&domain::execution::FailureReason::DaemonStopped),
+        Stalled.recover(
+            &domain::execution::FailureReason::DaemonStopped,
+            &crate::fakes::owing_at(domain::Timestamp::UNIX_EPOCH),
+        ),
     )
     .await;
     assert!(answered.is_err(), "a stalled log answers nothing");
