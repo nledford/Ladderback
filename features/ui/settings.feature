@@ -148,7 +148,7 @@ Feature: Settings shows its sections as tabs
   Scenario: A token created by keyboard alone, answered once another tab is chosen, shows its dialog over its own tab
     Given a daemon with sign-in on and the admin password "demo-admin-pass"
     And the admin is signed in with "demo-admin-pass"
-    And the daemon answers the next creation of an API token 3 seconds late
+    And the daemon holds its answer to the page's next creation of an API token
     When I open the address "/settings#api-tokens"
     And I skip to the content
     And I press Tab until focus is on the textbox "Label"
@@ -157,6 +157,7 @@ Feature: Settings shows its sections as tabs
     And I press Enter
     And I press Shift+Tab until focus is on the tab "API tokens"
     And I press the down arrow until focus is on the tab "Restart Ladderback"
+    And the daemon answers the creation it held
     Then the dialog "Copy the new API token" opens with focus on the button "Copy the token"
     And the tab "API tokens" is selected and the one Tab stop of its list
     And the tab "API tokens" shows its panel, and every other panel of its list is drawn but hidden
