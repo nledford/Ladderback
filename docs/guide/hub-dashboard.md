@@ -9,7 +9,8 @@ A card is headed by the machine's hostname, and shows:
 - **Needs attention** and why, first, when the machine is offline more than 5 minutes past a planned run, a plan's last run failed, or a planned run is more than 5 minutes past and hasn't run.
 - **Online now**, or **Last connected** and when.
 - How its latest run came out, or **Running** and the progress of the operation it runs.
-- **Last backup**: when its last successful backup ended. While a plan waits to run or runs again, the card goes on showing the last backup that succeeded, once the machine runs 0.7.0 or later.
+- **Last good backup**: when its last successful backup ended, or **None yet** before any plan has backed up. While a plan waits to run or runs again, the card goes on showing the last backup that succeeded, once the machine runs 0.7.0 or later.
+- **Last run** and when, too, when the latest run failed or was canceled, so a failure never hides when the machine last backed up.
 - **Next run**, or **Was due** and when, once that run is past and hasn't happened.
 - How many **Plans** it has, those it left out of its report included.
 - **Version**: the version of Ladderback the machine runs, as it last told the hub, or **Not reported yet** until it connects after the hub is upgraded. A version older than the hub's has **Older than the hub.** after it, and a newer one **Newer than the hub.**: then the hub is the one to upgrade. The hub's own card shows the hub's version.
@@ -46,4 +47,4 @@ When the hub doesn't answer the page, the Dashboard says **The hub didn't answer
 
 ## Known limits
 
-- **A machine still on 0.6.0 says Last backup: None yet while its plan runs again** ([#1693](https://github.com/nledford/Ladderback/issues/1693)): 0.6.0 doesn't tell its hub when a plan last backed up, so the hub knows only the plan's latest run, which hasn't ended then. Upgrade the machine to 0.7.0 and its card keeps its last backup.
+- **A machine still on 0.6.0 says Last good backup: None yet while its plan runs again, or after its latest run failed** ([#1693](https://github.com/nledford/Ladderback/issues/1693)): 0.6.0 doesn't tell its hub when a plan last backed up, so the hub knows only the plan's latest run. Upgrade the machine to 0.7.0 and its card keeps its last good backup.
