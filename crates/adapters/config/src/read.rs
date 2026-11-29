@@ -18,7 +18,8 @@ use domain::planning::{
     MAX_DRY_RUN_FOLDERS, MAX_LOCATIONS, MAX_NETWORK_NAMES, MAX_RULE_ALTERNATIVES, Maintenance,
     MaintenanceSchedules, NameFilter, NetworkKind, NetworkName, Nice, OnFailure, Overlap, Plan,
     RepositoryConfig, RepositoryField, RepositorySettings, RestoreFolder, RetentionPolicy,
-    RetryPolicy, Schedule, ScheduledCheck, ServeSettings, Source, SourceFilter, UpdateCheck,
+    RetryPolicy, Schedule, ScheduledCheck, ScheduledPrune, ServeSettings, Source, SourceFilter,
+    UpdateCheck,
     ValueKind, Violation, check_location, check_location_count, check_option_value, check_options,
     parse_duration,
 };
@@ -27,7 +28,7 @@ use domain::{InvalidId, PlanId, RepositoryAlias, RepositoryId};
 
 use crate::locate::{Doc, Path, key_span, position, value_span};
 use crate::tables::{
-    AgentTable, AlternativeTable, ChannelTable, CheckTable, FileTable, HookEntryTable, HookValue,
+    AgentTable, AlternativeTable, ChannelTable, CheckTable, PruneTable, FileTable, HookEntryTable, HookValue,
     HooksTable, LocationTable, NotificationsTable, PlanTable, RepositoryTable, RetentionTable,
     RetryTable, RuleTable, ScheduleTable, ServeTable, WithoutTokenTable,
 };
@@ -347,6 +348,7 @@ fn repository(
         when,
         locations,
         check,
+        prune,
     } = table;
     let repository = reader.required(path, "repository", repository)?;
     location_values(
@@ -410,6 +412,9 @@ fn repository(
             check: check
                 .map(|check| check_of(reader, &path.key("check"), check))
                 .transpose()?,
+            prune: prune
+                .map(|prune| prune_of(reader, &path.key("prune"), prune))
+                .transpose()?,
         },
     };
     if let Some(index) = entry.repeated_location() {
@@ -434,6 +439,13 @@ fn check_of(reader: &Reader<'_, '_>, path: &Path, table: CheckTable) -> Read<Sch
         None => DataRead::Structure,
     };
     Ok(ScheduledCheck { schedule, read })
+}
+
+/// `[repositories.<alias>.prune]` (decision 184): its schedule, and its
+/// `keep-delete`, never less than 23 hours (I2).
+fn prune_of(reader: &Reader<'_, '_>, path: &Path, table: PruneTable) -> Read<ScheduledPrune> {
+    let _ = (reader, path, table);
+    todo!("read [repositories.<alias>.prune]")
 }
 
 /// Checks the values of one location, at `path`, its table: its

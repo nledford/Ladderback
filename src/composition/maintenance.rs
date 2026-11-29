@@ -633,7 +633,11 @@ pub(super) async fn refusal(
         MaintenanceError::UnknownRepository => MaintenanceRefusal::UnknownRepository,
         MaintenanceError::NotOwner => MaintenanceRefusal::NotOwner,
         MaintenanceError::NoLease(_) => MaintenanceRefusal::NoLease,
-        MaintenanceError::PruneHeld => MaintenanceRefusal::PruneHeld,
+        // Only a scheduled run is held by backups, and it waits; were one
+        // ever to end on it, it is the hold a person's prune meets.
+        MaintenanceError::PruneHeld | MaintenanceError::HeldByBackups { .. } => {
+            MaintenanceRefusal::PruneHeld
+        }
         // The configuration is refused as a save of it is (#347).
         MaintenanceError::Unavailable(error) => app::ports::config_unusable(*error, unavailable),
         MaintenanceError::Resolve(error) => secret_refused(config, repository, &error).await,

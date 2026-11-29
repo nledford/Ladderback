@@ -49,6 +49,7 @@ use domain::execution::locations::LocationsRecord;
 use domain::execution::logged_entry::{LoggedEntry, RestoredTo};
 use domain::execution::owed::OwedRun;
 use domain::execution::retry::RetryScheduled;
+use domain::execution::skipped::{ScheduledRun, SkippedRun};
 use domain::execution::{
     FailureReason, MAX_STORED_WARNINGS, Operation, OperationStatus, Trigger, warning_kinds,
 };
@@ -964,5 +965,13 @@ impl ScheduleStore for SqliteStore {
             .await
             .map_err(unavailable)?;
         Ok(())
+    }
+
+    async fn record_skipped(&self, skipped: &SkippedRun) -> Result<(), StoreError> {
+        todo!("{skipped:?}")
+    }
+
+    async fn skipped_runs(&self, run: &ScheduledRun) -> Result<Vec<SkippedRun>, StoreError> {
+        todo!("{run:?}")
     }
 }

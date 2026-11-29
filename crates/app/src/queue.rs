@@ -114,6 +114,13 @@ impl<K: Ord + Clone + Send + 'static> Queue<K> {
         state.start();
     }
 
+    /// Whether a run of `key`, a plan or a repository, is going: it holds
+    /// a place, running or waiting for its turn.
+    pub fn is_going(&self, key: &K) -> bool {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.queue.is_going(key)
+    }
+
     /// How many runs are running: past their turn, their place kept.
     pub fn running(&self) -> usize {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -188,13 +195,6 @@ impl Queue<PlanId> {
                 Ok(state.queue.push(plan))
             }
         })
-    }
-
-    /// Whether a run of `plan` is going: it holds a place, running or
-    /// waiting for its turn.
-    pub fn is_going(&self, plan: &PlanId) -> bool {
-        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        state.queue.is_going(plan)
     }
 
     /// Whether any backup holds a place, running or waiting for its turn: a

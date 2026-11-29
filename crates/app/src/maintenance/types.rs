@@ -69,6 +69,15 @@ pub enum MaintenanceError {
     /// heard from its hub in the last 90 seconds (§7.3, layer 2; §16,
     /// decision 166). Refused before anything is stored.
     PruneHeld,
+    /// A scheduled prune, or a scheduled check that reads data, found
+    /// backups to the repository going: the hub holds it, as another
+    /// machine may be backing up to it, or this machine is backing up to it
+    /// itself (decision 184, point 5). `repository` is its ID, when it was
+    /// learned. Only a run the repository's own schedule started meets
+    /// this, and it waits rather than ends. Nothing is stored.
+    HeldByBackups {
+        repository: Option<RepositoryId>,
+    },
     /// The configuration couldn't be read or used: the store's own report,
     /// which says where a mistake is and never holds a value of the file,
     /// so a route refuses it as a save of it is refused (#347).
@@ -249,6 +258,30 @@ pub enum Queued {
     /// It waits for its turn, in the log as queued:
     /// [`RunMaintenance::run_waiting`] runs it once its turn comes.
     Waiting(WaitingMaintenance),
+}
+
+/// A maintenance run a repository's own schedule started (decision 184):
+/// which, how, when it was due, and when the run after it is due, which
+/// bounds how long it waits while it is held.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DueMaintenance {
+    pub repository: RepositoryAlias,
+    pub kind: ScheduledMaintenance,
+    pub trigger: Trigger,
+    /// When the run was due: its occurrence, which a skip records.
+    pub due: Timestamp,
+    /// The next occurrence, when a held run is skipped; `None` when the
+    /// schedule has none, and the run waits as long as it is held.
+    pub until: Option<Timestamp>,
+}
+
+/// How a scheduled run's wait for its place ended
+/// ([`RunMaintenance::queue_scheduled`]): it has its place, kept with what
+/// admitted its last try, or its next occurrence came first and it was
+/// skipped.
+pub enum ScheduledStart<G> {
+    Queued { queued: Queued, admitted: G },
+    Skipped(SkippedRun),
 }
 
 /// A run whose turn came as it took its place.

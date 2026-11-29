@@ -419,13 +419,7 @@ mod tests {
                 .push(operation);
         }
 
-        async fn start_scheduled_maintenance(
-            &self,
-            _: &domain::RepositoryAlias,
-            _: domain::planning::ScheduledMaintenance,
-            _: domain::execution::Trigger,
-        ) {
-        }
+        async fn start_scheduled_maintenance(&self, _: crate::maintenance::DueMaintenance) {}
 
         fn report(&self, report: ScheduleReport) {
             self.reports

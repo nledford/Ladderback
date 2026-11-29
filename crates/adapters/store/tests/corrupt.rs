@@ -1168,16 +1168,6 @@ async fn a_planned_maintenance_run_this_version_did_not_write_is_reported() {
             "verify",
             ms(0),
         ),
-        // The schema admits a prune ahead of the build that plans it
-        // (decision 184, slice 2); that build adds a migration too, so this
-        // one never opens its log, and a prune here is damage.
-        (
-            "a kind this build doesn't plan",
-            "kind",
-            "demo-nas",
-            "prune",
-            ms(0),
-        ),
         (
             "a time past the last timestamp",
             "next_run",
@@ -1240,6 +1230,72 @@ async fn forgetting_a_planned_check_leaves_a_run_of_another_kind() {
         .await
         .expect("the kept runs are read");
     assert_eq!(kept, ["prune"], "the prune's row is left as it was");
+}
+
+/// A skipped run this version didn't write is reported, naming the column
+/// and what was skipped, never read as a skip of another reason or time
+/// (decision 184, point 6).
+#[tokio::test]
+async fn a_skipped_run_this_version_did_not_write_is_reported() {
+    use domain::execution::skipped::ScheduledRun;
+    use domain::planning::ScheduledMaintenance;
+
+    for (name, column, plan_id, reason, due, skipped_at) in [
+        (
+            "a reason no version knows",
+            "reason",
+            None,
+            "bored",
+            ms(0),
+            ms(60),
+        ),
+        (
+            "a due time past the last timestamp",
+            "due",
+            None,
+            "run-going",
+            i64::MAX,
+            ms(60),
+        ),
+        (
+            "a skip before the first timestamp",
+            "skipped_at",
+            None,
+            "run-going",
+            ms(0),
+            i64::MIN,
+        ),
+        (
+            "a plan's skip that is a repository's too",
+            "plan_id",
+            Some("demo-home"),
+            "held-by-backups",
+            ms(0),
+            ms(60),
+        ),
+    ] {
+        let scratch = Scratch::new();
+        let store = scratch.open().await;
+        let mut raw = scratch.unchecked().await;
+        sqlx::query(
+            "INSERT INTO skipped_runs (plan_id, alias, kind, due, skipped_at, reason) \
+             VALUES (?, 'demo-nas', 'prune', ?, ?, ?)",
+        )
+        .bind(plan_id)
+        .bind(due)
+        .bind(skipped_at)
+        .bind(reason)
+        .execute(&mut raw)
+        .await
+        .expect("the raw skipped run is inserted");
+        let prune = ScheduledRun::Maintenance {
+            repository: domain::RepositoryAlias::parse("demo-nas").expect("a valid alias"),
+            kind: ScheduledMaintenance::Prune,
+        };
+        let report = corrupt(store.skipped_runs(&prune).await, name);
+        assert!(report.contains(column), "{name}: {report}");
+        assert!(report.contains("demo-nas"), "{name}: {report}");
+    }
 }
 
 /// An API token row this version didn't write is reported, naming the token

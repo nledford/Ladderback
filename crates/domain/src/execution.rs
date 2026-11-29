@@ -14,6 +14,7 @@ mod properties;
 pub mod queue;
 pub mod refusal;
 pub mod retry;
+pub mod skipped;
 pub mod wake;
 
 use serde::{Deserialize, Serialize};

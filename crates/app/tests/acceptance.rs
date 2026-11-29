@@ -90,6 +90,8 @@ mod restore_steps;
 mod schedule_steps;
 #[path = "steps/scheduler.rs"]
 mod scheduler_steps;
+#[path = "steps/scheduled_wait.rs"]
+mod scheduled_wait_steps;
 #[path = "steps/sign_in.rs"]
 mod sign_in_steps;
 #[path = "steps/stats.rs"]
@@ -124,6 +126,7 @@ struct Agent {
     preview: preview_steps::PreviewWorld,
     schedule: schedule_steps::ScheduleWorld,
     scheduler: scheduler_steps::SchedulerWorld,
+    scheduled_wait: scheduled_wait_steps::ScheduledWaitWorld,
     notifications: notifications_steps::NotificationsWorld,
     daily_copy: daily_copy_steps::DailyCopyWorld,
     sign_in: sign_in_steps::SignInWorld,
@@ -170,6 +173,7 @@ impl Agent {
             },
             finished: None,
             scheduler: Default::default(),
+            scheduled_wait: Default::default(),
             secrets: Default::default(),
             config: Default::default(),
             schedule: Default::default(),

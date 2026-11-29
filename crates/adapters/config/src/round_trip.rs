@@ -27,6 +27,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use app::ports::{ConfigError, Problem};
+use domain::execution::deadline::KeepDelete;
 use domain::execution::plan_tags::UserTag;
 use domain::notifications::{
     Auth, Channel, ChannelKind, ChannelName, EventKind, Notifications, Rule, RuleName, Template,
@@ -39,7 +40,8 @@ use domain::planning::{
     KeepCount, KeepWithin, Locale, Location, LocationRule, Locations, MAX_DURATION, MAX_LOCATIONS,
     MAX_NETWORK_NAMES, MAX_RULE_ALTERNATIVES, MIN_INTERVAL, Maintenance, MaintenanceSchedules,
     NameFilter, NetworkKind, NetworkName, Nice, OnFailure, Overlap, Plan, RepositoryConfig,
-    RestoreFolder, RetentionPolicy, RetryPolicy, Schedule, ScheduledCheck, ServeSettings, Source,
+    RestoreFolder, RetentionPolicy, RetryPolicy, Schedule, ScheduledCheck, ScheduledPrune,
+    ServeSettings, Source,
     SourceFilter, UpdateCheck,
 };
 use domain::secrets::{CommandLine, FileRead, KeyringEntry, SecretRef, SecretValue};
@@ -434,6 +436,18 @@ fn scheduled_check() -> impl Strategy<Value = ScheduledCheck> {
     (schedule(), data_read()).prop_map(|(schedule, read)| ScheduledCheck { schedule, read })
 }
 
+fn scheduled_prune() -> impl Strategy<Value = ScheduledPrune> {
+    let keep_delete = duration(
+        KeepDelete::MIN.get(),
+        SignedDuration::from_hours(366 * 24),
+    )
+    .prop_map(|length| KeepDelete::new(length).expect("drawn from the minimum"));
+    (schedule(), keep_delete).prop_map(|(schedule, keep_delete)| ScheduledPrune {
+        schedule,
+        keep_delete,
+    })
+}
+
 fn retry() -> impl Strategy<Value = RetryPolicy> {
     let most = i64::from(RetryPolicy::MAX_ATTEMPTS);
     let attempts = prop_oneof![Just(1), Just(most), 1..=most];
@@ -762,6 +776,7 @@ struct DrawnRepository {
     group_by: GroupBy,
     hooks: Hooks,
     check: Option<ScheduledCheck>,
+    prune: Option<ScheduledPrune>,
 }
 
 impl DrawnRepository {
@@ -786,7 +801,10 @@ impl DrawnRepository {
             maintenance: self.maintenance,
             group_by: self.group_by,
             hooks: self.hooks,
-            schedules: MaintenanceSchedules { check: self.check },
+            schedules: MaintenanceSchedules {
+                check: self.check,
+                prune: self.prune,
+            },
         }
     }
 }
@@ -817,10 +835,14 @@ fn repository() -> impl Strategy<Value = DrawnRepository> {
             group_by,
             hooks(),
             weighted(0.4, scheduled_check()),
+            weighted(0.4, scheduled_prune()),
         ),
     )
         .prop_map(
-            |((first, further, password), (id, recorded, maintenance, group_by, hooks, check))| {
+            |(
+                (first, further, password),
+                (id, recorded, maintenance, group_by, hooks, check, prune),
+            )| {
                 DrawnRepository {
                     first,
                     further,
@@ -831,6 +853,7 @@ fn repository() -> impl Strategy<Value = DrawnRepository> {
                     group_by,
                     hooks,
                     check,
+                    prune,
                 }
             },
         )

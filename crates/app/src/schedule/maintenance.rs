@@ -14,6 +14,7 @@ use domain::{RepositoryAlias, SignedDuration, Timestamp};
 
 use super::{ScheduleReport, Scheduler, same_runs};
 use crate::conditions::{PowerCheck, check_power};
+use crate::maintenance::DueMaintenance;
 use crate::ports::PlannedMaintenance;
 
 /// A repository's scheduled run of one kind.
@@ -214,11 +215,16 @@ impl Scheduler {
             };
             held.after_wake = false;
             let (repository, kind) = key;
+            let due = DueMaintenance {
+                repository: repository.clone(),
+                kind: *kind,
+                trigger: next.trigger.clone(),
+                due: next.at,
+                until: None,
+            };
             match check_power(&held.schedule, self.power.as_ref()).await {
                 PowerCheck::Met => {
-                    self.runs
-                        .start_scheduled_maintenance(repository, *kind, next.trigger)
-                        .await;
+                    self.runs.start_scheduled_maintenance(due).await;
                 }
                 PowerCheck::Unknown(error) => {
                     self.runs.report(ScheduleReport::MaintenancePowerUnknown {
@@ -226,9 +232,7 @@ impl Scheduler {
                         kind: *kind,
                         error,
                     });
-                    self.runs
-                        .start_scheduled_maintenance(repository, *kind, next.trigger)
-                        .await;
+                    self.runs.start_scheduled_maintenance(due).await;
                 }
                 PowerCheck::Unmet(unmet) => {
                     self.runs.report(ScheduleReport::MaintenanceSkipped {

@@ -300,6 +300,20 @@ impl crate::ports::ScheduleStore for UnreadableSchedules {
     ) -> Result<(), StoreError> {
         Err(locked())
     }
+
+    async fn record_skipped(
+        &self,
+        _: &domain::execution::skipped::SkippedRun,
+    ) -> Result<(), StoreError> {
+        Err(locked())
+    }
+
+    async fn skipped_runs(
+        &self,
+        _: &domain::execution::skipped::ScheduledRun,
+    ) -> Result<Vec<domain::execution::skipped::SkippedRun>, StoreError> {
+        Err(locked())
+    }
 }
 
 /// A sync on `clock` that never reaches a hub, reading its plans from

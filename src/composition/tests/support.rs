@@ -193,6 +193,7 @@ pub(super) async fn runner_at_a_gate() -> (
         ends: app::retry::run_ends().0,
         runs: crate::composition::runs::Runs::default(),
         readings: Arc::new(app::fakes::InMemoryStatsStore::new()),
+        schedules: Arc::new(app::fakes::InMemoryScheduleStore::new()),
         full_disk_access: None,
         machine: Arc::default(),
         leases: None,

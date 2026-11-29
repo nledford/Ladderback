@@ -43,13 +43,7 @@ impl PlanRuns for Said {
 
     async fn resume(&self, _: Operation, _: Option<UnlockWait>) {}
 
-    async fn start_scheduled_maintenance(
-        &self,
-        _: &RepositoryAlias,
-        _: ScheduledMaintenance,
-        _: Trigger,
-    ) {
-    }
+    async fn start_scheduled_maintenance(&self, _: crate::maintenance::DueMaintenance) {}
 
     fn report(&self, report: ScheduleReport) {
         self.0
@@ -117,6 +111,20 @@ impl ScheduleStore for LockedSchedules {
     ) -> Result<(), StoreError> {
         Err(locked())
     }
+
+    async fn record_skipped(
+        &self,
+        _: &domain::execution::skipped::SkippedRun,
+    ) -> Result<(), StoreError> {
+        Err(locked())
+    }
+
+    async fn skipped_runs(
+        &self,
+        _: &domain::execution::skipped::ScheduledRun,
+    ) -> Result<Vec<domain::execution::skipped::SkippedRun>, StoreError> {
+        Err(locked())
+    }
 }
 
 fn at(text: &str) -> Timestamp {
@@ -171,6 +179,7 @@ fn checked_on(cron: Option<&str>) -> AgentConfig {
                 schedule: Schedule::new(CronExpression::parse(cron).unwrap()),
                 read: DataRead::Structure,
             }),
+            prune: None,
         },
     };
     AgentConfig::new(

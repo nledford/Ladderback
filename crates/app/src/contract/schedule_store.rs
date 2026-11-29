@@ -1,11 +1,12 @@
 //! The `ScheduleStore` contract (technical design §5, §9): each plan's
-//! planned run, and each repository's planned maintenance (decision 184),
-//! kept between the agent's starts.
+//! planned run, each repository's planned maintenance (decision 184), and
+//! the scheduled runs skipped, kept between the agent's starts.
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use domain::execution::retry::RetryScheduled;
+use domain::execution::skipped::{MAX_SKIPPED_KEPT, ScheduledRun, SkipReason, SkippedRun};
 use domain::planning::ScheduledMaintenance;
 use domain::updates::Version;
 use domain::{PlanId, RepositoryAlias, SignedDuration, Timestamp};
@@ -519,5 +520,206 @@ async fn planned_maintenance_outlives_the_daemon(harness: &dyn ScheduleHarness) 
     assert_eq!(
         maintenance(harness.reopened().await.as_ref()).await,
         vec![nas]
+    );
+}
+
+/// The checks of the skipped runs (decision 184, point 6), apart from the
+/// planned runs.
+pub async fn run_skipped(harness: &dyn ScheduleHarness) {
+    a_new_store_keeps_no_skipped_run(harness).await;
+    skipped_runs_come_newest_first(harness).await;
+    of_two_skipped_at_once_the_later_recorded_comes_first(harness).await;
+    skipped_runs_of_each_scheduled_thing_are_kept_apart(harness).await;
+    only_the_newest_skipped_runs_are_kept(harness).await;
+    a_skipped_run_is_kept_to_the_millisecond(harness).await;
+    a_skipped_run_keeps_every_reason(harness).await;
+    skipped_runs_outlive_the_daemon(harness).await;
+}
+
+fn maintenance_of(name: &str, kind: ScheduledMaintenance) -> Option<ScheduledRun> {
+    Some(ScheduledRun::Maintenance {
+        repository: alias(name)?,
+        kind,
+    })
+}
+
+fn skip_of(run: &ScheduledRun, due: i64, skipped: i64) -> SkippedRun {
+    SkippedRun {
+        run: run.clone(),
+        due: at(due),
+        skipped_at: at(skipped),
+        reason: SkipReason::HeldByBackups,
+    }
+}
+
+async fn record(store: &dyn ScheduleStore, skipped: &SkippedRun) {
+    let kept = store.record_skipped(skipped).await;
+    assert!(kept.is_ok(), "the store keeps the skipped run: {kept:?}");
+}
+
+async fn skipped(store: &dyn ScheduleStore, run: &ScheduledRun) -> Vec<SkippedRun> {
+    let kept = store.skipped_runs(run).await;
+    assert!(kept.is_ok(), "the store answers: {kept:?}");
+    kept.unwrap_or_default()
+}
+
+async fn a_new_store_keeps_no_skipped_run(harness: &dyn ScheduleHarness) {
+    let Some(prune) = maintenance_of("demo-nas", ScheduledMaintenance::Prune) else {
+        return;
+    };
+    assert_eq!(
+        skipped(harness.empty().await.as_ref(), &prune).await,
+        Vec::new()
+    );
+}
+
+async fn skipped_runs_come_newest_first(harness: &dyn ScheduleHarness) {
+    let Some(prune) = maintenance_of("demo-nas", ScheduledMaintenance::Prune) else {
+        return;
+    };
+    let store = harness.empty().await;
+    let (first, second, third) = (
+        skip_of(&prune, 0, 100),
+        skip_of(&prune, 100, 300),
+        skip_of(&prune, 300, 200),
+    );
+    for skip in [&first, &second, &third] {
+        record(store.as_ref(), skip).await;
+    }
+    assert_eq!(
+        skipped(store.as_ref(), &prune).await,
+        vec![second, third, first],
+        "by when each was skipped, the newest first"
+    );
+}
+
+/// Two skips of one run at the same moment come in the order they were
+/// recorded, the later first.
+async fn of_two_skipped_at_once_the_later_recorded_comes_first(harness: &dyn ScheduleHarness) {
+    let Some(prune) = maintenance_of("demo-nas", ScheduledMaintenance::Prune) else {
+        return;
+    };
+    let store = harness.empty().await;
+    let (earlier, later) = (skip_of(&prune, 0, 100), skip_of(&prune, 50, 100));
+    for skip in [&earlier, &later] {
+        record(store.as_ref(), skip).await;
+    }
+    assert_eq!(
+        skipped(store.as_ref(), &prune).await,
+        vec![later, earlier],
+        "the later recorded first"
+    );
+}
+
+/// A plan and a repository may share a name, and a repository has a check
+/// and a prune: each keeps its own skipped runs.
+async fn skipped_runs_of_each_scheduled_thing_are_kept_apart(harness: &dyn ScheduleHarness) {
+    let (Some(prune), Some(check), Some(other), Some(plan)) = (
+        maintenance_of("demo-home", ScheduledMaintenance::Prune),
+        maintenance_of("demo-home", ScheduledMaintenance::Check),
+        maintenance_of("demo-usb", ScheduledMaintenance::Prune),
+        plan("demo-home").map(ScheduledRun::Plan),
+    ) else {
+        return;
+    };
+    let store = harness.empty().await;
+    let runs = [&prune, &check, &other, &plan];
+    for (n, run) in (0_i64..).zip(runs) {
+        record(store.as_ref(), &skip_of(run, n, n + 10)).await;
+    }
+    for (n, run) in (0_i64..).zip(runs) {
+        assert_eq!(
+            skipped(store.as_ref(), run).await,
+            vec![skip_of(run, n, n + 10)],
+            "{run:?}"
+        );
+    }
+}
+
+async fn only_the_newest_skipped_runs_are_kept(harness: &dyn ScheduleHarness) {
+    let (Some(prune), Some(check)) = (
+        maintenance_of("demo-nas", ScheduledMaintenance::Prune),
+        maintenance_of("demo-nas", ScheduledMaintenance::Check),
+    ) else {
+        return;
+    };
+    let store = harness.empty().await;
+    let most = i64::try_from(MAX_SKIPPED_KEPT).unwrap_or(i64::MAX);
+    record(store.as_ref(), &skip_of(&check, 0, 1)).await;
+    for n in 0..=most {
+        record(store.as_ref(), &skip_of(&prune, n * 10, n * 10 + 5)).await;
+    }
+    let newest: Vec<SkippedRun> = (1..=most)
+        .rev()
+        .map(|n| skip_of(&prune, n * 10, n * 10 + 5))
+        .collect();
+    assert_eq!(
+        skipped(store.as_ref(), &prune).await,
+        newest,
+        "the oldest is dropped once there are more than {MAX_SKIPPED_KEPT}"
+    );
+    assert_eq!(
+        skipped(store.as_ref(), &check).await,
+        vec![skip_of(&check, 0, 1)],
+        "another scheduled thing's are kept whatever this one's count"
+    );
+}
+
+async fn a_skipped_run_is_kept_to_the_millisecond(harness: &dyn ScheduleHarness) {
+    let Some(prune) = maintenance_of("demo-nas", ScheduledMaintenance::Prune) else {
+        return;
+    };
+    let store = harness.empty().await;
+    record(
+        store.as_ref(),
+        &SkippedRun {
+            run: prune.clone(),
+            due: Timestamp::constant(1_800_000_000, 123_999_999),
+            skipped_at: Timestamp::constant(1_800_000_600, 456_999_999),
+            reason: SkipReason::RunGoing,
+        },
+    )
+    .await;
+    assert_eq!(
+        skipped(store.as_ref(), &prune).await,
+        vec![SkippedRun {
+            run: prune,
+            due: Timestamp::constant(1_800_000_000, 123_000_000),
+            skipped_at: Timestamp::constant(1_800_000_600, 456_000_000),
+            reason: SkipReason::RunGoing,
+        }],
+        "cut to the millisecond, never rounded up"
+    );
+}
+
+async fn a_skipped_run_keeps_every_reason(harness: &dyn ScheduleHarness) {
+    let Some(check) = maintenance_of("demo-nas", ScheduledMaintenance::Check) else {
+        return;
+    };
+    let store = harness.empty().await;
+    let kept: Vec<SkippedRun> = (0_i64..)
+        .zip(SkipReason::ALL)
+        .map(|(n, reason)| SkippedRun {
+            reason,
+            ..skip_of(&check, n, n)
+        })
+        .collect();
+    for skip in &kept {
+        record(store.as_ref(), skip).await;
+    }
+    let newest_first: Vec<SkippedRun> = kept.into_iter().rev().collect();
+    assert_eq!(skipped(store.as_ref(), &check).await, newest_first);
+}
+
+async fn skipped_runs_outlive_the_daemon(harness: &dyn ScheduleHarness) {
+    let Some(prune) = maintenance_of("demo-nas", ScheduledMaintenance::Prune) else {
+        return;
+    };
+    let store = harness.empty().await;
+    record(store.as_ref(), &skip_of(&prune, 0, 60)).await;
+    drop(store);
+    assert_eq!(
+        skipped(harness.reopened().await.as_ref(), &prune).await,
+        vec![skip_of(&prune, 0, 60)]
     );
 }

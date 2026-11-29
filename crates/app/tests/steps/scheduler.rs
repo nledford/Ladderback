@@ -26,6 +26,7 @@ use app::ports::{
     Clock, ConfigStore, EventBus, EventSubscription, OperationStore, Owing, PendingRetry,
     PlannedMaintenance, PlannedRun, ScheduleStore,
 };
+use app::maintenance::DueMaintenance;
 use app::queue::{MaintenanceQueue, Place, RunQueue};
 use app::recovery::RecoverOperations;
 use app::retry::{RunEnd, RunEndSender, RunEnds, RunOutcome, run_ends};
@@ -36,13 +37,14 @@ use cucumber::{given, then, when};
 use domain::execution::conditions::{PowerSource, UnmetCondition};
 use domain::execution::queue::{Overlapping, RunWaiting};
 use domain::execution::retry::{NoRetry, RetryScheduled};
+use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedRun};
 use domain::execution::{
     FailureReason, Operation, OperationKind, Target, Trigger, Warning, WarningKind,
 };
 use domain::planning::{
     AgentConfig, AgentSettings, Concurrency, CronExpression, DataRead, Hooks, LocationRule,
     Maintenance, NetworkKind, Overlap, Plan, RepositoryConfig, RepositorySettings, RetryPolicy,
-    Schedule, ScheduleZone, ScheduledCheck, ScheduledMaintenance, Source,
+    Schedule, ScheduleZone, ScheduledCheck, ScheduledMaintenance, ScheduledPrune, Source,
 };
 use domain::secrets::{FileRead, SecretRef};
 use domain::{
@@ -147,6 +149,9 @@ pub struct RecordingRuns {
     by_hand: Mutex<Vec<oneshot::Sender<()>>>,
     /// The scheduled maintenance runs started, in order (decision 184).
     maintained: Arc<Mutex<Vec<Maintained>>>,
+    /// The same runs as the scheduler handed them over: when each was due,
+    /// and how long it may wait.
+    due: Arc<Mutex<Vec<DueMaintenance>>>,
 }
 
 /// A scheduled maintenance run the scheduler started.
@@ -237,6 +242,7 @@ impl RecordingRuns {
             going: Mutex::default(),
             by_hand: Mutex::default(),
             maintained: Arc::default(),
+            due: Arc::default(),
         }
     }
 
@@ -249,6 +255,7 @@ impl RecordingRuns {
             takes: Arc::clone(&self.takes),
             outcomes: Arc::clone(&self.outcomes),
             maintained: Arc::clone(&self.maintained),
+            due: Arc::clone(&self.due),
             ..Self::logging(clock, Arc::clone(&self.store), Arc::clone(&self.events))
         }
     }
@@ -285,6 +292,13 @@ impl RecordingRuns {
 
     pub fn started(&self) -> Vec<Started> {
         self.started
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn due(&self) -> Vec<DueMaintenance> {
+        self.due
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
@@ -503,21 +517,20 @@ impl PlanRuns for RecordingRuns {
             .push(operation);
     }
 
-    async fn start_scheduled_maintenance(
-        &self,
-        repository: &RepositoryAlias,
-        kind: ScheduledMaintenance,
-        trigger: Trigger,
-    ) {
+    async fn start_scheduled_maintenance(&self, due: DueMaintenance) {
         self.maintained
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(Maintained {
-                repository: repository.clone(),
-                kind,
-                trigger,
+                repository: due.repository.clone(),
+                kind: due.kind,
+                trigger: due.trigger.clone(),
                 at: self.clock.now(),
             });
+        self.due
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(due);
     }
 
     fn report(&self, report: ScheduleReport) {
@@ -557,6 +570,8 @@ pub struct SchedulerWorld {
     maintenance: Maintenance,
     /// The repository's scheduled check, if any (decision 184).
     check: Option<ScheduledCheck>,
+    /// The repository's scheduled prune, if any (decision 184).
+    prune: Option<ScheduledPrune>,
     /// The scheduler's loop, once the agent serves.
     serving: Option<BoxFuture<'static, ()>>,
     /// When the machine last woke.
@@ -590,6 +605,7 @@ impl Default for SchedulerWorld {
             rule: None,
             maintenance: Maintenance::default(),
             check: None,
+            prune: None,
             serving: None,
             events,
             woke_at: None,
@@ -637,6 +653,7 @@ impl SchedulerWorld {
         repository.locations.first_when = self.rule.clone();
         repository.maintenance = self.maintenance;
         repository.schedules.check = self.check.clone();
+        repository.schedules.prune = self.prune.clone();
         let config = config_holding(self.concurrency, repository, self.plans.clone());
         self.config.save(&config).await.expect("the config saves");
     }
@@ -1782,5 +1799,166 @@ fn said_check_power_unknown(agent: &mut Agent, name: String) {
                 if *said == repository
         )),
         "the agent said {reports:?}"
+    );
+}
+
+/// `name`'s prune on the cron schedule `cron`, keeping what it marks for
+/// the six days a manual prune keeps it.
+fn prune_on(cron: &str) -> ScheduledPrune {
+    ScheduledPrune {
+        schedule: Schedule::new(CronExpression::parse(cron).expect("a cron expression")),
+        keep_delete: app::maintenance::default_keep_delete(),
+    }
+}
+
+#[given(expr = "the repository {string} is maintained here and pruned on the schedule {string}")]
+async fn pruned_here(agent: &mut Agent, name: String, cron: String) {
+    the_repository(&name);
+    let world = &mut agent.scheduler;
+    world.maintenance = Maintenance::Local;
+    world.prune = Some(prune_on(&cron));
+    world.save().await;
+}
+
+#[given(
+    expr = "the repository {string} is maintained by the hub and pruned on the schedule {string}"
+)]
+async fn pruned_by_hub(agent: &mut Agent, name: String, cron: String) {
+    the_repository(&name);
+    let world = &mut agent.scheduler;
+    world.maintenance = Maintenance::Hub;
+    world.prune = Some(prune_on(&cron));
+    world.save().await;
+}
+
+#[given(expr = "the repository {string} is pruned on the schedule {string} too")]
+async fn pruned_too(agent: &mut Agent, name: String, cron: String) {
+    the_repository(&name);
+    agent.scheduler.prune = Some(prune_on(&cron));
+    agent.scheduler.save().await;
+}
+
+#[given(expr = "the prune of the repository {string} runs only on AC power")]
+async fn prune_on_ac_only(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    let prune = agent
+        .scheduler
+        .prune
+        .as_mut()
+        .unwrap_or_else(|| panic!("the repository {name} is pruned on a schedule"));
+    prune.schedule = prune.schedule.clone().with_on_ac_power(true);
+    agent.scheduler.save().await;
+}
+
+#[then(
+    expr = "the repository {string} was pruned once, on schedule, due at {string}, waiting no later than {string}"
+)]
+fn pruned_on_schedule(agent: &mut Agent, name: String, due: String, until: String) {
+    let repository = RepositoryAlias::parse(&name).expect("an alias");
+    let pruned: Vec<DueMaintenance> = agent
+        .scheduler
+        .runs
+        .due()
+        .into_iter()
+        .filter(|run| run.repository == repository && run.kind == ScheduledMaintenance::Prune)
+        .collect();
+    assert_eq!(
+        pruned,
+        vec![DueMaintenance {
+            repository,
+            kind: ScheduledMaintenance::Prune,
+            trigger: Trigger::Schedule,
+            due: time(&due),
+            until: Some(time(&until)),
+        }]
+    );
+}
+
+#[then(expr = "the repository {string} hasn't been pruned")]
+fn not_pruned(agent: &mut Agent, name: String) {
+    let repository = RepositoryAlias::parse(&name).expect("an alias");
+    let pruned: Vec<DueMaintenance> = agent
+        .scheduler
+        .runs
+        .due()
+        .into_iter()
+        .filter(|run| run.repository == repository && run.kind == ScheduledMaintenance::Prune)
+        .collect();
+    assert_eq!(pruned, Vec::new());
+}
+
+/// When `name`'s scheduled run of `kind` is planned next.
+async fn planned(agent: &Agent, name: &str, kind: ScheduledMaintenance) -> Option<Timestamp> {
+    let repository = RepositoryAlias::parse(name).expect("an alias");
+    agent
+        .scheduler
+        .schedules
+        .planned_maintenance()
+        .await
+        .expect("the schedule store answers")
+        .into_iter()
+        .find(|run| run.repository == repository && run.kind == kind)
+        .map(|run| run.at)
+}
+
+#[then(expr = "the next prune of the repository {string} is planned for {string}")]
+async fn prune_planned_next(agent: &mut Agent, name: String, text: String) {
+    assert_eq!(
+        planned(agent, &name, ScheduledMaintenance::Prune).await,
+        Some(time(&text))
+    );
+}
+
+#[then(expr = "the repository {string} has no planned prune")]
+async fn no_planned_prune(agent: &mut Agent, name: String) {
+    assert_eq!(planned(agent, &name, ScheduledMaintenance::Prune).await, None);
+}
+
+#[then(
+    expr = "the agent said once that the prune of the repository {string} is passed over, as it isn't maintained here"
+)]
+fn said_prune_passed_over(agent: &mut Agent, name: String) {
+    let passed = ScheduleReport::MaintenancePassedOver {
+        repository: RepositoryAlias::parse(&name).expect("an alias"),
+        kind: ScheduledMaintenance::Prune,
+    };
+    let said = agent
+        .scheduler
+        .runs
+        .reports()
+        .into_iter()
+        .filter(|report| *report == passed)
+        .count();
+    assert_eq!(said, 1);
+}
+
+#[then(
+    expr = "the {word} of the repository {string} due at {string} is recorded as skipped at {string} because {string}"
+)]
+async fn recorded_skipped(
+    agent: &mut Agent,
+    kind: String,
+    name: String,
+    due: String,
+    at: String,
+    reason: String,
+) {
+    let run = ScheduledRun::Maintenance {
+        repository: RepositoryAlias::parse(&name).expect("an alias"),
+        kind: ScheduledMaintenance::parse(&kind).expect("a scheduled kind"),
+    };
+    assert_eq!(
+        agent
+            .scheduler
+            .schedules
+            .skipped_runs(&run)
+            .await
+            .expect("the schedule store answers"),
+        vec![SkippedRun {
+            run: run.clone(),
+            due: time(&due),
+            skipped_at: time(&at),
+            reason: SkipReason::parse(&reason).expect("a reason's code"),
+        }]
     );
 }

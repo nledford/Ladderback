@@ -14,13 +14,14 @@ use domain::notifications::{Auth, Channel, Notifications, Rule};
 use domain::planning::{
     AgentConfig, AgentSettings, Cadence, DataRead, GlobFile, GroupBy, HookEntry, Hooks, KeepCount,
     KeepWithin, Location, LocationRule, Maintenance, NameFilter, NetworkName, Overlap, Plan,
-    RepositoryConfig, RetentionPolicy, RetryPolicy, Schedule, ScheduledCheck, ServeSettings,
+    RepositoryConfig, RetentionPolicy, RetryPolicy, Schedule, ScheduledCheck, ScheduledPrune,
+    ServeSettings,
     UpdateCheck, format_duration,
 };
 use domain::secrets::{FileRead, SecretRef};
 
 use crate::tables::{
-    AgentTable, AlternativeTable, ChannelTable, CheckTable, FileTable, HookEntryTable, HookValue,
+    AgentTable, AlternativeTable, ChannelTable, CheckTable, PruneTable, FileTable, HookEntryTable, HookValue,
     HooksTable, LocationTable, NotificationsTable, PlanTable, Repositories, RepositoryTable,
     RetentionTable, RetryTable, RuleTable, ScheduleTable, ServeTable, WithoutTokenTable,
 };
@@ -58,7 +59,7 @@ pub(crate) fn text(tables: &FileTable) -> Result<String, String> {
                             &format!("repositories.{alias}"),
                             false,
                             table,
-                            &["check", "locations"],
+                            &["check", "prune", "locations"],
                         )?;
                     }
                 }
@@ -417,6 +418,7 @@ fn repository_table(repository: &RepositoryConfig) -> Result<RepositoryTable, &'
                 .collect()
         }),
         check: repository.schedules.check.as_ref().map(check_table),
+        prune: repository.schedules.prune.as_ref().map(prune_table),
         ..RepositoryTable::default()
     };
     match &settings.password {
@@ -444,6 +446,11 @@ fn check_table(check: &ScheduledCheck) -> CheckTable {
         schedule: Some(schedule(&check.schedule)),
         read_data_subset: (check.read != DataRead::Structure).then(|| check.read.to_string()),
     }
+}
+
+/// `[repositories.<alias>.prune]` (decision 184).
+fn prune_table(prune: &ScheduledPrune) -> PruneTable {
+    todo!("{prune:?}")
 }
 
 /// A location after the first, as its `[[repositories.<alias>.locations]]`

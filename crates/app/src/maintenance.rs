@@ -38,6 +38,7 @@ use domain::maintenance::{
 use domain::planning::{AgentConfig, DataRead, Plan, ScheduledMaintenance};
 use domain::{
     AgentId, OperationId, PlanId, RepositoryAlias, RepositoryId, SignedDuration, SnapshotId,
+    Timestamp,
 };
 use futures::StreamExt;
 use futures::future::{FusedFuture, FutureExt};
@@ -58,6 +59,7 @@ use crate::repositories::ConfigWrites;
 use crate::secrets::{ResolveError, ResolveRepository, ResolvedRepository};
 use domain::execution::deadline::KeepDelete;
 use domain::execution::plan_tags::PlanTags;
+use domain::execution::skipped::SkippedRun;
 use domain::execution::{
     FailureReason, Operation, OperationKind, Trigger, TurnRefusal, Warning, WarningKind,
 };
@@ -67,6 +69,7 @@ mod execute;
 mod preview;
 mod read;
 mod record;
+mod scheduled;
 mod start;
 mod turn;
 mod types;
@@ -115,6 +118,10 @@ pub struct RunMaintenance {
     /// The maintenance queue every run takes its turn in, under the limit
     /// `maintenance-concurrency` sets (decision 75, point 8).
     queue: Arc<MaintenanceQueue>,
+    /// The backups this machine runs now: a scheduled prune, or a check
+    /// that reads data, waits for those to its repository (decision 184,
+    /// point 5).
+    running: Arc<crate::running::RunningBackups>,
 }
 
 impl RunMaintenance {
@@ -151,6 +158,7 @@ impl RunMaintenance {
             machine: Arc::default(),
             leases: None,
             queue: Arc::default(),
+            running: Arc::default(),
         }
     }
 
@@ -225,5 +233,12 @@ impl RunMaintenance {
     /// 8).
     pub fn with_queue(self, queue: Arc<MaintenanceQueue>) -> Self {
         Self { queue, ..self }
+    }
+
+    /// Reads this machine's running backups from `running`, the agent's
+    /// own, so a scheduled prune, or a check that reads data, waits while
+    /// one backs up to its repository (decision 184, point 5).
+    pub fn with_running(self, running: Arc<crate::running::RunningBackups>) -> Self {
+        Self { running, ..self }
     }
 }

@@ -102,6 +102,11 @@ async fn in_memory_schedule_store_keeps_each_repositorys_planned_maintenance() {
     contract::schedule_store::run_maintenance(&InMemorySchedules::default()).await;
 }
 
+#[tokio::test]
+async fn in_memory_schedule_store_keeps_the_newest_skipped_runs() {
+    contract::schedule_store::run_skipped(&InMemorySchedules::default()).await;
+}
+
 /// The scripted feed, told each answer as the real one's server is.
 struct ScriptedFeeds;
 

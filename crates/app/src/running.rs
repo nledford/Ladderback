@@ -63,6 +63,15 @@ impl RunningBackups {
         )
     }
 
+    /// Whether a backup runs to `repository` now, as far as the machine can
+    /// tell: one to it, or one whose repository's ID isn't known yet, as
+    /// the hub counts one (decision 166); any backup at all for a
+    /// repository whose own ID isn't known. A scheduled prune, or a check
+    /// that reads data, waits for them (decision 184, point 5).
+    pub fn backing_up_to(&self, repository: Option<&RepositoryId>) -> bool {
+        todo!("{repository:?}")
+    }
+
     fn kept(&self) -> std::sync::MutexGuard<'_, BTreeMap<OperationId, Option<RepositoryId>>> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -143,5 +152,32 @@ mod tests {
         assert_eq!(backups.listed(), None);
         drop(places);
         assert_eq!(backups.listed(), Some(Vec::new()));
+    }
+
+    #[test]
+    fn a_backup_to_the_repository_or_to_one_not_known_yet_is_backing_up_to_it() {
+        let backups = Arc::new(RunningBackups::new());
+        assert!(!backups.backing_up_to(Some(&repository(1))));
+        let elsewhere = backups.begin(op(1), Some(repository(2)));
+        assert!(!backups.backing_up_to(Some(&repository(1))));
+        let unknown = backups.begin(op(2), None);
+        assert!(backups.backing_up_to(Some(&repository(1))));
+        unknown.opened(repository(2));
+        assert!(!backups.backing_up_to(Some(&repository(1))));
+        let to_it = backups.begin(op(3), Some(repository(1)));
+        assert!(backups.backing_up_to(Some(&repository(1))));
+        drop(to_it);
+        assert!(!backups.backing_up_to(Some(&repository(1))));
+        drop((elsewhere, unknown));
+    }
+
+    #[test]
+    fn any_backup_is_backing_up_to_a_repository_whose_id_isnt_known() {
+        let backups = Arc::new(RunningBackups::new());
+        assert!(!backups.backing_up_to(None));
+        let elsewhere = backups.begin(op(1), Some(repository(2)));
+        assert!(backups.backing_up_to(None));
+        drop(elsewhere);
+        assert!(!backups.backing_up_to(None));
     }
 }

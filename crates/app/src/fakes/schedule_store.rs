@@ -3,6 +3,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use domain::execution::retry::RetryScheduled;
+use domain::execution::skipped::{ScheduledRun, SkippedRun};
 use domain::planning::ScheduledMaintenance;
 use domain::{PlanId, RepositoryAlias, Timestamp};
 
@@ -19,6 +20,8 @@ pub struct InMemoryScheduleStore {
     retries: Mutex<BTreeMap<PlanId, RetryScheduled>>,
     release_check: Mutex<Option<ReleaseCheck>>,
     maintenance: Mutex<BTreeMap<(RepositoryAlias, ScheduledMaintenance), Timestamp>>,
+    /// Each scheduled thing's skipped runs, the newest first.
+    skipped: Mutex<BTreeMap<ScheduledRun, Vec<SkippedRun>>>,
 }
 
 impl InMemoryScheduleStore {
@@ -149,5 +152,13 @@ impl ScheduleStore for InMemoryScheduleStore {
     ) -> Result<(), StoreError> {
         self.maintenance().remove(&(repository.clone(), kind));
         Ok(())
+    }
+
+    async fn record_skipped(&self, skipped: &SkippedRun) -> Result<(), StoreError> {
+        todo!("{skipped:?}")
+    }
+
+    async fn skipped_runs(&self, run: &ScheduledRun) -> Result<Vec<SkippedRun>, StoreError> {
+        todo!("{run:?}")
     }
 }

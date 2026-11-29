@@ -93,6 +93,7 @@ impl From<InvalidValue> for Refusal {
             ValueKind::PermissionLevel => "permission-level",
             ValueKind::ListenAddress => "listen",
             ValueKind::DataSubset => "read-data-subset",
+            ValueKind::KeepDelete => "keep-delete",
         };
         Self {
             kind,

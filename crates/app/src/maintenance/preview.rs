@@ -38,6 +38,7 @@ impl RunMaintenance {
     ) -> Result<MaintenanceAssessment, MaintenanceError> {
         let kind = match kind {
             ScheduledMaintenance::Check => MaintenanceKind::Check,
+            ScheduledMaintenance::Prune => MaintenanceKind::Prune,
         };
         self.assess_with(op, alias, kind, None, Some(trigger)).await
     }

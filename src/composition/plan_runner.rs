@@ -97,6 +97,9 @@ pub(super) struct PlanRunner {
     /// names so its hub holds other machines' prunes of their repositories
     /// (§7.3, layer 2; §16, decision 166).
     pub(super) running: Arc<app::running::RunningBackups>,
+    /// Where a scheduled run that waited until its next one was due is
+    /// recorded as skipped (decision 184, point 6).
+    pub(super) schedules: Arc<dyn app::ports::ScheduleStore>,
 }
 
 impl PlanRunner {
@@ -1109,13 +1112,8 @@ impl PlanRuns for PlanRunner {
         }
     }
 
-    async fn start_scheduled_maintenance(
-        &self,
-        repository: &domain::RepositoryAlias,
-        kind: domain::planning::ScheduledMaintenance,
-        trigger: Trigger,
-    ) {
-        super::maintenance::start_scheduled(self, repository.clone(), kind, trigger);
+    async fn start_scheduled_maintenance(&self, due: app::maintenance::DueMaintenance) {
+        super::maintenance::start_scheduled(self, due.repository, due.kind, due.trigger);
     }
 
     fn report(&self, report: ScheduleReport) {
