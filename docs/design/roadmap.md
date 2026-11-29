@@ -2,9 +2,9 @@
 
 Each milestone is finished when its feature files pass (§13.2). A [GitHub milestone](https://github.com/nledford/Ladderback/milestones) of the same name collects the issues that must close before it is finished; this section, not the milestone, says what each one delivers. From M1b on, each milestone ends with a release; [operations.md §12.1](operations.md#121-versioning-and-releases) says which version each one is.
 
-The work comes in three phases, each a set of [GitHub milestones](https://github.com/nledford/Ladderback/milestones): the MVP (done), then the milestones before `1.0.0`, then those after it. Milestones run in parallel and each is released when it finishes, so their numbers don't say the order of the work ([decision 119](decisions/119-components-when-a-page-needs-them.md)).
+The work comes in three phases, each a set of [GitHub milestones](https://github.com/nledford/Ladderback/milestones): the MVP (done), then the milestones before `1.0.0`, then those after it. Milestones run in parallel and each is released when it finishes, so their numbers don't say the order of the work ([decision 119](decisions/119-components-when-a-page-needs-them.md)); the exception is `0.8.0`, which waits for M5, M8 and M9 together (that decision's amendment of 2026-11-29).
 
-**Old names.** Decisions, issues and pull requests from before 2026-11-17 can use older milestone names: until 2026-11-14 M4a was today's M4, M4b today's M5 and M5 today's M6; until 2026-11-17 the hub's visibility was M4 (today's M8), its control and maintenance M5 (today's M9), and Polish M6 (today's M10).
+**Old names.** Decisions, issues and pull requests from before 2026-11-17 can use older milestone names. Until 2026-11-14 the hub's visibility was M4a, its control and maintenance M4b, and Polish M5; from then until 2026-11-17 they were M4, M5 and M6, and today they are M8, M9 and M10. M4 to M7 (AI agents, scheduled maintenance, notification channels, Japanese) were added on 2026-11-17.
 
 ### Done
 
@@ -25,9 +25,9 @@ The work comes in three phases, each a set of [GitHub milestones](https://github
 
 | Milestone | What's left | Feature files |
 |---|---|---|
-| **M5** Scheduled maintenance | Forget, prune and check on their schedules on the machine that owns maintenance, each check's result recorded and shown (#974). Its queue (#970) and the daily copy of the database (#1067) are in `0.7.0`. One machine; the hub's managed maintenance is M9 | scheduled prune and check in `maintenance/` and `execution/schedule.feature`, the maintenance queue in `execution/overlap.feature` |
-| **M8** Hub: visibility | The hub's dashboard as a card per machine (#1675) and its fixes: failures with their reasons, offline and failure announcements, clock offsets, the hub going down; pairing tokens listed and revoked while the hub runs (#1272); Podman (#1203) | `fleet/pairing.feature`, `fleet/sync_replay.feature` |
-| **M9** Hub: control and maintenance | Forget, prune and check managed from the hub by plan tag (#572); restore and download from the hub (#575); a repository's owner chosen on the hub (#1445); recovering the fleet when the hub's machine is lost (#1466); pairing and hub mode set up in the web UI (#1665, #1664) | `maintenance/ownership.feature`, `maintenance/prune_guard.feature`, `restore/hub_restore.feature` |
+| **M5** Scheduled maintenance | Forget, prune and check on their schedules on the machine that owns maintenance, each check's result recorded and shown (#974). Its queue (#970) and the daily copy of the database (#1067) are in `0.7.0`. One machine; the hub's managed maintenance is M9 | scheduled prune and check in `maintenance/` and `execution/schedule.feature` |
+| **M8** Hub: visibility | Each machine's own page and the Back up menu on a paired machine's card (#1675; the cards are in `0.7.0`), and the dashboard's fixes: failures with their reasons, offline and failure announcements, clock offsets, the hub going down; pairing tokens listed and revoked while the hub runs (#1272); Podman (#1203) | `ui/hub_dashboard.feature` |
+| **M9** Hub: control and maintenance | Forget, prune and check managed from the hub by plan tag (#572); restore and download from the hub (#575); a repository's owner chosen on the hub (#1445); recovering the fleet when the hub's machine is lost (#1466); pairing and hub mode set up in the web UI (#1665, #1664) | `restore/hub_restore.feature` (new), and the files its issues add |
 | **M10** Polish | A plan's state from its schedule (#1456), the metered-network run condition (#578), `db rebuild` (#580), the user docs site (#216), the first-launch guide (#1393), the overview (#1455), long tables (#1503) and the web UI's critique fixes | metered-network scenarios in `execution/run_conditions.feature`, `operations/db_rebuild.feature` |
 
 #### After 1.0.0
