@@ -49,12 +49,16 @@ impl SkipReason {
 
     /// The code the store keeps and a page reads.
     pub fn code(self) -> &'static str {
-        todo!("{self:?}")
+        match self {
+            Self::HeldByBackups => "held-by-backups",
+            Self::RunGoing => "run-going",
+            Self::OnBattery => "on-battery",
+        }
     }
 
     /// Reads [`code`](Self::code) back; `None` for any other text.
     pub fn parse(code: &str) -> Option<Self> {
-        todo!("{code}")
+        Self::ALL.into_iter().find(|reason| reason.code() == code)
     }
 }
 
@@ -72,13 +76,14 @@ pub struct SkippedRun {
 /// occurrence, `until`, has come. A schedule with no run after this one
 /// bounds nothing, and its run waits until nothing holds it.
 pub fn skipped_at(now: Timestamp, until: Option<Timestamp>) -> bool {
-    todo!("{now} {until:?}")
+    until.is_some_and(|until| now >= until)
 }
 
 /// When a held run looks again whether it may start: [`WAIT_LOOK_EVERY`]
 /// after `now`, or at its next occurrence, `until`, when that comes first.
 pub fn next_look(now: Timestamp, until: Option<Timestamp>) -> Timestamp {
-    todo!("{now} {until:?}")
+    let look = now.checked_add(WAIT_LOOK_EVERY).unwrap_or(Timestamp::MAX);
+    until.map_or(look, |until| look.min(until))
 }
 
 #[cfg(test)]

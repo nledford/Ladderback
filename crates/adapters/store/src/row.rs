@@ -20,6 +20,7 @@ use domain::access::{KeptSession, PasswordFingerprint, SessionDigest, SessionLen
 use domain::execution::locations::LocationsRecord;
 use domain::execution::logged_entry::{LoggedEntry, RestoredTo};
 use domain::execution::retry::RetryScheduled;
+use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedRun};
 use domain::execution::{OperationKind, OperationStatus, Target, Trigger, Warning, WarningKind};
 use domain::maintenance::{RepositoryStats, StatsReading};
 use domain::planning::{
@@ -273,6 +274,40 @@ pub(crate) fn planned_maintenance(row: &SqliteRow) -> Result<PlannedMaintenance,
         repository,
         kind,
         at: reader.required_time("next_run")?,
+    })
+}
+
+/// A row of `skipped_runs` read for `run`: when it was due, when it was
+/// skipped and why. A repository's row that names a plan too, or a plan's
+/// that names a repository, is one this version didn't write.
+pub(crate) fn skipped_run(run: &ScheduledRun, row: &SqliteRow) -> Result<SkippedRun, StoreError> {
+    let (scope, other) = match run {
+        ScheduledRun::Plan(plan) => (format!("a skipped run of plan {}", plan.as_str()), "alias"),
+        ScheduledRun::Maintenance { repository, kind } => (
+            format!(
+                "a skipped {} of repository {}",
+                kind.as_str(),
+                repository.as_str()
+            ),
+            "plan_id",
+        ),
+    };
+    let reader = Reader { row, scope };
+    if reader.text(other)?.is_some() {
+        return Err(reader.corrupt(other, "is set on a run it doesn't name"));
+    }
+    let reason = reader.required_text("reason")?;
+    let reason = SkipReason::parse(&reason).ok_or_else(|| {
+        reader.corrupt(
+            "reason",
+            format!("{} is not a reason a run is skipped", shown(&reason)),
+        )
+    })?;
+    Ok(SkippedRun {
+        run: run.clone(),
+        due: reader.required_time("due")?,
+        skipped_at: reader.required_time("skipped_at")?,
+        reason,
     })
 }
 

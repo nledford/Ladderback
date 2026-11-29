@@ -61,7 +61,13 @@ impl MaintenanceSchedules {
     /// that reads data, which competes with them for the same bandwidth. A
     /// check of the structure only never waits for them.
     pub fn waits_for_backups(&self, kind: ScheduledMaintenance) -> bool {
-        todo!("{kind:?}")
+        match kind {
+            ScheduledMaintenance::Prune => true,
+            ScheduledMaintenance::Check => self
+                .check
+                .as_ref()
+                .is_some_and(|check| check.read != DataRead::Structure),
+        }
     }
 }
 
@@ -84,8 +90,17 @@ pub struct ScheduledPrune {
 /// Reads a prune's `keep-delete`: a length of time as a jitter is written
 /// (`6d`, `36h`), from rustic's own 23 hours (I2) to 366 days.
 pub fn parse_keep_delete(text: &str) -> Result<KeepDelete, InvalidValue> {
-    todo!("{text}")
+    let invalid = || InvalidValue::new(ValueKind::KeepDelete, text);
+    let length = parse_duration(text).map_err(|_| invalid())?;
+    if length > MAX_KEEP_DELETE {
+        return Err(invalid());
+    }
+    KeepDelete::new(length).map_err(|_| invalid())
 }
+
+/// The longest `keep-delete`: a year, leap day included. A prune keeps
+/// what it marks no longer than a schedule could reasonably wait for.
+const MAX_KEEP_DELETE: crate::SignedDuration = crate::SignedDuration::from_hours(366 * 24);
 
 /// The text [`parse_keep_delete`] reads back as `keep_delete`.
 pub fn format_keep_delete(keep_delete: KeepDelete) -> String {

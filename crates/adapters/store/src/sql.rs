@@ -166,6 +166,36 @@ pub(crate) const PLAN_MAINTENANCE: &str = concat!(
 pub(crate) const UNPLAN_MAINTENANCE: &str =
     "DELETE FROM maintenance_schedule_state WHERE alias = ? AND kind = ?";
 
+/// Records a scheduled run that was skipped. Parameters: `plan_id`,
+/// `alias`, `kind` (a plan's run leaves the last two NULL, a repository's
+/// the first), `due`, `skipped_at`, `reason`.
+pub(crate) const RECORD_SKIPPED: &str = concat!(
+    "INSERT INTO skipped_runs (plan_id, alias, kind, due, skipped_at, reason) ",
+    "VALUES (?, ?, ?, ?, ?, ?)"
+);
+
+/// Deletes the skips of one scheduled run but the newest few. Parameters:
+/// `plan_id`, `alias`, `kind`, as [`RECORD_SKIPPED`] binds them, and how
+/// many to keep.
+pub(crate) const TRIM_SKIPPED: &str = concat!(
+    "DELETE FROM skipped_runs WHERE id IN (SELECT id FROM skipped_runs ",
+    "WHERE plan_id IS ? AND alias IS ? AND kind IS ? ",
+    "ORDER BY skipped_at DESC, id DESC LIMIT -1 OFFSET ?)"
+);
+
+/// A plan's skipped runs, newest first. Parameter: `plan_id`.
+pub(crate) const SKIPPED_OF_PLAN: &str = concat!(
+    "SELECT plan_id, alias, kind, due, skipped_at, reason FROM skipped_runs ",
+    "WHERE plan_id = ? ORDER BY skipped_at DESC, id DESC"
+);
+
+/// A repository's skipped runs of one kind, newest first. Parameters:
+/// `alias`, `kind`.
+pub(crate) const SKIPPED_OF_REPOSITORY: &str = concat!(
+    "SELECT plan_id, alias, kind, due, skipped_at, reason FROM skipped_runs ",
+    "WHERE alias = ? AND kind = ? ORDER BY skipped_at DESC, id DESC"
+);
+
 /// Every plan's pending retry, in the order of the plans' IDs.
 pub(crate) const PENDING_RETRIES: &str =
     "SELECT plan_id, attempt, retry_at, until FROM retry_state ORDER BY plan_id";

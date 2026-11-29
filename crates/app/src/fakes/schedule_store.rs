@@ -3,7 +3,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use domain::execution::retry::RetryScheduled;
-use domain::execution::skipped::{ScheduledRun, SkippedRun};
+use domain::execution::skipped::{MAX_SKIPPED_KEPT, ScheduledRun, SkippedRun};
 use domain::planning::ScheduledMaintenance;
 use domain::{PlanId, RepositoryAlias, Timestamp};
 
@@ -155,10 +155,31 @@ impl ScheduleStore for InMemoryScheduleStore {
     }
 
     async fn record_skipped(&self, skipped: &SkippedRun) -> Result<(), StoreError> {
-        todo!("{skipped:?}")
+        let mut all = self.skipped.lock().unwrap_or_else(PoisonError::into_inner);
+        let kept = all.entry(skipped.run.clone()).or_default();
+        let skipped = SkippedRun {
+            due: to_the_millisecond(skipped.due),
+            skipped_at: to_the_millisecond(skipped.skipped_at),
+            ..skipped.clone()
+        };
+        // Newest first, by when each was skipped; one skipped at the same
+        // moment as another, after it, as the real store orders them.
+        let at = kept
+            .iter()
+            .position(|other| other.skipped_at <= skipped.skipped_at)
+            .unwrap_or(kept.len());
+        kept.insert(at, skipped);
+        kept.truncate(MAX_SKIPPED_KEPT);
+        Ok(())
     }
 
     async fn skipped_runs(&self, run: &ScheduledRun) -> Result<Vec<SkippedRun>, StoreError> {
-        todo!("{run:?}")
+        Ok(self
+            .skipped
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(run)
+            .cloned()
+            .unwrap_or_default())
     }
 }
