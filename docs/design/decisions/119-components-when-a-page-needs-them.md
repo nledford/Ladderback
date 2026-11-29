@@ -4,6 +4,8 @@
 
 **Amended 2026-11-22 (the maintainer):** the order of the work changed. The milestone "MVP: Ready for real-world testing", what real-world testers need, comes before every track; then M4, M5 and M8 to M10, before `1.0.0`. Notification channels and Japanese (M6, M7) move after `1.0.0`, with the menu bar and tray icon (M11). The rule for components stands, and so does the table below as a forecast: a component goes with its page into whichever milestone now holds that page (§14).
 
+**Amended 2026-11-29 (the maintainer):** `0.8.0` is one release for three milestones: it waits until M5 (#974), M8 and M9 are all done, rather than M5 being released alone as it finishes. Milestones after them go back to one release each, in the order they finish (operations.md §12.1).
+
 ## The rule
 
 - **M3b keeps the moves.** It finishes the components the pages already use, moves the pages onto them (#929, #930, #886, #840, #942, #989), the narrow or full-width page (#933), Settings as tabs (#935), the gallery and docs split (#975, #977) and the move to Tailwind (#931). Then it is released, as `0.5.0` (operations.md §12.1).
