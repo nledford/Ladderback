@@ -32,6 +32,13 @@ Ladderback backs up your computers on a schedule, shows your backups in one web 
 - **Tells you when something goes wrong.** Notifications go to webhooks, ntfy and healthchecks.io.
 - **Restores in the browser.** Browse a snapshot's folders and files, restore one into a new folder, or download a file, or a folder as a tar or zip archive.
 - **Shares a repository safely.** Several computers can back up into one repository: backups never wait for a lock, one computer you choose maintains it, and Ladderback warns when it sees snapshots from other computers there.
+- **Shows every machine on one dashboard.** One machine can be the hub: the others pair with it, and its Dashboard has a card for each, with whether it is online and when it last backed up ([The hub's dashboard](docs/guide/hub-dashboard.md)).
+
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/guide/hub-dashboard-dark.png">
+    <img src="docs/guide/hub-dashboard.png" alt="The hub's Dashboard: a card for each of three machines, demo-hub, marked This hub, then demo-laptop and demo-server, each online now, with its latest run's result, its last good backup, its next run, its plans and its version.">
+  </picture>
+
 - **Keeps rustic as your way out.** Import your rustic profiles and export any plan back to one, so the `rustic` program always works on the same repositories.
 
 ## Install
