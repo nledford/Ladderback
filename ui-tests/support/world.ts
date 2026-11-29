@@ -35,6 +35,7 @@ import {
   webkit,
 } from "playwright";
 
+import { screenshotFailureEvidence } from "./failure-evidence.ts";
 import { avoidLabeledByCrash } from "./labeledby-crash.ts";
 import { clockStandsStill } from "./keyboard.ts";
 import { patienceMs, STEP_LIMIT_MS, timed } from "./patience.ts";
@@ -406,7 +407,7 @@ export class BrowserWorld extends World {
     try {
       // Not a wait for the page but a picture of a failed one, capped so that a
       // page that won't draw leaves the hook its time for the rest.
-      await this.page.screenshot({ path: `${base}.png`, timeout: 5_000 });
+      await screenshotFailureEvidence(this.page, `${base}.png`, this.policyBlocks);
       this.attach(`screenshot: ${shown}.png`);
     } catch (error) {
       this.attach(`no screenshot: ${message(error)}`);

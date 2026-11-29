@@ -79,13 +79,13 @@ export function journey(page: Page) {
 export const MAX_PRESSES = 30;
 
 // The pages whose clock a step has stopped ("the page's clock stands still
-// until a step moves it on"). There the page's own timers and frames run only
-// when a step moves the clock on, so the focus check can't wait on them in
-// WebKit; it waits instead for the browser to bring focus into view, through
-// Playwright's own check, which keeps real time, for at most
-// `STOPPED_CLOCK_REVEAL_MS`. An element still out of view then fails as ever.
+// until a step moves it on"). WebKit's focus-reveal timer still runs on the
+// browser's real clock, so the focus check waits through Playwright's own
+// assertion for at most `WEBKIT_FOCUS_REVEAL_MS`. On a stopped-clock page it
+// skips the page's timeout and frames, which run only when a step moves the
+// clock on. An element still out of view then fails as ever.
 const stoppedClocks = new WeakSet<Page>();
-const STOPPED_CLOCK_REVEAL_MS = 5_000;
+const WEBKIT_FOCUS_REVEAL_MS = 5_000;
 
 /** Records that `page`'s clock now stands still until a step moves it on. */
 export function clockStandsStill(page: Page): void {
@@ -233,17 +233,15 @@ async function lookAtFocus(page: Page, key: string) {
   // focus starts with no delay, not inside the key press as Chromium and
   // Firefox do, and a busy page can draw frames before that timer runs: two
   // frames alone left the gallery's progress bar out of view on CI (#973).
-  // WebKit runs due timers in the order they fell due, so a timeout of 0 set
-  // after the press runs after that scroll; the check waits for one, then for
-  // two frames, to see the page as its reader does.
+  // Playwright's assertion keeps real time while it waits for the browser to
+  // reveal focus, so a page's busy timers cannot make this check sample too
+  // early. A stopped fake clock still needs the same real-browser wait because
+  // the browser owns the scroll.
   const revealsFocusFromATimer = engine === "webkit";
   const stopped = revealsFocusFromATimer && stoppedClocks.has(page);
-  if (stopped) {
-    // Its failure is only the end of the wait: the measure below is the check.
-    // A window of its own, not the step's limit: a press whose focus never
-    // comes into view would otherwise leave the measure no time to say so.
+  if (revealsFocusFromATimer) {
     await expect(page.locator(":focus"))
-      .toBeInViewport({ timeout: Math.min(STOPPED_CLOCK_REVEAL_MS, patienceMs()) })
+      .toBeInViewport({ timeout: Math.min(WEBKIT_FOCUS_REVEAL_MS, patienceMs()) })
       .catch(() => undefined);
   }
   const focused = await page.evaluateHandle(async (fromATimer) => {

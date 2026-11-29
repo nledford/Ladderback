@@ -234,6 +234,41 @@ test(`${engine}: a link focused while the page's timers are busy is in sight onc
   }
 });
 
+test(`${engine}: a focused link that a busy layout reveals after the first frames is checked in view`, {
+  skip: engine !== "webkit",
+  timeout: LIMIT_MS,
+}, async () => {
+  assert.ok(browser !== undefined, "the browser is not running: `before` failed");
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  try {
+    const page = await context.newPage();
+    await page.setContent(FAR_LINK);
+    await page.evaluate(() => {
+      const link = document.querySelector("a");
+      if (link === null) throw new Error("the focus-check page has no link");
+      link.addEventListener("focus", () => {
+        Object.assign(link.style, { position: "fixed", top: "-1000px" });
+        // This real browser timer models the layout settling after focus.
+        // Fake timers cannot drive WebKit's native focus-reveal behavior.
+        setTimeout(() => {
+          Object.assign(link.style, { position: "static", top: "" });
+          link.scrollIntoView();
+        }, 500);
+      });
+    });
+    let verdict: string | null = null;
+    try {
+      await journey(page).press("Tab");
+    } catch (error) {
+      if (!(error instanceof assert.AssertionError)) throw error;
+      verdict = error.message;
+    }
+    assert.equal(verdict, null, `the check reported: ${verdict}`);
+  } finally {
+    await context.close();
+  }
+});
+
 // A scroll region taller than the scenarios' 320 by 256 viewport, as a table's
 // frame is at 200 % text, its top already in view below a button: Tab from
 // the button focuses it while part of it shows, so Chromium and WebKit, like
