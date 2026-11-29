@@ -875,7 +875,7 @@ async fn a_command_asked_as_its_machine_reconnects_hears_the_answer() {
     use crate::pairing::CommandAskRefused;
     use crate::pairing::wire::{command_result_payload, read_command};
     use domain::fleet::Accepts;
-    use futures::FutureExt as _;
+    use futures::{FutureExt as _, StreamExt as _};
 
     type Asked =
         std::pin::Pin<Box<dyn Future<Output = Result<CommandAnswer, CommandAskRefused>> + Send>>;
@@ -969,7 +969,7 @@ impl crate::ports::Random for AtToken {
 async fn a_command_sent_on_a_connection_as_it_is_replaced_is_unanswered_once_it_ends() {
     use crate::pairing::{CommandAskRefused, CommandQueue};
     use domain::fleet::Accepts;
-    use futures::FutureExt as _;
+    use futures::{FutureExt as _, StreamExt as _};
 
     let random = Arc::new(AtToken {
         seeded: SeededRandom::new(1),
