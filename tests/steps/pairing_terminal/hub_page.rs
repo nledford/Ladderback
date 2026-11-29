@@ -1,10 +1,13 @@
 //! The hub's page: the routes it lists the machines and approves them
 //! through, asked as the page asks them.
 
+use std::time::Duration;
+
 use cucumber::{given, then, when};
+use domain::fleet::COMMAND_ANSWER_WITHIN;
 
 use super::{hub_key_printed, machine_key};
-use crate::request_checks_steps::{Request, exchange};
+use crate::request_checks_steps::{READ_TIMEOUT, Request, exchange_within};
 use crate::{Agent, blocking};
 
 /// A request to the serving hub as its page sends it, over plain HTTP on
@@ -15,6 +18,31 @@ pub(super) async fn page_asks(
     method: &str,
     path: &str,
     body: String,
+) -> (u16, String) {
+    page_asks_within(agent, method, path, body, READ_TIMEOUT).await
+}
+
+/// A request from the hub's page that sends a machine a command, as
+/// [`page_asks`] sends it, which waits as long as the hub waits for the
+/// machine's answer ([`COMMAND_ANSWER_WITHIN`]) and then as long as any
+/// request does: a machine that answers within the hub's wait doesn't
+/// fail the step, as the hub answers as designed.
+pub(super) async fn page_commands(
+    agent: &Agent,
+    method: &str,
+    path: &str,
+    body: String,
+) -> (u16, String) {
+    let within = COMMAND_ANSWER_WITHIN.unsigned_abs() + READ_TIMEOUT;
+    page_asks_within(agent, method, path, body, within).await
+}
+
+async fn page_asks_within(
+    agent: &Agent,
+    method: &str,
+    path: &str,
+    body: String,
+    read_timeout: Duration,
 ) -> (u16, String) {
     let address = agent.pairing_terminal.address.expect("a serving hub");
     let mut headers = vec![
@@ -32,7 +60,7 @@ pub(super) async fn page_asks(
         default_host: true,
         body,
     };
-    let answer = blocking(move || exchange(address, &request)).await;
+    let answer = blocking(move || exchange_within(address, &request, read_timeout)).await;
     (answer.status, answer.body)
 }
 
