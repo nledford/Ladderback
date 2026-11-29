@@ -560,7 +560,7 @@ fn App(localizer: Arc<Localizer>) -> impl IntoView {
             <div class="flex flex-col min-block-dvh">
                 // The band spans the window, and the header's content stands
                 // in the page's frame, as wide as Settings' Page width lays
-                // `<main>` and 1rem from its inline edges, so the product's
+                // `<main>` and as far from its inline edges, so the product's
                 // name starts where each page's heading does (decision 141).
                 <div class="py-3 bg-surface">
                     <header class=move || { format!("site-header {}", width.get().frame_class()) }>
