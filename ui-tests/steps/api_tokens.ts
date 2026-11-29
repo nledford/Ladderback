@@ -7,10 +7,11 @@
 import assert from "node:assert/strict";
 
 import { Given, Then, When } from "@cucumber/cucumber";
-import type { BrowserContext, Locator, Page } from "playwright";
+import type { BrowserContext, Locator, Page, Request } from "playwright";
 
 import { expect } from "../support/expect.ts";
 import { namePattern, pressUntilFocused } from "../support/keyboard.ts";
+import { untilSettled } from "../support/patience.ts";
 import { type BrowserWorld, type Engine, engine } from "../support/world.ts";
 
 // How long the page may still hold the token once the dialog is left: a
@@ -106,22 +107,39 @@ Given("the admin has created {int} API tokens", function (this: BrowserWorld, co
   });
 });
 
-// The daemon holds the page's next creation of a token for a while before it
-// answers, so the reader can leave its tab while it waits.
-Given("the daemon answers the next creation of an API token {int} seconds late", function (this: BrowserWorld, seconds: number) {
-  let held = false;
+/** The page's next creation of a token the daemon holds, per scenario: the
+ *  request once the page has sent it, and the step's way to let the daemon
+ *  answer it. */
+const heldCreations = new WeakMap<BrowserWorld, { request: Promise<Request>; answer: () => void }>();
+
+// The daemon holds the page's next creation of a token until a step lets it
+// answer, so the reader leaves its tab while it waits, however long the walk
+// away takes. A fixed wait raced the walk, which a busy runner lost (#1811).
+Given("the daemon holds its answer to the page's next creation of an API token", function (this: BrowserWorld) {
+  const request = Promise.withResolvers<Request>();
+  const answered = Promise.withResolvers<void>();
+  heldCreations.set(this, { request: request.promise, answer: answered.resolve });
+  let holding = false;
   this.contextRoutes.push(async (context) => {
     await context.route(
       (url) => url.pathname === "/api/v1/tokens",
       async (route) => {
-        if (route.request().method() === "POST" && !held) {
-          held = true;
-          await new Promise((done) => setTimeout(done, seconds * 1_000));
+        if (route.request().method() === "POST" && !holding) {
+          holding = true;
+          request.resolve(route.request());
+          await answered.promise;
         }
         await route.continue();
       },
     );
   });
+});
+
+When("the daemon answers the creation it held", async function (this: BrowserWorld) {
+  const held = heldCreations.get(this);
+  assert.ok(held, "no Given held the page's next creation of an API token");
+  await untilSettled(held.request, "the page sent no creation of an API token for the daemon to hold");
+  held.answer();
 });
 
 // A program presents the token as a program does, with no cookie, so the
