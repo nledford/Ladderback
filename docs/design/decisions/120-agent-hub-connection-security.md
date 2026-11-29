@@ -12,7 +12,7 @@ The decision also fixes the order of the handshake, which decision 88 left open.
 
 **Amended by [decision 186](186-a-machine-follows-its-hub-to-a-new-tls-key-never-to-a-new-address.md)** (2026-11-29, #1470): a new TLS key no longer costs a new address statement or a re-pairing ("The certificate's key is kept beside it"), and a reset of the TLS key no longer names machines that must pair again ("The hub never makes a replacement by itself"). A machine whose pinned address presents another certificate key tries it again without the pin, in a full handshake on the hybrid key exchange alone, and when the hub's proof, bound to that session's exporter, proves a hub key it trusts, it pins the certificate key that session presented. The handshake is unchanged.
 
-**Amended by [decision 188](188-handshake-2-adds-a-machines-key-to-its-proof.md)** (2026-11-29, #1469): handshake 1 is frozen ("Versions"), and handshake 2, at `/sync/v2`, is handshake 1 with the machine's public key in `Proof`. A machine uses it only when it follows a recovery handover from a hub whose signed `hub_handshakes` names 2, rather than trying the newer path first.
+**Amended by [decision 188](188-handshake-2-adds-a-machines-key-to-its-proof.md)** (2026-11-29, #1469): handshake 1 is frozen ("Versions"), and handshake 2, at `/sync/v2`, is handshake 1 with the machine's public key in `Proof`. A machine uses it when it follows a recovery handover from a hub whose signed `hub_handshakes` names 2, or when `/sync/v1` answers 404, rather than trying the newer path first. A later key-exchange group set or a Noise KK handshake, offered here "on `/sync/v2`", now takes the next path, `/sync/v3` or later.
 
 ## Where each item is answered
 
