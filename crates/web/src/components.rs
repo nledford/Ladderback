@@ -21,7 +21,8 @@ use crate::focus::{FocusWrap, focus_wrap};
 use crate::live::{reply, say};
 use crate::repositories::{Run, Sentence, address_parts, runs};
 use alert::rules::AlertTone;
-use skeleton::rules::{Awaited, Load, NOT_YET, Reveal, Timer};
+use skeleton::CardSkeleton;
+use skeleton::rules::{Awaited, Layout, Load, NOT_YET, Reveal, Timer};
 
 pub(crate) mod alert;
 pub(crate) mod badge;
@@ -249,21 +250,20 @@ pub(crate) fn dialog_refusal_alert(
 /// `words`, visible, on a line just before the region and outside it, since
 /// ARIA lets assistive technology leave a busy region unread until it stops
 /// being busy; then the region, busy, showing the still shape of what is
-/// coming, row by row as [`Awaited::rows`] decides. The page draws it where
-/// its content will stand and drops it whole when the content comes, so
-/// nothing busy or saying the wait stays, focus stays where it was, and
-/// nothing is announced: the announcer stays the page's.
+/// coming as [`Awaited::layout`] decides: row by row, or still cards in the
+/// cards' grid ([`card::CARDS`]), each in an item of it, as a card stands.
+/// The page draws it where its content will stand and drops it whole when
+/// the content comes, so nothing busy or saying the wait stays, focus stays
+/// where it was, and nothing is announced: the announcer stays the page's.
 ///
 /// The region is busy from the start, but its words and shape show only as
 /// `pace` says ([`paced`]): until then they keep their room unseen, and a
 /// screen reader skips them as a sighted reader does.
 pub(crate) fn first_load(words: String, awaited: Awaited, pace: Pace) -> impl IntoView + use<> {
-    view! {
-        <div class=move || if pace.visible() { "" } else { NOT_YET }>
-            <p>{words}</p>
+    let region = match awaited.layout() {
+        Layout::Rows(rows) => view! {
             <div aria-busy="true">
-                {awaited
-                    .rows()
+                {rows
                     .into_iter()
                     .map(|row| {
                         view! {
@@ -283,6 +283,27 @@ pub(crate) fn first_load(words: String, awaited: Awaited, pace: Pace) -> impl In
                     })
                     .collect_view()}
             </div>
+        }
+        .into_any(),
+        Layout::Cards { count, card } => view! {
+            <div class=card::CARDS aria-busy="true">
+                {(0..count.get())
+                    .map(|_| {
+                        view! {
+                            <div class=card::CARD_ITEM>
+                                <CardSkeleton card=card />
+                            </div>
+                        }
+                    })
+                    .collect_view()}
+            </div>
+        }
+        .into_any(),
+    };
+    view! {
+        <div class=move || if pace.visible() { "" } else { NOT_YET }>
+            <p>{words}</p>
+            {region}
         </div>
     }
 }

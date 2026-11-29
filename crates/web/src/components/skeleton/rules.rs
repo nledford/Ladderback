@@ -63,6 +63,19 @@ pub struct Bar {
 pub const BAR: &str = "skeleton-bar block max-inline-full bg-skeleton rounded-(--radius-small) \
     forced-colors:border forced-colors:border-solid forced-colors:border-[color:GrayText]";
 
+/// A still card's title: on the title's row, in the size of a card's
+/// heading (an `<h2>`'s 1.5em, which the page leaves to the browser), so
+/// its line is as tall as the heading's.
+pub const CARD_TITLE: &str = "row-start-1 text-[1.5em]";
+
+/// A still card's status badge: on the status's row, set off from the
+/// title as a card's status is.
+pub const CARD_STATUS: &str = "row-start-2 mbs-2";
+
+/// A still card's facts: on the body's row, set off from the status as a
+/// card's body is.
+pub const CARD_BODY: &str = "row-start-3 mbs-2";
+
 impl Shape {
     /// The skeleton's classes: what it stands for, which `style.css` gives a
     /// line's margins, and its bars' column, in Tailwind utilities, at the
@@ -110,6 +123,28 @@ pub enum Awaited {
     /// Words, a list or a few buttons, whose shape is known only once they
     /// come: lines of text.
     Text,
+    /// Cards (decision 189): a few, since how many are coming is known only
+    /// once they come, each standing in an item of the cards' grid.
+    Cards { count: NonZeroU8 },
+}
+
+/// A card's still shape: its title's line, its status badge, then its
+/// facts, each on the card's own row, so it stands as tall as a card of
+/// those parts would, and its parts where the card's will.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CardShape {
+    pub title: Shape,
+    pub badge: Shape,
+    pub facts: Shape,
+}
+
+/// How a first load lays out the skeletons that stand for what it waits
+/// for: rows of them, a row's side by side, each in an equal share of the
+/// row; or `count` still cards in the cards' grid.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Layout {
+    Rows(Vec<Vec<Shape>>),
+    Cards { count: NonZeroU8, card: CardShape },
 }
 
 /// The share of its room each name of a table's header takes, shorter than
@@ -139,6 +174,26 @@ const BUTTON: Shape = Shape::Block {
 /// Words: two lines, the last one this share of its room.
 const WORDS_LAST_SHARE: u8 = 60;
 
+/// A still card: its title a line half its room, in the title's own size
+/// (the caller draws it in the heading's text); its status badge a pill's
+/// place, 1.7rem tall, a hair under the pill's 1.75rem (a line of its text
+/// and its padding), which a `Rem`'s tenths can't hold; then a line per
+/// fact, the last one shorter.
+pub const CARD: CardShape = CardShape {
+    title: Shape::Lines {
+        count: NonZeroU8::MIN,
+        last: Share(50),
+    },
+    badge: Shape::Block {
+        inline: Rem::tenths(70),
+        block: Rem::tenths(17),
+    },
+    facts: Shape::Lines {
+        count: NonZeroU8::MIN.saturating_add(2),
+        last: Share(60),
+    },
+};
+
 impl Awaited {
     /// A table of `columns` columns; none is one, since a table has one at
     /// least.
@@ -156,14 +211,23 @@ impl Awaited {
         }
     }
 
-    /// The skeletons that stand for it, row by row: a row's skeletons stand
-    /// side by side, each in an equal share of the row.
-    pub fn rows(self) -> Vec<Vec<Shape>> {
+    /// `count` cards; none is one, since a page that waits for cards shows
+    /// one at least.
+    pub fn cards(count: u8) -> Self {
+        Self::Cards {
+            count: NonZeroU8::new(count).unwrap_or(NonZeroU8::MIN),
+        }
+    }
+
+    /// How the skeletons that stand for it are laid out: a table, a form
+    /// and words row by row, a row's skeletons side by side, each in an
+    /// equal share of the row; cards as still cards in the cards' grid.
+    pub fn layout(self) -> Layout {
         let line = |percent| Shape::Lines {
             count: NonZeroU8::MIN,
             last: Share::percent(percent),
         };
-        match self {
+        let rows = match self {
             Self::Table { columns } => {
                 let columns = usize::from(columns.get());
                 std::iter::once(HEADER_SHARE)
@@ -179,7 +243,9 @@ impl Awaited {
                 count: NonZeroU8::MIN.saturating_add(1),
                 last: Share::percent(WORDS_LAST_SHARE),
             }]],
-        }
+            Self::Cards { count } => return Layout::Cards { count, card: CARD },
+        };
+        Layout::Rows(rows)
     }
 }
 
@@ -364,6 +430,14 @@ mod tests {
         }
     }
 
+    /// The rows `awaited` is laid out in, which it is, unless it is cards.
+    fn rows(awaited: Awaited) -> Vec<Vec<Shape>> {
+        match awaited.layout() {
+            Layout::Rows(rows) => rows,
+            other => panic!("{other:?} is not laid out in rows"),
+        }
+    }
+
     fn field() -> Shape {
         Shape::Block {
             inline: Rem::tenths(200),
@@ -373,7 +447,7 @@ mod tests {
 
     #[test]
     fn a_table_stands_as_its_header_then_three_rows_each_a_line_per_column() {
-        let rows = Awaited::table(3).rows();
+        let rows = rows(Awaited::table(3));
         assert_eq!(rows.len(), 4, "{rows:?}");
         for row in &rows {
             assert_eq!(row.len(), 3, "{rows:?}");
@@ -385,14 +459,14 @@ mod tests {
 
     #[test]
     fn a_table_s_rows_differ_as_rows_of_content_do() {
-        let rows = Awaited::table(1).rows();
+        let rows = rows(Awaited::table(1));
         let shares: Vec<u8> = rows[1..].iter().map(|row| share(row[0])).collect();
         assert!(shares.windows(2).all(|pair| pair[0] != pair[1]), "{rows:?}");
     }
 
     #[test]
     fn a_table_s_header_is_shorter_than_each_of_its_rows() {
-        let rows = Awaited::table(2).rows();
+        let rows = rows(Awaited::table(2));
         let header = rows[0].iter().map(|&cell| share(cell)).max().unwrap();
         for row in &rows[1..] {
             assert!(row.iter().all(|&cell| share(cell) > header), "{rows:?}");
@@ -402,12 +476,12 @@ mod tests {
     #[test]
     fn a_table_of_no_columns_has_one() {
         assert_eq!(Awaited::table(0), Awaited::table(1));
-        assert!(Awaited::table(0).rows().iter().all(|row| row.len() == 1));
+        assert!(rows(Awaited::table(0)).iter().all(|row| row.len() == 1));
     }
 
     #[test]
     fn a_form_stands_as_each_field_s_label_above_its_box_then_its_button() {
-        let rows = Awaited::form(2).rows();
+        let rows = rows(Awaited::form(2));
         assert_eq!(rows.len(), 5, "{rows:?}");
         assert!(rows.iter().all(|row| row.len() == 1), "{rows:?}");
         let parts: Vec<Shape> = rows.into_iter().flatten().collect();
@@ -432,18 +506,46 @@ mod tests {
     #[test]
     fn a_form_of_no_fields_has_one() {
         assert_eq!(Awaited::form(0), Awaited::form(1));
-        assert_eq!(Awaited::form(0).rows().len(), 3);
+        assert_eq!(rows(Awaited::form(0)).len(), 3);
     }
 
     #[test]
     fn words_stand_as_lines_of_text_the_last_one_shorter() {
-        let rows = Awaited::Text.rows();
+        let rows = rows(Awaited::Text);
         assert_eq!(rows.len(), 1, "{rows:?}");
         let [Shape::Lines { count, last }] = rows[0][..] else {
             panic!("{rows:?}");
         };
         assert!(count.get() > 1, "{rows:?}");
         assert!(last.0 < 100, "{rows:?}");
+    }
+
+    #[test]
+    fn cards_stand_as_still_cards_each_a_title_s_line_a_badge_then_three_facts() {
+        let Layout::Cards { count, card } = Awaited::cards(2).layout() else {
+            panic!("cards aren't laid out as cards");
+        };
+        assert_eq!(count.get(), 2);
+        share(card.title);
+        assert!(
+            matches!(card.badge, Shape::Block { .. }),
+            "{:?}",
+            card.badge
+        );
+        let Shape::Lines { count: facts, last } = card.facts else {
+            panic!("{:?}", card.facts);
+        };
+        assert_eq!(facts.get(), 3, "{card:?}");
+        assert!(last.0 < 100, "{card:?}");
+    }
+
+    #[test]
+    fn cards_of_none_are_one() {
+        assert_eq!(Awaited::cards(0), Awaited::cards(1));
+        assert!(matches!(
+            Awaited::cards(0).layout(),
+            Layout::Cards { count, .. } if count == NonZeroU8::MIN
+        ));
     }
 
     /// Runs `loads` from `Idle`: the state they leave and each timer answer.

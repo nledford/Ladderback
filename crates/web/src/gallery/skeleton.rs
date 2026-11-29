@@ -8,12 +8,15 @@ use leptos::prelude::*;
 
 use super::DemoHeading;
 use crate::components::button::Content;
-use crate::components::skeleton::rules::{Shape, Share};
+use crate::components::card::{CARD_ITEM, CARDS};
+use crate::components::skeleton::CardSkeleton;
+use crate::components::skeleton::rules::{CARD, Shape, Share};
 use crate::components::{Button, Skeleton};
 use crate::text;
 use crate::variants::Rem;
 
-/// The skeleton's demo (`#skeleton-demo`).
+/// The skeleton's demo (`#skeleton-demo`), then a still card's
+/// (`#card-skeleton-demo`).
 #[component]
 pub(super) fn SkeletonDemo(localizer: Arc<Localizer>) -> impl IntoView {
     let localizer_t = Arc::clone(&localizer);
@@ -102,6 +105,18 @@ pub(super) fn SkeletonDemo(localizer: Arc<Localizer>) -> impl IntoView {
                     on_press=Callback::new(move |()| plan_shown.update(|shown| *shown = !*shown))
                 />
             </p>
+        </section>
+        // A still card, as the hub's dashboard shows while its machines are
+        // on their way: the card's frame, its title's line, its badge and
+        // its facts, in an item of the cards' grid. A section of its own, so
+        // the skeleton demo keeps its own skeletons.
+        <section id="card-skeleton-demo">
+            <DemoHeading text=t(msg::UI_GALLERY_CARD_SKELETON_HEADING) />
+            <div class=CARDS>
+                <div class=CARD_ITEM>
+                    <CardSkeleton card=CARD />
+                </div>
+            </div>
         </section>
     }
 }

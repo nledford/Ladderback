@@ -357,7 +357,7 @@ pub(crate) fn Dashboard(localizer: Arc<Localizer>) -> impl IntoView {
         <p>{intro}</p>
         {pause}
         {move || match state.get() {
-            State::Loading => first_load(loading.clone(), Awaited::table(2), pace).into_any(),
+            State::Loading => first_load(loading.clone(), Awaited::cards(2), pace).into_any(),
             State::Unreachable => view! { <p>{unreachable.clone()}</p> }.into_any(),
             State::Ready => {
                 let card_localizer = Arc::clone(&localizer);

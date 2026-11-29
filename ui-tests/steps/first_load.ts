@@ -65,9 +65,10 @@ export async function saidJustBeforeBusy(scope: Locator, words: string): Promise
 }
 
 /** The region's skeletons line by line, top to bottom: those that stand
- *  side by side share a line. */
-async function linesOf(busy: Locator): Promise<Box[][]> {
-  const boxes: Box[] = await busy.locator(".skeleton").evaluateAll((all) =>
+ *  side by side share a line. `of` picks what counts as one: a skeleton,
+ *  or each bar of one, a line of text each. */
+async function linesOf(busy: Locator, of = ".skeleton"): Promise<Box[][]> {
+  const boxes: Box[] = await busy.locator(of).evaluateAll((all) =>
     all.map((skeleton) => {
       const { top, height } = skeleton.getBoundingClientRect();
       return { top, height };
@@ -187,4 +188,78 @@ Given("the Snapshots page's reading of the repositories reaches no daemon", func
   this.contextRoutes.push(async (context) => {
     await context.route("**/api/v1/repositories", (route) => route.abort("connectionrefused"));
   });
+});
+
+// Where a card's still shape stood, and the columns of the grid it stood
+// in, noted while the page waited, to compare with the cards that come.
+interface CardsShape {
+  first: { x: number; y: number; width: number };
+  frame: string;
+  columns: string;
+}
+const cardsShapes = new WeakMap<BrowserWorld, CardsShape>();
+
+// Cards' shape (§4.5, decision 189): the busy region is the cards' grid, a
+// still card in each of its items, side by side where the page is wide
+// enough; each card a heading's line, a badge's, then a line per fact, one
+// part to a line.
+Then(
+  "a region of the page is busy and shows the still shape of {int} cards in the cards' grid, each a heading, a badge and {int} facts",
+  async function (this: BrowserWorld, count: number, facts: number) {
+    const busy = await busyRegion(this);
+    const items = busy.locator(":scope > *");
+    await expect(items).toHaveCount(count);
+    const tops: number[] = [];
+    for (const [index, item] of (await items.all()).entries()) {
+      const lines = await linesOf(item, ".skeleton-bar");
+      assert.equal(
+        lines.length,
+        facts + 2,
+        `still card ${index + 1} has ${lines.length} lines, not a heading, a badge and ${facts} facts`,
+      );
+      assert.ok(
+        lines.every((line) => line.length === 1),
+        `still card ${index + 1} stands one part to a line`,
+      );
+      // Its badge a pill's place, a block, not a line of text.
+      await expect(item.locator(".skeleton-block")).toHaveCount(1);
+      const [heading, fact] = [lines.at(0)?.at(0), lines.at(-1)?.at(0)];
+      assert.ok(heading && fact && heading.height > fact.height, `still card ${index + 1}'s heading is no taller than a fact`);
+      tops.push((await item.boundingBox())?.y ?? Number.NaN);
+    }
+    assert.ok(
+      tops.every((top) => Math.abs(top - (tops.at(0) ?? Number.NaN)) <= ROUNDING_PX),
+      `the still cards don't stand side by side in the cards' grid: their tops are ${tops.join(", ")}`,
+    );
+    const shape = await busy.evaluate((region) => {
+      const frame = region.firstElementChild?.firstElementChild;
+      const { x, y, width } = frame?.getBoundingClientRect() ?? { x: Number.NaN, y: Number.NaN, width: Number.NaN };
+      return { first: { x, y, width }, frame: frame?.className ?? "", columns: getComputedStyle(region).gridTemplateColumns };
+    });
+    cardsShapes.set(this, shape);
+  },
+);
+
+// The first card takes the place of the first still card: the same corner
+// and width, in the card's own frame (its classes, so a change to one shows
+// in the other), in a grid of the same columns, so nothing above it moved
+// and the cards stand where their shapes did.
+Then("the first card stands where the still shape of the first card stood, in the same columns", async function (this: BrowserWorld) {
+  const noted = cardsShapes.get(this);
+  assert.ok(noted, "no step noted the still shape of the cards");
+  const card = this.page.getByRole("main").getByRole("article").first();
+  await expect(card).toBeVisible();
+  const placed = await card.evaluate((article) => {
+    const { x, y, width } = article.getBoundingClientRect();
+    const list = article.closest("ul");
+    return { first: { x, y, width }, frame: article.className, columns: list ? getComputedStyle(list).gridTemplateColumns : "" };
+  });
+  assert.equal(placed.frame, noted.frame, "the still card's frame isn't the card's");
+  assert.equal(placed.columns, noted.columns, "the cards' grid has other columns than their still shape's");
+  for (const side of ["x", "y", "width"] as const) {
+    assert.ok(
+      Math.abs(placed.first[side] - noted.first[side]) <= ROUNDING_PX,
+      `the first card's ${side} is ${placed.first[side]}, its still shape's was ${noted.first[side]}`,
+    );
+  }
 });

@@ -4,9 +4,9 @@ Feature: A page's first load
   on a line of their own just before the region that answer fills, outside it,
   since a screen reader may leave a busy region unread until it stops being
   busy. The region is busy and shows the still shape of what is coming: a
-  table's header and a few rows, or a form's fields and its button (§4.5).
-  Once the answer comes, the content takes the region's place, and nothing on
-  the page is busy or says the wait any more.
+  table's header and a few rows, a form's fields and its button, or cards in
+  the cards' grid (§4.5). Once the answer comes, the content takes the
+  region's place, and nothing on the page is busy or says the wait any more.
 
   The words and the still shape show only once the wait has lasted a fifth of
   a second, so an answer that comes sooner never flashes them, and once shown
@@ -24,6 +24,22 @@ Feature: A page's first load
     Then no region of the page is busy
     And the table "Plans" has the row "demo-home"
     And the page doesn't show "Loading…"
+
+  # The cards' grid (decision 189): the still shape stands where the cards
+  # will, in their columns, so the first card takes the first shape's place.
+  Scenario: The hub's dashboard says it waits for its machines just before a busy region in the shape of cards, and the cards take its place
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And the daemon holds back its answer to the dashboard's reading of the hub's machines
+    When I open the web UI
+    Then a region of the page is busy and shows the still shape of 2 cards in the cards' grid, each a heading, a badge and 3 facts
+    And the page says "Loading the machines…" just before its busy region, outside it
+    And the page has no accessibility violations
+    When the daemon gives the answer it held back to the dashboard's reading of the hub's machines
+    Then no region of the page is busy
+    And the first card is the hub's own, marked "This hub"
+    And the first card stands where the still shape of the first card stood, in the same columns
+    And the page doesn't show "Loading the machines…"
 
   Scenario: Signing in says it waits for how long signing in lasts just before a busy region in the shape of a form, and the form takes its place
     Given a daemon with sign-in on and the admin password "demo-admin-pass"

@@ -50,3 +50,28 @@ pub fn Skeleton(shape: Shape) -> impl IntoView {
     }
     .into_any()
 }
+
+/// A still card (§4.5, decision 189): the skeleton of a card on its way,
+/// in the card's own frame, its title's line, its status badge and its
+/// facts each on the card's row, so it stands in an item of the cards' grid
+/// (`CARD_ITEM`) where the card will, as wide as it and its parts where the
+/// card's start. [`rules::CardShape`] decides its parts. Hidden from a
+/// screen reader as a whole, with no role and no heading, and never a stop
+/// for Tab; the caller owes it the words, the busy region and the arrival,
+/// as for any skeleton.
+#[component]
+pub fn CardSkeleton(card: rules::CardShape) -> impl IntoView {
+    view! {
+        <div class=super::card::FRAME aria-hidden="true">
+            <div class=rules::CARD_TITLE>
+                <Skeleton shape=card.title />
+            </div>
+            <div class=rules::CARD_STATUS>
+                <Skeleton shape=card.badge />
+            </div>
+            <div class=rules::CARD_BODY>
+                <Skeleton shape=card.facts />
+            </div>
+        </div>
+    }
+}
