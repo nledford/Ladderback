@@ -33,9 +33,11 @@ pub struct CardStatus {
 /// (`grid-template-rows: subgrid`), so each part starts at one height on
 /// every card of a row whatever the parts above it hold. Its rows have no
 /// gap: each part's own margin sets it off from the one before, so a row a
-/// card leaves empty takes no room.
-const FRAME: &str = "grid grid-rows-subgrid row-span-4 gap-y-0 [min-inline-size:0] m-0 p-4 border \
-     border-solid border-field-edge rounded-(--radius-small)";
+/// card leaves empty takes no room. Its one column is never wider than the
+/// card, whatever a part's longest word: a part wraps inside it instead
+/// (1.4.10).
+const FRAME: &str = "grid grid-cols-[minmax(0,1fr)] grid-rows-subgrid row-span-4 gap-y-0 \
+     [min-inline-size:0] m-0 p-4 border border-solid border-field-edge rounded-(--radius-small)";
 
 /// The title's row: the heading.
 const TITLE: &str = "row-start-1 m-0";
@@ -184,7 +186,7 @@ pub fn Card(
         };
         view! {
             <div class=STATUS>
-                <p class="m-0">
+                <p class="m-0 max-inline-full">
                     <StatusBadge
                         state=Signal::derive(move || status.with(|status| status.badge.0))
                         label=Signal::derive(move || status.with(|status| status.badge.1.clone()))
