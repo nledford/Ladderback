@@ -4478,6 +4478,63 @@ async fn a_sync_taking_commands_names_them_in_its_hello() {
     );
 }
 
+/// A task's waker that counts how often it was woken.
+#[derive(Default)]
+struct Woken(std::sync::atomic::AtomicUsize);
+
+impl futures::task::ArcWake for Woken {
+    fn wake_by_ref(woken: &Arc<Self>) {
+        woken.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// A listen already waiting on a live connection is woken by a command
+/// the hub sends after it began, with nothing else on the link, no
+/// heartbeat or answer, and hears it: `HubLink::listen` hears a command
+/// sent unasked whenever it comes (decision 176), and the loopback link
+/// keeps that contract.
+#[tokio::test]
+async fn a_waiting_listen_hears_a_command_the_hub_sends_after_it_began() {
+    use std::sync::atomic::Ordering;
+    use std::task::{Context, Poll};
+
+    use domain::fleet::{Accepts, HubCommand, run_plan_kind};
+
+    let hub = keeping_reports(1);
+    let identity = approved(&hub).await;
+    let connector = Arc::new(LoopbackHubConnector::to(hub.pairing.clone()));
+    let (_, mut channel) = connecting(identity, connector.clone())
+        .connect_accepting(agent_id(1), hostname(1), None, None, Some(Accepts::all()))
+        .await
+        .unwrap();
+    channel.send_report(&one_report()).await.unwrap();
+    channel.receive_ack().await.unwrap();
+    let woken = Arc::new(Woken::default());
+    let waker = futures::task::waker(woken.clone());
+    let mut context = Context::from_waker(&waker);
+    let mut listening = std::pin::pin!(channel.listen_command());
+    assert!(
+        listening.as_mut().poll(&mut context).is_pending(),
+        "the hub sent nothing yet"
+    );
+    assert_eq!(woken.0.load(Ordering::SeqCst), 0, "woken with nothing sent");
+    connector.send_command(run_plan_kind(), run_photos(1, hub.clock.now()));
+    assert_eq!(
+        woken.0.load(Ordering::SeqCst),
+        1,
+        "the waiting listen wasn't woken by the command"
+    );
+    let heard = listening.as_mut().poll(&mut context);
+    assert!(
+        matches!(
+            &heard,
+            Poll::Ready(Ok(command))
+                if matches!(command.request.command, HubCommand::RunPlan { .. })
+        ),
+        "the woken listen didn't hear the command: {heard:?}"
+    );
+}
+
 /// A connection the machine holds answers the hub's command between its
 /// own messages, while it waits for its next poll (decision 176).
 #[tokio::test]

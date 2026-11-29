@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::task::{Poll, Waker};
 
 use api::sync::{AgentFrame, HubFrame, MAX_FRAME_BYTES};
 use async_trait::async_trait;
@@ -8,6 +9,7 @@ use domain::fleet::{HubRoute, KEY_BYTES, RouteSession, SILENCE_LIMIT, WireName};
 use domain::{AgentId, SignedDuration};
 
 use futures::StreamExt as _;
+use futures::future::Either;
 
 use crate::pairing::{CommandQueue, HubPairing, HubSession, HubStep, OutgoingCommand};
 use crate::ports::{Clock, HubConnector, HubLink, LinkError};
@@ -48,8 +50,11 @@ struct Tap {
     /// [`SILENCE_LIMIT`] is closed, when the connector watches for it.
     clock: Mutex<Option<Arc<dyn Clock>>>,
     /// The commands the hub sends next, each a kind and its payload, which
-    /// the link the agent reads next signs and delivers.
+    /// the link the agent reads or listens on next signs and delivers.
     commands: Mutex<VecDeque<(WireName, Vec<u8>)>>,
+    /// The listens waiting for the hub's next command, each woken when it
+    /// sends one.
+    listening: Mutex<Vec<Waker>>,
     /// Whether the next command reaches the agent with a signature the hub
     /// didn't make, as one from anyone but the hub it paired with.
     forging_command: AtomicBool,
@@ -66,6 +71,29 @@ impl Tap {
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
             .map_or(SignedDuration::ZERO, |clock| clock.monotonic())
+    }
+
+    /// Ready once the hub sent a command no link has taken yet. It looks
+    /// with the commands locked, so one sent after it looked wakes it.
+    fn command_sent(&self) -> impl Future<Output = ()> + '_ {
+        futures::future::poll_fn(|context| {
+            let commands = self.commands.lock().unwrap_or_else(PoisonError::into_inner);
+            if commands.is_empty() {
+                let mut listening = self
+                    .listening
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if !listening
+                    .iter()
+                    .any(|waker| waker.will_wake(context.waker()))
+                {
+                    listening.push(context.waker().clone());
+                }
+                Poll::Pending
+            } else {
+                Poll::Ready(())
+            }
+        })
     }
 }
 
@@ -174,13 +202,24 @@ impl LoopbackHubConnector {
 
     /// The hub sends the agent, on the link it holds open, the command of
     /// `kind` holding `payload`, signed for that link as the hub signs its
-    /// messages; the agent hears it at its next read.
+    /// messages; the agent hears it at its next read, or at once when it
+    /// is listening.
     pub fn send_command(&self, kind: WireName, payload: Vec<u8>) {
         self.tap
             .commands
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push_back((kind, payload));
+        let listening = std::mem::take(
+            &mut *self
+                .tap
+                .listening
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        for waker in listening {
+            waker.wake();
+        }
     }
 
     /// The next command reaches the agent with a signature the hub didn't
@@ -463,26 +502,36 @@ impl HubLink for LoopLink {
 
     /// The next frame the agent hasn't read, or a command the hub sends;
     /// with neither, it waits on an open link for as long as it is polled,
-    /// as nothing more reaches a loopback link unasked.
+    /// until the hub sends a command, as nothing else reaches a loopback
+    /// link unasked.
     async fn listen(&mut self) -> Result<HubFrame, LinkError> {
-        if self.inbox.is_empty() {
-            self.deliver_commands().await;
-        }
-        while self.inbox.is_empty() && !self.closed() {
-            // The hub's next command, as its transport waits for it.
+        loop {
+            if self.inbox.is_empty() {
+                self.deliver_commands().await;
+            }
+            if !self.inbox.is_empty() || self.closed() {
+                break;
+            }
+            // A command sent through the connector, or the hub's next, as
+            // its transport waits for it.
+            let sent = std::pin::pin!(self.tap.command_sent());
             let Some(queue) = self.queue.as_mut() else {
-                return std::future::pending().await;
-            };
-            let Some(OutgoingCommand { kind, payload }) = queue.next().await else {
-                self.queue = None;
+                sent.await;
                 continue;
             };
-            self.tap
-                .commands
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push_back((kind, payload));
-            self.deliver_commands().await;
+            let next = match futures::future::select(sent, queue.next()).await {
+                Either::Left(_) => continue,
+                Either::Right((next, _)) => next,
+            };
+            match next {
+                Some(OutgoingCommand { kind, payload }) => self
+                    .tap
+                    .commands
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push_back((kind, payload)),
+                None => self.queue = None,
+            }
         }
         self.receive().await
     }
