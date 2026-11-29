@@ -272,7 +272,7 @@ Flat. No element has a shadow. Depth is said with a Ledger Gray surface, a 1 px 
 
 - Facts a reader compares across items, row by row or column by column, go in a table.
 - A card is flat: the page's color inside a 1 px Field Edge, with the small corner and no shadow. It is never filled, striped or edged in a status color: its status is a badge's words.
-- It is not a control: never a link, a button or a Tab stop, and the controls inside it are named by the thing they act on.
+- It is not a control: never a link, a button or a Tab stop; its title may link to the thing's own page, and the controls inside it are named by the thing they act on.
 - It stands in a page that answers the at-a-glance question in words before any card (a sentence that counts the items and links those that need attention), in a stable order that never moves under the reader's eyes or focus, in a grid that wraps by its own width (The 320 Rule).
 - Every card is the shared card component, `Card` (`crates/web/src/components/card.rs`); a new use of it is a decision.
 
@@ -456,16 +456,16 @@ A flat list of rows indented by level (capped so deep folders fit 320 px), each 
 
 ### Cards
 
-- **Use:** a summary of one thing that stands on its own, under The Summary Card Rule: the shared `Card`, an article named by its title, then its body, then its actions, if any.
-- **Actions:** a row of controls at the card's foot and its inline end, wrapping onto more lines where the card is narrow.
+- **Use:** a summary of one thing that stands on its own, under The Summary Card Rule: the shared `Card`, an article named by its title, a link to the thing's own page where it has one; then its status, a status badge and, after it, the attention mark; then its body; then its actions, if any (decision 189).
+- **Actions:** a row of controls at the card's foot and its inline end, wrapping onto more lines where the card is narrow; a disclosure menu always last, since its panel grows toward the start.
 - **Style:** the page's color inside a 1 px Field Edge with the small corner, 1rem of padding inside its edge, no shadow; no tone and no size.
-- **Layout:** a grid of columns at least 18rem wide (`CARDS`): one column at 320 px with 200 % text, several side by side on a wide page. Each card fills its row's height.
+- **Layout:** a grid of columns at least 18rem wide (`CARDS`, each item `CARD_ITEM`): one column at 320 px with 200 % text, several side by side on a wide page. Each card fills its row's height, and its title, status, body and actions stand on rows the grid shares, so badges line up across a row.
 
 ### Machine Cards
 
-- **Use:** one machine at a glance on a hub's dashboard, under The Summary Card Rule (decision 175), drawn in the shared card: its hostname as the heading, "This hub" under the hub's own in words, then whether it is online, its status badge, its progress while it runs, and its last backup, next run and plans as terms and values.
-- **Needs attention:** the first line under the heading, a Flag Amber Warning icon, then "Needs attention:" in bold and why, in the text's color.
-- **Controls:** the card's actions, at its foot and its inline end: a Back up menu "Back up ⁨hostname⁩" on the hub's own and a link "Open ⁨hostname⁩" on every card.
+- **Use:** one machine at a glance on a hub's dashboard, under The Summary Card Rule (decisions 175 and 189), drawn in the shared card: its hostname as the heading and the link to its page, "This hub" under the hub's own in words, outside the link, then its status badge, whether it is online, its progress while it runs, and its last backup, next run and plans as terms and values.
+- **Needs attention:** the line under the status badge, a Flag Amber Warning icon, then "Needs attention:" in bold and why, in the text's color.
+- **Controls:** the hostname's link, the card's first stop for Tab; then the card's actions, at its foot and its inline end: a Back up menu "Back up ⁨hostname⁩" on the hub's own, its one action.
 - **Order:** cards keep their order as their machines change.
 
 ## Do's and Don'ts
