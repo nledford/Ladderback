@@ -246,7 +246,7 @@ The badge's own pairs, for the tones that tell no result: Loading (dark blue on 
 
 ## Layout
 
-One column, `main` with 1rem padding, as wide as Settings' Page width chooses in this browser: Narrow, the default, centers it at up to 60rem; Full width lets it use the window's width, while each paragraph and form in it stays at up to 70 characters (`70ch`), a readable line however wide the screen. The width is Tailwind utilities on `main`, the header and the footer (`page_width.rs`), never a `style.css` rule.
+One column, `main` with 1rem padding, its inline padding a fortieth of the window where that is less (`min(1rem, 2.5vw)`, as the header's and the footer's), as wide as Settings' Page width chooses in this browser: Narrow, the default, centers it at up to 60rem; Full width lets it use the window's width, while each paragraph and form in it stays at up to 70 characters (`70ch`), a readable line however wide the screen. The width is Tailwind utilities on `main`, the header and the footer (`page_width.rs`), never a `style.css` rule.
 
 A Ledger Gray band behind the site header spans the window, and the header's content stands in the page's frame, 1rem from its inline edges as `main`'s content is, so the brand starts where each page's heading does (decision 141): the brand on its own line, then the navigation, with Sign out at the end of the line while signed in; on a narrow screen it wraps under the navigation and ends its line. The footer, with the running version, closes every page that shows the navigation, at the window's foot on a short page (decision 142).
 
