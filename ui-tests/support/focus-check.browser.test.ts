@@ -247,13 +247,16 @@ test(`${engine}: a focused link that a busy layout reveals after the first frame
       const link = document.querySelector("a");
       if (link === null) throw new Error("the focus-check page has no link");
       link.addEventListener("focus", () => {
-        Object.assign(link.style, { position: "fixed", top: "-1000px" });
-        // This real browser timer models the layout settling after focus.
-        // Fake timers cannot drive WebKit's native focus-reveal behavior.
-        setTimeout(() => {
-          Object.assign(link.style, { position: "static", top: "" });
-          link.scrollIntoView();
-        }, 500);
+        // The first frame models WebKit's native focus-reveal work winning the
+        // first viewport read; the next read sees the layout while it settles.
+        requestAnimationFrame(() => {
+          Object.assign(link.style, { position: "fixed", top: "-1000px" });
+          // Fake timers cannot drive WebKit's native focus-reveal behavior.
+          setTimeout(() => {
+            Object.assign(link.style, { position: "static", top: "" });
+            link.scrollIntoView();
+          }, 300);
+        });
       });
     });
     let verdict: string | null = null;
