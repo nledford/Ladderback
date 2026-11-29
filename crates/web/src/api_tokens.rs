@@ -12,6 +12,7 @@ use api::{
 use l10n::{MessageId, msg};
 
 use crate::components::SummaryItem;
+use crate::components::alert::rules::AlertTone;
 use crate::repositories::Sentence;
 
 /// A message and its arguments, as each decision here names one.
@@ -185,6 +186,13 @@ pub(crate) fn field_of(code: ErrorCode) -> Option<Field> {
         ErrorCode::ApiTokenNoPermission => Some(Field::Permissions),
         _ => None,
     }
+}
+
+/// The tone of the alert that says why the list could not be read. Sign-in
+/// off is a setting chosen, not a failure: it is information (DESIGN.md
+/// §Alerts); any other refusal failed, and is an error.
+pub(crate) fn list_refusal_tone(code: ErrorCode) -> AlertTone {
+    todo!("{code:?}")
 }
 
 /// The error `field` shows under the summary `items`.

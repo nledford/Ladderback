@@ -125,6 +125,16 @@ fn a_refused_label_or_permission_is_about_its_field_and_the_cap_about_none() {
 }
 
 #[test]
+fn a_list_refused_for_sign_in_off_is_information_and_any_other_refusal_an_error() {
+    use crate::components::alert::rules::AlertTone;
+    assert_eq!(list_refusal_tone(ErrorCode::SignInOff), AlertTone::Primary);
+    assert_eq!(
+        list_refusal_tone(ErrorCode::ApiTokensUnavailable),
+        AlertTone::Error
+    );
+}
+
+#[test]
 fn a_created_token_is_read_from_the_answer_and_another_answer_is_none() {
     let answer = r#"{"token":{"id":"abcdefghijkl","label":"nightly-mcp","permissions":{"backups":"read","backup-runs":"none","previews":"none","configuration":"none","snapshot-contents":"none","daemon-log":"none","repository-check":"none"},"created-at":"2026-11-14T12:00:00Z","last-used-at":null},"secret":"ladderback_abcdefghijkl_c2VjcmV0"}"#;
     let token = created(answer).unwrap();
