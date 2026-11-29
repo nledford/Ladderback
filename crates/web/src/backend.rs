@@ -2,20 +2,23 @@
 //! REST history and the events stream come together into the state one page
 //! shows, and when the stream is opened again. Host-tested here; the DOM
 //! glue that fetches and holds the socket is `ws.rs`, which only a browser
-//! exercises.
+//! exercises, and which does what [`Connection`] decides.
 //!
 //! The state model is one signal's whole value: after the initial REST
 //! fetch, each event is applied to it here, so a missed event can't be
 //! represented wrongly — applying an event is a pure function of the state
-//! and the event, and the reconnect path re-fetches the whole history
-//! instead of guessing what was lost.
+//! and the event. A reconnect reads the history again before it resumes the
+//! stream after the last position the page read, which replays what the
+//! page missed, or tells it to read the history again (decision 179).
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use api::{
-    OperationStep, OperationSummaryDto, OperationsPageDto, ProgressUnit, UiEvent, WarningCode,
+    EventCursor, EventStreamControl, OperationStep, OperationSummaryDto, OperationsPageDto,
+    ProgressUnit, SequencedEvent, UiEvent, WarningCode,
 };
+use serde::Deserialize;
 
 /// The live progress of a running operation: the step it is in, when the
 /// daemon names one, how far that step has come, when the daemon heard the
@@ -61,6 +64,8 @@ pub(crate) struct OperationRow {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct OperationsState {
     pub(crate) rows: Vec<OperationRow>,
+    /// The newest numbered event each row merged, by operation ID.
+    event_positions: HashMap<String, EventCursor>,
     /// The keyset cursor older operations follow, when any remain.
     pub(crate) next: Option<String>,
 }
@@ -80,6 +85,7 @@ impl OperationsState {
                     progress: None,
                 })
                 .collect(),
+            event_positions: HashMap::new(),
             next,
         }
     }
@@ -192,10 +198,37 @@ impl OperationsState {
         }
     }
 
+    /// Applies a numbered event only when it is newer than the event this row
+    /// already merged, as `apply` does. Within one epoch the daemon's frames
+    /// only increase, so no supported path repeats an event: this guards a
+    /// row against a stream that does, by a daemon's bug or a later change
+    /// (decision 179). What makes a replay after a read harmless is `apply`'s
+    /// own rules. Another epoch is another daemon start, whose numbers start
+    /// over. A row the page doesn't hold keeps no position: the history that
+    /// brings it brings what came before.
+    pub(crate) fn apply_sequenced(&mut self, event: &SequencedEvent) {
+        let Some(operation) = operation_of(&event.event) else {
+            return;
+        };
+        let held = self.rows.iter().any(|row| row.summary.id == operation);
+        let newer = self
+            .event_positions
+            .get(operation)
+            .is_none_or(|last| last.epoch != event.epoch || event.seq > last.seq);
+        if held && newer {
+            self.apply(&event.event);
+            self.event_positions.insert(
+                operation.to_owned(),
+                EventCursor::new(event.epoch.clone(), event.seq),
+            );
+        }
+    }
+
     /// Merges a page the page just re-read: the settle-poll after a cancel
-    /// (the page takes no news from a cancel's `UiEvent`), the re-read a run's end asks for,
-    /// the one each opened stream starts and the refetch a reconnect starts
-    /// from. The page is the source of truth for what it holds, but it never
+    /// (the page takes no news from a cancel's `UiEvent`), the re-read a run's
+    /// end asks for, the one the first stream starts as it opens, a resync's,
+    /// and the refetch each reconnect starts from. The page is the source of
+    /// truth for what it holds, but it never
     /// regresses a status an event advanced — the store can answer with what
     /// it held before the news the stream told since — and a live row the
     /// page doesn't hold yet stays, newest: dropping it would unshow a run
@@ -266,6 +299,8 @@ impl OperationsState {
         live.reverse();
         rows.splice(0..0, live);
         self.rows = rows;
+        self.event_positions
+            .retain(|operation, _| self.rows.iter().any(|row| row.summary.id == *operation));
         self.next = page.next;
     }
 
@@ -354,9 +389,109 @@ pub(crate) fn reconnect_backoff(attempt: u32) -> Duration {
 const SHIFTS_TO_THE_CAP: u32 = 5;
 
 /// The events stream's URL: the page's own origin, over WebSocket. `http` is
-/// the prefix of `https` too, so both schemes become their WebSocket one.
-pub(crate) fn events_url(base: &str) -> String {
-    format!("{}/api/v1/events", base.trim_end_matches('/')).replacen("http", "ws", 1)
+/// the prefix of `https` too, so one replacement gives `ws` or `wss`. With
+/// `after`, the stream resumes after that position.
+pub(crate) fn events_url(base: &str, after: Option<&EventCursor>) -> String {
+    let url = format!("{}/api/v1/events", base.trim_end_matches('/')).replacen("http", "ws", 1);
+    match after {
+        Some(after) => format!("{url}?after={}.{}", after.epoch, after.seq),
+        None => url,
+    }
+}
+
+/// The operations page's connection to the daemon (§4.4, decision 179).
+/// Each round reads the history, which says whether the daemon answers and
+/// what it holds, then opens the events stream, resuming after the last
+/// position the page read. `ws::watch` does what this decides and tells it
+/// what came of each step.
+#[derive(Debug, Default)]
+pub(crate) struct Connection {
+    /// Rounds in a row that opened no stream: what the next wait doubles from.
+    attempt: u32,
+    /// Whether the page has read the history before: only the first reading
+    /// is the person's, opening the page.
+    read: bool,
+    /// Whether the page holds the history: the first answer builds it, every
+    /// later one merges into it.
+    built: bool,
+    /// The last position the page read on a stream, which the next stream
+    /// resumes after.
+    position: Option<EventCursor>,
+}
+
+/// What one frame of the events stream asks of the page.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Heard {
+    /// A numbered event to apply; `reread` when it is a run's end, whose
+    /// result only the history has.
+    Event { event: SequencedEvent, reread: bool },
+    /// `events-resync`: the stream can't replay what the page missed, so the
+    /// page reads the history again.
+    Resync,
+    /// A frame the page doesn't know, which changes nothing.
+    Nothing,
+}
+
+/// A frame of the events stream, as the daemon writes it.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Frame {
+    Control(EventStreamControl),
+    Event(SequencedEvent),
+}
+
+impl Connection {
+    /// Whether the reading of the history about to go out is the person's:
+    /// the first, which opens the page. Every later one is the page's own,
+    /// which keeps no session alive (§10.1).
+    pub(crate) fn asks_for_the_person(&mut self) -> bool {
+        !std::mem::replace(&mut self.read, true)
+    }
+
+    /// The daemon answered with the history: whether it builds the page, as
+    /// the first answer does, rather than merging into it.
+    pub(crate) fn builds(&mut self) -> bool {
+        !std::mem::replace(&mut self.built, true)
+    }
+
+    /// How long to wait before the next round, after a reading that got no
+    /// history or a stream that dropped or never opened: longer each round
+    /// in a row that opened no stream.
+    pub(crate) fn wait(&mut self) -> Duration {
+        self.attempt = self.attempt.saturating_add(1);
+        reconnect_backoff(self.attempt)
+    }
+
+    /// The URL of the next stream, which resumes after the last position the
+    /// page read.
+    pub(crate) fn events_url(&self, base: &str) -> String {
+        events_url(base, self.position.as_ref())
+    }
+
+    /// The stream opened: the wait starts over, and the page reads the
+    /// history again when the stream resumes after no position, since it
+    /// can't replay what was told before it opened (#305).
+    pub(crate) fn opened(&mut self) -> bool {
+        self.attempt = 0;
+        self.position.is_none()
+    }
+
+    /// The stream brought `frame`: the position it reached, and what the
+    /// page does with it.
+    pub(crate) fn heard(&mut self, frame: &str) -> Heard {
+        match serde_json::from_str::<Frame>(frame) {
+            Ok(Frame::Control(EventStreamControl::Resync { epoch, seq, .. })) => {
+                self.position = Some(EventCursor::new(epoch, seq));
+                Heard::Resync
+            }
+            Ok(Frame::Event(event)) => {
+                self.position = Some(EventCursor::new(event.epoch.clone(), event.seq));
+                let reread = asks_for_a_reread(&event.event);
+                Heard::Event { event, reread }
+            }
+            Err(_) => Heard::Nothing,
+        }
+    }
 }
 
 /// Whether `status` is an operation's last: anything but queued or running.
@@ -388,6 +523,28 @@ pub(crate) fn asks_for_a_reread(event: &UiEvent) -> bool {
         event,
         UiEvent::OperationSucceeded { .. } | UiEvent::OperationFailed { .. }
     )
+}
+
+/// The operation one live event belongs to, if it is an operation event.
+fn operation_of(event: &UiEvent) -> Option<&str> {
+    match event {
+        UiEvent::OperationStarted { operation, .. }
+        | UiEvent::OperationProgress { operation, .. }
+        | UiEvent::OperationWarning { operation, .. }
+        | UiEvent::OperationSucceeded { operation, .. }
+        | UiEvent::OperationFailed { operation, .. }
+        | UiEvent::OperationCanceled { operation, .. }
+        | UiEvent::BackupRetrying { operation, .. } => Some(operation),
+        UiEvent::MachineOnline { .. }
+        | UiEvent::MachineOffline { .. }
+        | UiEvent::MachinePending { .. }
+        | UiEvent::MachineApproved { .. }
+        | UiEvent::MachineRemoved { .. }
+        | UiEvent::MachineReported { .. }
+        | UiEvent::MachinePlans { .. }
+        | UiEvent::MachineProgress { .. }
+        | UiEvent::ProposalChanged { .. } => None,
+    }
 }
 
 /// How long a re-read waits for the history before it counts as no answer: a
@@ -456,12 +613,12 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        OperationsState, Progress, Rereads, asks_for_a_reread, ended, events_url, queued,
-        reconnect_backoff, succeeded,
+        Connection, Heard, OperationsState, Progress, Rereads, asks_for_a_reread, ended,
+        events_url, queued, reconnect_backoff, succeeded,
     };
     use api::{
-        ErrorCode, OperationResultDto, OperationSummaryDto, OperationsPageDto, ProgressUnit,
-        UiEvent, WarningCode,
+        ErrorCode, EventResyncReason, EventStreamControl, OperationResultDto, OperationSummaryDto,
+        OperationsPageDto, ProgressUnit, SequencedEvent, UiEvent, WarningCode,
     };
 
     /// The full operation ID of a test operation.
@@ -1076,17 +1233,24 @@ mod tests {
     #[test]
     fn the_events_url_is_the_origin_over_websocket() {
         assert_eq!(
-            events_url("http://127.0.0.1:8080"),
+            events_url("http://127.0.0.1:8080", None),
             "ws://127.0.0.1:8080/api/v1/events"
         );
         assert_eq!(
-            events_url("https://demo.example"),
+            events_url("https://demo.example", None),
             "wss://demo.example/api/v1/events"
         );
         assert_eq!(
-            events_url("https://demo.example/"),
+            events_url("https://demo.example/", None),
             "wss://demo.example/api/v1/events",
             "a trailing slash is not doubled"
+        );
+        assert_eq!(
+            events_url(
+                "https://demo.example",
+                Some(&api::EventCursor::new("epoch".to_owned(), 7))
+            ),
+            "wss://demo.example/api/v1/events?after=epoch.7"
         );
     }
 
@@ -1678,6 +1842,263 @@ mod tests {
             ids,
             [id(SECOND), id(FIRST), id(THIRD), id(FOURTH)],
             "21:00:00.5 UTC, 21:00 UTC, 20:59 UTC, then a time that can't be read"
+        );
+    }
+
+    /// `event`, numbered `seq` in the epoch `epoch`, as the daemon writes it.
+    fn numbered(epoch: &str, seq: u64, event: UiEvent) -> SequencedEvent {
+        SequencedEvent {
+            epoch: epoch.to_owned(),
+            seq,
+            event,
+        }
+    }
+
+    /// The frame of `event` on the events stream.
+    fn frame(event: &SequencedEvent) -> String {
+        serde_json::to_string(event).unwrap_or_else(|problem| panic!("a frame: {problem}"))
+    }
+
+    /// The start of the test operation `short`.
+    fn started(short: &str) -> UiEvent {
+        UiEvent::OperationStarted {
+            operation: id(short),
+            repository: None,
+            started_at: "2026-11-09T10:00:01Z".to_owned(),
+        }
+    }
+
+    /// The test operation `short` counted `current` of ten.
+    fn counted(short: &str, current: u64) -> UiEvent {
+        UiEvent::OperationProgress {
+            operation: id(short),
+            step: None,
+            unit: ProgressUnit::Count,
+            current,
+            total: Some(10),
+            at: None,
+        }
+    }
+
+    /// The success of the test operation `short`.
+    fn finished(short: &str) -> UiEvent {
+        UiEvent::OperationSucceeded {
+            operation: id(short),
+            finished_at: "2026-11-09T10:05:00Z".to_owned(),
+        }
+    }
+
+    #[test]
+    fn only_the_first_reading_of_the_history_is_the_persons() {
+        let mut connection = Connection::default();
+        assert!(connection.asks_for_the_person(), "the page opening");
+        assert!(!connection.asks_for_the_person(), "a reconnect's");
+        assert!(!connection.asks_for_the_person(), "and every one after");
+    }
+
+    #[test]
+    fn the_first_history_builds_the_page_and_every_later_one_merges_into_it() {
+        let mut connection = Connection::default();
+        assert!(connection.builds());
+        assert!(!connection.builds());
+        assert!(!connection.builds());
+    }
+
+    #[test]
+    fn the_wait_grows_until_a_stream_opens_and_starts_over_once_one_does() {
+        let mut connection = Connection::default();
+        assert_eq!(connection.wait(), Duration::from_secs(1));
+        assert_eq!(connection.wait(), Duration::from_secs(2));
+        connection.builds();
+        assert_eq!(
+            connection.wait(),
+            Duration::from_secs(4),
+            "a history read with no stream after it is a round that opened none"
+        );
+        connection.opened();
+        assert_eq!(
+            connection.wait(),
+            Duration::from_secs(1),
+            "a stream that opened, and dropped, starts the wait over"
+        );
+    }
+
+    #[test]
+    fn a_stream_resumes_after_the_last_position_the_page_read() {
+        let mut connection = Connection::default();
+        let base = "http://127.0.0.1:8080";
+        assert_eq!(
+            connection.events_url(base),
+            "ws://127.0.0.1:8080/api/v1/events"
+        );
+        connection.heard(&frame(&numbered("e1", 7, started(FIRST))));
+        assert_eq!(
+            connection.events_url(base),
+            "ws://127.0.0.1:8080/api/v1/events?after=e1.7"
+        );
+        let resync = EventStreamControl::Resync {
+            reason: EventResyncReason::OtherEpoch,
+            epoch: "e2".to_owned(),
+            seq: 3,
+        };
+        connection.heard(&serde_json::to_string(&resync).unwrap_or_default());
+        assert_eq!(
+            connection.events_url(base),
+            "ws://127.0.0.1:8080/api/v1/events?after=e2.3",
+            "a resync says where the stream it starts stands"
+        );
+    }
+
+    #[test]
+    fn a_stream_that_resumes_after_no_position_has_the_history_read_once_it_opens() {
+        let mut connection = Connection::default();
+        assert!(
+            connection.opened(),
+            "the first stream can't replay what was told before it opened"
+        );
+        connection.heard(&frame(&numbered("e1", 1, started(FIRST))));
+        assert!(
+            !connection.opened(),
+            "a stream that resumes after a position replays what followed it"
+        );
+    }
+
+    #[test]
+    fn a_resync_has_the_history_read_again() {
+        let mut connection = Connection::default();
+        let resync = EventStreamControl::Resync {
+            reason: EventResyncReason::TooOld,
+            epoch: "e1".to_owned(),
+            seq: 300,
+        };
+        assert_eq!(
+            connection.heard(&serde_json::to_string(&resync).unwrap_or_default()),
+            Heard::Resync
+        );
+    }
+
+    #[test]
+    fn an_event_is_applied_and_an_end_has_the_history_read_again() {
+        let mut connection = Connection::default();
+        let start = numbered("e1", 1, started(FIRST));
+        assert_eq!(
+            connection.heard(&frame(&start)),
+            Heard::Event {
+                event: start,
+                reread: false
+            }
+        );
+        let end = numbered("e1", 2, finished(FIRST));
+        assert_eq!(
+            connection.heard(&frame(&end)),
+            Heard::Event {
+                event: end,
+                reread: true
+            },
+            "the end carries no result: the history has it"
+        );
+    }
+
+    #[test]
+    fn a_frame_the_page_does_not_know_changes_nothing() {
+        let mut connection = Connection::default();
+        connection.heard(&frame(&numbered("e1", 4, started(FIRST))));
+        let unnumbered = serde_json::to_string(&finished(FIRST)).unwrap_or_default();
+        for unknown in ["{}", "not json", unnumbered.as_str()] {
+            assert_eq!(connection.heard(unknown), Heard::Nothing, "{unknown}");
+        }
+        assert_eq!(
+            connection.events_url("https://demo.example"),
+            "wss://demo.example/api/v1/events?after=e1.4",
+            "the position stays the last one the page read"
+        );
+    }
+
+    /// The count of the running test operation `short`'s bar.
+    fn count(state: &OperationsState, short: &str) -> Option<u64> {
+        state
+            .row(&id(short))
+            .and_then(|row| row.progress)
+            .map(|progress| progress.current)
+    }
+
+    #[test]
+    fn a_numbered_event_at_or_before_the_last_a_row_merged_is_not_applied() {
+        let mut state =
+            OperationsState::from_history(vec![summary(FIRST, "running", true, false)], None);
+        state.apply_sequenced(&numbered("e1", 5, counted(FIRST, 3)));
+        state.apply_sequenced(&numbered("e1", 5, counted(FIRST, 1)));
+        state.apply_sequenced(&numbered("e1", 4, counted(FIRST, 2)));
+        assert_eq!(
+            count(&state, FIRST),
+            Some(3),
+            "a replayed event is old news"
+        );
+        state.apply_sequenced(&numbered("e1", 6, counted(FIRST, 4)));
+        assert_eq!(count(&state, FIRST), Some(4), "a newer one is not");
+    }
+
+    #[test]
+    fn an_event_of_another_daemon_start_is_applied_whatever_its_number() {
+        let mut state =
+            OperationsState::from_history(vec![summary(FIRST, "running", true, false)], None);
+        state.apply_sequenced(&numbered("e1", 5, counted(FIRST, 3)));
+        state.apply_sequenced(&numbered("e2", 1, counted(FIRST, 4)));
+        assert_eq!(count(&state, FIRST), Some(4));
+    }
+
+    #[test]
+    fn an_event_for_an_operation_the_page_lacks_leaves_no_position() {
+        let mut state =
+            OperationsState::from_history(vec![summary(FIRST, "running", true, false)], None);
+        let start = numbered("e1", 5, started(SECOND));
+        state.apply_sequenced(&start);
+        state.merge(page(
+            vec![
+                summary(SECOND, "queued", false, false),
+                summary(FIRST, "running", true, false),
+            ],
+            None,
+        ));
+        state.apply_sequenced(&start);
+        assert_eq!(
+            state
+                .row(&id(SECOND))
+                .map(|row| row.summary.status.as_str()),
+            Some("running"),
+            "the start the page heard before it held the row still moves it"
+        );
+    }
+
+    #[test]
+    fn a_merge_forgets_the_position_of_every_row_it_drops() {
+        let mut state =
+            OperationsState::from_history(vec![summary(FIRST, "running", true, false)], None);
+        state.apply_sequenced(&numbered("e1", 5, counted(FIRST, 3)));
+        state.apply_sequenced(&numbered("e1", 6, finished(FIRST)));
+        state.merge(page(Vec::new(), None));
+        assert!(
+            state.row(&id(FIRST)).is_none(),
+            "an end the page lacks goes"
+        );
+        assert!(
+            state.event_positions.is_empty(),
+            "and so does its position, or the positions would grow with the history"
+        );
+    }
+
+    #[test]
+    fn a_merge_keeps_the_position_of_every_row_it_keeps() {
+        let mut state =
+            OperationsState::from_history(vec![summary(FIRST, "running", true, false)], None);
+        state.apply_sequenced(&numbered("e1", 5, counted(FIRST, 3)));
+        state.merge(page(vec![summary(FIRST, "running", true, false)], None));
+        let merged = state.clone();
+        // A stream that tells the fifth event again, with another count.
+        state.apply_sequenced(&numbered("e1", 5, counted(FIRST, 4)));
+        assert_eq!(
+            state, merged,
+            "a repeated frame changes nothing after a merge"
         );
     }
 }

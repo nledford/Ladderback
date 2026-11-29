@@ -479,6 +479,27 @@ When("the daemon opens the events stream it held back", async function (this: Br
   await scripted(this).openTheHeldStream();
 });
 
+When(
+  "the backup of {string} reports {int} steps of progress before the page's events stream is open",
+  async function (this: BrowserWorld, plan: string, steps: number) {
+    await scripted(this).progressesUnheard(plan, steps);
+  },
+);
+
+When(
+  "the backup of {string} succeeds with {int} files before the page's events stream is open",
+  async function (this: BrowserWorld, plan: string, files: number) {
+    await scripted(this).succeedsUnheard(plan, files, "2026-11-09T10:05:00Z");
+  },
+);
+
+// A daemon that starts again numbers its events anew, and the stream the
+// page had drops with the daemon it came from.
+When("the daemon starts again, and its events stream drops", async function (this: BrowserWorld) {
+  scripted(this).restarts();
+  await scripted(this).dropTheStream();
+});
+
 When("the page has read the history again since its events stream opened", async function (this: BrowserWorld) {
   await scripted(this).untilReadSinceTheOpening();
 });

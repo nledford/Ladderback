@@ -27,6 +27,10 @@
 # the live pages' state, event application, merge and back-off
 # (`backend.rs`), with the events URL and the statuses a run ends with, and
 # the end of a page's background work when the reader leaves (`visit.rs`).
+# The operations page's reconnects are decided there too (`Connection`, the
+# protocol of decision 179): whose reading of the history goes out, whether
+# it builds the page or merges, the wait, where a stream resumes, when an
+# opened stream reads again, and what each frame asks for.
 # `ws.rs` is only the glue around them: the fetch and WebSocket calls whose
 # results the journeys check, and the settle-poll's budget; every decision
 # a settle or a reconnect makes on those results lives in `backend.rs`. Its

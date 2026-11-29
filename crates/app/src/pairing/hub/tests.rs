@@ -10,8 +10,6 @@ use domain::fleet::{
     OutboxEpoch, Pairing, ReportSeq, ReportedOperation, ReportedOutcome, TokenTls,
 };
 use domain::{AgentId, OperationId, Timestamp, Uuid};
-use futures::StreamExt as _;
-use futures::stream::BoxStream;
 
 use crate::fakes::{
     FakeClock, FakeSigning, InMemoryAgentRegistry, InMemoryIdentity, InMemoryReportInbox,
@@ -20,7 +18,9 @@ use crate::fakes::{
 use crate::pairing::{
     AgentPairing, ConnectToHub, HubPairing, PairWithHub, RemovalAsk, TokenAskRefused,
 };
-use crate::ports::{AgentRegistry as _, EventBus, OutboxEntry, ReportInbox as _};
+use crate::ports::{
+    AgentRegistry as _, EventBus, EventSubscription, OutboxEntry, ReportInbox as _,
+};
 
 /// The events the hub told, in order.
 #[derive(Default)]
@@ -32,8 +32,15 @@ impl EventBus for Told {
         self.0.lock().unwrap().push(event);
     }
 
-    async fn subscribe(&self) -> BoxStream<'static, UiEvent> {
-        futures::stream::empty().boxed()
+    async fn subscribe_from(&self, _after: Option<api::EventCursor>) -> EventSubscription {
+        EventSubscription {
+            resync: None,
+            stream: Box::pin(futures::stream::empty()),
+        }
+    }
+
+    async fn subscribe(&self) -> futures::stream::BoxStream<'static, UiEvent> {
+        Box::pin(futures::stream::empty())
     }
 }
 
