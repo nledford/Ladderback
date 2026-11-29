@@ -192,7 +192,10 @@ pub(crate) fn field_of(code: ErrorCode) -> Option<Field> {
 /// off is a setting chosen, not a failure: it is information (DESIGN.md
 /// §Alerts); any other refusal failed, and is an error.
 pub(crate) fn list_refusal_tone(code: ErrorCode) -> AlertTone {
-    todo!("{code:?}")
+    match code {
+        ErrorCode::SignInOff => AlertTone::Primary,
+        _ => AlertTone::Error,
+    }
 }
 
 /// The error `field` shows under the summary `items`.
