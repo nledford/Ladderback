@@ -71,4 +71,3 @@ What the web UI can't do yet:
 
 - **Forget and prune don't run on a schedule yet.** Your plan's keep policy takes effect when you press **Forget snapshots** on the Snapshots page, and the space comes back when you press **Prune unused data**, then again after the wait it names. Until you do, the repository only grows.
 - **Restores into a new folder go into `ladderback-restore` in your home folder.** The web UI can't choose another folder; `restore-folder` in the `[agent]` table of `config.toml` can ([technical design §6.1](https://github.com/nledford/Ladderback/blob/main/docs/design/scheduling-and-config.md#61-source-of-truth)).
-- **No page warns yet that restic mustn't maintain a repository Ladderback maintains** ([#1727](https://github.com/nledford/Ladderback/issues/1727)).

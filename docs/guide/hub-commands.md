@@ -33,4 +33,3 @@ It controls both commands, run and cancel, and nothing else: the machine still r
 ## Known limits
 
 - **The hub's pages have no button to run or cancel a paired machine's backup yet** ([#1461](https://github.com/nledford/Ladderback/issues/1461)). The hub's own card backs up the hub itself ([The hub's dashboard](hub-dashboard.md#backing-up-from-the-hubs-own-card)).
-- **A command asked as its machine reconnects can go unanswered** ([#1686](https://github.com/nledford/Ladderback/issues/1686)): the machine runs it, but the hub says it didn't answer.
