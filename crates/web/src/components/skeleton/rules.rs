@@ -110,6 +110,28 @@ pub enum Awaited {
     /// Words, a list or a few buttons, whose shape is known only once they
     /// come: lines of text.
     Text,
+    /// Cards (decision 189): a few, since how many are coming is known only
+    /// once they come, each standing in an item of the cards' grid.
+    Cards { count: NonZeroU8 },
+}
+
+/// A card's still shape: its title's line, its status badge, then its
+/// facts, each on the card's own row, so it stands as tall as a card of
+/// those parts would, and its parts where the card's will.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CardShape {
+    pub title: Shape,
+    pub badge: Shape,
+    pub facts: Shape,
+}
+
+/// How a first load lays out the skeletons that stand for what it waits
+/// for: rows of them, a row's side by side, each in an equal share of the
+/// row; or `count` still cards in the cards' grid.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Layout {
+    Rows(Vec<Vec<Shape>>),
+    Cards { count: NonZeroU8, card: CardShape },
 }
 
 /// The share of its room each name of a table's header takes, shorter than
@@ -156,6 +178,18 @@ impl Awaited {
         }
     }
 
+    /// `count` cards; none is one, since a page that waits for cards shows
+    /// one at least.
+    pub fn cards(count: u8) -> Self {
+        let _ = count;
+        todo!()
+    }
+
+    /// How the skeletons that stand for it are laid out.
+    pub fn layout(self) -> Layout {
+        todo!()
+    }
+
     /// The skeletons that stand for it, row by row: a row's skeletons stand
     /// side by side, each in an equal share of the row.
     pub fn rows(self) -> Vec<Vec<Shape>> {
@@ -175,6 +209,7 @@ impl Awaited {
                 .flat_map(|_| [vec![line(LABEL_SHARE)], vec![FIELD]])
                 .chain([vec![BUTTON]])
                 .collect(),
+            Self::Cards { .. } => todo!(),
             Self::Text => vec![vec![Shape::Lines {
                 count: NonZeroU8::MIN.saturating_add(1),
                 last: Share::percent(WORDS_LAST_SHARE),
@@ -444,6 +479,34 @@ mod tests {
         };
         assert!(count.get() > 1, "{rows:?}");
         assert!(last.0 < 100, "{rows:?}");
+    }
+
+    #[test]
+    fn cards_stand_as_still_cards_each_a_title_s_line_a_badge_then_three_facts() {
+        let Layout::Cards { count, card } = Awaited::cards(2).layout() else {
+            panic!("cards aren't laid out as cards");
+        };
+        assert_eq!(count.get(), 2);
+        share(card.title);
+        assert!(
+            matches!(card.badge, Shape::Block { .. }),
+            "{:?}",
+            card.badge
+        );
+        let Shape::Lines { count: facts, last } = card.facts else {
+            panic!("{:?}", card.facts);
+        };
+        assert_eq!(facts.get(), 3, "{card:?}");
+        assert!(last.0 < 100, "{card:?}");
+    }
+
+    #[test]
+    fn cards_of_none_are_one() {
+        assert_eq!(Awaited::cards(0), Awaited::cards(1));
+        assert!(matches!(
+            Awaited::cards(0).layout(),
+            Layout::Cards { count, .. } if count == NonZeroU8::MIN
+        ));
     }
 
     /// Runs `loads` from `Idle`: the state they leave and each timer answer.
