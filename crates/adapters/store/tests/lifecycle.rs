@@ -269,7 +269,9 @@ impl Write {
                     Ok(())
                 }
                 Write::FailUnfinished => {
-                    let recovered = store.recover(&FailureReason::DaemonStopped).await?;
+                    let recovered = store
+                        .recover(&FailureReason::DaemonStopped, &owing())
+                        .await?;
                     assert_eq!(recovered.ended.len(), 1);
                     Ok(())
                 }

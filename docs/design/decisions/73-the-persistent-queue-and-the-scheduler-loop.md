@@ -2,6 +2,8 @@
 
 **A restart runs a queued backup again under its own ID, on the repository it was queued for, built from the configuration of that moment; anything else it held queued ends `daemon-stopped`, and the log says why. One loop in `app` runs the scheduled plans, each in its schedule's time zone, keeps each plan's planned run in the log, and checks for a wake before it starts a run** (recorded 2026-11-12, §5, §9; #274, #195). Amends decision 40, point (1), as that decision foresaw: recovery still ends every *running* operation as `daemon-stopped`, and no longer ends the *queued* ones.
 
+**Amended by [decision 183](183-a-backup-a-stop-cut-off-is-owed-once.md)** (2026-11-28, #1724): an owed run the queue doesn't run ends withdrawn (`superseded` when a queued backup of its plan runs in its place, `plan-removed`, `plan-moved`) or missed (`owed-run-missed`), never `daemon-stopped`.
+
 Decided:
 
 1. **Recovery leaves the queue alone.** `OperationStore::recover` ends the running rows and reads the queued ones, oldest first (by ID, a UUIDv7), in one transaction under the write lock, so a crash during it leaves the log as it was. A queued row this build can't read stays queued as it is, and the daemon's log names it by the store's code alone: the store's account of a row repeats what the row holds, which nobody has checked for a value (I4).

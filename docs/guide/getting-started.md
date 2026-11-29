@@ -59,6 +59,8 @@ The same **Snapshots** page has the repository's maintenance. **Forget snapshots
 
 Leave a repository's maintenance to Ladderback: don't run forget, prune, rewrite or repair on it with restic or the rustic command line. A restic prune deletes at once data that Ladderback keeps for a while in case a backup still needs it. The section **Maintenance of** the repository says so too.
 
+While Ladderback maintains a repository, nothing else may, and the page warns of it. Don't run `forget`, `prune`, `rewrite` or `repair` on the repository with restic or the rustic command line: only one place may maintain a repository, and Ladderback can't stop them. A `restic prune` deletes at once data that Ladderback keeps for a while in case a backup still needs it, which can break snapshots. A `restic check` is safe, but don't run the `restic prune` it suggests. A repository that no one maintains from this machine or its hub says the same as information, in case Ladderback maintains it from another machine.
+
 ## 6. Turn sign-in on
 
 Until it has an admin password, Ladderback asks nobody to sign in: anyone using this computer can open it, and the start page says so. Open **Settings**, then its **Admin password** tab. Type a password of at least 8 characters into **New password** and **New password again**, and press **Set the admin password**. The page says **Admin password set. Restart Ladderback to turn sign-in on.**

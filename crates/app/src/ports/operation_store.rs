@@ -142,11 +142,13 @@ pub trait OperationStore: Send + Sync {
     }
 
     /// Ends every operation the log shows as running as
-    /// [`Failed`](OperationStatus::Failed) with `reason`, and returns the IDs
-    /// of those it ended and the operations the log shows as queued, each
-    /// oldest first, so that the caller can announce each one it ended.
-    /// Startup recovery calls it before anything runs, when whatever still
-    /// looks running was left by a process that stopped: a crash, a kill or a
+    /// [`Failed`](OperationStatus::Failed) with `reason`, queues the run
+    /// each one it ends is owed (decision 183), and returns the IDs of those
+    /// it ended and of those owed a run, and the operations the log shows as
+    /// queued, the owed runs among them, each oldest first, so that the
+    /// caller can announce each one it ended that isn't owed a run. Startup
+    /// recovery calls it before anything runs, when whatever still looks
+    /// running was left by a process that stopped: a crash, a kill or a
     /// power cut. The queued ones are the persistent queue (§5): they never
     /// started, so the daemon runs them again (decision 73).
     ///
@@ -154,14 +156,40 @@ pub trait OperationStore: Send + Sync {
     /// start time, warnings and target, and none gets a finish time, because
     /// when it ended is unknown. It never ends one as succeeded, and leaves
     /// every queued and finished operation as it was. A running maintenance
-    /// operation that held its repository (I7) stops holding it. All of it
-    /// happens or none of it does, and a second call ends nothing more.
+    /// operation that held its repository (I7) stops holding it. A backup
+    /// the schedule started that `reason` cuts off is owed a run
+    /// ([`OwedRun::of`](domain::execution::owed::OwedRun::of)): it is queued
+    /// at `owing.at` under an ID `owing.id` makes. All of it happens or none
+    /// of it does, and a second call ends nothing more.
     ///
     /// Unlike every other use of this port, its caller doesn't carry on after
     /// an error: a daemon that can't end the running operations refuses to
     /// start, since a stale running maintenance operation would hold its
     /// repository for good.
-    async fn recover(&self, reason: &FailureReason) -> Result<Recovered, StoreError>;
+    async fn recover(
+        &self,
+        reason: &FailureReason,
+        owing: &Owing<'_>,
+    ) -> Result<Recovered, StoreError>;
+}
+
+/// When the runs that operations cut off are owed are queued, and what
+/// makes each one's ID (decision 183).
+#[derive(Clone, Copy)]
+pub struct Owing<'a> {
+    /// When each owed run is queued: the stop's time, or the start's after
+    /// a crash.
+    pub at: Timestamp,
+    /// Makes the ID of each owed run, in time order.
+    pub id: &'a (dyn Fn() -> OperationId + Send + Sync),
+}
+
+impl std::fmt::Debug for Owing<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Owing")
+            .field("at", &self.at)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What [`OperationStore::recover`] did and found.
@@ -169,6 +197,10 @@ pub trait OperationStore: Send + Sync {
 pub struct Recovered {
     /// The operations it ended, by ID, oldest first.
     pub ended: Vec<OperationId>,
+    /// The operations among `ended` that are owed a run, which it queued
+    /// (decision 183), oldest first: the owed run's outcome is their
+    /// report, so none is announced as it ends.
+    pub owed: Vec<OperationId>,
     /// The operations the log shows as queued, oldest first.
     pub queued: Vec<OperationRecord>,
     /// Why each running row the log holds but couldn't read was left out of

@@ -11,13 +11,21 @@ Feature: The component gallery
   /_gallery#<id>, whose address puts focus on the demo's heading, so a
   scenario can start at its own demo.
 
-  Scenario Outline: The address of the "<demo>" demo puts focus on its heading
-    When I open the "<demo>" demo
-    Then focus is on the heading "<demo>"
+  # No ARIA snapshot is pinned for the announcer's demo, and the scan of every
+  # other demo below covers the whole page, its demo included.
+  Scenario: The address of the "Announcer" demo puts focus on its heading
+    When I open the "Announcer" demo
+    Then focus is on the heading "Announcer"
 
+  Scenario Outline: The "<demo>" demo has no accessibility violations, keeps its ARIA snapshot, and its address puts focus on its heading
+    When I open the address of the "<demo>" demo
+    Then the "<demo>" demo has no accessibility violations
+    And the "<demo>" demo matches its ARIA snapshot
+    And focus is on the heading "<demo>"
+
+    # Browser axis: component; each row is one demo of the gallery, loaded once for its three checks.
     Examples:
       | demo              |
-      | Announcer         |
       | Dialog            |
       | Checkbox          |
       | Radio group       |
@@ -59,89 +67,6 @@ Feature: The component gallery
     Then focus is on the button "Open the demo dialog"
     When I press Shift+Tab
     Then focus is on the button "Open the modal stand-in"
-
-  Scenario Outline: Each component's demo states have no accessibility violations
-    When I open the component gallery
-    Then the "<component>" demo has no accessibility violations
-
-
-    Examples:
-      | component   |
-      | Dialog      |
-      | Text field  |
-      | Checkbox    |
-      | Radio group |
-      | Status badge |
-      | Badge        |
-      | Progress    |
-      | Toast       |
-      | Banner      |
-      | Review dialog |
-      | Pause control |
-      | Tree        |
-      | Tabs        |
-      | Vertical tabs |
-      | Responsive tabs |
-      | Tabs starting on a marked tab |
-      | Shared vocabulary |
-      | Spinner     |
-      | Icon        |
-      | Button      |
-      | Table       |
-      | Live table  |
-      | Skeleton    |
-      | Tooltip     |
-      | Link        |
-      | Alert       |
-      | Step-up field |
-      | Steps       |
-      | Fingerprint |
-      | Footer      |
-      | Machine card |
-      | Card         |
-      | Disclosure menu |
-      | Navigation bar  |
-
-  Scenario Outline: Each component's structure is pinned by an ARIA snapshot
-    When I open the component gallery
-    Then the "<component>" demo matches its ARIA snapshot
-
-    Examples:
-      | component   |
-      | Dialog      |
-      | Text field  |
-      | Checkbox    |
-      | Radio group |
-      | Status badge |
-      | Badge        |
-      | Progress    |
-      | Toast       |
-      | Banner      |
-      | Review dialog |
-      | Pause control |
-      | Tree        |
-      | Tabs        |
-      | Vertical tabs |
-      | Responsive tabs |
-      | Tabs starting on a marked tab |
-      | Shared vocabulary |
-      | Spinner     |
-      | Icon        |
-      | Button      |
-      | Table       |
-      | Live table  |
-      | Skeleton    |
-      | Tooltip     |
-      | Link        |
-      | Alert       |
-      | Step-up field |
-      | Steps       |
-      | Fingerprint |
-      | Footer      |
-      | Machine card |
-      | Card         |
-      | Disclosure menu |
-      | Navigation bar  |
 
   Scenario Outline: A button's label grows with the reader's text size
     Given the reader sets the text size to 200 percent

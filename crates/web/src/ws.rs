@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use crate::backend::{
-    OperationsState, REREAD_PATIENCE, Rereads, asks_for_a_reread, ended, events_url, queued,
+    Connection, Heard, OperationsState, REREAD_PATIENCE, Rereads, ended, events_url, queued,
     reconnect_backoff, succeeded,
 };
 use crate::maintenance::{self, Awaited, Beat, Kind, Pace, Watched};
@@ -23,8 +23,8 @@ use crate::session::{
 };
 use crate::visit::Visit;
 use api::{
-    ErrorCode, MsgArg, OperationDetailDto, OperationsPageDto, SessionDto, SignInDto,
-    SignInStateDto, UiEvent,
+    ErrorCode, MsgArg, OperationDetailDto, OperationsPageDto, SequencedEvent, SessionDto,
+    SignInDto, SignInStateDto, UiEvent,
 };
 use futures::channel::oneshot;
 use futures::{FutureExt, Sink, StreamExt};
@@ -691,18 +691,19 @@ pub(crate) fn forget_session() {
 
 /// Reads the operations history from `base` (the page's own origin) into
 /// `state`, then opens the events stream and applies each event to `state`.
-/// When the stream drops, it waits `backend::reconnect_backoff` and starts
+/// When the stream drops, it waits `backend::Connection::wait` and starts
 /// over with the fetch: the history is the source of truth a reconnect
-/// returns to, never a guess at what was missed. Each stream that opens
-/// reads the history once more (`stream`). A fetch that gets no answer at
-/// any point of the loop leaves the page in `Phase::Unreachable`; one the
-/// daemon refuses, such as a page's own read after the reader closed Sign in
-/// again (§4.5), leaves it ready with the refusal in `refused`, in the words
-/// `say` gives it, until a read gets the history. Either way the loop keeps
-/// trying with the same backoff, so a daemon that comes back is a page that
-/// heals. All of it, the re-reads too, lasts as long as `visit`: once the
-/// reader has left the page, the loop ends at its next await, and the
-/// stream it holds closes (#300).
+/// returns to, and the stream resumes after the last position the page read,
+/// replaying what it missed meanwhile (decision 179). Only the first fetch is
+/// the person's; every later one is the page's own. A fetch that gets no
+/// answer at any point of the loop leaves the page in `Phase::Unreachable`;
+/// one the daemon refuses, such as a page's own read after the reader closed
+/// Sign in again (§4.5), leaves it ready with the refusal in `refused`, in
+/// the words `say` gives it, until a read gets the history. Either way the
+/// loop keeps trying with the same backoff, so a daemon that comes back is a
+/// page that heals. All of it, the re-reads too, lasts as long as `visit`:
+/// once the reader has left the page, the loop ends at its next await, and
+/// the stream it holds closes (#300). `Connection` decides; this does.
 pub(crate) fn watch(
     base: &str,
     state: RwSignal<OperationsState>,
@@ -717,52 +718,36 @@ pub(crate) fn watch(
         visit
             .clone()
             .during(async move {
-                let mut attempt = 0u32;
-                // The first answer builds the state; every answer after a disconnect
-                // merges into it (§4.4): a status an event advanced is never handed
-                // back to the store's lagging write, and a live row the store has
-                // not written yet stays.
-                let mut first = true;
+                let mut connection = Connection::default();
                 // Shared by every round, so a reconnect never runs a second re-read
                 // beside one still out.
                 let rereads = Rc::new(Cell::new(Rereads::default()));
-                // The first read is the page opening; every later one, a reconnect's
-                // or a retry's, is the page's own.
-                let mut asked = Asked::ByPerson;
+                let url = format!("{base}/api/v1/operations");
                 loop {
-                    let url = format!("{base}/api/v1/operations");
-                    let read = got_as::<OperationsPageDto>(&url, asked, None).await;
-                    asked = Asked::OnItsOwn;
-                    match read {
+                    let asked = if connection.asks_for_the_person() {
+                        Asked::ByPerson
+                    } else {
+                        Asked::OnItsOwn
+                    };
+                    match got_as::<OperationsPageDto>(&url, asked, None).await {
                         Some(Got::Read(page)) => {
-                            attempt = 0;
                             refused.set(None);
                             phase.set(Phase::Ready);
-                            if first {
-                                first = false;
+                            if connection.builds() {
                                 state
                                     .set(OperationsState::from_history(page.operations, page.next));
                             } else {
                                 state.update(|state| state.merge(page));
                             }
-                            stream(&base, &state, &rereads, &lasting).await;
-                            // The stream ended: a closed socket is a failure like any
-                            // other, and the next round waits for it.
-                            attempt += 1;
-                            sleep(reconnect_backoff(attempt)).await;
+                            stream(&base, &state, &rereads, &lasting, &mut connection).await;
                         }
                         Some(Got::Refused(code, args, detail)) => {
-                            attempt += 1;
                             refused.set(Some(say(code, &args, detail.as_deref())));
                             phase.set(Phase::Ready);
-                            sleep(reconnect_backoff(attempt)).await;
                         }
-                        None => {
-                            attempt += 1;
-                            phase.set(Phase::Unreachable);
-                            sleep(reconnect_backoff(attempt)).await;
-                        }
+                        None => phase.set(Phase::Unreachable),
                     }
+                    sleep(connection.wait()).await;
                 }
             })
             .map(|_| ()),
@@ -772,11 +757,12 @@ pub(crate) fn watch(
 /// Applies the events stream to `state` until it ends. A `UiEvent` the state
 /// holds no operation for is ignored here too: the reconnect's re-fetch is
 /// what brings the whole story, never a half-invented row. The end of a run
-/// is read again from the history, which has what the run produced.
+/// is read again from the history, which has what the run produced, and so
+/// is a resync's gap.
 ///
-/// The page hears nothing told before its stream opened, such as the start
-/// of a run its first read had queued (#305), so the history is read again
-/// once the stream is open, as an end's re-read is, one at a time. The
+/// The page hears nothing told before its first stream opened, such as the
+/// start of a run its first read had queued (#305), so the history is read
+/// again once that stream is open, as an end's re-read is, one at a time. The
 /// events are applied meanwhile; neither `apply` nor `merge` takes a row
 /// back for the order the two arrive in.
 async fn stream(
@@ -784,24 +770,30 @@ async fn stream(
     state: &RwSignal<OperationsState>,
     rereads: &Rc<Cell<Rereads>>,
     visit: &Visit,
+    connection: &mut Connection,
 ) {
-    let Ok(mut socket) = WebSocket::open(&events_url(base)) else {
+    let Some(mut socket) = opened_stream(&connection.events_url(base)).await else {
         return;
     };
-    // Ready once the socket has opened or failed: gloo wakes it on either.
-    let _ = poll_fn(|cx| Pin::new(&mut socket).poll_ready(cx)).await;
-    if !matches!(socket.state(), State::Open) {
-        return;
+    if connection.opened() {
+        reread(base, *state, Rc::clone(rereads), visit);
     }
-    reread(base, *state, Rc::clone(rereads), visit);
     while let Some(Ok(message)) = socket.next().await {
-        if let Message::Text(text) = message
-            && let Ok(event) = serde_json::from_str::<UiEvent>(&text)
-        {
-            state.update(|state| state.apply(&event));
-            if asks_for_a_reread(&event) {
-                reread(base, *state, Rc::clone(rereads), visit);
+        let Message::Text(text) = message else {
+            continue;
+        };
+        match connection.heard(&text) {
+            Heard::Event {
+                event,
+                reread: asks,
+            } => {
+                state.update(|state| state.apply_sequenced(&event));
+                if asks {
+                    reread(base, *state, Rc::clone(rereads), visit);
+                }
             }
+            Heard::Resync => reread(base, *state, Rc::clone(rereads), visit),
+            Heard::Nothing => {}
         }
     }
 }
@@ -819,7 +811,7 @@ pub(crate) fn listen(
     opened: impl Fn() + 'static,
     heard: impl Fn(UiEvent) + 'static,
 ) {
-    let url = events_url(base);
+    let url = events_url(base, None);
     spawn_local(
         visit
             .clone()
@@ -831,9 +823,9 @@ pub(crate) fn listen(
                         opened();
                         while let Some(Ok(message)) = socket.next().await {
                             if let Message::Text(text) = message
-                                && let Ok(event) = serde_json::from_str::<UiEvent>(&text)
+                                && let Ok(numbered) = serde_json::from_str::<SequencedEvent>(&text)
                             {
-                                heard(event);
+                                heard(numbered.event);
                             }
                         }
                     }

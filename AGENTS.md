@@ -68,13 +68,13 @@ Each fact lives in one file. Link to it rather than copying it. The design docum
 
 ## Invariants
 
-§0 of the technical design lists safety invariants I1–I7 and accessibility invariants A1–A6. They are not negotiable. A change that weakens one doesn't merge, and every change that touches one adds or updates the test that proves it. Above all:
+§0 of the technical design lists safety invariants I1–I8 and accessibility invariants A1–A6. They are not negotiable. A change that weakens one doesn't merge, and every change that touches one adds or updates the test that proves it. Above all:
 
 - Exactly one maintenance owner per repository (I1). Prune never deletes instantly (I2).
 - Resolved secrets never appear in argv, environments, logs, templates, sync messages or the UI (I4).
 - Forget deletes only snapshots a plan owns or the user explicitly selected (I6).
 
-**Who is trusted** ([decision 99](docs/design/decisions/99-who-is-trusted.md)): the person and every program running as their operating-system user, AI tools included, are trusted with Ladderback's local data, its files and its SQLite store. Security work defends the network, other users of the machine, a repository's storage and outside text, and I4 holds regardless. A finding that needs a program already running as that user isn't a vulnerability. The Justfile's recipes are development tools: they must be correct and fail safely, nothing more.
+**Who is trusted** ([decision 99](docs/design/decisions/99-who-is-trusted.md)): the person and every program running as their operating-system user, AI tools included, are trusted with Ladderback's local data, its files and its SQLite store. Security work defends the network, other users of the machine, a repository's storage and outside text, and I4 holds regardless. A finding that needs a program already running as that user isn't a vulnerability. The Justfile's recipes are development tools: they must be correct and fail safely, nothing more. Rate a finding by the default deployment ([decision 182](docs/design/decisions/182-the-default-deployment-is-a-home-network.md)): the person's own machines on their own local network, with no access from the internet; the network's other devices are still untrusted.
 
 ## Never crash
 
@@ -106,7 +106,7 @@ Decide by what the code knows about. The full layout is §8.3; the rule behind i
 | The browser and the DOM | `crates/web` |
 | Wiring adapters together | `src/main.rs` and its `composition` module (`src/composition.rs`, `src/composition/`) only |
 
-Adding or changing an error or warning code, a port, a workspace crate, a gated crate, a package's first `wasm_bindgen_test` or a shared UI component: follow its checklist in [development.md §13.7](docs/design/development.md#137-changes-that-touch-several-places). Leave out a step and something breaks later, often far from the edit.
+Adding or changing an error or warning code, a port, a workspace crate, a gated crate, a package's first `wasm_bindgen_test`, a shared UI component or a store migration: follow its checklist in [development.md §13.7](docs/design/development.md#137-changes-that-touch-several-places). Leave out a step and something breaks later, often far from the edit.
 
 To find the code behind a design section, a decision or an issue, search the module headers, which cite them: `rg -l '^//!.*(§7\.2|decision 149|#1464)' crates src`.
 
@@ -128,7 +128,7 @@ Follow all three whenever possible. Deviating needs a stated reason in the pull 
 
 - No production code without a failing test that requires it: red, green, refactor. A bug fix starts with a test that reproduces the bug.
 - A pull request that changes behavior carries the `behaviour` label, and its first commit is a `test:` commit that fails at run time, with `todo!()` stubs so it compiles. Implementation commits follow. CI's red-first check runs only on pull requests with that label; §13.1 lists the changes exempt from test first.
-- Mutation testing (§13.1) gates changed code in its crates; a surviving mutant means a behavior no test asserts. A pull request that can't change behavior (a rename, a spelling change) may carry the `no-behavior-change` label, which skips its mutants on the pull request alone, from the next push or `gh run rerun`; never beside `behaviour`, which fails CI.
+- Mutation testing (§13.1) gates changed code in its crates (until 1.0, on a pull request, only those that enforce an invariant, `mutants_pr_packages`; decision 180); a surviving mutant means a behavior no test asserts. A pull request that can't change behavior (a rename, a spelling change) may carry the `no-behavior-change` label, which skips its mutants on the pull request alone, from the next push or `gh run rerun`; never beside `behaviour`, which fails CI.
 - There is no coverage gate. Test behavior, boundaries, invariants and errors. Don't test wiring, mock echoes, source text or incidental defaults.
 - Doubles replace ports only. Domain behavior is never mocked. A new port gets a contract suite that runs against both its fake and its real adapter.
 - A test that can't run here (running as root makes `chmod 000` ineffective, a backend tool isn't installed) calls `testkit::skip!(reason)`, never a silent early return or a bare `eprintln!` (§13.5, rule 3). `testkit` is a dev-dependency only.
@@ -153,7 +153,7 @@ If you think a check is wrong, name it, say why, and stop for the maintainer.
 | Lane | What it runs | Use it |
 |---|---|---|
 | Quick, local | `just quick-ci`, the scenarios the change touches (`just test-e2e --name`, `just test-ui --name` for UI work), and `just red-first` on a `behaviour` branch. A change to what every page shows (the header, the footer, the page frame, `style.css`'s base rules) runs the whole `@ui` suite, since it reaches scenarios the change never names | Before every push, and while iterating |
-| Full, CI | CI's checks on the pull request: `just test` (doc tests and `@e2e` too) on Linux and macOS, `just test-release`, `just mutants` (not under `no-behavior-change`), the whole `@ui` suite in Chromium, and in Firefox and WebKit when the pull request touches the UI, red-first on Linux. A docs-only pull request runs the docs checks, and the guide's tests when it touches `docs/guide/` ([development.md §13.8](docs/design/development.md#138-pull-requests-and-merging)) | Defer to it for everything the quick lane leaves out. A pull request is done when its required checks pass on its current head commit: quote that run |
+| Full, CI | CI's checks on the pull request: `just test` (doc tests and `@e2e` too) on Linux, and on macOS when it touches what macOS builds differently, `just test-release`, `just mutants` on the invariant crates (not under `no-behavior-change`), the whole `@ui` suite in Chromium, and in Firefox and WebKit when it touches `crates/web/` or `ui-tests/` or carries `browsers`, red-first on Linux; a change to CI runs everything until 1.0 ([decision 180](docs/design/decisions/180-pull-request-ci-until-1-0.md)). A docs-only pull request runs the docs checks, and the guide's tests when it touches `docs/guide/` ([development.md §13.8](docs/design/development.md#138-pull-requests-and-merging)) | Defer to it for everything the quick lane leaves out. A pull request is done when its required checks pass on its current head commit: quote that run |
 | Full, local | `just verify`, or one full recipe | Only to reproduce a CI failure, or for evidence CI can't give yet (Linux behavior on a Mac: a container run) |
 
 **Start CI's mutation testing early.** It is CI's slowest check, and the quick lane leaves it out. Once `just quick-ci` passes and opening the pull request is approved, open it as a draft and push, so mutation testing runs while the scenarios, red-first and the review go on here; mark it ready when its required checks pass on its head ([development.md §13.1](docs/design/development.md#131-test-first-always)).

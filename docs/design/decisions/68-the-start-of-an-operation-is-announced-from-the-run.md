@@ -16,6 +16,8 @@ Decided:
 
    Events heard while it is out are applied as they come, and no order takes a row back: a start moves only a queued row, progress and warnings reach only a row that has not ended, and a merge never hands a row back to an older status. A read at the stage the row already has still brings what the page missed: a run still going gains the warnings the store has and the row lacks (mid-run, a before-hook's, which no event tells), and an ended run takes the store's end. A read that moves a row on keeps the warnings the page heard (#328, §4.4).
 
+   **Amended by [decision 179](179-a-page-resumes-its-events-stream-where-it-left-off.md)** (2026-11-28, #393, #1742): a reconnect's stream resumes after the last event the page heard, and the daemon replays what followed it. The page still reads the history before each stream it opens, but again once it opens only when it has heard no event yet, as on its first stream, or the daemon says it can't replay what the page missed (`events-resync`).
+
 Why: a client told an operation started, then reading the history, must find it running there; a page that missed the news must find it in the next read.
 
 Rejected: holding the page's first read until the stream opens (one read fewer, but a stream that never opens leaves the page on Loading, and it needs a timeout of its own); holding the stream's events until the read returns (more state for an order the rules above already make harmless); announcing at the engine's start and having the page read the history on every start (the page would still race the write, as decision 41 found for ends).

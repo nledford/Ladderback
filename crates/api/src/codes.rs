@@ -60,6 +60,11 @@ pub enum ErrorCode {
     /// one the backup was queued for, found once its wait for its keyring
     /// was over, so it never ran (decision 135, #1293).
     PlanMoved,
+    /// A backup owed for a scheduled run that a stop or a crash cut off
+    /// didn't run: the plan's next scheduled run came first, or the plan
+    /// doesn't make up for runs it missed, so it was reported missed
+    /// (decision 183).
+    OwedRunMissed,
     /// The configuration couldn't be read or used once a queued backup's
     /// wait for its keyring was over, so the backup never ran (decision
     /// 135, #1293).
@@ -1710,6 +1715,7 @@ impl ErrorCode {
             | Self::Superseded
             | Self::PlanRemoved
             | Self::PlanMoved
+            | Self::OwedRunMissed
             | Self::ConfigUnusable
             | Self::HostNotAllowed
             | Self::OriginNotAllowed

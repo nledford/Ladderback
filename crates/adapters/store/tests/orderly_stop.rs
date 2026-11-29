@@ -34,7 +34,7 @@ async fn an_orderly_stop_ends_each_running_operation_at_its_time_and_leaves_the_
     let ended = within(
         30,
         "the close",
-        store.close_ending_running(&FailureReason::DaemonShutDown, at(60)),
+        store.close_ending_running(&FailureReason::DaemonShutDown, &owing()),
     )
     .await;
     assert_eq!(ended, Ok(1), "one operation was running");
@@ -56,7 +56,7 @@ async fn an_orderly_stop_ends_each_running_operation_at_its_time_and_leaves_the_
     );
     assert_eq!(again.get(done.id()).await, Ok(Some(detail_of(&done, None))));
     let recovered = again
-        .recover(&FailureReason::DaemonStopped)
+        .recover(&FailureReason::DaemonStopped, &owing())
         .await
         .expect("recovery works");
     assert_eq!(
@@ -79,7 +79,7 @@ async fn an_orderly_stop_keeps_the_snapshot_of_a_backup_it_ends() {
 
     assert_eq!(
         store
-            .close_ending_running(&FailureReason::DaemonShutDown, at(60))
+            .close_ending_running(&FailureReason::DaemonShutDown, &owing())
             .await,
         Ok(1)
     );
@@ -93,6 +93,55 @@ async fn an_orderly_stop_keeps_the_snapshot_of_a_backup_it_ends() {
     again.close().await;
 }
 
+/// Decision 183: the stop queues, in the transaction that ends them, the
+/// run each scheduled backup it cuts off is owed, at the stop's time; one a
+/// person started is owed nothing.
+#[tokio::test]
+async fn an_orderly_stop_queues_the_run_a_scheduled_backup_it_cuts_off_is_owed() {
+    let scratch = Scratch::new();
+    let store = scratch.open().await;
+    let scheduled = started(queued_backup(0x10));
+    let asked = started(queued(
+        0x11,
+        OperationKind::Backup,
+        domain::execution::Trigger::Manual,
+        backup_target("demo-docs"),
+    ));
+    save(&store, &scheduled, None).await;
+    save(&store, &asked, None).await;
+    let stop = app::ports::Owing {
+        at: at(60),
+        id: &|| id(0x20),
+    };
+
+    assert_eq!(
+        store
+            .close_ending_running(&FailureReason::DaemonShutDown, &stop)
+            .await,
+        Ok(2)
+    );
+
+    let again = scratch.open().await;
+    let owed = Operation::queue(
+        id(0x20),
+        OperationKind::Backup,
+        domain::execution::Trigger::Owed,
+        scheduled.target().clone(),
+        at(60),
+    );
+    assert_eq!(again.get(id(0x20)).await, Ok(Some(detail_of(&owed, None))));
+    let recovered = again
+        .recover(&FailureReason::DaemonStopped, &owing())
+        .await
+        .expect("recovery works");
+    assert_eq!(
+        recovered.queued,
+        vec![app::ports::OperationRecord::of(&owed, None)],
+        "the next start finds the owed run queued, and only it"
+    );
+    again.close().await;
+}
+
 #[tokio::test]
 async fn an_orderly_stop_frees_the_repository_a_running_maintenance_operation_held() {
     let scratch = Scratch::new();
@@ -102,7 +151,7 @@ async fn an_orderly_stop_frees_the_repository_a_running_maintenance_operation_he
 
     assert_eq!(
         store
-            .close_ending_running(&FailureReason::DaemonShutDown, at(60))
+            .close_ending_running(&FailureReason::DaemonShutDown, &owing())
             .await,
         Ok(1)
     );
@@ -144,7 +193,7 @@ async fn an_orderly_stop_whose_end_fails_part_way_ends_none_and_still_closes_the
         .expect("the fault is set up");
 
     let ended = store
-        .close_ending_running(&FailureReason::DaemonShutDown, at(60))
+        .close_ending_running(&FailureReason::DaemonShutDown, &owing())
         .await;
     assert_matches!(ended, Err(StoreError::Unavailable { .. }));
     assert_matches!(

@@ -32,6 +32,13 @@ fn only_a_run_the_schedule_started_is_unattended() {
     }
 }
 
+/// An owed run is the schedule's, so nobody waits on its answer either
+/// (decision 183).
+#[test]
+fn an_owed_run_is_unattended() {
+    assert!(Trigger::Owed.is_unattended());
+}
+
 fn running() -> Operation {
     let mut op = queued();
     op.start(t(10)).unwrap();

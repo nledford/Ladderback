@@ -15,6 +15,7 @@ Feature: Buttons on every page
     Then the button "<button>" has the look "<look>"
     And every button on the page is drawn from the tokens, none in the browser's own look
 
+    # Browser axis: page; each page's buttons are scanned, Plans twice for its filled and its destructive look.
     Examples:
       | page         | address                  | button                    | look                            |
       | Operations   | /operations              | Start backup of demo-home | outlined in Ladder Blue         |

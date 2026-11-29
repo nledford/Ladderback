@@ -2,6 +2,8 @@
 
 **Told to stop, the daemon waits for each step of its stop within a bound of its own, the bounds add up to its limit of 65 s, and the service manager waits 75 s before it kills it; it stops its workers before it closes the operation log, and records each operation the stop interrupts as failed with `daemon-shut-down`, announcing none; the log says when the stop began and how long each step took** (recorded 2026-11-14, §4.2, §9; amends decision 91; #543, #321).
 
+**Amended by [decision 183](183-a-backup-a-stop-cut-off-is-owed-once.md)** (2026-11-28, #1724): the stop still announces nothing, but queues the owed run of each backup the schedule started that it ends `daemon-shut-down`, in the same write; that run's outcome is the backup's report.
+
 Before:
 
 - **No limit.** `serve` waited for every open request with axum's graceful shutdown, which has no limit, and then dropped the runtime, which waits for its blocking tasks without one either; the running workers were killed as the runtime dropped them, so a backup that archived never wound down (decision 50).

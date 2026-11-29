@@ -405,6 +405,7 @@ impl OperationStore for NoLog {
     async fn recover(
         &self,
         _reason: &FailureReason,
+        _owing: &app::ports::Owing<'_>,
     ) -> Result<app::ports::Recovered, app::ports::StoreError> {
         Err(no_log())
     }

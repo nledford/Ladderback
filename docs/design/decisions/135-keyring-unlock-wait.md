@@ -2,6 +2,8 @@
 
 **A run nobody waits on whose repository password is in a keyring the service answers is locked isn't refused at once: it waits for the keyring to be unlocked — asking whether it is locked, a question that reads no entry and raises no unlock prompt — and reads the entry again the moment it is. It gives up when the plan's next run is due, never waiting past its successor, and is then refused once as `secret-keyring-locked`. While it waits the run holds no place in the queue, so the scheduler goes on: it waits on a task of its own under the freeze of the daemon's stop, and takes a place only once the keyring is unlocked, giving way to a newer run of its plan. An interactive start, a retry and a run with no next run are refused at once** (recorded 2026-11-20, §5, §10.2; #1221).
 
+**Amended by [decision 183](183-a-backup-a-stop-cut-off-is-owed-once.md)** (2026-11-28, #1724): the owed run a stop queues for a scheduled backup it cut off waits for a locked keyring as a scheduled or catch-up run does.
+
 ## Why
 
 - **The locked state outlasts any uptime bound.** Decision 116 waits for a Secret Service that isn't on the bus, for 2 min of the daemon's uptime: the login race. A locked keyring is the other half of the same start — the service answers, locked — and it lasts from boot to login on a machine that lingers, hours past any bound counted from the daemon's start. Before this, every run that fired in that window failed and the backup was skipped (#1221).

@@ -290,6 +290,12 @@ pub fn at(seconds: i64) -> Timestamp {
     Timestamp::constant(1_800_000_000 + seconds, 0)
 }
 
+/// Owing at `at(60)`, each owed run under an ID made in turn: for tests
+/// that don't name the run a stop or a crash owes (decision 183).
+pub fn owing() -> app::ports::Owing<'static> {
+    app::fakes::owing_at(at(60))
+}
+
 /// `at(seconds)` as the Unix milliseconds the database keeps.
 pub fn ms(seconds: i64) -> i64 {
     (1_800_000_000 + seconds) * 1000

@@ -17,8 +17,8 @@ use api::UiEvent;
 use app::fakes::InMemoryOperationStore;
 use app::notifications::Notify;
 use app::ports::{
-    Clock, EngineResult, EventBus, HistoryPage, HistoryQuery, OperationDetail, OperationStore,
-    Start, StoreError,
+    Clock, EngineResult, EventBus, EventSubscription, HistoryPage, HistoryQuery, OperationDetail,
+    OperationStore, Start, StoreError,
 };
 use app::recovery::{QueuedEnd, RecoverOperations};
 use app::schedule::ScheduleReport;
@@ -28,7 +28,6 @@ use domain::execution::{
     FailureReason, Operation, OperationKind, OperationStatus, Target, Trigger, Warning, WarningKind,
 };
 use domain::{OperationId, PlanId, RepositoryAlias, RepositoryId, Timestamp, Uuid};
-use futures::stream::BoxStream;
 
 use super::Agent;
 use super::scheduler_steps::{RecordingRuns, config_with_plans};
@@ -233,6 +232,24 @@ async fn backup_running(agent: &mut Agent, plan: String) {
     let mut op = agent
         .recovery
         .queue(OperationKind::Backup, Some(&plan), None);
+    start(agent, &mut op).await;
+    agent.recovery.remember(&op, Some(&plan), None, None);
+}
+
+/// A backup a person started, which no stop or crash owes a run (decision
+/// 183): the start that ends it announces its failure.
+#[given(expr = "the log shows a backup a person started of the plan {string} as running")]
+async fn backup_by_hand_running(agent: &mut Agent, plan: String) {
+    let mut op = Operation::queue(
+        agent.recovery.next_id(),
+        OperationKind::Backup,
+        Trigger::Manual,
+        Target {
+            plan: Some(plan_id(&plan)),
+            repository: None,
+        },
+        at(0),
+    );
     start(agent, &mut op).await;
     agent.recovery.remember(&op, Some(&plan), None, None);
 }
@@ -452,7 +469,9 @@ async fn recovery(agent: &Agent, store: Arc<dyn OperationStore>) -> RecoverOpera
 #[when("the daemon starts again")]
 async fn daemon_starts_again(agent: &mut Agent) {
     let recovery = recovery(agent, agent.store.clone()).await;
-    let recovered = recovery.recover(agent.clock.now()).await;
+    let recovered = recovery
+        .recover(agent.clock.now(), &app::fakes::next_owed_id)
+        .await;
     agent.recovery.starts.push(
         recovered
             .as_ref()
@@ -504,7 +523,9 @@ async fn keyring_unlocked_after_wait(agent: &mut Agent, plan: String) {
 #[when("the daemon starts again on a log that cannot be written")]
 async fn daemon_starts_on_unwritable_log(agent: &mut Agent) {
     let recovery = recovery(agent, Arc::new(UnwritableLog(agent.store.clone()))).await;
-    let recovered = recovery.recover(agent.clock.now()).await;
+    let recovered = recovery
+        .recover(agent.clock.now(), &app::fakes::next_owed_id)
+        .await;
     agent
         .recovery
         .starts
@@ -523,7 +544,14 @@ impl EventBus for Notifying {
         self.0.tell(event).await;
     }
 
-    async fn subscribe(&self) -> BoxStream<'static, UiEvent> {
+    async fn subscribe_from(&self, _after: Option<api::EventCursor>) -> EventSubscription {
+        EventSubscription {
+            resync: None,
+            stream: Box::pin(futures::stream::empty()),
+        }
+    }
+
+    async fn subscribe(&self) -> futures::stream::BoxStream<'static, UiEvent> {
         Box::pin(futures::stream::empty())
     }
 }
@@ -807,7 +835,11 @@ impl OperationStore for UnwritableLog {
         self.0.running_maintenance(repository).await
     }
 
-    async fn recover(&self, _reason: &FailureReason) -> Result<app::ports::Recovered, StoreError> {
+    async fn recover(
+        &self,
+        _reason: &FailureReason,
+        _owing: &app::ports::Owing<'_>,
+    ) -> Result<app::ports::Recovered, StoreError> {
         Err(StoreError::Unavailable {
             detail: "the log cannot be written".to_owned(),
         })

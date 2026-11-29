@@ -80,13 +80,12 @@ pub use serving::{ServedListener, serve_connections};
 pub use sign_in::{COOKIE_NAME, CSRF_HEADER, SignIn};
 pub use sync::SyncHub;
 
-use api::UiEvent;
-use app::ports::EventBus;
+use api::EventCursor;
+use app::ports::{EventBus, EventSubscription};
 use async_trait::async_trait;
 use domain::access::permissions::{Permission, Permissions};
 use domain::execution::Trigger;
 use futures::StreamExt;
-use futures::stream::BoxStream;
 
 /// What the `/api/v1` routes run against (technical design §4.2): the
 /// daemon's event bus, operations, catalog and repositories, wired by the
@@ -813,9 +812,18 @@ const EVENTS_CLIENT_MAX_MESSAGE: usize = 1024;
 /// token no longer allowed Backups, stops its stream within this long.
 const SESSION_RECHECK: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// What a reconnecting page asks of the events stream: `after`, the last
+/// position it read, as `epoch.seq`.
+#[derive(Deserialize, Default)]
+struct EventParams {
+    after: Option<String>,
+}
+
 /// The live-updates WebSocket (technical design §4.4): one per tab, carrying
-/// [`UiEvent`]s. It sends nothing until an event arrives — the first state
-/// comes over REST — and the client is dropped when a send fails. The
+/// numbered [`api::UiEvent`]s. It sends nothing until an event arrives — the
+/// first state comes over REST — but to a page that resumes after a position
+/// the bus can no longer replay, which is told `events-resync` first
+/// (decision 179); and the client is dropped when a send fails. The
 /// request checks have already allowed this handshake: a foreign `Origin`
 /// never reaches here. The stream ends when the session that opened it
 /// does, or when the program that opened it may no longer see backups, and
@@ -823,11 +831,17 @@ const SESSION_RECHECK: std::time::Duration = std::time::Duration::from_secs(5);
 async fn events(
     upgrade: WebSocketUpgrade,
     State(state): State<AppState>,
+    axum::extract::Query(params): axum::extract::Query<EventParams>,
     session: Option<axum::Extension<sign_in::SessionOf>>,
     token: Option<axum::Extension<api_tokens::TokenOf>>,
     granted: Option<axum::Extension<api_tokens::Granted>>,
 ) -> Response {
-    let stream = state.events.subscribe().await;
+    // A position that doesn't parse is none the bus gave, so it is one of
+    // no epoch, which the bus answers with a resync like any other's.
+    let after = params.after.map(|after| {
+        EventCursor::parse(&after).unwrap_or_else(|| EventCursor::new(String::new(), 0))
+    });
+    let subscription = state.events.subscribe_from(after).await;
     let shown = granted
         .as_ref()
         .map_or_else(api_tokens::every, |axum::Extension(granted)| granted.0);
@@ -840,7 +854,7 @@ async fn events(
     upgrade
         .max_message_size(EVENTS_CLIENT_MAX_MESSAGE)
         .max_frame_size(EVENTS_CLIENT_MAX_MESSAGE)
-        .on_upgrade(move |socket| forward(socket, stream, opener, shown))
+        .on_upgrade(move |socket| forward(socket, subscription, opener, shown))
 }
 
 /// What opened an events stream: a session, an API token, or, with sign-in
@@ -881,10 +895,19 @@ impl Opener {
 /// client, so the reply races fairly with the next event.
 async fn forward(
     mut socket: WebSocket,
-    mut stream: BoxStream<'static, UiEvent>,
+    subscription: EventSubscription,
     opener: Option<Opener>,
     mut shown: Permissions,
 ) {
+    if let Some(resync) = subscription.resync {
+        let Ok(text) = serde_json::to_string(&resync) else {
+            return;
+        };
+        if socket.send(Message::Text(text.into())).await.is_err() {
+            return;
+        }
+    }
+    let mut stream = subscription.stream;
     let mut recheck = tokio::time::interval(SESSION_RECHECK);
     loop {
         tokio::select! {
@@ -897,7 +920,7 @@ async fn forward(
                 }
             }
             event = stream.next() => {
-                let Some(event) = event else { break };
+                let Some(api::SequencedEvent { epoch, seq, event }) = event else { break };
                 // An event that cannot be written is not retryable here: the
                 // client is gone, so the connection ends rather than falling
                 // behind.
@@ -905,6 +928,7 @@ async fn forward(
                 let Some(event) = api_tokens::event_shown(shown, machines, event) else {
                     continue;
                 };
+                let event = api::SequencedEvent { epoch, seq, event };
                 let Ok(text) = serde_json::to_string(&event) else {
                     break;
                 };

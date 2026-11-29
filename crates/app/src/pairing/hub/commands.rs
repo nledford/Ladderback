@@ -102,7 +102,7 @@ impl HubPairing {
                 return Err(CommandAskRefused::Unavailable);
             }
         }
-        let Some((accepts, mut line)) = self.command_line(agent) else {
+        let Some((connection, accepts, mut line)) = self.command_line(agent) else {
             return Err(self.offline(agent, &command).await);
         };
         match accepts {
@@ -137,7 +137,14 @@ impl HubPairing {
                         }
                     })
             })?;
-            awaited.insert(id, Awaited { agent, answer });
+            awaited.insert(
+                id,
+                Awaited {
+                    agent,
+                    connection,
+                    answer,
+                },
+            );
         }
         // Waited on until this ask ends, however it ends: an asker that
         // stops waiting, as a page closed, leaves no command counted.

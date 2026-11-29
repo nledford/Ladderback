@@ -4,6 +4,8 @@
 
 **Amended by decision 92** (2026-11-14, #543): an orderly stop (a service stop or restart, Ctrl-C, the computer shutting down) now ends the operations it interrupts itself, as failed with `daemon-shut-down`, recorded and not announced, so the running operations a start ends and announces are the ones a crash, a kill or a power cut left, and those of a stop that didn't commit their ends. The queued ones a start can't run again are announced as before.
 
+**Amended by [decision 183](183-a-backup-a-stop-cut-off-is-owed-once.md)** (2026-11-28, #1724): a backup the schedule started that a start ends `daemon-stopped` is no longer announced, unless it was itself an owed run: the owed run the start queues for it reports its outcome.
+
 ## Why
 
 Decision 40 ended what a stopped daemon left running "with no hooks and no event": the event bus didn't exist yet. Once notifications did (decision 74), the failures that most need a person's attention, a crash, an out-of-memory kill or a power cut in the middle of a backup, were the ones never told. On a Raspberry Pi, a backup killed by `kill -9` of the daemon was recorded as failed with `daemon-stopped` when systemd started the daemon again ten seconds later, and the plan's `backup.failed` rule stayed silent: from outside, nothing seemed wrong.
