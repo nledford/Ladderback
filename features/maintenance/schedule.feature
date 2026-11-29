@@ -12,6 +12,7 @@ Feature: A repository's check runs on its own schedule
     When the agent serves until "2026-06-14 05:00+00:00"
     Then the repository "nas" was checked once, on schedule, at "2026-06-14 04:00+00:00"
     And the next check of the repository "nas" is planned for "2026-06-21 04:00+00:00"
+    And the agent didn't wait for the network
 
   Scenario: A repository maintained elsewhere isn't checked here
     Given the repository "nas" is maintained by the hub and checked on the schedule "0 4 * * 0"

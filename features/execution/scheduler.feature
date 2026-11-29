@@ -20,6 +20,7 @@ Feature: The scheduler
     When the agent serves until "2026-06-10 03:30+00:00"
     Then the plan "home" ran once, on schedule, at "2026-06-10 03:00+00:00"
     And the next run of the plan "home" is planned for "2026-06-11 03:00+00:00"
+    And the agent didn't wait for the network
 
   Scenario: A plan the agent finds for the first time waits for its schedule's first moment
     Given the agent starts at "2026-06-10 03:30+00:00"

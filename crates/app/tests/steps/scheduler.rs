@@ -1086,16 +1086,25 @@ fn runs_started_at(agent: &mut Agent, name: String, times: String) {
     assert_eq!(at, expected, "the runs of the plan {name}");
 }
 
-#[then("the agent waited for the network once")]
-fn waited_once(agent: &mut Agent) {
-    let waits = agent
+/// How often the scheduler said it waited for the network.
+fn network_waits(agent: &Agent) -> usize {
+    agent
         .scheduler
         .runs
         .reports()
         .into_iter()
         .filter(|report| matches!(report, ScheduleReport::NetworkWaited(_)))
-        .count();
-    assert_eq!(waits, 1);
+        .count()
+}
+
+#[then("the agent waited for the network once")]
+fn waited_once(agent: &mut Agent) {
+    assert_eq!(network_waits(agent), 1);
+}
+
+#[then("the agent didn't wait for the network")]
+fn didnt_wait(agent: &mut Agent) {
+    assert_eq!(network_waits(agent), 0);
 }
 
 #[then(
