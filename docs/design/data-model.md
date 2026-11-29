@@ -41,6 +41,10 @@ CREATE TABLE retry_state (plan_id TEXT PRIMARY KEY NOT NULL, attempt INTEGER NOT
                           retry_at INTEGER NOT NULL, until INTEGER);   -- each plan's pending retry (§5)
 CREATE TABLE maintenance_schedule_state (alias TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('check', 'prune')),
                           next_run INTEGER NOT NULL, PRIMARY KEY (alias, kind));   -- each repository's planned check and prune (§5, decision 184)
+CREATE TABLE skipped_runs (id INTEGER PRIMARY KEY, plan_id TEXT, alias TEXT, kind TEXT CHECK (kind IN ('check', 'prune')),
+                          due INTEGER NOT NULL, skipped_at INTEGER NOT NULL,
+                          reason TEXT NOT NULL CHECK (reason IN ('held-by-backups', 'run-going', 'on-battery')));
+                          -- a plan's or a repository's scheduled run that didn't run; the newest 10 of each kept (decision 184)
 
 CREATE TABLE snapshot_cache (     -- refreshed after backups/forget, and on demand
   repo_uuid TEXT, id TEXT, time INTEGER, hostname TEXT, label TEXT,
@@ -138,7 +142,7 @@ A copy that fails is `OpenError::BaselineCopy`, whose `CopyFailure` cause says w
 
 **Migrations after the baseline.** `0002_diverged_epochs.sql` adds `sync_watermarks.diverged`, a 0/1 flag set when a machine's report at a place the hub took isn't the one taken there, and an index on `sync_reports (machine_id, epoch, seq)` to read that report ([decision 177](decisions/177-a-restored-outbox-starts-a-new-epoch.md)). `0004_plans_last_success.sql` adds `sync_plans.last_success_at`, when a plan a machine reported last backed up successfully, in seconds since the Unix epoch, NULL when the machine reported none (#1693, §7.2). `0005_machine_version.sql` adds `machines.version`, the machine version each `Hello` gives (below; #1707). `0006_owed_trigger.sql` adds `owed` to the values `operations.trigger` allows, for the owed run ([decision 183](decisions/183-a-backup-a-stop-cut-off-is-owed-once.md)). SQLite can't widen a `CHECK` in place, so it rebuilds the table as SQLite's twelve steps say, with foreign keys off so `op_warnings` keeps its rows: every row, the columns, their order and the indexes are kept as they were.
 
-`0007_maintenance_schedule_state.sql` adds `maintenance_schedule_state` (above), each repository's planned scheduled maintenance run ([decision 184](decisions/184-maintenance-runs-on-its-own-schedule.md)).
+`0007_maintenance_schedule_state.sql` adds `maintenance_schedule_state` (above), each repository's planned scheduled maintenance run ([decision 184](decisions/184-maintenance-runs-on-its-own-schedule.md)). `0008_skipped_runs.sql` adds `skipped_runs` (above), each scheduled run that was skipped and why, apart from the operations, which stay what ran ([decision 184](decisions/184-maintenance-runs-on-its-own-schedule.md), point 6). A build from before it refuses a database it was applied to, so no build that can't read a planned prune ever reads one.
 
 **The hub's tables ship in every build,** as the hub does from the MVP's release; a release before it held them empty (§16, decision 122).
 
