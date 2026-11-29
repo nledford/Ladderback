@@ -36,7 +36,7 @@ pub struct CardStatus {
 /// card leaves empty takes no room. Its one column is never wider than the
 /// card, whatever a part's longest word: a part wraps inside it instead
 /// (1.4.10).
-const FRAME: &str = "grid grid-cols-[minmax(0,1fr)] grid-rows-subgrid row-span-4 gap-y-0 \
+pub(crate) const FRAME: &str = "grid grid-cols-[minmax(0,1fr)] grid-rows-subgrid row-span-4 gap-y-0 \
      [min-inline-size:0] m-0 p-4 border border-solid border-field-edge rounded-(--radius-small)";
 
 /// The title's row: the heading.

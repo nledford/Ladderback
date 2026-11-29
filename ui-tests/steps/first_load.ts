@@ -194,6 +194,7 @@ Given("the Snapshots page's reading of the repositories reaches no daemon", func
 // in, noted while the page waited, to compare with the cards that come.
 interface CardsShape {
   first: { x: number; y: number; width: number };
+  frame: string;
   columns: string;
 }
 const cardsShapes = new WeakMap<BrowserWorld, CardsShape>();
@@ -233,15 +234,16 @@ Then(
     const shape = await busy.evaluate((region) => {
       const frame = region.firstElementChild?.firstElementChild;
       const { x, y, width } = frame?.getBoundingClientRect() ?? { x: Number.NaN, y: Number.NaN, width: Number.NaN };
-      return { first: { x, y, width }, columns: getComputedStyle(region).gridTemplateColumns };
+      return { first: { x, y, width }, frame: frame?.className ?? "", columns: getComputedStyle(region).gridTemplateColumns };
     });
     cardsShapes.set(this, shape);
   },
 );
 
 // The first card takes the place of the first still card: the same corner
-// and width, in a grid of the same columns, so nothing above it moved and
-// the cards stand where their shapes did.
+// and width, in the card's own frame (its classes, so a change to one shows
+// in the other), in a grid of the same columns, so nothing above it moved
+// and the cards stand where their shapes did.
 Then("the first card stands where the still shape of the first card stood, in the same columns", async function (this: BrowserWorld) {
   const noted = cardsShapes.get(this);
   assert.ok(noted, "no step noted the still shape of the cards");
@@ -250,8 +252,9 @@ Then("the first card stands where the still shape of the first card stood, in th
   const placed = await card.evaluate((article) => {
     const { x, y, width } = article.getBoundingClientRect();
     const list = article.closest("ul");
-    return { first: { x, y, width }, columns: list ? getComputedStyle(list).gridTemplateColumns : "" };
+    return { first: { x, y, width }, frame: article.className, columns: list ? getComputedStyle(list).gridTemplateColumns : "" };
   });
+  assert.equal(placed.frame, noted.frame, "the still card's frame isn't the card's");
   assert.equal(placed.columns, noted.columns, "the cards' grid has other columns than their still shape's");
   for (const side of ["x", "y", "width"] as const) {
     assert.ok(

@@ -63,14 +63,6 @@ pub struct Bar {
 pub const BAR: &str = "skeleton-bar block max-inline-full bg-skeleton rounded-(--radius-small) \
     forced-colors:border forced-colors:border-solid forced-colors:border-[color:GrayText]";
 
-/// A still card's frame: the card's own (`card.rs`, `FRAME`), its edge,
-/// corner and padding, its parts on four rows of the cards' grid, so the
-/// still card is as wide as a card and its parts start where a card's do.
-/// A copy, since the card's own is private to `card.rs`: a change to one
-/// is made to the other.
-pub const CARD_FRAME: &str = "grid grid-rows-subgrid row-span-4 gap-y-0 [min-inline-size:0] m-0 \
-    p-4 border border-solid border-field-edge rounded-(--radius-small)";
-
 /// A still card's title: on the title's row, in the size of a card's
 /// heading (an `<h2>`'s 1.5em, which the page leaves to the browser), so
 /// its line is as tall as the heading's.

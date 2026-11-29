@@ -62,7 +62,7 @@ pub fn Skeleton(shape: Shape) -> impl IntoView {
 #[component]
 pub fn CardSkeleton(card: rules::CardShape) -> impl IntoView {
     view! {
-        <div class=rules::CARD_FRAME aria-hidden="true">
+        <div class=super::card::FRAME aria-hidden="true">
             <div class=rules::CARD_TITLE>
                 <Skeleton shape=card.title />
             </div>
