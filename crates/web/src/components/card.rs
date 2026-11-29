@@ -193,10 +193,14 @@ pub fn Card(
                 {mark}
             </div>
         }
+        .into_any()
     });
     let actions = (actions.is_some() || menu.is_some()).then(|| {
         view! { <div class=ACTIONS>{actions.map(ViewFnOnce::run)} {menu.map(ViewFnOnce::run)}</div> }
+            .into_any()
     });
+    // Its parts and itself are erased (`into_any`), so a list of cards'
+    // nested view types stays within the compiler's depth limit.
     view! {
         <article class=FRAME aria-labelledby=labeled_by>
             {title}
@@ -205,4 +209,5 @@ pub fn Card(
             <div class=ACTIONS_ROW>{actions}</div>
         </article>
     }
+    .into_any()
 }
