@@ -23,6 +23,6 @@
 - The hub's own backups and its own maintenance (hub ownership, #1445, M9) aren't covered. A machine that isn't paired has no other machine to wait for.
 - Each machine learns which of the hub's repositories other machines are backing up to now. A machine with a valid key can hold every prune by never naming what it runs; it is one of the person's own machines (decision 99), and removing it ends the hold.
 - Backups made outside Ladderback aren't seen, as before.
-- The owner's own running backups don't hold its prune, and a machine offline holds nothing, though §7.3 planned both. Layer 1 covers them.
+- The owner's own running backups don't hold its prune, and a machine offline holds nothing, though §7.3 planned both. Layer 1 covers them. For a scheduled prune, [decision 184](184-maintenance-runs-on-its-own-schedule.md) amends this: the owner's own backups hold it, and a held scheduled prune waits, then is skipped at its next occurrence, rather than being refused.
 - A hub that hears a late heartbeat from a machine's replaced connection keeps it until the next heartbeat on the new one, up to 30 seconds. The hub keys what it heard by machine, not by connection.
 - A machine's ack that it can't read holds every prune and keeps the connection. A hub refuses a heartbeat with more than 16 backups, passing over other kinds unread.
