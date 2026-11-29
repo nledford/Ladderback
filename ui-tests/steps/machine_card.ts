@@ -1,32 +1,35 @@
 // The machine card (features/ui/components/machine_card.feature; §16,
-// decision 175), and what the dashboard's steps share of it: a card is an
-// article named by its heading, its facts a description list, its attention
-// mark the paragraph that starts with "Needs attention:". Elements are found
-// by role and accessible name, and the status badge, which has no role, by
-// its words. Only boxes, computed styles, and the order a card's structure
-// sets (its terms with their definitions, its first paragraph) are read.
+// decisions 175 and 189), and what the dashboard's steps share of it: a card
+// is an article named by its heading, whose hostname links to the machine's
+// page, its facts a description list; its status and attention mark are the
+// shared card's (card.ts). Elements are found by role and accessible name,
+// and the status badge, which has no role, by its words. Only boxes,
+// computed styles, and the order a card's structure sets (its terms with
+// their definitions, its parts after its heading) are read.
 
 import assert from "node:assert/strict";
 
-import { Then } from "@cucumber/cucumber";
+import { type DataTable, Then } from "@cucumber/cucumber";
 import type { Locator } from "playwright";
 
 import { expect } from "../support/expect.ts";
 import { demoSection, eachOf } from "../support/gallery.ts";
-import { ISOLATION, namePattern } from "../support/keyboard.ts";
+import { namePattern } from "../support/keyboard.ts";
 import type { BrowserWorld } from "../support/world.ts";
-import { drawnFlat } from "./card.ts";
+import {
+  attentionMark,
+  badgesAtOneHeight,
+  drawnFlat,
+  markIconHidden,
+  menuEnds,
+  onlyTitleLinks,
+  partsStandInside,
+  statusComesFirst,
+  titleLinks,
+} from "./card.ts";
 
 // Layout rounds to fractions of a pixel; anything within this is one place.
 const ROUNDING_PX = 1;
-
-/** What the attention mark starts with, before the reason's own words. */
-const MARK = "Needs attention:";
-
-/** The words of `text` as a pattern, isolation marks aside, unanchored. */
-function wordsOf(text: string): string {
-  return [...text].map((ch) => ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(ISOLATION);
-}
 
 /** The card named `name` inside `within`. */
 export function cardIn(within: Locator, name: string): Locator {
@@ -45,33 +48,6 @@ export async function factOf(card: Locator, term: string): Promise<Locator> {
   const place = (await terms.allTextContents()).findIndex((words) => namePattern(term).test(words.trim()));
   assert.ok(place >= 0, `the card has no term "${term}"`);
   return definitions.nth(place);
-}
-
-/** A card's status badge reading `status`: the paragraph that holds only
- *  its words. The badge has no role (badge.rs), so it is found by them. */
-export function statusOf(card: Locator, status: string): Locator {
-  return card.getByRole("paragraph").filter({ hasText: namePattern(status) });
-}
-
-/** A card's attention mark: its paragraph that starts with the mark's words. */
-export function attentionMark(card: Locator): Locator {
-  return card.getByRole("paragraph").filter({ hasText: new RegExp(`^${ISOLATION}${wordsOf(MARK)}`) });
-}
-
-/** That the card is marked as needing attention, the mark first after its
- *  heading and its words starting `words`. */
-export async function markedWith(card: Locator, words: string): Promise<void> {
-  const mark = attentionMark(card);
-  await expect(mark).toHaveCount(1);
-  await expect(mark).toHaveText(new RegExp(`^${ISOLATION}${wordsOf(MARK)}\\s*${ISOLATION}${wordsOf(words)}`));
-  const first = await card.evaluate(
-    (article, shown) => {
-      const after = article.querySelector("h2, h3")?.nextElementSibling ?? null;
-      return after !== null && after === shown;
-    },
-    await mark.elementHandle(),
-  );
-  assert.ok(first, "the attention mark doesn't come first after the card's heading");
 }
 
 /** That `cards` stand one under another, each starting where the first does
@@ -112,10 +88,15 @@ function demoCards(world: BrowserWorld): Locator {
   return demoSection(world.page, "Machine card").getByRole("article");
 }
 
+/** The demo's card named `name`. */
+function demoCard(world: BrowserWorld, name: string): Locator {
+  return cardIn(demoSection(world.page, "Machine card"), name);
+}
+
 Then(
   "the article {string} holds the heading {string} at level {int}",
   async function (this: BrowserWorld, name: string, heading: string, level: number) {
-    const card = cardIn(demoSection(this.page, "Machine card"), name);
+    const card = demoCard(this, name);
     await expect(card).toHaveCount(1);
     await expect(card.getByRole("heading", { level, name: namePattern(heading) })).toHaveCount(1);
   },
@@ -127,7 +108,7 @@ Then(
 // its definitions; then every child is such a group, and each group holds
 // its terms, then its definitions, at least one of each.
 Then("the article {string} tells its facts in a description list", async function (this: BrowserWorld, name: string) {
-  const card = cardIn(demoSection(this.page, "Machine card"), name);
+  const card = demoCard(this, name);
   const terms = card.getByRole("term");
   await expect(terms.first()).toBeVisible();
   const { lists, grouped, groups } = await terms.first().evaluate((term) => {
@@ -154,27 +135,15 @@ Then("the article {string} tells its facts in a description list", async functio
   }
 });
 
-Then("the article {string} starts with the words {string}", async function (this: BrowserWorld, name: string, words: string) {
-  const card = cardIn(demoSection(this.page, "Machine card"), name);
-  assert.ok(words.startsWith(MARK), `the words "${words}" aren't an attention mark's`);
-  await markedWith(card, words.slice(MARK.length).trim());
-});
-
-// The icon is decoration beside the words, which say it all (1.1.1).
 Then(
   "the attention mark of the article {string} has an icon hidden from a screen reader",
   async function (this: BrowserWorld, name: string) {
-    const mark = attentionMark(cardIn(demoSection(this.page, "Machine card"), name));
-    await expect(mark).toHaveCount(1);
-    const icons = await mark.evaluate((paragraph) =>
-      [...paragraph.querySelectorAll("svg")].map((svg) => svg.closest("[aria-hidden='true']") !== null),
-    );
-    assert.deepEqual(icons, [true], "the mark holds no icon, more than one, or one a screen reader hears");
+    await markIconHidden(demoCard(this, name));
   },
 );
 
 Then("the article {string} has no attention mark", async function (this: BrowserWorld, name: string) {
-  const card = cardIn(demoSection(this.page, "Machine card"), name);
+  const card = demoCard(this, name);
   await expect(card).toHaveCount(1);
   await expect(attentionMark(card)).toHaveCount(0);
 });
@@ -198,4 +167,54 @@ Then("the demo's cards stand in one column, each inside the page", async functio
 Then("the demo's cards stand side by side", async function (this: BrowserWorld) {
   const cards = demoCards(this);
   await standSideBySide(cards.nth(0), cards.nth(1));
+});
+
+Then(
+  "the link {string} is the title of the article {string}, its first stop for Tab, leading to {string}",
+  async function (this: BrowserWorld, link: string, name: string, href: string) {
+    await titleLinks(demoCard(this, name), link, href);
+  },
+);
+
+Then(
+  "the button {string} is a disclosure menu's, the last control of the article {string}",
+  async function (this: BrowserWorld, button: string, name: string) {
+    await menuEnds(demoCard(this, name), button);
+  },
+);
+
+// "Open ⁨hostname⁩" left the cards with the hostname as their link (§16,
+// decision 189): each card's one link is its title's.
+Then("no article of the {string} demo holds a link but its title's", async function (this: BrowserWorld, demo: string) {
+  const cards = demoSection(this.page, demo).getByRole("article");
+  await expect(cards.first()).toBeVisible();
+  for (const card of await cards.all()) {
+    await onlyTitleLinks(card);
+  }
+});
+
+Then(
+  "the article {string} tells its status {string} first after its heading, with no attention mark",
+  async function (this: BrowserWorld, name: string, status: string) {
+    await statusComesFirst(demoCard(this, name), status);
+  },
+);
+
+Then(
+  "the article {string} tells its status {string} first after its heading, then the words {string}",
+  async function (this: BrowserWorld, name: string, status: string, mark: string) {
+    await statusComesFirst(demoCard(this, name), status, mark);
+  },
+);
+
+Then("these status badges of the demo's cards stand at one height:", async function (this: BrowserWorld, table: DataTable) {
+  await badgesAtOneHeight(table.hashes().map((row) => ({ card: demoCard(this, row.card ?? ""), status: row.status ?? "" })));
+});
+
+Then("each part of each card of the {string} demo stands inside it", async function (this: BrowserWorld, demo: string) {
+  const cards = demoSection(this.page, demo).getByRole("article");
+  await expect(cards.first()).toBeVisible();
+  for (const card of await cards.all()) {
+    await partsStandInside(card);
+  }
 });
