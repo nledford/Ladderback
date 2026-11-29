@@ -97,10 +97,7 @@ mod tests {
     #[test]
     fn a_reason_is_kept_as_its_code_and_read_back() {
         let codes: Vec<&str> = SkipReason::ALL.iter().map(|reason| reason.code()).collect();
-        assert_eq!(
-            codes,
-            ["held-by-backups", "run-going", "on-battery"]
-        );
+        assert_eq!(codes, ["held-by-backups", "run-going", "on-battery"]);
         for reason in SkipReason::ALL {
             assert_eq!(SkipReason::parse(reason.code()), Some(reason));
         }

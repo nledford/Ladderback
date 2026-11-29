@@ -1,14 +1,16 @@
 //! A repository's maintenance on its own schedule (decision 184, #974): the
-//! scheduler that runs plans also plans each repository's scheduled check,
-//! keyed by the repository's alias and the run's kind, by the same
-//! `NextRun` rules, and keeps each planned run in the `ScheduleStore`, so a
+//! scheduler that runs plans also plans each repository's scheduled check
+//! and prune, keyed by the repository's alias and the run's kind, by the
+//! same `NextRun` rules, and keeps each planned run in the `ScheduleStore`, so a
 //! run missed while the agent was off is made up once when it is back. A
 //! schedule is planned only where the repository is maintained here; on
 //! any other entry it is passed over, and the log says so once.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use domain::execution::conditions::UnmetCondition;
 use domain::execution::next_run::NextRun;
+use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedRun};
 use domain::planning::{AgentConfig, Maintenance, NoNextRun, Schedule, ScheduledMaintenance};
 use domain::{RepositoryAlias, SignedDuration, Timestamp};
 
@@ -69,14 +71,16 @@ fn maintenance_schedules(
     let mut here = BTreeMap::new();
     let mut passed = BTreeSet::new();
     for (alias, repository) in config.repositories() {
-        let Some(check) = &repository.schedules.check else {
-            continue;
-        };
-        let key = (alias.clone(), ScheduledMaintenance::Check);
-        if repository.maintenance == Maintenance::Local {
-            here.insert(key, check.schedule.clone());
-        } else {
-            passed.insert(key);
+        for kind in [ScheduledMaintenance::Check, ScheduledMaintenance::Prune] {
+            let Some(schedule) = repository.schedules.schedule(kind) else {
+                continue;
+            };
+            let key = (alias.clone(), kind);
+            if repository.maintenance == Maintenance::Local {
+                here.insert(key, schedule.clone());
+            } else {
+                passed.insert(key);
+            }
         }
     }
     (here, passed)
@@ -196,7 +200,8 @@ impl Scheduler {
     /// Starts every maintenance run that is due, in the order of the
     /// repositories' aliases, after its schedule's power condition, in the
     /// maintenance queue, and plans each schedule's following run from the
-    /// time its run started (or was skipped). A catch-up after a wake has
+    /// time it came to start it, before it does, so a held run waits no
+    /// later than that following run. A catch-up after a wake has
     /// waited for the network already, with the plans' catch-ups.
     pub(super) async fn start_due_maintenance(&self, plans: &mut MaintenancePlans) {
         let now = self.clock.now();
@@ -215,12 +220,20 @@ impl Scheduler {
             };
             held.after_wake = false;
             let (repository, kind) = key;
+            // Planned before the run starts, as a held run waits no later
+            // than its next occurrence (decision 184, point 5).
+            let following = NextRun::after(
+                &held.schedule,
+                self.zone_of(&held.schedule),
+                self.clock.now(),
+                self.random.draw(),
+            );
             let due = DueMaintenance {
                 repository: repository.clone(),
                 kind: *kind,
                 trigger: next.trigger.clone(),
                 due: next.at,
-                until: None,
+                until: following.as_ref().ok().map(|following| following.at),
             };
             match check_power(&held.schedule, self.power.as_ref()).await {
                 PowerCheck::Met => {
@@ -235,6 +248,7 @@ impl Scheduler {
                     self.runs.start_scheduled_maintenance(due).await;
                 }
                 PowerCheck::Unmet(unmet) => {
+                    self.record_skipped(&due, unmet).await;
                     self.runs.report(ScheduleReport::MaintenanceSkipped {
                         repository: repository.clone(),
                         kind: *kind,
@@ -242,13 +256,6 @@ impl Scheduler {
                     });
                 }
             }
-            let started = self.clock.now();
-            let following = NextRun::after(
-                &held.schedule,
-                self.zone_of(&held.schedule),
-                started,
-                self.random.draw(),
-            );
             held.next = self.keep_maintenance(key, following).await;
         }
     }
@@ -299,6 +306,28 @@ impl Scheduler {
             }
         }
         next.ok()
+    }
+
+    /// Records `due` as skipped now, as `unmet` kept it from starting
+    /// (decision 184, point 6).
+    async fn record_skipped(&self, due: &DueMaintenance, unmet: UnmetCondition) {
+        let reason = match unmet {
+            UnmetCondition::OnBattery => SkipReason::OnBattery,
+            // A power check never answers it: location rules are a plan's.
+            UnmetCondition::NoLocationRuleHolds => return,
+        };
+        let skipped = SkippedRun {
+            run: ScheduledRun::Maintenance {
+                repository: due.repository.clone(),
+                kind: due.kind,
+            },
+            due: due.due,
+            skipped_at: self.clock.now(),
+            reason,
+        };
+        if let Err(error) = self.schedules.record_skipped(&skipped).await {
+            self.runs.report(ScheduleReport::Store(error));
+        }
     }
 
     async fn unplan_maintenance(&self, (repository, kind): &MaintenanceKey) {

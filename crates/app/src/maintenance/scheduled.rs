@@ -8,9 +8,7 @@
 //! opening the repository again, and once its next occurrence comes first
 //! it is skipped, and the skip recorded.
 
-use domain::execution::skipped::{
-    ScheduledRun, SkipReason, SkippedRun, next_look, skipped_at,
-};
+use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedRun, next_look, skipped_at};
 
 use super::*;
 use crate::ports::ScheduleStore;
@@ -45,10 +43,7 @@ impl RunMaintenance {
         let assessment = self
             .assess_scheduled(op, alias, due.kind, due.trigger.clone())
             .await?;
-        let repository = assessment
-            .job
-            .access()
-            .and_then(|access| access.id.clone());
+        let repository = assessment.job.access().and_then(|access| access.id.clone());
         loop {
             let mut reason = match self.holding(alias, waits, repository.as_ref()).await {
                 Some(reason) => reason,
@@ -100,9 +95,7 @@ impl RunMaintenance {
         if waits && self.held_by_backups(repository).await {
             return Some(SkipReason::HeldByBackups);
         }
-        self.queue
-            .is_going(alias)
-            .then_some(SkipReason::RunGoing)
+        self.queue.is_going(alias).then_some(SkipReason::RunGoing)
     }
 
     /// Whether backups to `repository` hold a prune of it: the hub holds

@@ -1019,6 +1019,8 @@ impl ScheduleStore for SqliteStore {
             }
         }
         .map_err(unavailable)?;
-        rows.iter().map(|found| row::skipped_run(run, found)).collect()
+        rows.iter()
+            .map(|found| row::skipped_run(run, found))
+            .collect()
     }
 }

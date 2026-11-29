@@ -1113,7 +1113,7 @@ impl PlanRuns for PlanRunner {
     }
 
     async fn start_scheduled_maintenance(&self, due: app::maintenance::DueMaintenance) {
-        super::maintenance::start_scheduled(self, due.repository, due.kind, due.trigger);
+        super::maintenance::start_scheduled(self, due);
     }
 
     fn report(&self, report: ScheduleReport) {

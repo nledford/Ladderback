@@ -36,9 +36,9 @@ use domain::execution::{OperationStatus, Trigger};
 use domain::fleet::{HubAddress, HubPin, PublicKey, Signature, TokenTls};
 use domain::maintenance::{Grant, LeaseEpoch, RepoGrants};
 use domain::planning::{
-    AgentConfig, AgentSettings, Concurrency, CronExpression, DataRead, GroupBy, Hooks,
-    Maintenance, MaintenanceSchedules, RepositoryConfig, RepositorySettings, Schedule,
-    ScheduledCheck, ScheduledMaintenance, ScheduledPrune, parse_keep_delete,
+    AgentConfig, AgentSettings, Concurrency, CronExpression, DataRead, GroupBy, Hooks, Maintenance,
+    MaintenanceSchedules, RepositoryConfig, RepositorySettings, Schedule, ScheduledCheck,
+    ScheduledMaintenance, ScheduledPrune, parse_keep_delete,
 };
 use domain::secrets::{SecretRef, SecretValue};
 use domain::{OperationId, RepositoryAlias, RepositoryId, SignedDuration, Timestamp, Uuid};
@@ -430,10 +430,15 @@ async fn paired_without_lease(agent: &mut Agent, name: String) {
     agent.scheduled_wait.paired(false).await;
 }
 
-#[given(expr = "the hub holds prunes of the repository {string}, as another machine backs up to it")]
+#[given(
+    expr = "the hub holds prunes of the repository {string}, as another machine backs up to it"
+)]
 fn hub_holds(agent: &mut Agent, name: String) {
     the_repository(&name);
-    agent.scheduled_wait.leases().heard_holds(Some(vec![nas_id()]));
+    agent
+        .scheduled_wait
+        .leases()
+        .heard_holds(Some(vec![nas_id()]));
 }
 
 #[when(expr = "the hub stops holding prunes of the repository {string}")]
@@ -446,11 +451,10 @@ fn hub_stops_holding(agent: &mut Agent, name: String) {
 fn backing_up(agent: &mut Agent, name: String) {
     the_repository(&name);
     let world = &mut agent.scheduled_wait;
-    world.backup = Some(
-        world
-            .running
-            .begin(OperationId::from_uuid(Uuid::from_u128(0xbb)), Some(nas_id())),
-    );
+    world.backup = Some(world.running.begin(
+        OperationId::from_uuid(Uuid::from_u128(0xbb)),
+        Some(nas_id()),
+    ));
 }
 
 #[when(expr = "this machine's backup to the repository {string} ends")]
@@ -531,7 +535,9 @@ fn comes_due(agent: &mut Agent, kind: String, name: String, days: i64) {
     }));
 }
 
-#[when(regex = r"^(\d+) (second|seconds|minute|minutes|day|days) pass(?:es)? on this machine's clock$")]
+#[when(
+    regex = r"^(\d+) (second|seconds|minute|minutes|day|days) pass(?:es)? on this machine's clock$"
+)]
 async fn time_passes(agent: &mut Agent, count: i64, unit: String) {
     let by = match unit.trim_end_matches('s') {
         "second" => SignedDuration::from_secs(count),
@@ -553,7 +559,10 @@ async fn waits(agent: &mut Agent, kind: String, name: String) {
         "the run ended: {:?}",
         world.outcome
     );
-    assert!(world.logged_nothing().await, "the operation log holds the run");
+    assert!(
+        world.logged_nothing().await,
+        "the operation log holds the run"
+    );
     assert_eq!(world.skipped(world.kind()).await, Vec::new());
 }
 

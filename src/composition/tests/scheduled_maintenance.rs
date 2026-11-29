@@ -5,8 +5,8 @@
 
 use app::fakes::{InMemoryIdentity, InMemoryLeaseCache};
 use app::ports::Identity as _;
-use domain::fleet::{HubAddress, HubPin, PublicKey, TokenTls};
 use domain::execution::skipped::{ScheduledRun, SkipReason};
+use domain::fleet::{HubAddress, HubPin, PublicKey, TokenTls};
 use domain::planning::{DataRead, ScheduledCheck, ScheduledMaintenance};
 use platform::SystemClock;
 
@@ -75,7 +75,9 @@ fn due_check(until: Option<domain::Timestamp>) -> app::maintenance::DueMaintenan
         repository: demo(),
         kind: ScheduledMaintenance::Check,
         trigger: Trigger::Schedule,
-        due: domain::Timestamp::now(),
+        // To the millisecond, as the store keeps it.
+        due: domain::Timestamp::from_millisecond(domain::Timestamp::now().as_millisecond())
+            .expect("now is a time"),
         until,
     }
 }
@@ -87,7 +89,9 @@ async fn the_line_saying_the_scheduled_check_was_skipped() -> String {
         loop {
             let lines: Vec<String> = captured_log::infos()
                 .into_iter()
-                .filter(|line| line.starts_with("the scheduled check of repository demo was skipped"))
+                .filter(|line| {
+                    line.starts_with("the scheduled check of repository demo was skipped")
+                })
                 .collect();
             match lines.as_slice() {
                 [] => tokio::time::sleep(std::time::Duration::from_millis(10)).await,
@@ -135,9 +139,7 @@ async fn a_scheduled_check_is_recorded_as_the_schedules_and_reads_the_configured
     let log = Arc::clone(&runner.store);
     let mut heard = listen(&mut runner, EchoesItsRead, log).await;
 
-    runner
-        .start_scheduled_maintenance(due_check(None))
-        .await;
+    runner.start_scheduled_maintenance(due_check(None)).await;
 
     let UiEvent::OperationSucceeded { operation, .. } = next_end(&mut heard).await else {
         panic!("the scheduled check failed");
@@ -228,9 +230,7 @@ async fn a_scheduled_check_refused_for_want_of_a_lease_says_why_in_the_log() {
     let log = Arc::clone(&runner.store);
     let _heard = listen(&mut runner, Completes, log).await;
 
-    runner
-        .start_scheduled_maintenance(due_check(None))
-        .await;
+    runner.start_scheduled_maintenance(due_check(None)).await;
 
     let line = the_line_saying_the_scheduled_check_didnt_start().await;
     assert!(line.contains("NoLease"), "{line}");

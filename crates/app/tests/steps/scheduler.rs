@@ -21,12 +21,12 @@ use app::fakes::{
     FakeClock, FakeNetwork, FakeNetworkLink, FakePower, InMemoryConfigStore,
     InMemoryOperationStore, InMemoryScheduleStore, SeededRandom, next_owed_id,
 };
+use app::maintenance::DueMaintenance;
 use app::notifications::Notify;
 use app::ports::{
     Clock, ConfigStore, EventBus, EventSubscription, OperationStore, Owing, PendingRetry,
     PlannedMaintenance, PlannedRun, ScheduleStore,
 };
-use app::maintenance::DueMaintenance;
 use app::queue::{MaintenanceQueue, Place, RunQueue};
 use app::recovery::RecoverOperations;
 use app::retry::{RunEnd, RunEndSender, RunEnds, RunOutcome, run_ends};
@@ -1911,7 +1911,10 @@ async fn prune_planned_next(agent: &mut Agent, name: String, text: String) {
 
 #[then(expr = "the repository {string} has no planned prune")]
 async fn no_planned_prune(agent: &mut Agent, name: String) {
-    assert_eq!(planned(agent, &name, ScheduledMaintenance::Prune).await, None);
+    assert_eq!(
+        planned(agent, &name, ScheduledMaintenance::Prune).await,
+        None
+    );
 }
 
 #[then(

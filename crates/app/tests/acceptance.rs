@@ -88,10 +88,10 @@ mod repositories_steps;
 mod restore_steps;
 #[path = "steps/schedule.rs"]
 mod schedule_steps;
-#[path = "steps/scheduler.rs"]
-mod scheduler_steps;
 #[path = "steps/scheduled_wait.rs"]
 mod scheduled_wait_steps;
+#[path = "steps/scheduler.rs"]
+mod scheduler_steps;
 #[path = "steps/sign_in.rs"]
 mod sign_in_steps;
 #[path = "steps/stats.rs"]

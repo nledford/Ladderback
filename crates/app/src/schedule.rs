@@ -41,11 +41,11 @@ use crate::conditions::{
     LinkReading, NetworkWait, PowerCheck, WakeWatch, check_location_rules, check_power,
     wait_for_network,
 };
+use crate::maintenance::DueMaintenance;
 use crate::ports::{
     Clock, ConfigError, ConfigStore, EventBus, Network, NetworkLink, PendingRetry, PlannedRun,
     PlatformError, PowerSupply, Random, ScheduleStore, StoreError,
 };
-use crate::maintenance::DueMaintenance;
 use crate::queue::{MaintenanceQueue, Place, RunQueue};
 use crate::recovery::QueuedEnd;
 use crate::retry::{RunEnd, RunEnds, RunOutcome};
