@@ -56,7 +56,8 @@ const ACTIONS_ROW: &str = "row-start-4";
 
 /// The actions: their controls at the inline end, wrapping onto more lines
 /// where the card is narrow (1.4.10).
-const ACTIONS: &str = "flex flex-wrap items-center justify-end gap-x-4 gap-y-2 mbs-2";
+const ACTIONS: &str =
+    "flex flex-wrap items-center justify-end gap-x-4 gap-y-2 mbs-2 [&:not(:has(*))]:hidden";
 
 /// The classes of the list cards stand in: a grid of columns at least 18rem
 /// wide, or the page's whole width where it is narrower, which wraps by its
