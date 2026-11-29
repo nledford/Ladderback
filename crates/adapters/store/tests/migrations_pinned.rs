@@ -1,11 +1,11 @@
-//! Released migrations are append-only. Every installed database records each
+//! Merged migrations are append-only. Every installed database records each
 //! applied migration's checksum in `_sqlx_migrations`, and the store refuses to
-//! open one whose recorded checksum no longer matches the embedded file. So a
-//! released migration's bytes must never change: this test pins the checksum
-//! sqlx itself computes for each one, from the same migrator the store uses.
-//! The baseline schema replaced every migration before it once, before the
-//! first release (§16, decision 165); from the first release on, the list is
-//! append-only again.
+//! open one whose recorded checksum no longer matches the embedded file. The
+//! maintainer's machines run builds from `main`, so a migration's bytes must
+//! never change once it merges: this test pins the checksum sqlx itself
+//! computes for each one, from the same migrator the store uses. The baseline
+//! schema replaced every migration before it once, before the first release
+//! (§16, decision 165).
 
 use std::fmt::Write as _;
 
@@ -66,7 +66,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 #[test]
-fn released_migrations_are_append_only() {
+fn merged_migrations_are_append_only() {
     let mut problems = Vec::new();
     let actual: Vec<(i64, String, String)> = MIGRATOR
         .iter()
@@ -98,19 +98,19 @@ fn released_migrations_are_append_only() {
     for &(version, description, checksum) in PINNED {
         match actual.iter().find(|(v, _, _)| *v == version) {
             None => problems.push(format!(
-                "{} is missing or renamed; released \
+                "{} is missing or renamed; merged \
                  migrations are append-only (add a new migration instead)",
                 file_name(version, description)
             )),
             Some((_, d, _)) if d != description => problems.push(format!(
                 "{} was renamed to {}; \
-                 released migrations are append-only (add a new migration instead)",
+                 merged migrations are append-only (add a new migration instead)",
                 file_name(version, description),
                 file_name(version, d)
             )),
             Some((_, _, c)) if c != checksum => problems.push(format!(
                 "{} changed (checksum {c}, pinned \
-                 {checksum}); released migrations are append-only (add a new migration instead)",
+                 {checksum}); merged migrations are append-only (add a new migration instead)",
                 file_name(version, description)
             )),
             Some(_) => {}
