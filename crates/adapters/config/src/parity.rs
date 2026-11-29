@@ -379,6 +379,7 @@ fn config_grouped_by(group_by: GroupBy) -> domain::planning::AgentConfig {
         maintenance: Maintenance::None,
         group_by,
         hooks: Hooks::default(),
+        schedules: Default::default(),
     };
     let alias = RepositoryAlias::parse("nas");
     AgentConfig::new(

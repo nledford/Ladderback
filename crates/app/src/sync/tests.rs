@@ -279,6 +279,27 @@ impl crate::ports::ScheduleStore for UnreadableSchedules {
     async fn keep_release_check(&self, _: &crate::ports::ReleaseCheck) -> Result<(), StoreError> {
         Err(locked())
     }
+
+    async fn planned_maintenance(
+        &self,
+    ) -> Result<Vec<crate::ports::PlannedMaintenance>, StoreError> {
+        Err(locked())
+    }
+
+    async fn plan_maintenance(
+        &self,
+        _: &crate::ports::PlannedMaintenance,
+    ) -> Result<(), StoreError> {
+        Err(locked())
+    }
+
+    async fn unplan_maintenance(
+        &self,
+        _: &domain::RepositoryAlias,
+        _: domain::planning::ScheduledMaintenance,
+    ) -> Result<(), StoreError> {
+        Err(locked())
+    }
 }
 
 /// A sync on `clock` that never reaches a hub, reading its plans from

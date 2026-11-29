@@ -160,6 +160,16 @@ async fn sqlite_store_keeps_the_last_release_check() {
 }
 
 #[tokio::test]
+async fn sqlite_store_keeps_each_repositorys_planned_maintenance() {
+    within(
+        120,
+        "the planned maintenance contract suite",
+        contract::schedule_store::run_maintenance(&SqliteFiles::default()),
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn sqlite_store_meets_the_api_token_store_contract() {
     within(
         120,

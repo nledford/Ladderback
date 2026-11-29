@@ -241,6 +241,7 @@ fn export(location: &str) -> Option<PlanExport> {
             maintenance: Maintenance::None,
             group_by: GroupBy::default(),
             hooks: Hooks::default(),
+            schedules: Default::default(),
         },
         agent_hooks: Hooks::default(),
         agent: domain::planning::AgentSettings::default(),

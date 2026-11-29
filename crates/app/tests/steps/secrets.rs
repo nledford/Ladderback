@@ -927,6 +927,7 @@ impl SecretsWorld {
             maintenance: Maintenance::Local,
             group_by: GroupBy::default(),
             hooks: Hooks::default(),
+            schedules: Default::default(),
         }
     }
 
@@ -1238,6 +1239,7 @@ impl SecretsWorld {
             maintenance: Maintenance::Local,
             group_by: GroupBy::default(),
             hooks: Hooks::default(),
+            schedules: Default::default(),
         };
         self.checked_repositories.insert(alias, repository);
     }

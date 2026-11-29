@@ -1,14 +1,16 @@
 //! The `ScheduleStore` contract (technical design §5, §9): each plan's
-//! planned run, kept between the agent's starts.
+//! planned run, and each repository's planned maintenance (decision 184),
+//! kept between the agent's starts.
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use domain::execution::retry::RetryScheduled;
+use domain::planning::ScheduledMaintenance;
 use domain::updates::Version;
-use domain::{PlanId, SignedDuration, Timestamp};
+use domain::{PlanId, RepositoryAlias, SignedDuration, Timestamp};
 
-use crate::ports::{PendingRetry, PlannedRun, ReleaseCheck, ScheduleStore};
+use crate::ports::{PendingRetry, PlannedMaintenance, PlannedRun, ReleaseCheck, ScheduleStore};
 
 /// Opens a schedule store: a new, empty one, or the one before opened again
 /// on the same place.
@@ -359,4 +361,163 @@ async fn a_pending_retry_outlives_the_daemon(harness: &dyn ScheduleHarness) {
     keep_retry(store.as_ref(), &home).await;
     drop(store);
     assert_eq!(pending(harness.reopened().await.as_ref()).await, vec![home]);
+}
+
+/// The planned maintenance's part of the contract (decision 184).
+pub async fn run_maintenance(harness: &dyn ScheduleHarness) {
+    a_new_store_keeps_no_planned_maintenance(harness).await;
+    a_repository_has_one_planned_check_the_last_one_kept(harness).await;
+    planned_maintenance_comes_in_the_order_of_the_repositories(harness).await;
+    unplanned_maintenance_is_forgotten(harness).await;
+    planned_maintenance_is_kept_to_the_millisecond(harness).await;
+    planned_maintenance_and_planned_runs_are_kept_apart(harness).await;
+    planned_maintenance_outlives_the_daemon(harness).await;
+}
+
+fn alias(name: &str) -> Option<RepositoryAlias> {
+    let parsed = RepositoryAlias::parse(name);
+    assert!(
+        parsed.is_ok(),
+        "the suite's own aliases are valid: {parsed:?}"
+    );
+    parsed.ok()
+}
+
+fn check_of(name: &str, seconds: i64) -> Option<PlannedMaintenance> {
+    Some(PlannedMaintenance {
+        repository: alias(name)?,
+        kind: ScheduledMaintenance::Check,
+        at: at(seconds),
+    })
+}
+
+async fn keep_maintenance(store: &dyn ScheduleStore, run: &PlannedMaintenance) {
+    let kept = store.plan_maintenance(run).await;
+    assert!(
+        kept.is_ok(),
+        "the store keeps the maintenance run: {kept:?}"
+    );
+}
+
+async fn maintenance(store: &dyn ScheduleStore) -> Vec<PlannedMaintenance> {
+    let planned = store.planned_maintenance().await;
+    assert!(planned.is_ok(), "the store answers: {planned:?}");
+    planned.unwrap_or_default()
+}
+
+async fn a_new_store_keeps_no_planned_maintenance(harness: &dyn ScheduleHarness) {
+    assert_eq!(
+        maintenance(harness.empty().await.as_ref()).await,
+        Vec::new()
+    );
+}
+
+async fn a_repository_has_one_planned_check_the_last_one_kept(harness: &dyn ScheduleHarness) {
+    let (Some(first), Some(last)) = (check_of("demo-nas", 60), check_of("demo-nas", 30)) else {
+        return;
+    };
+    let store = harness.empty().await;
+    keep_maintenance(store.as_ref(), &first).await;
+    assert_eq!(maintenance(store.as_ref()).await, vec![first]);
+    keep_maintenance(store.as_ref(), &last).await;
+    assert_eq!(maintenance(store.as_ref()).await, vec![last]);
+}
+
+async fn planned_maintenance_comes_in_the_order_of_the_repositories(harness: &dyn ScheduleHarness) {
+    let (Some(usb), Some(b2), Some(nas)) = (
+        check_of("demo-usb", 10),
+        check_of("demo-b2", 30),
+        check_of("demo-nas", 20),
+    ) else {
+        return;
+    };
+    let store = harness.empty().await;
+    keep_maintenance(store.as_ref(), &usb).await;
+    keep_maintenance(store.as_ref(), &b2).await;
+    keep_maintenance(store.as_ref(), &nas).await;
+    assert_eq!(maintenance(store.as_ref()).await, vec![b2, nas, usb]);
+}
+
+async fn unplanned_maintenance_is_forgotten(harness: &dyn ScheduleHarness) {
+    let (Some(nas), Some(usb)) = (check_of("demo-nas", 60), check_of("demo-usb", 60)) else {
+        return;
+    };
+    let store = harness.empty().await;
+    keep_maintenance(store.as_ref(), &nas).await;
+    keep_maintenance(store.as_ref(), &usb).await;
+    assert_eq!(
+        store
+            .unplan_maintenance(&nas.repository, ScheduledMaintenance::Check)
+            .await,
+        Ok(())
+    );
+    assert_eq!(maintenance(store.as_ref()).await, vec![usb.clone()]);
+    assert_eq!(
+        store
+            .unplan_maintenance(&nas.repository, ScheduledMaintenance::Check)
+            .await,
+        Ok(()),
+        "a repository with no planned check is no error"
+    );
+    assert_eq!(maintenance(store.as_ref()).await, vec![usb]);
+}
+
+async fn planned_maintenance_is_kept_to_the_millisecond(harness: &dyn ScheduleHarness) {
+    let Some(nas) = alias("demo-nas") else {
+        return;
+    };
+    let store = harness.empty().await;
+    keep_maintenance(
+        store.as_ref(),
+        &PlannedMaintenance {
+            repository: nas.clone(),
+            kind: ScheduledMaintenance::Check,
+            at: Timestamp::constant(1_800_000_000, 123_999_999),
+        },
+    )
+    .await;
+    assert_eq!(
+        maintenance(store.as_ref()).await,
+        vec![PlannedMaintenance {
+            repository: nas,
+            kind: ScheduledMaintenance::Check,
+            at: Timestamp::constant(1_800_000_000, 123_000_000),
+        }],
+        "cut to the millisecond, never rounded up"
+    );
+}
+
+/// A repository and a plan may share a name: forgetting the one's planned
+/// run leaves the other's.
+async fn planned_maintenance_and_planned_runs_are_kept_apart(harness: &dyn ScheduleHarness) {
+    let (Some(check), Some(run)) = (check_of("demo-home", 60), run_of("demo-home", 120)) else {
+        return;
+    };
+    let store = harness.empty().await;
+    keep_maintenance(store.as_ref(), &check).await;
+    keep(store.as_ref(), &run).await;
+    assert_eq!(store.unplan(&run.plan).await, Ok(()));
+    assert_eq!(maintenance(store.as_ref()).await, vec![check.clone()]);
+    keep(store.as_ref(), &run).await;
+    assert_eq!(
+        store
+            .unplan_maintenance(&check.repository, ScheduledMaintenance::Check)
+            .await,
+        Ok(())
+    );
+    assert_eq!(planned(store.as_ref()).await, vec![run]);
+    assert_eq!(maintenance(store.as_ref()).await, Vec::new());
+}
+
+async fn planned_maintenance_outlives_the_daemon(harness: &dyn ScheduleHarness) {
+    let Some(nas) = check_of("demo-nas", 60) else {
+        return;
+    };
+    let store = harness.empty().await;
+    keep_maintenance(store.as_ref(), &nas).await;
+    drop(store);
+    assert_eq!(
+        maintenance(harness.reopened().await.as_ref()).await,
+        vec![nas]
+    );
 }

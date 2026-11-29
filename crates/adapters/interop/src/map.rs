@@ -228,6 +228,7 @@ fn repository(
             .or(part.global.group_by)
             .unwrap_or_default(),
         hooks: own.hooks.clone(),
+        schedules: Default::default(),
     })
 }
 

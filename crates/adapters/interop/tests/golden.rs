@@ -89,6 +89,7 @@ fn export() -> PlanExport {
             maintenance: Maintenance::Local,
             group_by: GroupBy::default(),
             hooks: quiet(),
+            schedules: Default::default(),
         },
         agent_hooks: quiet(),
         agent: domain::planning::AgentSettings::default(),

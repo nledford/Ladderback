@@ -422,6 +422,7 @@ mod tests {
             maintenance: Maintenance::Local,
             group_by: GroupBy::default(),
             hooks: Hooks::default(),
+            schedules: Default::default(),
         };
         let config = AgentConfig::new(
             AgentSettings::default(),

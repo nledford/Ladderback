@@ -149,6 +149,23 @@ pub(crate) const PLAN_RUN: &str = concat!(
 /// Forgets a plan's planned run. Parameter: `plan_id`.
 pub(crate) const UNPLAN: &str = "DELETE FROM schedule_state WHERE plan_id = ?";
 
+/// Every repository's planned maintenance run, in the order of the aliases,
+/// then of the kinds (decision 184).
+pub(crate) const PLANNED_MAINTENANCE: &str =
+    "SELECT alias, kind, next_run FROM maintenance_schedule_state ORDER BY alias, kind";
+
+/// Keeps a repository's planned maintenance run of a kind, replacing the one
+/// kept before. Parameters: `alias`, `kind`, `next_run`.
+pub(crate) const PLAN_MAINTENANCE: &str = concat!(
+    "INSERT INTO maintenance_schedule_state (alias, kind, next_run) VALUES (?, ?, ?) ",
+    "ON CONFLICT(alias, kind) DO UPDATE SET next_run = excluded.next_run"
+);
+
+/// Forgets a repository's planned maintenance run of a kind. Parameters:
+/// `alias`, `kind`.
+pub(crate) const UNPLAN_MAINTENANCE: &str =
+    "DELETE FROM maintenance_schedule_state WHERE alias = ? AND kind = ?";
+
 /// Every plan's pending retry, in the order of the plans' IDs.
 pub(crate) const PENDING_RETRIES: &str =
     "SELECT plan_id, attempt, retry_at, until FROM retry_state ORDER BY plan_id";

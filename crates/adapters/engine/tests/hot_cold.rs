@@ -5,6 +5,7 @@
 
 mod support;
 
+use domain::planning::DataRead;
 use std::assert_matches;
 use std::collections::BTreeMap;
 use std::fs;
@@ -113,7 +114,7 @@ async fn a_check_does_not_pass_a_repository_whose_hot_half_has_lost_a_snapshot()
         )
         .unwrap();
     let engine = engine();
-    let intact = run_to_end(&engine, check_job(&location, false)).await;
+    let intact = run_to_end(&engine, check_job(&location, DataRead::Structure)).await;
     assert!(is_clean(&intact), "{intact:?}");
 
     fs::remove_file(
@@ -123,7 +124,7 @@ async fn a_check_does_not_pass_a_repository_whose_hot_half_has_lost_a_snapshot()
             .join(snapshot.id.to_hex().as_str()),
     )
     .unwrap();
-    let lost = run_to_end(&engine, check_job(&location, false)).await;
+    let lost = run_to_end(&engine, check_job(&location, DataRead::Structure)).await;
     assert!(
         !is_clean(&lost),
         "a snapshot missing from the hot half went unnoticed: {lost:?}"

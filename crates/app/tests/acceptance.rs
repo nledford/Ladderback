@@ -310,12 +310,35 @@ impl Engine for Unavailable {
 /// cancels the job.
 const SCENARIO_LIMIT: Duration = Duration::from_secs(60);
 
+/// The runner's stack. cucumber keeps the future of the step it runs inside
+/// each of its own futures, so every frame of its loop is as big as the
+/// biggest step future of the whole suite, and a debug build copies it from
+/// frame to frame: the frames of a maintenance step outgrew the main
+/// thread's 8 MiB once a repository's entry held its schedules (#974).
+const RUNNER_STACK: usize = 64 * 1024 * 1024;
+
+fn main() {
+    let runner = std::thread::Builder::new()
+        .name("acceptance runner".to_owned())
+        .stack_size(RUNNER_STACK)
+        .spawn(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .expect("a runtime for the runner")
+                .block_on(run());
+        })
+        .expect("a thread for the runner");
+    if let Err(panic) = runner.join() {
+        std::panic::resume_unwind(panic);
+    }
+}
+
 #[expect(
     clippy::disallowed_methods,
     reason = "a test runner reads its own argv"
 )]
-#[tokio::main]
-async fn main() {
+async fn run() {
     // `cargo test -- --list` passes `--list` to every test target; this
     // runner has no individually listable tests (scenarios run by name).
     if std::env::args().any(|a| a == "--list") {

@@ -32,6 +32,7 @@ fn config(maintenance: Maintenance) -> AgentConfig {
         maintenance,
         group_by: GroupBy::default(),
         hooks: Hooks::default(),
+        schedules: Default::default(),
     };
     AgentConfig::new(
         AgentSettings::default(),
@@ -45,6 +46,7 @@ fn config(maintenance: Maintenance) -> AgentConfig {
 /// A check assessed while this agent maintained the repository.
 fn assessed() -> MaintenanceAssessment {
     MaintenanceAssessment {
+        trigger: Trigger::Manual,
         operation: OperationId::from_uuid(Uuid::from_u128(1)),
         alias: alias(),
         job: Job::Check(CheckJob {
@@ -59,7 +61,7 @@ fn assessed() -> MaintenanceAssessment {
                 id: Some(RepositoryId::parse(&"07".repeat(32)).expect("a repository ID")),
                 entry: None,
             },
-            read_data: false,
+            read: domain::planning::DataRead::Structure,
         }),
         partition: None,
         other_hosts: OtherHosts::default(),

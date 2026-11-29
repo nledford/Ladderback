@@ -275,7 +275,12 @@ pub struct PruneJobSpec {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckJobSpec {
     pub repo: RepositorySpec,
-    pub read_data: bool,
+    /// What the check reads beyond the structure; its text, read back with
+    /// the domain's checks, since a spec from outside isn't trusted. A spec
+    /// without it, as an older daemon's, reads the structure only, which is
+    /// all that daemon's checks read.
+    #[serde(default)]
+    pub read: domain::planning::DataRead,
 }
 
 /// One page of one folder of a snapshot (§16, decision 102).
@@ -731,6 +736,8 @@ pub struct RewriteResult {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckResult {
     pub repository: RepositoryId,
+    /// What the check read beyond the structure: the job's own.
+    pub read: domain::planning::DataRead,
     pub errors: u64,
     pub warnings: u64,
 }
@@ -887,7 +894,7 @@ mod tests {
             }),
             JobKind::Check(CheckJobSpec {
                 repo: repository(),
-                read_data: true,
+                read: domain::planning::DataRead::All,
             }),
         ] {
             let spec = spec(job);
@@ -907,6 +914,23 @@ mod tests {
             assert!(job.remove(field).is_some(), "{field} is not in the spec");
         }
         assert!(serde_json::from_value::<JobSpec>(json).is_err());
+    }
+
+    /// A check spec without `read`, as an older daemon's would be, reads the
+    /// structure only, as that daemon's checks did.
+    #[test]
+    fn a_check_spec_without_a_read_reads_the_structure() {
+        let check = JobKind::Check(CheckJobSpec {
+            repo: repository(),
+            read: domain::planning::DataRead::All,
+        });
+        let mut json = serde_json::to_value(spec(check)).unwrap();
+        let job = json["job"].as_object_mut().unwrap();
+        assert!(job.remove("read").is_some(), "no read in {job:?}");
+        let JobKind::Check(read_back) = serde_json::from_value::<JobSpec>(json).unwrap().job else {
+            panic!("not a check");
+        };
+        assert_eq!(read_back.read, domain::planning::DataRead::Structure);
     }
 
     /// A backup spec without `filter`, as an older daemon's would be, is

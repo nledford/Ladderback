@@ -71,6 +71,7 @@ async fn catalog_at(
                         maintenance: domain::planning::Maintenance::None,
                         group_by: Default::default(),
                         hooks: Default::default(),
+                        schedules: Default::default(),
                     },
                 )]),
                 Vec::new(),
@@ -176,6 +177,7 @@ async fn the_repositories_list_says_since_when_maintenance_here_is_paused() {
         maintenance,
         group_by: Default::default(),
         hooks: Default::default(),
+        schedules: Default::default(),
     };
     let alias = |name| RepositoryAlias::parse(name).expect("an alias");
     let config = Arc::new(InMemoryConfigStore::new());

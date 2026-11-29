@@ -1,7 +1,8 @@
 use async_trait::async_trait;
 use domain::execution::retry::RetryScheduled;
+use domain::planning::ScheduledMaintenance;
 use domain::updates::Version;
-use domain::{PlanId, Timestamp};
+use domain::{PlanId, RepositoryAlias, Timestamp};
 
 use crate::ports::StoreError;
 
@@ -21,6 +22,17 @@ pub struct PendingRetry {
     pub plan: PlanId,
     /// Its times kept to the millisecond.
     pub retry: RetryScheduled,
+}
+
+/// A repository's planned maintenance run, as the agent keeps it while it
+/// is off or asleep (decision 184, §9 `maintenance_schedule_state`): when
+/// its check, or its prune, runs next. Keyed by the repository's alias.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlannedMaintenance {
+    pub repository: RepositoryAlias,
+    pub kind: ScheduledMaintenance,
+    /// Kept to the millisecond.
+    pub at: Timestamp,
 }
 
 /// The agent's last release check, as it keeps it between its starts
@@ -55,6 +67,12 @@ pub struct ReleaseCheck {
 /// - [`release_check`](Self::release_check) returns the release check last
 ///   kept, its time cut to the millisecond, or `None` before the first;
 ///   [`keep_release_check`](Self::keep_release_check) replaces it.
+/// - [`planned_maintenance`](Self::planned_maintenance),
+///   [`plan_maintenance`](Self::plan_maintenance) and
+///   [`unplan_maintenance`](Self::unplan_maintenance) do for each
+///   repository's scheduled maintenance, one run per repository and kind,
+///   what the first three do for plans, apart from them: forgetting a
+///   repository's check leaves a plan of the same name, and the other way.
 /// - What is kept outlives the handle: a store opened again on the same
 ///   place returns it.
 #[async_trait]
@@ -84,4 +102,20 @@ pub trait ScheduleStore: Send + Sync {
 
     /// Keeps `check` as the last release check, in place of any kept before.
     async fn keep_release_check(&self, check: &ReleaseCheck) -> Result<(), StoreError>;
+
+    /// Every repository's planned maintenance run, in the order of the
+    /// aliases, then of the kinds (decision 184).
+    async fn planned_maintenance(&self) -> Result<Vec<PlannedMaintenance>, StoreError>;
+
+    /// Keeps `run` as its repository's planned run of its kind, in place of
+    /// any kept before.
+    async fn plan_maintenance(&self, run: &PlannedMaintenance) -> Result<(), StoreError>;
+
+    /// Forgets `repository`'s planned run of `kind`: its schedule is gone,
+    /// or the repository isn't maintained here. One with none is no error.
+    async fn unplan_maintenance(
+        &self,
+        repository: &RepositoryAlias,
+        kind: ScheduledMaintenance,
+    ) -> Result<(), StoreError>;
 }

@@ -526,9 +526,9 @@ mod tests {
     use std::path::Path;
 
     use domain::planning::{
-        AgentConfig, AgentSettings, Concurrency, CronExpression, GroupBy, HookEntry, Hooks,
-        Hostname, KeepCount, Location, Maintenance, Overlap, Plan, RepositoryConfig,
-        RepositorySettings, RetentionPolicy, Schedule, Source,
+        AgentConfig, AgentSettings, Concurrency, CronExpression, DataRead, GroupBy, HookEntry,
+        Hooks, Hostname, KeepCount, Location, Maintenance, Overlap, Plan, RepositoryConfig,
+        RepositorySettings, RetentionPolicy, Schedule, ScheduledCheck, Source,
     };
     use domain::secrets::SecretRef;
     use domain::{PlanId, RepositoryAlias, RepositoryId, TimeZoneDatabase};
@@ -638,6 +638,7 @@ keep-daily = 7
             maintenance: Maintenance::default(),
             group_by: GroupBy::default(),
             hooks: Hooks::default(),
+            schedules: Default::default(),
         }
     }
 
@@ -788,6 +789,26 @@ keep-daily = 7
             Some(WRITTEN.replace(
                 "  options = { timeout = \"60s\" }\n",
                 "  options = { timeout = \"60s\" }\n\n[repositories.cloud]\nrepository = \"/srv/demo-cloud\"\npassword-env = \"DEMO_PASSWORD\"\n"
+            ))
+        );
+    }
+
+    /// A check given to a repository written by hand is its own table after
+    /// the repository's keys, and the comments around them stay (decision 184).
+    #[test]
+    fn a_check_a_save_gives_a_repository_follows_its_keys_and_keeps_the_comments() {
+        let saved = changed(WRITTEN, |parts| {
+            let nas = parts.repositories.get_mut(&alias("nas")).expect("nas");
+            nas.schedules.check = Some(ScheduledCheck {
+                schedule: Schedule::new(CronExpression::parse("0 3 * * 0").expect("a cron")),
+                read: DataRead::parse_subset("5%").expect("a share"),
+            });
+        });
+        assert_eq!(
+            saved,
+            Some(WRITTEN.replace(
+                "  options = { timeout = \"60s\" }\n",
+                "  options = { timeout = \"60s\" }\n\n[repositories.nas.check]\nschedule = { cron = \"0 3 * * 0\" }\nread-data-subset = \"5%\"\n"
             ))
         );
     }

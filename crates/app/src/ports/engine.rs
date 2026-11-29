@@ -11,7 +11,9 @@ use domain::execution::logged_entry::{LoggedEntry, RestoredTo};
 use domain::execution::plan_tags::{PlanTags, UserTag};
 use domain::execution::{FailureReason, OperationKind, Target, Warning};
 use domain::find::{NamePattern, SearchAnswer, SearchCaps};
-use domain::planning::{AgentConfig, Hostname, RepositoryConfig, SourceFilter, masked_options};
+use domain::planning::{
+    AgentConfig, DataRead, Hostname, RepositoryConfig, SourceFilter, masked_options,
+};
 use domain::secrets::{REDACTED, Redactor, RepositorySecrets, SecretValue};
 use domain::{
     Offset, OperationId, PlanId, RepositoryAlias, RepositoryId, SignedDuration, SnapshotId,
@@ -471,8 +473,8 @@ pub struct PruneJob {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckJob {
     pub repository: RepositoryAccess,
-    /// Also read and verify every pack's contents.
-    pub read_data: bool,
+    /// What it reads of the data beyond the structure (decision 184).
+    pub read: DataRead,
 }
 
 /// The most snapshot IDs one `Forget` or `Rewrite` job may name. A job's
@@ -972,6 +974,8 @@ pub struct CheckSummary {
     pub repository: RepositoryId,
     pub errors: u64,
     pub warnings: u64,
+    /// What it read of the data beyond the structure (decision 184).
+    pub read: DataRead,
 }
 
 /// What an adoption's rewrite left in the repository.
@@ -1177,7 +1181,7 @@ mod tests {
 
         let check = Job::Check(CheckJob {
             repository: access,
-            read_data: false,
+            read: domain::planning::DataRead::Structure,
         });
         assert_eq!(check.kind(), OperationKind::Check);
         assert_eq!(check.target(), on_repository);
@@ -1313,6 +1317,7 @@ mod tests {
             maintenance: Maintenance::None,
             group_by: GroupBy::default(),
             hooks: Hooks::default(),
+            schedules: Default::default(),
         };
         let config = AgentConfig::new(
             AgentSettings::default(),

@@ -225,6 +225,9 @@ pub struct MaintenanceAssessment {
     /// What reading the repository's secrets told (#386): the run carries
     /// them from its start.
     pub(super) secret_warnings: Vec<Warning>,
+    /// What started the run: a person, or the repository's own schedule
+    /// (decision 184). The log keeps it with the run.
+    pub(super) trigger: Trigger,
 }
 
 impl MaintenanceAssessment {

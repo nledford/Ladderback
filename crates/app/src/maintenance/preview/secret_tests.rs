@@ -65,6 +65,7 @@ async fn a_run_whose_password_file_others_can_read_carries_the_warning() {
         maintenance: Maintenance::Local,
         group_by: GroupBy::default(),
         hooks: Hooks::default(),
+        schedules: Default::default(),
     };
     let config = AgentConfig::new(
         AgentSettings::default(),

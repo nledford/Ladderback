@@ -97,6 +97,7 @@ pub fn expected() -> AgentConfig {
                     run_before: vec![hook("echo 'repository ready'")],
                     ..Hooks::default()
                 },
+                schedules: Default::default(),
             },
         ),
         (
@@ -127,6 +128,7 @@ pub fn expected() -> AgentConfig {
                     tags: true,
                 },
                 hooks: Hooks::default(),
+                schedules: Default::default(),
             },
         ),
         (
@@ -144,6 +146,7 @@ pub fn expected() -> AgentConfig {
                 maintenance: Maintenance::None,
                 group_by: GroupBy::default(),
                 hooks: Hooks::default(),
+                schedules: Default::default(),
             },
         ),
         (
@@ -163,6 +166,7 @@ pub fn expected() -> AgentConfig {
                     tags: false,
                 },
                 hooks: Hooks::default(),
+                schedules: Default::default(),
             },
         ),
         (
@@ -177,6 +181,7 @@ pub fn expected() -> AgentConfig {
                 maintenance: Maintenance::None,
                 group_by: GroupBy::default(),
                 hooks: Hooks::default(),
+                schedules: Default::default(),
             },
         ),
     ]);

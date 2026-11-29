@@ -9,8 +9,8 @@
 use std::fmt::Display;
 
 use app::ports::{
-    EngineResult, OperationRecord, PendingRetry, PlannedRun, ReleaseCheck, StoreError,
-    StoredProposal,
+    EngineResult, OperationRecord, PendingRetry, PlannedMaintenance, PlannedRun, ReleaseCheck,
+    StoreError, StoredProposal,
 };
 use domain::access::api_token::{
     ApiToken, ApiTokenDigest, ApiTokenId, ApiTokenLabel, TokenPermissions,
@@ -24,6 +24,7 @@ use domain::execution::{OperationKind, OperationStatus, Target, Trigger, Warning
 use domain::maintenance::{RepositoryStats, StatsReading};
 use domain::planning::{
     ConfigRevision, ProposalId, ProposalStatus, Proposer, Rationale, RejectReason,
+    ScheduledMaintenance,
 };
 use domain::updates::Version;
 use domain::{OperationId, PlanId, RepositoryAlias, RepositoryId, SnapshotId, Timestamp, Uuid};
@@ -243,6 +244,34 @@ pub(crate) fn planned_run(row: &SqliteRow) -> Result<PlannedRun, StoreError> {
     };
     Ok(PlannedRun {
         plan,
+        at: reader.required_time("next_run")?,
+    })
+}
+
+/// A row of `maintenance_schedule_state`: a repository's planned check
+/// (decision 184).
+pub(crate) fn planned_maintenance(row: &SqliteRow) -> Result<PlannedMaintenance, StoreError> {
+    let reader = Reader {
+        row,
+        scope: "a planned maintenance run".to_owned(),
+    };
+    let repository = reader
+        .id_of("alias", "repository alias", RepositoryAlias::parse)?
+        .ok_or_else(|| reader.corrupt("alias", "is NULL"))?;
+    let reader = Reader {
+        row,
+        scope: format!("the planned maintenance of {}", repository.as_str()),
+    };
+    let kind = reader.required_text("kind")?;
+    let kind = ScheduledMaintenance::parse(&kind).ok_or_else(|| {
+        reader.corrupt(
+            "kind",
+            format!("{} is not a scheduled maintenance", shown(&kind)),
+        )
+    })?;
+    Ok(PlannedMaintenance {
+        repository,
+        kind,
         at: reader.required_time("next_run")?,
     })
 }

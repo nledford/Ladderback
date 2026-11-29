@@ -752,6 +752,7 @@ fn a_rule_must_be_for_plans_the_configuration_has() {
                 maintenance: crate::planning::Maintenance::None,
                 group_by: Default::default(),
                 hooks: Hooks::default(),
+                schedules: Default::default(),
             },
         )]),
         vec![Plan::new(

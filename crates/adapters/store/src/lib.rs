@@ -41,7 +41,8 @@ use std::time::Duration;
 
 use app::ports::{
     EngineResult, HistoryPage, HistoryQuery, OperationDetail, OperationStore, Owing, PendingRetry,
-    PlannedRun, Recovered, ReleaseCheck, ScheduleStore, Start, StoreError, maintained_repository,
+    PlannedMaintenance, PlannedRun, Recovered, ReleaseCheck, ScheduleStore, Start, StoreError,
+    maintained_repository,
 };
 use async_trait::async_trait;
 use domain::execution::locations::LocationsRecord;
@@ -51,6 +52,7 @@ use domain::execution::retry::RetryScheduled;
 use domain::execution::{
     FailureReason, MAX_STORED_WARNINGS, Operation, OperationStatus, Trigger, warning_kinds,
 };
+use domain::planning::ScheduledMaintenance;
 use domain::{OperationId, PlanId, RepositoryAlias, RepositoryId, Timestamp};
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
@@ -922,6 +924,42 @@ impl ScheduleStore for SqliteStore {
         sqlx::query(sql::KEEP_RELEASE_CHECK)
             .bind(check.at.as_millisecond())
             .bind(check.update.as_ref().map(ToString::to_string))
+            .execute(&self.pool)
+            .await
+            .map_err(unavailable)?;
+        Ok(())
+    }
+
+    async fn planned_maintenance(&self) -> Result<Vec<PlannedMaintenance>, StoreError> {
+        let _call = self.call().await;
+        let rows = sqlx::query(sql::PLANNED_MAINTENANCE)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(unavailable)?;
+        rows.iter().map(row::planned_maintenance).collect()
+    }
+
+    async fn plan_maintenance(&self, run: &PlannedMaintenance) -> Result<(), StoreError> {
+        let _call = self.call().await;
+        sqlx::query(sql::PLAN_MAINTENANCE)
+            .bind(run.repository.as_str())
+            .bind(run.kind.as_str())
+            .bind(run.at.as_millisecond())
+            .execute(&self.pool)
+            .await
+            .map_err(unavailable)?;
+        Ok(())
+    }
+
+    async fn unplan_maintenance(
+        &self,
+        repository: &RepositoryAlias,
+        kind: ScheduledMaintenance,
+    ) -> Result<(), StoreError> {
+        let _call = self.call().await;
+        sqlx::query(sql::UNPLAN_MAINTENANCE)
+            .bind(repository.as_str())
+            .bind(kind.as_str())
             .execute(&self.pool)
             .await
             .map_err(unavailable)?;

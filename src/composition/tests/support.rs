@@ -152,6 +152,7 @@ pub(super) async fn runner_at_a_gate() -> (
                 maintenance: domain::planning::Maintenance::Local,
                 group_by: Default::default(),
                 hooks: Default::default(),
+                schedules: Default::default(),
             },
         )]),
         vec![domain::planning::Plan::new(
@@ -282,6 +283,7 @@ impl Engine for Completes {
         let result = match &job {
             Job::Identify(_) => EngineResult::Repository { id: repository },
             Job::Check(_) => EngineResult::Check(app::ports::CheckSummary {
+                read: domain::planning::DataRead::Structure,
                 repository,
                 errors: 0,
                 warnings: 0,
