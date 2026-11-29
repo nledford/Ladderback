@@ -1022,6 +1022,7 @@ ui-gallery-steps-approval = Approval
 # The heading of the gallery's skeleton demo (§4.5): the still shape of
 # content on its way, which a screen reader skips.
 ui-gallery-skeleton-heading = Skeleton
+ui-gallery-card-skeleton-heading = Card skeleton
 
 # The words the demo's busy region shows beside its skeleton while its
 # content, a demo backup plan, is on its way: the wait said in words.
