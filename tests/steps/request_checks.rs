@@ -18,7 +18,8 @@ use super::{Agent, LADDERBACK, blocking};
 
 /// How long a freshly started daemon may take to listen or give up.
 const START_TIMEOUT: Duration = Duration::from_secs(60);
-const READ_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a request waits at each read of the daemon's answer.
+pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(10);
 const LISTENING: &str = "listening on http://";
 
 /// What the request-check and sign-in scenarios keep between steps.
@@ -183,9 +184,20 @@ fn header_is(line: &str, name: &str) -> bool {
 
 /// Sends `request` over a new connection and reads one response.
 pub(crate) fn exchange(addr: SocketAddr, request: &Request) -> Response {
+    exchange_within(addr, request, READ_TIMEOUT)
+}
+
+/// Sends `request` over a new connection and reads one response, waiting
+/// up to `read_timeout` at each read of it: for a route the daemon itself
+/// answers only after waiting on something else.
+pub(crate) fn exchange_within(
+    addr: SocketAddr,
+    request: &Request,
+    read_timeout: Duration,
+) -> Response {
     let mut stream = testkit::net::connect(addr).expect("a connection to the daemon");
     stream
-        .set_read_timeout(Some(READ_TIMEOUT))
+        .set_read_timeout(Some(read_timeout))
         .expect("a read timeout");
     // A daemon that refuses a body over its limit answers at once and closes,
     // so a large body may find the connection gone before it is all written.

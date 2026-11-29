@@ -12,7 +12,7 @@ use domain::execution::{OperationKind, Trigger};
 use domain::{OperationId, Uuid};
 use store::SqliteStore;
 
-use super::hub_page::page_asks;
+use super::hub_page::{page_asks, page_commands};
 use super::{hub_address, hub_root, ladderback, machine_root};
 use crate::events_steps::save_daemon_config_in;
 use crate::operations_steps::exchange_at;
@@ -92,7 +92,7 @@ fn run_body(plan: String) -> String {
 #[when(expr = "the person runs {string} on {string} from the hub's page")]
 async fn runs_from_page(agent: &mut Agent, plan: String, hostname: String) {
     let id = machine_id(agent, &hostname).await;
-    let answer = page_asks(agent, "POST", &api::machine_runs_path(&id), run_body(plan)).await;
+    let answer = page_commands(agent, "POST", &api::machine_runs_path(&id), run_body(plan)).await;
     agent.pairing_terminal.page_answer = Some(answer);
 }
 
