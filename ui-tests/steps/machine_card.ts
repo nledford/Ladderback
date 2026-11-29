@@ -271,7 +271,8 @@ Then("no word of a card of the {string} demo breaks inside itself", async functi
 
 // A status badge's icon stands on its words' first line, never wrapped above
 // them (#1788). The badge has no role: it is each card's first paragraph,
-// its status (card.ts), and its icon the one drawing in it.
+// its status (card.ts), and its icon the one drawing in it. Its words' first
+// line is the first box of its first text with any width.
 Then("each status badge of the {string} demo keeps its icon on its word's line", async function (this: BrowserWorld, demo: string) {
   const cards = demoSection(this.page, demo).getByRole("article");
   await expect(cards.first()).toBeVisible();
@@ -279,24 +280,24 @@ Then("each status badge of the {string} demo keeps its icon on its word's line",
     const badge = card.getByRole("paragraph").first();
     const placed = await badge.evaluate((paragraph) => {
       const icon = paragraph.querySelector("svg")?.getBoundingClientRect();
+      const texts = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
       const range = document.createRange();
-      range.selectNodeContents(paragraph);
-      const first = [...range.getClientRects()].filter((rect) => rect.width > 0 && rect.left > (icon?.right ?? 0) - 1);
-      const words = first.at(0);
-      return icon === undefined || words === undefined
-        ? null
-        : {
-            iconTop: icon.top,
-            iconBottom: icon.bottom,
-            wordsTop: words.top,
-            wordsBottom: words.bottom,
-            words: (paragraph as HTMLElement).innerText,
-          };
+      let words: DOMRect | undefined;
+      for (let text = texts.nextNode(); text !== null && words === undefined; text = texts.nextNode()) {
+        range.selectNodeContents(text);
+        words = [...range.getClientRects()].find((rect) => rect.width > 0);
+      }
+      return {
+        icon: icon === undefined ? null : { top: icon.top, bottom: icon.bottom, left: icon.left, right: icon.right },
+        words: words === undefined ? null : { top: words.top, bottom: words.bottom, left: words.left, right: words.right },
+        text: (paragraph as HTMLElement).innerText,
+      };
     });
-    assert.ok(placed, "a status badge has no icon or no words");
+    assert.ok(placed.icon, `the status badge "${placed.text}" has no icon`);
+    assert.ok(placed.words, "a status badge has no words");
     assert.ok(
-      placed.iconBottom > placed.wordsTop && placed.iconTop < placed.wordsBottom,
-      `the icon of the badge "${placed.words}" stands off its words' line: ${JSON.stringify(placed)}`,
+      placed.icon.bottom > placed.words.top && placed.icon.top < placed.words.bottom,
+      `the icon of the badge "${placed.text}" stands off its words' line: ${JSON.stringify(placed)}`,
     );
   }
 });
