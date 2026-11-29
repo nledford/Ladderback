@@ -47,9 +47,19 @@ function operationId(n: number): string {
   return `018f0000-0000-7000-8000-${n.toString().padStart(12, "0")}`;
 }
 
+/** The scenario's one clock, in whole seconds, so the reports and plans it
+ * sets "minutes ago" agree to the second, as a machine's run and its plan's
+ * last run do. */
+const scenarioNow = new WeakMap<BrowserWorld, number>();
+function nowOf(world: BrowserWorld): number {
+  const now = scenarioNow.get(world) ?? Math.floor(Date.now() / 1000);
+  scenarioNow.set(world, now);
+  return now;
+}
+
 Given("the hub took these reports of {string}:", async function (this: BrowserWorld, hostname: string, table: DataTable) {
   const agent = (await listedMachine(this, hostname))["machine-id"];
-  const now = Math.floor(Date.now() / 1000);
+  const now = nowOf(this);
   const database = hubDatabase(this);
   try {
     const take = database.prepare(
@@ -329,7 +339,7 @@ Given(
   "{string} reported these plans to the hub, and {int} more it left out:",
   async function (this: BrowserWorld, hostname: string, leftOut: number, table: DataTable) {
     const agent = (await listedMachine(this, hostname))["machine-id"];
-    const now = Math.floor(Date.now() / 1000);
+    const now = nowOf(this);
     const database = hubDatabase(this);
     try {
       const take = database.prepare(

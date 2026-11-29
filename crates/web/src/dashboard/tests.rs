@@ -647,23 +647,40 @@ fn a_running_machines_run_past_due_reads_as_its_next_run() {
     );
 }
 
-/// While a machine backs up the one plan its plans say runs, its progress
-/// bar names that plan (#1791), a plan queued beside it no matter; it says
-/// its step's own words when it runs another step, reports no step, or
-/// runs nothing, and when its plans name no plan that runs, or several,
-/// since the card can't tell which one the bar measures.
+/// While a machine backs up the one plan its plans say runs, and the run
+/// the bar measures started when that plan's run did, to the second, its
+/// progress bar names that plan (#1791), a plan queued beside it no
+/// matter. It says its step's own words when it runs another step, reports
+/// no step, or runs nothing; when its plans name no plan that runs, or
+/// several; and when the run it measures can't be tied to the plan's, as
+/// while a machine's plans, read once a minute, still say a plan runs that
+/// has ended, the next one backing up, since a name it can't vouch for
+/// would be wrong.
 #[test]
 fn a_backup_of_the_one_running_plan_names_it_and_any_other_run_says_its_step() {
+    let started = |minutes: i64| MachineOperationDto {
+        operation: "op-1".to_owned(),
+        started_at: jiff::Timestamp::from_millisecond(AT_MS + minutes * MINUTE_MS + 400)
+            .ok()
+            .map(|at| at.to_string()),
+        ended_at: None,
+        outcome: MachineOutcomeDto::Running,
+        code: None,
+    };
     let backing_up = |plans| {
         let mut machine = online(with_plans(machine("demo-desktop", AT), plans, 0));
         machine.progress = Some(progress(AT));
+        machine.operations = vec![started(-5)];
         machine
     };
-    let one = backing_up(vec![
-        plan("documents", Some(("queued", -1)), Some(60)),
-        plan("photos", Some(("running", -5)), Some(60)),
-        plan("music", Some(("succeeded", -60)), None),
-    ]);
+    let one_named = || {
+        backing_up(vec![
+            plan("documents", Some(("queued", -1)), Some(60)),
+            plan("photos", Some(("running", -5)), Some(60)),
+            plan("music", Some(("succeeded", -60)), None),
+        ])
+    };
+    let one = one_named();
     assert_eq!(
         progress_words(&one),
         Some(Words {
@@ -694,6 +711,20 @@ fn a_backup_of_the_one_running_plan_names_it_and_any_other_run_says_its_step() {
         plan("documents", Some(("running", -2)), None),
     ]);
     assert_eq!(progress_words(&two), None, "two plans run");
+    let mut next = one_named();
+    next.operations = vec![started(-1)];
+    assert_eq!(
+        progress_words(&next),
+        None,
+        "the run measured started after the plan's: another plan's"
+    );
+    let mut unlisted = one_named();
+    unlisted.operations = Vec::new();
+    assert_eq!(
+        progress_words(&unlisted),
+        None,
+        "the run measured isn't listed"
+    );
 }
 
 /// The sentence counts the machines and those that need attention, whose
