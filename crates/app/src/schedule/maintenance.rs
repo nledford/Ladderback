@@ -54,7 +54,9 @@ impl MaintenancePlans {
     /// Whether a catch-up decided on after a wake is due at `now`: it waits
     /// for the network first.
     pub(super) fn due_after_wake(&self, now: Timestamp) -> bool {
-        todo!()
+        self.planned
+            .values()
+            .any(|held| held.after_wake && held.next.as_ref().is_some_and(|next| next.at <= now))
     }
 }
 
@@ -97,7 +99,10 @@ impl Scheduler {
     /// Starts `plans` from the runs kept before the start; the first
     /// [`refresh_maintenance`](Self::refresh_maintenance) resumes them.
     pub(super) async fn maintenance_plans(&self) -> MaintenancePlans {
-        todo!()
+        MaintenancePlans {
+            kept: Some(self.kept_maintenance().await),
+            ..MaintenancePlans::default()
+        }
     }
 
     /// Brings the maintenance schedules in line with `config`, read at
@@ -111,7 +116,58 @@ impl Scheduler {
         plans: &mut MaintenancePlans,
         now: Timestamp,
     ) {
-        todo!()
+        let (here, passed) = maintenance_schedules(config);
+        let mut kept = plans.kept.take().unwrap_or_default();
+        for (key, schedule) in &here {
+            let next = match plans.planned.get_mut(key) {
+                Some(held) if same_runs(&held.schedule, schedule) => {
+                    held.schedule = schedule.clone();
+                    continue;
+                }
+                Some(_) => {
+                    NextRun::after(schedule, self.zone_of(schedule), now, self.random.draw())
+                }
+                None => match kept.remove(key) {
+                    Some(at) => NextRun::resume(
+                        schedule,
+                        self.zone_of(schedule),
+                        at,
+                        now,
+                        self.random.draw(),
+                    ),
+                    None => {
+                        NextRun::after(schedule, self.zone_of(schedule), now, self.random.draw())
+                    }
+                },
+            };
+            let next = self.keep_maintenance(key, next).await;
+            plans.planned.insert(
+                key.clone(),
+                HeldMaintenance {
+                    schedule: schedule.clone(),
+                    next,
+                    after_wake: false,
+                },
+            );
+        }
+        let gone: Vec<MaintenanceKey> = plans
+            .planned
+            .keys()
+            .filter(|key| !here.contains_key(*key))
+            .cloned()
+            .collect();
+        for key in gone.iter().chain(kept.keys()) {
+            plans.planned.remove(key);
+            self.unplan_maintenance(key).await;
+        }
+        plans.passed_over.retain(|key| passed.contains(key));
+        for key in passed {
+            if plans.passed_over.insert(key.clone()) {
+                let (repository, kind) = key;
+                self.runs
+                    .report(ScheduleReport::MaintenancePassedOver { repository, kind });
+            }
+        }
     }
 
     /// After a wake: what becomes of each planned maintenance run is
@@ -142,7 +198,55 @@ impl Scheduler {
     /// time its run started (or was skipped). A catch-up after a wake has
     /// waited for the network already, with the plans' catch-ups.
     pub(super) async fn start_due_maintenance(&self, plans: &mut MaintenancePlans) {
-        todo!()
+        let now = self.clock.now();
+        let due: Vec<MaintenanceKey> = plans
+            .planned
+            .iter()
+            .filter(|(_, held)| held.next.as_ref().is_some_and(|next| next.at <= now))
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in &due {
+            let Some(held) = plans.planned.get_mut(key) else {
+                continue;
+            };
+            let Some(next) = held.next.clone() else {
+                continue;
+            };
+            held.after_wake = false;
+            let (repository, kind) = key;
+            match check_power(&held.schedule, self.power.as_ref()).await {
+                PowerCheck::Met => {
+                    self.runs
+                        .start_scheduled_maintenance(repository, *kind, next.trigger)
+                        .await;
+                }
+                PowerCheck::Unknown(error) => {
+                    self.runs.report(ScheduleReport::MaintenancePowerUnknown {
+                        repository: repository.clone(),
+                        kind: *kind,
+                        error,
+                    });
+                    self.runs
+                        .start_scheduled_maintenance(repository, *kind, next.trigger)
+                        .await;
+                }
+                PowerCheck::Unmet(unmet) => {
+                    self.runs.report(ScheduleReport::MaintenanceSkipped {
+                        repository: repository.clone(),
+                        kind: *kind,
+                        unmet,
+                    });
+                }
+            }
+            let started = self.clock.now();
+            let following = NextRun::after(
+                &held.schedule,
+                self.zone_of(&held.schedule),
+                started,
+                self.random.draw(),
+            );
+            held.next = self.keep_maintenance(key, following).await;
+        }
     }
 
     /// How long the loop sleeps: `within`, or less when a planned

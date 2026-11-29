@@ -891,5 +891,11 @@ mod secret_tests;
 /// a `scheduled` run (decision 184), the structure only for one a person
 /// starts.
 fn scheduled_read(config: &AgentConfig, alias: &RepositoryAlias, scheduled: bool) -> DataRead {
-    todo!()
+    let check = config
+        .repository(alias)
+        .and_then(|entry| entry.schedules.check.as_ref());
+    match check {
+        Some(check) if scheduled => check.read,
+        _ => DataRead::Structure,
+    }
 }

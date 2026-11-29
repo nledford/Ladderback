@@ -18,12 +18,17 @@ pub enum ScheduledMaintenance {
 impl ScheduledMaintenance {
     /// The name the store keeps it under.
     pub fn as_str(self) -> &'static str {
-        todo!()
+        match self {
+            Self::Check => "check",
+        }
     }
 
     /// Reads [`as_str`](Self::as_str)'s name back; `None` for any other.
     pub fn parse(text: &str) -> Option<Self> {
-        todo!()
+        match text {
+            "check" => Some(Self::Check),
+            _ => None,
+        }
     }
 }
 
@@ -73,12 +78,12 @@ impl Share {
 
     /// Whether the share is the whole: `100%`.
     pub fn is_whole(self) -> bool {
-        todo!()
+        self.0 == Self::WHOLE
     }
 
     /// The share as a percentage, as rustic takes it.
     pub fn percent(self) -> f64 {
-        todo!()
+        f64::from(self.0) / 100.0
     }
 }
 
@@ -105,7 +110,21 @@ impl DataRead {
     /// such as `2/7` (from `1/m` to `m/m`). `structure` is what leaving the
     /// key out says, and isn't its value.
     pub fn parse_subset(text: &str) -> Result<Self, InvalidValue> {
-        todo!()
+        let invalid = || InvalidValue::new(ValueKind::DataSubset, text);
+        if text.len() > MAX_SUBSET_BYTES {
+            return Err(invalid());
+        }
+        if text == "all" {
+            return Ok(Self::All);
+        }
+        let read = if let Some(number) = text.strip_suffix('%') {
+            Share::parse(number).map(Self::Share)
+        } else if let Some((n, m)) = text.split_once('/') {
+            Part::parse(n, m).map(Self::Part)
+        } else {
+            None
+        };
+        read.ok_or_else(invalid)
     }
 }
 
@@ -116,7 +135,10 @@ impl DataRead {
     /// other parts; a part comes back once the schedule turns it from run to
     /// run (decision 184).
     pub fn parse_scheduled_subset(text: &str) -> Result<Self, InvalidValue> {
-        todo!()
+        match Self::parse_subset(text)? {
+            Self::Part(_) => Err(InvalidValue::new(ValueKind::DataSubset, text)),
+            read => Ok(read),
+        }
     }
 }
 
@@ -180,7 +202,12 @@ impl Part {
 
 impl fmt::Display for DataRead {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        match self {
+            Self::Structure => f.write_str("structure"),
+            Self::All => f.write_str("all"),
+            Self::Share(share) => share.fmt(f),
+            Self::Part(part) => write!(f, "{}/{}", part.n, part.m),
+        }
     }
 }
 

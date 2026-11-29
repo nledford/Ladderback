@@ -424,7 +424,16 @@ fn repository(
 /// `[repositories.<alias>.check]` (decision 184): its schedule, and what the
 /// check reads, the structure only unless `read-data-subset` says more.
 fn check_of(reader: &Reader<'_, '_>, path: &Path, table: CheckTable) -> Read<ScheduledCheck> {
-    todo!()
+    let schedule = reader.required(path, "schedule", table.schedule)?;
+    let schedule = schedule_of(reader, &path.key("schedule"), schedule)?;
+    let read = match table.read_data_subset {
+        Some(text) => reader.value(
+            &path.key("read-data-subset"),
+            DataRead::parse_scheduled_subset(&text),
+        )?,
+        None => DataRead::Structure,
+    };
+    Ok(ScheduledCheck { schedule, read })
 }
 
 /// Checks the values of one location, at `path`, its table: its

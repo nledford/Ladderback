@@ -123,11 +123,23 @@ impl ScheduleStore for InMemoryScheduleStore {
     }
 
     async fn planned_maintenance(&self) -> Result<Vec<PlannedMaintenance>, StoreError> {
-        todo!()
+        Ok(self
+            .maintenance()
+            .iter()
+            .map(|((repository, kind), at)| PlannedMaintenance {
+                repository: repository.clone(),
+                kind: *kind,
+                at: *at,
+            })
+            .collect())
     }
 
     async fn plan_maintenance(&self, run: &PlannedMaintenance) -> Result<(), StoreError> {
-        todo!()
+        self.maintenance().insert(
+            (run.repository.clone(), run.kind),
+            to_the_millisecond(run.at),
+        );
+        Ok(())
     }
 
     async fn unplan_maintenance(
@@ -135,6 +147,7 @@ impl ScheduleStore for InMemoryScheduleStore {
         repository: &RepositoryAlias,
         kind: ScheduledMaintenance,
     ) -> Result<(), StoreError> {
-        todo!()
+        self.maintenance().remove(&(repository.clone(), kind));
+        Ok(())
     }
 }

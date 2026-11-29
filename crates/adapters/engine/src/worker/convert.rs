@@ -282,7 +282,15 @@ pub(crate) fn check_result(
 /// only while what is left to read is more than the pack, so its 100% can
 /// leave the last one out.
 pub(crate) fn check_options(read: DataRead) -> CheckOptions {
-    todo!()
+    let subset = match read {
+        DataRead::Structure | DataRead::All => ReadSubsetOption::All,
+        DataRead::Share(share) if share.is_whole() => ReadSubsetOption::All,
+        DataRead::Share(share) => ReadSubsetOption::Percentage(share.percent()),
+        DataRead::Part(part) => ReadSubsetOption::IdSubSet((part.n(), part.m())),
+    };
+    CheckOptions::default()
+        .read_data(read != DataRead::Structure)
+        .read_data_subset(subset)
 }
 
 /// A check's findings, each with its warning code: the errors first, then the

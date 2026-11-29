@@ -931,11 +931,24 @@ impl ScheduleStore for SqliteStore {
     }
 
     async fn planned_maintenance(&self) -> Result<Vec<PlannedMaintenance>, StoreError> {
-        todo!()
+        let _call = self.call().await;
+        let rows = sqlx::query(sql::PLANNED_MAINTENANCE)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(unavailable)?;
+        rows.iter().map(row::planned_maintenance).collect()
     }
 
     async fn plan_maintenance(&self, run: &PlannedMaintenance) -> Result<(), StoreError> {
-        todo!()
+        let _call = self.call().await;
+        sqlx::query(sql::PLAN_MAINTENANCE)
+            .bind(run.repository.as_str())
+            .bind(run.kind.as_str())
+            .bind(run.at.as_millisecond())
+            .execute(&self.pool)
+            .await
+            .map_err(unavailable)?;
+        Ok(())
     }
 
     async fn unplan_maintenance(
@@ -943,6 +956,13 @@ impl ScheduleStore for SqliteStore {
         repository: &RepositoryAlias,
         kind: ScheduledMaintenance,
     ) -> Result<(), StoreError> {
-        todo!()
+        let _call = self.call().await;
+        sqlx::query(sql::UNPLAN_MAINTENANCE)
+            .bind(repository.as_str())
+            .bind(kind.as_str())
+            .execute(&self.pool)
+            .await
+            .map_err(unavailable)?;
+        Ok(())
     }
 }

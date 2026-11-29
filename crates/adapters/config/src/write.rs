@@ -440,7 +440,10 @@ fn repository_table(repository: &RepositoryConfig) -> Result<RepositoryTable, &'
 /// `[repositories.<alias>.check]` (decision 184): `read-data-subset` left
 /// out for a check of the structure only, which is what it says.
 fn check_table(check: &ScheduledCheck) -> CheckTable {
-    todo!()
+    CheckTable {
+        schedule: Some(schedule(&check.schedule)),
+        read_data_subset: (check.read != DataRead::Structure).then(|| check.read.to_string()),
+    }
 }
 
 /// A location after the first, as its `[[repositories.<alias>.locations]]`
