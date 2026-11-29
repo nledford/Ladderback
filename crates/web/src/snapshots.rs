@@ -15,8 +15,8 @@ use std::sync::Arc;
 
 use api::{
     MaintenancePreviewDto, MaintenanceRequestDto, MsgArg, OrphanedGroupDto, PlanGroupDto,
-    RepositoriesDto, RepositoryStatsDto, SnapshotDto, SnapshotGroupsDto, StatsReadingDto,
-    UnmanagedGroupDto, WarningDto,
+    RepositoriesDto, RepositoryMaintenanceDto, RepositoryStatsDto, SnapshotDto, SnapshotGroupsDto,
+    StatsReadingDto, UnmanagedGroupDto, WarningDto,
 };
 use l10n::{Localizer, MessageId, msg};
 use lepticons_data::LucideGlyph;
@@ -41,7 +41,7 @@ use crate::live::{reply, say};
 use crate::maintenance::{
     self, Kind, Owner, Panel, Refusal, Review, Rows, Shown, Step, Told, shown, unreachable_after,
 };
-use crate::repositories::{Sentence, repository_notes};
+use crate::repositories::{Sentence, repository_notes, restic_warning};
 use crate::routes::{
     Empty, PageHeading, refused_sentence, short_id, snapshot_time, text_with, time_view,
 };
@@ -566,7 +566,12 @@ pub(crate) fn Snapshots(localizer: Arc<Localizer>) -> impl IntoView {
                         read.repositories
                             .into_iter()
                             .map(|row| {
-                                (row.alias, row.maintained_here, row.maintenance_paused_since)
+                                (
+                                    row.alias,
+                                    row.maintained_here,
+                                    row.maintenance_paused_since,
+                                    row.maintenance,
+                                )
                             })
                             .collect(),
                     ));
@@ -588,13 +593,20 @@ pub(crate) fn Snapshots(localizer: Arc<Localizer>) -> impl IntoView {
     });
     read_list.run(true);
     // Who maintains a repository once its page turned that on or off, so
-    // that picking it again shows it so; the list is read again for the
-    // pause the change began or ended (#1671).
+    // that picking it again shows it so, and what its entry asks now: this
+    // agent, or nobody once it stops (§7.3), so what the page says of restic
+    // follows at once. The list is read again for the pause the change began
+    // or ended (#1671).
     let remember = Callback::new(move |(alias, maintained): (String, bool)| {
         repositories.update(|rows| {
             for row in rows.iter_mut().flatten() {
                 if row.0 == alias {
                     row.1 = maintained;
+                    row.3 = if maintained {
+                        RepositoryMaintenanceDto::Local
+                    } else {
+                        RepositoryMaintenanceDto::None
+                    };
                 }
             }
         });
@@ -630,7 +642,7 @@ pub(crate) fn Snapshots(localizer: Arc<Localizer>) -> impl IntoView {
             (Some(aliases), _) => {
                 aliases
                     .into_iter()
-                    .map(|(alias, maintained, _)| {
+                    .map(|(alias, maintained, ..)| {
                         let label = text_with(
                             &picker,
                             msg::UI_SNAPSHOTS_OF,
@@ -672,9 +684,10 @@ pub(crate) fn Snapshots(localizer: Arc<Localizer>) -> impl IntoView {
     }
 }
 
-/// A repository to pick: its alias, whether this agent maintains it, and
-/// since when that maintenance is paused for want of a lease.
-type Pickable = (String, bool, Option<String>);
+/// A repository to pick: its alias, whether this agent maintains it, since
+/// when that maintenance is paused for want of a lease, and who its entry
+/// asks to maintain it.
+type Pickable = (String, bool, Option<String>, RepositoryMaintenanceDto);
 
 /// One repository: its maintenance, its history by owner and the review of
 /// whatever is asked. It is made anew for each repository picked, and reads
@@ -728,6 +741,26 @@ fn Repository(
             view! {
                 <Alert localizer=page.localizer.get_value() tone=AlertTone::Warning>
                     {page.words(&words)}
+                </Alert>
+            }
+        })
+    };
+    // What the page says to keep restic and the rustic command line from
+    // maintaining the repository (I5), as the list read last, or the switch
+    // since, says its entry asks.
+    let restic_said = Memo::new(move |_| {
+        repositories.with(|rows| {
+            rows.iter()
+                .flatten()
+                .find(|row| page.alias.with_value(|alias| row.0 == *alias))
+                .map(|row| restic_warning(row.3))
+        })
+    });
+    let restic_alert = move || {
+        restic_said.get().map(|(id, tone)| {
+            view! {
+                <Alert localizer=page.localizer.get_value() tone=tone>
+                    {page.plain(id)}
                 </Alert>
             }
         })
@@ -836,6 +869,7 @@ fn Repository(
                     .collect_view()
             }}
             {paused_alert}
+            {restic_alert}
             {buttons}
             <p class=ACTIONS>
                 <Button
