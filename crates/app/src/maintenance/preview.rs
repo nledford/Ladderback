@@ -38,6 +38,7 @@ impl RunMaintenance {
     ) -> Result<MaintenanceAssessment, MaintenanceError> {
         let kind = match kind {
             ScheduledMaintenance::Check => MaintenanceKind::Check,
+            ScheduledMaintenance::Prune => MaintenanceKind::Prune,
         };
         self.assess_with(op, alias, kind, None, Some(trigger)).await
     }
@@ -72,7 +73,10 @@ impl RunMaintenance {
         let config = self.maintained(alias).await?;
         let (access, secret_warnings) = self.identified(op, &config, alias).await?;
         self.leased(alias, access.id.as_ref()).await?;
-        if matches!(kind, MaintenanceKind::Prune) {
+        // A scheduled prune the hub holds waits for it rather than ends
+        // (decision 184, point 5); the hold is judged again as it takes
+        // its slot, as a person's prune's is.
+        if matches!(kind, MaintenanceKind::Prune) && scheduled.is_none() {
             self.unheld(alias, access.id.as_ref()).await?;
         }
 
@@ -120,7 +124,7 @@ impl RunMaintenance {
                 None,
                 Job::Prune(PruneJob {
                     repository: access,
-                    keep_delete: default_keep_delete(),
+                    keep_delete: scheduled_keep_delete(&config, alias, scheduled.is_some()),
                 }),
             ),
             MaintenanceKind::Check => (
@@ -886,6 +890,23 @@ mod config_tests;
 #[cfg(test)]
 #[cfg(feature = "fakes")]
 mod secret_tests;
+
+/// How long a prune of `alias` keeps what it marks: its entry's `[prune]`
+/// table's `keep-delete` for a `scheduled` run (decision 184), the default
+/// for one a person starts.
+fn scheduled_keep_delete(
+    config: &AgentConfig,
+    alias: &RepositoryAlias,
+    scheduled: bool,
+) -> KeepDelete {
+    let prune = config
+        .repository(alias)
+        .and_then(|entry| entry.schedules.prune.as_ref());
+    match prune {
+        Some(prune) if scheduled => prune.keep_delete,
+        _ => default_keep_delete(),
+    }
+}
 
 /// What a check of `alias` reads: what its entry's `[check]` table says for
 /// a `scheduled` run (decision 184), the structure only for one a person

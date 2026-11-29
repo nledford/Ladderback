@@ -1,18 +1,21 @@
 //! A repository's own maintenance schedules (technical design §6.1, §7.3;
-//! decision 184): when its maintenance owner checks it, and how much of its
-//! data a scheduled check reads.
+//! decision 184): when its maintenance owner checks and prunes it, how much
+//! of its data a scheduled check reads, and how long what a scheduled prune
+//! marks is kept before a later one deletes it.
 
 use std::fmt;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use super::{InvalidValue, Schedule, ValueKind};
+use super::{InvalidValue, Schedule, ValueKind, format_duration, parse_duration};
+use crate::execution::deadline::KeepDelete;
 
 /// A maintenance run a repository's own schedule starts (decision 184).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ScheduledMaintenance {
     Check,
+    Prune,
 }
 
 impl ScheduledMaintenance {
@@ -20,6 +23,7 @@ impl ScheduledMaintenance {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Check => "check",
+            Self::Prune => "prune",
         }
     }
 
@@ -27,6 +31,7 @@ impl ScheduledMaintenance {
     pub fn parse(text: &str) -> Option<Self> {
         match text {
             "check" => Some(Self::Check),
+            "prune" => Some(Self::Prune),
             _ => None,
         }
     }
@@ -38,6 +43,32 @@ impl ScheduledMaintenance {
 pub struct MaintenanceSchedules {
     /// `[repositories.<alias>.check]`.
     pub check: Option<ScheduledCheck>,
+    /// `[repositories.<alias>.prune]`.
+    pub prune: Option<ScheduledPrune>,
+}
+
+impl MaintenanceSchedules {
+    /// The schedule of the run of `kind`, if the entry sets one.
+    pub fn schedule(&self, kind: ScheduledMaintenance) -> Option<&Schedule> {
+        match kind {
+            ScheduledMaintenance::Check => self.check.as_ref().map(|check| &check.schedule),
+            ScheduledMaintenance::Prune => self.prune.as_ref().map(|prune| &prune.schedule),
+        }
+    }
+
+    /// Whether a scheduled run of `kind` waits while backups to the
+    /// repository run (decision 184, point 5): a prune always, and a check
+    /// that reads data, which competes with them for the same bandwidth. A
+    /// check of the structure only never waits for them.
+    pub fn waits_for_backups(&self, kind: ScheduledMaintenance) -> bool {
+        match kind {
+            ScheduledMaintenance::Prune => true,
+            ScheduledMaintenance::Check => self
+                .check
+                .as_ref()
+                .is_some_and(|check| check.read != DataRead::Structure),
+        }
+    }
 }
 
 /// A scheduled check: when it runs, and what it reads.
@@ -46,6 +77,41 @@ pub struct ScheduledCheck {
     pub schedule: Schedule,
     /// `read-data-subset`: the structure only when the entry leaves it out.
     pub read: DataRead,
+}
+
+/// A scheduled prune: when it runs, and how long what it marks is kept
+/// before a later prune deletes it, never less than 23 hours (I2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScheduledPrune {
+    pub schedule: Schedule,
+    pub keep_delete: KeepDelete,
+}
+
+/// Reads a prune's `keep-delete`: a length of time as a jitter is written
+/// (`6d`, `36h`), from rustic's own 23 hours (I2) to 366 days.
+pub fn parse_keep_delete(text: &str) -> Result<KeepDelete, InvalidValue> {
+    let invalid = || InvalidValue::new(ValueKind::KeepDelete, text);
+    let length = parse_duration(text).map_err(|_| invalid())?;
+    if length > MAX_KEEP_DELETE {
+        return Err(invalid());
+    }
+    KeepDelete::new(length).map_err(|_| invalid())
+}
+
+/// The longest `keep-delete`: a year, leap day included. A prune keeps
+/// what it marks no longer than a schedule could reasonably wait for.
+const MAX_KEEP_DELETE: crate::SignedDuration = crate::SignedDuration::from_hours(366 * 24);
+
+/// The text [`parse_keep_delete`] reads back as `keep_delete`: whole days
+/// as days (`"6d"`), as one is most often written, and any other length as
+/// a duration is.
+pub fn format_keep_delete(keep_delete: KeepDelete) -> String {
+    const DAY: i64 = 24 * 60 * 60;
+    let length = keep_delete.get();
+    if length.subsec_nanos() == 0 && length.as_secs() % DAY == 0 {
+        return format!("{}d", length.as_secs() / DAY);
+    }
+    format_duration(length)
 }
 
 /// How much of a repository's data a check reads, beyond its structure.
@@ -346,12 +412,130 @@ mod tests {
 
     #[test]
     fn a_scheduled_run_is_kept_under_its_name() {
-        let check = ScheduledMaintenance::Check;
-        assert_eq!(check.as_str(), "check");
-        assert_eq!(ScheduledMaintenance::parse("check"), Some(check));
-        for other in ["prune", "Check", ""] {
+        for (kind, name) in [
+            (ScheduledMaintenance::Check, "check"),
+            (ScheduledMaintenance::Prune, "prune"),
+        ] {
+            assert_eq!(kind.as_str(), name);
+            assert_eq!(ScheduledMaintenance::parse(name), Some(kind));
+        }
+        for other in ["forget", "Check", "PRUNE", ""] {
             assert_eq!(ScheduledMaintenance::parse(other), None, "{other:?}");
         }
+    }
+
+    fn hours(n: i64) -> jiff::SignedDuration {
+        jiff::SignedDuration::from_hours(n)
+    }
+
+    #[test]
+    fn a_keep_delete_is_a_length_of_time_from_23_hours_to_366_days() {
+        for (text, length) in [
+            ("23h", hours(23)),
+            ("6d", hours(6 * 24)),
+            ("1 week", hours(7 * 24)),
+            ("366d", hours(366 * 24)),
+        ] {
+            let keep = parse_keep_delete(text).unwrap_or_else(|error| panic!("{text}: {error}"));
+            assert_eq!(keep.get(), length, "{text}");
+            assert_eq!(parse_keep_delete(&format_keep_delete(keep)), Ok(keep));
+        }
+        for text in [
+            "22h 59m 59s",
+            "1h",
+            "0s",
+            "-6d",
+            "367d",
+            "1 month",
+            "six days",
+            "",
+        ] {
+            assert_eq!(
+                parse_keep_delete(text),
+                Err(InvalidValue::new(ValueKind::KeepDelete, text)),
+                "{text:?}"
+            );
+        }
+    }
+
+    fn every_sunday() -> Schedule {
+        Schedule::new(super::super::CronExpression::parse("0 4 * * 0").unwrap())
+    }
+
+    fn checked(read: DataRead) -> MaintenanceSchedules {
+        MaintenanceSchedules {
+            check: Some(ScheduledCheck {
+                schedule: every_sunday(),
+                read,
+            }),
+            prune: None,
+        }
+    }
+
+    #[test]
+    fn a_scheduled_prune_and_a_check_that_reads_data_wait_for_backups() {
+        let pruned = MaintenanceSchedules {
+            check: None,
+            prune: Some(ScheduledPrune {
+                schedule: every_sunday(),
+                keep_delete: KeepDelete::MIN,
+            }),
+        };
+        assert!(pruned.waits_for_backups(ScheduledMaintenance::Prune));
+        assert!(checked(DataRead::All).waits_for_backups(ScheduledMaintenance::Check));
+        assert!(checked(read("5%")).waits_for_backups(ScheduledMaintenance::Check));
+    }
+
+    #[test]
+    fn each_kind_is_planned_on_its_own_tables_schedule() {
+        let hourly = Schedule::new(crate::planning::Interval::parse("1h").expect("an interval"));
+        let both = MaintenanceSchedules {
+            check: Some(ScheduledCheck {
+                schedule: hourly.clone(),
+                read: DataRead::Structure,
+            }),
+            prune: Some(ScheduledPrune {
+                schedule: every_sunday(),
+                keep_delete: KeepDelete::MIN,
+            }),
+        };
+        assert_eq!(both.schedule(ScheduledMaintenance::Check), Some(&hourly));
+        assert_eq!(
+            both.schedule(ScheduledMaintenance::Prune),
+            Some(&every_sunday())
+        );
+        let none = MaintenanceSchedules::default();
+        assert_eq!(none.schedule(ScheduledMaintenance::Check), None);
+        assert_eq!(none.schedule(ScheduledMaintenance::Prune), None);
+    }
+
+    #[test]
+    fn a_keep_delete_of_whole_days_is_written_in_days_and_any_other_as_a_duration() {
+        for (length, text) in [
+            (hours(6 * 24), "6d"),
+            (hours(24), "1d"),
+            (hours(36), "36h"),
+            (hours(23), "23h"),
+        ] {
+            let keep_delete = KeepDelete::new(length).expect("at least 23 hours");
+            assert_eq!(format_keep_delete(keep_delete), text);
+            assert_eq!(parse_keep_delete(text), Ok(keep_delete));
+        }
+        let and_a_second = hours(24)
+            .checked_add(jiff::SignedDuration::from_secs(1))
+            .expect("a length");
+        let keep_delete = KeepDelete::new(and_a_second).expect("at least 23 hours");
+        assert_eq!(
+            parse_keep_delete(&format_keep_delete(keep_delete)),
+            Ok(keep_delete)
+        );
+        assert_ne!(format_keep_delete(keep_delete), "1d");
+    }
+
+    #[test]
+    fn a_scheduled_check_of_the_structure_only_never_waits_for_backups() {
+        assert!(!checked(DataRead::Structure).waits_for_backups(ScheduledMaintenance::Check));
+        assert!(!MaintenanceSchedules::default().waits_for_backups(ScheduledMaintenance::Check));
     }
 
     #[test]

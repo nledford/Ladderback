@@ -18,9 +18,9 @@ use domain::planning::{
     MAX_DRY_RUN_FOLDERS, MAX_LOCATIONS, MAX_NETWORK_NAMES, MAX_RULE_ALTERNATIVES, Maintenance,
     MaintenanceSchedules, NameFilter, NetworkKind, NetworkName, Nice, OnFailure, Overlap, Plan,
     RepositoryConfig, RepositoryField, RepositorySettings, RestoreFolder, RetentionPolicy,
-    RetryPolicy, Schedule, ScheduledCheck, ServeSettings, Source, SourceFilter, UpdateCheck,
-    ValueKind, Violation, check_location, check_location_count, check_option_value, check_options,
-    parse_duration,
+    RetryPolicy, Schedule, ScheduledCheck, ScheduledPrune, ServeSettings, Source, SourceFilter,
+    UpdateCheck, ValueKind, Violation, check_location, check_location_count, check_option_value,
+    check_options, parse_duration, parse_keep_delete,
 };
 use domain::secrets::{CommandLine, FileRead, KeyringEntry, SecretRef, SecretValue};
 use domain::{InvalidId, PlanId, RepositoryAlias, RepositoryId};
@@ -28,8 +28,8 @@ use domain::{InvalidId, PlanId, RepositoryAlias, RepositoryId};
 use crate::locate::{Doc, Path, key_span, position, value_span};
 use crate::tables::{
     AgentTable, AlternativeTable, ChannelTable, CheckTable, FileTable, HookEntryTable, HookValue,
-    HooksTable, LocationTable, NotificationsTable, PlanTable, RepositoryTable, RetentionTable,
-    RetryTable, RuleTable, ScheduleTable, ServeTable, WithoutTokenTable,
+    HooksTable, LocationTable, NotificationsTable, PlanTable, PruneTable, RepositoryTable,
+    RetentionTable, RetryTable, RuleTable, ScheduleTable, ServeTable, WithoutTokenTable,
 };
 use crate::zone::schedule_zone;
 
@@ -347,6 +347,7 @@ fn repository(
         when,
         locations,
         check,
+        prune,
     } = table;
     let repository = reader.required(path, "repository", repository)?;
     location_values(
@@ -410,6 +411,9 @@ fn repository(
             check: check
                 .map(|check| check_of(reader, &path.key("check"), check))
                 .transpose()?,
+            prune: prune
+                .map(|prune| prune_of(reader, &path.key("prune"), prune))
+                .transpose()?,
         },
     };
     if let Some(index) = entry.repeated_location() {
@@ -434,6 +438,19 @@ fn check_of(reader: &Reader<'_, '_>, path: &Path, table: CheckTable) -> Read<Sch
         None => DataRead::Structure,
     };
     Ok(ScheduledCheck { schedule, read })
+}
+
+/// `[repositories.<alias>.prune]` (decision 184): its schedule, and its
+/// `keep-delete`, never less than 23 hours (I2).
+fn prune_of(reader: &Reader<'_, '_>, path: &Path, table: PruneTable) -> Read<ScheduledPrune> {
+    let schedule = reader.required(path, "schedule", table.schedule)?;
+    let schedule = schedule_of(reader, &path.key("schedule"), schedule)?;
+    let keep_delete = reader.required(path, "keep-delete", table.keep_delete)?;
+    let keep_delete = reader.value(&path.key("keep-delete"), parse_keep_delete(&keep_delete))?;
+    Ok(ScheduledPrune {
+        schedule,
+        keep_delete,
+    })
 }
 
 /// Checks the values of one location, at `path`, its table: its

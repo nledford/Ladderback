@@ -52,6 +52,11 @@ const PINNED: &[(i64, &str, &str)] = &[
         "maintenance schedule state",
         "9d3002f3887702ac2d1192166124550fd3c41292322a42fded8d4c4b2b38294beb71ba2e7ded42246cd4104377066a78",
     ),
+    (
+        8,
+        "skipped runs",
+        "723b018c78527bd7dd0c7eed5ee5a66e1d81e03d87bec3db6b6ae4f8b182190016b53f0e2f72c3009c1ba32d1c1fe2ea",
+    ),
 ];
 
 /// The migration's file name, as `sqlx::migrate!` reads it: sqlx turns the

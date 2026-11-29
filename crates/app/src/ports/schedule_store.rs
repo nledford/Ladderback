@@ -1,5 +1,8 @@
 use async_trait::async_trait;
 use domain::execution::retry::RetryScheduled;
+#[cfg(doc)]
+use domain::execution::skipped::MAX_SKIPPED_KEPT;
+use domain::execution::skipped::{ScheduledRun, SkippedRun};
 use domain::planning::ScheduledMaintenance;
 use domain::updates::Version;
 use domain::{PlanId, RepositoryAlias, Timestamp};
@@ -73,6 +76,13 @@ pub struct ReleaseCheck {
 ///   repository's scheduled maintenance, one run per repository and kind,
 ///   what the first three do for plans, apart from them: forgetting a
 ///   repository's check leaves a plan of the same name, and the other way.
+/// - [`record_skipped`](Self::record_skipped) keeps a skipped run
+///   (decision 184, point 6), its times cut to the millisecond, and keeps
+///   only the newest [`MAX_SKIPPED_KEPT`] of what was scheduled, by when
+///   each was skipped; [`skipped_runs`](Self::skipped_runs) returns those
+///   of one scheduled thing, the newest first, apart from every other's: a
+///   plan's from a repository's of the same name, a check's from a prune's
+///   of the same repository.
 /// - What is kept outlives the handle: a store opened again on the same
 ///   place returns it.
 #[async_trait]
@@ -118,4 +128,11 @@ pub trait ScheduleStore: Send + Sync {
         repository: &RepositoryAlias,
         kind: ScheduledMaintenance,
     ) -> Result<(), StoreError>;
+
+    /// Keeps `skipped`, dropping the oldest skipped runs of what it skipped
+    /// beyond [`MAX_SKIPPED_KEPT`].
+    async fn record_skipped(&self, skipped: &SkippedRun) -> Result<(), StoreError>;
+
+    /// The skipped runs kept of `run`, the newest first.
+    async fn skipped_runs(&self, run: &ScheduledRun) -> Result<Vec<SkippedRun>, StoreError>;
 }

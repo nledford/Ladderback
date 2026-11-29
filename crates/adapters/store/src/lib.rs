@@ -49,6 +49,7 @@ use domain::execution::locations::LocationsRecord;
 use domain::execution::logged_entry::{LoggedEntry, RestoredTo};
 use domain::execution::owed::OwedRun;
 use domain::execution::retry::RetryScheduled;
+use domain::execution::skipped::{MAX_SKIPPED_KEPT, ScheduledRun, SkippedRun};
 use domain::execution::{
     FailureReason, MAX_STORED_WARNINGS, Operation, OperationStatus, Trigger, warning_kinds,
 };
@@ -964,5 +965,62 @@ impl ScheduleStore for SqliteStore {
             .await
             .map_err(unavailable)?;
         Ok(())
+    }
+
+    async fn record_skipped(&self, skipped: &SkippedRun) -> Result<(), StoreError> {
+        let (plan, alias, kind) = match &skipped.run {
+            ScheduledRun::Plan(plan) => (Some(plan.as_str()), None, None),
+            ScheduledRun::Maintenance { repository, kind } => {
+                (None, Some(repository.as_str()), Some(kind.as_str()))
+            }
+        };
+        let kept = i64::try_from(MAX_SKIPPED_KEPT).unwrap_or(i64::MAX);
+        let _call = self.call().await;
+        // One transaction: the new row and the trim of the oldest land
+        // together, so no reader sees more than the newest few.
+        let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        sqlx::query(sql::RECORD_SKIPPED)
+            .bind(plan)
+            .bind(alias)
+            .bind(kind)
+            .bind(skipped.due.as_millisecond())
+            .bind(skipped.skipped_at.as_millisecond())
+            .bind(skipped.reason.code())
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        sqlx::query(sql::TRIM_SKIPPED)
+            .bind(plan)
+            .bind(alias)
+            .bind(kind)
+            .bind(kept)
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(())
+    }
+
+    async fn skipped_runs(&self, run: &ScheduledRun) -> Result<Vec<SkippedRun>, StoreError> {
+        let _call = self.call().await;
+        let rows = match run {
+            ScheduledRun::Plan(plan) => {
+                sqlx::query(sql::SKIPPED_OF_PLAN)
+                    .bind(plan.as_str())
+                    .fetch_all(&self.pool)
+                    .await
+            }
+            ScheduledRun::Maintenance { repository, kind } => {
+                sqlx::query(sql::SKIPPED_OF_REPOSITORY)
+                    .bind(repository.as_str())
+                    .bind(kind.as_str())
+                    .fetch_all(&self.pool)
+                    .await
+            }
+        }
+        .map_err(unavailable)?;
+        rows.iter()
+            .map(|found| row::skipped_run(run, found))
+            .collect()
     }
 }

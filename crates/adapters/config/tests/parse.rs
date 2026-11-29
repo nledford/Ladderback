@@ -7,11 +7,12 @@ use std::assert_matches;
 
 use app::ports::{CadenceProblem, ConfigError, PasswordProblem, Position, Problem};
 use config_adapter::{MigrationError, Schemas};
+use domain::execution::deadline::KeepDelete;
 use domain::planning::{
     AgentSettings, Cadence, Concurrency, CronExpression, DataRead, GroupBy, HookEntry, Hooks,
     Hostname, Interval, KeepCount, KeepWithin, Locale, Maintenance, Nice, OnFailure, Overlap, Plan,
-    RetentionPolicy, RetryPolicy, Schedule, ScheduleZone, ScheduledCheck, ServeSettings, Source,
-    SourceFilter, ValueKind, Violation,
+    RetentionPolicy, RetryPolicy, Schedule, ScheduleZone, ScheduledCheck, ScheduledPrune,
+    ServeSettings, Source, SourceFilter, ValueKind, Violation,
 };
 use domain::secrets::{
     CommandLine, FileRead, KeyringEntry, MAX_LOCATION_BYTES, MAX_OPTION_VALUE_BYTES, MAX_OPTIONS,
@@ -451,6 +452,104 @@ fn a_check_table_without_a_schedule_is_refused_at_the_missing_key() {
         Some("repositories.nas.check.schedule")
     );
     assert_eq!(error.file, FILE);
+}
+
+/// The `nas` repository with a `[repositories.nas.prune]` table of `lines`
+/// (decision 184).
+fn pruned(lines: &str) -> String {
+    format!(
+        "{}\n[repositories.nas.prune]\n{lines}",
+        repository_with("password-env = \"X\"\n")
+    )
+}
+
+#[test]
+fn a_prune_table_says_when_the_prune_runs_and_how_long_what_it_marks_is_kept() {
+    let parsed = parsed(&pruned(
+        "schedule = { cron = \"0 4 * * 0\", on-ac-power = true }\nkeep-delete = \"8d\"\n",
+    ))
+    .expect("the file is valid");
+    assert_eq!(
+        parsed.config.repositories()[&alias("nas")].schedules.prune,
+        Some(ScheduledPrune {
+            schedule: Schedule::new(CronExpression::parse("0 4 * * 0").expect("a cron"))
+                .with_on_ac_power(true),
+            keep_delete: KeepDelete::new(SignedDuration::from_hours(8 * 24))
+                .expect("a keep-delete"),
+        })
+    );
+}
+
+#[test]
+fn a_prune_table_is_written_back_as_it_was_read() {
+    let file = std::path::Path::new(FILE);
+    let lines = "schedule = { cron = \"0 4 * * 0\" }\nkeep-delete = \"36h\"\n";
+    let config = parsed(&pruned(lines)).expect("valid").config;
+    let text = config_adapter::render(file, &config).expect("written");
+    assert!(
+        text.ends_with(&format!("\n[repositories.nas.prune]\n{lines}")),
+        "{text}"
+    );
+    assert_eq!(
+        parsed(&text).expect("what was written is valid").config,
+        config
+    );
+}
+
+#[test]
+fn a_check_and_a_prune_table_are_written_check_first() {
+    let file = std::path::Path::new(FILE);
+    let text = format!(
+        "{}\n[repositories.nas.prune]\nschedule = {{ cron = \"0 4 * * 0\" }}\nkeep-delete = \"6d\"\n\n[repositories.nas.check]\nschedule = {{ cron = \"0 3 * * 0\" }}\n",
+        repository_with("password-env = \"X\"\n")
+    );
+    let config = parsed(&text).expect("valid").config;
+    let written = config_adapter::render(file, &config).expect("written");
+    assert!(
+        written.ends_with(
+            "\n[repositories.nas.check]\nschedule = { cron = \"0 3 * * 0\" }\n\n[repositories.nas.prune]\nschedule = { cron = \"0 4 * * 0\" }\nkeep-delete = \"6d\"\n"
+        ),
+        "{written}"
+    );
+}
+
+#[test]
+fn a_prune_table_without_a_schedule_or_a_keep_delete_is_refused_at_the_missing_key() {
+    for (lines, key) in [
+        ("keep-delete = \"6d\"\n", "repositories.nas.prune.schedule"),
+        (
+            "schedule = { cron = \"@weekly\" }\n",
+            "repositories.nas.prune.keep-delete",
+        ),
+    ] {
+        let error = invalid(parsed(&pruned(lines)));
+        assert_eq!(error.problem, Problem::MissingKey, "{lines}");
+        assert_eq!(error.key.as_deref(), Some(key), "{lines}");
+    }
+}
+
+#[test]
+fn a_keep_delete_under_23_hours_or_not_a_length_of_time_is_refused_where_written() {
+    assert_refused_where_written([
+        refused(
+            pruned("schedule = { cron = \"@weekly\" }\nkeep-delete = \"22h\"\n"),
+            "repositories.nas.prune.keep-delete",
+            ValueKind::KeepDelete,
+            "\"22h\"",
+        ),
+        refused(
+            pruned("schedule = { cron = \"@weekly\" }\nkeep-delete = \"six days\"\n"),
+            "repositories.nas.prune.keep-delete",
+            ValueKind::KeepDelete,
+            "\"six days\"",
+        ),
+        refused(
+            pruned("schedule = { cron = \"every week\" }\nkeep-delete = \"6d\"\n"),
+            "repositories.nas.prune.schedule.cron",
+            ValueKind::Cron,
+            "\"every week\"",
+        ),
+    ]);
 }
 
 #[test]
@@ -1360,14 +1459,6 @@ fn an_unknown_key_is_reported_with_its_file_and_line() {
         unknown(
             "schema = 1\n\n[hub]\nurl = \"https://hub.example.lan:9899\"\n".to_owned(),
             "hub",
-            None,
-        ),
-        unknown(
-            format!(
-                "{}\n[repositories.nas.prune]\nkeep-delete = \"6d\"\n",
-                repository_with("password-env = \"X\"\n")
-            ),
-            "repositories.nas.prune",
             None,
         ),
     ];

@@ -116,6 +116,17 @@ table! {
         when: Vec<AlternativeTable>,
         locations: Vec<LocationTable>,
         check: CheckTable,
+        prune: PruneTable,
+    }
+}
+
+table! {
+    /// `[repositories.<alias>.prune]`: when the repository's maintenance
+    /// owner prunes it, and how long what a prune marks is kept before a
+    /// later one deletes it (decision 184). Both keys are required.
+    PruneTable {
+        schedule: ScheduleTable,
+        keep_delete: String,
     }
 }
 

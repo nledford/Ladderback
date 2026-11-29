@@ -128,10 +128,9 @@ The maintenance owner's config also holds the repo's maintenance settings. For a
 schedule = { cron = "0 3 * * 0" }
 read-data-subset = "5%"          # optional: "all", "x%" or "n/m"; without it, the structure only
 
-[repositories.nas.prune]         # Ladderback's own struct, mapped onto rustic_core::PruneOptions
+[repositories.nas.prune]         # decision 184; waits while backups to the repository run, and is skipped if its next one comes first
 schedule = { cron = "0 4 * * 0" }
-keep-delete = "6d"               # minimum 23h; instant-delete is not configurable (I2)
-max-unused = "5%"
+keep-delete = "6d"               # required; 23h to 366d; instant-delete is not configurable (I2)
 ```
 
 A repository reached at more than one address lists them in order: `repository` and the settings beside it are the first location, and each `[[repositories.<alias>.locations]]` table is a further one, with its own `repository`, `repo-hot`, `options`, `options-hot`, `options-cold` and an optional `when` rule (§16, decision 80):

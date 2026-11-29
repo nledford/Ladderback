@@ -181,6 +181,7 @@ async fn what_hooks_printing_secrets_left(
         ends,
         runs: crate::composition::runs::Runs::default(),
         readings: Arc::new(app::fakes::InMemoryStatsStore::new()),
+        schedules: Arc::new(app::fakes::InMemoryScheduleStore::new()),
         full_disk_access: None,
         machine: Arc::default(),
         leases: None,

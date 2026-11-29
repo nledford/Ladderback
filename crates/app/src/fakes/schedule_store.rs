@@ -3,6 +3,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use domain::execution::retry::RetryScheduled;
+use domain::execution::skipped::{MAX_SKIPPED_KEPT, ScheduledRun, SkippedRun};
 use domain::planning::ScheduledMaintenance;
 use domain::{PlanId, RepositoryAlias, Timestamp};
 
@@ -19,11 +20,21 @@ pub struct InMemoryScheduleStore {
     retries: Mutex<BTreeMap<PlanId, RetryScheduled>>,
     release_check: Mutex<Option<ReleaseCheck>>,
     maintenance: Mutex<BTreeMap<(RepositoryAlias, ScheduledMaintenance), Timestamp>>,
+    /// Each scheduled thing's skipped runs, the newest first.
+    skipped: Mutex<BTreeMap<ScheduledRun, Vec<SkippedRun>>>,
+    /// Whether it refuses to keep a skipped run, as a locked database does.
+    refusing_skips: std::sync::atomic::AtomicBool,
 }
 
 impl InMemoryScheduleStore {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// From now on, refuses to keep a skipped run.
+    pub fn refuse_skips(&self) {
+        self.refusing_skips
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     // Each call changes one entry whole, so a panic elsewhere can't leave
@@ -149,5 +160,42 @@ impl ScheduleStore for InMemoryScheduleStore {
     ) -> Result<(), StoreError> {
         self.maintenance().remove(&(repository.clone(), kind));
         Ok(())
+    }
+
+    async fn record_skipped(&self, skipped: &SkippedRun) -> Result<(), StoreError> {
+        if self
+            .refusing_skips
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(StoreError::Unavailable {
+                detail: "the database is locked".to_owned(),
+            });
+        }
+        let mut all = self.skipped.lock().unwrap_or_else(PoisonError::into_inner);
+        let kept = all.entry(skipped.run.clone()).or_default();
+        let skipped = SkippedRun {
+            due: to_the_millisecond(skipped.due),
+            skipped_at: to_the_millisecond(skipped.skipped_at),
+            ..skipped.clone()
+        };
+        // Newest first, by when each was skipped; one skipped at the same
+        // moment as another, after it, as the real store orders them.
+        let at = kept
+            .iter()
+            .position(|other| other.skipped_at <= skipped.skipped_at)
+            .unwrap_or(kept.len());
+        kept.insert(at, skipped);
+        kept.truncate(MAX_SKIPPED_KEPT);
+        Ok(())
+    }
+
+    async fn skipped_runs(&self, run: &ScheduledRun) -> Result<Vec<SkippedRun>, StoreError> {
+        Ok(self
+            .skipped
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(run)
+            .cloned()
+            .unwrap_or_default())
     }
 }

@@ -170,6 +170,16 @@ async fn sqlite_store_keeps_each_repositorys_planned_maintenance() {
 }
 
 #[tokio::test]
+async fn sqlite_store_keeps_the_newest_skipped_runs() {
+    within(
+        120,
+        "the skipped runs contract suite",
+        contract::schedule_store::run_skipped(&SqliteFiles::default()),
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn sqlite_store_meets_the_api_token_store_contract() {
     within(
         120,

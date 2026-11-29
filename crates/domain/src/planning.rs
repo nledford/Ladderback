@@ -48,7 +48,8 @@ pub use location::{
     MAX_LOCATIONS, MAX_RECORDED_ADDRESS_BYTES, MixedLinkNote, RuleNote, check_location_count,
 };
 pub use maintenance_schedule::{
-    DataRead, MaintenanceSchedules, Part, ScheduledCheck, ScheduledMaintenance, Share,
+    DataRead, MaintenanceSchedules, Part, ScheduledCheck, ScheduledMaintenance, ScheduledPrune,
+    Share, format_keep_delete, parse_keep_delete,
 };
 pub use names::{GlobFile, Hostname, Locale, RestoreFolder, Source};
 pub use plan::{Overlap, Plan, RetryPolicy};
@@ -145,6 +146,9 @@ pub enum ValueKind {
     /// 100% with at most two decimals, nor a part `n/m` from `1/m` to `m/m`;
     /// in a schedule's `[check]`, not a part at all.
     DataSubset,
+    /// A prune's `keep-delete`: not a length of time, or shorter than 23
+    /// hours (I2) or longer than 366 days.
+    KeepDelete,
 }
 
 /// A value the model refuses. `value` is the text as it was written, except

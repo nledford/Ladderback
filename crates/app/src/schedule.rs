@@ -41,6 +41,7 @@ use crate::conditions::{
     LinkReading, NetworkWait, PowerCheck, WakeWatch, check_location_rules, check_power,
     wait_for_network,
 };
+use crate::maintenance::DueMaintenance;
 use crate::ports::{
     Clock, ConfigError, ConfigStore, EventBus, Network, NetworkLink, PendingRetry, PlannedRun,
     PlatformError, PowerSupply, Random, ScheduleStore, StoreError,
@@ -91,19 +92,16 @@ pub trait PlanRuns: Send + Sync {
     /// and is refused at once at it, or with no bound (#1221).
     async fn resume(&self, operation: domain::execution::Operation, unlock: Option<UnlockWait>);
 
-    /// Starts `repository`'s scheduled maintenance run of `kind`, started
-    /// by `trigger`, as a new operation in the maintenance queue, on a task
-    /// of its own, and returns at once (decision 184). It is held to
-    /// what a run a person starts is held to (I7, the lease, the
-    /// configuration's write lock); a run refused for any of them stores
-    /// nothing, and is the implementation's to say in the daemon's log,
-    /// naming the repository and the reason.
-    async fn start_scheduled_maintenance(
-        &self,
-        repository: &RepositoryAlias,
-        kind: ScheduledMaintenance,
-        trigger: Trigger,
-    );
+    /// Starts the scheduled maintenance run `due` as a new operation in the
+    /// maintenance queue, on a task of its own, and returns at once
+    /// (decision 184). It is held to what a run a person starts is held to
+    /// (I7, the lease, the configuration's write lock); a run refused for
+    /// any of them stores nothing, and is the implementation's to say in
+    /// the daemon's log, naming the repository and the reason. One held by
+    /// backups or by another run of the repository waits, no later than
+    /// `due.until`, and is recorded as skipped then (decision 184, points
+    /// 5 and 6).
+    async fn start_scheduled_maintenance(&self, due: DueMaintenance);
 
     /// Says what the scheduler did that no operation records.
     fn report(&self, report: ScheduleReport);
@@ -1016,13 +1014,7 @@ mod tests {
 
         async fn resume(&self, _: Operation, _: Option<UnlockWait>) {}
 
-        async fn start_scheduled_maintenance(
-            &self,
-            _: &domain::RepositoryAlias,
-            _: domain::planning::ScheduledMaintenance,
-            _: domain::execution::Trigger,
-        ) {
-        }
+        async fn start_scheduled_maintenance(&self, _: crate::maintenance::DueMaintenance) {}
 
         fn report(&self, report: ScheduleReport) {
             self.reports
@@ -1125,13 +1117,7 @@ mod tests {
 
         async fn resume(&self, _: Operation, _: Option<UnlockWait>) {}
 
-        async fn start_scheduled_maintenance(
-            &self,
-            _: &domain::RepositoryAlias,
-            _: domain::planning::ScheduledMaintenance,
-            _: domain::execution::Trigger,
-        ) {
-        }
+        async fn start_scheduled_maintenance(&self, _: crate::maintenance::DueMaintenance) {}
 
         fn report(&self, _: ScheduleReport) {}
     }
@@ -1672,13 +1658,7 @@ mod tests {
 
         async fn resume(&self, _: Operation, _: Option<UnlockWait>) {}
 
-        async fn start_scheduled_maintenance(
-            &self,
-            _: &domain::RepositoryAlias,
-            _: domain::planning::ScheduledMaintenance,
-            _: domain::execution::Trigger,
-        ) {
-        }
+        async fn start_scheduled_maintenance(&self, _: crate::maintenance::DueMaintenance) {}
 
         fn report(&self, _: ScheduleReport) {}
     }

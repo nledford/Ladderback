@@ -1,0 +1,812 @@
+//! Steps for `features/maintenance/scheduled_wait.feature`: a scheduled
+//! prune or check of the repository `nas`, maintained here, waits through
+//! the maintenance use case's `queue_scheduled` on a clock of the
+//! scenario's own, which the steps move by hand, then runs against an
+//! engine that ends each job at once. The hub's holds come through the
+//! machine's `MaintenanceLeases`, this machine's backups through its
+//! `RunningBackups`, another maintenance run through a place in the
+//! maintenance queue, and the skips through the schedule store.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use app::fakes::{
+    FakeClock, FakeRetention, FakeSecrets, FakeSources, InMemoryConfigStore, InMemoryIdentity,
+    InMemoryLeaseCache, InMemoryOperationStore, InMemoryScheduleStore,
+};
+use app::leases::MaintenanceLeases;
+use app::machine::{MachineStanding, Standing};
+use app::maintenance::{
+    DueMaintenance, MaintenanceError, MaintenanceKind, Queued, RunMaintenance, ScheduledStart,
+};
+use app::ports::{
+    CheckSummary, Clock as _, ConfigStore as _, Engine, EngineError, EngineEvent, EngineResult,
+    Identity as _, Job, JobControl, OperationStore as _, PruneSummary, RunningJob,
+    ScheduleStore as _, StoreError,
+};
+use app::queue::{MaintenanceQueue, Place};
+use app::running::{BackupRunning, RunningBackups};
+use app::secrets::ResolveRepository;
+use async_trait::async_trait;
+use cucumber::{given, then, when};
+use domain::execution::deadline::KeepDelete;
+use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedRun};
+use domain::execution::{OperationStatus, Trigger};
+use domain::fleet::{HubAddress, HubPin, PublicKey, Signature, TokenTls};
+use domain::maintenance::{Grant, LeaseEpoch, RepoGrants};
+use domain::planning::{
+    AgentConfig, AgentSettings, Concurrency, CronExpression, DataRead, GroupBy, Hooks, Maintenance,
+    MaintenanceSchedules, RepositoryConfig, RepositorySettings, Schedule, ScheduledCheck,
+    ScheduledMaintenance, ScheduledPrune, parse_keep_delete,
+};
+use domain::secrets::{SecretRef, SecretValue};
+use domain::{OperationId, RepositoryAlias, RepositoryId, SignedDuration, Timestamp, Uuid};
+use futures::{StreamExt as _, stream};
+use tokio::task::JoinHandle;
+
+use super::Agent;
+
+/// How many times a step lets the run go on before it takes what it sees.
+const PATIENCE: usize = 2_000;
+
+/// When each scenario's scheduled run comes due.
+fn due_at() -> Timestamp {
+    Timestamp::from_second(1_800_000_000).expect("a time")
+}
+
+fn nas() -> RepositoryAlias {
+    RepositoryAlias::parse("nas").expect("an alias")
+}
+
+/// The ID the engine reads from the repository, and the hub's lease names.
+fn nas_id() -> RepositoryId {
+    RepositoryId::parse(&"07".repeat(32)).expect("a repository ID")
+}
+
+fn this_machine() -> domain::AgentId {
+    domain::AgentId::from_uuid(Uuid::from_u128(1))
+}
+
+/// How a scheduled run ended.
+#[derive(Debug)]
+enum Outcome {
+    Ran(OperationId),
+    /// Skipped, and why the store couldn't keep the skip, if it couldn't.
+    Skipped(SkippedRun, Option<StoreError>),
+    Refused(MaintenanceError),
+}
+
+/// The repository, the machine around it, and the run of the scenario.
+pub struct ScheduledWaitWorld {
+    clock: Arc<FakeClock>,
+    config: Arc<InMemoryConfigStore>,
+    schedules: MaintenanceSchedules,
+    store: Arc<InMemoryOperationStore>,
+    skips: Arc<InMemoryScheduleStore>,
+    engine: Arc<Immediate>,
+    identity: Arc<InMemoryIdentity>,
+    leases: Option<Arc<MaintenanceLeases>>,
+    standing: Standing,
+    running: Arc<RunningBackups>,
+    backup: Option<BackupRunning>,
+    queue: Arc<MaintenanceQueue>,
+    other_run: Option<Place>,
+    /// The scheduled run's kind, once it came due.
+    kind: Option<ScheduledMaintenance>,
+    run: Option<JoinHandle<Outcome>>,
+    outcome: Option<Outcome>,
+    /// Whether the daemon waits to restart, so no run is admitted.
+    restarting: Arc<AtomicBool>,
+}
+
+impl Default for ScheduledWaitWorld {
+    fn default() -> Self {
+        Self {
+            clock: Arc::new(FakeClock::new(due_at())),
+            config: Arc::new(InMemoryConfigStore::new()),
+            schedules: MaintenanceSchedules::default(),
+            store: Arc::new(InMemoryOperationStore::new()),
+            skips: Arc::new(InMemoryScheduleStore::new()),
+            engine: Arc::new(Immediate::default()),
+            identity: Arc::new(InMemoryIdentity::default()),
+            leases: None,
+            standing: Standing::Same,
+            running: Arc::new(RunningBackups::new()),
+            restarting: Arc::new(AtomicBool::new(false)),
+            backup: None,
+            queue: Arc::new(MaintenanceQueue::new()),
+            other_run: None,
+            kind: None,
+            run: None,
+            outcome: None,
+        }
+    }
+}
+
+impl ScheduledWaitWorld {
+    async fn save(&self) {
+        let entry = RepositoryConfig {
+            locations: Default::default(),
+            id: Some(nas_id()),
+            settings: RepositorySettings {
+                repository: "/srv/nas/repo".to_owned(),
+                repo_hot: None,
+                password: SecretRef::Inline(SecretValue::new("demo-password")),
+                options: BTreeMap::new(),
+                options_hot: BTreeMap::new(),
+                options_cold: BTreeMap::new(),
+            },
+            maintenance: Maintenance::Local,
+            group_by: GroupBy::default(),
+            hooks: Hooks::default(),
+            schedules: self.schedules.clone(),
+        };
+        let config = AgentConfig::new(
+            AgentSettings::default(),
+            Hooks::default(),
+            BTreeMap::from([(nas(), entry)]),
+            Vec::new(),
+        )
+        .expect("the configuration is valid");
+        self.config
+            .save(&config)
+            .await
+            .expect("the configuration saves");
+    }
+
+    fn use_case(&self) -> Arc<RunMaintenance> {
+        let mut use_case = RunMaintenance::new(
+            Arc::clone(&self.engine) as Arc<dyn Engine>,
+            self.clock.clone(),
+            self.store.clone(),
+            ResolveRepository::new(Arc::new(FakeSecrets::default())),
+            Arc::new(FakeRetention),
+            self.config.clone(),
+            Arc::default(),
+            this_machine(),
+            "demo-host".to_owned(),
+            Arc::new(FakeSources),
+        )
+        .with_queue(Arc::clone(&self.queue))
+        .with_running(Arc::clone(&self.running))
+        .with_machine(Arc::new(MachineStanding::new(self.standing)));
+        if let Some(leases) = &self.leases {
+            use_case = use_case.with_leases(Arc::clone(leases));
+        }
+        Arc::new(use_case)
+    }
+
+    /// The leases of a machine paired with a hub, a lease on `nas` taken
+    /// when `leased`.
+    async fn paired(&mut self, leased: bool) {
+        let key = |byte| PublicKey::from_bytes([byte; 32]).expect("a key");
+        self.identity
+            .write_pin(&HubPin::new(
+                key(7),
+                TokenTls::Ca,
+                key(9),
+                HubAddress::parse("https://hub.example:9898").expect("an address"),
+            ))
+            .await
+            .expect("the pin is kept");
+        let leases = Arc::new(MaintenanceLeases::new(
+            self.identity.clone(),
+            Arc::new(InMemoryLeaseCache::default()),
+            self.clock.clone(),
+        ));
+        if leased {
+            let now = self.clock.now();
+            let grants = RepoGrants {
+                generation: 1,
+                signed_at: now,
+                grants: vec![Grant {
+                    repository: nas_id(),
+                    epoch: LeaseEpoch::new(1).expect("an epoch"),
+                    expires_at: now
+                        .checked_add(SignedDuration::from_hours(30 * 24))
+                        .expect("a time"),
+                    signature: Signature::from_bytes([0; 64]).expect("a signature"),
+                }],
+            };
+            leases
+                .take(&grants, 0, now)
+                .await
+                .expect("the grants are kept");
+        }
+        leases.heard_holds(Some(Vec::new()));
+        self.leases = Some(leases);
+    }
+
+    fn leases(&self) -> &MaintenanceLeases {
+        self.leases
+            .as_deref()
+            .expect("this machine is paired with a hub")
+    }
+
+    /// Lets the run go on until it sleeps on the clock or ends.
+    async fn settle(&self) {
+        for _ in 0..PATIENCE {
+            if self.clock.sleepers() > 0 || self.run.as_ref().is_none_or(JoinHandle::is_finished) {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+    }
+
+    /// Moves the clock on by `by`, from one of the run's sleeps to the
+    /// next, letting it go on at each.
+    async fn pass(&mut self, by: SignedDuration) {
+        let end = self.clock.now().checked_add(by).expect("a time");
+        loop {
+            self.settle().await;
+            let now = self.clock.now();
+            if now >= end {
+                break;
+            }
+            let mut step = now.duration_until(end);
+            if let Some(next) = self.clock.until_next_sleeper() {
+                step = step.min(next);
+            }
+            self.clock.advance(step.max(SignedDuration::from_millis(1)));
+        }
+        self.settle().await;
+        if self.run.as_ref().is_some_and(JoinHandle::is_finished)
+            && let Some(run) = self.run.take()
+        {
+            self.outcome = Some(run.await.expect("the run's task ends"));
+        }
+    }
+
+    /// The scheduled run's kind, once it came due.
+    fn kind(&self) -> ScheduledMaintenance {
+        self.kind.expect("a scheduled run came due")
+    }
+
+    /// The scheduled run's operation, once it ran.
+    fn ran(&self) -> OperationId {
+        match &self.outcome {
+            Some(Outcome::Ran(operation)) => *operation,
+            other => panic!("the run didn't run: {other:?}"),
+        }
+    }
+
+    /// Whether the log holds no scheduled run.
+    async fn logged_nothing(&self) -> bool {
+        self.store
+            .get(scheduled_operation())
+            .await
+            .expect("the log answers")
+            .is_none()
+    }
+
+    async fn skipped(&self, kind: ScheduledMaintenance) -> Vec<SkippedRun> {
+        self.skips
+            .skipped_runs(&ScheduledRun::Maintenance {
+                repository: nas(),
+                kind,
+            })
+            .await
+            .expect("the schedule store answers")
+    }
+}
+
+/// The scheduled run's operation.
+fn scheduled_operation() -> OperationId {
+    OperationId::from_uuid(Uuid::from_u128(0xaa))
+}
+
+/// Runs `queued`, the run `operation`, to its end, as the daemon does once
+/// a run has its place.
+async fn run_queued(use_case: &RunMaintenance, operation: OperationId, queued: Queued) -> Outcome {
+    let finished = match queued {
+        Queued::Turn(turn) => match use_case.start_turn(turn).await {
+            Ok(prepared) => use_case.execute(prepared, futures::future::pending()).await,
+            Err(refused) => return Outcome::Refused(refused),
+        },
+        Queued::Waiting(waiting) => {
+            use_case
+                .run_waiting(waiting, futures::future::pending())
+                .await
+        }
+    };
+    assert_eq!(finished.operation.id(), operation);
+    Outcome::Ran(operation)
+}
+
+/// An engine that reads the repository's ID, lists no snapshots, and ends
+/// each prune and check at once, keeping what each was asked.
+#[derive(Default)]
+struct Immediate {
+    opened: AtomicUsize,
+    keep_deletes: Mutex<Vec<KeepDelete>>,
+    reads: Mutex<Vec<DataRead>>,
+}
+
+struct Nothing;
+
+#[async_trait]
+impl JobControl for Nothing {
+    async fn stop(&mut self) {}
+}
+
+#[async_trait]
+impl Engine for Immediate {
+    async fn run(&self, _op: OperationId, job: Job) -> Result<RunningJob, EngineError> {
+        let result = match &job {
+            Job::Identify(_) => {
+                self.opened.fetch_add(1, Ordering::SeqCst);
+                EngineResult::Repository { id: nas_id() }
+            }
+            Job::Ls(_) => EngineResult::Snapshots(Vec::new()),
+            Job::Prune(job) => {
+                self.keep_deletes
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(job.keep_delete);
+                EngineResult::Prune(PruneSummary {
+                    repository: nas_id(),
+                    packs_marked: 0,
+                    packs_deleted: 0,
+                    packs_recovered: 0,
+                })
+            }
+            Job::Check(job) => {
+                self.reads
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(job.read);
+                EngineResult::Check(CheckSummary {
+                    read: job.read,
+                    repository: nas_id(),
+                    errors: 0,
+                    warnings: 0,
+                })
+            }
+            _ => {
+                return Err(EngineError::Unavailable {
+                    detail: "these steps open, list, prune and check only".to_owned(),
+                });
+            }
+        };
+        let started = EngineEvent::Started {
+            index_read_at: due_at(),
+            repository: None,
+        };
+        Ok(RunningJob {
+            events: stream::iter([started, EngineEvent::Succeeded(result)]).boxed(),
+            control: Box::new(Nothing),
+        })
+    }
+}
+
+fn the_repository(name: &str) {
+    assert_eq!(name, "nas", "these scenarios have the one repository nas");
+}
+
+fn weekly() -> Schedule {
+    Schedule::new(CronExpression::parse("0 3 * * 0").expect("a cron expression"))
+}
+
+async fn pruned_keeping(agent: &mut Agent, name: &str, keep_delete: KeepDelete) {
+    the_repository(name);
+    let world = &mut agent.scheduled_wait;
+    world.schedules.prune = Some(ScheduledPrune {
+        schedule: weekly(),
+        keep_delete,
+    });
+    world.save().await;
+}
+
+#[given(expr = "the repository {string} is maintained here, pruned on its schedule")]
+async fn pruned_here(agent: &mut Agent, name: String) {
+    pruned_keeping(agent, &name, app::maintenance::default_keep_delete()).await;
+}
+
+#[given(
+    expr = "the repository {string} is maintained here, pruned on its schedule keeping what it marks for {string}"
+)]
+async fn pruned_here_keeping(agent: &mut Agent, name: String, keep: String) {
+    let keep_delete = parse_keep_delete(&keep).expect("the scenario's keep-delete is valid");
+    pruned_keeping(agent, &name, keep_delete).await;
+}
+
+#[given(expr = "the repository {string} is maintained here, its scheduled check reading {string}")]
+async fn checked_here_reading(agent: &mut Agent, name: String, read: String) {
+    the_repository(&name);
+    let world = &mut agent.scheduled_wait;
+    world.schedules.check = Some(ScheduledCheck {
+        schedule: weekly(),
+        read: read.parse().expect("the scenario's read is valid"),
+    });
+    world.save().await;
+}
+
+#[given(expr = "this machine is paired with a hub and holds the lease on the repository {string}")]
+async fn paired_and_leased(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    agent.scheduled_wait.paired(true).await;
+}
+
+#[given(expr = "this machine is paired with a hub and holds no lease on the repository {string}")]
+async fn paired_without_lease(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    agent.scheduled_wait.paired(false).await;
+}
+
+#[given(
+    expr = "the hub holds prunes of the repository {string}, as another machine backs up to it"
+)]
+fn hub_holds(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    agent
+        .scheduled_wait
+        .leases()
+        .heard_holds(Some(vec![nas_id()]));
+}
+
+#[when(expr = "the hub stops holding prunes of the repository {string}")]
+fn hub_stops_holding(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    agent.scheduled_wait.leases().heard_holds(Some(Vec::new()));
+}
+
+#[given(expr = "this machine is backing up to the repository {string}")]
+fn backing_up(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    let world = &mut agent.scheduled_wait;
+    world.backup = Some(world.running.begin(
+        OperationId::from_uuid(Uuid::from_u128(0xbb)),
+        Some(nas_id()),
+    ));
+}
+
+#[when(expr = "this machine's backup to the repository {string} ends")]
+fn backup_ends(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    assert!(
+        agent.scheduled_wait.backup.take().is_some(),
+        "this machine was backing up"
+    );
+}
+
+#[given(expr = "another maintenance run of the repository {string} is going")]
+fn other_run_going(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    let world = &mut agent.scheduled_wait;
+    let place = world
+        .queue
+        .unless_going_as(
+            &nas(),
+            OperationId::from_uuid(Uuid::from_u128(0xcc)),
+            Concurrency::default(),
+        )
+        .expect("the repository has no run going yet");
+    world.other_run = Some(place);
+}
+
+#[when(expr = "the other maintenance run of the repository {string} ends")]
+fn other_run_ends(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    assert!(
+        agent.scheduled_wait.other_run.take().is_some(),
+        "another run was going"
+    );
+}
+
+#[given("this machine's data folder was copied from another computer")]
+fn data_folder_copied(agent: &mut Agent) {
+    agent.scheduled_wait.standing = Standing::Copied;
+}
+
+fn kind_named(kind: &str) -> ScheduledMaintenance {
+    ScheduledMaintenance::parse(kind).unwrap_or_else(|| panic!("no scheduled {kind}"))
+}
+
+#[when(
+    expr = "the scheduled {word} of the repository {string} comes due, its next one due in {int} day(s)"
+)]
+fn comes_due(agent: &mut Agent, kind: String, name: String, days: i64) {
+    the_repository(&name);
+    let kind = kind_named(&kind);
+    let world = &mut agent.scheduled_wait;
+    let due = DueMaintenance {
+        repository: nas(),
+        kind,
+        trigger: Trigger::Schedule,
+        due: world.clock.now(),
+        until: world
+            .clock
+            .now()
+            .checked_add(SignedDuration::from_hours(24 * days))
+            .ok(),
+    };
+    let use_case = world.use_case();
+    let skips = Arc::clone(&world.skips);
+    let restarting = Arc::clone(&world.restarting);
+    world.kind = Some(kind);
+    world.run = Some(tokio::spawn(async move {
+        let operation = scheduled_operation();
+        match use_case
+            .queue_scheduled(operation, &due, skips.as_ref(), || {
+                (!restarting.load(Ordering::SeqCst)).then_some(())
+            })
+            .await
+        {
+            Ok(ScheduledStart::Queued { queued, .. }) => {
+                run_queued(&use_case, operation, *queued).await
+            }
+            Ok(ScheduledStart::Skipped {
+                skipped,
+                unrecorded,
+            }) => Outcome::Skipped(skipped, unrecorded),
+            Err(refused) => Outcome::Refused(refused),
+        }
+    }));
+}
+
+#[when(
+    regex = r"^(\d+) (second|seconds|minute|minutes|day|days) pass(?:es)? on this machine's clock$"
+)]
+async fn time_passes(agent: &mut Agent, count: i64, unit: String) {
+    let by = match unit.trim_end_matches('s') {
+        "second" => SignedDuration::from_secs(count),
+        "minute" => SignedDuration::from_mins(count),
+        _ => SignedDuration::from_hours(24 * count),
+    };
+    agent.scheduled_wait.pass(by).await;
+}
+
+#[then(
+    expr = "the scheduled {word} of the repository {string} waits, with nothing in the operation log"
+)]
+async fn waits(agent: &mut Agent, kind: String, name: String) {
+    the_repository(&name);
+    let world = &agent.scheduled_wait;
+    assert_eq!(world.kind(), kind_named(&kind));
+    assert!(
+        world.outcome.is_none() && world.run.as_ref().is_some_and(|run| !run.is_finished()),
+        "the run ended: {:?}",
+        world.outcome
+    );
+    assert!(
+        world.logged_nothing().await,
+        "the operation log holds the run"
+    );
+    assert_eq!(world.skipped(world.kind()).await, Vec::new());
+}
+
+async fn ran_with(agent: &Agent, trigger: &str) {
+    let world = &agent.scheduled_wait;
+    let operation = world.ran();
+    let record = world
+        .store
+        .get(operation)
+        .await
+        .expect("the log answers")
+        .expect("the run is in the log")
+        .record;
+    assert_eq!(record.status, OperationStatus::Succeeded);
+    let trigger = match trigger {
+        "schedule" => Trigger::Schedule,
+        "manual" => Trigger::Manual,
+        other => panic!("these steps start no run by {other}"),
+    };
+    assert_eq!(record.trigger, trigger);
+    let ran = match world.kind() {
+        ScheduledMaintenance::Prune => world
+            .engine
+            .keep_deletes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len(),
+        ScheduledMaintenance::Check => world
+            .engine
+            .reads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len(),
+    };
+    assert_eq!(ran, 1, "the engine ran the job once");
+}
+
+#[then(
+    expr = "the scheduled {word} of the repository {string} ran, recorded with the trigger {string}"
+)]
+async fn scheduled_ran(agent: &mut Agent, kind: String, name: String, trigger: String) {
+    the_repository(&name);
+    assert_eq!(agent.scheduled_wait.kind(), kind_named(&kind));
+    ran_with(agent, &trigger).await;
+}
+
+#[then(expr = "the repository {string} was opened once")]
+fn opened_once(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    assert_eq!(
+        agent.scheduled_wait.engine.opened.load(Ordering::SeqCst),
+        1,
+        "the repository was opened again while the run waited"
+    );
+}
+
+#[then(expr = "no skipped run of the repository {string} is recorded")]
+async fn no_skip(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    for kind in [ScheduledMaintenance::Check, ScheduledMaintenance::Prune] {
+        assert_eq!(agent.scheduled_wait.skipped(kind).await, Vec::new());
+    }
+}
+
+#[then(expr = "the scheduled {word} of the repository {string} was skipped")]
+fn was_skipped(agent: &mut Agent, kind: String, name: String) {
+    the_repository(&name);
+    let world = &agent.scheduled_wait;
+    assert_eq!(world.kind(), kind_named(&kind));
+    assert!(
+        matches!(world.outcome, Some(Outcome::Skipped(..))),
+        "the run wasn't skipped: {:?}",
+        world.outcome
+    );
+}
+
+#[then(
+    expr = "its skip is recorded, due when it came due, skipped {int} day(s) later, because {string}"
+)]
+async fn skip_recorded(agent: &mut Agent, days: i64, reason: String) {
+    let world = &agent.scheduled_wait;
+    let kind = world.kind();
+    let expected = SkippedRun {
+        run: ScheduledRun::Maintenance {
+            repository: nas(),
+            kind,
+        },
+        due: due_at(),
+        skipped_at: due_at()
+            .checked_add(SignedDuration::from_hours(24 * days))
+            .expect("a time"),
+        reason: SkipReason::parse(&reason).expect("a reason's code"),
+    };
+    assert_eq!(world.skipped(kind).await, vec![expected.clone()]);
+    assert!(
+        matches!(&world.outcome, Some(Outcome::Skipped(skipped, None)) if *skipped == expected),
+        "{:?}",
+        world.outcome
+    );
+}
+
+#[then(expr = "the operation log holds no run of the repository {string}")]
+async fn log_holds_none(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    assert!(agent.scheduled_wait.logged_nothing().await);
+}
+
+#[when(expr = "a person prunes the repository {string}")]
+async fn person_prunes(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    let use_case = agent.scheduled_wait.use_case();
+    let operation = OperationId::from_uuid(Uuid::from_u128(0xdd));
+    let outcome = match use_case
+        .assess(operation, &nas(), MaintenanceKind::Prune)
+        .await
+    {
+        Ok(assessment) => match use_case.queue(assessment).await {
+            Ok(queued) => run_queued(&use_case, operation, queued).await,
+            Err(refused) => Outcome::Refused(refused),
+        },
+        Err(refused) => Outcome::Refused(refused),
+    };
+    assert!(
+        matches!(outcome, Outcome::Ran(_)),
+        "the person's prune ran: {outcome:?}"
+    );
+}
+
+#[then(expr = "the person's prune kept what it marked for the default {int} days")]
+fn person_kept_for(agent: &mut Agent, days: i64) {
+    assert_eq!(
+        agent
+            .scheduled_wait
+            .engine
+            .keep_deletes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .last()
+            .map(|keep| keep.get()),
+        Some(SignedDuration::from_hours(24 * days))
+    );
+}
+
+#[then(expr = "the prune kept what it marked for {int} days")]
+fn kept_for(agent: &mut Agent, days: i64) {
+    assert_eq!(
+        agent
+            .scheduled_wait
+            .engine
+            .keep_deletes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|keep| keep.get())
+            .collect::<Vec<_>>(),
+        vec![SignedDuration::from_hours(24 * days)]
+    );
+}
+
+#[then(
+    expr = "the scheduled prune of the repository {string} was refused, as the data folder was copied"
+)]
+fn refused_copied(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    assert!(
+        matches!(
+            agent.scheduled_wait.outcome,
+            Some(Outcome::Refused(MaintenanceError::DataFolderCopied))
+        ),
+        "{:?}",
+        agent.scheduled_wait.outcome
+    );
+}
+
+#[then(
+    expr = "the scheduled prune of the repository {string} was refused, as this machine holds no lease on it"
+)]
+fn refused_no_lease(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    assert!(
+        matches!(
+            agent.scheduled_wait.outcome,
+            Some(Outcome::Refused(MaintenanceError::NoLease(_)))
+        ),
+        "{:?}",
+        agent.scheduled_wait.outcome
+    );
+}
+
+#[given("the schedule store refuses to keep skipped runs")]
+fn store_refuses_skips(agent: &mut Agent) {
+    agent.scheduled_wait.skips.refuse_skips();
+}
+
+#[then(expr = "the skip of the scheduled {word} couldn't be kept, and the store's refusal is told")]
+async fn skip_unkept(agent: &mut Agent, kind: String) {
+    let world = &agent.scheduled_wait;
+    assert_eq!(world.kind(), kind_named(&kind));
+    assert!(
+        matches!(
+            &world.outcome,
+            Some(Outcome::Skipped(_, Some(StoreError::Unavailable { .. })))
+        ),
+        "{:?}",
+        world.outcome
+    );
+    assert_eq!(world.skipped(world.kind()).await, Vec::new());
+}
+
+#[when("the daemon comes to wait to restart")]
+fn daemon_restarts(agent: &mut Agent) {
+    agent
+        .scheduled_wait
+        .restarting
+        .store(true, Ordering::SeqCst);
+}
+
+#[then(
+    expr = "the scheduled {word} of the repository {string} didn't take its place, as the daemon waits to restart"
+)]
+async fn not_admitted(agent: &mut Agent, kind: String, name: String) {
+    the_repository(&name);
+    let world = &agent.scheduled_wait;
+    assert_eq!(world.kind(), kind_named(&kind));
+    assert!(
+        matches!(
+            world.outcome,
+            Some(Outcome::Refused(MaintenanceError::RestartPending))
+        ),
+        "{:?}",
+        world.outcome
+    );
+    assert!(
+        world.logged_nothing().await,
+        "the operation log holds the run"
+    );
+}

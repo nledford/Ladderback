@@ -860,6 +860,7 @@ async fn state_over(
         machine: standing,
         leases: leases.clone(),
         running: Arc::new(app::running::RunningBackups::new()),
+        schedules: Arc::clone(&schedules),
     });
     // `~/ladderback-restore`. With no home folder, or one that isn't
     // UTF-8, there is none: a restore to a new folder then needs

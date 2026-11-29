@@ -251,6 +251,38 @@ pub enum Queued {
     Waiting(WaitingMaintenance),
 }
 
+/// A maintenance run a repository's own schedule started (decision 184):
+/// which, how, when it was due, and when the run after it is due, which
+/// bounds how long it waits while it is held.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DueMaintenance {
+    pub repository: RepositoryAlias,
+    pub kind: ScheduledMaintenance,
+    pub trigger: Trigger,
+    /// When the run was due: its occurrence, which a skip records.
+    pub due: Timestamp,
+    /// The next occurrence, when a held run is skipped; `None` when the
+    /// schedule has none, and the run waits as long as it is held.
+    pub until: Option<Timestamp>,
+}
+
+/// How a scheduled run's wait for its place ended
+/// ([`RunMaintenance::queue_scheduled`]): it has its place, kept with what
+/// admitted its last try, or its next occurrence came first and it was
+/// skipped. The place is boxed, as it is much larger than a skip.
+pub enum ScheduledStart<G> {
+    Queued {
+        queued: Box<Queued>,
+        admitted: G,
+    },
+    /// Skipped: `unrecorded` is why the skip couldn't be kept, if it
+    /// couldn't; the run is skipped all the same.
+    Skipped {
+        skipped: SkippedRun,
+        unrecorded: Option<StoreError>,
+    },
+}
+
 /// A run whose turn came as it took its place.
 pub struct TurnNow {
     pub(super) assessment: MaintenanceAssessment,

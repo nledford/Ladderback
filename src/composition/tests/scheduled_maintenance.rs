@@ -5,6 +5,7 @@
 
 use app::fakes::{InMemoryIdentity, InMemoryLeaseCache};
 use app::ports::Identity as _;
+use domain::execution::skipped::{ScheduledRun, SkipReason};
 use domain::fleet::{HubAddress, HubPin, PublicKey, TokenTls};
 use domain::planning::{DataRead, ScheduledCheck, ScheduledMaintenance};
 use platform::SystemClock;
@@ -67,6 +68,43 @@ impl Engine for EchoesItsRead {
     }
 }
 
+/// The demo repository's scheduled check, due now, its next one due at
+/// `until`.
+fn due_check(until: Option<domain::Timestamp>) -> app::maintenance::DueMaintenance {
+    app::maintenance::DueMaintenance {
+        repository: demo(),
+        kind: ScheduledMaintenance::Check,
+        trigger: Trigger::Schedule,
+        // To the millisecond, as the store keeps it.
+        due: domain::Timestamp::from_millisecond(domain::Timestamp::now().as_millisecond())
+            .expect("now is a time"),
+        until,
+    }
+}
+
+/// The one line the daemon's log has saying the demo repository's
+/// scheduled check was skipped, once the task that skipped it has said so.
+async fn the_line_saying_the_scheduled_check_was_skipped() -> String {
+    let said = async {
+        loop {
+            let lines: Vec<String> = captured_log::infos()
+                .into_iter()
+                .filter(|line| {
+                    line.starts_with("the scheduled check of repository demo was skipped")
+                })
+                .collect();
+            match lines.as_slice() {
+                [] => tokio::time::sleep(std::time::Duration::from_millis(10)).await,
+                [line] => return line.clone(),
+                _ => panic!("one line says the check was skipped: {lines:?}"),
+            }
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), said)
+        .await
+        .expect("the log says the scheduled check was skipped")
+}
+
 /// The one line the daemon's log has saying the demo repository's
 /// scheduled check didn't start, once the task that refused it has said
 /// so.
@@ -101,9 +139,7 @@ async fn a_scheduled_check_is_recorded_as_the_schedules_and_reads_the_configured
     let log = Arc::clone(&runner.store);
     let mut heard = listen(&mut runner, EchoesItsRead, log).await;
 
-    runner
-        .start_scheduled_maintenance(&demo(), ScheduledMaintenance::Check, Trigger::Schedule)
-        .await;
+    runner.start_scheduled_maintenance(due_check(None)).await;
 
     let UiEvent::OperationSucceeded { operation, .. } = next_end(&mut heard).await else {
         panic!("the scheduled check failed");
@@ -122,10 +158,11 @@ async fn a_scheduled_check_is_recorded_as_the_schedules_and_reads_the_configured
 }
 
 /// A check the schedule starts while a person's check of the repository
-/// runs is skipped, not waited for, and the daemon's log says why, naming
-/// the repository and the run it was refused for, and no secret.
+/// runs waits for it; one whose next check comes first is skipped, the skip
+/// recorded in the schedule store, and the daemon's log says why, naming
+/// the repository, and no secret.
 #[tokio::test]
-async fn a_scheduled_check_refused_while_another_check_runs_says_why_in_the_log() {
+async fn a_scheduled_check_another_check_outlasts_is_recorded_as_skipped() {
     captured_log::capture();
     let (mut runner, _entered, _gate, _scratch) = runner_at_a_gate().await;
     with_a_scheduled_check(&runner, DataRead::All).await;
@@ -137,14 +174,29 @@ async fn a_scheduled_check_refused_while_another_check_runs_says_why_in_the_log(
         .expect("the person's check starts")
         .operation;
 
-    runner
-        .start_scheduled_maintenance(&demo(), ScheduledMaintenance::Check, Trigger::Schedule)
-        .await;
+    // Its next check is due already, so it waits no longer than its first
+    // look, and is skipped then.
+    let due = due_check(Some(domain::Timestamp::now()));
+    runner.start_scheduled_maintenance(due.clone()).await;
 
-    let line = the_line_saying_the_scheduled_check_didnt_start().await;
-    assert!(line.contains("Busy"), "{line}");
-    assert!(line.contains(&running), "{line}");
+    let line = the_line_saying_the_scheduled_check_was_skipped().await;
+    assert!(line.contains("run-going"), "{line}");
     assert!(!line.contains("demo-password"), "{line}");
+    let skipped = runner
+        .schedules
+        .skipped_runs(&ScheduledRun::Maintenance {
+            repository: demo(),
+            kind: ScheduledMaintenance::Check,
+        })
+        .await
+        .expect("the schedule store answers");
+    assert_eq!(
+        skipped
+            .iter()
+            .map(|skip| (skip.due, skip.reason))
+            .collect::<Vec<_>>(),
+        [(due.due, SkipReason::RunGoing)]
+    );
     runner
         .cancel(running, http_adapter::Canceller::Session)
         .await
@@ -178,9 +230,7 @@ async fn a_scheduled_check_refused_for_want_of_a_lease_says_why_in_the_log() {
     let log = Arc::clone(&runner.store);
     let _heard = listen(&mut runner, Completes, log).await;
 
-    runner
-        .start_scheduled_maintenance(&demo(), ScheduledMaintenance::Check, Trigger::Schedule)
-        .await;
+    runner.start_scheduled_maintenance(due_check(None)).await;
 
     let line = the_line_saying_the_scheduled_check_didnt_start().await;
     assert!(line.contains("NoLease"), "{line}");
