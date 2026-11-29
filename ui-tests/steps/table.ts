@@ -146,11 +146,15 @@ Then(
 
 // The frame is a focusable region, so the arrow keys scroll it (Option and
 // the arrow in WebKit on macOS: `scrollKey`); its end is the right in a
-// left-to-right page and the left in a right-to-left one, where
-// `scrollLeft` counts down from 0. Each press waits for its scroll to end,
-// as a reader's next press does: WebKit animates a key's scroll, and a press
-// during the animation cuts it short (12 presses without a wait moved the
-// gallery's frame 187 px of its 838; with 100 ms between them, all of it).
+// left-to-right page and the left in a right-to-left one. Each press waits
+// for its scroll to end, as a reader's next press does: WebKit animates a
+// key's scroll, and a press during the animation cuts it short (12 presses
+// without a wait moved the gallery's frame 187 px of its 838; with 100 ms
+// between them, all of it). The end is where the table's far edge meets the
+// frame's, measured in the boxes' own fractions of a pixel: Chromium counts
+// `scrollWidth` up to a whole pixel and a right-to-left `scrollLeft` down
+// to one, so at the end of a table 889.6 px wide the two leave a pixel
+// between them (#1788).
 async function scrollSettles(frame: Locator): Promise<void> {
   await frame.evaluate(async (el) => {
     let last = el.scrollLeft;
@@ -169,7 +173,17 @@ When(
     const frame = journey(this.page).byRole("region", { name: namePattern(name) });
     const press = scrollKey(this.page, key);
     await expect(frame).toBeFocused();
-    const atEnd = () => frame.evaluate((el) => el.scrollWidth - el.clientWidth - Math.abs(el.scrollLeft) < 1);
+    const atEnd = () =>
+      frame.evaluate((el) => {
+        const content = el.querySelector("table")?.getBoundingClientRect();
+        if (content === undefined) return false;
+        const room = el.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        const pad = Number.parseFloat(style.paddingInlineEnd);
+        return style.direction === "rtl"
+          ? room.left + el.clientLeft + pad - content.left < 1
+          : content.right - (room.left + el.clientLeft + el.clientWidth - pad) < 1;
+      });
     const scrolls = await frame.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
     assert.ok(scrolls, `the region "${name}" has nothing to scroll`);
     for (let presses = 0; presses < MAX_SCROLL_PRESSES && !(await atEnd()); presses += 1) {

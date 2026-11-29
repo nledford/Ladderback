@@ -46,8 +46,8 @@ use crate::components::{
 };
 use crate::dashboard::{
     CardFacts, CardStatus, Fleet, NextRun, Own, OwnStory, attention_link, attention_words,
-    card_facts, connection_line, instant, own_machine, progress_reading, reads_again, summary,
-    version_words,
+    card_facts, connection_line, instant, own_machine, progress_reading, progress_words,
+    reads_again, summary, version_words,
 };
 use crate::live::reply;
 use crate::operations_page::{StartBackup, badge_of};
@@ -623,6 +623,16 @@ fn card(
     let progress = Signal::derive(move || {
         machine.with(|machine| machine.as_ref()?.progress.as_ref().map(progress_reading))
     });
+    // The plan a backup backs up, which the bar says in place of its step,
+    // so the card says it runs once, in its badge (#1791).
+    let doing = {
+        let localizer = Arc::clone(localizer);
+        Signal::derive(move || {
+            machine
+                .with(|machine| machine.as_ref().and_then(progress_words))
+                .map(|words| text_with(&localizer, words.id, &words.args))
+        })
+    };
     let progress_label = text_with(
         localizer,
         msg::UI_DASHBOARD_PROGRESS,
@@ -665,6 +675,7 @@ fn card(
             facts=fact_list
             progress_label=progress_label
             progress=progress
+            doing=doing
             zone=viewer
             menu=menu
         />

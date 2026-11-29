@@ -246,7 +246,7 @@ The badge's own pairs, for the tones that tell no result: Loading (dark blue on 
 
 ## Layout
 
-One column, `main` with 1rem padding, as wide as Settings' Page width chooses in this browser: Narrow, the default, centers it at up to 60rem; Full width lets it use the window's width, while each paragraph and form in it stays at up to 70 characters (`70ch`), a readable line however wide the screen. The width is Tailwind utilities on `main`, the header and the footer (`page_width.rs`), never a `style.css` rule.
+One column, `main` with 1rem padding, its inline padding a fortieth of the window where that is less (`min(1rem, 2.5vw)`, as the header's and the footer's), as wide as Settings' Page width chooses in this browser: Narrow, the default, centers it at up to 60rem; Full width lets it use the window's width, while each paragraph and form in it stays at up to 70 characters (`70ch`), a readable line however wide the screen. The width is Tailwind utilities on `main`, the header and the footer (`page_width.rs`), never a `style.css` rule.
 
 A Ledger Gray band behind the site header spans the window, and the header's content stands in the page's frame, 1rem from its inline edges as `main`'s content is, so the brand starts where each page's heading does (decision 141): the brand on its own line, then the navigation, with Sign out at the end of the line while signed in; on a narrow screen it wraps under the navigation and ends its line. The footer, with the running version, closes every page that shows the navigation, at the window's foot on a short page (decision 142).
 
@@ -458,12 +458,13 @@ A flat list of rows indented by level (capped so deep folders fit 320 px), each 
 
 - **Use:** a summary of one thing that stands on its own, under The Summary Card Rule: the shared `Card`, an article named by its title, a link to the thing's own page where it has one; then its status, a status badge and, after it, the attention mark; then its body; then its actions, if any (decision 189).
 - **Actions:** a row of controls at the card's foot and its inline end, wrapping onto more lines where the card is narrow; a disclosure menu always last, since its panel grows toward the start.
-- **Style:** the page's color inside a 1 px Field Edge with the small corner, 1rem of padding inside its edge, no shadow; no tone and no size.
+- **Style:** the page's color inside a 1 px Field Edge with the small corner, no shadow; no tone and no size. Its padding is 1rem, or a fortieth of the window where that is less, so at 320 px with 200 % text its words keep their room. Its groups stand 1rem apart, farther than the parts within a group.
 - **Layout:** a grid of columns at least 18rem wide (`CARDS`, each item `CARD_ITEM`): one column at 320 px with 200 % text, several side by side on a wide page. Each card fills its row's height, and its title, status, body and actions stand on rows the grid shares, so badges line up across a row.
 
 ### Machine Cards
 
-- **Use:** one machine at a glance on a hub's dashboard, under The Summary Card Rule (decisions 175 and 189), drawn in the shared card: its hostname as the heading and the link to its page, "This hub" under the hub's own in words, outside the link, then its status badge, whether it is online, its progress while it runs, and its last backup, next run and plans as terms and values.
+- **Use:** one machine at a glance on a hub's dashboard, under The Summary Card Rule (decisions 175 and 189), drawn in the shared card: its hostname as the heading and the link to its page, "This hub" under the hub's own in words, outside the link, then its status badge, whether it is online, its progress while it runs, and its last backup, next run and plans as a ledger of terms and values: each term beside its value, every value starting at one inline position, or above it where the card is narrow.
+- **Progress:** while the machine backs up the one plan that runs, its bar says so in its own words, "Backing up ⁨photos⁩", so the card says "Running" once, in its badge; otherwise the bar says its step.
 - **Needs attention:** the line under the status badge, a Flag Amber Warning icon, then "Needs attention:" in bold and why, in the text's color.
 - **Controls:** the hostname's link, the card's first stop for Tab; then the card's actions, at its foot and its inline end: a Back up menu "Back up ⁨hostname⁩" on the hub's own, its one action.
 - **Order:** cards keep their order as their machines change.

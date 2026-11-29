@@ -280,7 +280,11 @@ const SNAPSHOTS: Record<string, string> = {
 - progressbar "Demo progress in the Success tone": Backing up… 60%
 - progressbar "Demo progress in the Warning tone": Backing up… 60%
 - progressbar "Demo progress in the Error tone": Backing up… 60%
-- progressbar "Demo progress in the Inherit tone": Backing up… 60%`,
+- progressbar "Demo progress in the Inherit tone": Backing up… 60%
+- progressbar "Backing up the demo documents": Backing up the demo documents 60%
+- progressbar "Backing up the demo photos":
+  - text: Backing up the demo photos
+  - time: Last report at ⁨11/9/26, 10:01:00 AM⁩`,
   Toast: `- heading "Toast" [level=2]
 - paragraph:
   - button "Save the demo settings"
@@ -642,7 +646,8 @@ const SNAPSHOTS: Record<string, string> = {
   // badge first after the heading: the hub's own, "This hub" outside its
   // link, its Back up menu closed and last; one that needs attention, which
   // says why after its badge, and whose version is noted as older than the
-  // hub's; and one that runs an operation, with no version yet. The note is
+  // hub's; and one that backs up a plan, its bar named by the plan, with no
+  // version yet. The note is
   // words, not a role: it reads with its version.
   "Machine card": `- heading "Machine card" [level=2]
 - list:
@@ -694,17 +699,18 @@ const SNAPSHOTS: Record<string, string> = {
           - /url: /machines/demo-desktop
       - paragraph: Running
       - paragraph: Online now.
-      - progressbar "Progress of the operation running on ⁨demo-desktop⁩": Backing up… 25%
+      - progressbar "Backing up ⁨photos⁩": Backing up ⁨photos⁩ 25%
       - term: Last good backup
       - definition: None yet
       - term: Next run
       - definition: None planned
       - term: Plans
-      - definition: Not reported yet
+      - definition: "1"
       - term: Version
       - definition: Not reported yet`,
-  // Two cards in a list: one of words alone, and one whose title is a link
-  // and whose controls follow its words, a disclosure menu last, closed.
+  // Three cards in a list: one of words alone; one whose title is a link and
+  // whose controls follow its words, a disclosure menu last, closed; and one
+  // at level 2, as the dashboard's cards are.
   // Each is an article named by its heading, its status badge first after
   // it, then the attention mark where the card has one.
   Card: `- heading "Card" [level=2]
@@ -713,7 +719,7 @@ const SNAPSHOTS: Record<string, string> = {
     - article "Demo summary":
       - heading "Demo summary" [level=3]
       - paragraph: Succeeded
-      - paragraph: Its words say how one thing stands, at a glance.
+      - paragraph: How one thing stands, at a glance.
   - listitem:
     - article "Demo summary with controls":
       - heading "Demo summary with controls" [level=3]:
@@ -725,7 +731,12 @@ const SNAPSHOTS: Record<string, string> = {
         - text: ⁨Its demo check failed.⁩
       - paragraph: Its controls follow its words, each named by what it acts on.
       - button "Act on the demo summary with controls"
-      - button "More for the demo summary with controls"`,
+      - button "More for the demo summary with controls"
+  - listitem:
+    - article "Demo summary at level 2":
+      - heading "Demo summary at level 2" [level=2]
+      - paragraph: Succeeded with warnings
+      - paragraph: Its title stands at level 2, as on a dashboard.`,
   // Closed, a disclosure menu is its button alone: its panel is hidden, from
   // a screen reader too, until the button shows it.
   "Disclosure menu": `- heading "Disclosure menu" [level=2]

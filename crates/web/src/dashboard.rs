@@ -251,6 +251,42 @@ pub(crate) fn progress_reading(progress: &MachineProgressDto) -> Progress {
     }
 }
 
+/// What a running machine's progress bar says it does in place of its
+/// step's words, and is named by (#1791): backing up the plan that runs,
+/// while its step is backing up, its plans name one plan whose last run is
+/// running, and the run the bar measures started when that plan's run did,
+/// to the second. None otherwise, as when its plans haven't said yet, name
+/// several, or still name a run that has ended while the next one backs
+/// up (a machine's plans are read once a minute), so the bar says its step.
+pub(crate) fn progress_words(machine: &HubMachineDto) -> Option<Words> {
+    let progress = machine.progress.as_ref()?;
+    if progress.step != Some(api::OperationStep::BackingUp) {
+        return None;
+    }
+    let second = |at: &str| Some(at.parse::<jiff::Timestamp>().ok()?.as_second());
+    let started = machine
+        .operations
+        .iter()
+        .find(|operation| operation.operation == progress.operation)?
+        .started_at
+        .as_deref()
+        .and_then(second)?;
+    let mut running = machine.plans.as_ref()?.plans.iter().filter(|plan| {
+        plan.last_run
+            .as_ref()
+            .is_some_and(|run| run.status == "running")
+    });
+    let plan = running.next()?;
+    if running.next().is_some() {
+        return None;
+    }
+    let run = plan.last_run.as_ref()?;
+    (second(&run.at)? == started).then(|| Words {
+        id: msg::UI_MACHINE_CARD_BACKING_UP,
+        args: vec![("plan", MsgArg::Text(plan.plan.clone()))],
+    })
+}
+
 /// How many machines read otherwise in `now` than in `held`: each that
 /// came, went or changed counts once.
 pub(crate) fn changes_since(held: &[HubMachineDto], now: &[HubMachineDto]) -> usize {

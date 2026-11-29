@@ -29,8 +29,9 @@ const LAPTOP_RUN: &str = "2026-11-08T18:00:00Z";
 /// hostname a link to the machine's page. The hub's own, marked "This hub",
 /// its Back up menu ending its actions; one whose last run failed, which
 /// needs attention, tells its last good backup beside that run, and whose
-/// version is older than the hub's, noted quietly; and one that runs an
-/// operation, its progress bar at 25 percent, before it gave a version.
+/// version is older than the hub's, noted quietly; and one that backs up
+/// its plan "photos", its progress bar at 25 percent saying so in its
+/// step's place (#1791), before it gave a version.
 #[component]
 pub(super) fn MachineCardDemo(localizer: Arc<Localizer>) -> impl IntoView {
     let t = |id| text(&localizer, id);
@@ -122,11 +123,7 @@ pub(super) fn MachineCardDemo(localizer: Arc<Localizer>) -> impl IntoView {
             t(msg::UI_DASHBOARD_NOT_PLANNED),
             None,
         ),
-        fact(
-            msg::UI_MACHINE_CARD_PLANS,
-            t(msg::UI_MACHINE_CARD_PLANS_UNREPORTED),
-            None,
-        ),
+        fact(msg::UI_MACHINE_CARD_PLANS, count(1), None),
         fact(
             msg::UI_MACHINE_CARD_VERSION,
             t(msg::UI_MACHINE_CARD_VERSION_UNREPORTED),
@@ -141,6 +138,11 @@ pub(super) fn MachineCardDemo(localizer: Arc<Localizer>) -> impl IntoView {
     let failed = text_with(
         &localizer,
         msg::UI_MACHINE_CARD_FAILED,
+        &[("plan", MsgArg::Text("photos".to_owned()))],
+    );
+    let backing_up = text_with(
+        &localizer,
+        msg::UI_MACHINE_CARD_BACKING_UP,
         &[("plan", MsgArg::Text("photos".to_owned()))],
     );
     let start = |plan: &str| {
@@ -232,6 +234,7 @@ pub(super) fn MachineCardDemo(localizer: Arc<Localizer>) -> impl IntoView {
                         facts=Signal::stored(desktop_facts)
                         progress_label=desktop_label
                         progress=Signal::stored(Some(running))
+                        doing=Signal::stored(Some(backing_up))
                     />
                 </li>
             </ul>

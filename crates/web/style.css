@@ -157,14 +157,14 @@ a {
 
 /* A Ledger Gray band (`py-3 bg-surface`, in `main.rs`) spans the window. The
    header's content stands in the page's frame (`.site-header`, whose width
-   class is the frame's own, `page_width.rs`, as `<main>`'s is), 1rem from the
-   frame's inline edges as `<main>`'s content is, so the product's name
+   class is the frame's own, `page_width.rs`, as `<main>`'s is), as far from
+   the frame's inline edges as `<main>`'s content is, so the product's name
    starts where each page's heading does. In the frame, the navigation bar
    (`components/navigation_bar.rs`), then the available update's banner on a
    line of its own. The running version is the footer's
    (`components/footer.rs`). */
 .site-header {
-  padding-inline: 1rem;
+  padding-inline: min(1rem, 2.5vw);
 }
 
 /* The navigation bar: one line where it fits (decision 152), the brand at
@@ -448,9 +448,15 @@ a {
 
 /* The frame's width is the Tailwind utilities `page_width.rs` gives `<main>`
    and the header's content, which Settings' Page width chooses: a width
-   here, unlayered, would beat them. */
+   here, unlayered, would beat them. Its inline padding is 1rem, or a
+   fortieth of the window where that is less, as a table's cells and a
+   card's padding follow the window's width (DESIGN.md, Layout): at 320 px
+   with 200 % text, a fixed 1rem took 64 px of the line, so a status
+   badge's icon and its word no longer fit on one line in Linux's wider
+   fonts (#1788). */
 main {
-  padding: 1rem;
+  padding-block: 1rem;
+  padding-inline: min(1rem, 2.5vw);
 }
 
 main:focus {

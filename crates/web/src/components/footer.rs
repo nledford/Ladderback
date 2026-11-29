@@ -17,7 +17,8 @@ use crate::routes::text_with;
 /// Placed as `<main>`'s next sibling, never inside it or inside a section,
 /// it is the page's `contentinfo` landmark. Its content stands in `<main>`'s
 /// frame, `width`'s own classes ([`PageWidth::main_class`]), and its version
-/// 1rem in from it, where the page's text starts. It is quiet: the version in
+/// as far in from it as `<main>`'s content, 1rem or a fortieth of the window
+/// where that is less, where the page's text starts. It is quiet: the version in
 /// Slate Note under a 1px Slate Note rule across the window, no fill, no
 /// shadow. In the column the app lays out (`main.rs`), its top margin takes
 /// the room a short page leaves, so it stands at the window's foot.
@@ -42,7 +43,7 @@ pub fn Footer(
             view! {
                 <footer class="mbs-auto border-bs border-bs-muted text-muted">
                     <div class=move || width.get().main_class()>
-                        <p class="m-0 px-4 py-3">{words}</p>
+                        <p class="m-0 px-[min(1rem,2.5vw)] py-3">{words}</p>
                     </div>
                 </footer>
             }

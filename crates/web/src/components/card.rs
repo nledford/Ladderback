@@ -27,9 +27,12 @@ pub struct CardStatus {
 }
 
 /// The card's frame: the page's color showing through, a 1px edge in Field
-/// Edge with the small corner, and no shadow (the Flat Ledger Rule); one
-/// inner padding. Its parts stand on four rows, the title's, the status's,
-/// the body's and the actions', which in a list of cards are the list's own
+/// Edge with the small corner, and no shadow (the Flat Ledger Rule). Its
+/// padding follows the window's width as a table's does (DESIGN.md,
+/// Layout): 1rem, or a fortieth of the window where that is less, so at
+/// 320 px with 200 % text its words keep the room they need (#1788). Its
+/// parts stand on four rows, the title's, the status's, the body's and the
+/// actions', which in a list of cards are the list's own
 /// (`grid-template-rows: subgrid`), so each part starts at one height on
 /// every card of a row whatever the parts above it hold. Its rows have no
 /// gap: each part's own margin sets it off from the one before, so a row a
@@ -37,7 +40,8 @@ pub struct CardStatus {
 /// card, whatever a part's longest word: a part wraps inside it instead
 /// (1.4.10).
 pub(crate) const FRAME: &str = "grid grid-cols-[minmax(0,1fr)] grid-rows-subgrid row-span-4 gap-y-0 \
-     [min-inline-size:0] m-0 p-4 border border-solid border-field-edge rounded-(--radius-small)";
+     [min-inline-size:0] m-0 p-[min(1rem,2.5vw)] border border-solid border-field-edge \
+     rounded-(--radius-small)";
 
 /// The title's row: the heading.
 const TITLE: &str = "row-start-1 m-0";
@@ -46,20 +50,24 @@ const TITLE: &str = "row-start-1 m-0";
 /// it stay in their places.
 const STATUS_ROW: &str = "row-start-2";
 
-/// The status: its badge, then the attention mark under it.
+/// The status: its badge, then the attention mark under it, close under
+/// the title, since the title and the status are one group (#1787).
 const STATUS: &str = "flex flex-col items-start gap-2 mbs-2";
 
-/// The body's row: the caller's parts, in a column at one gap.
-const BODY: &str = "row-start-3 flex flex-col gap-2 mbs-2 [min-inline-size:0]";
+/// The body's row: the caller's parts, each a group of the card, in a
+/// column set farther apart than the parts within a group (#1787), and as
+/// far from the status above them.
+const BODY: &str = "row-start-3 flex flex-col gap-4 mbs-4 [min-inline-size:0]";
 
 /// The actions' row, at the card's foot, drawn empty on a card without
 /// actions.
 const ACTIONS_ROW: &str = "row-start-4";
 
 /// The actions: their controls at the inline end, wrapping onto more lines
-/// where the card is narrow (1.4.10).
+/// where the card is narrow (1.4.10), a group of their own, as far from the
+/// body as its groups are from each other.
 const ACTIONS: &str =
-    "flex flex-wrap items-center justify-end gap-x-4 gap-y-2 mbs-2 [&:not(:has(*))]:hidden";
+    "flex flex-wrap items-center justify-end gap-x-4 gap-y-2 mbs-4 [&:not(:has(*))]:hidden";
 
 /// The classes of the list cards stand in: a grid of columns at least 18rem
 /// wide, or the page's whole width where it is narrower, which wraps by its
@@ -96,9 +104,11 @@ fn attention_mark(localizer: &Localizer, reason: String) -> impl IntoView + use<
             Run::Placeable(reason) => reason.to_owned().into_any(),
         })
         .collect_view();
+    // The icon at the small size, so a narrow card leaves "Needs attention:"
+    // the room to stand whole beside it (#1788).
     view! {
         <p class="flex items-start gap-2 m-0">
-            <Icon glyph=LucideGlyph::TriangleAlert tone=Tone::Warning size=Size::Medium />
+            <Icon glyph=LucideGlyph::TriangleAlert tone=Tone::Warning size=Size::Small />
             <span>{lead}</span>
         </p>
     }
