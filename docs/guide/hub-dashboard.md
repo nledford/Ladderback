@@ -46,4 +46,4 @@ When the hub doesn't answer the page, the Dashboard says **The hub didn't answer
 
 ## Known limits
 
-- **A paired machine's card says Last backup: None yet while its plan runs again** ([#1693](https://github.com/nledford/Ladderback/issues/1693)): the hub knows only each plan's latest run, which hasn't ended then.
+- **A machine still on 0.6.0 says Last backup: None yet while its plan runs again** ([#1693](https://github.com/nledford/Ladderback/issues/1693)): 0.6.0 doesn't tell its hub when a plan last backed up, so the hub knows only the plan's latest run, which hasn't ended then. Upgrade the machine to 0.7.0 and its card keeps its last backup.
