@@ -8,7 +8,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use domain::execution::conditions::UnmetCondition;
 use domain::execution::next_run::NextRun;
 use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedRun};
 use domain::planning::{AgentConfig, Maintenance, NoNextRun, Schedule, ScheduledMaintenance};
@@ -248,7 +247,7 @@ impl Scheduler {
                     self.runs.start_scheduled_maintenance(due).await;
                 }
                 PowerCheck::Unmet(unmet) => {
-                    self.record_skipped(&due, unmet).await;
+                    self.record_skipped(&due).await;
                     self.runs.report(ScheduleReport::MaintenanceSkipped {
                         repository: repository.clone(),
                         kind: *kind,
@@ -308,14 +307,10 @@ impl Scheduler {
         next.ok()
     }
 
-    /// Records `due` as skipped now, as `unmet` kept it from starting
-    /// (decision 184, point 6).
-    async fn record_skipped(&self, due: &DueMaintenance, unmet: UnmetCondition) {
-        let reason = match unmet {
-            UnmetCondition::OnBattery => SkipReason::OnBattery,
-            // A power check never answers it: location rules are a plan's.
-            UnmetCondition::NoLocationRuleHolds => return,
-        };
+    /// Records `due` as skipped now, as the machine runs on battery and its
+    /// schedule asks for AC power (decision 184, point 6): the one
+    /// condition a power check holds a run to.
+    async fn record_skipped(&self, due: &DueMaintenance) {
         let skipped = SkippedRun {
             run: ScheduledRun::Maintenance {
                 repository: due.repository.clone(),
@@ -323,7 +318,7 @@ impl Scheduler {
             },
             due: due.due,
             skipped_at: self.clock.now(),
-            reason,
+            reason: SkipReason::OnBattery,
         };
         if let Err(error) = self.schedules.record_skipped(&skipped).await {
             self.runs.report(ScheduleReport::Store(error));

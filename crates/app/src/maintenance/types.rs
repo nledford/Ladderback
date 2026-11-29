@@ -271,8 +271,16 @@ pub struct DueMaintenance {
 /// admitted its last try, or its next occurrence came first and it was
 /// skipped. The place is boxed, as it is much larger than a skip.
 pub enum ScheduledStart<G> {
-    Queued { queued: Box<Queued>, admitted: G },
-    Skipped(SkippedRun),
+    Queued {
+        queued: Box<Queued>,
+        admitted: G,
+    },
+    /// Skipped: `unrecorded` is why the skip couldn't be kept, if it
+    /// couldn't; the run is skipped all the same.
+    Skipped {
+        skipped: SkippedRun,
+        unrecorded: Option<StoreError>,
+    },
 }
 
 /// A run whose turn came as it took its place.

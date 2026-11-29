@@ -8,7 +8,7 @@
 //! maintenance queue, and the skips through the schedule store.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use app::fakes::{
@@ -23,7 +23,7 @@ use app::maintenance::{
 use app::ports::{
     CheckSummary, Clock as _, ConfigStore as _, Engine, EngineError, EngineEvent, EngineResult,
     Identity as _, Job, JobControl, OperationStore as _, PruneSummary, RunningJob,
-    ScheduleStore as _,
+    ScheduleStore as _, StoreError,
 };
 use app::queue::{MaintenanceQueue, Place};
 use app::running::{BackupRunning, RunningBackups};
@@ -72,7 +72,8 @@ fn this_machine() -> domain::AgentId {
 #[derive(Debug)]
 enum Outcome {
     Ran(OperationId),
-    Skipped(SkippedRun),
+    /// Skipped, and why the store couldn't keep the skip, if it couldn't.
+    Skipped(SkippedRun, Option<StoreError>),
     Refused(MaintenanceError),
 }
 
@@ -95,6 +96,8 @@ pub struct ScheduledWaitWorld {
     kind: Option<ScheduledMaintenance>,
     run: Option<JoinHandle<Outcome>>,
     outcome: Option<Outcome>,
+    /// Whether the daemon waits to restart, so no run is admitted.
+    restarting: Arc<AtomicBool>,
 }
 
 impl Default for ScheduledWaitWorld {
@@ -110,6 +113,7 @@ impl Default for ScheduledWaitWorld {
             leases: None,
             standing: Standing::Same,
             running: Arc::new(RunningBackups::new()),
+            restarting: Arc::new(AtomicBool::new(false)),
             backup: None,
             queue: Arc::new(MaintenanceQueue::new()),
             other_run: None,
@@ -519,17 +523,23 @@ fn comes_due(agent: &mut Agent, kind: String, name: String, days: i64) {
     };
     let use_case = world.use_case();
     let skips = Arc::clone(&world.skips);
+    let restarting = Arc::clone(&world.restarting);
     world.kind = Some(kind);
     world.run = Some(tokio::spawn(async move {
         let operation = scheduled_operation();
         match use_case
-            .queue_scheduled(operation, &due, skips.as_ref(), || Some(()))
+            .queue_scheduled(operation, &due, skips.as_ref(), || {
+                (!restarting.load(Ordering::SeqCst)).then_some(())
+            })
             .await
         {
             Ok(ScheduledStart::Queued { queued, .. }) => {
                 run_queued(&use_case, operation, *queued).await
             }
-            Ok(ScheduledStart::Skipped(skipped)) => Outcome::Skipped(skipped),
+            Ok(ScheduledStart::Skipped {
+                skipped,
+                unrecorded,
+            }) => Outcome::Skipped(skipped, unrecorded),
             Err(refused) => Outcome::Refused(refused),
         }
     }));
@@ -633,7 +643,7 @@ fn was_skipped(agent: &mut Agent, kind: String, name: String) {
     let world = &agent.scheduled_wait;
     assert_eq!(world.kind(), kind_named(&kind));
     assert!(
-        matches!(world.outcome, Some(Outcome::Skipped(_))),
+        matches!(world.outcome, Some(Outcome::Skipped(..))),
         "the run wasn't skipped: {:?}",
         world.outcome
     );
@@ -658,7 +668,7 @@ async fn skip_recorded(agent: &mut Agent, days: i64, reason: String) {
     };
     assert_eq!(world.skipped(kind).await, vec![expected.clone()]);
     assert!(
-        matches!(&world.outcome, Some(Outcome::Skipped(skipped)) if *skipped == expected),
+        matches!(&world.outcome, Some(Outcome::Skipped(skipped, None)) if *skipped == expected),
         "{:?}",
         world.outcome
     );
@@ -749,5 +759,54 @@ fn refused_no_lease(agent: &mut Agent, name: String) {
         ),
         "{:?}",
         agent.scheduled_wait.outcome
+    );
+}
+
+#[given("the schedule store refuses to keep skipped runs")]
+fn store_refuses_skips(agent: &mut Agent) {
+    agent.scheduled_wait.skips.refuse_skips();
+}
+
+#[then(expr = "the skip of the scheduled {word} couldn't be kept, and the store's refusal is told")]
+async fn skip_unkept(agent: &mut Agent, kind: String) {
+    let world = &agent.scheduled_wait;
+    assert_eq!(world.kind(), kind_named(&kind));
+    assert!(
+        matches!(
+            &world.outcome,
+            Some(Outcome::Skipped(_, Some(StoreError::Unavailable { .. })))
+        ),
+        "{:?}",
+        world.outcome
+    );
+    assert_eq!(world.skipped(world.kind()).await, Vec::new());
+}
+
+#[when("the daemon comes to wait to restart")]
+fn daemon_restarts(agent: &mut Agent) {
+    agent
+        .scheduled_wait
+        .restarting
+        .store(true, Ordering::SeqCst);
+}
+
+#[then(
+    expr = "the scheduled {word} of the repository {string} didn't take its place, as the daemon waits to restart"
+)]
+async fn not_admitted(agent: &mut Agent, kind: String, name: String) {
+    the_repository(&name);
+    let world = &agent.scheduled_wait;
+    assert_eq!(world.kind(), kind_named(&kind));
+    assert!(
+        matches!(
+            world.outcome,
+            Some(Outcome::Refused(MaintenanceError::RestartPending))
+        ),
+        "{:?}",
+        world.outcome
+    );
+    assert!(
+        world.logged_nothing().await,
+        "the operation log holds the run"
     );
 }

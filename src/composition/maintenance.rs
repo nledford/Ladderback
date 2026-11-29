@@ -228,8 +228,18 @@ pub(super) fn start_scheduled(runner: &PlanRunner, due: DueMaintenance) {
                 drop(admitted);
                 Ok(*queued)
             }
-            // The use case logged the skip, and the store kept it.
-            Ok(ScheduledStart::Skipped(_)) => return,
+            // The use case logged the skip.
+            Ok(ScheduledStart::Skipped { unrecorded, .. }) => {
+                if let Some(error) = unrecorded {
+                    log::warn!(
+                        "the skip of the scheduled {} of repository {} couldn't be recorded: \
+                         {error}",
+                        kind.as_str(),
+                        alias.as_str()
+                    );
+                }
+                return;
+            }
             Err(MaintenanceError::RestartPending) => {
                 log::info!(
                     "the scheduled {} of repository {} didn't start: the daemon waits to restart",

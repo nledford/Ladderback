@@ -24,8 +24,8 @@ impl RunMaintenance {
     /// runs, which ends the wait with [`MaintenanceError::RestartPending`].
     /// Any other refusal ends it with that refusal, as a person's run would
     /// meet it. A run its next occurrence finds still held is skipped, and
-    /// the skip recorded in `skips`: a skip the store refuses is logged,
-    /// and the run is skipped all the same.
+    /// the skip recorded in `skips`: a skip the store refuses is told back
+    /// with the store's error, and the run is skipped all the same.
     pub async fn queue_scheduled<G: Send>(
         &self,
         op: OperationId,
@@ -68,9 +68,11 @@ impl RunMaintenance {
                     .await;
                 let now = self.clock.now();
                 if skipped_at(now, due.until) {
-                    return Ok(ScheduledStart::Skipped(
-                        Self::skip(due, now, reason, skips).await,
-                    ));
+                    let (skipped, unrecorded) = Self::skip(due, now, reason, skips).await;
+                    return Ok(ScheduledStart::Skipped {
+                        skipped,
+                        unrecorded,
+                    });
                 }
                 // A skip names what held the run at its last look.
                 match self.holding(alias, waits, repository.as_ref()).await {
@@ -109,13 +111,15 @@ impl RunMaintenance {
         hub_holds || self.running.backing_up_to(repository)
     }
 
-    /// Records `due` as skipped at `now` for `reason`, and logs it.
+    /// Records `due` as skipped at `now` for `reason`, and logs it. The
+    /// skip is told back with why the store couldn't keep it, if it
+    /// couldn't.
     async fn skip(
         due: &DueMaintenance,
         now: Timestamp,
         reason: SkipReason,
         skips: &dyn ScheduleStore,
-    ) -> SkippedRun {
+    ) -> (SkippedRun, Option<StoreError>) {
         let skipped = SkippedRun {
             run: ScheduledRun::Maintenance {
                 repository: due.repository.clone(),
@@ -125,19 +129,13 @@ impl RunMaintenance {
             skipped_at: now,
             reason,
         };
-        if let Err(error) = skips.record_skipped(&skipped).await {
-            log::warn!(
-                "the skip of the scheduled {} of repository {} couldn't be recorded: {error}",
-                due.kind.as_str(),
-                due.repository.as_str()
-            );
-        }
+        let unrecorded = skips.record_skipped(&skipped).await.err();
         log::info!(
             "the scheduled {} of repository {} was skipped: {}; its next one is due",
             due.kind.as_str(),
             due.repository.as_str(),
             reason.code()
         );
-        skipped
+        (skipped, unrecorded)
     }
 }

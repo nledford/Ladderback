@@ -22,11 +22,19 @@ pub struct InMemoryScheduleStore {
     maintenance: Mutex<BTreeMap<(RepositoryAlias, ScheduledMaintenance), Timestamp>>,
     /// Each scheduled thing's skipped runs, the newest first.
     skipped: Mutex<BTreeMap<ScheduledRun, Vec<SkippedRun>>>,
+    /// Whether it refuses to keep a skipped run, as a locked database does.
+    refusing_skips: std::sync::atomic::AtomicBool,
 }
 
 impl InMemoryScheduleStore {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// From now on, refuses to keep a skipped run.
+    pub fn refuse_skips(&self) {
+        self.refusing_skips
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     // Each call changes one entry whole, so a panic elsewhere can't leave
@@ -155,6 +163,14 @@ impl ScheduleStore for InMemoryScheduleStore {
     }
 
     async fn record_skipped(&self, skipped: &SkippedRun) -> Result<(), StoreError> {
+        if self
+            .refusing_skips
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(StoreError::Unavailable {
+                detail: "the database is locked".to_owned(),
+            });
+        }
         let mut all = self.skipped.lock().unwrap_or_else(PoisonError::into_inner);
         let kept = all.entry(skipped.run.clone()).or_default();
         let skipped = SkippedRun {
