@@ -45,6 +45,7 @@ code_messages!(ERRORS, error_message, ErrorCode {
     Superseded => msg::ERROR_SUPERSEDED,
     PlanRemoved => msg::ERROR_PLAN_REMOVED,
     PlanMoved => msg::ERROR_PLAN_MOVED,
+    OwedRunMissed => msg::ERROR_OWED_RUN_MISSED,
     ConfigUnusable => msg::ERROR_CONFIG_UNUSABLE,
     HostNotAllowed => msg::ERROR_HOST_NOT_ALLOWED,
     OriginNotAllowed => msg::ERROR_ORIGIN_NOT_ALLOWED,

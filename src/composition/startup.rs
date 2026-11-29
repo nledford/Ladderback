@@ -50,8 +50,8 @@ use super::plan_runner::PlanRunner;
 use super::repositories::RepositoryService;
 use super::{
     CancelRegistry, Daemon, EventEngine, OperationLog, Refused, SignInDecided, downloads, dry_runs,
-    exposed_args, inline_secret_warnings, log_secret_warning, never_matching_glob_warnings, plain,
-    plans, profiles, proposals, restores, runs, text,
+    exposed_args, inline_secret_warnings, log_secret_warning, never_matching_glob_warnings,
+    new_operation, plain, plans, profiles, proposals, restores, runs, text,
 };
 use app::ports::config_unusable;
 
@@ -704,12 +704,14 @@ async fn state_over(
     .await;
     // Nothing has run yet, so an operation the log still shows as running was
     // left by a process that stopped. It ends as failed now, which also lets
-    // go of the repository a running maintenance operation held (I7). A log
-    // that cannot be changed is a refusal: serving over it would keep that
-    // repository held for good. Queued operations stay queued (decision 73).
+    // go of the repository a running maintenance operation held (I7), and
+    // the run each backup the schedule started is owed is queued in the
+    // same write (decision 183). A log that cannot be changed is a refusal:
+    // serving over it would keep that repository held for good. Queued
+    // operations stay queued (decision 73).
     let recovered = RecoverOperations::new(Arc::clone(&store))
         .with_events(Arc::clone(&bus))
-        .recover(SystemClock.now())
+        .recover(SystemClock.now(), &new_operation)
         .await
         .map_err(|error| recovery_refused(&log.database, &error))?;
     let ended = recovered.ended.len();

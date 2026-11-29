@@ -8,13 +8,13 @@ mod support;
 use std::assert_matches;
 
 use app::ports::{OperationDetail, OperationRecord, OperationStore, Start, StoreError};
-use domain::execution::{FailureReason, OperationKind, OperationStatus};
+use domain::execution::{FailureReason, OperationKind, OperationStatus, Trigger};
 use support::*;
 
 /// How many running operations recovery ended, or why it couldn't.
 async fn ended(store: &store::SqliteStore) -> Result<usize, StoreError> {
     store
-        .recover(&FailureReason::DaemonStopped)
+        .recover(&FailureReason::DaemonStopped, &owing())
         .await
         .map(|recovered| recovered.ended.len())
 }
@@ -49,7 +49,7 @@ async fn an_operation_a_closed_store_left_running_is_ended_and_a_queued_one_hand
     let recovered = within(
         30,
         "recovery",
-        second.recover(&FailureReason::DaemonStopped),
+        second.recover(&FailureReason::DaemonStopped, &owing()),
     )
     .await
     .expect("recovery works");
@@ -58,10 +58,28 @@ async fn an_operation_a_closed_store_left_running_is_ended_and_a_queued_one_hand
         vec![running.id()],
         "the running operation is ended"
     );
+    // The scheduled backup the stop cut off is owed one run, queued behind
+    // the one that was waiting (decision 183).
+    let [queued, owed] = recovered.queued.as_slice() else {
+        panic!("the queued one and the owed run: {:?}", recovered.queued);
+    };
     assert_eq!(
-        recovered.queued,
-        vec![OperationRecord::of(&waiting, None)],
+        queued,
+        &OperationRecord::of(&waiting, None),
         "the queued one is handed back as it was queued"
+    );
+    assert_eq!(
+        (
+            owed.trigger.clone(),
+            owed.status.clone(),
+            owed.target.clone()
+        ),
+        (
+            Trigger::Owed,
+            OperationStatus::Queued,
+            running.target().clone()
+        ),
+        "the cut-off scheduled backup is owed a run of its plan"
     );
     assert_eq!(recovered.unreadable_ended, Vec::new());
     assert_eq!(recovered.unreadable_queued, Vec::new());
@@ -80,11 +98,14 @@ async fn an_operation_a_closed_store_left_running_is_ended_and_a_queued_one_hand
         "the running operation is still failed when the file is opened again"
     );
     let again = third
-        .recover(&FailureReason::DaemonStopped)
+        .recover(&FailureReason::DaemonStopped, &owing())
         .await
         .expect("recovery works");
     assert_eq!(again.ended, Vec::new(), "nothing is left to end");
-    assert_eq!(again.queued, vec![OperationRecord::of(&waiting, None)]);
+    assert_eq!(
+        again.queued, recovered.queued,
+        "the owed run is queued once, not again"
+    );
     third.close().await;
 }
 
@@ -106,7 +127,7 @@ async fn queued_operations_come_back_oldest_first_and_an_unreadable_one_is_repor
     let before = stored_row(&mut raw, 0x21).await;
 
     let recovered = store
-        .recover(&FailureReason::DaemonStopped)
+        .recover(&FailureReason::DaemonStopped, &owing())
         .await
         .expect("an unreadable queued row doesn't refuse the start");
     assert_eq!(
@@ -146,7 +167,7 @@ async fn ended_operations_come_back_oldest_first_and_an_unreadable_one_is_ended_
         .expect("the row is changed");
 
     let recovered = store
-        .recover(&FailureReason::DaemonStopped)
+        .recover(&FailureReason::DaemonStopped, &owing())
         .await
         .expect("an unreadable running row doesn't refuse the start");
     assert_eq!(
@@ -316,6 +337,88 @@ async fn a_failure_part_way_through_leaves_every_row_as_it_was() {
             "operation {n:#x} reads as it did"
         );
     }
+}
+
+/// Decision 183: recovery queues the run a scheduled backup it ends is
+/// owed, at the start's time under the ID the start makes, and keeps it
+/// across opens; a backup a person started is owed nothing.
+#[tokio::test]
+async fn recovery_queues_the_run_a_scheduled_backup_it_ends_is_owed() {
+    let scratch = Scratch::new();
+    let store = scratch.open().await;
+    let scheduled = started(queued_backup(0x10));
+    let asked = started(queued(
+        0x11,
+        OperationKind::Backup,
+        domain::execution::Trigger::Manual,
+        backup_target("demo-docs"),
+    ));
+    save(&store, &scheduled, None).await;
+    save(&store, &asked, None).await;
+    let start = app::ports::Owing {
+        at: at(60),
+        id: &|| id(0x20),
+    };
+
+    let recovered = store
+        .recover(&FailureReason::DaemonStopped, &start)
+        .await
+        .expect("recovery works");
+
+    let owed = domain::execution::Operation::queue(
+        id(0x20),
+        OperationKind::Backup,
+        domain::execution::Trigger::Owed,
+        scheduled.target().clone(),
+        at(60),
+    );
+    assert_eq!(recovered.ended, vec![id(0x10), id(0x11)]);
+    assert_eq!(recovered.owed, vec![id(0x10)]);
+    assert_eq!(recovered.queued, vec![OperationRecord::of(&owed, None)]);
+    store.close().await;
+    let again = scratch.open().await;
+    assert_eq!(
+        again.get(id(0x20)).await,
+        Ok(Some(detail_of(&owed, None))),
+        "the owed run is in the log across opens"
+    );
+    again.close().await;
+}
+
+/// Decision 183: the owed run is written in the transaction that ends the
+/// backup, so a write of it the log refuses ends nothing.
+#[tokio::test]
+async fn an_owed_run_the_log_refuses_leaves_the_backup_running() {
+    let scratch = Scratch::new();
+    let store = scratch.open().await;
+    let mut raw = scratch.raw().await;
+    save(&store, &started(queued_backup(0x10)), None).await;
+    let before = stored_row(&mut raw, 0x10).await;
+    sqlx::query(
+        "CREATE TRIGGER refuse_owed BEFORE INSERT ON operations
+         BEGIN SELECT RAISE(ABORT, 'boom'); END",
+    )
+    .execute(&mut raw)
+    .await
+    .expect("the fault is set up");
+
+    let outcome = store
+        .recover(
+            &FailureReason::DaemonStopped,
+            &app::ports::Owing {
+                at: at(60),
+                id: &|| id(0x20),
+            },
+        )
+        .await;
+
+    assert_matches!(outcome, Err(StoreError::Unavailable { .. }));
+    assert_eq!(
+        stored_row(&mut raw, 0x10).await,
+        before,
+        "the backup is still running, for the next start to end"
+    );
+    assert_eq!(store.get(id(0x20)).await, Ok(None));
 }
 
 #[tokio::test]

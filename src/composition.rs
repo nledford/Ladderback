@@ -21,7 +21,7 @@ use domain::execution::logged_entry::RestoredTo;
 use app::ports::SecretResolver;
 use app::ports::{
     AdminPasswordError, Clock, Engine, EngineError, EngineEvent, EngineResult, EventBus, Job,
-    NormalizeSources, OperationRecord, RunningJob,
+    NormalizeSources, OperationRecord, Owing, RunningJob,
 };
 use app::progress::LiveProgress;
 use app::secrets::{Cause, ResolveError};
@@ -247,15 +247,21 @@ impl OperationLog {
     }
 
     /// Ends each operation still running as failed with `daemon-shut-down`
-    /// at this moment, once the calls in flight have ended, and closes the
-    /// log, however long that takes: the daemon's orderly stop, which calls
-    /// it once its workers have stopped and bounds it as one of its steps
-    /// (`shutdown`, decision 92). Nothing is announced. Ends it couldn't
-    /// write, said in the log, are the next start's, as after a crash.
+    /// at this moment, queueing the run each backup the schedule started is
+    /// owed in the same write (decision 183), once the calls in flight have
+    /// ended, and closes the log, however long that takes: the daemon's
+    /// orderly stop, which calls it once its workers have stopped and bounds
+    /// it as one of its steps (`shutdown`, decision 92). Nothing is
+    /// announced. Ends it couldn't write, said in the log, are the next
+    /// start's, as after a crash.
     pub(crate) async fn close_at_orderly_stop(&self) {
+        let owing = Owing {
+            at: SystemClock.now(),
+            id: &new_operation,
+        };
         let ended = self
             .store
-            .close_ending_running(&FailureReason::DaemonShutDown, SystemClock.now())
+            .close_ending_running(&FailureReason::DaemonShutDown, &owing)
             .await;
         match ended {
             Ok(0) => {}
@@ -760,6 +766,7 @@ fn failure_refusal(reason: FailureReason) -> FailureRefusal {
         F::Superseded => unavailable(ErrorCode::Superseded, Vec::new(), None),
         F::PlanRemoved => unavailable(ErrorCode::PlanRemoved, Vec::new(), None),
         F::PlanMoved => unavailable(ErrorCode::PlanMoved, Vec::new(), None),
+        F::OwedRunMissed => unavailable(ErrorCode::OwedRunMissed, Vec::new(), None),
         F::ConfigUnusable => unavailable(ErrorCode::ConfigUnusable, Vec::new(), None),
         F::KeyFilesNotLeftOut => unavailable(ErrorCode::KeyFilesNotLeftOut, Vec::new(), None),
         F::NoLocationUsable => unavailable(ErrorCode::NoLocationUsable, Vec::new(), None),

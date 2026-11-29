@@ -101,7 +101,7 @@ impl RetrySchedule {
     /// fail and decide (decision 76).
     pub fn retried(trigger: &Trigger) -> bool {
         match trigger {
-            Trigger::Schedule | Trigger::CatchUp | Trigger::Retry => true,
+            Trigger::Schedule | Trigger::CatchUp | Trigger::Retry | Trigger::Owed => true,
             Trigger::Manual | Trigger::Hub { .. } | Trigger::Mcp | Trigger::ApiToken { .. } => {
                 false
             }
@@ -154,6 +154,13 @@ mod tests {
         for trigger in [Trigger::Manual, hub, Trigger::Mcp, token] {
             assert!(!RetrySchedule::retried(&trigger), "{trigger:?}");
         }
+    }
+
+    /// An owed run is the schedule's: its failure is retried as the
+    /// scheduled run's would have been (decision 183).
+    #[test]
+    fn an_owed_run_is_retried_as_a_scheduled_run_is() {
+        assert!(RetrySchedule::retried(&Trigger::Owed));
     }
 
     #[test]

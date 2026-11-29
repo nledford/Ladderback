@@ -388,13 +388,16 @@ impl Scheduler {
                     NextRun::after(schedule, self.zone_of(schedule), now, self.random.draw())
                 }
                 None => match kept.remove(plan) {
-                    Some(at) => NextRun::resume(
-                        schedule,
-                        self.zone_of(schedule),
-                        at,
-                        now,
-                        self.random.draw(),
-                    ),
+                    Some(at) => {
+                        self.tell_missed(plan, schedule, at, now).await;
+                        NextRun::resume(
+                            schedule,
+                            self.zone_of(schedule),
+                            at,
+                            now,
+                            self.random.draw(),
+                        )
+                    }
                     None => {
                         NextRun::after(schedule, self.zone_of(schedule), now, self.random.draw())
                     }
@@ -467,13 +470,15 @@ impl Scheduler {
     }
 
     /// After a wake: what becomes of each planned run is `NextRun::resume`'s
-    /// answer, and a catch-up it decides on waits for the network.
+    /// answer, a catch-up it decides on waits for the network, and one it
+    /// doesn't make up for is announced missed (#415).
     async fn resume_all(&self, planned: &mut BTreeMap<PlanId, Planned>) {
         let now = self.clock.now();
         for (plan, held) in planned.iter_mut() {
             let Some(next) = held.next.clone() else {
                 continue;
             };
+            self.tell_missed(plan, &held.schedule, next.at, now).await;
             let resumed = NextRun::resume(
                 &held.schedule,
                 self.zone_of(&held.schedule),
@@ -485,6 +490,27 @@ impl Scheduler {
                 .as_ref()
                 .is_ok_and(|run| run.trigger == Trigger::CatchUp);
             held.next = self.keep(plan, resumed).await;
+        }
+    }
+
+    /// Announces `backup.missed` for `plan`'s run planned for `planned`,
+    /// found passed at `now` as the agent starts or wakes, when `schedule`
+    /// doesn't make up for it (#415). The retries of a series that ended at
+    /// it announce nothing more, so it is told once.
+    async fn tell_missed(
+        &self,
+        plan: &PlanId,
+        schedule: &Schedule,
+        planned: Timestamp,
+        now: Timestamp,
+    ) {
+        if NextRun::missed(schedule, planned, now) {
+            self.events
+                .publish(UiEvent::BackupMissed {
+                    plan: plan.as_str().to_owned(),
+                    at: planned.to_string(),
+                })
+                .await;
         }
     }
 

@@ -193,6 +193,7 @@ impl OperationsState {
             | UiEvent::MachinePlans { .. }
             | UiEvent::MachineProgress { .. }
             | UiEvent::BackupRetrying { .. }
+            | UiEvent::BackupMissed { .. }
             | UiEvent::OperationCanceled { .. }
             | UiEvent::ProposalChanged { .. } => {}
         }
@@ -543,7 +544,8 @@ fn operation_of(event: &UiEvent) -> Option<&str> {
         | UiEvent::MachineReported { .. }
         | UiEvent::MachinePlans { .. }
         | UiEvent::MachineProgress { .. }
-        | UiEvent::ProposalChanged { .. } => None,
+        | UiEvent::ProposalChanged { .. }
+        | UiEvent::BackupMissed { .. } => None,
     }
 }
 

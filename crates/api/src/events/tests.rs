@@ -145,6 +145,24 @@ fn the_fields_of_each_event_carry_their_own_names() {
             "at": "2026-11-09T10:20:00Z",
         })
     );
+    // `backup.missed` (#415, decision 183): the plan and when its run was
+    // to run, and no operation, as none ran.
+    let missed = UiEvent::BackupMissed {
+        plan: "home".into(),
+        at: "2026-11-09T03:00:00Z".into(),
+    };
+    assert_eq!(
+        to_value(&missed).unwrap(),
+        serde_json::json!({
+            "type": "backup-missed",
+            "plan": "home",
+            "at": "2026-11-09T03:00:00Z",
+        })
+    );
+    assert_eq!(
+        serde_json::from_value::<UiEvent>(to_value(&missed).unwrap()).unwrap(),
+        missed
+    );
 }
 
 /// Every event about one of the hub's machines is `machine-` and names it
