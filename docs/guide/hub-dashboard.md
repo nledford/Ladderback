@@ -2,15 +2,16 @@
 
 The hub's **Dashboard** is its start page: **Ladderback** at the top of every page leads there, and so does the link **See the machines on the dashboard** on its **Machines** tab. Notices, such as sign-in being off, come first. Then a sentence says how many machines there are and links each one that needs attention, and a card shows each machine: the hub's own first, marked **This hub**, then each approved machine in the order you approved them. [The hub](hub.md) says how to set one up and pair machines with it.
 
-![The hub's Dashboard with three machines, none of which needs attention: demo-hub, marked This hub, then demo-laptop and demo-server. Each card says the machine is online now and its latest run succeeded, and shows its last good backup, its next run, its 2 plans and its version, 0.7.0. The hub's own card has a button to back it up.](hub-dashboard.png)
+![The hub's Dashboard with three machines, none of which needs attention: demo-hub, marked This hub, then demo-laptop and demo-server. Each card's title links to the machine's page, says the machine is online now and its latest run succeeded, and shows its last good backup, its next run, its 2 plans and its version. The hub's own card ends with a menu to back it up.](hub-dashboard.png)
 
 ## A machine's card
 
-A card is headed by the machine's hostname, and shows:
+A card is headed by the machine's hostname, which leads to the machine's page, and shows:
 
-- **Needs attention** and why, first, when the machine is offline more than 5 minutes past a planned run, a plan's last run failed, or a planned run is more than 5 minutes past and hasn't run.
+- How its latest run came out, or **Running**, first.
+- **Needs attention** and why, next, when the machine is offline more than 5 minutes past a planned run, a plan's last run failed, or a planned run is more than 5 minutes past and hasn't run.
 - **Online now**, or **Last connected** and when.
-- How its latest run came out, or **Running** and the progress of the operation it runs.
+- The progress of the operation it runs, while it runs one.
 - **Last good backup**: when its last successful backup ended, or **None yet** before any plan has backed up. While a plan waits to run or runs again, the card goes on showing the last backup that succeeded, once the machine runs 0.7.0 or later.
 - **Last run** and when, too, when the latest run failed or was canceled, so a failure never hides when the machine last backed up.
 - **Next run**, or **Was due** and when, once that run is past and hasn't happened.
@@ -29,7 +30,7 @@ A running machine holds one connection to its hub and sends something on it at l
 
 ## A machine's page
 
-**Open** and the machine's name leads to the machine's page, which shows:
+The machine's name, the card's heading, leads to the machine's page, which shows:
 
 - **Plans of** the machine, as it last reported them: how and when each last ran, and when it runs next.
 - **Latest operations of** the machine, newest first: when each started and ended, its result, and a failure's error code. A machine keeps its reports while it can't reach the hub and sends them in order once it can. When the hub let go of a machine's oldest reports to stay within its limit, the page says so.

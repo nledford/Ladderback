@@ -638,17 +638,22 @@ const SNAPSHOTS: Record<string, string> = {
   Footer: `- heading "Footer" [level=2]
 - paragraph: Version ⁨0.4.0⁩
 - paragraph: Version ⁨0.4.0+4444444.dirty⁩`,
-  // Three cards in a list: the hub's own, its Back up menu closed; one that
-  // needs attention, which says why first, and whose version is noted as
-  // older than the hub's; and one that runs an operation, with no version
-  // yet. The note is words, not a role: it reads with its version.
+  // Three cards in a list, each headed by its hostname's link and its status
+  // badge first after the heading: the hub's own, "This hub" outside its
+  // link, its Back up menu closed and last; one that needs attention, which
+  // says why after its badge, and whose version is noted as older than the
+  // hub's; and one that runs an operation, with no version yet. The note is
+  // words, not a role: it reads with its version.
   "Machine card": `- heading "Machine card" [level=2]
 - list:
   - listitem:
     - article "demo-hub This hub":
-      - heading "demo-hub This hub" [level=3]
-      - paragraph: Online now.
+      - heading "demo-hub This hub" [level=3]:
+        - link "demo-hub":
+          - /url: /machines/demo-hub
+        - text: This hub
       - paragraph: Succeeded
+      - paragraph: Online now.
       - term: Last good backup
       - definition:
         - time: 11/9/26, 9:00:00 AM
@@ -660,16 +665,16 @@ const SNAPSHOTS: Record<string, string> = {
       - term: Version
       - definition: 0.6.0
       - button "Back up ⁨demo-hub⁩"
-      - link "Open ⁨demo-hub⁩":
-        - /url: /machines/demo-hub
   - listitem:
     - article "demo-laptop":
-      - heading "demo-laptop" [level=3]
+      - heading "demo-laptop" [level=3]:
+        - link "demo-laptop":
+          - /url: /machines/demo-laptop
+      - paragraph: Failed
       - paragraph:
         - strong: "Needs attention:"
         - text: ⁨The last run of ⁨photos⁩ failed.⁩
       - paragraph: Last connected ⁨11/8/26, 6:30:00 PM⁩.
-      - paragraph: Failed
       - term: Last good backup
       - definition:
         - time: 11/5/26, 6:00:00 PM
@@ -682,13 +687,13 @@ const SNAPSHOTS: Record<string, string> = {
       - definition: "3"
       - term: Version
       - definition: ⁨0.5.2⁩ Older than the hub.
-      - link "Open ⁨demo-laptop⁩":
-        - /url: /machines/demo-laptop
   - listitem:
     - article "demo-desktop":
-      - heading "demo-desktop" [level=3]
-      - paragraph: Online now.
+      - heading "demo-desktop" [level=3]:
+        - link "demo-desktop":
+          - /url: /machines/demo-desktop
       - paragraph: Running
+      - paragraph: Online now.
       - progressbar "Progress of the operation running on ⁨demo-desktop⁩": Backing up… 25%
       - term: Last good backup
       - definition: None yet
@@ -697,24 +702,30 @@ const SNAPSHOTS: Record<string, string> = {
       - term: Plans
       - definition: Not reported yet
       - term: Version
-      - definition: Not reported yet
-      - link "Open ⁨demo-desktop⁩":
-        - /url: /machines/demo-desktop`,
-  // Two cards in a list: one of words alone, and one whose controls follow
-  // its words. Each is an article named by its heading.
+      - definition: Not reported yet`,
+  // Two cards in a list: one of words alone, and one whose title is a link
+  // and whose controls follow its words, a disclosure menu last, closed.
+  // Each is an article named by its heading, its status badge first after
+  // it, then the attention mark where the card has one.
   Card: `- heading "Card" [level=2]
 - list:
   - listitem:
     - article "Demo summary":
       - heading "Demo summary" [level=3]
+      - paragraph: Succeeded
       - paragraph: Its words say how one thing stands, at a glance.
   - listitem:
     - article "Demo summary with controls":
-      - heading "Demo summary with controls" [level=3]
+      - heading "Demo summary with controls" [level=3]:
+        - link "Demo summary with controls":
+          - /url: /
+      - paragraph: Failed
+      - paragraph:
+        - strong: "Needs attention:"
+        - text: ⁨Its demo check failed.⁩
       - paragraph: Its controls follow its words, each named by what it acts on.
       - button "Act on the demo summary with controls"
-      - link "Open the demo summary with controls":
-        - /url: /`,
+      - button "More for the demo summary with controls"`,
   // Closed, a disclosure menu is its button alone: its panel is hidden, from
   // a screen reader too, until the button shows it.
   "Disclosure menu": `- heading "Disclosure menu" [level=2]

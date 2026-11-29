@@ -9,10 +9,10 @@ use leptos::prelude::*;
 use super::DemoHeading;
 use crate::backend::Progress as Reading;
 use crate::components::button::{Appearance, Content};
-use crate::components::card::CARDS;
-use crate::components::link::rules::{Destination, LinkPlacement, Matching};
+use crate::components::card::{CARD_ITEM, CARDS};
+use crate::components::link::rules::{Destination, Matching};
 use crate::components::status_badge::rules::BadgeState;
-use crate::components::{Button, CardFact, DisclosureMenu, Link, MachineCard, TitleLevel};
+use crate::components::{Button, CardFact, DisclosureMenu, MachineCard, TitleLevel};
 use crate::dashboard_page::shown_instant;
 use crate::routes::text_with;
 use crate::text;
@@ -25,11 +25,12 @@ const LAPTOP_BACKUP: &str = "2026-11-05T18:00:00Z";
 const LAPTOP_RUN: &str = "2026-11-08T18:00:00Z";
 
 /// The machine card's demo (`#machine-card-demo`): three cards in the list
-/// the dashboard lays them out in. The hub's own, marked "This hub", with
-/// its Back up menu; one whose last run failed, which needs attention,
-/// tells its last good backup beside that run, and whose version is older
-/// than the hub's, noted quietly; and one that runs an operation, its
-/// progress bar at 25 percent, before it gave a version.
+/// the dashboard lays them out in, as the dashboard draws them, each
+/// hostname a link to the machine's page. The hub's own, marked "This hub",
+/// its Back up menu ending its actions; one whose last run failed, which
+/// needs attention, tells its last good backup beside that run, and whose
+/// version is older than the hub's, noted quietly; and one that runs an
+/// operation, its progress bar at 25 percent, before it gave a version.
 #[component]
 pub(super) fn MachineCardDemo(localizer: Arc<Localizer>) -> impl IntoView {
     let t = |id| text(&localizer, id);
@@ -66,19 +67,8 @@ pub(super) fn MachineCardDemo(localizer: Arc<Localizer>) -> impl IntoView {
             &[("hostname", MsgArg::Text(hostname.to_owned()))],
         )
     };
-    let open = |hostname: &str| {
-        let words = named(msg::UI_MACHINE_CARD_OPEN, hostname);
-        let localizer = Arc::clone(&localizer);
-        Destination::route(&format!("/machines/{hostname}"), Matching::Exact).map(move |to| {
-            view! {
-                <Link to=to localizer=localizer placement=LinkPlacement::Alone>
-                    {words}
-                </Link>
-            }
-        })
-    };
-    let (open_hub, open_laptop, open_desktop) =
-        (open("demo-hub"), open("demo-laptop"), open("demo-desktop"));
+    let page =
+        |hostname: &str| Destination::route(&format!("/machines/{hostname}"), Matching::Exact);
     let (heading, back_up) = (
         t(msg::UI_GALLERY_MACHINE_CARD_HEADING),
         named(msg::UI_MACHINE_CARD_BACK_UP, "demo-hub"),
@@ -177,6 +167,17 @@ pub(super) fn MachineCardDemo(localizer: Arc<Localizer>) -> impl IntoView {
     };
     let none = Signal::stored(None::<String>);
     let no_progress = Signal::stored(None::<Reading>);
+    let menu = ViewFnOnce::from(move || {
+        view! {
+            <DisclosureMenu
+                label=back_up
+                panel_id="machine-card-demo-menu".to_owned()
+                current=false
+            >
+                <ul>{rows}</ul>
+            </DisclosureMenu>
+        }
+    });
     let (hub_localizer, laptop_localizer, desktop_localizer) = (
         Arc::clone(&localizer),
         Arc::clone(&localizer),
@@ -186,61 +187,52 @@ pub(super) fn MachineCardDemo(localizer: Arc<Localizer>) -> impl IntoView {
         <section id="machine-card-demo">
             <DemoHeading text=heading />
             <ul class=CARDS role="list">
-                <li class="m-0">
+                <li class=CARD_ITEM>
                     <MachineCard
                         localizer=hub_localizer
                         hostname="demo-hub".to_owned()
                         heading_id="machine-card-demo-hub".to_owned()
                         level=TitleLevel::Three
                         this_hub=true
+                        to=page("demo-hub")
                         connection=Signal::stored(online.clone())
                         attention=none
                         status=Signal::stored((BadgeState::Succeeded, succeeded))
                         facts=Signal::stored(hub_facts)
                         progress_label=hub_label
                         progress=no_progress
-                    >
-                        <DisclosureMenu
-                            label=back_up
-                            panel_id="machine-card-demo-menu".to_owned()
-                            current=false
-                        >
-                            <ul>{rows}</ul>
-                        </DisclosureMenu>
-                        {open_hub}
-                    </MachineCard>
+                        menu=Some(menu)
+                    />
                 </li>
-                <li class="m-0">
+                <li class=CARD_ITEM>
                     <MachineCard
                         localizer=laptop_localizer
                         hostname="demo-laptop".to_owned()
                         heading_id="machine-card-demo-laptop".to_owned()
                         level=TitleLevel::Three
+                        to=page("demo-laptop")
                         connection=Signal::stored(laptop_seen)
                         attention=Signal::stored(Some(failed))
                         status=Signal::stored((BadgeState::Failed, failed_badge))
                         facts=Signal::stored(laptop_facts)
                         progress_label=laptop_label
                         progress=no_progress
-                    >
-                        {open_laptop}
-                    </MachineCard>
+                    />
                 </li>
-                <li class="m-0">
+                <li class=CARD_ITEM>
                     <MachineCard
                         localizer=desktop_localizer
                         hostname="demo-desktop".to_owned()
                         heading_id="machine-card-demo-desktop".to_owned()
                         level=TitleLevel::Three
+                        to=page("demo-desktop")
                         connection=Signal::stored(online)
                         attention=none
                         status=Signal::stored((BadgeState::Running, running_badge))
                         facts=Signal::stored(desktop_facts)
                         progress_label=desktop_label
                         progress=Signal::stored(Some(running))
-                    >
-                        {open_desktop}
-                    </MachineCard>
+                    />
                 </li>
             </ul>
         </section>

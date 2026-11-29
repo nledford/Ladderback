@@ -6,15 +6,20 @@ use l10n::{Localizer, msg};
 use leptos::prelude::*;
 
 use super::DemoHeading;
-use crate::components::button::Content;
-use crate::components::card::CARDS;
-use crate::components::link::rules::{Destination, LinkPlacement, Matching};
-use crate::components::{Button, Card, Link, TitleLevel};
+use crate::components::button::{Appearance, Content};
+use crate::components::card::{CARD_ITEM, CARDS};
+use crate::components::link::rules::{Destination, Matching};
+use crate::components::status_badge::rules::BadgeState;
+use crate::components::{Button, Card, CardStatus, DisclosureMenu, TitleLevel};
 use crate::text;
 
-/// The card's demo (`#card-demo`): two cards in the list cards stand in.
-/// One of words alone, with no actions, so Tab passes it by; and one whose
-/// actions, a button and a link, are the card's only stops for Tab.
+/// The card's demo (`#card-demo`): two cards in the list cards stand in,
+/// their parts lined up across the row. One of words alone, its status a
+/// Succeeded badge, with no link and no actions, so Tab passes it by; and
+/// one whose title is a link to the start page, whose Failed badge has the
+/// attention mark after it, and whose actions, a button and then a
+/// disclosure menu, which ends them, follow its words: its link and its
+/// actions are the card's only stops for Tab.
 #[component]
 pub(super) fn CardDemo(localizer: Arc<Localizer>) -> impl IntoView {
     let t = |id| text(&localizer, id);
@@ -27,39 +32,61 @@ pub(super) fn CardDemo(localizer: Arc<Localizer>) -> impl IntoView {
         t(msg::UI_GALLERY_CARD_CONTROLS),
         t(msg::UI_GALLERY_CARD_CONTROLS_WORDS),
     );
-    let (action, open) = (t(msg::UI_GALLERY_CARD_ACTION), t(msg::UI_GALLERY_CARD_OPEN));
-    let link_localizer = Arc::clone(&localizer);
-    let link = Destination::route("/", Matching::Exact).map(move |to| {
+    let plain_status = CardStatus {
+        badge: (BadgeState::Succeeded, t(msg::UI_STATUS_SUCCEEDED)),
+        attention: None,
+    };
+    let controls_status = CardStatus {
+        badge: (BadgeState::Failed, t(msg::UI_STATUS_FAILED)),
+        attention: Some(t(msg::UI_GALLERY_CARD_ATTENTION)),
+    };
+    let action = t(msg::UI_GALLERY_CARD_ACTION);
+    let (menu_label, menu_row) = (
+        t(msg::UI_GALLERY_CARD_MENU),
+        t(msg::UI_GALLERY_CARD_MENU_ROW),
+    );
+    let actions = ViewFnOnce::from(move || {
+        view! { <Button content=Content::Text(action.into()) /> }
+    });
+    let menu = ViewFnOnce::from(move || {
         view! {
-            <Link to=to localizer=link_localizer placement=LinkPlacement::Alone>
-                {open}
-            </Link>
+            <DisclosureMenu label=menu_label panel_id="card-demo-menu".to_owned() current=false>
+                <ul>
+                    <li class="px-2">
+                        <Button
+                            content=Content::Text(menu_row.into())
+                            appearance=Appearance::Ghost
+                        />
+                    </li>
+                </ul>
+            </DisclosureMenu>
         }
     });
     view! {
         <section id="card-demo">
             <DemoHeading text=heading />
             <ul class=CARDS role="list">
-                <li class="m-0">
+                <li class=CARD_ITEM>
                     <Card
+                        localizer=Arc::clone(&localizer)
                         heading_id="card-demo-plain".to_owned()
                         level=TitleLevel::Three
                         heading=move || plain
+                        status=Signal::stored(plain_status)
                     >
                         <p class="m-0">{plain_words}</p>
                     </Card>
                 </li>
-                <li class="m-0">
+                <li class=CARD_ITEM>
                     <Card
+                        localizer=Arc::clone(&localizer)
                         heading_id="card-demo-controls".to_owned()
                         level=TitleLevel::Three
                         heading=move || controls
-                        actions=move || {
-                            view! {
-                                <Button content=Content::Text(action.into()) />
-                                {link}
-                            }
-                        }
+                        to=Destination::route("/", Matching::Exact)
+                        status=Signal::stored(controls_status)
+                        actions=Some(actions)
+                        menu=Some(menu)
                     >
                         <p class="m-0">{controls_words}</p>
                     </Card>

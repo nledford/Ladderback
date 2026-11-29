@@ -77,7 +77,7 @@ Then("the main heading reads {string}", async function (this: BrowserWorld, name
 });
 
 // The link's name, read past the isolation marks around a name the page
-// fetched, such as a machine's hostname in "Open demo-hub"; as a name given
+// fetched, such as the hostname "demo-hub" a machine card links by; as a name given
 // as text is, the words may be part of it, in any case.
 Then("focus is on the link {string}", async function (this: BrowserWorld, name: string) {
   const keys = journey(this.page);

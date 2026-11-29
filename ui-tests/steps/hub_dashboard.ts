@@ -18,7 +18,17 @@ import type { BrowserWorld } from "../support/world.ts";
 import { pressUntilFocusIsOn } from "./accessibility.ts";
 import { askHub, listedMachine } from "./approving_machines.ts";
 import { menuLiesInsideWindow } from "./disclosure_menu.ts";
-import { attentionMark, cardIn, factOf, markedWith, standInOneColumn, standSideBySide, statusOf } from "./machine_card.ts";
+import {
+  attentionMark,
+  badgesAtOneHeight,
+  markedWith,
+  menuEnds,
+  onlyTitleLinks,
+  statusComesFirst,
+  statusOf,
+  titleLinks,
+} from "./card.ts";
+import { cardIn, factOf, standInOneColumn, standSideBySide } from "./machine_card.ts";
 import { runningBuild } from "./start_page.ts";
 
 /** The outbox epoch every report of a scenario's machine is under. */
@@ -535,16 +545,69 @@ Then("the card {string} has the link {string} and no button", async function (th
   await expect(card.getByRole("button")).toHaveCount(0);
 });
 
-// A hub with no plan has nothing to back up: its card offers no menu.
-Then("the hub's own card has its Open link and no button", async function (this: BrowserWorld) {
-  const { hostname } = await hubItself(this);
+// A hub with no plan has nothing to back up: its card offers no menu, and
+// its one link is its title's (§16, decision 189).
+// With no button, its actions are empty, and an empty part takes no room,
+// so the cards beside it keep no space at their foot (§16, decision 189).
+Then("the hub's own card has no link but its title's, and no button", async function (this: BrowserWorld) {
   const card = await hubsCard(this);
-  await expect(card.getByRole("link", { name: namePattern(`Open ${hostname}`) })).toHaveCount(1);
+  await onlyTitleLinks(card);
   await expect(card.getByRole("button")).toHaveCount(0);
+  const roomy = await card.evaluate((article) =>
+    [...article.querySelectorAll<HTMLElement>("div, p, span")]
+      .filter((part) => part.childElementCount === 0 && (part.textContent ?? "").trim() === "")
+      .filter((part) => {
+        const drawn = getComputedStyle(part);
+        const margins = Number.parseFloat(drawn.marginBlockStart) + Number.parseFloat(drawn.marginBlockEnd);
+        return drawn.display !== "none" && part.getBoundingClientRect().height + margins > 0;
+      })
+      .map((part) => part.outerHTML.slice(0, 80)),
+  );
+  assert.deepEqual(roomy, [], "an empty part of the hub's own card takes room");
 });
 
+// A card's hostname is its link to the machine's page (§16, decision 189).
+Then(
+  "the link {string} is the title of the card {string}, its first stop for Tab",
+  async function (this: BrowserWorld, link: string, hostname: string) {
+    const { "machine-id": id } = await listedMachine(this, hostname);
+    await titleLinks(machineCard(this, hostname), link, `/machines/${id}`);
+  },
+);
+
+// "This hub" stands in the heading, so in the card's name, but outside the
+// link, whose name is the hostname alone (2.5.3).
+Then("the hub's own card is titled by a link to its page named by its hostname alone", async function (this: BrowserWorld) {
+  const { hostname, machineId } = await hubItself(this);
+  await titleLinks(await hubsCard(this), hostname, `/machines/${machineId}`);
+});
+
+Then(
+  "the hub's own card tells its status {string} first after its heading, with no attention mark",
+  async function (this: BrowserWorld, status: string) {
+    await statusComesFirst(await hubsCard(this), status);
+  },
+);
+
+Then(
+  "the card {string} tells its status {string} first after its heading, then the words {string}",
+  async function (this: BrowserWorld, hostname: string, status: string, mark: string) {
+    await statusComesFirst(machineCard(this, hostname), status, mark);
+  },
+);
+
+Then(
+  "the hub's own status badge {string} and the status badge {string} of the card {string} stand at one height",
+  async function (this: BrowserWorld, own: string, status: string, hostname: string) {
+    await badgesAtOneHeight([
+      { card: await hubsCard(this), status: own },
+      { card: machineCard(this, hostname), status },
+    ]);
+  },
+);
+
 // The hub's own Back up menu is named by the machine it backs up, as its
-// Open link is (The Summary Card Rule, DESIGN.md).
+// title is (The Summary Card Rule, DESIGN.md).
 async function backUpName(world: BrowserWorld): Promise<string> {
   const { hostname } = await hubItself(world);
   return `Back up ${hostname}`;
@@ -568,10 +631,15 @@ Then("the menu of the hub's own Back up button lies inside the window", async fu
   await menuLiesInsideWindow(this.page, await backUpName(this));
 });
 
-// The Open link stands before the Back up menu, which is last on the card.
-When("I press Shift+Tab until focus is on the hub's own Open link", async function (this: BrowserWorld) {
+// The menu ends the card's actions (§16, decision 189).
+Then("the hub's own Back up button is the last control of its card", async function (this: BrowserWorld) {
+  await menuEnds(await hubsCard(this), await backUpName(this));
+});
+
+// The card's title, its hostname, is the link before its Back up menu.
+When("I press Shift+Tab until focus is on the hub's own title link", async function (this: BrowserWorld) {
   const { hostname } = await hubItself(this);
-  await pressUntilFocusIsOn(this, "Shift+Tab", "link", `Open ${hostname}`);
+  await pressUntilFocusIsOn(this, "Shift+Tab", "link", hostname);
 });
 
 Then("focus is on the hub's own main heading", async function (this: BrowserWorld) {

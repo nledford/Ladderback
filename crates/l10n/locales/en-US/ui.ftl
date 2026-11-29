@@ -909,7 +909,8 @@ ui-gallery-card-plain = Demo summary
 # The words of the demo's first card.
 ui-gallery-card-plain-words = Its words say how one thing stands, at a glance.
 
-# The heading of the demo's second card, whose controls follow its words.
+# The heading of the demo's second card, a link to the start page, whose
+# controls follow its words.
 ui-gallery-card-controls = Demo summary with controls
 
 # The words of the demo's second card.
@@ -919,9 +920,15 @@ ui-gallery-card-controls-words = Its controls follow its words, each named by wh
 # card it acts on.
 ui-gallery-card-action = Act on the demo summary with controls
 
-# The words of the second card's link, to the start page, named by the
-# card it acts on.
-ui-gallery-card-open = Open the demo summary with controls
+# Why the demo's second card needs attention, after its Failed badge.
+ui-gallery-card-attention = Its demo check failed.
+
+# The button of the second card's disclosure menu, which ends its actions,
+# named by the card it acts on.
+ui-gallery-card-menu = More for the demo summary with controls
+
+# The one row of the second card's menu, a button that does nothing.
+ui-gallery-card-menu-row = Demo row of the card's menu
 
 # The heading of the gallery's disclosure menu demo (§4.5): buttons that
 # show and hide a panel of links under them, as the header's Settings menu.
@@ -2371,6 +2378,12 @@ ui-alert-error = Error
 # The name of the icon-only button that takes an alert away, which its
 # tooltip shows.
 ui-alert-dismiss = Dismiss
+
+## The card (§4.5, decision 189): what it says of itself, the same on every page.
+
+# A card's attention mark, after its status badge: that the thing it sums up needs attention, then why. The words around the reason show in bold.
+# $reason (string): the sentence that says why, such as one of the ui-machine-card-* reasons.
+ui-card-attention = Needs attention: { $reason }
 
 ## The text field (§4.5): what it says of itself, the same on every page.
 
@@ -4081,15 +4094,11 @@ ui-dashboard-attention-failed = The last run of { $plan } on { $hostname } faile
 # $due (string): when the run was planned for, as ui-instant or ui-dashboard-time-elsewhere writes it.
 ui-dashboard-attention-due = { $plan } on { $hostname } was due { $due } and hasn't run.
 
-## A machine's card on the hub's dashboard (decision 175): its name, why it
-## needs attention, its connection, its status, its facts and its controls.
+## A machine's card on the hub's dashboard (decisions 175 and 189): its name,
+## why it needs attention, its connection, its status, its facts and its menu.
 
 # Under the name on the hub's own card, and under the heading of its page.
 ui-machine-card-this-hub = This { -hub }
-
-# A card's attention mark: that its machine needs attention, then why. The words around the reason show in bold.
-# $reason (string): the sentence that says why, one of the ui-machine-card-* reasons below.
-ui-machine-card-attention = Needs attention: { $reason }
 
 # Why a card needs attention: its machine is offline though a planned run of it fell due.
 # $when (string): when it last connected, as ui-instant or ui-dashboard-time-elsewhere writes it.
@@ -4142,10 +4151,6 @@ ui-machine-card-version-newer = { $version } Newer than the { -hub }.
 
 # A card's version before its machine gave one.
 ui-machine-card-version-unreported = Not reported yet
-
-# The link on a card to its machine's page.
-# $hostname (string): the machine's name.
-ui-machine-card-open = Open { $hostname }
 
 # The button of the menu on the hub's own card that starts a backup of one of its plans.
 # $hostname (string): the hub's own machine's name.

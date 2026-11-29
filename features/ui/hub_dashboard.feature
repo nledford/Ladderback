@@ -9,14 +9,16 @@ Feature: The hub's dashboard of its machines
   (§16, decision 83), its last good backup and, after it, a last run that
   didn't succeed, when it runs next, how many plans it has, and the version
   of Ladderback it runs, with a quiet note when that is older or newer than
-  the hub's own, which is never attention (#1707). A card whose machine
-  needs attention, offline past a
-  planned run, the last run of a plan failed, or a planned run past due,
-  starts with a mark and words that say why. A sentence above the cards
-  counts the machines and names, as links, those that need attention. Each
-  card links to its machine's page, where its latest operations and plans
-  are (features/ui/machine_page.feature), and the hub's own card has a Back
-  up menu that starts a backup of one of its plans, and says when the hub
+  the hub's own, which is never attention (#1707). The badge stands first
+  after the card's heading, at one height on every card of a row, and a
+  card whose machine needs attention, offline past a planned run, the last
+  run of a plan failed, or a planned run past due, says why in words after
+  a mark, right after its badge. A sentence above the cards counts the
+  machines and names, as links, those that need attention. Each card's
+  hostname is the link to its machine's page, its first stop for Tab,
+  where its latest operations and plans are
+  (features/ui/machine_page.feature), and the hub's own card ends with a
+  Back up menu that starts a backup of one of its plans, and says when the hub
   didn't answer that the backup didn't start: one patience covers the start,
   and, when the hub refuses its token, the read of a fresh one and the start
   sent again (#1718). While the hub doesn't say
@@ -154,13 +156,15 @@ Feature: The hub's dashboard of its machines
     And the page's address is the page of the machine "demo-laptop"
     And the page has no accessibility violations
 
-  Scenario: A card's Open link leads to its machine's page by keyboard
+  Scenario: A card's hostname is its first stop for Tab and leads to its machine's page by keyboard
     Given a hub with sign-in off
     And a machine named "demo-laptop" is approved on the hub
     When I open the web UI
     And I skip to the content
-    And I press Tab until focus is on the link "Open demo-laptop"
-    And I press Enter
+    And I press Tab until focus is on the link "demo-laptop"
+    Then the link "demo-laptop" is the title of the card "demo-laptop", its first stop for Tab
+    And the hub's own card is titled by a link to its page named by its hostname alone
+    When I press Enter
     Then focus is on the main heading "demo-laptop"
     And the page's address is the page of the machine "demo-laptop"
     And the page is titled after the machine: "demo-laptop – Ladderback"
@@ -181,6 +185,18 @@ Feature: The hub's dashboard of its machines
     And a machine named "demo-laptop" is approved on the hub
     When I open the web UI
     Then the card "demo-laptop" stands beside the hub's own
+
+  Scenario: On every card the status badge comes first after the heading, at one height across a row, then the attention mark
+    Given a viewport of 1280 by 800 pixels
+    And a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan   | last run | last run minutes ago | next run in minutes |
+      | photos | failed   | 120                  |                     |
+    When I open the web UI
+    Then the hub's own card tells its status "Not run yet" first after its heading, with no attention mark
+    And the card "demo-laptop" tells its status "Failed" first after its heading, then the words "Needs attention: The last run of photos failed."
+    And the hub's own status badge "Not run yet" and the status badge "Failed" of the card "demo-laptop" stand at one height
 
   Scenario: The hub's own Back up menu starts a backup of the plan chosen, by keyboard, and closes back to its button
     Given a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
@@ -250,6 +266,7 @@ Feature: The hub's dashboard of its machines
     And I press Tab until focus is on the hub's own Back up button
     And I press Enter
     Then the menu of the hub's own Back up button lies inside the window
+    And the hub's own Back up button is the last control of its card
 
     Examples:
       | size |
@@ -259,13 +276,13 @@ Feature: The hub's dashboard of its machines
   Scenario: A hub with no plan has no Back up menu on its card
     Given a hub with sign-in off
     When I open the web UI
-    Then the hub's own card has its Open link and no button
+    Then the hub's own card has no link but its title's, and no button
 
   Scenario: A paired machine's card has no Back up menu
     Given a hub with sign-in off
     And a machine named "demo-laptop" is approved on the hub
     When I open the web UI
-    Then the card "demo-laptop" has the link "Open demo-laptop" and no button
+    Then the card "demo-laptop" has the link "demo-laptop" and no button
 
   Scenario: A dashboard the hub didn't answer says so politely, and asks again until it does
     Given a hub with sign-in off
