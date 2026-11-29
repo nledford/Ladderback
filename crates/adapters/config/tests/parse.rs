@@ -5,9 +5,9 @@ mod support;
 
 use std::assert_matches;
 
-use domain::execution::deadline::KeepDelete;
 use app::ports::{CadenceProblem, ConfigError, PasswordProblem, Position, Problem};
 use config_adapter::{MigrationError, Schemas};
+use domain::execution::deadline::KeepDelete;
 use domain::planning::{
     AgentSettings, Cadence, Concurrency, CronExpression, DataRead, GroupBy, HookEntry, Hooks,
     Hostname, Interval, KeepCount, KeepWithin, Locale, Maintenance, Nice, OnFailure, Overlap, Plan,
@@ -1459,14 +1459,6 @@ fn an_unknown_key_is_reported_with_its_file_and_line() {
         unknown(
             "schema = 1\n\n[hub]\nurl = \"https://hub.example.lan:9899\"\n".to_owned(),
             "hub",
-            None,
-        ),
-        unknown(
-            format!(
-                "{}\n[repositories.nas.prune]\nkeep-delete = \"6d\"\n",
-                repository_with("password-env = \"X\"\n")
-            ),
-            "repositories.nas.prune",
             None,
         ),
     ];

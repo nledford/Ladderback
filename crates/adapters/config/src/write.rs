@@ -15,15 +15,15 @@ use domain::planning::{
     AgentConfig, AgentSettings, Cadence, DataRead, GlobFile, GroupBy, HookEntry, Hooks, KeepCount,
     KeepWithin, Location, LocationRule, Maintenance, NameFilter, NetworkName, Overlap, Plan,
     RepositoryConfig, RetentionPolicy, RetryPolicy, Schedule, ScheduledCheck, ScheduledPrune,
-    ServeSettings,
-    UpdateCheck, format_duration,
+    ServeSettings, UpdateCheck, format_duration, format_keep_delete,
 };
 use domain::secrets::{FileRead, SecretRef};
 
 use crate::tables::{
-    AgentTable, AlternativeTable, ChannelTable, CheckTable, PruneTable, FileTable, HookEntryTable, HookValue,
-    HooksTable, LocationTable, NotificationsTable, PlanTable, Repositories, RepositoryTable,
-    RetentionTable, RetryTable, RuleTable, ScheduleTable, ServeTable, WithoutTokenTable,
+    AgentTable, AlternativeTable, ChannelTable, CheckTable, FileTable, HookEntryTable, HookValue,
+    HooksTable, LocationTable, NotificationsTable, PlanTable, PruneTable, Repositories,
+    RepositoryTable, RetentionTable, RetryTable, RuleTable, ScheduleTable, ServeTable,
+    WithoutTokenTable,
 };
 
 /// `value` unless it is empty, which isn't written.
@@ -37,9 +37,10 @@ fn glob_files(files: &[GlobFile]) -> Option<Vec<String>> {
 }
 
 /// The text of `tables`: `schema`, then `[agent]`, `[serve]` and `[hooks]`,
-/// a table for each repository with its `[…check]` and a `[[…locations]]`
-/// table for each further location, a table for each plan with its
-/// `[plans.retention]`, and a table for each notification channel and rule.
+/// a table for each repository with its `[…check]`, its `[…prune]` and a
+/// `[[…locations]]` table for each further location, a table for each plan
+/// with its `[plans.retention]`, and a table for each notification channel
+/// and rule.
 /// `Err` holds what `toml` said when it couldn't write a value.
 pub(crate) fn text(tables: &FileTable) -> Result<String, String> {
     let toml::Value::Table(root) = inline_value(tables)? else {
@@ -450,7 +451,10 @@ fn check_table(check: &ScheduledCheck) -> CheckTable {
 
 /// `[repositories.<alias>.prune]` (decision 184).
 fn prune_table(prune: &ScheduledPrune) -> PruneTable {
-    todo!("{prune:?}")
+    PruneTable {
+        schedule: Some(schedule(&prune.schedule)),
+        keep_delete: Some(format_keep_delete(prune.keep_delete)),
+    }
 }
 
 /// A location after the first, as its `[[repositories.<alias>.locations]]`

@@ -41,8 +41,7 @@ use domain::planning::{
     MAX_NETWORK_NAMES, MAX_RULE_ALTERNATIVES, MIN_INTERVAL, Maintenance, MaintenanceSchedules,
     NameFilter, NetworkKind, NetworkName, Nice, OnFailure, Overlap, Plan, RepositoryConfig,
     RestoreFolder, RetentionPolicy, RetryPolicy, Schedule, ScheduledCheck, ScheduledPrune,
-    ServeSettings, Source,
-    SourceFilter, UpdateCheck,
+    ServeSettings, Source, SourceFilter, UpdateCheck,
 };
 use domain::secrets::{CommandLine, FileRead, KeyringEntry, SecretRef, SecretValue};
 use domain::{PlanId, RepositoryAlias, RepositoryId};
@@ -437,11 +436,8 @@ fn scheduled_check() -> impl Strategy<Value = ScheduledCheck> {
 }
 
 fn scheduled_prune() -> impl Strategy<Value = ScheduledPrune> {
-    let keep_delete = duration(
-        KeepDelete::MIN.get(),
-        SignedDuration::from_hours(366 * 24),
-    )
-    .prop_map(|length| KeepDelete::new(length).expect("drawn from the minimum"));
+    let keep_delete = duration(KeepDelete::MIN.get(), SignedDuration::from_hours(366 * 24))
+        .prop_map(|length| KeepDelete::new(length).expect("drawn from the minimum"));
     (schedule(), keep_delete).prop_map(|(schedule, keep_delete)| ScheduledPrune {
         schedule,
         keep_delete,
@@ -834,8 +830,10 @@ fn repository() -> impl Strategy<Value = DrawnRepository> {
             maintenance,
             group_by,
             hooks(),
-            weighted(0.4, scheduled_check()),
-            weighted(0.4, scheduled_prune()),
+            // Boxed, as two schedules drawn inline outgrow a test
+            // thread's stack.
+            weighted(0.4, scheduled_check()).boxed(),
+            weighted(0.4, scheduled_prune()).boxed(),
         ),
     )
         .prop_map(

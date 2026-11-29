@@ -102,9 +102,16 @@ pub fn parse_keep_delete(text: &str) -> Result<KeepDelete, InvalidValue> {
 /// what it marks no longer than a schedule could reasonably wait for.
 const MAX_KEEP_DELETE: crate::SignedDuration = crate::SignedDuration::from_hours(366 * 24);
 
-/// The text [`parse_keep_delete`] reads back as `keep_delete`.
+/// The text [`parse_keep_delete`] reads back as `keep_delete`: whole days
+/// as days (`"6d"`), as one is most often written, and any other length as
+/// a duration is.
 pub fn format_keep_delete(keep_delete: KeepDelete) -> String {
-    format_duration(keep_delete.get())
+    const DAY: i64 = 24 * 60 * 60;
+    let length = keep_delete.get();
+    if length.subsec_nanos() == 0 && length.as_secs() % DAY == 0 {
+        return format!("{}d", length.as_secs() / DAY);
+    }
+    format_duration(length)
 }
 
 /// How much of a repository's data a check reads, beyond its structure.
@@ -433,7 +440,16 @@ mod tests {
             assert_eq!(keep.get(), length, "{text}");
             assert_eq!(parse_keep_delete(&format_keep_delete(keep)), Ok(keep));
         }
-        for text in ["22h 59m 59s", "1h", "0s", "-6d", "367d", "1 month", "six days", ""] {
+        for text in [
+            "22h 59m 59s",
+            "1h",
+            "0s",
+            "-6d",
+            "367d",
+            "1 month",
+            "six days",
+            "",
+        ] {
             assert_eq!(
                 parse_keep_delete(text),
                 Err(InvalidValue::new(ValueKind::KeepDelete, text)),
