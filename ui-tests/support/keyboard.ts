@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 
-import type { Locator, Page } from "playwright";
+import type { JSHandle, Locator, Page } from "playwright";
 
 import { expect } from "./expect.ts";
 import { type Box, focusProbes, type Point } from "./focus-probes.ts";
@@ -79,13 +79,13 @@ export function journey(page: Page) {
 export const MAX_PRESSES = 30;
 
 // The pages whose clock a step has stopped ("the page's clock stands still
-// until a step moves it on"). There the page's own timers and frames run only
-// when a step moves the clock on, so the focus check can't wait on them in
-// WebKit; it waits instead for the browser to bring focus into view, through
-// Playwright's own check, which keeps real time, for at most
-// `STOPPED_CLOCK_REVEAL_MS`. An element still out of view then fails as ever.
+// until a step moves it on"). WebKit's focus-reveal timer still runs on the
+// browser's real clock, so the focus check waits through Playwright's own
+// assertion for at most `WEBKIT_FOCUS_REVEAL_MS`. On a stopped-clock page it
+// skips the page's timeout and frames, which run only when a step moves the
+// clock on. An element still out of view then fails as ever.
 const stoppedClocks = new WeakSet<Page>();
-const STOPPED_CLOCK_REVEAL_MS = 5_000;
+const WEBKIT_FOCUS_REVEAL_MS = 5_000;
 
 /** Records that `page`'s clock now stands still until a step moves it on. */
 export function clockStandsStill(page: Page): void {
@@ -176,40 +176,60 @@ function isAboveTheContent(target: Locator): Promise<boolean> {
 // checked at the center of the part in view of each line it stands on
 // (`focusProbes`): what lies over every one of them covers it.
 async function assertFocusVisibleAndUnobscured(page: Page, key: string): Promise<void> {
-  const state = await lookAtFocus(page, key);
-  assert.ok(state.restored, `could not restore focus to ${state.name}`);
-  assert.ok(
-    state.unobscured,
-    `focused element is covered: ${state.name} (its lines' centers find ${state.found || "nothing, out of view"})`,
-  );
+  const engine = engineOf(page);
+  const revealDeadline = engine === "webkit" ? Date.now() + Math.min(WEBKIT_FOCUS_REVEAL_MS, patienceMs()) : undefined;
+  const expected = await page.evaluateHandle(() => document.activeElement);
+  const waitForFocusReveal = async () => {
+    if (revealDeadline === undefined) return;
+    await expect(page.locator(":focus"))
+      .toBeInViewport({ timeout: Math.max(1, revealDeadline - Date.now()) })
+      .catch(() => undefined);
+  };
 
-  const { focusedLook: now, unfocusedLook: before } = state;
-  const indicators: { kind: string; color: Color }[] = [];
-  const outlineColor = parseColor(now.outlineColor);
-  if (now.outlineStyle !== "none" && parseFloat(now.outlineWidth) >= 2 && outlineColor.a > 0) {
-    indicators.push({ kind: "outline", color: outlineColor });
-  }
-  const shadowColor = firstVisibleColor(now.boxShadow);
-  if (now.boxShadow !== "none" && shadowColor) {
-    indicators.push({ kind: "box-shadow", color: shadowColor });
-  }
-  assert.ok(
-    indicators.length > 0,
-    `no visible focus indicator on ${state.name}: outline is ${now.outlineStyle} ${now.outlineWidth} ${now.outlineColor}, box-shadow is ${now.boxShadow} (needs an outline of 2px or more, or a shadow, in a visible color)`,
-  );
-  assert.notDeepEqual(now, before, `the focus indicator on ${state.name} looks the same as when it isn't focused`);
+  try {
+    await waitForFocusReveal();
+    let state = await lookAtFocus(page, key, expected);
+    while (revealDeadline !== undefined && state.found === "") {
+      if (Date.now() >= revealDeadline) break;
+      await waitForFocusReveal();
+      state = await lookAtFocus(page, key, expected);
+    }
 
-  const background = composite(state.focusedBackgrounds);
-  const ratios = indicators.map((i) => ({
-    kind: i.kind,
-    ratio: contrastRatio(composite([cssRgba(i.color), ...state.focusedBackgrounds]), background),
-  }));
-  assert.ok(
-    ratios.some((r) => r.ratio >= 3),
-    `focus indicator on ${state.name} has less than 3:1 contrast with its background: ${ratios
-      .map((r) => `${r.kind} ${r.ratio.toFixed(2)}:1`)
-      .join(", ")}`,
-  );
+    assert.ok(state.restored, `could not restore focus to ${state.name}`);
+    assert.ok(
+      state.unobscured,
+      `focused element is covered: ${state.name} (its lines' centers find ${state.found || "nothing, out of view"})`,
+    );
+    const { focusedLook: now, unfocusedLook: before } = state;
+    const indicators: { kind: string; color: Color }[] = [];
+    const outlineColor = parseColor(now.outlineColor);
+    if (now.outlineStyle !== "none" && parseFloat(now.outlineWidth) >= 2 && outlineColor.a > 0) {
+      indicators.push({ kind: "outline", color: outlineColor });
+    }
+    const shadowColor = firstVisibleColor(now.boxShadow);
+    if (now.boxShadow !== "none" && shadowColor) {
+      indicators.push({ kind: "box-shadow", color: shadowColor });
+    }
+    assert.ok(
+      indicators.length > 0,
+      `no visible focus indicator on ${state.name}: outline is ${now.outlineStyle} ${now.outlineWidth} ${now.outlineColor}, box-shadow is ${now.boxShadow} (needs an outline of 2px or more, or a shadow, in a visible color)`,
+    );
+    assert.notDeepEqual(now, before, `the focus indicator on ${state.name} looks the same as when it isn't focused`);
+
+    const background = composite(state.focusedBackgrounds);
+    const ratios = indicators.map((i) => ({
+      kind: i.kind,
+      ratio: contrastRatio(composite([cssRgba(i.color), ...state.focusedBackgrounds]), background),
+    }));
+    assert.ok(
+      ratios.some((r) => r.ratio >= 3),
+      `focus indicator on ${state.name} has less than 3:1 contrast with its background: ${ratios
+        .map((r) => `${r.kind} ${r.ratio.toFixed(2)}:1`)
+        .join(", ")}`,
+    );
+  } finally {
+    await expected.dispose();
+  }
 }
 
 // How many times the check looks for the focused element before it gives up
@@ -227,50 +247,35 @@ const LOOKS = 5;
  *  page draws something above it, the points would find what took its place,
  *  so the check works them out again from the new measure and looks again,
  *  and fails if the element has moved before each of `LOOKS` looks. */
-async function lookAtFocus(page: Page, key: string) {
+async function lookAtFocus(page: Page, key: string, expected: JSHandle<Element | null>) {
   const engine = engineOf(page);
   // WebKit scrolls a newly focused element into view from a timer that the
   // focus starts with no delay, not inside the key press as Chromium and
   // Firefox do, and a busy page can draw frames before that timer runs: two
   // frames alone left the gallery's progress bar out of view on CI (#973).
-  // WebKit runs due timers in the order they fell due, so a timeout of 0 set
-  // after the press runs after that scroll; the check waits for one, then for
-  // two frames, to see the page as its reader does.
+  // The bounded wait above covers the whole focus read, including its timer
+  // and two frames, so a layout that settles during the read is sampled again.
   const revealsFocusFromATimer = engine === "webkit";
   const stopped = revealsFocusFromATimer && stoppedClocks.has(page);
-  if (stopped) {
-    // Its failure is only the end of the wait: the measure below is the check.
-    // A window of its own, not the step's limit: a press whose focus never
-    // comes into view would otherwise leave the measure no time to say so.
-    await expect(page.locator(":focus"))
-      .toBeInViewport({ timeout: Math.min(STOPPED_CLOCK_REVEAL_MS, patienceMs()) })
-      .catch(() => undefined);
-  }
-  const focused = await page.evaluateHandle(async (fromATimer) => {
-    if (fromATimer) {
+  if (revealsFocusFromATimer && !stopped) {
+    await page.evaluate(async () => {
       await new Promise((done) => setTimeout(done, 0));
       await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-    }
-    const el = document.activeElement;
-    return el === null || el === document.body || el === document.documentElement ? null : el;
-  }, revealsFocusFromATimer && !stopped);
-  try {
-    let read = await focused.evaluate(readFocus, null);
-    for (let looks = 0; read.focus === "measured"; looks += 1) {
-      assert.ok(
-        looks < LOOKS,
-        `after ${key} the focused element kept moving while the check looked at it, ${LOOKS} times: ${read.name}`,
-      );
-      const { fragments, whole, viewport } = read.measure;
-      const probes = focusProbes(fragments, whole, viewport);
-      read = await focused.evaluate(readFocus, { probes, measure: read.measure });
-    }
-    assert.ok(read.focus !== "none", `after ${key} focus is on the page body or nowhere, so a keyboard user has no focus to see`);
-    assert.ok(read.focus !== "left", `after ${key} focus moved while the check looked at it, ${await whereFocusIs(page)}`);
-    return read.look;
-  } finally {
-    await focused.dispose();
+    });
   }
+  let read = await expected.evaluate(readFocus, null);
+  for (let looks = 0; read.focus === "measured"; looks += 1) {
+    assert.ok(
+      looks < LOOKS,
+      `after ${key} the focused element kept moving while the check looked at it, ${LOOKS} times: ${read.name}`,
+    );
+    const { fragments, whole, viewport } = read.measure;
+    const probes = focusProbes(fragments, whole, viewport);
+    read = await expected.evaluate(readFocus, { probes, measure: read.measure });
+  }
+  assert.ok(read.focus !== "none", `after ${key} focus is on the page body or nowhere, so a keyboard user has no focus to see`);
+  assert.ok(read.focus !== "left", `after ${key} focus moved while the check looked at it, ${await whereFocusIs(page)}`);
+  return read.look;
 }
 
 /** Where the focused element stands: its boxes, one for each line, and the
