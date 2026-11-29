@@ -171,7 +171,7 @@ After implementing a non-trivial change, get one independent adversarial review 
 Several agents may share the repository; how many at once, and the reasons behind each rule here, are in §13.5, items 4, 5 and 8. Each agent:
 
 - works in its own worktree, `git worktree add --no-track -b <branch> .worktrees/<slug> origin/main`, with its own `CARGO_TARGET_DIR`, ports and scratch folder (`just try` gives a daemon both), deletes its target directory when done, and edits and runs commands only there, through absolute paths when a tool resolves them against the main checkout;
-- starts only read-only agents of its own (a reviewer, a scout), and reports back when it needs more hands;
+- may delegate tasks to subagents, ones that edit code included: each editing subagent gets its own worktree and `CARGO_TARGET_DIR`, the files it owns and these rules in its task, and counts toward §13.5's limits; the starter integrates the work and runs the checks that prove it (§13.5, item 4, "Nested agents");
 - never uses `git stash`, never runs `rm -rf` on a shared path, and keeps every `Cargo.toml` valid;
 - passes `--jobs` to `just mutants`, and `--no-cache` or a scratch `--cache-dir` to the `rustic` CLI;
 - files a decision as `docs/design/decisions/NN-<slug>.md`, never as a row in §16, and numbers it when it rebases before merging.

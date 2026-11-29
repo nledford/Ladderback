@@ -21,3 +21,5 @@
 - [AI agents and the MCP server](ai-agents.md)
 - [The hub](hub.md)
   - [Maintenance with a hub](hub-maintenance.md)
+  - [The hub's dashboard](hub-dashboard.md)
+  - [The hub's commands](hub-commands.md)
