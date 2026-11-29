@@ -55,7 +55,9 @@ A backup you have never restored from is only a promise, so restore one file now
 
 A restore into a new folder never touches the original files, and no restore deletes a file. Delete the restored copy once you have checked it.
 
-The same **Snapshots** page has the repository's maintenance. **Forget snapshots** shows which snapshots your plan's keep policy would remove, and removes nothing until you confirm. Forgetting frees no disk space by itself: **Prune unused data** does, by marking the data no snapshot uses any more, which a later prune deletes after the wait it names.
+The same **Snapshots** page has the repository's maintenance. **Forget snapshots** shows which snapshots your plan's keep policy would remove, and removes nothing until you confirm. Forgetting frees no disk space by itself: **Prune unused data** does, by marking the data no snapshot uses any more, which a later prune deletes after the wait it names. A machine runs one forget, prune or check at a time, and the page says when one waits its turn; backups don't wait for it.
+
+Leave a repository's maintenance to Ladderback: don't run forget, prune, rewrite or repair on it with restic or the rustic command line. A restic prune deletes at once data that Ladderback keeps for a while in case a backup still needs it. The section **Maintenance of** the repository says so too.
 
 While Ladderback maintains a repository, nothing else may, and the page warns of it. Don't run `forget`, `prune`, `rewrite` or `repair` on the repository with restic or the rustic command line: only one place may maintain a repository, and Ladderback can't stop them. A `restic prune` deletes at once data that Ladderback keeps for a while in case a backup still needs it, which can break snapshots. A `restic check` is safe, but don't run the `restic prune` it suggests. A repository that no one maintains from this machine or its hub says the same as information, in case Ladderback maintains it from another machine.
 
