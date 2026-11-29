@@ -29,3 +29,5 @@ An agent that speaks a newer handshake than a hub tries the newer path first and
 **Amended by decision 122's amendment** (2026-11-22, #1366): the gate comes off for the MVP's release instead, so that release is "the first hub release" of item 5 and the first to ship protocol 1.
 
 **Amended** (2026-11-25, the maintainer): item 5 no longer holds. Until 1.0.0, the sync protocol, the handshake and the hub's API may change in place, with no N−1 window, as any other part of Ladderback may (README.md, the warning). Each such change is a breaking change under §12.1: it bumps the minor version and has an entry under **Breaking** in `CHANGELOG.md` with its upgrade step, such as pairing each machine again. The window of items 3, 4 and 7, and item 8's tests, start with 1.0.0.
+
+**Amended by [decision 188](188-handshake-2-adds-a-machines-key-to-its-proof.md)** (2026-11-29, #1469): a release speaks handshakes 1 and 2, handshake 1 is frozen, and dropping it is a breaking change, as dropping a protocol is: before 1.0 under the amendment above, and from 1.0 not before 6 months after handshake 2 first ships (item 4).
