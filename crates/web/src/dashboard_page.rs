@@ -36,7 +36,7 @@ use leptos_router::components::Redirect;
 use crate::announcer::Politeness;
 use crate::backend::{OperationsState, Rereads};
 use crate::components::button::{Appearance, Content};
-use crate::components::card::CARDS;
+use crate::components::card::{CARD_ITEM, CARDS};
 use crate::components::link::rules::{Destination, LinkPlacement, Matching};
 use crate::components::skeleton::rules::Awaited;
 use crate::components::status_badge::rules::BadgeState;
@@ -377,7 +377,7 @@ pub(crate) fn Dashboard(localizer: Arc<Localizer>) -> impl IntoView {
                             key=|machine: &HubMachineDto| machine.machine_id.clone()
                             children=move |machine: HubMachineDto| {
                                 view! {
-                                    <li class="m-0">
+                                    <li class=CARD_ITEM>
                                         {card(
                                             &card_localizer,
                                             fleet,
@@ -530,8 +530,8 @@ fn card_fact_list(
 }
 
 /// The card of `first`, a machine as the page first showed it, kept as the
-/// page shows it since: the hub's own marked "This hub" and holding the
-/// Back up menu, any other a link to its page alone. Its hostname is the
+/// page shows it since, its hostname a link to its page (decision 189): the
+/// hub's own marked "This hub" and holding the Back up menu. Its hostname is the
 /// one it was approved under, which a later read doesn't change.
 fn card(
     localizer: &Arc<Localizer>,
@@ -628,22 +628,9 @@ fn card(
         msg::UI_DASHBOARD_PROGRESS,
         &[("hostname", MsgArg::Text(hostname.clone()))],
     );
-    let open_words = text_with(
-        localizer,
-        msg::UI_MACHINE_CARD_OPEN,
-        &[("hostname", MsgArg::Text(hostname.clone()))],
-    );
-    let open = Destination::route(&page, Matching::Exact).map(|to| {
-        view! {
-            <Link to=to localizer=Arc::clone(localizer) placement=LinkPlacement::Alone>
-                {open_words}
-            </Link>
-        }
-    });
-    // Only while the hub has a plan to back up; last in the row and pushed
-    // to its end, since the menu's panel ends at its button's end and grows
-    // toward the start, which a button at the card's start would push past
-    // a narrow window's edge (1.4.10).
+    let to = Destination::route(&page, Matching::Exact);
+    // Only while the hub has a plan to back up; the card's menu, which ends
+    // its actions (decision 189).
     let menu = this_hub.then(|| {
         let plans = Memo::new(move |_| {
             machine.with(|machine| {
@@ -657,15 +644,12 @@ fn card(
         let any = Memo::new(move |_| plans.with(|plans: &Vec<String>| !plans.is_empty()));
         let localizer = Arc::clone(localizer);
         let hostname = hostname.clone();
-        move || {
-            any.get().then(|| {
-                view! {
-                    <div class="ms-auto">
-                        {back_up_menu(&localizer, &hostname, menu_id.clone(), plans, refused)}
-                    </div>
-                }
-            })
-        }
+        ViewFnOnce::from(move || {
+            move || {
+                any.get()
+                    .then(|| back_up_menu(&localizer, &hostname, menu_id.clone(), plans, refused))
+            }
+        })
     });
     view! {
         <MachineCard
@@ -674,6 +658,7 @@ fn card(
             heading_id=heading_id
             level=TitleLevel::Two
             this_hub=this_hub
+            to=to
             connection=connection
             attention=attention
             status=status
@@ -681,10 +666,8 @@ fn card(
             progress_label=progress_label
             progress=progress
             zone=viewer
-        >
-            {open}
-            {menu}
-        </MachineCard>
+            menu=menu
+        />
     }
 }
 
