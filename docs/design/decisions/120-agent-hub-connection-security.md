@@ -8,6 +8,12 @@ The decision also fixes the order of the handshake, which decision 88 left open.
 
 **Amended by decision 122** (2026-11-18): every surface this decision adds is built behind the `hub` Cargo feature, which release builds leave out until M8's release candidate. "The first release" here means M8's full release; until it, the handshake and its fields may change on `main` in place. The default backup exclusions of the hub's and the agent's key files ("The hub key") apply in every build.
 
+**Amended by [decision 185](185-a-hub-recovered-onto-an-empty-disk-takes-its-machines-back-pending.md)** (2026-11-29, #1469): `hub-recover` on an empty data folder, with no `hub-recovery-key` to compare the seed with, shows the seed's recovery-key fingerprint for the person to match with their Recovery Kit, and takes the recovery number from the kit. A machine that follows that recovery and that the registry doesn't know comes back pending under its own ID and key, without a token, and a person approves the waiting machines in one list with one step-up. Where "Recovery from a leaked key" and "What losing the key costs" rely on the stored recovery key and the registry, this covers a disk lost with neither.
+
+**Amended by [decision 186](186-a-machine-follows-its-hub-to-a-new-tls-key-never-to-a-new-address.md)** (2026-11-29, #1470): a new TLS key no longer costs a new address statement or a re-pairing ("The certificate's key is kept beside it"), and a reset of the TLS key no longer names machines that must pair again ("The hub never makes a replacement by itself"). A machine whose pinned address presents another certificate key tries it again without the pin, in a full handshake on the hybrid key exchange alone, and when the hub's proof, bound to that session's exporter, proves a hub key it trusts, it pins the certificate key that session presented. The handshake is unchanged.
+
+**Amended by [decision 188](188-handshake-2-adds-a-machines-key-to-its-proof.md)** (2026-11-29, #1469): handshake 1 is frozen ("Versions"), and handshake 2, at `/sync/v2`, is handshake 1 with the machine's public key in `Proof`. A machine uses it when it follows a recovery handover from a hub whose signed `hub_handshakes` names 2, or when `/sync/v1` answers 404, rather than trying the newer path first. A later key-exchange group set or a Noise KK handshake, offered here "on `/sync/v2`", now takes the next path, `/sync/v3` or later.
+
 ## Where each item is answered
 
 | Item | Answered in |
