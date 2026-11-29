@@ -710,6 +710,7 @@ fn repository_with_locations(agent: &mut Agent, name: String, first: String, sec
             maintenance: Maintenance::Local,
             group_by: domain::planning::GroupBy::default(),
             hooks: Hooks::default(),
+            schedules: Default::default(),
         },
     );
 }
@@ -835,6 +836,7 @@ fn repository_with_one_location(agent: &mut Agent, name: String) {
             maintenance: Maintenance::None,
             group_by: domain::planning::GroupBy::default(),
             hooks: Hooks::default(),
+            schedules: Default::default(),
         },
     );
 }

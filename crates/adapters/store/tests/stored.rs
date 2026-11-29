@@ -538,11 +538,54 @@ async fn every_result_is_stored_as_json_of_its_type() {
         ),
         (
             EngineResult::Check(CheckSummary {
+                read: domain::planning::DataRead::Structure,
                 repository: repository(),
                 errors: 1,
                 warnings: 2,
             }),
-            json!({"type": "check", "repository": REPOSITORY_HEX, "errors": 1, "warnings": 2}),
+            json!({
+                "type": "check", "repository": REPOSITORY_HEX, "errors": 1, "warnings": 2,
+                "read": "structure"
+            }),
+            None,
+        ),
+        (
+            EngineResult::Check(CheckSummary {
+                read: data_read("12.5%"),
+                repository: repository(),
+                errors: 0,
+                warnings: 0,
+            }),
+            json!({
+                "type": "check", "repository": REPOSITORY_HEX, "errors": 0, "warnings": 0,
+                "read": "12.5%"
+            }),
+            None,
+        ),
+        (
+            EngineResult::Check(CheckSummary {
+                read: data_read("2/7"),
+                repository: repository(),
+                errors: 0,
+                warnings: 0,
+            }),
+            json!({
+                "type": "check", "repository": REPOSITORY_HEX, "errors": 0, "warnings": 0,
+                "read": "2/7"
+            }),
+            None,
+        ),
+        (
+            EngineResult::Check(CheckSummary {
+                read: data_read("all"),
+                repository: repository(),
+                errors: 0,
+                warnings: 0,
+            }),
+            json!({
+                "type": "check", "repository": REPOSITORY_HEX, "errors": 0, "warnings": 0,
+                "read": "all"
+            }),
             None,
         ),
     ];
@@ -559,6 +602,69 @@ async fn every_result_is_stored_as_json_of_its_type() {
             "only a backup's snapshot has a column of its own: {result:?}"
         );
     }
+}
+
+/// What a check read, as its text (decision 184).
+fn data_read(text: &str) -> domain::planning::DataRead {
+    text.parse().expect("the test's own subset is valid")
+}
+
+/// A check's result reads back with what it read, and one an earlier build
+/// logged, which kept no `read`, reads back as a check of the structure.
+#[tokio::test]
+async fn a_check_reads_back_with_what_it_read() {
+    use app::ports::OperationStore;
+
+    let scratch = Scratch::new();
+    let store = scratch.open().await;
+    let mut raw = scratch.raw().await;
+    let check = |read| {
+        EngineResult::Check(CheckSummary {
+            read,
+            repository: repository(),
+            errors: 1,
+            warnings: 2,
+        })
+    };
+    let read_back = async |n| {
+        store
+            .get(id(n))
+            .await
+            .expect("the log is read")
+            .and_then(|detail| detail.record.result)
+    };
+    for (n, text) in (0x300_u128..).zip(["structure", "all", "5%", "0.01%", "100%", "1/1", "3/7"]) {
+        let result = check(data_read(text));
+        save(&store, &succeeded(queued_backup(n)), Some(&result)).await;
+        assert_eq!(read_back(n).await, Some(result), "{text}");
+    }
+
+    save(
+        &store,
+        &succeeded(queued_backup(0x3ff)),
+        Some(&check(data_read("all"))),
+    )
+    .await;
+    sqlx::query(
+        "UPDATE operations SET summary_json = json_remove(summary_json, '$.read') WHERE id = ?",
+    )
+    .bind(id_text(0x3ff))
+    .execute(&mut raw)
+    .await
+    .expect("the summary loses its read, as an earlier build wrote it");
+    let earlier = stored_row(&mut raw, 0x3ff).await;
+    assert!(
+        !summary_of(&earlier)
+            .as_object()
+            .expect("a summary is an object")
+            .contains_key("read"),
+        "{:?}",
+        earlier.summary_json
+    );
+    assert_eq!(
+        read_back(0x3ff).await,
+        Some(check(domain::planning::DataRead::Structure))
+    );
 }
 
 #[tokio::test]

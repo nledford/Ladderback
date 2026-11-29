@@ -225,6 +225,7 @@ impl RestoreWorld {
                 maintenance: Maintenance::Local,
                 group_by: GroupBy::default(),
                 hooks: Hooks::default(),
+                schedules: Default::default(),
             },
         )]
         .into_iter()

@@ -43,7 +43,7 @@
   A run started by hand waits behind a running run of its plan, and is refused (`plan-run-waiting`) while one waits, however it came, so a reloaded page or a client looping on a start queues nothing more. A restart runs again the oldest queued backup of each plan and ends the later ones as `daemon-stopped`; until each plan's has its place again, a start by hand of the plan is refused alike (decision 75, point 4; decision 73).
 
   A waiting run's job is built when it is queued, from the configuration of that moment, so a change to its plan while it waits doesn't reach it. A cancel ends a waiting run at once, without its hooks (decision 75).
-- **Maintenance jobs** (forget/prune/check) are scheduled only on the repo's **granted maintenance owner** and run one at a time per repo (§7.3).
+- **Maintenance jobs** (prune and check) are scheduled only where the repository is maintained (`maintenance = "local"`, under a live lease on a paired machine) and run one at a time per repo (§7.3). The scheduler above plans each `[repositories.<alias>.check]` and `.prune` schedule beside the plans, keyed by alias and kind, with the same `NextRun` rules, and keeps the planned run in `maintenance_schedule_state` (§9). A due run takes its place in the maintenance queue with the trigger `schedule` or `catch-up`, refused for the same reasons as a run by hand, each a line in the log. A scheduled prune, or a check that reads data, that a guard holds waits, and is skipped and recorded at its next occurrence rather than forced (decision 184).
 - **The release check.** A second loop in `app` (`app::updates::CheckForUpdates`), which `serve` runs beside the scheduler, asks the `ReleaseFeed` port for Ladderback's newest release (§10.7; §16, decision 107). Its next check is `next_check` in `domain::updates`: a day after the last one, but never sooner than 5 minutes from now, so a start always waits that long, whether there was no check, that day is over or it is about to be; never more than a day ahead should the clock have been set back before the check is planned (one set back while the loop waits for it delays it as much); then put up to an hour later as the `Random` port draws, so agents started together don't ask together. A daemon run for a moment, as a test or a try, never asks.
 
   On start it shows the available update the last check kept in `release_check` (§9), when the check is on and that update is still newer than the running version. Before each check it reads `[agent] check-for-updates`: off, or a configuration that can't be read, it asks nothing, shows nothing and reads the setting again a day later. On, it asks once, shows the update the answer is, keeps the check, and says in the daemon's log once for each new version that it is available. An answer that fails or can't be read keeps the update found before, waits a day like any check, and is noted only at debug level, with the HTTP status at most, never the answer's text. A last check that can't be read counts as none, and the next check overwrites it.
@@ -124,14 +124,14 @@ keep-within-yearly = "4 years"
 The maintenance owner's config also holds the repo's maintenance settings. For a hub-managed repo that is the hub's own `config.toml`, together with the hub's secret for the repo (§10.2):
 
 ```toml
-[repositories.nas.prune]         # Ladderback's own struct, mapped onto rustic_core::PruneOptions
+[repositories.nas.check]         # decision 184; checked first, so a damaged repository is found before a prune repacks it
 schedule = { cron = "0 3 * * 0" }
+read-data-subset = "5%"          # optional: "all", "x%" or "n/m"; without it, the structure only
+
+[repositories.nas.prune]         # Ladderback's own struct, mapped onto rustic_core::PruneOptions
+schedule = { cron = "0 4 * * 0" }
 keep-delete = "6d"               # minimum 23h; instant-delete is not configurable (I2)
 max-unused = "5%"
-
-[repositories.nas.check]
-schedule = { cron = "0 4 * * 0" }
-read-data-subset = "5%"
 ```
 
 A repository reached at more than one address lists them in order: `repository` and the settings beside it are the first location, and each `[[repositories.<alias>.locations]]` table is a further one, with its own `repository`, `repo-hot`, `options`, `options-hot`, `options-cold` and an optional `when` rule (§16, decision 80):
@@ -260,7 +260,7 @@ Decisions the models make where this document was silent:
 
 **Built (C2).** The `config` adapter (`crates/adapters/config`, package `config-adapter`, as a registry crate `config` exists): `FileConfigStore` over the file with the contract suite of `ConfigStore`, the strict tables and the parity tests of the four `rustic_core` structs they map onto (and a test that the lists of mapped keys are the keys the tables take), the schema migrations on a `toml::Table` with golden files (`tests/golden/v1.toml`), the atomic write, the history and the size cap. `[hub]` is an unknown key until M8. Property tests (`src/round_trip.rs`) write configurations drawn over every table, with text TOML has to quote or escape, and read each back as it was; a file written and then edited in place reads back as the new configuration; and a secret the format can't say is refused at its key.
 
-**Not yet.** The adapter is not wired into `main.rs`, so "the daemon refuses to start on a newer schema" holds for the adapter, not yet for the daemon. The repositories' `[prune]` and `[check]` tables are not read (§7.3, item 7), and there is no metered key (M2). Seeding the daemon-wide redactor from the config (security.md §10.2) waits for its consumer. The warning for an inline secret is built: the daemon logs it when it loads the config at start, and the repository list carries it (§16, decision 37). A golden file exists for version 1 only; the first `schema = 2` brings the second.
+**Not yet.** The adapter is not wired into `main.rs`, so "the daemon refuses to start on a newer schema" holds for the adapter, not yet for the daemon. A repository's `[check]` table is read (decision 184); its `[prune]` table is not read yet (decision 184, slice 2), and there is no metered key (M2). Seeding the daemon-wide redactor from the config (security.md §10.2) waits for its consumer. The warning for an inline secret is built: the daemon logs it when it loads the config at start, and the repository list carries it (§16, decision 37). A golden file exists for version 1 only; the first `schema = 2` brings the second.
 
 ### 6.2 Importing rustic profiles
 

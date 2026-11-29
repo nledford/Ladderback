@@ -508,6 +508,7 @@ fn repository(settings: RepositorySettings, further: Vec<Location>) -> Repositor
         maintenance: Maintenance::None,
         group_by: GroupBy::default(),
         hooks: Hooks::default(),
+        schedules: Default::default(),
     }
 }
 

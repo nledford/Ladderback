@@ -119,7 +119,7 @@ fn kill_point(rng: &mut Rng, total: usize, i: usize, n: usize) -> usize {
 }
 
 async fn assert_checks_clean(engine: &WorkerEngine, location: &Location, context: &str) {
-    let events = run_to_end(engine, check_job(location, true)).await;
+    let events = run_to_end(engine, check_job(location, domain::planning::DataRead::All)).await;
     match succeeded(&events) {
         EngineResult::Check(summary) => {
             assert_eq!(summary.errors, 0, "{context}: {summary:?}");

@@ -11,15 +11,16 @@ use std::time::{Duration, Instant};
 
 use rustic_core::repofile::{SnapshotFile, SnapshotId as RusticSnapshotId};
 use rustic_core::{
-    CheckOptions, ConfigOptions, Credentials, KeyOptions, LocalSource, ParentOptions, PathList,
-    SnapshotOptions, StringList, TreeId,
+    ConfigOptions, Credentials, KeyOptions, LocalSource, ParentOptions, PathList, SnapshotOptions,
+    StringList, TreeId,
 };
 
 use super::browse;
 use super::cancel::CancellableSource;
 use super::convert::{
-    JobError, backup_options, backup_result, check_result, errors_first, prune_options,
-    prune_plan_result, prune_result, snapshot_host, snapshot_id, snapshot_ref, snapshot_tags,
+    JobError, backup_options, backup_result, check_options, check_result, errors_first,
+    prune_options, prune_plan_result, prune_result, snapshot_host, snapshot_id, snapshot_ref,
+    snapshot_tags,
 };
 use super::find::{self, Child, Root, Trees};
 use super::listing;
@@ -510,7 +511,7 @@ pub(crate) fn check(ctx: &Context, job: &CheckJobSpec) -> Result<Done, JobError>
     let repository = open(ctx, &job.repo)?;
     let id = repository_id(&repository)?;
     ctx.start(None, Some(&id))?;
-    let results = repository.check(CheckOptions::default().read_data(job.read_data))?;
+    let results = repository.check(check_options(job.read))?;
     for (code, finding) in errors_first(&results.0) {
         ctx.events.emit(&WorkerEvent::Warning {
             item: None,
@@ -519,5 +520,7 @@ pub(crate) fn check(ctx: &Context, job: &CheckJobSpec) -> Result<Done, JobError>
             detail: finding.to_string(),
         })?;
     }
-    Ok(Done::Result(OpResult::Check(check_result(id, &results))))
+    Ok(Done::Result(OpResult::Check(check_result(
+        id, job.read, &results,
+    ))))
 }

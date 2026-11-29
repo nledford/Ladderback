@@ -2898,6 +2898,7 @@ fn photos_config(maintenance: domain::planning::Maintenance) -> domain::planning
         maintenance,
         group_by: GroupBy::default(),
         hooks: Hooks::default(),
+        schedules: Default::default(),
     };
     AgentConfig::new(
         AgentSettings::default(),

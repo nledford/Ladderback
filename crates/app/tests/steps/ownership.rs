@@ -724,6 +724,7 @@ fn maintaining(
                 maintenance: Maintenance::Local,
                 group_by: GroupBy::default(),
                 hooks: Hooks::default(),
+                schedules: Default::default(),
             };
             (RepositoryAlias::parse(name).expect("an alias"), entry)
         })
@@ -1310,6 +1311,7 @@ async fn asks_to_maintain_with(
         maintenance,
         group_by: GroupBy::default(),
         hooks: Hooks::default(),
+        schedules: Default::default(),
     };
     let mut config = AgentConfig::new(
         AgentSettings::default(),

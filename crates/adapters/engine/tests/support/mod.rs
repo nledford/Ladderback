@@ -277,10 +277,10 @@ pub fn prune_plan_job(location: &Location) -> Job {
     })
 }
 
-pub fn check_job(location: &Location, read_data: bool) -> Job {
+pub fn check_job(location: &Location, read: domain::planning::DataRead) -> Job {
     Job::Check(CheckJob {
         repository: location.access(PASSWORD),
-        read_data,
+        read,
     })
 }
 

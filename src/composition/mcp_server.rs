@@ -358,6 +358,7 @@ fn scratch_config(files: &Path, repository: &Path, password: &Path) -> Result<Ag
         maintenance: Maintenance::Local,
         group_by: Default::default(),
         hooks: Hooks::default(),
+        schedules: Default::default(),
     };
     // Its files and its log are made up, so a scratch session's agent may
     // look inside snapshots and read the log as well.

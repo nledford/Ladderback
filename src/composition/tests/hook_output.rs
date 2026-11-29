@@ -91,6 +91,7 @@ async fn what_hooks_printing_secrets_left(
         maintenance: domain::planning::Maintenance::None,
         group_by: Default::default(),
         hooks: Default::default(),
+        schedules: Default::default(),
     };
     let mut home = domain::planning::Plan::new(
         domain::PlanId::parse("home").expect("a plan ID"),

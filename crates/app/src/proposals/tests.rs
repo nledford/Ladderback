@@ -57,6 +57,7 @@ async fn world_under(maintenance: Maintenance) -> World {
         maintenance,
         group_by: GroupBy::default(),
         hooks: Hooks::default(),
+        schedules: Default::default(),
     };
     let config = Arc::new(InMemoryConfigStore::new());
     config
@@ -1096,6 +1097,7 @@ fn the_diff_shown_masks_every_secret_of_each_repository_and_location() {
         maintenance: Maintenance::None,
         group_by: GroupBy::default(),
         hooks: Hooks::default(),
+        schedules: Default::default(),
     };
     let config = AgentConfig::new(
         Default::default(),

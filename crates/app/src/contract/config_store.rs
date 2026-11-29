@@ -192,6 +192,7 @@ fn rich_repositories(
                     run_finally: vec![hook("echo 'usb finally'")?],
                     ..Hooks::default()
                 },
+                schedules: Default::default(),
             },
         ),
         (
@@ -206,6 +207,7 @@ fn rich_repositories(
                 maintenance: Maintenance::Local,
                 group_by: GroupBy::default(),
                 hooks: Hooks::default(),
+                schedules: Default::default(),
             },
         ),
         (
@@ -220,6 +222,7 @@ fn rich_repositories(
                 maintenance: Maintenance::None,
                 group_by: GroupBy::default(),
                 hooks: Hooks::default(),
+                schedules: Default::default(),
             },
         ),
     ]))
@@ -255,6 +258,7 @@ fn nas_repository() -> Option<RepositoryConfig> {
             run_failed: vec![hook("echo 'repository failed'")?],
             run_finally: vec![hook("echo 'repository finally'")?],
         },
+        schedules: Default::default(),
     })
 }
 
@@ -281,6 +285,7 @@ fn cloud_repository() -> Option<RepositoryConfig> {
             run_failed: vec![hook("echo 'cloud failed'")?],
             ..Hooks::default()
         },
+        schedules: Default::default(),
     })
 }
 
@@ -420,6 +425,7 @@ pub(super) fn minimal() -> Option<AgentConfig> {
         maintenance: Maintenance::None,
         group_by: GroupBy::default(),
         hooks: Hooks::default(),
+        schedules: Default::default(),
     };
     let docs = Plan::new(
         plan_id("docs")?,

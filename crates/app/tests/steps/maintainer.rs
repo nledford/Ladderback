@@ -80,6 +80,7 @@ async fn save_entry(agent: &mut Agent, name: &str, maintenance: &str, id: Option
         maintenance: Maintenance::parse(maintenance).expect("hub, local or none"),
         group_by: Default::default(),
         hooks: Default::default(),
+        schedules: Default::default(),
     };
     let config = AgentConfig::new(
         Default::default(),

@@ -451,7 +451,7 @@ async fn only_an_operations_job_tells_the_pages_its_progress_and_warnings() {
         Job::Prune(plan.clone()),
         Job::Check(app::ports::CheckJob {
             repository: access.clone(),
-            read_data: false,
+            read: domain::planning::DataRead::Structure,
         }),
     ];
     let reads = [

@@ -70,6 +70,7 @@ fn maintained() -> AgentConfig {
         maintenance: Maintenance::Local,
         group_by: GroupBy::default(),
         hooks: Hooks::default(),
+        schedules: Default::default(),
     };
     AgentConfig::new(
         AgentSettings::default(),

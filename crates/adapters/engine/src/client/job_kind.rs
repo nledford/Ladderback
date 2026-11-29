@@ -220,7 +220,7 @@ pub(super) fn job_kind(job: Job) -> Result<JobKind, EngineError> {
         }),
         Job::Check(job) => JobKind::Check(CheckJobSpec {
             repo: repository_spec(job.repository),
-            read_data: job.read_data,
+            read: job.read,
         }),
     })
 }

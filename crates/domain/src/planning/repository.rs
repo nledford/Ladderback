@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use super::local_paths::rclone_secret_flags;
-use super::{Hooks, InvalidValue, Locations, ValueKind};
+use super::{Hooks, InvalidValue, Locations, MaintenanceSchedules, ValueKind};
 use crate::RepositoryId;
 use crate::secrets::{
     InlineSecret, KeyringEntry, MAX_LOCATION_BYTES, MAX_OPTION_VALUE_BYTES, MAX_OPTIONS, REDACTED,
@@ -457,6 +457,9 @@ pub struct RepositoryConfig {
     pub group_by: GroupBy,
     /// Wraps every job on the repository, forget, prune and check included.
     pub hooks: Hooks,
+    /// When its maintenance runs on its own (decision 184): kept on any
+    /// entry, and planned only where the repository is maintained here.
+    pub schedules: MaintenanceSchedules,
 }
 
 impl RepositoryConfig {

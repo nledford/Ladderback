@@ -533,6 +533,7 @@ async fn photos_with(
         maintenance,
         group_by: GroupBy::default(),
         hooks: Hooks::default(),
+        schedules: Default::default(),
     };
     let config = AgentConfig::new(
         AgentSettings::default(),

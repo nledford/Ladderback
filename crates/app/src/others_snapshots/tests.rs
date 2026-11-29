@@ -334,6 +334,7 @@ fn entry(alias: &str, id: Option<RepositoryId>, maintenance: Maintenance) -> Rep
         maintenance,
         group_by: GroupBy::default(),
         hooks: Hooks::default(),
+        schedules: Default::default(),
     }
 }
 

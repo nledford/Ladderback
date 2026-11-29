@@ -67,6 +67,7 @@ async fn the_list_shows_where_each_password_comes_from_and_never_the_password() 
                 maintenance: Default::default(),
                 group_by: Default::default(),
                 hooks: Default::default(),
+                schedules: Default::default(),
             },
         );
     }

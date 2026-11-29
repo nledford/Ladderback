@@ -70,6 +70,7 @@ mod refused_runs;
 mod repository_reads;
 mod repository_requests;
 mod repository_rows;
+mod scheduled_maintenance;
 mod secret_reads;
 pub(super) mod service_support;
 mod stats;

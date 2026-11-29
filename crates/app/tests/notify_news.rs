@@ -112,6 +112,7 @@ fn config_telling(ops: Channel, kinds: BTreeSet<EventKind>) -> AgentConfig {
         maintenance: Maintenance::default(),
         group_by: GroupBy::default(),
         hooks: Hooks::default(),
+        schedules: Default::default(),
     };
     let source = Source::parse("/home/demo/home").expect("a source");
     let channel = ChannelName::parse("ops").expect("a channel name");

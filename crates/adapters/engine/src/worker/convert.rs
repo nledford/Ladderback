@@ -7,14 +7,14 @@ use api::{ErrorCode, WarningCode};
 use domain::execution::RepositoryHalf;
 use domain::execution::deadline::KeepDelete;
 use domain::execution::plan_tags::{PlanTags, UserTag};
-use domain::planning::Hostname;
+use domain::planning::{DataRead, Hostname};
 use domain::snapshot::SnapshotRef;
 use domain::{RepositoryId, SignedDuration, SnapshotId};
 use jiff::Span;
 use rustic_core::repofile::{SnapshotFile, SnapshotId as RusticSnapshotId, StringList};
 use rustic_core::{
-    BackupOptions, CheckResults, Excludes, LocalSourceFilterOptions, PruneOptions, PruneStats,
-    RusticError,
+    BackupOptions, CheckOptions, CheckResults, Excludes, LocalSourceFilterOptions, PruneOptions,
+    PruneStats, ReadSubsetOption, RusticError,
 };
 
 use crate::job::{BackupResult, CheckResult, PrunePlanResult, PruneResult, SourceFilterSpec};
@@ -256,7 +256,11 @@ pub(crate) fn finding_code(level: &impl std::fmt::Debug) -> WarningCode {
 
 /// What a finished check found, counted by level as [`finding_code`] tells
 /// them.
-pub(crate) fn check_result(repository: RepositoryId, results: &CheckResults) -> CheckResult {
+pub(crate) fn check_result(
+    repository: RepositoryId,
+    read: DataRead,
+    results: &CheckResults,
+) -> CheckResult {
     let (mut errors, mut warnings) = (0_u64, 0_u64);
     for (level, _) in &results.0 {
         if finding_code(level) == WarningCode::CheckWarning {
@@ -267,9 +271,26 @@ pub(crate) fn check_result(repository: RepositoryId, results: &CheckResults) -> 
     }
     CheckResult {
         repository,
+        read,
         errors,
         warnings,
     }
+}
+
+/// rustic's options for a check that reads `read` beyond the structure. A
+/// share of the whole reads every pack: rustic's random share keeps a pack
+/// only while what is left to read is more than the pack, so its 100% can
+/// leave the last one out.
+pub(crate) fn check_options(read: DataRead) -> CheckOptions {
+    let subset = match read {
+        DataRead::Structure | DataRead::All => ReadSubsetOption::All,
+        DataRead::Share(share) if share.is_whole() => ReadSubsetOption::All,
+        DataRead::Share(share) => ReadSubsetOption::Percentage(share.percent()),
+        DataRead::Part(part) => ReadSubsetOption::IdSubSet((part.n(), part.m())),
+    };
+    CheckOptions::default()
+        .read_data(read != DataRead::Structure)
+        .read_data_subset(subset)
 }
 
 /// A check's findings, each with its warning code: the errors first, then the
@@ -609,6 +630,25 @@ mod tests {
             assert_eq!(snapshot_host(Some(host)).unwrap().as_deref(), Some(host));
         }
         assert_eq!(snapshot_host(None).unwrap(), None);
+    }
+
+    /// A check reads beyond the structure only when its read says so, and
+    /// rustic is told the share or part it names; a share of the whole is
+    /// every pack, since rustic's random share can leave the last one out.
+    #[test]
+    fn a_check_tells_rustic_what_it_reads() {
+        let read = |text: &str| DataRead::parse_subset(text).unwrap();
+        assert!(!check_options(DataRead::Structure).read_data);
+        for (data, subset) in [
+            (DataRead::All, "All"),
+            (read("100%"), "All"),
+            (read("12.5%"), "Percentage(12.5)"),
+            (read("2/7"), "IdSubSet((2, 7))"),
+        ] {
+            let options = check_options(data);
+            assert!(options.read_data, "{data}");
+            assert_eq!(format!("{:?}", options.read_data_subset), subset, "{data}");
+        }
     }
 
     #[test]

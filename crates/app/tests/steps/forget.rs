@@ -264,6 +264,7 @@ impl ForgetWorld {
                 maintenance: Maintenance::Local,
                 group_by: GroupBy::default(),
                 hooks: Hooks::default(),
+                schedules: Default::default(),
             },
         );
         self.save().await;
@@ -711,6 +712,7 @@ impl Engine for Scripted {
                 },
             ))],
             Job::Check(_) => vec![EngineEvent::Succeeded(EngineResult::Check(CheckSummary {
+                read: domain::planning::DataRead::Structure,
                 repository: self.repository_id.clone(),
                 errors: 0,
                 warnings: 0,

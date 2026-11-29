@@ -97,6 +97,11 @@ async fn in_memory_schedule_store_keeps_the_last_release_check() {
     contract::schedule_store::run_release_check(&InMemorySchedules::default()).await;
 }
 
+#[tokio::test]
+async fn in_memory_schedule_store_keeps_each_repositorys_planned_maintenance() {
+    contract::schedule_store::run_maintenance(&InMemorySchedules::default()).await;
+}
+
 /// The scripted feed, told each answer as the real one's server is.
 struct ScriptedFeeds;
 
@@ -809,6 +814,7 @@ impl FakeProfilesHarness {
                 maintenance: Maintenance::None,
                 group_by: GroupBy::default(),
                 hooks: Hooks::default(),
+                schedules: Default::default(),
             },
             plans: vec![plan],
             hooks: Hooks::default(),

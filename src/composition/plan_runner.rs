@@ -1109,6 +1109,15 @@ impl PlanRuns for PlanRunner {
         }
     }
 
+    async fn start_scheduled_maintenance(
+        &self,
+        repository: &domain::RepositoryAlias,
+        kind: domain::planning::ScheduledMaintenance,
+        trigger: Trigger,
+    ) {
+        super::maintenance::start_scheduled(self, repository.clone(), kind, trigger);
+    }
+
     fn report(&self, report: ScheduleReport) {
         match report {
             ScheduleReport::Skipped { plan, unmet } => log::info!(
@@ -1172,6 +1181,34 @@ impl PlanRuns for PlanRunner {
                         "its next scheduled run comes first",
                     domain::execution::retry::NoRetry::RunGoing => "a run of it is going",
                 }
+            ),
+            ScheduleReport::MaintenancePassedOver { repository, kind } => log::info!(
+                "the {} schedule of repository {} is passed over: the repository isn't maintained here",
+                kind.as_str(),
+                repository.as_str()
+            ),
+            ScheduleReport::MaintenanceSkipped {
+                repository,
+                kind,
+                unmet,
+            } => log::info!(
+                "the scheduled {} of repository {} was skipped: a condition it sets isn't met ({unmet:?})",
+                kind.as_str(),
+                repository.as_str()
+            ),
+            ScheduleReport::MaintenancePowerUnknown {
+                repository,
+                kind,
+                error,
+            } => log::warn!(
+                "the scheduled {} of repository {} starts, though what powers the machine is unknown: {error:?}",
+                kind.as_str(),
+                repository.as_str()
+            ),
+            ScheduleReport::MaintenanceNoNextRun { repository, kind } => log::warn!(
+                "the {} schedule of repository {} has no run after now: it isn't run again",
+                kind.as_str(),
+                repository.as_str()
             ),
         }
     }

@@ -274,6 +274,7 @@ fn back_up(world: &mut NotificationsWorld, plans: &[String], repository: &str) {
             maintenance: Maintenance::default(),
             group_by: GroupBy::default(),
             hooks: Hooks::default(),
+            schedules: Default::default(),
         },
     );
     for id in plans {

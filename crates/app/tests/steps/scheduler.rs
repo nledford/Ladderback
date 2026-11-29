@@ -24,7 +24,7 @@ use app::fakes::{
 use app::notifications::Notify;
 use app::ports::{
     Clock, ConfigStore, EventBus, EventSubscription, OperationStore, Owing, PendingRetry,
-    PlannedRun, ScheduleStore,
+    PlannedMaintenance, PlannedRun, ScheduleStore,
 };
 use app::queue::{MaintenanceQueue, Place, RunQueue};
 use app::recovery::RecoverOperations;
@@ -40,9 +40,9 @@ use domain::execution::{
     FailureReason, Operation, OperationKind, Target, Trigger, Warning, WarningKind,
 };
 use domain::planning::{
-    AgentConfig, AgentSettings, Concurrency, CronExpression, Hooks, LocationRule, NetworkKind,
-    Overlap, Plan, RepositoryConfig, RepositorySettings, RetryPolicy, Schedule, ScheduleZone,
-    Source,
+    AgentConfig, AgentSettings, Concurrency, CronExpression, DataRead, Hooks, LocationRule,
+    Maintenance, NetworkKind, Overlap, Plan, RepositoryConfig, RepositorySettings, RetryPolicy,
+    Schedule, ScheduleZone, ScheduledCheck, ScheduledMaintenance, Source,
 };
 use domain::secrets::{FileRead, SecretRef};
 use domain::{
@@ -145,6 +145,17 @@ pub struct RecordingRuns {
     /// What cancels each run a person started, while it waits for its
     /// turn, the last started last.
     by_hand: Mutex<Vec<oneshot::Sender<()>>>,
+    /// The scheduled maintenance runs started, in order (decision 184).
+    maintained: Arc<Mutex<Vec<Maintained>>>,
+}
+
+/// A scheduled maintenance run the scheduler started.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Maintained {
+    pub repository: RepositoryAlias,
+    pub kind: ScheduledMaintenance,
+    pub trigger: Trigger,
+    pub at: Timestamp,
 }
 
 /// How a plan's runs end: the listed ones in order, then every other one
@@ -225,6 +236,7 @@ impl RecordingRuns {
             to_read: Mutex::new(Some(to_read)),
             going: Mutex::default(),
             by_hand: Mutex::default(),
+            maintained: Arc::default(),
         }
     }
 
@@ -236,6 +248,7 @@ impl RecordingRuns {
             started: Arc::clone(&self.started),
             takes: Arc::clone(&self.takes),
             outcomes: Arc::clone(&self.outcomes),
+            maintained: Arc::clone(&self.maintained),
             ..Self::logging(clock, Arc::clone(&self.store), Arc::clone(&self.events))
         }
     }
@@ -272,6 +285,13 @@ impl RecordingRuns {
 
     pub fn started(&self) -> Vec<Started> {
         self.started
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn maintained(&self) -> Vec<Maintained> {
+        self.maintained
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
@@ -483,6 +503,23 @@ impl PlanRuns for RecordingRuns {
             .push(operation);
     }
 
+    async fn start_scheduled_maintenance(
+        &self,
+        repository: &RepositoryAlias,
+        kind: ScheduledMaintenance,
+        trigger: Trigger,
+    ) {
+        self.maintained
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(Maintained {
+                repository: repository.clone(),
+                kind,
+                trigger,
+                at: self.clock.now(),
+            });
+    }
+
     fn report(&self, report: ScheduleReport) {
         self.reports
             .lock()
@@ -516,6 +553,10 @@ pub struct SchedulerWorld {
     plans: Vec<Plan>,
     /// The rule of the repository's one location, if any.
     rule: Option<LocationRule>,
+    /// Who maintains the repository.
+    maintenance: Maintenance,
+    /// The repository's scheduled check, if any (decision 184).
+    check: Option<ScheduledCheck>,
     /// The scheduler's loop, once the agent serves.
     serving: Option<BoxFuture<'static, ()>>,
     /// When the machine last woke.
@@ -547,6 +588,8 @@ impl Default for SchedulerWorld {
             link: Arc::new(FakeNetworkLink::new()),
             plans: Vec::new(),
             rule: None,
+            maintenance: Maintenance::default(),
+            check: None,
             serving: None,
             events,
             woke_at: None,
@@ -560,6 +603,12 @@ impl SchedulerWorld {
     /// The machine's network link.
     pub(super) fn link(&self) -> &FakeNetworkLink {
         &self.link
+    }
+
+    /// The machine's power supply, which the steps about what powers the
+    /// machine set for this world and the conditions' alike.
+    pub(super) fn power(&self) -> &FakePower {
+        &self.power
     }
 
     /// The configuration the scheduler reads.
@@ -584,7 +633,11 @@ impl SchedulerWorld {
 
     /// Saves the plans as the configuration the scheduler reads.
     pub(super) async fn save(&self) {
-        let config = config_of(self.concurrency, self.rule.clone(), self.plans.clone());
+        let mut repository = demo_repository();
+        repository.locations.first_when = self.rule.clone();
+        repository.maintenance = self.maintenance;
+        repository.schedules.check = self.check.clone();
+        let config = config_holding(self.concurrency, repository, self.plans.clone());
         self.config.save(&config).await.expect("the config saves");
     }
 
@@ -641,6 +694,28 @@ impl SchedulerWorld {
             self.clock.advance(step.max(SignedDuration::ZERO));
         }
         panic!("the scheduler's loop turned {MOST_TURNS} times before {until}");
+    }
+
+    /// When the scheduled check of `repository` is planned next.
+    async fn check_planned(&self, repository: &str) -> Option<Timestamp> {
+        let repository = RepositoryAlias::parse(repository).expect("an alias");
+        self.schedules
+            .planned_maintenance()
+            .await
+            .expect("the schedule store answers")
+            .into_iter()
+            .find(|run| run.repository == repository && run.kind == ScheduledMaintenance::Check)
+            .map(|run| run.at)
+    }
+
+    /// The scheduled checks of `repository` started.
+    fn checked(&self, repository: &str) -> Vec<Maintained> {
+        let repository = RepositoryAlias::parse(repository).expect("an alias");
+        self.runs
+            .maintained()
+            .into_iter()
+            .filter(|run| run.repository == repository && run.kind == ScheduledMaintenance::Check)
+            .collect()
     }
 
     async fn planned(&self, name: &str) -> Option<Timestamp> {
@@ -753,18 +828,17 @@ fn demo_repository() -> RepositoryConfig {
         maintenance: Default::default(),
         group_by: Default::default(),
         hooks: Hooks::default(),
+        schedules: Default::default(),
     }
 }
 
 /// A valid configuration holding `plans`, each on the demo repository, for
 /// an agent that runs at most `concurrency` backups at once.
-fn config_of(
+fn config_holding(
     concurrency: Concurrency,
-    rule: Option<LocationRule>,
+    repository: RepositoryConfig,
     plans: Vec<Plan>,
 ) -> AgentConfig {
-    let mut repository = demo_repository();
-    repository.locations.first_when = rule;
     AgentConfig::new(
         AgentSettings {
             concurrency,
@@ -1012,16 +1086,25 @@ fn runs_started_at(agent: &mut Agent, name: String, times: String) {
     assert_eq!(at, expected, "the runs of the plan {name}");
 }
 
-#[then("the agent waited for the network once")]
-fn waited_once(agent: &mut Agent) {
-    let waits = agent
+/// How often the scheduler said it waited for the network.
+fn network_waits(agent: &Agent) -> usize {
+    agent
         .scheduler
         .runs
         .reports()
         .into_iter()
         .filter(|report| matches!(report, ScheduleReport::NetworkWaited(_)))
-        .count();
-    assert_eq!(waits, 1);
+        .count()
+}
+
+#[then("the agent waited for the network once")]
+fn waited_once(agent: &mut Agent) {
+    assert_eq!(network_waits(agent), 1);
+}
+
+#[then("the agent didn't wait for the network")]
+fn didnt_wait(agent: &mut Agent) {
+    assert_eq!(network_waits(agent), 0);
 }
 
 #[then(
@@ -1472,4 +1555,232 @@ fn said_skipped_no_rule(agent: &mut Agent, name: String) {
 #[then("the network link was read once")]
 fn link_read_once(agent: &mut Agent) {
     assert_eq!(agent.scheduler.link.asked(), 1);
+}
+
+/// The scenario's one repository is `nas`: the steps about a repository's
+/// check name it so the scenario reads whole.
+fn the_repository(name: &str) {
+    assert_eq!(
+        name, "nas",
+        "the scheduler's scenarios have the one repository nas"
+    );
+}
+
+/// `name`'s check on the cron schedule `cron`, maintained by `maintenance`.
+async fn checked_on(agent: &mut Agent, name: &str, maintenance: Maintenance, cron: &str) {
+    the_repository(name);
+    let world = &mut agent.scheduler;
+    world.maintenance = maintenance;
+    world.check = Some(ScheduledCheck {
+        schedule: Schedule::new(CronExpression::parse(cron).expect("a cron expression")),
+        read: DataRead::Structure,
+    });
+    world.save().await;
+}
+
+#[given(expr = "the repository {string} is maintained here and checked on the schedule {string}")]
+async fn checked_here(agent: &mut Agent, name: String, cron: String) {
+    checked_on(agent, &name, Maintenance::Local, &cron).await;
+}
+
+#[given(
+    expr = "the repository {string} is maintained by the hub and checked on the schedule {string}"
+)]
+async fn checked_by_hub(agent: &mut Agent, name: String, cron: String) {
+    checked_on(agent, &name, Maintenance::Hub, &cron).await;
+}
+
+#[given(expr = "the next check of the repository {string} was planned for {string}")]
+async fn check_planned_for(agent: &mut Agent, name: String, text: String) {
+    agent
+        .scheduler
+        .schedules
+        .plan_maintenance(&PlannedMaintenance {
+            repository: RepositoryAlias::parse(&name).expect("an alias"),
+            kind: ScheduledMaintenance::Check,
+            at: time(&text),
+        })
+        .await
+        .expect("the schedule store keeps the run");
+}
+
+#[when(expr = "the check schedule of the repository {string} is removed")]
+async fn check_schedule_removed(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    agent.scheduler.check = None;
+    agent.scheduler.save().await;
+}
+
+#[then(expr = "the repository {string} was checked once, on schedule, at {string}")]
+fn checked_on_schedule(agent: &mut Agent, name: String, text: String) {
+    assert_eq!(
+        agent.scheduler.checked(&name),
+        vec![Maintained {
+            repository: RepositoryAlias::parse(&name).expect("an alias"),
+            kind: ScheduledMaintenance::Check,
+            trigger: Trigger::Schedule,
+            at: time(&text),
+        }]
+    );
+}
+
+#[then(expr = "the repository {string} was checked once, to catch up, at {string}")]
+fn checked_to_catch_up(agent: &mut Agent, name: String, text: String) {
+    assert_eq!(
+        agent.scheduler.checked(&name),
+        vec![Maintained {
+            repository: RepositoryAlias::parse(&name).expect("an alias"),
+            kind: ScheduledMaintenance::Check,
+            trigger: Trigger::CatchUp,
+            at: time(&text),
+        }]
+    );
+}
+
+#[then(expr = "the repository {string} hasn't been checked")]
+fn not_checked(agent: &mut Agent, name: String) {
+    assert_eq!(agent.scheduler.checked(&name), Vec::new());
+}
+
+#[then(expr = "the next check of the repository {string} is planned for {string}")]
+async fn check_planned_next(agent: &mut Agent, name: String, text: String) {
+    assert_eq!(
+        agent.scheduler.check_planned(&name).await,
+        Some(time(&text))
+    );
+}
+
+#[then(expr = "the repository {string} has no planned check")]
+async fn no_planned_check(agent: &mut Agent, name: String) {
+    assert_eq!(agent.scheduler.check_planned(&name).await, None);
+}
+
+#[then(
+    expr = "the agent said once that the check of the repository {string} is passed over, as it isn't maintained here"
+)]
+fn said_passed_over(agent: &mut Agent, name: String) {
+    said_passed_over_times(agent, &name, 1);
+}
+
+/// The agent said `times` times that `name`'s check is passed over.
+fn said_passed_over_times(agent: &Agent, name: &str, times: usize) {
+    let passed = ScheduleReport::MaintenancePassedOver {
+        repository: RepositoryAlias::parse(name).expect("an alias"),
+        kind: ScheduledMaintenance::Check,
+    };
+    let said = agent
+        .scheduler
+        .runs
+        .reports()
+        .into_iter()
+        .filter(|report| *report == passed)
+        .count();
+    assert_eq!(said, times);
+}
+
+#[then(
+    expr = "the agent said twice that the check of the repository {string} is passed over, as it isn't maintained here"
+)]
+fn said_passed_over_twice(agent: &mut Agent, name: String) {
+    said_passed_over_times(agent, &name, 2);
+}
+
+/// `name`'s scheduled check, which the scenario sets.
+fn the_check<'a>(agent: &'a mut Agent, name: &str) -> &'a mut ScheduledCheck {
+    the_repository(name);
+    agent
+        .scheduler
+        .check
+        .as_mut()
+        .unwrap_or_else(|| panic!("the repository {name} is checked on a schedule"))
+}
+
+#[given(expr = "the check of the repository {string} doesn't make up for checks it missed")]
+async fn check_no_catch_up(agent: &mut Agent, name: String) {
+    let check = the_check(agent, &name);
+    check.schedule = check.schedule.clone().with_catch_up(false);
+    agent.scheduler.save().await;
+}
+
+#[given(expr = "the check of the repository {string} runs only on AC power")]
+async fn check_on_ac_only(agent: &mut Agent, name: String) {
+    let check = the_check(agent, &name);
+    check.schedule = check.schedule.clone().with_on_ac_power(true);
+    agent.scheduler.save().await;
+}
+
+#[when(expr = "the check of the repository {string} is scheduled {string} instead")]
+async fn check_rescheduled(agent: &mut Agent, name: String, cron: String) {
+    let check = the_check(agent, &name);
+    check.schedule = Schedule::new(CronExpression::parse(&cron).expect("a cron expression"));
+    agent.scheduler.save().await;
+}
+
+#[when(expr = "the repository {string} comes to be maintained here")]
+async fn comes_to_be_maintained_here(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    agent.scheduler.maintenance = Maintenance::Local;
+    agent.scheduler.save().await;
+}
+
+#[when(expr = "the repository {string} comes to be maintained by the hub")]
+async fn comes_to_be_maintained_by_hub(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    agent.scheduler.maintenance = Maintenance::Hub;
+    agent.scheduler.save().await;
+}
+
+#[then(expr = "the repository {string} was checked once, to catch up, once the network was up")]
+fn checked_to_catch_up_online(agent: &mut Agent, name: String) {
+    let checked = agent.scheduler.checked(&name);
+    let back = agent
+        .scheduler
+        .network_back_at
+        .expect("the network came back");
+    match checked.as_slice() {
+        [check] => {
+            assert_eq!(check.trigger, Trigger::CatchUp, "{check:?}");
+            assert!(
+                check.at >= back,
+                "the check started at {}, before the network came back at {back}",
+                check.at
+            );
+        }
+        checks => panic!(
+            "the repository {name} was checked {} times: {checks:?}",
+            checks.len()
+        ),
+    }
+}
+
+#[then(
+    expr = "the agent said the check of the repository {string} was skipped because the machine is on battery"
+)]
+fn said_check_skipped(agent: &mut Agent, name: String) {
+    let skipped = ScheduleReport::MaintenanceSkipped {
+        repository: RepositoryAlias::parse(&name).expect("an alias"),
+        kind: ScheduledMaintenance::Check,
+        unmet: UnmetCondition::OnBattery,
+    };
+    assert!(
+        agent.scheduler.runs.reports().contains(&skipped),
+        "the agent said {:?}",
+        agent.scheduler.runs.reports()
+    );
+}
+
+#[then(
+    expr = "the agent said the check of the repository {string} started though the machine couldn't tell what powers it"
+)]
+fn said_check_power_unknown(agent: &mut Agent, name: String) {
+    let repository = RepositoryAlias::parse(&name).expect("an alias");
+    let reports = agent.scheduler.runs.reports();
+    assert!(
+        reports.iter().any(|report| matches!(
+            report,
+            ScheduleReport::MaintenancePowerUnknown { repository: said, kind: ScheduledMaintenance::Check, .. }
+                if *said == repository
+        )),
+        "the agent said {reports:?}"
+    );
 }

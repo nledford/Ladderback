@@ -2,7 +2,8 @@ use super::*;
 
 impl RunMaintenance {
     /// Whether a manual check reads every pack's data. It doesn't: a check a
-    /// person starts reads the repository's structure only.
+    /// person starts reads the repository's structure only. A scheduled one
+    /// reads what its entry's `read-data-subset` says (decision 184).
     const CHECK_READS_DATA: bool = false;
 
     /// Decides what the run does, from reads alone: the configuration, the
@@ -21,7 +22,24 @@ impl RunMaintenance {
         alias: &RepositoryAlias,
         kind: MaintenanceKind,
     ) -> Result<MaintenanceAssessment, MaintenanceError> {
-        self.assess_with(op, alias, kind, None).await
+        self.assess_with(op, alias, kind, None, None).await
+    }
+
+    /// [`assess`](Self::assess) for a run the repository's own schedule
+    /// started (decision 184): the operation is recorded with `trigger`, a
+    /// check reads what the entry's `[check]` table says, and every refusal
+    /// is the one a person's run would meet.
+    pub async fn assess_scheduled(
+        &self,
+        op: OperationId,
+        alias: &RepositoryAlias,
+        kind: ScheduledMaintenance,
+        trigger: Trigger,
+    ) -> Result<MaintenanceAssessment, MaintenanceError> {
+        let kind = match kind {
+            ScheduledMaintenance::Check => MaintenanceKind::Check,
+        };
+        self.assess_with(op, alias, kind, None, Some(trigger)).await
     }
 
     /// [`assess`](Self::assess) for a run a person reviewed: refused with
@@ -36,7 +54,8 @@ impl RunMaintenance {
         kind: MaintenanceKind,
         selection: &SelectionToken,
     ) -> Result<MaintenanceAssessment, MaintenanceError> {
-        self.assess_with(op, alias, kind, Some(selection)).await
+        self.assess_with(op, alias, kind, Some(selection), None)
+            .await
     }
 
     async fn assess_with(
@@ -45,6 +64,7 @@ impl RunMaintenance {
         alias: &RepositoryAlias,
         kind: MaintenanceKind,
         held: Option<&SelectionToken>,
+        scheduled: Option<Trigger>,
     ) -> Result<MaintenanceAssessment, MaintenanceError> {
         self.machine_maintains(&kind)?;
         // Only reads run before the slot is taken, and none before this
@@ -109,7 +129,7 @@ impl RunMaintenance {
                 None,
                 Job::Check(CheckJob {
                     repository: access,
-                    read_data: Self::CHECK_READS_DATA,
+                    read: scheduled_read(&config, alias, scheduled.is_some()),
                 }),
             ),
         };
@@ -121,6 +141,7 @@ impl RunMaintenance {
             partition,
             other_hosts,
             secret_warnings,
+            trigger: scheduled.unwrap_or(Trigger::Manual),
         })
     }
 
@@ -865,3 +886,16 @@ mod config_tests;
 #[cfg(test)]
 #[cfg(feature = "fakes")]
 mod secret_tests;
+
+/// What a check of `alias` reads: what its entry's `[check]` table says for
+/// a `scheduled` run (decision 184), the structure only for one a person
+/// starts.
+fn scheduled_read(config: &AgentConfig, alias: &RepositoryAlias, scheduled: bool) -> DataRead {
+    let check = config
+        .repository(alias)
+        .and_then(|entry| entry.schedules.check.as_ref());
+    match check {
+        Some(check) if scheduled => check.read,
+        _ => DataRead::Structure,
+    }
+}

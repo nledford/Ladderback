@@ -14,11 +14,12 @@ use app::maintenance::{
 use app::ports::{ConfigStore, EngineError, StoreError};
 use app::secrets::ResolveError;
 use app::stats::{ReadStats, StatsError};
-use domain::execution::FailureReason;
+use domain::execution::{FailureReason, Trigger};
 use domain::maintenance::{
     ForgetComparison, ForgetSide, OtherHosts, PlanForget, SelectionToken, Snapshot, StatsReading,
     Tally,
 };
+use domain::planning::ScheduledMaintenance;
 use domain::{PlanId, RepositoryAlias};
 use http_adapter::{MaintenanceRefusal, MaintenanceRequest};
 use platform::SystemClock;
@@ -199,6 +200,79 @@ pub(super) async fn start(
         }),
         Err(_) => Err(unavailable(ErrorCode::OperationFailed, Vec::new(), None)),
     }
+}
+
+/// Starts `alias`'s scheduled maintenance run of `kind`, started by
+/// `trigger` (decision 184), as [`start`] starts a run a person asks for:
+/// assessed, queued under `maintenance-concurrency` and run, all on a task
+/// of its own, so the scheduler goes on at once. A run refused, by I7, the
+/// lease, the owner or a restart that waits, stores nothing and is a line in
+/// the daemon's log naming the repository and the reason. A run found going
+/// on the repository is skipped, not waited for, until slice 2 builds the
+/// wait.
+pub(super) fn start_scheduled(
+    runner: &PlanRunner,
+    alias: RepositoryAlias,
+    kind: ScheduledMaintenance,
+    trigger: Trigger,
+) {
+    let Some(maintaining) = runner.runs.maintaining() else {
+        log::info!(
+            "the scheduled {} of repository {} didn't start: the daemon waits to restart",
+            kind.as_str(),
+            alias.as_str()
+        );
+        return;
+    };
+    let use_case = runner.maintenance();
+    let registry = Arc::clone(&runner.registry);
+    let config = Arc::clone(&runner.config);
+    tokio::spawn(runner.runs.until_frozen(async move {
+        let operation = new_operation();
+        let assessment = match use_case
+            .assess_scheduled(operation, &alias, kind, trigger)
+            .await
+        {
+            Ok(assessment) => assessment,
+            Err(error) => return log_refused(config.as_ref(), &alias, kind, error).await,
+        };
+        let queued = use_case.queue(assessment).await;
+        drop(maintaining);
+        let run = match queued {
+            Ok(Queued::Turn(turn)) => match use_case.start_turn(turn).await {
+                Ok(prepared) => Run::Now(Box::new(prepared)),
+                Err(error) => return log_refused(config.as_ref(), &alias, kind, error).await,
+            },
+            Ok(Queued::Waiting(waiting)) => Run::Waiting(Box::new(waiting)),
+            Err(error) => return log_refused(config.as_ref(), &alias, kind, error).await,
+        };
+        let cancel = registry.register(operation);
+        let cancel = async move {
+            let _ = cancel.await;
+        };
+        let finished = match run {
+            Run::Now(prepared) => use_case.execute(*prepared, cancel).await,
+            Run::Waiting(waiting) => use_case.run_waiting(*waiting, cancel).await,
+        };
+        registry.finish(&operation);
+        super::plan_runner::log_ended(&finished);
+    }));
+}
+
+/// Says in the daemon's log why `alias`'s scheduled run of `kind` didn't
+/// start, in the words its refusal has for a person's run.
+async fn log_refused(
+    config: &dyn ConfigStore,
+    alias: &RepositoryAlias,
+    kind: ScheduledMaintenance,
+    error: MaintenanceError,
+) {
+    let why = refusal(config, alias, error).await;
+    log::info!(
+        "the scheduled {} of repository {} didn't start: {why:?}",
+        kind.as_str(),
+        alias.as_str()
+    );
 }
 
 /// A started run as it goes on: running now, or waiting for its turn. Both
@@ -728,6 +802,7 @@ mod tests {
                     maintenance: domain::planning::Maintenance::Local,
                     group_by: Default::default(),
                     hooks: Default::default(),
+                    schedules: Default::default(),
                 },
             )]),
             Vec::new(),
@@ -1450,6 +1525,7 @@ mod tests {
                     maintenance: domain::planning::Maintenance::None,
                     group_by: Default::default(),
                     hooks: Default::default(),
+                    schedules: Default::default(),
                 },
             )]),
             Vec::new(),

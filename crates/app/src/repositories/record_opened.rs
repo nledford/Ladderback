@@ -486,6 +486,7 @@ mod tests {
             maintenance: Maintenance::None,
             group_by: Default::default(),
             hooks: Default::default(),
+            schedules: Default::default(),
         }
     }
 
@@ -578,7 +579,7 @@ mod tests {
             }),
             Job::Check(CheckJob {
                 repository: access.clone(),
-                read_data: false,
+                read: domain::planning::DataRead::Structure,
             }),
             Job::Forget(ForgetJob {
                 repository: access.clone(),
@@ -763,7 +764,7 @@ mod tests {
             &engine,
             Job::Check(CheckJob {
                 repository: read,
-                read_data: false,
+                read: domain::planning::DataRead::Structure,
             }),
         )
         .await;

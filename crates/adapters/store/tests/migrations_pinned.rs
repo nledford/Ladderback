@@ -47,6 +47,11 @@ const PINNED: &[(i64, &str, &str)] = &[
         "owed trigger",
         "290793b69246b2f5d23c8b7dd3908974f30617e5d47f270756602f0641ba6aad7dc4db04308dcc853e78effc72e1bdad",
     ),
+    (
+        7,
+        "maintenance schedule state",
+        "9d3002f3887702ac2d1192166124550fd3c41292322a42fded8d4c4b2b38294beb71ba2e7ded42246cd4104377066a78",
+    ),
 ];
 
 /// The migration's file name, as `sqlx::migrate!` reads it: sqlx turns the

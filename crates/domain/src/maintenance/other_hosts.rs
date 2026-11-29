@@ -177,6 +177,7 @@ mod tests {
             maintenance,
             group_by: GroupBy::default(),
             hooks: Hooks::default(),
+            schedules: Default::default(),
         }
     }
 

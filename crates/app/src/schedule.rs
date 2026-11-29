@@ -30,8 +30,9 @@ use domain::execution::retry::{NoRetry, RetrySchedule, RetryScheduled};
 use domain::execution::wake::WAKE_CHECK_EVERY;
 use domain::planning::{
     AgentConfig, LocationRule, NoNextRun, Overlap, RetryPolicy, Schedule, ScheduleZone,
+    ScheduledMaintenance,
 };
-use domain::{OperationId, PlanId, SignedDuration, TimeZone, Timestamp};
+use domain::{OperationId, PlanId, RepositoryAlias, SignedDuration, TimeZone, Timestamp};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use futures::future::{Either, select};
@@ -48,6 +49,10 @@ use crate::queue::{MaintenanceQueue, Place, RunQueue};
 use crate::recovery::QueuedEnd;
 use crate::retry::{RunEnd, RunEnds, RunOutcome};
 use crate::secrets::UnlockWait;
+
+mod maintenance;
+
+use maintenance::MaintenancePlans;
 
 /// What starts the runs the scheduler and the queue decide on: the
 /// composition root's backups of a plan, each on a task of its own. Not a
@@ -85,6 +90,20 @@ pub trait PlanRuns: Send + Sync {
     /// its operation shows as queued while it waits — never past that run,
     /// and is refused at once at it, or with no bound (#1221).
     async fn resume(&self, operation: domain::execution::Operation, unlock: Option<UnlockWait>);
+
+    /// Starts `repository`'s scheduled maintenance run of `kind`, started
+    /// by `trigger`, as a new operation in the maintenance queue, on a task
+    /// of its own, and returns at once (decision 184). It is held to
+    /// what a run a person starts is held to (I7, the lease, the
+    /// configuration's write lock); a run refused for any of them stores
+    /// nothing, and is the implementation's to say in the daemon's log,
+    /// naming the repository and the reason.
+    async fn start_scheduled_maintenance(
+        &self,
+        repository: &RepositoryAlias,
+        kind: ScheduledMaintenance,
+        trigger: Trigger,
+    );
 
     /// Says what the scheduler did that no operation records.
     fn report(&self, report: ScheduleReport);
@@ -127,6 +146,32 @@ pub enum ScheduleReport {
     /// A plan's retries ended without a success: the failed backup isn't
     /// retried, or a retry planned didn't run, and why.
     RetriesEnded { plan: PlanId, why: NoRetry },
+    /// A repository's maintenance schedule isn't planned here: the
+    /// repository isn't maintained here (decision 184). Said once.
+    MaintenancePassedOver {
+        repository: RepositoryAlias,
+        kind: ScheduledMaintenance,
+    },
+    /// A repository's scheduled maintenance run didn't start: its
+    /// schedule's power condition wasn't met.
+    MaintenanceSkipped {
+        repository: RepositoryAlias,
+        kind: ScheduledMaintenance,
+        unmet: UnmetCondition,
+    },
+    /// A repository's scheduled maintenance run started, though the
+    /// platform couldn't say what powers the machine.
+    MaintenancePowerUnknown {
+        repository: RepositoryAlias,
+        kind: ScheduledMaintenance,
+        error: PlatformError,
+    },
+    /// A repository's maintenance schedule has no run after now: it isn't
+    /// run again.
+    MaintenanceNoNextRun {
+        repository: RepositoryAlias,
+        kind: ScheduledMaintenance,
+    },
 }
 
 /// Tells the scheduler that the configuration changed, so it reads it again
@@ -259,6 +304,8 @@ struct Plans {
     policies: BTreeMap<PlanId, RetryPolicy>,
     /// Each plan's retry, pending, started or stopped.
     retries: BTreeMap<PlanId, Retrying>,
+    /// The repositories' maintenance schedules (decision 184).
+    maintenance: MaintenancePlans,
 }
 
 impl Scheduler {
@@ -274,6 +321,7 @@ impl Scheduler {
         let mut plans = Plans {
             kept: Some(self.kept_runs().await),
             retries: self.kept_retries().await,
+            maintenance: self.maintenance_plans().await,
             ..Plans::default()
         };
         self.refresh(&mut plans).await;
@@ -287,17 +335,21 @@ impl Scheduler {
             {
                 self.ended(&mut plans, end).await;
             }
+            self.wait_after_wake(&plans).await;
             let due = self.start_due(&mut plans.planned).await;
             self.give_way(&mut plans.retries, &due).await;
             self.start_retries(&mut plans.retries).await;
+            self.start_due_maintenance(&mut plans.maintenance).await;
+            let until = self.until_next(&plans.planned, &plans.retries);
             heard = self
-                .sleep(self.until_next(&plans.planned, &plans.retries))
+                .sleep(self.until_next_maintenance(&plans.maintenance, until))
                 .await;
             self.refresh(&mut plans).await;
             // Before anything due starts: a run missed while the machine
             // slept is `NextRun::resume`'s to decide, not a run on time.
             if watch.check().is_some() {
                 self.resume_all(&mut plans.planned).await;
+                self.resume_maintenance(&mut plans.maintenance).await;
             }
         }
     }
@@ -427,6 +479,8 @@ impl Scheduler {
                 self.runs.report(ScheduleReport::Store(error));
             }
         }
+        self.refresh_maintenance(&config, &mut plans.maintenance, now)
+            .await;
         plans.policies = config
             .plans()
             .iter()
@@ -514,12 +568,26 @@ impl Scheduler {
         }
     }
 
+    /// After a wake, the catch-up runs due now, the plans' and the
+    /// maintenance schedules' alike, wait for the network first, once for
+    /// all of them.
+    async fn wait_after_wake(&self, plans: &Plans) {
+        let now = self.clock.now();
+        let plan_waits = plans
+            .planned
+            .values()
+            .any(|held| held.after_wake && held.next.as_ref().is_some_and(|next| next.at <= now));
+        if plan_waits || plans.maintenance.due_after_wake(now) {
+            let waited = wait_for_network(self.clock.as_ref(), self.network.as_ref()).await;
+            self.runs.report(ScheduleReport::NetworkWaited(waited));
+        }
+    }
+
     /// Starts every run that is due, in the order of the plans' IDs, each
     /// after the plan's conditions and as its overlap policy says, in a place
     /// of the queue, and plans each plan's following run from the time its
-    /// run started (or was skipped). The catch-up runs after a wake first
-    /// wait, once for all of them, for the network. Returns the plans whose
-    /// run came due, started or not.
+    /// run started (or was skipped). Returns the plans whose run came due,
+    /// started or not.
     async fn start_due(&self, planned: &mut BTreeMap<PlanId, Planned>) -> Vec<PlanId> {
         let now = self.clock.now();
         let due: Vec<PlanId> = planned
@@ -527,13 +595,6 @@ impl Scheduler {
             .filter(|(_, held)| held.next.as_ref().is_some_and(|next| next.at <= now))
             .map(|(plan, _)| plan.clone())
             .collect();
-        if due
-            .iter()
-            .any(|plan| planned.get(plan).is_some_and(|held| held.after_wake))
-        {
-            let waited = wait_for_network(self.clock.as_ref(), self.network.as_ref()).await;
-            self.runs.report(ScheduleReport::NetworkWaited(waited));
-        }
         // One reading of the network link for every plan due now, so their
         // rules all see one network.
         let mut reading = LinkReading::new(Arc::clone(&self.link));
@@ -955,6 +1016,14 @@ mod tests {
 
         async fn resume(&self, _: Operation, _: Option<UnlockWait>) {}
 
+        async fn start_scheduled_maintenance(
+            &self,
+            _: &domain::RepositoryAlias,
+            _: domain::planning::ScheduledMaintenance,
+            _: domain::execution::Trigger,
+        ) {
+        }
+
         fn report(&self, report: ScheduleReport) {
             self.reports
                 .lock()
@@ -1055,6 +1124,14 @@ mod tests {
         }
 
         async fn resume(&self, _: Operation, _: Option<UnlockWait>) {}
+
+        async fn start_scheduled_maintenance(
+            &self,
+            _: &domain::RepositoryAlias,
+            _: domain::planning::ScheduledMaintenance,
+            _: domain::execution::Trigger,
+        ) {
+        }
 
         fn report(&self, _: ScheduleReport) {}
     }
@@ -1336,6 +1413,7 @@ mod tests {
             maintenance: Default::default(),
             group_by: Default::default(),
             hooks: Hooks::default(),
+            schedules: Default::default(),
         };
         let plan = |id: PlanId| {
             let source = Source::parse(&format!("/home/demo/{}", id.as_str())).unwrap();
@@ -1593,6 +1671,14 @@ mod tests {
         }
 
         async fn resume(&self, _: Operation, _: Option<UnlockWait>) {}
+
+        async fn start_scheduled_maintenance(
+            &self,
+            _: &domain::RepositoryAlias,
+            _: domain::planning::ScheduledMaintenance,
+            _: domain::execution::Trigger,
+        ) {
+        }
 
         fn report(&self, _: ScheduleReport) {}
     }

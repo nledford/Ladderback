@@ -115,6 +115,7 @@ fn demo_repository() -> RepositoryConfig {
         maintenance: Default::default(),
         group_by: Default::default(),
         hooks: Hooks::default(),
+        schedules: Default::default(),
     }
 }
 

@@ -35,7 +35,7 @@ use domain::maintenance::{
     LeaseEpoch, ManagedPlan, NoLease, OrphanedGroup, OtherHosts, Ownership, Partition,
     SelectionToken, Snapshot, UnmanagedGroup,
 };
-use domain::planning::{AgentConfig, Plan};
+use domain::planning::{AgentConfig, DataRead, Plan, ScheduledMaintenance};
 use domain::{
     AgentId, OperationId, PlanId, RepositoryAlias, RepositoryId, SignedDuration, SnapshotId,
 };
