@@ -52,6 +52,18 @@ fn written_view(words: String) -> AnyView {
         .into_any()
 }
 
+/// The facts' list, a ledger (DESIGN.md, The Ledger; #1787): each term
+/// above its value while the room it stands in is narrow, and from 16rem
+/// two columns, the terms' as wide as the widest and the values' the rest,
+/// so every value starts at one inline position. Its rows stand a little
+/// apart, nearer than the card's groups are.
+const FACTS: &str = "grid grid-cols-1 @min-[16rem]:grid-cols-[auto_minmax(0,1fr)] \
+     @min-[16rem]:gap-x-4 gap-y-1 m-0";
+
+/// A fact of the list, its term and its value, in the list's own columns
+/// (`grid-template-columns: subgrid`).
+const FACT: &str = "grid grid-cols-subgrid col-span-full";
+
 /// A machine card (§4.5, decisions 175 and 189): the shared [`Card`], named
 /// by its heading, the machine's `hostname`, which `this_hub` marks "This
 /// hub" in words under it. The hostname is a link to the machine's page
@@ -60,16 +72,23 @@ fn written_view(words: String) -> AnyView {
 ///
 /// - **The status**, the card's status: the status badge (`status`), then,
 ///   while `attention` holds the reason, the attention mark that says why.
-/// - **The connection's line** (`connection`), online now or when it last
-///   connected.
-/// - **The progress** of the operation the machine runs, while `progress`
-///   holds one, in the shared progress bar named `progress_label`, which
-///   is never announced (decision 83) and hands focus to the heading when
-///   it goes.
-/// - **The facts**, a description list (`facts`), a value as its machine
-///   wrote it in a `<bdi>` and a note beside it in Muted.
+/// - **The state**: the connection's line (`connection`), online now or
+///   when it last connected; then the progress of the operation the machine
+///   runs, while `progress` holds one, in the shared progress bar named
+///   `progress_label`, which is never announced (decision 83) and hands
+///   focus to the heading when it goes. While `doing` holds words of what
+///   runs, the plan a backup backs up, the bar shows them in its step's
+///   place and is named by them, so the card says it runs once, in its
+///   badge (#1791).
+/// - **The facts**, a description list (`facts`) laid out as a ledger, each
+///   term beside its value in two columns the facts share, or above it
+///   where the card is narrow (#1787); a value as its machine wrote it in a
+///   `<bdi>` and a note beside it in Muted.
 /// - **The menu**, while given: the caller's disclosure menu, the card's one
 ///   action, at its foot and its inline end.
+///
+/// Each of these groups stands farther from the next than its parts do
+/// from each other, as every [`Card`]'s do.
 ///
 /// The card itself is never a stop for Tab, nor a control: its title's
 /// link, its menu and its progress bar are. Its heading takes focus from a
@@ -95,6 +114,7 @@ pub fn MachineCard(
     #[prop(into)] facts: Signal<Vec<CardFact>>,
     progress_label: String,
     #[prop(into)] progress: Signal<Option<backend::Progress>>,
+    #[prop(optional, into)] doing: MaybeProp<String>,
     #[prop(default = None)] zone: Option<IanaZone>,
     #[prop(optional_no_strip)] menu: Option<ViewFnOnce>,
 ) -> impl IntoView {
@@ -115,6 +135,7 @@ pub fn MachineCard(
                     then_focus=then_focus.clone()
                     reading=Signal::derive(move || progress.get().unwrap_or_default())
                     zone=zone.clone()
+                    doing=doing
                 />
             }
         })
@@ -125,9 +146,9 @@ pub fn MachineCard(
             .into_iter()
             .map(|fact| {
                 view! {
-                    <div class="flex flex-wrap gap-x-2">
+                    <div class=FACT>
                         <dt class="text-muted">{fact.term}</dt>
-                        <dd class="m-0 [min-inline-size:0] wrap-anywhere">
+                        <dd class="m-0 [min-inline-size:0]">
                             {if fact.written {
                                 written_view(fact.words)
                             } else {
@@ -150,9 +171,13 @@ pub fn MachineCard(
             status=card_status
             menu=menu
         >
-            <p class="m-0">{connection}</p>
-            {bar}
-            <dl class="flex flex-col gap-1 m-0">{list}</dl>
+            <div class="flex flex-col gap-2">
+                <p class="m-0">{connection}</p>
+                {bar}
+            </div>
+            <div class="@container">
+                <dl class=FACTS>{list}</dl>
+            </div>
         </Card>
     }
 }

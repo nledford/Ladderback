@@ -54,6 +54,12 @@ mod rules;
 /// the text's color, so how a run goes is never told by color alone
 /// (1.4.1). Its `size` is its track's thickness, half the shared scale's
 /// length, `Small` unless its page names another.
+///
+/// While its page gives `doing`, words that say what runs ("Backing up
+/// photos"), they stand where the step's words would, above the track or in
+/// the percentage's place, and name the bar in place of `label`, so what a
+/// sighted reader sees is what a screen reader hears it called (2.5.3); its
+/// value text still says the step (#1791).
 #[component]
 pub fn Progress(
     localizer: Arc<Localizer>,
@@ -63,6 +69,7 @@ pub fn Progress(
     #[prop(optional)] tone: Tone,
     #[prop(optional)] size: Option<Size>,
     #[prop(default = None)] zone: Option<api::IanaZone>,
+    #[prop(optional, into)] doing: MaybeProp<String>,
 ) -> impl IntoView {
     let teller = StoredValue::new(Teller::default());
     let wake = StoredValue::new(Wake::<TimeoutHandle>::default());
@@ -109,7 +116,7 @@ pub fn Progress(
             role="progressbar"
             tabindex="0"
             class=bar_class(tone, size.unwrap_or_else(default_size))
-            aria-label=label
+            aria-label=move || doing.get().unwrap_or_else(|| label.clone())
             aria-valuemin="0"
             aria-valuemax="100"
             aria-valuenow=move || {
@@ -127,11 +134,11 @@ pub fn Progress(
             }
         >
             {move || {
-                said.get()
-                    .above
-                    .map(|id| {
-                        view! { <span class=STEP>{text(&step_localizer, id)}</span> }
-                    })
+                let words = match doing.get() {
+                    Some(doing) => known.get().then_some(doing),
+                    None => said.get().above.map(|id| text(&step_localizer, id)),
+                };
+                words.map(|words| view! { <span class=STEP>{words}</span> })
             }}
             {move || {
                 known
@@ -154,7 +161,7 @@ pub fn Progress(
             <span class=WORDS>
                 {move || match percent.get() {
                     Some(percent) => format!("{percent}%"),
-                    None => text(&localizer, said.get().unknown),
+                    None => doing.get().unwrap_or_else(|| text(&localizer, said.get().unknown)),
                 }}
             </span>
             {move || {

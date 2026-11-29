@@ -257,7 +257,23 @@ pub(crate) fn progress_reading(progress: &MachineProgressDto) -> Progress {
 /// is running. None otherwise, as when its plans haven't said yet or name
 /// several, so the bar says its step.
 pub(crate) fn progress_words(machine: &HubMachineDto) -> Option<Words> {
-    todo!("{machine:?}")
+    let progress = machine.progress.as_ref()?;
+    if progress.step != Some(api::OperationStep::BackingUp) {
+        return None;
+    }
+    let mut running = machine.plans.as_ref()?.plans.iter().filter(|plan| {
+        plan.last_run
+            .as_ref()
+            .is_some_and(|run| run.status == "running")
+    });
+    let plan = running.next()?;
+    if running.next().is_some() {
+        return None;
+    }
+    Some(Words {
+        id: msg::UI_MACHINE_CARD_BACKING_UP,
+        args: vec![("plan", MsgArg::Text(plan.plan.clone()))],
+    })
 }
 
 /// How many machines read otherwise in `now` than in `held`: each that

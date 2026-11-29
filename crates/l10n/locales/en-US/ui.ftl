@@ -713,6 +713,10 @@ ui-gallery-progress-inherit = Demo progress in the Inherit tone
 ui-gallery-progress-doing = Backing up the demo documents
 ui-gallery-progress-doing-unknown = Backing up the demo photos
 
+# The name the page gives those two bars, which their words of what runs
+# stand in for, so the demo shows the words win.
+ui-gallery-progress-doing-label = Demo progress of what runs
+
 # The heading of the gallery's toast demo.
 ui-gallery-toast-heading = Toast
 

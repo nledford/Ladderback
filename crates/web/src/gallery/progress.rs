@@ -12,7 +12,11 @@ use crate::components::{Button, Progress};
 use crate::text;
 use crate::variants::{Size, Tone};
 
-/// The progress bar's demo (`#progress-demo`).
+/// The progress bar's demo (`#progress-demo`): the bar the reader
+/// advances, one of unknown size and one of a step, then one at each size
+/// and one in each tone, each 60% done; then two given the words of what
+/// runs (#1791), which stand in their step's place and name them, one 60%
+/// done and one of unknown size.
 #[component]
 pub(super) fn ProgressDemo(localizer: Arc<Localizer>) -> impl IntoView {
     let localizer_t = Arc::clone(&localizer);
@@ -118,6 +122,38 @@ pub(super) fn ProgressDemo(localizer: Arc<Localizer>) -> impl IntoView {
                     }
                 })
                 .collect_view()}
+            {doing(&localizer, sixty)}
         </section>
     }
+}
+
+/// The demo's two bars given the words of what runs: one with a
+/// percentage, its words above its track, and one of unknown size whose
+/// last report the daemon heard at a fixed instant, its words in its
+/// percentage's place.
+fn doing(localizer: &Arc<Localizer>, sixty: Reading) -> AnyView {
+    let unknown = Reading {
+        step: Some(api::OperationStep::BackingUp),
+        current: 3,
+        reported_at: "2026-11-09T10:01:00Z".parse().ok(),
+        ..Reading::default()
+    };
+    [
+        (msg::UI_GALLERY_PROGRESS_DOING, sixty),
+        (msg::UI_GALLERY_PROGRESS_DOING_UNKNOWN, unknown),
+    ]
+    .into_iter()
+    .map(|(words, reading)| {
+        let words = text(localizer, words);
+        view! {
+            <Progress
+                localizer=Arc::clone(localizer)
+                label=text(localizer, msg::UI_GALLERY_PROGRESS_DOING_LABEL)
+                reading=Signal::stored(reading)
+                doing=words
+            />
+        }
+    })
+    .collect_view()
+    .into_any()
 }
