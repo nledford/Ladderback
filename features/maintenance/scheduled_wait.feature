@@ -116,3 +116,28 @@ Feature: A scheduled prune waits for backups, and is skipped when its next one c
     Then the scheduled prune of the repository "nas" was refused, as this machine holds no lease on it
     And the operation log holds no run of the repository "nas"
     And no skipped run of the repository "nas" is recorded
+
+  Scenario: A prune a person starts isn't held by this machine's own backup
+    Given the repository "nas" is maintained here, pruned on its schedule
+    And this machine is backing up to the repository "nas"
+    When a person prunes the repository "nas"
+    Then the person's prune kept what it marked for the default 6 days
+
+  Scenario: A skip the store can't keep is told, and the run is skipped all the same
+    Given the repository "nas" is maintained here, pruned on its schedule
+    And another maintenance run of the repository "nas" is going
+    And the schedule store refuses to keep skipped runs
+    When the scheduled prune of the repository "nas" comes due, its next one due in 1 day
+    And 1 day passes on this machine's clock
+    Then the skip of the scheduled prune couldn't be kept, and the store's refusal is told
+    And the operation log holds no run of the repository "nas"
+
+  Scenario: A run that waited doesn't take its place while the daemon waits to restart
+    Given the repository "nas" is maintained here, pruned on its schedule
+    And this machine is backing up to the repository "nas"
+    When the scheduled prune of the repository "nas" comes due, its next one due in 1 day
+    And 10 minutes pass on this machine's clock
+    And the daemon comes to wait to restart
+    And this machine's backup to the repository "nas" ends
+    And 30 seconds pass on this machine's clock
+    Then the scheduled prune of the repository "nas" didn't take its place, as the daemon waits to restart

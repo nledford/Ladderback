@@ -265,3 +265,55 @@ async fn a_check_with_no_run_left_is_reported_and_forgotten() {
     assert_eq!(plans.next_at().count(), 0);
     assert_eq!(schedules.planned_maintenance().await.unwrap(), Vec::new());
 }
+
+/// A run on-ac-power keeps from starting whose skip the store can't keep is
+/// reported, and the loop plans the following run all the same.
+#[tokio::test]
+async fn a_skip_the_store_cannot_keep_is_reported() {
+    let said = Arc::new(Said::default());
+    let clock = Arc::new(FakeClock::new(at("2026-06-10T00:00:00Z")));
+    let power = Arc::new(FakePower::new());
+    power.set(Ok(domain::execution::conditions::PowerSource::Battery));
+    let mut scheduler = scheduler(Arc::new(LockedSchedules), Arc::clone(&said));
+    scheduler.clock = Arc::clone(&clock) as _;
+    scheduler.power = Arc::clone(&power) as _;
+    let config = checked_on_ac_power("0 4 * * 0");
+    let mut plans = super::MaintenancePlans::default();
+    scheduler
+        .refresh_maintenance(&config, &mut plans, at("2026-06-10T00:00:00Z"))
+        .await;
+    clock.advance(domain::SignedDuration::from_hours(4 * 24 + 4));
+    let before = said.reports().len();
+
+    scheduler.start_due_maintenance(&mut plans).await;
+
+    assert_eq!(
+        said.reports()[before..],
+        [
+            ScheduleReport::Store(locked()),
+            ScheduleReport::MaintenanceSkipped {
+                repository: nas(),
+                kind: ScheduledMaintenance::Check,
+                unmet: domain::execution::conditions::UnmetCondition::OnBattery,
+            },
+            ScheduleReport::Store(locked()),
+        ]
+    );
+}
+
+/// [`checked_on`], its schedule asking for AC power.
+fn checked_on_ac_power(cron: &str) -> AgentConfig {
+    let config = checked_on(Some(cron));
+    let mut repositories = config.repositories().clone();
+    let entry = repositories.get_mut(&nas()).unwrap();
+    let check = entry.schedules.check.as_mut().unwrap();
+    check.schedule = check.schedule.clone().with_on_ac_power(true);
+    config
+        .replacing(
+            config.agent().clone(),
+            config.hooks().clone(),
+            repositories,
+            config.plans().to_vec(),
+        )
+        .unwrap()
+}

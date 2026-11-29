@@ -487,6 +487,52 @@ mod tests {
     }
 
     #[test]
+    fn each_kind_is_planned_on_its_own_tables_schedule() {
+        let hourly = Schedule::new(crate::planning::Interval::parse("1h").expect("an interval"));
+        let both = MaintenanceSchedules {
+            check: Some(ScheduledCheck {
+                schedule: hourly.clone(),
+                read: DataRead::Structure,
+            }),
+            prune: Some(ScheduledPrune {
+                schedule: every_sunday(),
+                keep_delete: KeepDelete::MIN,
+            }),
+        };
+        assert_eq!(both.schedule(ScheduledMaintenance::Check), Some(&hourly));
+        assert_eq!(
+            both.schedule(ScheduledMaintenance::Prune),
+            Some(&every_sunday())
+        );
+        let none = MaintenanceSchedules::default();
+        assert_eq!(none.schedule(ScheduledMaintenance::Check), None);
+        assert_eq!(none.schedule(ScheduledMaintenance::Prune), None);
+    }
+
+    #[test]
+    fn a_keep_delete_of_whole_days_is_written_in_days_and_any_other_as_a_duration() {
+        for (length, text) in [
+            (hours(6 * 24), "6d"),
+            (hours(24), "1d"),
+            (hours(36), "36h"),
+            (hours(23), "23h"),
+        ] {
+            let keep_delete = KeepDelete::new(length).expect("at least 23 hours");
+            assert_eq!(format_keep_delete(keep_delete), text);
+            assert_eq!(parse_keep_delete(text), Ok(keep_delete));
+        }
+        let and_a_second = hours(24)
+            .checked_add(jiff::SignedDuration::from_secs(1))
+            .expect("a length");
+        let keep_delete = KeepDelete::new(and_a_second).expect("at least 23 hours");
+        assert_eq!(
+            parse_keep_delete(&format_keep_delete(keep_delete)),
+            Ok(keep_delete)
+        );
+        assert_ne!(format_keep_delete(keep_delete), "1d");
+    }
+
+    #[test]
     fn a_scheduled_check_of_the_structure_only_never_waits_for_backups() {
         assert!(!checked(DataRead::Structure).waits_for_backups(ScheduledMaintenance::Check));
         assert!(!MaintenanceSchedules::default().waits_for_backups(ScheduledMaintenance::Check));

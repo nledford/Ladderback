@@ -1296,6 +1296,27 @@ async fn a_skipped_run_this_version_did_not_write_is_reported() {
         assert!(report.contains(column), "{name}: {report}");
         assert!(report.contains("demo-nas"), "{name}: {report}");
     }
+
+    // A plan's skip that names a repository too is reported for the plan.
+    let scratch = Scratch::new();
+    let store = scratch.open().await;
+    let mut raw = scratch.unchecked().await;
+    sqlx::query(
+        "INSERT INTO skipped_runs (plan_id, alias, kind, due, skipped_at, reason) \
+         VALUES ('demo-home', 'demo-nas', NULL, ?, ?, 'run-going')",
+    )
+    .bind(ms(0))
+    .bind(ms(60))
+    .execute(&mut raw)
+    .await
+    .expect("the raw skipped run is inserted");
+    let plan = ScheduledRun::Plan(domain::PlanId::parse("demo-home").expect("a valid plan ID"));
+    let report = corrupt(
+        store.skipped_runs(&plan).await,
+        "a plan's skip naming a repository",
+    );
+    assert!(report.contains("alias"), "{report}");
+    assert!(report.contains("demo-home"), "{report}");
 }
 
 /// An API token row this version didn't write is reported, naming the token
