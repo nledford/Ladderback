@@ -684,7 +684,12 @@ async fn state_over(
     let schedules: Arc<dyn ScheduleStore> = Arc::<SqliteStore>::clone(&log.store);
     // The bus and the notification rules come first, so that recovery can
     // announce each operation it ends (decision 91).
-    let bus: Arc<dyn EventBus> = Arc::new(BroadcastEventBus::new());
+    let bus: Arc<dyn EventBus> = Arc::new(BroadcastEventBus::for_this_start(&OsRandom).map_err(
+        |unavailable| Refused {
+            message: msg::CLI_NO_RANDOMNESS,
+            args: vec![("detail", text(unavailable.0))],
+        },
+    )?);
     // One for maintenance, its pause watch, the catalog and the sync with a
     // hub alike: the floor the sync's take of the hub's grants sets is the
     // one maintenance judges a lease by (I1, decision 151).

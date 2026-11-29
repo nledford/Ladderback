@@ -8,8 +8,10 @@ Feature: Maintenance of a repository on the Snapshots page
   this run started with a demo plan and a scratch repository, so every
   backup, forget and prune they start is real. Maintenance from this agent
   is turned on or off on the same page, each after a dialog that says what
-  it means. Unmanaged history and canceling a running maintenance are not
-  tried here.
+  it means. A repository left to Ladderback warns that restic and the rustic
+  command line must not maintain it, and one left to nobody says so for when
+  Ladderback maintains it from another machine (I5). Unmanaged history and
+  canceling a running maintenance are not tried here.
 
   Scenario: The snapshots page groups a repository's history under its plan
     Given a demo plan "home" with a tiny scratch repository
@@ -37,6 +39,8 @@ Feature: Maintenance of a repository on the Snapshots page
     And the page offers no button "Prune unused data"
     And the page offers no button "Check the repository"
     And the page offers no adoption button into the plan "away"
+    And the page shows an information alert containing "If Ladderback maintains this repository from another machine, don't run forget, prune, rewrite or repair on it with restic or the rustic command line. Only one place may maintain a repository, and a restic prune deletes at once data that Ladderback keeps for a while in case a backup still needs it, which can break snapshots."
+    And the page shows no warning alert containing "restic"
 
   Scenario: A paired machine's paused maintenance is shown on the repository as a warning, by keyboard alone
     Given a demo plan "home" with a tiny scratch repository
@@ -49,6 +53,27 @@ Feature: Maintenance of a repository on the Snapshots page
     Then the page shows a warning alert containing "Maintenance from this machine has been paused since Nov 1, 2026, because it holds no lease on this repository from its hub."
     And the page offers the button "Forget snapshots"
     And the page has no accessibility violations
+
+  Scenario: A repository this machine maintains warns that restic and the rustic command line must not maintain it
+    Given a demo plan "home" with a tiny scratch repository
+    And the plan "home" has been backed up 2 times
+    When I open the address "/snapshots"
+    And I skip to the content
+    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Enter
+    Then the page shows a warning alert containing "Leave this repository's maintenance to Ladderback: don't run forget, prune, rewrite or repair on it with restic or the rustic command line. Only one place may maintain a repository, and Ladderback can't stop them. A restic prune deletes at once data that Ladderback keeps for a while in case a backup still needs it, which can break snapshots. A restic check is safe, but don't run the prune it suggests."
+    And the page has no accessibility violations
+
+  Scenario: A repository left to the hub to maintain warns that restic must not maintain it too
+    Given a demo plan "home" with a tiny scratch repository
+    And the plan "home" has been backed up 2 times
+    And the repository "demo" is left to the hub to maintain
+    When I open the address "/snapshots"
+    And I skip to the content
+    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Enter
+    Then the main content shows the line "This machine does not maintain this repository, so it cannot forget, prune or check it, or adopt history into its plans."
+    And the page shows a warning alert containing "Leave this repository's maintenance to Ladderback: don't run forget, prune, rewrite or repair on it with restic or the rustic command line."
 
   Scenario: Maintenance from this agent is turned on after a warning that only one place may maintain a repository
     Given a demo plan "home" with a tiny scratch repository
@@ -74,6 +99,8 @@ Feature: Maintenance of a repository on the Snapshots page
     And the polite region comes to contain "This machine now maintains demo."
     And the page offers the button "Forget snapshots"
     And the page offers the button "Stop maintaining from this machine"
+    And the page shows a warning alert containing "Leave this repository's maintenance to Ladderback"
+    And the page shows no information alert containing "If Ladderback maintains this repository from another machine"
 
   Scenario: A paired machine that turns maintenance on for a repository its hub doesn't lease is shown paused at once
     Given a demo plan "home" with a tiny scratch repository
@@ -110,6 +137,8 @@ Feature: Maintenance of a repository on the Snapshots page
     And the main content shows the line "This machine does not maintain this repository, so it cannot forget, prune or check it, or adopt history into its plans."
     And the page offers no button "Forget snapshots"
     And the page offers the button "Maintain from this machine"
+    And the page shows an information alert containing "If Ladderback maintains this repository from another machine"
+    And the page shows no warning alert containing "Leave this repository's maintenance to Ladderback"
 
   Scenario: A change of who maintains a repository the daemon refuses is said in an error alert of the dialog's own, which stays open
     Given a demo plan "home" with a tiny scratch repository

@@ -115,6 +115,11 @@ cli-warn-hub-mode-paired-machine = { "  " }paired: { $hostname }
 # $detail (text): the operating system's message. It is shown as it came.
 cli-cannot-find-own-path = cannot find this program's own path: { $detail }
 
+# The platform gave the daemon no random bytes to name this start's live
+# updates with, so it doesn't start (decision 179).
+# $detail (text): the operating system's message. It is shown as it came.
+cli-no-randomness = the operating system gave no random bytes: { $detail }
+
 # The platform gives the daemon no configuration folder to read.
 cli-no-config-dir = no configuration folder: set LADDERBACK_CONFIG_DIR, or run as a user with a home directory
 

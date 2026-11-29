@@ -158,5 +158,79 @@ pub enum UiEvent {
     },
 }
 
+/// A position in one daemon start's live-events stream. The epoch changes
+/// when the daemon starts, and `seq` rises for each event it publishes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventCursor {
+    /// The daemon start that numbered the event.
+    pub epoch: String,
+    /// The event's position within `epoch`.
+    pub seq: u64,
+}
+
+impl EventCursor {
+    /// The longest epoch a cursor can name: a daemon's is 64 hex digits.
+    pub const MAX_EPOCH_LEN: usize = 64;
+
+    /// Makes a cursor from the daemon epoch and its event sequence.
+    pub const fn new(epoch: String, seq: u64) -> Self {
+        Self { epoch, seq }
+    }
+
+    /// Reads the compact `epoch.seq` form an events WebSocket query carries:
+    /// an epoch of 1 to [`Self::MAX_EPOCH_LEN`] ASCII letters and digits, and
+    /// a sequence of ASCII digits that fits a `u64`. Anything else names no
+    /// position a daemon gave.
+    pub fn parse(value: &str) -> Option<Self> {
+        let (epoch, seq) = value.rsplit_once('.')?;
+        let epoch_is_one = !epoch.is_empty()
+            && epoch.len() <= Self::MAX_EPOCH_LEN
+            && epoch.bytes().all(|byte| byte.is_ascii_alphanumeric());
+        if !epoch_is_one || !seq.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        Some(Self::new(epoch.to_owned(), seq.parse().ok()?))
+    }
+}
+
+/// One UI event with its position in the daemon's live-events stream.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SequencedEvent {
+    /// The daemon start that published this event.
+    pub epoch: String,
+    /// The event's increasing position within `epoch`.
+    pub seq: u64,
+    /// The event's user-visible change.
+    #[serde(flatten)]
+    pub event: UiEvent,
+}
+
+/// Why the daemon cannot replay a page's requested event position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum EventResyncReason {
+    /// The requested event has fallen out of the bounded replay ring.
+    TooOld,
+    /// The requested event belongs to an earlier daemon start.
+    OtherEpoch,
+}
+
+/// A WebSocket message that tells a page to read its history before merging
+/// subsequent live events.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum EventStreamControl {
+    /// No replay is available; this cursor is the new stream's baseline.
+    #[serde(rename = "events-resync")]
+    Resync {
+        /// Why the daemon could not replay the requested position.
+        reason: EventResyncReason,
+        /// The current daemon epoch.
+        epoch: String,
+        /// The last event sequence in `epoch`.
+        seq: u64,
+    },
+}
+
 #[cfg(test)]
 mod tests;

@@ -10,8 +10,6 @@ use domain::fleet::{
     OutboxEpoch, Pairing, ReportSeq, ReportedOperation, ReportedOutcome, TokenTls,
 };
 use domain::{AgentId, OperationId, Timestamp, Uuid};
-use futures::StreamExt as _;
-use futures::stream::BoxStream;
 
 use crate::fakes::{
     FakeClock, FakeSigning, InMemoryAgentRegistry, InMemoryIdentity, InMemoryReportInbox,
@@ -20,7 +18,9 @@ use crate::fakes::{
 use crate::pairing::{
     AgentPairing, ConnectToHub, HubPairing, PairWithHub, RemovalAsk, TokenAskRefused,
 };
-use crate::ports::{AgentRegistry as _, EventBus, OutboxEntry, ReportInbox as _};
+use crate::ports::{
+    AgentRegistry as _, EventBus, EventSubscription, OutboxEntry, ReportInbox as _,
+};
 
 /// The events the hub told, in order.
 #[derive(Default)]
@@ -32,8 +32,15 @@ impl EventBus for Told {
         self.0.lock().unwrap().push(event);
     }
 
-    async fn subscribe(&self) -> BoxStream<'static, UiEvent> {
-        futures::stream::empty().boxed()
+    async fn subscribe_from(&self, _after: Option<api::EventCursor>) -> EventSubscription {
+        EventSubscription {
+            resync: None,
+            stream: Box::pin(futures::stream::empty()),
+        }
+    }
+
+    async fn subscribe(&self) -> futures::stream::BoxStream<'static, UiEvent> {
+        Box::pin(futures::stream::empty())
     }
 }
 
@@ -53,6 +60,11 @@ struct Hub {
 const NOW: i64 = 1_800_000_000;
 
 fn hub() -> Hub {
+    hub_drawing(Arc::new(SeededRandom::new(1)))
+}
+
+/// A hub whose randomness is `random`.
+fn hub_drawing(random: Arc<dyn crate::ports::Random>) -> Hub {
     let registry = Arc::new(InMemoryAgentRegistry::new());
     let inbox = Arc::new(InMemoryReportInbox::default());
     let told = Arc::new(Told::default());
@@ -60,7 +72,7 @@ fn hub() -> Hub {
         registry.clone(),
         Arc::new(InMemoryIdentity::default()),
         Arc::new(FakeSigning),
-        Arc::new(SeededRandom::new(1)),
+        random,
         Arc::new(FakeClock::new(Timestamp::from_second(NOW).unwrap())),
         "0.5.0-hub".to_owned(),
     )
@@ -574,6 +586,7 @@ fn lapsed(n: u128) -> domain::fleet::AgentRecord {
         counter: 1,
         last_seen: since,
         zone: None,
+        version: None,
     }
 }
 
@@ -838,6 +851,173 @@ async fn the_end_of_a_live_connection_is_kept_as_when_the_machine_was_last_heard
     assert_eq!(last_seen().await, earlier, "not its live connection");
     hub.pairing.went_away(agent, 1).await;
     assert_eq!(last_seen().await, Timestamp::from_second(NOW).unwrap());
+}
+
+/// A person's ask on loopback that machine `agent` run `photos`.
+fn photos_asked_of(agent: AgentId) -> crate::pairing::CommandAsk {
+    crate::pairing::CommandAsk {
+        agent,
+        command: domain::fleet::HubCommand::RunPlan {
+            plan: domain::PlanId::parse("photos").unwrap(),
+        },
+        asked_by: None,
+        beyond_loopback: false,
+    }
+}
+
+/// A command asked of a machine just as its newer connection replaces the
+/// older is sent on the newer one and waits there for its answer, which
+/// the person hears; only the commands sent on the older connection go
+/// unanswered, at once (decision 176; #1686).
+#[tokio::test]
+async fn a_command_asked_as_its_machine_reconnects_hears_the_answer() {
+    use crate::hub_commands::CommandAnswer;
+    use crate::pairing::CommandAskRefused;
+    use crate::pairing::wire::{command_result_payload, read_command};
+    use domain::fleet::Accepts;
+    use futures::FutureExt as _;
+
+    type Asked =
+        std::pin::Pin<Box<dyn Future<Output = Result<CommandAnswer, CommandAskRefused>> + Send>>;
+
+    let hub = hub();
+    paired(&hub, 1).await;
+    approve(&hub, 1).await;
+    let agent = agent_id(1);
+    let mut older = hub
+        .pairing
+        .went_live_taking(agent, 1, Box::new(|| {}), Some(Accepts::all()))
+        .await;
+    let mut on_older = Box::pin(hub.pairing.command_asked(photos_asked_of(agent)));
+    assert!(futures::poll!(on_older.as_mut()).is_pending());
+    assert!(
+        older.next().now_or_never().flatten().is_some(),
+        "sent on the older connection"
+    );
+
+    // Asked between the swap and what the hub does after it.
+    let racing: Arc<Mutex<Option<Asked>>> = Arc::default();
+    let asked = racing.clone();
+    let pairing = hub.pairing.clone();
+    *hub.pairing.presence.at_swap.lock().unwrap() = Some(Box::new(move || {
+        let mut ask: Asked =
+            Box::pin(async move { pairing.command_asked(photos_asked_of(agent)).await });
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(ask.as_mut().poll(&mut context).is_pending(), "refused");
+        *asked.lock().unwrap() = Some(ask);
+    }));
+    let mut newer = hub
+        .pairing
+        .went_live_taking(agent, 2, Box::new(|| {}), Some(Accepts::all()))
+        .await;
+    assert_eq!(
+        on_older.now_or_never(),
+        Some(Err(CommandAskRefused::NoAnswer)),
+        "the older connection answers none of its commands"
+    );
+    let raced = racing
+        .lock()
+        .unwrap()
+        .take()
+        .expect("no ask raced the swap");
+    let sent = newer
+        .next()
+        .now_or_never()
+        .flatten()
+        .expect("the racing ask was sent on the newer connection");
+    let request = read_command(&sent.kind, &sent.payload).unwrap().unwrap();
+    let started = CommandAnswer::Started(op(0x0e));
+    assert_eq!(
+        hub.pairing
+            .take_command_result(agent, &command_result_payload(request.id, &started)),
+        Ok(None)
+    );
+    assert_eq!(
+        raced.now_or_never(),
+        Some(Ok(started)),
+        "the person hears the machine's answer"
+    );
+}
+
+/// Seeded randomness whose next token first runs what a test set: where an
+/// ask has read the machine's connection and not yet sent on it.
+struct AtToken {
+    seeded: SeededRandom,
+    at_token: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+impl crate::ports::Random for AtToken {
+    fn draw(&self) -> domain::execution::next_run::RandomDraw {
+        self.seeded.draw()
+    }
+
+    fn token(&self) -> Result<[u8; domain::access::TOKEN_BYTES], crate::ports::RandomUnavailable> {
+        let at_token = self.at_token.lock().unwrap().take();
+        if let Some(at_token) = at_token {
+            at_token();
+        }
+        self.seeded.token()
+    }
+}
+
+/// A command asked of a machine just before its newer connection replaces
+/// the older goes out on the older one, once the replacement forgot that
+/// one's commands: its asker hears the machine didn't answer as soon as the
+/// older connection ends, not once the 20 seconds are up (decision 176;
+/// #1686).
+#[tokio::test]
+async fn a_command_sent_on_a_connection_as_it_is_replaced_is_unanswered_once_it_ends() {
+    use crate::pairing::{CommandAskRefused, CommandQueue};
+    use domain::fleet::Accepts;
+    use futures::FutureExt as _;
+
+    let random = Arc::new(AtToken {
+        seeded: SeededRandom::new(1),
+        at_token: Mutex::default(),
+    });
+    let hub = hub_drawing(random.clone());
+    paired(&hub, 1).await;
+    approve(&hub, 1).await;
+    let agent = agent_id(1);
+    let mut older = hub
+        .pairing
+        .went_live_taking(agent, 1, Box::new(|| {}), Some(Accepts::all()))
+        .await;
+
+    // The newer connection replaces the older as the ask makes its
+    // command's ID, after it read the older one.
+    let replacing: Arc<Mutex<Option<CommandQueue>>> = Arc::default();
+    let newer = replacing.clone();
+    let pairing = hub.pairing.clone();
+    *random.at_token.lock().unwrap() = Some(Box::new(move || {
+        let queue = futures::executor::block_on(pairing.went_live_taking(
+            agent,
+            2,
+            Box::new(|| {}),
+            Some(Accepts::all()),
+        ));
+        *newer.lock().unwrap() = Some(queue);
+    }));
+    let mut asked = Box::pin(hub.pairing.command_asked(photos_asked_of(agent)));
+    assert!(futures::poll!(asked.as_mut()).is_pending(), "refused");
+    let mut newer = replacing
+        .lock()
+        .unwrap()
+        .take()
+        .expect("no newer connection replaced the older during the ask");
+    assert!(
+        older.next().now_or_never().flatten().is_some(),
+        "sent on the older connection"
+    );
+    assert!(
+        newer.next().now_or_never().is_none(),
+        "sent on the newer connection"
+    );
+
+    drop(older);
+    hub.pairing.went_away(agent, 1).await;
+    assert_eq!(asked.now_or_never(), Some(Err(CommandAskRefused::NoAnswer)));
+    assert!(hub.pairing.is_online(agent), "the newer connection holds");
 }
 
 /// A machine's progress reads as the API tells it: its step and unit by

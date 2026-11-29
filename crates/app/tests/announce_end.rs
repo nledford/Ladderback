@@ -17,9 +17,9 @@ use app::event_bus::BroadcastEventBus;
 use app::execution::{Finished, RunOperation};
 use app::fakes::{FakeClock, InMemoryOperationStore};
 use app::ports::{
-    Engine, EngineError, EngineEvent, EngineResult, EventBus, FakeEnd, FakeJob, HistoryPage,
-    HistoryQuery, HookContext, HookOutcome, HookPhase, HookRunner, HookSetup, HookStatus, Job,
-    JobControl, OperationDetail, OperationStore, RunningJob, Start, StoreError,
+    Engine, EngineError, EngineEvent, EngineResult, EventBus, EventSubscription, FakeEnd, FakeJob,
+    HistoryPage, HistoryQuery, HookContext, HookOutcome, HookPhase, HookRunner, HookSetup,
+    HookStatus, Job, JobControl, OperationDetail, OperationStore, RunningJob, Start, StoreError,
 };
 use async_trait::async_trait;
 use domain::execution::{FailureReason, Operation, OperationStatus, Trigger};
@@ -616,6 +616,13 @@ impl EventBus for NotesNews {
             UiEvent::OperationSucceeded { .. } => self.journal.note("announce succeeded"),
             UiEvent::OperationFailed { .. } => self.journal.note("announce failed"),
             _ => {}
+        }
+    }
+
+    async fn subscribe_from(&self, _after: Option<api::EventCursor>) -> EventSubscription {
+        EventSubscription {
+            resync: None,
+            stream: stream::empty().boxed(),
         }
     }
 

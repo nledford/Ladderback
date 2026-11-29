@@ -17,8 +17,8 @@ use api::UiEvent;
 use app::fakes::InMemoryOperationStore;
 use app::notifications::Notify;
 use app::ports::{
-    Clock, EngineResult, EventBus, HistoryPage, HistoryQuery, OperationDetail, OperationStore,
-    Start, StoreError,
+    Clock, EngineResult, EventBus, EventSubscription, HistoryPage, HistoryQuery, OperationDetail,
+    OperationStore, Start, StoreError,
 };
 use app::recovery::{QueuedEnd, RecoverOperations};
 use app::schedule::ScheduleReport;
@@ -28,7 +28,6 @@ use domain::execution::{
     FailureReason, Operation, OperationKind, OperationStatus, Target, Trigger, Warning, WarningKind,
 };
 use domain::{OperationId, PlanId, RepositoryAlias, RepositoryId, Timestamp, Uuid};
-use futures::stream::BoxStream;
 
 use super::Agent;
 use super::scheduler_steps::{RecordingRuns, config_with_plans};
@@ -545,7 +544,14 @@ impl EventBus for Notifying {
         self.0.tell(event).await;
     }
 
-    async fn subscribe(&self) -> BoxStream<'static, UiEvent> {
+    async fn subscribe_from(&self, _after: Option<api::EventCursor>) -> EventSubscription {
+        EventSubscription {
+            resync: None,
+            stream: Box::pin(futures::stream::empty()),
+        }
+    }
+
+    async fn subscribe(&self) -> futures::stream::BoxStream<'static, UiEvent> {
         Box::pin(futures::stream::empty())
     }
 }

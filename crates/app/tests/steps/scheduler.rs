@@ -23,7 +23,8 @@ use app::fakes::{
 };
 use app::notifications::Notify;
 use app::ports::{
-    Clock, ConfigStore, EventBus, OperationStore, Owing, PendingRetry, PlannedRun, ScheduleStore,
+    Clock, ConfigStore, EventBus, EventSubscription, OperationStore, Owing, PendingRetry,
+    PlannedRun, ScheduleStore,
 };
 use app::queue::{MaintenanceQueue, Place, RunQueue};
 use app::recovery::RecoverOperations;
@@ -50,7 +51,6 @@ use domain::{
 use futures::FutureExt;
 use futures::channel::oneshot;
 use futures::future::{BoxFuture, Either, select};
-use futures::stream::BoxStream;
 
 use super::Agent;
 
@@ -97,7 +97,14 @@ impl EventBus for RecordingEvents {
         }
     }
 
-    async fn subscribe(&self) -> BoxStream<'static, UiEvent> {
+    async fn subscribe_from(&self, _after: Option<api::EventCursor>) -> EventSubscription {
+        EventSubscription {
+            resync: None,
+            stream: Box::pin(futures::stream::empty()),
+        }
+    }
+
+    async fn subscribe(&self) -> futures::stream::BoxStream<'static, UiEvent> {
         Box::pin(futures::stream::empty())
     }
 }

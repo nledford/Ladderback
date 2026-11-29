@@ -9,6 +9,7 @@ use http_body_util::BodyExt;
 use tower::ServiceExt;
 
 use super::*;
+use api::UiEvent;
 use app::fakes::InMemoryEventBus;
 
 struct Files(HashMap<&'static str, &'static str>);
@@ -631,11 +632,94 @@ async fn the_events_handshake_upgrades_and_carries_events() {
         event,
         serde_json::json!({
             "type": "operation-started",
+            "epoch": "test",
+            "seq": 1,
             "operation": "018f0000-0000-7000-8000-000000000001",
             "repository": null,
             "started_at": "2026-11-09T10:00:00Z",
         })
     );
+}
+
+/// Opens the events stream of the router at `addr` as a page of its own
+/// origin does, resuming after `after` when there is one.
+async fn events_after(
+    addr: std::net::SocketAddr,
+    after: Option<&str>,
+) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>> {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    use tokio_tungstenite::tungstenite::http::header::ORIGIN;
+
+    let query = after.map_or_else(String::new, |after| format!("?after={after}"));
+    let mut request = format!("ws://{addr}/api/v1/events{query}")
+        .into_client_request()
+        .unwrap();
+    request
+        .headers_mut()
+        .insert(ORIGIN, format!("http://{addr}").parse().unwrap());
+    tokio_tungstenite::connect_async(request).await.unwrap().0
+}
+
+/// The next frame of an events stream, read as JSON.
+async fn next_frame(
+    socket: &mut tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
+) -> serde_json::Value {
+    match socket.next().await {
+        Some(Ok(tokio_tungstenite::tungstenite::Message::Text(text))) => {
+            serde_json::from_str(text.as_str()).unwrap()
+        }
+        other => panic!("a frame arrives as text: {other:?}"),
+    }
+}
+
+/// The start of the test operation numbered `n`.
+fn started_event(n: u8) -> UiEvent {
+    UiEvent::OperationStarted {
+        operation: format!("018f0000-0000-7000-8000-00000000000{n}"),
+        repository: None,
+        started_at: "2026-11-09T10:00:00Z".into(),
+    }
+}
+
+#[tokio::test]
+async fn a_page_that_resumes_after_a_position_the_bus_holds_is_replayed_what_followed_it() {
+    let (addr, events) = serving().await;
+    events.publish(started_event(1)).await;
+    events.publish(started_event(2)).await;
+    let mut socket = events_after(addr, Some("test.1")).await;
+    assert_eq!(
+        next_frame(&mut socket).await,
+        serde_json::json!({
+            "type": "operation-started",
+            "epoch": "test",
+            "seq": 2,
+            "operation": "018f0000-0000-7000-8000-000000000002",
+            "repository": null,
+            "started_at": "2026-11-09T10:00:00Z",
+        }),
+        "the event after the position comes first, the one at it not at all"
+    );
+}
+
+#[tokio::test]
+async fn a_page_that_resumes_after_a_position_of_another_start_is_told_to_read_again() {
+    let (addr, events) = serving().await;
+    events.publish(started_event(1)).await;
+    for after in ["earlier.1", "not-a-position", "test.+1"] {
+        let mut socket = events_after(addr, Some(after)).await;
+        assert_eq!(
+            next_frame(&mut socket).await,
+            serde_json::json!({
+                "type": "events-resync",
+                "reason": "other-epoch",
+                "epoch": "test",
+                "seq": 1,
+            }),
+            "{after}: a position this start never gave"
+        );
+    }
 }
 
 #[tokio::test]
