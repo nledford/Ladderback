@@ -28,7 +28,7 @@ import {
   statusOf,
   titleLinks,
 } from "./card.ts";
-import { cardIn, factOf, standInOneColumn, standSideBySide } from "./machine_card.ts";
+import { cardIn, factOf, saysOnce, standInOneColumn, standSideBySide } from "./machine_card.ts";
 import { runningBuild } from "./start_page.ts";
 
 /** The outbox epoch every report of a scenario's machine is under. */
@@ -495,6 +495,10 @@ Then(
 Then("the card {string} tells, in order:", async function (this: BrowserWorld, hostname: string, expected: DataTable) {
   const terms = machineCard(this, hostname).getByRole("term");
   await expect(terms).toHaveText(expected.hashes().map((row) => namePattern(row.term ?? "")));
+});
+
+Then("the card {string} says {string} once in words", async function (this: BrowserWorld, hostname: string, word: string) {
+  await saysOnce(machineCard(this, hostname), word);
 });
 
 Then("the card {string} has no attention mark", async function (this: BrowserWorld, hostname: string) {

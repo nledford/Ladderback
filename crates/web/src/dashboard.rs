@@ -251,6 +251,15 @@ pub(crate) fn progress_reading(progress: &MachineProgressDto) -> Progress {
     }
 }
 
+/// What a running machine's progress bar says it does in place of its
+/// step's words, and is named by (#1791): backing up the plan that runs,
+/// while its step is backing up and its plans name one plan whose last run
+/// is running. None otherwise, as when its plans haven't said yet or name
+/// several, so the bar says its step.
+pub(crate) fn progress_words(machine: &HubMachineDto) -> Option<Words> {
+    todo!("{machine:?}")
+}
+
 /// How many machines read otherwise in `now` than in `held`: each that
 /// came, went or changed counts once.
 pub(crate) fn changes_since(held: &[HubMachineDto], now: &[HubMachineDto]) -> usize {

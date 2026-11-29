@@ -647,6 +647,55 @@ fn a_running_machines_run_past_due_reads_as_its_next_run() {
     );
 }
 
+/// While a machine backs up the one plan its plans say runs, its progress
+/// bar names that plan (#1791), a plan queued beside it no matter; it says
+/// its step's own words when it runs another step, reports no step, or
+/// runs nothing, and when its plans name no plan that runs, or several,
+/// since the card can't tell which one the bar measures.
+#[test]
+fn a_backup_of_the_one_running_plan_names_it_and_any_other_run_says_its_step() {
+    let backing_up = |plans| {
+        let mut machine = online(with_plans(machine("demo-desktop", AT), plans, 0));
+        machine.progress = Some(progress(AT));
+        machine
+    };
+    let one = backing_up(vec![
+        plan("documents", Some(("queued", -1)), Some(60)),
+        plan("photos", Some(("running", -5)), Some(60)),
+        plan("music", Some(("succeeded", -60)), None),
+    ]);
+    assert_eq!(
+        progress_words(&one),
+        Some(Words {
+            id: msg::UI_MACHINE_CARD_BACKING_UP,
+            args: vec![("plan", MsgArg::Text("photos".to_owned()))],
+        })
+    );
+    let mut indexing = one.clone();
+    if let Some(progress) = indexing.progress.as_mut() {
+        progress.step = Some(api::OperationStep::ReadingIndex);
+    }
+    assert_eq!(progress_words(&indexing), None, "another step says itself");
+    let mut unstepped = one.clone();
+    if let Some(progress) = unstepped.progress.as_mut() {
+        progress.step = None;
+    }
+    assert_eq!(progress_words(&unstepped), None, "no step says working");
+    let mut idle = one;
+    idle.progress = None;
+    assert_eq!(progress_words(&idle), None, "nothing runs");
+
+    let none = backing_up(vec![plan("photos", Some(("succeeded", -5)), None)]);
+    assert_eq!(progress_words(&none), None, "no plan says it runs");
+    let unreported = backing_up(Vec::new());
+    assert_eq!(progress_words(&unreported), None, "no plan reported");
+    let two = backing_up(vec![
+        plan("photos", Some(("running", -5)), None),
+        plan("documents", Some(("running", -2)), None),
+    ]);
+    assert_eq!(progress_words(&two), None, "two plans run");
+}
+
 /// The sentence counts the machines and those that need attention, whose
 /// links follow it.
 #[test]

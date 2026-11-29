@@ -75,6 +75,24 @@ Feature: The hub's dashboard of its machines
     And the page has no live region but the announcer's
     And the page has no accessibility violations
 
+  # The bar names the plan once the machine's plans say which runs (#1791);
+  # until then, as for "demo-desktop" above, it says its step.
+  Scenario: A card whose machine backs up one plan says "Running" once, its progress bar naming the plan
+    Given a hub with sign-in off
+    And a machine named "demo-desktop" is approved on the hub
+    And "demo-desktop" reported these plans to the hub, and 0 more it left out:
+      | plan   | last run | last run minutes ago | next run in minutes |
+      | photos | running  | 5                    | 60                  |
+    And the hub took these reports of "demo-desktop":
+      | operation | happening | minutes ago | code |
+      | 1         | started   | 5           |      |
+    And "demo-desktop" reported operation 1 backing up 512 of 2048 bytes at "2026-11-09T10:01:00Z"
+    When I open the web UI
+    Then the card "demo-desktop" tells its status "Running"
+    And the progress bar "Backing up photos" shows 25 percent
+    And the progress bar "Backing up photos" shows the words it is named by
+    And the card "demo-desktop" says "running" once in words
+
   # Monday's backup succeeded, Wednesday's failed, an hour ago (#1726).
   Scenario: A card tells its machine's last good backup beside the failed run after it
     Given a hub with sign-in off

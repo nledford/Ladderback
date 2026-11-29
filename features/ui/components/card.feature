@@ -13,12 +13,15 @@ Feature: The card
   never a control: never a link, a button or a stop for Tab, so a keyboard
   user passes only through its title's link and its actions. It is flat:
   the page's color inside a 1px edge in Field Edge with the small corner, no
-  stripe and no shadow. It takes no tone and no size.
+  stripe and no shadow. Its padding follows the window's width, as a
+  table's does, so a narrow card at 200 % text keeps room for its words. It
+  takes no tone and no size.
 
   Scenario: A card is an article named by its title, which takes focus from a script alone
     When I open the "Card" demo
     Then the demo's card "Demo summary" is an article named by its heading at level 3
     And the demo's card "Demo summary with controls" is an article named by its heading at level 3
+    And the demo's card "Demo summary at level 2" is an article named by its heading at level 2
     And the heading of the demo's card "Demo summary" takes focus from a script
 
   Scenario: A card without actions holds nothing that takes focus
@@ -62,6 +65,16 @@ Feature: The card
       | width | size |
       | 320   | 200  |
       | 1280  | 100  |
+
+  Scenario: At 320 pixels with text at 200 percent, a card's padding shrinks as a table's does, its words stand whole and its badges keep their icons
+    Given a viewport of 320 by 800 pixels
+    And the reader sets the text size to 200 percent
+    When I open the "Card" demo
+    Then each card of the "Card" demo keeps 8 pixels of padding inside its edge
+    And each part of each card of the "Card" demo stands inside it
+    And no word of a card of the "Card" demo breaks inside itself
+    And each status badge of the "Card" demo keeps its icon on its word's line
+    And the page doesn't scroll sideways
 
   Scenario Outline: A card is drawn flat, the page's color inside a 1px Field Edge with the small corner and no shadow, in <colors>
     Given the browser asks for "<colors>"

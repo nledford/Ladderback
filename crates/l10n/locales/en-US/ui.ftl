@@ -708,6 +708,11 @@ ui-gallery-progress-warning = Demo progress in the Warning tone
 ui-gallery-progress-error = Demo progress in the Error tone
 ui-gallery-progress-inherit = Demo progress in the Inherit tone
 
+# What two demo progress bars show in their step's place and are named by:
+# the words their page gives of what runs, one 60% done and one of unknown size.
+ui-gallery-progress-doing = Backing up the demo documents
+ui-gallery-progress-doing-unknown = Backing up the demo photos
+
 # The heading of the gallery's toast demo.
 ui-gallery-toast-heading = Toast
 
@@ -907,7 +912,7 @@ ui-gallery-card-heading = Card
 ui-gallery-card-plain = Demo summary
 
 # The words of the demo's first card.
-ui-gallery-card-plain-words = Its words say how one thing stands, at a glance.
+ui-gallery-card-plain-words = How one thing stands, at a glance.
 
 # The heading of the demo's second card, a link to the start page, whose
 # controls follow its words.
@@ -929,6 +934,12 @@ ui-gallery-card-menu = More for the demo summary with controls
 
 # The one row of the second card's menu, a button that does nothing.
 ui-gallery-card-menu-row = Demo row of the card's menu
+
+# The heading of the demo's third card, at level 2, as the dashboard's cards are.
+ui-gallery-card-level-two = Demo summary at level 2
+
+# The words of the demo's third card.
+ui-gallery-card-level-two-words = Its title stands at level 2, as on a dashboard.
 
 # The heading of the gallery's disclosure menu demo (§4.5): buttons that
 # show and hide a panel of links under them, as the header's Settings menu.
@@ -4156,6 +4167,10 @@ ui-machine-card-version-unreported = Not reported yet
 # The button of the menu on the hub's own card that starts a backup of one of its plans.
 # $hostname (string): the hub's own machine's name.
 ui-machine-card-back-up = Back up { $hostname }
+
+# What a card's progress bar shows and is named by while its machine backs up a plan, in place of ui-step-backing-up, so the card says "Running" once, in its badge (#1791).
+# $plan (string): the plan's ID.
+ui-machine-card-backing-up = Backing up { $plan }
 
 ## A machine's page on the hub (decision 175).
 

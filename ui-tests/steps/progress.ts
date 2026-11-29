@@ -18,8 +18,13 @@ import { eachOf } from "../support/gallery.ts";
 
 // The gallery's progress bars (`gallery/progress.rs`): the one the reader advances,
 // one of unknown size and one of a step, then one at each size and one in
-// each tone; and the Machine card demo's, of the machine that runs.
-const BARS = 14;
+// each tone, then two given the words of what runs, one of them of unknown
+// size; and the Machine card demo's, of the machine that runs.
+const BARS = 16;
+
+// The bars that draw no track: the one of unknown size, the one of a step,
+// and the one given the words of what runs whose size isn't known.
+const TRACKLESS = 3;
 
 // Half a pixel of rounding in a laid-out length.
 const ROUNDING_PX = 0.5;
@@ -250,8 +255,8 @@ Then(
       assert.equal(drawn.fill, text, `the fill of "${drawn.name}"`);
       assert.equal(drawn.track, gray, `the track of "${drawn.name}"`);
     }
-    // Every bar but the one of unknown size and the one of a step.
-    assert.equal(tracks, BARS - 2, "the progress bars of the gallery that draw a track");
+    // Every bar but those that draw no track.
+    assert.equal(tracks, BARS - TRACKLESS, "the progress bars of the gallery that draw a track");
   },
 );
 
@@ -306,7 +311,7 @@ Then(
       assert.ok(shown >= -ROUNDING_PX, `the fill of "${drawn.name}" lies wholly before the track: ${JSON.stringify(drawn)}`);
       assert.ok(shown < drawn.track.width, `the fill of "${drawn.name}" is the whole track`);
     }
-    assert.equal(fills, BARS - 2, "the progress bars of the gallery that draw a fill");
+    assert.equal(fills, BARS - TRACKLESS, "the progress bars of the gallery that draw a fill");
   },
 );
 
@@ -368,7 +373,7 @@ Then(
       assert.ok(drawn.radius >= drawn.track.thick / 2 - ROUNDING_PX, `${about}: its track isn't a pill`);
       assert.ok(drawn.fillRadius >= drawn.thick / 2 - ROUNDING_PX, `${about} isn't a pill, so its leading edge is square`);
     }
-    assert.equal(fills, BARS - 2, "the progress bars of the gallery that draw a fill");
+    assert.equal(fills, BARS - TRACKLESS, "the progress bars of the gallery that draw a fill");
   },
 );
 
@@ -448,4 +453,17 @@ Then("the progress bar {string} shows no percentage", async function (this: Brow
   const shown = () => bar.evaluate((element) => (element as HTMLElement).innerText.trim());
   await expect.poll(shown).not.toBe("");
   await expect.poll(shown).not.toMatch(/%/);
+});
+
+// Words a page gives a bar of what runs ("Backing up photos") stand where
+// its step's words would, and are its name too, so what a sighted reader
+// sees is what a screen reader hears it called (2.5.3; #1791).
+Then("the progress bar {string} shows the words it is named by", async function (this: BrowserWorld, name: string) {
+  const bar = this.page.getByRole("progressbar", { name: namePattern(name) });
+  await expect(bar).toHaveCount(1);
+  const shown = () =>
+    bar.evaluate((element) =>
+      [...element.querySelectorAll("span")].map((span) => span.innerText.replace(/[\u2066-\u2069]/g, "").trim()),
+    );
+  await expect.poll(shown).toContain(name);
 });

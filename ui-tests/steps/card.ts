@@ -446,3 +446,26 @@ Then(
 Then("each part of the demo's card {string} stands inside it", async function (this: BrowserWorld, name: string) {
   await partsStandInside(demoCard(this, name));
 });
+
+// A card's padding follows the window's width as a table's does (DESIGN.md,
+// Layout): the most it keeps is 1rem, and on a narrow window a share of its
+// width, so a card at 320 px with 200 % text keeps room for its words. Each
+// of the four sides is read as the page computed it.
+Then(
+  "each card of the {string} demo keeps {int} pixels of padding inside its edge",
+  async function (this: BrowserWorld, demo: string, padding: number) {
+    const cards = demoSection(this.page, demo).getByRole("article");
+    await expect(cards.first()).toBeVisible();
+    for (const card of await cards.all()) {
+      const sides = await card.evaluate((article) => {
+        const style = getComputedStyle(article);
+        return [style.paddingBlockStart, style.paddingInlineEnd, style.paddingBlockEnd, style.paddingInlineStart].map((side) =>
+          Number.parseFloat(side),
+        );
+      });
+      for (const side of sides) {
+        assert.ok(Math.abs(side - padding) <= ROUNDING_PX / 2, `a card keeps ${sides.join(", ")}px of padding, not ${padding}px`);
+      }
+    }
+  },
+);
