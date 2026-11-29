@@ -4,6 +4,8 @@
 
 **Amended by decision 157** (2026-11-23): the window after a start lasts 7 days and an hour on the hub's monotonic clock, waits on every agent whose last report named the repository, and holds a repository no last report named until every agent that reported one has reported again. A lease binding in the restored database is no longer renewed merely because its holder reports it: the machine's proved floor puts the hub in recovery mode, which grants nothing until a person confirms the old hub is stopped or gone.
 
+**Amended by [decision 185](185-a-hub-recovered-onto-an-empty-disk-takes-its-machines-back-pending.md)** (2026-11-29, #1469): after a recovery onto an empty data folder, the hub grants no lease, moves no owner and runs no maintenance of its own for 7 days and an hour, whatever its registry holds, since every machine that held a lease from the dead hub is unknown to it; the hold survives a restart. That recovery handover carries the number the Recovery Kit prints, plus one.
+
 ## Why
 
 - **The generation floor alone misses a same-generation restore.** Decision 120 reserves the hub's generation, and nothing raises it before a move. A hub restored from a backup keeps its generation but has older epochs, so it passes the floor and can grant a lease a machine already holds at a higher epoch: two maintenance owners, which I1 forbids.

@@ -2,6 +2,8 @@
 
 **A person signed in on the hub's page can ask a connected machine to run one of its plans now, or to cancel a backup it runs. The hub sends a signed `RunPlan` or `CancelOp` on the machine's connection and waits at most 20 seconds for a `CommandResult`. The machine acts on a command only when its configuration allows the hub's commands, the hub asked within 15 minutes of the hub's time, and the command's ID is new to it; it runs a plan through the same use case as Back up now. The hub sends nothing to a machine that isn't connected and keeps nothing to send later. Only a session asks, never an API token; the machine learns which session by a tag, never a secret (I4)** (recorded 2026-11-27, §7.2, §10.3; #1464, which folds in #576).
 
+**Amended by [decision 187](187-the-hub-shows-a-machines-failure-in-the-machines-own-words.md)** (2026-11-29, #1725): `allow-hub-commands = false` also leaves `fetch-log` out of `accepts`, and the machine refuses a `FetchLog` that still arrives, so the hub reads no run's log from it.
+
 ## Why
 
 The dashboard's Back up menu (#1461) needs the hub to start a backup on a machine, and §7.2 reserved `RunPlan` and `CancelOp` for it from the first protocol: signed, with a command ID, the time requested and a 15-minute expiry, never run twice. This decision builds them and says who may ask, what a hostile hub can do with them, and what an older machine does.
