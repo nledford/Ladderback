@@ -547,10 +547,23 @@ Then("the card {string} has the link {string} and no button", async function (th
 
 // A hub with no plan has nothing to back up: its card offers no menu, and
 // its one link is its title's (§16, decision 189).
+// With no button, its actions are empty, and an empty part takes no room,
+// so the cards beside it keep no space at their foot (§16, decision 189).
 Then("the hub's own card has no link but its title's, and no button", async function (this: BrowserWorld) {
   const card = await hubsCard(this);
   await onlyTitleLinks(card);
   await expect(card.getByRole("button")).toHaveCount(0);
+  const roomy = await card.evaluate((article) =>
+    [...article.querySelectorAll<HTMLElement>("div, p, span")]
+      .filter((part) => part.childElementCount === 0 && (part.textContent ?? "").trim() === "")
+      .filter((part) => {
+        const drawn = getComputedStyle(part);
+        const margins = Number.parseFloat(drawn.marginBlockStart) + Number.parseFloat(drawn.marginBlockEnd);
+        return drawn.display !== "none" && part.getBoundingClientRect().height + margins > 0;
+      })
+      .map((part) => part.outerHTML.slice(0, 80)),
+  );
+  assert.deepEqual(roomy, [], "an empty part of the hub's own card takes room");
 });
 
 // A card's hostname is its link to the machine's page (§16, decision 189).
