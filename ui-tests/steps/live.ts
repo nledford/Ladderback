@@ -320,10 +320,17 @@ When("the daemon's next answer to a reading of the history is held back", async 
   );
 });
 
-Then("the page's reading of the history is still held back", function (this: BrowserWorld) {
+// The page asks for the history again only once it has heard the run's end,
+// the end the step before saw on the page, so its asking can reach the route
+// a moment after that: it is waited for, and stays unanswered.
+Then("the page's reading of the history is still held back", async function (this: BrowserWorld) {
   const state = heldReads.get(this);
   assert.ok(state, "no step held back the page's readings of the history");
-  assert.ok(state.held > 0, "the page never read the history again, so nothing was held back");
+  await untilStepLimit(
+    "the page never read the history again, so nothing was held back",
+    async () => state.held,
+    (held) => held > 0,
+  );
 });
 
 // The scripted daemon (support/scripted-daemon.ts): a Given says what its
