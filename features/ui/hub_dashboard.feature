@@ -6,10 +6,11 @@ Feature: The hub's dashboard of its machines
   online now, while the hub holds its connection, or else when it last
   connected (§16, decision 159), its status in a badge, the progress of the
   operation it runs in the shared progress bar, which is never announced
-  (§16, decision 83), when its last backup ended, when it runs next, how
-  many plans it has, and the version of Ladderback it runs, with a quiet
-  note when that is older or newer than the hub's own, which is never
-  attention (#1707). A card whose machine needs attention, offline past a
+  (§16, decision 83), its last good backup and, after it, a last run that
+  didn't succeed, when it runs next, how many plans it has, and the version
+  of Ladderback it runs, with a quiet note when that is older or newer than
+  the hub's own, which is never attention (#1707). A card whose machine
+  needs attention, offline past a
   planned run, the last run of a plan failed, or a planned run past due,
   starts with a mark and words that say why. A sentence above the cards
   counts the machines and names, as links, those that need attention. Each
@@ -47,7 +48,7 @@ Feature: The hub's dashboard of its machines
     And the page shows no machine named "demo-tablet"
     And the page has no accessibility violations
 
-  Scenario: Each card tells its machine's status, last backup, next run and plans
+  Scenario: Each card tells its machine's status, last good backup, next run and plans
     Given a hub with sign-in off
     And a machine named "demo-laptop" is approved on the hub
     And a machine named "demo-desktop" is approved on the hub
@@ -63,7 +64,7 @@ Feature: The hub's dashboard of its machines
     When I open the web UI
     Then the card "demo-laptop" tells its status "Succeeded"
     And the card "demo-laptop" tells "Plans": "3"
-    And the card "demo-laptop" tells its "Last backup" and "Next run" as times
+    And the card "demo-laptop" tells its "Last good backup" and "Next run" as times
     And the card "demo-laptop" has no attention mark
     And the card "demo-desktop" tells its status "Running"
     And the progress bar "Progress of the operation running on demo-desktop" shows 25 percent
@@ -71,6 +72,31 @@ Feature: The hub's dashboard of its machines
     And the card "demo-tablet" tells "Plans": "Not reported yet"
     And the page has no live region but the announcer's
     And the page has no accessibility violations
+
+  # Monday's backup succeeded, Wednesday's failed, an hour ago (#1726).
+  Scenario: A card tells its machine's last good backup beside the failed run after it
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And a machine named "demo-desktop" is approved on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run | last run minutes ago | last success minutes ago | next run in minutes |
+      | documents | failed   | 60                   | 2940                     | 30                  |
+    And "demo-desktop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run | last run minutes ago | last success minutes ago | next run in minutes |
+      | documents | failed   | 5                    |                          | 30                  |
+    When I open the web UI
+    Then the card "demo-laptop" tells its status "Failed"
+    And the card "demo-laptop" tells its "Last good backup" as 2940 minutes ago
+    And the card "demo-laptop" tells its "Last run" as 60 minutes ago
+    And the card "demo-laptop" tells, in order:
+      | term             |
+      | Last good backup |
+      | Last run         |
+      | Next run         |
+      | Plans            |
+      | Version          |
+    And the card "demo-desktop" tells "Last good backup": "None yet"
+    And the card "demo-desktop" tells its "Last run" as 5 minutes ago
 
   Scenario: Each card tells its machine's version, noting quietly one older or newer than the hub's
     Given a hub with sign-in off

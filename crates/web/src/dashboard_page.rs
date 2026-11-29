@@ -462,7 +462,7 @@ fn card_fact_list(
     let t = |id| text(localizer, id);
     let at = |raw: &str| (shown(raw), Some(raw.to_owned()));
     let (backup, backup_at) = facts
-        .last_backup
+        .last_good
         .as_deref()
         .map_or_else(|| (t(msg::UI_MACHINE_CARD_NO_BACKUP), None), at);
     let (next, next_at) = match &facts.next_run {
@@ -487,14 +487,23 @@ fn card_fact_list(
             )
         },
     );
-    let version_said = version_words(version);
-    vec![
+    let last_run = facts.last_run.as_deref().map(|raw| {
+        let (words, time) = at(raw);
         CardFact {
-            term: t(msg::UI_MACHINE_CARD_LAST_BACKUP),
-            words: backup,
-            time: backup_at,
+            term: t(msg::UI_MACHINE_CARD_LAST_RUN),
+            words,
+            time,
             written: false,
-        },
+        }
+    });
+    let last_good = CardFact {
+        term: t(msg::UI_MACHINE_CARD_LAST_BACKUP),
+        words: backup,
+        time: backup_at,
+        written: false,
+    };
+    let version_said = version_words(version);
+    let rest = [
         CardFact {
             term: t(msg::UI_MACHINE_CARD_NEXT_RUN),
             words: next,
@@ -513,7 +522,11 @@ fn card_fact_list(
             time: None,
             written: version.is_some(),
         },
-    ]
+    ];
+    std::iter::once(last_good)
+        .chain(last_run)
+        .chain(rest)
+        .collect()
 }
 
 /// The card of `first`, a machine as the page first showed it, kept as the

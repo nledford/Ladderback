@@ -21,13 +21,15 @@ use crate::text;
 const HUB_BACKUP: &str = "2026-11-09T09:00:00Z";
 const HUB_NEXT: &str = "2026-11-10T09:00:00Z";
 const LAPTOP_SEEN: &str = "2026-11-08T18:30:00Z";
-const LAPTOP_BACKUP: &str = "2026-11-08T18:00:00Z";
+const LAPTOP_BACKUP: &str = "2026-11-05T18:00:00Z";
+const LAPTOP_RUN: &str = "2026-11-08T18:00:00Z";
 
 /// The machine card's demo (`#machine-card-demo`): three cards in the list
 /// the dashboard lays them out in. The hub's own, marked "This hub", with
-/// its Back up menu; one whose last run failed, which needs attention, and
-/// whose version is older than the hub's, noted quietly; and one that runs
-/// an operation, its progress bar at 25 percent, before it gave a version.
+/// its Back up menu; one whose last run failed, which needs attention,
+/// tells its last good backup beside that run, and whose version is older
+/// than the hub's, noted quietly; and one that runs an operation, its
+/// progress bar at 25 percent, before it gave a version.
 #[component]
 pub(super) fn MachineCardDemo(localizer: Arc<Localizer>) -> impl IntoView {
     let t = |id| text(&localizer, id);
@@ -105,6 +107,11 @@ pub(super) fn MachineCardDemo(localizer: Arc<Localizer>) -> impl IntoView {
             msg::UI_MACHINE_CARD_LAST_BACKUP,
             at(LAPTOP_BACKUP),
             Some(LAPTOP_BACKUP),
+        ),
+        fact(
+            msg::UI_MACHINE_CARD_LAST_RUN,
+            at(LAPTOP_RUN),
+            Some(LAPTOP_RUN),
         ),
         fact(
             msg::UI_MACHINE_CARD_NEXT_RUN,

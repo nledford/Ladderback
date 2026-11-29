@@ -4105,12 +4105,13 @@ ui-machine-card-failed = The last run of { $plan } failed.
 # $due (string): when the run was planned for, as ui-instant or ui-dashboard-time-elsewhere writes it.
 ui-machine-card-due = { $plan } was due { $due } and hasn't run.
 
-# The terms of a card's facts: when its last backup ended, when it runs next, and how many plans it has.
-ui-machine-card-last-backup = Last backup
+# The terms of a card's facts: when its last good backup ended, when its last run ended where that run didn't succeed, when it runs next, and how many plans it has.
+ui-machine-card-last-backup = Last good backup
+ui-machine-card-last-run = Last run
 ui-machine-card-next-run = Next run
 ui-machine-card-plans = Plans
 
-# A card's last backup when none of its plans has run.
+# A card's last good backup when none of its plans has backed up yet.
 ui-machine-card-no-backup = None yet
 
 # A card's next run when the earliest of its plans' fell due and hasn't run.

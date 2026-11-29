@@ -312,9 +312,9 @@ Then(
 );
 
 // The machine's snapshot of its plans as the hub keeps it (migration
-// 0025): each row in its place, a last run `minutes ago` with its status
-// and a next run `in minutes`, each left out when its cell is empty, and
-// how many more plans the machine left out of it.
+// 0025): each row in its place, a last run `minutes ago` with its status,
+// a last success `minutes ago` and a next run `in minutes`, each left out
+// when its cell is empty, and how many more plans the machine left out of it.
 Given(
   "{string} reported these plans to the hub, and {int} more it left out:",
   async function (this: BrowserWorld, hostname: string, leftOut: number, table: DataTable) {
@@ -323,18 +323,19 @@ Given(
     const database = hubDatabase(this);
     try {
       const take = database.prepare(
-        "INSERT INTO sync_plans (machine_id, place, plan_id, last_at, last_outcome, next_run) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO sync_plans (machine_id, place, plan_id, last_at, last_outcome, last_success_at, next_run) VALUES (?, ?, ?, ?, ?, ?, ?)",
       );
+      const minutes = (cell: string | undefined, sign: number) =>
+        cell === undefined || cell === "" ? null : now + sign * Number(cell) * 60;
       table.hashes().forEach((row, place) => {
-        const ago = row["last run minutes ago"] ?? "";
-        const next = row["next run in minutes"] ?? "";
         take.run(
           agent,
           place,
           row.plan ?? "",
-          ago === "" ? null : now - Number(ago) * 60,
+          minutes(row["last run minutes ago"], -1),
           row["last run"] ? row["last run"] : null,
-          next === "" ? null : now + Number(next) * 60,
+          minutes(row["last success minutes ago"], -1),
+          minutes(row["next run in minutes"], 1),
         );
       });
       database.prepare("INSERT INTO sync_plan_snapshots (machine_id, left_out) VALUES (?, ?)").run(agent, leftOut);
@@ -466,6 +467,25 @@ Then(
     }
   },
 );
+
+// Its time element reads the instant `minutes` ago, give or take the
+// minutes the scenario takes.
+Then(
+  "the card {string} tells its {string} as {int} minutes ago",
+  async function (this: BrowserWorld, hostname: string, term: string, minutes: number) {
+    const time = (await factOf(machineCard(this, hostname), term)).getByRole("time");
+    await expect(time).toHaveCount(1);
+    const at = Date.parse((await time.first().getAttribute("datetime")) ?? "");
+    const ago = (Date.now() - at) / 60_000;
+    assert.ok(Math.abs(ago - minutes) <= 2, `"${term}" reads ${ago} minutes ago, not ${minutes}`);
+  },
+);
+
+// Its facts' terms, each in its place and none else.
+Then("the card {string} tells, in order:", async function (this: BrowserWorld, hostname: string, expected: DataTable) {
+  const terms = machineCard(this, hostname).getByRole("term");
+  await expect(terms).toHaveText(expected.hashes().map((row) => namePattern(row.term ?? "")));
+});
 
 Then("the card {string} has no attention mark", async function (this: BrowserWorld, hostname: string) {
   const card = machineCard(this, hostname);
