@@ -7,6 +7,8 @@
 //! so the next case's count is exact. The first case needs the log to hold
 //! nothing unfinished.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use domain::execution::OperationKind::{Adopt, Backup, Check, Forget, Prune};
 use domain::execution::{
     FailureReason, Operation, OperationKind, OperationStatus, Target, Trigger,
@@ -15,7 +17,7 @@ use domain::{OperationId, PlanId, RepositoryId};
 
 use super::{applied, at, failed, id, listing, queued, read, save, started, succeeded, unreadable};
 use crate::ports::{
-    EngineResult, OperationDetail, OperationRecord, OperationStore, Recovered, Start,
+    EngineResult, OperationDetail, OperationRecord, OperationStore, Owing, Recovered, Start,
 };
 
 pub(super) async fn run(store: &dyn OperationStore) {
@@ -28,6 +30,8 @@ pub(super) async fn run(store: &dyn OperationStore) {
     recovery_frees_only_what_maintenance_held(store).await;
     nothing_unfinished_ends_succeeded(store).await;
     the_maintenance_running_on_a_repository_is_the_one_found(store).await;
+    a_scheduled_backup_recovery_ends_is_owed_one_queued_run(store).await;
+    what_the_schedule_did_not_start_or_was_owed_is_owed_nothing(store).await;
 }
 
 fn daemon_stopped() -> OperationStatus {
@@ -102,11 +106,127 @@ async fn recover(store: &dyn OperationStore) -> Option<usize> {
         .map(|recovered| recovered.ended.len())
 }
 
-/// What recovery did and found; a store that can't recover fails the suite.
+/// What recovery did and found, each owed run queued at `at(50)` under the
+/// next of the suite's own IDs; a store that can't recover fails the suite.
 async fn recovered(store: &dyn OperationStore) -> Option<Recovered> {
-    let recovered = store.recover(&FailureReason::DaemonStopped).await;
+    recovered_owing(
+        store,
+        &Owing {
+            at: at(50),
+            id: &next_owed,
+        },
+    )
+    .await
+}
+
+/// What recovery owing as `owing` did and found; a store that can't recover
+/// fails the suite.
+async fn recovered_owing(store: &dyn OperationStore, owing: &Owing<'_>) -> Option<Recovered> {
+    let recovered = store.recover(&FailureReason::DaemonStopped, owing).await;
     assert!(recovered.is_ok(), "recovering failed: {recovered:?}");
     recovered.ok()
+}
+
+/// The next of the IDs the suite gives the runs recovery owes.
+fn next_owed() -> OperationId {
+    static MADE: AtomicU64 = AtomicU64::new(0);
+    id(0x7F00_0000 + u128::from(MADE.fetch_add(1, Ordering::Relaxed)))
+}
+
+/// A backup of `plan` on `repository` that `trigger` started, queued at
+/// `at(1)` under the ID `n`.
+fn backup(n: u128, trigger: Trigger, plan: &PlanId, repository: &RepositoryId) -> Operation {
+    let target = Target {
+        plan: Some(plan.clone()),
+        repository: Some(repository.clone()),
+    };
+    Operation::queue(id(n), Backup, trigger, target, at(1))
+}
+
+/// Decision 183: a scheduled backup recovery ends is owed one run, queued
+/// in the same write at the start's time under the ID the start makes: a
+/// backup of the same plan on the same repository. It is handed back with
+/// the queue, and a second recovery owes nothing more.
+async fn a_scheduled_backup_recovery_ends_is_owed_one_queued_run(store: &dyn OperationStore) {
+    let (Some(home), Some(repository)) = (plan("demo-recover-owed"), numbered(0x7a)) else {
+        return;
+    };
+    let cut_off = started(backup(0x7a00, Trigger::Schedule, &home, &repository));
+    start_running(store, &cut_off).await;
+    let owing = Owing {
+        at: at(60),
+        id: &|| id(0x7a01),
+    };
+
+    let found = recovered_owing(store, &owing).await;
+    let owed = Operation::queue(
+        id(0x7a01),
+        Backup,
+        Trigger::Owed,
+        cut_off.target().clone(),
+        at(60),
+    );
+    assert_eq!(
+        found,
+        Some(Recovered {
+            ended: vec![id(0x7a00)],
+            owed: vec![id(0x7a00)],
+            queued: vec![OperationRecord::of(&owed, None)],
+            unreadable_ended: Vec::new(),
+            unreadable_queued: Vec::new(),
+        }),
+        "the scheduled backup ends, and the run it is owed is queued and handed back"
+    );
+    assert_eq!(detail(store, 0x7a01).await, Some(stored(&owed)));
+    let again = recovered_owing(store, &owing).await;
+    assert_eq!(
+        again.map(|again| (again.ended, again.owed, again.queued.len())),
+        Some((Vec::new(), Vec::new(), 1)),
+        "a second recovery owes nothing more"
+    );
+    clear_queue(store).await;
+}
+
+/// Decision 183: a backup someone asked for, an owed run recovery ends, and
+/// an operation of another kind are owed nothing: no run is queued for them.
+async fn what_the_schedule_did_not_start_or_was_owed_is_owed_nothing(store: &dyn OperationStore) {
+    let (Some(home), Some(repository)) = (plan("demo-recover-unowed"), numbered(0x7b)) else {
+        return;
+    };
+    let asked = backup(0x7b00, Trigger::Manual, &home, &repository);
+    let owed = backup(0x7b01, Trigger::Owed, &home, &repository);
+    let check = Operation::queue(
+        id(0x7b02),
+        Check,
+        Trigger::Schedule,
+        Target {
+            plan: None,
+            repository: Some(repository.clone()),
+        },
+        at(1),
+    );
+    for op in [asked, owed, check] {
+        start_running(store, &started(op)).await;
+    }
+    let never = || -> OperationId { id(0x7bff) };
+    let found = recovered_owing(
+        store,
+        &Owing {
+            at: at(60),
+            id: &never,
+        },
+    )
+    .await;
+    assert_eq!(
+        found.map(|found| (found.ended, found.owed, found.queued)),
+        Some((
+            vec![id(0x7b00), id(0x7b01), id(0x7b02)],
+            Vec::new(),
+            Vec::new()
+        )),
+        "each ends, and no run is queued for any"
+    );
+    assert_eq!(read(store, id(0x7bff)).await, None, "no run is owed");
 }
 
 /// The IDs of the queued operations recovery hands back, in its order.
@@ -211,6 +331,9 @@ async fn a_running_operation_ends_failed_and_keeps_all_else(store: &dyn Operatio
         },
         "nothing but its status changed"
     );
+    // The catch-up backup is owed a run (decision 183), which later cases
+    // mustn't find queued.
+    clear_queue(store).await;
 }
 
 async fn a_queued_operation_stays_queued_and_is_handed_back(store: &dyn OperationStore) {
@@ -236,6 +359,7 @@ async fn a_queued_operation_stays_queued_and_is_handed_back(store: &dyn Operatio
         found,
         Some(Recovered {
             ended: Vec::new(),
+            owed: Vec::new(),
             queued: vec![
                 OperationRecord::of(&older, None),
                 OperationRecord::of(&newer, None)
@@ -362,10 +486,16 @@ async fn each_ended_operation_is_named_and_a_second_recovery_finds_nothing(
     )
     .await;
 
+    let found = recovered(store).await;
     assert_eq!(
-        recovered(store).await.map(|found| found.ended),
+        found.as_ref().map(|found| found.ended.clone()),
         Some(vec![id(0x7302), id(0x7303), id(0x7305), id(0x7306)]),
         "every running operation is ended, and only those, oldest first"
+    );
+    assert_eq!(
+        found.as_ref().map(|found| found.owed.clone()),
+        Some(vec![id(0x7302)]),
+        "only the scheduled backup of a plan is owed a run (decision 183)"
     );
     for n in [0x7302, 0x7303, 0x7305, 0x7306] {
         assert_eq!(
@@ -374,9 +504,18 @@ async fn each_ended_operation_is_named_and_a_second_recovery_finds_nothing(
             "operation {n:#x} ended failed"
         );
     }
+    let owed_run = found
+        .iter()
+        .flat_map(|found| &found.queued)
+        .filter(|record| record.trigger == Trigger::Owed)
+        .map(|record| record.id)
+        .collect::<Vec<_>>();
+    assert_eq!(owed_run.len(), 1, "the owed run is queued");
+    let mut still_queued = queued_ids(store).await.unwrap_or_default();
+    still_queued.retain(|queued| !owed_run.contains(queued));
     assert_eq!(
-        queued_ids(store).await,
-        Some(vec![id(0x7300), id(0x7301), id(0x7304)]),
+        still_queued,
+        vec![id(0x7300), id(0x7301), id(0x7304)],
         "the queued ones stay queued"
     );
 

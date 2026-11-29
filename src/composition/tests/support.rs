@@ -377,8 +377,9 @@ impl OperationStore for RefusingSaves {
     async fn recover(
         &self,
         reason: &FailureReason,
+        owing: &app::ports::Owing<'_>,
     ) -> Result<app::ports::Recovered, app::ports::StoreError> {
-        self.inner.recover(reason).await
+        self.inner.recover(reason, owing).await
     }
 
     async fn save(
@@ -437,8 +438,9 @@ impl OperationStore for GatedSaves {
     async fn recover(
         &self,
         reason: &FailureReason,
+        owing: &app::ports::Owing<'_>,
     ) -> Result<app::ports::Recovered, app::ports::StoreError> {
-        self.inner.recover(reason).await
+        self.inner.recover(reason, owing).await
     }
 
     async fn save(

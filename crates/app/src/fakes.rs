@@ -58,7 +58,7 @@ pub use identity::InMemoryIdentity;
 pub use lease_cache::InMemoryLeaseCache;
 pub use listing_engine::ListingEngine;
 pub use notifier::RecordingNotifier;
-pub use operation_store::InMemoryOperationStore;
+pub use operation_store::{InMemoryOperationStore, next_owed_id, owing_at};
 pub use outbox::{InMemoryOutbox, InMemoryReportInbox};
 pub use ownership_registry::InMemoryOwnershipRegistry;
 pub use platform::{FakeNetwork, FakeNetworkLink, FakePower};

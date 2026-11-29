@@ -183,7 +183,7 @@ impl NotificationsWorld {
     }
 
     /// What `channel` was sent, in order.
-    fn sent_to(&self, channel: &str) -> Vec<Notification> {
+    pub(crate) fn sent_to(&self, channel: &str) -> Vec<Notification> {
         let url = self.urls.get(channel).expect("a channel of the scenario");
         self.notifier
             .delivered()

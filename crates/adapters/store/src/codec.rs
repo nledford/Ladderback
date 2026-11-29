@@ -80,6 +80,7 @@ pub(crate) fn trigger_text(trigger: &Trigger) -> &'static str {
         Trigger::Manual => "manual",
         Trigger::CatchUp => "catch-up",
         Trigger::Retry => "retry",
+        Trigger::Owed => "owed",
         Trigger::Hub { .. } => "hub",
         Trigger::Mcp => "mcp",
         Trigger::ApiToken { .. } => API_TOKEN,
@@ -93,6 +94,7 @@ pub(crate) fn trigger_from_text(text: &str) -> Option<Trigger> {
         "manual" => Some(Trigger::Manual),
         "catch-up" => Some(Trigger::CatchUp),
         "retry" => Some(Trigger::Retry),
+        "owed" => Some(Trigger::Owed),
         "hub" => Some(Trigger::Hub { asked_by: None }),
         "mcp" => Some(Trigger::Mcp),
         _ => None,
@@ -241,6 +243,7 @@ pub(crate) fn encode_failure(
         FailureReason::Superseded => ("superseded", Vec::new(), None),
         FailureReason::PlanRemoved => ("plan-removed", Vec::new(), None),
         FailureReason::PlanMoved => ("plan-moved", Vec::new(), None),
+        FailureReason::OwedRunMissed => ("owed-run-missed", Vec::new(), None),
         FailureReason::ConfigUnusable => ("config-unusable", Vec::new(), None),
         FailureReason::KeyFilesNotLeftOut => ("key-files-not-left-out", Vec::new(), None),
         FailureReason::NoLocationUsable => ("no-location-usable", Vec::new(), None),
@@ -371,6 +374,7 @@ pub(crate) fn decode_failure(
         "superseded" => Ok(FailureReason::Superseded),
         "plan-removed" => Ok(FailureReason::PlanRemoved),
         "plan-moved" => Ok(FailureReason::PlanMoved),
+        "owed-run-missed" => Ok(FailureReason::OwedRunMissed),
         "config-unusable" => Ok(FailureReason::ConfigUnusable),
         "key-files-not-left-out" => Ok(FailureReason::KeyFilesNotLeftOut),
         "no-location-usable" => Ok(FailureReason::NoLocationUsable),
@@ -1101,6 +1105,23 @@ mod tests {
             };
             assert_eq!(back, reason);
         }
+    }
+
+    /// An owed run reads back as owed, and one the queue dropped as missed,
+    /// not as a stopped daemon (decision 183).
+    #[test]
+    fn an_owed_run_and_its_miss_round_trip() {
+        assert_eq!(trigger_text(&Trigger::Owed), "owed");
+        assert_eq!(trigger_from_text("owed"), Some(Trigger::Owed));
+        let columns = encode_failure(&FailureReason::OwedRunMissed)
+            .expect("a failure with no arguments encodes");
+        assert_eq!(columns.code, "owed-run-missed");
+        assert_eq!(columns.args, "[]");
+        let back = match decode_failure(Some(columns.code), Some(&columns.args), columns.detail) {
+            Ok(reason) => reason,
+            Err(bad) => panic!("the written columns decode: {} {}", bad.column, bad.why),
+        };
+        assert_eq!(back, FailureReason::OwedRunMissed);
     }
 
     /// A run the schedule started that was refused for a setting, for each

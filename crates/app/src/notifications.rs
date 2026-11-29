@@ -17,7 +17,7 @@ use domain::notifications::{
 };
 use domain::planning::{AgentConfig, Locale};
 use domain::secrets::{Redactor, SecretRef, SecretValue, SecretWarning};
-use domain::{OperationId, RepositoryAlias, Timestamp, Uuid};
+use domain::{OperationId, PlanId, RepositoryAlias, Timestamp, Uuid};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use futures::future::{self, join_all};
@@ -79,16 +79,20 @@ pub struct Notify {
 }
 
 /// How the news says an operation went: started, ended with an outcome, or
-/// failed and is retried.
+/// failed and is retried; or that a run of a plan was missed.
 enum Turn {
     Started,
     Ended(Outcome),
     Retrying(Attempt),
+    /// A planned run of the plan, or a run a stop or a crash owed it, was
+    /// missed and isn't made up for (#415, decision 183): no operation ran.
+    Missed,
 }
 
 /// The start or the end of an operation, or the retry planned after its
 /// failure, as the news says it: the operation's ID, how it went and when
-/// (for a retry, when the retry runs), as the news writes them.
+/// (for a retry, when the retry runs), as the news writes them. A missed
+/// run names its plan in place of an operation, and when it was to run.
 struct News {
     operation: String,
     turn: Turn,
@@ -129,6 +133,7 @@ impl News {
                 }),
                 at,
             ),
+            UiEvent::BackupMissed { plan, at } => (plan, Turn::Missed, at),
             _ => return None,
         };
         Some(Self {
@@ -235,6 +240,9 @@ impl Notify {
             Ok(config) => config,
             Err(error) => return vec![Report::ConfigUnavailable(error)],
         };
+        if let Turn::Missed = turn {
+            return self.told_missed(&config, &operation, &at).await;
+        }
         let notifications = config.notifications();
         if notifications.rules().is_empty() {
             return Vec::new();
@@ -249,7 +257,7 @@ impl Notify {
         let at = at.parse::<Timestamp>().ok().or(match turn {
             Turn::Started => record.started_at,
             Turn::Ended(_) => record.finished_at,
-            Turn::Retrying(_) => None,
+            Turn::Retrying(_) | Turn::Missed => None,
         });
         let Some(at) = at else {
             return Vec::new();
@@ -271,11 +279,29 @@ impl Notify {
             Turn::Started => Event::started(subject, at),
             Turn::Ended(outcome) => Event::ended(subject, with_warnings(outcome, record), at),
             Turn::Retrying(attempt) => Event::retrying(subject, attempt, at),
+            Turn::Missed => None,
         };
         let Some(event) = event else {
             return Vec::new();
         };
         self.deliver(&config, &event).await
+    }
+
+    /// Tells `backup.missed` for the run of the plan `plan` that was to run
+    /// at `at`, as the news writes them, on the repository `config` gives
+    /// the plan (#415, decision 183). News that names no plan or no time
+    /// tells nothing.
+    async fn told_missed(&self, config: &AgentConfig, plan: &str, at: &str) -> Vec<Report> {
+        let (Ok(plan), Ok(at)) = (PlanId::parse(plan), at.parse::<Timestamp>()) else {
+            return Vec::new();
+        };
+        let repository = config
+            .plans()
+            .iter()
+            .find(|held| held.id == plan)
+            .map(|held| held.repository.clone());
+        self.deliver(config, &Event::missed(plan, repository, at))
+            .await
     }
 
     /// Sends `event` to the channels of every rule of `config` that sends

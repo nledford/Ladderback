@@ -88,6 +88,15 @@ impl NextRun {
         Self::scheduled(moment, share(stretch, draw))
     }
 
+    /// Whether the `planned` run, found when the agent starts or wakes at
+    /// `now`, was missed and isn't made up for: it was due before or at
+    /// `now`, and `schedule` doesn't catch up. Such a run is reported as
+    /// `backup.missed` (#415, decision 183); one that is caught up reports
+    /// its own outcome.
+    pub fn missed(schedule: &Schedule, planned: Timestamp, now: Timestamp) -> bool {
+        planned <= now && !schedule.catch_up()
+    }
+
     fn scheduled(moment: Timestamp, jitter: SignedDuration) -> Result<Self, NoNextRun> {
         Ok(Self {
             at: moment.checked_add(jitter).map_err(|_| NoNextRun)?,
@@ -422,5 +431,31 @@ mod tests {
             ),
             Err(NoNextRun)
         );
+    }
+
+    /// #415: a run due when the agent comes back is missed on a plan that
+    /// doesn't catch up, at its moment or after it.
+    #[test]
+    fn a_run_past_on_a_plan_that_does_not_catch_up_is_missed() {
+        let schedule = on("0 3 * * *").with_catch_up(false);
+        let planned = at("2026-06-10T03:00Z");
+        for now in ["2026-06-10T03:00Z", "2026-06-10T05:00Z"] {
+            assert!(NextRun::missed(&schedule, planned, at(now)), "{now}");
+        }
+    }
+
+    /// A run still to come isn't missed, and one a plan catches up reports
+    /// its own outcome, so neither is reported missed.
+    #[test]
+    fn a_run_to_come_or_caught_up_is_not_missed() {
+        let planned = at("2026-06-10T03:00Z");
+        let skips = on("0 3 * * *").with_catch_up(false);
+        assert!(!NextRun::missed(&skips, planned, at("2026-06-10T02:59Z")));
+        let catches_up = on("0 3 * * *");
+        assert!(!NextRun::missed(
+            &catches_up,
+            planned,
+            at("2026-06-10T05:00Z")
+        ));
     }
 }

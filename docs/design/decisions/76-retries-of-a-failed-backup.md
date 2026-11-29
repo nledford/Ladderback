@@ -2,6 +2,8 @@
 
 **A failed backup the schedule started is retried at most `attempts` times, the first `backoff` after the failure and each after twice the wait before it, at most an hour. A series stops at the plan's next scheduled run, when its attempts are spent, or at a success or a cancel. A retry takes its turn in the persistent queue under the concurrency limit, is skipped while a run of its plan is going, and a pending one outlives a restart. A backup a person or another program asked for is never retried** (recorded 2026-11-12, §5; #275). Builds on decision 73's persistent queue and decision 75's queue and overlap policy.
 
+**Amended by [decision 183](183-a-backup-a-stop-cut-off-is-owed-once.md)** (2026-11-28, #1724), point 3: a backup the schedule started that ended `daemon-stopped` or `daemon-shut-down` is still not retried, but is owed one run, which the next scheduled run bounds as it bounds a series, and whose failure starts a retry series as a scheduled run's does.
+
 Decided:
 
 1. **The wait is `backoff` × 2^(n − 1) for retry n, at most an hour** (`RetrySchedule::wait`), counted from the moment the scheduler hears of the failure. The doubling is cut at the hour before it can overflow, so no number of failed retries makes it wrap or panic, and a retry whose time would pass the last instant there is isn't planned.

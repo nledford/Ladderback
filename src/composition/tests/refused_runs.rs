@@ -524,6 +524,18 @@ fn keyring_locked_until(
 /// (#1221, decision 135).
 #[tokio::test]
 async fn a_resumed_run_waits_for_the_keyring_to_be_unlocked() {
+    resumed_run_waits_for_the_keyring(Trigger::Schedule).await;
+}
+
+/// An owed run, the one a stop that cut off a scheduled backup queued,
+/// waits for the keyring as the scheduled run would have (decision 183):
+/// the machine a shutdown cut off starts again with its keyring locked.
+#[tokio::test]
+async fn a_resumed_owed_run_waits_for_the_keyring_to_be_unlocked() {
+    resumed_run_waits_for_the_keyring(Trigger::Owed).await;
+}
+
+async fn resumed_run_waits_for_the_keyring(trigger: Trigger) {
     capture();
     let started = domain::Timestamp::from_second(1_800_000_000).expect("a timestamp");
     let clock = Arc::new(FakeClock::new(started));
@@ -536,7 +548,15 @@ async fn a_resumed_run_waits_for_the_keyring_to_be_unlocked() {
     let store = Arc::new(app::fakes::InMemoryOperationStore::new());
     let (runner, heard, scripted, home) =
         keyring_parked_runner(secrets, clock.clone(), store.clone()).await;
-    let queued = queued_home_backup(0x1221, Some(repository_id()));
+    let queued = domain::execution::Operation::queue(
+        OperationId::from_uuid(Uuid::from_u128(0x1221)),
+        OperationKind::Backup,
+        trigger,
+        queued_home_backup(0x1221, Some(repository_id()))
+            .target()
+            .clone(),
+        started,
+    );
     store
         .save(&queued, None)
         .await

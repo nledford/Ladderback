@@ -118,8 +118,12 @@ impl OperationStore for SlowLog {
         self.inner.ever_succeeded(plan).await
     }
 
-    async fn recover(&self, reason: &FailureReason) -> Result<Recovered, StoreError> {
-        self.inner.recover(reason).await
+    async fn recover(
+        &self,
+        reason: &FailureReason,
+        owing: &app::ports::Owing<'_>,
+    ) -> Result<Recovered, StoreError> {
+        self.inner.recover(reason, owing).await
     }
 }
 

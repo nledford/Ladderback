@@ -1,13 +1,15 @@
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
+use domain::execution::owed::OwedRun;
 use domain::execution::{FailureReason, Operation, OperationStatus};
-use domain::{OperationId, PlanId};
+use domain::{OperationId, PlanId, Timestamp, Uuid};
 
 use crate::ports::{
     EngineResult, HistoryPage, HistoryQuery, OperationDetail, OperationRecord, OperationStore,
-    Recovered, Start, StoreError,
+    Owing, Recovered, Start, StoreError,
 };
 
 /// An operation log that lives in memory, for use-case tests and acceptance
@@ -139,21 +141,107 @@ impl OperationStore for InMemoryOperationStore {
         }))
     }
 
-    async fn recover(&self, reason: &FailureReason) -> Result<Recovered, StoreError> {
+    async fn recover(
+        &self,
+        reason: &FailureReason,
+        owing: &Owing<'_>,
+    ) -> Result<Recovered, StoreError> {
+        // When the daemon stopped is unknown: no finish time (decision 40).
+        Ok(self.end_owing(reason, None, owing))
+    }
+}
+
+impl InMemoryOperationStore {
+    /// Ends every running operation as failed with `reason`, finished at
+    /// `owing.at`, and queues the run each one it ends is owed (decision
+    /// 183), as the daemon's orderly stop ends them in its log (decision
+    /// 92). Returns what it did, as [`OperationStore::recover`] does.
+    pub fn end_running(&self, reason: &FailureReason, owing: &Owing<'_>) -> Recovered {
+        self.end_owing(reason, Some(owing.at), owing)
+    }
+
+    /// Ends the running operations as failed with `reason`, finished at
+    /// `finished_at`, and queues each one's owed run, in one change.
+    fn end_owing(
+        &self,
+        reason: &FailureReason,
+        finished_at: Option<Timestamp>,
+        owing: &Owing<'_>,
+    ) -> Recovered {
+        let mut stored = self.stored();
         let mut recovered = Recovered::default();
+        let mut owed_runs = Vec::new();
         // The map is in ID order, which is time order: the oldest first.
-        for detail in self.stored().values_mut() {
-            match detail.record.status {
-                OperationStatus::Running => {
-                    detail.record.status = OperationStatus::Failed {
-                        reason: reason.clone(),
-                    };
-                    recovered.ended.push(detail.record.id);
-                }
-                OperationStatus::Queued => recovered.queued.push(detail.record.clone()),
-                _ => {}
+        for detail in stored.values_mut() {
+            let record = &mut detail.record;
+            if record.status != OperationStatus::Running {
+                continue;
+            }
+            record.status = OperationStatus::Failed {
+                reason: reason.clone(),
+            };
+            record.finished_at = finished_at;
+            recovered.ended.push(record.id);
+            let owed = OwedRun::of(
+                record.kind,
+                &record.trigger,
+                &record.target,
+                reason,
+                owing.id,
+                owing.at,
+            );
+            if let Some(owed) = owed {
+                recovered.owed.push(record.id);
+                owed_runs.push(owed);
             }
         }
-        Ok(recovered)
+        for owed in owed_runs {
+            let detail = OperationDetail {
+                record: OperationRecord::of(&owed, None),
+                warnings: Vec::new(),
+            };
+            stored.insert(owed.id(), detail);
+        }
+        recovered.queued = stored
+            .values()
+            .filter(|detail| detail.record.status == OperationStatus::Queued)
+            .map(|detail| detail.record.clone())
+            .collect();
+        recovered
+    }
+}
+
+/// Owing at `at`, each owed run under the ID [`next_owed_id`] makes: for
+/// tests that cut off no run the schedule started, or don't name the owed
+/// run's ID.
+pub fn owing_at(at: Timestamp) -> Owing<'static> {
+    Owing {
+        at,
+        id: &next_owed_id,
+    }
+}
+
+/// An ID for a run a stop or a crash owes, made in turn, after every ID a
+/// test names by a small number.
+pub fn next_owed_id() -> OperationId {
+    static MADE: AtomicU64 = AtomicU64::new(0);
+    let made = MADE.fetch_add(1, Ordering::Relaxed);
+    OperationId::from_uuid(Uuid::from_u128((1 << 120) + u128::from(made)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_owed_id;
+
+    /// Each owed run's ID is new, later than the last, and after every ID
+    /// a test names by a small number.
+    #[test]
+    fn owed_ids_are_made_in_turn_after_the_small_ones() {
+        let first = next_owed_id().as_uuid().as_u128();
+        let second = next_owed_id().as_uuid().as_u128();
+
+        assert!(first >= 1 << 120, "{first:#x}");
+        assert!(second > first, "{first:#x} then {second:#x}");
+        assert!(second - first < 1 << 64, "{first:#x} then {second:#x}");
     }
 }

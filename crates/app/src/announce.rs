@@ -185,6 +185,7 @@ pub fn failure(reason: &FailureReason) -> ErrorDto {
         F::Superseded => ErrorDto::new(ErrorCode::Superseded, [], None),
         F::PlanRemoved => ErrorDto::new(ErrorCode::PlanRemoved, [], None),
         F::PlanMoved => ErrorDto::new(ErrorCode::PlanMoved, [], None),
+        F::OwedRunMissed => ErrorDto::new(ErrorCode::OwedRunMissed, [], None),
         F::ConfigUnusable => ErrorDto::new(ErrorCode::ConfigUnusable, [], None),
         F::KeyFilesNotLeftOut => ErrorDto::new(ErrorCode::KeyFilesNotLeftOut, [], None),
         F::NoLocationUsable => ErrorDto::new(ErrorCode::NoLocationUsable, [], None),
