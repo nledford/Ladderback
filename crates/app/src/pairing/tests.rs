@@ -690,6 +690,33 @@ async fn a_pin_of_the_same_hub_is_kept_with_when_it_paired_again() {
     assert_eq!(identity.pin().await.unwrap(), Some(pin));
 }
 
+/// A kept pin too full to say when it paired again pairs all the same,
+/// kept as it was, so the machine never writes a pin it can't read.
+#[tokio::test]
+async fn a_kept_pin_with_no_room_for_when_it_paired_pairs_all_the_same() {
+    let hub = Hub::new(1);
+    let keys = hub.pairing.keys().await.unwrap();
+    let identity = Arc::new(InMemoryIdentity::default());
+    let mut text = domain::fleet::HubPin::new(
+        *keys.key(),
+        pinned(),
+        *keys.recovery_key(),
+        HubAddress::parse("https://hub.example:9443").unwrap(),
+    )
+    .to_text();
+    let mut n = 0;
+    while text.len() + 14 <= domain::fleet::MAX_PIN_BYTES {
+        text.push_str(&format!("x{n:07} = 1\n"));
+        n += 1;
+    }
+    let full = domain::fleet::HubPin::parse(&text).unwrap();
+    identity.write_pin(&full).await.unwrap();
+    let token = hub.token(pinned()).await;
+    let paired = pair(&hub, &agent(identity.clone()), token).await.unwrap();
+    assert_eq!(paired.pin, full);
+    assert_eq!(identity.pin().await.unwrap(), Some(full));
+}
+
 /// A machine the hub no longer knows pairs again with a new token at the
 /// hub's new address (`ladderback pair <address>`): it keeps its pin and
 /// reaches the hub at that address from then on (decision 120,

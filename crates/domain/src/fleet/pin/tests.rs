@@ -476,3 +476,24 @@ fn a_pairing_is_fresh_for_15_minutes_from_when_it_paired() {
     assert!(!pin.fresh_at(at("2027-01-15T07:59:59.999999999Z")));
     assert_eq!(FRESH_PAIRING, SignedDuration::from_mins(15));
 }
+
+/// When it paired that brings the pin to exactly [`MAX_PIN_BYTES`] fits.
+#[test]
+fn when_it_paired_that_makes_the_pin_exactly_the_most_bytes_is_kept() {
+    let paired = at("2027-01-15T08:00:00Z");
+    let mut with_paired = pin();
+    with_paired.mark_paired(paired).unwrap();
+    let paired_bytes = with_paired.to_text().len() - pin().to_text().len();
+    let mut text = pin().to_text();
+    let mut n = 0;
+    while MAX_PIN_BYTES - paired_bytes - text.len() > 40 {
+        text.push_str(&format!("x{n:07} = 1\n"));
+        n += 1;
+    }
+    let rest = MAX_PIN_BYTES - paired_bytes - text.len();
+    text.push_str(&format!("y = {}\n", "1".repeat(rest - 5)));
+    let mut full = HubPin::parse(&text).unwrap();
+    assert_eq!(full.mark_paired(paired), Ok(()));
+    assert_eq!(full.paired_at, Some(paired));
+    assert_eq!(full.to_text().len(), MAX_PIN_BYTES);
+}

@@ -159,6 +159,7 @@ impl HubPin {
             .given_address
             .iter()
             .map(|address| (GIVEN_ADDRESS, address.as_str().to_owned()));
+        let paired = self.paired_at.iter().map(|at| (PAIRED_AT, at.to_string()));
         let unknown = self
             .unknown
             .iter()
@@ -166,6 +167,7 @@ impl HubPin {
         known
             .into_iter()
             .chain(given)
+            .chain(paired)
             .chain(unknown)
             .map(|(name, value)| format!("{name} = {value}\n"))
             .collect()
@@ -203,16 +205,22 @@ impl HubPin {
     /// pin that would be written past [`MAX_PIN_BYTES`] is refused and kept
     /// as it was.
     pub fn mark_paired(&mut self, at: Timestamp) -> Result<(), PinRefused> {
-        let _ = at;
-        todo!()
+        let kept = self.paired_at.replace(at);
+        if self.to_text().len() > MAX_PIN_BYTES {
+            self.paired_at = kept;
+            return Err(PinRefused::TooLong);
+        }
+        Ok(())
     }
 
     /// Whether the pairing is fresh at `now`: less than [`FRESH_PAIRING`]
-    /// after it, and not before it. A pin that doesn't say when it paired
-    /// is never fresh.
+    /// after it, and not before it, as on a clock set back since. A pin
+    /// that doesn't say when it paired is never fresh.
     pub fn fresh_at(&self, now: Timestamp) -> bool {
-        let _ = now;
-        todo!()
+        self.paired_at.is_some_and(|at| {
+            let since = now.duration_since(at);
+            !since.is_negative() && since < FRESH_PAIRING
+        })
     }
 }
 
@@ -234,6 +242,7 @@ struct Read {
     generation: Option<u64>,
     address: Option<HubAddress>,
     given_address: Option<HubAddress>,
+    paired_at: Option<Timestamp>,
     unknown: Vec<(String, String)>,
 }
 
@@ -245,6 +254,11 @@ impl Read {
             };
             let address = HubAddress::parse(value).map_err(|_| unreadable)?;
             return set(&mut self.given_address, GIVEN_ADDRESS, address);
+        }
+        if name == PAIRED_AT {
+            let unreadable = PinRefused::Unreadable { name: PAIRED_AT };
+            let at = value.parse().map_err(|_| unreadable)?;
+            return set(&mut self.paired_at, PAIRED_AT, at);
         }
         let Some(known) = KNOWN.into_iter().find(|known| *known == name) else {
             self.unknown.push((name.to_owned(), value.to_owned()));
@@ -283,7 +297,7 @@ impl Read {
             generation: self.generation.ok_or(missing(GENERATION))?,
             address: self.address.ok_or(missing(ADDRESS))?,
             given_address: self.given_address,
-            paired_at: None,
+            paired_at: self.paired_at,
             unknown: self.unknown,
         })
     }

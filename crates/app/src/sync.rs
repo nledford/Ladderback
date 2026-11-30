@@ -44,6 +44,11 @@ pub use live::{LiveProgress, PLANS_CHECK, PROGRESS_EVERY, ReadPlans};
 pub const FIRST_BACKOFF: SignedDuration = SignedDuration::from_secs(1);
 /// The longest the agent waits between tries.
 pub const LONGEST_BACKOFF: SignedDuration = SignedDuration::from_secs(300);
+/// How often a machine the hub holds pending asks again while its pairing
+/// is fresh, for [`FRESH_PAIRING`](domain::fleet::FRESH_PAIRING) after a
+/// token paired it, so its person's approval reaches it at once (#1665).
+/// After that it backs off as after a failure, from twice this.
+pub const PENDING_EVERY: SignedDuration = SignedDuration::from_secs(5);
 /// How often the agent looks for reports in its outbox, and for plans and
 /// progress to tell, while it holds its connection.
 pub const POLL: SignedDuration = SignedDuration::from_secs(2);
@@ -440,7 +445,7 @@ impl SyncWithHub {
         if let Some(listings) = &self.listings {
             listings.list().await;
         }
-        let Some((connected, mut channel)) = self.open().await? else {
+        let (connected, Some(mut channel)) = self.open().await? else {
             return Ok(Synced::Pending);
         };
         let sent = self.tell(&connected, &mut channel, true).await?;
@@ -448,14 +453,14 @@ impl SyncWithHub {
     }
 
     /// Connects, its `Hello` saying where the outbox stands, and telling
-    /// `standing` what the hub made of the machine; none when the hub holds
-    /// the machine pending. When the hub took the place the outbox gives
-    /// next, as after a restore from an older database, the outbox starts a
-    /// new epoch before anything is sent (§16, decision 177). Each session
-    /// forgets the plans it told, so its first look tells them whatever
-    /// they hold, as a hub may have dropped or lost what it was told
-    /// (§7.2, #1699).
-    async fn open(&self) -> Result<Option<(Connected, AgentChannel)>, SyncFailure> {
+    /// `standing` what the hub made of the machine; what the hub said, with
+    /// the connection, none when the hub holds the machine pending. When
+    /// the hub took the place the outbox gives next, as after a restore
+    /// from an older database, the outbox starts a new epoch before
+    /// anything is sent (§16, decision 177). Each session forgets the plans
+    /// it told, so its first look tells them whatever they hold, as a hub
+    /// may have dropped or lost what it was told (§7.2, #1699).
+    async fn open(&self) -> Result<(Connected, Option<AgentChannel>), SyncFailure> {
         // An outbox whose position can't be read ends the session with
         // nothing sent, as a new epoch that can't be started does: stated as
         // none, its reports at places the hub took would be let go of.
@@ -521,7 +526,8 @@ impl SyncWithHub {
                 ),
             }
         }
-        Ok((connected.approval != Approval::Pending).then_some((connected, channel)))
+        let channel = (connected.approval != Approval::Pending).then_some(channel);
+        Ok((connected, channel))
     }
 
     /// Tells the hub on `channel`: the machine's leases first, when
@@ -679,7 +685,9 @@ impl SyncWithHub {
     /// so a connection that dropped is found at the next one at the latest.
     /// A failed connection, or one the hub holds pending, is tried again
     /// after [`backoff`], which starts over once the hub answered a
-    /// heartbeat on a connection. It never touches the agent's operations,
+    /// heartbeat on a connection; one the hub holds pending while its
+    /// pairing is fresh, after [`PENDING_EVERY`], so a person's approval
+    /// reaches it at once (#1665). It never touches the agent's operations,
     /// so an agent that can't reach its hub backs up on schedule all the
     /// same.
     pub async fn run(&self) {
@@ -688,8 +696,9 @@ impl SyncWithHub {
         let mut failing = false;
         let mut holding = Holding::default();
         loop {
+            let mut fresh = false;
             let failure = match self.open().await {
-                Ok(Some((connected, channel))) => {
+                Ok((connected, Some(channel))) => {
                     let ended = self.hold(&connected, channel, &mut holding).await;
                     if std::mem::take(&mut holding.answered) {
                         // A connection that held ending is no failure: the
@@ -701,14 +710,17 @@ impl SyncWithHub {
                         Some(ended)
                     }
                 }
-                Ok(None) => None,
+                Ok((connected, None)) => {
+                    fresh = connected.pin.fresh_at(self.clock.now());
+                    None
+                }
                 Err(failure) => Some(failure),
             };
             if !failing && let Some(failure) = &failure {
                 log::warn!("the agent's reports didn't reach its hub: {failure:?}");
             }
             failing = failure.is_some();
-            let next = backoff(wait);
+            let next = if fresh { PENDING_EVERY } else { backoff(wait) };
             wait = Some(next);
             self.clock.sleep(next).await;
         }
