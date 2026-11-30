@@ -251,6 +251,9 @@ pub(crate) fn Repositories(localizer: Arc<Localizer>) -> impl IntoView {
             problems.show(items, None);
             return;
         }
+        // The problems of the last press are no longer the form's while this
+        // one is on its way.
+        problems.show(Vec::new(), None);
         running.set(Some(action));
         reply(
             Politeness::Polite,
@@ -283,7 +286,6 @@ pub(crate) fn Repositories(localizer: Arc<Localizer>) -> impl IntoView {
                         result.set(Some(text_with(&localizer, id, &args)));
                         let (id, args) = outcome.announced(alias);
                         reply(Politeness::Polite, &text_with(&localizer, id, &args));
-                        problems.show(Vec::new(), None);
                         if outcome.saved() {
                             inputs.clear();
                             load.run(());
