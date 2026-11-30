@@ -301,8 +301,8 @@ pub(crate) fn Dashboard(localizer: Arc<Localizer>) -> impl IntoView {
     let shown = fleet.shown();
     let now = fleet.shown_now();
     let own = fleet.own_id();
-    // How many machines show, and those that need attention: the sentence
-    // is built again only when these change.
+    // How many machines show, and those that need attention: the
+    // sentence's words follow these, and each link follows its own machine.
     let counted = Memo::new(move |_| {
         let now = now.get();
         shown.with(|machines| {
@@ -366,7 +366,7 @@ pub(crate) fn Dashboard(localizer: Arc<Localizer>) -> impl IntoView {
                 let own_unanswered = own_unanswered.clone();
                 let alert_localizer = Arc::clone(&localizer);
                 view! {
-                    {summary_view(&localizer, counted, viewer.clone())}
+                    {summary_view(&localizer, shown, counted, viewer.clone())}
                     {move || own_unread.get().then(|| view! { <p>{own_unanswered.clone()}</p> })}
                     {move || {
                         refused.get().map(|sentence| refusal_alert(&alert_localizer, sentence))
@@ -400,41 +400,93 @@ pub(crate) fn Dashboard(localizer: Arc<Localizer>) -> impl IntoView {
 
 /// The sentence above the cards (decision 175): how many machines show,
 /// and a link to the page of each that needs attention, which says why.
+/// The list is kept by the IDs of the machines shown, which change only as
+/// machines are approved or removed, each item a link while its machine
+/// needs attention; so a change in any machine's attention leaves every
+/// other link, and its focus, in place (WCAG 2.4.3).
 fn summary_view(
     localizer: &Arc<Localizer>,
+    shown: Signal<Vec<HubMachineDto>>,
     counted: Memo<(usize, Vec<Needing>)>,
     viewer: Option<IanaZone>,
 ) -> impl IntoView + use<> {
-    let localizer = Arc::clone(localizer);
-    move || {
+    let say = Arc::clone(localizer);
+    let sentence = move || {
         counted.with(|(count, needing)| {
             let words = summary(*count, needing.len());
-            let sentence = text_with(&localizer, words.id, &words.args);
-            let links = needing
+            text_with(&say, words.id, &words.args)
+        })
+    };
+    let machine_ids = Memo::new(move |_| {
+        shown.with(|machines| {
+            machines
                 .iter()
-                .filter_map(|(agent_id, hostname, zone, attention)| {
-                    let to = Destination::route(&format!("/machines/{agent_id}"), Matching::Exact)?;
-                    let words = attention_link(hostname, attention, |at| {
-                        shown_instant(&localizer, at, viewer.as_ref(), zone.as_deref())
-                    });
-                    let words = text_with(&localizer, words.id, &words.args);
-                    Some(view! {
-                        <li>
-                            <Link
-                                to=to
-                                localizer=Arc::clone(&localizer)
-                                placement=LinkPlacement::InText
-                            >
-                                {words}
-                            </Link>
-                        </li>
-                    })
+                .map(|machine| machine.machine_id.clone())
+                .collect::<Vec<_>>()
+        })
+    });
+    let any = Memo::new(move |_| counted.with(|(_, needing)| !needing.is_empty()));
+    let localizer = Arc::clone(localizer);
+    view! {
+        <p>{sentence}</p>
+        {move || {
+            let localizer = Arc::clone(&localizer);
+            let viewer = viewer.clone();
+            any.get()
+                .then(move || {
+                    view! {
+                        <ul>
+                            <For
+                                each=move || machine_ids.get()
+                                key=String::clone
+                                children=move |agent_id: String| {
+                                    attention_item(&localizer, counted, viewer.clone(), agent_id)
+                                }
+                            />
+                        </ul>
+                    }
                 })
-                .collect::<Vec<_>>();
-            view! {
-                <p>{sentence}</p>
-                {(!links.is_empty()).then(|| view! { <ul>{links}</ul> })}
-            }
+        }}
+    }
+}
+
+/// One item of the sentence's list: while the machine `agent_id` needs
+/// attention, a link to its page, its words read from that machine's
+/// entry in `counted` alone.
+fn attention_item(
+    localizer: &Arc<Localizer>,
+    counted: Memo<(usize, Vec<Needing>)>,
+    viewer: Option<IanaZone>,
+    agent_id: String,
+) -> impl IntoView + use<> {
+    let page = format!("/machines/{agent_id}");
+    let say = Arc::clone(localizer);
+    let words = Memo::new(move |_| {
+        counted.with(|(_, needing)| {
+            needing
+                .iter()
+                .find(|(id, ..)| *id == agent_id)
+                .map(|(_, hostname, zone, attention)| {
+                    let words = attention_link(hostname, attention, |at| {
+                        shown_instant(&say, at, viewer.as_ref(), zone.as_deref())
+                    });
+                    text_with(&say, words.id, &words.args)
+                })
+        })
+    });
+    let needs = Memo::new(move |_| words.with(Option::is_some));
+    let localizer = Arc::clone(localizer);
+    move || {
+        let to = needs
+            .get()
+            .then(|| Destination::route(&page, Matching::Exact))
+            .flatten()?;
+        Some(view! {
+            <li>
+                <Link to=to localizer=Arc::clone(&localizer) placement=LinkPlacement::InText>
+                    {move || words.get().unwrap_or_default()}
+                </Link>
+            </li>
         })
     }
 }
