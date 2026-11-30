@@ -130,14 +130,15 @@ async fn a_restart_within_the_day_takes_no_copy() {
     store.close().await;
 }
 
-/// A copy dropped at any of its await points before it took the daily
-/// copy's place, as the daemon's stop drops it, and the daemon stopped:
-/// the copy before is whole and unchanged, and the next start's copy
-/// replaces it and leaves no work file. Where a cut lands depends on the
-/// threads (`cut_after`), so the test cuts after every number of polls in
-/// turn until one lets the copy end.
+/// A copy dropped at any of its await points, as the daemon's stop or a
+/// canceled backup drops it (decision 192), and the store closed: the copy
+/// either never got its turn, and the copy before stands, or runs to its
+/// end, since the close waits for it. Either way the daily copy is whole
+/// and no work file is left, and the next start's copy replaces it. Where
+/// a cut lands depends on the threads (`cut_after`), so the test cuts after
+/// every number of polls in turn until one lets the copy end.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_copy_cut_short_before_its_rename_leaves_the_one_before() {
+async fn a_copy_cut_short_leaves_a_whole_copy() {
     for polls in 1..MOST_POLLS {
         let scratch = Scratch::new();
         let store = scratch.open().await;
@@ -154,11 +155,12 @@ async fn a_copy_cut_short_before_its_rename_leaves_the_one_before() {
         }
 
         let what = format!("after a copy cut after {polls} polls");
-        assert_eq!(
-            held_in(&daily(&scratch), &[1, 2]).await,
-            vec![1],
-            "the copy before stands {what}"
+        let held = held_in(&daily(&scratch), &[1, 2]).await;
+        assert!(
+            held == vec![1] || held == vec![1, 2],
+            "the copy before stands, or the cut one ran to its end, {what}: {held:?}"
         );
+        assert!(!work(&scratch).exists(), "no work file is left {what}");
         let store = scratch.open().await;
         assert_eq!(store.take().await, Ok(()), "the next copy {what}");
         assert_eq!(

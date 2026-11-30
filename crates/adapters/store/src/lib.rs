@@ -37,6 +37,7 @@ mod pool_tests;
 
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use app::ports::{
@@ -151,12 +152,14 @@ pub struct SqliteStore {
     path: PathBuf,
     /// Held shared by each call for as long as it uses the database, and
     /// alone by [`SqliteStore::close`], which so waits for the calls in flight.
-    calls: RwLock<()>,
+    calls: Arc<RwLock<()>>,
     /// Held by each copy of the database for as long as it runs, so copies
     /// asked for at once, by the daily copy's loop and the backups of the
     /// data folder, are taken one after the other: they share one work
     /// file (§16, decisions 174 and 192).
-    copies: Mutex<()>,
+    /// Each copy runs on a task of its own that holds it, and its call,
+    /// to its end, even once its caller stops waiting.
+    copies: Arc<Mutex<()>>,
 }
 
 impl SqliteStore {
@@ -192,8 +195,8 @@ impl SqliteStore {
         Ok(Self {
             pool,
             path: path.to_owned(),
-            calls: RwLock::new(()),
-            copies: Mutex::new(()),
+            calls: Arc::new(RwLock::new(())),
+            copies: Arc::new(Mutex::new(())),
         })
     }
 
