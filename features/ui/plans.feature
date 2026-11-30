@@ -45,7 +45,8 @@ Feature: Plans page
     And I type "7"
     And I press Tab until focus is on the button "Save the plan"
     And I press Enter
-    Then the polite region comes to contain "The plan demo-docs is saved."
+    Then the toast reads "The plan demo-docs is saved." after its icon "Success"
+    And the polite region comes to contain "The plan demo-docs is saved."
     And the table "Plans" has a row "demo-docs" that shows "demo"
     And the row "demo-docs" of the table "Plans" shows a next run
     And the page has no accessibility violations
@@ -113,6 +114,24 @@ Feature: Plans page
     And the table "Plans" has a row "demo-docs" that shows "demo"
     And the page asked to save a plan once
 
+  Scenario: A new plan saved without a schedule says it runs only when you start it
+    Given a demo plan "demo-home" with a scratch repository
+    When I open the address "/plans"
+    And I skip to the content
+    And I press Tab until focus is on the button "Add a plan"
+    And I press Enter
+    Then focus is on the heading "New plan"
+    When I press Tab until focus is on the textbox "Name"
+    And I type "demo-docs"
+    And I press Tab until focus is on the textbox "Folders to back up"
+    And I type "{source}"
+    And I press Tab until focus is on the button "Save the plan"
+    And I press Enter
+    Then the toast reads "The plan demo-docs is saved. It has no schedule, so it runs only when you start it." after its icon "Success"
+    And the polite region comes to contain "It has no schedule, so it runs only when you start it."
+    And the table "Plans" has a row "demo-docs" that shows "demo"
+    And the page has no accessibility violations
+
   Scenario: Changing a plan's schedule by keyboard alone keeps it in the list
     Given a demo plan "demo-home" with a scratch repository
     When I open the address "/plans"
@@ -154,7 +173,7 @@ Feature: Plans page
     And I press Enter
     And I press Tab until focus is on the button "Save the plan"
     And I press Enter
-    Then the toast reads "The plan demo-home is saved." after its icon "Success"
+    Then the toast reads "The plan demo-home is saved. It has no schedule, so it runs only when you start it." after its icon "Success"
     And the button "Save the plan" leaves the page
     And focus is on the button "Change demo-home"
     And the polite region comes to contain "The plan demo-home is saved."

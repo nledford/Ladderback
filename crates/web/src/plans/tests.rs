@@ -530,13 +530,26 @@ fn a_plan_that_keeps_its_schedule_or_never_had_one_is_said_only_to_be_saved() {
     form.set_text(Field::Cron, "30 2 * * *".to_owned());
     let changed = form.request(&scheduled);
     assert_eq!(saved("home", &scheduled, &changed).0, msg::UI_PLAN_SAVED);
+    let new = PlanDto::default();
+    assert_eq!(saved("home", &new, &scheduled).0, msg::UI_PLAN_SAVED);
+    let interval = plan(json!({
+        "id": "home", "repository": "demo", "sources": ["/srv"], "schedule": { "every": "1h" }
+    }));
+    assert_eq!(saved("home", &interval, &interval).0, msg::UI_PLAN_SAVED);
+}
+
+#[test]
+fn a_plan_saved_without_a_schedule_it_never_had_is_said_to_run_only_when_started() {
     let unscheduled = plan(json!({ "id": "home", "repository": "demo", "sources": ["/srv"] }));
     assert_eq!(
         saved("home", &unscheduled, &unscheduled).0,
-        msg::UI_PLAN_SAVED
+        msg::UI_PLAN_SAVED_NO_SCHEDULE
     );
     let new = PlanDto::default();
-    assert_eq!(saved("home", &new, &unscheduled).0, msg::UI_PLAN_SAVED);
+    assert_eq!(
+        saved("home", &new, &unscheduled).0,
+        msg::UI_PLAN_SAVED_NO_SCHEDULE
+    );
 }
 
 #[test]

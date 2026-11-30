@@ -113,6 +113,10 @@ ui-plan-saved = The plan { $plan } is saved.
 # $plan (text): the plan's ID, such as demo-home.
 ui-plan-saved-unscheduled = The plan { $plan } is saved. It has no schedule now, so it runs only when you start it.
 
+# Announced once a plan that never had a schedule, a new plan among them, is saved without one: it runs only when it is started by hand.
+# $plan (text): the plan's ID, such as demo-home.
+ui-plan-saved-no-schedule = The plan { $plan } is saved. It has no schedule, so it runs only when you start it.
+
 # The heading of the list of what is wrong with the plan form, which takes focus when the form is refused.
 # $count (number): how many problems the list names.
 ui-plan-problems = { $count ->
