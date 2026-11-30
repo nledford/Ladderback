@@ -454,15 +454,8 @@ pub(crate) fn skipped_in_a_row(row: &SkippedInARowDto, zone: Option<&IanaZone>) 
     let Some(at) = timestamp(&row.skipped_at, zone) else {
         return Vec::new();
     };
-    let kind = match row.kind {
-        ScheduledMaintenanceDto::Check => "check",
-        ScheduledMaintenanceDto::Prune => "prune",
-    };
-    let reason = match row.reason {
-        SkipReasonDto::HeldByBackups => "held-by-backups",
-        SkipReasonDto::RunGoing => "run-going",
-        SkipReasonDto::OnBattery => "on-battery",
-    };
+    let kind = kind_code(row.kind);
+    let reason = reason_code(row.reason);
     vec![
         words(
             msg::UI_SKIPPED_IN_A_ROW,
@@ -473,6 +466,24 @@ pub(crate) fn skipped_in_a_row(row: &SkippedInARowDto, zone: Option<&IanaZone>) 
             vec![("reason", text(reason))],
         ),
     ]
+}
+
+/// The code the catalog chooses a kind of scheduled run's words by.
+pub(crate) fn kind_code(kind: ScheduledMaintenanceDto) -> &'static str {
+    match kind {
+        ScheduledMaintenanceDto::Check => "check",
+        ScheduledMaintenanceDto::Prune => "prune",
+    }
+}
+
+/// The code the catalog chooses the words of why a scheduled run was
+/// skipped by.
+pub(crate) fn reason_code(reason: SkipReasonDto) -> &'static str {
+    match reason {
+        SkipReasonDto::HeldByBackups => "held-by-backups",
+        SkipReasonDto::RunGoing => "run-going",
+        SkipReasonDto::OnBattery => "on-battery",
+    }
 }
 
 /// An RFC 3339 time the daemon wrote, as a message reads it in the viewer's

@@ -8,14 +8,16 @@
 use super::{WireRefused, encoded, uuid};
 use api::sync::{
     AgentFrame, HeartbeatAckPayload, HeartbeatPayload, LastRunPayload, MAX_FRAME_BYTES,
-    PlanPayload, PlansAckPayload, PlansPayload, ProgressPayload, RunningOpPayload,
+    PlanPayload, PlansAckPayload, PlansPayload, ProgressPayload, RunningOpPayload, SkippedPayload,
 };
+use domain::execution::skipped::SkipReason;
 use domain::fleet::{
     EpochSeconds, LastRun, LastRunOutcome, MAX_PLANS_REPORTED, PlansReport, ReportedPlan,
-    ReportedProgress, SIGNATURE_BYTES, WireName, plans_kind,
+    ReportedProgress, ReportedSkips, SIGNATURE_BYTES, WireName, plans_kind,
 };
 use domain::maintenance::{MAX_RUNNING_BACKUPS, RunningBackup};
-use domain::{OperationId, PlanId, RepositoryId, Timestamp};
+use domain::planning::ScheduledMaintenance;
+use domain::{OperationId, PlanId, RepositoryAlias, RepositoryId, Timestamp};
 
 /// The bytes of `report`'s payload, which the agent signs.
 pub fn plans_payload(report: &PlansReport) -> Vec<u8> {
@@ -34,14 +36,24 @@ pub fn plans_payload(report: &PlansReport) -> Vec<u8> {
             })
             .collect(),
         left_out: report.left_out(),
-        skipped: Vec::new(),
+        skipped: report
+            .skipped()
+            .iter()
+            .map(|skips| SkippedPayload {
+                repo: skips.repository.as_str().to_owned(),
+                kind: skips.kind.as_str().to_owned(),
+                reason: skips.reason.code().to_owned(),
+                at: skips.skipped_at.seconds(),
+            })
+            .collect(),
     }
     .to_bytes()
 }
 
 /// `report` as one frame carries it: its plans in the configuration's
 /// order while the frame that signs them fits [`MAX_FRAME_BYTES`], and the
-/// rest counted with those it left out already (#1698).
+/// rest counted with those it left out already (#1698); its skips in a row
+/// whole, which at their largest leave room for more than half a frame.
 pub fn plans_in_one_frame(report: PlansReport) -> PlansReport {
     plans_within(report, MAX_FRAME_BYTES)
 }
@@ -72,10 +84,11 @@ fn frame_bytes(report: &PlansReport) -> usize {
     .len()
 }
 
-/// The snapshot a payload's bytes hold: more plans than a snapshot holds, a
-/// plan ID that isn't one, an outcome this build doesn't know, a number
-/// past `i64::MAX`, which the hub's store can't hold, or a time past year
-/// 9999, which no timestamp holds, refuses it.
+/// The snapshot a payload's bytes hold: more plans or skips in a row than
+/// a snapshot holds, a plan ID or an alias that isn't one, an outcome, a
+/// kind of run or a reason this build doesn't know, a number past
+/// `i64::MAX`, which the hub's store can't hold, or a time past year 9999,
+/// which no timestamp holds, refuses it.
 pub fn read_plans(bytes: &[u8]) -> Result<PlansReport, WireRefused> {
     let payload = PlansPayload::from_bytes(bytes).map_err(|_| WireRefused)?;
     let plans = payload
@@ -99,7 +112,24 @@ pub fn read_plans(bytes: &[u8]) -> Result<PlansReport, WireRefused> {
             })
         })
         .collect::<Result<Vec<_>, WireRefused>>()?;
-    PlansReport::from_parts(plans, held(payload.left_out)?).ok_or(WireRefused)
+    let skipped = payload
+        .skipped
+        .iter()
+        .map(skips_of)
+        .collect::<Result<Vec<_>, WireRefused>>()?;
+    PlansReport::from_parts(plans, held(payload.left_out)?)
+        .and_then(|report| report.with_skipped_parts(skipped))
+        .ok_or(WireRefused)
+}
+
+/// A repository's runs skipped in a row as a snapshot tells them.
+fn skips_of(skips: &SkippedPayload) -> Result<ReportedSkips, WireRefused> {
+    Ok(ReportedSkips {
+        repository: RepositoryAlias::parse(&skips.repo).map_err(|_| WireRefused)?,
+        kind: ScheduledMaintenance::parse(&skips.kind).ok_or(WireRefused)?,
+        reason: SkipReason::parse(&skips.reason).ok_or(WireRefused)?,
+        skipped_at: time(skips.at)?,
+    })
 }
 
 /// The bytes of the hub's `PlansAck`, which it signs.

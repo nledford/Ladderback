@@ -6,7 +6,9 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use api::UiEvent;
-use domain::fleet::{EpochSeconds, LastRun, PlansReport, ReportedPlan, ReportedProgress, WireName};
+use domain::fleet::{
+    EpochSeconds, LastRun, PlansReport, ReportedPlan, ReportedProgress, ReportedSkips, WireName,
+};
 use domain::{OperationId, SignedDuration, Timestamp, Uuid};
 
 use crate::pairing::plans_in_one_frame;
@@ -20,7 +22,9 @@ pub const PLANS_CHECK: SignedDuration = SignedDuration::from_secs(60);
 pub const PROGRESS_EVERY: SignedDuration = SignedDuration::from_secs(5);
 
 /// Reads the agent's plans as its hub is told them: each plan's last run,
-/// as the status summary tells it, and its next planned run.
+/// as the status summary tells it, and its next planned run; and its
+/// repositories' scheduled runs skipped three times in a row, as the
+/// summary tells them (decision 184, point 6).
 pub struct ReadPlans {
     status: ReadStatus,
     schedules: Arc<dyn ScheduleStore>,
@@ -32,7 +36,9 @@ impl ReadPlans {
     }
 
     /// The agent's plans as they stand now, in its configuration's order:
-    /// as many as one report holds and its frame fits, the rest left out.
+    /// as many as one report holds and its frame fits, the rest left out;
+    /// and the first skips in a row one report holds, by alias, the check
+    /// before the prune.
     pub async fn read(&self) -> Result<PlansReport, StatusError> {
         let status = self.status.read().await?;
         let planned = self
@@ -65,7 +71,15 @@ impl ReadPlans {
                 plan: standing.plan,
             })
             .collect();
-        Ok(plans_in_one_frame(PlansReport::of(plans)))
+        let skipped = status
+            .maintained
+            .into_iter()
+            .flat_map(|maintained| maintained.skipped_in_a_row)
+            .filter_map(ReportedSkips::of)
+            .collect();
+        Ok(plans_in_one_frame(
+            PlansReport::of(plans).with_skipped(skipped),
+        ))
     }
 }
 

@@ -134,8 +134,12 @@ impl ReportedSkips {
     /// `skipped` as its machine reports it: none for a skip before 1970,
     /// which the wire doesn't hold.
     pub fn of(skipped: SkippedInARow) -> Option<Self> {
-        let _ = skipped;
-        todo!("decision 184, slice 3")
+        Some(Self {
+            skipped_at: EpochSeconds::from_timestamp(skipped.skipped_at)?,
+            repository: skipped.repository,
+            kind: skipped.kind,
+            reason: skipped.reason,
+        })
     }
 }
 
@@ -143,7 +147,7 @@ impl ReportedSkips {
 /// [`MAX_PLANS_REPORTED`], and how many more it has, past that cap or left
 /// out to fit the message that carries the report; and at most
 /// [`MAX_SKIPS_REPORTED`] of its repositories' scheduled runs skipped in a
-/// row, in its configuration's order.
+/// row, in the machine's order: by alias, the check before the prune.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlansReport {
     plans: Vec<ReportedPlan>,
@@ -175,16 +179,20 @@ impl PlansReport {
 
     /// The report telling the first [`MAX_SKIPS_REPORTED`] of `skipped`, in
     /// the machine's order; the rest go untold.
-    pub fn with_skipped(self, skipped: Vec<ReportedSkips>) -> Self {
-        let _ = skipped;
-        todo!("decision 184, slice 3")
+    pub fn with_skipped(mut self, mut skipped: Vec<ReportedSkips>) -> Self {
+        skipped.truncate(MAX_SKIPS_REPORTED);
+        self.skipped = skipped;
+        self
     }
 
     /// The report telling `skipped`, as a snapshot holds them: none for
     /// more than [`MAX_SKIPS_REPORTED`], which no machine sends.
-    pub fn with_skipped_parts(self, skipped: Vec<ReportedSkips>) -> Option<Self> {
-        let _ = skipped;
-        todo!("decision 184, slice 3")
+    pub fn with_skipped_parts(mut self, skipped: Vec<ReportedSkips>) -> Option<Self> {
+        if skipped.len() > MAX_SKIPS_REPORTED {
+            return None;
+        }
+        self.skipped = skipped;
+        Some(self)
     }
 
     /// The plans reported, in the machine's order.

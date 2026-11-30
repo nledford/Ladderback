@@ -19,7 +19,7 @@ use leptos::prelude::*;
 use crate::backend::{OperationsState, Progress};
 use crate::components::State;
 use crate::components::status_badge::rules::BadgeState;
-use crate::wording::Words;
+use crate::wording::{Words, kind_code, reason_code};
 
 /// The machines as they were when the reader paused them, the hub's own
 /// and the time the cards were read at with them.
@@ -486,8 +486,10 @@ fn backups<'a>(
 /// after it that didn't succeed (#1726), its earliest next run, how
 /// many plans it has, and why it needs attention, the first reason that
 /// holds (decision 175): offline past a planned run, a plan's last run
-/// failed, or a planned run past due while nothing runs. A run counts as
-/// due once it is more than [`DUE_AFTER_MS`] past.
+/// failed, a planned run past due while nothing runs, or the first of its
+/// repositories whose scheduled runs of one kind were skipped three times
+/// in a row (decision 184, point 6). A run counts as due once it is more
+/// than [`DUE_AFTER_MS`] past.
 pub(crate) fn card_facts(machine: &HubMachineDto, now_ms: i64) -> CardFacts {
     let listed: &[MachinePlanDto] = machine
         .plans
@@ -543,7 +545,15 @@ pub(crate) fn card_facts(machine: &HubMachineDto, now_ms: i64) -> CardFacts {
             plan: plan.to_owned(),
             due: at.to_owned(),
         }),
-        _ => None,
+        _ => machine
+            .plans
+            .as_ref()
+            .and_then(|plans| plans.skipped_in_a_row.first())
+            .map(|skips| Attention::Skipped {
+                repository: skips.repository.clone(),
+                kind: skips.kind,
+                reason: skips.reason,
+            }),
     };
     CardFacts {
         status,
@@ -612,7 +622,14 @@ pub(crate) fn attention_words(attention: &Attention, shown: impl Fn(&str) -> Str
             id: msg::UI_MACHINE_CARD_DUE,
             args: vec![("plan", text(plan)), ("due", MsgArg::Text(shown(due)))],
         },
-        Attention::Skipped { .. } => todo!("decision 184, slice 3"),
+        Attention::Skipped {
+            repository,
+            kind,
+            reason,
+        } => Words {
+            id: msg::UI_MACHINE_CARD_SKIPPED,
+            args: skipped_args(repository, *kind, *reason),
+        },
     }
 }
 
@@ -646,8 +663,33 @@ pub(crate) fn attention_link(
                 ("due", MsgArg::Text(shown(due))),
             ],
         },
-        Attention::Skipped { .. } => todo!("decision 184, slice 3"),
+        Attention::Skipped {
+            repository,
+            kind,
+            reason,
+        } => Words {
+            id: msg::UI_DASHBOARD_ATTENTION_SKIPPED,
+            args: [name]
+                .into_iter()
+                .chain(skipped_args(repository, *kind, *reason))
+                .collect(),
+        },
     }
+}
+
+/// The words of a repository's scheduled runs of `kind` skipped in a row,
+/// the last for `reason`, by their codes, which the catalog turns into
+/// words.
+fn skipped_args(
+    repository: &str,
+    kind: ScheduledMaintenanceDto,
+    reason: SkipReasonDto,
+) -> Vec<(&'static str, MsgArg)> {
+    vec![
+        ("repository", MsgArg::Text(repository.to_owned())),
+        ("kind", MsgArg::Text(kind_code(kind).to_owned())),
+        ("reason", MsgArg::Text(reason_code(reason).to_owned())),
+    ]
 }
 
 /// How many of the hub's own operations its card's machine lists, as a
@@ -671,9 +713,10 @@ fn own_outcome(status: &str) -> Option<MachineOutcomeDto> {
 /// itself; its `version`, the hub's own build as the footer shows it, with
 /// no note, since it is the hub's; its plans from its `status` once read,
 /// each one's last run when it ended, or else started or was queued, and
-/// its last success, as a paired machine reports them; its latest
-/// `operations` that started, newest first, and the progress of the one
-/// that runs. None without a machine ID or a hostname.
+/// its last success, as a paired machine reports them, with its
+/// repositories' scheduled runs skipped in a row, in its status's order;
+/// its latest `operations` that started, newest first, and the progress of
+/// the one that runs. None without a machine ID or a hostname.
 pub(crate) fn own_machine(
     identity: &MachineDto,
     status: Option<&StatusDto>,
@@ -705,7 +748,21 @@ pub(crate) fn own_machine(
             })
             .collect(),
         left_out: 0,
-        skipped_in_a_row: Vec::new(),
+        skipped_in_a_row: status
+            .maintained
+            .iter()
+            .flat_map(|maintained| {
+                maintained
+                    .skipped_in_a_row
+                    .iter()
+                    .map(|skips| api::MachineSkippedInARowDto {
+                        repository: maintained.repository.clone(),
+                        kind: skips.kind,
+                        reason: skips.reason,
+                        skipped_at: skips.skipped_at.clone(),
+                    })
+            })
+            .collect(),
     });
     let listed = operations
         .rows
