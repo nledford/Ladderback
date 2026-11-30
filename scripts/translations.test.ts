@@ -7,6 +7,8 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+
+import { git as gitIn } from "./git-env.ts";
 import {
   accepting,
   entries,
@@ -278,11 +280,7 @@ test("accepting --all with IDs as well is refused, and writes nothing", (t) => {
 /** Runs git in `dir`, with no configuration but the repository's own. */
 function git(dir: string, ...args: string[]): void {
   const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
-  const result = spawnSync("git", ["-c", "user.name=Owner", "-c", "user.email=owner@example.com", ...args], {
-    cwd: dir,
-    env,
-    encoding: "utf8",
-  });
+  const result = gitIn(dir, ["-c", "user.name=Owner", "-c", "user.email=owner@example.com", ...args], env);
   assert.equal(result.status, 0, result.stderr);
 }
 
