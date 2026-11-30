@@ -18,8 +18,9 @@ use crate::{AppState, refused_detailed as refused};
 /// before anything in it was read as a domain value.
 #[async_trait]
 pub trait Plans: Send + Sync {
-    /// The plan `id`'s table, as the file writes it.
-    async fn plan(&self, id: String) -> Result<api::PlanDto, PlansError>;
+    /// The plan `id`'s table, as the file writes it, and whether its
+    /// sources hold the data folder.
+    async fn plan(&self, id: String) -> Result<api::PlanReadDto, PlansError>;
 
     /// Adds the plan after the configuration's last one and answers it as
     /// saved.
@@ -69,12 +70,14 @@ pub(crate) async fn read(State(state): State<AppState>, Path(id): Path<String>) 
     }
 }
 
-/// Creates the plan the body holds.
+/// Creates the plan the body holds. A body sent as the plan's read answered
+/// it may carry the daemon's note beside its keys, which is not a setting
+/// and is left out of the plan (#1770).
 pub(crate) async fn create(
     State(state): State<AppState>,
-    body: Result<Json<api::PlanDto>, JsonRejection>,
+    body: Result<Json<api::PlanReadDto>, JsonRejection>,
 ) -> Response {
-    let Ok(Json(plan)) = body else {
+    let Ok(Json(api::PlanReadDto { plan, .. })) = body else {
         return refusal(&PlansError::InvalidBody);
     };
     match state.plans.create(plan).await {
@@ -83,13 +86,14 @@ pub(crate) async fn create(
     }
 }
 
-/// Changes the plan the path names to the one the body holds.
+/// Changes the plan the path names to the one the body holds, which may
+/// carry the daemon's note as `create`'s may.
 pub(crate) async fn change(
     State(state): State<AppState>,
     Path(id): Path<String>,
-    body: Result<Json<api::PlanDto>, JsonRejection>,
+    body: Result<Json<api::PlanReadDto>, JsonRejection>,
 ) -> Response {
-    let Ok(Json(plan)) = body else {
+    let Ok(Json(api::PlanReadDto { plan, .. })) = body else {
         return refusal(&PlansError::InvalidBody);
     };
     match state.plans.change(id, plan).await {

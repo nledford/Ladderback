@@ -147,7 +147,7 @@ pub(crate) struct NoPlans;
 
 #[async_trait]
 impl crate::Plans for NoPlans {
-    async fn plan(&self, _id: String) -> Result<api::PlanDto, crate::PlansError> {
+    async fn plan(&self, _id: String) -> Result<api::PlanReadDto, crate::PlansError> {
         Err(crate::PlansError::InvalidBody)
     }
 

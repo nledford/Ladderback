@@ -63,8 +63,12 @@ fn demo() -> api::PlanDto {
 
 #[async_trait]
 impl Plans for Scripted {
-    async fn plan(&self, id: String) -> Result<api::PlanDto, PlansError> {
-        self.answer("plan", Some(id), None, demo())
+    async fn plan(&self, id: String) -> Result<api::PlanReadDto, PlansError> {
+        let plan = api::PlanReadDto {
+            plan: demo(),
+            walks_data_folder: false,
+        };
+        self.answer("plan", Some(id), None, plan)
     }
 
     async fn create(&self, plan: api::PlanDto) -> Result<api::PlanDto, PlansError> {
@@ -123,6 +127,29 @@ async fn a_plan_is_created_from_its_table_and_answered_as_saved() {
     let sent: Value = serde_json::from_str(PLAN).unwrap();
     assert_eq!(body, sent);
     assert_eq!(plans.calls(), [("create", None, Some(sent))]);
+}
+
+/// A plan sent back as its read answered it, the daemon's note on a plan
+/// over the data folder beside its keys, is taken: the note is left out of
+/// the plan the daemon reads, which would refuse it as a key the file
+/// doesn't have (#1770).
+#[tokio::test]
+async fn a_plan_sent_back_with_its_note_is_taken_without_it() {
+    let plans = Arc::new(Scripted::default());
+    let read =
+        r#"{"id":"home","repository":"demo","sources":["/home/demo"],"walks-data-folder":true}"#;
+    let sent: Value = serde_json::from_str(PLAN).unwrap();
+    let (status, body) = send(&plans, Method::PUT, "/api/v1/plans/home", read).await;
+    assert_eq!((status, body), (StatusCode::OK, sent.clone()));
+    let (status, body) = send(&plans, Method::POST, "/api/v1/plans", read).await;
+    assert_eq!((status, body), (StatusCode::CREATED, sent.clone()));
+    assert_eq!(
+        plans.calls(),
+        [
+            ("change", Some("home".to_owned()), Some(sent.clone())),
+            ("create", None, Some(sent)),
+        ]
+    );
 }
 
 #[tokio::test]

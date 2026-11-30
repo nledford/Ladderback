@@ -42,6 +42,10 @@ pub(crate) const ADD_ID: &str = "plan-add";
 /// when it opens.
 pub(crate) const FORM_HEADING_ID: &str = "plan-form-heading";
 
+/// The `id` of the note in the form of a plan over the data folder, which
+/// describes its group of what to back up (#1770).
+pub(crate) const LEAVES_OUT_ID: &str = "plan-leaves-out";
+
 /// The `id` of what the delete dialog says, which describes it.
 pub(crate) const DELETE_BODY_ID: &str = "plan-delete-body";
 

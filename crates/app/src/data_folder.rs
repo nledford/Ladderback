@@ -23,8 +23,11 @@ pub async fn walks_data_folder(
     walked: &dyn NormalizeSources,
     sources: &[Source],
 ) -> bool {
-    let _ = (folder, walked, sources);
-    todo!("#1770, slice 2")
+    walked
+        .walked(sources)
+        .await
+        .iter()
+        .any(|source| folder.is_walked_from(source))
 }
 
 /// What every backup checks at its start: whether it walks the data
@@ -50,11 +53,7 @@ impl CopyBeforeBackup {
     /// copy in place whose folder couldn't be synced counts as taken: the
     /// snapshot holds it all the same, and the daemon's log says so.
     pub async fn before_backup(&self, sources: &[Source]) -> Option<Warning> {
-        let walked = self.sources.walked(sources).await;
-        if !walked
-            .iter()
-            .any(|source| self.folder.is_walked_from(source))
-        {
+        if !walks_data_folder(&self.folder, self.sources.as_ref(), sources).await {
             return None;
         }
         match self.copies.take().await {
