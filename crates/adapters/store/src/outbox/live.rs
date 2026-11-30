@@ -1,13 +1,17 @@
 //! The hub's latest plans and progress of each agent (technical design
-//! §7.2, tables `sync_plans`, `sync_plan_snapshots` and `sync_progress`):
-//! each kept in place of the one before; nothing of a machine removed
-//! meanwhile.
+//! §7.2, tables `sync_plans`, `sync_plan_snapshots` and `sync_progress`),
+//! and the repositories' scheduled runs skipped in a row its plans tell
+//! (decision 184, point 6; `sync_skipped_maintenance`): each kept in place
+//! of the one before; nothing of a machine removed meanwhile.
 
 use app::ports::StoreError;
+use domain::execution::skipped::SkipReason;
 use domain::fleet::{
-    EpochSeconds, LastRun, LastRunOutcome, PlansReport, ReportedPlan, ReportedProgress, WireName,
+    EpochSeconds, LastRun, LastRunOutcome, PlansReport, ReportedPlan, ReportedProgress,
+    ReportedSkips, WireName,
 };
-use domain::{AgentId, OperationId, PlanId, Uuid};
+use domain::planning::ScheduledMaintenance;
+use domain::{AgentId, OperationId, PlanId, RepositoryAlias, Uuid};
 use sqlx::sqlite::{SqliteConnection, SqliteRow};
 use sqlx::{Connection, Row};
 
@@ -24,6 +28,11 @@ const KEEP_SNAPSHOT: &str = "INSERT INTO sync_plan_snapshots (machine_id, left_o
 const SNAPSHOT: &str = "SELECT left_out FROM sync_plan_snapshots WHERE machine_id = ?";
 const PLANS: &str = "SELECT plan_id, last_at, last_outcome, last_success_at, next_run \
      FROM sync_plans WHERE machine_id = ? ORDER BY place";
+const FORGET_SKIPS: &str = "DELETE FROM sync_skipped_maintenance WHERE machine_id = ?";
+const KEEP_SKIPS: &str = "INSERT INTO sync_skipped_maintenance \
+     (machine_id, place, alias, kind, reason, skipped_at) VALUES (?, ?, ?, ?, ?, ?)";
+const SKIPS: &str = "SELECT alias, kind, reason, skipped_at \
+     FROM sync_skipped_maintenance WHERE machine_id = ? ORDER BY place";
 const KEEP_PROGRESS: &str = "INSERT INTO sync_progress \
      (machine_id, op_id, step, unit, current, total, at) VALUES (?, ?, ?, ?, ?, ?, ?) \
      ON CONFLICT (machine_id) DO UPDATE SET op_id = excluded.op_id, step = excluded.step, \
@@ -65,6 +74,21 @@ async fn replace_plans(
             .execute(&mut *tx)
             .await?;
     }
+    sqlx::query(FORGET_SKIPS)
+        .bind(agent)
+        .execute(&mut *tx)
+        .await?;
+    for (place, skips) in (0_i64..).zip(plans.skipped()) {
+        sqlx::query(KEEP_SKIPS)
+            .bind(agent)
+            .bind(place)
+            .bind(skips.repository.as_str())
+            .bind(skips.kind.as_str())
+            .bind(skips.reason.code())
+            .bind(number(skips.skipped_at.seconds()))
+            .execute(&mut *tx)
+            .await?;
+    }
     sqlx::query(KEEP_SNAPSHOT)
         .bind(agent)
         .bind(number(plans.left_out()))
@@ -88,8 +112,9 @@ pub(super) async fn plans(
 ) -> Result<Option<PlansReport>, StoreError> {
     let agent = agent_id_text(agent);
     let _call = store.call().await;
-    // One read transaction: the snapshot's count left out and its plans are
-    // one snapshot, so a report kept in between can't be seen half done.
+    // One read transaction: the snapshot's count left out, its plans and
+    // its skips are one snapshot, so a report kept in between can't be seen
+    // half done.
     let mut tx = store.pool.begin().await.map_err(unavailable)?;
     let Some(snapshot) = sqlx::query(SNAPSHOT)
         .bind(&agent)
@@ -105,10 +130,17 @@ pub(super) async fn plans(
         .fetch_all(&mut *tx)
         .await
         .map_err(unavailable)?;
+    let skips = sqlx::query(SKIPS)
+        .bind(&agent)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(unavailable)?;
     tx.commit().await.map_err(unavailable)?;
     let left_out = held(&snapshot, "left_out")?;
     let plans = rows.iter().map(plan_of).collect::<Result<Vec<_>, _>>()?;
+    let skipped = skips.iter().map(skips_of).collect::<Result<Vec<_>, _>>()?;
     PlansReport::from_parts(plans, left_out)
+        .and_then(|report| report.with_skipped_parts(skipped))
         .map(Some)
         .ok_or_else(|| corrupt("place"))
 }
@@ -187,6 +219,18 @@ fn plan_of(row: &SqliteRow) -> Result<ReportedPlan, StoreError> {
         last,
         last_success: held_if_any(row, "last_success_at")?.map(EpochSeconds::from_seconds),
         next_run: held_if_any(row, "next_run")?.map(EpochSeconds::from_seconds),
+    })
+}
+
+fn skips_of(row: &SqliteRow) -> Result<ReportedSkips, StoreError> {
+    let alias: String = row.try_get("alias").map_err(unavailable)?;
+    let kind: String = row.try_get("kind").map_err(unavailable)?;
+    let reason: String = row.try_get("reason").map_err(unavailable)?;
+    Ok(ReportedSkips {
+        repository: RepositoryAlias::parse(&alias).map_err(|_| corrupt("alias"))?,
+        kind: ScheduledMaintenance::parse(&kind).ok_or_else(|| corrupt("kind"))?,
+        reason: SkipReason::parse(&reason).ok_or_else(|| corrupt("reason"))?,
+        skipped_at: EpochSeconds::from_seconds(held(row, "skipped_at")?),
     })
 }
 

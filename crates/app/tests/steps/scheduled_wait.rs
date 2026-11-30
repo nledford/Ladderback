@@ -403,6 +403,14 @@ async fn pruned_here(agent: &mut Agent, name: String) {
     pruned_keeping(agent, &name, app::maintenance::default_keep_delete()).await;
 }
 
+#[when(expr = "the prune schedule of the repository {string} is removed while its run waits")]
+async fn prune_schedule_removed(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    let world = &mut agent.scheduled_wait;
+    world.schedules.prune = None;
+    world.save().await;
+}
+
 #[given(
     expr = "the repository {string} is maintained here, pruned on its schedule keeping what it marks for {string}"
 )]

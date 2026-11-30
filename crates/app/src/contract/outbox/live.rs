@@ -1,12 +1,29 @@
 //! The hub's latest plans and progress of each agent (§7.2, #1440): kept per
-//! agent, each in place of the one before, across restarts.
+//! agent, each in place of the one before, across restarts, its
+//! repositories' scheduled runs skipped in a row with its plans (decision
+//! 184, point 6).
 
+use domain::execution::skipped::SkipReason;
 use domain::fleet::{
-    EpochSeconds, LastRun, LastRunOutcome, PlansReport, ReportedPlan, ReportedProgress, WireName,
+    EpochSeconds, LastRun, LastRunOutcome, PlansReport, ReportedPlan, ReportedProgress,
+    ReportedSkips, WireName,
 };
-use domain::{OperationId, PlanId, Uuid};
+use domain::planning::ScheduledMaintenance;
+use domain::{OperationId, PlanId, RepositoryAlias, Uuid};
 
 use super::{AGENT, OTHER_AGENT, ReportInboxHarness, ok};
+
+/// A repository's scheduled runs of `kind` skipped in a row, each reason
+/// on some and each time apart.
+fn skips(alias: &str, kind: ScheduledMaintenance, n: u64) -> Option<ReportedSkips> {
+    let reason = usize::try_from(n).ok()? % SkipReason::ALL.len();
+    Some(ReportedSkips {
+        repository: RepositoryAlias::parse(alias).ok()?,
+        kind,
+        reason: *SkipReason::ALL.get(reason)?,
+        skipped_at: EpochSeconds::from_seconds(1_799_000_000 + n),
+    })
+}
 
 fn plans(names: &[&str], left_out: u64) -> Option<PlansReport> {
     let plans = names
@@ -29,6 +46,15 @@ fn plans(names: &[&str], left_out: u64) -> Option<PlansReport> {
     PlansReport::from_parts(plans, left_out)
 }
 
+/// `report` telling `skipped`, in their order.
+fn with_skips(
+    report: Option<PlansReport>,
+    skipped: &[Option<ReportedSkips>],
+) -> Option<PlansReport> {
+    let skipped = skipped.iter().cloned().collect::<Option<Vec<_>>>()?;
+    report?.with_skipped_parts(skipped)
+}
+
 fn progress(
     op: u128,
     current: u64,
@@ -49,7 +75,8 @@ fn progress(
 }
 
 /// An agent's plans are kept whole, in their order, each snapshot in place
-/// of the one before, apart from another agent's, and outlive the hub.
+/// of the one before, apart from another agent's, and outlive the hub; so
+/// are the repositories' runs skipped in a row they tell, in their order.
 pub(super) async fn the_latest_plans_are_kept_in_place_of_the_last(
     harness: &dyn ReportInboxHarness,
 ) {
@@ -57,20 +84,29 @@ pub(super) async fn the_latest_plans_are_kept_in_place_of_the_last(
 }
 
 async fn plans_kept(harness: &dyn ReportInboxHarness) -> Option<()> {
+    use ScheduledMaintenance::{Check, Prune};
     let inbox = harness.empty().await;
     assert_eq!(ok(inbox.plans(AGENT).await, "no plans yet"), Some(None));
-    let first = plans(&["photos", "home", "work"], 2)?;
+    let first = with_skips(
+        plans(&["photos", "home", "work"], 2),
+        &[
+            skips("usb", Prune, 0),
+            skips("nas", Check, 1),
+            skips("nas", Prune, 2),
+        ],
+    )?;
     ok(inbox.keep_plans(AGENT, &first).await, "keeping plans");
     assert_eq!(ok(inbox.plans(AGENT).await, "the plans"), Some(Some(first)));
 
-    let second = plans(&["home"], 0)?;
+    let second = with_skips(plans(&["home"], 0), &[skips("nas", Prune, 3)])?;
     ok(inbox.keep_plans(AGENT, &second).await, "keeping new plans");
-    let other = plans(&["other", "more"], 5)?;
+    let other = with_skips(plans(&["other", "more"], 5), &[skips("usb", Check, 4)])?;
     ok(
         inbox.keep_plans(OTHER_AGENT, &other).await,
         "another agent's plans",
     );
     let none = plans(&[], 0)?;
+    let no_skips = plans(&["home"], 0)?;
     drop(inbox);
     let inbox = harness.reopened().await;
     assert_eq!(
@@ -80,6 +116,11 @@ async fn plans_kept(harness: &dyn ReportInboxHarness) -> Option<()> {
     assert_eq!(
         ok(inbox.plans(OTHER_AGENT).await, "the other plans"),
         Some(Some(other))
+    );
+    ok(inbox.keep_plans(AGENT, &no_skips).await, "keeping no skips");
+    assert_eq!(
+        ok(inbox.plans(AGENT).await, "plans with no skips"),
+        Some(Some(no_skips))
     );
     ok(inbox.keep_plans(AGENT, &none).await, "keeping no plans");
     assert_eq!(ok(inbox.plans(AGENT).await, "no plans"), Some(Some(none)));

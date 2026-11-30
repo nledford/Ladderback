@@ -16,7 +16,7 @@ use std::sync::Arc;
 use api::{
     MaintenancePreviewDto, MaintenanceRequestDto, MsgArg, OrphanedGroupDto, PlanGroupDto,
     RepositoriesDto, RepositoryMaintenanceDto, RepositoryStatsDto, SnapshotDto, SnapshotGroupsDto,
-    StatsReadingDto, UnmanagedGroupDto, WarningDto,
+    StatsReadingDto, StatusDto, UnmanagedGroupDto, WarningDto,
 };
 use l10n::{Localizer, MessageId, msg};
 use lepticons_data::LucideGlyph;
@@ -39,7 +39,8 @@ use crate::components::{
 use crate::components::{first_load, paced};
 use crate::live::{reply, say};
 use crate::maintenance::{
-    self, Kind, Owner, Panel, Refusal, Review, Rows, Shown, Step, Told, shown, unreachable_after,
+    self, Kind, Owner, Panel, Refusal, Review, Rows, Shown, Standing, Step, Told, shown,
+    unreachable_after,
 };
 use crate::repositories::{Sentence, repository_notes, restic_warning};
 use crate::routes::{
@@ -126,6 +127,9 @@ struct Page {
     open: RwSignal<bool>,
     /// The repository's stats: the reading shown, and the read that is out.
     stats: RwSignal<StatsPanel>,
+    /// The repository as the status summary read last tells it, and the
+    /// reads of the summary sent.
+    standing: RwSignal<Standing>,
 }
 
 impl Page {
@@ -154,6 +158,7 @@ impl Page {
             review: RwSignal::new(None),
             open: RwSignal::new(false),
             stats: RwSignal::new(StatsPanel::default()),
+            standing: RwSignal::new(Standing::default()),
         }
     }
 
@@ -246,8 +251,9 @@ impl Page {
             self.groups.set(None);
         }
         self.reading.set(true);
-        // The stats too: a check that ended read them.
+        // The stats and the last check too: a check that ended read them.
         self.look_at_stats();
+        self.look_at_status();
         let url = self.url(maintenance::groups_path(&self.alias.get_value()));
         spawn_local(async move {
             let answer = ws::get::<SnapshotGroupsDto>(&url).await;
@@ -289,6 +295,28 @@ impl Page {
                     panel.look_refused(look, Refusal { code, args, detail });
                 }),
                 None => self.stats.update(StatsPanel::look_unanswered),
+            }
+        });
+    }
+
+    /// Reads the repository's last check and its scheduled runs skipped in a
+    /// row, as the status summary tells them. A read that fails or is
+    /// refused leaves what is shown.
+    fn look_at_status(self) {
+        let Some(look) = self.standing.try_update(Standing::look) else {
+            return;
+        };
+        let url = self.url("/api/v1/status".to_owned());
+        spawn_local(async move {
+            let answer = ws::get::<StatusDto>(&url).await;
+            if !self.alive() {
+                return;
+            }
+            self.answered(answer.is_some());
+            if let Some(Got::Read(status)) = answer {
+                let alias = self.alias.get_value();
+                self.standing
+                    .update(|standing| standing.looked(look, &alias, status.maintained));
             }
         });
     }
@@ -756,6 +784,56 @@ fn Repository(
                 .map(|row| restic_warning(row.3))
         })
     });
+    // The repository's last check, and a warning for each kind of its
+    // scheduled runs skipped three times in a row, while this agent
+    // maintains it (decision 184, points 6 and 7), in the viewer's zone.
+    // Each sentence is a paragraph of its own: the catalog writes each
+    // whole, and a language that sets no space between sentences joins them
+    // itself.
+    let paragraphs = move |told: Vec<Words>| {
+        told.iter()
+            .map(|words| view! { <p>{page.words(words)}</p> })
+            .collect::<Vec<_>>()
+    };
+    let last_check = move || {
+        if !page.maintained.get() {
+            return None;
+        }
+        let told = page.standing.with(|standing| {
+            standing.shown.as_ref().map(|standing| {
+                page.viewer.with_value(|zone| {
+                    wording::last_check(standing.last_check.as_ref(), zone.as_ref())
+                })
+            })
+        })?;
+        (!told.is_empty()).then(|| paragraphs(told))
+    };
+    let skipped_alerts = move || {
+        if !page.maintained.get() {
+            return Vec::new();
+        }
+        let told: Vec<Vec<Words>> = page.standing.with(|standing| {
+            standing
+                .shown
+                .iter()
+                .flat_map(|standing| standing.skipped_in_a_row.iter())
+                .map(|row| {
+                    page.viewer
+                        .with_value(|zone| wording::skipped_in_a_row(row, zone.as_ref()))
+                })
+                .filter(|told| !told.is_empty())
+                .collect()
+        });
+        told.into_iter()
+            .map(|told| {
+                view! {
+                    <Alert localizer=page.localizer.get_value() tone=AlertTone::Warning>
+                        {paragraphs(told)}
+                    </Alert>
+                }
+            })
+            .collect::<Vec<_>>()
+    };
     let restic_alert = move || {
         restic_said.get().map(|(id, tone)| {
             view! {
@@ -862,6 +940,7 @@ fn Repository(
                 {heading}
             </h2>
             <p>{intro}</p>
+            {last_check}
             {move || {
                 page.notes(&warned.get())
                     .into_iter()
@@ -869,6 +948,7 @@ fn Repository(
                     .collect_view()
             }}
             {paused_alert}
+            {skipped_alerts}
             {restic_alert}
             {buttons}
             <p class=ACTIONS>

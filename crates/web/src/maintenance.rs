@@ -9,9 +9,9 @@
 use std::time::Duration;
 
 use api::{
-    AdoptionFromDto, ErrorCode, MaintenancePreviewDto, MaintenanceRequestDto, MsgArg,
-    OperationDetailDto, OperationResultDto, OperationSummaryDto, OrphanedGroupDto, SnapshotDto,
-    SnapshotGroupsDto, UnmanagedGroupDto, WarningCode, WarningDto,
+    AdoptionFromDto, ErrorCode, MaintainedRepositoryDto, MaintenancePreviewDto,
+    MaintenanceRequestDto, MsgArg, OperationDetailDto, OperationResultDto, OperationSummaryDto,
+    OrphanedGroupDto, SnapshotDto, SnapshotGroupsDto, UnmanagedGroupDto, WarningCode, WarningDto,
 };
 
 use crate::announcer::Politeness;
@@ -959,6 +959,46 @@ pub(crate) fn shown(groups: Option<&SnapshotGroupsDto>, reading: bool) -> Shown 
 /// broke; only no answer says it cannot.
 pub(crate) fn unreachable_after(answered: bool) -> bool {
     !answered
+}
+
+/// The repository as the status summary read last tells it, while this
+/// agent maintains it: its last check and its scheduled runs skipped at
+/// least three times in a row (decision 184, points 6 and 7). Each read is
+/// numbered when it is sent, and only the newest one's answer is shown, so
+/// an older answer that arrives last never replaces a newer one, as the
+/// stats' looks do.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Standing {
+    /// `None` until read, and for a repository the summary doesn't show.
+    pub(crate) shown: Option<MaintainedRepositoryDto>,
+    /// How many reads were sent.
+    looks: u64,
+}
+
+impl Standing {
+    /// A read of the status summary is sent: its number, which its answer
+    /// comes back with.
+    pub(crate) fn look(&mut self) -> u64 {
+        self.looks = self.looks.saturating_add(1);
+        self.looks
+    }
+
+    /// The read numbered `look` was answered with the repositories this
+    /// agent `maintains`: `alias`'s is shown, unless a newer read was sent
+    /// since, whose own answer then tells.
+    pub(crate) fn looked(
+        &mut self,
+        look: u64,
+        alias: &str,
+        maintains: Vec<MaintainedRepositoryDto>,
+    ) {
+        if look != self.looks {
+            return;
+        }
+        self.shown = maintains
+            .into_iter()
+            .find(|maintained| maintained.repository == alias);
+    }
 }
 
 #[cfg(test)]
@@ -2491,5 +2531,52 @@ mod tests {
                 },
             ]
         );
+    }
+
+    fn maintained(alias: &str) -> MaintainedRepositoryDto {
+        MaintainedRepositoryDto {
+            repository: alias.to_owned(),
+            last_check: None,
+            skipped_in_a_row: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_newest_reads_answer_shows_the_repository_it_tells_of() {
+        let mut standing = Standing::default();
+        let look = standing.look();
+        standing.looked(look, "nas", vec![maintained("usb"), maintained("nas")]);
+        assert_eq!(standing.shown, Some(maintained("nas")));
+    }
+
+    #[test]
+    fn a_repository_the_summary_no_longer_shows_is_shown_no_more() {
+        let mut standing = Standing::default();
+        let first = standing.look();
+        standing.looked(first, "nas", vec![maintained("nas")]);
+        let second = standing.look();
+        standing.looked(second, "nas", vec![maintained("usb")]);
+        assert_eq!(standing.shown, None);
+    }
+
+    #[test]
+    fn an_older_answer_arriving_last_is_dropped() {
+        let mut standing = Standing::default();
+        let older = standing.look();
+        let newer = standing.look();
+        standing.looked(newer, "nas", vec![maintained("nas")]);
+        standing.looked(older, "nas", Vec::new());
+        assert_eq!(standing.shown, Some(maintained("nas")));
+    }
+
+    #[test]
+    fn an_older_answer_arriving_first_is_dropped_too() {
+        let mut standing = Standing::default();
+        let older = standing.look();
+        let newer = standing.look();
+        standing.looked(older, "nas", vec![maintained("nas")]);
+        assert_eq!(standing.shown, None);
+        standing.looked(newer, "nas", vec![maintained("nas")]);
+        assert_eq!(standing.shown, Some(maintained("nas")));
     }
 }

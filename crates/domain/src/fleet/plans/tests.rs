@@ -56,7 +56,8 @@ fn a_snapshot_with_more_plans_than_the_cap_is_refused() {
         PlansReport::from_parts(at_cap.clone(), 3),
         Some(PlansReport {
             plans: at_cap,
-            left_out: 3
+            left_out: 3,
+            skipped: Vec::new(),
         })
     );
     let over: Vec<_> = (0..=MAX_PLANS_REPORTED).map(plan).collect();
@@ -84,6 +85,83 @@ fn leaving_out_the_last_plan_counts_it_with_the_rest() {
     assert!(most.leave_out_last());
     assert_eq!(most.plans(), [plan(1)]);
     assert_eq!(most.left_out(), u64::MAX);
+}
+
+fn skips(n: usize) -> ReportedSkips {
+    ReportedSkips {
+        repository: RepositoryAlias::parse(&format!("repository-{n}")).unwrap(),
+        kind: ScheduledMaintenance::Prune,
+        reason: SkipReason::HeldByBackups,
+        skipped_at: EpochSeconds::from_seconds(1_800_000_000),
+    }
+}
+
+/// A machine tells its first repositories' runs skipped in a row, in its
+/// order, up to the cap, beside its plans (decision 184, point 6).
+#[test]
+fn a_report_tells_the_first_skips_up_to_their_cap() {
+    let all: Vec<_> = (0..MAX_SKIPS_REPORTED + 2).map(skips).collect();
+    let report = PlansReport::of(vec![plan(1)]).with_skipped(all.clone());
+    assert_eq!(report.skipped(), all.get(..MAX_SKIPS_REPORTED).unwrap());
+    assert_eq!(report.plans(), [plan(1)]);
+    assert_eq!(report.left_out(), 0, "a skip untold is no plan left out");
+
+    let few = PlansReport::of(Vec::new()).with_skipped(vec![skips(2), skips(1)]);
+    assert_eq!(few.skipped(), [skips(2), skips(1)]);
+    assert_eq!(PlansReport::of(Vec::new()).skipped(), []);
+}
+
+#[test]
+fn a_snapshot_with_more_skips_than_the_cap_is_refused() {
+    let at_cap: Vec<_> = (0..MAX_SKIPS_REPORTED).map(skips).collect();
+    let read = PlansReport::from_parts(vec![plan(1)], 2)
+        .unwrap()
+        .with_skipped_parts(at_cap.clone());
+    assert_eq!(
+        read,
+        Some(PlansReport {
+            plans: vec![plan(1)],
+            left_out: 2,
+            skipped: at_cap,
+        })
+    );
+    let over: Vec<_> = (0..=MAX_SKIPS_REPORTED).map(skips).collect();
+    assert_eq!(PlansReport::of(Vec::new()).with_skipped_parts(over), None);
+}
+
+/// A report too large for its message gives up its plans, never the
+/// skips it tells, which always fit (#1698).
+#[test]
+fn leaving_out_the_last_plan_keeps_the_skips() {
+    let mut report = PlansReport::of(vec![plan(1)]).with_skipped(vec![skips(1)]);
+    assert!(report.leave_out_last());
+    assert!(!report.leave_out_last());
+    assert_eq!(report.plans(), []);
+    assert_eq!(report.skipped(), [skips(1)]);
+}
+
+/// A repository's runs skipped in a row are told in whole seconds since
+/// 1970, as every time on the wire is; one before 1970 isn't told.
+#[test]
+fn a_skip_in_a_row_is_reported_in_whole_seconds_since_1970() {
+    let in_a_row = |at: Timestamp| SkippedInARow {
+        repository: RepositoryAlias::parse("nas").unwrap(),
+        kind: ScheduledMaintenance::Check,
+        reason: SkipReason::OnBattery,
+        skipped_at: at,
+    };
+    let at = Timestamp::from_millisecond(1_800_000_000_750).unwrap();
+    assert_eq!(
+        ReportedSkips::of(in_a_row(at)),
+        Some(ReportedSkips {
+            repository: RepositoryAlias::parse("nas").unwrap(),
+            kind: ScheduledMaintenance::Check,
+            reason: SkipReason::OnBattery,
+            skipped_at: EpochSeconds::from_seconds(1_800_000_000),
+        })
+    );
+    let before = Timestamp::from_second(-1).unwrap();
+    assert_eq!(ReportedSkips::of(in_a_row(before)), None);
 }
 
 #[test]

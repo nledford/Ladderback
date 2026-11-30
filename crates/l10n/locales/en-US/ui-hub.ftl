@@ -146,6 +146,24 @@ ui-dashboard-attention-failed = The last run of { $plan } on { $hostname } faile
 # $due (string): when the run was planned for, as ui-instant or ui-dashboard-time-elsewhere writes it.
 ui-dashboard-attention-due = { $plan } on { $hostname } was due { $due } and hasn't run.
 
+# A link after ui-dashboard-summary to the page of a machine whose repository's scheduled runs of one kind were skipped three times or more in a row, as ui-machine-card-skipped says it.
+# $hostname (string): the machine's name.
+# $repository (string): the repository's alias on the machine.
+# $kind (string): the kind of run: check or prune.
+# $reason (string): why the last of them was skipped: held-by-backups, run-going or on-battery, as for ui-machine-card-skipped.
+ui-dashboard-attention-skipped = { $kind ->
+        [check] { $reason ->
+            [run-going] Scheduled checks of { $repository } on { $hostname } were skipped at least three times in a row, the last time while another of its maintenance runs went on.
+            [on-battery] Scheduled checks of { $repository } on { $hostname } were skipped at least three times in a row, the last time while the { -machine } ran on battery.
+           *[held-by-backups] Scheduled checks of { $repository } on { $hostname } were skipped at least three times in a row, the last time while backups to it ran.
+        }
+       *[prune] { $reason ->
+            [run-going] Scheduled prunes of { $repository } on { $hostname } were skipped at least three times in a row, the last time while another of its maintenance runs went on.
+            [on-battery] Scheduled prunes of { $repository } on { $hostname } were skipped at least three times in a row, the last time while the { -machine } ran on battery.
+           *[held-by-backups] Scheduled prunes of { $repository } on { $hostname } were skipped at least three times in a row, the last time while backups to it ran.
+        }
+    }
+
 ## A machine's card on the hub's dashboard (decisions 175 and 189): its name,
 ## why it needs attention, its connection, its status, its facts and its menu.
 
@@ -165,6 +183,23 @@ ui-machine-card-failed = The last run of { $plan } failed.
 # $plan (string): the plan's ID.
 # $due (string): when the run was planned for, as ui-instant or ui-dashboard-time-elsewhere writes it.
 ui-machine-card-due = { $plan } was due { $due } and hasn't run.
+
+# Why a card needs attention: a repository's scheduled runs of one kind were skipped three times or more in a row, with no run of that kind between them (decision 184, point 6). Three is the count that makes a repository need attention.
+# $repository (string): the repository's alias on the machine.
+# $kind (string): the kind of run: check or prune.
+# $reason (string): why the last of them was skipped: held-by-backups (backups to the repository held it), run-going (another maintenance run of the repository went on) or on-battery (its schedule asks for AC power, and the machine ran on battery).
+ui-machine-card-skipped = { $kind ->
+        [check] { $reason ->
+            [run-going] Scheduled checks of { $repository } were skipped at least three times in a row, the last time while another of its maintenance runs went on.
+            [on-battery] Scheduled checks of { $repository } were skipped at least three times in a row, the last time while the { -machine } ran on battery.
+           *[held-by-backups] Scheduled checks of { $repository } were skipped at least three times in a row, the last time while backups to it ran.
+        }
+       *[prune] { $reason ->
+            [run-going] Scheduled prunes of { $repository } were skipped at least three times in a row, the last time while another of its maintenance runs went on.
+            [on-battery] Scheduled prunes of { $repository } were skipped at least three times in a row, the last time while the { -machine } ran on battery.
+           *[held-by-backups] Scheduled prunes of { $repository } were skipped at least three times in a row, the last time while backups to it ran.
+        }
+    }
 
 # The terms of a card's facts: when its last good backup ended, when its last run ended where that run didn't succeed, when it runs next, and how many plans it has.
 ui-machine-card-last-backup = Last good backup

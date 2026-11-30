@@ -12,10 +12,12 @@ Feature: The hub's dashboard of its machines
   the hub's own, which is never attention (#1707). The badge stands first
   after the card's heading, at one height on every card of a row, and a
   card whose machine needs attention, offline past a planned run, the last
-  run of a plan failed, or a planned run past due, says why in words after
-  a mark, right after its badge. A sentence above the cards counts the
-  machines and names, as links, those that need attention. Each card's
-  hostname is the link to its machine's page, its first stop for Tab,
+  run of a plan failed, a planned run past due, or a repository's scheduled
+  checks or prunes skipped three times or more in a row (decision 184, point 6),
+  says why in words after a mark, right after its badge. A sentence above
+  the cards counts the machines and names, as links, those that need
+  attention. Each card's hostname is the link to its machine's page, its
+  first stop for Tab,
   where its latest operations and plans are
   (features/ui/machine_page.feature), and the hub's own card ends with a
   Back up menu that starts a backup of one of its plans, and says when the hub
@@ -173,6 +175,33 @@ Feature: The hub's dashboard of its machines
     And I press Enter
     Then focus is on the main heading "demo-laptop"
     And the page's address is the page of the machine "demo-laptop"
+    And the page has no accessibility violations
+
+  Scenario: A card is marked when its machine's scheduled prunes of a repository were skipped three times in a row, and the sentence's link leads to its page by keyboard
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run  | last run minutes ago | next run in minutes |
+      | documents | succeeded | 60                   | 30                  |
+    And "demo-laptop" reported the scheduled prunes of "nas" skipped three times in a row, the last because "held-by-backups"
+    When I open the web UI
+    Then the page says "2 machines. One needs attention:"
+    And the card "demo-laptop" tells its status "Succeeded"
+    And the card "demo-laptop" is marked as needing attention, its words starting "Scheduled prunes of nas were skipped at least three times in a row, the last time while backups to it ran."
+    When I skip to the content
+    And I press Tab until focus is on the link "Scheduled prunes of nas on demo-laptop were skipped at least three times in a row, the last time while backups to it ran."
+    And I press Enter
+    Then focus is on the main heading "demo-laptop"
+    And the page's address is the page of the machine "demo-laptop"
+    And the page has no accessibility violations
+
+  Scenario: The hub's own card is marked when its scheduled checks of a repository were skipped three times in a row
+    Given a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And the daemon says the scheduled checks of "demo" were skipped three times in a row, the last because "on-battery"
+    When I open the web UI
+    Then the page says "One machine, which needs attention:"
+    And the hub's own card is marked as needing attention, its words starting "Scheduled checks of demo were skipped at least three times in a row, the last time while the machine ran on battery."
+    And the page links to the hub's own page with words starting "Scheduled checks of demo on"
     And the page has no accessibility violations
 
   Scenario: A link in the sentence keeps focus when other machines come to need attention
