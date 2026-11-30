@@ -14,9 +14,9 @@
 use std::sync::Arc;
 
 use api::{
-    MaintainedRepositoryDto, MaintenancePreviewDto, MaintenanceRequestDto, MsgArg,
-    OrphanedGroupDto, PlanGroupDto, RepositoriesDto, RepositoryMaintenanceDto, RepositoryStatsDto,
-    SnapshotDto, SnapshotGroupsDto, StatsReadingDto, StatusDto, UnmanagedGroupDto, WarningDto,
+    MaintenancePreviewDto, MaintenanceRequestDto, MsgArg, OrphanedGroupDto, PlanGroupDto,
+    RepositoriesDto, RepositoryMaintenanceDto, RepositoryStatsDto, SnapshotDto, SnapshotGroupsDto,
+    StatsReadingDto, StatusDto, UnmanagedGroupDto, WarningDto,
 };
 use l10n::{Localizer, MessageId, msg};
 use lepticons_data::LucideGlyph;
@@ -39,7 +39,8 @@ use crate::components::{
 use crate::components::{first_load, paced};
 use crate::live::{reply, say};
 use crate::maintenance::{
-    self, Kind, Owner, Panel, Refusal, Review, Rows, Shown, Step, Told, shown, unreachable_after,
+    self, Kind, Owner, Panel, Refusal, Review, Rows, Shown, Standing, Step, Told, shown,
+    unreachable_after,
 };
 use crate::repositories::{Sentence, repository_notes, restic_warning};
 use crate::routes::{
@@ -126,15 +127,9 @@ struct Page {
     open: RwSignal<bool>,
     /// The repository's stats: the reading shown, and the read that is out.
     stats: RwSignal<StatsPanel>,
-    /// The repository as the status summary read last tells it, while this
-    /// agent maintains it: its last check and its scheduled runs skipped
-    /// three times in a row (decision 184, points 6 and 7). `None` until
-    /// read, and for a repository the summary doesn't show.
-    standing: RwSignal<Option<MaintainedRepositoryDto>>,
-    /// The reads of the status summary sent, numbered: only the newest one's
-    /// answer is shown, so an older answer that arrives last never
-    /// overwrites a newer one, as the stats' looks do.
-    status_looks: StoredValue<u64>,
+    /// The repository as the status summary read last tells it, and the
+    /// reads of the summary sent.
+    standing: RwSignal<Standing>,
 }
 
 impl Page {
@@ -163,8 +158,7 @@ impl Page {
             review: RwSignal::new(None),
             open: RwSignal::new(false),
             stats: RwSignal::new(StatsPanel::default()),
-            standing: RwSignal::new(None),
-            status_looks: StoredValue::new(0),
+            standing: RwSignal::new(Standing::default()),
         }
     }
 
@@ -309,9 +303,9 @@ impl Page {
     /// row, as the status summary tells them. A read that fails or is
     /// refused leaves what is shown.
     fn look_at_status(self) {
-        self.status_looks
-            .update_value(|looks| *looks = looks.saturating_add(1));
-        let look = self.status_looks.get_value();
+        let Some(look) = self.standing.try_update(Standing::look) else {
+            return;
+        };
         let url = self.url("/api/v1/status".to_owned());
         spawn_local(async move {
             let answer = ws::get::<StatusDto>(&url).await;
@@ -319,16 +313,10 @@ impl Page {
                 return;
             }
             self.answered(answer.is_some());
-            if let Some(Got::Read(status)) = answer
-                && look == self.status_looks.get_value()
-            {
+            if let Some(Got::Read(status)) = answer {
                 let alias = self.alias.get_value();
-                self.standing.set(
-                    status
-                        .maintained
-                        .into_iter()
-                        .find(|maintained| maintained.repository == alias),
-                );
+                self.standing
+                    .update(|standing| standing.looked(look, &alias, status.maintained));
             }
         });
     }
@@ -812,7 +800,7 @@ fn Repository(
             return None;
         }
         let told = page.standing.with(|standing| {
-            standing.as_ref().map(|standing| {
+            standing.shown.as_ref().map(|standing| {
                 page.viewer.with_value(|zone| {
                     wording::last_check(standing.last_check.as_ref(), zone.as_ref())
                 })
@@ -826,6 +814,7 @@ fn Repository(
         }
         let told: Vec<Vec<Words>> = page.standing.with(|standing| {
             standing
+                .shown
                 .iter()
                 .flat_map(|standing| standing.skipped_in_a_row.iter())
                 .map(|row| {
