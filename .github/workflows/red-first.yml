@@ -111,14 +111,26 @@ jobs:
       - uses: $/.github/actions/web-build-cache
       - run: npm ci
         working-directory: ui-tests
+      # Whether the test: commit adds or changes an @ui scenario, from the
+      # script at the pull request's head, the one that runs the check below
+      # (`--plan` builds and runs nothing). It writes `browsers=true` or
+      # `browsers=false` to the step's outputs. It fails safe: a plan that
+      # can't be computed (a head whose script predates `--plan`, a git error)
+      # fails this step alone and leaves the output unset, and the browsers
+      # are installed as before.
+      - id: plan
+        continue-on-error: true
+        run: node scripts/red-first.ts --plan "origin/$BASE_REF" | tee -a "$GITHUB_OUTPUT"
+        env:
+          BASE_REF: ${{ github.base_ref }}
       # `$/`: the action and its script from the commit this workflow runs,
       # the merge commit, not from the pull request's head checked out above,
       # which may predate them. All three engines: the check runs each new @ui
-      # scenario in every one (development.md §13.1). Always installed, as the
-      # wasm runner is: from the caches it takes seconds per engine (11-15 s
-      # each in the UI journeys on #631), and only the script knows whether
-      # the test: commit adds an @ui scenario.
-      - uses: $/.github/actions/browser
+      # scenario in every one (development.md §13.1). From the caches it takes
+      # seconds per engine (11-15 s each in the UI journeys on #631, about
+      # 30 s for the three), and is skipped only when the plan says no.
+      - if: steps.plan.outputs.browsers != 'false'
+        uses: $/.github/actions/browser
         with:
           engines: chromium firefox webkit
       - run: just red-first "origin/$BASE_REF"
