@@ -2,6 +2,8 @@
 
 **For a trial until 2026-12-03, CodeRabbit's free plan for open-source repositories reviews a pull request only when the maintainer asks (`@coderabbitai review`): those that touch an invariant of §0, security-sensitive code or concurrency and maintenance logic. Its review is advisory, as any other reviewer's: no check of its own is required, it writes no commits, and each finding is checked at the head before anything changes. `.coderabbit.yaml` holds its settings. When the trial ends, the maintainer keeps it, changes it or removes it** (recorded 2026-11-19, §13.8; the maintainer's decision).
 
+**Amended by [decision 190](190-a-local-coderabbit-review-beside-the-adversarial-review.md)** (2026-11-29, #1822, #1823): on a risky branch the agent also runs CodeRabbit's CLI review locally before pushing, and reads a requested review's findings with `coderabbit pullrequest <n> --show-threads --agent`.
+
 ## Why
 
 Every non-trivial change already gets one independent adversarial review (AGENTS.md). A reviewer from another vendor, on the pull request itself, adds a second view of the changes where a missed bug costs most. The plan for public repositories reviews in full at no cost, with limits that fit a few pull requests a day: below 10 stars, reviews start only on request, about one an hour, and a review covers at least 100 files. The last 40 merged pull requests changed a median of 8 files and at most 68.

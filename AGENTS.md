@@ -165,6 +165,7 @@ After implementing a non-trivial change, get one independent adversarial review 
 - **Needed for:** product code; anything touching an invariant in §0; security-sensitive code (auth, secrets, request checks, command execution, file paths); concurrency or maintenance logic (leases, prune guard, deadlines); changes to design decisions or the architecture. **Not needed for** mechanical work: renames, link fixes, formatting and wording-only edits.
 - **Give the reviewer:** the diff; the design sections and invariants it touches; the acceptance criteria; and an instruction to find what is wrong, not to confirm it works. Ask for evidence (file and line, a failing input, a counterexample) and a severity for each finding. In the gated crates, ask it to list every new branch, guard, match arm and comparison with the test that fails without it: one with no such test is a finding, and the mutant CI would find.
 - **Afterwards:** fix every real finding, with a failing test first where it is a bug. Say in the pull request which findings were rejected and why. One review per change; re-review only when the fixes change the design.
+- **CodeRabbit CLI:** on a branch touching §0, security-sensitive code or the web UI, also run its local review before pushing ([development.md §13.8](docs/design/development.md#138-pull-requests-and-merging)).
 
 ## Parallel agents
 
