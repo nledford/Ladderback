@@ -1,7 +1,7 @@
-//! The hub's own routes under `/api/v1/hub` (§16, decisions 120 and 121):
-//! its key, and the pairing tokens its page makes and cancels. Every daemon
-//! also answers which
-//! hub it is paired with, at [`PAIRING_PATH`].
+//! The hub's own routes under `/api/v1/hub` (§16, decisions 120, 121 and
+//! 193): its key, and the pairing tokens its page makes, lists and
+//! revokes. Every daemon also answers which hub it is paired with, at
+//! [`PAIRING_PATH`].
 
 use serde::{Deserialize, Serialize};
 
@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 /// a hub.
 pub const HUB_PATH: &str = "/api/v1/hub";
 
-/// Where the page makes a pairing token: `POST` a [`MakePairingTokenDto`].
+/// Where the page makes a pairing token: `POST` a [`MakePairingTokenDto`];
+/// and lists the unused ones: `GET`, answered with a [`PairingTokensDto`].
+/// A token is revoked at its own path below this one: `DELETE`.
 pub const PAIRING_TOKENS_PATH: &str = "/api/v1/hub/pairing-tokens";
 
 /// Where a machine says whether it is paired with a hub, and with which:
@@ -132,6 +134,28 @@ impl std::fmt::Debug for PairingTokenDto {
             .field("seconds_left", &self.seconds_left)
             .finish_non_exhaustive()
     }
+}
+
+/// The unused pairing tokens, oldest first, as the page lists them: `GET`
+/// [`PAIRING_TOKENS_PATH`] (decision 193). A used token and a lapsed one
+/// aren't listed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct PairingTokensDto {
+    pub tokens: Vec<UnusedPairingTokenDto>,
+}
+
+/// An unused pairing token as the page lists it: its token ID, when it was
+/// made and when it lapses (RFC 3339), and how many seconds it has left by
+/// the hub's clock. It never holds the token's text, which the hub doesn't
+/// keep (I4).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct UnusedPairingTokenDto {
+    pub token_id: String,
+    pub made_at: String,
+    pub expires_at: String,
+    pub seconds_left: u64,
 }
 
 /// Where the page reads the machines the hub has registered: `GET`,

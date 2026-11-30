@@ -5,9 +5,11 @@ Feature: Making a pairing token on the hub's page
   token once, with the hub key's fingerprint in full, the certificate it
   trusts when its address shows one, and when it lapses, counted down on the
   page's own clock. A plain http address shows no certificate, so the form
-  offers no choice of one for it and the dialog names none. Closing
-  the dialog, by Close or Escape, cancels a token no machine has used, and the
-  dialog says so beside Close (§16, decision 121, "The hub's dialog").
+  offers no choice of one for it and the dialog names none. Closing the
+  dialog, by Close or Escape, keeps the token until it lapses, and the dialog
+  says so beside Close while the token still works; Cancel this token ends
+  it at once (§16, decisions 121 and 193). `unused_pairing_tokens.feature`
+  lists and revokes kept tokens.
   With sign-in off, the tab warns that a hub reached through a reverse proxy
   must turn sign-in on, since the proxy makes a request from anywhere look
   as if it came from the hub's own computer (§16, decision 120, "Who may make
@@ -27,7 +29,7 @@ Feature: Making a pairing token on the hub's page
     And the dialog "Copy the pairing token" shows the hub key's fingerprint in full
     And the dialog "Copy the pairing token" says "in 15 minutes"
     And the dialog "Copy the pairing token" says "a certificate authority's certificate"
-    And the dialog "Copy the pairing token" says "Closing this dialog cancels the token if no machine has used it"
+    And the dialog "Copy the pairing token" says "Closing this dialog keeps the token until it lapses"
     And the page has no accessibility violations
     When I press Enter
     Then the clipboard holds the pairing token the dialog showed
@@ -68,18 +70,10 @@ Feature: Making a pairing token on the hub's page
     And the link "A hub behind a reverse proxy, in the guide on GitHub (goes to another site)" leads to the section "A hub behind a reverse proxy" of "docs/guide/remote-access.md" in this release
     And the page has no accessibility violations
 
-  Scenario: Escape cancels a token no machine has used, and the page says so
-    Given a hub with sign-in off
-    When I make a pairing token on the Machines tab
-    And I press Escape
-    Then the dialog "Copy the pairing token" is closed
-    And the page says "The unused pairing token was canceled."
-    And the hub has canceled the token the dialog showed
-    And nothing on the page holds the pairing token the dialog showed
-
   Scenario: The announcer says the unused token was canceled, and the Machines tab has no live region of its own
     Given a hub with sign-in on and the admin password "demo-admin-pass"
     And the admin is signed in with "demo-admin-pass"
+    And the hub holds its answer to the page's first cancel of a pairing token
     When I open the address "/settings#machines"
     And I skip to the content
     And I press Tab until focus is on the textbox "Admin password"
@@ -87,7 +81,10 @@ Feature: Making a pairing token on the hub's page
     And I press Tab until focus is on the button "Make a pairing token"
     And I press Enter
     Then the dialog "Copy the pairing token" shows the hub key's fingerprint in full
-    When I press Escape
+    When I press Tab until focus is on the button "Cancel this token"
+    And I press Enter
+    And I press Escape
+    And the hub answers the cancel it held
     Then the polite region reads "The unused pairing token was canceled."
     And the page has no live region but the announcer's
 
@@ -150,13 +147,17 @@ Feature: Making a pairing token on the hub's page
     And the assertive region stays empty
     And the page has no accessibility violations
 
-  Scenario: A token the hub fails to cancel on Escape is said to still work until it lapses
+  Scenario: A cancel the hub fails once the dialog is closed is said to leave the token working, which stays listed
     Given a hub with sign-in off
-    And the hub fails to cancel pairing tokens
+    And the hub holds the page's first cancel of a pairing token, then fails it
     When I make a pairing token on the Machines tab
+    And I press Tab until focus is on the button "Cancel this token"
+    And I press Enter
     And I press Escape
     Then the dialog "Copy the pairing token" is closed
-    And the page says "The hub couldn't cancel the unused pairing token, so it still works until it lapses."
+    When the hub answers the cancel it held
+    Then the page says "The hub couldn't cancel the unused pairing token, so it still works until it lapses."
+    And the table "Unused pairing tokens" lists the token the dialog showed
     And nothing on the page holds the pairing token the dialog showed
 
   Scenario: Cancel this token ends it in the dialog, and focus goes to Make a new token
@@ -171,6 +172,15 @@ Feature: Making a pairing token on the hub's page
     When I press Enter
     Then the dialog "Copy the pairing token" is closed
     And focus is on the button "Make a pairing token"
+
+  Scenario: Once Cancel this token ends the token, the dialog no longer says that closing keeps it
+    Given a hub with sign-in off
+    When I make a pairing token on the Machines tab
+    Then the dialog "Copy the pairing token" says "Closing this dialog keeps the token until it lapses"
+    When I press Tab until focus is on the button "Cancel this token"
+    And I press Enter
+    Then the dialog "Copy the pairing token" says "The token is canceled"
+    And the dialog "Copy the pairing token" doesn't say "Closing this dialog"
 
   Scenario: Escape while Cancel this token is on its way sends no second cancel, and the page says the first one's answer
     Given a hub with sign-in off
@@ -189,19 +199,24 @@ Feature: Making a pairing token on the hub's page
     Given a hub with sign-in off
     And the hub holds the page's first cancel of a pairing token, then fails it
     When I make a pairing token on the Machines tab
+    And I press Tab until focus is on the button "Cancel this token"
+    And I press Enter
     And I press Escape
     And I make another pairing token
-    And I press Escape
-    Then the page says "The unused pairing token was canceled."
-    When the hub answers the cancel it held
+    And I press Tab until focus is on the button "Cancel this token"
+    And I press Enter
+    Then focus is on the button "Make a new token"
+    When I press Escape
+    And the hub answers the cancel it held
     Then the page says "The hub couldn't cancel an earlier unused pairing token, so it still works until it lapses."
     And the polite region comes to contain "The hub couldn't cancel an earlier unused pairing token, so it still works until it lapses."
-    And the page says "The unused pairing token was canceled."
 
   Scenario: A cancel answered once Settings is left is said on no other page
     Given a hub with sign-in off
     And the hub holds the page's first cancel of a pairing token, then fails it
     When I make a pairing token on the Machines tab
+    And I press Tab until focus is on the button "Cancel this token"
+    And I press Enter
     And I press Escape
     And I leave Settings by the link "Repositories"
     And the hub answers the cancel it held
@@ -233,6 +248,7 @@ Feature: Making a pairing token on the hub's page
     Then focus is on the button "Make a new token"
     And the dialog "Copy the pairing token" says "Lapsed at"
     And the dialog "Copy the pairing token" doesn't hold the pairing token it showed
+    And the dialog "Copy the pairing token" doesn't say "Closing this dialog"
 
   Scenario: A token that lapses while its field has focus hands focus to Make a new token
     Given a hub with sign-in off

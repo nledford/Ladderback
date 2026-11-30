@@ -21,7 +21,7 @@ use domain::fleet::{
     TokenTls,
 };
 
-use super::{Agent, Hub, PairingWorld};
+use super::{Agent, Hub, Machine, PairingWorld};
 
 const PASSWORD: &str = "demo-admin-pass";
 const ADDRESS: &str = "https://hub.example:9443";
@@ -151,6 +151,25 @@ async fn made_on_this_machine(agent: &mut Agent) {
     assert!(matches!(world.asked, Some(Ok(_))), "{:?}", world.asked);
 }
 
+#[given("the person has made a pairing token on this machine, which a machine used")]
+async fn made_and_used(agent: &mut Agent) {
+    made_on_this_machine(agent).await;
+    let world = &mut agent.pairing;
+    let machine = Machine::new(1, "laptop");
+    world.pair_and_keep(&machine).await;
+    assert!(matches!(world.outcome, Some(Ok(_))), "{:?}", world.outcome);
+}
+
+#[given("the person has made a pairing token on this machine, which lapsed")]
+async fn made_and_lapsed(agent: &mut Agent) {
+    made_on_this_machine(agent).await;
+    agent
+        .pairing
+        .hub()
+        .clock
+        .advance(SignedDuration::from_mins(15));
+}
+
 #[when("the person asks for a new pairing token and confirms with a wrong password")]
 async fn asks_with_wrong_password(agent: &mut Agent) {
     agent.pairing.ask_for_token(false, "not-the-password").await;
@@ -211,13 +230,72 @@ async fn asks_with_fingerprint(agent: &mut Agent) {
     world.ask_for_token(false, &fingerprint).await;
 }
 
-#[when("the person closes the dialog")]
-async fn closes_dialog(agent: &mut Agent) {
+#[when("the person lists the unused pairing tokens on the hub's page")]
+async fn lists_on_the_page(agent: &mut Agent) {
+    let world = &mut agent.pairing;
+    let listed = world.hub().pairing.unused_tokens_listed().await;
+    world.listed = Some(listed.expect("the unused tokens"));
+}
+
+#[when("the person revokes the listed token on the hub's page")]
+async fn revokes_listed(agent: &mut Agent) {
+    let world = &mut agent.pairing;
+    let listed = world.hub().pairing.unused_tokens_listed().await;
+    let listed = listed.expect("the unused tokens");
+    let [token] = listed.tokens.as_slice() else {
+        panic!("the page lists one token: {:?}", listed.tokens);
+    };
+    world.revoked = Some(
+        world
+            .hub()
+            .pairing
+            .revoke_token_asked(token.id(), false)
+            .await,
+    );
+    assert_eq!(world.revoked, Some(Ok(true)));
+}
+
+#[when("the person revokes the token from another computer")]
+async fn revokes_from_afar(agent: &mut Agent) {
+    let world = &mut agent.pairing;
+    let Some(Ok(made)) = &world.asked else {
+        panic!("no token was made: {:?}", world.asked);
+    };
+    let id = made.id;
+    world.revoked = Some(world.hub().pairing.revoke_token_asked(id, true).await);
+}
+
+#[then("the page lists only the last token, with when it was made and when it lapses")]
+fn lists_only_the_last(agent: &mut Agent) {
     let world = &agent.pairing;
     let Some(Ok(made)) = &world.asked else {
         panic!("no token was made: {:?}", world.asked);
     };
-    assert!(world.hub().pairing.revoke_token(made.id).await.unwrap());
+    let Some(listed) = &world.listed else {
+        panic!("the page listed no tokens");
+    };
+    let now = world.hub().clock.now();
+    assert_eq!(listed.at, now);
+    let listed: Vec<_> = listed
+        .tokens
+        .iter()
+        .map(|token| (token.id(), token.made_at, token.expires_at))
+        .collect();
+    assert_eq!(listed, vec![(made.id, now, made.expires_at)]);
+}
+
+#[then("the hub's page lists no unused pairing token")]
+async fn page_lists_none(agent: &mut Agent) {
+    let listed = agent.pairing.hub().pairing.unused_tokens_listed().await;
+    assert_eq!(listed.expect("the unused tokens").tokens, Vec::new());
+}
+
+#[then("the hub refuses the revoke and says to set an admin password")]
+fn revoke_needs_sign_in(agent: &mut Agent) {
+    assert_eq!(
+        agent.pairing.revoked,
+        Some(Err(TokenAskRefused::NeedsSignIn))
+    );
 }
 
 #[then("the hub refuses it as a step-up that failed")]

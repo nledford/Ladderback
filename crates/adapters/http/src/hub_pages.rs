@@ -62,7 +62,10 @@ const MACHINE_CANCEL_PATH: &str = "/api/v1/hub/machines/{id}/operations/{operati
 pub(crate) fn routes(routes: Router<AppState>) -> Router<AppState> {
     routes
         .route(api::HUB_PATH, axum::routing::get(hub))
-        .route(api::PAIRING_TOKENS_PATH, axum::routing::post(make_token))
+        .route(
+            api::PAIRING_TOKENS_PATH,
+            axum::routing::post(make_token).get(unused_tokens),
+        )
         .route(PAIRING_TOKEN_PATH, axum::routing::delete(cancel_token))
         .route(api::HUB_MACHINES_PATH, axum::routing::get(agents))
         .route(api::HUB_DASHBOARD_PATH, axum::routing::get(machines))
@@ -729,6 +732,13 @@ fn token_dto(made: &MadeToken) -> api::PairingTokenDto {
             (HubScheme::Https, TokenTls::Ca) => Some(api::TokenCertificateDto::Ca),
         },
     }
+}
+
+/// The unused pairing tokens, oldest first, as a [`api::PairingTokensDto`]:
+/// the page's Machines tab lists them, never their text (I4).
+async fn unused_tokens(State(state): State<AppState>, request: Request) -> Response {
+    let _ = (state, request);
+    todo!("list the unused tokens")
 }
 
 /// Cancels the unused token `id`: 204, or 404 `pairing-token-unknown` when

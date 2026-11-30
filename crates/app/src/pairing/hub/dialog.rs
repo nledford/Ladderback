@@ -3,8 +3,9 @@
 //! approval"): high-impact actions, each confirmed by a fresh step-up every
 //! time and refused beyond loopback while sign-in is off (decision 120,
 //! "Who may make a token, approve or re-key"). A machine rejected or
-//! removed only loses authority: the session alone does, refused beyond
-//! loopback while sign-in is off like the rest.
+//! removed, and an unused token revoked, only lose authority: the session
+//! alone does each, refused beyond loopback while sign-in is off like the
+//! rest (decisions 154 and 193).
 
 use std::fmt;
 use std::net::IpAddr;
@@ -12,7 +13,7 @@ use std::net::IpAddr;
 use domain::access::step_up::{StepUpConfirmation, StepUpFor};
 use domain::fleet::{
     AgentRecord, ApprovalRefused, Fingerprint, HubAddress, ListedAgent, PairingToken, PublicKey,
-    RemovalRefused, TokenId, TokenTls, Tombstone, needs_sign_in,
+    RemovalRefused, TokenId, TokenRecord, TokenTls, Tombstone, needs_sign_in,
 };
 use domain::{AgentId, SignedDuration, Timestamp};
 
@@ -152,6 +153,16 @@ pub struct AgentsListed {
     pub at: Timestamp,
 }
 
+/// The tokens unused when they were read, oldest first, as the page lists
+/// them, and when that was: how long each has left is counted from `at`.
+/// A token's record holds its pairing key's public half, never its seed
+/// (I4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnusedTokens {
+    pub tokens: Vec<TokenRecord>,
+    pub at: Timestamp,
+}
+
 impl HubPairing {
     /// The hub key every agent pins, made while no agent is registered.
     pub async fn hub_key(&self) -> Result<PublicKey, HubPairingError> {
@@ -221,6 +232,26 @@ impl HubPairing {
             return Err(TokenAskRefused::NeedsSignIn);
         }
         Ok(self.remove_now(ask.agent_id, ask.agent_key).await?)
+    }
+
+    /// The tokens unused now, as the page lists them, with the time they
+    /// were read (decision 193). Listing changes nothing and shows no
+    /// token's text: like the agents listed, it needs a session alone.
+    pub async fn unused_tokens_listed(&self) -> Result<UnusedTokens, HubPairingError> {
+        todo!("list the unused tokens for the page")
+    }
+
+    /// Revokes the unused token `id`, as the page asks, and answers whether
+    /// there was one. It only takes authority away, so no step-up is asked
+    /// (decision 120, "Who may make a token, approve or re-key"); beyond
+    /// loopback, sign-in must be on.
+    pub async fn revoke_token_asked(
+        &self,
+        id: TokenId,
+        beyond_loopback: bool,
+    ) -> Result<bool, TokenAskRefused> {
+        let _ = (id, beyond_loopback);
+        todo!("revoke a token for the page")
     }
 
     /// [`HubPairing::agents`], with the time they were read.

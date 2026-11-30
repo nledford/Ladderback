@@ -345,6 +345,7 @@ async fn a_daemon_not_serving_as_a_hub_answers_its_routes_as_unknown() {
         (Method::GET, api::HUB_RECOVERY_PATH.to_owned()),
         (Method::POST, api::HUB_RECOVERY_CONFIRMATION_PATH.to_owned()),
         (Method::POST, api::PAIRING_TOKENS_PATH.to_owned()),
+        (Method::GET, api::PAIRING_TOKENS_PATH.to_owned()),
         (
             Method::DELETE,
             format!("{}/0000000000000000", api::PAIRING_TOKENS_PATH),
@@ -393,6 +394,77 @@ async fn on_loopback_the_fingerprint_makes_a_token_shown_once_and_canceled_once(
         refusal(daemon.send(cancel()).await).await,
         (StatusCode::NOT_FOUND, "pairing-token-unknown".to_owned())
     );
+}
+
+fn list_tokens(peer: IpAddr, headers: &[(&str, String)]) -> Request {
+    build(Method::GET, api::PAIRING_TOKENS_PATH, peer, headers, "")
+}
+
+fn revoke(peer: IpAddr, headers: &[(&str, String)], token_id: &str) -> Request {
+    let path = format!("{}/{token_id}", api::PAIRING_TOKENS_PATH);
+    build(Method::DELETE, &path, peer, headers, "")
+}
+
+// The page lists an unused token by its token ID, when it was made and when
+// it lapses, never its text (I4); revoked, it is listed no more.
+#[tokio::test]
+async fn the_page_lists_an_unused_token_by_its_id_and_times_and_never_its_text() {
+    let daemon = Daemon::hub(false);
+    let fingerprint = daemon.fingerprint().await;
+    let made = daemon.send(make(LOOPBACK, &[], &ask(&fingerprint))).await;
+    let made: api::PairingTokenDto = serde_json::from_value(json(made).await).unwrap();
+    let listed = daemon.send(list_tokens(LOOPBACK, &[])).await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let body = json(listed).await;
+    assert!(!body.to_string().contains(&made.token), "{body}");
+    let listed: api::PairingTokensDto = serde_json::from_value(body).unwrap();
+    assert_eq!(
+        listed.tokens,
+        vec![api::UnusedPairingTokenDto {
+            token_id: made.token_id.clone(),
+            made_at: "2027-01-15T08:00:00Z".to_owned(),
+            expires_at: "2027-01-15T08:15:00Z".to_owned(),
+            seconds_left: 15 * 60,
+        }]
+    );
+    let revoked = daemon.send(revoke(LOOPBACK, &[], &made.token_id)).await;
+    assert_eq!(revoked.status(), StatusCode::NO_CONTENT);
+    let listed = daemon.send(list_tokens(LOOPBACK, &[])).await;
+    assert_eq!(json(listed).await, serde_json::json!({ "tokens": [] }));
+}
+
+// Revoking needs no step-up, but beyond loopback it needs sign-in to be on,
+// as removing a machine does (decisions 154 and 193). Listing changes
+// nothing, so a remote page lists the tokens as it lists the machines.
+#[tokio::test]
+async fn beyond_loopback_with_sign_in_off_a_token_is_listed_but_not_revoked() {
+    let daemon = Daemon::hub(false);
+    let fingerprint = daemon.fingerprint().await;
+    let made = daemon.send(make(LOOPBACK, &[], &ask(&fingerprint))).await;
+    let made: api::PairingTokenDto = serde_json::from_value(json(made).await).unwrap();
+    assert_eq!(
+        refusal(daemon.send(revoke(REMOTE, &[], &made.token_id)).await).await,
+        (StatusCode::FORBIDDEN, "pairing-needs-sign-in".to_owned())
+    );
+    let listed = daemon.send(list_tokens(REMOTE, &[])).await;
+    let listed: api::PairingTokensDto = serde_json::from_value(json(listed).await).unwrap();
+    let listed: Vec<_> = listed.tokens.into_iter().map(|token| token.token_id).collect();
+    assert_eq!(listed, vec![made.token_id]);
+}
+
+#[tokio::test]
+async fn with_sign_in_on_a_session_lists_and_revokes_from_anywhere_without_a_step_up() {
+    let daemon = Daemon::hub(true);
+    let session = daemon.signed_in().await;
+    let made = daemon.send(make(LOOPBACK, &session, &ask(PASSWORD))).await;
+    let made: api::PairingTokenDto = serde_json::from_value(json(made).await).unwrap();
+    let unsigned = daemon.send(list_tokens(LOOPBACK, &[])).await;
+    assert_eq!(unsigned.status(), StatusCode::UNAUTHORIZED);
+    let listed = daemon.send(list_tokens(REMOTE, &session)).await;
+    let listed: api::PairingTokensDto = serde_json::from_value(json(listed).await).unwrap();
+    assert_eq!(listed.tokens.len(), 1);
+    let revoked = daemon.send(revoke(REMOTE, &session, &made.token_id)).await;
+    assert_eq!(revoked.status(), StatusCode::NO_CONTENT);
 }
 
 #[tokio::test]
@@ -498,6 +570,7 @@ async fn with_sign_in_off_an_ai_agent_opens_no_hub_route() {
         make(LOOPBACK, &agent, &ask(&fingerprint)),
         build(Method::DELETE, &cancel_path, LOOPBACK, &agent, ""),
         build(Method::GET, api::HUB_PATH, LOOPBACK, &agent, ""),
+        list_tokens(LOOPBACK, &agent),
     ] {
         let route = format!("{} {}", request.method(), request.uri());
         let response = daemon.send(request).await;
@@ -572,6 +645,7 @@ async fn an_api_token_with_every_permission_cant_make_or_cancel_a_token() {
         make(LOOPBACK, &bearer, &ask(PASSWORD)),
         build(Method::DELETE, &cancel_path, LOOPBACK, &bearer, ""),
         build(Method::GET, api::HUB_PATH, LOOPBACK, &bearer, ""),
+        list_tokens(LOOPBACK, &bearer),
     ] {
         assert_eq!(
             refusal(daemon.send(request).await).await,

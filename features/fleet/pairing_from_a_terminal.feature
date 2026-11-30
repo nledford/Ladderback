@@ -83,14 +83,14 @@ Feature: Pairing a machine from a terminal
     Given a hub with a pairing token made at its terminal
     And the hub is serving on loopback
     When the person lists the unused tokens at the hub's terminal
-    Then the terminal refuses to list the unused tokens while the daemon runs
+    Then the terminal refuses to list the unused tokens while the daemon runs, and points to the Machines tab
 
   @e2e
   Scenario: The hub's terminal revokes no token while the daemon runs, and says the token can still pair a machine
     Given a hub with a pairing token made at its terminal
     And the hub is serving on loopback
     When the person revokes the token at the hub's terminal
-    Then the terminal refuses to revoke the token while the daemon runs, and says it can still pair a machine
+    Then the terminal refuses to revoke the token while the daemon runs, says it can still pair a machine, and points to the Machines tab
     When a machine named "e2e-laptop" pairs with the token from its terminal
     Then the machine is paired and waits for approval
 

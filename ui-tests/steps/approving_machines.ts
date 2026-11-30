@@ -36,10 +36,15 @@ function machineScratch(world: BrowserWorld, hostname: string): string {
 }
 
 /** Runs `ladderback args` on the folders of the machine named `hostname`,
- *  with `input` on its standard input: what it wrote to standard error, once
- *  it succeeded. It waits for `close`, not `exit`, so the standard error is
- *  read to its end before it is returned. */
-async function onMachine(world: BrowserWorld, hostname: string, args: string[], input = ""): Promise<string> {
+ *  with `input` on its standard input: its exit code and what it wrote to
+ *  standard error. It waits for `close`, not `exit`, so the standard error
+ *  is read to its end before it is returned. */
+export async function runOnMachine(
+  world: BrowserWorld,
+  hostname: string,
+  args: string[],
+  input = "",
+): Promise<{ code: number | null; said: string }> {
   const scratch = machineScratch(world, hostname);
   const child = spawn(binary, args, {
     stdio: ["pipe", "ignore", "pipe"],
@@ -51,6 +56,12 @@ async function onMachine(world: BrowserWorld, hostname: string, args: string[], 
   });
   child.stdin.end(input);
   const [code] = (await once(child, "close")) as [number | null];
+  return { code, said };
+}
+
+/** `runOnMachine`, once it succeeded: what it wrote to standard error. */
+async function onMachine(world: BrowserWorld, hostname: string, args: string[], input = ""): Promise<string> {
+  const { code, said } = await runOnMachine(world, hostname, args, input);
   assert.equal(code, 0, `ladderback ${args.join(" ")} failed:\n${said}`);
   return said;
 }
@@ -114,7 +125,7 @@ async function showsFingerprint(scope: Locator, hostname: string, fingerprint: s
   assert.equal(snapshot, spokenFingerprint(name, fingerprint));
 }
 
-function table(world: BrowserWorld, name: string): Locator {
+export function table(world: BrowserWorld, name: string): Locator {
   return world.page.getByRole("table", { name: namePattern(name) });
 }
 
