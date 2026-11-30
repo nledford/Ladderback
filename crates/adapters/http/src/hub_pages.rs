@@ -751,8 +751,10 @@ async fn unused_tokens(State(state): State<AppState>) -> Response {
                     token_id: token.id().to_string(),
                     made_at: token.made_at.to_string(),
                     expires_at: token.expires_at.to_string(),
-                    seconds_left: u64::try_from(token.expires_at.duration_since(listed.at).as_secs())
-                        .unwrap_or(0),
+                    seconds_left: u64::try_from(
+                        token.expires_at.duration_since(listed.at).as_secs(),
+                    )
+                    .unwrap_or(0),
                 })
                 .collect(),
         })

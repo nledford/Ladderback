@@ -448,7 +448,11 @@ async fn beyond_loopback_with_sign_in_off_a_token_is_listed_but_not_revoked() {
     );
     let listed = daemon.send(list_tokens(REMOTE, &[])).await;
     let listed: api::PairingTokensDto = serde_json::from_value(json(listed).await).unwrap();
-    let listed: Vec<_> = listed.tokens.into_iter().map(|token| token.token_id).collect();
+    let listed: Vec<_> = listed
+        .tokens
+        .into_iter()
+        .map(|token| token.token_id)
+        .collect();
     assert_eq!(listed, vec![made.token_id]);
 }
 
