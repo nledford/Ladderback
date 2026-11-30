@@ -131,6 +131,10 @@ struct Page {
     /// three times in a row (decision 184, points 6 and 7). `None` until
     /// read, and for a repository the summary doesn't show.
     standing: RwSignal<Option<MaintainedRepositoryDto>>,
+    /// The reads of the status summary sent, numbered: only the newest one's
+    /// answer is shown, so an older answer that arrives last never
+    /// overwrites a newer one, as the stats' looks do.
+    status_looks: StoredValue<u64>,
 }
 
 impl Page {
@@ -160,6 +164,7 @@ impl Page {
             open: RwSignal::new(false),
             stats: RwSignal::new(StatsPanel::default()),
             standing: RwSignal::new(None),
+            status_looks: StoredValue::new(0),
         }
     }
 
@@ -304,6 +309,9 @@ impl Page {
     /// row, as the status summary tells them. A read that fails or is
     /// refused leaves what is shown.
     fn look_at_status(self) {
+        self.status_looks
+            .update_value(|looks| *looks = looks.saturating_add(1));
+        let look = self.status_looks.get_value();
         let url = self.url("/api/v1/status".to_owned());
         spawn_local(async move {
             let answer = ws::get::<StatusDto>(&url).await;
@@ -311,7 +319,9 @@ impl Page {
                 return;
             }
             self.answered(answer.is_some());
-            if let Some(Got::Read(status)) = answer {
+            if let Some(Got::Read(status)) = answer
+                && look == self.status_looks.get_value()
+            {
                 let alias = self.alias.get_value();
                 self.standing.set(
                     status
