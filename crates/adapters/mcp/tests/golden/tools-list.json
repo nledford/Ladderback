@@ -6,7 +6,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Ladderback's state: each plan with its last operation, last successful backup and how long ago, whether it is overdue and its next run; the operations queued or running; the repositories that couldn't be read at their last attempt; the repositories this machine maintains, each with its last check and the kinds of its scheduled runs skipped three times in a row; the Full Disk Access state; this program's build and, in connect mode, the daemon's build, sign-in state and exposure.",
+    "description": "Ladderback's state: each plan with its last operation, last successful backup and how long ago, whether it is overdue and its next run; the operations queued or running; the repositories that couldn't be read at their last attempt; the repositories this machine maintains, each with its last check and the kinds of its scheduled runs skipped at least three times in a row; the Full Disk Access state; this program's build and, in connect mode, the daemon's build, sign-in state and exposure.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {},

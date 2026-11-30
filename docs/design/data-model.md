@@ -27,6 +27,7 @@ CREATE TABLE operations (           -- also the job queue (status = 'queued')
   warning_count INTEGER DEFAULT 0
 );
 CREATE INDEX ops_by_plan ON operations(plan_id, started_at DESC);
+CREATE INDEX ops_by_repository ON operations(repo_alias, kind, id DESC);   -- a repository's runs of one kind, newest first: its last check (decision 184)
 CREATE INDEX ops_queue   ON operations(id) WHERE status = 'queued';   -- the persistent queue (§5), oldest first
 CREATE UNIQUE INDEX one_maintenance_per_repo ON operations(repo_uuid)
   WHERE status = 'running' AND kind IN ('forget', 'prune', 'check');   -- I7; OperationStore::try_start
@@ -44,7 +45,8 @@ CREATE TABLE maintenance_schedule_state (alias TEXT NOT NULL, kind TEXT NOT NULL
 CREATE TABLE skipped_runs (id INTEGER PRIMARY KEY, plan_id TEXT, alias TEXT, kind TEXT CHECK (kind IN ('check', 'prune')),
                           due INTEGER NOT NULL, skipped_at INTEGER NOT NULL,
                           reason TEXT NOT NULL CHECK (reason IN ('held-by-backups', 'run-going', 'on-battery')));
-                          -- a plan's or a repository's scheduled run that didn't run; the newest 10 of each kept (decision 184)
+                          -- a plan's or a repository's scheduled run that didn't run; the newest 10 of each kept (decision 184);
+                          -- a repository's go with its planned run of that kind (maintenance_schedule_state)
 
 CREATE TABLE snapshot_cache (     -- refreshed after backups/forget, and on demand
   repo_uuid TEXT, id TEXT, time INTEGER, hostname TEXT, label TEXT,

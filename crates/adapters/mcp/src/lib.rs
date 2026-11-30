@@ -284,7 +284,7 @@ pub const STATUS_RESOURCE_DESCRIPTION: &str = "What the status tool answers: eac
     operation, last successful backup and how long ago, whether it is overdue and its next run; \
     the operations queued or running; the repositories that couldn't be read at their last \
     attempt; the repositories this machine maintains, each with its last check and the kinds \
-    of its scheduled runs skipped three times in a row; and the Full Disk Access state.";
+    of its scheduled runs skipped at least three times in a row; and the Full Disk Access state.";
 
 /// Whether `operation` is queued or running: not finished yet.
 fn is_unfinished(operation: &OperationSummaryDto) -> bool {
@@ -1042,7 +1042,7 @@ fn tools() -> Vec<Tool> {
              and how long ago, whether it is overdue and its next run; the operations queued \
              or running; the repositories that couldn't be read at their last attempt; the \
              repositories this machine maintains, each with its last check and the kinds of its \
-             scheduled runs skipped three times in a row; the Full Disk Access state; this program's build and, in connect mode, the daemon's \
+             scheduled runs skipped at least three times in a row; the Full Disk Access state; this program's build and, in connect mode, the daemon's \
              build, sign-in state and exposure.",
             no_arguments(),
         )
