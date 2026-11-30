@@ -166,6 +166,11 @@ pub(crate) const PLAN_MAINTENANCE: &str = concat!(
 pub(crate) const UNPLAN_MAINTENANCE: &str =
     "DELETE FROM maintenance_schedule_state WHERE alias = ? AND kind = ?";
 
+/// Forgets a repository's skipped runs of a kind, with its planned run of
+/// that kind. Parameters: `alias`, `kind`.
+pub(crate) const FORGET_SKIPPED_MAINTENANCE: &str =
+    "DELETE FROM skipped_runs WHERE alias = ? AND kind = ?";
+
 /// Records a scheduled run that was skipped. Parameters: `plan_id`,
 /// `alias`, `kind` (a plan's run leaves the last two NULL, a repository's
 /// the first), `due`, `skipped_at`, `reason`.

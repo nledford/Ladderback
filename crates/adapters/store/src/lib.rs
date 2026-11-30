@@ -958,12 +958,19 @@ impl ScheduleStore for SqliteStore {
         kind: ScheduledMaintenance,
     ) -> Result<(), StoreError> {
         let _call = self.call().await;
-        sqlx::query(sql::UNPLAN_MAINTENANCE)
-            .bind(repository.as_str())
-            .bind(kind.as_str())
-            .execute(&self.pool)
-            .await
-            .map_err(unavailable)?;
+        // One transaction: the planned run and its skips go together, so a
+        // schedule added again never starts with the skips of the one
+        // before.
+        let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        for statement in [sql::UNPLAN_MAINTENANCE, sql::FORGET_SKIPPED_MAINTENANCE] {
+            sqlx::query(statement)
+                .bind(repository.as_str())
+                .bind(kind.as_str())
+                .execute(&mut *tx)
+                .await
+                .map_err(unavailable)?;
+        }
+        tx.commit().await.map_err(unavailable)?;
         Ok(())
     }
 
