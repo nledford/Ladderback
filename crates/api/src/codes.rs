@@ -938,6 +938,11 @@ pub enum WarningCode {
     /// the grant explains why the item was left out. The detail is the
     /// engine's own message, as for `source-unreadable`.
     FullDiskAccessMissing,
+    /// A backup of the data folder couldn't take a fresh copy of the
+    /// database at its start (§16, decision 192), so its snapshot holds the
+    /// last daily copy, if there is one. The detail is the database's or
+    /// the operating system's own words. No arguments.
+    DatabaseCopyNotTaken,
     /// On Linux, the keyring service, the Secret Service, runs now, but no
     /// activation file names it, so nothing can start it on demand: a run
     /// that asks for it before the desktop starts it finds no keyring
@@ -2142,6 +2147,7 @@ impl WarningCode {
             | Self::CoreDumpsOn
             | Self::DebuggerAttachAllowed
             | Self::FullDiskAccessMissing
+            | Self::DatabaseCopyNotTaken
             | Self::KeyringNotActivatable
             | Self::Unknown => &[],
         }

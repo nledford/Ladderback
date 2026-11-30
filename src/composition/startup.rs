@@ -5,6 +5,7 @@
 use api::{MsgArg, WarningCode};
 use app::conditions::NameWatch;
 use app::daily_copy::KeepDailyCopy;
+use app::data_folder::CopyBeforeBackup;
 use app::event_bus::BroadcastEventBus;
 use app::full_disk_access::{FullDiskAccessCheck, StartNote};
 use app::locations::{ChooseLocation, LocationReport};
@@ -25,6 +26,7 @@ use app::updates::{CheckForUpdates, ReleaseCheckReport, UpdateNotice};
 use async_trait::async_trait;
 use config_adapter::FileConfigStore;
 use domain::RepositoryId;
+use domain::execution::data_folder::{DATABASE_FILE, DataFolder};
 use domain::execution::locations::LocationOutcome;
 use domain::planning::{NotRecorded, RestoreFolder};
 use domain::updates::Version;
@@ -458,6 +460,21 @@ fn log_daily_copy(error: DailyCopyError) {
     }
 }
 
+/// Says in the log that the copy of the database a backup of the data
+/// folder took may not survive a power loss (§16, decision 192). A copy it
+/// couldn't take is that backup's warning instead, so the log says so only
+/// in case one comes here.
+fn log_backup_copy(error: DailyCopyError) {
+    match error {
+        DailyCopyError::Unsynced { detail } => log::warn!(
+            "the copy of the database taken for a backup of the data folder is in place, but it may not survive a power loss ({detail}); the next backup of the data folder or the next daily copy replaces it"
+        ),
+        DailyCopyError::Unavailable { detail } | DailyCopyError::Failed { detail } => log::warn!(
+            "the copy of the database for a backup of the data folder wasn't taken ({detail}); the copy before it, if any, is kept as it was"
+        ),
+    }
+}
+
 /// Hands each of `queued` to the queue, oldest first, against the
 /// configuration read once now. A configuration that can't be read builds
 /// no job, so each ends as failed with `daemon-stopped`, and the log says
@@ -629,7 +646,7 @@ pub(super) async fn daemon_at(
     if let Some(copy) = super::upgrade::under(&lock, &data_dir).await? {
         log_baseline_copy(&copy);
     }
-    let database = data_dir.join("ladderback.db");
+    let database = data_dir.join(DATABASE_FILE);
     let store = SqliteStore::open(&database)
         .await
         .map_err(|error| log_refused(&database, &error))?;
@@ -843,6 +860,15 @@ async fn state_over(
         resolve: Arc::clone(&resolve),
         agent_id,
         left_out: KeyFilesLeftOut::of(data_dir),
+        // Every backup that walks the data folder takes a fresh copy of the
+        // database at its start, and none holds the live one (§16, decision
+        // 192): on every daemon, hub or not.
+        database_copy: Some(Arc::new(CopyBeforeBackup {
+            folder: DataFolder::new(data_dir.to_owned(), std::fs::canonicalize(data_dir).ok()),
+            copies: Arc::<SqliteStore>::clone(&log.store),
+            sources: Arc::new(WithinLimit(engine::RusticSources, SOURCES_LOOK_LIMIT)),
+            reports: Arc::new(log_backup_copy),
+        })),
         engine: Arc::clone(&engine),
         locations: Some(locations),
         store: Arc::clone(&store),
@@ -953,8 +979,9 @@ async fn state_over(
     }
     // The plan dry run reads outside the backup concurrency limit, one at a
     // time, and gives way to every backup the queue holds (decision 89,
-    // point 13). It leaves out the key files each backup does, and is
-    // refused where the backup is (decision 120), so it predicts the backup.
+    // point 13). It leaves out the key files and the live database each
+    // backup does, and is refused where the backup is (decisions 120 and
+    // 192), so it predicts the backup.
     let queue = Arc::clone(&runner.queue);
     let dry_runs: Arc<dyn http_adapter::DryRuns> = Arc::new(dry_runs::DryRunService::new(
         app::dry_run::PlanDryRuns::new(
@@ -964,7 +991,7 @@ async fn state_over(
             Arc::new(SystemClock),
             Arc::new(move || queue.is_busy()),
             app::dry_run::DryRunLimits::DAEMON,
-            runner.left_out.for_dry_runs(),
+            runner.dry_runs_left_out(),
         ),
         app::dry_run::DryRunAllowlists::new(
             Arc::clone(&config),
@@ -1700,6 +1727,33 @@ mod untidied_tests {
         assert_eq!(
             line,
             "the cache folder /cache was not tidied: the tidying panicked"
+        );
+    }
+}
+
+#[cfg(test)]
+mod backup_copy_tests {
+    use app::ports::DailyCopyError;
+
+    use super::log_backup_copy;
+    use crate::composition::captured_log;
+
+    #[test]
+    fn a_backups_unsynced_copy_is_logged_as_the_backups() {
+        captured_log::capture();
+        log_backup_copy(DailyCopyError::Unsynced {
+            detail: "canary-1770-unsynced".to_owned(),
+        });
+        let said: Vec<_> = captured_log::lines()
+            .into_iter()
+            .filter(|(_, line)| line.contains("canary-1770-unsynced"))
+            .collect();
+        assert_eq!(
+            said,
+            vec![(
+                log::Level::Warn,
+                "the copy of the database taken for a backup of the data folder is in place, but it may not survive a power loss (canary-1770-unsynced); the next backup of the data folder or the next daily copy replaces it".to_owned()
+            )]
         );
     }
 }

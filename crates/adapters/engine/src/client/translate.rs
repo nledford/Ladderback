@@ -94,6 +94,7 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 | WarningCode::GlobNeverMatches
                 | WarningCode::ProfileTagDropped
                 | WarningCode::FullDiskAccessMissing
+                | WarningCode::DatabaseCopyNotTaken
                 | WarningCode::ProfileOptionLeftOut
                 | WarningCode::ProfileRetentionEmpty
                 | WarningCode::ProfileSettingKept

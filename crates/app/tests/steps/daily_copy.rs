@@ -21,7 +21,8 @@ const MOST_TURNS: u32 = 10_000;
 
 pub struct DailyCopyWorld {
     clock: Arc<FakeClock>,
-    copies: Arc<InMemoryDailyCopy>,
+    /// The daily copy, which a backup of the data folder takes too.
+    pub(crate) copies: Arc<InMemoryDailyCopy>,
     said: Arc<Mutex<Vec<DailyCopyError>>>,
     serving: Option<BoxFuture<'static, ()>>,
 }

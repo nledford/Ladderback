@@ -93,6 +93,7 @@ fn each_warning_kind_has_the_code_the_history_names_it_by() {
         WarningKind::SecretFileReadable,
         WarningKind::SecretFileWritable,
         WarningKind::FullDiskAccessMissing,
+        WarningKind::DatabaseCopyNotTaken,
         WarningKind::Other,
     ]
     .into_iter()
@@ -111,6 +112,7 @@ fn each_warning_kind_has_the_code_the_history_names_it_by() {
             "secret-file-readable",
             "secret-file-writable",
             "full-disk-access-missing",
+            "database-copy-not-taken",
             "unknown",
         ]
     );

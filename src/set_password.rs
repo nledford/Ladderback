@@ -15,6 +15,7 @@ use app::access::{
 };
 use app::ports::StoreError;
 use domain::access::{PASSWORD_MAX_BYTES, PASSWORD_MIN_CHARS};
+use domain::execution::data_folder::DATABASE_FILE;
 use l10n::{Localizer, MessageId, msg};
 use platform::admin_password::{FILE, FileAdminPassword};
 use platform::data_dir_lock::{DataDirLock, LockError};
@@ -58,7 +59,7 @@ fn run(localizer: &Localizer) -> io::Result<ExitCode> {
         }
     };
     let kept = FileAdminPassword::in_data_dir(&data_dir);
-    let database = data_dir.join(DATABASE);
+    let database = data_dir.join(DATABASE_FILE);
     match runtime.block_on(set_forgetting_sessions(
         localizer, &data_dir, &database, &kept, typed,
     )) {
@@ -96,9 +97,6 @@ fn run(localizer: &Localizer) -> io::Result<ExitCode> {
         }
     }
 }
-
-/// The daemon's database in the data folder, as the daemon names it.
-const DATABASE: &str = "ladderback.db";
 
 /// Sets the admin password and, when no daemon holds the data folder, has
 /// the store at `database` forget every session it keeps. `Ok(Some(detail))`
