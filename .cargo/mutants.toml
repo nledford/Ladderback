@@ -149,7 +149,8 @@
 # page holds while a request is out or a run goes on and what it does next,
 # the refusals that read the history again, whether the daemon is called
 # unreachable, and the pace and patience of the wait for a run
-# (`maintenance.rs`), the message and arguments of every sentence
+# (`maintenance.rs` and its modules in `maintenance/`), the message and
+# arguments of every sentence
 # (`wording.rs`), and the stats' rows, when they were taken and what the
 # section holds and says while a read is out (`stats.rs`).
 #
