@@ -2125,3 +2125,63 @@ async fn a_backup_a_before_hook_stops_takes_no_copy_of_the_database() {
     assert_matches!(finished.operation.status(), OperationStatus::Failed { .. });
     assert_eq!(copies.taken(), Vec::<Timestamp>::new());
 }
+
+/// A backup of the data folder canceled while a before-hook runs takes no
+/// copy of the database and never asks its engine: the cancel, already
+/// there when the copy's turn comes, wins over the copy (§16, decision 192).
+#[tokio::test]
+async fn a_backup_canceled_during_a_before_hook_takes_no_copy_of_the_database() {
+    use app::data_folder::CopyBeforeBackup;
+    use app::fakes::{FakeHookRunner, FakeSources, InMemoryDailyCopy};
+    use app::ports::{HookOutcome, HookOutput, HookSetup, HookStatus};
+    use domain::execution::data_folder::DataFolder;
+    use domain::planning::{HookEntry, Hooks, OnFailure};
+    use domain::{PlanId, RepositoryAlias};
+
+    let clock = Arc::new(FakeClock::new(t(0)));
+    let copies = Arc::new(InMemoryDailyCopy::new(clock.clone()));
+    let copy = Arc::new(CopyBeforeBackup {
+        folder: DataFolder::new("/home/demo/.local/share/ladderback".into(), None),
+        copies: copies.clone(),
+        sources: Arc::new(FakeSources),
+        reports: Arc::new(|_| {}),
+    });
+    let (cancel, canceled) = oneshot::channel::<()>();
+    let cancel = Mutex::new(Some(cancel));
+    let hooks = Arc::new(FakeHookRunner::new());
+    hooks.simulate("prepare", move |_, _| {
+        if let Some(cancel) = cancel.lock().unwrap().take() {
+            cancel.send(()).expect("the run listens for a cancel");
+        }
+        HookOutcome {
+            status: HookStatus::Succeeded,
+            stdout: HookOutput::default(),
+            stderr: HookOutput::default(),
+        }
+    });
+    let setup = HookSetup {
+        agent: Hooks::default(),
+        repository: Hooks::default(),
+        plan: Hooks {
+            run_before: vec![HookEntry::new("prepare", ["demo"], OnFailure::Error).unwrap()],
+            ..Hooks::default()
+        },
+        plan_id: PlanId::parse("demo-plan").unwrap(),
+        repository_alias: RepositoryAlias::parse("nas").unwrap(),
+        redactor: Default::default(),
+    };
+    let engine = Arc::new(Live::new());
+    let use_case = RunOperation::new(engine.clone(), clock, log())
+        .with_hooks(hooks, setup)
+        .with_database_copy(copy);
+
+    let finished = use_case
+        .run(id(), Trigger::Manual, first_backup_job(), async move {
+            let _ = canceled.await;
+        })
+        .await;
+
+    assert_eq!(finished.operation.status(), &OperationStatus::Canceled);
+    assert_eq!(copies.taken(), Vec::<Timestamp>::new());
+    assert_eq!(engine.stops(), 0, "the engine was never asked");
+}
