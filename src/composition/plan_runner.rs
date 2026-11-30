@@ -32,7 +32,7 @@ use platform::SystemClock;
 use secrets::SystemSecrets;
 use uuid::Uuid;
 
-use super::key_files::KeyFilesLeftOut;
+use super::key_files::{KeyFilesLeftOut, left_out_of};
 use super::{
     CancelRegistry, maintenance, new_operation, refusal_redactor, refusal_with, runs, summary,
     warning_code,
@@ -131,12 +131,8 @@ impl PlanRunner {
         // folder, in every build, or the backup is refused when no glob can
         // name them (§16, decisions 120 and 122); the live database stays
         // out of every backup, which holds the copy instead (decision 192).
-        let mut left_out = self
-            .left_out
-            .for_backup(&plan.sources)
-            .map_err(Unbuilt::Refused)?
-            .to_vec();
-        left_out.extend(self.live_database_globs());
+        let left_out = left_out_of(&self.left_out, &self.live_database_globs(), &plan.sources)
+            .map_err(Unbuilt::Refused)?;
         // The engine opens only the repository the configuration recorded,
         // when it recorded one (§7.3), and the job carries the entry it was
         // made from, so the ID it opens is recorded in an entry that records
@@ -252,16 +248,14 @@ impl PlanRunner {
             .unwrap_or_default()
     }
 
-    /// What each dry run's walks leave out, as the backup of the same
-    /// sources does ([`Self::backup_of`]): the key files' globs and the live
-    /// database's, or `None`, a refusal, where that backup is refused.
+    /// What each dry run's walks leave out: what the backup of the same
+    /// sources leaves out ([`left_out_of`]), or `None`, a refusal, where
+    /// that backup is refused.
     pub(super) fn dry_runs_left_out(&self) -> app::dry_run::LeftOut {
-        let key_files = self.left_out.for_dry_runs();
+        let key_files = self.left_out.clone();
         let database = self.live_database_globs();
         Arc::new(move |sources: &[domain::planning::Source]| {
-            let mut globs = key_files(sources)?;
-            globs.extend(database.iter().cloned());
-            Some(globs)
+            left_out_of(&key_files, &database, sources).ok()
         })
     }
 
