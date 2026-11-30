@@ -3,11 +3,13 @@ Feature: A machine answers its hub's commands
   Back up now does, and cancels a backup it runs. It acts on a command only
   when its hub signed it on this connection, asked it within 15 minutes of
   the hub's time and never sent it before, and the hub starts at most one
-  backup of a plan every 5 minutes and 12 an hour. The machine answers each
-  command with what it did, or why it did nothing, and the hub tells the
-  person who asked; a machine that isn't connected, or doesn't take the
-  command, is sent nothing, and nothing waits to be sent later (technical
-  design §7.2, §10.3; §16, decisions 120 and 176).
+  backup of a plan every 5 minutes and 12 an hour. A machine remembers at
+  most 1,000 of its hub's commands, each for a day, and refuses more until
+  it forgets the oldest. The machine answers each command with what it
+  did, or why it did nothing, and the hub tells the person who asked; a
+  machine that isn't connected, or doesn't take the command, is sent
+  nothing, and nothing waits to be sent later (technical
+  design §7.2, §10.3; §16, decisions 120, 176 and 191).
 
   Background:
     Given an agent paired with a hub
@@ -71,6 +73,17 @@ Feature: A machine answers its hub's commands
     And the hub asks the machine to run the plan "photos"
     Then the machine started 1 backup
     And the machine refused the command with "command-rate-limited", to be asked again 3 minutes from now
+
+  Scenario: A machine that remembers 1,000 of its hub's commands refuses more until it forgets the oldest
+    Given the machine is connected to its hub
+    And the machine remembers 1,000 commands its hub sent an hour ago
+    When the hub asks the machine to run the plan "photos"
+    Then the machine started no backup
+    And the machine refused the command with "command-rate-limited", to be asked again 23 hours from now
+    When 23 hours pass on the machine and its hub
+    And the hub asks the machine to run the plan "photos"
+    Then the machine started 1 backup
+    And the machine answered that it started that backup
 
   Scenario: The hub cancels a backup midway
     Given the machine is connected to its hub
