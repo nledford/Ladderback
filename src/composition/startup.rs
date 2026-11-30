@@ -5,6 +5,7 @@
 use api::{MsgArg, WarningCode};
 use app::conditions::NameWatch;
 use app::daily_copy::KeepDailyCopy;
+use app::data_folder::CopyBeforeBackup;
 use app::event_bus::BroadcastEventBus;
 use app::full_disk_access::{FullDiskAccessCheck, StartNote};
 use app::locations::{ChooseLocation, LocationReport};
@@ -25,6 +26,7 @@ use app::updates::{CheckForUpdates, ReleaseCheckReport, UpdateNotice};
 use async_trait::async_trait;
 use config_adapter::FileConfigStore;
 use domain::RepositoryId;
+use domain::execution::data_folder::DataFolder;
 use domain::execution::locations::LocationOutcome;
 use domain::planning::{NotRecorded, RestoreFolder};
 use domain::updates::Version;
@@ -842,6 +844,14 @@ async fn state_over(
         resolve: Arc::clone(&resolve),
         agent_id,
         left_out: KeyFilesLeftOut::of(data_dir),
+        // Every backup that walks the data folder takes a fresh copy of the
+        // database at its start, and none holds the live one (§16, decision
+        // 192): on every daemon, hub or not.
+        database_copy: Some(Arc::new(CopyBeforeBackup {
+            folder: DataFolder::new(data_dir.to_owned(), std::fs::canonicalize(data_dir).ok()),
+            copies: Arc::<SqliteStore>::clone(&log.store),
+            sources: Arc::new(WithinLimit(engine::RusticSources, SOURCES_LOOK_LIMIT)),
+        })),
         engine: Arc::clone(&engine),
         locations: Some(locations),
         store: Arc::clone(&store),
@@ -952,8 +962,9 @@ async fn state_over(
     }
     // The plan dry run reads outside the backup concurrency limit, one at a
     // time, and gives way to every backup the queue holds (decision 89,
-    // point 13). It leaves out the key files each backup does, and is
-    // refused where the backup is (decision 120), so it predicts the backup.
+    // point 13). It leaves out the key files and the live database each
+    // backup does, and is refused where the backup is (decisions 120 and
+    // 192), so it predicts the backup.
     let queue = Arc::clone(&runner.queue);
     let dry_runs: Arc<dyn http_adapter::DryRuns> = Arc::new(dry_runs::DryRunService::new(
         app::dry_run::PlanDryRuns::new(
@@ -963,7 +974,7 @@ async fn state_over(
             Arc::new(SystemClock),
             Arc::new(move || queue.is_busy()),
             app::dry_run::DryRunLimits::DAEMON,
-            runner.left_out.for_dry_runs(),
+            runner.dry_runs_left_out(),
         ),
         app::dry_run::DryRunAllowlists::new(
             Arc::clone(&config),

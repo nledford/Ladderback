@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use crate::planning::Source;
+use crate::planning::{Source, escape_glob};
 
 /// The database's file in the data folder, as the daemon opens it.
 pub const DATABASE_FILE: &str = "ladderback.db";
@@ -28,15 +28,18 @@ impl DataFolder {
     /// The data folder at `given`, which resolves to `resolved` when it
     /// could be resolved.
     pub fn new(given: PathBuf, resolved: Option<PathBuf>) -> Self {
-        let _ = (given, resolved);
-        todo!()
+        let resolved = resolved.filter(|resolved| *resolved != given);
+        Self {
+            forms: std::iter::once(given).chain(resolved).collect(),
+        }
     }
 
     /// Whether a backup of `source`, as the backup walks it, walks the data
     /// folder: the folder, in one of its forms, is `source` or below it.
     pub fn is_walked_from(&self, source: &Source) -> bool {
-        let _ = source;
-        todo!()
+        self.forms
+            .iter()
+            .any(|folder| folder.starts_with(source.as_str()))
     }
 
     /// The globs that leave the live database (`LEFT_OUT`) out of a
@@ -45,8 +48,16 @@ impl DataFolder {
     /// excludes, and the folder's own characters are escaped. A form that
     /// isn't UTF-8 has none.
     pub fn live_database_globs(&self) -> Vec<String> {
-        let _ = LEFT_OUT;
-        todo!()
+        self.forms
+            .iter()
+            .filter_map(|folder| folder.to_str())
+            .flat_map(|folder| {
+                let folder = escape_glob(folder.trim_end_matches('/'));
+                LEFT_OUT
+                    .iter()
+                    .map(move |name| format!("!{folder}/{DATABASE_FILE}{name}"))
+            })
+            .collect()
     }
 }
 

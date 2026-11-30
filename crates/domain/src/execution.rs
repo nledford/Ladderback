@@ -526,6 +526,11 @@ pub enum WarningKind {
     /// (§16, decision 115): a [`Self::SourceUnreadable`] the grant explains.
     /// `item`, `during` and `detail` are the engine's, as for that kind.
     FullDiskAccessMissing,
+    /// A backup of the data folder couldn't take a fresh copy of the
+    /// database at its start (§16, decision 192), so its snapshot holds the
+    /// last daily copy, if there is one. No `item`; `during` is `copy` and
+    /// `detail` the database's or the operating system's own words.
+    DatabaseCopyNotTaken,
     /// A warning this version doesn't know, for example from a newer worker.
     Other,
 }
@@ -546,6 +551,7 @@ impl WarningKind {
             Self::SecretFileReadable => "secret-file-readable",
             Self::SecretFileWritable => "secret-file-writable",
             Self::FullDiskAccessMissing => "full-disk-access-missing",
+            Self::DatabaseCopyNotTaken => "database-copy-not-taken",
             Self::Other => "unknown",
         }
     }

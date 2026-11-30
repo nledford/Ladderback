@@ -883,6 +883,12 @@ warning-source-unreadable = { -brand-name } could not read this item, so it was 
 warning-full-disk-access-missing = { -brand-name } could not read this item because macOS hasn't given it { -full-disk-access }, so it was left out of the snapshot. Turn on { -full-disk-access } for { -brand-name } in System Settings, under Privacy & Security; the start page shows how.
     .with-detail = { -brand-name } could not read this item because macOS hasn't given it { -full-disk-access } ({ $detail }), so it was left out of the snapshot. Turn on { -full-disk-access } for { -brand-name } in System Settings, under Privacy & Security; the start page shows how.
 
+# A backup whose sources hold Ladderback's data folder could not copy the database at its start, so the snapshot holds the last daily copy instead.
+# `ladderback.db.daily` is the copy's file name, typed as it is: keep it a string literal.
+# $detail (text): the database's or the operating system's message about why the copy failed. It is shown as it came.
+warning-database-copy-not-taken = { -brand-name } could not copy its database at the start of this backup, so the snapshot holds the last daily copy of it, { "ladderback.db.daily" }, if there is one. Check that the data folder has free space and that the user { -brand-name } runs as can write to it; the next backup copies the database again.
+    .with-detail = { -brand-name } could not copy its database at the start of this backup ({ $detail }), so the snapshot holds the last daily copy of it, { "ladderback.db.daily" }, if there is one. Check that the data folder has free space and that the user { -brand-name } runs as can write to it; the next backup copies the database again.
+
 # On Linux, the Repositories page notes that the keyring service (the Secret Service) runs now, but that the session bus has no activation file for it, so nothing can start it when a program asks for it.
 # `org.freedesktop.secrets.service` is the activation file's name, typed as it is: keep it a string literal.
 warning-keyring-not-activatable = Your keyring service is running, but nothing can start it when a program asks for it, so a backup that starts as you log in, before the desktop starts the keyring, may wait for it and then fail. Repair the keyring's D-Bus activation file, { "org.freedesktop.secrets.service" }, or keep { -repository } passwords in a file or a systemd credential instead.

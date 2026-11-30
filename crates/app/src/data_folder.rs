@@ -8,11 +8,11 @@
 
 use std::sync::Arc;
 
-use domain::execution::Warning;
 use domain::execution::data_folder::DataFolder;
+use domain::execution::{Warning, WarningKind};
 use domain::planning::Source;
 
-use crate::ports::{DailyCopy, NormalizeSources};
+use crate::ports::{DailyCopy, DailyCopyError, NormalizeSources};
 
 /// What every backup checks at its start: whether it walks the data
 /// folder, and so takes a fresh copy of the database.
@@ -33,8 +33,24 @@ impl CopyBeforeBackup {
     /// copy in place whose folder couldn't be synced counts as taken: the
     /// snapshot holds it all the same.
     pub async fn before_backup(&self, sources: &[Source]) -> Option<Warning> {
-        let _ = sources;
-        todo!()
+        let walked = self.sources.walked(sources).await;
+        if !walked
+            .iter()
+            .any(|source| self.folder.is_walked_from(source))
+        {
+            return None;
+        }
+        match self.copies.take().await {
+            Ok(()) | Err(DailyCopyError::Unsynced { .. }) => None,
+            Err(DailyCopyError::Unavailable { detail } | DailyCopyError::Failed { detail }) => {
+                Some(Warning {
+                    kind: WarningKind::DatabaseCopyNotTaken,
+                    item: None,
+                    during: "copy".to_owned(),
+                    detail,
+                })
+            }
+        }
     }
 }
 

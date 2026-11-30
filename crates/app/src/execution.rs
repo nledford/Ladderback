@@ -10,7 +10,7 @@ use domain::execution::{
     FailureReason, HookEnd, HookLevel, HookPlace, Operation, OperationKind, OperationStatus,
     Target, Trigger, Warning, WarningKind,
 };
-use domain::planning::{HookEntry, OnFailure};
+use domain::planning::{HookEntry, OnFailure, Source};
 use domain::{OperationId, RepositoryId, SignedDuration, SnapshotId};
 use futures::future::{BoxFuture, Fuse, FusedFuture};
 use futures::{FutureExt, StreamExt, select_biased};
@@ -208,9 +208,9 @@ impl RunOperation {
     /// engine is asked, so its snapshot holds the database as it stood then
     /// (§16, decision 192). A copy that can't be taken is a warning on the
     /// operation, and the backup goes on with the last daily copy.
-    pub fn with_database_copy(self, copy: Arc<CopyBeforeBackup>) -> Self {
-        let _ = (self.database_copy, copy);
-        todo!()
+    pub fn with_database_copy(mut self, copy: Arc<CopyBeforeBackup>) -> Self {
+        self.database_copy = Some(copy);
+        self
     }
 
     /// Names each backup among `running` from before its engine is asked
@@ -480,6 +480,18 @@ impl RunOperation {
             (Some(check), Job::Backup(_)) => Some(check.check().await),
             _ => None,
         };
+        // Taken last before the engine is asked, so the snapshot holds the
+        // database as it stood at the backup's start (decision 192).
+        if let (Some(copy), Job::Backup(backup)) = (&self.database_copy, &job) {
+            let sources: Vec<Source> = backup
+                .sources
+                .iter()
+                .filter_map(|source| Source::parse(source).ok())
+                .collect();
+            if let Some(warning) = copy.before_backup(&sources).await {
+                let _ = run.operation.attach_warning(warning);
+            }
+        }
         // Named from before the engine is asked until the run ends, so a
         // heartbeat meanwhile holds other machines' prunes of the
         // repository (decision 166).

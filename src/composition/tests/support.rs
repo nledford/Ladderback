@@ -199,6 +199,7 @@ pub(super) async fn runner_at_a_gate() -> (
         leases: None,
         running: Arc::default(),
         left_out: KeyFilesLeftOut::default(),
+        database_copy: None,
         writes: Arc::default(),
     };
     (runner, entered, open_gate, scratch)
