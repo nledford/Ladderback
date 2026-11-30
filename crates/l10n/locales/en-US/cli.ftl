@@ -577,15 +577,15 @@ cli-mcp-call-line-too-long = line { $line } of the script is longer than { $limi
 # `--hub` and `--listen` are typed as they are: keep them string literals.
 cli-pairing-token-make-daemon-running = the daemon is running on the data folder { $path }, and this terminal makes a pairing token only while it is stopped. Make one in the web UI's Settings, on the Machines tab, or stop the daemon, run this command again, then start the daemon again as you started it before: through its service, or with { "--hub" } and the same options, such as { "--listen" }.
 
-# `ladderback pairing-token --list` while the daemon holds the data folder. The hub's web UI doesn't list the unused tokens yet.
+# `ladderback pairing-token --list` while the daemon holds the data folder. "Machines" is the name of the hub's Settings tab that lists them while the daemon runs.
 # $path (text): the data folder. It is shown as it is.
 # `--hub` and `--listen` are typed as they are: keep them string literals.
-cli-pairing-token-list-daemon-running = the daemon is running on the data folder { $path }, and this terminal lists the unused pairing tokens only while it is stopped. Stop it, run this command again, then start the daemon again as you started it before: through its service, or with { "--hub" } and the same options, such as { "--listen" }.
+cli-pairing-token-list-daemon-running = the daemon is running on the data folder { $path }, and this terminal lists the unused pairing tokens only while it is stopped. See them in the web UI's Settings, on the Machines tab, or stop the daemon, run this command again, then start the daemon again as you started it before: through its service, or with { "--hub" } and the same options, such as { "--listen" }.
 
-# `ladderback pairing-token --revoke` while the daemon holds the data folder: the token stays usable until it is revoked or lapses. The hub's web UI doesn't revoke an unused token yet.
+# `ladderback pairing-token --revoke` while the daemon holds the data folder: the token stays usable until it is revoked or lapses. "Machines" is the name of the hub's Settings tab that revokes one while the daemon runs.
 # $path (text): the data folder. It is shown as it is.
 # `--hub` and `--listen` are typed as they are: keep them string literals.
-cli-pairing-token-revoke-daemon-running = the daemon is running on the data folder { $path }, and this terminal revokes a pairing token only while it is stopped, so the token can still pair a { -machine }. Stop it, run this command again, then start the daemon again as you started it before: through its service, or with { "--hub" } and the same options, such as { "--listen" }.
+cli-pairing-token-revoke-daemon-running = the daemon is running on the data folder { $path }, and this terminal revokes a pairing token only while it is stopped, so the token can still pair a { -machine }. Revoke it in the web UI's Settings, on the Machines tab, or stop the daemon, run this command again, then start the daemon again as you started it before: through its service, or with { "--hub" } and the same options, such as { "--listen" }.
 
 # `ladderback pairing-token --pending` while the daemon holds the data folder. "Machines" is the name of the hub's Settings tab that lists them while the daemon runs.
 # $path (text): the data folder. It is shown as it is.

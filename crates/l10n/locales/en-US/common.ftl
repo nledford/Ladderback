@@ -714,10 +714,10 @@ error-generation-lower = The { -hub } offered an older state than this machine h
 # than the other can use.
 error-protocol-out-of-date = The { -hub } is on an older release than this machine can use, or a newer one. This machine keeps backing up. Update whichever side is older.
 
-# A pairing token, an approval or a removal was asked for on the hub's page
-# from another computer while sign-in is off, so there is no password to
-# confirm it with.
-error-pairing-needs-sign-in = Pairing, approving or removing a { -machine } from another computer needs sign-in to be on, so the { -hub } did nothing. Set an admin password under Settings, start { -brand-name } again, then sign in and try again.
+# A pairing token, an approval, a removal, or the revoke or cancel of a
+# pairing token was asked for on the hub's page from another computer while
+# sign-in is off, so there is no password to confirm it with.
+error-pairing-needs-sign-in = Pairing, approving or removing a { -machine }, or revoking a pairing token, from another computer needs sign-in to be on, so the { -hub } did nothing. Set an admin password under Settings, start { -brand-name } again, then sign in and try again.
 
 # The address for a pairing token isn't one a machine can use.
 error-hub-address-invalid = That address isn't one a { -machine } can use. Type it as { "https://" }, then the host name and the port, such as { "https://hub.example:9443" }.

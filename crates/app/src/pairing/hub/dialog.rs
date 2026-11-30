@@ -238,7 +238,9 @@ impl HubPairing {
     /// were read (decision 193). Listing changes nothing and shows no
     /// token's text: like the agents listed, it needs a session alone.
     pub async fn unused_tokens_listed(&self) -> Result<UnusedTokens, HubPairingError> {
-        todo!("list the unused tokens for the page")
+        let at = self.clock.now();
+        let tokens = self.registry.unused_tokens(at).await?;
+        Ok(UnusedTokens { tokens, at })
     }
 
     /// Revokes the unused token `id`, as the page asks, and answers whether
@@ -250,8 +252,10 @@ impl HubPairing {
         id: TokenId,
         beyond_loopback: bool,
     ) -> Result<bool, TokenAskRefused> {
-        let _ = (id, beyond_loopback);
-        todo!("revoke a token for the page")
+        if needs_sign_in(self.access.is_some(), beyond_loopback) {
+            return Err(TokenAskRefused::NeedsSignIn);
+        }
+        Ok(self.revoke_token(id).await?)
     }
 
     /// [`HubPairing::agents`], with the time they were read.
