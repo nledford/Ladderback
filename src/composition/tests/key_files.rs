@@ -167,6 +167,7 @@ async fn a_backup_and_its_dry_run_leave_out_the_live_database() {
         folder,
         copies: Arc::new(app::fakes::InMemoryDailyCopy::new(Arc::new(SystemClock))),
         sources: Arc::new(app::fakes::FakeSources),
+        reports: Arc::new(|_| {}),
     }));
     let expected: Vec<String> = keys.into_iter().chain(database).collect();
     let config = runner.config.load().await.expect("the configuration");

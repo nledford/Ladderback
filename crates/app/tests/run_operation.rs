@@ -2058,6 +2058,7 @@ async fn a_backup_canceled_while_it_copies_the_database_ends_canceled() {
             began: Mutex::new(Some(began)),
         }),
         sources: Arc::new(FakeSources),
+        reports: Arc::new(|_| {}),
     });
     let engine = Arc::new(Live::new());
     let use_case = RunOperation::new(engine.clone(), Arc::new(FakeClock::new(t(0))), log())

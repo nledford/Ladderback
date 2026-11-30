@@ -23,6 +23,10 @@ pub struct CopyBeforeBackup {
     pub copies: Arc<dyn DailyCopy>,
     /// Resolves each source as the backup walks it.
     pub sources: Arc<dyn NormalizeSources>,
+    /// Where it says that a copy in place may not survive a power loss,
+    /// for the daemon's log, as the daily copy's loop says it (§16,
+    /// decision 174, point 6).
+    pub reports: Arc<dyn Fn(DailyCopyError) + Send + Sync>,
 }
 
 impl CopyBeforeBackup {

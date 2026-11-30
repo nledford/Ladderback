@@ -851,6 +851,7 @@ async fn state_over(
             folder: DataFolder::new(data_dir.to_owned(), std::fs::canonicalize(data_dir).ok()),
             copies: Arc::<SqliteStore>::clone(&log.store),
             sources: Arc::new(WithinLimit(engine::RusticSources, SOURCES_LOOK_LIMIT)),
+            reports: Arc::new(log_daily_copy),
         })),
         engine: Arc::clone(&engine),
         locations: Some(locations),

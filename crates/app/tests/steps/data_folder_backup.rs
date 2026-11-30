@@ -64,6 +64,7 @@ async fn backs_up(agent: &mut Agent, plan: String) {
         folder: DataFolder::new(folder, None),
         copies: copies.clone(),
         sources: Arc::new(FakeSources),
+        reports: Arc::new(|_| {}),
     });
     let engine = Arc::new(Noting {
         copies,
