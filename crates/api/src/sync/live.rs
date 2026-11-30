@@ -8,11 +8,30 @@ use super::{UnreadableFrame, written};
 
 /// The payload of the agent's `PlansSnapshot`: its plans in its
 /// configuration's order, at most `domain::fleet::MAX_PLANS_REPORTED` and
-/// as many as fit one frame, and how many more it has.
+/// as many as fit one frame, and how many more it has; and its
+/// repositories whose scheduled runs of one kind were skipped in a row
+/// (`skipped`, decision 184), at most `domain::fleet::MAX_SKIPS_REPORTED`,
+/// left out when there are none, so the snapshot reads as a release
+/// before it wrote it. A hub before it reads past `skipped`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlansPayload {
     pub plans: Vec<PlanPayload>,
     pub left_out: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<SkippedPayload>,
+}
+
+/// A repository whose scheduled runs of one kind were skipped in a row:
+/// its alias, the kind (`check`, `prune`), why the newest of them was
+/// skipped (`held-by-backups`, `run-going`, `on-battery`), and when, in
+/// seconds since the Unix epoch. Keys are short so the skips take little
+/// of the frame.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkippedPayload {
+    pub repo: String,
+    pub kind: String,
+    pub reason: String,
+    pub at: u64,
 }
 
 /// One plan of a `PlansSnapshot`: its ID, its last run, when its last

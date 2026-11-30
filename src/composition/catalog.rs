@@ -78,6 +78,7 @@ impl Catalog for ConfigCatalog {
         let read = ReadStatus::new(
             Arc::clone(&self.config),
             Arc::clone(&self.operations),
+            Arc::clone(&self.schedules),
             Arc::new(SystemClock),
             domain::TimeZone::system(),
         );
@@ -136,6 +137,7 @@ impl Catalog for ConfigCatalog {
                 })
                 .collect(),
             full_disk_access,
+            maintained: status.maintained.iter().map(maintained_dto).collect(),
         })
     }
 
@@ -882,5 +884,42 @@ fn maintenance_requested(
         domain::planning::Maintenance::Local => api::RepositoryMaintenanceDto::Local,
         domain::planning::Maintenance::Hub => api::RepositoryMaintenanceDto::Hub,
         domain::planning::Maintenance::None => api::RepositoryMaintenanceDto::None,
+    }
+}
+
+/// A repository maintained here, on the wire (decision 184, points 6 and 7):
+/// its last check, what it read as its summary keeps it, and its kinds of
+/// scheduled runs skipped three times in a row.
+fn maintained_dto(maintained: &app::status::MaintainedRepository) -> api::MaintainedRepositoryDto {
+    use domain::execution::skipped::SkipReason;
+    use domain::planning::ScheduledMaintenance;
+    api::MaintainedRepositoryDto {
+        repository: maintained.repository.as_str().to_owned(),
+        last_check: maintained
+            .last_check
+            .as_ref()
+            .map(|check| api::LastCheckDto {
+                operation: check.operation.as_uuid().hyphenated().to_string(),
+                finished_at: check.finished_at.to_string(),
+                read: String::from(check.read),
+                errors: check.errors,
+                warnings: check.warnings,
+            }),
+        skipped_in_a_row: maintained
+            .skipped_in_a_row
+            .iter()
+            .map(|row| api::SkippedInARowDto {
+                kind: match row.kind {
+                    ScheduledMaintenance::Check => api::ScheduledMaintenanceDto::Check,
+                    ScheduledMaintenance::Prune => api::ScheduledMaintenanceDto::Prune,
+                },
+                reason: match row.reason {
+                    SkipReason::HeldByBackups => api::SkipReasonDto::HeldByBackups,
+                    SkipReason::RunGoing => api::SkipReasonDto::RunGoing,
+                    SkipReason::OnBattery => api::SkipReasonDto::OnBattery,
+                },
+                skipped_at: row.skipped_at.to_string(),
+            })
+            .collect(),
     }
 }

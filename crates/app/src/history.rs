@@ -31,7 +31,14 @@ impl ListOperations {
         limit: Option<usize>,
     ) -> Result<HistoryPage, StoreError> {
         let limit = limit.map_or(PageSize::DEFAULT, PageSize::new);
-        self.store.list(&HistoryQuery { plan, after, limit }).await
+        self.store
+            .list(&HistoryQuery {
+                plan,
+                runs: None,
+                after,
+                limit,
+            })
+            .await
     }
 }
 

@@ -926,7 +926,75 @@ fn a_plan_reads_with_its_last_run_its_last_success_and_its_next_run() {
                 },
             ],
             left_out: 2,
+            skipped_in_a_row: Vec::new(),
         }
+    );
+}
+
+/// A machine's repositories whose scheduled runs were skipped in a row
+/// read with its plans, in its order: each alias, its kind and the reason
+/// the newest was skipped, and when (decision 184, point 6).
+#[test]
+fn a_machines_runs_skipped_in_a_row_read_with_its_plans() {
+    use domain::execution::skipped::SkipReason;
+    use domain::fleet::ReportedSkips;
+    use domain::planning::ScheduledMaintenance;
+
+    let skips = |alias: &str, kind, reason, second| ReportedSkips {
+        repository: domain::RepositoryAlias::parse(alias).unwrap(),
+        kind,
+        reason,
+        skipped_at: EpochSeconds::from_seconds(second),
+    };
+    let report = PlansReport::of(Vec::new()).with_skipped(vec![
+        skips(
+            "nas",
+            ScheduledMaintenance::Check,
+            SkipReason::OnBattery,
+            1_800_000_000,
+        ),
+        skips(
+            "nas",
+            ScheduledMaintenance::Prune,
+            SkipReason::HeldByBackups,
+            1_800_000_060,
+        ),
+        skips(
+            "usb",
+            ScheduledMaintenance::Prune,
+            SkipReason::RunGoing,
+            1_800_000_120,
+        ),
+    ]);
+    let time = |second| Timestamp::from_second(second).unwrap().to_string();
+    let told = |alias: &str, kind, reason, second| api::MachineSkippedInARowDto {
+        repository: alias.to_owned(),
+        kind,
+        reason,
+        skipped_at: time(second),
+    };
+    assert_eq!(
+        plans_dto(&report).skipped_in_a_row,
+        [
+            told(
+                "nas",
+                api::ScheduledMaintenanceDto::Check,
+                api::SkipReasonDto::OnBattery,
+                1_800_000_000
+            ),
+            told(
+                "nas",
+                api::ScheduledMaintenanceDto::Prune,
+                api::SkipReasonDto::HeldByBackups,
+                1_800_000_060
+            ),
+            told(
+                "usb",
+                api::ScheduledMaintenanceDto::Prune,
+                api::SkipReasonDto::RunGoing,
+                1_800_000_120
+            ),
+        ]
     );
 }
 

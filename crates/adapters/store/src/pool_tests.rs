@@ -126,6 +126,41 @@ async fn finding_a_plans_unfinished_backup_reads_the_plans_index() {
     );
 }
 
+/// Listing one repository's runs of one kind, a first page or a later one,
+/// walks that repository's rows of that kind through `ops_by_repository`,
+/// newest first: no scan of the whole log and no sort, so a repository
+/// never checked costs the status summary one probe (decision 184, point
+/// 7).
+#[tokio::test]
+async fn listing_a_repositorys_runs_reads_the_repositorys_index() {
+    let (_dir, store) = scratch_store().await;
+
+    for statement in [
+        super::sql::LIST_RUNS_FIRST_PAGE,
+        super::sql::LIST_RUNS_AFTER,
+    ] {
+        // The statement and a fixed prefix: nothing from outside the crate.
+        let explain = format!("EXPLAIN QUERY PLAN {statement}");
+        let plan: Vec<String> = sqlx::query(sqlx::AssertSqlSafe(explain))
+            .fetch_all(&store.pool)
+            .await
+            .expect("the statement's plan")
+            .iter()
+            .map(|step| step.get::<String, _>("detail"))
+            .collect();
+
+        assert!(
+            plan.iter()
+                .any(|step| step.contains("USING INDEX ops_by_repository")),
+            "{plan:?}"
+        );
+        assert!(
+            !plan.iter().any(|step| step.contains("TEMP B-TREE")),
+            "{plan:?}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn deleting_an_operation_deletes_its_warnings_and_only_its_own() {
     let (_dir, store) = scratch_store().await;

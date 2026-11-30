@@ -77,6 +77,7 @@ async fn a_plans_history_pages_through_the_other_plans_operations() {
         loop {
             let query = HistoryQuery {
                 plan: Some(plan(slug)),
+                runs: None,
                 after,
                 limit: PageSize::new(7),
             };

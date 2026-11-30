@@ -216,20 +216,22 @@ async fn a_failure_is_kept_with_its_code_and_only_a_failure() {
     assert!(refused.is_err(), "a success with a code: {refused:?}");
 }
 
-/// The hub forgets a removed machine's latest plans, progress and
-/// ownership reports with it, its current state (decision 165), and keeps
-/// its operation reports, their tally and its watermarks, its history
-/// (decision 154), and the lease it holds until that expires (I1).
+/// The hub forgets a removed machine's latest plans, the runs skipped in a
+/// row they tell, progress and ownership reports with it, its current
+/// state (decision 165), and keeps its operation reports, their tally and
+/// its watermarks, its history (decision 154), and the lease it holds
+/// until that expires (I1).
 #[tokio::test]
 async fn removing_a_machine_forgets_its_current_state_and_keeps_its_history_and_lease() {
     use app::ports::{AgentRegistry as _, OwnershipRegistry as _, ReportInbox as _};
+    use domain::execution::skipped::SkipReason;
     use domain::fleet::{
         AgentReport, EpochSeconds, Happening, OutboxEpoch, PlansReport, PublicKey, ReportSeq,
-        ReportedPlan, ReportedProgress, WireName,
+        ReportedPlan, ReportedProgress, ReportedSkips, WireName,
     };
     use domain::maintenance::{ClaimOutcome, RepositoryReport, RepositoryReports, StartWindow};
-    use domain::planning::Maintenance;
-    use domain::{AgentId, Uuid};
+    use domain::planning::{Maintenance, ScheduledMaintenance};
+    use domain::{AgentId, RepositoryAlias, Uuid};
 
     let scratch = Scratch::new();
     let store = scratch.open().await;
@@ -249,7 +251,13 @@ async fn removing_a_machine_forgets_its_current_state_and_keeps_its_history_and_
             }],
             0,
         )
-        .expect("a snapshot of plans");
+        .expect("a snapshot of plans")
+        .with_skipped(vec![ReportedSkips {
+            repository: RepositoryAlias::parse("demo").expect("an alias"),
+            kind: ScheduledMaintenance::Prune,
+            reason: SkipReason::HeldByBackups,
+            skipped_at: EpochSeconds::from_seconds(1_800_000_000),
+        }]);
         store
             .keep_plans(machine, &plans)
             .await
@@ -345,6 +353,7 @@ async fn removing_a_machine_forgets_its_current_state_and_keeps_its_history_and_
     for (table, held) in [
         ("sync_plans", 0),
         ("sync_plan_snapshots", 0),
+        ("sync_skipped_maintenance", 0),
         ("sync_progress", 0),
         ("ownership_reports", 0),
         ("sync_reports", 1),
@@ -378,6 +387,9 @@ async fn machine_rows(raw: &mut SqliteConnection, table: &str, machine: domain::
     let sql = match table {
         "sync_plans" => "SELECT COUNT(*) FROM sync_plans WHERE machine_id = ?",
         "sync_plan_snapshots" => "SELECT COUNT(*) FROM sync_plan_snapshots WHERE machine_id = ?",
+        "sync_skipped_maintenance" => {
+            "SELECT COUNT(*) FROM sync_skipped_maintenance WHERE machine_id = ?"
+        }
         "sync_progress" => "SELECT COUNT(*) FROM sync_progress WHERE machine_id = ?",
         "ownership_reports" => "SELECT COUNT(*) FROM ownership_reports WHERE machine_id = ?",
         "sync_reports" => "SELECT COUNT(*) FROM sync_reports WHERE machine_id = ?",

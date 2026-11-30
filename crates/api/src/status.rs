@@ -71,7 +71,9 @@ pub enum MachineStandingDto {
 /// plan, in the order the configuration writes them; the operations queued
 /// or running among the newest 200, newest first; the repositories
 /// that couldn't be read at their last attempt, in the order of their
-/// aliases; and what the Full Disk Access probe found. Plans and
+/// aliases; what the Full Disk Access probe found; and each repository
+/// maintained here, in the order of their aliases, with its last check and
+/// its scheduled runs skipped three times in a row. Plans and
 /// repositories are named by their IDs and aliases, never by an address or
 /// anything else a secret could be in (I4).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +85,9 @@ pub struct StatusDto {
     pub running: Vec<OperationSummaryDto>,
     pub unreadable_repositories: Vec<UnreadableRepositoryDto>,
     pub full_disk_access: FullDiskAccessStateDto,
+    /// Left out by a daemon before decision 184's slice 3, read as none.
+    #[serde(default)]
+    pub maintained: Vec<MaintainedRepositoryDto>,
 }
 
 /// One plan in the status summary: the plans list's entry, its last
@@ -120,6 +125,71 @@ pub struct LastSuccessDto {
 pub struct UnreadableRepositoryDto {
     pub repository: String,
     pub operation: OperationSummaryDto,
+}
+
+/// A repository whose entry asks this agent to maintain it, by its alias
+/// (decision 184, points 6 and 7): its last check that ran to the end,
+/// left out when the log holds none, and each kind of its scheduled runs
+/// skipped three times in a row with no run of that kind between them,
+/// the check before the prune, left out when there is none. Each of those
+/// makes the repository need attention.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub struct MaintainedRepositoryDto {
+    pub repository: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_check: Option<LastCheckDto>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_in_a_row: Vec<SkippedInARowDto>,
+}
+
+/// A repository's last check that ran to the end: its operation's ID, when
+/// it finished, what it read beyond the structure as it was asked to
+/// (`structure`, `all`, or the share asked for, `5%`, which may be more
+/// than it read; decision 184), and how many errors and warnings it found.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub struct LastCheckDto {
+    pub operation: String,
+    pub finished_at: String,
+    pub read: String,
+    pub errors: u64,
+    pub warnings: u64,
+}
+
+/// A kind of a repository's scheduled runs skipped three times or more in a
+/// row: which kind, why the newest of them was skipped, and when.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub struct SkippedInARowDto {
+    pub kind: ScheduledMaintenanceDto,
+    pub reason: SkipReasonDto,
+    pub skipped_at: String,
+}
+
+/// A kind of scheduled maintenance run (decision 184).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum ScheduledMaintenanceDto {
+    Check,
+    Prune,
+}
+
+/// Why a scheduled run was skipped (decision 184, point 6): the hub or
+/// this machine's backups held it, another maintenance run of the
+/// repository went on, or its schedule asks for AC power and the machine
+/// ran on battery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum SkipReasonDto {
+    HeldByBackups,
+    RunGoing,
+    OnBattery,
 }
 
 /// The build a program came from (§3.1, decision 90): its version, the

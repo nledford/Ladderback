@@ -28,11 +28,13 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::access::SessionTag;
 use domain::access::step_up::StepUpConfirmation;
+use domain::execution::skipped::SkipReason;
 use domain::fleet::{
     AgentRecord, AgentStatus, ApprovalRefused, Fingerprint, HubAddress, HubCommand, HubRoute,
     HubScheme, ListedAgent, PlansReport, PublicKey, RemovalRefused, ReportedOutcome, RouteRefused,
     TokenId, TokenTls,
 };
+use domain::planning::ScheduledMaintenance;
 use domain::{AgentId, OperationId, PlanId, SignedDuration, Timestamp, Uuid};
 
 use crate::AppState;
@@ -302,7 +304,8 @@ fn machine_dto(machine: &Machine) -> api::HubMachineDto {
     }
 }
 
-/// A machine's plans as the dashboard shows them.
+/// A machine's plans as the dashboard shows them, with its repositories'
+/// scheduled runs skipped in a row (decision 184, point 6).
 fn plans_dto(plans: &PlansReport) -> api::MachinePlansDto {
     api::MachinePlansDto {
         plans: plans
@@ -321,6 +324,25 @@ fn plans_dto(plans: &PlansReport) -> api::MachinePlansDto {
             })
             .collect(),
         left_out: plans.left_out(),
+        skipped_in_a_row: plans
+            .skipped()
+            .iter()
+            .filter_map(|skips| {
+                Some(api::MachineSkippedInARowDto {
+                    repository: skips.repository.as_str().to_owned(),
+                    kind: match skips.kind {
+                        ScheduledMaintenance::Check => api::ScheduledMaintenanceDto::Check,
+                        ScheduledMaintenance::Prune => api::ScheduledMaintenanceDto::Prune,
+                    },
+                    reason: match skips.reason {
+                        SkipReason::HeldByBackups => api::SkipReasonDto::HeldByBackups,
+                        SkipReason::RunGoing => api::SkipReasonDto::RunGoing,
+                        SkipReason::OnBattery => api::SkipReasonDto::OnBattery,
+                    },
+                    skipped_at: time_of(skips.skipped_at)?,
+                })
+            })
+            .collect(),
     }
 }
 

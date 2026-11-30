@@ -82,7 +82,8 @@ pub struct ReleaseCheck {
 ///   each was skipped; [`skipped_runs`](Self::skipped_runs) returns those
 ///   of one scheduled thing, the newest first, apart from every other's: a
 ///   plan's from a repository's of the same name, a check's from a prune's
-///   of the same repository.
+///   of the same repository. [`unplan_maintenance`](Self::unplan_maintenance)
+///   forgets the repository's skipped runs of that kind too, and only those.
 /// - What is kept outlives the handle: a store opened again on the same
 ///   place returns it.
 #[async_trait]
@@ -121,8 +122,10 @@ pub trait ScheduleStore: Send + Sync {
     /// any kept before.
     async fn plan_maintenance(&self, run: &PlannedMaintenance) -> Result<(), StoreError>;
 
-    /// Forgets `repository`'s planned run of `kind`: its schedule is gone,
-    /// or the repository isn't maintained here. One with none is no error.
+    /// Forgets `repository`'s planned run of `kind`, and its skipped runs of
+    /// `kind`: its schedule is gone, or the repository isn't maintained
+    /// here, and a schedule planned again later starts with no skip. One
+    /// with none is no error.
     async fn unplan_maintenance(
         &self,
         repository: &RepositoryAlias,

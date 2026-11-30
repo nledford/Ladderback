@@ -367,7 +367,7 @@ exclude_re = [
     # a recovery does. Named by
     # line, so a moved line brings the mutant back to judge (`.` stands for
     # the lifetime's quote, which a literal string can't hold).
-    'crates/app/src/ports/operation_store\.rs:189:9: replace <impl std::fmt::Debug for Owing<._>>::fmt -> std::fmt::Result with Ok\(Default::default\(\)\)$',
+    'crates/app/src/ports/operation_store\.rs:192:9: replace <impl std::fmt::Debug for Owing<._>>::fmt -> std::fmt::Result with Ok\(Default::default\(\)\)$',
     # `decoded`'s scratch buffer is `SIGNATURE_BYTES + 3` bytes; the mutant's
     # `SIGNATURE_BYTES * 3` is only larger. The text's length is checked
     # before it is decoded, so every decode fits either buffer and gives the

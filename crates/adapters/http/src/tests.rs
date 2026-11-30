@@ -353,6 +353,7 @@ impl Catalog for DemoCatalog {
             running: Vec::new(),
             unreadable_repositories: Vec::new(),
             full_disk_access,
+            maintained: Vec::new(),
         })
     }
 
