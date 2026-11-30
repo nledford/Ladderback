@@ -1,16 +1,19 @@
 //! The decisions behind the Plans page (§4.4, decision 96): what each field of
-//! the plan form shows of a plan, the plan a form sends, which field a refusal
-//! is about and the words the form has for it, whether a saved plan still
-//! waits for the scheduler to plan its next run, and the words of each button
-//! and dialog. Host-tested here; the DOM glue that holds the signals and sends
-//! the requests is `plans_page.rs`.
+//! the plan form shows of a plan, the plan a form sends, which required
+//! fields a form leaves empty, which field a refusal is about and the words
+//! the form has for it, whether a saved plan still waits for the scheduler
+//! to plan its next run, and the words of each button and dialog. Host-tested
+//! here; the DOM glue that holds the signals and sends the requests is
+//! `plans_page.rs`.
 //!
 //! The form edits the plan's table as the daemon sent it, in the
 //! configuration file's keys: a field left as it was shown leaves its setting
 //! as it came, so what the form has no field for (a host, a schedule's time
-//! zone, a hook written as a table) is sent back untouched. The daemon reads
-//! what is sent as it reads the file, so every refusal is its own, at the
-//! setting it names: the form parses nothing.
+//! zone, a hook written as a table) is sent back untouched. The form checks
+//! only that each required field holds something, naming every empty one at
+//! once (#1797); the daemon reads what is sent as it reads the file, so every
+//! other refusal is its own, at the setting it names: the form parses
+//! nothing.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -210,10 +213,21 @@ impl Field {
         }
     }
 
-    /// Whether a plan is refused without it (the catalog's `missing`): its
-    /// name, its repository and its sources, each field marked required.
+    /// What the form says of the field left empty, for a field a plan is
+    /// refused without (the catalog's `missing`): its name, its repository
+    /// and its sources. `None` for any other field.
+    fn missing(self) -> Option<MessageId> {
+        match self {
+            Self::Name => Some(msg::UI_PLAN_NAME_MISSING),
+            Self::Repository => Some(msg::UI_PLAN_REPOSITORY_MISSING),
+            Self::Sources => Some(msg::UI_PLAN_SOURCES_MISSING),
+            _ => None,
+        }
+    }
+
+    /// Whether a plan is refused without it, each such field marked required.
     pub(crate) fn required(self) -> bool {
-        matches!(self, Self::Name | Self::Repository | Self::Sources)
+        self.missing().is_some()
     }
 
     /// What the field takes.
@@ -535,12 +549,11 @@ pub(crate) fn own_words(code: ErrorCode, args: &[(String, MsgArg)]) -> Option<Me
     let malformed = matches!(problem, "invalid" | "wrong-type");
     match (field, problem) {
         (Field::Cron, _) if malformed => Some(msg::UI_PLAN_CRON_INVALID),
-        (Field::Name, "missing") => Some(msg::UI_PLAN_NAME_MISSING),
+        (field, "missing") => field.missing(),
         (Field::Name, "taken") => Some(msg::UI_PLAN_NAME_TAKEN),
         (Field::Name, _) if malformed => Some(msg::UI_PLAN_NAME_INVALID),
-        (Field::Repository, "missing") => Some(msg::UI_PLAN_REPOSITORY_MISSING),
         (Field::Repository, "unknown-repository") => Some(msg::UI_PLAN_REPOSITORY_UNKNOWN),
-        (Field::Sources, "missing" | "no-sources") => Some(msg::UI_PLAN_SOURCES_MISSING),
+        (Field::Sources, "no-sources") => Some(msg::UI_PLAN_SOURCES_MISSING),
         (field, _) if malformed && field.kind() == Kind::Count => Some(msg::UI_PLAN_COUNT_INVALID),
         _ => None,
     }
@@ -555,7 +568,17 @@ pub(crate) fn problems_of(
     form: &PlanForm,
     say: impl Fn(MessageId) -> String,
 ) -> Option<Vec<SummaryItem>> {
-    todo!("{form:?} {}", say(msg::UI_PLAN_NAME_MISSING))
+    let items: Vec<_> = Field::ALL
+        .into_iter()
+        .filter(|field| form.text(*field).trim().is_empty())
+        .filter_map(|field| {
+            Some(SummaryItem {
+                field: Some(field.id()),
+                sentence: Sentence::new(&say(field.missing()?), None),
+            })
+        })
+        .collect();
+    (!items.is_empty()).then_some(items)
 }
 
 /// What the summary says of a refusal of a save: the form's own words when
