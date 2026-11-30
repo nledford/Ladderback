@@ -11,6 +11,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 
+import { git as gitIn, gitEnv } from "./git-env.ts";
+
 const script = join(import.meta.dirname, "estimate-mutant-shards.sh");
 
 const justfile = (packages: string) => `root := justfile_directory()
@@ -44,9 +46,7 @@ const lines = (count: number) => "let x = 1;\n".repeat(count);
 function repo(setup: Files = {}) {
   const dir = mkdtempSync(join(tmpdir(), "estimate-shards-"));
   const git = (...args: string[]) => {
-    const result = spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
-      encoding: "utf8",
-    });
+    const result = gitIn(dir, ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args]);
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.trim();
   };
@@ -91,6 +91,7 @@ function repo(setup: Files = {}) {
       git("add", "-A");
       git("commit", "-q", "-m", "change");
       const result = spawnSync("bash", [join(dir, "scripts", "estimate-mutant-shards.sh"), "main", "HEAD", ...crates], {
+        env: gitEnv(),
         encoding: "utf8",
       });
       const count = /^mutant-shard-count=(\d+)$/m.exec(result.stdout)?.[1];
@@ -219,7 +220,7 @@ test("a Justfile with no gate list gets four shards, not one", () => {
 test("a wrong number of arguments is refused", () => {
   const r = repo();
   try {
-    const result = spawnSync("bash", [script, "main"], { encoding: "utf8" });
+    const result = spawnSync("bash", [script, "main"], { env: gitEnv(), encoding: "utf8" });
     assert.equal(result.status, 2);
   } finally {
     r.done();

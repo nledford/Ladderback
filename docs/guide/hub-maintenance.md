@@ -38,7 +38,14 @@ After any start, the hub gives no repository to another machine until every mach
 
 A hub restored from an older backup of its data folder may be shown, by a machine, a lease it granted after that backup. It then grants and renews no lease, and its **Machines** tab says why, until you confirm that the hub that granted it is stopped or gone for good: press **End recovery mode**, and confirm as for a pairing token. Do that only once the old hub can't run again, since two hubs that both grant leases could each give one repository to a different machine.
 
-After you restore a hub's data folder from a backup, or its `ladderback.db.daily` over `ladderback.db` ([Install](install.md#where-ladderback-keeps-your-files)), start it and, before any machine claims maintenance, approve again each machine its **Machines** tab shows under **Waiting for approval** that you had approved already, comparing its key fingerprint as the first time. The restored hub holds such a machine as waiting again, so it doesn't wait for that machine's report before it gives another machine a repository the first may still maintain.
+A backup of the data folder holds the copy of the history, `ladderback.db.daily`, and not `ladderback.db`; one taken before Ladderback copied the history for its backups holds `ladderback.db`. To restore a hub's data folder from a backup:
+
+1. Stop the hub, and restore the data folder.
+2. If the backup holds no `ladderback.db`, delete `ladderback.db`, `ladderback.db-wal`, `ladderback.db-shm` and `ladderback.db-journal` in the folder, if they are there, and copy `ladderback.db.daily` to `ladderback.db`. Without it, the hub starts with an empty history ([Install](install.md#where-ladderback-keeps-your-files)).
+3. If the backup holds `ladderback.db`, keep that file, and delete only the `ladderback.db-wal`, `ladderback.db-shm` and `ladderback.db-journal` in the folder that the backup doesn't hold.
+4. Start the hub.
+
+Once the hub starts again, after a restore from a backup or of its `ladderback.db.daily` alone, and before any machine claims maintenance, approve again each machine its **Machines** tab shows under **Waiting for approval** that you had approved already, comparing its key fingerprint as the first time. The restored hub holds such a machine as waiting again, so it doesn't wait for that machine's report before it gives another machine a repository the first may still maintain.
 
 ## Known limits
 

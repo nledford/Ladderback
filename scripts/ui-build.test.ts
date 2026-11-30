@@ -11,6 +11,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
+import { git as gitIn, gitEnv } from "./git-env.ts";
+
 const script = path.join(import.meta.dirname, "ui-build.sh");
 
 function git(dir: string, ...args: string[]): string {
@@ -18,10 +20,7 @@ function git(dir: string, ...args: string[]): string {
     "-c",
     pair,
   ]);
-  const result = spawnSync("git", [...config, ...args], {
-    cwd: dir,
-    encoding: "utf8",
-  });
+  const result = gitIn(dir, [...config, ...args]);
   assert.equal(result.status, 0, result.stderr);
   return result.stdout.trim();
 }
@@ -49,7 +48,7 @@ function checkout(run: (dir: string, head: string, binary: (version: string) => 
   }
 }
 
-const ui = (dir: string, ...args: string[]) => spawnSync("bash", [script, ...args], { cwd: dir, encoding: "utf8" });
+const ui = (dir: string, ...args: string[]) => spawnSync("bash", [script, ...args], { cwd: dir, env: gitEnv(), encoding: "utf8" });
 
 test("a build of the checkout's commit packs, and unpacks into the checkout and the folder named", () => {
   checkout((dir, head, binary) => {

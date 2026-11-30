@@ -113,6 +113,7 @@ async fn a_listing_and_a_backup_refuse_a_configuration_that_cannot_be_used_as_a_
             leases: None,
             running: Arc::default(),
             left_out: KeyFilesLeftOut::default(),
+            database_copy: None,
             writes: Arc::default(),
         };
         let detail = detail.map(str::to_owned);
@@ -170,6 +171,7 @@ async fn a_scheduled_run_over_a_configuration_that_cannot_be_used_queues_nothing
             leases: None,
             running: Arc::default(),
             left_out: KeyFilesLeftOut::default(),
+            database_copy: None,
             writes: Arc::default(),
         };
 

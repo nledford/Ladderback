@@ -115,6 +115,35 @@ pub(crate) async fn names_in_newest(agent: &Agent) -> Vec<String> {
     .await
 }
 
+/// Writes the file named `name` the newest snapshot holds to `to`, as
+/// rustic itself reads it.
+pub(crate) async fn dump_from_newest(agent: &Agent, name: &str, to: PathBuf) {
+    let snapshot = newest_snapshot(agent).await;
+    let folders = agent.repository();
+    let name = name.to_owned();
+    blocking(move || {
+        let repository = repository(&folders)
+            .open(&credentials())
+            .expect("the scratch repository opens")
+            .to_indexed()
+            .expect("the scratch repository indexes");
+        let root = repository
+            .node_from_snapshot_and_path(&snapshot, "")
+            .expect("the snapshot's root");
+        let node = repository
+            .ls(&root, &rustic_core::LsOptions::default())
+            .expect("the snapshot lists")
+            .map(|entry| entry.expect("a listed node").1)
+            .find(|node| node.name().to_string_lossy() == name.as_str())
+            .unwrap_or_else(|| panic!("the snapshot holds {name}"));
+        let mut file = fs::File::create(&to).expect("a file to dump into");
+        repository
+            .dump(&node, &mut file)
+            .expect("the file dumps from the snapshot");
+    })
+    .await;
+}
+
 fn snapshot_id(snapshot: &SnapshotFile) -> SnapshotId {
     SnapshotId::parse(snapshot.id.to_hex().as_str()).expect("rustic's IDs are 64 hex digits")
 }

@@ -10,6 +10,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 
+import { git as gitIn, gitEnv } from "./git-env.ts";
+
 const script = join(import.meta.dirname, "changed-paths.sh");
 
 type Files = Record<string, string | null>;
@@ -22,9 +24,7 @@ type Lanes = Record<string, string>;
 function lanes(files: Files, setup: Files = {}, ...args: string[]) {
   const dir = mkdtempSync(join(tmpdir(), "changed-paths-"));
   const git = (...gitArgs: string[]) => {
-    const result = spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", ...gitArgs], {
-      encoding: "utf8",
-    });
+    const result = gitIn(dir, ["-c", "user.name=t", "-c", "user.email=t@example.com", ...gitArgs]);
     assert.equal(result.status, 0, result.stderr);
   };
   const write = (changes: Files) => {
@@ -49,6 +49,7 @@ function lanes(files: Files, setup: Files = {}, ...args: string[]) {
     git("add", "-A");
     git("commit", "-q", "--allow-empty", "-m", "change");
     const result = spawnSync("bash", [join(dir, "scripts", "changed-paths.sh"), "main", "HEAD", ...args], {
+      env: gitEnv(),
       encoding: "utf8",
     });
     const out: Lanes = {};
@@ -309,7 +310,7 @@ test("the Justfile's pull-request crates are gated crates of this repository", (
   const list = (name: string) =>
     (new RegExp(`^${name} := "(.*)"$`, "m").exec(justfile)?.[1] ?? "").split(" ").filter((word) => word !== "--package");
   const gated = list("mutants_packages");
-  const names = spawnSync("git", ["-C", root, "ls-files", "crates"], { encoding: "utf8" })
+  const names = gitIn(root, ["ls-files", "crates"])
     .stdout.split("\n")
     .filter((path) => path.endsWith("/Cargo.toml"))
     .map((path) => /^name = "(.*)"$/m.exec(readFileSync(join(root, path), "utf8"))?.[1]);
@@ -417,12 +418,12 @@ test("no-behavior-change beside the red-first label fails, prints no lane and sa
 });
 
 test("a diff that fails prints no lane, so the jobs run as for code", () => {
-  const result = spawnSync("bash", [script, "0000000000000000000000000000000000000000", "HEAD"], { encoding: "utf8" });
+  const result = spawnSync("bash", [script, "0000000000000000000000000000000000000000", "HEAD"], { env: gitEnv(), encoding: "utf8" });
   assert.notEqual(result.status, 0);
   assert.equal(result.stdout, "");
 });
 
 test("a wrong number of arguments is refused", () => {
-  const result = spawnSync("bash", [script, "main"], { encoding: "utf8" });
+  const result = spawnSync("bash", [script, "main"], { env: gitEnv(), encoding: "utf8" });
   assert.equal(result.status, 2);
 });

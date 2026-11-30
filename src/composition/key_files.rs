@@ -2,10 +2,10 @@
 //! and every dry run that walks the folder (§16, decisions 120, "A copied
 //! data folder", and 122, item 3): the globs that name them, or, when no
 //! glob can name the folder, the refusal of a backup or dry run that would
-//! take them.
+//! take them. Also the one list of globs a backup and its dry run leave
+//! out, which adds the live database's (decision 192).
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use domain::planning::Source;
 use http_adapter::StartError;
@@ -55,17 +55,6 @@ impl KeyFilesLeftOut {
         }
     }
 
-    /// What each dry run's walks leave the key files out with, by the
-    /// backup's own check ([`Self::for_backup`]): the globs, or `None`, a
-    /// refusal, where a backup of the same sources is refused, since a dry
-    /// run predicts what the backup does.
-    pub(super) fn for_dry_runs(&self) -> app::dry_run::LeftOut {
-        let left_out = self.clone();
-        Arc::new(move |sources: &[Source]| {
-            left_out.for_backup(sources).ok().map(<[String]>::to_vec)
-        })
-    }
-
     /// The globs a backup of `sources` appends to its filter, or its
     /// refusal when no glob can name the key files it would take: a
     /// source holds a form of the data folder while the folder holds one.
@@ -87,6 +76,19 @@ impl KeyFilesLeftOut {
             }
         }
     }
+}
+
+/// Every glob a backup of `sources` leaves out, and so its dry run, which
+/// predicts the backup: the key files' globs, then `database`, the live
+/// database's (§16, decision 192). Or the backup's refusal, when no glob
+/// can name the key files it would take.
+pub(super) fn left_out_of(
+    key_files: &KeyFilesLeftOut,
+    database: &[String],
+    sources: &[Source],
+) -> Result<Vec<String>, StartError> {
+    let key_files = key_files.for_backup(sources)?;
+    Ok(key_files.iter().chain(database).cloned().collect())
 }
 
 /// Whether a backup of `source` walks `folder`: `folder` is the source or

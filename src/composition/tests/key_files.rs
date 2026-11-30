@@ -9,6 +9,7 @@ use domain::planning::Source;
 use super::captured_log::{self, capture};
 use super::support::runner_at_a_gate;
 use super::*;
+use crate::composition::key_files::left_out_of;
 
 /// The data folder is named by the globs of its path as given and as it
 /// resolves, once when the two are one; when a form isn't UTF-8 no glob
@@ -115,12 +116,13 @@ async fn a_backup_that_would_take_key_files_no_glob_can_name_is_refused() {
     assert_eq!(iglobs(built), Vec::<String>::new(), "a folder elsewhere");
 }
 
-/// A dry run predicts what the backup does: it leaves out the globs the
-/// backup leaves out, and is refused where the backup is, when its sources
-/// hold a data folder no glob can name while that folder holds a secret
-/// key file.
+/// The one list a backup and its dry run leave out, so the dry run
+/// predicts the backup: the key files' globs, then the live database's
+/// (decision 192), or the refusal, when the sources hold a data folder no
+/// glob can name while that folder holds a secret key file. Sources that
+/// don't hold it leave out the live database all the same.
 #[test]
-fn a_dry_run_is_refused_where_the_backup_is() {
+fn a_backup_and_its_dry_run_leave_out_the_key_files_then_the_live_database() {
     let scratch = tempfile::tempdir().expect("a scratch folder");
     let data = scratch.path().join("ladderback");
     std::fs::create_dir_all(&data).expect("the data folder");
@@ -128,16 +130,87 @@ fn a_dry_run_is_refused_where_the_backup_is() {
     let source = |path: &Path| Source::parse(path.to_str().expect("UTF-8")).expect("a source");
     let holding = [source(scratch.path())];
     let elsewhere = [source(&scratch.path().join("elsewhere"))];
+    let database =
+        domain::execution::data_folder::DataFolder::new(data.clone(), None).live_database_globs();
 
     let globs = domain::fleet::left_out_globs("/var/demo/ladderback");
-    let named = KeyFilesLeftOut::Globs(globs.clone()).for_dry_runs();
-    assert_eq!(named(&holding), Some(globs));
+    let named = KeyFilesLeftOut::Globs(globs.clone());
+    let both: Vec<String> = globs.into_iter().chain(database.clone()).collect();
+    assert_eq!(left_out_of(&named, &database, &holding).ok(), Some(both));
 
-    let unnamed = KeyFilesLeftOut::Unnamed(vec![data]).for_dry_runs();
-    assert_eq!(unnamed(&holding), None, "refused as the backup is");
+    let unnamed = KeyFilesLeftOut::Unnamed(vec![data]);
+    assert!(
+        matches!(
+            left_out_of(&unnamed, &database, &holding),
+            Err(StartError::KeyFilesNotLeftOut)
+        ),
+        "refused"
+    );
     assert_eq!(
-        unnamed(&elsewhere),
-        Some(Vec::new()),
+        left_out_of(&unnamed, &database, &elsewhere).ok(),
+        Some(database),
         "not the backup's to refuse"
+    );
+}
+
+/// A backup and its dry run both get the one list ([`left_out_of`]), with
+/// the live database's globs of the runner's data folder, and both are
+/// refused where the key files can't be left out.
+#[tokio::test]
+async fn a_backup_and_its_dry_run_leave_out_the_live_database() {
+    let (mut runner, _entered, _open_gate, scratch) = runner_at_a_gate().await;
+    let data = scratch.path().join("source").join("ladderback");
+    let folder = domain::execution::data_folder::DataFolder::new(data.clone(), None);
+    let database = folder.live_database_globs();
+    let keys = domain::fleet::left_out_globs("/var/demo/ladderback");
+    runner.left_out = KeyFilesLeftOut::Globs(keys.clone());
+    runner.database_copy = Some(Arc::new(app::data_folder::CopyBeforeBackup {
+        folder,
+        copies: Arc::new(app::fakes::InMemoryDailyCopy::new(Arc::new(SystemClock))),
+        sources: Arc::new(app::fakes::FakeSources),
+        reports: Arc::new(|_| {}),
+    }));
+    let expected: Vec<String> = keys.into_iter().chain(database).collect();
+    let config = runner.config.load().await.expect("the configuration");
+    let home = domain::PlanId::parse("home").expect("a plan ID");
+
+    let built = runner
+        .backup_of(&config, &home, &Trigger::Manual, None)
+        .await;
+    let left_out = match built {
+        Ok(BuiltBackup {
+            job: Job::Backup(job),
+            ..
+        }) => job.left_out,
+        Ok(_) => panic!("not a backup"),
+        Err(error) => panic!("refused: {:?}", error.into_start_error()),
+    };
+    assert_eq!(left_out, expected, "the backup");
+
+    let plan = config.plan(&home).expect("the plan");
+    assert_eq!(
+        runner.dry_runs_left_out()(&plan.sources),
+        Some(expected),
+        "its dry run"
+    );
+
+    // A data folder no glob can name, holding a secret key file.
+    std::fs::create_dir_all(&data).expect("the data folder");
+    std::fs::write(data.join("hub-key"), "canary").expect("a key file");
+    runner.left_out = KeyFilesLeftOut::Unnamed(vec![data]);
+    let refused = runner
+        .backup_of(&config, &home, &Trigger::Manual, None)
+        .await;
+    assert!(
+        matches!(
+            refused,
+            Err(Unbuilt::Refused(StartError::KeyFilesNotLeftOut))
+        ),
+        "the backup is refused"
+    );
+    assert_eq!(
+        runner.dry_runs_left_out()(&plan.sources),
+        None,
+        "and so is its dry run"
     );
 }
