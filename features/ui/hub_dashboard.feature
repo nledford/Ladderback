@@ -13,7 +13,7 @@ Feature: The hub's dashboard of its machines
   after the card's heading, at one height on every card of a row, and a
   card whose machine needs attention, offline past a planned run, the last
   run of a plan failed, a planned run past due, or a repository's scheduled
-  checks or prunes skipped three times in a row (decision 184, point 6),
+  checks or prunes skipped three times or more in a row (decision 184, point 6),
   says why in words after a mark, right after its badge. A sentence above
   the cards counts the machines and names, as links, those that need
   attention. Each card's hostname is the link to its machine's page, its
@@ -186,9 +186,9 @@ Feature: The hub's dashboard of its machines
     When I open the web UI
     Then the page says "2 machines. One needs attention:"
     And the card "demo-laptop" tells its status "Succeeded"
-    And the card "demo-laptop" is marked as needing attention, its words starting "Scheduled prunes of nas were skipped three times in a row, the last time while backups to it ran."
+    And the card "demo-laptop" is marked as needing attention, its words starting "Scheduled prunes of nas were skipped at least three times in a row, the last time while backups to it ran."
     When I skip to the content
-    And I press Tab until focus is on the link "Scheduled prunes of nas on demo-laptop were skipped three times in a row, the last time while backups to it ran."
+    And I press Tab until focus is on the link "Scheduled prunes of nas on demo-laptop were skipped at least three times in a row, the last time while backups to it ran."
     And I press Enter
     Then focus is on the main heading "demo-laptop"
     And the page's address is the page of the machine "demo-laptop"
@@ -199,7 +199,7 @@ Feature: The hub's dashboard of its machines
     And the daemon says the scheduled checks of "demo" were skipped three times in a row, the last because "on-battery"
     When I open the web UI
     Then the page says "One machine, which needs attention:"
-    And the hub's own card is marked as needing attention, its words starting "Scheduled checks of demo were skipped three times in a row, the last time while the machine ran on battery."
+    And the hub's own card is marked as needing attention, its words starting "Scheduled checks of demo were skipped at least three times in a row, the last time while the machine ran on battery."
     And the page links to the hub's own page with words starting "Scheduled checks of demo on"
     And the page has no accessibility violations
 
