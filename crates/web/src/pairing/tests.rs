@@ -240,6 +240,45 @@ fn a_token_is_asked_for_at_the_address_typed_and_a_plain_one_pins_nothing() {
     }
 }
 
+/// The page's own address is guessed for the token only where another
+/// machine can use it; anywhere else the form asks for one at once.
+#[test]
+fn only_an_https_address_beyond_loopback_is_guessed_and_any_other_is_asked_for() {
+    for origin in [
+        "https://hub.example:9443",
+        "HTTPS://192.168.1.10:9899",
+        "https://[2001:db8::1]:9443",
+    ] {
+        assert!(guessed(origin), "{origin}");
+    }
+    for origin in [
+        "https://localhost:9443",
+        "https://127.0.0.1:9443",
+        "https://[::1]:9443",
+        "http://hub.example:9898",
+        "http://127.0.0.1:9898",
+        "ftp://hub.example:21",
+        "hub.example:9443",
+        "",
+    ] {
+        assert!(!guessed(origin), "{origin}");
+    }
+}
+
+#[test]
+fn the_guess_names_the_address_and_the_certificate_a_token_would_be_asked_for() {
+    let localizer = Localizer::new(&["en-US".parse().unwrap()]);
+    let heard = |said: String| said.replace(['\u{2068}', '\u{2069}'], "");
+    assert_eq!(
+        heard(guess(&localizer, " https://hub.example:9443 ", PINNED)),
+        "The token names this page's address, https://hub.example:9443, and pins the hub's own certificate."
+    );
+    assert_eq!(
+        heard(guess(&localizer, "https://hub.example:9443", CA)),
+        "The token names this page's address, https://hub.example:9443, and trusts a certificate authority's certificate for it."
+    );
+}
+
 /// Without the viewer's zone the dialog writes the lapse time in UTC,
 /// as `instant` writes one without a zone, so the offset it names beside
 /// it is UTC's, never the viewer's (#1271). The viewer's zone is a

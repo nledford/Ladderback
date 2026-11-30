@@ -219,6 +219,22 @@ pub(crate) fn asked(typed: &str, chosen: &str) -> (String, TokenCertificateDto) 
     (typed.to_owned(), certificate)
 }
 
+/// Whether the form names the address it guessed from the page's own,
+/// `origin`, with Change, rather than asking for one at once: only an
+/// `https://` address beyond loopback is one another machine can use. A
+/// loopback or plain address, or one the hub refuses, is asked for, with
+/// its warning (decision 193, answer 4).
+pub(crate) fn guessed(origin: &str) -> bool {
+    todo!()
+}
+
+/// What the form says of the address and certificate it guessed: the
+/// address `typed` and the certificate `chosen`, as a token would be asked
+/// for them.
+pub(crate) fn guess(localizer: &Localizer, typed: &str, chosen: &str) -> String {
+    todo!()
+}
+
 /// When the token lapses, in the viewer's `zone` with its offset named,
 /// and in how many minutes, rounded up. Without a zone the time is UTC's,
 /// as `instant` writes it, and so is the offset named.
