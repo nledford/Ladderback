@@ -49,7 +49,7 @@ Feature: Buttons on every page
 
   Scenario: Saving a plan shows its button busy until the daemon answers, and takes no second press
     Given a demo plan "demo-home" with a scratch repository
-    And the daemon answers the next save of a plan 2 seconds late
+    And the daemon holds its answer to the page's next save of a plan
     When I open the address "/plans"
     And I skip to the content
     And I press Tab until focus is on the button "Change demo-home"
@@ -59,6 +59,7 @@ Feature: Buttons on every page
     Then the button "Save the plan" is busy, a spinner a screen reader skips before its label
     And focus is on the button "Save the plan"
     When I press Enter
+    And the daemon answers the save it held
     Then the polite region comes to contain "The plan demo-home is saved."
     And the page asked to save a plan once
 
@@ -75,7 +76,7 @@ Feature: Buttons on every page
 
   Scenario: While a repository is tested, the form's other two buttons are unavailable
     Given a daemon with a scratch demo repository and no repositories
-    And the daemon answers the next test of a repository 2 seconds late
+    And the daemon holds its answer to the page's next test of a repository
     When I open the address "/repositories"
     And I skip to the content
     And I press Tab until focus is on the textbox "Location"
@@ -87,7 +88,8 @@ Feature: Buttons on every page
     Then the button "Test the repository" is busy, a spinner a screen reader skips before its label
     And the button "Connect the repository" is unavailable
     And the button "Create the repository" is unavailable
-    And the polite region comes to contain "The repository opens."
+    When the daemon answers the test it held
+    Then the polite region comes to contain "The repository opens."
 
   Scenario: The Full Disk Access warning's main action is its one filled button
     Given the agent has found Full Disk Access missing
@@ -121,7 +123,7 @@ Feature: Buttons on every page
 
   Scenario: Approving a proposal shows its button busy until the daemon answers, and Reject unavailable meanwhile
     Given a demo plan "demo-home" with a scratch repository, and a proposal to add the plan "demo-docs"
-    And the daemon answers the next approval of a proposal 2 seconds late
+    And the daemon holds its answer to the page's next approval of a proposal
     When I open the address "/proposals"
     And I skip to the content
     And I press Tab until focus is on the proposal's Review button
@@ -134,12 +136,13 @@ Feature: Buttons on every page
     And focus is on the button "Approve the proposal"
     And the button "Reject the proposal" is unavailable
     When I press Enter
+    And the daemon answers the approval it held
     Then the polite region comes to contain "is applied, and the configuration file is saved."
     And the page asked to approve the proposal once
 
   Scenario: Rejecting a proposal shows its button busy until the daemon answers, and Approve unavailable meanwhile
     Given a demo plan "demo-home" with a scratch repository, and a proposal to add the plan "demo-docs"
-    And the daemon answers the next rejection of a proposal 2 seconds late
+    And the daemon holds its answer to the page's next rejection of a proposal
     When I open the address "/proposals"
     And I skip to the content
     And I press Tab until focus is on the proposal's Review button
@@ -149,11 +152,12 @@ Feature: Buttons on every page
     Then the button "Reject the proposal" is busy, a spinner a screen reader skips before its label
     And focus is on the button "Reject the proposal"
     And the button "Approve the proposal" is unavailable
-    And the polite region comes to contain "is rejected. The AI agent can read your reasons."
+    When the daemon answers the rejection it held
+    Then the polite region comes to contain "is rejected. The AI agent can read your reasons."
 
   Scenario: Rejecting a proposal that could delete snapshots leaves its forget preview unavailable meanwhile
     Given a demo plan "demo-home" with a scratch repository, and a proposal to remove it
-    And the daemon answers the next rejection of a proposal 2 seconds late
+    And the daemon holds its answer to the page's next rejection of a proposal
     When I open the address "/proposals"
     And I skip to the content
     And I press Tab until focus is on the proposal's Review button
@@ -162,14 +166,15 @@ Feature: Buttons on every page
     And I press Enter
     Then the button "Reject the proposal" is busy, a spinner a screen reader skips before its label
     And the button "Show what it would forget" is unavailable
-    And the polite region comes to contain "is rejected. The AI agent can read your reasons."
+    When the daemon answers the rejection it held
+    Then the polite region comes to contain "is rejected. The AI agent can read your reasons."
 
   Scenario: Approving a proposal that could delete snapshots leaves its forget preview unavailable meanwhile
     Given a demo plan "demo-home" with a tiny scratch repository
     And the plan "demo-home" has been backed up 3 times
     And the plan "demo-home" keeps the last 1 snapshots
     And a proposal to remove the plan "demo-home"
-    And the daemon answers the next approval of a proposal 2 seconds late
+    And the daemon holds its answer to the page's next approval of a proposal
     When I open the address "/proposals"
     And I skip to the content
     And I press Tab until focus is on the proposal's Review button
@@ -183,5 +188,5 @@ Feature: Buttons on every page
     And I press Enter
     Then the button "Approve the proposal" is busy, a spinner a screen reader skips before its label
     And the button "Show what it would forget" is unavailable
-    When the daemon has answered the approval of the proposal
+    When the daemon answers the approval it held
     Then the polite region comes to contain "is applied, and the configuration file is saved."
