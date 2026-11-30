@@ -717,6 +717,42 @@ async fn a_kept_pin_with_no_room_for_when_it_paired_pairs_all_the_same() {
     assert_eq!(identity.pin().await.unwrap(), Some(full));
 }
 
+/// A kept pin with room for the hub's new address but not for when it
+/// paired too keeps the address, which reaches the hub, and pairs: when
+/// it paired only goes in where there is room after it.
+#[tokio::test]
+async fn a_kept_pin_with_room_for_the_new_address_alone_keeps_the_address() {
+    let hub = Hub::new(1);
+    let keys = hub.pairing.keys().await.unwrap();
+    let identity = Arc::new(InMemoryIdentity::default());
+    let blank = domain::fleet::HubPin::new(
+        *keys.key(),
+        pinned(),
+        *keys.recovery_key(),
+        HubAddress::parse("https://old.example").unwrap(),
+    );
+    let moved = HubAddress::parse("https://hub-new.example:9443").unwrap();
+    let mut with_given = blank.clone();
+    with_given.give_address(moved.clone()).unwrap();
+    let given_bytes = with_given.to_text().len() - blank.to_text().len();
+    let mut text = blank.to_text();
+    let mut n = 0;
+    // Room for the address and 10 bytes more, short of a `paired-at` line.
+    while domain::fleet::MAX_PIN_BYTES - given_bytes - text.len() > 40 {
+        text.push_str(&format!("x{n:07} = 1\n"));
+        n += 1;
+    }
+    let rest = domain::fleet::MAX_PIN_BYTES - given_bytes - text.len();
+    text.push_str(&format!("y = {}\n", "1".repeat(rest - 15)));
+    let mut pin = domain::fleet::HubPin::parse(&text).unwrap();
+    identity.write_pin(&pin).await.unwrap();
+    let token = hub.token(pinned()).await.with_address(moved.clone());
+    let paired = pair(&hub, &agent(identity.clone()), token).await.unwrap();
+    pin.given_address = Some(moved);
+    assert_eq!(paired.pin, pin);
+    assert_eq!(identity.pin().await.unwrap(), Some(pin));
+}
+
 /// A machine the hub no longer knows pairs again with a new token at the
 /// hub's new address (`ladderback pair <address>`): it keeps its pin and
 /// reaches the hub at that address from then on (decision 120,
