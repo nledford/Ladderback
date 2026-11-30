@@ -328,8 +328,8 @@ pub(crate) fn counts_down(shown: Option<&str>, id: &str, ended: bool) -> bool {
     !ended && same_token(shown, Some(id))
 }
 
-/// Whether Cancel this token, or leaving the dialog, cancels the token
-/// `id`: it hasn't `ended`, and no cancel of it is on its way
+/// Whether Cancel this token cancels the token `id`: it hasn't `ended`,
+/// and no cancel of it is on its way
 /// (`canceling`), whose answer is what the page says. A second cancel
 /// would find none.
 pub(crate) fn cancelable(ended: bool, canceling: Option<&str>, id: &str) -> bool {

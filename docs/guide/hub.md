@@ -59,9 +59,11 @@ When you opened the hub at an `https://` address another machine can reach, as `
 - **Life in minutes**: from 5 to 1440, and 15 unless you change it.
 - To confirm, the admin password, or with sign-in off, the **Hub key fingerprint**, which the tab shows beside **Copy the fingerprint**.
 
-Press **Make a pairing token**. The dialog **Copy the pairing token** shows the token once, with the hub key's fingerprint in full and when the token lapses; **Copy the token** copies it. Closing the dialog cancels the token if no machine has used it, so pair the machine first, or copy the token somewhere safe until you do. **Cancel this token** ends it at once.
+Press **Make a pairing token**. The dialog **Copy the pairing token** shows the token once, with the hub key's fingerprint in full and when the token lapses; **Copy the token** copies it. Closing the dialog keeps the token until it lapses, though its text isn't shown again. **Cancel this token** ends it at once.
 
-At the hub's terminal, `ladderback pairing-token --address https://nas.example.com:9898` makes a token too, and prints the hub key's fingerprint before it; `--ttl` sets its life in minutes, `--list` lists the unused tokens and `--revoke` revokes one by its token ID. It runs only while the hub's Ladderback is stopped.
+**Unused pairing tokens**, under the form, lists each token no machine has used yet by its token ID, with when it was made and when it lapses, never its text. **Revoke token** ends one: a review asks first, and starts on **Cancel**. Beyond the hub's own computer, revoking needs sign-in on.
+
+At the hub's terminal, `ladderback pairing-token --address https://nas.example.com:9898` makes a token too, and prints the hub key's fingerprint before it; `--ttl` sets its life in minutes, `--list` lists the unused tokens and `--revoke` revokes one by its token ID. It runs only while the hub's Ladderback is stopped; while it runs, the Machines tab does each.
 
 ### Pairing on the machine
 
@@ -138,4 +140,4 @@ rustic rewrites each snapshot it retags, so each gets a new ID. The history of o
 
 - **Losing the hub's machine.** Machines keep backing up, and within 7 days their leases run out, after which they maintain nothing ([Maintenance with a hub](hub-maintenance.md)). There is no way yet to recover the hub ([#1466](https://github.com/nledford/Ladderback/issues/1466)): pair its machines with a new one once each has left the old one ([Leaving a hub](#leaving-a-hub)). Keep your copy of the hub's key files ([Keeping the hub's keys](#keeping-the-hubs-keys)).
 - **A removed machine doesn't leave its hub by itself.** It keeps its hub's key and maintains nothing once its leases run out, until you run `ladderback unpair` on it, or take a new machine ID and pair it again ([Leaving a hub](#leaving-a-hub)).
-- **Pairing tokens at the hub's terminal.** Listing and revoking the unused tokens work only while the hub's Ladderback is stopped. A token made in the web UI is canceled by closing its dialog.
+- **Pairing tokens at the hub's terminal.** `--list` and `--revoke` work only while the hub's Ladderback is stopped. While it runs, use **Unused pairing tokens** on the Machines tab.
