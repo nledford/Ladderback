@@ -546,6 +546,18 @@ pub(crate) fn own_words(code: ErrorCode, args: &[(String, MsgArg)]) -> Option<Me
     }
 }
 
+/// What the form lacks before it is sent, as the error summary lists it: one
+/// item for each required field left empty, spaces alone counting as
+/// nothing, in the form's order and in the words the form has for the
+/// daemon's refusal of it, each at its field. `None` when nothing is
+/// lacking, and the plan is sent.
+pub(crate) fn problems_of(
+    form: &PlanForm,
+    say: impl Fn(MessageId) -> String,
+) -> Option<Vec<SummaryItem>> {
+    todo!("{form:?} {}", say(msg::UI_PLAN_NAME_MISSING))
+}
+
 /// What the summary says of a refusal of a save: the form's own words when
 /// it has any, else the daemon's `sentence`, at the field the refusal is
 /// about. `say` puts a message of the form's in the page's language.

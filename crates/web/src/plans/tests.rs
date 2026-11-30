@@ -595,6 +595,69 @@ fn a_field_shows_the_problem_the_summary_has_about_it() {
     assert_eq!(error_of(&items, Field::Name), None);
 }
 
+/// The summary's items as (field, sentence) pairs a test can compare.
+fn listed(items: &[SummaryItem]) -> Vec<(Option<&'static str>, String)> {
+    items
+        .iter()
+        .map(|item| (item.field, item.sentence.plain()))
+        .collect()
+}
+
+#[test]
+fn a_form_lacking_required_fields_lists_each_at_its_field_in_the_form_s_order() {
+    let said = |id: MessageId| format!("{id:?}");
+    let form = PlanForm::of(&plan(json!({ "repository": "demo" })));
+    let items = problems_of(&form, said).expect("a name and folders lacking");
+    assert_eq!(
+        listed(&items),
+        [
+            (Some(Field::Name.id()), said(msg::UI_PLAN_NAME_MISSING)),
+            (
+                Some(Field::Sources.id()),
+                said(msg::UI_PLAN_SOURCES_MISSING)
+            ),
+        ]
+    );
+    let items = problems_of(&PlanForm::default(), said).expect("everything lacking");
+    assert_eq!(
+        listed(&items),
+        [
+            (Some(Field::Name.id()), said(msg::UI_PLAN_NAME_MISSING)),
+            (
+                Some(Field::Repository.id()),
+                said(msg::UI_PLAN_REPOSITORY_MISSING)
+            ),
+            (
+                Some(Field::Sources.id()),
+                said(msg::UI_PLAN_SOURCES_MISSING)
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_required_field_holding_only_spaces_or_blank_lines_is_lacking() {
+    let mut form = PlanForm::of(&plan(home()));
+    form.set_text(Field::Name, "  ".to_owned());
+    form.set_text(Field::Sources, " \n\t\n".to_owned());
+    let items = problems_of(&form, |id| format!("{id:?}")).expect("lacking");
+    let fields: Vec<_> = items.iter().map(|item| item.field).collect();
+    assert_eq!(fields, [Some(Field::Name.id()), Some(Field::Sources.id())]);
+}
+
+#[test]
+fn a_form_with_each_required_field_lacks_nothing_however_empty_the_rest() {
+    let minimal = plan(json!({ "id": "docs", "repository": "demo", "sources": ["/srv/docs"] }));
+    assert_eq!(
+        problems_of(&PlanForm::of(&minimal), |id| format!("{id:?}")),
+        None
+    );
+    assert_eq!(
+        problems_of(&PlanForm::of(&plan(home())), |id| format!("{id:?}")),
+        None
+    );
+}
+
 #[test]
 fn a_save_s_answer_names_the_saved_plan() {
     assert_eq!(saved_id(&home().to_string()).as_deref(), Some("home"));
