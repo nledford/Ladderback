@@ -367,13 +367,12 @@ impl<'a> Told<'a> {
 #[derive(Default)]
 struct Runs {
     checks: BTreeMap<RepositoryAlias, Option<LastCheck>>,
-    #[expect(
-        clippy::type_complexity,
-        reason = "a private map read in one place: the skips of a kind and its last run"
-    )]
-    skipped:
-        BTreeMap<(RepositoryAlias, ScheduledMaintenance), (Vec<SkippedRun>, Option<Timestamp>)>,
+    skipped: BTreeMap<(RepositoryAlias, ScheduledMaintenance), Skips>,
 }
+
+/// The skips of one kind of scheduled run of one repository, and when the
+/// newest run of that kind was queued.
+type Skips = (Vec<SkippedRun>, Option<Timestamp>);
 
 impl Runs {
     /// Reads `records`, newest first, and older than any read before.
