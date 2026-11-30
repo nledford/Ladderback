@@ -26,7 +26,7 @@ use app::updates::{CheckForUpdates, ReleaseCheckReport, UpdateNotice};
 use async_trait::async_trait;
 use config_adapter::FileConfigStore;
 use domain::RepositoryId;
-use domain::execution::data_folder::DataFolder;
+use domain::execution::data_folder::{DATABASE_FILE, DataFolder};
 use domain::execution::locations::LocationOutcome;
 use domain::planning::{NotRecorded, RestoreFolder};
 use domain::updates::Version;
@@ -630,7 +630,7 @@ pub(super) async fn daemon_at(
     if let Some(copy) = super::upgrade::under(&lock, &data_dir).await? {
         log_baseline_copy(&copy);
     }
-    let database = data_dir.join("ladderback.db");
+    let database = data_dir.join(DATABASE_FILE);
     let store = SqliteStore::open(&database)
         .await
         .map_err(|error| log_refused(&database, &error))?;
