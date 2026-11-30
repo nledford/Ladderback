@@ -34,6 +34,10 @@ A hub and its machines agreeing on a "best time" was considered and rejected. It
 1. A scheduled check: the `check` table, the scheduler's maintenance schedules, `maintenance_schedule_state`, the trigger, and the check's summary saying what it read.
 2. A scheduled prune, with wait-and-skip, `skipped_runs`, and this machine's own backups holding it.
 3. The last check and the attention after repeated skips, on the Snapshots page, in the MCP status and on the hub.
+   - The status summary (§3.1) carries them as `maintained`: each repository whose `maintenance` is `local`, in alias order, with its last check and the kinds of its scheduled runs skipped three times in a row. The MCP status serves the summary as it is, the Snapshots page shows the repository's entry in its maintenance section, and the hub reads its own from the summary and a paired machine's from the plans it reports.
+   - The last check is the newest check of the repository that succeeded, with or without warnings, however far back the log holds it: one that failed or was canceled read nothing it could vouch for. It says when it finished, what it was asked to read, and the errors and things to tidy it found.
+   - The count starts again at any run of the same kind on the repository, a person's or a schedule's, whatever its end, by when it was queued; a skip at the moment a run was queued counts as before it. Only a kind still on a schedule counts, so the skips a removed schedule left behind need no attention. The words give the newest skip's reason and time.
+   - The Snapshots page warns of each kind in its own alert. It doesn't show the last prune: point 7 asks for the last check, and a prune's own operation already says when it ran.
 4. The defaults for a new repository.
 
 ## Consequences and known limits
@@ -44,4 +48,5 @@ A hub and its machines agreeing on a "best time" was considered and rejected. It
 - A run that has its place but waits for its turn under `maintenance-concurrency` no longer waits for this machine's backups; the hub's hold refuses it at its turn, stored as failed, as a person's run is.
 - A scheduled run waits on the guard of the moment it is due. A backup that starts while the run waits extends the wait, bounded by the next occurrence.
 - A schedule keyed by alias is planned again from now after a rename, so a run due during the rename may be missed once.
+- The status summary reads the log back until it finds each repository's last check, so a repository maintained here and never checked has it read to its end on each summary, as for a repository that has never been read (the unreadable repositories).
 - A share is what was asked, not what was read. rustic keeps a random pack only while the share left to read is larger than the pack, so a small share of a small repository can read no data pack at all, and the record still says `5%`. Slice 3 shows it as the share asked for. A share of 100% is read as `all`, since the same rule can leave the last pack out.

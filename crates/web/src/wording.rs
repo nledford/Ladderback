@@ -421,8 +421,29 @@ pub(crate) fn maintenance_paused(since: &str, zone: Option<&IanaZone>) -> Option
 /// none has run to its end here. Nothing for a check whose time can't be
 /// read.
 pub(crate) fn last_check(check: Option<&LastCheckDto>, zone: Option<&IanaZone>) -> Vec<Words> {
-    let _ = (check, zone);
-    Vec::new()
+    let Some(check) = check else {
+        return vec![words(msg::UI_LAST_CHECK_NONE, Vec::new())];
+    };
+    let Some(at) = timestamp(&check.finished_at, zone) else {
+        return Vec::new();
+    };
+    let (read, share) = match check.read.as_str() {
+        "structure" | "all" => (check.read.as_str(), ""),
+        share => ("share", share),
+    };
+    vec![
+        words(
+            msg::UI_LAST_CHECK,
+            vec![("at", at), ("read", text(read)), ("share", text(share))],
+        ),
+        words(
+            msg::UI_LAST_CHECK_FOUND,
+            vec![
+                ("errors", number(check.errors)),
+                ("warnings", number(check.warnings)),
+            ],
+        ),
+    ]
 }
 
 /// What a repository's maintenance section warns of a kind of its
@@ -430,8 +451,38 @@ pub(crate) fn last_check(check: Option<&LastCheckDto>, zone: Option<&IanaZone>) 
 /// point 6): which kind and when the last was skipped, then why. Nothing
 /// for a time that can't be read.
 pub(crate) fn skipped_in_a_row(row: &SkippedInARowDto, zone: Option<&IanaZone>) -> Vec<Words> {
-    let _ = (row, zone);
-    Vec::new()
+    let Some(at) = timestamp(&row.skipped_at, zone) else {
+        return Vec::new();
+    };
+    let kind = match row.kind {
+        ScheduledMaintenanceDto::Check => "check",
+        ScheduledMaintenanceDto::Prune => "prune",
+    };
+    let reason = match row.reason {
+        SkipReasonDto::HeldByBackups => "held-by-backups",
+        SkipReasonDto::RunGoing => "run-going",
+        SkipReasonDto::OnBattery => "on-battery",
+    };
+    vec![
+        words(
+            msg::UI_SKIPPED_IN_A_ROW,
+            vec![("kind", text(kind)), ("at", at)],
+        ),
+        words(
+            msg::UI_SKIPPED_IN_A_ROW_REASON,
+            vec![("reason", text(reason))],
+        ),
+    ]
+}
+
+/// An RFC 3339 time the daemon wrote, as a message reads it in the viewer's
+/// zone; none for text that isn't one.
+fn timestamp(written: &str, zone: Option<&IanaZone>) -> Option<MsgArg> {
+    let at = written.parse::<jiff::Timestamp>().ok()?;
+    Some(MsgArg::Timestamp {
+        utc_ms: at.as_millisecond(),
+        zone: zone.cloned(),
+    })
 }
 
 #[cfg(test)]
@@ -540,9 +591,7 @@ mod tests {
             .collect();
         assert!(
             shown[0].starts_with("Last check: ")
-                && shown[0].ends_with(
-                    "It was asked to read the structure and \u{2068}5%\u{2069} of the data."
-                ),
+                && shown[0].ends_with("It was asked to read the structure and 5% of the data."),
             "{shown:?}"
         );
         assert_eq!(shown[1], "It found nothing wrong.");
@@ -551,12 +600,9 @@ mod tests {
             text_with(&localizer, words.id, &words.args)
         };
         assert_eq!(found(0, 1), "It found one thing to tidy, and no errors.");
-        assert_eq!(
-            found(0, 2),
-            "It found \u{2068}2\u{2069} things to tidy, and no errors."
-        );
+        assert_eq!(found(0, 2), "It found 2 things to tidy, and no errors.");
         assert_eq!(found(1, 4), "It found an error.");
-        assert_eq!(found(3, 0), "It found \u{2068}3\u{2069} errors.");
+        assert_eq!(found(3, 0), "It found 3 errors.");
     }
 
     #[test]

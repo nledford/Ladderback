@@ -350,3 +350,71 @@ async fn every_configured_repository_told_of_completes_the_reading() {
     told.take(std::slice::from_ref(&office));
     assert!(told.complete());
 }
+
+/// A check of "nas" that ran to its end, reading `read`, as the log keeps it.
+fn check_record(log: &mut Log, read: &str) -> crate::ports::OperationRecord {
+    let mut check = log.started(OperationKind::Check, None, Some("nas"));
+    let at = check.queued_at();
+    check
+        .succeed(at)
+        .unwrap_or_else(|e| panic!("a running check succeeds: {e:?}"));
+    let summary = crate::ports::CheckSummary {
+        repository: domain::RepositoryId::parse(&"a".repeat(64))
+            .unwrap_or_else(|e| panic!("a repository ID: {e:?}")),
+        errors: 0,
+        warnings: 0,
+        read: read.parse().unwrap_or_else(|e| panic!("a read: {e:?}")),
+    };
+    crate::ports::OperationRecord::of(&check, Some(&crate::ports::EngineResult::Check(summary)))
+}
+
+#[test]
+fn the_newest_check_that_ran_to_its_end_is_the_last_check() {
+    let mut log = Log::default();
+    let older = check_record(&mut log, "all");
+    let newer = check_record(&mut log, "5%");
+    let mut runs = super::Runs::default();
+    runs.checks.insert(alias("nas"), None);
+    runs.take(&[newer, older]);
+    let maintained = runs.maintained();
+    assert_eq!(
+        maintained[0]
+            .last_check
+            .as_ref()
+            .map(|check| String::from(check.read)),
+        Some("5%".to_owned())
+    );
+}
+
+/// The log is read back only until each repository's last check, and the
+/// last run of each kind its skips ask for, is found.
+#[test]
+fn each_last_check_and_last_run_found_completes_the_reading() {
+    use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedRun};
+    use domain::planning::ScheduledMaintenance;
+    let mut log = Log::default();
+    let skip = SkippedRun {
+        run: ScheduledRun::Maintenance {
+            repository: alias("nas"),
+            kind: ScheduledMaintenance::Prune,
+        },
+        due: now(),
+        skipped_at: now(),
+        reason: SkipReason::HeldByBackups,
+    };
+    let mut runs = super::Runs::default();
+    runs.checks.insert(alias("nas"), None);
+    runs.skipped.insert(
+        (alias("nas"), ScheduledMaintenance::Prune),
+        (vec![skip.clone(), skip.clone(), skip], None),
+    );
+    assert!(!runs.complete(), "nothing found yet");
+    runs.take(&[check_record(&mut log, "structure")]);
+    assert!(!runs.complete(), "the last prune not found yet");
+    let mut prune = log.started(OperationKind::Prune, None, Some("office"));
+    runs.take(&[crate::ports::OperationRecord::of(&prune, None)]);
+    assert!(!runs.complete(), "another repository's prune isn't nas's");
+    prune = prune.with_repository_alias(alias("nas"));
+    runs.take(&[crate::ports::OperationRecord::of(&prune, None)]);
+    assert!(runs.complete());
+}

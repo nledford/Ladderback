@@ -10,14 +10,16 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use domain::execution::skipped::SkippedInARow;
+use domain::execution::skipped::{
+    SKIPS_FOR_ATTENTION, ScheduledRun, SkippedInARow, SkippedRun, skipped_in_a_row,
+};
 use domain::execution::{OperationKind, OperationStatus, RepositoryReading};
-use domain::planning::{AgentConfig, DataRead, Plan};
+use domain::planning::{AgentConfig, DataRead, Maintenance, Plan, ScheduledMaintenance};
 use domain::{OperationId, PlanId, RepositoryAlias, SignedDuration, TimeZone, Timestamp};
 
 use crate::ports::{
-    Clock, ConfigError, ConfigStore, HistoryPage, HistoryQuery, MAX_PAGE_SIZE, OperationRecord,
-    OperationStore, PageSize, ScheduleStore, StoreError,
+    Clock, ConfigError, ConfigStore, EngineResult, HistoryPage, HistoryQuery, MAX_PAGE_SIZE,
+    OperationRecord, OperationStore, PageSize, ScheduleStore, StoreError,
 };
 
 /// How many operations the summary reads from the log at a time: the
@@ -188,14 +190,48 @@ impl ReadStatus {
 
     /// Each repository maintained here, in alias order, with its last check
     /// and its kinds of scheduled runs skipped three times in a row. It
-    /// starts from `newest`, the agent's newest page.
+    /// starts from `newest`, the agent's newest page, and goes back through
+    /// the log a page at a time until each repository's last check, and the
+    /// last run of each kind skipped three times or more, is found, or the
+    /// log ends.
     async fn maintained(
         &self,
         config: &AgentConfig,
         newest: HistoryPage,
     ) -> Result<Vec<MaintainedRepository>, StatusError> {
-        let _ = (config, newest, &self.schedules);
-        Ok(Vec::new())
+        let mut runs = Runs::default();
+        for (alias, entry) in config.repositories() {
+            if entry.maintenance != Maintenance::Local {
+                continue;
+            }
+            runs.checks.insert(alias.clone(), None);
+            for kind in [ScheduledMaintenance::Check, ScheduledMaintenance::Prune] {
+                if entry.schedules.schedule(kind).is_none() {
+                    continue;
+                }
+                let run = ScheduledRun::Maintenance {
+                    repository: alias.clone(),
+                    kind,
+                };
+                let skipped = self
+                    .schedules
+                    .skipped_runs(&run)
+                    .await
+                    .map_err(StatusError::Store)?;
+                if skipped.len() >= SKIPS_FOR_ATTENTION {
+                    runs.skipped.insert((alias.clone(), kind), (skipped, None));
+                }
+            }
+        }
+        let mut page = newest;
+        loop {
+            runs.take(&page.operations);
+            let Some(next) = page.next.filter(|_| !runs.complete()) else {
+                break;
+            };
+            page = self.page(None, Some(next)).await?;
+        }
+        Ok(runs.maintained())
     }
 
     async fn standing(&self, plan: &Plan, now: Timestamp) -> Result<PlanStanding, StatusError> {
@@ -321,4 +357,92 @@ impl<'a> Told<'a> {
             })
             .collect()
     }
+}
+
+/// What the operations read so far tell of the repositories maintained
+/// here: each one's last check that ran to its end, and, for each kind of
+/// its scheduled runs skipped three times or more, those skips with when
+/// the newest run of that kind was queued. An operation's repository is
+/// the alias it recorded.
+#[derive(Default)]
+struct Runs {
+    checks: BTreeMap<RepositoryAlias, Option<LastCheck>>,
+    #[expect(
+        clippy::type_complexity,
+        reason = "a private map read in one place: the skips of a kind and its last run"
+    )]
+    skipped:
+        BTreeMap<(RepositoryAlias, ScheduledMaintenance), (Vec<SkippedRun>, Option<Timestamp>)>,
+}
+
+impl Runs {
+    /// Reads `records`, newest first, and older than any read before.
+    fn take(&mut self, records: &[OperationRecord]) {
+        for record in records {
+            let Some(repository) = record.repository_alias.as_ref() else {
+                continue;
+            };
+            let kind = match record.kind {
+                OperationKind::Check => ScheduledMaintenance::Check,
+                OperationKind::Prune => ScheduledMaintenance::Prune,
+                _ => continue,
+            };
+            if let Some((_, last_run)) = self.skipped.get_mut(&(repository.clone(), kind)) {
+                last_run.get_or_insert(record.queued_at);
+            }
+            if let Some(last_check) = self.checks.get_mut(repository)
+                && last_check.is_none()
+            {
+                *last_check = ran_to_its_end(record);
+            }
+        }
+    }
+
+    /// Whether every repository's last check, and every last run the skips
+    /// ask for, has been found.
+    fn complete(&self) -> bool {
+        self.checks.values().all(Option::is_some)
+            && self
+                .skipped
+                .values()
+                .all(|(_, last_run)| last_run.is_some())
+    }
+
+    fn maintained(self) -> Vec<MaintainedRepository> {
+        let mut skipped = self.skipped;
+        self.checks
+            .into_iter()
+            .map(|(repository, last_check)| {
+                let skipped_in_a_row = [ScheduledMaintenance::Check, ScheduledMaintenance::Prune]
+                    .into_iter()
+                    .filter_map(|kind| {
+                        let (skips, last_run) = skipped.remove(&(repository.clone(), kind))?;
+                        skipped_in_a_row(&skips, last_run)
+                    })
+                    .collect();
+                MaintainedRepository {
+                    repository,
+                    last_check,
+                    skipped_in_a_row,
+                }
+            })
+            .collect()
+    }
+}
+
+/// The check `record` is, when it ran to its end: what it read and found,
+/// as its summary keeps them.
+fn ran_to_its_end(record: &OperationRecord) -> Option<LastCheck> {
+    // Only a check that succeeded has a summary: one that failed or was
+    // canceled read nothing it could vouch for.
+    let Some(EngineResult::Check(summary)) = &record.result else {
+        return None;
+    };
+    Some(LastCheck {
+        operation: record.id,
+        finished_at: record.finished_at.unwrap_or(record.queued_at),
+        read: summary.read,
+        errors: summary.errors,
+        warnings: summary.warnings,
+    })
 }
