@@ -133,6 +133,8 @@ const SAVE = "save of a plan";
 const TEST = "test of a repository";
 const APPROVAL = "approval of a proposal";
 const REJECTION = "rejection of a proposal";
+const READING = "reading of a plan";
+const REPOSITORIES_READING = "reading of the repositories";
 
 const isProposal = (decision: string) => (pathname: string) =>
   pathname.startsWith("/api/v1/proposals/") && pathname.endsWith(`/${decision}`);
@@ -156,6 +158,47 @@ Given("the daemon holds its answer to the page's next approval of a proposal", f
 
 Given("the daemon holds its answer to the page's next rejection of a proposal", function (this: BrowserWorld) {
   hold(this, REJECTION, isProposal("reject"));
+});
+
+// One plan's table, which a Change button reads to open its form; the list
+// of plans is another path.
+Given("the daemon holds its answer to the page's next reading of a plan", function (this: BrowserWorld) {
+  hold(
+    this,
+    READING,
+    (pathname) => pathname.startsWith("/api/v1/plans/"),
+    (method) => method === "GET",
+  );
+});
+
+// The list of repositories, which Add a plan reads to open its form.
+Given("the daemon holds its answer to the page's next reading of the repositories", function (this: BrowserWorld) {
+  hold(
+    this,
+    REPOSITORIES_READING,
+    (pathname) => pathname === "/api/v1/repositories",
+    (method) => method === "GET",
+  );
+});
+
+// The page opens a form from the answer once it has it, a few tasks later,
+// so the step waits those out before what follows checks the form.
+async function answerReading(world: BrowserWorld, kind: string) {
+  await answerHeld(world, kind);
+  await world.page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        setTimeout(() => setTimeout(() => requestAnimationFrame(() => done()), 0), 0);
+      }),
+  );
+}
+
+When("the daemon answers the reading it held", async function (this: BrowserWorld) {
+  await answerReading(this, READING);
+});
+
+When("the daemon answers the reading of the repositories it held", async function (this: BrowserWorld) {
+  await answerReading(this, REPOSITORIES_READING);
 });
 
 When("the daemon answers the save it held", async function (this: BrowserWorld) {

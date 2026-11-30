@@ -1,20 +1,24 @@
-// Steps of the Plans page (features/ui/plans.feature): typing over what a
-// field holds, a plan's row gone from the list, the run the scheduler planned
+// Steps of the Plans page (features/ui/plans.feature and the @ui scenarios
+// of features/planning/plan_leaves_out.feature): typing over what a field
+// holds, a plan over the folder that holds the data folder and what its form
+// says of it, a plan's row gone from the list, the run the scheduler planned
 // for a saved plan, and the change form of a plan on a page whose names a
 // pseudolocale transformed. Elements are found by role and accessible name,
 // as in every journey, or by a plan's ID, which is data no catalog changes.
 
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { Given, Then, When } from "@cucumber/cucumber";
 import type { Request, Route } from "playwright";
 
+import { expect } from "../support/expect.ts";
 import { journey, namePattern, pressUntilFocused } from "../support/keyboard.ts";
 import { patienceMs, untilStepLimit } from "../support/patience.ts";
 import type { BrowserWorld } from "../support/world.ts";
-import { plannedRun, rowNamed } from "./live.ts";
+import { plannedRun, rowNamed, serveDemoPlans } from "./live.ts";
 import { expand } from "./repositories.ts";
 
 // The reads of the plans list each world's daemon holds back, as the page's
@@ -25,6 +29,42 @@ interface HeldReads {
   release: () => void;
 }
 const heldReads = new WeakMap<BrowserWorld, HeldReads>();
+
+// A second plan over the system's temporary folder, which holds the scratch
+// folder and so the daemon's data folder in it. It is only opened, never
+// run.
+Given(
+  "a demo plan {string} with a scratch repository, and a plan {string} over the folder that holds Ladderback's data folder",
+  async function (this: BrowserWorld, plan: string, data: string) {
+    const over = ["[[plans]]", `id = ${JSON.stringify(data)}`, 'repository = "demo"', `sources = [${JSON.stringify(tmpdir())}]`, ""];
+    await serveDemoPlans(this, [plan], "tiny", {}, {}, {}, over);
+  },
+);
+
+// The plan's sources line, as serveDemoPlans wrote it, comes to name the
+// system's temporary folder, as a person edits the file by hand. The daemon
+// reads its configuration afresh for every request.
+When(
+  "the configuration file is changed so the plan {string} backs up the folder that holds Ladderback's data folder",
+  async function (this: BrowserWorld, plan: string) {
+    assert.ok(this.ownServer, "this scenario's daemon was never started");
+    const file = path.join(this.ownServer.scratch, "config", "config.toml");
+    const config = await readFile(file, "utf8");
+    const line = `sources = [${JSON.stringify(path.join(this.ownServer.scratch, "source"))}]`;
+    assert.ok(config.includes(`id = ${JSON.stringify(plan)}\nrepository = "demo"\n${line}`), `the plan ${plan} has no line ${line}`);
+    await writeFile(file, config.replace(line, `sources = [${JSON.stringify(tmpdir())}]`));
+  },
+);
+
+// What a screen reader reads after the group's legend as it enters the group.
+Then("the form's group {string} is described as saying {string}", async function (this: BrowserWorld, name: string, text: string) {
+  const words = new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  await expect(this.page.getByRole("group", { name, exact: true })).toHaveAccessibleDescription(words);
+});
+
+Then("the form's group {string} has no description", async function (this: BrowserWorld, name: string) {
+  await expect(this.page.getByRole("group", { name, exact: true })).toHaveAccessibleDescription("");
+});
 
 // The page reads the plans list when it opens, and again once a plan is
 // saved; the step holds back every read after the first until "the daemon has

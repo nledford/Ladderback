@@ -214,3 +214,47 @@ async fn a_backup_and_its_dry_run_leave_out_the_live_database() {
         "and so is its dry run"
     );
 }
+
+/// The note the form of a plan over the data folder shows names each file
+/// its backups leave out by name: every key file the globs name, the live
+/// database with each file SQLite writes beside it, and the copy's work
+/// file; a glob that ends in `*` is named by the start of the names it
+/// leaves out. It names no key file a backup keeps (#1770).
+#[test]
+fn the_plan_s_note_names_every_file_its_backups_leave_out_and_no_other() {
+    let note = l10n::Localizer::new(&[]).message(l10n::MessageId::new("ui-plan-leaves-out"), &[]);
+    assert_eq!(note.problems(), [] as [String; 0], "the note renders");
+    let named: Vec<String> = domain::fleet::left_out_globs("/")
+        .into_iter()
+        .chain(
+            domain::execution::data_folder::DataFolder::new("/".into(), None).live_database_globs(),
+        )
+        .map(|glob| {
+            let name = glob.strip_prefix("!/").expect("a glob under the folder");
+            name.strip_suffix('*').unwrap_or(name).to_owned()
+        })
+        .collect();
+    assert_eq!(
+        named.len(),
+        10,
+        "five key files, four of the database and the copy's work file"
+    );
+    for name in named {
+        assert!(
+            note.text().contains(&format!(" {name},"))
+                || note.text().contains(&format!(" {name} ")),
+            "the note names {name}: {}",
+            note.text()
+        );
+    }
+    for kept in domain::fleet::KeyFile::ALL
+        .into_iter()
+        .filter(|file| !domain::fleet::LEFT_OUT_OF_BACKUPS.contains(file))
+    {
+        assert!(
+            !note.text().contains(kept.file_name()),
+            "the note names {kept}, which a backup keeps: {}",
+            note.text()
+        );
+    }
+}

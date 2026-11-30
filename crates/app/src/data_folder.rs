@@ -14,6 +14,19 @@ use domain::planning::Source;
 
 use crate::ports::{DailyCopy, DailyCopyError, NormalizeSources};
 
+/// Whether a backup of `sources` walks the data folder at `folder`: one
+/// of them, as `walked` resolves it the way the backup walks it, holds the
+/// folder. The one rule that decides both the fresh copy a backup takes
+/// and what a plan says its backups leave out (§16, decision 192).
+pub async fn walks_data_folder(
+    folder: &DataFolder,
+    walked: &dyn NormalizeSources,
+    sources: &[Source],
+) -> bool {
+    let _ = (folder, walked, sources);
+    todo!("#1770, slice 2")
+}
+
 /// What every backup checks at its start: whether it walks the data
 /// folder, and so takes a fresh copy of the database.
 pub struct CopyBeforeBackup {
