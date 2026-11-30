@@ -141,3 +141,52 @@ fn a_dry_run_is_refused_where_the_backup_is() {
         "not the backup's to refuse"
     );
 }
+
+/// The live database stays out of every backup and every dry run, after the
+/// key files' globs: a backup holds the copy it takes at its start instead
+/// (§16, decision 192). A dry run leaves out what the backup of the same
+/// sources does, so it predicts the backup.
+#[tokio::test]
+async fn a_backup_and_its_dry_run_leave_out_the_live_database() {
+    let (mut runner, _entered, _open_gate, scratch) = runner_at_a_gate().await;
+    let data = scratch.path().join("source").join("ladderback");
+    let folder = domain::execution::data_folder::DataFolder::new(data, None);
+    let database = folder.live_database_globs();
+    let keys = domain::fleet::left_out_globs("/var/demo/ladderback");
+    runner.left_out = KeyFilesLeftOut::Globs(keys.clone());
+    runner.database_copy = Some(Arc::new(app::data_folder::CopyBeforeBackup {
+        folder,
+        copies: Arc::new(app::fakes::InMemoryDailyCopy::new(Arc::new(SystemClock))),
+        sources: Arc::new(app::fakes::FakeSources),
+    }));
+    let expected: Vec<String> = keys.into_iter().chain(database).collect();
+    let config = runner.config.load().await.expect("the configuration");
+    let home = domain::PlanId::parse("home").expect("a plan ID");
+
+    let built = runner
+        .backup_of(&config, &home, &Trigger::Manual, None)
+        .await;
+    let left_out = match built {
+        Ok(BuiltBackup {
+            job: Job::Backup(job),
+            ..
+        }) => job.left_out,
+        Ok(_) => panic!("not a backup"),
+        Err(error) => panic!("refused: {:?}", error.into_start_error()),
+    };
+    assert_eq!(left_out, expected, "the backup");
+
+    let plan = config.plan(&home).expect("the plan");
+    let dry_runs = runner.dry_runs_left_out();
+    assert_eq!(
+        dry_runs(&plan.sources),
+        Some(expected.clone()),
+        "its dry run"
+    );
+    let elsewhere = [Source::parse("/srv/elsewhere").expect("a source")];
+    assert_eq!(
+        dry_runs(&elsewhere),
+        Some(expected),
+        "a dry run of other folders leaves it out too"
+    );
+}
