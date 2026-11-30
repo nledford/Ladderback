@@ -2079,3 +2079,49 @@ async fn a_backup_canceled_while_it_copies_the_database_ends_canceled() {
     assert_eq!(op.started_at(), None);
     assert_eq!(engine.stops(), 0, "the engine was never asked");
 }
+
+/// A backup of the data folder that a before-hook stops takes no copy of
+/// the database: the copy is the last step before its engine is asked
+/// (§16, decision 192).
+#[tokio::test]
+async fn a_backup_a_before_hook_stops_takes_no_copy_of_the_database() {
+    use app::data_folder::CopyBeforeBackup;
+    use app::fakes::{FakeHookRunner, FakeSources, InMemoryDailyCopy, Scripted};
+    use app::ports::HookSetup;
+    use domain::execution::data_folder::DataFolder;
+    use domain::planning::{HookEntry, Hooks, OnFailure};
+    use domain::{PlanId, RepositoryAlias};
+
+    let clock = Arc::new(FakeClock::new(t(0)));
+    let copies = Arc::new(InMemoryDailyCopy::new(clock.clone()));
+    let copy = Arc::new(CopyBeforeBackup {
+        folder: DataFolder::new("/home/demo/.local/share/ladderback".into(), None),
+        copies: copies.clone(),
+        sources: Arc::new(FakeSources),
+        reports: Arc::new(|_| {}),
+    });
+    let hooks = Arc::new(FakeHookRunner::new());
+    hooks.script("stop", Scripted::fails_with(1));
+    let setup = HookSetup {
+        agent: Hooks::default(),
+        repository: Hooks::default(),
+        plan: Hooks {
+            run_before: vec![HookEntry::new("stop", ["demo"], OnFailure::Error).unwrap()],
+            ..Hooks::default()
+        },
+        plan_id: PlanId::parse("demo-plan").unwrap(),
+        repository_alias: RepositoryAlias::parse("nas").unwrap(),
+        redactor: Default::default(),
+    };
+    let engine = Arc::new(Live::new());
+    let use_case = RunOperation::new(engine, clock, log())
+        .with_hooks(hooks, setup)
+        .with_database_copy(copy);
+
+    let finished = use_case
+        .run(id(), Trigger::Manual, first_backup_job(), future::pending())
+        .await;
+
+    assert_matches!(finished.operation.status(), OperationStatus::Failed { .. });
+    assert_eq!(copies.taken(), Vec::<Timestamp>::new());
+}

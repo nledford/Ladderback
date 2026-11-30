@@ -154,12 +154,13 @@ fn a_backup_and_its_dry_run_leave_out_the_key_files_then_the_live_database() {
 }
 
 /// A backup and its dry run both get the one list ([`left_out_of`]), with
-/// the live database's globs of the runner's data folder.
+/// the live database's globs of the runner's data folder, and both are
+/// refused where the key files can't be left out.
 #[tokio::test]
 async fn a_backup_and_its_dry_run_leave_out_the_live_database() {
     let (mut runner, _entered, _open_gate, scratch) = runner_at_a_gate().await;
     let data = scratch.path().join("source").join("ladderback");
-    let folder = domain::execution::data_folder::DataFolder::new(data, None);
+    let folder = domain::execution::data_folder::DataFolder::new(data.clone(), None);
     let database = folder.live_database_globs();
     let keys = domain::fleet::left_out_globs("/var/demo/ladderback");
     runner.left_out = KeyFilesLeftOut::Globs(keys.clone());
@@ -191,5 +192,25 @@ async fn a_backup_and_its_dry_run_leave_out_the_live_database() {
         runner.dry_runs_left_out()(&plan.sources),
         Some(expected),
         "its dry run"
+    );
+
+    // A data folder no glob can name, holding a secret key file.
+    std::fs::create_dir_all(&data).expect("the data folder");
+    std::fs::write(data.join("hub-key"), "canary").expect("a key file");
+    runner.left_out = KeyFilesLeftOut::Unnamed(vec![data]);
+    let refused = runner
+        .backup_of(&config, &home, &Trigger::Manual, None)
+        .await;
+    assert!(
+        matches!(
+            refused,
+            Err(Unbuilt::Refused(StartError::KeyFilesNotLeftOut))
+        ),
+        "the backup is refused"
+    );
+    assert_eq!(
+        runner.dry_runs_left_out()(&plan.sources),
+        None,
+        "and so is its dry run"
     );
 }
