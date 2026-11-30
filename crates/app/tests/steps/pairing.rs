@@ -50,8 +50,16 @@ mod second_machine;
 mod staying_connected;
 #[path = "sync_replay.rs"]
 mod sync_replay;
+#[path = "waiting_for_approval.rs"]
+mod waiting_for_approval;
 
 const EXPORTER: [u8; 32] = [0xee; 32];
+
+/// When a machine pairs, on its own clock: as its sync loop's clock reads
+/// at first, so a loop started at once starts as the machine paired.
+fn paired_at() -> Timestamp {
+    Timestamp::from_second(1_800_000_000).unwrap()
+}
 
 /// One hub: its registry, its key files, its keys and its clock.
 struct Hub {
@@ -216,6 +224,7 @@ impl Machine {
             Arc::new(FakeSigning),
             Arc::new(SeededRandom::new(self.seed)),
             self.leases.clone(),
+            Arc::new(FakeClock::new(paired_at())),
         )
     }
 
@@ -281,6 +290,9 @@ pub struct PairingWorld {
     only_at: Option<(&'static str, u16)>,
     /// The sync of the agents' reports (`fleet/sync_replay.feature`).
     syncing: sync_replay::SyncWorld,
+    /// When the first agent asked its hub while it waited for approval
+    /// (`fleet/waiting_for_approval.feature`).
+    waiting: waiting_for_approval::Waiting,
     /// The sync of the first agent's plans and progress
     /// (`fleet/plans_and_progress.feature`).
     live: hub_plans::LiveWorld,

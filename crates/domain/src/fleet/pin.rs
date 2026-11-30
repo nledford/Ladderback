@@ -7,6 +7,7 @@
 use super::fingerprint::Fingerprint;
 use super::keys::{PublicKey, decode_hex32};
 use super::token::{HubAddress, TokenTls};
+use crate::{SignedDuration, Timestamp};
 
 /// The most bytes a pin's text may have. A pin holds a few keys and at most
 /// a few dozen addresses; more isn't one.
@@ -22,6 +23,14 @@ const ADDRESS: &str = "address";
 /// Its kind is the pin's `tls`: an address of another kind would need a
 /// name of its own, so a build that reads this pin still reads that one.
 const GIVEN_ADDRESS: &str = "given-address";
+/// When a token last paired this machine with the hub; optional, as a pin
+/// written before it was kept has none, so not in `KNOWN`.
+const PAIRED_AT: &str = "paired-at";
+
+/// How long after a token paired this machine its pairing is fresh: while
+/// the hub holds it pending then, it asks again every few seconds, so its
+/// person's approval reaches it at once (§7.2; #1665).
+pub const FRESH_PAIRING: SignedDuration = SignedDuration::from_mins(15);
 
 /// The names this build reads, in the order it writes them.
 const KNOWN: [&str; 6] = [
@@ -57,6 +66,9 @@ pub struct HubPin {
     /// (`ladderback pair <address>`), kept once the hub proved its key
     /// there. It is tried before the token's, with the same `tls`.
     pub given_address: Option<HubAddress>,
+    /// When a token last paired this machine with this hub, on the
+    /// machine's clock; none in a pin kept before it was.
+    pub paired_at: Option<Timestamp>,
     /// The lines whose names this build doesn't know, in their order.
     unknown: Vec<(String, String)>,
 }
@@ -94,6 +106,7 @@ impl HubPin {
             generation: 1,
             address,
             given_address: None,
+            paired_at: None,
             unknown: Vec::new(),
         }
     }
@@ -185,6 +198,22 @@ impl HubPin {
         }
         Ok(true)
     }
+
+    /// Keeps `at` as when a token last paired this machine with the hub. A
+    /// pin that would be written past [`MAX_PIN_BYTES`] is refused and kept
+    /// as it was.
+    pub fn mark_paired(&mut self, at: Timestamp) -> Result<(), PinRefused> {
+        let _ = at;
+        todo!()
+    }
+
+    /// Whether the pairing is fresh at `now`: less than [`FRESH_PAIRING`]
+    /// after it, and not before it. A pin that doesn't say when it paired
+    /// is never fresh.
+    pub fn fresh_at(&self, now: Timestamp) -> bool {
+        let _ = now;
+        todo!()
+    }
 }
 
 /// A name of lower-case ASCII letters, digits and hyphens.
@@ -254,6 +283,7 @@ impl Read {
             generation: self.generation.ok_or(missing(GENERATION))?,
             address: self.address.ok_or(missing(ADDRESS))?,
             given_address: self.given_address,
+            paired_at: None,
             unknown: self.unknown,
         })
     }

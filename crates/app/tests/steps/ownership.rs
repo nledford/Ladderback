@@ -529,6 +529,9 @@ impl OwnershipWorld {
             Arc::new(FakeSigning),
             Arc::new(SeededRandom::new(9_000)),
             holder.cache.clone(),
+            Arc::new(app::fakes::FakeClock::new(
+                domain::Timestamp::from_second(1_800_000_000).unwrap(),
+            )),
         );
         let token = hub
             .pairing

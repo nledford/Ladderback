@@ -74,7 +74,13 @@ fn agent_keeping(identity: Arc<InMemoryIdentity>, leases: Arc<dyn LeaseCache>) -
         Arc::new(FakeSigning),
         Arc::new(SeededRandom::new(9_000)),
         leases,
+        Arc::new(FakeClock::new(paired_at())),
     )
+}
+
+/// When the agent's clock says it paired, apart from the hub's clock.
+pub(super) fn paired_at() -> Timestamp {
+    Timestamp::from_second(1_800_000_007).unwrap()
 }
 
 pub(super) fn agent_id() -> AgentId {
@@ -649,9 +655,22 @@ async fn a_pairing_pins_the_hub_and_is_kept_pending() {
     assert!(matches!(agents[0].status, AgentStatus::Pending { .. }));
 }
 
-/// A pin of the same hub is kept as it is, its generation included.
+/// A pairing keeps when it paired, on the machine's clock, with its pin,
+/// so a daemon that starts later still knows how fresh it is (#1665).
 #[tokio::test]
-async fn a_pin_of_the_same_hub_is_kept() {
+async fn a_pairing_keeps_when_it_paired_with_its_pin() {
+    let hub = Hub::new(1);
+    let token = hub.token(pinned()).await;
+    let identity = Arc::new(InMemoryIdentity::default());
+    let paired = pair(&hub, &agent(identity.clone()), token).await.unwrap();
+    assert_eq!(paired.pin.paired_at, Some(paired_at()));
+    assert_eq!(identity.pin().await.unwrap(), Some(paired.pin));
+}
+
+/// A pin of the same hub is kept as it is, its generation included, but
+/// for when it paired, which is now: a token paired it again (#1665).
+#[tokio::test]
+async fn a_pin_of_the_same_hub_is_kept_with_when_it_paired_again() {
     let hub = Hub::new(1);
     let keys = hub.pairing.keys().await.unwrap();
     let identity = Arc::new(InMemoryIdentity::default());
@@ -662,9 +681,11 @@ async fn a_pin_of_the_same_hub_is_kept() {
         HubAddress::parse("https://old.example").unwrap(),
     );
     pin.generation = 4;
+    pin.paired_at = Some(Timestamp::from_second(1_700_000_000).unwrap());
     identity.write_pin(&pin).await.unwrap();
     let token = hub.token(pinned()).await;
     let paired = pair(&hub, &agent(identity.clone()), token).await.unwrap();
+    pin.paired_at = Some(paired_at());
     assert_eq!(paired.pin, pin);
     assert_eq!(identity.pin().await.unwrap(), Some(pin));
 }
@@ -690,6 +711,7 @@ async fn pairing_again_at_another_address_keeps_that_address() {
     let token = hub.token(pinned()).await.with_address(moved.clone());
     let paired = pair(&hub, &agent(identity.clone()), token).await.unwrap();
     pin.given_address = Some(moved);
+    pin.paired_at = Some(paired_at());
     assert_eq!(paired.pin, pin);
     assert_eq!(identity.pin().await.unwrap(), Some(pin));
 }
@@ -923,6 +945,7 @@ async fn a_taken_hostname_names_its_holder() {
         Arc::new(FakeSigning),
         Arc::new(SeededRandom::new(77_000)),
         Arc::new(InMemoryLeaseCache::default()),
+        Arc::new(FakeClock::new(paired_at())),
     );
     let keys = hub.pairing.keys().await.unwrap();
     let other_id = AgentId::from_uuid(Uuid::from_u128(2));

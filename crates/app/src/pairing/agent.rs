@@ -10,17 +10,19 @@ use domain::fleet::{
 use domain::maintenance::HeldLeases;
 
 use crate::ports::{
-    Attempt, Identity, IdentityError, LeaseCache, Random, RandomUnavailable, Signing, SigningError,
-    StoreError,
+    Attempt, Clock, Identity, IdentityError, LeaseCache, Random, RandomUnavailable, Signing,
+    SigningError, StoreError,
 };
 
 /// The agent's side of pairing: it checks the hub against the token before
-/// it sends anything of the token, and pins the hub once it is paired.
+/// it sends anything of the token, and pins the hub once it is paired,
+/// with when it paired on `clock`.
 pub struct AgentPairing {
     identity: Arc<dyn Identity>,
     signing: Arc<dyn Signing>,
     random: Arc<dyn Random>,
     leases: Arc<dyn LeaseCache>,
+    clock: Arc<dyn Clock>,
 }
 
 /// What the agent keeps of a pairing between its `Connect` and the hub's
@@ -232,12 +234,14 @@ impl AgentPairing {
         signing: Arc<dyn Signing>,
         random: Arc<dyn Random>,
         leases: Arc<dyn LeaseCache>,
+        clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
             identity,
             signing,
             random,
             leases,
+            clock,
         }
     }
 

@@ -114,6 +114,9 @@ async fn paired(hub: &Hub, n: u128) -> Arc<InMemoryIdentity> {
         Arc::new(FakeSigning),
         Arc::new(SeededRandom::new(9_000 + u64::try_from(n).unwrap())),
         Arc::new(crate::fakes::InMemoryLeaseCache::default()),
+        Arc::new(crate::fakes::FakeClock::new(
+            domain::Timestamp::from_second(1_800_000_000).unwrap(),
+        )),
     );
     PairWithHub::new(
         pairing,
