@@ -192,6 +192,56 @@ ui-snapshots-more =
        *[other] { $count } more snapshots are not listed.
     }
 
+## The Snapshots page: a repository's last check, and the attention its
+## skipped scheduled runs need (decision 184, points 6 and 7; #974).
+
+# In a repository's maintenance section, the repository's last check that ran to its end, and what it read: the structure only, all of the data, or a share of it. A share is the share the check was asked to read, which a small repository may not fill, so it is told as asked.
+# $at (time): when the check finished.
+# $read (text): structure, all or share.
+# $share (text): the share asked for, as the configuration writes it, such as 5%; empty unless $read is share.
+ui-last-check =
+    { $read ->
+        [structure] Last check: { DATETIME($at, dateStyle: "medium", timeStyle: "short") }. It read the structure of the { -repository } only.
+        [all] Last check: { DATETIME($at, dateStyle: "medium", timeStyle: "short") }. It read the structure and all of the data.
+       *[share] Last check: { DATETIME($at, dateStyle: "medium", timeStyle: "short") }. It was asked to read the structure and { $share } of the data.
+    }
+
+# What the repository's last check found, in a paragraph of its own after ui-last-check. An error is damage in the repository; a thing to tidy is something the next prune tidies.
+# $errors (count): how many errors it found.
+# $warnings (count): how many things to tidy it found.
+ui-last-check-found =
+    { $errors ->
+        [0]
+            { $warnings ->
+                [0] It found nothing wrong.
+                [one] It found one thing to tidy, and no errors.
+               *[other] It found { $warnings } things to tidy, and no errors.
+            }
+        [one] It found an error.
+       *[other] It found { $errors } errors.
+    }
+
+# In a repository's maintenance section, when no check of it has run to its end on this machine.
+ui-last-check-none = No check of this { -repository } has run to its end on this { -machine } yet.
+
+# A warning in a repository's maintenance section: its scheduled checks or prunes were skipped three times or more with no run of that kind between them. ui-skipped-in-a-row-reason, in a paragraph of its own after it in the same alert, says why the last was skipped.
+# $kind (text): check or prune.
+# $at (time): when the last of them was skipped.
+ui-skipped-in-a-row =
+    { $kind ->
+        [check] Needs attention: this { -repository }'s scheduled check was skipped at least three times in a row, the last time on { DATETIME($at, dateStyle: "medium", timeStyle: "short") }.
+       *[prune] Needs attention: this { -repository }'s scheduled prune was skipped at least three times in a row, the last time on { DATETIME($at, dateStyle: "medium", timeStyle: "short") }.
+    }
+
+# Why the last of those scheduled runs was skipped, in a paragraph of its own after ui-skipped-in-a-row, in the same alert.
+# $reason (text): held-by-backups, run-going or on-battery.
+ui-skipped-in-a-row-reason =
+    { $reason ->
+        [held-by-backups] Backups to it were still running when the next one came due.
+        [run-going] Another maintenance run of it was still going when the next one came due.
+       *[on-battery] This { -machine } ran on battery, and the schedule asks for AC power.
+    }
+
 ## A repository's stats at the end of the snapshots page (§4.4, §16 decision
 ## 104): four figures as last read, and a button that reads them now.
 
