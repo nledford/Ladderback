@@ -460,9 +460,18 @@ fn log_daily_copy(error: DailyCopyError) {
 }
 
 /// Says in the log that the copy of the database a backup of the data
-/// folder took may not survive a power loss (§16, decision 192).
+/// folder took may not survive a power loss (§16, decision 192). A copy it
+/// couldn't take is that backup's warning instead, so the log says so only
+/// in case one comes here.
 fn log_backup_copy(error: DailyCopyError) {
-    log_daily_copy(error);
+    match error {
+        DailyCopyError::Unsynced { detail } => log::warn!(
+            "the copy of the database taken for a backup of the data folder is in place, but it may not survive a power loss ({detail}); the next backup of the data folder or the next daily copy replaces it"
+        ),
+        DailyCopyError::Unavailable { detail } | DailyCopyError::Failed { detail } => log::warn!(
+            "the copy of the database for a backup of the data folder wasn't taken ({detail}); the copy before it, if any, is kept as it was"
+        ),
+    }
 }
 
 /// Hands each of `queued` to the queue, oldest first, against the
