@@ -266,6 +266,7 @@ fn set_down(agent: &mut Agent, down: bool) {
 }
 
 #[given("the hub can't be reached")]
+#[when("the hub can't be reached")]
 async fn hub_down(agent: &mut Agent) {
     set_down(agent, true);
 }

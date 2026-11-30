@@ -145,11 +145,41 @@ async fn then_ten_seconds(agent: &mut Agent) {
     );
 }
 
-#[then(regex = r"^the agent's last (\d+) asks of its hub came 5 minutes apart$")]
-async fn last_asks_apart(agent: &mut Agent, count: usize) {
+#[then(regex = r"^the agent's last (\d+) asks of its hub came (5 seconds|5 minutes) apart$")]
+async fn last_asks_apart(agent: &mut Agent, count: usize, apart: String) {
+    let apart = if apart == "5 seconds" {
+        SignedDuration::from_secs(5)
+    } else {
+        SignedDuration::from_mins(5)
+    };
     let asks = &agent.pairing.waiting.asks;
     let last = asks.get(asks.len() - count..).expect("that many asks");
     for (earlier, later) in last.iter().zip(last.iter().skip(1)) {
-        assert_eq!(*later - *earlier, SignedDuration::from_mins(5), "{asks:?}");
+        assert_eq!(*later - *earlier, apart, "{asks:?}");
     }
+}
+
+#[then(
+    regex = r"^the agent asked its hub (\d+) seconds after it paired, then ([\d, and]+) seconds apart$"
+)]
+async fn asked_then_apart(agent: &mut Agent, at: i64, apart: String) {
+    let asks = &agent.pairing.waiting.asks;
+    let at = SignedDuration::from_secs(at);
+    let from = asks
+        .iter()
+        .position(|ask| *ask == at)
+        .unwrap_or_else(|| panic!("no ask at {at:?}: {asks:?}"));
+    let expected: Vec<SignedDuration> = apart
+        .split([',', ' '])
+        .filter(|word| !word.is_empty() && *word != "and")
+        .map(|seconds| SignedDuration::from_secs(seconds.parse().unwrap()))
+        .collect();
+    let after = asks.get(from..).expect("the asks from then");
+    let waits: Vec<SignedDuration> = after
+        .iter()
+        .zip(after.iter().skip(1))
+        .map(|(earlier, later)| *later - *earlier)
+        .take(expected.len())
+        .collect();
+    assert_eq!(waits, expected, "{asks:?}");
 }
