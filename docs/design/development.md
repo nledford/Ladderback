@@ -385,6 +385,8 @@ A branch that adds a file under `docs/design/decisions/` counts as sharing a fil
 
 **CodeRabbit.** Until 2026-12-03, a trial: the maintainer asks CodeRabbit to review a pull request that touches an invariant, security-sensitive code or concurrency and maintenance logic (`@coderabbitai review`), as a second reviewer beside the independent review AGENTS.md asks for. Its review is advisory: its `CodeRabbit` check is not required, it writes no commits, and each finding is checked at the head like any other reviewer's. `.coderabbit.yaml` holds its settings, and [decision 125](decisions/125-coderabbit-reviews-on-request.md) says why.
 
+**A local CodeRabbit review.** On a branch that touches an invariant, security-sensitive code or the web UI, the agent also runs CodeRabbit's CLI review, before the adversarial review and before the pull request is marked ready, beside that review, never in its place. When the maintainer has asked CodeRabbit to review a pull request, the agent reads its findings with the CLI. [Decision 190](decisions/190-a-local-coderabbit-review-beside-the-adversarial-review.md) gives the commands, the budget and how findings are answered.
+
 **Required check names.** The "Protect main" ruleset requires checks by job name:
 
 - `Check (ubuntu-latest)`
