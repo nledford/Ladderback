@@ -390,15 +390,17 @@ impl AgentPairing {
             // A token paired it again: the pin says so. Pairing again at
             // another address of the same kind, as `ladderback pair
             // <address>` does for a machine the hub no longer knows, keeps
-            // that address beside the token's. A pin with no room for
-            // either pairs all the same.
+            // that address beside the token's. When it paired goes in after
+            // it, where there is room: the address reaches the hub, and a
+            // pin without when it paired only asks it less often. A pin
+            // with no room for either pairs all the same.
             Some(mut kept) if kept.hub_key == hub_key => {
-                let marked = kept.mark_paired(now).is_ok();
                 let given = kept.tls == handshake.token.tls()
                     && kept
                         .give_address(handshake.token.address().clone())
                         .unwrap_or(false);
-                if marked || given {
+                let marked = kept.mark_paired(now).is_ok();
+                if given || marked {
                     self.identity.write_pin(&kept).await?;
                 }
                 kept
