@@ -131,7 +131,7 @@ pub(crate) fn unfailed_status_from_text(text: &str) -> Option<OperationStatus> {
 /// Every kind of warning but [`WarningKind::Other`], the table the
 /// `op_warnings.code` column is read through, each by the code the domain
 /// writes for it ([`WarningKind::code`]).
-const WARNING_KINDS: [WarningKind; 10] = [
+const WARNING_KINDS: [WarningKind; 11] = [
     WarningKind::SourceUnreadable,
     WarningKind::Hook,
     WarningKind::MaintenancePartial,
@@ -142,6 +142,7 @@ const WARNING_KINDS: [WarningKind; 10] = [
     WarningKind::SecretFileReadable,
     WarningKind::SecretFileWritable,
     WarningKind::FullDiskAccessMissing,
+    WarningKind::DatabaseCopyNotTaken,
 ];
 
 /// The kind of warning stored as `code`. A code this version doesn't know,
@@ -817,6 +818,7 @@ mod tests {
             WarningKind::SecretFileReadable => "secret-file-readable",
             WarningKind::SecretFileWritable => "secret-file-writable",
             WarningKind::FullDiskAccessMissing => "full-disk-access-missing",
+            WarningKind::DatabaseCopyNotTaken => "database-copy-not-taken",
             WarningKind::Other => "unknown",
         }
     }

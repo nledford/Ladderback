@@ -5,6 +5,7 @@
 
 use std::io;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use app::ports::{DailyCopy, DailyCopyError};
 use async_trait::async_trait;
@@ -45,21 +46,38 @@ impl DailyCopy for SqliteStore {
     /// The copy holds the store for as long as it runs, so a `close`
     /// waits for it, and a copy asked for after one is
     /// [`DailyCopyError::Unavailable`]. It reads a snapshot, so the log's
-    /// writes go on beside it.
+    /// writes go on beside it. A copy asked for while another runs waits
+    /// for it, then is taken whole in its turn. Once its turn has come, the
+    /// copy runs on a task of its own to its end, even when its caller stops
+    /// waiting, as a canceled backup's does: `VACUUM INTO` runs to its end on
+    /// sqlx's worker all the same, and the next copy mustn't clear its work
+    /// file under it (§16, decision 192).
     async fn take(&self) -> Result<(), DailyCopyError> {
-        let _call = self.call().await;
-        let mut conn = self
-            .pool
-            .acquire()
-            .await
-            .map_err(|error| DailyCopyError::Unavailable {
-                detail: cap(error.to_string()),
-            })?;
-        copy_to(&mut conn, &self.path, &self.daily_copy())
-            .await
-            .map_err(|failed| match failed {
-                CopyFailed::NotInPlace { detail } => DailyCopyError::Failed { detail },
-                CopyFailed::Unsynced { detail } => DailyCopyError::Unsynced { detail },
+        let turn = Arc::clone(&self.copies).lock_owned().await;
+        let call = Arc::clone(&self.calls).read_owned().await;
+        let pool = self.pool.clone();
+        let database = self.path.clone();
+        let daily = self.daily_copy();
+        tokio::spawn(async move {
+            let _held = (turn, call);
+            let mut conn = pool
+                .acquire()
+                .await
+                .map_err(|error| DailyCopyError::Unavailable {
+                    detail: cap(error.to_string()),
+                })?;
+            copy_to(&mut conn, &database, &daily)
+                .await
+                .map_err(|failed| match failed {
+                    CopyFailed::NotInPlace { detail } => DailyCopyError::Failed { detail },
+                    CopyFailed::Unsynced { detail } => DailyCopyError::Unsynced { detail },
+                })
+        })
+        .await
+        .unwrap_or_else(|ended| {
+            Err(DailyCopyError::Failed {
+                detail: cap(ended.to_string()),
             })
+        })
     }
 }

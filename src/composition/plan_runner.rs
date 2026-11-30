@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use api::{ErrorCode, MsgArg};
 use app::conditions::NetworkWait;
+use app::data_folder::CopyBeforeBackup;
 use app::execution::{Finished, RunOperation};
 use app::full_disk_access::FullDiskAccessCheck;
 use app::history::{GetOperation, ListOperations};
@@ -31,7 +32,7 @@ use platform::SystemClock;
 use secrets::SystemSecrets;
 use uuid::Uuid;
 
-use super::key_files::KeyFilesLeftOut;
+use super::key_files::{KeyFilesLeftOut, left_out_of};
 use super::{
     CancelRegistry, maintenance, new_operation, refusal_redactor, refusal_with, runs, summary,
     warning_code,
@@ -87,6 +88,11 @@ pub(super) struct PlanRunner {
     /// What keeps the secret key files in the data folder out of every
     /// backup (§16, decisions 120 and 122).
     pub(super) left_out: KeyFilesLeftOut,
+    /// What takes a fresh copy of the database at the start of each backup
+    /// that walks the data folder, and whose globs leave the live database
+    /// out of every backup (§16, decision 192): the daemon always gives it;
+    /// `None` only in a test's runner.
+    pub(super) database_copy: Option<Arc<CopyBeforeBackup>>,
     /// Where this machine stands: a data folder copied from another computer
     /// runs no forget, prune or adoption (§7.1, §16 decision 144).
     pub(super) machine: Arc<app::machine::MachineStanding>,
@@ -123,10 +129,9 @@ impl PlanRunner {
             .ok_or(Unbuilt::Refused(StartError::UnknownPlan))?;
         // The secret key files stay out of every backup that walks the data
         // folder, in every build, or the backup is refused when no glob can
-        // name them (§16, decisions 120 and 122).
-        let left_out = self
-            .left_out
-            .for_backup(&plan.sources)
+        // name them (§16, decisions 120 and 122); the live database stays
+        // out of every backup, which holds the copy instead (decision 192).
+        let left_out = left_out_of(&self.left_out, &self.live_database_globs(), &plan.sources)
             .map_err(Unbuilt::Refused)?;
         // The engine opens only the repository the configuration recorded,
         // when it recorded one (§7.3), and the job carries the entry it was
@@ -191,7 +196,7 @@ impl PlanRunner {
             label: plan.label.clone(),
             host: plan.snapshot_host(config.agent()).cloned(),
             filter: plan.filter.clone(),
-            left_out: left_out.to_vec(),
+            left_out,
             deadline_budget: backup_budget(None, None),
         });
         // The agent, repository and plan hooks of §6.1 wrap the run.
@@ -224,10 +229,34 @@ impl PlanRunner {
         .with_hooks(Arc::clone(&self.hooks), setup)
         .with_events(Arc::clone(&self.events))
         .with_running(Arc::clone(&self.running));
+        let use_case = match &self.database_copy {
+            Some(copy) => use_case.with_database_copy(Arc::clone(copy)),
+            None => use_case,
+        };
         match &self.full_disk_access {
             Some(check) => use_case.with_full_disk_access(Arc::clone(check)),
             None => use_case,
         }
+    }
+
+    /// The globs that leave the live database out of a backup (decision
+    /// 192): none in a test's runner.
+    fn live_database_globs(&self) -> Vec<String> {
+        self.database_copy
+            .as_ref()
+            .map(|copy| copy.folder.live_database_globs())
+            .unwrap_or_default()
+    }
+
+    /// What each dry run's walks leave out: what the backup of the same
+    /// sources leaves out ([`left_out_of`]), or `None`, a refusal, where
+    /// that backup is refused.
+    pub(super) fn dry_runs_left_out(&self) -> app::dry_run::LeftOut {
+        let key_files = self.left_out.clone();
+        let database = self.live_database_globs();
+        Arc::new(move |sources: &[domain::planning::Source]| {
+            left_out_of(&key_files, &database, sources).ok()
+        })
     }
 
     /// Parks `operation`'s cancel switch before its run starts — not lazily

@@ -139,6 +139,7 @@ pub(super) fn job_kind(job: Job) -> Result<JobKind, EngineError> {
                         WarningKind::SecretFileReadable => WarningCode::SecretFileReadable,
                         WarningKind::SecretFileWritable => WarningCode::SecretFileWritable,
                         WarningKind::FullDiskAccessMissing => WarningCode::FullDiskAccessMissing,
+                        WarningKind::DatabaseCopyNotTaken => WarningCode::DatabaseCopyNotTaken,
                         WarningKind::Other => WarningCode::Unknown,
                     },
                     item: w.item,
