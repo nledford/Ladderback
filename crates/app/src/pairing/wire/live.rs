@@ -34,6 +34,7 @@ pub fn plans_payload(report: &PlansReport) -> Vec<u8> {
             })
             .collect(),
         left_out: report.left_out(),
+        skipped: Vec::new(),
     }
     .to_bytes()
 }

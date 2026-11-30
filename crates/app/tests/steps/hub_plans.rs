@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use api::sync::AgentFrame;
+use api::sync::{AgentFrame, PlanPayload};
 use api::{OperationStep, ProgressUnit, UiEvent};
 use app::fakes::{
     FakeClock, InMemoryConfigStore, InMemoryOperationStore, InMemoryOutbox, InMemoryScheduleStore,
@@ -17,13 +17,21 @@ use app::fakes::{
 use app::ports::{Clock, ConfigStore, OperationStore, PlannedRun, ScheduleStore};
 use app::status::ReadStatus;
 use app::sync::{LiveProgress, ReadPlans, RecordReports, SyncWithHub, Synced};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use cucumber::{given, then, when};
+use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedRun};
 use domain::execution::{Operation, OperationKind, Target, Trigger};
 use domain::fleet::{
     EpochSeconds, LastRunOutcome, OutboxEpoch, PlansReport, ReportedOutcome, ReportedPlan,
-    ReportedProgress,
+    ReportedProgress, ReportedSkips,
 };
-use domain::{OperationId, PlanId, RepositoryId, SignedDuration, TimeZone, Timestamp, Uuid};
+use domain::planning::{
+    CronExpression, Maintenance, Schedule, ScheduledMaintenance, ScheduledPrune,
+};
+use domain::{
+    OperationId, PlanId, RepositoryAlias, RepositoryId, SignedDuration, TimeZone, Timestamp, Uuid,
+};
 
 use super::Agent;
 use crate::scheduler_steps::config_with_plans;
@@ -133,6 +141,25 @@ impl Side {
                 )
             })
             .count()
+    }
+
+    /// The payload of the last plans snapshot the hub was sent, as JSON.
+    fn last_plans_payload(&self) -> Vec<u8> {
+        let payload = self
+            .connector
+            .sent()
+            .iter()
+            .filter_map(|text| match AgentFrame::from_text(text) {
+                Ok(AgentFrame::Signed { kind, payload, .. }) if kind == "PlansSnapshot" => {
+                    Some(payload)
+                }
+                _ => None,
+            })
+            .next_back()
+            .expect("the hub was sent a plans snapshot");
+        URL_SAFE_NO_PAD
+            .decode(payload)
+            .expect("a signed message's payload is base64")
     }
 
     /// The agent's event `event`, heard as the daemon hears it: kept in its
@@ -256,6 +283,94 @@ async fn runs_again(agent: &mut Agent, plan: String) {
         .save(&backup, None)
         .await
         .expect("the log keeps the backup");
+}
+
+fn alias(name: &str) -> RepositoryAlias {
+    RepositoryAlias::parse(name).expect("the scenario's alias is valid")
+}
+
+/// The repository `name` the agent's plans back up to, maintained by the
+/// agent and pruned every day at 03:00.
+#[given(expr = "the agent maintains its repository {string}, pruned on a schedule")]
+async fn maintains(agent: &mut Agent, name: String) {
+    let side = side(agent);
+    let config = side.config.load().await.expect("the configuration");
+    let mut repositories = config.repositories().clone();
+    let repository = repositories
+        .get_mut(&alias(&name))
+        .expect("the agent's plans back up to the repository");
+    repository.maintenance = Maintenance::Local;
+    repository.schedules.prune = Some(ScheduledPrune {
+        schedule: Schedule::new(CronExpression::parse("0 3 * * *").expect("a cron expression")),
+        keep_delete: app::maintenance::default_keep_delete(),
+    });
+    let config = config
+        .replacing(
+            config.agent().clone(),
+            config.hooks().clone(),
+            repositories,
+            config.plans().to_vec(),
+        )
+        .expect("the configuration holds");
+    side.config
+        .save(&config)
+        .await
+        .expect("the configuration is kept");
+}
+
+/// `count` of the repository's scheduled prunes skipped, a day apart, the
+/// newest an hour ago, each as backups to it were running.
+#[given(
+    regex = r#"^the agent skipped the last (\d+) scheduled prunes of "([^"]+)", the last as backups to it were running$"#
+)]
+async fn skipped_prunes(agent: &mut Agent, count: i64, name: String) {
+    let side = side(agent);
+    let newest = side.clock.now() - hour();
+    for days_ago in (0..count).rev() {
+        let skipped_at = newest - SignedDuration::from_hours(24 * days_ago);
+        side.schedules
+            .record_skipped(&SkippedRun {
+                run: ScheduledRun::Maintenance {
+                    repository: alias(&name),
+                    kind: ScheduledMaintenance::Prune,
+                },
+                due: skipped_at - SignedDuration::from_mins(1),
+                skipped_at,
+                reason: SkipReason::HeldByBackups,
+            })
+            .await
+            .expect("the skipped run is kept");
+    }
+}
+
+/// A prune of the repository `name`, queued a minute from now and run to
+/// its end.
+#[when(expr = "the agent prunes {string}")]
+async fn prunes(agent: &mut Agent, name: String) {
+    let side = side(agent);
+    side.clock.advance(SignedDuration::from_mins(1));
+    let now = side.clock.now();
+    let id = side.next_id();
+    let mut prune = Operation::queue(
+        id,
+        OperationKind::Prune,
+        Trigger::Manual,
+        Target {
+            plan: None,
+            repository: Some(repository_id(&name)),
+        },
+        now,
+    )
+    .with_repository_alias(alias(&name));
+    prune.start(now).expect("a queued prune starts");
+    prune
+        .succeed(now + SignedDuration::from_secs(30))
+        .expect("a running prune succeeds");
+    side.operations
+        .save(&prune, None)
+        .await
+        .expect("the log keeps the prune");
+    side.clock.advance(SignedDuration::from_mins(1));
 }
 
 #[given("the agent's sync with its hub ran")]
@@ -430,4 +545,69 @@ async fn shows_canceled(agent: &mut Agent) {
         .find(|operation| operation.op_id == backup)
         .expect("the hub shows the backup");
     assert_eq!(shown.outcome, ReportedOutcome::Canceled);
+}
+
+#[then(
+    expr = "the hub shows the agent's repository {string} needing attention: its scheduled prunes were skipped in a row, the last as backups to it were running"
+)]
+async fn shows_skipped(agent: &mut Agent, name: String) {
+    let newest = side(agent).clock.now() - hour();
+    let plans = shown(agent).await.plans.expect("the hub shows plans");
+    assert_eq!(
+        plans.skipped(),
+        [ReportedSkips {
+            repository: alias(&name),
+            kind: ScheduledMaintenance::Prune,
+            reason: SkipReason::HeldByBackups,
+            skipped_at: EpochSeconds::from_timestamp(newest).expect("after 1970"),
+        }]
+    );
+}
+
+#[then("the hub shows no repository of the agent needing attention")]
+async fn shows_no_skips(agent: &mut Agent) {
+    let plans = shown(agent).await.plans.expect("the hub shows plans");
+    assert_eq!(plans.skipped(), []);
+}
+
+/// The snapshot's payload holds the keys a release before this one wrote,
+/// and no other.
+#[then("the agent's snapshot of its plans holds only what a release before this one sent")]
+async fn snapshot_as_before(agent: &mut Agent) {
+    let payload: serde_json::Value = serde_json::from_slice(&side(agent).last_plans_payload())
+        .expect("the snapshot's payload is JSON");
+    let mut keys: Vec<&str> = payload
+        .as_object()
+        .expect("the snapshot's payload is an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["left_out", "plans"]);
+}
+
+/// A hub before this release reads a snapshot into these fields, past any
+/// other.
+#[derive(serde::Deserialize)]
+struct PlansBeforeSkips {
+    plans: Vec<PlanPayload>,
+    left_out: u64,
+}
+
+#[then(
+    expr = "a hub before this release reads the agent's plans {string} and {string} from its snapshot"
+)]
+async fn older_hub_reads(agent: &mut Agent, first: String, second: String) {
+    let side = side(agent);
+    let payload = side.last_plans_payload();
+    let text = String::from_utf8(payload.clone()).expect("the payload is text");
+    assert!(
+        text.contains("\"skipped\""),
+        "the snapshot tells the skips: {text}"
+    );
+    let read: PlansBeforeSkips =
+        serde_json::from_slice(&payload).expect("an older hub reads the snapshot");
+    let names: Vec<_> = read.plans.iter().map(|plan| plan.plan.as_str()).collect();
+    assert_eq!(names, [first.as_str(), second.as_str()]);
+    assert_eq!(read.left_out, 0);
 }

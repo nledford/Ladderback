@@ -321,6 +321,7 @@ fn plans_dto(plans: &PlansReport) -> api::MachinePlansDto {
             })
             .collect(),
         left_out: plans.left_out(),
+        skipped_in_a_row: Vec::new(),
     }
 }
 

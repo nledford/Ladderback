@@ -377,6 +377,30 @@ Given("{string} reported no plans to the hub", async function (this: BrowserWorl
   }
 });
 
+// The machine's repository whose scheduled runs of one kind were skipped
+// three times in a row, as the hub keeps it from the machine's snapshot of
+// its plans (migration 0009; decision 184, point 6): after any it told
+// before, the last skipped an hour ago. The plans' Given writes the
+// snapshot itself.
+Given(
+  "{string} reported the scheduled {word} of {string} skipped three times in a row, the last because {string}",
+  async function (this: BrowserWorld, hostname: string, kinds: string, alias: string, reason: string) {
+    const agent = (await listedMachine(this, hostname))["machine-id"];
+    const kind = kinds.replace(/s$/, "");
+    const database = hubDatabase(this);
+    try {
+      const { told } = database.prepare("SELECT COUNT(*) AS told FROM sync_skipped_maintenance WHERE machine_id = ?").get(agent) as {
+        told: number;
+      };
+      database
+        .prepare("INSERT INTO sync_skipped_maintenance (machine_id, place, alias, kind, reason, skipped_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(agent, told, alias, kind, reason, nowOf(this) - 3600);
+    } finally {
+      database.close();
+    }
+  },
+);
+
 // The latest progress of the machine's operation numbered `n`, as the hub
 // keeps it (migration 0025): a backup's bytes at the instant `at`.
 Given(
@@ -524,18 +548,38 @@ Then(
   },
 );
 
+Then(
+  "the hub's own card is marked as needing attention, its words starting {string}",
+  async function (this: BrowserWorld, words: string) {
+    await markedWith(await hubsCard(this), words);
+  },
+);
+
+/** That the page's sentence links to the page of the machine `id` with
+ *  words that start with `words`. */
+async function linksWithWordsStarting(world: BrowserWorld, id: string, words: string): Promise<void> {
+  const start = [...words].map((ch) => ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(ISOLATION);
+  const link = world.page.getByRole("main").getByRole("link", { name: new RegExp(`^${ISOLATION}${start}`) });
+  await expect(link).toHaveCount(1);
+  await expect(link).toHaveAttribute("href", `/machines/${id}`);
+}
+
 // The sentence's link to a machine that needs attention: words that start
 // with its hostname, leading to its page.
 Then(
   "the page links to the page of the machine {string} with words starting {string}",
   async function (this: BrowserWorld, hostname: string, words: string) {
     const { "machine-id": id } = await listedMachine(this, hostname);
-    const start = [...words].map((ch) => ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(ISOLATION);
-    const link = this.page.getByRole("main").getByRole("link", { name: new RegExp(`^${ISOLATION}${start}`) });
-    await expect(link).toHaveCount(1);
-    await expect(link).toHaveAttribute("href", `/machines/${id}`);
+    await linksWithWordsStarting(this, id, words);
   },
 );
+
+// The sentence's link to the hub's own machine when it needs attention:
+// words that start with `words`, leading to its page.
+Then("the page links to the hub's own page with words starting {string}", async function (this: BrowserWorld, words: string) {
+  const { machineId } = await hubItself(this);
+  await linksWithWordsStarting(this, machineId, words);
+});
 
 Then("the page's address is the page of the machine {string}", async function (this: BrowserWorld, hostname: string) {
   const { "machine-id": id } = await listedMachine(this, hostname);

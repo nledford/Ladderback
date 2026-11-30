@@ -9,13 +9,23 @@
 use super::reported::{ReportedOperation, ReportedOutcome};
 use super::{EpochSeconds, WireName};
 use crate::execution::OperationStatus;
-use crate::{OperationId, PlanId, Timestamp};
+use crate::execution::skipped::{SkipReason, SkippedInARow};
+use crate::planning::ScheduledMaintenance;
+use crate::{OperationId, PlanId, RepositoryAlias, Timestamp};
 
 /// The most plans one `PlansSnapshot` holds; a hub refuses a snapshot with
 /// more. A machine with more says how many it left out, and one whose
 /// plans don't all fit one frame of the sync (`api::sync::MAX_FRAME_BYTES`)
 /// leaves out its last plans until they do, counted the same way (#1698).
 pub const MAX_PLANS_REPORTED: usize = 16;
+
+/// The most of a machine's repositories' scheduled runs skipped in a row
+/// (decision 184, point 6) one `PlansSnapshot` tells, each a repository and
+/// a kind of run; a hub refuses a snapshot with more. A machine with more
+/// tells its first. A card names one reason it needs attention, so a few
+/// tell the hub all it shows, and they always fit one frame of the sync:
+/// its plans are left out first (#1698).
+pub const MAX_SKIPS_REPORTED: usize = 4;
 
 /// How a plan's last run stands, as the machine's operation log tells it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,13 +118,37 @@ pub struct ReportedPlan {
     pub next_run: Option<EpochSeconds>,
 }
 
+/// A machine's repository whose scheduled runs of one kind were skipped in
+/// a row, as it reports it ([`SkippedInARow`]): its alias, the kind of
+/// run, why the newest of them was skipped, and when, on the machine's
+/// clock.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReportedSkips {
+    pub repository: RepositoryAlias,
+    pub kind: ScheduledMaintenance,
+    pub reason: SkipReason,
+    pub skipped_at: EpochSeconds,
+}
+
+impl ReportedSkips {
+    /// `skipped` as its machine reports it: none for a skip before 1970,
+    /// which the wire doesn't hold.
+    pub fn of(skipped: SkippedInARow) -> Option<Self> {
+        let _ = skipped;
+        todo!("decision 184, slice 3")
+    }
+}
+
 /// A machine's plans, in the order its configuration writes them: at most
 /// [`MAX_PLANS_REPORTED`], and how many more it has, past that cap or left
-/// out to fit the message that carries the report.
+/// out to fit the message that carries the report; and at most
+/// [`MAX_SKIPS_REPORTED`] of its repositories' scheduled runs skipped in a
+/// row, in its configuration's order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlansReport {
     plans: Vec<ReportedPlan>,
     left_out: u64,
+    skipped: Vec<ReportedSkips>,
 }
 
 impl PlansReport {
@@ -125,13 +159,32 @@ impl PlansReport {
         Self {
             plans,
             left_out: u64::try_from(rest.len()).unwrap_or(u64::MAX),
+            skipped: Vec::new(),
         }
     }
 
     /// The report a snapshot holds: none for one with more than
     /// [`MAX_PLANS_REPORTED`] plans, which no machine sends.
     pub fn from_parts(plans: Vec<ReportedPlan>, left_out: u64) -> Option<Self> {
-        (plans.len() <= MAX_PLANS_REPORTED).then_some(Self { plans, left_out })
+        (plans.len() <= MAX_PLANS_REPORTED).then_some(Self {
+            plans,
+            left_out,
+            skipped: Vec::new(),
+        })
+    }
+
+    /// The report telling the first [`MAX_SKIPS_REPORTED`] of `skipped`, in
+    /// the machine's order; the rest go untold.
+    pub fn with_skipped(self, skipped: Vec<ReportedSkips>) -> Self {
+        let _ = skipped;
+        todo!("decision 184, slice 3")
+    }
+
+    /// The report telling `skipped`, as a snapshot holds them: none for
+    /// more than [`MAX_SKIPS_REPORTED`], which no machine sends.
+    pub fn with_skipped_parts(self, skipped: Vec<ReportedSkips>) -> Option<Self> {
+        let _ = skipped;
+        todo!("decision 184, slice 3")
     }
 
     /// The plans reported, in the machine's order.
@@ -142,6 +195,11 @@ impl PlansReport {
     /// How many of the machine's plans the report leaves out.
     pub const fn left_out(&self) -> u64 {
         self.left_out
+    }
+
+    /// The repositories' scheduled runs skipped in a row it tells.
+    pub fn skipped(&self) -> &[ReportedSkips] {
+        &self.skipped
     }
 
     /// Leaves out the last plan reported, counted with the rest, as when

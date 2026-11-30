@@ -11,7 +11,7 @@
 use api::{
     AgainstHubDto, HubMachineDto, IanaZone, MachineDto, MachineOperationDto, MachineOutcomeDto,
     MachinePlanDto, MachinePlanRunDto, MachinePlansDto, MachineProgressDto, MachineVersionDto,
-    MsgArg, StatusDto, UiEvent,
+    MsgArg, ScheduledMaintenanceDto, SkipReasonDto, StatusDto, UiEvent,
 };
 use l10n::{MessageId, msg};
 use leptos::prelude::*;
@@ -397,6 +397,13 @@ pub(crate) enum Attention {
     Failed { plan: String },
     /// The plan's planned run fell due while nothing ran.
     Due { plan: String, due: String },
+    /// The repository's scheduled runs of `kind` were skipped in a row
+    /// (decision 184, point 6), the last of them for `reason`.
+    Skipped {
+        repository: String,
+        kind: ScheduledMaintenanceDto,
+        reason: SkipReasonDto,
+    },
 }
 
 /// What a card's status badge says: an operation runs, how the latest run
@@ -605,6 +612,7 @@ pub(crate) fn attention_words(attention: &Attention, shown: impl Fn(&str) -> Str
             id: msg::UI_MACHINE_CARD_DUE,
             args: vec![("plan", text(plan)), ("due", MsgArg::Text(shown(due)))],
         },
+        Attention::Skipped { .. } => todo!("decision 184, slice 3"),
     }
 }
 
@@ -638,6 +646,7 @@ pub(crate) fn attention_link(
                 ("due", MsgArg::Text(shown(due))),
             ],
         },
+        Attention::Skipped { .. } => todo!("decision 184, slice 3"),
     }
 }
 
@@ -696,6 +705,7 @@ pub(crate) fn own_machine(
             })
             .collect(),
         left_out: 0,
+        skipped_in_a_row: Vec::new(),
     });
     let listed = operations
         .rows

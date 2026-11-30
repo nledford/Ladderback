@@ -208,6 +208,7 @@ fn a_machine_with_no_plans_tells_none_reported_from_none_yet() {
     let none = MachinePlansDto {
         plans: Vec::new(),
         left_out: 0,
+        skipped_in_a_row: Vec::new(),
     };
     assert_eq!(no_plans(Some(&none)), msg::UI_DASHBOARD_PLANS_NONE);
 }
@@ -329,7 +330,11 @@ fn with_plans(
     plans: Vec<MachinePlanDto>,
     left_out: u64,
 ) -> HubMachineDto {
-    machine.plans = Some(MachinePlansDto { plans, left_out });
+    machine.plans = Some(MachinePlansDto {
+        plans,
+        left_out,
+        skipped_in_a_row: Vec::new(),
+    });
     machine
 }
 
@@ -812,6 +817,168 @@ fn each_reason_reads_in_its_own_sentence_on_the_card_and_in_the_link() {
     );
 }
 
+/// A repository's scheduled runs of one kind skipped in a row, as a
+/// machine's plans tell them.
+fn skipped(
+    repository: &str,
+    kind: ScheduledMaintenanceDto,
+    reason: SkipReasonDto,
+) -> api::MachineSkippedInARowDto {
+    api::MachineSkippedInARowDto {
+        repository: repository.to_owned(),
+        kind,
+        reason,
+        skipped_at: at(-600),
+    }
+}
+
+/// `machine` telling these runs skipped in a row beside its plans.
+fn with_skipped(
+    mut machine: HubMachineDto,
+    skips: Vec<api::MachineSkippedInARowDto>,
+) -> HubMachineDto {
+    if let Some(plans) = machine.plans.as_mut() {
+        plans.skipped_in_a_row = skips;
+    }
+    machine
+}
+
+/// A repository whose scheduled runs of one kind were skipped in a row
+/// makes its machine need attention, the first such its plans tell,
+/// running or not: the last reason, after an offline machine past its
+/// schedule, a failed run and a run past due (decision 175, point 4;
+/// decision 184, point 6).
+#[test]
+fn runs_skipped_in_a_row_need_attention_after_every_other_reason() {
+    let skips = || {
+        vec![
+            skipped(
+                "nas",
+                ScheduledMaintenanceDto::Check,
+                SkipReasonDto::OnBattery,
+            ),
+            skipped(
+                "usb",
+                ScheduledMaintenanceDto::Prune,
+                SkipReasonDto::HeldByBackups,
+            ),
+        ]
+    };
+    let nas = Some(Attention::Skipped {
+        repository: "nas".to_owned(),
+        kind: ScheduledMaintenanceDto::Check,
+        reason: SkipReasonDto::OnBattery,
+    });
+    let well = online(with_plans(
+        machine("demo-laptop", AT),
+        vec![plan("documents", Some(("succeeded", -60)), Some(30))],
+        0,
+    ));
+    assert_eq!(card_facts(&well, AT_MS).attention, None);
+    let skipping = with_skipped(well, skips());
+    assert_eq!(card_facts(&skipping, AT_MS).attention, nas);
+    assert_eq!(
+        card_facts(&running(skipping.clone()), AT_MS).attention,
+        nas,
+        "a run going on doesn't end the skips"
+    );
+    let asleep = HubMachineDto {
+        online: false,
+        ..skipping
+    };
+    assert_eq!(
+        card_facts(&asleep, AT_MS).attention,
+        nas,
+        "offline before its schedule"
+    );
+
+    let offline = with_skipped(
+        with_plans(
+            machine("demo-laptop", AT),
+            vec![plan("documents", Some(("succeeded", -1500)), Some(-60))],
+            0,
+        ),
+        skips(),
+    );
+    assert!(matches!(
+        card_facts(&offline, AT_MS).attention,
+        Some(Attention::Offline { .. })
+    ));
+    let failed = with_skipped(
+        online(with_plans(
+            machine("demo-laptop", AT),
+            vec![plan("photos", Some(("failed", -120)), None)],
+            0,
+        )),
+        skips(),
+    );
+    assert!(matches!(
+        card_facts(&failed, AT_MS).attention,
+        Some(Attention::Failed { .. })
+    ));
+    let late = with_skipped(
+        online(with_plans(
+            machine("demo-laptop", AT),
+            vec![plan("documents", Some(("succeeded", -60)), Some(-30))],
+            0,
+        )),
+        skips(),
+    );
+    assert!(matches!(
+        card_facts(&late, AT_MS).attention,
+        Some(Attention::Due { .. })
+    ));
+}
+
+/// The runs skipped in a row read in their own sentence, naming the
+/// repository, the kind of run and why the last was skipped by their
+/// codes, which the catalog turns into words; the link names the machine
+/// too.
+#[test]
+fn runs_skipped_in_a_row_read_in_their_own_sentence_on_the_card_and_in_the_link() {
+    let shown = |raw: &str| format!("<{raw}>");
+    let text = |value: &str| MsgArg::Text(value.to_owned());
+    for (kind, kind_code) in [
+        (ScheduledMaintenanceDto::Check, "check"),
+        (ScheduledMaintenanceDto::Prune, "prune"),
+    ] {
+        for (reason, reason_code) in [
+            (SkipReasonDto::HeldByBackups, "held-by-backups"),
+            (SkipReasonDto::RunGoing, "run-going"),
+            (SkipReasonDto::OnBattery, "on-battery"),
+        ] {
+            let attention = Attention::Skipped {
+                repository: "nas".to_owned(),
+                kind,
+                reason,
+            };
+            assert_eq!(
+                attention_words(&attention, shown),
+                Words {
+                    id: msg::UI_MACHINE_CARD_SKIPPED,
+                    args: vec![
+                        ("repository", text("nas")),
+                        ("kind", text(kind_code)),
+                        ("reason", text(reason_code)),
+                    ],
+                }
+            );
+            assert_eq!(
+                attention_link("demo-laptop", &attention, shown),
+                Words {
+                    id: msg::UI_DASHBOARD_ATTENTION_SKIPPED,
+                    args: vec![
+                        ("hostname", text("demo-laptop")),
+                        ("repository", text("nas")),
+                        ("kind", text(kind_code)),
+                        ("reason", text(reason_code)),
+                    ],
+                }
+            );
+        }
+    }
+}
+
 /// An operation of the hub's own, as its history lists one.
 fn summary_of(id: &str, plan: &str, status: &str, minutes: i64) -> api::OperationSummaryDto {
     api::OperationSummaryDto {
@@ -911,6 +1078,7 @@ fn the_hubs_own_machine_reads_as_a_paired_one_does() {
         Some(MachinePlansDto {
             plans: vec![plan("documents", Some(("failed", -59)), Some(30))],
             left_out: 0,
+            skipped_in_a_row: Vec::new(),
         })
     );
     assert_eq!(own.operations.len(), 10, "at most ten, and none queued");
@@ -1007,6 +1175,97 @@ fn the_hubs_own_plan_tells_its_last_run_and_its_last_success() {
     assert_eq!(
         read(standing("failed", Some(-1500))),
         Some(vec![documents(("failed", -1), Some(-1500))])
+    );
+}
+
+/// The hub's own repositories whose scheduled runs were skipped in a row,
+/// as its status tells them, read on its card as a paired machine's plans
+/// tell theirs: each repository's, in the status's order, the check before
+/// the prune, so its card needs attention as a paired one's does.
+#[test]
+fn the_hubs_own_runs_skipped_in_a_row_read_as_a_paired_machines() {
+    let in_a_row = |kind, reason, minutes| api::SkippedInARowDto {
+        kind,
+        reason,
+        skipped_at: at(minutes),
+    };
+    let maintained = |repository: &str, skips| api::MaintainedRepositoryDto {
+        repository: repository.to_owned(),
+        last_check: None,
+        skipped_in_a_row: skips,
+    };
+    let status = StatusDto {
+        plans: Vec::new(),
+        running: Vec::new(),
+        unreadable_repositories: Vec::new(),
+        full_disk_access: api::FullDiskAccessStateDto::NotApplicable,
+        maintained: vec![
+            maintained("demo", Vec::new()),
+            maintained(
+                "nas",
+                vec![
+                    in_a_row(ScheduledMaintenanceDto::Check, SkipReasonDto::RunGoing, -90),
+                    in_a_row(
+                        ScheduledMaintenanceDto::Prune,
+                        SkipReasonDto::HeldByBackups,
+                        -30,
+                    ),
+                ],
+            ),
+            maintained(
+                "usb",
+                vec![in_a_row(
+                    ScheduledMaintenanceDto::Prune,
+                    SkipReasonDto::OnBattery,
+                    -60,
+                )],
+            ),
+        ],
+    };
+    let own = own_machine(
+        &identity(Some("agent-hub")),
+        Some(&status),
+        &OperationsState::default(),
+        None,
+    );
+    let told = |repository: &str, kind, reason, minutes| api::MachineSkippedInARowDto {
+        repository: repository.to_owned(),
+        kind,
+        reason,
+        skipped_at: at(minutes),
+    };
+    assert_eq!(
+        own.as_ref()
+            .and_then(|own| own.plans.as_ref())
+            .map(|plans| plans.skipped_in_a_row.clone()),
+        Some(vec![
+            told(
+                "nas",
+                ScheduledMaintenanceDto::Check,
+                SkipReasonDto::RunGoing,
+                -90
+            ),
+            told(
+                "nas",
+                ScheduledMaintenanceDto::Prune,
+                SkipReasonDto::HeldByBackups,
+                -30
+            ),
+            told(
+                "usb",
+                ScheduledMaintenanceDto::Prune,
+                SkipReasonDto::OnBattery,
+                -60
+            ),
+        ])
+    );
+    assert_eq!(
+        own.map(|own| card_facts(&own, AT_MS).attention),
+        Some(Some(Attention::Skipped {
+            repository: "nas".to_owned(),
+            kind: ScheduledMaintenanceDto::Check,
+            reason: SkipReasonDto::RunGoing,
+        }))
     );
 }
 

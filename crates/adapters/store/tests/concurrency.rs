@@ -154,8 +154,9 @@ async fn a_read_never_sees_half_of_a_save() {
 }
 
 /// A machine's plans as the hub keeps them: `count` plans, with `left_out`
-/// more it didn't send.
-fn plans_report(count: usize, left_out: u64) -> domain::fleet::PlansReport {
+/// more it didn't send, telling `skipped` repositories' prunes skipped in
+/// a row.
+fn plans_report(count: usize, left_out: u64, skipped: usize) -> domain::fleet::PlansReport {
     let plans = (0..count)
         .map(|n| domain::fleet::ReportedPlan {
             plan: domain::PlanId::parse(&format!("plan-{n}")).expect("a plan's ID"),
@@ -164,11 +165,22 @@ fn plans_report(count: usize, left_out: u64) -> domain::fleet::PlansReport {
             next_run: None,
         })
         .collect();
-    domain::fleet::PlansReport::from_parts(plans, left_out).expect("a snapshot within the limit")
+    let skipped = (0..skipped)
+        .map(|n| domain::fleet::ReportedSkips {
+            repository: domain::RepositoryAlias::parse(&format!("repository-{n}"))
+                .expect("an alias"),
+            kind: domain::planning::ScheduledMaintenance::Prune,
+            reason: domain::execution::skipped::SkipReason::RunGoing,
+            skipped_at: domain::fleet::EpochSeconds::from_seconds(1_800_000_000),
+        })
+        .collect();
+    domain::fleet::PlansReport::from_parts(plans, left_out)
+        .expect("a snapshot within the limit")
+        .with_skipped(skipped)
 }
 
 /// A read of a machine's plans is one snapshot: never the plans of one
-/// report with the count left out of another (§7.2, #1440).
+/// report with the count left out, or the skips, of another (§7.2, #1440).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_read_of_plans_never_sees_half_of_a_snapshot() {
     use app::ports::ReportInbox as _;
@@ -177,8 +189,9 @@ async fn a_read_of_plans_never_sees_half_of_a_snapshot() {
     let store = Arc::new(scratch.open().await);
     let agent = domain::AgentId::from_uuid(domain::Uuid::from_u128(0xa1));
     register_machine(&mut scratch.raw().await, agent).await;
-    // Two snapshots that differ in both their plans and their count left out.
-    let (few, many) = (plans_report(1, 9), plans_report(8, 0));
+    // Two snapshots that differ in their plans, their count left out and
+    // the skips they tell.
+    let (few, many) = (plans_report(1, 9, 2), plans_report(8, 0, 0));
     store
         .keep_plans(agent, &few)
         .await
