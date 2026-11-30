@@ -45,8 +45,10 @@ impl DailyCopy for SqliteStore {
     /// The copy holds the store for as long as it runs, so a `close`
     /// waits for it, and a copy asked for after one is
     /// [`DailyCopyError::Unavailable`]. It reads a snapshot, so the log's
-    /// writes go on beside it.
+    /// writes go on beside it. A copy asked for while another runs waits
+    /// for it, then is taken whole in its turn.
     async fn take(&self) -> Result<(), DailyCopyError> {
+        let _turn = self.copies.lock().await;
         let _call = self.call().await;
         let mut conn = self
             .pool

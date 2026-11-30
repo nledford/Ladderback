@@ -58,7 +58,7 @@ use domain::{OperationId, PlanId, RepositoryAlias, RepositoryId, Timestamp};
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{Connection, SqliteConnection, SqlitePool};
-use tokio::sync::{RwLock, RwLockReadGuard};
+use tokio::sync::{Mutex, RwLock, RwLockReadGuard};
 
 pub use crate::baseline_copy::{BaselineCopy, CopyFailure, Dropped};
 use crate::report::cap;
@@ -152,6 +152,11 @@ pub struct SqliteStore {
     /// Held shared by each call for as long as it uses the database, and
     /// alone by [`SqliteStore::close`], which so waits for the calls in flight.
     calls: RwLock<()>,
+    /// Held by each copy of the database for as long as it runs, so copies
+    /// asked for at once, by the daily copy's loop and the backups of the
+    /// data folder, are taken one after the other: they share one work
+    /// file (§16, decisions 174 and 192).
+    copies: Mutex<()>,
 }
 
 impl SqliteStore {
@@ -188,6 +193,7 @@ impl SqliteStore {
             pool,
             path: path.to_owned(),
             calls: RwLock::new(()),
+            copies: Mutex::new(()),
         })
     }
 
