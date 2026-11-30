@@ -31,7 +31,7 @@ use crate::plans::{
     ADD_ID, DELETE_BODY_ID, FORM_HEADING_ID, Field, Kind, NEXT_RUN_EVERY, NEXT_RUN_TRIES,
     PLANS_PATH, PlanForm, READ_PATIENCE, REPOSITORIES_PATH, Said, awaits_next_run, change_id,
     change_label, delete_id, delete_label, delete_successor, delete_title, deleted, error_of,
-    form_change_heading, hint_of, new_plan, plan_path, refusal_of, saved, saved_id,
+    form_change_heading, hint_of, new_plan, plan_path, problems_of, refusal_of, saved, saved_id,
 };
 use crate::repositories::Sentence;
 use crate::routes::{
@@ -192,7 +192,7 @@ pub(crate) fn Plans(localizer: Arc<Localizer>) -> impl IntoView {
         let url = list.url(REPOSITORIES_PATH);
         spawn_local(async move {
             // A list that can't be read starts the plan with no repository,
-            // which the daemon then refuses at its field.
+            // which the form's own check names at its field when it is saved.
             let repositories = match ws::get::<RepositoriesDto>(&url).await {
                 Some(Got::Read(read)) => read.repositories,
                 _ => Vec::new(),
@@ -525,14 +525,15 @@ impl Inputs {
 
 /// The plan form: its heading, which takes focus as it opens, a field for
 /// each setting of a plan in four groups (the Name only for a new plan,
-/// whose ID it is), the error summary that takes focus when the daemon
-/// refuses the plan, and the buttons that save it and close it. Once saved,
-/// the list is read again and the form closes, unless the reader has opened
-/// another plan's form in its place; focus that fell to the page with it
-/// returns to the button that opened it, or to the page's heading when a
-/// list that couldn't be read again took that button away, and focus the
-/// reader moved out of it meanwhile stays (A1). The row of a plan on a
-/// schedule then shows its next run as soon as the scheduler has planned one.
+/// whose ID it is), the error summary that takes focus when a required field
+/// is empty or the daemon refuses the plan, and the buttons that save it and
+/// close it. Once saved, the list is read again and the form closes, unless
+/// the reader has opened another plan's form in its place; focus that fell
+/// to the page with it returns to the button that opened it, or to the
+/// page's heading when a list that couldn't be read again took that button
+/// away, and focus the reader moved out of it meanwhile stays (A1). The row
+/// of a plan on a schedule then shows its next run as soon as the scheduler
+/// has planned one.
 /// A plan saved is answered in the page's `toasts`.
 #[component]
 fn PlanEditor(
@@ -567,7 +568,17 @@ fn PlanEditor(
             return;
         }
         let (id, base, opener) = request.get_value();
-        let sent = inputs.read().request(&base);
+        // A form lacking what every plan needs says so before sending,
+        // each empty required field at once.
+        let form = inputs.read();
+        if let Some(items) = problems_of(&form, |message| text(&save_localizer, message)) {
+            inputs.show(items);
+            return;
+        }
+        let sent = form.request(&base);
+        // What an earlier press found wrong no longer stands for the plan
+        // now sent; the daemon's answer says what does.
+        inputs.show(Vec::new());
         busy.set(true);
         reply(
             Politeness::Polite,
