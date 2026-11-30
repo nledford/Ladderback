@@ -480,16 +480,29 @@ impl RunOperation {
             (Some(check), Job::Backup(_)) => Some(check.check().await),
             _ => None,
         };
+        let mut cancel = pin!(cancel.fuse());
         // Taken last before the engine is asked, so the snapshot holds the
-        // database as it stood at the backup's start (decision 192).
+        // database as it stood at the backup's start (decision 192). A
+        // cancel ends the run at once, without waiting for the copy, or for
+        // the sources' resolution before it, on a disk that stopped
+        // answering.
         if let (Some(copy), Job::Backup(backup)) = (&self.database_copy, &job) {
             let sources: Vec<Source> = backup
                 .sources
                 .iter()
                 .filter_map(|source| Source::parse(source).ok())
                 .collect();
-            if let Some(warning) = copy.before_backup(&sources).await {
-                let _ = run.operation.attach_warning(warning);
+            let mut copied = pin!(copy.before_backup(&sources).fuse());
+            select_biased! {
+                () = cancel => {
+                    self.cancel(run);
+                    return;
+                }
+                warning = copied => {
+                    if let Some(warning) = warning {
+                        let _ = run.operation.attach_warning(warning);
+                    }
+                }
             }
         }
         // Named from before the engine is asked until the run ends, so a
@@ -511,7 +524,6 @@ impl RunOperation {
                 return;
             }
         };
-        let mut cancel = pin!(cancel.fuse());
         // A cancel made before the engine was up is honored at once, not
         // raced against the events the engine already has ready: the client
         // was told it was accepted.
