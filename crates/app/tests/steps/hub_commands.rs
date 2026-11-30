@@ -719,7 +719,13 @@ async fn person_asks(agent: &mut Agent, command: HubCommand) {
                 Either::Left((heard, _)) => heard,
                 Either::Right((answered, asked)) => {
                     side.answered = Some(answered);
-                    asked.await
+                    // The answer is already on the link, so the hub hears it
+                    // at once; a machine that ended without one fails here
+                    // rather than leave the hub waiting on a clock no one
+                    // moves.
+                    tokio::time::timeout(std::time::Duration::from_secs(5), asked)
+                        .await
+                        .expect("the hub heard the machine's answer within 5 seconds")
                 }
             }
         }
