@@ -28,6 +28,10 @@ use crate::ports::{
 /// looked for further back, a page at a time, until they are found.
 pub const PAGE: usize = MAX_PAGE_SIZE;
 
+/// How many of a repository's newest checks are read first for its last
+/// check: a few, as it is most often the newest, before a page at a time.
+const FIRST_CHECKS: usize = 4;
+
 /// Reads the status summary.
 pub struct ReadStatus {
     config: Arc<dyn ConfigStore>,
@@ -197,7 +201,7 @@ impl ReadStatus {
     /// Each repository maintained here, in alias order, with its last check
     /// and its kinds of scheduled runs skipped three times in a row. Each is
     /// read from the repository's own runs of one kind, so a repository
-    /// never checked here costs one page, however long the log.
+    /// never checked here costs one small read, however long the log.
     async fn maintained(
         &self,
         config: &AgentConfig,
@@ -242,11 +246,14 @@ impl ReadStatus {
 
     /// `repository`'s last check that ran to its end, however far back the
     /// log holds it, and when its newest check, whatever its end, was
-    /// queued. Only its checks are read, a page at a time.
+    /// queued. Only its checks are read: first its newest
+    /// [`FIRST_CHECKS`], as the last check is most often among them, then
+    /// a page at a time.
     async fn checks(&self, repository: &RepositoryAlias) -> Result<Checks, StatusError> {
         let mut checks = Checks::default();
         let mut after = None;
         loop {
+            let rows = if after.is_none() { FIRST_CHECKS } else { PAGE };
             let page = self
                 .list(HistoryQuery {
                     plan: None,
@@ -255,7 +262,7 @@ impl ReadStatus {
                         kind: OperationKind::Check,
                     }),
                     after,
-                    limit: PageSize::new(PAGE),
+                    limit: PageSize::new(rows),
                 })
                 .await?;
             if after.is_none() {
