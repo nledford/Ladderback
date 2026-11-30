@@ -19,6 +19,9 @@
 // Exit status: 0 when every new test fails at run time, 1 otherwise.
 // Needs git, cargo, and, for @ui scenarios, trunk and npm.
 //
+// The log gives each phase's wall time on a `took` line of its own: the seed
+// copies, the checkouts, the builds, the UI build and each scenario run.
+//
 // `--plan` builds and runs nothing. It prints `browsers=true` when the test:
 // commit adds or changes an @ui scenario, and `browsers=false` when it doesn't,
 // so red-first.yml installs the browsers only when the check can need them.
@@ -142,6 +145,16 @@ function packageName(id: string): string {
 function fail(message: string): void {
   console.error(`red-first: ${message}`);
   process.exitCode = 1;
+}
+
+/** Runs one phase of the check and logs its wall time, whether it returned or threw. */
+function timed<T>(label: string, phase: () => T): T {
+  const start = performance.now();
+  try {
+    return phase();
+  } finally {
+    console.log(`red-first: ${label} took ${((performance.now() - start) / 1000).toFixed(1)} s`);
+  }
 }
 
 // --- Worktrees -------------------------------------------------------------
@@ -434,13 +447,14 @@ function runScenario(
   engine: Engine = "chromium",
 ): { outcome: Outcome; output: string } {
   const regex = nameRegex(scenario.name);
+  const label = `${scenario.runner} scenario "${scenario.name}"${scenario.runner === "ui" ? ` in ${engine}` : ""}`;
   let result: Run;
   if (scenario.runner === "acceptance") {
-    result = run("cargo", ["test", "-p", "app", "--test", "acceptance", "--", "--name", regex], dir, {
-      timeout: TEST_TIMEOUT_MS,
-    });
+    result = timed(label, () =>
+      run("cargo", ["test", "-p", "app", "--test", "acceptance", "--", "--name", regex], dir, { timeout: TEST_TIMEOUT_MS }),
+    );
   } else if (scenario.runner === "e2e") {
-    result = run("cargo", ["test", "--test", "e2e", "--", "--name", regex], dir, { timeout: TEST_TIMEOUT_MS });
+    result = timed(label, () => run("cargo", ["test", "--test", "e2e", "--", "--name", regex], dir, { timeout: TEST_TIMEOUT_MS }));
   } else {
     uiReady();
     // The local binary by path, never `npx`: see the Justfile's test-ui. A
@@ -448,17 +462,19 @@ function runScenario(
     // only a .js, .cjs, .mjs, .json or YAML config by itself.
     const ui = path.join(dir, "ui-tests");
     const config = existsSync(path.join(ui, "cucumber.ts")) ? ["--config", "cucumber.ts"] : [];
-    result = run("node_modules/.bin/cucumber-js", [...config, "--name", regex], ui, {
-      // One worker: the filter matches one scenario, or the few rows of an
-      // outline, and each further worker would start its own browser and
-      // daemon for them (§13.2).
-      env: {
-        LADDERBACK_BIN: path.join(targetDir("first"), "debug", "ladderback"),
-        LADDERBACK_UI_BROWSER: engine,
-        LADDERBACK_UI_WORKERS: "1",
-      },
-      timeout: TEST_TIMEOUT_MS,
-    });
+    result = timed(label, () =>
+      run("node_modules/.bin/cucumber-js", [...config, "--name", regex], ui, {
+        // One worker: the filter matches one scenario, or the few rows of an
+        // outline, and each further worker would start its own browser and
+        // daemon for them (§13.2).
+        env: {
+          LADDERBACK_BIN: path.join(targetDir("first"), "debug", "ladderback"),
+          LADDERBACK_UI_BROWSER: engine,
+          LADDERBACK_UI_WORKERS: "1",
+        },
+        timeout: TEST_TIMEOUT_MS,
+      }),
+    );
   }
   return { outcome: outcome(result.status, result.output), output: result.output };
 }
@@ -471,6 +487,7 @@ function reason(runner: Runner, output: string): string {
 // --- Main ------------------------------------------------------------------
 
 function main(args: string[]): void {
+  const started = performance.now();
   const plan = args[0] === "--plan";
   const base = plan ? args[1] : args[0];
   if (!base) {
@@ -502,9 +519,9 @@ function main(args: string[]): void {
   try {
     for (const dir of Object.values(trees)) removeTree(dir);
     const mergeBase = git("merge-base", base, first);
-    seedBaseTarget();
-    git("worktree", "add", "--detach", trees.base, mergeBase);
-    const before = rustTests(trees.base);
+    timed("seed copy for the base tree", seedBaseTarget);
+    timed("checkout of the base tree", () => git("worktree", "add", "--detach", trees.base, mergeBase));
+    const before = timed("base build", () => rustTests(trees.base));
     if (!before.ok) {
       throw new Error(`the base doesn't build:\n${before.output}`);
     }
@@ -512,17 +529,17 @@ function main(args: string[]): void {
     // that other pull requests don't pay for two more builds. It goes before the
     // seed, which copies the base tree's target dir.
     const wasm = addsWasmTests(mergeBase, first);
-    const beforeWasm: Tests = wasm ? wasmTests(trees.base) : { ok: true, tests: new Map() };
+    const beforeWasm: Tests = wasm ? timed("base wasm build", () => wasmTests(trees.base)) : { ok: true, tests: new Map() };
     if (!beforeWasm.ok) {
       throw new Error(`the base doesn't build for ${WASM_TARGET}:\n${beforeWasm.output}`);
     }
-    seedFirstTarget();
-    git("worktree", "add", "--detach", trees.first, first);
-    const after = rustTests(trees.first);
+    timed("seed copy for the test: commit's tree", seedFirstTarget);
+    timed("checkout of the test: commit", () => git("worktree", "add", "--detach", trees.first, first));
+    const after = timed("test: commit build", () => rustTests(trees.first));
     if (!after.ok) {
       throw new Error(`the test: commit doesn't compile; a compile error doesn't count as red:\n${after.output}`);
     }
-    const afterWasm: Tests = wasm ? wasmTests(trees.first) : { ok: true, tests: new Map() };
+    const afterWasm: Tests = wasm ? timed("test: commit wasm build", () => wasmTests(trees.first)) : { ok: true, tests: new Map() };
     if (!afterWasm.ok) {
       throw new Error(
         `the test: commit doesn't compile for ${WASM_TARGET}; a compile error doesn't count as red:\n${afterWasm.output}`,
@@ -537,20 +554,28 @@ function main(args: string[]): void {
       fail("the test: commit adds no tests or scenarios, so it specifies nothing new");
     }
 
-    for (const [key, test] of newTests) {
-      const result = run(test.exe, ["--exact", test.name], test.cwd, { env: test.env, timeout: TEST_TIMEOUT_MS });
-      const failed = result.status !== 0 && /\b1 failed\b/.test(result.output);
-      console.log(`${failed ? "red " : "GREEN"} ${key}`);
-      if (!failed) fail(`${key} doesn't fail on the test: commit:\n${result.output}`);
-    }
-    for (const [key, test] of newWasmTests) {
-      const result = run(WASM_RUNNER, [test.exe, "--exact", test.name], test.cwd, {
-        env: test.env,
-        timeout: TEST_TIMEOUT_MS,
+    if (newTests.length > 0) {
+      timed("the new tests' runs", () => {
+        for (const [key, test] of newTests) {
+          const result = run(test.exe, ["--exact", test.name], test.cwd, { env: test.env, timeout: TEST_TIMEOUT_MS });
+          const failed = result.status !== 0 && /\b1 failed\b/.test(result.output);
+          console.log(`${failed ? "red " : "GREEN"} ${key}`);
+          if (!failed) fail(`${key} doesn't fail on the test: commit:\n${result.output}`);
+        }
       });
-      const failed = result.status !== 0 && /\b1 failed\b/.test(result.output);
-      console.log(`${failed ? "red " : "GREEN"} ${key} (wasm32)`);
-      if (!failed) fail(`${key} doesn't fail on the test: commit (wasm32):\n${result.output}`);
+    }
+    if (newWasmTests.length > 0) {
+      timed("the new wasm tests' runs", () => {
+        for (const [key, test] of newWasmTests) {
+          const result = run(WASM_RUNNER, [test.exe, "--exact", test.name], test.cwd, {
+            env: test.env,
+            timeout: TEST_TIMEOUT_MS,
+          });
+          const failed = result.status !== 0 && /\b1 failed\b/.test(result.output);
+          console.log(`${failed ? "red " : "GREEN"} ${key} (wasm32)`);
+          if (!failed) fail(`${key} doesn't fail on the test: commit (wasm32):\n${result.output}`);
+        }
+      });
     }
 
     let uiBuilt = false;
@@ -566,7 +591,7 @@ function main(args: string[]): void {
         ["npm", ["ci"], path.join(trees.first, "ui-tests")],
       ];
       for (const [command, stepArgs, cwd] of steps) {
-        const step = run(command, stepArgs, cwd);
+        const step = timed(`UI build: ${command} ${stepArgs.join(" ")}`, () => run(command, stepArgs, cwd));
         if (step.status !== 0) throw new Error(`${command} ${stepArgs.join(" ")} failed:\n${step.output}`);
       }
       uiBuilt = true;
@@ -607,7 +632,7 @@ function main(args: string[]): void {
       console.log(`red-first: at the head (${head.slice(0, 12)}), the scenarios red only outside Chromium`);
       // --force: a build at the test: commit may have rewritten a tracked file
       // (a stale Cargo.lock), which a plain checkout refuses to overwrite.
-      git("-C", trees.first, "checkout", "--quiet", "--force", "--detach", head);
+      timed("checkout of the head", () => git("-C", trees.first, "checkout", "--quiet", "--force", "--detach", head));
       // A head whose UI tests no longer read the variable would run Chromium
       // under every engine's name, and its pass would prove nothing.
       if (enginesFor(existsSync(world) ? readFileSync(world, "utf8") : undefined).length === 1) {
@@ -652,6 +677,7 @@ function main(args: string[]): void {
     fail(error instanceof Error ? error.message : String(error));
   } finally {
     for (const dir of Object.values(trees)) removeTree(dir);
+    console.log(`red-first: the whole check took ${((performance.now() - started) / 1000).toFixed(1)} s`);
   }
 }
 
