@@ -40,7 +40,7 @@ A reverse proxy in front of the hub is optional; [A hub behind a reverse proxy](
 
 ### Keeping the hub's keys
 
-The files `hub-key` and `hub-tls-key` in the hub's data folder are what every paired machine knows the hub by, and `hub-recovery-seed` beside them holds the seed of the hub's recovery key. Anyone who copies them can pose as the hub, and without the first two no paired machine accepts the hub. Copy all three somewhere only you can read, as you would a password. A plan of Ladderback's that backs up the data folder leaves them out, with the machine key, so that no repository another machine can read holds them.
+The files `hub-key` and `hub-tls-key` in the hub's data folder are what every paired machine knows the hub by, and `hub-recovery-seed` beside them holds the seed of the hub's recovery key. Anyone who copies them can pose as the hub, and without the first two no paired machine accepts the hub. Copy all three somewhere only you can read, as you would a password. A plan of Ladderback's that backs up the data folder leaves them out, with the machine key, so that no repository another machine can read holds them, and its form on the **Plans** page says so.
 
 A hub whose `hub-key` is gone while machines are paired with it makes no new one, and a hub whose `hub-tls-key` is gone serves only its own computer. Either way its log says the file is missing and to restore it from your copy; its own backups go on meanwhile.
 
