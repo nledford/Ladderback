@@ -157,6 +157,28 @@ When("I go back to the address before", async function (this: BrowserWorld) {
   });
 });
 
+// The reader goes back or forward more than one page at once, choosing an
+// entry from the list the browser's Back or Forward button holds. Between
+// pages of this one app the browser doesn't load the page again: it tells it
+// with one `popstate`. These steps wait for that event and two frames after
+// it, so whatever the page does about it has been drawn.
+async function goInHistory(world: BrowserWorld, delta: number): Promise<void> {
+  await world.page.evaluate(async (delta) => {
+    const moved = new Promise((done) => window.addEventListener("popstate", done, { once: true }));
+    history.go(delta);
+    await moved;
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  }, delta);
+}
+
+When("I go back {int} pages in the browser's history", async function (this: BrowserWorld, pages: number) {
+  await goInHistory(this, -pages);
+});
+
+When("I go forward {int} pages in the browser's history", async function (this: BrowserWorld, pages: number) {
+  await goInHistory(this, pages);
+});
+
 When("I press Tab until focus is on the {word} {string}", async function (this: BrowserWorld, role: string, name: string) {
   await pressUntilFocusIsOn(this, "Tab", role, name);
 });
