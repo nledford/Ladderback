@@ -77,7 +77,7 @@ Feature: Plans page
 
   Scenario: A new plan missing its name and folders lists both in one summary, each linking to its field
     Given a demo plan "demo-home" with a scratch repository
-    And the daemon answers the next save of a plan 2 seconds late
+    And the daemon holds its answer to the page's next save of a plan
     When I open the address "/plans"
     And I skip to the content
     And I press Tab until focus is on the button "Add a plan"
@@ -108,7 +108,8 @@ Feature: Plans page
     And the page doesn't show "There are 2 problems with the form"
     And the field "Name" is not marked invalid
     And the field "Folders to back up" is not marked invalid
-    And the polite region comes to contain "The plan demo-docs is saved."
+    When the daemon answers the save it held
+    Then the polite region comes to contain "The plan demo-docs is saved."
     And the table "Plans" has a row "demo-docs" that shows "demo"
     And the page asked to save a plan once
 
