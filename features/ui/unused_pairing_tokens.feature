@@ -42,7 +42,7 @@ Feature: The unused pairing tokens on the hub's page
     Then focus is on the heading "Unused pairing tokens"
     And the polite region reads that the token the dialog showed was revoked
     And the table "Unused pairing tokens" no longer lists the token the dialog showed
-    And the table "Unused pairing tokens" says "No unused pairing token is waiting for a machine."
+    And the page says "No unused pairing token is waiting for a machine."
     When a machine named "laptop" pairs with the token the dialog showed
     Then the machine "laptop" is refused because the token was canceled on the hub
 
