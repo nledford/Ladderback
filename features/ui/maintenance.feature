@@ -359,7 +359,8 @@ Feature: Maintenance of a repository on the Snapshots page
     And I press Enter
     Then the dialog "Check demo" is closed
     And the polite region comes to contain "Check finished. It found nothing wrong."
-    And the main content shows a line containing "It read the structure of the repository only. It found nothing wrong."
+    And the main content shows a line containing "It read the structure of the repository only."
+    And the main content shows the line "It found nothing wrong."
     And the main content shows no line "No check of this repository has run to its end on this machine yet."
 
   Scenario: A repository whose scheduled prunes were skipped three times in a row needs attention, said in a warning alert

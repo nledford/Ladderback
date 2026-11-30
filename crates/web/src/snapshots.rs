@@ -789,11 +789,13 @@ fn Repository(
     // The repository's last check, and a warning for each kind of its
     // scheduled runs skipped three times in a row, while this agent
     // maintains it (decision 184, points 6 and 7), in the viewer's zone.
-    let sentences = move |told: Vec<Words>| {
+    // Each sentence is a paragraph of its own: the catalog writes each
+    // whole, and a language that sets no space between sentences joins them
+    // itself.
+    let paragraphs = move |told: Vec<Words>| {
         told.iter()
-            .map(|words| page.words(words))
+            .map(|words| view! { <p>{page.words(words)}</p> })
             .collect::<Vec<_>>()
-            .join(" ")
     };
     let last_check = move || {
         if !page.maintained.get() {
@@ -806,7 +808,7 @@ fn Repository(
                 })
             })
         })?;
-        (!told.is_empty()).then(|| view! { <p>{sentences(told)}</p> })
+        (!told.is_empty()).then(|| paragraphs(told))
     };
     let skipped_alerts = move || {
         if !page.maintained.get() {
@@ -827,7 +829,7 @@ fn Repository(
             .map(|told| {
                 view! {
                     <Alert localizer=page.localizer.get_value() tone=AlertTone::Warning>
-                        {sentences(told)}
+                        {paragraphs(told)}
                     </Alert>
                 }
             })

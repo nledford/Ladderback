@@ -229,7 +229,7 @@ ui-last-check =
        *[share] Last check: { DATETIME($at, dateStyle: "medium", timeStyle: "short") }. It was asked to read the structure and { $share } of the data.
     }
 
-# What the repository's last check found, after the sentence above. An error is damage in the repository; a thing to tidy is something the next prune tidies.
+# What the repository's last check found, in a paragraph of its own after ui-last-check. An error is damage in the repository; a thing to tidy is something the next prune tidies.
 # $errors (count): how many errors it found.
 # $warnings (count): how many things to tidy it found.
 ui-last-check-found =
@@ -247,7 +247,7 @@ ui-last-check-found =
 # In a repository's maintenance section, when no check of it has run to its end on this machine.
 ui-last-check-none = No check of this { -repository } has run to its end on this { -machine } yet.
 
-# A warning in a repository's maintenance section: its scheduled checks or prunes were skipped three times or more with no run of that kind between them. The sentence below it says why the last was skipped.
+# A warning in a repository's maintenance section: its scheduled checks or prunes were skipped three times or more with no run of that kind between them. ui-skipped-in-a-row-reason, in a paragraph of its own after it in the same alert, says why the last was skipped.
 # $kind (text): check or prune.
 # $at (time): when the last of them was skipped.
 ui-skipped-in-a-row =
@@ -256,7 +256,7 @@ ui-skipped-in-a-row =
        *[prune] Needs attention: this { -repository }'s scheduled prune was skipped at least three times in a row, the last time on { DATETIME($at, dateStyle: "medium", timeStyle: "short") }.
     }
 
-# Why the last of those scheduled runs was skipped, after the warning above.
+# Why the last of those scheduled runs was skipped, in a paragraph of its own after ui-skipped-in-a-row, in the same alert.
 # $reason (text): held-by-backups, run-going or on-battery.
 ui-skipped-in-a-row-reason =
     { $reason ->
