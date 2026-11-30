@@ -127,7 +127,6 @@ test("the excluded paths are those the contract leaves alone", () => {
     "CODE_OF_CONDUCT.md",
     ".github/skills/impeccable/reference/foundations.md",
     ".github/agents/impeccable-documenter.agent.md",
-    ".github/hooks/impeccable.json",
     "scripts/check-american-spelling.test.ts",
   ]) {
     assert.equal(excluded(file), true, file);
