@@ -413,11 +413,10 @@ fn maintained_by_hub(agent: &mut Agent, name: String) {
     });
 }
 
-/// The schedule goes from the configuration, and the daemon's scheduler
-/// forgets its planned run, as it does for a schedule gone
-/// (`app::schedule`, its tests).
+/// The schedule goes from the configuration only: what the daemon's
+/// scheduler does once it is gone is a step of its own.
 #[given(regex = r#"^the repository "([^"]+)" is no longer (checked|pruned) on a schedule$"#)]
-async fn unscheduled(agent: &mut Agent, name: String, kind: String) {
+fn unscheduled(agent: &mut Agent, name: String, kind: String) {
     let kind = scheduled_kind(&kind);
     agent.status.change_repositories(|repositories| {
         if let Some(entry) = repositories.get_mut(&repository_alias(&name)) {
@@ -427,6 +426,13 @@ async fn unscheduled(agent: &mut Agent, name: String, kind: String) {
             }
         }
     });
+}
+
+/// What the daemon's scheduler does for a schedule gone (`app::schedule`,
+/// its tests): it forgets the planned run.
+#[given(regex = r#"^the daemon forgets the planned (check|prune) of the repository "([^"]+)"$"#)]
+async fn forgets_planned(agent: &mut Agent, kind: String, name: String) {
+    let kind = ScheduledMaintenance::parse(&kind).expect("a kind of scheduled run");
     agent
         .status
         .schedules
@@ -527,14 +533,27 @@ async fn pruned(agent: &mut Agent, repository: String, amount: i64, unit: String
     world.keep(&prune).await;
 }
 
-#[given(expr = "the repository {string} was backed up {int} times since")]
-async fn backed_up_since(agent: &mut Agent, _repository: String, times: i64) {
+#[given(expr = "{int} checks of the repository {string} failed since")]
+async fn checks_failed_since(agent: &mut Agent, times: i64, repository: String) {
     for minutes in (1..=times).rev() {
-        let queued = now() - SignedDuration::from_mins(minutes);
-        let mut backup = agent.status.backup("home", queued);
-        backup.start(queued).expect("a queued backup starts");
-        backup.succeed(queued).expect("a running backup succeeds");
-        agent.status.keep(&backup).await;
+        let finished = now() - SignedDuration::from_mins(minutes);
+        let world = &mut agent.status;
+        let mut check = world.maintenance(
+            OperationKind::Check,
+            Trigger::Schedule,
+            &repository,
+            finished,
+        );
+        check.start(finished).expect("a queued check starts");
+        check
+            .fail(
+                FailureReason::EngineFailed {
+                    detail: "the repository couldn't be reached".to_owned(),
+                },
+                finished,
+            )
+            .expect("a running check fails");
+        world.keep(&check).await;
     }
 }
 

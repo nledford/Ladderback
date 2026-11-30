@@ -31,9 +31,9 @@ Feature: A repository's last check, and the attention its skipped scheduled runs
     When an AI agent reads the status summary
     Then the last check of the repository "nas" finished 2 days ago, read "structure", and found 0 errors and 0 warnings
 
-  Scenario: The last check is found however far back the log holds it
+  Scenario: The last check is found however far back the repository's checks hold it
     Given a check of the repository "nas" that read "all" found 0 errors and 0 warnings 30 days ago
-    And the repository "nas" was backed up 250 times since
+    And 250 checks of the repository "nas" failed since
     When an AI agent reads the status summary
     Then the last check of the repository "nas" finished 30 days ago, read "all", and found 0 errors and 0 warnings
 
@@ -62,12 +62,28 @@ Feature: A repository's last check, and the attention its skipped scheduled runs
     When an AI agent reads the status summary
     Then the repository "nas" needs no attention
 
+  Scenario: More than three skips in a row need attention too
+    Given the scheduled check of the repository "nas" was skipped 4 days ago because "on-battery"
+    And the scheduled check of the repository "nas" was skipped 3 days ago because "on-battery"
+    And the scheduled check of the repository "nas" was skipped 2 days ago because "on-battery"
+    And the scheduled check of the repository "nas" was skipped 1 day ago because "held-by-backups"
+    When an AI agent reads the status summary
+    Then the repository "nas" needs attention, its scheduled checks skipped in a row, the last 1 day ago because "held-by-backups"
+
   Scenario: A prune between the skips starts the count again, whoever started it
     Given a person pruned the repository "nas" 5 days ago
     And the scheduled prune of the repository "nas" was skipped 4 days ago because "held-by-backups"
     And the scheduled prune of the repository "nas" was skipped 3 days ago because "held-by-backups"
     And a person pruned the repository "nas" 2 days ago
     And the scheduled prune of the repository "nas" was skipped 1 day ago because "held-by-backups"
+    When an AI agent reads the status summary
+    Then the repository "nas" needs no attention
+
+  Scenario: A check between the skips starts the count of the checks again
+    Given the scheduled check of the repository "nas" was skipped 4 days ago because "held-by-backups"
+    And the scheduled check of the repository "nas" was skipped 3 days ago because "held-by-backups"
+    And a check of the repository "nas" failed 2 days ago
+    And the scheduled check of the repository "nas" was skipped 1 day ago because "held-by-backups"
     When an AI agent reads the status summary
     Then the repository "nas" needs no attention
 
@@ -92,6 +108,7 @@ Feature: A repository's last check, and the attention its skipped scheduled runs
     And the scheduled prune of the repository "nas" was skipped 83 days ago because "held-by-backups"
     And the scheduled prune of the repository "nas" was skipped 76 days ago because "held-by-backups"
     And the repository "nas" is no longer pruned on a schedule
+    And the daemon forgets the planned prune of the repository "nas"
     And the repository "nas" is pruned on its schedule again
     When an AI agent reads the status summary
     Then the repository "nas" needs no attention

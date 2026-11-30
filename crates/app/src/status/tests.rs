@@ -406,10 +406,87 @@ async fn the_newest_check_that_ran_to_its_end_is_the_last_check() {
     );
 }
 
+/// A check that ran to its end before more than a page of checks that
+/// failed is still the last check: the repository's checks are read back a
+/// page at a time until one is found.
+#[tokio::test]
+async fn the_last_check_is_found_behind_more_than_a_page_of_failed_checks() {
+    let mut log = Log::default();
+    checked(&mut log, "all").await;
+    for _ in 0..MORE_THAN_A_PAGE {
+        log.failed(None, Some("nas"), FailureReason::RepositoryNotFound)
+            .await;
+    }
+    let status = log.read(&maintained_here()).await;
+    assert_eq!(
+        status.maintained[0]
+            .last_check
+            .as_ref()
+            .map(|check| String::from(check.read)),
+        Some("all".to_owned())
+    );
+}
+
+/// The newest check that ran to its end is the last check however many
+/// older ones follow it: no older page is read over it.
+#[tokio::test]
+async fn an_older_page_of_checks_does_not_replace_the_last_check() {
+    let mut log = Log::default();
+    for _ in 0..MORE_THAN_A_PAGE {
+        checked(&mut log, "all").await;
+    }
+    checked(&mut log, "5%").await;
+    let status = log.read(&maintained_here()).await;
+    assert_eq!(
+        status.maintained[0]
+            .last_check
+            .as_ref()
+            .map(|check| String::from(check.read)),
+        Some("5%".to_owned())
+    );
+}
+
 /// The operation log, counting the pages of history read from it.
 struct Counted {
     log: Arc<InMemoryOperationStore>,
     pages: AtomicUsize,
+    /// How many rows each page of checks asked for, in turn.
+    check_rows: std::sync::Mutex<Vec<usize>>,
+}
+
+impl Counted {
+    fn new(log: &Log) -> Arc<Self> {
+        Arc::new(Self {
+            log: Arc::clone(&log.store),
+            pages: AtomicUsize::new(0),
+            check_rows: std::sync::Mutex::new(Vec::new()),
+        })
+    }
+
+    async fn read(counted: &Arc<Self>, config: &AgentConfig) -> Status {
+        let store = InMemoryConfigStore::new();
+        store
+            .save(config)
+            .await
+            .unwrap_or_else(|e| panic!("the configuration is kept: {e:?}"));
+        ReadStatus::new(
+            Arc::new(store),
+            Arc::clone(counted) as Arc<dyn OperationStore>,
+            Arc::new(crate::fakes::InMemoryScheduleStore::new()),
+            Arc::new(FakeClock::new(now())),
+            TimeZone::UTC,
+        )
+        .read()
+        .await
+        .unwrap_or_else(|e| panic!("the summary is read: {e:?}"))
+    }
+
+    fn check_rows(&self) -> Vec<usize> {
+        self.check_rows
+            .lock()
+            .unwrap_or_else(|e| panic!("the rows asked for: {e:?}"))
+            .clone()
+    }
 }
 
 #[async_trait::async_trait]
@@ -439,6 +516,16 @@ impl OperationStore for Counted {
 
     async fn list(&self, query: &HistoryQuery) -> Result<HistoryPage, StoreError> {
         self.pages.fetch_add(1, Ordering::SeqCst);
+        if query
+            .runs
+            .as_ref()
+            .is_some_and(|runs| runs.kind == OperationKind::Check)
+        {
+            self.check_rows
+                .lock()
+                .unwrap_or_else(|e| panic!("the rows asked for: {e:?}"))
+                .push(query.limit.get());
+        }
         self.log.list(query).await
     }
 
@@ -467,27 +554,28 @@ async fn a_repository_never_checked_costs_the_same_reads_however_long_the_log() 
             log.succeeded(OperationKind::Backup, Some("home"), Some("nas"))
                 .await;
         }
-        let counted = Arc::new(Counted {
-            log: Arc::clone(&log.store),
-            pages: AtomicUsize::new(0),
-        });
-        let config = InMemoryConfigStore::new();
-        config
-            .save(&maintained_here())
-            .await
-            .unwrap_or_else(|e| panic!("the configuration is kept: {e:?}"));
-        let status = ReadStatus::new(
-            Arc::new(config),
-            Arc::clone(&counted) as Arc<dyn OperationStore>,
-            Arc::new(crate::fakes::InMemoryScheduleStore::new()),
-            Arc::new(FakeClock::new(now())),
-            TimeZone::UTC,
-        )
-        .read()
-        .await
-        .unwrap_or_else(|e| panic!("the summary is read: {e:?}"));
+        let counted = Counted::new(&log);
+        let status = Counted::read(&counted, &maintained_here()).await;
         assert_eq!(status.maintained[0].last_check, None);
         read.push(counted.pages.load(Ordering::SeqCst));
     }
     assert_eq!(read[0], read[1], "pages read: {read:?}");
+}
+
+/// A repository whose newest check ran to its end costs one small read of
+/// its checks, not a page of them.
+#[tokio::test]
+async fn a_last_check_that_is_the_newest_check_costs_a_few_rows() {
+    let mut log = Log::default();
+    for _ in 0..MORE_THAN_A_PAGE {
+        checked(&mut log, "all").await;
+    }
+    let counted = Counted::new(&log);
+    let status = Counted::read(&counted, &maintained_here()).await;
+    assert!(status.maintained[0].last_check.is_some());
+    let rows = counted.check_rows();
+    assert!(
+        rows.len() == 1 && rows[0] <= 4,
+        "the rows asked for: {rows:?}"
+    );
 }
