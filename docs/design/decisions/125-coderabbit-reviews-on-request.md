@@ -2,7 +2,7 @@
 
 **For a trial until 2026-12-03, CodeRabbit's free plan for open-source repositories reviews a pull request only when the maintainer asks (`@coderabbitai review`): those that touch an invariant of §0, security-sensitive code or concurrency and maintenance logic. Its review is advisory, as any other reviewer's: no check of its own is required, it writes no commits, and each finding is checked at the head before anything changes. `.coderabbit.yaml` holds its settings. When the trial ends, the maintainer keeps it, changes it or removes it** (recorded 2026-11-19, §13.8; the maintainer's decision).
 
-**Amended by [decision 190](190-a-local-coderabbit-review-beside-the-adversarial-review.md)** (2026-11-29, #1822, #1823): on a risky branch the agent also runs CodeRabbit's CLI review locally before pushing, and reads a requested review's findings with `coderabbit pullrequest <n> --show-threads --agent`.
+**Amended by [decision 190](190-a-local-coderabbit-review-beside-the-adversarial-review.md)** (2026-11-29, #1822, #1823): on a risky branch the agent also runs CodeRabbit's CLI review locally, before the adversarial review, and reads a requested review's findings with `coderabbit pullrequest <n> --show-threads --agent`.
 
 ## Why
 
