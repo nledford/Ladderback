@@ -660,15 +660,18 @@ fn about(message: MessageId, id: &str) -> Said {
 }
 
 /// What is announced once the plan `id` is saved, by the plan as it came,
-/// `base`, and the plan sent, `sent`: a plan that had a schedule and is
-/// saved without one runs only when it is started from then on, and the
-/// announcement says so, as the cron field's hint does.
+/// `base`, and the plan sent, `sent`: a plan saved without a schedule runs
+/// only when it is started, and the announcement says so, as the cron
+/// field's hint does: that it has none now, for a plan that had one, and
+/// that it has none, for a new plan or one that never had one (#1796).
 pub(crate) fn saved(id: &str, base: &PlanDto, sent: &PlanDto) -> Said {
-    let unscheduled = base.0.contains_key("schedule") && !sent.0.contains_key("schedule");
-    let message = if unscheduled {
-        msg::UI_PLAN_SAVED_UNSCHEDULED
-    } else {
-        msg::UI_PLAN_SAVED
+    let message = match (
+        base.0.contains_key("schedule"),
+        sent.0.contains_key("schedule"),
+    ) {
+        (_, true) => msg::UI_PLAN_SAVED,
+        (true, false) => msg::UI_PLAN_SAVED_UNSCHEDULED,
+        (false, false) => msg::UI_PLAN_SAVED_NO_SCHEDULE,
     };
     about(message, id)
 }

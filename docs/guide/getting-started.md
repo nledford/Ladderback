@@ -29,7 +29,7 @@ A plan says what to back up, into which repository, when, and which backups to k
 1. **Name:** the plan's name, such as `documents`. It labels the plan's backups and can't be changed once the plan is saved.
 2. **Repository:** the name of the repository from step 1. The form fills in the first repository; check it is the one you want.
 3. **What to back up:** in **Folders to back up**, the full path of each folder, one a line, such as `/Users/demo/Documents` on a Mac or `/home/demo/Documents` on Linux. The other fields leave things out: in **Leave out folders holding**, `CACHEDIR.TAG` skips the caches that mark themselves with that file.
-4. **When to back up:** a **Cron schedule** of five fields: minute, hour, day of the month, month and day of the week, where `*` means every one. `0 * * * *` backs up every hour on the hour, and `0 3 * * *` each night at 3:00. Left empty, the plan runs only when you start it.
+4. **When to back up:** a **Cron schedule** of five fields: minute, hour, day of the month, month and day of the week, where `*` means every one. `0 * * * *` backs up every hour on the hour, and `0 3 * * *` each night at 3:00. Left empty, the plan runs only when you start it, and the page says so when you save it: **The plan documents is saved. It has no schedule, so it runs only when you start it.**
 5. **Which snapshots to keep:** each backup is a **snapshot**. **Keep one a day for** `7`, **Keep one a week for** `4` and **Keep one a month for** `12` keep the newest snapshot of each of the last 7 days, 4 weeks and 12 months. Leave the fields you don't need empty.
 
 Leave **Commands to run** empty, and press **Save the plan**. The page says **The plan documents is saved.** and lists the plan, with its **Next run**.

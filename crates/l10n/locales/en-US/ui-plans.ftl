@@ -105,7 +105,7 @@ ui-plan-saving = Saving the plan…
 # The button that closes the plan form without saving it.
 ui-plan-cancel = Close without saving
 
-# Announced once a plan is saved.
+# Announced once a plan is saved with a schedule.
 # $plan (text): the plan's ID, such as demo-home.
 ui-plan-saved = The plan { $plan } is saved.
 

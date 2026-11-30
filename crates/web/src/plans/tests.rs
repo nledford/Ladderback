@@ -524,7 +524,7 @@ fn a_scheduled_plan_saved_without_its_schedule_is_said_to_run_only_when_started(
 }
 
 #[test]
-fn a_plan_that_keeps_its_schedule_or_never_had_one_is_said_only_to_be_saved() {
+fn a_plan_that_keeps_or_gains_a_schedule_is_said_only_to_be_saved() {
     let scheduled = plan(home());
     let mut form = PlanForm::of(&scheduled);
     form.set_text(Field::Cron, "30 2 * * *".to_owned());
