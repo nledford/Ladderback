@@ -291,6 +291,31 @@ Feature: Repositories page
     And the field "Location" is marked invalid
     And the field "Password" is marked invalid
 
+  Scenario: Filling in what a form was missing takes its problems away as the request is sent
+    Given a daemon with a scratch demo repository and no repositories
+    And the daemon holds its answer to the page's next test of a repository
+    When I open the address "/repositories"
+    And I skip to the content
+    And I press Tab until focus is on the button "Test the repository"
+    And I press Enter
+    Then focus is on the heading "There are 2 problems with the form"
+    And the field "Location" is marked invalid
+    And the field "Password" is marked invalid
+    When I press Tab
+    And I press Enter
+    Then focus is on the textbox "Location"
+    When I type "{repo}"
+    And I press Tab until focus is on the textbox "Password"
+    And I type "demo-password"
+    And I press Tab until focus is on the button "Test the repository"
+    And I press Enter
+    Then the button "Test the repository" is busy, a spinner a screen reader skips before its label
+    And the page doesn't show "There are 2 problems with the form"
+    And the field "Location" is not marked invalid
+    And the field "Password" is not marked invalid
+    When the daemon answers the test it held
+    Then the polite region comes to contain "The repository opens."
+
   Scenario: Connecting a repository by keyboard alone adds it to the list
     Given a daemon with a scratch demo repository and no repositories
     When I open the address "/repositories"
