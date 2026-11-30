@@ -102,13 +102,14 @@ Feature: Buttons on every page
   Scenario: While the agent checks again, the warning's other button is unavailable
     Given the agent has found Full Disk Access missing
     And the browser runs on the agent's own Mac
-    And the agent takes 2 seconds to check again
+    And the agent holds its answer to the page's next check
     When I open the web UI
     And I skip to the content
     And I press Tab until focus is on the button "Check again"
     And I press Enter
     Then the button "Check again" is busy, a spinner a screen reader skips before its label
     And the button "Open Full Disk Access settings" is unavailable
+    When the agent answers the check it held
 
   Scenario: The Pending changes page approves as its main action, and rejects and reviews beside it
     Given a demo plan "demo-home" with a scratch repository, and a proposal to add the plan "demo-docs"

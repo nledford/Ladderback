@@ -10,7 +10,7 @@
 
 ## Decided
 
-1. **The command.** `coderabbit review --agent --deep --gate major -c AGENTS.md --context docs/design/README.md --base origin/main`. `--deep` uses the full pull request review policy; the two context files give it the project's rules and invariants. `--gate major` exits 2 on a major or critical finding.
+1. **The command.** `coderabbit review --agent --deep --gate major -c AGENTS.md --base origin/main`. `--deep` uses the full pull request review policy; `-c AGENTS.md` gives it the project's rules, which name the invariants. `--gate major` exits 2 on a major or critical finding. `--context` takes a file of at most 16 KiB (CLI 0.9.7) and fails the review before it starts on a bigger one; `docs/design/README.md` passes that size with I9 (decision 191), so it isn't given.
 2. **When.** On a branch that touches an invariant of §0, security-sensitive code (auth, secrets, request checks, command execution, file paths) or the web UI: before the adversarial review, and before the pull request is marked ready. The draft may already be pushed, so mutation testing starts early (§13.1). It never replaces the adversarial review and is never a CI check.
 3. **Budget.** The plan's hourly limit applies (3 CLI reviews in November 2026); `coderabbit usage` shows what's left. `--use-credits` stays off unless the maintainer says otherwise.
 4. **Never with a secret.** The CLI sends the diff and the context files to CodeRabbit, so it never runs on a branch holding a secret or local config.
