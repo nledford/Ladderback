@@ -267,3 +267,27 @@ async fn a_copy_that_fails_after_it_is_written_leaves_what_was_there_and_no_work
     assert!(!work(&scratch).exists(), "no work file is left");
     store.close().await;
 }
+
+/// Copies asked for at once, as the daily copy's loop and the backups of the
+/// data folder ask (decision 192), are taken one after the other: each is
+/// taken whole, the last stands, and no work file is left.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn copies_asked_for_at_once_are_each_taken_whole() {
+    let scratch = Scratch::new();
+    let store = Arc::new(scratch.open().await);
+    save(&store, &queued_backup(1), None).await;
+
+    let copies: Vec<_> = (0..4)
+        .map(|_| {
+            let store = Arc::clone(&store);
+            tokio::spawn(async move { store.take().await })
+        })
+        .collect();
+    for copy in copies {
+        assert_eq!(copy.await.expect("the copy's task ends"), Ok(()));
+    }
+
+    assert_eq!(held_in(&daily(&scratch), &[1]).await, vec![1]);
+    assert!(!work(&scratch).exists(), "no work file is left");
+    store.close().await;
+}
