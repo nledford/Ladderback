@@ -14,6 +14,8 @@ The decision also fixes the order of the handshake, which decision 88 left open.
 
 **Amended by [decision 188](188-handshake-2-adds-a-machines-key-to-its-proof.md)** (2026-11-29, #1469): handshake 1 is frozen ("Versions"), and handshake 2, at `/sync/v2`, is handshake 1 with the machine's public key in `Proof`. A machine uses it when it follows a recovery handover from a hub whose signed `hub_handshakes` names 2, or when `/sync/v1` answers 404, rather than trying the newer path first. A later key-exchange group set or a Noise KK handshake, offered here "on `/sync/v2`", now takes the next path, `/sync/v3` or later.
 
+**Amended by [decision 193](193-guided-pairing.md)** (2026-11-30, #1665): the step-up that makes a pairing token also stands for the approval of the machine that uses it, in the same session, before the token lapses, rather than each approval asking for its own ("Who may make a token, approve or re-key"). The person still compares the machine's fingerprint and presses Approve, and a stolen session can approve only that token's machine. On loopback with sign-in off, a machine that pairs confirms the hub key's fingerprint in a Review dialog that starts on Cancel, rather than typing it. Neither is built yet: decision 193 names the slice that builds each.
+
 ## Where each item is answered
 
 | Item | Answered in |

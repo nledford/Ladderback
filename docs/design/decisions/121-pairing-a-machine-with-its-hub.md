@@ -4,6 +4,8 @@
 
 **Partly superseded by [decision 169](169-a-machine-leaves-its-hub-at-its-terminal.md)** (2026-11-25, #1637): a machine that pins one hub refuses another hub's token, naming both keys, with no `--replace-pin`; the person leaves the pinned hub with `ladderback unpair`, then pairs. The unproved-hub message names that way out. The rest of this record is kept as it was decided.
 
+**Partly superseded by [decision 193](193-guided-pairing.md)** (2026-11-30, #1665): closing the token's dialog, by Close or Escape, keeps the token until it lapses, and Settings lists unused tokens with Revoke; until that is built, closing still cancels the token. Pairing starts from "Add a machine", the Machines tab's first action and a link on the Dashboard while no machine is approved, and on an `https://` page beyond loopback the form names the address and certificate it guessed, with Change, rather than showing their fields. The rest of this record is kept as it was decided.
+
 [Decision 120](120-agent-hub-connection-security.md) decides what is secure: the token's format, its server side, pending approval, the step-up, the keys, the recovery seed and the handshake. This decision decides what the person sees and does. It links 120 for every security rule rather than restating it; where the two seem to differ, 120 governs.
 
 ## Where each item is answered
