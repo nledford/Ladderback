@@ -266,6 +266,65 @@ async fn a_check_with_no_run_left_is_reported_and_forgotten() {
     assert_eq!(schedules.planned_maintenance().await.unwrap(), Vec::new());
 }
 
+/// [`checked_on`], the repository maintained by the hub.
+fn checked_by_the_hub(cron: &str) -> AgentConfig {
+    let config = checked_on(Some(cron));
+    let mut repositories = config.repositories().clone();
+    if let Some(entry) = repositories.get_mut(&nas()) {
+        entry.maintenance = Maintenance::Hub;
+    }
+    config
+        .replacing(
+            config.agent().clone(),
+            config.hooks().clone(),
+            repositories,
+            config.plans().to_vec(),
+        )
+        .unwrap()
+}
+
+/// A check whose schedule is gone, or whose repository is maintained
+/// elsewhere now, leaves no skip behind: were it scheduled here again, the
+/// skips from before wouldn't make it need attention (decision 184, point
+/// 7).
+#[tokio::test]
+async fn a_check_no_longer_scheduled_here_forgets_its_skips() {
+    use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedRun};
+    let check = ScheduledRun::Maintenance {
+        repository: nas(),
+        kind: ScheduledMaintenance::Check,
+    };
+    for gone in [checked_on(None), checked_by_the_hub("0 4 * * 0")] {
+        let schedules = Arc::new(InMemoryScheduleStore::new());
+        let scheduler = scheduler(schedules.clone(), Arc::new(Said::default()));
+        let mut plans = super::MaintenancePlans::default();
+        scheduler
+            .refresh_maintenance(
+                &checked_on(Some("0 4 * * 0")),
+                &mut plans,
+                at("2026-06-10T00:00:00Z"),
+            )
+            .await;
+        for day in ["2026-06-01T04:00:00Z", "2026-06-08T04:00:00Z"] {
+            schedules
+                .record_skipped(&SkippedRun {
+                    run: check.clone(),
+                    due: at(day),
+                    skipped_at: at(day),
+                    reason: SkipReason::OnBattery,
+                })
+                .await
+                .unwrap();
+        }
+
+        scheduler
+            .refresh_maintenance(&gone, &mut plans, at("2026-06-11T00:00:00Z"))
+            .await;
+
+        assert_eq!(schedules.skipped_runs(&check).await.unwrap(), Vec::new());
+    }
+}
+
 /// A run on-ac-power keeps from starting whose skip the store can't keep is
 /// reported, and the loop plans the following run all the same.
 #[tokio::test]

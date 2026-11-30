@@ -413,13 +413,48 @@ fn maintained_by_hub(agent: &mut Agent, name: String) {
     });
 }
 
-#[given(expr = "the repository {string} is no longer checked on a schedule")]
-fn check_unscheduled(agent: &mut Agent, name: String) {
+/// The schedule goes from the configuration, and the daemon's scheduler
+/// forgets its planned run, as it does for a schedule gone
+/// (`app::schedule`, its tests).
+#[given(regex = r#"^the repository "([^"]+)" is no longer (checked|pruned) on a schedule$"#)]
+async fn unscheduled(agent: &mut Agent, name: String, kind: String) {
+    let kind = scheduled_kind(&kind);
     agent.status.change_repositories(|repositories| {
         if let Some(entry) = repositories.get_mut(&repository_alias(&name)) {
-            entry.schedules.check = None;
+            match kind {
+                ScheduledMaintenance::Check => entry.schedules.check = None,
+                ScheduledMaintenance::Prune => entry.schedules.prune = None,
+            }
         }
     });
+    agent
+        .status
+        .schedules
+        .unplan_maintenance(&repository_alias(&name), kind)
+        .await
+        .expect("the store forgets the planned run");
+}
+
+#[given(regex = r#"^the repository "([^"]+)" is (checked|pruned) on its schedule again$"#)]
+fn scheduled_again(agent: &mut Agent, name: String, kind: String) {
+    let kind = scheduled_kind(&kind);
+    let again = scheduled_here(&name).schedules;
+    agent.status.change_repositories(|repositories| {
+        if let Some(entry) = repositories.get_mut(&repository_alias(&name)) {
+            match kind {
+                ScheduledMaintenance::Check => entry.schedules.check = again.check,
+                ScheduledMaintenance::Prune => entry.schedules.prune = again.prune,
+            }
+        }
+    });
+}
+
+/// The kind of scheduled run a step's "checked" or "pruned" names.
+fn scheduled_kind(done: &str) -> ScheduledMaintenance {
+    match done {
+        "checked" => ScheduledMaintenance::Check,
+        _ => ScheduledMaintenance::Prune,
+    }
 }
 
 #[given(

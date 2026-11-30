@@ -8,7 +8,8 @@ Feature: A repository's last check, and the attention its skipped scheduled runs
   scheduled prunes, or scheduled checks, were skipped three times with no
   run of that kind between them needs attention, with why the last of them
   was skipped (decision 184, points 6 and 7; #974). Only a kind this machine
-  still runs on a schedule can need it.
+  still runs on a schedule can need it, and only for skips since it was
+  last scheduled here.
 
   Background:
     Given the repository "nas" is maintained here, checked and pruned on its schedules
@@ -82,5 +83,14 @@ Feature: A repository's last check, and the attention its skipped scheduled runs
     And the scheduled check of the repository "nas" was skipped 2 days ago because "held-by-backups"
     And the scheduled check of the repository "nas" was skipped 1 day ago because "held-by-backups"
     And the repository "nas" is no longer checked on a schedule
+    When an AI agent reads the status summary
+    Then the repository "nas" needs no attention
+
+  Scenario: Skips from before a schedule was removed need no attention once it is back
+    Given the scheduled prune of the repository "nas" was skipped 90 days ago because "held-by-backups"
+    And the scheduled prune of the repository "nas" was skipped 83 days ago because "held-by-backups"
+    And the scheduled prune of the repository "nas" was skipped 76 days ago because "held-by-backups"
+    And the repository "nas" is no longer pruned on a schedule
+    And the repository "nas" is pruned on its schedule again
     When an AI agent reads the status summary
     Then the repository "nas" needs no attention
