@@ -2,6 +2,8 @@
 
 **While `ladderback serve` runs, it copies its database with `VACUUM INTO` to `ladderback.db.daily` beside it, once a day. The copy's file modification time says when it was taken: a copy is due at once when there is none, a day after the one there is, and at once when that one is dated after now. Each copy is written to `ladderback.db.daily-new`, made empty with the database's permissions first, then synced and renamed over the last. One that can't be taken is a warning in the daemon's log and tried again an hour later. `mcp --headless` and the other commands take none** (recorded 2026-11-27; #1067).
 
+**Amended by [decision 192](192-a-backup-of-the-data-folder-holds-a-fresh-copy-of-the-database.md)** (2026-11-30, #1770): a backup whose sources hold the data folder also takes the copy, at its start, and a copy it can't take is that backup's warning, `database-copy-not-taken`, rather than a line in the log. Every backup leaves out the live database, and the store takes one copy at a time.
+
 ## Why
 
 §9 promised a daily copy, and nothing wrote one. The operation history is the one part of the database nothing else rebuilds: the schedule state comes from the configuration and the snapshot cache from the repositories (§9, "Recovery"). Until `db rebuild` (#580), a person restores the copy by hand, so it has to be one file with a plain name, always whole.

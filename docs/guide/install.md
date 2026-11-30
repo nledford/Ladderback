@@ -32,6 +32,15 @@ On Linux, the settings folder appears once you first save a setting. On macOS th
 
 The data folder also holds `ladderback.db.daily`, a copy of the operation history that Ladderback takes once a day while it runs. If the history is ever damaged, stop Ladderback, delete `ladderback.db-wal` and `ladderback.db-shm` if they are there, and copy `ladderback.db.daily` over `ladderback.db`. The history since that copy is lost; your backups aren't. On a hub, approve again the machines it shows as waiting once it starts ([After the hub restarts](hub-maintenance.md#after-the-hub-restarts)).
 
+When a plan backs up the data folder, or a folder that holds it, Ladderback copies the history to `ladderback.db.daily` just before the backup starts, and leaves `ladderback.db` and the files Ladderback writes beside it out of the backup. If that copy can't be made, the backup ends with a warning, and the snapshot holds the last daily copy instead. If Ladderback hasn't taken a daily copy yet, the snapshot holds no copy of the history at all, and the warning says so ([decision 192](https://github.com/nledford/Ladderback/blob/main/docs/design/decisions/192-a-backup-of-the-data-folder-holds-a-fresh-copy-of-the-database.md)).
+
+Such a snapshot holds no `ladderback.db`, and Ladderback started without one begins an empty history. To restore the data folder from a snapshot:
+
+1. Stop Ladderback, and restore the data folder.
+2. If the snapshot holds no `ladderback.db`, delete `ladderback.db`, `ladderback.db-wal`, `ladderback.db-shm` and `ladderback.db-journal` in the folder, if they are there, and copy `ladderback.db.daily` to `ladderback.db`.
+3. If the snapshot holds `ladderback.db`, as one taken before Ladderback copied the history for its backups does, keep that file, and delete only the `ladderback.db-wal`, `ladderback.db-shm` and `ladderback.db-journal` in the folder that the snapshot doesn't hold.
+4. Start Ladderback. On a hub, then approve again the machines it shows as waiting ([After the hub restarts](hub-maintenance.md#after-the-hub-restarts)).
+
 ## What removing leaves behind
 
 Each system's page says how to remove Ladderback: stop its service with `ladderback remove-service`, then remove the program. That leaves your files in place, so that installing Ladderback again picks up where you left off, and so that removing a program never costs you a backup:
