@@ -174,6 +174,31 @@ Feature: The hub's dashboard of its machines
     And the page's address is the page of the machine "demo-laptop"
     And the page has no accessibility violations
 
+  Scenario: A link in the sentence keeps focus when other machines come to need attention
+    Given the page's clock can be moved on
+    And a hub with sign-in off
+    And a machine named "demo-desktop" is approved on the hub
+    And a machine named "demo-tablet" is approved on the hub
+    And a machine named "demo-laptop" is approved on the hub
+    And "demo-desktop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run  | last run minutes ago | next run in minutes |
+      | documents | succeeded | 60                   | 1                   |
+    And "demo-tablet" reported these plans to the hub, and 0 more it left out:
+      | plan   | last run  | last run minutes ago | next run in minutes |
+      | photos | succeeded | 60                   | 1                   |
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan   | last run | last run minutes ago | next run in minutes |
+      | photos | failed   | 120                  |                     |
+    When I open the web UI
+    Then the page says "4 machines. One needs attention:"
+    When I skip to the content
+    And I press Tab until focus is on the link "The last run of photos on demo-laptop failed."
+    And the page's clock moves on 480 seconds
+    Then the page says "4 machines. 3 need attention:"
+    And the page links to the page of the machine "demo-desktop" with words starting "demo-desktop last connected"
+    And the page links to the page of the machine "demo-tablet" with words starting "demo-tablet last connected"
+    And focus stays on the link "The last run of photos on demo-laptop failed."
+
   Scenario: A card's hostname is its first stop for Tab and leads to its machine's page by keyboard
     Given a hub with sign-in off
     And a machine named "demo-laptop" is approved on the hub
