@@ -47,7 +47,10 @@ pub const LONGEST_BACKOFF: SignedDuration = SignedDuration::from_secs(300);
 /// How often a machine the hub holds pending asks again while its pairing
 /// is fresh, for [`FRESH_PAIRING`](domain::fleet::FRESH_PAIRING) after a
 /// token paired it, so its person's approval reaches it at once (#1665).
-/// After that it backs off as after a failure, from twice this.
+/// A failed connection backs off all the same. After the window a pending
+/// answer counts as a failure: the wait doubles from twice this in a loop
+/// that was asking every 5 seconds, from [`FIRST_BACKOFF`] in one started
+/// after the window.
 pub const PENDING_EVERY: SignedDuration = SignedDuration::from_secs(5);
 /// How often the agent looks for reports in its outbox, and for plans and
 /// progress to tell, while it holds its connection.
