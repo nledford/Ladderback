@@ -2021,3 +2021,60 @@ async fn a_backup_is_named_running_from_its_start_to_its_end() {
         .await;
     assert_eq!(running.listed(), Some(Vec::new()), "an identify isn't");
 }
+
+/// A copy of the database that never ends, as one stuck on a disk that
+/// stopped answering would, and says when it began.
+struct Hanging {
+    began: Mutex<Option<oneshot::Sender<()>>>,
+}
+
+#[async_trait]
+impl app::ports::DailyCopy for Hanging {
+    async fn taken_at(&self) -> Result<Option<Timestamp>, app::ports::DailyCopyError> {
+        Ok(None)
+    }
+
+    async fn take(&self) -> Result<(), app::ports::DailyCopyError> {
+        if let Some(began) = self.began.lock().unwrap().take() {
+            let _ = began.send(());
+        }
+        future::pending().await
+    }
+}
+
+/// A backup of the data folder canceled while it copies the database ends
+/// canceled at once, without waiting for the copy, and its engine is never
+/// asked (§16, decision 192).
+#[tokio::test]
+async fn a_backup_canceled_while_it_copies_the_database_ends_canceled() {
+    use app::data_folder::CopyBeforeBackup;
+    use app::fakes::FakeSources;
+    use domain::execution::data_folder::DataFolder;
+
+    let (began, copying) = oneshot::channel();
+    let copy = Arc::new(CopyBeforeBackup {
+        folder: DataFolder::new("/home/demo/.local/share/ladderback".into(), None),
+        copies: Arc::new(Hanging {
+            began: Mutex::new(Some(began)),
+        }),
+        sources: Arc::new(FakeSources),
+    });
+    let engine = Arc::new(Live::new());
+    let use_case = RunOperation::new(engine.clone(), Arc::new(FakeClock::new(t(0))), log())
+        .with_database_copy(copy);
+    let (cancel, canceled) = oneshot::channel::<()>();
+    let running = tokio::spawn(async move {
+        use_case
+            .run(id(), Trigger::Manual, first_backup_job(), async move {
+                let _ = canceled.await;
+            })
+            .await
+    });
+    copying.await.expect("the copy began");
+    cancel.send(()).expect("the run listens for a cancel");
+
+    let op = finished(running).await.operation;
+    assert_eq!(op.status(), &OperationStatus::Canceled);
+    assert_eq!(op.started_at(), None);
+    assert_eq!(engine.stops(), 0, "the engine was never asked");
+}
