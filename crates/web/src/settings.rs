@@ -60,18 +60,19 @@ use crate::api_tokens::{
     CREATE_ID, CREATED_BODY_ID, Field, Form, HEADING_ID, LABEL_MAX_CHARS, LastUsed, ListReads,
     REVOKE_BODY_ID, ROWS, Said, TOKENS_PATH, TokenForm, change_id, change_label, change_path,
     change_request, change_title, changed, chosen_of, created, created_body, error_of, field_of,
-    granted_of, new_token, permissions_from, problems_of, revoke_id, revoke_label, revoke_path,
-    revoke_title, revoked,
+    granted_of, list_refusal_tone, new_token, permissions_from, problems_of, revoke_id,
+    revoke_label, revoke_path, revoke_title, revoked,
 };
 use crate::components::ACTIONS;
+use crate::components::alert::rules::AlertTone;
 use crate::components::button::{Appearance, Content, Kind};
 use crate::components::skeleton::rules::Awaited;
 use crate::components::tabs::{Orientation, TabSet, TabsName};
 use crate::components::{
-    Banner, Button, Column, ColumnsChoice, Confirmation, ErrorSummary, Name, RadioGroup,
+    Alert, Banner, Button, Column, ColumnsChoice, Confirmation, ErrorSummary, Name, RadioGroup,
     ReviewDialog, Sentences, State, StepUp, StepUpField, SummaryItem, Tab, Table, Tabs, TextField,
     Toast, ToastTone, Toasts, Working, copy_text, dialog_refusal_alert, hand_focus_when_gone,
-    refusal_alert, say_refusals, show_answer, text_field,
+    refusal_alert, say_refusals, sentence_view, show_answer, text_field,
 };
 use crate::components::{first_load, paced};
 use crate::live::reply;
@@ -416,8 +417,8 @@ fn ApiTokens(localizer: Arc<Localizer>) -> impl IntoView {
     // The tokens kept; `None` until the read answers, and while it is refused.
     let tokens = RwSignal::<Option<Vec<ApiTokenDto>>>::new(None);
     // A read the daemon refused (sign-in off, tokens it can't read): said
-    // calmly in the list's place, as the daemon said it.
-    let refused = RwSignal::<Option<Sentence>>::new(None);
+    // calmly in the list's place, as the daemon said it, in its alert's tone.
+    let refused = RwSignal::<Option<(AlertTone, Sentence)>>::new(None);
     let load_localizer = Arc::clone(&localizer);
     // The reads of the list, so an answer from before a newer read or a
     // change of a token's permissions doesn't bring the old list back.
@@ -445,11 +446,9 @@ fn ApiTokens(localizer: Arc<Localizer>) -> impl IntoView {
                     phase.set(Phase::Ready);
                 }
                 Some(Got::Refused(code, args, detail)) => {
-                    refused.set(Some(refused_sentence(
-                        &localizer,
-                        code,
-                        &args,
-                        detail.as_deref(),
+                    refused.set(Some((
+                        list_refusal_tone(code),
+                        refused_sentence(&localizer, code, &args, detail.as_deref()),
                     )));
                     tokens.set(None);
                     phase.set(Phase::Ready);
@@ -669,7 +668,14 @@ fn ApiTokens(localizer: Arc<Localizer>) -> impl IntoView {
                 Phase::Unreachable => view! { <p>{unreachable.clone()}</p> }.into_any(),
                 Phase::Ready => {
                     match (refused.get(), tokens.get()) {
-                        (Some(sentence), _) => refusal_alert(&list_localizer, sentence).into_any(),
+                        (Some((tone, sentence)), _) => {
+                            view! {
+                                <Alert localizer=Arc::clone(&list_localizer) tone=tone>
+                                    {sentence_view(sentence)}
+                                </Alert>
+                            }
+                                .into_any()
+                        }
                         (None, Some(list)) if !list.is_empty() => {
                             tokens_table(
                                     &list_localizer,

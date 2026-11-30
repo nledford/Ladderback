@@ -451,9 +451,10 @@ Feature: API tokens
       And the page shows a message containing "keeps at most 100 API tokens"
       And the page has no accessibility violations
 
-    Scenario: With sign-in off, Settings says why there are no API tokens
+    Scenario: With sign-in off, Settings says why there are no API tokens, as information and not as an error
       When I open the address "/settings#api-tokens"
-      Then the page shows a message containing "Sign-in is off, so there are no API tokens."
+      Then the page shows an information alert containing "Sign-in is off, so there are no API tokens."
+      And the page shows no error alert containing "Sign-in is off"
       And the page offers no button "Create the token"
       And the page has no accessibility violations
 
