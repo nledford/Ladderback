@@ -287,19 +287,26 @@ pub(crate) fn cancel_url(origin: &str, id: &str) -> String {
     format!("{origin}{PAIRING_TOKENS_PATH}/{id}")
 }
 
+/// The longest life a token can have, in seconds: the hub's
+/// `LONGEST_TOKEN_LIFE` (24 hours), which the page's crate doesn't depend on.
+const LONGEST_TOKEN_LIFE_SECS: u64 = 24 * 60 * 60;
+
 /// How long the unused tokens' list waits before it is read again because
 /// its soonest token lapses: a second past that token's `seconds_left`, so
-/// the hub no longer lists it; `None` while it lists none.
+/// the hub no longer lists it; `None` while it lists none. The wait is no
+/// longer than the longest token life and a second, so a hub whose clock
+/// stepped back can't set a timer the browser overflows.
 pub(crate) fn next_lapse(tokens: &[UnusedPairingTokenDto]) -> Option<Duration> {
-    let _ = tokens;
-    todo!("when the soonest token lapses")
+    let soonest = tokens.iter().map(|token| token.seconds_left).min()?;
+    Some(Duration::from_secs(
+        soonest.min(LONGEST_TOKEN_LIFE_SECS).saturating_add(1),
+    ))
 }
 
 /// Whether the hub's `event` may have used a token the list shows: a
 /// machine that pairs starts waiting for approval.
 pub(crate) fn uses_a_token(event: &UiEvent) -> bool {
-    let _ = event;
-    todo!("whether an event uses a token")
+    matches!(event, UiEvent::MachinePending { .. })
 }
 
 /// Whether `held` and `other`, IDs the page holds, name the same token:
