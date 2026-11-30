@@ -144,6 +144,8 @@ A copy that fails is `OpenError::BaselineCopy`, whose `CopyFailure` cause says w
 
 `0007_maintenance_schedule_state.sql` adds `maintenance_schedule_state` (above), each repository's planned scheduled maintenance run ([decision 184](decisions/184-maintenance-runs-on-its-own-schedule.md)). `0008_skipped_runs.sql` adds `skipped_runs` (above), each scheduled run that was skipped and why, apart from the operations, which stay what ran ([decision 184](decisions/184-maintenance-runs-on-its-own-schedule.md), point 6). A build from before it refuses a database it was applied to, so no build that can't read a planned prune ever reads one.
 
+`0009_sync_skipped_maintenance.sql` adds `sync_skipped_maintenance` on the hub: each machine's repositories whose scheduled runs of one kind were skipped three times in a row, as its latest `PlansSnapshot` told them (§7.2; [decision 184](decisions/184-maintenance-runs-on-its-own-schedule.md), point 6). A row holds its place in the machine's order, the repository's alias on that machine, the kind (`check` or `prune`), the newest skip's reason code and its time in seconds since the Unix epoch, at most four rows a machine. The store rewrites them with the machine's plans in one transaction and reads them back with the plans in one, and they refer to `machines(id)` `ON DELETE CASCADE`, so they go with the machine as its plans do (decision 165).
+
 **The hub's tables ship in every build,** as the hub does from the MVP's release; a release before it held them empty (§16, decision 122).
 
 The tables:

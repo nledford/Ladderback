@@ -38,6 +38,7 @@ A hub and its machines agreeing on a "best time" was considered and rejected. It
    - The last check is the newest check of the repository that succeeded, with or without warnings, however far back the log holds it: one that failed or was canceled read nothing it could vouch for. It says when it finished, what it was asked to read, and the errors and things to tidy it found.
    - The count starts again at any run of the same kind on the repository, a person's or a schedule's, whatever its end, by when it was queued; a skip at the moment a run was queued counts as before it. Only a kind still on a schedule counts, so the skips a removed schedule left behind need no attention. The words give the newest skip's reason and time.
    - The Snapshots page warns of each kind in its own alert. It doesn't show the last prune: point 7 asks for the last check, and a prune's own operation already says when it ran.
+   - A machine tells its hub the skips in a row with its plans (`PlansSnapshot`'s `skipped`, §7.2), at most four, and the hub keeps them with the plans (`sync_skipped_maintenance`, migration 0009). Its dashboard makes the machine's card need attention for the first, after every reason before it (decision 175, point 4), and the sentence above the cards links to the machine's page in the same words.
 4. The defaults for a new repository.
 
 ## Consequences and known limits
