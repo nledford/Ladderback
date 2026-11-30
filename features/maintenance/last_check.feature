@@ -63,7 +63,8 @@ Feature: A repository's last check, and the attention its skipped scheduled runs
     Then the repository "nas" needs no attention
 
   Scenario: A prune between the skips starts the count again, whoever started it
-    Given the scheduled prune of the repository "nas" was skipped 4 days ago because "held-by-backups"
+    Given a person pruned the repository "nas" 5 days ago
+    And the scheduled prune of the repository "nas" was skipped 4 days ago because "held-by-backups"
     And the scheduled prune of the repository "nas" was skipped 3 days ago because "held-by-backups"
     And a person pruned the repository "nas" 2 days ago
     And the scheduled prune of the repository "nas" was skipped 1 day ago because "held-by-backups"
