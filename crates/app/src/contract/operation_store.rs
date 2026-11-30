@@ -12,7 +12,7 @@ use domain::{OperationId, PlanId, RepositoryAlias, RepositoryId, SnapshotId, Tim
 
 use crate::ports::{
     BackupSummary, CheckSummary, EngineResult, HistoryPage, HistoryQuery, OperationDetail,
-    OperationRecord, OperationStore, PageSize, PruneSummary,
+    OperationRecord, OperationStore, PageSize, PruneSummary, RunsOf,
 };
 
 /// Run against an empty store: the first check is that it lists nothing. The
@@ -54,6 +54,7 @@ async fn history_cases(store: &dyn OperationStore, fx: &Fixtures) {
     a_page_ends_at_its_limit_and_says_whether_more_remain(store, fx).await;
     a_page_continues_after_any_cursor(store, fx).await;
     history_can_be_limited_to_one_plan(store, fx).await;
+    history_can_be_limited_to_a_repositorys_runs_of_one_kind(store).await;
     a_plan_ever_succeeded_only_if_one_of_its_own_operations_did(store).await;
     a_plans_unfinished_backup_is_found_however_far_back(store).await;
 }
@@ -225,6 +226,7 @@ fn ids(records: &[OperationRecord]) -> Vec<OperationId> {
 fn query(plan: Option<&PlanId>, after: Option<OperationId>, limit: usize) -> HistoryQuery {
     HistoryQuery {
         plan: plan.cloned(),
+        runs: None,
         after,
         limit: PageSize::new(limit),
     }
@@ -1146,6 +1148,63 @@ async fn history_can_be_limited_to_one_plan(store: &dyn OperationStore, fx: &Fix
     // A plan nothing ran for lists nothing, and no plan lists another's operations.
     assert_eq!(listing(store, Some(&fx.empty), 10).await, Vec::new());
     assert_eq!(listing(store, Some(&fx.videos), 10).await.len(), 6);
+}
+
+/// One repository's runs of one kind, by the alias each recorded, are
+/// listed apart from every other operation: another kind on it, the same
+/// kind on another repository, a plan's backup to it. They page as the
+/// whole log does, and a plan named with them keeps only its own.
+async fn history_can_be_limited_to_a_repositorys_runs_of_one_kind(store: &dyn OperationStore) {
+    let (Ok(nas), Ok(usb), Ok(plan)) = (
+        RepositoryAlias::parse("demo-runs-nas"),
+        RepositoryAlias::parse("demo-runs-usb"),
+        PlanId::parse("demo-runs-home"),
+    ) else {
+        return;
+    };
+    let run = |n, kind, alias: &RepositoryAlias, plan: Option<&PlanId>| {
+        let target = Target {
+            plan: plan.cloned(),
+            repository: None,
+        };
+        Operation::queue(id(n), kind, Trigger::Manual, target, at(0))
+            .with_repository_alias(alias.clone())
+    };
+    save(store, &run(0xc01, OperationKind::Check, &nas, None), None).await;
+    save(store, &run(0xc02, OperationKind::Prune, &nas, None), None).await;
+    save(store, &run(0xc03, OperationKind::Check, &usb, None), None).await;
+    save(store, &run(0xc04, OperationKind::Check, &nas, None), None).await;
+    let home = Some(&plan);
+    save(store, &run(0xc05, OperationKind::Backup, &nas, home), None).await;
+    save(store, &run(0xc06, OperationKind::Check, &nas, home), None).await;
+    let of = |alias: &RepositoryAlias, kind, plan: Option<&PlanId>, after, limit| HistoryQuery {
+        plan: plan.cloned(),
+        runs: Some(RunsOf {
+            repository: alias.clone(),
+            kind,
+        }),
+        after,
+        limit: PageSize::new(limit),
+    };
+
+    let first = page(store, &of(&nas, OperationKind::Check, None, None, 2)).await;
+    assert_eq!(ids(&first.operations), [id(0xc06), id(0xc04)]);
+    assert_eq!(first.next, Some(id(0xc04)));
+    let rest = page(store, &of(&nas, OperationKind::Check, None, first.next, 2)).await;
+    assert_eq!(ids(&rest.operations), [id(0xc01)]);
+    assert_eq!(rest.next, None);
+    let prunes = page(store, &of(&nas, OperationKind::Prune, None, None, 10)).await;
+    assert_eq!(ids(&prunes.operations), [id(0xc02)]);
+    let plans = page(store, &of(&nas, OperationKind::Check, home, None, 10)).await;
+    assert_eq!(ids(&plans.operations), [id(0xc06)]);
+    let older = page(
+        store,
+        &of(&nas, OperationKind::Check, home, Some(id(0xc06)), 10),
+    )
+    .await;
+    assert_eq!(older.operations, Vec::new());
+    let none = page(store, &of(&usb, OperationKind::Prune, None, None, 10)).await;
+    assert_eq!(none.operations, Vec::new());
 }
 
 /// Whether a plan ever succeeded: the answer is `None` when the store failed.

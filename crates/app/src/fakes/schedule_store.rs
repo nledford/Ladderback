@@ -159,6 +159,13 @@ impl ScheduleStore for InMemoryScheduleStore {
         kind: ScheduledMaintenance,
     ) -> Result<(), StoreError> {
         self.maintenance().remove(&(repository.clone(), kind));
+        self.skipped
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&ScheduledRun::Maintenance {
+                repository: repository.clone(),
+                kind,
+            });
         Ok(())
     }
 

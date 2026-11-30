@@ -9,6 +9,7 @@
 //! it is skipped, and the skip recorded.
 
 use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedRun, next_look, skipped_at};
+use domain::planning::Maintenance;
 
 use super::*;
 use crate::ports::ScheduleStore;
@@ -24,7 +25,8 @@ impl RunMaintenance {
     /// runs, which ends the wait with [`MaintenanceError::RestartPending`].
     /// Any other refusal ends it with that refusal, as a person's run would
     /// meet it. A run its next occurrence finds still held is skipped, and
-    /// the skip recorded in `skips`: a skip the store refuses is told back
+    /// the skip recorded in `skips` unless the configuration no longer
+    /// schedules the run here by then: a skip the store refuses is told back
     /// with the store's error, and the run is skipped all the same.
     pub async fn queue_scheduled<G: Send>(
         &self,
@@ -68,7 +70,12 @@ impl RunMaintenance {
                     .await;
                 let now = self.clock.now();
                 if skipped_at(now, due.until) {
-                    let (skipped, unrecorded) = Self::skip(due, now, reason, skips).await;
+                    let scheduled = self.load().await?.repository(alias).is_some_and(|entry| {
+                        entry.maintenance == Maintenance::Local
+                            && entry.schedules.schedule(due.kind).is_some()
+                    });
+                    let (skipped, unrecorded) =
+                        Self::skip(due, now, reason, scheduled.then_some(skips)).await;
                     return Ok(ScheduledStart::Skipped {
                         skipped,
                         unrecorded,
@@ -111,14 +118,16 @@ impl RunMaintenance {
         hub_holds || self.running.backing_up_to(repository)
     }
 
-    /// Records `due` as skipped at `now` for `reason`, and logs it. The
-    /// skip is told back with why the store couldn't keep it, if it
-    /// couldn't.
+    /// Skips `due` at `now` for `reason`, and logs it; records the skip in
+    /// `skips`, when given: a run no longer scheduled here by then is
+    /// skipped unrecorded, as the skips of a schedule gone are forgotten
+    /// with its planned run. The skip is told back with why the store
+    /// couldn't keep it, if it couldn't.
     async fn skip(
         due: &DueMaintenance,
         now: Timestamp,
         reason: SkipReason,
-        skips: &dyn ScheduleStore,
+        skips: Option<&dyn ScheduleStore>,
     ) -> (SkippedRun, Option<StoreError>) {
         let skipped = SkippedRun {
             run: ScheduledRun::Maintenance {
@@ -129,7 +138,18 @@ impl RunMaintenance {
             skipped_at: now,
             reason,
         };
-        let unrecorded = skips.record_skipped(&skipped).await.err();
+        let unrecorded = match skips {
+            Some(skips) => skips.record_skipped(&skipped).await.err(),
+            None => {
+                log::info!(
+                    "the scheduled {} of repository {} is no longer scheduled here; its skip \
+                     isn't recorded",
+                    due.kind.as_str(),
+                    due.repository.as_str()
+                );
+                None
+            }
+        };
         log::info!(
             "the scheduled {} of repository {} was skipped: {}; its next one is due",
             due.kind.as_str(),

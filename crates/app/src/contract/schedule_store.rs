@@ -534,6 +534,7 @@ pub async fn run_skipped(harness: &dyn ScheduleHarness) {
     a_skipped_run_is_kept_to_the_millisecond(harness).await;
     a_skipped_run_keeps_every_reason(harness).await;
     skipped_runs_outlive_the_daemon(harness).await;
+    forgetting_planned_maintenance_forgets_its_skipped_runs(harness).await;
 }
 
 fn maintenance_of(name: &str, kind: ScheduledMaintenance) -> Option<ScheduledRun> {
@@ -721,5 +722,39 @@ async fn skipped_runs_outlive_the_daemon(harness: &dyn ScheduleHarness) {
     assert_eq!(
         skipped(harness.reopened().await.as_ref(), &prune).await,
         vec![skip_of(&prune, 0, 60)]
+    );
+}
+
+/// A repository's skips of a kind go with its planned run of that kind:
+/// a schedule added again, or maintenance back here, starts with none, as
+/// skips from before tell nothing of it. Its other kind's skips, and a
+/// plan's of the same name, stay.
+async fn forgetting_planned_maintenance_forgets_its_skipped_runs(harness: &dyn ScheduleHarness) {
+    let (Some(prune), Some(check), Some(plan), Some(nas)) = (
+        maintenance_of("demo-nas", ScheduledMaintenance::Prune),
+        maintenance_of("demo-nas", ScheduledMaintenance::Check),
+        plan("demo-nas").map(ScheduledRun::Plan),
+        alias("demo-nas"),
+    ) else {
+        return;
+    };
+    let store = harness.empty().await;
+    for run in [&prune, &check, &plan] {
+        record(store.as_ref(), &skip_of(run, 0, 60)).await;
+    }
+    assert_eq!(
+        store
+            .unplan_maintenance(&nas, ScheduledMaintenance::Prune)
+            .await,
+        Ok(())
+    );
+    assert_eq!(skipped(store.as_ref(), &prune).await, Vec::new());
+    assert_eq!(
+        skipped(store.as_ref(), &check).await,
+        vec![skip_of(&check, 0, 60)]
+    );
+    assert_eq!(
+        skipped(store.as_ref(), &plan).await,
+        vec![skip_of(&plan, 0, 60)]
     );
 }

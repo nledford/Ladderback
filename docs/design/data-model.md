@@ -27,6 +27,7 @@ CREATE TABLE operations (           -- also the job queue (status = 'queued')
   warning_count INTEGER DEFAULT 0
 );
 CREATE INDEX ops_by_plan ON operations(plan_id, started_at DESC);
+CREATE INDEX ops_by_repository ON operations(repo_alias, kind, id DESC);   -- a repository's runs of one kind, newest first: its last check (decision 184)
 CREATE INDEX ops_queue   ON operations(id) WHERE status = 'queued';   -- the persistent queue (§5), oldest first
 CREATE UNIQUE INDEX one_maintenance_per_repo ON operations(repo_uuid)
   WHERE status = 'running' AND kind IN ('forget', 'prune', 'check');   -- I7; OperationStore::try_start
@@ -44,7 +45,8 @@ CREATE TABLE maintenance_schedule_state (alias TEXT NOT NULL, kind TEXT NOT NULL
 CREATE TABLE skipped_runs (id INTEGER PRIMARY KEY, plan_id TEXT, alias TEXT, kind TEXT CHECK (kind IN ('check', 'prune')),
                           due INTEGER NOT NULL, skipped_at INTEGER NOT NULL,
                           reason TEXT NOT NULL CHECK (reason IN ('held-by-backups', 'run-going', 'on-battery')));
-                          -- a plan's or a repository's scheduled run that didn't run; the newest 10 of each kept (decision 184)
+                          -- a plan's or a repository's scheduled run that didn't run; the newest 10 of each kept (decision 184);
+                          -- a repository's go with its planned run of that kind (maintenance_schedule_state)
 
 CREATE TABLE snapshot_cache (     -- refreshed after backups/forget, and on demand
   repo_uuid TEXT, id TEXT, time INTEGER, hostname TEXT, label TEXT,
@@ -130,7 +132,7 @@ CREATE TABLE repo_claims (repo_uuid TEXT, machine_id TEXT, requested TEXT, statu
 - names in a `CHECK` every `kind`, `trigger` and `status` the store writes, and every `proposals.status`, `sign_in_settings.session_length`, `pairing_tokens.state`, `machines.status` and outbox happening; a new kind, trigger or status is a migration;
 - keeps a failure on a failed operation only: `error_code` and `error_args` are set exactly when `status` is `failed`, and `token_id` and `token_label` both or neither;
 - checks with `json_valid` the JSON it keeps (`summary_json`, `error_args`, `locations_json`, `proposals.reasons`; `proposals.changes` is the change codec's text, not read by the store), each 0/1 flag, every time and count at least 0, a retry's `attempt` and an epoch at least 1, and the lengths of keys and fingerprints;
-- deletes a machine's current state with it: `sync_plans`, `sync_plan_snapshots`, `sync_progress` and `ownership_reports` refer to `machines(id)` `ON DELETE CASCADE`. Its history stays (decision 154): `sync_reports`, `sync_report_tallies` and `sync_watermarks` have no foreign key, and neither do `repository_owners.holder` and `hub_recovery_floors.holder`, since a lease outlives its holder's removal until it expires (I1), or `pairing_tokens.used_machine_id`;
+- deletes a machine's current state with it: `sync_plans`, `sync_plan_snapshots`, `sync_skipped_maintenance`, `sync_progress` and `ownership_reports` refer to `machines(id)` `ON DELETE CASCADE`. Its history stays (decision 154): `sync_reports`, `sync_report_tallies` and `sync_watermarks` have no foreign key, and neither do `repository_owners.holder` and `hub_recovery_floors.holder`, since a lease outlives its holder's removal until it expires (I1), or `pairing_tokens.used_machine_id`;
 - holds an operation's report once, whichever machine ID sent it: a unique index on `sync_reports (op_id, happening)` (#1513); `ReportInbox::ingest` takes a second one's place and calls it a duplicate;
 - drops `operations.machine_id`, which only ever held `local`.
 
@@ -143,6 +145,10 @@ A copy that fails is `OpenError::BaselineCopy`, whose `CopyFailure` cause says w
 **Migrations after the baseline.** `0002_diverged_epochs.sql` adds `sync_watermarks.diverged`, a 0/1 flag set when a machine's report at a place the hub took isn't the one taken there, and an index on `sync_reports (machine_id, epoch, seq)` to read that report ([decision 177](decisions/177-a-restored-outbox-starts-a-new-epoch.md)). `0004_plans_last_success.sql` adds `sync_plans.last_success_at`, when a plan a machine reported last backed up successfully, in seconds since the Unix epoch, NULL when the machine reported none (#1693, §7.2). `0005_machine_version.sql` adds `machines.version`, the machine version each `Hello` gives (below; #1707). `0006_owed_trigger.sql` adds `owed` to the values `operations.trigger` allows, for the owed run ([decision 183](decisions/183-a-backup-a-stop-cut-off-is-owed-once.md)). SQLite can't widen a `CHECK` in place, so it rebuilds the table as SQLite's twelve steps say, with foreign keys off so `op_warnings` keeps its rows: every row, the columns, their order and the indexes are kept as they were.
 
 `0007_maintenance_schedule_state.sql` adds `maintenance_schedule_state` (above), each repository's planned scheduled maintenance run ([decision 184](decisions/184-maintenance-runs-on-its-own-schedule.md)). `0008_skipped_runs.sql` adds `skipped_runs` (above), each scheduled run that was skipped and why, apart from the operations, which stay what ran ([decision 184](decisions/184-maintenance-runs-on-its-own-schedule.md), point 6). A build from before it refuses a database it was applied to, so no build that can't read a planned prune ever reads one.
+
+`0009_sync_skipped_maintenance.sql` adds `sync_skipped_maintenance` on the hub: each machine's repositories whose scheduled runs of one kind were skipped three times in a row, as its latest `PlansSnapshot` told them (§7.2; [decision 184](decisions/184-maintenance-runs-on-its-own-schedule.md), point 6). A row holds its place in the machine's order, the repository's alias on that machine, the kind (`check` or `prune`), the newest skip's reason code and its time in seconds since the Unix epoch, at most four rows a machine. The store rewrites them with the machine's plans in one transaction and reads them back with the plans in one, and they refer to `machines(id)` `ON DELETE CASCADE`, so they go with the machine as its plans do (decision 165).
+
+`0010_operations_by_repository.sql` adds the index `ops_by_repository` on `operations (repo_alias, kind, id DESC)`: each repository's operations of one kind, newest first, by the alias each recorded. The status summary finds a repository's last check, and the newest run of a kind its skipped scheduled runs are counted from, through it, so a repository never checked costs one probe rather than a read of the whole log ([decision 184](decisions/184-maintenance-runs-on-its-own-schedule.md), point 7).
 
 **The hub's tables ship in every build,** as the hub does from the MVP's release; a release before it held them empty (§16, decision 122).
 

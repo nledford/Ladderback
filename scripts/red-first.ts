@@ -15,8 +15,16 @@
 // tree starts from a copy of the base tree's. Run one at a time per checkout.
 //
 // Usage: node scripts/red-first.ts <base-ref>
+//        node scripts/red-first.ts --plan <base-ref>
 // Exit status: 0 when every new test fails at run time, 1 otherwise.
 // Needs git, cargo, and, for @ui scenarios, trunk and npm.
+//
+// The log gives each phase's wall time on a `took` line of its own: the seed
+// copies, the checkouts, the builds, the UI build and each scenario run.
+//
+// `--plan` builds and runs nothing. It prints `browsers=true` when the test:
+// commit adds or changes an @ui scenario, and `browsers=false` when it doesn't,
+// so red-first.yml installs the browsers only when the check can need them.
 //
 // Wasm tests (`#[wasm_bindgen_test]`, run under Node by wasm-bindgen-test-runner,
 // as `just test-wasm` does) count too: when the commit adds one, both trees are
@@ -137,6 +145,16 @@ function packageName(id: string): string {
 function fail(message: string): void {
   console.error(`red-first: ${message}`);
   process.exitCode = 1;
+}
+
+/** Runs one phase of the check and logs its wall time, whether it returned or threw. */
+function timed<T>(label: string, phase: () => T): T {
+  const start = performance.now();
+  try {
+    return phase();
+  } finally {
+    console.log(`red-first: ${label} took ${((performance.now() - start) / 1000).toFixed(1)} s`);
+  }
 }
 
 // --- Worktrees -------------------------------------------------------------
@@ -333,40 +351,74 @@ function featureFiles(dir: string): string[] {
 
 type Runner = "ui" | "e2e" | "acceptance";
 
-interface Scenario {
+export interface Scenario {
   name: string;
   runner: Runner;
+  /** The scenario's lines and every tag it inherits, to tell a changed scenario from an unchanged one. */
+  text: string;
 }
 
-/** Scenarios keyed by file and name, with the runner their tags select. */
-function scenarios(dir: string): Map<string, Scenario> {
+/**
+ * Scenarios keyed by file and name, with the runner their tags select, from
+ * each feature file's path (relative to the tree's root) and content.
+ */
+export function parseScenarios(files: Iterable<[string, string]>): Map<string, Scenario> {
   const found = new Map<string, Scenario>();
-  for (const file of featureFiles(dir)) {
+  for (const [file, content] of files) {
     let pending: string[] = [];
     let featureTags: string[] = [];
     let ruleTags: string[] = [];
-    for (const raw of readFileSync(file, "utf8").split("\n")) {
+    let current: Scenario | undefined;
+    for (const raw of content.split("\n")) {
       const line = raw.trim();
       if (line.startsWith("@")) {
         pending.push(...line.split(/\s+/).filter((t) => t.startsWith("@")));
       } else if (line.startsWith("Feature:")) {
         featureTags = pending;
         pending = [];
+        current = undefined;
       } else if (line.startsWith("Rule:")) {
         ruleTags = pending;
         pending = [];
+        current = undefined;
       } else {
         const name = line.match(/^(Scenario Outline|Scenario Template|Scenario|Example):\s*(.+)$/)?.[2];
         if (name !== undefined) {
           const tags = [...featureTags, ...ruleTags, ...pending];
           const runner = tags.includes("@ui") ? "ui" : tags.includes("@e2e") ? "e2e" : "acceptance";
-          found.set(`${path.relative(dir, file)}::${name}`, { name, runner });
+          current = { name, runner, text: [...tags, line].join("\n") };
+          found.set(`${file}::${name}`, current);
           pending = [];
+        } else if (current !== undefined && line !== "") {
+          current.text += `\n${line}`;
         }
       }
     }
   }
   return found;
+}
+
+/** The scenarios of a tree on disk. */
+function scenarios(dir: string): Map<string, Scenario> {
+  return parseScenarios(featureFiles(dir).map((file) => [path.relative(dir, file), readFileSync(file, "utf8")]));
+}
+
+/** The scenarios of a commit, read from git without checking it out. */
+function commitScenarios(commit: string): Map<string, Scenario> {
+  const files = git("ls-tree", "-r", "-z", "--name-only", commit, "--", "features")
+    .split("\0")
+    .filter((file) => file.endsWith(".feature"));
+  return parseScenarios(files.map((file) => [file, git("show", `${commit}:${file}`)]));
+}
+
+/**
+ * Whether the check can need a browser: the test: commit adds an @ui scenario,
+ * or changes one (its steps, its name or its tags). The check runs only the
+ * added ones, so this says yes to every commit that needs one, and to a few
+ * more.
+ */
+export function needsBrowsers(before: Map<string, Scenario>, after: Map<string, Scenario>): boolean {
+  return [...after].some(([key, scenario]) => scenario.runner === "ui" && before.get(key)?.text !== scenario.text);
 }
 
 /** An anchored regex for a scenario name; outline placeholders match anything. */
@@ -395,13 +447,14 @@ function runScenario(
   engine: Engine = "chromium",
 ): { outcome: Outcome; output: string } {
   const regex = nameRegex(scenario.name);
+  const label = `${scenario.runner} scenario "${scenario.name}"${scenario.runner === "ui" ? ` in ${engine}` : ""}`;
   let result: Run;
   if (scenario.runner === "acceptance") {
-    result = run("cargo", ["test", "-p", "app", "--test", "acceptance", "--", "--name", regex], dir, {
-      timeout: TEST_TIMEOUT_MS,
-    });
+    result = timed(label, () =>
+      run("cargo", ["test", "-p", "app", "--test", "acceptance", "--", "--name", regex], dir, { timeout: TEST_TIMEOUT_MS }),
+    );
   } else if (scenario.runner === "e2e") {
-    result = run("cargo", ["test", "--test", "e2e", "--", "--name", regex], dir, { timeout: TEST_TIMEOUT_MS });
+    result = timed(label, () => run("cargo", ["test", "--test", "e2e", "--", "--name", regex], dir, { timeout: TEST_TIMEOUT_MS }));
   } else {
     uiReady();
     // The local binary by path, never `npx`: see the Justfile's test-ui. A
@@ -409,17 +462,19 @@ function runScenario(
     // only a .js, .cjs, .mjs, .json or YAML config by itself.
     const ui = path.join(dir, "ui-tests");
     const config = existsSync(path.join(ui, "cucumber.ts")) ? ["--config", "cucumber.ts"] : [];
-    result = run("node_modules/.bin/cucumber-js", [...config, "--name", regex], ui, {
-      // One worker: the filter matches one scenario, or the few rows of an
-      // outline, and each further worker would start its own browser and
-      // daemon for them (§13.2).
-      env: {
-        LADDERBACK_BIN: path.join(targetDir("first"), "debug", "ladderback"),
-        LADDERBACK_UI_BROWSER: engine,
-        LADDERBACK_UI_WORKERS: "1",
-      },
-      timeout: TEST_TIMEOUT_MS,
-    });
+    result = timed(label, () =>
+      run("node_modules/.bin/cucumber-js", [...config, "--name", regex], ui, {
+        // One worker: the filter matches one scenario, or the few rows of an
+        // outline, and each further worker would start its own browser and
+        // daemon for them (§13.2).
+        env: {
+          LADDERBACK_BIN: path.join(targetDir("first"), "debug", "ladderback"),
+          LADDERBACK_UI_BROWSER: engine,
+          LADDERBACK_UI_WORKERS: "1",
+        },
+        timeout: TEST_TIMEOUT_MS,
+      }),
+    );
   }
   return { outcome: outcome(result.status, result.output), output: result.output };
 }
@@ -431,176 +486,199 @@ function reason(runner: Runner, output: string): string {
 
 // --- Main ------------------------------------------------------------------
 
-const base = process.argv[2];
-if (!base) {
-  console.error("usage: node scripts/red-first.ts <base-ref>");
-  process.exit(2);
-}
-const first = git("rev-list", "--reverse", "--first-parent", `${base}..HEAD`).split("\n")[0];
-if (!first) {
-  console.error(`red-first: no commits between ${base} and HEAD`);
-  process.exit(1);
-}
-const subject = git("log", "-1", "--format=%s", first);
-if (!/^test(\([^)]*\))?:/.test(subject)) {
-  fail(`the first commit must be a test: commit, got "${subject}" (${first.slice(0, 12)})`);
-  process.exit(1);
-}
-
-// Cargo reports canonical source paths (macOS: /private/var, not /var), so
-// the worktree roots must be canonical too for the paths to compare.
-mkdirSync(path.join(redFirst, "trees"), { recursive: true });
-treesRoot = realpathSync(path.join(redFirst, "trees"));
-const trees = { base: path.join(treesRoot, "base"), first: path.join(treesRoot, "first") };
-try {
-  for (const dir of Object.values(trees)) removeTree(dir);
-  const mergeBase = git("merge-base", base, first);
-  seedBaseTarget();
-  git("worktree", "add", "--detach", trees.base, mergeBase);
-  const before = rustTests(trees.base);
-  if (!before.ok) {
-    throw new Error(`the base doesn't build:\n${before.output}`);
+function main(args: string[]): void {
+  const started = performance.now();
+  const plan = args[0] === "--plan";
+  const base = plan ? args[1] : args[0];
+  if (!base) {
+    console.error("usage: node scripts/red-first.ts [--plan] <base-ref>");
+    process.exit(2);
   }
-  // The wasm lane is built only for a test: commit that adds a wasm test, so
-  // that other pull requests don't pay for two more builds. It goes before the
-  // seed, which copies the base tree's target dir.
-  const wasm = addsWasmTests(mergeBase, first);
-  const beforeWasm: Tests = wasm ? wasmTests(trees.base) : { ok: true, tests: new Map() };
-  if (!beforeWasm.ok) {
-    throw new Error(`the base doesn't build for ${WASM_TARGET}:\n${beforeWasm.output}`);
+  const first = git("rev-list", "--reverse", "--first-parent", `${base}..HEAD`).split("\n")[0];
+  if (!first) {
+    console.error(`red-first: no commits between ${base} and HEAD`);
+    process.exit(1);
   }
-  seedFirstTarget();
-  git("worktree", "add", "--detach", trees.first, first);
-  const after = rustTests(trees.first);
-  if (!after.ok) {
-    throw new Error(`the test: commit doesn't compile; a compile error doesn't count as red:\n${after.output}`);
+  // The plan's one line goes to stdout alone, where the workflow reads it.
+  if (plan) {
+    const mergeBase = git("merge-base", base, first);
+    console.log(`browsers=${needsBrowsers(commitScenarios(mergeBase), commitScenarios(first))}`);
+    return;
   }
-  const afterWasm: Tests = wasm ? wasmTests(trees.first) : { ok: true, tests: new Map() };
-  if (!afterWasm.ok) {
-    throw new Error(`the test: commit doesn't compile for ${WASM_TARGET}; a compile error doesn't count as red:\n${afterWasm.output}`);
-  }
-  const newTests = [...after.tests].filter(([key]) => !before.tests.has(key));
-  const newWasmTests = [...afterWasm.tests].filter(([key]) => !beforeWasm.tests.has(key));
-  const oldScenarios = scenarios(trees.base);
-  const newScenarios = [...scenarios(trees.first)].filter(([key]) => !oldScenarios.has(key));
-
-  if (newTests.length === 0 && newWasmTests.length === 0 && newScenarios.length === 0) {
-    fail("the test: commit adds no tests or scenarios, so it specifies nothing new");
+  const subject = git("log", "-1", "--format=%s", first);
+  if (!/^test(\([^)]*\))?:/.test(subject)) {
+    fail(`the first commit must be a test: commit, got "${subject}" (${first.slice(0, 12)})`);
+    process.exit(1);
   }
 
-  for (const [key, test] of newTests) {
-    const result = run(test.exe, ["--exact", test.name], test.cwd, { env: test.env, timeout: TEST_TIMEOUT_MS });
-    const failed = result.status !== 0 && /\b1 failed\b/.test(result.output);
-    console.log(`${failed ? "red " : "GREEN"} ${key}`);
-    if (!failed) fail(`${key} doesn't fail on the test: commit:\n${result.output}`);
-  }
-  for (const [key, test] of newWasmTests) {
-    const result = run(WASM_RUNNER, [test.exe, "--exact", test.name], test.cwd, {
-      env: test.env,
-      timeout: TEST_TIMEOUT_MS,
-    });
-    const failed = result.status !== 0 && /\b1 failed\b/.test(result.output);
-    console.log(`${failed ? "red " : "GREEN"} ${key} (wasm32)`);
-    if (!failed) fail(`${key} doesn't fail on the test: commit (wasm32):\n${result.output}`);
-  }
-
-  let uiBuilt = false;
-  const uiReady = () => {
-    if (uiBuilt) return;
-    // A tree that defines a `web-test` recipe builds its UI for the scenarios
-    // with it, as `just test-ui` does (it may need features a release build
-    // leaves out). A tree without one gets the plain release build.
-    const webTest = existsSync(path.join(trees.first, "Justfile")) && run("just", ["--show", "web-test"], trees.first).status === 0;
-    const steps: [string, string[], string][] = [
-      webTest ? ["just", ["web-test"], trees.first] : ["trunk", ["build", "--release"], path.join(trees.first, "crates/web")],
-      ["cargo", ["build"], trees.first],
-      ["npm", ["ci"], path.join(trees.first, "ui-tests")],
-    ];
-    for (const [command, args, cwd] of steps) {
-      const step = run(command, args, cwd);
-      if (step.status !== 0) throw new Error(`${command} ${args.join(" ")} failed:\n${step.output}`);
+  // Cargo reports canonical source paths (macOS: /private/var, not /var), so
+  // the worktree roots must be canonical too for the paths to compare.
+  mkdirSync(path.join(redFirst, "trees"), { recursive: true });
+  treesRoot = realpathSync(path.join(redFirst, "trees"));
+  const trees = { base: path.join(treesRoot, "base"), first: path.join(treesRoot, "first") };
+  try {
+    for (const dir of Object.values(trees)) removeTree(dir);
+    const mergeBase = git("merge-base", base, first);
+    timed("seed copy for the base tree", seedBaseTarget);
+    timed("checkout of the base tree", () => git("worktree", "add", "--detach", trees.base, mergeBase));
+    const before = timed("base build", () => rustTests(trees.base));
+    if (!before.ok) {
+      throw new Error(`the base doesn't build:\n${before.output}`);
     }
-    uiBuilt = true;
-  };
-  // An @ui scenario runs in each engine the tree's UI tests can drive. Its
-  // verdict waits for the head runs below (scripts/red-first-ui.ts).
-  const world = path.join(trees.first, "ui-tests", "support", "world.ts");
-  const engines = enginesFor(existsSync(world) ? readFileSync(world, "utf8") : undefined);
-  if (engines.length === 1 && newScenarios.some(([, scenario]) => scenario.runner === "ui")) {
-    console.log("red-first: the test: commit's UI tests predate LADDERBACK_UI_BROWSER; @ui scenarios run in Chromium alone");
-  }
-  const uiScenarios: { key: string; scenario: Scenario; atFirst: Runs; atHead: Runs }[] = [];
-  for (const [key, scenario] of newScenarios) {
-    if (scenario.runner === "ui") {
-      const atFirst: Runs = new Map(engines.map((engine) => [engine, runScenario(trees.first, scenario, uiReady, engine)]));
-      uiScenarios.push({ key, scenario, atFirst, atHead: new Map() });
-      continue;
+    // The wasm lane is built only for a test: commit that adds a wasm test, so
+    // that other pull requests don't pay for two more builds. It goes before the
+    // seed, which copies the base tree's target dir.
+    const wasm = addsWasmTests(mergeBase, first);
+    const beforeWasm: Tests = wasm ? timed("base wasm build", () => wasmTests(trees.base)) : { ok: true, tests: new Map() };
+    if (!beforeWasm.ok) {
+      throw new Error(`the base doesn't build for ${WASM_TARGET}:\n${beforeWasm.output}`);
     }
-    const result = runScenario(trees.first, scenario, uiReady);
-    const failed = result.outcome === "failed";
-    console.log(`${failed ? "red " : "GREEN"} ${key} (${scenario.runner})`);
-    if (failed) {
-      // Why it is red: a scenario whose page never loaded and one whose
-      // assertion failed are both red, and the log should say which this is.
-      console.log(`     failed at: ${reason(scenario.runner, result.output)}`);
-    } else {
-      fail(`${key} doesn't fail on the test: commit:\n${result.output}`);
+    timed("seed copy for the test: commit's tree", seedFirstTarget);
+    timed("checkout of the test: commit", () => git("worktree", "add", "--detach", trees.first, first));
+    const after = timed("test: commit build", () => rustTests(trees.first));
+    if (!after.ok) {
+      throw new Error(`the test: commit doesn't compile; a compile error doesn't count as red:\n${after.output}`);
     }
-  }
+    const afterWasm: Tests = wasm ? timed("test: commit wasm build", () => wasmTests(trees.first)) : { ok: true, tests: new Map() };
+    if (!afterWasm.ok) {
+      throw new Error(
+        `the test: commit doesn't compile for ${WASM_TARGET}; a compile error doesn't count as red:\n${afterWasm.output}`,
+      );
+    }
+    const newTests = [...after.tests].filter(([key]) => !before.tests.has(key));
+    const newWasmTests = [...afterWasm.tests].filter(([key]) => !beforeWasm.tests.has(key));
+    const oldScenarios = scenarios(trees.base);
+    const newScenarios = [...scenarios(trees.first)].filter(([key]) => !oldScenarios.has(key));
 
-  // A scenario red only outside Chromium runs at the head in the engines it
-  // failed in. The first tree moves to the head, after every run at the test:
-  // commit, and builds into its own target dir: a third target dir would cost
-  // a third copy of the build on the runner's disk.
-  const pending = uiScenarios.filter(({ atFirst }) => headChecks(outcomes(atFirst)).length > 0);
-  if (pending.length > 0) {
-    const head = git("rev-parse", "HEAD");
-    console.log(`red-first: at the head (${head.slice(0, 12)}), the scenarios red only outside Chromium`);
-    // --force: a build at the test: commit may have rewritten a tracked file
-    // (a stale Cargo.lock), which a plain checkout refuses to overwrite.
-    git("-C", trees.first, "checkout", "--quiet", "--force", "--detach", head);
-    // A head whose UI tests no longer read the variable would run Chromium
-    // under every engine's name, and its pass would prove nothing.
-    if (enginesFor(existsSync(world) ? readFileSync(world, "utf8") : undefined).length === 1) {
-      throw new Error("the head's UI tests don't read LADDERBACK_UI_BROWSER, so they can't run Firefox or WebKit");
+    if (newTests.length === 0 && newWasmTests.length === 0 && newScenarios.length === 0) {
+      fail("the test: commit adds no tests or scenarios, so it specifies nothing new");
     }
-    uiBuilt = false;
-    for (const { scenario, atFirst, atHead } of pending) {
-      for (const engine of headChecks(outcomes(atFirst))) {
-        atHead.set(engine, runScenario(trees.first, scenario, uiReady, engine));
+
+    if (newTests.length > 0) {
+      timed("the new tests' runs", () => {
+        for (const [key, test] of newTests) {
+          const result = run(test.exe, ["--exact", test.name], test.cwd, { env: test.env, timeout: TEST_TIMEOUT_MS });
+          const failed = result.status !== 0 && /\b1 failed\b/.test(result.output);
+          console.log(`${failed ? "red " : "GREEN"} ${key}`);
+          if (!failed) fail(`${key} doesn't fail on the test: commit:\n${result.output}`);
+        }
+      });
+    }
+    if (newWasmTests.length > 0) {
+      timed("the new wasm tests' runs", () => {
+        for (const [key, test] of newWasmTests) {
+          const result = run(WASM_RUNNER, [test.exe, "--exact", test.name], test.cwd, {
+            env: test.env,
+            timeout: TEST_TIMEOUT_MS,
+          });
+          const failed = result.status !== 0 && /\b1 failed\b/.test(result.output);
+          console.log(`${failed ? "red " : "GREEN"} ${key} (wasm32)`);
+          if (!failed) fail(`${key} doesn't fail on the test: commit (wasm32):\n${result.output}`);
+        }
+      });
+    }
+
+    let uiBuilt = false;
+    const uiReady = () => {
+      if (uiBuilt) return;
+      // A tree that defines a `web-test` recipe builds its UI for the scenarios
+      // with it, as `just test-ui` does (it may need features a release build
+      // leaves out). A tree without one gets the plain release build.
+      const webTest = existsSync(path.join(trees.first, "Justfile")) && run("just", ["--show", "web-test"], trees.first).status === 0;
+      const steps: [string, string[], string][] = [
+        webTest ? ["just", ["web-test"], trees.first] : ["trunk", ["build", "--release"], path.join(trees.first, "crates/web")],
+        ["cargo", ["build"], trees.first],
+        ["npm", ["ci"], path.join(trees.first, "ui-tests")],
+      ];
+      for (const [command, stepArgs, cwd] of steps) {
+        const step = timed(`UI build: ${command} ${stepArgs.join(" ")}`, () => run(command, stepArgs, cwd));
+        if (step.status !== 0) throw new Error(`${command} ${stepArgs.join(" ")} failed:\n${step.output}`);
+      }
+      uiBuilt = true;
+    };
+    // An @ui scenario runs in each engine the tree's UI tests can drive. Its
+    // verdict waits for the head runs below (scripts/red-first-ui.ts).
+    const world = path.join(trees.first, "ui-tests", "support", "world.ts");
+    const engines = enginesFor(existsSync(world) ? readFileSync(world, "utf8") : undefined);
+    if (engines.length === 1 && newScenarios.some(([, scenario]) => scenario.runner === "ui")) {
+      console.log("red-first: the test: commit's UI tests predate LADDERBACK_UI_BROWSER; @ui scenarios run in Chromium alone");
+    }
+    const uiScenarios: { key: string; scenario: Scenario; atFirst: Runs; atHead: Runs }[] = [];
+    for (const [key, scenario] of newScenarios) {
+      if (scenario.runner === "ui") {
+        const atFirst: Runs = new Map(engines.map((engine) => [engine, runScenario(trees.first, scenario, uiReady, engine)]));
+        uiScenarios.push({ key, scenario, atFirst, atHead: new Map() });
+        continue;
+      }
+      const result = runScenario(trees.first, scenario, uiReady);
+      const failed = result.outcome === "failed";
+      console.log(`${failed ? "red " : "GREEN"} ${key} (${scenario.runner})`);
+      if (failed) {
+        // Why it is red: a scenario whose page never loaded and one whose
+        // assertion failed are both red, and the log should say which this is.
+        console.log(`     failed at: ${reason(scenario.runner, result.output)}`);
+      } else {
+        fail(`${key} doesn't fail on the test: commit:\n${result.output}`);
       }
     }
-  }
 
-  for (const { key, atFirst, atHead } of uiScenarios) {
-    const red = countedRed(outcomes(atFirst), outcomes(atHead));
-    console.log(`${red.length > 0 ? "red " : "GREEN"} ${key} (ui)`);
-    for (const [engine, result] of atFirst) {
-      const label =
-        result.outcome === "failed"
-          ? `red, failed at: ${reason("ui", result.output)}`
-          : result.outcome === "passed"
-            ? "GREEN"
-            : "GREEN (didn't run cleanly: no match, a split outline, an undefined step or no browser)";
-      console.log(`     ${engine}: ${label}`);
+    // A scenario red only outside Chromium runs at the head in the engines it
+    // failed in. The first tree moves to the head, after every run at the test:
+    // commit, and builds into its own target dir: a third target dir would cost
+    // a third copy of the build on the runner's disk.
+    const pending = uiScenarios.filter(({ atFirst }) => headChecks(outcomes(atFirst)).length > 0);
+    if (pending.length > 0) {
+      const head = git("rev-parse", "HEAD");
+      console.log(`red-first: at the head (${head.slice(0, 12)}), the scenarios red only outside Chromium`);
+      // --force: a build at the test: commit may have rewritten a tracked file
+      // (a stale Cargo.lock), which a plain checkout refuses to overwrite.
+      timed("checkout of the head", () => git("-C", trees.first, "checkout", "--quiet", "--force", "--detach", head));
+      // A head whose UI tests no longer read the variable would run Chromium
+      // under every engine's name, and its pass would prove nothing.
+      if (enginesFor(existsSync(world) ? readFileSync(world, "utf8") : undefined).length === 1) {
+        throw new Error("the head's UI tests don't read LADDERBACK_UI_BROWSER, so they can't run Firefox or WebKit");
+      }
+      uiBuilt = false;
+      for (const { scenario, atFirst, atHead } of pending) {
+        for (const engine of headChecks(outcomes(atFirst))) {
+          atHead.set(engine, runScenario(trees.first, scenario, uiReady, engine));
+        }
+      }
     }
-    for (const [engine, result] of atHead) {
-      console.log(`     ${engine} at the head: ${result.outcome === "passed" ? "passes" : "doesn't pass"}`);
+
+    for (const { key, atFirst, atHead } of uiScenarios) {
+      const red = countedRed(outcomes(atFirst), outcomes(atHead));
+      console.log(`${red.length > 0 ? "red " : "GREEN"} ${key} (ui)`);
+      for (const [engine, result] of atFirst) {
+        const label =
+          result.outcome === "failed"
+            ? `red, failed at: ${reason("ui", result.output)}`
+            : result.outcome === "passed"
+              ? "GREEN"
+              : "GREEN (didn't run cleanly: no match, a split outline, an undefined step or no browser)";
+        console.log(`     ${engine}: ${label}`);
+      }
+      for (const [engine, result] of atHead) {
+        console.log(`     ${engine} at the head: ${result.outcome === "passed" ? "passes" : "doesn't pass"}`);
+      }
+      if (red.length > 0) continue;
+      if (atHead.size > 0) {
+        const where = [...atHead.keys()].join(" and ");
+        fail(
+          `${key} fails on the test: commit only in ${where}, and doesn't pass there at the head either; ` +
+            `no required check runs ${where} at the head, so that red doesn't count:\n` +
+            [...atHead.values()].map((result) => result.output).join("\n"),
+        );
+      } else {
+        fail(`${key} doesn't fail on the test: commit in any engine it ran in:\n${atFirst.get("chromium")?.output ?? ""}`);
+      }
     }
-    if (red.length > 0) continue;
-    if (atHead.size > 0) {
-      const where = [...atHead.keys()].join(" and ");
-      fail(
-        `${key} fails on the test: commit only in ${where}, and doesn't pass there at the head either; ` +
-          `no required check runs ${where} at the head, so that red doesn't count:\n` +
-          [...atHead.values()].map((result) => result.output).join("\n"),
-      );
-    } else {
-      fail(`${key} doesn't fail on the test: commit in any engine it ran in:\n${atFirst.get("chromium")?.output ?? ""}`);
-    }
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error));
+  } finally {
+    for (const dir of Object.values(trees)) removeTree(dir);
+    console.log(`red-first: the whole check took ${((performance.now() - started) / 1000).toFixed(1)} s`);
   }
-} catch (error) {
-  fail(error instanceof Error ? error.message : String(error));
-} finally {
-  for (const dir of Object.values(trees)) removeTree(dir);
 }
+
+if (import.meta.main) main(process.argv.slice(2));

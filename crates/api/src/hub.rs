@@ -398,12 +398,29 @@ impl std::fmt::Debug for EndRecoveryDto {
 
 /// A machine's plans as it last reported them (§7.2): at most
 /// `domain::fleet::MAX_PLANS_REPORTED`, in its configuration's order, and
-/// how many more it has.
+/// how many more it has; and its repositories whose scheduled runs of one
+/// kind were skipped in a row, at most `domain::fleet::MAX_SKIPS_REPORTED`
+/// in its configuration's order, each of which makes it need attention
+/// (decision 184, point 6), left out when there are none.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct MachinePlansDto {
     pub plans: Vec<MachinePlanDto>,
     pub left_out: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_in_a_row: Vec<MachineSkippedInARowDto>,
+}
+
+/// A machine's repository, by its alias on that machine, whose scheduled
+/// runs of one kind were skipped in a row: which kind, why the newest of
+/// them was skipped, and when, by the machine's clock (RFC 3339).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct MachineSkippedInARowDto {
+    pub repository: String,
+    pub kind: crate::ScheduledMaintenanceDto,
+    pub reason: crate::SkipReasonDto,
+    pub skipped_at: String,
 }
 
 /// One of a machine's plans: its ID, its last run, when its last successful

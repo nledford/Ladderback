@@ -4,7 +4,8 @@
 //! which message, and with which arguments, is decided here, on the host.
 
 use api::{
-    AdoptionFromDto, IanaZone, MaintenanceRequestDto, MsgArg, OrphanedGroupDto, UnmanagedGroupDto,
+    AdoptionFromDto, IanaZone, LastCheckDto, MaintenanceRequestDto, MsgArg, OrphanedGroupDto,
+    ScheduledMaintenanceDto, SkipReasonDto, SkippedInARowDto, UnmanagedGroupDto,
 };
 use l10n::{MessageId, msg};
 
@@ -414,6 +415,87 @@ pub(crate) fn maintenance_paused(since: &str, zone: Option<&IanaZone>) -> Option
     ))
 }
 
+/// What a repository's maintenance section says of its last check that ran
+/// to its end (decision 184, point 7): when it finished and what it read,
+/// a share as the share asked for, then what it found; or, with none, that
+/// none has run to its end here. Nothing for a check whose time can't be
+/// read.
+pub(crate) fn last_check(check: Option<&LastCheckDto>, zone: Option<&IanaZone>) -> Vec<Words> {
+    let Some(check) = check else {
+        return vec![words(msg::UI_LAST_CHECK_NONE, Vec::new())];
+    };
+    let Some(at) = timestamp(&check.finished_at, zone) else {
+        return Vec::new();
+    };
+    let (read, share) = match check.read.as_str() {
+        "structure" | "all" => (check.read.as_str(), ""),
+        share => ("share", share),
+    };
+    vec![
+        words(
+            msg::UI_LAST_CHECK,
+            vec![("at", at), ("read", text(read)), ("share", text(share))],
+        ),
+        words(
+            msg::UI_LAST_CHECK_FOUND,
+            vec![
+                ("errors", number(check.errors)),
+                ("warnings", number(check.warnings)),
+            ],
+        ),
+    ]
+}
+
+/// What a repository's maintenance section warns of a kind of its
+/// scheduled runs skipped three times or more in a row (decision 184,
+/// point 6): which kind and when the last was skipped, then why. Nothing
+/// for a time that can't be read.
+pub(crate) fn skipped_in_a_row(row: &SkippedInARowDto, zone: Option<&IanaZone>) -> Vec<Words> {
+    let Some(at) = timestamp(&row.skipped_at, zone) else {
+        return Vec::new();
+    };
+    let kind = kind_code(row.kind);
+    let reason = reason_code(row.reason);
+    vec![
+        words(
+            msg::UI_SKIPPED_IN_A_ROW,
+            vec![("kind", text(kind)), ("at", at)],
+        ),
+        words(
+            msg::UI_SKIPPED_IN_A_ROW_REASON,
+            vec![("reason", text(reason))],
+        ),
+    ]
+}
+
+/// The code the catalog chooses a kind of scheduled run's words by.
+pub(crate) fn kind_code(kind: ScheduledMaintenanceDto) -> &'static str {
+    match kind {
+        ScheduledMaintenanceDto::Check => "check",
+        ScheduledMaintenanceDto::Prune => "prune",
+    }
+}
+
+/// The code the catalog chooses the words of why a scheduled run was
+/// skipped by.
+pub(crate) fn reason_code(reason: SkipReasonDto) -> &'static str {
+    match reason {
+        SkipReasonDto::HeldByBackups => "held-by-backups",
+        SkipReasonDto::RunGoing => "run-going",
+        SkipReasonDto::OnBattery => "on-battery",
+    }
+}
+
+/// An RFC 3339 time the daemon wrote, as a message reads it in the viewer's
+/// zone; none for text that isn't one.
+fn timestamp(written: &str, zone: Option<&IanaZone>) -> Option<MsgArg> {
+    let at = written.parse::<jiff::Timestamp>().ok()?;
+    Some(MsgArg::Timestamp {
+        utc_ms: at.as_millisecond(),
+        zone: zone.cloned(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -452,6 +534,148 @@ mod tests {
             .iter()
             .any(|day| shown.starts_with(day))),
             "{shown:?}"
+        );
+    }
+
+    fn at(utc_ms: i64) -> MsgArg {
+        MsgArg::Timestamp { utc_ms, zone: None }
+    }
+
+    fn check(read: &str, errors: u64, warnings: u64) -> LastCheckDto {
+        LastCheckDto {
+            operation: "018f0000-0000-7000-8000-000000000001".to_owned(),
+            finished_at: "2026-11-01T12:00:00Z".to_owned(),
+            read: read.to_owned(),
+            errors,
+            warnings,
+        }
+    }
+
+    #[test]
+    fn the_last_check_says_when_it_finished_what_it_read_and_what_it_found() {
+        let finished = 1_793_534_400_000;
+        let read = |read: &str, share: &str| {
+            words(
+                msg::UI_LAST_CHECK,
+                vec![
+                    ("at", at(finished)),
+                    ("read", text(read)),
+                    ("share", text(share)),
+                ],
+            )
+        };
+        let found = |errors, warnings| {
+            words(
+                msg::UI_LAST_CHECK_FOUND,
+                vec![("errors", number(errors)), ("warnings", number(warnings))],
+            )
+        };
+        assert_eq!(
+            last_check(Some(&check("structure", 0, 0)), None),
+            [read("structure", ""), found(0, 0)]
+        );
+        assert_eq!(
+            last_check(Some(&check("all", 0, 3)), None),
+            [read("all", ""), found(0, 3)]
+        );
+        assert_eq!(
+            last_check(Some(&check("12.5%", 2, 1)), None),
+            [read("share", "12.5%"), found(2, 1)]
+        );
+        assert_eq!(
+            last_check(None, None),
+            [words(msg::UI_LAST_CHECK_NONE, Vec::new())]
+        );
+        let unread = LastCheckDto {
+            finished_at: "yesterday".to_owned(),
+            ..check("all", 0, 0)
+        };
+        assert_eq!(last_check(Some(&unread), None), []);
+    }
+
+    #[test]
+    fn the_last_check_is_told_in_whole_sentences() {
+        let localizer = Localizer::new(&[]);
+        let shown: Vec<String> = last_check(Some(&check("5%", 0, 0)), None)
+            .iter()
+            .map(|words| text_with(&localizer, words.id, &words.args))
+            .collect();
+        assert!(
+            shown[0].starts_with("Last check: ")
+                && shown[0].ends_with("It was asked to read the structure and 5% of the data."),
+            "{shown:?}"
+        );
+        assert_eq!(shown[1], "It found nothing wrong.");
+        let found = |errors, warnings| {
+            let words = &last_check(Some(&check("all", errors, warnings)), None)[1];
+            text_with(&localizer, words.id, &words.args)
+        };
+        assert_eq!(found(0, 1), "It found one thing to tidy, and no errors.");
+        assert_eq!(found(0, 2), "It found 2 things to tidy, and no errors.");
+        assert_eq!(found(1, 4), "It found an error.");
+        assert_eq!(found(3, 0), "It found 3 errors.");
+    }
+
+    #[test]
+    fn skips_in_a_row_say_which_kind_when_the_last_was_and_why() {
+        let row = |kind, reason| SkippedInARowDto {
+            kind,
+            reason,
+            skipped_at: "2026-11-01T12:00:00Z".to_owned(),
+        };
+        let told = |kind: &str, reason: &str| {
+            vec![
+                words(
+                    msg::UI_SKIPPED_IN_A_ROW,
+                    vec![("kind", text(kind)), ("at", at(1_793_534_400_000))],
+                ),
+                words(
+                    msg::UI_SKIPPED_IN_A_ROW_REASON,
+                    vec![("reason", text(reason))],
+                ),
+            ]
+        };
+        assert_eq!(
+            skipped_in_a_row(
+                &row(ScheduledMaintenanceDto::Prune, SkipReasonDto::HeldByBackups),
+                None
+            ),
+            told("prune", "held-by-backups")
+        );
+        assert_eq!(
+            skipped_in_a_row(
+                &row(ScheduledMaintenanceDto::Check, SkipReasonDto::RunGoing),
+                None
+            ),
+            told("check", "run-going")
+        );
+        assert_eq!(
+            skipped_in_a_row(
+                &row(ScheduledMaintenanceDto::Prune, SkipReasonDto::OnBattery),
+                None
+            ),
+            told("prune", "on-battery")
+        );
+        let unread = SkippedInARowDto {
+            skipped_at: "soon".to_owned(),
+            ..row(ScheduledMaintenanceDto::Check, SkipReasonDto::OnBattery)
+        };
+        assert_eq!(skipped_in_a_row(&unread, None), []);
+        let localizer = Localizer::new(&[]);
+        let shown: Vec<String> = told("check", "on-battery")
+            .iter()
+            .map(|words| text_with(&localizer, words.id, &words.args))
+            .collect();
+        assert!(
+            shown[0].starts_with(
+                "Needs attention: this repository\u{2019}s scheduled check was skipped"
+            ) || shown[0]
+                .starts_with("Needs attention: this repository's scheduled check was skipped"),
+            "{shown:?}"
+        );
+        assert_eq!(
+            shown[1],
+            "This machine ran on battery, and the schedule asks for AC power."
         );
     }
 

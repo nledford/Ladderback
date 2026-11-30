@@ -6,7 +6,12 @@ Feature: A machine's plans and its running operation's progress reach its hub
   its first, as many as fit, and says how many it left out. The hub keeps
   the latest of each, and shows a progress only while the machine's reports
   say its operation runs
-  (technical design §7.2).
+  (technical design §7.2). With its plans, a machine tells its hub each of
+  its repositories whose scheduled runs of one kind were skipped three
+  times in a row, with no run of that kind between them, which makes the
+  repository need attention; a report with none reads as a release before
+  this one sent it, and a hub before this one reads past them (decision
+  184, point 6).
 
   Background:
     Given an agent paired with a hub
@@ -73,3 +78,26 @@ Feature: A machine's plans and its running operation's progress reach its hub
     When the agent's clock moves on 3 seconds
     And the agent's sync with its hub runs
     Then the hub shows the agent's backup at 20 of 100 bytes
+
+  Scenario: A repository whose scheduled prunes were skipped three times in a row needs attention on the hub
+    Given the agent maintains its repository "nas", pruned on a schedule
+    And the agent skipped the last 3 scheduled prunes of "nas", the last as backups to it were running
+    When the agent's sync with its hub runs
+    Then the hub shows the agent's repository "nas" needing attention: its scheduled prunes were skipped in a row, the last as backups to it were running
+    And the hub shows the agent's plans "photos" and "documents", in that order
+
+  Scenario: A prune of the repository ends its skips in a row, so the hub no longer shows it needing attention and the plans go as a release before this one sent them
+    Given the agent maintains its repository "nas", pruned on a schedule
+    And the agent skipped the last 3 scheduled prunes of "nas", the last as backups to it were running
+    When the agent's sync with its hub runs
+    Then the hub shows the agent's repository "nas" needing attention: its scheduled prunes were skipped in a row, the last as backups to it were running
+    When the agent prunes "nas"
+    And the agent's sync with its hub runs
+    Then the hub shows no repository of the agent needing attention
+    And the agent's snapshot of its plans holds only what a release before this one sent
+
+  Scenario: A hub before this release reads a machine's plans past its repositories skipped in a row
+    Given the agent maintains its repository "nas", pruned on a schedule
+    And the agent skipped the last 3 scheduled prunes of "nas", the last as backups to it were running
+    When the agent's sync with its hub runs
+    Then a hub before this release reads the agent's plans "photos" and "documents" from its snapshot

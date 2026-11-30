@@ -77,6 +77,7 @@ impl CreateOffers {
                 .operations
                 .list(&HistoryQuery {
                     plan: Some(plan.id.clone()),
+                    runs: None,
                     after: None,
                     limit: PageSize::new(1),
                 })

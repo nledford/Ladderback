@@ -57,6 +57,16 @@ const PINNED: &[(i64, &str, &str)] = &[
         "skipped runs",
         "723b018c78527bd7dd0c7eed5ee5a66e1d81e03d87bec3db6b6ae4f8b182190016b53f0e2f72c3009c1ba32d1c1fe2ea",
     ),
+    (
+        9,
+        "sync skipped maintenance",
+        "f365c77ebe41e9aac01a1ef0465408c46f741c8ade119b8bc3997452a9c1777092f0600c9bbb2fa5125304645a2b3ba5",
+    ),
+    (
+        10,
+        "operations by repository",
+        "0e808ac00fe07237cbffc5953d7b214904339c3823bc478042e56e009999bcaced4c5cfc8943b5f5b2cbf0203893bbfe",
+    ),
 ];
 
 /// The migration's file name, as `sqlx::migrate!` reads it: sqlx turns the

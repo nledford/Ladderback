@@ -43,7 +43,9 @@ pub const DEFAULT_PAGE_SIZE: usize = 50;
 ///   [`OperationRecord::of`] describes it, with the warnings in the order the
 ///   operation recorded them. Times are kept to the millisecond.
 /// - [`list`](Self::list) returns operations newest first, which is highest
-///   ID first, because IDs are UUIDv7 and so ordered by time.
+///   ID first, because IDs are UUIDv7 and so ordered by time, only those of
+///   the query's plan and of its repository's runs when it names them, at a
+///   cost that grows with the operations listed, not with the whole log.
 /// - [`ever_succeeded`](Self::ever_succeeded) says whether any operation of a
 ///   plan the log holds ended [`Succeeded`](OperationStatus::Succeeded) or
 ///   [`SucceededWithWarnings`](OperationStatus::SucceededWithWarnings), at a
@@ -124,6 +126,7 @@ pub trait OperationStore: Send + Sync {
         loop {
             let query = HistoryQuery {
                 plan: Some(plan.clone()),
+                runs: None,
                 after,
                 limit: PageSize::DEFAULT,
             };
@@ -287,10 +290,22 @@ impl Default for PageSize {
 pub struct HistoryQuery {
     /// Only this plan's operations; `None` lists them all.
     pub plan: Option<PlanId>,
+    /// Only one repository's operations of one kind; `None` lists every
+    /// kind on every repository.
+    pub runs: Option<RunsOf>,
     /// Only operations older than this one (IDs below it). The `next` of the
     /// previous page; it needn't name an operation that still exists.
     pub after: Option<OperationId>,
     pub limit: PageSize,
+}
+
+/// One repository's operations of one kind, by the alias each recorded:
+/// what the status summary looks for a repository's last check and the
+/// newest run of a kind in (decision 184, point 7).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunsOf {
+    pub repository: RepositoryAlias,
+    pub kind: OperationKind,
 }
 
 /// One page of history.
