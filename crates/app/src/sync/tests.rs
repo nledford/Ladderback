@@ -351,6 +351,7 @@ fn sync_reading(
             crate::status::ReadStatus::new(
                 Arc::new(InMemoryConfigStore::new()),
                 Arc::new(InMemoryOperationStore::new()),
+                Arc::new(crate::fakes::InMemoryScheduleStore::new()),
                 clock,
                 domain::TimeZone::UTC,
             ),

@@ -3,7 +3,10 @@
 //! which stay what ran. A scheduled prune, or a check that reads data, that
 //! backups hold waits for them, looking again every [`WAIT_LOOK_EVERY`],
 //! and is skipped once its next occurrence comes first; so is a scheduled
-//! run that waits for another maintenance run of its repository.
+//! run that waits for another maintenance run of its repository. Three
+//! skips of one repository's runs of one kind with no run of that kind
+//! between them make the repository need attention
+//! ([`skipped_in_a_row`]).
 
 use crate::planning::ScheduledMaintenance;
 use crate::{PlanId, RepositoryAlias, SignedDuration, Timestamp};
@@ -86,6 +89,37 @@ pub fn next_look(now: Timestamp, until: Option<Timestamp>) -> Timestamp {
     until.map_or(look, |until| look.min(until))
 }
 
+/// How many skips in a row of one repository's scheduled runs of one kind
+/// make the repository need attention (decision 184, point 6).
+pub const SKIPS_FOR_ATTENTION: usize = 3;
+
+/// A repository whose scheduled runs of one kind were skipped at least
+/// [`SKIPS_FOR_ATTENTION`] times with no run of that kind between them: it
+/// needs attention, for the reason the newest of them was skipped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SkippedInARow {
+    pub repository: RepositoryAlias,
+    pub kind: ScheduledMaintenance,
+    /// Why the newest of them was skipped.
+    pub reason: SkipReason,
+    /// When the newest of them was skipped.
+    pub skipped_at: Timestamp,
+}
+
+/// Whether the skipped runs of one repository's scheduled runs of one
+/// kind, `skipped`, the newest first, make it need attention: at least
+/// [`SKIPS_FOR_ATTENTION`] of them came after `last_run`, when the newest
+/// run of that kind on the repository was queued, whoever started it. A
+/// skip at the very time a run was queued doesn't count: the run came
+/// between. A plan's skips name no repository, and make none need it.
+pub fn skipped_in_a_row(
+    skipped: &[SkippedRun],
+    last_run: Option<Timestamp>,
+) -> Option<SkippedInARow> {
+    let _ = (skipped, last_run);
+    todo!("decision 184, point 6")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,5 +160,76 @@ mod tests {
         assert_eq!(next_look(at(0), Some(at(30))), at(30));
         assert_eq!(next_look(at(0), Some(at(10))), at(10));
         assert_eq!(next_look(Timestamp::MAX, None), Timestamp::MAX);
+    }
+
+    fn skip(kind: ScheduledMaintenance, skipped: i64, reason: SkipReason) -> SkippedRun {
+        SkippedRun {
+            run: ScheduledRun::Maintenance {
+                repository: RepositoryAlias::parse("nas").unwrap(),
+                kind,
+            },
+            due: at(skipped - 60),
+            skipped_at: at(skipped),
+            reason,
+        }
+    }
+
+    /// Three prunes skipped at 300, 200 and 100, the newest first: the
+    /// newest because a run went on, the others for backups.
+    fn three() -> Vec<SkippedRun> {
+        vec![
+            skip(ScheduledMaintenance::Prune, 300, SkipReason::RunGoing),
+            skip(ScheduledMaintenance::Prune, 200, SkipReason::HeldByBackups),
+            skip(ScheduledMaintenance::Prune, 100, SkipReason::HeldByBackups),
+        ]
+    }
+
+    #[test]
+    fn three_skips_with_no_run_between_them_need_attention_for_the_newest_reason() {
+        let expected = Some(SkippedInARow {
+            repository: RepositoryAlias::parse("nas").unwrap(),
+            kind: ScheduledMaintenance::Prune,
+            reason: SkipReason::RunGoing,
+            skipped_at: at(300),
+        });
+        assert_eq!(skipped_in_a_row(&three(), None), expected);
+        assert_eq!(skipped_in_a_row(&three(), Some(at(99))), expected);
+    }
+
+    #[test]
+    fn two_skips_in_a_row_need_no_attention() {
+        assert_eq!(skipped_in_a_row(&three()[..2], None), None);
+        assert_eq!(skipped_in_a_row(&[], None), None);
+    }
+
+    #[test]
+    fn a_run_between_the_skips_starts_the_count_again() {
+        assert_eq!(skipped_in_a_row(&three(), Some(at(150))), None);
+        assert_eq!(skipped_in_a_row(&three(), Some(at(250))), None);
+        let mut four = three();
+        four.push(skip(ScheduledMaintenance::Prune, 50, SkipReason::OnBattery));
+        assert_eq!(
+            skipped_in_a_row(&four, Some(at(75))).map(|row| row.skipped_at),
+            Some(at(300))
+        );
+    }
+
+    #[test]
+    fn a_skip_at_the_time_a_run_was_queued_comes_before_it() {
+        assert_eq!(skipped_in_a_row(&three(), Some(at(100))), None);
+    }
+
+    #[test]
+    fn a_plans_skips_make_no_repository_need_attention() {
+        let plan = |second| SkippedRun {
+            run: ScheduledRun::Plan(PlanId::parse("home").unwrap()),
+            due: at(second - 60),
+            skipped_at: at(second),
+            reason: SkipReason::OnBattery,
+        };
+        assert_eq!(
+            skipped_in_a_row(&[plan(300), plan(200), plan(100)], None),
+            None
+        );
     }
 }

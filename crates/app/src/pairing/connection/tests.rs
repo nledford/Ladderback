@@ -1515,6 +1515,7 @@ async fn syncing_plans(
     let status = crate::status::ReadStatus::new(
         Arc::new(crate::fakes::InMemoryConfigStore::new()),
         Arc::new(crate::fakes::InMemoryOperationStore::new()),
+        Arc::new(crate::fakes::InMemoryScheduleStore::new()),
         clock.clone(),
         domain::TimeZone::UTC,
     );

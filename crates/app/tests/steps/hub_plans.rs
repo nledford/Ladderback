@@ -97,6 +97,7 @@ impl Side {
             let status = ReadStatus::new(
                 self.config.clone(),
                 self.operations.clone(),
+                self.schedules.clone(),
                 self.clock.clone(),
                 TimeZone::UTC,
             );

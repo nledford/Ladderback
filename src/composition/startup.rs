@@ -285,6 +285,7 @@ impl Background {
             app::status::ReadStatus::new(
                 Arc::clone(&self.config),
                 Arc::clone(&self.store),
+                Arc::clone(&self.schedules),
                 Arc::new(SystemClock),
                 domain::TimeZone::system(),
             ),

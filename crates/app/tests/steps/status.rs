@@ -5,15 +5,23 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use app::fakes::{FakeClock, InMemoryConfigStore, InMemoryOperationStore};
-use app::ports::{ConfigStore, OperationStore};
+use app::fakes::{FakeClock, InMemoryConfigStore, InMemoryOperationStore, InMemoryScheduleStore};
+use app::ports::{CheckSummary, ConfigStore, EngineResult, OperationStore, ScheduleStore};
 use app::status::{ReadStatus, Status};
 use cucumber::{given, then, when};
+use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedInARow, SkippedRun};
 use domain::execution::{
     FailureReason, Operation, OperationKind, OperationStatus, Target, Trigger,
 };
-use domain::planning::{AgentConfig, AgentSettings, CronExpression, Hooks, Plan, Schedule};
-use domain::{OperationId, PlanId, RepositoryId, SignedDuration, TimeZone, Timestamp, Uuid};
+use domain::planning::{
+    AgentConfig, AgentSettings, CronExpression, DataRead, GroupBy, Hooks, Maintenance,
+    MaintenanceSchedules, Plan, RepositoryConfig, RepositorySettings, Schedule, ScheduledCheck,
+    ScheduledMaintenance, ScheduledPrune,
+};
+use domain::secrets::{SecretRef, SecretValue};
+use domain::{
+    OperationId, PlanId, RepositoryAlias, RepositoryId, SignedDuration, TimeZone, Timestamp, Uuid,
+};
 
 use super::Agent;
 use super::scheduler_steps::config_with_plans;
@@ -22,6 +30,8 @@ use super::scheduler_steps::config_with_plans;
 #[derive(Default)]
 pub struct StatusWorld {
     config: Option<AgentConfig>,
+    /// The skipped scheduled runs the scenario recorded.
+    schedules: Arc<InMemoryScheduleStore>,
     store: Arc<InMemoryOperationStore>,
     /// How many operations the scenario has put in the log.
     made: u128,
@@ -171,6 +181,7 @@ async fn reads(agent: &mut Agent) {
     let read = ReadStatus::new(
         Arc::new(config),
         agent.status.store.clone(),
+        agent.status.schedules.clone(),
         Arc::new(FakeClock::new(now())),
         TimeZone::UTC,
     );
@@ -272,4 +283,332 @@ fn queued(agent: &mut Agent, plan: String, state: String) {
         .unwrap_or_else(|| panic!("the queue holds no backup of the plan {plan}"));
     assert_eq!(found.kind, OperationKind::Backup);
     assert_eq!(found.status, status);
+}
+
+// Steps for `features/maintenance/last_check.feature` (decision 184,
+// points 6 and 7): a repository maintained here, its checks and prunes in
+// the log, and its skipped scheduled runs in the schedule store.
+
+/// The entry of the repository `name`, maintained here, checked and pruned
+/// on its schedules.
+fn scheduled_here(name: &str) -> RepositoryConfig {
+    let weekly = || Schedule::new(CronExpression::parse("0 3 * * 0").expect("a cron expression"));
+    RepositoryConfig {
+        locations: Default::default(),
+        id: Some(repository_id(name)),
+        settings: RepositorySettings {
+            repository: format!("/home/demo/scratch/{name}"),
+            repo_hot: None,
+            password: SecretRef::Inline(SecretValue::new("demo-password")),
+            options: Default::default(),
+            options_hot: Default::default(),
+            options_cold: Default::default(),
+        },
+        maintenance: Maintenance::Local,
+        group_by: GroupBy::default(),
+        hooks: Hooks::default(),
+        schedules: MaintenanceSchedules {
+            check: Some(ScheduledCheck {
+                schedule: weekly(),
+                read: DataRead::Structure,
+            }),
+            prune: Some(ScheduledPrune {
+                schedule: weekly(),
+                keep_delete: app::maintenance::default_keep_delete(),
+            }),
+        },
+    }
+}
+
+fn repository_alias(name: &str) -> RepositoryAlias {
+    RepositoryAlias::parse(name).expect("the scenario's alias is valid")
+}
+
+impl StatusWorld {
+    /// Changes the scenario's repositories, and keeps its plans.
+    fn change_repositories(
+        &mut self,
+        change: impl FnOnce(&mut BTreeMap<RepositoryAlias, RepositoryConfig>),
+    ) {
+        let config = self.config.take().unwrap_or_else(|| {
+            AgentConfig::new(
+                AgentSettings::default(),
+                Hooks::default(),
+                BTreeMap::new(),
+                Vec::new(),
+            )
+            .expect("an empty configuration is valid")
+        });
+        let mut repositories = config.repositories().clone();
+        change(&mut repositories);
+        self.config = Some(
+            AgentConfig::new(
+                config.agent().clone(),
+                Hooks::default(),
+                repositories,
+                config.plans().to_vec(),
+            )
+            .expect("the scenario's configuration is valid"),
+        );
+    }
+
+    /// A maintenance run of `kind` on `repository`, queued at `queued`.
+    fn maintenance(
+        &mut self,
+        kind: OperationKind,
+        trigger: Trigger,
+        repository: &str,
+        queued: Timestamp,
+    ) -> Operation {
+        Operation::queue(
+            self.id_at(queued),
+            kind,
+            trigger,
+            Target {
+                plan: None,
+                repository: Some(repository_id(repository)),
+            },
+            queued,
+        )
+        .with_repository_alias(repository_alias(repository))
+    }
+
+    fn maintained(&self, repository: &str) -> Option<&app::status::MaintainedRepository> {
+        self.status()
+            .maintained
+            .iter()
+            .find(|maintained| maintained.repository == repository_alias(repository))
+    }
+
+    fn maintained_here(&self, repository: &str) -> &app::status::MaintainedRepository {
+        self.maintained(repository)
+            .unwrap_or_else(|| panic!("the summary doesn't show {repository} as maintained here"))
+    }
+}
+
+fn days_or_hours(amount: i64, unit: &str) -> SignedDuration {
+    match unit {
+        "day" | "days" => SignedDuration::from_hours(24 * amount),
+        other => ago(amount, other),
+    }
+}
+
+#[given(expr = "the repository {string} is maintained here, checked and pruned on its schedules")]
+fn scheduled_repository(agent: &mut Agent, name: String) {
+    agent.status.change_repositories(|repositories| {
+        repositories.insert(repository_alias(&name), scheduled_here(&name));
+    });
+}
+
+#[given(expr = "the repository {string} is maintained by the hub")]
+fn maintained_by_hub(agent: &mut Agent, name: String) {
+    agent.status.change_repositories(|repositories| {
+        repositories.insert(
+            repository_alias(&name),
+            RepositoryConfig {
+                maintenance: Maintenance::Hub,
+                ..scheduled_here(&name)
+            },
+        );
+    });
+}
+
+#[given(expr = "the repository {string} is no longer checked on a schedule")]
+fn check_unscheduled(agent: &mut Agent, name: String) {
+    agent.status.change_repositories(|repositories| {
+        if let Some(entry) = repositories.get_mut(&repository_alias(&name)) {
+            entry.schedules.check = None;
+        }
+    });
+}
+
+#[given(
+    regex = r#"^a check of the repository "([^"]+)" that read "([^"]+)" found (\d+) errors and (\d+) warnings (\d+) (hours?|days?) ago$"#
+)]
+async fn checked(
+    agent: &mut Agent,
+    repository: String,
+    read: String,
+    errors: u64,
+    warnings: u64,
+    amount: i64,
+    unit: String,
+) {
+    let finished = now() - days_or_hours(amount, &unit);
+    let started = finished - SignedDuration::from_mins(10);
+    let world = &mut agent.status;
+    let mut check = world.maintenance(
+        OperationKind::Check,
+        Trigger::Schedule,
+        &repository,
+        started,
+    );
+    check.start(started).expect("a queued check starts");
+    check.succeed(finished).expect("a running check succeeds");
+    let summary = CheckSummary {
+        repository: repository_id(&repository),
+        errors,
+        warnings,
+        read: read.parse().expect("the scenario's read is valid"),
+    };
+    world
+        .store
+        .save(&check, Some(&EngineResult::Check(summary)))
+        .await
+        .expect("the log keeps the check");
+}
+
+#[given(regex = r#"^a check of the repository "([^"]+)" failed (\d+) (hours?|days?) ago$"#)]
+async fn check_failed(agent: &mut Agent, repository: String, amount: i64, unit: String) {
+    let finished = now() - days_or_hours(amount, &unit);
+    let world = &mut agent.status;
+    let mut check = world.maintenance(
+        OperationKind::Check,
+        Trigger::Schedule,
+        &repository,
+        finished,
+    );
+    check.start(finished).expect("a queued check starts");
+    check
+        .fail(
+            FailureReason::EngineFailed {
+                detail: "the repository couldn't be reached".to_owned(),
+            },
+            finished,
+        )
+        .expect("a running check fails");
+    world.keep(&check).await;
+}
+
+#[given(regex = r#"^a person pruned the repository "([^"]+)" (\d+) (hours?|days?) ago$"#)]
+async fn pruned(agent: &mut Agent, repository: String, amount: i64, unit: String) {
+    let queued = now() - days_or_hours(amount, &unit);
+    let world = &mut agent.status;
+    let mut prune = world.maintenance(OperationKind::Prune, Trigger::Manual, &repository, queued);
+    prune.start(queued).expect("a queued prune starts");
+    prune
+        .succeed(queued + SignedDuration::from_mins(5))
+        .expect("a running prune succeeds");
+    world.keep(&prune).await;
+}
+
+#[given(expr = "the repository {string} was backed up {int} times since")]
+async fn backed_up_since(agent: &mut Agent, _repository: String, times: i64) {
+    for minutes in (1..=times).rev() {
+        let queued = now() - SignedDuration::from_mins(minutes);
+        let mut backup = agent.status.backup("home", queued);
+        backup.start(queued).expect("a queued backup starts");
+        backup.succeed(queued).expect("a running backup succeeds");
+        agent.status.keep(&backup).await;
+    }
+}
+
+#[given(
+    regex = r#"^the scheduled (prune|check) of the repository "([^"]+)" was skipped (\d+) (hours?|days?) ago because "([^"]+)"$"#
+)]
+async fn skipped(
+    agent: &mut Agent,
+    kind: String,
+    repository: String,
+    amount: i64,
+    unit: String,
+    reason: String,
+) {
+    let skipped_at = now() - days_or_hours(amount, &unit);
+    agent
+        .status
+        .schedules
+        .record_skipped(&SkippedRun {
+            run: ScheduledRun::Maintenance {
+                repository: repository_alias(&repository),
+                kind: ScheduledMaintenance::parse(&kind).expect("a kind of scheduled run"),
+            },
+            due: skipped_at - SignedDuration::from_hours(24 * 7),
+            skipped_at,
+            reason: SkipReason::parse(&reason).expect("the scenario's reason is a code"),
+        })
+        .await
+        .expect("the store keeps the skip");
+}
+
+#[then(
+    regex = r#"^the last check of the repository "([^"]+)" finished (\d+) (hours?|days?) ago, read "([^"]+)", and found (\d+) errors and (\d+) warnings$"#
+)]
+fn last_check(
+    agent: &mut Agent,
+    repository: String,
+    amount: i64,
+    unit: String,
+    read: String,
+    errors: u64,
+    warnings: u64,
+) {
+    let check = agent
+        .status
+        .maintained_here(&repository)
+        .last_check
+        .as_ref()
+        .unwrap_or_else(|| panic!("the repository {repository} has no last check"));
+    assert_eq!(check.finished_at, now() - days_or_hours(amount, &unit));
+    assert_eq!(String::from(check.read), read);
+    assert_eq!((check.errors, check.warnings), (errors, warnings));
+}
+
+#[then(expr = "the repository {string} has no last check")]
+fn no_last_check(agent: &mut Agent, repository: String) {
+    assert_eq!(agent.status.maintained_here(&repository).last_check, None);
+}
+
+#[then(regex = r#"^the summary (shows|doesn't show) the repository "([^"]+)" as maintained here$"#)]
+fn shown_as_maintained(agent: &mut Agent, shows: String, repository: String) {
+    assert_eq!(
+        agent.status.maintained(&repository).is_some(),
+        shows == "shows",
+        "{repository}"
+    );
+}
+
+#[then(
+    regex = r#"^the repository "([^"]+)" needs attention, its scheduled (prune|check)s skipped in a row, the last (\d+) (hours?|days?) ago because "([^"]+)"$"#
+)]
+fn needs_attention(
+    agent: &mut Agent,
+    repository: String,
+    kind: String,
+    amount: i64,
+    unit: String,
+    reason: String,
+) {
+    let kind = ScheduledMaintenance::parse(&kind).expect("a kind of scheduled run");
+    let skipped: Vec<&SkippedInARow> = agent
+        .status
+        .maintained_here(&repository)
+        .skipped_in_a_row
+        .iter()
+        .filter(|row| row.kind == kind)
+        .collect();
+    assert_eq!(
+        skipped,
+        [&SkippedInARow {
+            repository: repository_alias(&repository),
+            kind,
+            reason: SkipReason::parse(&reason).expect("the scenario's reason is a code"),
+            skipped_at: now() - days_or_hours(amount, &unit),
+        }]
+    );
+}
+
+#[then(
+    regex = r#"^the repository "([^"]+)" needs no attention( for its scheduled (prune|check)s)?$"#
+)]
+fn needs_no_attention(agent: &mut Agent, repository: String, _for: String, kind: String) {
+    let kind = ScheduledMaintenance::parse(&kind);
+    let skipped: Vec<&SkippedInARow> = agent
+        .status
+        .maintained_here(&repository)
+        .skipped_in_a_row
+        .iter()
+        .filter(|row| kind.is_none_or(|kind| row.kind == kind))
+        .collect();
+    assert!(skipped.is_empty(), "{skipped:?}");
 }

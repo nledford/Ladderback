@@ -160,6 +160,7 @@ impl Log {
         ReadStatus::new(
             Arc::new(store),
             Arc::clone(&self.store) as Arc<dyn OperationStore>,
+            Arc::new(crate::fakes::InMemoryScheduleStore::new()),
             Arc::new(FakeClock::new(now())),
             TimeZone::UTC,
         )

@@ -2,19 +2,22 @@
 //! reading. For each plan, its last operation, its last successful backup
 //! and how long ago, and whether it is overdue for its schedule; for the
 //! agent, the operations queued or running and the repositories that couldn't
-//! be read at their last attempt. Plans and repositories are named by their
+//! be read at their last attempt; and for each repository maintained here,
+//! its last check and its scheduled runs skipped three times in a row
+//! (decision 184, points 6 and 7). Plans and repositories are named by their
 //! IDs and aliases, never by anything a secret could be in (I4).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use domain::execution::skipped::SkippedInARow;
 use domain::execution::{OperationKind, OperationStatus, RepositoryReading};
-use domain::planning::{AgentConfig, Plan};
+use domain::planning::{AgentConfig, DataRead, Plan};
 use domain::{OperationId, PlanId, RepositoryAlias, SignedDuration, TimeZone, Timestamp};
 
 use crate::ports::{
     Clock, ConfigError, ConfigStore, HistoryPage, HistoryQuery, MAX_PAGE_SIZE, OperationRecord,
-    OperationStore, PageSize, StoreError,
+    OperationStore, PageSize, ScheduleStore, StoreError,
 };
 
 /// How many operations the summary reads from the log at a time: the
@@ -27,6 +30,8 @@ pub const PAGE: usize = MAX_PAGE_SIZE;
 pub struct ReadStatus {
     config: Arc<dyn ConfigStore>,
     operations: Arc<dyn OperationStore>,
+    /// Where the skipped scheduled runs are kept (decision 184, point 6).
+    schedules: Arc<dyn ScheduleStore>,
     clock: Arc<dyn Clock>,
     /// The machine's time zone, which a cron schedule that names none is
     /// read in.
@@ -44,6 +49,33 @@ pub struct Status {
     /// The repositories whose last operation that tells of reading them
     /// couldn't, in the order of their aliases, each with that operation.
     pub unreadable: Vec<UnreadableRepository>,
+    /// Each repository whose entry asks this agent to maintain it, in the
+    /// order of their aliases (decision 184, points 6 and 7).
+    pub maintained: Vec<MaintainedRepository>,
+}
+
+/// A repository maintained here as the summary shows it: its last check
+/// that ran to the end, however far back the log holds it, and each kind
+/// of its scheduled runs that was skipped three times in a row since a run
+/// of that kind, the check before the prune. A kind with no schedule here
+/// needs no attention, whatever its skips kept from before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MaintainedRepository {
+    pub repository: RepositoryAlias,
+    pub last_check: Option<LastCheck>,
+    pub skipped_in_a_row: Vec<SkippedInARow>,
+}
+
+/// A repository's last check that ran to the end: when it finished, what it
+/// read, as it was asked to (a share is the share asked for, not what was
+/// read; decision 184, known limits), and the errors and warnings it found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LastCheck {
+    pub operation: OperationId,
+    pub finished_at: Timestamp,
+    pub read: DataRead,
+    pub errors: u64,
+    pub warnings: u64,
 }
 
 /// One plan as the summary shows it.
@@ -90,12 +122,14 @@ impl ReadStatus {
     pub fn new(
         config: Arc<dyn ConfigStore>,
         operations: Arc<dyn OperationStore>,
+        schedules: Arc<dyn ScheduleStore>,
         clock: Arc<dyn Clock>,
         zone: TimeZone,
     ) -> Self {
         Self {
             config,
             operations,
+            schedules,
             clock,
             zone,
         }
@@ -121,6 +155,7 @@ impl ReadStatus {
             })
             .cloned()
             .collect();
+        let maintained = self.maintained(&config, newest.clone()).await?;
         let unreadable = self.unreadable(&config, newest).await?;
         let mut plans = Vec::with_capacity(config.plans().len());
         for plan in config.plans() {
@@ -130,6 +165,7 @@ impl ReadStatus {
             plans,
             queue,
             unreadable,
+            maintained,
         })
     }
 
@@ -148,6 +184,18 @@ impl ReadStatus {
             })
             .await
             .map_err(StatusError::Store)
+    }
+
+    /// Each repository maintained here, in alias order, with its last check
+    /// and its kinds of scheduled runs skipped three times in a row. It
+    /// starts from `newest`, the agent's newest page.
+    async fn maintained(
+        &self,
+        config: &AgentConfig,
+        newest: HistoryPage,
+    ) -> Result<Vec<MaintainedRepository>, StatusError> {
+        let _ = (config, newest, &self.schedules);
+        Ok(Vec::new())
     }
 
     async fn standing(&self, plan: &Plan, now: Timestamp) -> Result<PlanStanding, StatusError> {

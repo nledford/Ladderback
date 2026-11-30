@@ -865,6 +865,7 @@ fn the_hubs_own_machine_reads_as_a_paired_one_does() {
         running: Vec::new(),
         unreadable_repositories: Vec::new(),
         full_disk_access: api::FullDiskAccessStateDto::NotApplicable,
+        maintained: Vec::new(),
     };
     let mut operations = OperationsState::from_history(
         [
@@ -979,6 +980,7 @@ fn the_hubs_own_plan_tells_its_last_run_and_its_last_success() {
             running: Vec::new(),
             unreadable_repositories: Vec::new(),
             full_disk_access: api::FullDiskAccessStateDto::NotApplicable,
+            maintained: Vec::new(),
         };
         own_machine(
             &identity(Some("agent-hub")),
