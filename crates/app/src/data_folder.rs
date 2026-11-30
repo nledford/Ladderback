@@ -35,7 +35,7 @@ impl CopyBeforeBackup {
     /// folder. What the backup warns of: that the copy couldn't be taken,
     /// so the last one stands; `None` when it was taken or none was due. A
     /// copy in place whose folder couldn't be synced counts as taken: the
-    /// snapshot holds it all the same.
+    /// snapshot holds it all the same, and the daemon's log says so.
     pub async fn before_backup(&self, sources: &[Source]) -> Option<Warning> {
         let walked = self.sources.walked(sources).await;
         if !walked
@@ -45,7 +45,11 @@ impl CopyBeforeBackup {
             return None;
         }
         match self.copies.take().await {
-            Ok(()) | Err(DailyCopyError::Unsynced { .. }) => None,
+            Ok(()) => None,
+            Err(unsynced @ DailyCopyError::Unsynced { .. }) => {
+                (self.reports)(unsynced);
+                None
+            }
             Err(DailyCopyError::Unavailable { detail } | DailyCopyError::Failed { detail }) => {
                 Some(Warning {
                     kind: WarningKind::DatabaseCopyNotTaken,
