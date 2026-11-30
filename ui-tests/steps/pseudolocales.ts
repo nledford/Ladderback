@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
 import { Given, Then, When } from "@cucumber/cucumber";
@@ -17,8 +17,14 @@ const NON_ASCII = /\P{ASCII}/u;
 const LOCALES = path.join(repoRoot, "crates/l10n/locales");
 const OWN_NAMES: Record<string, string> = Object.fromEntries(
   readdirSync(LOCALES).flatMap((tag) => {
-    const ui = path.join(LOCALES, tag, "ui.ftl");
-    const name = existsSync(ui) ? /^ui-language-name = (.+)$/m.exec(readFileSync(ui, "utf8"))?.[1] : undefined;
+    const dir = path.join(LOCALES, tag);
+    const text = statSync(dir).isDirectory()
+      ? readdirSync(dir)
+          .filter((file) => file.endsWith(".ftl"))
+          .map((file) => readFileSync(path.join(dir, file), "utf8"))
+          .join("\n")
+      : "";
+    const name = /^ui-language-name = (.+)$/m.exec(text)?.[1];
     return name === undefined ? [] : [[tag, name.trim()]];
   }),
 );

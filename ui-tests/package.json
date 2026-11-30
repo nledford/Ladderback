@@ -8,11 +8,11 @@
     "lint": "node scripts/lint-journeys.ts"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.14.0",
-    "@biomejs/biome": "2.6.8",
+    "@axe-core/playwright": "^4.14.1",
+    "@biomejs/biome": "2.6.9",
     "@cucumber/cucumber": "^13.3.0",
-    "@types/node": "26.6.6",
-    "playwright": "^1.65.0",
+    "@types/node": "26.6.11",
+    "playwright": "^1.65.1",
     "typescript": "7.0.2"
   }
 }
