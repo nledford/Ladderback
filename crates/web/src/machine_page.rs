@@ -121,16 +121,34 @@ fn MachinePage(localizer: Arc<Localizer>) -> impl IntoView {
         }),
         own_unanswered.clone(),
     );
+    // Another machine's page is another page, though the router keeps this
+    // one mounted when only the ID in the address changes, as going back or
+    // forward between two machines' pages does: its heading is built again
+    // for each ID, so it takes focus as it mounts, as any page's does after a
+    // route change (§4.5, "Route changes"; #1701). The rest stays built, so
+    // a pause holds across the change. The ID is read, not only tracked: a
+    // memo tracked before it is first read counts that read as a change,
+    // which would build the heading again on the page load and move focus.
     move || {
         if missing.get() {
+            id.with(|_| ());
             return view! { <NotFound localizer=Arc::clone(&localizer) /> }.into_any();
         }
         let heading = {
             let waiting = waiting_heading.clone();
             move || {
-                found
-                    .get()
-                    .map_or_else(|| waiting.clone(), |(_, hostname)| hostname)
+                id.with(|_| ());
+                let waiting = waiting.clone();
+                let hostname = move || {
+                    found
+                        .get()
+                        .map_or_else(|| waiting.clone(), |(_, hostname)| hostname)
+                };
+                view! {
+                    <PageHeading>
+                        <bdi>{hostname}</bdi>
+                    </PageHeading>
+                }
             }
         };
         let this_hub = this_hub.clone();
@@ -149,9 +167,7 @@ fn MachinePage(localizer: Arc<Localizer>) -> impl IntoView {
             (State::Ready, None) => view! { <p>{own_unanswered.clone()}</p> }.into_any(),
         };
         view! {
-            <PageHeading>
-                <bdi>{heading}</bdi>
-            </PageHeading>
+            {heading}
             {move || is_own.get().then(|| view! { <p>{this_hub.clone()}</p> })}
             {pause}
             {section}
