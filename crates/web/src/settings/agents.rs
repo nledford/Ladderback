@@ -1,11 +1,14 @@
 //! Settings' Agents section, on a hub (§16, decision 121, "The hub's
-//! dialog"): the form that makes a pairing token, confirmed by a step-up
-//! each time, and the dialog that shows the token once. The token's text is
-//! held in one signal only while its dialog shows it: a cancel, a lapse or
-//! leaving the dialog clears it from the page (I4). Leaving the dialog, by
-//! Close or Escape, cancels a token no agent has used, and the section says
-//! so. With sign-in off it warns that a hub behind a reverse proxy must turn
-//! sign-in on (decision 120). It is DOM glue: `pairing.rs` decides for it.
+//! dialog"): "Add a machine", its first action (decision 193), the form
+//! that makes a pairing token, confirmed by a step-up each time, and the
+//! dialog that shows the token once. On the hub's own https page the form
+//! names the address and certificate it guessed, with Change; elsewhere it
+//! asks for the address at once. The token's text is held in one signal
+//! only while its dialog shows it: a cancel, a lapse or leaving the dialog
+//! clears it from the page (I4). Leaving the dialog, by Close or Escape,
+//! cancels a token no agent has used, and the section says so. With
+//! sign-in off it warns that a hub behind a reverse proxy must turn sign-in
+//! on (decision 120). It is DOM glue: `pairing.rs` decides for it.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -45,6 +48,12 @@ const HEADING_ID: &str = "agents-heading";
 const ADDRESS_ID: &str = "pairing-address";
 /// The address's warning, which describes its field while it shows.
 const WARNING_ID: &str = "pairing-address-warning";
+/// What the form says of the address and certificate it guessed, which
+/// describes Change.
+const GUESS_ID: &str = "pairing-guess";
+/// The button that opens the address's field and the certificate's choice
+/// in place of the guess.
+const CHANGE_ID: &str = "pairing-change";
 /// The field of the token's life.
 const LIFE_ID: &str = "pairing-life";
 
@@ -332,11 +341,26 @@ pub(crate) fn Agents(localizer: Arc<Localizer>, on: bool) -> impl IntoView {
         let warning = view! { <ProxyWarning localizer=Arc::clone(&localizer) /> };
         (step_up, Some(warning))
     };
-    let address = RwSignal::new(ws::origin());
-    // A plain address shows no certificate, so it is offered no choice of
-    // one (#1343).
-    let plain = Memo::new(move |_| Scheme::plain(&address.get()));
-    let choice_t = t.clone();
+    // The page's own address is guessed where another machine can use it,
+    // and named with Change; anywhere else it is asked for at once
+    // (decision 193).
+    let origin = ws::origin();
+    let editing = RwSignal::new(!pairing::guessed(&origin));
+    let address = RwSignal::new(origin);
+    // "Add a machine" leads to the form's first control.
+    let add = Callback::new(move |()| {
+        focus_element(if editing.get_untracked() {
+            ADDRESS_ID
+        } else {
+            CHANGE_ID
+        });
+    });
+    let change = Callback::new(move |()| {
+        editing.set(true);
+        request_animation_frame(|| {
+            focus_element(ADDRESS_ID);
+        });
+    });
     let life_typed = RwSignal::new(DEFAULT_LIFE.to_owned());
     let life_error = RwSignal::new(None::<String>);
     let confirmation = RwSignal::new(String::new());
@@ -437,8 +461,8 @@ pub(crate) fn Agents(localizer: Arc<Localizer>, on: bool) -> impl IntoView {
         now
     });
 
-    let warning_localizer = Arc::clone(&localizer);
-    let warning = Memo::new(move |_| AddressWarning::of(&address.get()));
+    let fields_localizer = Arc::clone(&localizer);
+    let guess_localizer = Arc::clone(&localizer);
     let problem_localizer = Arc::clone(&localizer);
     view! {
         <section aria-labelledby=HEADING_ID>
@@ -446,69 +470,49 @@ pub(crate) fn Agents(localizer: Arc<Localizer>, on: bool) -> impl IntoView {
                 {t(msg::UI_AGENTS_HEADING)}
             </h2>
             <p>{t(msg::UI_AGENTS_INTRO)}</p>
+            <p class=ACTIONS>
+                <Button content=Content::Text(t(msg::UI_AGENTS_ADD_MACHINE).into()) on_press=add />
+            </p>
             {proxy_warning}
             <p>{move || token.page_said.get()}</p>
             <p>{move || token.earlier_said.get()}</p>
             <machines::Machines localizer=Arc::clone(&localizer) step_up=step_up.clone() />
             <h3>{t(msg::UI_PAIRING_NEW_HEADING)}</h3>
             {move || problem.get().map(|sentence| refusal_alert(&problem_localizer, sentence))}
-            <TextField
-                id=ADDRESS_ID
-                localizer=Arc::clone(&localizer)
-                label=t(msg::UI_PAIRING_ADDRESS_LABEL)
-                description=t(msg::UI_PAIRING_ADDRESS_HINT)
-                also_described_by=Signal::derive(move || {
-                    warning.get().map(|_| WARNING_ID.to_owned())
-                })
-                value=address
-            />
             {move || {
-                warning
-                    .get()
-                    .map(|warning| {
-                        let words = text(
-                            &warning_localizer,
-                            match warning {
-                                AddressWarning::Loopback => msg::UI_PAIRING_WARNING_LOOPBACK,
-                                AddressWarning::Plain => msg::UI_PAIRING_WARNING_PLAIN,
-                            },
-                        );
-                        view! {
-                            <div id=WARNING_ID>
-                                <Alert
-                                    localizer=Arc::clone(&warning_localizer)
-                                    tone=AlertTone::Warning
-                                >
-                                    {words}
-                                </Alert>
-                            </div>
-                        }
-                    })
-            }}
-            {move || {
-                if plain.get() {
-                    let words = if serves_own {
-                        msg::UI_PAIRING_CERTIFICATE_NONE
-                    } else {
-                        msg::UI_PAIRING_CERTIFICATE_NONE_UNSERVED
-                    };
-                    view! { <p>{choice_t(words)}</p> }.into_any()
-                } else if serves_own {
+                if editing.get() {
                     view! {
-                        <RadioGroup
-                            name=CERTIFICATE_GROUP
-                            legend=choice_t(msg::UI_PAIRING_CERTIFICATE_LEGEND)
-                            description=choice_t(msg::UI_PAIRING_CERTIFICATE_HINT)
-                            options=vec![
-                                (PINNED, choice_t(msg::UI_PAIRING_CERTIFICATE_OWN)),
-                                (CA, choice_t(msg::UI_PAIRING_CERTIFICATE_CA)),
-                            ]
-                            chosen=certificate
+                        <AddressFields
+                            localizer=Arc::clone(&fields_localizer)
+                            address=address
+                            certificate=certificate
+                            serves_own=serves_own
                         />
                     }
                         .into_any()
                 } else {
-                    view! { <p>{choice_t(msg::UI_PAIRING_CERTIFICATE)}</p> }.into_any()
+                    let words = pairing::guess(
+                        &guess_localizer,
+                        &address.get_untracked(),
+                        certificate.get_untracked(),
+                    );
+                    view! {
+                        <p id=GUESS_ID>{words}</p>
+                        <p class=ACTIONS>
+                            <Button
+                                id=CHANGE_ID
+                                content=Content::Text(
+                                    text(&guess_localizer, msg::UI_PAIRING_CHANGE).into(),
+                                )
+                                fuller_name=Signal::stored(
+                                    text(&guess_localizer, msg::UI_PAIRING_CHANGE_NAME),
+                                )
+                                described_by=Some(GUESS_ID.to_owned())
+                                on_press=change
+                            />
+                        </p>
+                    }
+                        .into_any()
                 }
             }}
             <TextField
@@ -537,6 +541,85 @@ pub(crate) fn Agents(localizer: Arc<Localizer>, on: bool) -> impl IntoView {
             </p>
             <PairingDialog localizer=Arc::clone(&localizer) token=token />
         </section>
+    }
+}
+
+/// The address machines will use, with its warning while it is loopback or
+/// plain, and the certificate the token trusts: a choice while the hub
+/// serves its own and the address is `https://`, words otherwise. A plain
+/// address shows no certificate, so it is offered no choice of one (#1343).
+#[component]
+fn AddressFields(
+    localizer: Arc<Localizer>,
+    address: RwSignal<String>,
+    certificate: RwSignal<&'static str>,
+    serves_own: bool,
+) -> impl IntoView {
+    let t = {
+        let localizer = Arc::clone(&localizer);
+        move |id| text(&localizer, id)
+    };
+    let plain = Memo::new(move |_| Scheme::plain(&address.get()));
+    let warning = Memo::new(move |_| AddressWarning::of(&address.get()));
+    let warning_localizer = Arc::clone(&localizer);
+    let choice_t = t.clone();
+    view! {
+        <TextField
+            id=ADDRESS_ID
+            localizer=Arc::clone(&localizer)
+            label=t(msg::UI_PAIRING_ADDRESS_LABEL)
+            description=t(msg::UI_PAIRING_ADDRESS_HINT)
+            also_described_by=Signal::derive(move || {
+                warning.get().map(|_| WARNING_ID.to_owned())
+            })
+            value=address
+        />
+        {move || {
+            warning
+                .get()
+                .map(|warning| {
+                    let words = text(
+                        &warning_localizer,
+                        match warning {
+                            AddressWarning::Loopback => msg::UI_PAIRING_WARNING_LOOPBACK,
+                            AddressWarning::Plain => msg::UI_PAIRING_WARNING_PLAIN,
+                        },
+                    );
+                    view! {
+                        <div id=WARNING_ID>
+                            <Alert localizer=Arc::clone(&warning_localizer) tone=AlertTone::Warning>
+                                {words}
+                            </Alert>
+                        </div>
+                    }
+                })
+        }}
+        {move || {
+            if plain.get() {
+                let words = if serves_own {
+                    msg::UI_PAIRING_CERTIFICATE_NONE
+                } else {
+                    msg::UI_PAIRING_CERTIFICATE_NONE_UNSERVED
+                };
+                view! { <p>{choice_t(words)}</p> }.into_any()
+            } else if serves_own {
+                view! {
+                    <RadioGroup
+                        name=CERTIFICATE_GROUP
+                        legend=choice_t(msg::UI_PAIRING_CERTIFICATE_LEGEND)
+                        description=choice_t(msg::UI_PAIRING_CERTIFICATE_HINT)
+                        options=vec![
+                            (PINNED, choice_t(msg::UI_PAIRING_CERTIFICATE_OWN)),
+                            (CA, choice_t(msg::UI_PAIRING_CERTIFICATE_CA)),
+                        ]
+                        chosen=certificate
+                    />
+                }
+                    .into_any()
+            } else {
+                view! { <p>{choice_t(msg::UI_PAIRING_CERTIFICATE)}</p> }.into_any()
+            }
+        }}
     }
 }
 

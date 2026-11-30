@@ -207,14 +207,16 @@
 #
 # `crates/web/src/dashboard_page.rs` is the DOM glue of the hub's dashboard
 # (§4.3, #569): it reads the machines when the page opens, when the events
-# stream opens and when an event asks, and draws each machine's card.
-# Which events read again, what a pause holds and counts, what the
+# stream opens and when an event asks, and draws each machine's card and,
+# while no machine but the hub is approved, the link "Add a machine"
+# (decision 193). Which events read again, what a pause holds and counts, what the
 # resume says, what a card tells and why it needs attention, how an outcome
 # reads and how a time reads beside the viewer's are
 # `crates/web/src/dashboard.rs`'s, tested on the host and gated; the
 # machines and their operations are the hub's (`crates/app/src/pairing/hub/`,
 # `crates/adapters/http/src/hub_pages/tests.rs`). The `@ui` scenarios of
-# `features/ui/hub_dashboard.feature` run the glue in Chromium and WebKit.
+# `features/ui/hub_dashboard.feature` run the glue in Chromium and WebKit,
+# and those of `features/ui/adding_a_machine.feature` follow its link.
 #
 # `crates/web/src/machine_page.rs` is the DOM glue of a machine's page on a
 # hub (§4.4, decision 175): it reads and follows the machine as the
@@ -228,19 +230,21 @@
 # `main.rs`), and their tests run in `just test-wasm`.
 #
 # `crates/web/src/settings/agents.rs` is the DOM glue of Settings' Agents
-# section on a hub (§16, decision 121, "The hub's dialog"): it reads the
-# hub's key and the standing it was read in, sends the make and cancel
-# requests, holds the form's and the dialog's signals, shows a token made,
-# counts it down on the page's clock, clears its text when it ends or the
-# dialog is left, copies it, moves focus to Make a new token, and shows and
-# announces what the section says. Whether the daemon is a hub, the
-# certificate offered first, whether an address is plain or warned of, what
-# a token is asked for, how long it has left and how its lapse reads, the
-# life typed, the address a cancel is sent to, which token the dialog shows,
-# counts down and may cancel, when the dialog was left and what the section
-# says of a cancel once it is closed are `pairing.rs`'s, mutated on the
-# host; the `@ui` scenarios of `features/ui/pairing_dialog.feature` run the
-# glue in Chromium.
+# section on a hub (§16, decisions 121 and 193): it reads the hub's key and
+# the standing it was read in, sends the make and cancel requests, holds the
+# form's and the dialog's signals, moves focus from "Add a machine" and
+# Change, shows a token made, counts it down on the page's clock, clears its
+# text when it ends or the dialog is left, copies it, moves focus to Make a
+# new token, and shows and announces what the section says. Whether the
+# daemon is a hub, the certificate offered first, whether an address is
+# plain or warned of, whether the form guesses it from the page and what it
+# says of its guess, what a token is asked for, how long it has left and how
+# its lapse reads, the life typed, the address a cancel is sent to, which
+# token the dialog shows, counts down and may cancel, when the dialog was
+# left and what the section says of a cancel once it is closed are
+# `pairing.rs`'s, mutated on the host; the `@ui` scenarios of
+# `features/ui/pairing_dialog.feature` and
+# `features/ui/adding_a_machine.feature` run the glue in Chromium.
 exclude_globs = [
     "crates/app/src/contract/**",
     "crates/l10n/src/browser.rs",

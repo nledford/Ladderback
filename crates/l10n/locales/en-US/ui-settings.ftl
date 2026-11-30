@@ -438,8 +438,25 @@ ui-agents-proxy-sign-in = A { -hub } reached through a reverse proxy must turn s
 # The link after that warning, to the guide's section on a hub behind a reverse proxy, on GitHub.
 ui-agents-proxy-link = A { -hub } behind a reverse proxy, in the guide on GitHub
 
+# The Machines tab's first button, where pairing a machine starts (decision 193): it moves focus to the form that makes a pairing token.
+ui-agents-add-machine = Add a { -machine }
+
 # The heading of the form that makes a pairing token.
 ui-pairing-new-heading = Make a pairing token
+
+# What the form says of the address and certificate it guessed from the page, in place of their fields, when the page is the hub's own https:// address. Change opens the fields.
+# $address (text): the page's own address, which the token names.
+ui-pairing-guess-pinned = The token names this page's address, { $address }, and pins the { -hub }'s own certificate.
+
+# The same, when the token trusts a certificate authority's certificate, as for a proxy in front of the hub.
+# $address (text): the page's own address, which the token names.
+ui-pairing-guess-ca = The token names this page's address, { $address }, and trusts a certificate authority's certificate for it.
+
+# The button after that sentence, which opens the fields of the address and the certificate in its place.
+ui-pairing-change = Change
+
+# The name a screen reader says for that button: it begins with the button's own words, Change.
+ui-pairing-change-name = Change the address and certificate
 
 # The label of the field of the address the other machine will reach this hub at.
 ui-pairing-address-label = Address { -machine(form: "other") } will use

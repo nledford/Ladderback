@@ -43,6 +43,7 @@ Feature: The hub's dashboard of its machines
     And a machine named "demo-tablet" waits for approval on the hub
     When I open the web UI
     Then the first card is the hub's own, marked "This hub"
+    And the page offers no link "Add a machine"
     And the cards after it are, in order:
       | machine      |
       | demo-laptop  |
