@@ -179,7 +179,8 @@ clippy:
 # (biome.json, also a ui-tests dev-dependency; `biome ci` writes nothing, and
 # with `--error-on-warnings` a warning fails like an error, so a rule is on or
 # off, never advisory; `just fmt` writes the format), shellcheck on the shell
-# scripts (scripts/install-shellcheck.sh pins it; at `--severity=warning`, so
+# scripts (`scripts/`, and the CodeRabbit Verify scripts in `.coderabbit/verify/`;
+# scripts/install-shellcheck.sh pins it; at `--severity=warning`, so
 # its warnings and errors fail and its style notes don't), the tooling's own
 # tests (`scripts/*.test.ts`, under Node's built-in runner), the journey lint,
 # the check that every path AGENTS.md and CLAUDE.md name exists, the check that
@@ -206,7 +207,7 @@ lint: _ui-deps _shellcheck-pinned _cargo-mutants-pinned clippy docs-site
     cargo clippy --package web --all-targets --target wasm32-unknown-unknown {{ release_flags }} -- -D warnings
     ui-tests/node_modules/.bin/tsc --project tsconfig.json
     ui-tests/node_modules/.bin/biome ci --error-on-warnings
-    shellcheck --severity=warning scripts/*.sh
+    shellcheck --severity=warning scripts/*.sh .coderabbit/verify/*.sh
     node --test scripts/*.test.ts
     cd ui-tests && npm run --silent lint
     scripts/check-doc-paths.sh

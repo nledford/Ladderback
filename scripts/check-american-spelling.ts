@@ -145,7 +145,6 @@ export const EXCLUDED: readonly RegExp[] = [
   /^CODE_OF_CONDUCT\.md$/, // quoted verbatim from the Contributor Covenant
   /^\.github\/skills\/impeccable\//, // Impeccable's vendored skill, as upstream wrote it
   /^\.github\/agents\/impeccable-/, // Impeccable's vendored agents
-  /^\.github\/hooks\/impeccable\.json$/, // Impeccable's vendored hook
   /^scripts\/check-american-spelling(\.test)?\.ts$/, // this check: it lists the spellings
 ];
 

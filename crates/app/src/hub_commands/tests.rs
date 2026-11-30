@@ -4,7 +4,10 @@ use api::ErrorCode;
 use async_trait::async_trait;
 use domain::Uuid;
 use domain::access::SessionTag;
-use domain::fleet::{Accepts, COMMAND_LIFE, CommandId, HUB_RUNS_PER_HOUR, HubCommand, HubRun};
+use domain::fleet::{
+    Accepts, COMMAND_LIFE, CommandId, HUB_RUN_SPACING, HUB_RUNS_PER_HOUR, HubCommand, HubRun,
+    MAX_COMMANDS_REMEMBERED,
+};
 use domain::planning::{AgentConfig, AgentSettings, HubCommands};
 
 use super::*;
@@ -199,4 +202,66 @@ async fn the_hub_starts_at_most_its_runs_an_hour() {
         })
     );
     assert!(machine.runs.0.lock().unwrap().is_empty());
+}
+
+/// A command whose ID the machine took before is refused replayed, and
+/// starts nothing more, though it is still fresh and the hub's run limits
+/// would admit it.
+#[tokio::test]
+async fn a_replayed_command_is_refused_and_runs_nothing() {
+    let machine = machine(Arc::new(InMemoryCommandLedger::default()));
+    let command = run_of("photos", 1);
+    assert_eq!(
+        machine.answer.answer(&command).await,
+        Some(CommandAnswer::Started(operation(1)))
+    );
+    machine.clock.advance(HUB_RUN_SPACING);
+    assert_eq!(
+        machine.answer.answer(&command).await,
+        Some(CommandAnswer::Refused {
+            code: ErrorCode::CommandReplayed,
+            retry_at: None,
+        })
+    );
+    assert_eq!(machine.runs.0.lock().unwrap().len(), 1);
+}
+
+/// A ledger holding [`MAX_COMMANDS_REMEMBERED`] IDs refuses every command,
+/// a run and a cancel alike, as rate-limited until its oldest is
+/// forgotten, and acts on none; once the oldest is forgotten, at the time
+/// the refusal named, the next command runs.
+#[tokio::test]
+async fn a_full_ledger_refuses_each_command_until_its_oldest_is_forgotten() {
+    let ledger = Arc::new(InMemoryCommandLedger::default());
+    let oldest = start() - SignedDuration::from_hours(1);
+    for number in 0..MAX_COMMANDS_REMEMBERED {
+        let id = CommandId::from_uuid(Uuid::from_u128((0x0192_u128 << 112) | number as u128));
+        assert_eq!(ledger.remember(id, oldest).await, Ok(Remembered::New));
+    }
+    let machine = machine(ledger);
+    let rate_limited = Some(CommandAnswer::Refused {
+        code: ErrorCode::CommandRateLimited,
+        retry_at: Some(oldest + COMMANDS_REMEMBERED_FOR),
+    });
+    assert_eq!(
+        machine.answer.answer(&run_of("photos", 1)).await,
+        rate_limited
+    );
+    let mut cancel = run_of("photos", 2);
+    cancel.request.command = HubCommand::CancelOp { op: operation(7) };
+    assert_eq!(machine.answer.answer(&cancel).await, rate_limited);
+    assert!(machine.runs.0.lock().unwrap().is_empty());
+    let forgotten = oldest + COMMANDS_REMEMBERED_FOR;
+    machine
+        .clock
+        .advance(machine.clock.now().duration_until(forgotten));
+    let at = EpochSeconds::from_timestamp(machine.clock.now()).unwrap();
+    let mut later = run_of("photos", 3);
+    later.request.requested_at = at;
+    later.welcomed_at = at;
+    later.hello_sent = machine.clock.monotonic();
+    assert_eq!(
+        machine.answer.answer(&later).await,
+        Some(CommandAnswer::Started(operation(1)))
+    );
 }
