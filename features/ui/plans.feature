@@ -75,6 +75,44 @@ Feature: Plans page
     And the table "Plans" has no row "demo-docs"
     And the page shows no toast
 
+  Scenario: A new plan missing its name and folders lists both in one summary, each linking to its field
+    Given a demo plan "demo-home" with a scratch repository
+    And the daemon holds its answer to the page's next save of a plan
+    When I open the address "/plans"
+    And I skip to the content
+    And I press Tab until focus is on the button "Add a plan"
+    And I press Enter
+    Then focus is on the heading "New plan"
+    When I press Tab until focus is on the button "Save the plan"
+    And I press Enter
+    Then focus is on the heading "There are 2 problems with the form"
+    And the field "Name" is marked invalid
+    And the field "Name" shows the error "Enter a name for the plan."
+    And the field "Folders to back up" is marked invalid
+    And the field "Folders to back up" shows the error "Enter at least one folder or file to back up, one a line."
+    And the page shows no toast
+    And the table "Plans" has no row "demo-docs"
+    And the page has no accessibility violations
+    When I press Tab
+    Then focus is on the link "Enter a name for the plan."
+    When I press Enter
+    Then focus is on the textbox "Name"
+    When I type "demo-docs"
+    And I press Shift+Tab until focus is on the link "Enter at least one folder or file to back up, one a line."
+    And I press Enter
+    Then focus is on the textbox "Folders to back up"
+    When I type "{source}"
+    And I press Tab until focus is on the button "Save the plan"
+    And I press Enter
+    Then the button "Save the plan" is busy, a spinner a screen reader skips before its label
+    And the page doesn't show "There are 2 problems with the form"
+    And the field "Name" is not marked invalid
+    And the field "Folders to back up" is not marked invalid
+    When the daemon answers the save it held
+    Then the polite region comes to contain "The plan demo-docs is saved."
+    And the table "Plans" has a row "demo-docs" that shows "demo"
+    And the page asked to save a plan once
+
   Scenario: Changing a plan's schedule by keyboard alone keeps it in the list
     Given a demo plan "demo-home" with a scratch repository
     When I open the address "/plans"
