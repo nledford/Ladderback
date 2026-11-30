@@ -246,6 +246,16 @@
 # `pairing.rs`'s, mutated on the host; the `@ui` scenarios of
 # `features/ui/pairing_dialog.feature` and
 # `features/ui/adding_a_machine.feature` run the glue in Chromium.
+#
+# `crates/web/src/settings/pairing_tokens.rs` is the DOM glue of the Machines
+# tab's unused pairing tokens on a hub (decision 193): it reads the list,
+# waits on one timer for its soonest token to lapse, draws the table and its
+# Revoke buttons, opens the review, sends the revoke and announces it. When
+# the list is read again, the paused copy and the changes the banner counts,
+# which refused revoke drops a row and how long a lapse is waited for are
+# `pairing.rs`'s and `pairing/unused.rs`'s, mutated on the host; the `@ui`
+# scenarios of `features/ui/unused_pairing_tokens.feature` run the glue in
+# Chromium.
 exclude_globs = [
     "crates/app/src/contract/**",
     "crates/l10n/src/browser.rs",
@@ -273,6 +283,7 @@ exclude_globs = [
     "crates/web/src/dashboard_page.rs",
     "crates/web/src/machine_page.rs",
     "crates/web/src/settings/agents.rs",
+    "crates/web/src/settings/pairing_tokens.rs",
 ]
 # Mutants that no test can tell from the real code, or that no host can run:
 exclude_re = [

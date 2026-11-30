@@ -557,8 +557,8 @@ ui-pairing-copy-failed = The browser would not let the page copy it. Select the 
 # The button that cancels the token before any machine uses it.
 ui-pairing-cancel = Cancel this token
 
-# Said beside the dialog's Close button.
-ui-pairing-close-note = Closing this dialog cancels the token if no { -machine } has used it.
+# Said beside the dialog's Close button: closing keeps the token, which the tab lists under "Unused pairing tokens" (decision 193).
+ui-pairing-close-note = Closing this dialog keeps the token until it lapses. To end it sooner, cancel it here, or revoke it under Unused pairing tokens.
 
 # Said in the dialog in place of the token once it is canceled.
 ui-pairing-canceled = The token is canceled. No { -machine } can use it.
@@ -570,10 +570,10 @@ ui-pairing-lapsed = Lapsed at { $when }. Make a new token to pair a { -machine }
 # The button that closes the dialog once its token is canceled or lapsed, back to the form.
 ui-pairing-make-new = Make a new token
 
-# Said on the page once the dialog is closed and the hub canceled the token no machine had used.
+# Said on the page when Cancel this token was pressed, the dialog was closed before the hub answered, and the hub canceled the token.
 ui-pairing-closed-canceled = The unused pairing token was canceled.
 
-# Said on the page once the dialog is closed and the hub refused or didn't answer the cancel of the token no machine had used.
+# Said on the page when Cancel this token was pressed, the dialog was closed before the hub answered, and the hub refused or didn't answer the cancel.
 ui-pairing-closed-not-canceled = The { -hub } couldn't cancel the unused pairing token, so it still works until it lapses.
 
 # Said on the page when the hub refused or didn't answer the cancel of a closed dialog's token after the dialog showed a later one.
@@ -581,6 +581,52 @@ ui-pairing-earlier-not-canceled = The { -hub } couldn't cancel an earlier unused
 
 # Said when the hub didn't answer the page's request about a pairing token or the approval of a waiting machine, or answered with what isn't one.
 ui-pairing-unanswered = The { -hub } didn't answer. Try again.
+
+## Settings' "Machines" tab, only on a hub (decision 193): the unused pairing
+## tokens, each by its token ID, and Revoke, which ends one at once.
+
+# The heading of the table of the unused pairing tokens, which names that table.
+ui-pairing-tokens-heading = Unused pairing tokens
+
+# The column of a token's ID, the one the dialog and the hub's terminal name it by.
+ui-pairing-tokens-id = Token ID
+
+# The column of when a token was made.
+ui-pairing-tokens-made = Made
+
+# The column of when a token lapses.
+ui-pairing-tokens-lapses = Lapses
+
+# The column of a token's Revoke button.
+ui-pairing-tokens-action = Action
+
+# Shown in place of the table while the page reads the unused tokens.
+ui-pairing-tokens-loading = Loading the unused pairing tokens…
+
+# Shown in place of the table when no unused token is waiting.
+ui-pairing-tokens-none = No unused pairing token is waiting for a { -machine }.
+
+# Shown in place of the table when the hub didn't answer the page's request for its unused tokens.
+ui-pairing-tokens-unreachable = The { -hub } didn't answer, so its unused pairing tokens can't be listed. The page asks again in a few seconds.
+
+# The button that opens the review of revoking a token, and the review's button that revokes it.
+# $id (text): the token's ID.
+ui-pairing-token-revoke = Revoke token { $id }
+
+# The title of the review of revoking a token.
+# $id (text): the token's ID.
+ui-pairing-token-revoke-title = Revoke token { $id }?
+
+# What the review of revoking a token says first.
+ui-pairing-token-revoke-body = A { -machine } that pairs with this token from now on is refused. To pair a { -machine } afterward, make a new token.
+
+# Said in the review while the hub revokes the token, which holds the review still.
+# $id (text): the token's ID.
+ui-pairing-token-revoking = Revoking token { $id }…
+
+# Said on the page once a token is revoked.
+# $id (text): the token's ID.
+ui-pairing-token-revoked = Token { $id } is revoked. No { -machine } can pair with it.
 
 ## Settings' "Machines" tab, only on a hub (decision 121): the machines
 ## waiting for approval, approved there after a review and a step-up, and the

@@ -48,7 +48,11 @@ fn a_paused_list_shows_its_copy_and_counts_each_token_that_came_or_went() {
     list.state.set(State::Unreachable);
     assert_eq!(ids(&list.shown().get()), ["A1", "B2"]);
     assert_eq!(list.shown_state().get(), State::Ready);
-    assert_eq!(list.pending(), 3, "A1 went, C3 came, and the hub stopped answering");
+    assert_eq!(
+        list.pending(),
+        3,
+        "A1 went, C3 came, and the hub stopped answering"
+    );
     list.resume();
     assert_eq!(ids(&list.shown().get()), ["B2", "C3"]);
     assert_eq!(list.shown_state().get(), State::Unreachable);
@@ -61,7 +65,11 @@ fn a_tokens_time_left_is_no_change_while_paused() {
     list.pause();
     list.tokens.set(vec![token("A1", 30)]);
     assert_eq!(list.pending(), 0);
-    assert_eq!(list.shown().get()[0].seconds_left, 900, "the copy holds still");
+    assert_eq!(
+        list.shown().get()[0].seconds_left,
+        900,
+        "the copy holds still"
+    );
 }
 
 #[test]
@@ -81,7 +89,10 @@ fn a_revoked_token_leaves_the_list_and_the_copy_at_once() {
     assert_eq!(ids(&list.shown().get()), ["B2"]);
     list.pause();
     list.revoked("B2");
-    assert!(list.shown().get().is_empty(), "the reader's own revoke shows while paused");
+    assert!(
+        list.shown().get().is_empty(),
+        "the reader's own revoke shows while paused"
+    );
     assert_eq!(list.pending(), 0);
     list.resume();
     assert!(list.shown().get().is_empty());

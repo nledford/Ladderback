@@ -36,64 +36,110 @@ pub(crate) struct UnusedTokens {
 
 impl UnusedTokens {
     pub(crate) fn new() -> Self {
-        todo!("an unread list")
+        Self {
+            tokens: RwSignal::new(Vec::new()),
+            state: RwSignal::new(State::Loading),
+            held: RwSignal::new(None),
+            asked: RwSignal::new(0),
+        }
     }
 
     /// Asks for the list to be read again: a token was made or canceled on
     /// the page, the events stream opened, or a machine started waiting,
-    /// which may have used a listed token.
+    /// which may have used a listed token. A list gone with Settings is
+    /// asked nothing.
     pub(crate) fn ask(self) {
-        todo!("ask for a read")
+        let _ = self
+            .asked
+            .try_update(|asked| *asked = asked.wrapping_add(1));
     }
 
     /// How many times the list was asked to be read again, followed: what
     /// the list's reader watches.
     pub(crate) fn asks(self) -> u32 {
-        todo!("the asks")
+        self.asked.get()
     }
 
     /// Holds the list as it is now. A list already paused keeps the copy it
     /// took then.
     pub(crate) fn pause(self) {
-        todo!("pause")
+        if self.held.with_untracked(Option::is_some) {
+            return;
+        }
+        self.held.set(Some(Held {
+            tokens: self.tokens.get_untracked(),
+            state: self.state.get_untracked(),
+        }));
     }
 
     /// Shows the latest list again.
     pub(crate) fn resume(self) {
-        todo!("resume")
+        self.held.set(None);
     }
 
     /// The tokens the page shows.
     pub(crate) fn shown(self) -> Signal<Vec<UnusedPairingTokenDto>> {
-        todo!("the shown tokens")
+        Signal::derive(move || {
+            self.held.with(|held| match held {
+                Some(held) => held.tokens.clone(),
+                None => self.tokens.get(),
+            })
+        })
     }
 
     /// Whether a read has answered, as the page shows it.
     pub(crate) fn shown_state(self) -> Signal<State> {
-        todo!("the shown state")
+        Signal::derive(move || {
+            self.held
+                .with(|held| held.as_ref().map(|held| held.state))
+                .unwrap_or_else(|| self.state.get())
+        })
     }
 
     /// How many changes wait for the resume: each token that came or went,
     /// and one when whether a read has answered changed. A token's time
     /// left, which every read changes, is none. None when not paused.
     pub(crate) fn pending(self) -> usize {
-        todo!("the changes waiting")
+        self.held.with(|held| {
+            held.as_ref().map_or(0, |held| {
+                self.tokens.with(|tokens| {
+                    let went = only_in(&held.tokens, tokens);
+                    let came = only_in(tokens, &held.tokens);
+                    went.saturating_add(came)
+                        .saturating_add(usize::from(self.state.get() != held.state))
+                })
+            })
+        })
     }
 
     /// Drops `token_id` at once, from the copy too: the revoke answers the
     /// reader's own press, so its row leaves before the review closes,
     /// paused or not.
     pub(crate) fn revoked(self, token_id: &str) {
-        let _ = token_id;
-        todo!("drop a revoked token")
+        let keep = |token: &UnusedPairingTokenDto| token.token_id != token_id;
+        let _ = self.tokens.try_update(|tokens| tokens.retain(keep));
+        if self.held.with_untracked(Option::is_some) {
+            self.held.update(|held| {
+                if let Some(held) = held {
+                    held.tokens.retain(keep);
+                }
+            });
+        }
     }
+}
+
+/// How many tokens of `these` `others` doesn't hold, by token ID.
+fn only_in(these: &[UnusedPairingTokenDto], others: &[UnusedPairingTokenDto]) -> usize {
+    these
+        .iter()
+        .filter(|token| !others.iter().any(|other| other.token_id == token.token_id))
+        .count()
 }
 
 /// Whether the hub's refusal `code` of a revoke means the token is gone, so
 /// its row goes too: a machine used it or it lapsed since the list was read.
 pub(crate) fn gone_on_refusal(code: ErrorCode) -> bool {
-    let _ = code;
-    todo!("which refusal drops the row")
+    code == ErrorCode::PairingTokenUnknown
 }
 
 #[cfg(test)]
