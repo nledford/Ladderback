@@ -16,6 +16,7 @@ use futures::future::{BoxFuture, Fuse, FusedFuture};
 use futures::{FutureExt, StreamExt, select_biased};
 
 use crate::announce::{announce_end, announce_start, hook_warning};
+use crate::data_folder::CopyBeforeBackup;
 use crate::full_disk_access::FullDiskAccessCheck;
 use crate::log_write::save_within_bound;
 use crate::ports::{
@@ -56,6 +57,9 @@ pub struct RunOperation {
     hooks: Option<HookPlan>,
     events: Option<Arc<dyn EventBus>>,
     full_disk_access: Option<Arc<FullDiskAccessCheck>>,
+    /// The fresh copy of the database a backup of the data folder takes at
+    /// its start (§16, decision 192).
+    database_copy: Option<Arc<CopyBeforeBackup>>,
     /// The backups the machine runs, which its heartbeat names.
     running: Option<Arc<RunningBackups>>,
 }
@@ -169,6 +173,7 @@ impl RunOperation {
             hooks: None,
             events: None,
             full_disk_access: None,
+            database_copy: None,
             running: None,
         }
     }
@@ -196,6 +201,16 @@ impl RunOperation {
     pub fn with_full_disk_access(mut self, check: Arc<FullDiskAccessCheck>) -> Self {
         self.full_disk_access = Some(check);
         self
+    }
+
+    /// Takes a fresh copy of the database through `copy` at the start of
+    /// each backup whose sources walk the data folder, just before its
+    /// engine is asked, so its snapshot holds the database as it stood then
+    /// (§16, decision 192). A copy that can't be taken is a warning on the
+    /// operation, and the backup goes on with the last daily copy.
+    pub fn with_database_copy(self, copy: Arc<CopyBeforeBackup>) -> Self {
+        let _ = (self.database_copy, copy);
+        todo!()
     }
 
     /// Names each backup among `running` from before its engine is asked

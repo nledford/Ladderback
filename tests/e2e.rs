@@ -59,6 +59,8 @@ mod cli_output_steps;
 mod core_dumps_steps;
 #[path = "steps/daemon_log.rs"]
 mod daemon_log_steps;
+#[path = "steps/data_folder_backup.rs"]
+mod data_folder_backup_steps;
 #[path = "steps/download.rs"]
 mod download_steps;
 #[path = "steps/forget.rs"]
