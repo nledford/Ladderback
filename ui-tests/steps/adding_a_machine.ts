@@ -101,15 +101,13 @@ Given("the browser reaches the hub at {string}", function (this: BrowserWorld, a
   });
 });
 
-// The panel is the element its tab's `aria-controls` names, the relation a
-// screen reader follows from the tab to it; its first button is the first a
-// keyboard reaches in it.
+// The panel is found by its role and the name its tab gives it
+// (`aria-labelledby`); its first button is the first a keyboard reaches in it.
 Then("the first button of the tab panel {string} is {string}", async function (this: BrowserWorld, tab: string, name: string) {
-  const id = await journey(this.page)
-    .byRole("tab", { name: namePattern(tab) })
-    .getAttribute("aria-controls");
-  assert.ok(id, `the tab "${tab}" names no panel it controls`);
-  const first = this.page.locator(`[id="${id}"]`).getByRole("button").first();
+  const first = journey(this.page)
+    .byRole("tabpanel", { name: namePattern(tab) })
+    .getByRole("button")
+    .first();
   await first.waitFor({ state: "visible", timeout: patienceMs() });
   await expect(first).toHaveAccessibleName(namePattern(name));
 });
