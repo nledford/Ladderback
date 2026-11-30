@@ -2,19 +2,24 @@
 //! reading. For each plan, its last operation, its last successful backup
 //! and how long ago, and whether it is overdue for its schedule; for the
 //! agent, the operations queued or running and the repositories that couldn't
-//! be read at their last attempt. Plans and repositories are named by their
+//! be read at their last attempt; and for each repository maintained here,
+//! its last check and its scheduled runs skipped three times in a row
+//! (decision 184, points 6 and 7). Plans and repositories are named by their
 //! IDs and aliases, never by anything a secret could be in (I4).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use domain::execution::skipped::{
+    SKIPS_FOR_ATTENTION, ScheduledRun, SkippedInARow, skipped_in_a_row,
+};
 use domain::execution::{OperationKind, OperationStatus, RepositoryReading};
-use domain::planning::{AgentConfig, Plan};
+use domain::planning::{AgentConfig, DataRead, Maintenance, Plan, ScheduledMaintenance};
 use domain::{OperationId, PlanId, RepositoryAlias, SignedDuration, TimeZone, Timestamp};
 
 use crate::ports::{
-    Clock, ConfigError, ConfigStore, HistoryPage, HistoryQuery, MAX_PAGE_SIZE, OperationRecord,
-    OperationStore, PageSize, StoreError,
+    Clock, ConfigError, ConfigStore, EngineResult, HistoryPage, HistoryQuery, MAX_PAGE_SIZE,
+    OperationRecord, OperationStore, PageSize, RunsOf, ScheduleStore, StoreError,
 };
 
 /// How many operations the summary reads from the log at a time: the
@@ -23,10 +28,16 @@ use crate::ports::{
 /// looked for further back, a page at a time, until they are found.
 pub const PAGE: usize = MAX_PAGE_SIZE;
 
+/// How many of a repository's newest checks are read first for its last
+/// check: a few, as it is most often the newest, before a page at a time.
+const FIRST_CHECKS: usize = 4;
+
 /// Reads the status summary.
 pub struct ReadStatus {
     config: Arc<dyn ConfigStore>,
     operations: Arc<dyn OperationStore>,
+    /// Where the skipped scheduled runs are kept (decision 184, point 6).
+    schedules: Arc<dyn ScheduleStore>,
     clock: Arc<dyn Clock>,
     /// The machine's time zone, which a cron schedule that names none is
     /// read in.
@@ -44,6 +55,33 @@ pub struct Status {
     /// The repositories whose last operation that tells of reading them
     /// couldn't, in the order of their aliases, each with that operation.
     pub unreadable: Vec<UnreadableRepository>,
+    /// Each repository whose entry asks this agent to maintain it, in the
+    /// order of their aliases (decision 184, points 6 and 7).
+    pub maintained: Vec<MaintainedRepository>,
+}
+
+/// A repository maintained here as the summary shows it: its last check
+/// that ran to the end, however far back the log holds it, and each kind
+/// of its scheduled runs that was skipped three times in a row since a run
+/// of that kind, the check before the prune. A kind with no schedule here
+/// needs no attention, whatever its skips kept from before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MaintainedRepository {
+    pub repository: RepositoryAlias,
+    pub last_check: Option<LastCheck>,
+    pub skipped_in_a_row: Vec<SkippedInARow>,
+}
+
+/// A repository's last check that ran to the end: when it finished, what it
+/// read, as it was asked to (a share is the share asked for, not what was
+/// read; decision 184, known limits), and the errors and warnings it found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LastCheck {
+    pub operation: OperationId,
+    pub finished_at: Timestamp,
+    pub read: DataRead,
+    pub errors: u64,
+    pub warnings: u64,
 }
 
 /// One plan as the summary shows it.
@@ -90,12 +128,14 @@ impl ReadStatus {
     pub fn new(
         config: Arc<dyn ConfigStore>,
         operations: Arc<dyn OperationStore>,
+        schedules: Arc<dyn ScheduleStore>,
         clock: Arc<dyn Clock>,
         zone: TimeZone,
     ) -> Self {
         Self {
             config,
             operations,
+            schedules,
             clock,
             zone,
         }
@@ -121,6 +161,7 @@ impl ReadStatus {
             })
             .cloned()
             .collect();
+        let maintained = self.maintained(&config).await?;
         let unreadable = self.unreadable(&config, newest).await?;
         let mut plans = Vec::with_capacity(config.plans().len());
         for plan in config.plans() {
@@ -130,6 +171,7 @@ impl ReadStatus {
             plans,
             queue,
             unreadable,
+            maintained,
         })
     }
 
@@ -140,14 +182,118 @@ impl ReadStatus {
         plan: Option<&PlanId>,
         after: Option<OperationId>,
     ) -> Result<HistoryPage, StatusError> {
+        self.list(HistoryQuery {
+            plan: plan.cloned(),
+            runs: None,
+            after,
+            limit: PageSize::new(PAGE),
+        })
+        .await
+    }
+
+    async fn list(&self, query: HistoryQuery) -> Result<HistoryPage, StatusError> {
         self.operations
-            .list(&HistoryQuery {
-                plan: plan.cloned(),
-                after,
-                limit: PageSize::new(PAGE),
-            })
+            .list(&query)
             .await
             .map_err(StatusError::Store)
+    }
+
+    /// Each repository maintained here, in alias order, with its last check
+    /// and its kinds of scheduled runs skipped three times in a row. Each is
+    /// read from the repository's own runs of one kind, so a repository
+    /// never checked here costs one small read, however long the log.
+    async fn maintained(
+        &self,
+        config: &AgentConfig,
+    ) -> Result<Vec<MaintainedRepository>, StatusError> {
+        let mut maintained = Vec::new();
+        for (alias, entry) in config.repositories() {
+            if entry.maintenance != Maintenance::Local {
+                continue;
+            }
+            let checks = self.checks(alias).await?;
+            let mut in_a_row = Vec::new();
+            for kind in [ScheduledMaintenance::Check, ScheduledMaintenance::Prune] {
+                if entry.schedules.schedule(kind).is_none() {
+                    continue;
+                }
+                let run = ScheduledRun::Maintenance {
+                    repository: alias.clone(),
+                    kind,
+                };
+                let skips = self
+                    .schedules
+                    .skipped_runs(&run)
+                    .await
+                    .map_err(StatusError::Store)?;
+                if skips.len() < SKIPS_FOR_ATTENTION {
+                    continue;
+                }
+                let last_run = match kind {
+                    ScheduledMaintenance::Check => checks.newest,
+                    ScheduledMaintenance::Prune => self.newest_prune(alias).await?,
+                };
+                in_a_row.extend(skipped_in_a_row(&skips, last_run));
+            }
+            maintained.push(MaintainedRepository {
+                repository: alias.clone(),
+                last_check: checks.last,
+                skipped_in_a_row: in_a_row,
+            });
+        }
+        Ok(maintained)
+    }
+
+    /// `repository`'s last check that ran to its end, however far back the
+    /// log holds it, and when its newest check, whatever its end, was
+    /// queued. Only its checks are read: first its newest
+    /// [`FIRST_CHECKS`], as the last check is most often among them, then
+    /// a page at a time.
+    async fn checks(&self, repository: &RepositoryAlias) -> Result<Checks, StatusError> {
+        let mut checks = Checks::default();
+        let mut after = None;
+        loop {
+            let rows = if after.is_none() { FIRST_CHECKS } else { PAGE };
+            let page = self
+                .list(HistoryQuery {
+                    plan: None,
+                    runs: Some(RunsOf {
+                        repository: repository.clone(),
+                        kind: OperationKind::Check,
+                    }),
+                    after,
+                    limit: PageSize::new(rows),
+                })
+                .await?;
+            if after.is_none() {
+                checks.newest = page.operations.first().map(|record| record.queued_at);
+            }
+            checks.last = page.operations.iter().find_map(ran_to_its_end);
+            match page.next {
+                Some(next) if checks.last.is_none() => after = Some(next),
+                _ => return Ok(checks),
+            }
+        }
+    }
+
+    /// When `repository`'s newest prune, whatever its end, was queued: what
+    /// its skipped scheduled prunes are counted from.
+    async fn newest_prune(
+        &self,
+        repository: &RepositoryAlias,
+    ) -> Result<Option<Timestamp>, StatusError> {
+        let page = self
+            .list(HistoryQuery {
+                plan: None,
+                runs: Some(RunsOf {
+                    repository: repository.clone(),
+                    kind: OperationKind::Prune,
+                }),
+                after: None,
+                limit: PageSize::new(1),
+            })
+            .await?;
+        Ok(page.operations.first().map(|record| record.queued_at))
     }
 
     async fn standing(&self, plan: &Plan, now: Timestamp) -> Result<PlanStanding, StatusError> {
@@ -273,4 +419,29 @@ impl<'a> Told<'a> {
             })
             .collect()
     }
+}
+
+/// A repository's checks as the summary reads them: its last check that ran
+/// to its end, and when its newest check, whatever its end, was queued.
+#[derive(Default)]
+struct Checks {
+    last: Option<LastCheck>,
+    newest: Option<Timestamp>,
+}
+
+/// The check `record` is, when it ran to its end: what it read and found,
+/// as its summary keeps them.
+fn ran_to_its_end(record: &OperationRecord) -> Option<LastCheck> {
+    // Only a check that succeeded has a summary: one that failed or was
+    // canceled read nothing it could vouch for.
+    let Some(EngineResult::Check(summary)) = &record.result else {
+        return None;
+    };
+    Some(LastCheck {
+        operation: record.id,
+        finished_at: record.finished_at.unwrap_or(record.queued_at),
+        read: summary.read,
+        errors: summary.errors,
+        warnings: summary.warnings,
+    })
 }

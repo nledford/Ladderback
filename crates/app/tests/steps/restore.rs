@@ -370,6 +370,7 @@ impl RestoreWorld {
         self.log
             .list(&HistoryQuery {
                 plan: None,
+                runs: None,
                 after: None,
                 limit: PageSize::DEFAULT,
             })

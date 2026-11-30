@@ -7,8 +7,8 @@ Feature: A scheduled prune waits for backups, and is skipped when its next one c
   maintenance queue, so nothing is in the operation log while it waits,
   and it looks again every 30 seconds without opening the repository
   again. One its next occurrence finds still waiting is skipped, and the
-  skip is recorded with why; operations stay what ran (decision 184,
-  points 5 and 6; #974).
+  skip is recorded with why, unless the run is no longer scheduled here by
+  then; operations stay what ran (decision 184, points 5 and 6; #974).
 
   Scenario: A scheduled prune the hub holds waits, then runs once the other machine's backup ends
     Given the repository "nas" is maintained here, pruned on its schedule
@@ -33,6 +33,17 @@ Feature: A scheduled prune waits for backups, and is skipped when its next one c
     And its skip is recorded, due when it came due, skipped 1 day later, because "held-by-backups"
     And the operation log holds no run of the repository "nas"
     And the repository "nas" was opened once
+
+  Scenario: A waiting prune whose schedule is removed records no skip
+    Given the repository "nas" is maintained here, pruned on its schedule
+    And this machine is paired with a hub and holds the lease on the repository "nas"
+    And the hub holds prunes of the repository "nas", as another machine backs up to it
+    When the scheduled prune of the repository "nas" comes due, its next one due in 1 day
+    And 10 minutes pass on this machine's clock
+    And the prune schedule of the repository "nas" is removed while its run waits
+    And 1 day passes on this machine's clock
+    Then the scheduled prune of the repository "nas" was skipped
+    And no skipped run of the repository "nas" is recorded
 
   Scenario: This machine's own backup to the repository holds its scheduled prune
     Given the repository "nas" is maintained here, pruned on its schedule

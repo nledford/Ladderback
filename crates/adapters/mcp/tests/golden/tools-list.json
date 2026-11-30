@@ -6,7 +6,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Ladderback's state: each plan with its last operation, last successful backup and how long ago, whether it is overdue and its next run; the operations queued or running; the repositories that couldn't be read at their last attempt; the Full Disk Access state; this program's build and, in connect mode, the daemon's build, sign-in state and exposure.",
+    "description": "Ladderback's state: each plan with its last operation, last successful backup and how long ago, whether it is overdue and its next run; the operations queued or running; the repositories that couldn't be read at their last attempt; the repositories this machine maintains, each with its last check and the kinds of its scheduled runs skipped at least three times in a row; the Full Disk Access state; this program's build and, in connect mode, the daemon's build, sign-in state and exposure.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {},
@@ -125,6 +125,37 @@
         "IanaZone": {
           "type": "string"
         },
+        "LastCheckDto": {
+          "properties": {
+            "errors": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "finished-at": {
+              "type": "string"
+            },
+            "operation": {
+              "type": "string"
+            },
+            "read": {
+              "type": "string"
+            },
+            "warnings": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "operation",
+            "finished-at",
+            "read",
+            "errors",
+            "warnings"
+          ],
+          "type": "object"
+        },
         "LastSuccessDto": {
           "properties": {
             "ago-seconds": {
@@ -171,6 +202,33 @@
             "position",
             "address",
             "outcome"
+          ],
+          "type": "object"
+        },
+        "MaintainedRepositoryDto": {
+          "properties": {
+            "last-check": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LastCheckDto"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "repository": {
+              "type": "string"
+            },
+            "skipped-in-a-row": {
+              "items": {
+                "$ref": "#/$defs/SkippedInARowDto"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "repository"
           ],
           "type": "object"
         },
@@ -655,6 +713,40 @@
             }
           ]
         },
+        "ScheduledMaintenanceDto": {
+          "enum": [
+            "check",
+            "prune"
+          ],
+          "type": "string"
+        },
+        "SkipReasonDto": {
+          "enum": [
+            "held-by-backups",
+            "run-going",
+            "on-battery"
+          ],
+          "type": "string"
+        },
+        "SkippedInARowDto": {
+          "properties": {
+            "kind": {
+              "$ref": "#/$defs/ScheduledMaintenanceDto"
+            },
+            "reason": {
+              "$ref": "#/$defs/SkipReasonDto"
+            },
+            "skipped-at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "reason",
+            "skipped-at"
+          ],
+          "type": "object"
+        },
         "UnreadableRepositoryDto": {
           "properties": {
             "operation": {
@@ -709,6 +801,13 @@
         "full-disk-access": {
           "$ref": "#/$defs/FullDiskAccessStateDto"
         },
+        "maintained": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/MaintainedRepositoryDto"
+          },
+          "type": "array"
+        },
         "plans": {
           "items": {
             "$ref": "#/$defs/PlanStatusDto"
@@ -734,7 +833,8 @@
         "plans",
         "running",
         "unreadable-repositories",
-        "full-disk-access"
+        "full-disk-access",
+        "maintained"
       ],
       "type": "object"
     },

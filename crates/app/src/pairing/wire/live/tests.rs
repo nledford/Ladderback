@@ -1,10 +1,13 @@
-use api::sync::{AgentFrame, MAX_FRAME_BYTES};
+use api::sync::{AgentFrame, MAX_FRAME_BYTES, PlanPayload};
+use domain::RepositoryAlias;
 use domain::Uuid;
+use domain::execution::skipped::SkipReason;
 use domain::fleet::{
-    AgentEnvelope, HubEnvelope, MAX_PLANS_REPORTED, SIGNATURE_BYTES, Signature, heartbeat_ack_kind,
-    heartbeat_kind, plans_kind,
+    AgentEnvelope, HubEnvelope, MAX_PLANS_REPORTED, MAX_SKIPS_REPORTED, ReportedSkips,
+    SIGNATURE_BYTES, Signature, heartbeat_ack_kind, heartbeat_kind, plans_kind,
 };
 use domain::maintenance::MAX_RUNNING_BACKUPS;
+use domain::planning::ScheduledMaintenance;
 
 use super::*;
 use crate::pairing::wire::{agent_envelope_frame, hub_envelope_frame};
@@ -222,6 +225,141 @@ fn a_snapshot_with_too_many_plans_or_a_field_that_isnt_one_is_refused() {
         r#"{"plans":[{"plan":"home","ok":253402300800}],"left_out":0}"#.to_owned(),
         r#"{"plans":[{"plan":"home","last":{"at":253402300800,"outcome":"failed"}}],"left_out":0}"#
             .to_owned(),
+    ];
+    for text in refused {
+        assert_eq!(read_plans(text.as_bytes()), Err(WireRefused), "{text}");
+    }
+}
+
+fn skips(alias: &str, kind: ScheduledMaintenance, reason: SkipReason, at: u64) -> ReportedSkips {
+    ReportedSkips {
+        repository: RepositoryAlias::parse(alias).unwrap(),
+        kind,
+        reason,
+        skipped_at: EpochSeconds::from_seconds(at),
+    }
+}
+
+/// A report telling its repositories' runs skipped in a row (decision 184,
+/// point 6): each by its alias, its kind and reason by their codes, and
+/// when the newest was skipped.
+fn report_with_skips() -> PlansReport {
+    report().with_skipped(vec![
+        skips(
+            "nas",
+            ScheduledMaintenance::Check,
+            SkipReason::OnBattery,
+            1_799_000_000,
+        ),
+        skips(
+            "nas",
+            ScheduledMaintenance::Prune,
+            SkipReason::HeldByBackups,
+            1_799_100_000,
+        ),
+        skips(
+            "usb",
+            ScheduledMaintenance::Prune,
+            SkipReason::RunGoing,
+            1_799_200_000,
+        ),
+    ])
+}
+
+#[test]
+fn a_snapshot_with_skips_in_a_row_reads_back_as_it_was_written() {
+    let bytes = plans_payload(&report_with_skips());
+    assert_eq!(
+        String::from_utf8(bytes.clone()).unwrap(),
+        concat!(
+            r#"{"plans":[{"plan":"home","last":{"at":1800000000,"outcome":"running"},"#,
+            r#""ok":1799990000,"next":1800003600},{"plan":"photos"}],"left_out":3,"#,
+            r#""skipped":[{"repo":"nas","kind":"check","reason":"on-battery","at":1799000000},"#,
+            r#"{"repo":"nas","kind":"prune","reason":"held-by-backups","at":1799100000},"#,
+            r#"{"repo":"usb","kind":"prune","reason":"run-going","at":1799200000}]}"#
+        )
+    );
+    assert_eq!(read_plans(&bytes), Ok(report_with_skips()));
+}
+
+/// The plans snapshot as a hub before decision 184's slice 3 reads it: no
+/// `skipped`, and no refusal of a field it doesn't know.
+#[derive(serde::Deserialize)]
+struct BeforeSkips {
+    plans: Vec<PlanPayload>,
+    left_out: u64,
+}
+
+/// A snapshot telling no skips is written as a release before them wrote
+/// it, and one telling some reads, past them, on a hub before them.
+#[test]
+fn skips_in_a_row_leave_a_snapshot_as_an_older_hub_reads_it() {
+    let bytes = plans_payload(&report_with_skips());
+    let before: BeforeSkips = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(before.plans.len(), 2);
+    assert_eq!(before.left_out, 3);
+
+    let none = String::from_utf8(plans_payload(&report().with_skipped(Vec::new()))).unwrap();
+    assert!(!none.contains("skipped"), "{none}");
+}
+
+/// The largest skips the cap allows: each alias at its longest, the longest
+/// reason and the latest time.
+fn largest_skips() -> Vec<ReportedSkips> {
+    (0..MAX_SKIPS_REPORTED)
+        .map(|n| {
+            skips(
+                &format!("{}{n:02}", "r".repeat(62)),
+                ScheduledMaintenance::Prune,
+                SkipReason::HeldByBackups,
+                latest(),
+            )
+        })
+        .collect()
+}
+
+/// The skips go whole in the frame the sync sends, at their largest
+/// beside the largest plans, which are left out from the last until the
+/// frame fits, and counted (#1698); alone, they leave room to spare.
+#[test]
+fn the_largest_skips_go_whole_in_one_frame_and_plans_make_room() {
+    let crowded = largest_plans().with_skipped(largest_skips());
+    let sent = plans_in_one_frame(crowded.clone());
+    assert_eq!(sent.skipped(), largest_skips().as_slice());
+    assert!(frame_bytes(&sent) <= MAX_FRAME_BYTES);
+    let kept = sent.plans().len();
+    assert!(kept < MAX_PLANS_REPORTED, "{kept} plans kept");
+    assert_eq!(
+        sent,
+        first(&largest_plans(), kept).with_skipped(largest_skips())
+    );
+    let alone = first(&largest_plans(), 0).with_skipped(largest_skips());
+    assert!(
+        frame_bytes(&alone) <= MAX_FRAME_BYTES / 2,
+        "{} bytes",
+        frame_bytes(&alone)
+    );
+    assert_eq!(read_plans(&plans_payload(&sent)), Ok(sent));
+}
+
+#[test]
+fn a_snapshot_with_too_many_skips_or_one_that_isnt_one_is_refused() {
+    let one = |skip: &str| format!(r#"{{"plans":[],"left_out":0,"skipped":[{skip}]}}"#);
+    let too_many = (0..=MAX_SKIPS_REPORTED)
+        .map(|n| format!(r#"{{"repo":"r{n}","kind":"prune","reason":"run-going","at":1}}"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let refused = [
+        one(&too_many),
+        one(r#"{"repo":"Not A Slug","kind":"prune","reason":"run-going","at":1}"#),
+        one(r#"{"repo":"","kind":"prune","reason":"run-going","at":1}"#),
+        one(r#"{"repo":"nas","kind":"forget","reason":"run-going","at":1}"#),
+        one(r#"{"repo":"nas","kind":"prune","reason":"tired","at":1}"#),
+        one(r#"{"repo":"nas","kind":"prune","reason":"run-going","at":253402300800}"#),
+        one(r#"{"repo":"nas","kind":"prune","reason":"run-going","at":9223372036854775808}"#),
+        one(r#"{"repo":"nas","kind":"prune","reason":"run-going"}"#),
+        one(r#"{"repo":"nas","reason":"run-going","at":1}"#),
+        r#"{"plans":[],"left_out":0,"skipped":{}}"#.to_owned(),
     ];
     for text in refused {
         assert_eq!(read_plans(text.as_bytes()), Err(WireRefused), "{text}");

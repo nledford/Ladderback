@@ -344,6 +344,37 @@ Feature: Maintenance of a repository on the Snapshots page
     And the main content names the pack no index lists in the engine's words, marked as English
     And the main content shows a line containing "the next prune tidies"
 
+  Scenario: A repository's last check is shown, and shown anew once a check ends, by keyboard alone
+    Given a demo plan "home" with a tiny scratch repository
+    And the plan "home" has been backed up 1 times
+    When I open the address "/snapshots"
+    And I skip to the content
+    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Enter
+    Then the main content shows the line "No check of this repository has run to its end on this machine yet."
+    When I press Tab until focus is on the button "Check the repository"
+    And I press Enter
+    Then the dialog "Check demo" opens with focus inside it
+    When I press Tab until focus is on the button "Start check"
+    And I press Enter
+    Then the dialog "Check demo" is closed
+    And the polite region comes to contain "Check finished. It found nothing wrong."
+    And the main content shows a line containing "It read the structure of the repository only."
+    And the main content shows the line "It found nothing wrong."
+    And the main content shows no line "No check of this repository has run to its end on this machine yet."
+
+  Scenario: A repository whose scheduled prunes were skipped three times in a row needs attention, said in a warning alert
+    Given a demo plan "home" with a tiny scratch repository
+    And the plan "home" has been backed up 1 times
+    And the daemon says the scheduled prunes of "demo" were skipped three times in a row, the last because "held-by-backups"
+    When I open the address "/snapshots"
+    And I skip to the content
+    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Enter
+    Then the page shows a warning alert containing "Needs attention: this repository's scheduled prune was skipped at least three times in a row, the last time on Nov 28, 2026"
+    And the page shows a warning alert containing "Backups to it were still running when the next one came due."
+    And the page has no accessibility violations
+
   Scenario: A forget whose plan would keep nothing is refused when it is reviewed, in an error alert said assertively
     Given a demo plan "home" with a tiny scratch repository
     And the plan "home" has been backed up 1 times

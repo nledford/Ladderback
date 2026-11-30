@@ -819,3 +819,34 @@ Given(
     saysPaused(this, alias, since, true);
   },
 );
+
+// The daemon says a repository's scheduled runs of one kind were skipped
+// three times in a row (decision 184, point 6). Skipping three runs would
+// take three of their occurrences, so the status summary says it in the
+// daemon's stead, as the daemon writes it, the last skipped on
+// 2026-11-28 at noon UTC; the use case's scenarios try the rule itself
+// (features/maintenance/last_check.feature).
+Given(
+  "the daemon says the scheduled {word} of {string} were skipped three times in a row, the last because {string}",
+  function (this: BrowserWorld, kinds: string, alias: string, reason: string) {
+    const kind = kinds.replace(/s$/, "");
+    this.contextRoutes.push(async (context) => {
+      await context.route(
+        (url) => url.pathname === "/api/v1/status",
+        async (route) => {
+          if (route.request().method() !== "GET") return route.continue();
+          const response = await route.fetch();
+          const body = (await response.json()) as {
+            maintained?: { repository: string; "skipped-in-a-row"?: unknown[] }[];
+          };
+          for (const row of body.maintained ?? []) {
+            if (row.repository === alias) {
+              row["skipped-in-a-row"] = [{ kind, reason, "skipped-at": "2026-11-28T12:00:00Z" }];
+            }
+          }
+          await route.fulfill({ response, json: body });
+        },
+      );
+    });
+  },
+);

@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use domain::execution::{
     FailureReason, Operation, OperationKind, OperationStatus, Target, Trigger, Warning, WarningKind,
@@ -16,7 +17,10 @@ use domain::{OperationId, PlanId, RepositoryAlias, SignedDuration, TimeZone, Tim
 
 use super::{ReadStatus, Status};
 use crate::fakes::{FakeClock, InMemoryConfigStore, InMemoryOperationStore};
-use crate::ports::{ConfigStore, OperationStore};
+use crate::ports::{
+    ConfigStore, HistoryPage, HistoryQuery, OperationDetail, OperationStore, Owing, Recovered,
+    Start, StoreError,
+};
 
 fn now() -> Timestamp {
     Timestamp::from_second(1_800_000_000).unwrap_or_else(|e| panic!("a time: {e:?}"))
@@ -160,6 +164,7 @@ impl Log {
         ReadStatus::new(
             Arc::new(store),
             Arc::clone(&self.store) as Arc<dyn OperationStore>,
+            Arc::new(crate::fakes::InMemoryScheduleStore::new()),
             Arc::new(FakeClock::new(now())),
             TimeZone::UTC,
         )
@@ -348,4 +353,229 @@ async fn every_configured_repository_told_of_completes_the_reading() {
     assert!(!told.complete(), "office not told of yet");
     told.take(std::slice::from_ref(&office));
     assert!(told.complete());
+}
+
+/// A check of "nas" that ran to its end, reading `read`, kept in the log.
+async fn checked(log: &mut Log, read: &str) {
+    let mut check = log.started(OperationKind::Check, None, Some("nas"));
+    let at = check.queued_at();
+    check
+        .succeed(at)
+        .unwrap_or_else(|e| panic!("a running check succeeds: {e:?}"));
+    let summary = crate::ports::CheckSummary {
+        repository: domain::RepositoryId::parse(&"a".repeat(64))
+            .unwrap_or_else(|e| panic!("a repository ID: {e:?}")),
+        errors: 0,
+        warnings: 0,
+        read: read.parse().unwrap_or_else(|e| panic!("a read: {e:?}")),
+    };
+    log.store
+        .save(&check, Some(&crate::ports::EngineResult::Check(summary)))
+        .await
+        .unwrap_or_else(|e| panic!("the log keeps it: {e:?}"));
+}
+
+/// The repository "nas" alone, maintained here, and the plan "home" on it.
+fn maintained_here() -> AgentConfig {
+    let base = config();
+    let mut nas = repository("nas");
+    nas.maintenance = Maintenance::Local;
+    AgentConfig::new(
+        AgentSettings::default(),
+        Hooks::default(),
+        BTreeMap::from([(alias("nas"), nas)]),
+        base.plans().to_vec(),
+    )
+    .unwrap_or_else(|e| panic!("a valid configuration: {e:?}"))
+}
+
+#[tokio::test]
+async fn the_newest_check_that_ran_to_its_end_is_the_last_check() {
+    let mut log = Log::default();
+    checked(&mut log, "all").await;
+    checked(&mut log, "5%").await;
+    log.failed(None, Some("nas"), FailureReason::RepositoryNotFound)
+        .await;
+    let status = log.read(&maintained_here()).await;
+    assert_eq!(
+        status.maintained[0]
+            .last_check
+            .as_ref()
+            .map(|check| String::from(check.read)),
+        Some("5%".to_owned())
+    );
+}
+
+/// A check that ran to its end before more than a page of checks that
+/// failed is still the last check: the repository's checks are read back a
+/// page at a time until one is found.
+#[tokio::test]
+async fn the_last_check_is_found_behind_more_than_a_page_of_failed_checks() {
+    let mut log = Log::default();
+    checked(&mut log, "all").await;
+    for _ in 0..MORE_THAN_A_PAGE {
+        log.failed(None, Some("nas"), FailureReason::RepositoryNotFound)
+            .await;
+    }
+    let status = log.read(&maintained_here()).await;
+    assert_eq!(
+        status.maintained[0]
+            .last_check
+            .as_ref()
+            .map(|check| String::from(check.read)),
+        Some("all".to_owned())
+    );
+}
+
+/// The newest check that ran to its end is the last check however many
+/// older ones follow it: no older page is read over it.
+#[tokio::test]
+async fn an_older_page_of_checks_does_not_replace_the_last_check() {
+    let mut log = Log::default();
+    for _ in 0..MORE_THAN_A_PAGE {
+        checked(&mut log, "all").await;
+    }
+    checked(&mut log, "5%").await;
+    let status = log.read(&maintained_here()).await;
+    assert_eq!(
+        status.maintained[0]
+            .last_check
+            .as_ref()
+            .map(|check| String::from(check.read)),
+        Some("5%".to_owned())
+    );
+}
+
+/// The operation log, counting the pages of history read from it.
+struct Counted {
+    log: Arc<InMemoryOperationStore>,
+    pages: AtomicUsize,
+    /// How many rows each page of checks asked for, in turn.
+    check_rows: std::sync::Mutex<Vec<usize>>,
+}
+
+impl Counted {
+    fn new(log: &Log) -> Arc<Self> {
+        Arc::new(Self {
+            log: Arc::clone(&log.store),
+            pages: AtomicUsize::new(0),
+            check_rows: std::sync::Mutex::new(Vec::new()),
+        })
+    }
+
+    async fn read(counted: &Arc<Self>, config: &AgentConfig) -> Status {
+        let store = InMemoryConfigStore::new();
+        store
+            .save(config)
+            .await
+            .unwrap_or_else(|e| panic!("the configuration is kept: {e:?}"));
+        ReadStatus::new(
+            Arc::new(store),
+            Arc::clone(counted) as Arc<dyn OperationStore>,
+            Arc::new(crate::fakes::InMemoryScheduleStore::new()),
+            Arc::new(FakeClock::new(now())),
+            TimeZone::UTC,
+        )
+        .read()
+        .await
+        .unwrap_or_else(|e| panic!("the summary is read: {e:?}"))
+    }
+
+    fn check_rows(&self) -> Vec<usize> {
+        self.check_rows
+            .lock()
+            .unwrap_or_else(|e| panic!("the rows asked for: {e:?}"))
+            .clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl OperationStore for Counted {
+    async fn save(
+        &self,
+        operation: &Operation,
+        result: Option<&crate::ports::EngineResult>,
+    ) -> Result<(), StoreError> {
+        self.log.save(operation, result).await
+    }
+
+    async fn try_start(&self, operation: &Operation) -> Result<Start, StoreError> {
+        self.log.try_start(operation).await
+    }
+
+    async fn running_maintenance(
+        &self,
+        repository: Option<&domain::RepositoryId>,
+    ) -> Result<Option<OperationId>, StoreError> {
+        self.log.running_maintenance(repository).await
+    }
+
+    async fn get(&self, id: OperationId) -> Result<Option<OperationDetail>, StoreError> {
+        self.log.get(id).await
+    }
+
+    async fn list(&self, query: &HistoryQuery) -> Result<HistoryPage, StoreError> {
+        self.pages.fetch_add(1, Ordering::SeqCst);
+        if query
+            .runs
+            .as_ref()
+            .is_some_and(|runs| runs.kind == OperationKind::Check)
+        {
+            self.check_rows
+                .lock()
+                .unwrap_or_else(|e| panic!("the rows asked for: {e:?}"))
+                .push(query.limit.get());
+        }
+        self.log.list(query).await
+    }
+
+    async fn ever_succeeded(&self, plan: &PlanId) -> Result<bool, StoreError> {
+        self.log.ever_succeeded(plan).await
+    }
+
+    async fn recover(
+        &self,
+        reason: &FailureReason,
+        owing: &Owing<'_>,
+    ) -> Result<Recovered, StoreError> {
+        self.log.recover(reason, owing).await
+    }
+}
+
+/// A repository maintained here and never checked costs the summary the
+/// same reads however long the log: its last check is looked for among its
+/// own checks, not through every operation (decision 184, point 7).
+#[tokio::test]
+async fn a_repository_never_checked_costs_the_same_reads_however_long_the_log() {
+    let mut read = Vec::new();
+    for backups in [MORE_THAN_A_PAGE, 4 * MORE_THAN_A_PAGE] {
+        let mut log = Log::default();
+        for _ in 0..backups {
+            log.succeeded(OperationKind::Backup, Some("home"), Some("nas"))
+                .await;
+        }
+        let counted = Counted::new(&log);
+        let status = Counted::read(&counted, &maintained_here()).await;
+        assert_eq!(status.maintained[0].last_check, None);
+        read.push(counted.pages.load(Ordering::SeqCst));
+    }
+    assert_eq!(read[0], read[1], "pages read: {read:?}");
+}
+
+/// A repository whose newest check ran to its end costs one small read of
+/// its checks, not a page of them.
+#[tokio::test]
+async fn a_last_check_that_is_the_newest_check_costs_a_few_rows() {
+    let mut log = Log::default();
+    for _ in 0..MORE_THAN_A_PAGE {
+        checked(&mut log, "all").await;
+    }
+    let counted = Counted::new(&log);
+    let status = Counted::read(&counted, &maintained_here()).await;
+    assert!(status.maintained[0].last_check.is_some());
+    let rows = counted.check_rows();
+    assert!(
+        rows.len() == 1 && rows[0] <= 4,
+        "the rows asked for: {rows:?}"
+    );
 }
