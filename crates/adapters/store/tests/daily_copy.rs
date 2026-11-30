@@ -291,3 +291,51 @@ async fn copies_asked_for_at_once_are_each_taken_whole() {
     assert!(!work(&scratch).exists(), "no work file is left");
     store.close().await;
 }
+
+/// A copy whose caller stops waiting, as a canceled backup's does (decision
+/// 192), runs to its end all the same, and the copy asked for after it waits
+/// for it: the two never share the work file, so the next is taken whole.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_copy_asked_for_after_one_whose_caller_stopped_waiting_is_taken_whole() {
+    let scratch = Scratch::new();
+    let store = scratch.open().await;
+    save(&store, &queued_backup(1), None).await;
+    // Ballast of our own, so the copy takes long enough to be cut short.
+    let mut raw = scratch.raw().await;
+    sqlx::query(
+        "CREATE TABLE ballast(b BLOB); \
+         WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 96) \
+         INSERT INTO ballast SELECT randomblob(1048576) FROM n",
+    )
+    .execute(&mut raw)
+    .await
+    .expect("the ballast is written");
+    drop(raw);
+
+    {
+        let first = store.take();
+        tokio::pin!(first);
+        // Stopped once the copy writes its work file, while it runs. The
+        // store has no seam to hold a copy there, so a first copy that ends
+        // before its work file is seen is let be: the next copy is checked
+        // the same either way.
+        within(10, "the first copy to start", async {
+            loop {
+                tokio::select! {
+                    _ = &mut first => return,
+                    () = tokio::time::sleep(std::time::Duration::from_millis(1)) => {
+                        if work(&scratch).exists() {
+                            return;
+                        }
+                    }
+                }
+            }
+        })
+        .await;
+    }
+
+    assert_eq!(store.take().await, Ok(()), "the next copy is taken");
+    assert_eq!(held_in(&daily(&scratch), &[1]).await, vec![1]);
+    assert!(!work(&scratch).exists(), "no work file is left");
+    store.close().await;
+}
