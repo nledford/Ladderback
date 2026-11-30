@@ -9,6 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { gitEnv } from "./git-env.ts";
+
 import { commitLine, nextRelease, releaseNotes } from "./release-notes.ts";
 
 const repo = "https://github.com/nledford/Ladderback";
@@ -242,10 +244,7 @@ test("run in a repository, it writes CHANGELOG.md from the commits since the las
       execFileSync(
         "git",
         ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", ...args],
-        {
-          cwd: dir,
-          encoding: "utf8",
-        },
+        { cwd: dir, env: gitEnv(), encoding: "utf8" },
       );
     git("init", "--quiet", "--initial-branch=main");
     writeFileSync(join(dir, "CHANGELOG.md"), `${header}\n${rc1}\n${older}`);
@@ -258,6 +257,7 @@ test("run in a repository, it writes CHANGELOG.md from the commits since the las
     git("commit", "--quiet", "--allow-empty", "-m", "docs: about it");
     execFileSync(process.execPath, [join(import.meta.dirname, "release-notes.ts"), "0.6.0-rc.2", "--date", "2026-11-28"], {
       cwd: dir,
+      env: gitEnv(),
     });
     const out = readFileSync(join(dir, "CHANGELOG.md"), "utf8");
     const entry = `## [0.6.0-rc.2](${repo}/compare/v0.6.0-rc.1...v0.6.0-rc.2) - 2026-11-28

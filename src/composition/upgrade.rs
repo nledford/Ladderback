@@ -9,6 +9,7 @@ use std::io;
 use std::path::Path;
 
 use api::MsgArg;
+use domain::execution::data_folder::DATABASE_FILE;
 use l10n::{Localizer, MessageId, msg};
 use platform::agent_id::{self, MoveError};
 use platform::data_dir_lock::{DataDirLock, LockError};
@@ -17,9 +18,6 @@ use store::{BaselineCopy, SqliteStore};
 use super::Refused;
 use super::startup::{lock_refused, log_refused};
 use crate::text;
-
-/// The operation log's name in the data folder.
-const DATABASE: &str = "ladderback.db";
 
 /// How much of an earlier data folder a command upgrades.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,7 +39,7 @@ pub(crate) async fn under(
     data_dir: &Path,
 ) -> Result<Option<BaselineCopy>, Refused> {
     move_keys(held, data_dir)?;
-    let log = data_dir.join(DATABASE);
+    let log = data_dir.join(DATABASE_FILE);
     SqliteStore::copy_into_baseline(&log)
         .await
         .map_err(|error| log_refused(&log, &error))
@@ -79,7 +77,7 @@ fn key_move_refused(data_dir: &Path, error: &std::io::Error) -> Refused {
 /// changes. What a copy did, for the command to [`tell`]; `None` when it
 /// made none.
 pub(crate) async fn unheld(data_dir: &Path, scope: Scope) -> Result<Option<BaselineCopy>, Refused> {
-    let log = data_dir.join(DATABASE);
+    let log = data_dir.join(DATABASE_FILE);
     let due = agent_id::earlier_names_left(data_dir)
         .map_err(|error| key_move_refused(data_dir, &error))?
         || (scope == Scope::Folder

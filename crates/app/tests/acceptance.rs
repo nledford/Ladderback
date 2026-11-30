@@ -26,6 +26,9 @@ mod config_steps;
 #[path = "steps/daily_copy.rs"]
 mod daily_copy_steps;
 
+#[path = "steps/data_folder_backup.rs"]
+mod data_folder_backup_steps;
+
 #[path = "steps/locations.rs"]
 mod locations_steps;
 
@@ -129,6 +132,7 @@ struct Agent {
     scheduled_wait: scheduled_wait_steps::ScheduledWaitWorld,
     notifications: notifications_steps::NotificationsWorld,
     daily_copy: daily_copy_steps::DailyCopyWorld,
+    data_folder_backup: data_folder_backup_steps::DataFolderBackupWorld,
     sign_in: sign_in_steps::SignInWorld,
     api_tokens: api_tokens_steps::ApiTokensWorld,
     plans: plans_steps::PlansWorld,
@@ -200,6 +204,7 @@ impl Agent {
             stats: Default::default(),
             updates: Default::default(),
             daily_copy: Default::default(),
+            data_folder_backup: Default::default(),
             recent_log: Default::default(),
             maintainer: Default::default(),
             machine: Default::default(),

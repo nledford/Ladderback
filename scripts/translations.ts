@@ -38,6 +38,8 @@ import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } fr
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { gitEnv } from "./git-env.ts";
+
 export interface Entry {
   id: string;
   text: string;
@@ -219,7 +221,7 @@ export function accepting(
 }
 
 function git(dir: string, args: string[]): string | null {
-  const result = spawnSync("git", args, { cwd: dir, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  const result = spawnSync("git", args, { cwd: dir, env: gitEnv(), encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
   return result.error || result.status !== 0 ? null : result.stdout;
 }
 

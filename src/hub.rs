@@ -19,6 +19,7 @@ use app::ports::{
     StoreError, ThisMachine as _,
 };
 use app::sync::{LiveProgress, ReadPlans, RecordReports, SyncWithHub};
+use domain::execution::data_folder::DATABASE_FILE;
 use domain::fleet::{
     AgentStatus, Approval, ApprovalRefused, Fingerprint, Hostname, HubAddress, HubRoute, HubScheme,
     KeyFile, MachineZone, PairingToken, RouteRefused, RouteSession, TokenId, TokenTls,
@@ -39,9 +40,6 @@ use crate::composition::{Refused, startup, upgrade};
 use crate::confirm::{Question, confirmed};
 use crate::output::{escaped, refusal_line, to_stderr, to_stdout};
 use crate::{finish, say, text};
-
-/// The database's file in the data folder.
-const DATABASE: &str = "ladderback.db";
 
 /// The most bytes a pasted token's line may have: a token is at most a few
 /// hundred characters, and a paste may carry spaces and quotes around it.
@@ -299,7 +297,7 @@ async fn on_the_hub(localizer: &Localizer, data_dir: &Path, ask: TokenAsk) -> io
         Ok(copy) => upgrade::tell(localizer, copy.as_ref())?,
         Err(refusal) => return said_refusal(localizer, &refusal),
     }
-    let database = data_dir.join(DATABASE);
+    let database = data_dir.join(DATABASE_FILE);
     let store = match SqliteStore::open(&database).await {
         Ok(store) => Arc::new(store),
         Err(error) => return log_refused(localizer, &database, &error),
@@ -851,7 +849,7 @@ async fn on_the_agent(
         Err(error) => return refused(localizer, &error.to_string()),
     };
     // The leases and epoch floors a new hub replaces are in the database.
-    let database = data_dir.join(DATABASE);
+    let database = data_dir.join(DATABASE_FILE);
     let store = match SqliteStore::open(&database).await {
         Ok(store) => Arc::new(store),
         Err(error) => return log_refused(localizer, &database, &error),
@@ -1331,9 +1329,9 @@ async fn leave_hub(localizer: &Localizer, data_dir: &Path, yes: bool) -> io::Res
         return Ok(ExitCode::FAILURE);
     }
     // The leases and epoch floors the hub granted are in the database.
-    let store = match SqliteStore::open(&data_dir.join(DATABASE)).await {
+    let store = match SqliteStore::open(&data_dir.join(DATABASE_FILE)).await {
         Ok(store) => Arc::new(store),
-        Err(error) => return log_refused(localizer, &data_dir.join(DATABASE), &error),
+        Err(error) => return log_refused(localizer, &data_dir.join(DATABASE_FILE), &error),
     };
     let left = AgentPairing::new(
         identity,

@@ -17,13 +17,14 @@ use super::events_steps::{Events, save_daemon_config};
 const STAGED: &str = "hub-key.new";
 
 /// The rest of the data folder the snapshot holds: the key files that hold
-/// nothing secret, and the daemon's own database.
+/// nothing secret, and the copy of the daemon's database it took at its
+/// start, never the live database (decision 192).
 const KEPT: [&str; 5] = [
     "hub-recovery-key",
     "hub-pin",
     "connection-counter",
     COUNTER_LOCK_FILE,
-    "ladderback.db",
+    "ladderback.db.daily",
 ];
 
 /// Canaries, never real keys (§13.9): what a file holds doesn't matter to

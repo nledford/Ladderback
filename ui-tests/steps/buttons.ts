@@ -10,6 +10,7 @@ import type { Request } from "playwright";
 
 import { expect } from "../support/expect.ts";
 import { namePattern } from "../support/keyboard.ts";
+import { untilSettled } from "../support/patience.ts";
 import type { BrowserWorld } from "../support/world.ts";
 
 // What each look draws, read from the page's own tokens: a filled button's
@@ -70,104 +71,115 @@ Then("every button on the page is drawn from the tokens, none in the browser's o
   assert.deepEqual(native, [], "buttons drawn in the browser's own look");
 });
 
-// The daemon holds the page's next save of a plan for a while before it
-// answers, and the page's saves are counted.
-const savesAsked = new WeakMap<BrowserWorld, { count: number }>();
+/** An answer the daemon holds, per scenario and kind: the request once the
+ *  page has sent it, the step's way to let the daemon answer it, and how
+ *  many such asks the page made. */
+interface Held {
+  count: number;
+  request: Promise<Request>;
+  answer: () => void;
+}
+const held = new WeakMap<BrowserWorld, Map<string, Held>>();
 
-Given("the daemon answers the next save of a plan {int} seconds late", function (this: BrowserWorld, seconds: number) {
-  const asked = { count: 0 };
-  savesAsked.set(this, asked);
-  this.contextRoutes.push(async (context) => {
+// The daemon holds the page's first ask that `matches` until a step lets it
+// answer, so a scenario sees the page's buttons while it waits however long
+// its checks take; a fixed wait raced them, which a busy runner lost (#1818).
+// Every such ask is counted.
+function hold(world: BrowserWorld, kind: string, path: (pathname: string) => boolean, method?: (method: string) => boolean) {
+  const request = Promise.withResolvers<Request>();
+  const answered = Promise.withResolvers<void>();
+  const asked: Held = { count: 0, request: request.promise, answer: answered.resolve };
+  const kinds = held.get(world) ?? new Map<string, Held>();
+  kinds.set(kind, asked);
+  held.set(world, kinds);
+  world.contextRoutes.push(async (context) => {
     await context.route(
-      (url) => url.pathname === "/api/v1/plans" || url.pathname.startsWith("/api/v1/plans/"),
+      (url) => path(url.pathname),
       async (route) => {
-        if (route.request().method() !== "GET") {
+        if (method === undefined || method(route.request().method())) {
           asked.count += 1;
-          if (asked.count === 1) await new Promise((done) => setTimeout(done, seconds * 1_000));
+          if (asked.count === 1) {
+            request.resolve(route.request());
+            await answered.promise;
+          }
         }
         await route.continue();
       },
     );
   });
+}
+
+function heldOf(world: BrowserWorld, kind: string): Held {
+  const asked = held.get(world)?.get(kind);
+  assert.ok(asked, `no Given held the page's next ${kind}`);
+  return asked;
+}
+
+// Lets the daemon answer what it held, and waits until the page has the
+// answer whole. What the page says of it then waits for the polite region's
+// merge window, which the region's steps allow for; the time the daemon takes
+// to decide is not theirs to allow for, and an approval that could delete
+// snapshots reads the repository again first.
+async function answerHeld(world: BrowserWorld, kind: string) {
+  const asked = heldOf(world, kind);
+  const request = await untilSettled(asked.request, `the page sent no ${kind} for the daemon to hold`);
+  asked.answer();
+  const response = await untilSettled(request.response(), `the ${kind} got no answer`);
+  assert.ok(response, `the ${kind} got no answer`);
+  await untilSettled(response.finished(), `the answer to the ${kind} never finished`);
+}
+
+const SAVE = "save of a plan";
+const TEST = "test of a repository";
+const APPROVAL = "approval of a proposal";
+const REJECTION = "rejection of a proposal";
+
+const isProposal = (decision: string) => (pathname: string) =>
+  pathname.startsWith("/api/v1/proposals/") && pathname.endsWith(`/${decision}`);
+
+Given("the daemon holds its answer to the page's next save of a plan", function (this: BrowserWorld) {
+  hold(
+    this,
+    SAVE,
+    (pathname) => pathname === "/api/v1/plans" || pathname.startsWith("/api/v1/plans/"),
+    (method) => method !== "GET",
+  );
+});
+
+Given("the daemon holds its answer to the page's next test of a repository", function (this: BrowserWorld) {
+  hold(this, TEST, (pathname) => pathname === "/api/v1/repositories/_test");
+});
+
+Given("the daemon holds its answer to the page's next approval of a proposal", function (this: BrowserWorld) {
+  hold(this, APPROVAL, isProposal("approve"));
+});
+
+Given("the daemon holds its answer to the page's next rejection of a proposal", function (this: BrowserWorld) {
+  hold(this, REJECTION, isProposal("reject"));
+});
+
+When("the daemon answers the save it held", async function (this: BrowserWorld) {
+  await answerHeld(this, SAVE);
+});
+
+When("the daemon answers the test it held", async function (this: BrowserWorld) {
+  await answerHeld(this, TEST);
+});
+
+When("the daemon answers the approval it held", async function (this: BrowserWorld) {
+  await answerHeld(this, APPROVAL);
+});
+
+When("the daemon answers the rejection it held", async function (this: BrowserWorld) {
+  await answerHeld(this, REJECTION);
 });
 
 Then("the page asked to save a plan once", function (this: BrowserWorld) {
-  const asked = savesAsked.get(this);
-  assert.ok(asked, "the page's saves were never counted");
-  assert.equal(asked.count, 1, "the page's saves of a plan");
-});
-
-// The first test of a repository the page asks for is answered late, so its
-// buttons can be seen while it waits.
-Given("the daemon answers the next test of a repository {int} seconds late", function (this: BrowserWorld, seconds: number) {
-  const asked = { count: 0 };
-  this.contextRoutes.push(async (context) => {
-    await context.route(
-      (url) => url.pathname === "/api/v1/repositories/_test",
-      async (route) => {
-        asked.count += 1;
-        if (asked.count === 1) await new Promise((done) => setTimeout(done, seconds * 1_000));
-        await route.continue();
-      },
-    );
-  });
-});
-
-// The first approval, or rejection, of a proposal the page asks for is
-// answered late, so the open proposal's buttons can be seen while it waits,
-// and the page's asks are counted. The late ask is kept with the decision it
-// asks for, so a step can wait until the page has its answer.
-interface DecisionsAsked {
-  count: number;
-  decision: "approve" | "reject";
-  late: Promise<Request>;
-}
-const decisionsAsked = new WeakMap<BrowserWorld, DecisionsAsked>();
-
-function answerProposalLate(world: BrowserWorld, decision: "approve" | "reject", seconds: number) {
-  const { promise: late, resolve: held } = Promise.withResolvers<Request>();
-  const asked: DecisionsAsked = { count: 0, decision, late };
-  decisionsAsked.set(world, asked);
-  world.contextRoutes.push(async (context) => {
-    await context.route(
-      (url) => url.pathname.startsWith("/api/v1/proposals/") && url.pathname.endsWith(`/${decision}`),
-      async (route) => {
-        asked.count += 1;
-        if (asked.count === 1) {
-          held(route.request());
-          await new Promise((done) => setTimeout(done, seconds * 1_000));
-        }
-        await route.continue();
-      },
-    );
-  });
-}
-
-Given("the daemon answers the next approval of a proposal {int} seconds late", function (this: BrowserWorld, seconds: number) {
-  answerProposalLate(this, "approve", seconds);
-});
-
-Given("the daemon answers the next rejection of a proposal {int} seconds late", function (this: BrowserWorld, seconds: number) {
-  answerProposalLate(this, "reject", seconds);
-});
-
-// Once the page has the late answer whole. What the page says of it then
-// waits for the polite region's merge window, which the region's steps allow
-// for; the time the daemon takes to decide is not theirs to allow for, and an
-// approval that could delete snapshots reads the repository again first.
-When("the daemon has answered the approval of the proposal", async function (this: BrowserWorld) {
-  const asked = decisionsAsked.get(this);
-  assert.ok(asked, "no approval of a proposal is answered late in this scenario");
-  assert.equal(asked.decision, "approve", "the decision answered late is a rejection, not an approval");
-  const response = await (await asked.late).response();
-  assert.ok(response, "the approval of the proposal got no answer");
-  await response.finished();
+  assert.equal(heldOf(this, SAVE).count, 1, "the page's saves of a plan");
 });
 
 Then("the page asked to approve the proposal once", function (this: BrowserWorld) {
-  const asked = decisionsAsked.get(this);
-  assert.ok(asked, "the page's approvals were never counted");
-  assert.equal(asked.count, 1, "the page's approvals of the proposal");
+  assert.equal(heldOf(this, APPROVAL).count, 1, "the page's approvals of the proposal");
 });
 
 // Unavailable for now: it says so and stays in the Tab order.

@@ -608,6 +608,7 @@ fn warning_code(kind: WarningKind) -> WarningCode {
         WarningKind::SecretFileReadable => WarningCode::SecretFileReadable,
         WarningKind::SecretFileWritable => WarningCode::SecretFileWritable,
         WarningKind::FullDiskAccessMissing => WarningCode::FullDiskAccessMissing,
+        WarningKind::DatabaseCopyNotTaken => WarningCode::DatabaseCopyNotTaken,
         WarningKind::Other => WarningCode::Unknown,
     }
 }

@@ -28,10 +28,20 @@ type FoundState = "granted" | "missing" | "unknown";
 interface Scripted {
   state: FoundState;
   afterCheck: FoundState | null;
-  checkTakesMs: number;
+  checkHeld: HeldCheck | null;
   opensSettings: boolean;
   read: Promise<void>;
   wasRead: () => void;
+}
+
+// The page's next check that the agent holds until a step lets it answer: the
+// check once the page has asked it, the step's way to let the agent answer,
+// and the answer once the page has it.
+interface HeldCheck {
+  taken: boolean;
+  asked: PromiseWithResolvers<void>;
+  answer: PromiseWithResolvers<void>;
+  answered: PromiseWithResolvers<void>;
 }
 
 // One per scenario: the world is new for each.
@@ -44,7 +54,7 @@ function answers(world: BrowserWorld): Scripted {
   const known = scripted.get(world);
   if (known) return known;
   const { promise: read, resolve: wasRead } = Promise.withResolvers<void>();
-  const fresh: Scripted = { state: "unknown", afterCheck: null, checkTakesMs: 0, opensSettings: false, read, wasRead };
+  const fresh: Scripted = { state: "unknown", afterCheck: null, checkHeld: null, opensSettings: false, read, wasRead };
   scripted.set(world, fresh);
   world.contextRoutes.push(async (context) => {
     await context.route("**/api/v1/full-disk-access**", async (route) => {
@@ -54,9 +64,15 @@ function answers(world: BrowserWorld): Scripted {
         await route.fulfill({ json: { state: fresh.state, "opens-settings": fresh.opensSettings } });
         fresh.wasRead();
       } else if (request.method() === "POST" && path === "/api/v1/full-disk-access/check") {
-        if (fresh.checkTakesMs > 0) await new Promise((done) => setTimeout(done, fresh.checkTakesMs));
+        const held = fresh.checkHeld !== null && !fresh.checkHeld.taken ? fresh.checkHeld : null;
+        if (held) {
+          held.taken = true;
+          held.asked.resolve();
+          await held.answer.promise;
+        }
         if (fresh.afterCheck !== null) fresh.state = fresh.afterCheck;
         await route.fulfill({ json: { state: fresh.state, "opens-settings": fresh.opensSettings } });
+        held?.answered.resolve();
       } else if (request.method() === "POST" && path === "/api/v1/full-disk-access/settings") {
         await route.fulfill({ status: 204 });
       } else {
@@ -94,8 +110,25 @@ Given("the agent finds the grant when it checks again", function (this: BrowserW
   answers(this).afterCheck = "granted";
 });
 
-Given("the agent takes {int} seconds to check again", function (this: BrowserWorld, seconds: number) {
-  answers(this).checkTakesMs = seconds * 1_000;
+// The agent holds its answer to the page's next check until a step lets it
+// answer, so a scenario sees the warning's buttons while it waits however long
+// its checks take; a fixed wait raced them, which a busy runner lost (#1841).
+Given("the agent holds its answer to the page's next check", function (this: BrowserWorld) {
+  answers(this).checkHeld = {
+    taken: false,
+    asked: Promise.withResolvers<void>(),
+    answer: Promise.withResolvers<void>(),
+    answered: Promise.withResolvers<void>(),
+  };
+});
+
+// Lets the agent answer the check it held, and waits until the page has it.
+When("the agent answers the check it held", async function (this: BrowserWorld) {
+  const held = answers(this).checkHeld;
+  assert.ok(held, "no Given held the page's next check");
+  await untilSettled(held.asked.promise, "the page asked no check for the agent to hold");
+  held.answer.resolve();
+  await untilSettled(held.answered.promise, "the page never had the answer to the check");
 });
 
 // The agent's next probe, before a backup, finds another answer: the page

@@ -20,7 +20,7 @@ use app::hub_commands::{
     AnswerHubCommands, CommandAnswer, HubCancelRefused, HubRunRefused, HubRuns,
 };
 use app::pairing::{AgentChannel, ChannelError, CommandAsk, CommandAskRefused, ConnectToHub};
-use app::ports::{Clock, ConfigStore};
+use app::ports::{Clock, CommandLedger, ConfigStore};
 use app::sync::SyncWithHub;
 use async_trait::async_trait;
 use base64::Engine;
@@ -28,8 +28,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use cucumber::{given, then, when};
 use domain::access::SessionTag;
 use domain::fleet::{
-    COMMAND_ANSWER_WITHIN, EpochSeconds, HubCommand, OutboxEpoch, PlansReport, ReportedPlan,
-    WireName, cancel_op_kind, run_plan_kind,
+    COMMAND_ANSWER_WITHIN, CommandId, EpochSeconds, HubCommand, MAX_COMMANDS_REMEMBERED,
+    OutboxEpoch, PlansReport, ReportedPlan, WireName, cancel_op_kind, run_plan_kind,
 };
 use domain::planning::{AgentConfig, AgentSettings, HubCommands};
 use domain::{OperationId, PlanId, RepositoryId, SignedDuration, Uuid};
@@ -517,9 +517,31 @@ async fn backup_ended(agent: &mut Agent) {
 
 #[when(expr = "{int} minutes pass on the machine and its hub")]
 async fn minutes_pass(agent: &mut Agent, minutes: i64) {
-    let passed = SignedDuration::from_mins(minutes);
+    time_passes(agent, SignedDuration::from_mins(minutes));
+}
+
+#[when(expr = "{int} hours pass on the machine and its hub")]
+async fn hours_pass(agent: &mut Agent, hours: i64) {
+    time_passes(agent, SignedDuration::from_hours(hours));
+}
+
+fn time_passes(agent: &mut Agent, passed: SignedDuration) {
     agent.pairing.hub().clock.advance(passed);
     side(agent).clock.advance(passed);
+}
+
+#[given("the machine remembers 1,000 commands its hub sent an hour ago")]
+async fn ledger_full(agent: &mut Agent) {
+    assert_eq!(MAX_COMMANDS_REMEMBERED, 1_000);
+    let side = side(agent);
+    let taken = side.clock.now() - SignedDuration::from_hours(1);
+    for number in 0..MAX_COMMANDS_REMEMBERED {
+        let id = CommandId::from_uuid(Uuid::from_u128((0x0192_u128 << 112) | number as u128));
+        side.ledger
+            .remember(id, taken)
+            .await
+            .expect("the ledger keeps the command");
+    }
 }
 
 #[then(expr = "the machine started a backup of {string} for the hub's session")]
@@ -578,11 +600,24 @@ async fn refused(agent: &mut Agent, code: String) {
     expr = "the machine refused the command with {string}, to be asked again {int} minutes from now"
 )]
 async fn refused_until(agent: &mut Agent, code: String, minutes: i64) {
+    refused_for(agent, code, SignedDuration::from_mins(minutes));
+}
+
+#[then(
+    expr = "the machine refused the command with {string}, to be asked again {int} hours from now"
+)]
+async fn refused_for_hours(agent: &mut Agent, code: String, hours: i64) {
+    refused_for(agent, code, SignedDuration::from_hours(hours));
+}
+
+/// The machine refused the last command with `code`, to be asked again
+/// `after` from now.
+fn refused_for(agent: &mut Agent, code: String, after: SignedDuration) {
     let side = side(agent);
     let result = side.result();
     assert_eq!(result.result, "refused");
     assert_eq!(result.code, Some(code));
-    let again = side.clock.now() + SignedDuration::from_mins(minutes);
+    let again = side.clock.now() + after;
     assert_eq!(
         result.retry_at,
         Some(u64::try_from(again.as_second()).expect("after 1970"))

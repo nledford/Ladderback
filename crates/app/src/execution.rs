@@ -10,12 +10,13 @@ use domain::execution::{
     FailureReason, HookEnd, HookLevel, HookPlace, Operation, OperationKind, OperationStatus,
     Target, Trigger, Warning, WarningKind,
 };
-use domain::planning::{HookEntry, OnFailure};
+use domain::planning::{HookEntry, OnFailure, Source};
 use domain::{OperationId, RepositoryId, SignedDuration, SnapshotId};
 use futures::future::{BoxFuture, Fuse, FusedFuture};
 use futures::{FutureExt, StreamExt, select_biased};
 
 use crate::announce::{announce_end, announce_start, hook_warning};
+use crate::data_folder::CopyBeforeBackup;
 use crate::full_disk_access::FullDiskAccessCheck;
 use crate::log_write::save_within_bound;
 use crate::ports::{
@@ -56,6 +57,9 @@ pub struct RunOperation {
     hooks: Option<HookPlan>,
     events: Option<Arc<dyn EventBus>>,
     full_disk_access: Option<Arc<FullDiskAccessCheck>>,
+    /// The fresh copy of the database a backup of the data folder takes at
+    /// its start (§16, decision 192).
+    database_copy: Option<Arc<CopyBeforeBackup>>,
     /// The backups the machine runs, which its heartbeat names.
     running: Option<Arc<RunningBackups>>,
 }
@@ -169,6 +173,7 @@ impl RunOperation {
             hooks: None,
             events: None,
             full_disk_access: None,
+            database_copy: None,
             running: None,
         }
     }
@@ -195,6 +200,16 @@ impl RunOperation {
     /// grant's own warning.
     pub fn with_full_disk_access(mut self, check: Arc<FullDiskAccessCheck>) -> Self {
         self.full_disk_access = Some(check);
+        self
+    }
+
+    /// Takes a fresh copy of the database through `copy` at the start of
+    /// each backup whose sources walk the data folder, just before its
+    /// engine is asked, so its snapshot holds the database as it stood then
+    /// (§16, decision 192). A copy that can't be taken is a warning on the
+    /// operation, and the backup goes on with the last daily copy.
+    pub fn with_database_copy(mut self, copy: Arc<CopyBeforeBackup>) -> Self {
+        self.database_copy = Some(copy);
         self
     }
 
@@ -465,6 +480,31 @@ impl RunOperation {
             (Some(check), Job::Backup(_)) => Some(check.check().await),
             _ => None,
         };
+        let mut cancel = pin!(cancel.fuse());
+        // Taken last before the engine is asked, so the snapshot holds the
+        // database as it stood at the backup's start (decision 192). A
+        // cancel ends the run at once, without waiting for the copy, or for
+        // the sources' resolution before it, on a disk that stopped
+        // answering.
+        if let (Some(copy), Job::Backup(backup)) = (&self.database_copy, &job) {
+            let sources: Vec<Source> = backup
+                .sources
+                .iter()
+                .filter_map(|source| Source::parse(source).ok())
+                .collect();
+            let mut copied = pin!(copy.before_backup(&sources).fuse());
+            select_biased! {
+                () = cancel => {
+                    self.cancel(run);
+                    return;
+                }
+                warning = copied => {
+                    if let Some(warning) = warning {
+                        let _ = run.operation.attach_warning(warning);
+                    }
+                }
+            }
+        }
         // Named from before the engine is asked until the run ends, so a
         // heartbeat meanwhile holds other machines' prunes of the
         // repository (decision 166).
@@ -484,7 +524,6 @@ impl RunOperation {
                 return;
             }
         };
-        let mut cancel = pin!(cancel.fuse());
         // A cancel made before the engine was up is honored at once, not
         // raced against the events the engine already has ready: the client
         // was told it was accepted.
