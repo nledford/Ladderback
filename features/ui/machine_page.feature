@@ -20,7 +20,9 @@ Feature: A machine's page on the hub
   says so in place of a page not found, since it may be the hub's own
   (#1692). That sentence, and the one that says the hub didn't answer, are
   said politely through the announcer once each time they appear, as the
-  dashboard says them (WCAG 4.1.3).
+  dashboard says them (WCAG 4.1.3). Going back or forward from one
+  machine's page to another's is a route change like any other: focus
+  moves to the heading of the page it lands on (§4.5, #1701).
 
   Scenario: A machine's page shows its latest operations, a failure's code and the reports let go of
     Given a hub with sign-in off
@@ -92,6 +94,23 @@ Feature: A machine's page on the hub
     Then the progress bar "Progress of the operation running on demo-laptop" shows 25 percent
     And the page has no live region but the announcer's
     And the page has no accessibility violations
+
+  Scenario: Going back or forward from one machine's page to another's moves focus to that page's heading
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And a machine named "demo-tablet" is approved on the hub
+    When I open the page of the machine "demo-laptop"
+    And I press Tab until focus is on the link "Ladderback"
+    And I press Enter
+    And I press Tab until focus is on the link "demo-tablet"
+    And I press Enter
+    Then focus is on the main heading "demo-tablet"
+    When I press Tab until focus is on the button "Pause live updates"
+    And I go back 2 pages in the browser's history
+    Then focus is on the main heading "demo-laptop"
+    When I press Tab until focus is on the button "Pause live updates"
+    And I go forward 2 pages in the browser's history
+    Then focus is on the main heading "demo-tablet"
 
   Scenario: The hub's own page shows its own plans, and the backup its Back up menu started
     Given a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
