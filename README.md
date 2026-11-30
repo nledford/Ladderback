@@ -36,7 +36,7 @@ Ladderback backs up your computers on a schedule, shows your backups in one web 
 
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/guide/hub-dashboard-dark.png">
-    <img src="docs/guide/hub-dashboard.png" alt="The hub's Dashboard: a card for each of three machines, demo-hub, marked This hub, then demo-laptop and demo-server, each online now, with its latest run's result, its last good backup, its next run, its plans and its version.">
+    <img src="docs/guide/hub-dashboard.png" alt="The hub's Dashboard: a card for each of three machines, demo-hub, marked This hub, then demo-server and demo-laptop, each online now, with its latest run's result, its last good backup, its next run, its plans and its version.">
   </picture>
 
 - **Keeps rustic as your way out.** Import your rustic profiles and export any plan back to one, so the `rustic` program always works on the same repositories.
