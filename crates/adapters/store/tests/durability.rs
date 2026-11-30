@@ -152,7 +152,7 @@ async fn reopening_does_not_apply_the_migrations_again() {
     let versions: Vec<i64> = first.iter().map(|row| row.0).collect();
     assert_eq!(
         versions,
-        [1, 2, 3, 4, 5, 6, 7, 8, 9],
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
         "the baseline, then each after it: {first:?}"
     );
     assert!(
@@ -280,7 +280,7 @@ async fn a_0_6_0_log_holding_operations_takes_the_hub_commands_migration() {
         .into_iter()
         .map(|(version, ..)| version)
         .collect();
-    assert_eq!(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert_eq!(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     let trigger = async |n| {
         store
             .get(id(n))
@@ -406,12 +406,19 @@ async fn a_log_holding_operations_takes_the_owed_trigger_migration_with_every_ro
             .expect("the migrations are read");
     assert_eq!(
         applied,
-        [1, 2, 3, 4, 5, 6, 7, 8, 9],
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
         "0006 and each after it are applied"
     );
     assert_eq!(dump(&mut raw, "operations").await, operations);
     assert_eq!(dump(&mut raw, "op_warnings").await, warnings);
-    assert_eq!(indexes(&mut raw, "operations").await, operation_indexes);
+    // 0006 keeps every index; 0010 adds one.
+    let mut expected = operation_indexes;
+    expected.push((
+        "ops_by_repository".to_owned(),
+        Some("CREATE INDEX ops_by_repository ON operations (repo_alias, kind, id DESC)".to_owned()),
+    ));
+    expected.sort();
+    assert_eq!(indexes(&mut raw, "operations").await, expected);
     let broken: Vec<String> = sqlx::query_scalar("SELECT \"table\" FROM pragma_foreign_key_check")
         .fetch_all(&mut raw)
         .await

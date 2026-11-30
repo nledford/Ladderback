@@ -101,6 +101,7 @@ async fn the_sweep_gives_up_a_download_nobody_fetched_within_its_minute() {
         .store
         .list(&HistoryQuery {
             plan: None,
+            runs: None,
             after: None,
             limit: PageSize::DEFAULT,
         })

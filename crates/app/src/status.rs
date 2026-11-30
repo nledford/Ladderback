@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use domain::execution::skipped::{
-    SKIPS_FOR_ATTENTION, ScheduledRun, SkippedInARow, SkippedRun, skipped_in_a_row,
+    SKIPS_FOR_ATTENTION, ScheduledRun, SkippedInARow, skipped_in_a_row,
 };
 use domain::execution::{OperationKind, OperationStatus, RepositoryReading};
 use domain::planning::{AgentConfig, DataRead, Maintenance, Plan, ScheduledMaintenance};
@@ -19,7 +19,7 @@ use domain::{OperationId, PlanId, RepositoryAlias, SignedDuration, TimeZone, Tim
 
 use crate::ports::{
     Clock, ConfigError, ConfigStore, EngineResult, HistoryPage, HistoryQuery, MAX_PAGE_SIZE,
-    OperationRecord, OperationStore, PageSize, ScheduleStore, StoreError,
+    OperationRecord, OperationStore, PageSize, RunsOf, ScheduleStore, StoreError,
 };
 
 /// How many operations the summary reads from the log at a time: the
@@ -157,7 +157,7 @@ impl ReadStatus {
             })
             .cloned()
             .collect();
-        let maintained = self.maintained(&config, newest.clone()).await?;
+        let maintained = self.maintained(&config).await?;
         let unreadable = self.unreadable(&config, newest).await?;
         let mut plans = Vec::with_capacity(config.plans().len());
         for plan in config.plans() {
@@ -178,33 +178,37 @@ impl ReadStatus {
         plan: Option<&PlanId>,
         after: Option<OperationId>,
     ) -> Result<HistoryPage, StatusError> {
+        self.list(HistoryQuery {
+            plan: plan.cloned(),
+            runs: None,
+            after,
+            limit: PageSize::new(PAGE),
+        })
+        .await
+    }
+
+    async fn list(&self, query: HistoryQuery) -> Result<HistoryPage, StatusError> {
         self.operations
-            .list(&HistoryQuery {
-                plan: plan.cloned(),
-                after,
-                limit: PageSize::new(PAGE),
-            })
+            .list(&query)
             .await
             .map_err(StatusError::Store)
     }
 
     /// Each repository maintained here, in alias order, with its last check
-    /// and its kinds of scheduled runs skipped three times in a row. It
-    /// starts from `newest`, the agent's newest page, and goes back through
-    /// the log a page at a time until each repository's last check, and the
-    /// last run of each kind skipped three times or more, is found, or the
-    /// log ends.
+    /// and its kinds of scheduled runs skipped three times in a row. Each is
+    /// read from the repository's own runs of one kind, so a repository
+    /// never checked here costs one page, however long the log.
     async fn maintained(
         &self,
         config: &AgentConfig,
-        newest: HistoryPage,
     ) -> Result<Vec<MaintainedRepository>, StatusError> {
-        let mut runs = Runs::default();
+        let mut maintained = Vec::new();
         for (alias, entry) in config.repositories() {
             if entry.maintenance != Maintenance::Local {
                 continue;
             }
-            runs.checks.insert(alias.clone(), None);
+            let checks = self.checks(alias).await?;
+            let mut in_a_row = Vec::new();
             for kind in [ScheduledMaintenance::Check, ScheduledMaintenance::Prune] {
                 if entry.schedules.schedule(kind).is_none() {
                     continue;
@@ -213,25 +217,76 @@ impl ReadStatus {
                     repository: alias.clone(),
                     kind,
                 };
-                let skipped = self
+                let skips = self
                     .schedules
                     .skipped_runs(&run)
                     .await
                     .map_err(StatusError::Store)?;
-                if skipped.len() >= SKIPS_FOR_ATTENTION {
-                    runs.skipped.insert((alias.clone(), kind), (skipped, None));
+                if skips.len() < SKIPS_FOR_ATTENTION {
+                    continue;
                 }
+                let last_run = match kind {
+                    ScheduledMaintenance::Check => checks.newest,
+                    ScheduledMaintenance::Prune => self.newest_prune(alias).await?,
+                };
+                in_a_row.extend(skipped_in_a_row(&skips, last_run));
+            }
+            maintained.push(MaintainedRepository {
+                repository: alias.clone(),
+                last_check: checks.last,
+                skipped_in_a_row: in_a_row,
+            });
+        }
+        Ok(maintained)
+    }
+
+    /// `repository`'s last check that ran to its end, however far back the
+    /// log holds it, and when its newest check, whatever its end, was
+    /// queued. Only its checks are read, a page at a time.
+    async fn checks(&self, repository: &RepositoryAlias) -> Result<Checks, StatusError> {
+        let mut checks = Checks::default();
+        let mut after = None;
+        loop {
+            let page = self
+                .list(HistoryQuery {
+                    plan: None,
+                    runs: Some(RunsOf {
+                        repository: repository.clone(),
+                        kind: OperationKind::Check,
+                    }),
+                    after,
+                    limit: PageSize::new(PAGE),
+                })
+                .await?;
+            if after.is_none() {
+                checks.newest = page.operations.first().map(|record| record.queued_at);
+            }
+            checks.last = page.operations.iter().find_map(ran_to_its_end);
+            match page.next {
+                Some(next) if checks.last.is_none() => after = Some(next),
+                _ => return Ok(checks),
             }
         }
-        let mut page = newest;
-        loop {
-            runs.take(&page.operations);
-            let Some(next) = page.next.filter(|_| !runs.complete()) else {
-                break;
-            };
-            page = self.page(None, Some(next)).await?;
-        }
-        Ok(runs.maintained())
+    }
+
+    /// When `repository`'s newest prune, whatever its end, was queued: what
+    /// its skipped scheduled prunes are counted from.
+    async fn newest_prune(
+        &self,
+        repository: &RepositoryAlias,
+    ) -> Result<Option<Timestamp>, StatusError> {
+        let page = self
+            .list(HistoryQuery {
+                plan: None,
+                runs: Some(RunsOf {
+                    repository: repository.clone(),
+                    kind: OperationKind::Prune,
+                }),
+                after: None,
+                limit: PageSize::new(1),
+            })
+            .await?;
+        Ok(page.operations.first().map(|record| record.queued_at))
     }
 
     async fn standing(&self, plan: &Plan, now: Timestamp) -> Result<PlanStanding, StatusError> {
@@ -359,74 +414,12 @@ impl<'a> Told<'a> {
     }
 }
 
-/// What the operations read so far tell of the repositories maintained
-/// here: each one's last check that ran to its end, and, for each kind of
-/// its scheduled runs skipped three times or more, those skips with when
-/// the newest run of that kind was queued. An operation's repository is
-/// the alias it recorded.
+/// A repository's checks as the summary reads them: its last check that ran
+/// to its end, and when its newest check, whatever its end, was queued.
 #[derive(Default)]
-struct Runs {
-    checks: BTreeMap<RepositoryAlias, Option<LastCheck>>,
-    skipped: BTreeMap<(RepositoryAlias, ScheduledMaintenance), Skips>,
-}
-
-/// The skips of one kind of scheduled run of one repository, and when the
-/// newest run of that kind was queued.
-type Skips = (Vec<SkippedRun>, Option<Timestamp>);
-
-impl Runs {
-    /// Reads `records`, newest first, and older than any read before.
-    fn take(&mut self, records: &[OperationRecord]) {
-        for record in records {
-            let Some(repository) = record.repository_alias.as_ref() else {
-                continue;
-            };
-            let kind = match record.kind {
-                OperationKind::Check => ScheduledMaintenance::Check,
-                OperationKind::Prune => ScheduledMaintenance::Prune,
-                _ => continue,
-            };
-            if let Some((_, last_run)) = self.skipped.get_mut(&(repository.clone(), kind)) {
-                last_run.get_or_insert(record.queued_at);
-            }
-            if let Some(last_check) = self.checks.get_mut(repository)
-                && last_check.is_none()
-            {
-                *last_check = ran_to_its_end(record);
-            }
-        }
-    }
-
-    /// Whether every repository's last check, and every last run the skips
-    /// ask for, has been found.
-    fn complete(&self) -> bool {
-        self.checks.values().all(Option::is_some)
-            && self
-                .skipped
-                .values()
-                .all(|(_, last_run)| last_run.is_some())
-    }
-
-    fn maintained(self) -> Vec<MaintainedRepository> {
-        let mut skipped = self.skipped;
-        self.checks
-            .into_iter()
-            .map(|(repository, last_check)| {
-                let skipped_in_a_row = [ScheduledMaintenance::Check, ScheduledMaintenance::Prune]
-                    .into_iter()
-                    .filter_map(|kind| {
-                        let (skips, last_run) = skipped.remove(&(repository.clone(), kind))?;
-                        skipped_in_a_row(&skips, last_run)
-                    })
-                    .collect();
-                MaintainedRepository {
-                    repository,
-                    last_check,
-                    skipped_in_a_row,
-                }
-            })
-            .collect()
-    }
+struct Checks {
+    last: Option<LastCheck>,
+    newest: Option<Timestamp>,
 }
 
 /// The check `record` is, when it ran to its end: what it read and found,

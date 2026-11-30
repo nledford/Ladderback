@@ -120,6 +120,12 @@ impl OperationStore for InMemoryOperationStore {
                     .plan
                     .as_ref()
                     .is_none_or(|plan| record.target.plan.as_ref() == Some(plan))
+            })
+            .filter(|record| {
+                query.runs.as_ref().is_none_or(|runs| {
+                    record.kind == runs.kind
+                        && record.repository_alias.as_ref() == Some(&runs.repository)
+                })
             });
         let operations: Vec<OperationRecord> =
             matching.by_ref().take(query.limit.get()).cloned().collect();

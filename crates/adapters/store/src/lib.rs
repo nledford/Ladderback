@@ -705,28 +705,49 @@ impl OperationStore for SqliteStore {
         // One read transaction: the rows and their warning codes are one
         // snapshot, so a save that lands in between can't be seen half done.
         let mut tx = self.pool.begin().await.map_err(unavailable)?;
-        let rows = match (plan, after.as_deref()) {
-            (None, None) => {
+        let rows = match (&query.runs, plan, after.as_deref()) {
+            (Some(runs), plan, None) => {
+                sqlx::query(sql::LIST_RUNS_FIRST_PAGE)
+                    .bind(runs.repository.as_str())
+                    .bind(codec::kind_text(runs.kind))
+                    .bind(plan)
+                    .bind(plan)
+                    .bind(fetch)
+                    .fetch_all(&mut *tx)
+                    .await
+            }
+            (Some(runs), plan, Some(after)) => {
+                sqlx::query(sql::LIST_RUNS_AFTER)
+                    .bind(runs.repository.as_str())
+                    .bind(codec::kind_text(runs.kind))
+                    .bind(plan)
+                    .bind(plan)
+                    .bind(after)
+                    .bind(fetch)
+                    .fetch_all(&mut *tx)
+                    .await
+            }
+            (None, None, None) => {
                 sqlx::query(sql::LIST_FIRST_PAGE)
                     .bind(fetch)
                     .fetch_all(&mut *tx)
                     .await
             }
-            (None, Some(after)) => {
+            (None, None, Some(after)) => {
                 sqlx::query(sql::LIST_AFTER)
                     .bind(after)
                     .bind(fetch)
                     .fetch_all(&mut *tx)
                     .await
             }
-            (Some(plan), None) => {
+            (None, Some(plan), None) => {
                 sqlx::query(sql::LIST_PLAN_FIRST_PAGE)
                     .bind(plan)
                     .bind(fetch)
                     .fetch_all(&mut *tx)
                     .await
             }
-            (Some(plan), Some(after)) => {
+            (None, Some(plan), Some(after)) => {
                 sqlx::query(sql::LIST_PLAN_AFTER)
                     .bind(plan)
                     .bind(after)

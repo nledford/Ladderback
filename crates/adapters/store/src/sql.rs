@@ -216,10 +216,13 @@ pub(crate) const KEEP_RETRY: &str = concat!(
 /// Forgets a plan's pending retry. Parameter: `plan_id`.
 pub(crate) const DROP_RETRY: &str = "DELETE FROM retry_state WHERE plan_id = ?";
 
-// History, newest first, in four statements: with or without a plan, and with
-// or without a cursor. The cursor is a term of its own, not an `IS NULL OR`
-// alternative, so a later page starts at its place in the index rather than
-// reading every newer row first.
+// History, newest first, in six statements: with or without a plan, with or
+// without one repository's runs of one kind, and with or without a cursor.
+// The cursor is a term of its own, not an `IS NULL OR` alternative, so a
+// later page starts at its place in the index rather than reading every
+// newer row first. A repository's runs are read through `ops_by_repository`,
+// so finding its last check doesn't read the rest of the log; the plan, when
+// one is named with them, only filters those.
 
 /// Parameter: how many rows.
 pub(crate) const LIST_FIRST_PAGE: &str = select_operations!(" ORDER BY id DESC LIMIT ?");
@@ -234,6 +237,19 @@ pub(crate) const LIST_PLAN_FIRST_PAGE: &str =
 /// Parameters: the plan, the cursor, how many rows.
 pub(crate) const LIST_PLAN_AFTER: &str =
     select_operations!(" WHERE plan_id = ? AND id < ? ORDER BY id DESC LIMIT ?");
+
+/// Parameters: the alias, the kind, the plan or NULL twice, how many rows.
+pub(crate) const LIST_RUNS_FIRST_PAGE: &str = select_operations!(
+    " WHERE repo_alias = ? AND kind = ? AND (? IS NULL OR plan_id = ?) ",
+    "ORDER BY id DESC LIMIT ?"
+);
+
+/// Parameters: the alias, the kind, the plan or NULL twice, the cursor, how
+/// many rows.
+pub(crate) const LIST_RUNS_AFTER: &str = select_operations!(
+    " WHERE repo_alias = ? AND kind = ? AND (? IS NULL OR plan_id = ?) AND id < ? ",
+    "ORDER BY id DESC LIMIT ?"
+);
 
 /// Whether any operation of a plan succeeded, with warnings or without.
 /// Parameter: the plan. The statuses are literals, not parameters, so SQLite
