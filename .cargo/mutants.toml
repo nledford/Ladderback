@@ -256,6 +256,19 @@
 # `pairing.rs`'s and `pairing/unused.rs`'s, mutated on the host; the `@ui`
 # scenarios of `features/ui/unused_pairing_tokens.feature` run the glue in
 # Chromium.
+#
+# `crates/web/src/settings/paired_machine.rs` is the DOM glue of the machine
+# that paired with the pairing dialog's token, in the token's place (decisions
+# 121 and 193, #1665): it keeps the machine's last listing, draws its group,
+# puts the step-up or Reject's question in place, takes Escape back to the
+# choice, moves focus, sends the approval or the rejection and says its
+# answer. Which machine the dialog follows and what it says of it are
+# `pairing.rs`'s, mutated on the host; what the step-up asks and how it is
+# checked, and which key an approval or a rejection names, are the hub's,
+# tested on the host (`crates/adapters/http/src/hub_pages/tests.rs`,
+# `crates/app/src/pairing/`). The `@ui` scenarios of
+# `features/ui/pairing_dialog_follows_its_token.feature` run the glue in
+# Chromium.
 exclude_globs = [
     "crates/app/src/contract/**",
     "crates/l10n/src/browser.rs",
@@ -284,6 +297,7 @@ exclude_globs = [
     "crates/web/src/machine_page.rs",
     "crates/web/src/settings/agents.rs",
     "crates/web/src/settings/pairing_tokens.rs",
+    "crates/web/src/settings/paired_machine.rs",
 ]
 # Mutants that no test can tell from the real code, or that no host can run:
 exclude_re = [

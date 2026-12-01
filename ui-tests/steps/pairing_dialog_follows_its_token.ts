@@ -51,9 +51,12 @@ Then("focus is on the group {string}", async function (this: BrowserWorld, name:
   await focusComesTo(this.page, group(this, name), `the group "${name}"`);
 });
 
-Then("the group {string} shows the key fingerprint {string} showed", async function (this: BrowserWorld, name: string, hostname: string) {
-  await showsFingerprint(group(this, name), hostname, shownKey(this, hostname));
-});
+Then(
+  "the group {string} shows the key fingerprint {string} showed",
+  async function (this: BrowserWorld, name: string, hostname: string) {
+    await showsFingerprint(group(this, name), hostname, shownKey(this, hostname));
+  },
+);
 
 Then(
   "the group {string} holds the buttons {string} and {string}",

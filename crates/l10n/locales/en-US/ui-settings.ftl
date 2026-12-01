@@ -570,6 +570,22 @@ ui-pairing-lapsed = Lapsed at { $when }. Make a new token to pair a { -machine }
 # The button that closes the dialog once its token is canceled or lapsed, back to the form.
 ui-pairing-make-new = Make a new token
 
+# Said in the dialog in place of the token once a machine pairs with it (decision 193): the machine's key fingerprint, its Approve and Reject follow.
+# $hostname (text): the machine's hostname.
+# $when (text): when it paired, in this computer's zone, or in UTC where the browser names no zone.
+ui-pairing-used = { $hostname } paired with this token at { $when }. Compare its key fingerprint below with the one { "ladderback pair" } shows on { $hostname }, then approve or reject it. If you didn't expect this { -machine }, reject it.
+
+# The name of the group in the dialog of the machine that paired with its token, with its key fingerprint, Approve and Reject.
+# $hostname (text): the machine's hostname.
+ui-pairing-paired-name = { $hostname }, paired with this token
+
+# What the dialog says once Reject is pressed, above "Reject <hostname>" and "Keep waiting".
+# $hostname (text): the machine's hostname.
+ui-pairing-reject-ask = Reject { $hostname }? It stops waiting and can't sync with this { -hub }, or pair with it again under its ID. It keeps backing up and runs no maintenance.
+
+# The button that takes back a Reject in the dialog: the machine goes on waiting for approval.
+ui-pairing-keep-waiting = Keep waiting
+
 # Said on the page when Cancel this token was pressed, the dialog was closed before the hub answered, and the hub canceled the token.
 ui-pairing-closed-canceled = The unused pairing token was canceled.
 
