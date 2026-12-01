@@ -126,35 +126,22 @@ test("a daemon that has already died, of a signal too, is not waited for", { tim
   assert.equal(daemon.signalCode, "SIGKILL");
 });
 
-// As cucumber-js runs it: a worker thread starts the daemon, the run ends by
-// terminating the worker, which emits no `exit` of its own, and the process
-// then exits by itself.
-test("a daemon still running when the run's process exits is killed then, with its child's group", { timeout: 10_000 }, async (t) => {
-  const worker = `
-    import { spawn } from "node:child_process";
-    import { once } from "node:events";
-    import { parentPort } from "node:worker_threads";
-    import { backstop } from ${JSON.stringify(teardownModule)};
-    const daemon = backstop(spawn(process.execPath, ["-e", ${JSON.stringify(standInCode({ withChild: true }))}], { stdio: ["ignore", "pipe", "inherit"] }));
-    const [line] = await once(daemon.stdout, "data");
-    parentPort.postMessage([daemon.pid, Number(String(line).trim())]);
-  `;
-  // The run's own channel is opened after the module's, whose listener
-  // therefore has the worker's news first: once this one has it, the
-  // backstop knows the daemon.
-  const run = `
-    import { once } from "node:events";
-    import { BroadcastChannel, Worker } from "node:worker_threads";
-    import { DAEMONS_CHANNEL } from ${JSON.stringify(teardownModule)};
-    const news = new BroadcastChannel(DAEMONS_CHANNEL);
-    const heard = new Promise((resolve) => { news.onmessage = resolve; });
-    const worker = new Worker(${JSON.stringify(worker)}, { eval: true });
-    const [pids] = await once(worker, "message");
-    console.log(pids.join(" "));
-    await heard;
-    news.close();
-    await worker.terminate();
-  `;
+/** The source of a module that starts a stand-in daemon with a child under
+ *  the backstop and waits until it is ready, with `daemon` and `child` then
+ *  in scope. */
+const startDaemon = `
+  import { spawn } from "node:child_process";
+  import { once } from "node:events";
+  import { backstop } from ${JSON.stringify(teardownModule)};
+  const daemon = backstop(spawn(process.execPath, ["-e", ${JSON.stringify(standInCode({ withChild: true }))}], { stdio: ["ignore", "pipe", "inherit"] }));
+  const [line] = await once(daemon.stdout, "data");
+  const child = Number(String(line).trim());
+`;
+
+/** Runs `run` as a run's process, a module that imports the backstop and
+ *  prints the IDs of the daemon its worker started and of that daemon's
+ *  child, and checks that both are gone once the process has exited. */
+async function assertNoDaemonOutlives(t: TestContext, run: string): Promise<void> {
   const runner = spawn(process.execPath, ["--input-type=module", "-e", run], { stdio: ["ignore", "pipe", "inherit"] });
   const [line] = await once(runner.stdout, "data");
   const [daemon = 0, child = 0] = String(line).trim().split(" ").map(Number);
@@ -164,4 +151,53 @@ test("a daemon still running when the run's process exits is killed then, with i
   assert.ok(daemon > 0 && child > 0, `the run named no daemon and child: ${JSON.stringify(String(line))}`);
   assert.ok(await goneSoon(daemon), `the daemon ${daemon} outlived the run`);
   assert.ok(await goneSoon(child), `the daemon's child ${child} outlived the run`);
+}
+
+// As cucumber-js runs it: a worker thread starts the daemon, the run ends by
+// terminating the worker, which emits no `exit` of its own, and the process
+// then exits by itself.
+test("a daemon still running when the run's process exits is killed then, with its child's group", { timeout: 10_000 }, async (t) => {
+  const worker = `
+    import { parentPort } from "node:worker_threads";
+    ${startDaemon}
+    parentPort.postMessage([daemon.pid, child]);
+  `;
+  const run = `
+    import { once } from "node:events";
+    import { Worker } from "node:worker_threads";
+    import ${JSON.stringify(teardownModule)};
+    const worker = new Worker(${JSON.stringify(worker)}, { eval: true });
+    const [pids] = await once(worker, "message");
+    console.log(pids.join(" "));
+    await worker.terminate();
+  `;
+  await assertNoDaemonOutlives(t, run);
+});
+
+// The main thread hears of a worker's daemon only once its event loop reads
+// the worker's news, and the process can exit first (#1863). Here the main
+// thread blocks until the daemon is ready, then exits at once: the news is
+// still unread when the process exits.
+test("a daemon is killed when the run's process exits even if the process has not yet read its worker's news of it", {
+  timeout: 10_000,
+}, async (t) => {
+  const worker = `
+    import { workerData as ready } from "node:worker_threads";
+    ${startDaemon}
+    Atomics.store(ready, 1, daemon.pid);
+    Atomics.store(ready, 2, child);
+    Atomics.store(ready, 0, 1);
+    Atomics.notify(ready, 0);
+  `;
+  const run = `
+    import { writeSync } from "node:fs";
+    import { Worker } from "node:worker_threads";
+    import ${JSON.stringify(teardownModule)};
+    const ready = new Int32Array(new SharedArrayBuffer(12));
+    new Worker(${JSON.stringify(worker)}, { eval: true, workerData: ready });
+    Atomics.wait(ready, 0, 0);
+    writeSync(1, Atomics.load(ready, 1) + " " + Atomics.load(ready, 2) + "\\n");
+    process.exit(0);
+  `;
+  await assertNoDaemonOutlives(t, run);
 });
