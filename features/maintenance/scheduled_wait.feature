@@ -3,7 +3,9 @@ Feature: A scheduled prune waits for backups, and is skipped when its next one c
   starts waits while backups to the repository run: while the hub holds
   it, as another machine backs up there, or while this machine backs up
   there itself. Any scheduled run waits while another maintenance run of
-  the repository goes on. It waits before it takes its place in the
+  the repository goes on, and a prune waits while a check of the
+  repository scheduled ahead of it waits or is queued, so the check runs
+  first. It waits before it takes its place in the
   maintenance queue, so nothing is in the operation log while it waits,
   and it looks again every 30 seconds without opening the repository
   again. A run that waits for its turn under the maintenance limit is in
@@ -17,7 +19,7 @@ Feature: A scheduled prune waits for backups, and is skipped when its next one c
   says then. One its next occurrence finds still waiting is skipped, and
   the skip is recorded with why, as is one still scheduled here that a
   stop or a restart of the daemon cuts off; operations stay what ran
-  (decision 184, points 5 and 6; #974, #1808, #1809, #1810).
+  (decision 184, points 5 and 6; #974, #1808, #1809, #1810, #1907).
 
   Scenario: A scheduled prune the hub holds waits, then runs once the other machine's backup ends
     Given the repository "nas" is maintained here, pruned on its schedule
@@ -141,6 +143,45 @@ Feature: A scheduled prune waits for backups, and is skipped when its next one c
     And 1 day passes on this machine's clock
     Then the scheduled prune of the repository "nas" was skipped
     And its skip is recorded, due when it came due, skipped 1 day later, because "run-going"
+
+  Scenario: A scheduled prune waits for the check scheduled ahead of it, so the check runs first
+    Given the repository "nas" is maintained here, its scheduled check reading "5%"
+    And the repository "nas" is maintained here, pruned on its schedule
+    And this machine is backing up to the repository "nas"
+    When the scheduled check of the repository "nas" comes due, its next one due in 1 day
+    And 1 hour passes on this machine's clock
+    And 15 seconds pass on this machine's clock
+    And the scheduled prune of the repository "nas" comes due too, its next one due in 1 day
+    And 29 minutes pass on this machine's clock
+    And 45 seconds pass on this machine's clock
+    And this machine's backup to the repository "nas" ends
+    And 15 seconds pass on this machine's clock
+    Then the scheduled prune of the repository "nas" waits for the check scheduled ahead of it
+    When 15 seconds pass on this machine's clock
+    Then the scheduled check of the repository "nas" ran, recorded with the trigger "schedule"
+    When 15 seconds pass on this machine's clock
+    Then the scheduled check of the repository "nas" ran before its scheduled prune
+    And no skipped run of the repository "nas" is recorded
+
+  Scenario: A scheduled prune no longer waits for a check whose schedule is removed
+    Given the repository "nas" is maintained here, its scheduled check reading "5%"
+    And the repository "nas" is maintained here, pruned on its schedule
+    And this machine is backing up to the repository "nas"
+    When the scheduled check of the repository "nas" comes due, its next one due in 1 day
+    And 1 hour passes on this machine's clock
+    And 15 seconds pass on this machine's clock
+    And the scheduled prune of the repository "nas" comes due too, its next one due in 1 day
+    And 29 minutes pass on this machine's clock
+    And 45 seconds pass on this machine's clock
+    And this machine's backup to the repository "nas" ends
+    And 15 seconds pass on this machine's clock
+    Then the scheduled prune of the repository "nas" waits for the check scheduled ahead of it
+    When the check schedule of the repository "nas" is removed while its run waits
+    And 15 seconds pass on this machine's clock
+    Then the scheduled check of the repository "nas" ended, as it is no longer scheduled here
+    When 15 seconds pass on this machine's clock
+    Then only the scheduled prune of the repository "nas" ran
+    And no skipped run of the repository "nas" is recorded
 
   Scenario: A skip is recorded with what held the run last
     Given the repository "nas" is maintained here, pruned on its schedule
