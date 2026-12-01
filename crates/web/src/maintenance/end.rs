@@ -1,0 +1,125 @@
+//! How the end of a maintenance run is announced, and what the page lists of
+//! what a check found (technical design §4.4).
+
+use api::{OperationDetailDto, OperationResultDto, OperationSummaryDto, WarningCode};
+
+use super::request::Kind;
+use crate::announcer::Politeness;
+
+/// How a run ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    Finished,
+    /// A check ran to its end and found something: `errors` errors (damage,
+    /// or a part it could not read) and `warnings` things to tidy, as its
+    /// result counts them.
+    Found {
+        errors: u64,
+        warnings: u64,
+    },
+    Canceled,
+    Failed,
+}
+
+/// What an end of a maintenance run is announced as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct End {
+    pub(crate) kind: Kind,
+    pub(crate) outcome: Outcome,
+    pub(crate) politeness: Politeness,
+}
+
+impl End {
+    /// The end of a `kind` run whose operation status is `status`: only a
+    /// failure is assertive.
+    pub(crate) fn of(kind: Kind, status: &str) -> End {
+        let outcome = match status {
+            "failed" => Outcome::Failed,
+            "cancelled" => Outcome::Canceled,
+            _ => Outcome::Finished,
+        };
+        End::told(kind, outcome)
+    }
+
+    /// The end of a `kind` run as its ended `operation` reads: by its status,
+    /// but for a check that ran to its end and found something, which is
+    /// told by how much of each it found, and assertively when any of it is an
+    /// error.
+    pub(crate) fn read(kind: Kind, operation: &OperationSummaryDto) -> End {
+        let end = End::of(kind, &operation.status);
+        match (end.outcome, operation.result.as_ref()) {
+            (
+                Outcome::Finished,
+                Some(&OperationResultDto::Check {
+                    errors, warnings, ..
+                }),
+            ) if errors > 0 || warnings > 0 => End::told(kind, Outcome::Found { errors, warnings }),
+            _ => end,
+        }
+    }
+
+    /// How an `outcome` is announced: a failure and errors a check found are
+    /// assertive, the rest polite.
+    fn told(kind: Kind, outcome: Outcome) -> End {
+        let politeness = match outcome {
+            Outcome::Failed => Politeness::Assertive,
+            Outcome::Found { errors, .. } if errors > 0 => Politeness::Assertive,
+            Outcome::Found { .. } | Outcome::Canceled | Outcome::Finished => Politeness::Polite,
+        };
+        End {
+            kind,
+            outcome,
+            politeness,
+        }
+    }
+}
+
+/// How many of what a check found the page lists; the rest is counted.
+pub(crate) const MAX_LISTED_FINDINGS: usize = 20;
+
+/// One thing a check found, as its operation recorded it: the code of its
+/// level and rustic's own words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Finding {
+    pub(crate) code: WarningCode,
+    pub(crate) detail: String,
+}
+
+/// What the page lists of what a check found, and how many more it found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Findings {
+    pub(crate) listed: Vec<Finding>,
+    pub(crate) more: u64,
+}
+
+impl Findings {
+    /// What an ended check's `detail` lists of what it found: the errors
+    /// first, then the things to tidy, each in the order found, at most
+    /// [`MAX_LISTED_FINDINGS`]; `more` is how many more its result counts.
+    /// Nothing for a run that is not a check.
+    pub(crate) fn of(detail: &OperationDetailDto) -> Findings {
+        let Some(&OperationResultDto::Check {
+            errors, warnings, ..
+        }) = detail.operation.result.as_ref()
+        else {
+            return Findings::default();
+        };
+        let of_code = |code: WarningCode| {
+            detail
+                .warnings
+                .iter()
+                .filter(move |warning| warning.code == code)
+        };
+        let listed: Vec<Finding> = of_code(WarningCode::CheckError)
+            .chain(of_code(WarningCode::CheckWarning))
+            .take(MAX_LISTED_FINDINGS)
+            .map(|warning| Finding {
+                code: warning.code,
+                detail: warning.detail.clone(),
+            })
+            .collect();
+        let found = errors.saturating_add(warnings);
+        let more = found.saturating_sub(u64::try_from(listed.len()).unwrap_or(u64::MAX));
+        Findings { listed, more }
+    }
+}
