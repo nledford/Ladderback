@@ -209,14 +209,20 @@ impl ReadStatus {
             .map_err(StatusError::Store)
     }
 
-    /// Each repository maintained here, in alias order, with its last check
-    /// and its kinds of scheduled runs skipped three times in a row. Each is
-    /// read from the repository's own runs of one kind, so a repository
-    /// never checked here costs one small read, however long the log.
+    /// Each repository maintained here, in alias order, with its last check,
+    /// its kinds of scheduled runs skipped three times in a row and when
+    /// each of its scheduled runs is next due. Each is read from the
+    /// repository's own runs of one kind, so a repository never checked here
+    /// costs one small read, however long the log.
     async fn maintained(
         &self,
         config: &AgentConfig,
     ) -> Result<Vec<MaintainedRepository>, StatusError> {
+        let planned = self
+            .schedules
+            .planned_maintenance()
+            .await
+            .map_err(StatusError::Store)?;
         let mut maintained = Vec::new();
         for (alias, entry) in config.repositories() {
             if entry.maintenance != Maintenance::Local {
@@ -224,10 +230,19 @@ impl ReadStatus {
             }
             let checks = self.checks(alias).await?;
             let mut in_a_row = Vec::new();
+            let mut next_runs = Vec::new();
             for kind in [ScheduledMaintenance::Check, ScheduledMaintenance::Prune] {
+                // A run kept for a schedule just removed is the scheduler's
+                // to forget, not a run, as a plan's is.
                 if entry.schedules.schedule(kind).is_none() {
                     continue;
                 }
+                next_runs.extend(
+                    planned
+                        .iter()
+                        .filter(|run| run.kind == kind && run.repository == *alias)
+                        .map(|run| NextMaintenance { kind, at: run.at }),
+                );
                 let run = ScheduledRun::Maintenance {
                     repository: alias.clone(),
                     kind,
@@ -250,7 +265,7 @@ impl ReadStatus {
                 repository: alias.clone(),
                 last_check: checks.last,
                 skipped_in_a_row: in_a_row,
-                next_runs: Vec::new(),
+                next_runs,
             });
         }
         Ok(maintained)

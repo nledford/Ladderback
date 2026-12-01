@@ -579,3 +579,82 @@ async fn a_last_check_that_is_the_newest_check_costs_a_few_rows() {
         "the rows asked for: {rows:?}"
     );
 }
+
+/// Each repository maintained here is due when the scheduler planned its
+/// own runs, never another repository's.
+#[tokio::test]
+async fn each_repository_is_next_due_at_its_own_planned_runs() {
+    use domain::planning::{MaintenanceSchedules, ScheduledMaintenance};
+
+    use super::NextMaintenance;
+    use crate::ports::{PlannedMaintenance, ScheduleStore};
+
+    let mut repositories = BTreeMap::new();
+    for name in ["nas", "office"] {
+        let mut entry = repository(name);
+        entry.maintenance = Maintenance::Local;
+        entry.schedules = MaintenanceSchedules::for_created_repository();
+        repositories.insert(alias(name), entry);
+    }
+    let config = AgentConfig::new(
+        AgentSettings::default(),
+        Hooks::default(),
+        repositories,
+        Vec::new(),
+    )
+    .unwrap_or_else(|e| panic!("a valid configuration: {e:?}"));
+    let in_days = |days: i64| now() + SignedDuration::from_hours(24 * days);
+    let schedules = Arc::new(crate::fakes::InMemoryScheduleStore::new());
+    for (name, kind, days) in [
+        ("office", ScheduledMaintenance::Check, 1),
+        ("nas", ScheduledMaintenance::Prune, 2),
+    ] {
+        schedules
+            .plan_maintenance(&PlannedMaintenance {
+                repository: alias(name),
+                kind,
+                at: in_days(days),
+            })
+            .await
+            .unwrap_or_else(|e| panic!("the run is planned: {e:?}"));
+    }
+    let store = InMemoryConfigStore::new();
+    store
+        .save(&config)
+        .await
+        .unwrap_or_else(|e| panic!("the configuration is kept: {e:?}"));
+    let status = ReadStatus::new(
+        Arc::new(store),
+        Arc::new(InMemoryOperationStore::new()),
+        schedules,
+        Arc::new(FakeClock::new(now())),
+        TimeZone::UTC,
+    )
+    .read()
+    .await
+    .unwrap_or_else(|e| panic!("the summary is read: {e:?}"));
+    let next: Vec<_> = status
+        .maintained
+        .iter()
+        .map(|maintained| (maintained.repository.as_str(), maintained.next_runs.clone()))
+        .collect();
+    assert_eq!(
+        next,
+        [
+            (
+                "nas",
+                vec![NextMaintenance {
+                    kind: ScheduledMaintenance::Prune,
+                    at: in_days(2),
+                }]
+            ),
+            (
+                "office",
+                vec![NextMaintenance {
+                    kind: ScheduledMaintenance::Check,
+                    at: in_days(1),
+                }]
+            ),
+        ]
+    );
+}

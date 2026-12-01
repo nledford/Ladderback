@@ -128,11 +128,13 @@ pub struct UnreadableRepositoryDto {
 }
 
 /// A repository whose entry asks this agent to maintain it, by its alias
-/// (decision 184, points 6 and 7): its last check that ran to the end,
-/// left out when the log holds none, and each kind of its scheduled runs
+/// (decision 184, points 3, 6 and 7): its last check that ran to the end,
+/// left out when the log holds none; each kind of its scheduled runs
 /// skipped three times in a row with no run of that kind between them,
-/// the check before the prune, left out when there is none. Each of those
-/// makes the repository need attention.
+/// the check before the prune, left out when there is none, each of which
+/// makes the repository need attention; and when each of its scheduled
+/// runs is next due, the check before the prune, left out when the
+/// scheduler has planned none.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
@@ -142,6 +144,18 @@ pub struct MaintainedRepositoryDto {
     pub last_check: Option<LastCheckDto>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped_in_a_row: Vec<SkippedInARowDto>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub next_runs: Vec<NextMaintenanceRunDto>,
+}
+
+/// When a repository's scheduled run of one kind is next due: the run the
+/// scheduler planned, RFC 3339 in UTC, as a plan's `next-run` is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub struct NextMaintenanceRunDto {
+    pub kind: ScheduledMaintenanceDto,
+    pub at: String,
 }
 
 /// A repository's last check that ran to the end: its operation's ID, when

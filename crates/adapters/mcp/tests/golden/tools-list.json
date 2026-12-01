@@ -217,6 +217,12 @@
                 }
               ]
             },
+            "next-runs": {
+              "items": {
+                "$ref": "#/$defs/NextMaintenanceRunDto"
+              },
+              "type": "array"
+            },
             "repository": {
               "type": "string"
             },
@@ -340,6 +346,21 @@
               "type": "object"
             }
           ]
+        },
+        "NextMaintenanceRunDto": {
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/ScheduledMaintenanceDto"
+            }
+          },
+          "required": [
+            "kind",
+            "at"
+          ],
+          "type": "object"
         },
         "OperationResultDto": {
           "oneOf": [
