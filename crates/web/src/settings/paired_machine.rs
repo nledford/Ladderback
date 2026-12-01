@@ -114,13 +114,15 @@ impl Group {
 }
 
 /// The group of the machine that `paired` with the dialog's token, read from
-/// `listed` and approved with `step_up`.
+/// `listed` and approved with `step_up`. It puts in `on_escape` what Escape
+/// does in the dialog while the group shows.
 #[component]
 pub(super) fn PairedMachine(
     localizer: Arc<Localizer>,
     paired: Paired,
     listed: Listed,
     step_up: StepUp,
+    on_escape: StoredValue<Option<Callback<(), bool>>>,
 ) -> impl IntoView {
     // The machine's last listing: kept once the list holds it, and updated
     // while it does, so a rejection, which drops it, leaves the group whole.
@@ -279,23 +281,21 @@ pub(super) fn PairedMachine(
 
     // Escape takes the step-up or Reject's question back to the choice,
     // rather than closing the dialog, and does nothing while a request is
-    // on its way. It is heard on the window, wherever focus is in the modal
-    // dialog: focus moves to the step-up or Keep waiting a frame after the
-    // press that put it there, and an Escape pressed between them would
-    // otherwise close the dialog.
-    let escaped = window_event_listener(leptos::ev::keydown, move |event| {
-        if event.key() != "Escape" {
-            return;
-        }
+    // on its way. The dialog asks it first, wherever focus is in the dialog:
+    // focus moves to the step-up or Keep waiting a frame after the press that
+    // put it there, and an Escape pressed between them goes back too. An
+    // Escape in a dialog opened above it, such as Sign in again, is that
+    // dialog's. The callback goes with the group, so a dialog that no longer
+    // shows it closes on Escape.
+    on_escape.set_value(Some(Callback::new(move |()| {
         let to = match group.step.try_get_untracked() {
             Some(Step::Approving) => APPROVE_ID,
             Some(Step::Rejecting) => REJECT_ID,
-            Some(Step::Choice | Step::Done) | None => return,
+            Some(Step::Choice | Step::Done) | None => return false,
         };
-        event.prevent_default();
         group.back(to);
-    });
-    on_cleanup(move || escaped.remove());
+        true
+    })));
 
     let name = of_machine(&localizer, msg::UI_PAIRING_PAIRED_NAME, &hostname);
     let fingerprint_name = of_machine(&localizer, msg::UI_MACHINES_FINGERPRINT, &hostname);

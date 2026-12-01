@@ -35,6 +35,17 @@ pub(super) fn ReviewDialogDemo(localizer: Arc<Localizer>) -> impl IntoView {
     let held_review_open = RwSignal::new(false);
     let held_review_body = t(msg::UI_GALLERY_DEMO_HELD_REVIEW_BODY);
     let held_review_reason = t(msg::UI_GALLERY_DEMO_HELD_REVIEW_REASON);
+    // The fifth has a step of its own inside, which Escape goes back from
+    // before it closes the review (`on_escape`).
+    let step_review_open = RwSignal::new(false);
+    let step_taken = RwSignal::new(false);
+    let step_review_body = t(msg::UI_GALLERY_DEMO_STEP_REVIEW_BODY);
+    let step_taken_words = t(msg::UI_GALLERY_DEMO_STEP_TAKEN);
+    let step_back = Callback::new(move |()| {
+        let taken = step_taken.get_untracked();
+        step_taken.set(false);
+        taken
+    });
     view! {
         <section id="review-dialog-demo">
             <DemoHeading text=t(msg::UI_GALLERY_REVIEW_HEADING) />
@@ -64,6 +75,16 @@ pub(super) fn ReviewDialogDemo(localizer: Arc<Localizer>) -> impl IntoView {
                     content=Content::Text(t(msg::UI_GALLERY_OPEN_HELD_REVIEW).into())
                     id="gallery-held-review"
                     on_press=Callback::new(move |()| held_review_open.set(true))
+                />
+            </p>
+            <p>
+                <Button
+                    content=Content::Text(t(msg::UI_GALLERY_OPEN_STEP_REVIEW).into())
+                    id="gallery-step-review"
+                    on_press=Callback::new(move |()| {
+                        step_taken.set(false);
+                        step_review_open.set(true);
+                    })
                 />
             </p>
             <ReviewDialog
@@ -129,6 +150,26 @@ pub(super) fn ReviewDialogDemo(localizer: Arc<Localizer>) -> impl IntoView {
                 held=Signal::stored(Some(held_review_reason))
             >
                 <p id="gallery-held-review-body">{held_review_body}</p>
+            </ReviewDialog>
+            <ReviewDialog
+                open=step_review_open
+                title=t(msg::UI_GALLERY_DEMO_STEP_REVIEW)
+                dismiss_label=t(msg::UI_REVIEW_CLOSE)
+                confirm=None
+                returns_to="gallery-step-review".to_owned()
+                described_by="gallery-step-review-body".to_owned()
+                on_escape=step_back
+            >
+                <p id="gallery-step-review-body">{step_review_body}</p>
+                <p>
+                    <Button
+                        content=Content::Text(t(msg::UI_GALLERY_TAKE_DEMO_STEP).into())
+                        on_press=Callback::new(move |()| step_taken.set(true))
+                    />
+                </p>
+                <p aria-live="polite" aria-atomic="true">
+                    {move || step_taken.get().then(|| step_taken_words.clone())}
+                </p>
             </ReviewDialog>
         </section>
     }

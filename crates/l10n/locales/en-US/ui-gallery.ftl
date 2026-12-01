@@ -622,6 +622,21 @@ ui-gallery-confirm-held-review = Confirm the held demo review
 # Why the held review demo can't be confirmed, shown beside its confirm button and said when it is pressed.
 ui-gallery-demo-held-review-reason = The demo review waits for something that never comes.
 
+# The button that opens the review demo with a step of its own inside, which Escape goes back from before it closes the review.
+ui-gallery-open-step-review = Open a demo review with a step
+
+# The accessible name and heading of the review demo with a step of its own.
+ui-gallery-demo-step-review = Demo review with a step
+
+# What the review demo with a step of its own says first.
+ui-gallery-demo-step-review-body = Escape goes back from the demo step before it closes this demo review.
+
+# The button inside the review demo with a step of its own that takes the step.
+ui-gallery-take-demo-step = Take the demo step
+
+# What the review demo with a step of its own says while the step is taken.
+ui-gallery-demo-step-taken = You took the demo step. Escape goes back from it.
+
 # The heading of the pause control's demo.
 ui-gallery-pause-heading = Pause control
 

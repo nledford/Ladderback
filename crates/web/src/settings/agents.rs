@@ -798,6 +798,16 @@ fn PairingDialog(
     // Whether a machine used the token, which then no longer matters: its
     // details give way to the machine's.
     let used_up = Memo::new(move |_| token.ended.get() == Some(Ended::Used));
+    // What Escape does while the machine that used the token shows: its
+    // group puts it here, and it goes with the group.
+    let paired_escape = StoredValue::new(None::<Callback<(), bool>>);
+    let on_escape = Callback::new(move |()| {
+        paired_escape
+            .try_get_value()
+            .flatten()
+            .and_then(|escape| escape.try_run(()))
+            == Some(true)
+    });
     view! {
         <ReviewDialog
             open=token.open
@@ -808,6 +818,7 @@ fn PairingDialog(
             described_by=BODY_ID.to_owned()
             fallback=HEADING_ID.to_owned()
             starts_on=copy_button
+            on_escape=on_escape
         >
             <p id=BODY_ID>{t(msg::UI_PAIRING_DIALOG_BODY)}</p>
             {move || {
@@ -946,6 +957,7 @@ fn PairingDialog(
                                 paired=paired
                                 listed=listed
                                 step_up=step_up.clone()
+                                on_escape=paired_escape
                             />
                         }
                     })
