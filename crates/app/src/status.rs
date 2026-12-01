@@ -194,9 +194,19 @@ impl ReadStatus {
             .collect();
         let maintained = self.maintained(&config).await?;
         let unreadable = self.unreadable(&config, newest).await?;
+        // When each plan was first scheduled, which a plan never backed up
+        // counts from (decision 198, point 3).
+        let since: BTreeMap<PlanId, Timestamp> = self
+            .schedules
+            .planned_runs()
+            .await
+            .map_err(StatusError::Store)?
+            .into_iter()
+            .map(|run| (run.plan, run.since))
+            .collect();
         let mut plans = Vec::with_capacity(config.plans().len());
         for plan in config.plans() {
-            plans.push(self.standing(plan, now).await?);
+            plans.push(self.standing(plan, since.get(&plan.id), now).await?);
         }
         Ok(Status {
             plans,
@@ -357,7 +367,14 @@ impl ReadStatus {
         Ok(page.operations.first().map(|record| record.queued_at))
     }
 
-    async fn standing(&self, plan: &Plan, now: Timestamp) -> Result<PlanStanding, StatusError> {
+    /// `plan` as it stands at `now`; `scheduled` is when it was first
+    /// scheduled, when the scheduler keeps it.
+    async fn standing(
+        &self,
+        plan: &Plan,
+        scheduled: Option<&Timestamp>,
+        now: Timestamp,
+    ) -> Result<PlanStanding, StatusError> {
         let mut page = self.page(Some(&plan.id), None).await?;
         let last = page.operations.first().cloned();
         // Back through the plan's history, a page at a time, until a
@@ -373,24 +390,36 @@ impl ReadStatus {
             ago: now.duration_since(record.finished_at.unwrap_or(record.queued_at)),
             operation: record,
         });
-        // A plan never backed up is overdue at once until the machine
-        // keeps when each plan was first scheduled to count its grace from
-        // (decision 198, "Known limits").
-        let overdue = plan.schedule.as_ref().is_some_and(|schedule| {
-            last_success.as_ref().is_none_or(|success| {
-                let started = success
+        // Counted from its last successful backup's start or, before one,
+        // from when it was first scheduled; a plan the scheduler hasn't
+        // planned yet is first scheduled now (decision 198, point 3).
+        let since = last_success.as_ref().map_or_else(
+            || scheduled.copied().unwrap_or(now),
+            |success| {
+                success
                     .operation
                     .started_at
-                    .unwrap_or(success.operation.queued_at);
-                schedule.is_overdue(&self.zone, started, now)
-            })
-        });
+                    .unwrap_or(success.operation.queued_at)
+            },
+        );
+        let cadence = plan
+            .schedule
+            .as_ref()
+            .map_or(PlanCadence::Unscheduled, |schedule| {
+                PlanCadence::Scheduled {
+                    overdue_at: schedule.overdue_at(&self.zone, since),
+                }
+            });
+        let overdue = matches!(
+            cadence,
+            PlanCadence::Scheduled { overdue_at: Some(at) } if at <= now
+        );
         Ok(PlanStanding {
             plan: plan.id.clone(),
             last,
             last_success,
             overdue,
-            cadence: PlanCadence::Unscheduled,
+            cadence,
         })
     }
 

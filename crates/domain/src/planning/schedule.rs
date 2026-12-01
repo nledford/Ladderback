@@ -370,13 +370,6 @@ impl Schedule {
         });
         second.checked_add(delay).ok()
     }
-
-    /// Whether a plan on this schedule, counted from `since`, is overdue at
-    /// `now`: its [`overdue_at`](Self::overdue_at) has come.
-    pub fn is_overdue(&self, machine: &TimeZone, since: Timestamp, now: Timestamp) -> bool {
-        self.overdue_at(machine, since)
-            .is_some_and(|due| due <= now)
-    }
 }
 
 #[cfg(test)]
@@ -386,6 +379,15 @@ mod tests {
     use jiff::tz::TimeZoneDatabase;
 
     use super::*;
+
+    impl Schedule {
+        /// Whether a plan on this schedule, counted from `since`, is
+        /// overdue at `now`: its [`overdue_at`](Self::overdue_at) has come.
+        fn is_overdue(&self, machine: &TimeZone, since: Timestamp, now: Timestamp) -> bool {
+            self.overdue_at(machine, since)
+                .is_some_and(|due| due <= now)
+        }
+    }
 
     fn cron(text: &str) -> CronExpression {
         CronExpression::parse(text).unwrap()

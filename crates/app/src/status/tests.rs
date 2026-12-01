@@ -19,7 +19,7 @@ use super::{NextMaintenance, ReadStatus, Status};
 use crate::fakes::{FakeClock, InMemoryConfigStore, InMemoryOperationStore};
 use crate::ports::{
     ConfigStore, HistoryPage, HistoryQuery, OperationDetail, OperationStore, Owing, Recovered,
-    Start, StoreError,
+    ScheduleStore, Start, StoreError,
 };
 
 fn now() -> Timestamp {
@@ -99,6 +99,8 @@ const MORE_THAN_A_PAGE: usize = 205;
 #[derive(Default)]
 struct Log {
     store: Arc<InMemoryOperationStore>,
+    /// The planned runs, with when each plan was first scheduled.
+    schedules: Arc<crate::fakes::InMemoryScheduleStore>,
     made: u64,
 }
 
@@ -164,7 +166,7 @@ impl Log {
         ReadStatus::new(
             Arc::new(store),
             Arc::clone(&self.store) as Arc<dyn OperationStore>,
-            Arc::new(crate::fakes::InMemoryScheduleStore::new()),
+            Arc::clone(&self.schedules) as Arc<dyn ScheduleStore>,
             Arc::new(FakeClock::new(now())),
             TimeZone::UTC,
         )
@@ -304,6 +306,14 @@ async fn a_plan_whose_last_success_is_older_than_the_newest_page_is_not_overdue(
 #[tokio::test]
 async fn a_scheduled_plan_that_never_succeeded_stays_overdue_through_a_long_history() {
     let mut log = Log::default();
+    log.schedules
+        .plan_run(&crate::ports::PlannedRun {
+            plan: PlanId::parse("home").unwrap_or_else(|e| panic!("a plan ID: {e:?}")),
+            at: now() + SignedDuration::from_hours(1),
+            since: now() - SignedDuration::from_hours(72),
+        })
+        .await
+        .unwrap_or_else(|e| panic!("the run is planned: {e:?}"));
     for _ in 0..MORE_THAN_A_PAGE {
         log.failed(Some("home"), None, FailureReason::DeadlinePassed)
             .await;

@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use api::UiEvent;
 use domain::fleet::{
-    EpochSeconds, LastRun, PlansReport, ReportedPlan, ReportedProgress, ReportedSkips, WireName,
+    EpochSeconds, LastRun, OverdueAt, PlanCadence, PlansReport, ReportedPlan, ReportedProgress,
+    ReportedSkips, WireName,
 };
 use domain::{OperationId, SignedDuration, Timestamp, Uuid};
 
@@ -68,7 +69,16 @@ impl ReadPlans {
                     .iter()
                     .find(|run| run.plan == standing.plan)
                     .and_then(|run| EpochSeconds::from_timestamp(run.at)),
-                overdue: None,
+                overdue: match standing.cadence {
+                    // An instant before 1970 is told as 1970: it has come.
+                    PlanCadence::Scheduled {
+                        overdue_at: Some(at),
+                    } => Some(OverdueAt::At(
+                        EpochSeconds::from_timestamp(at).unwrap_or(EpochSeconds::from_seconds(0)),
+                    )),
+                    PlanCadence::Scheduled { overdue_at: None } => Some(OverdueAt::Never),
+                    PlanCadence::Unscheduled | PlanCadence::Planned { .. } => None,
+                },
                 plan: standing.plan,
             })
             .collect();
