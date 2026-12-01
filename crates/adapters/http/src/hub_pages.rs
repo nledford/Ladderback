@@ -211,7 +211,7 @@ async fn make_token(State(state): State<AppState>, request: Request) -> Response
 
 /// The connection's address: a wrong password counts in its waits, as a
 /// sign-in's does. Without it, refused as a sign-in is.
-fn peer_of(request: &Request) -> Result<IpAddr, Box<Response>> {
+pub(crate) fn peer_of(request: &Request) -> Result<IpAddr, Box<Response>> {
     match request
         .extensions()
         .get::<ConnectInfo<crate::PeerAddr>>()
@@ -864,7 +864,7 @@ fn hub_refusal(error: &HubPairingError) -> Response {
 /// name, or its connection's peer isn't a loopback address. A proxy on
 /// this machine forwarding a remote browser shows a loopback peer, so the
 /// `Host` it forwards counts too.
-fn beyond_loopback(headers: &HeaderMap, peer: std::net::IpAddr) -> bool {
+pub(crate) fn beyond_loopback(headers: &HeaderMap, peer: std::net::IpAddr) -> bool {
     !(peer.is_loopback() && crate::request_checks::host_is_loopback(headers))
 }
 

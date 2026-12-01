@@ -8,8 +8,13 @@
 //! here logs it (I4). A daemon that can't pair from its page, as one
 //! serving as a hub, answers them as it does any unknown path.
 
+use api::{ErrorCode, MsgArg};
+use app::pairing::{NotAHostname, PageAsk, PageRefused, Refusal, Unpaired, paired_shown};
 use axum::extract::{Request, State};
-use axum::response::Response;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use domain::access::step_up::StepUpConfirmation;
+use domain::fleet::{PairingToken, TokenRefused};
 
 use crate::AppState;
 
@@ -26,15 +31,128 @@ pub(crate) fn routes(routes: axum::Router<AppState>) -> axum::Router<AppState> {
 /// The hub a [`api::PairingTokenTextDto`]'s token names, as a
 /// [`api::PairedHubDto`], once this machine would pair with it.
 async fn read_token(State(state): State<AppState>, request: Request) -> Response {
-    let _ = (state, request);
-    todo!()
+    let Some(page) = state.pairing.page() else {
+        return crate::refused(StatusCode::NOT_FOUND, ErrorCode::RouteUnknown);
+    };
+    let Some(body) = body_of(request).await else {
+        return crate::refused(StatusCode::BAD_REQUEST, ErrorCode::InvalidBody);
+    };
+    let Ok(api::PairingTokenTextDto { token }) = serde_json::from_slice(&body) else {
+        return crate::refused(StatusCode::BAD_REQUEST, ErrorCode::InvalidBody);
+    };
+    let token = match PairingToken::parse_pasted(&token) {
+        Ok(token) => token,
+        Err(refused) => return token_refusal(refused),
+    };
+    match page.read(&token).await {
+        Ok(hub) => (StatusCode::OK, axum::Json(hub)).into_response(),
+        Err(unpaired) => unpaired_refusal(unpaired),
+    }
 }
 
 /// This machine paired by a [`api::PairWithHubDto`], answered 201 with a
 /// [`api::MachinePairedDto`].
 async fn pair(State(state): State<AppState>, request: Request) -> Response {
-    let _ = (state, request);
-    todo!()
+    let Some(page) = state.pairing.page() else {
+        return crate::refused(StatusCode::NOT_FOUND, ErrorCode::RouteUnknown);
+    };
+    let peer = match crate::hub_pages::peer_of(&request) {
+        Ok(peer) => peer,
+        Err(refused) => return *refused,
+    };
+    let beyond_loopback = crate::hub_pages::beyond_loopback(request.headers(), peer);
+    let Some(body) = body_of(request).await else {
+        return crate::refused(StatusCode::BAD_REQUEST, ErrorCode::InvalidBody);
+    };
+    let Ok(api::PairWithHubDto {
+        token,
+        confirmation,
+    }) = serde_json::from_slice(&body)
+    else {
+        return crate::refused(StatusCode::BAD_REQUEST, ErrorCode::InvalidBody);
+    };
+    let token = match PairingToken::parse_pasted(&token) {
+        Ok(token) => token,
+        Err(refused) => return token_refusal(refused),
+    };
+    let ask = PageAsk {
+        token,
+        peer,
+        beyond_loopback,
+        // Checked after the sign-in rule: beyond loopback with sign-in off,
+        // no confirmation helps.
+        confirmation: StepUpConfirmation::parse(confirmation).ok(),
+    };
+    match page.pair(ask).await {
+        Ok(paired) => (StatusCode::CREATED, axum::Json(paired_shown(&paired))).into_response(),
+        Err(refused) => page_refusal(refused),
+    }
+}
+
+/// The request's body. The body limit has already read it, bounded by the
+/// API's limit (`body_limit`), so this only takes the bytes it holds.
+async fn body_of(request: Request) -> Option<axum::body::Bytes> {
+    axum::body::to_bytes(request.into_body(), usize::MAX)
+        .await
+        .ok()
+}
+
+/// A pasted text that isn't a token this build reads.
+fn token_refusal(refused: TokenRefused) -> Response {
+    let code = match refused {
+        TokenRefused::Malformed => ErrorCode::TokenMalformed,
+        TokenRefused::Unsupported => ErrorCode::TokenUnsupported,
+    };
+    crate::refused(StatusCode::BAD_REQUEST, code)
+}
+
+/// The answer to a pairing the page asked for that didn't pair.
+fn page_refusal(refused: PageRefused) -> Response {
+    match refused {
+        PageRefused::NeedsSignIn => {
+            crate::refused(StatusCode::FORBIDDEN, ErrorCode::PairingNeedsSignIn)
+        }
+        PageRefused::StepUpFailed => crate::refused(StatusCode::FORBIDDEN, ErrorCode::StepUpFailed),
+        PageRefused::StepUpWait { seconds } => crate::sign_in::wait_refused(seconds),
+        PageRefused::StepUpUnavailable(detail) => {
+            // The platform's words name files of the data folder: the log
+            // keeps them for whoever runs the daemon, not for whoever asked.
+            log::warn!("the admin password could not be checked: {detail}");
+            crate::unavailable(ErrorCode::SignInUnavailable, Vec::new(), None)
+        }
+        PageRefused::NoMachineId(detail) => {
+            log::error!("the machine ID could not be read or made: {detail}");
+            crate::unavailable(ErrorCode::Unknown, Vec::new(), None)
+        }
+        PageRefused::NotAHostname(NotAHostname(name)) => crate::refused_with(
+            StatusCode::CONFLICT,
+            ErrorCode::HostnameUnusable,
+            vec![("name", MsgArg::Text(name))],
+        ),
+        PageRefused::Unpaired(unpaired) => unpaired_refusal(unpaired),
+    }
+}
+
+/// A pairing that failed, as `pair` says it.
+fn unpaired_refusal(unpaired: Unpaired) -> Response {
+    match unpaired {
+        Unpaired::KeyFileExposed { file, mode } => crate::unavailable(
+            ErrorCode::KeyFileExposed,
+            vec![
+                ("file", MsgArg::Text(file.to_string())),
+                ("mode", MsgArg::Text(format!("{mode:04o}"))),
+            ],
+            None,
+        ),
+        Unpaired::Refused(Refusal { code, args, detail }) => {
+            let status = match code {
+                ErrorCode::PinnedToAnotherHub => StatusCode::CONFLICT,
+                ErrorCode::PlainAddress => StatusCode::BAD_REQUEST,
+                _ => StatusCode::BAD_GATEWAY,
+            };
+            crate::refused_detailed(status, code, args, detail)
+        }
+    }
 }
 
 #[cfg(test)]
