@@ -7,7 +7,7 @@
 
 use jiff::Timestamp;
 
-use super::TokenId;
+use super::{TokenId, UNUSED_TOKEN_LIMIT};
 use super::keys::PublicKey;
 use super::registry::TokenRecord;
 use crate::AgentId;
@@ -35,10 +35,16 @@ pub struct SameSittings {
 impl SameSittings {
     /// The step-up of `session` made `token` at `now`: the approval of the
     /// machine that pairs with it is that step-up's too, until the token
-    /// lapses. What lapsed by `now` is let go, so the hub keeps no more
-    /// than the tokens that live.
+    /// lapses. What lapsed by `now` is let go, and no more sittings are
+    /// kept than the hub keeps unused tokens: the oldest goes first.
     pub fn made(&mut self, session: SessionDigest, token: &TokenRecord, now: Timestamp) {
         self.let_go(now);
+        let over = self
+            .sittings
+            .len()
+            .saturating_add(1)
+            .saturating_sub(UNUSED_TOKEN_LIMIT);
+        self.sittings.drain(..over);
         self.sittings.push(Sitting {
             session,
             pairing_key: token.pairing_key,
@@ -78,12 +84,15 @@ impl SameSittings {
             .sittings
             .iter()
             .position(|sitting| sitting.session == *session && sitting.machine == machine);
-        found.map(|at| self.sittings.swap_remove(at)).is_some()
+        // Removed in place, so the sittings stay in the order they were made.
+        found.map(|at| self.sittings.remove(at)).is_some()
     }
 
-    /// The token `id` was revoked or cancelled.
+    /// The token `id` was revoked or canceled: its step-up stands for
+    /// nothing, and is let go at once.
     pub fn revoked(&mut self, id: TokenId) {
-        let _ = id;
+        self.sittings
+            .retain(|sitting| TokenId::of_pairing_key(&sitting.pairing_key) != id);
     }
 
     /// Lets go of every sitting whose token lapsed by `now`.

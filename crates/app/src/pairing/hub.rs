@@ -438,7 +438,11 @@ impl HubPairing {
 
     /// Revokes the unused token `id`, and answers whether there was one.
     pub async fn revoke_token(&self, id: TokenId) -> Result<bool, HubPairingError> {
-        Ok(self.registry.revoke_token(id, self.clock.now()).await?)
+        let revoked = self.registry.revoke_token(id, self.clock.now()).await?;
+        if revoked {
+            self.sittings().revoked(id);
+        }
+        Ok(revoked)
     }
 
     /// The agents waiting for a person's approval, in the registry's order.
