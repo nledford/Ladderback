@@ -25,10 +25,15 @@ use super::*;
 use crate::ports::ScheduleStore;
 
 impl RunMaintenance {
-    /// Keeps the scheduled run `due`, the operation `op`, as waiting from
-    /// the moment it comes due, before its task goes on (#1907).
-    pub fn keep_scheduled(&self, _op: OperationId, _due: &DueMaintenance) {
-        todo!()
+    /// Keeps the scheduled run `due`, the operation `op`, in the agent's
+    /// [`ScheduledWaits`] as waiting, from the moment it comes due until
+    /// [`Self::queue_scheduled`] or [`Self::run_scheduled`] ends it. The
+    /// daemon calls it as it starts the run, before the run's task goes on,
+    /// and the scheduler starts a repository's check before its prune: so a
+    /// prune that comes due with a check of its repository finds the check
+    /// waiting, whichever of their tasks goes on first (#1907).
+    pub fn keep_scheduled(&self, op: OperationId, due: &DueMaintenance) {
+        self.waits.wait(op, due);
     }
 
     /// Assesses and queues the scheduled run `due` as `op`, waiting while
@@ -40,9 +45,11 @@ impl RunMaintenance {
     /// once it has one, and `admit` gives nothing while a restart holds new
     /// runs: before any wait that ends it with
     /// [`MaintenanceError::RestartPending`], and after one it skips the run
-    /// as cut off by the restart ([`SkipReason::Restart`]). Until it ends,
-    /// or starts when its turn came at once, the run is kept in the agent's
-    /// [`ScheduledWaits`], so a stop that cuts it off records it.
+    /// as cut off by the restart ([`SkipReason::Restart`]). The run is kept
+    /// in the agent's [`ScheduledWaits`] from
+    /// [`Self::keep_scheduled`], which comes first, until it ends, or
+    /// starts when its turn came at once, so a stop that cuts it off
+    /// records it.
     /// Any other refusal ends it with that refusal, as a person's run would
     /// meet it. At each look the run reads the configuration again: once
     /// it no longer schedules the run here, the run ends
@@ -59,9 +66,10 @@ impl RunMaintenance {
         skips: &dyn ScheduleStore,
         mut admit: impl FnMut() -> Option<G> + Send,
     ) -> Result<ScheduledStart<G>, MaintenanceError> {
-        let admitted = admit().ok_or(MaintenanceError::RestartPending)?;
-        self.waits.wait(op, due);
-        let started = self.wait_scheduled(op, due, skips, admitted, admit).await;
+        let started = match admit() {
+            Some(admitted) => self.wait_scheduled(op, due, skips, admitted, admit).await,
+            None => Err(MaintenanceError::RestartPending),
+        };
         // A run waiting for its turn stays kept until
         // [`Self::run_scheduled`] ends it.
         match &started {
@@ -413,10 +421,11 @@ fn with_current_values(job: &mut Job, schedules: &MaintenanceSchedules) {
 }
 
 /// The scheduled runs that wait, which the daemon's stop records as
-/// skipped, cut off (decision 184, point 6): each by its operation, from its
-/// first admission until it ends, or until it starts when its turn came at
-/// once. A run cut off where it stands stays here, as nothing ends it;
-/// [`cut_off`](Self::cut_off) records it.
+/// skipped, cut off (decision 184, point 6): each by its operation, from the
+/// moment it comes due ([`RunMaintenance::keep_scheduled`]) until it ends,
+/// or until it starts when its turn came at once. A run cut off where it
+/// stands stays here, as nothing ends it; [`cut_off`](Self::cut_off)
+/// records it.
 #[derive(Default)]
 pub struct ScheduledWaits {
     /// Each run, and whether it is known to be in the history as queued.

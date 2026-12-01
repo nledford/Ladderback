@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use super::{CronExpression, InvalidValue, Schedule, ValueKind, format_duration, parse_duration};
 use crate::execution::deadline::KeepDelete;
 
-/// A maintenance run a repository's own schedule starts (decision 184).
+/// A maintenance run a repository's own schedule starts (decision 184). A
+/// check orders before a prune: the scheduler starts a repository's check
+/// before a prune due with it, which waits for it (#1907).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ScheduledMaintenance {
     Check,

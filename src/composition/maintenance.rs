@@ -207,19 +207,23 @@ pub(super) async fn start(
 /// Starts the scheduled maintenance run `due` (decision 184), as [`start`]
 /// starts a run a person asks for: assessed, queued under
 /// `maintenance-concurrency` and run, all on a task of its own, so the
-/// scheduler goes on at once. One held by backups to the repository, or by
-/// another run of it, waits on that task, and is skipped, and the skip
-/// recorded, once its next occurrence comes. A run refused, by I7, the
-/// lease, the owner or a restart that waits, stores nothing and is a line in
-/// the daemon's log naming the repository and the reason.
+/// scheduler goes on at once. The run is kept as waiting before that task
+/// goes on, so a prune the scheduler starts after a check of its
+/// repository finds the check waiting (#1907). One held by backups to the
+/// repository, or by another run of it, waits on that task, and is
+/// skipped, and the skip recorded, once its next occurrence comes. A run
+/// refused, by I7, the lease, the owner or a restart that waits, stores
+/// nothing and is a line in the daemon's log naming the repository and the
+/// reason.
 pub(super) fn start_scheduled(runner: &PlanRunner, due: DueMaintenance) {
     let use_case = runner.maintenance();
     let registry = Arc::clone(&runner.registry);
     let config = Arc::clone(&runner.config);
     let schedules = Arc::clone(&runner.schedules);
     let runs = runner.runs.clone();
+    let operation = new_operation();
+    use_case.keep_scheduled(operation, &due);
     tokio::spawn(runner.runs.until_frozen(async move {
-        let operation = new_operation();
         let (alias, kind) = (&due.repository, due.kind);
         let started = use_case
             .queue_scheduled(operation, &due, schedules.as_ref(), || runs.maintaining())

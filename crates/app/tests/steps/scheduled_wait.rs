@@ -868,7 +868,8 @@ fn due_now(world: &ScheduledWaitWorld, kind: ScheduledMaintenance, days: i64) ->
 }
 
 /// Starts the scheduled run `operation` of `kind`, due now, its next one
-/// due in `days`, as the daemon does, listening for `canceled`.
+/// due in `days`, as the daemon does: kept as waiting, then on a task of
+/// its own, listening for `canceled`.
 fn start_due(
     world: &ScheduledWaitWorld,
     kind: ScheduledMaintenance,
@@ -876,11 +877,13 @@ fn start_due(
     operation: OperationId,
     canceled: impl Future<Output = ()> + Send + 'static,
 ) -> JoinHandle<Outcome> {
-    spawn_due(world, due_now(world, kind, days), operation, canceled)
+    let due = due_now(world, kind, days);
+    world.use_case().keep_scheduled(operation, &due);
+    spawn_due(world, due, operation, canceled)
 }
 
-/// Runs `due`, the scheduled run `operation`, on a task of its own, as the
-/// daemon does, listening for `canceled`.
+/// Runs `due`, the scheduled run `operation` the daemon kept as waiting, on
+/// a task of its own, as the daemon does, listening for `canceled`.
 fn spawn_due(
     world: &ScheduledWaitWorld,
     due: DueMaintenance,

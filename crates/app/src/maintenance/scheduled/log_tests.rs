@@ -197,6 +197,7 @@ impl Machine {
         due: &DueMaintenance,
     ) -> (Place, Queued) {
         let other = self.run_going("laptop", 0xee);
+        use_case.keep_scheduled(scheduled_operation(), due);
         let started = at_once(use_case.queue_scheduled(
             scheduled_operation(),
             due,
@@ -249,9 +250,11 @@ fn skipped(reason: &str) -> String {
 async fn a_stop_records_nothing_of_a_run_whose_turn_came_at_once() {
     let machine = Machine::new(FakeClock::new(due_at())).await;
     let use_case = machine.use_case();
+    let due = due(SignedDuration::from_hours(24 * 7));
+    use_case.keep_scheduled(scheduled_operation(), &due);
     let started = at_once(use_case.queue_scheduled(
         scheduled_operation(),
-        &due(SignedDuration::from_hours(24 * 7)),
+        &due,
         machine.skips.as_ref(),
         || Some(()),
     ))
