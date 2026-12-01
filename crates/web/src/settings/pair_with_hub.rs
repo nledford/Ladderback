@@ -10,7 +10,8 @@
 //! the hub key fingerprint it showed as the step-up (decision 193,
 //! answer 2). The token is held only in its field and in the review's
 //! request, sent in a request's body, never its address (I4); a pairing
-//! clears it from the page. The `@ui` scenarios of
+//! clears it from the page. On a page that isn't a secure context the
+//! section takes no token and says why (decision 120). The `@ui` scenarios of
 //! `features/ui/pairing_from_the_machines_page.feature` run it in Chromium.
 
 use std::sync::Arc;
@@ -211,6 +212,9 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
     let dialog_problem_localizer = Arc::clone(&localizer);
     let paired_localizer = Arc::clone(&localizer);
     let fingerprint_name = t(msg::UI_PAIRING_FINGERPRINT);
+    // A token is taken only in a secure context (decision 120): elsewhere
+    // the page says why, and offers no field to paste it in.
+    let secure = web_sys::window().is_some_and(|window| window.is_secure_context());
     let step_up_field = on.then(|| {
         view! {
             <StepUpField
@@ -250,24 +254,31 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                         }
                     })
             }}
-            <TextField
-                id=TOKEN_ID
-                localizer=Arc::clone(&localizer)
-                label=t(msg::UI_PAIR_WITH_HUB_TOKEN_LABEL)
-                description=t(msg::UI_PAIR_WITH_HUB_TOKEN_HINT)
-                error=token_error
-                value=pasted
-                kind=Kind::Code
-                token=true
-            />
-            <p class=ACTIONS>
-                <Button
-                    id=READ_ID
-                    content=Content::Text(t(msg::UI_PAIR_WITH_HUB_READ).into())
-                    busy=reading
-                    on_press=read
-                />
-            </p>
+            {if secure {
+                view! {
+                    <TextField
+                        id=TOKEN_ID
+                        localizer=Arc::clone(&localizer)
+                        label=t(msg::UI_PAIR_WITH_HUB_TOKEN_LABEL)
+                        description=t(msg::UI_PAIR_WITH_HUB_TOKEN_HINT)
+                        error=token_error
+                        value=pasted
+                        kind=Kind::Code
+                        token=true
+                    />
+                    <p class=ACTIONS>
+                        <Button
+                            id=READ_ID
+                            content=Content::Text(t(msg::UI_PAIR_WITH_HUB_READ).into())
+                            busy=reading
+                            on_press=read
+                        />
+                    </p>
+                }
+                    .into_any()
+            } else {
+                view! { <p>{t(msg::UI_PAIR_WITH_HUB_INSECURE)}</p> }.into_any()
+            }}
             <ReviewDialog
                 open=open
                 title=t(msg::UI_PAIR_WITH_HUB_REVIEW_TITLE)

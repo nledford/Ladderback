@@ -939,6 +939,11 @@ ui-pair-with-hub-heading = Pair with a { -hub }
 # What the section says above its field.
 ui-pair-with-hub-intro = To pair this { -machine } with a { -hub }, make a pairing token on the { -hub }'s Settings, in its Machines tab, and paste it here. Nothing is sent to the { -hub } until you have checked its address and key fingerprint and confirmed.
 
+# Said in place of the field and its button on a page the browser doesn't
+# treat as a secure context: one that came over plain http to an address
+# other than this machine's own.
+ui-pair-with-hub-insecure = This page can't take a pairing token: it didn't come over { "https://" } or from this { -machine }'s own address, so the browser doesn't treat it as secure. Open { -brand-name } at an { "https://" } address, or at { "localhost" } on this { -machine }, to pair it.
+
 # The label of the field the token is pasted in.
 ui-pair-with-hub-token-label = Pairing token
 
