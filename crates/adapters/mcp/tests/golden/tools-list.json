@@ -745,7 +745,8 @@
           "enum": [
             "held-by-backups",
             "run-going",
-            "on-battery"
+            "on-battery",
+            "restart"
           ],
           "type": "string"
         },

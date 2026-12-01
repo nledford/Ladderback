@@ -94,6 +94,10 @@ impl contract::schedule_store::ScheduleHarness for SqliteFiles {
     async fn reopened(&self) -> Arc<dyn ScheduleStore> {
         Arc::new(self.last_store().await)
     }
+
+    async fn operations(&self) -> Arc<dyn app::ports::OperationStore> {
+        Arc::new(self.last_store().await)
+    }
 }
 
 #[async_trait]
@@ -175,6 +179,16 @@ async fn sqlite_store_keeps_the_newest_skipped_runs() {
         120,
         "the skipped runs contract suite",
         contract::schedule_store::run_skipped(&SqliteFiles::default()),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn sqlite_store_meets_the_schedule_store_contract_for_queued_runs() {
+    within(
+        120,
+        "the queued runs contract suite",
+        contract::schedule_store::run_skip_queued(&SqliteFiles::default()),
     )
     .await;
 }

@@ -264,8 +264,9 @@ pub struct DueMaintenance {
 
 /// How a scheduled run's wait for its place ended
 /// ([`RunMaintenance::queue_scheduled`]): it has its place, kept with what
-/// admitted its last try, or its next occurrence came first and it was
-/// skipped. The place is boxed, as it is much larger than a skip.
+/// admitted its last try, its next occurrence came first and it was
+/// skipped, or its schedule was gone here after a wait. The place is boxed,
+/// as it is much larger than a skip.
 pub enum ScheduledStart<G> {
     Queued {
         queued: Box<Queued>,
@@ -277,6 +278,32 @@ pub enum ScheduledStart<G> {
         skipped: SkippedRun,
         unrecorded: Option<StoreError>,
     },
+    /// Ended with no skip: after a wait, the configuration no longer
+    /// schedules the run here (#1808).
+    Unscheduled,
+}
+
+/// How a scheduled run that had its place ended
+/// ([`RunMaintenance::run_scheduled`]).
+pub enum ScheduledEnd {
+    /// It ran, or ended before it ran as a person's run would: canceled
+    /// while it waited, or refused at its turn.
+    Finished(Box<Finished>),
+    /// Its turn came at once, and its slot refused it.
+    Refused(MaintenanceError),
+    /// Its turn found backups holding it: its queued row left the history
+    /// for the skipped runs. `unrecorded` is why the store couldn't do
+    /// that, if it couldn't: its row is then still queued.
+    Skipped {
+        skipped: SkippedRun,
+        unrecorded: Option<StoreError>,
+    },
+    /// Its turn found it no longer scheduled here, and its queued row left
+    /// the history with no skip.
+    Unscheduled,
+    /// Its turn found it no longer scheduled here, and its queued row
+    /// couldn't be taken out of the history.
+    Unrecorded(StoreError),
 }
 
 /// A run whose turn came as it took its place.

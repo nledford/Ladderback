@@ -6,13 +6,14 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
+use domain::execution::skipped::SkippedRun;
 use domain::execution::{Operation, Trigger};
 use domain::planning::{
     AgentConfig, AgentSettings, CronExpression, DataRead, Hooks, Maintenance, MaintenanceSchedules,
     RepositoryConfig, RepositorySettings, Schedule, ScheduledCheck, ScheduledMaintenance,
 };
 use domain::secrets::{FileRead, SecretRef};
-use domain::{PlanId, RepositoryAlias, TimeZone, Timestamp};
+use domain::{OperationId, PlanId, RepositoryAlias, TimeZone, Timestamp};
 
 use super::super::{PlanRuns, ScheduleReport, Scheduler};
 use crate::fakes::{
@@ -69,6 +70,14 @@ impl ScheduleStore for LockedSchedules {
     }
 
     async fn plan_run(&self, _: &PlannedRun) -> Result<(), StoreError> {
+        Err(locked())
+    }
+
+    async fn skip_queued(
+        &self,
+        _: OperationId,
+        _: Option<&SkippedRun>,
+    ) -> Result<bool, StoreError> {
         Err(locked())
     }
 

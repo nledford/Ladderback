@@ -188,6 +188,9 @@ pub(crate) const TRIM_SKIPPED: &str = concat!(
     "ORDER BY skipped_at DESC, id DESC LIMIT -1 OFFSET ?)"
 );
 
+/// Removes an operation still queued, which never started. Parameter: `id`.
+pub(crate) const DROP_QUEUED: &str = "DELETE FROM operations WHERE id = ? AND status = 'queued'";
+
 /// A plan's skipped runs, newest first. Parameter: `plan_id`.
 pub(crate) const SKIPPED_OF_PLAN: &str = concat!(
     "SELECT plan_id, alias, kind, due, skipped_at, reason FROM skipped_runs ",

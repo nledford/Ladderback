@@ -44,7 +44,7 @@ CREATE TABLE maintenance_schedule_state (alias TEXT NOT NULL, kind TEXT NOT NULL
                           next_run INTEGER NOT NULL, PRIMARY KEY (alias, kind));   -- each repository's planned check and prune (§5, decision 184)
 CREATE TABLE skipped_runs (id INTEGER PRIMARY KEY, plan_id TEXT, alias TEXT, kind TEXT CHECK (kind IN ('check', 'prune')),
                           due INTEGER NOT NULL, skipped_at INTEGER NOT NULL,
-                          reason TEXT NOT NULL CHECK (reason IN ('held-by-backups', 'run-going', 'on-battery')));
+                          reason TEXT NOT NULL CHECK (reason IN ('held-by-backups', 'run-going', 'on-battery', 'restart')));
                           -- a plan's or a repository's scheduled run that didn't run; the newest 10 of each kept (decision 184);
                           -- a repository's go with its planned run of that kind (maintenance_schedule_state)
 
@@ -149,6 +149,8 @@ A copy that fails is `OpenError::BaselineCopy`, whose `CopyFailure` cause says w
 `0009_sync_skipped_maintenance.sql` adds `sync_skipped_maintenance` on the hub: each machine's repositories whose scheduled runs of one kind were skipped three times in a row, as its latest `PlansSnapshot` told them (§7.2; [decision 184](decisions/184-maintenance-runs-on-its-own-schedule.md), point 6). A row holds its place in the machine's order, the repository's alias on that machine, the kind (`check` or `prune`), the newest skip's reason code and its time in seconds since the Unix epoch, at most four rows a machine. The store rewrites them with the machine's plans in one transaction and reads them back with the plans in one, and they refer to `machines(id)` `ON DELETE CASCADE`, so they go with the machine as its plans do (decision 165).
 
 `0010_operations_by_repository.sql` adds the index `ops_by_repository` on `operations (repo_alias, kind, id DESC)`: each repository's operations of one kind, newest first, by the alias each recorded. The status summary finds a repository's last check, and the newest run of a kind its skipped scheduled runs are counted from, through it, so a repository never checked costs one probe rather than a read of the whole log ([decision 184](decisions/184-maintenance-runs-on-its-own-schedule.md), point 7).
+
+`0011_skip_reason_restart.sql` rebuilds `skipped_runs` and the hub's `sync_skipped_maintenance`, every row and index kept, so their `reason` allows `restart`: a scheduled maintenance run an orderly stop or a restart of the daemon cut off while it waited ([decision 184](decisions/184-maintenance-runs-on-its-own-schedule.md), points 5 and 6). A scheduled run skipped at its turn leaves `operations` for `skipped_runs` in one transaction, its queued row deleted only while it is still `queued`.
 
 **The hub's tables ship in every build,** as the hub does from the MVP's release; a release before it held them empty (§16, decision 122).
 

@@ -74,6 +74,7 @@ mod start;
 mod turn;
 mod types;
 
+pub use scheduled::ScheduledWaits;
 pub use types::*;
 
 use execute::other_hosts_during;
@@ -122,6 +123,9 @@ pub struct RunMaintenance {
     /// that reads data, waits for those to its repository (decision 184,
     /// point 5).
     running: Arc<crate::running::RunningBackups>,
+    /// The scheduled runs that wait, the agent's own, which its stop
+    /// records as skipped, cut off (decision 184, point 6).
+    waits: Arc<ScheduledWaits>,
 }
 
 impl RunMaintenance {
@@ -159,6 +163,7 @@ impl RunMaintenance {
             leases: None,
             queue: Arc::default(),
             running: Arc::default(),
+            waits: Arc::default(),
         }
     }
 
@@ -240,5 +245,12 @@ impl RunMaintenance {
     /// one backs up to its repository (decision 184, point 5).
     pub fn with_running(self, running: Arc<crate::running::RunningBackups>) -> Self {
         Self { running, ..self }
+    }
+
+    /// Keeps each scheduled run that waits in `waits`, the agent's own, so
+    /// a stop of the daemon records the runs it cuts off (decision 184,
+    /// point 6).
+    pub fn with_waits(self, waits: Arc<ScheduledWaits>) -> Self {
+        Self { waits, ..self }
     }
 }

@@ -7,11 +7,14 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use domain::execution::retry::RetryScheduled;
 use domain::execution::skipped::{MAX_SKIPPED_KEPT, ScheduledRun, SkipReason, SkippedRun};
+use domain::execution::{Operation, OperationKind, OperationStatus, Target, Trigger};
 use domain::planning::ScheduledMaintenance;
 use domain::updates::Version;
-use domain::{PlanId, RepositoryAlias, SignedDuration, Timestamp};
+use domain::{OperationId, PlanId, RepositoryAlias, SignedDuration, Timestamp, Uuid};
 
-use crate::ports::{PendingRetry, PlannedMaintenance, PlannedRun, ReleaseCheck, ScheduleStore};
+use crate::ports::{
+    OperationStore, PendingRetry, PlannedMaintenance, PlannedRun, ReleaseCheck, ScheduleStore,
+};
 
 /// Opens a schedule store: a new, empty one, or the one before opened again
 /// on the same place.
@@ -22,6 +25,9 @@ pub trait ScheduleHarness: Send + Sync {
     /// The store [`empty`](Self::empty) last gave, opened again, as after a
     /// restart of the daemon.
     async fn reopened(&self) -> Arc<dyn ScheduleStore>;
+    /// The operation log of the store [`empty`](Self::empty) last gave: the
+    /// one in the same database, whose queued scheduled runs it takes out.
+    async fn operations(&self) -> Arc<dyn OperationStore>;
 }
 
 pub async fn run(harness: &dyn ScheduleHarness) {
@@ -756,5 +762,120 @@ async fn forgetting_planned_maintenance_forgets_its_skipped_runs(harness: &dyn S
     assert_eq!(
         skipped(store.as_ref(), &plan).await,
         vec![skip_of(&plan, 0, 60)]
+    );
+}
+
+/// The checks of a queued scheduled run leaving the operation log (decision
+/// 184, point 5), apart from the skipped runs: the log is the one in the
+/// same database, as the real store keeps both in one file.
+pub async fn run_skip_queued(harness: &dyn ScheduleHarness) {
+    a_queued_run_leaves_the_log_for_its_skip(harness).await;
+    a_queued_run_leaves_the_log_with_no_skip(harness).await;
+    a_run_no_longer_queued_is_left_as_it_is(harness).await;
+}
+
+fn operation_id(n: u128) -> OperationId {
+    OperationId::from_uuid(Uuid::from_u128(n))
+}
+
+/// A queued scheduled prune, the operation `n`.
+fn queued_prune(n: u128) -> Operation {
+    Operation::queue(
+        operation_id(n),
+        OperationKind::Prune,
+        Trigger::Schedule,
+        Target {
+            plan: None,
+            repository: None,
+        },
+        at(0),
+    )
+}
+
+async fn log_operation(log: &dyn OperationStore, operation: &Operation) {
+    let saved = log.save(operation, None).await;
+    assert!(saved.is_ok(), "the log keeps the operation: {saved:?}");
+}
+
+async fn status_of(log: &dyn OperationStore, n: u128) -> Option<OperationStatus> {
+    let found = log.get(operation_id(n)).await;
+    assert!(found.is_ok(), "the log answers: {found:?}");
+    found.ok().flatten().map(|detail| detail.record.status)
+}
+
+async fn a_queued_run_leaves_the_log_for_its_skip(harness: &dyn ScheduleHarness) {
+    let Some(prune) = maintenance_of("demo-nas", ScheduledMaintenance::Prune) else {
+        return;
+    };
+    let store = harness.empty().await;
+    let log = harness.operations().await;
+    log_operation(log.as_ref(), &queued_prune(1)).await;
+    log_operation(log.as_ref(), &queued_prune(2)).await;
+    let skip = skip_of(&prune, 0, 60);
+    assert_eq!(
+        store.skip_queued(operation_id(1), Some(&skip)).await,
+        Ok(true)
+    );
+    assert_eq!(status_of(log.as_ref(), 1).await, None, "the row is gone");
+    assert_eq!(
+        status_of(log.as_ref(), 2).await,
+        Some(OperationStatus::Queued),
+        "another queued row stays"
+    );
+    assert_eq!(
+        skipped(store.as_ref(), &prune).await,
+        vec![skip],
+        "its skip is kept in its place"
+    );
+}
+
+async fn a_queued_run_leaves_the_log_with_no_skip(harness: &dyn ScheduleHarness) {
+    let Some(prune) = maintenance_of("demo-nas", ScheduledMaintenance::Prune) else {
+        return;
+    };
+    let store = harness.empty().await;
+    let log = harness.operations().await;
+    log_operation(log.as_ref(), &queued_prune(1)).await;
+    assert_eq!(store.skip_queued(operation_id(1), None).await, Ok(true));
+    assert_eq!(status_of(log.as_ref(), 1).await, None, "the row is gone");
+    assert_eq!(skipped(store.as_ref(), &prune).await, Vec::new());
+}
+
+/// A run a person canceled, or one the log never had, is no longer queued:
+/// nothing changes, and its skip isn't kept.
+async fn a_run_no_longer_queued_is_left_as_it_is(harness: &dyn ScheduleHarness) {
+    let Some(prune) = maintenance_of("demo-nas", ScheduledMaintenance::Prune) else {
+        return;
+    };
+    let store = harness.empty().await;
+    let log = harness.operations().await;
+    let mut canceled = queued_prune(1);
+    let step = canceled.cancel(at(30));
+    assert!(step.is_ok(), "a queued operation is canceled: {step:?}");
+    log_operation(log.as_ref(), &canceled).await;
+    let earlier = skip_of(&prune, 0, 10);
+    record(store.as_ref(), &earlier).await;
+
+    let skip = skip_of(&prune, 20, 60);
+    assert_eq!(
+        store.skip_queued(operation_id(1), Some(&skip)).await,
+        Ok(false),
+        "a canceled run is no longer queued"
+    );
+    assert_eq!(
+        status_of(log.as_ref(), 1).await,
+        Some(OperationStatus::Canceled),
+        "the canceled row stays as it was"
+    );
+    assert_eq!(
+        store.skip_queued(operation_id(2), Some(&skip)).await,
+        Ok(false),
+        "a run the log never had is no longer queued"
+    );
+    assert_eq!(status_of(log.as_ref(), 2).await, None);
+    assert_eq!(
+        skipped(store.as_ref(), &prune).await,
+        vec![earlier],
+        "no skip is kept for either"
     );
 }

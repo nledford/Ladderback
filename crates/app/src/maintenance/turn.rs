@@ -26,7 +26,7 @@ impl RunMaintenance {
             operation,
             mut place,
         } = waiting;
-        let mut operation = *operation;
+        let operation = *operation;
         let mut cancel = pin!(cancel.fuse());
         let turn = {
             let mut turn = pin!(place.turn().fuse());
@@ -36,10 +36,32 @@ impl RunMaintenance {
             }
         };
         if !turn {
-            drop(place);
-            let _ = operation.cancel(self.clock.now());
-            return self.ended(operation).await;
+            return self.canceled_waiting(operation, place).await;
         }
+        self.run_turn(assessment, operation, place, cancel).await
+    }
+
+    /// Ends `operation`, which waited in `place` and was canceled before
+    /// its turn, having run nothing, and gives the place up.
+    pub(super) async fn canceled_waiting(
+        &self,
+        mut operation: Operation,
+        place: Place,
+    ) -> Finished {
+        drop(place);
+        let _ = operation.cancel(self.clock.now());
+        self.ended(operation).await
+    }
+
+    /// Runs `operation`, whose turn came in `place`, as
+    /// [`Self::run_waiting`] does once it comes.
+    pub(super) async fn run_turn(
+        &self,
+        assessment: MaintenanceAssessment,
+        mut operation: Operation,
+        place: Place,
+        cancel: impl Future<Output = ()> + Send,
+    ) -> Finished {
         let alias = assessment.alias.clone();
         match self
             .take_slot(assessment, operation.clone(), Some(place))

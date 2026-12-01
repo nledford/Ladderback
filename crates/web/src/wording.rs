@@ -483,6 +483,7 @@ pub(crate) fn reason_code(reason: SkipReasonDto) -> &'static str {
         SkipReasonDto::HeldByBackups => "held-by-backups",
         SkipReasonDto::RunGoing => "run-going",
         SkipReasonDto::OnBattery => "on-battery",
+        SkipReasonDto::Restart => "restart",
     }
 }
 
@@ -656,6 +657,13 @@ mod tests {
             ),
             told("prune", "on-battery")
         );
+        assert_eq!(
+            skipped_in_a_row(
+                &row(ScheduledMaintenanceDto::Check, SkipReasonDto::Restart),
+                None
+            ),
+            told("check", "restart")
+        );
         let unread = SkippedInARowDto {
             skipped_at: "soon".to_owned(),
             ..row(ScheduledMaintenanceDto::Check, SkipReasonDto::OnBattery)
@@ -676,6 +684,14 @@ mod tests {
         assert_eq!(
             shown[1],
             "This machine ran on battery, and the schedule asks for AC power."
+        );
+        let restarted = told("prune", "restart")
+            .iter()
+            .map(|words| text_with(&localizer, words.id, &words.args))
+            .collect::<Vec<String>>();
+        assert_eq!(
+            restarted[1],
+            "Ladderback stopped or restarted while it waited to run."
         );
     }
 

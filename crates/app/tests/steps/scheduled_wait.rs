@@ -5,25 +5,30 @@
 //! engine that ends each job at once. The hub's holds come through the
 //! machine's `MaintenanceLeases`, this machine's backups through its
 //! `RunningBackups`, another maintenance run through a place in the
-//! maintenance queue, and the skips through the schedule store.
+//! maintenance queue, the skips through the schedule store, and a stop of
+//! the daemon as its stop does it: the run's task dropped where it stands,
+//! then the runs it cut off recorded through `ScheduledWaits`.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use api::UiEvent;
 use app::fakes::{
-    FakeClock, FakeRetention, FakeSecrets, FakeSources, InMemoryConfigStore, InMemoryIdentity,
-    InMemoryLeaseCache, InMemoryOperationStore, InMemoryScheduleStore,
+    FakeClock, FakeRetention, FakeSecrets, FakeSources, InMemoryConfigStore, InMemoryEventBus,
+    InMemoryIdentity, InMemoryLeaseCache, InMemoryOperationStore, InMemoryScheduleStore,
 };
 use app::leases::MaintenanceLeases;
 use app::machine::{MachineStanding, Standing};
 use app::maintenance::{
-    DueMaintenance, MaintenanceError, MaintenanceKind, Queued, RunMaintenance, ScheduledStart,
+    DueMaintenance, MaintenanceError, MaintenanceKind, Queued, RunMaintenance, ScheduledEnd,
+    ScheduledStart, ScheduledWaits,
 };
 use app::ports::{
-    CheckSummary, Clock as _, ConfigStore as _, Engine, EngineError, EngineEvent, EngineResult,
-    Identity as _, Job, JobControl, OperationStore as _, PruneSummary, RunningJob,
-    ScheduleStore as _, StoreError,
+    CheckSummary, Clock as _, ConfigError, ConfigStore, Engine, EngineError, EngineEvent,
+    EngineResult, EventBus, HistoryPage, HistoryQuery, Identity as _, Job, JobControl,
+    OperationDetail, OperationStore, Owing, PruneSummary, RecordError, Recovered, RunningJob,
+    ScheduleStore as _, Start, StoreError,
 };
 use app::queue::{MaintenanceQueue, Place};
 use app::running::{BackupRunning, RunningBackups};
@@ -32,7 +37,7 @@ use async_trait::async_trait;
 use cucumber::{given, then, when};
 use domain::execution::deadline::KeepDelete;
 use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedRun};
-use domain::execution::{OperationStatus, Trigger};
+use domain::execution::{FailureReason, Operation, OperationStatus, Trigger};
 use domain::fleet::{HubAddress, HubPin, PublicKey, Signature, TokenTls};
 use domain::maintenance::{Grant, LeaseEpoch, RepoGrants};
 use domain::planning::{
@@ -41,7 +46,8 @@ use domain::planning::{
     ScheduledMaintenance, ScheduledPrune, parse_keep_delete,
 };
 use domain::secrets::{SecretRef, SecretValue};
-use domain::{OperationId, RepositoryAlias, RepositoryId, SignedDuration, Timestamp, Uuid};
+use domain::{OperationId, PlanId, RepositoryAlias, RepositoryId, SignedDuration, Timestamp, Uuid};
+use futures::stream::BoxStream;
 use futures::{StreamExt as _, stream};
 use tokio::task::JoinHandle;
 
@@ -74,6 +80,8 @@ enum Outcome {
     Ran(OperationId),
     /// Skipped, and why the store couldn't keep the skip, if it couldn't.
     Skipped(SkippedRun, Option<StoreError>),
+    /// Ended with no skip: no longer scheduled here.
+    Unscheduled,
     Refused(MaintenanceError),
 }
 
@@ -81,6 +89,8 @@ enum Outcome {
 pub struct ScheduledWaitWorld {
     clock: Arc<FakeClock>,
     config: Arc<InMemoryConfigStore>,
+    /// Who maintains `nas`: here, unless a step moved it.
+    maintenance: Maintenance,
     schedules: MaintenanceSchedules,
     store: Arc<InMemoryOperationStore>,
     skips: Arc<InMemoryScheduleStore>,
@@ -92,22 +102,39 @@ pub struct ScheduledWaitWorld {
     backup: Option<BackupRunning>,
     queue: Arc<MaintenanceQueue>,
     other_run: Option<Place>,
+    /// Another repository's maintenance run, which takes the one turn the
+    /// maintenance limit gives.
+    other_repository_run: Option<Place>,
+    /// The scheduled runs that wait, which a stop of the daemon records.
+    waits: Arc<ScheduledWaits>,
     /// The scheduled run's kind, once it came due.
     kind: Option<ScheduledMaintenance>,
     run: Option<JoinHandle<Outcome>>,
+    /// A person's cancel of the scheduled run, which its run listens for.
+    cancel: Option<futures::channel::oneshot::Sender<()>>,
     outcome: Option<Outcome>,
     /// Whether the daemon waits to restart, so no run is admitted.
     restarting: Arc<AtomicBool>,
+    /// The operation log's saves, which a step can stall.
+    log_stall: Arc<Stall>,
+    /// The configuration's reads, which a step can stall.
+    config_stall: Arc<Stall>,
+    /// What live pages are told.
+    events: Arc<InMemoryEventBus>,
+    /// What live pages were told since the run came due.
+    told: Option<BoxStream<'static, UiEvent>>,
 }
 
 impl Default for ScheduledWaitWorld {
     fn default() -> Self {
+        let store = Arc::new(InMemoryOperationStore::new());
         Self {
             clock: Arc::new(FakeClock::new(due_at())),
             config: Arc::new(InMemoryConfigStore::new()),
+            maintenance: Maintenance::Local,
             schedules: MaintenanceSchedules::default(),
-            store: Arc::new(InMemoryOperationStore::new()),
-            skips: Arc::new(InMemoryScheduleStore::new()),
+            store: Arc::clone(&store),
+            skips: Arc::new(InMemoryScheduleStore::with_operations(store)),
             engine: Arc::new(Immediate::default()),
             identity: Arc::new(InMemoryIdentity::default()),
             leases: None,
@@ -117,9 +144,16 @@ impl Default for ScheduledWaitWorld {
             backup: None,
             queue: Arc::new(MaintenanceQueue::new()),
             other_run: None,
+            other_repository_run: None,
+            waits: Arc::default(),
             kind: None,
             run: None,
+            cancel: None,
             outcome: None,
+            log_stall: Arc::default(),
+            config_stall: Arc::default(),
+            events: Arc::new(InMemoryEventBus::new()),
+            told: None,
         }
     }
 }
@@ -137,7 +171,7 @@ impl ScheduledWaitWorld {
                 options_hot: BTreeMap::new(),
                 options_cold: BTreeMap::new(),
             },
-            maintenance: Maintenance::Local,
+            maintenance: self.maintenance,
             group_by: GroupBy::default(),
             hooks: Hooks::default(),
             schedules: self.schedules.clone(),
@@ -159,10 +193,16 @@ impl ScheduledWaitWorld {
         let mut use_case = RunMaintenance::new(
             Arc::clone(&self.engine) as Arc<dyn Engine>,
             self.clock.clone(),
-            self.store.clone(),
+            Arc::new(StallingLog {
+                log: Arc::clone(&self.store),
+                stall: Arc::clone(&self.log_stall),
+            }),
             ResolveRepository::new(Arc::new(FakeSecrets::default())),
             Arc::new(FakeRetention),
-            self.config.clone(),
+            Arc::new(StallingConfig {
+                config: Arc::clone(&self.config),
+                stall: Arc::clone(&self.config_stall),
+            }),
             Arc::default(),
             this_machine(),
             "demo-host".to_owned(),
@@ -170,7 +210,9 @@ impl ScheduledWaitWorld {
         )
         .with_queue(Arc::clone(&self.queue))
         .with_running(Arc::clone(&self.running))
-        .with_machine(Arc::new(MachineStanding::new(self.standing)));
+        .with_machine(Arc::new(MachineStanding::new(self.standing)))
+        .with_waits(Arc::clone(&self.waits))
+        .with_events(Arc::clone(&self.events) as Arc<dyn EventBus>);
         if let Some(leases) = &self.leases {
             use_case = use_case.with_leases(Arc::clone(leases));
         }
@@ -272,12 +314,36 @@ impl ScheduledWaitWorld {
     }
 
     /// Whether the log holds no scheduled run.
+    /// The scheduled run's status in the operation log, if it is there.
+    async fn status(&self) -> Option<OperationStatus> {
+        self.store
+            .get(scheduled_operation())
+            .await
+            .expect("the log answers")
+            .map(|detail| detail.record.status)
+    }
+
     async fn logged_nothing(&self) -> bool {
         self.store
             .get(scheduled_operation())
             .await
             .expect("the log answers")
             .is_none()
+    }
+
+    /// Lets the run go on until its operation is in the log, or fails the
+    /// step. A run waiting for its turn sleeps on no clock of the
+    /// scenario's, so [`Self::settle`] can't tell it was admitted: it goes
+    /// on on another thread, maybe still on its way to the log.
+    async fn until_logged(&self) {
+        let logged = async {
+            while self.logged_nothing().await {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::time::timeout(IN_TIME, logged)
+            .await
+            .expect("the run is in the operation log in time");
     }
 
     async fn skipped(&self, kind: ScheduledMaintenance) -> Vec<SkippedRun> {
@@ -289,6 +355,19 @@ impl ScheduledWaitWorld {
             .await
             .expect("the schedule store answers")
     }
+
+    /// The operations live pages were told left the history since the
+    /// last look, by their IDs.
+    fn told_removed(&mut self) -> Vec<String> {
+        let told = self.told.as_mut().expect("the run came due");
+        let mut removed = Vec::new();
+        while let Some(Some(event)) = futures::FutureExt::now_or_never(told.next()) {
+            if let UiEvent::OperationRemoved { operation } = event {
+                removed.push(operation);
+            }
+        }
+        removed
+    }
 }
 
 /// The scheduled run's operation.
@@ -296,8 +375,8 @@ fn scheduled_operation() -> OperationId {
     OperationId::from_uuid(Uuid::from_u128(0xaa))
 }
 
-/// Runs `queued`, the run `operation`, to its end, as the daemon does once
-/// a run has its place.
+/// Runs `queued`, a person's run `operation`, to its end, as the daemon
+/// does once a run has its place.
 async fn run_queued(use_case: &RunMaintenance, operation: OperationId, queued: Queued) -> Outcome {
     let finished = match queued {
         Queued::Turn(turn) => match use_case.start_turn(turn).await {
@@ -314,13 +393,32 @@ async fn run_queued(use_case: &RunMaintenance, operation: OperationId, queued: Q
     Outcome::Ran(operation)
 }
 
+/// The outcome of the scheduled run `operation` that had its place, as it `ended`.
+fn ran(operation: OperationId, ended: ScheduledEnd) -> Outcome {
+    match ended {
+        ScheduledEnd::Finished(finished) => {
+            assert_eq!(finished.operation.id(), operation);
+            Outcome::Ran(operation)
+        }
+        ScheduledEnd::Refused(refused) => Outcome::Refused(refused),
+        ScheduledEnd::Skipped {
+            skipped,
+            unrecorded,
+        } => Outcome::Skipped(skipped, unrecorded),
+        ScheduledEnd::Unscheduled => Outcome::Unscheduled,
+        ScheduledEnd::Unrecorded(error) => panic!("the queued run stayed in the log: {error}"),
+    }
+}
+
 /// An engine that reads the repository's ID, lists no snapshots, and ends
-/// each prune and check at once, keeping what each was asked.
+/// each prune and check at once, keeping what each was asked, unless the
+/// scenario stalls its prunes.
 #[derive(Default)]
 struct Immediate {
     opened: AtomicUsize,
     keep_deletes: Mutex<Vec<KeepDelete>>,
     reads: Mutex<Vec<DataRead>>,
+    prunes: Stall,
 }
 
 struct Nothing;
@@ -340,6 +438,7 @@ impl Engine for Immediate {
             }
             Job::Ls(_) => EngineResult::Snapshots(Vec::new()),
             Job::Prune(job) => {
+                self.prunes.answer(()).await;
                 self.keep_deletes
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -380,6 +479,131 @@ impl Engine for Immediate {
     }
 }
 
+/// How long a step waits, at most, for the run's task, which goes on on
+/// another of the runtime's threads, to come to what the step waits for.
+const IN_TIME: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// A store the scenario can stall: once it is `stalling`, each call it
+/// holds does its work, then doesn't answer until the scenario lets it
+/// ([`Self::resume`]), or never, as a call the daemon's stop cuts off.
+/// `stuck` counts the calls it holds.
+#[derive(Default)]
+struct Stall {
+    stalling: AtomicBool,
+    stuck: AtomicUsize,
+    resumed: tokio::sync::Notify,
+}
+
+impl Stall {
+    /// `done`, the answer of a call that did its work, once the store
+    /// answers.
+    async fn answer<T>(&self, done: T) -> T {
+        if self.stalling.load(Ordering::SeqCst) {
+            // Made before the call counts as stuck, so a resume the count
+            // let through wakes it.
+            let resumed = self.resumed.notified();
+            self.stuck.fetch_add(1, Ordering::SeqCst);
+            resumed.await;
+        }
+        done
+    }
+
+    /// Answers the calls it holds, and every call from now on.
+    fn resume(&self) {
+        self.stalling.store(false, Ordering::SeqCst);
+        self.resumed.notify_waiters();
+    }
+
+    /// Lets the run go on until a call is stuck in this store, or fails
+    /// the step.
+    async fn until_stuck(&self) {
+        let stuck = async {
+            while self.stuck.load(Ordering::SeqCst) == 0 {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::time::timeout(IN_TIME, stuck)
+            .await
+            .expect("the run comes to the stalled store in time");
+    }
+}
+
+/// The operation log, whose saves the scenario can stall.
+struct StallingLog {
+    log: Arc<InMemoryOperationStore>,
+    stall: Arc<Stall>,
+}
+
+#[async_trait]
+impl OperationStore for StallingLog {
+    async fn save(
+        &self,
+        operation: &Operation,
+        result: Option<&EngineResult>,
+    ) -> Result<(), StoreError> {
+        let saved = self.log.save(operation, result).await;
+        self.stall.answer(saved).await
+    }
+
+    async fn try_start(&self, operation: &Operation) -> Result<Start, StoreError> {
+        self.log.try_start(operation).await
+    }
+
+    async fn running_maintenance(
+        &self,
+        repository: Option<&RepositoryId>,
+    ) -> Result<Option<OperationId>, StoreError> {
+        self.log.running_maintenance(repository).await
+    }
+
+    async fn get(&self, id: OperationId) -> Result<Option<OperationDetail>, StoreError> {
+        self.log.get(id).await
+    }
+
+    async fn list(&self, query: &HistoryQuery) -> Result<HistoryPage, StoreError> {
+        self.log.list(query).await
+    }
+
+    async fn ever_succeeded(&self, plan: &PlanId) -> Result<bool, StoreError> {
+        self.log.ever_succeeded(plan).await
+    }
+
+    async fn recover(
+        &self,
+        reason: &FailureReason,
+        owing: &Owing<'_>,
+    ) -> Result<Recovered, StoreError> {
+        self.log.recover(reason, owing).await
+    }
+}
+
+/// The configuration, whose reads the scenario can stall.
+struct StallingConfig {
+    config: Arc<InMemoryConfigStore>,
+    stall: Arc<Stall>,
+}
+
+#[async_trait]
+impl ConfigStore for StallingConfig {
+    async fn load(&self) -> Result<AgentConfig, ConfigError> {
+        let loaded = self.config.load().await;
+        self.stall.answer(loaded).await
+    }
+
+    async fn save(&self, config: &AgentConfig) -> Result<(), ConfigError> {
+        self.config.save(config).await
+    }
+
+    async fn record_id(
+        &self,
+        alias: &RepositoryAlias,
+        read: &RepositoryConfig,
+        id: &RepositoryId,
+    ) -> Result<(), RecordError> {
+        self.config.record_id(alias, read, id).await
+    }
+}
+
 fn the_repository(name: &str) {
     assert_eq!(name, "nas", "these scenarios have the one repository nas");
 }
@@ -408,6 +632,42 @@ async fn prune_schedule_removed(agent: &mut Agent, name: String) {
     the_repository(&name);
     let world = &mut agent.scheduled_wait;
     world.schedules.prune = None;
+    world.save().await;
+}
+
+#[when(expr = "the repository {string} is maintained by the hub from now, while its run waits")]
+async fn maintained_by_the_hub_now(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    let world = &mut agent.scheduled_wait;
+    world.maintenance = Maintenance::Hub;
+    world.save().await;
+}
+
+#[when(
+    expr = "the prune of the repository {string} is set to keep what it marks for {string} while its run waits"
+)]
+async fn keep_delete_set(agent: &mut Agent, name: String, keep: String) {
+    the_repository(&name);
+    let world = &mut agent.scheduled_wait;
+    let prune = world
+        .schedules
+        .prune
+        .as_mut()
+        .expect("the repository is pruned on its schedule");
+    prune.keep_delete = parse_keep_delete(&keep).expect("the scenario's keep-delete is valid");
+    world.save().await;
+}
+
+#[when(expr = "the check of the repository {string} is set to read {string} while its run waits")]
+async fn check_read_set(agent: &mut Agent, name: String, read: String) {
+    the_repository(&name);
+    let world = &mut agent.scheduled_wait;
+    let check = world
+        .schedules
+        .check
+        .as_mut()
+        .expect("the repository is checked on its schedule");
+    check.read = read.parse().expect("the scenario's read is valid");
     world.save().await;
 }
 
@@ -445,6 +705,9 @@ async fn paired_without_lease(agent: &mut Agent, name: String) {
 #[given(
     expr = "the hub holds prunes of the repository {string}, as another machine backs up to it"
 )]
+#[when(
+    expr = "the hub comes to hold prunes of the repository {string}, as another machine backs up to it"
+)]
 fn hub_holds(agent: &mut Agent, name: String) {
     the_repository(&name);
     agent
@@ -460,6 +723,7 @@ fn hub_stops_holding(agent: &mut Agent, name: String) {
 }
 
 #[given(expr = "this machine is backing up to the repository {string}")]
+#[when(expr = "this machine starts backing up to the repository {string}")]
 fn backing_up(agent: &mut Agent, name: String) {
     the_repository(&name);
     let world = &mut agent.scheduled_wait;
@@ -502,6 +766,35 @@ fn other_run_ends(agent: &mut Agent, name: String) {
     );
 }
 
+#[given(
+    expr = "another repository's maintenance run is going, so a run of {string} waits for its turn"
+)]
+fn other_repository_run_going(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    let world = &mut agent.scheduled_wait;
+    let mut place = world
+        .queue
+        .unless_going_as(
+            &RepositoryAlias::parse("laptop").expect("an alias"),
+            OperationId::from_uuid(Uuid::from_u128(0xee)),
+            Concurrency::default(),
+        )
+        .expect("the other repository has no run going yet");
+    assert!(
+        futures::FutureExt::now_or_never(place.turn()).is_some(),
+        "the other repository's run takes the one turn at once"
+    );
+    world.other_repository_run = Some(place);
+}
+
+#[when("the other repository's maintenance run ends")]
+fn other_repository_run_ends(agent: &mut Agent) {
+    assert!(
+        agent.scheduled_wait.other_repository_run.take().is_some(),
+        "another repository's run was going"
+    );
+}
+
 #[given("this machine's data folder was copied from another computer")]
 fn data_folder_copied(agent: &mut Agent) {
     agent.scheduled_wait.standing = Standing::Copied;
@@ -514,10 +807,11 @@ fn kind_named(kind: &str) -> ScheduledMaintenance {
 #[when(
     expr = "the scheduled {word} of the repository {string} comes due, its next one due in {int} day(s)"
 )]
-fn comes_due(agent: &mut Agent, kind: String, name: String, days: i64) {
+async fn comes_due(agent: &mut Agent, kind: String, name: String, days: i64) {
     the_repository(&name);
     let kind = kind_named(&kind);
     let world = &mut agent.scheduled_wait;
+    world.told = Some(world.events.subscribe().await);
     let due = DueMaintenance {
         repository: nas(),
         kind,
@@ -532,6 +826,8 @@ fn comes_due(agent: &mut Agent, kind: String, name: String, days: i64) {
     let use_case = world.use_case();
     let skips = Arc::clone(&world.skips);
     let restarting = Arc::clone(&world.restarting);
+    let (cancel, canceled) = futures::channel::oneshot::channel();
+    world.cancel = Some(cancel);
     world.kind = Some(kind);
     world.run = Some(tokio::spawn(async move {
         let operation = scheduled_operation();
@@ -542,27 +838,38 @@ fn comes_due(agent: &mut Agent, kind: String, name: String, days: i64) {
             .await
         {
             Ok(ScheduledStart::Queued { queued, .. }) => {
-                run_queued(&use_case, operation, *queued).await
+                let canceled = async move {
+                    let _ = canceled.await;
+                };
+                let ended = use_case
+                    .run_scheduled(operation, *queued, &due, skips.as_ref(), canceled)
+                    .await;
+                ran(operation, ended)
             }
             Ok(ScheduledStart::Skipped {
                 skipped,
                 unrecorded,
             }) => Outcome::Skipped(skipped, unrecorded),
+            Ok(ScheduledStart::Unscheduled) => Outcome::Unscheduled,
             Err(refused) => Outcome::Refused(refused),
         }
     }));
+}
+
+/// `count` of `unit`, as a step names a length of time.
+fn length(count: i64, unit: &str) -> SignedDuration {
+    match unit.trim_end_matches('s') {
+        "second" => SignedDuration::from_secs(count),
+        "minute" => SignedDuration::from_mins(count),
+        _ => SignedDuration::from_hours(24 * count),
+    }
 }
 
 #[when(
     regex = r"^(\d+) (second|seconds|minute|minutes|day|days) pass(?:es)? on this machine's clock$"
 )]
 async fn time_passes(agent: &mut Agent, count: i64, unit: String) {
-    let by = match unit.trim_end_matches('s') {
-        "second" => SignedDuration::from_secs(count),
-        "minute" => SignedDuration::from_mins(count),
-        _ => SignedDuration::from_hours(24 * count),
-    };
-    agent.scheduled_wait.pass(by).await;
+    agent.scheduled_wait.pass(length(count, &unit)).await;
 }
 
 #[then(
@@ -581,6 +888,41 @@ async fn waits(agent: &mut Agent, kind: String, name: String) {
         world.logged_nothing().await,
         "the operation log holds the run"
     );
+    assert_eq!(world.skipped(world.kind()).await, Vec::new());
+}
+
+#[then(
+    expr = "the scheduled {word} of the repository {string} waits for its turn, queued in the operation log"
+)]
+async fn waits_queued(agent: &mut Agent, kind: String, name: String) {
+    the_repository(&name);
+    let world = &agent.scheduled_wait;
+    world.until_logged().await;
+    assert_eq!(world.kind(), kind_named(&kind));
+    assert!(
+        world.outcome.is_none() && world.run.as_ref().is_some_and(|run| !run.is_finished()),
+        "the run ended: {:?}",
+        world.outcome
+    );
+    assert_eq!(world.status().await, Some(OperationStatus::Queued));
+    assert_eq!(world.skipped(world.kind()).await, Vec::new());
+}
+
+#[when(expr = "a person cancels the scheduled {word} waiting for its turn")]
+async fn person_cancels(agent: &mut Agent, kind: String) {
+    let world = &mut agent.scheduled_wait;
+    assert_eq!(world.kind(), kind_named(&kind));
+    let cancel = world.cancel.take().expect("the run came due");
+    assert!(cancel.send(()).is_ok(), "the run no longer listens");
+    world.pass(SignedDuration::from_secs(1)).await;
+}
+
+#[then(expr = "the scheduled {word} of the repository {string} ended as canceled, with no skip")]
+async fn ended_canceled(agent: &mut Agent, kind: String, name: String) {
+    the_repository(&name);
+    let world = &agent.scheduled_wait;
+    assert_eq!(world.kind(), kind_named(&kind));
+    assert_eq!(world.status().await, Some(OperationStatus::Canceled));
     assert_eq!(world.skipped(world.kind()).await, Vec::new());
 }
 
@@ -658,9 +1000,9 @@ fn was_skipped(agent: &mut Agent, kind: String, name: String) {
 }
 
 #[then(
-    expr = "its skip is recorded, due when it came due, skipped {int} day(s) later, because {string}"
+    regex = r#"^its skip is recorded, due when it came due, skipped (\d+) (second|seconds|minute|minutes|day|days) later, because "([^"]+)"$"#
 )]
-async fn skip_recorded(agent: &mut Agent, days: i64, reason: String) {
+async fn skip_recorded(agent: &mut Agent, count: i64, unit: String, reason: String) {
     let world = &agent.scheduled_wait;
     let kind = world.kind();
     let expected = SkippedRun {
@@ -669,9 +1011,7 @@ async fn skip_recorded(agent: &mut Agent, days: i64, reason: String) {
             kind,
         },
         due: due_at(),
-        skipped_at: due_at()
-            .checked_add(SignedDuration::from_hours(24 * days))
-            .expect("a time"),
+        skipped_at: due_at().checked_add(length(count, &unit)).expect("a time"),
         reason: SkipReason::parse(&reason).expect("a reason's code"),
     };
     assert_eq!(world.skipped(kind).await, vec![expected.clone()]);
@@ -740,6 +1080,34 @@ fn kept_for(agent: &mut Agent, days: i64) {
     );
 }
 
+#[then(expr = "the check read {string}")]
+fn check_read(agent: &mut Agent, read: String) {
+    let read: DataRead = read.parse().expect("the scenario's read is valid");
+    assert_eq!(
+        *agent
+            .scheduled_wait
+            .engine
+            .reads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner),
+        vec![read]
+    );
+}
+
+#[then(
+    expr = "the scheduled {word} of the repository {string} ended, as it is no longer scheduled here"
+)]
+fn ended_unscheduled(agent: &mut Agent, kind: String, name: String) {
+    the_repository(&name);
+    let world = &agent.scheduled_wait;
+    assert_eq!(world.kind(), kind_named(&kind));
+    assert!(
+        matches!(world.outcome, Some(Outcome::Unscheduled)),
+        "{:?}",
+        world.outcome
+    );
+}
+
 #[then(
     expr = "the scheduled prune of the repository {string} was refused, as the data folder was copied"
 )]
@@ -798,23 +1166,113 @@ fn daemon_restarts(agent: &mut Agent) {
         .store(true, Ordering::SeqCst);
 }
 
+#[given("the operation log stops answering once it stores a row")]
+fn log_stalls(agent: &mut Agent) {
+    agent
+        .scheduled_wait
+        .log_stall
+        .stalling
+        .store(true, Ordering::SeqCst);
+}
+
+#[when("the configuration stops answering once it is read")]
+fn config_stalls(agent: &mut Agent) {
+    agent
+        .scheduled_wait
+        .config_stall
+        .stalling
+        .store(true, Ordering::SeqCst);
+}
+
 #[then(
-    expr = "the scheduled {word} of the repository {string} didn't take its place, as the daemon waits to restart"
+    expr = "the scheduled {word} of the repository {string} is held reading the configuration at its turn"
 )]
-async fn not_admitted(agent: &mut Agent, kind: String, name: String) {
+async fn held_reading_config(agent: &mut Agent, kind: String, name: String) {
     the_repository(&name);
     let world = &agent.scheduled_wait;
     assert_eq!(world.kind(), kind_named(&kind));
-    assert!(
-        matches!(
-            world.outcome,
-            Some(Outcome::Refused(MaintenanceError::RestartPending))
-        ),
-        "{:?}",
-        world.outcome
+    world.config_stall.until_stuck().await;
+}
+
+/// The configuration answers the read it held, and the run goes on to its
+/// end, on another of the runtime's threads.
+#[when("the configuration answers again")]
+async fn config_answers(agent: &mut Agent) {
+    let world = &mut agent.scheduled_wait;
+    world.config_stall.resume();
+    let run = world.run.take().expect("the run came due");
+    let outcome = tokio::time::timeout(IN_TIME, run)
+        .await
+        .expect("the run ends in time")
+        .expect("the run's task ends");
+    world.outcome = Some(outcome);
+}
+
+/// The daemon's orderly stop: the run's task is dropped where it stands, as
+/// freezing it does, then the stop records each run it cut off.
+#[when("the daemon stops")]
+async fn daemon_stops(agent: &mut Agent) {
+    let world = &mut agent.scheduled_wait;
+    if let Some(run) = world.run.take() {
+        run.abort();
+        assert!(
+            run.await.is_err_and(|ended| ended.is_cancelled()),
+            "the run was still going when the daemon stopped"
+        );
+    }
+    let mut cut_off = world
+        .waits
+        .cut_off(
+            world.clock.now(),
+            world.skips.as_ref(),
+            world.config.as_ref(),
+        )
+        .await;
+    assert!(cut_off.len() <= 1, "one run was scheduled: {cut_off:?}");
+    if let Some((skipped, unrecorded)) = cut_off.pop() {
+        world.outcome = Some(Outcome::Skipped(skipped, unrecorded));
+    }
+}
+
+#[given("the engine stops answering once it is asked to prune")]
+fn engine_stalls(agent: &mut Agent) {
+    agent
+        .scheduled_wait
+        .engine
+        .prunes
+        .stalling
+        .store(true, Ordering::SeqCst);
+}
+
+#[then(expr = "the scheduled {word} of the repository {string} is held running at its turn")]
+async fn held_running(agent: &mut Agent, kind: String, name: String) {
+    the_repository(&name);
+    let world = &agent.scheduled_wait;
+    assert_eq!(world.kind(), kind_named(&kind));
+    world.engine.prunes.until_stuck().await;
+    assert_eq!(world.status().await, Some(OperationStatus::Running));
+}
+
+#[then(
+    expr = "the scheduled {word} of the repository {string} is left in the operation log as running, for the next start to end"
+)]
+async fn left_running(agent: &mut Agent, kind: String, name: String) {
+    the_repository(&name);
+    let world = &agent.scheduled_wait;
+    assert_eq!(world.kind(), kind_named(&kind));
+    assert!(world.outcome.is_none(), "{:?}", world.outcome);
+    assert_eq!(world.status().await, Some(OperationStatus::Running));
+}
+
+#[then("live pages are told its queued row left the operation log")]
+fn told_left(agent: &mut Agent) {
+    assert_eq!(
+        agent.scheduled_wait.told_removed(),
+        vec![scheduled_operation().as_uuid().hyphenated().to_string()]
     );
-    assert!(
-        world.logged_nothing().await,
-        "the operation log holds the run"
-    );
+}
+
+#[then("live pages are told of no row leaving the operation log")]
+fn told_none_left(agent: &mut Agent) {
+    assert_eq!(agent.scheduled_wait.told_removed(), Vec::<String>::new());
 }

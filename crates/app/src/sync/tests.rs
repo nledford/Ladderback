@@ -260,6 +260,14 @@ impl crate::ports::ScheduleStore for UnreadableSchedules {
         Err(locked())
     }
 
+    async fn skip_queued(
+        &self,
+        _: domain::OperationId,
+        _: Option<&domain::execution::skipped::SkippedRun>,
+    ) -> Result<bool, StoreError> {
+        Err(locked())
+    }
+
     async fn pending_retries(&self) -> Result<Vec<crate::ports::PendingRetry>, StoreError> {
         Err(locked())
     }

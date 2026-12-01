@@ -234,11 +234,12 @@ ui-skipped-in-a-row =
     }
 
 # Why the last of those scheduled runs was skipped, in a paragraph of its own after ui-skipped-in-a-row, in the same alert.
-# $reason (text): held-by-backups, run-going or on-battery.
+# $reason (text): held-by-backups, run-going, on-battery or restart.
 ui-skipped-in-a-row-reason =
     { $reason ->
         [held-by-backups] Backups to it were still running when the next one came due.
         [run-going] Another maintenance run of it was still going when the next one came due.
+        [restart] { -brand-name } stopped or restarted while it waited to run.
        *[on-battery] This { -machine } ran on battery, and the schedule asks for AC power.
     }
 

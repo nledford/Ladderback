@@ -922,6 +922,7 @@ fn maintained_dto(maintained: &app::status::MaintainedRepository) -> api::Mainta
                     SkipReason::HeldByBackups => api::SkipReasonDto::HeldByBackups,
                     SkipReason::RunGoing => api::SkipReasonDto::RunGoing,
                     SkipReason::OnBattery => api::SkipReasonDto::OnBattery,
+                    SkipReason::Restart => api::SkipReasonDto::Restart,
                 },
                 skipped_at: row.skipped_at.to_string(),
             })

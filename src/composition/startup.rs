@@ -653,6 +653,8 @@ pub(super) async fn daemon_at(
     let log = OperationLog {
         store: Arc::new(store),
         database,
+        waits: Arc::default(),
+        config: Arc::clone(&config),
     };
     // Every refusal from here on closes the log first: the refused daemon
     // leaves it as tidy as one that served and stopped.
@@ -889,6 +891,7 @@ async fn state_over(
         leases: leases.clone(),
         running: Arc::new(app::running::RunningBackups::new()),
         schedules: Arc::clone(&schedules),
+        waits: Arc::clone(&log.waits),
     });
     // `~/ladderback-restore`. With no home folder, or one that isn't
     // UTF-8, there is none: a restore to a new folder then needs

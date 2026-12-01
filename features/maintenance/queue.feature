@@ -14,12 +14,21 @@ Feature: Maintenance takes its turn under a limit of its own
   naming that one, as before. A run takes its turn first and its
   repository's slot when its turn comes, and a turn that finds the run can
   no longer go ahead, as when this machine stopped maintaining the
-  repository meanwhile, ends it as failed with why, having run nothing.
+  repository meanwhile, ends it as failed with why, having run nothing. A
+  scheduled run is the exception: a turn that finds backups to its
+  repository holding it moves its queued row to the skipped runs, and one
+  that finds its schedule gone, or its repository no longer maintained
+  here, takes its row out of the history (decision 184, point 5).
 
   A restart that waits for the running operations holds the queue: no
-  waiting run starts, and the restart waits only for the ones running. The
-  next start ends each run still queued as failed because the daemon
-  stopped, as it ends any queued maintenance (decision 73).
+  waiting run starts, and the restart waits only for the ones running. A
+  run a person started that is still queued when the daemon stops, and any
+  queued run after a crash or a kill, the next start ends as failed
+  because the daemon stopped, as it ends any queued maintenance (decision
+  73). An orderly stop moves a scheduled run still queued to the skipped
+  runs instead, as cut off by the restart, and takes its row out of the
+  history; one no longer scheduled here leaves it with no skip (decision
+  184, point 5).
 
   Background:
     Given the repositories "nas" and "laptop" are maintained by this agent

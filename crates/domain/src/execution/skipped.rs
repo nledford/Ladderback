@@ -44,11 +44,18 @@ pub enum SkipReason {
     RunGoing,
     /// Its schedule asks for AC power, and the machine ran on battery.
     OnBattery,
+    /// A stop or a restart of the daemon cut it off while it waited.
+    Restart,
 }
 
 impl SkipReason {
     /// Every reason, in the order the store's check lists their codes.
-    pub const ALL: [Self; 3] = [Self::HeldByBackups, Self::RunGoing, Self::OnBattery];
+    pub const ALL: [Self; 4] = [
+        Self::HeldByBackups,
+        Self::RunGoing,
+        Self::OnBattery,
+        Self::Restart,
+    ];
 
     /// The code the store keeps and a page reads.
     pub fn code(self) -> &'static str {
@@ -56,6 +63,7 @@ impl SkipReason {
             Self::HeldByBackups => "held-by-backups",
             Self::RunGoing => "run-going",
             Self::OnBattery => "on-battery",
+            Self::Restart => "restart",
         }
     }
 
@@ -143,7 +151,10 @@ mod tests {
     #[test]
     fn a_reason_is_kept_as_its_code_and_read_back() {
         let codes: Vec<&str> = SkipReason::ALL.iter().map(|reason| reason.code()).collect();
-        assert_eq!(codes, ["held-by-backups", "run-going", "on-battery"]);
+        assert_eq!(
+            codes,
+            ["held-by-backups", "run-going", "on-battery", "restart"]
+        );
         for reason in SkipReason::ALL {
             assert_eq!(SkipReason::parse(reason.code()), Some(reason));
         }
