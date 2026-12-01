@@ -13,9 +13,10 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use api::UiEvent;
 use app::fakes::{
-    FakeClock, FakeRetention, FakeSecrets, FakeSources, InMemoryConfigStore, InMemoryIdentity,
-    InMemoryLeaseCache, InMemoryOperationStore, InMemoryScheduleStore,
+    FakeClock, FakeRetention, FakeSecrets, FakeSources, InMemoryConfigStore, InMemoryEventBus,
+    InMemoryIdentity, InMemoryLeaseCache, InMemoryOperationStore, InMemoryScheduleStore,
 };
 use app::leases::MaintenanceLeases;
 use app::machine::{MachineStanding, Standing};
@@ -25,9 +26,9 @@ use app::maintenance::{
 };
 use app::ports::{
     CheckSummary, Clock as _, ConfigError, ConfigStore, Engine, EngineError, EngineEvent,
-    EngineResult, HistoryPage, HistoryQuery, Identity as _, Job, JobControl, OperationDetail,
-    OperationStore, Owing, PruneSummary, RecordError, Recovered, RunningJob, ScheduleStore as _,
-    Start, StoreError,
+    EngineResult, EventBus, HistoryPage, HistoryQuery, Identity as _, Job, JobControl,
+    OperationDetail, OperationStore, Owing, PruneSummary, RecordError, Recovered, RunningJob,
+    ScheduleStore as _, Start, StoreError,
 };
 use app::queue::{MaintenanceQueue, Place};
 use app::running::{BackupRunning, RunningBackups};
@@ -46,6 +47,7 @@ use domain::planning::{
 };
 use domain::secrets::{SecretRef, SecretValue};
 use domain::{OperationId, PlanId, RepositoryAlias, RepositoryId, SignedDuration, Timestamp, Uuid};
+use futures::stream::BoxStream;
 use futures::{StreamExt as _, stream};
 use tokio::task::JoinHandle;
 
@@ -117,6 +119,10 @@ pub struct ScheduledWaitWorld {
     log_stall: Arc<Stall>,
     /// The configuration's reads, which a step can stall.
     config_stall: Arc<Stall>,
+    /// What live pages are told.
+    events: Arc<InMemoryEventBus>,
+    /// What live pages were told since the run came due.
+    told: Option<BoxStream<'static, UiEvent>>,
 }
 
 impl Default for ScheduledWaitWorld {
@@ -146,6 +152,8 @@ impl Default for ScheduledWaitWorld {
             outcome: None,
             log_stall: Arc::default(),
             config_stall: Arc::default(),
+            events: Arc::new(InMemoryEventBus::new()),
+            told: None,
         }
     }
 }
@@ -203,7 +211,8 @@ impl ScheduledWaitWorld {
         .with_queue(Arc::clone(&self.queue))
         .with_running(Arc::clone(&self.running))
         .with_machine(Arc::new(MachineStanding::new(self.standing)))
-        .with_waits(Arc::clone(&self.waits));
+        .with_waits(Arc::clone(&self.waits))
+        .with_events(Arc::clone(&self.events) as Arc<dyn EventBus>);
         if let Some(leases) = &self.leases {
             use_case = use_case.with_leases(Arc::clone(leases));
         }
@@ -346,6 +355,19 @@ impl ScheduledWaitWorld {
             .await
             .expect("the schedule store answers")
     }
+
+    /// The operations live pages were told left the history since the
+    /// last look, by their IDs.
+    fn told_removed(&mut self) -> Vec<String> {
+        let told = self.told.as_mut().expect("the run came due");
+        let mut removed = Vec::new();
+        while let Some(Some(event)) = futures::FutureExt::now_or_never(told.next()) {
+            if let UiEvent::OperationRemoved { operation } = event {
+                removed.push(operation);
+            }
+        }
+        removed
+    }
 }
 
 /// The scheduled run's operation.
@@ -389,12 +411,14 @@ fn ran(operation: OperationId, ended: ScheduledEnd) -> Outcome {
 }
 
 /// An engine that reads the repository's ID, lists no snapshots, and ends
-/// each prune and check at once, keeping what each was asked.
+/// each prune and check at once, keeping what each was asked, unless the
+/// scenario stalls its prunes.
 #[derive(Default)]
 struct Immediate {
     opened: AtomicUsize,
     keep_deletes: Mutex<Vec<KeepDelete>>,
     reads: Mutex<Vec<DataRead>>,
+    prunes: Stall,
 }
 
 struct Nothing;
@@ -414,6 +438,7 @@ impl Engine for Immediate {
             }
             Job::Ls(_) => EngineResult::Snapshots(Vec::new()),
             Job::Prune(job) => {
+                self.prunes.answer(()).await;
                 self.keep_deletes
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -782,10 +807,11 @@ fn kind_named(kind: &str) -> ScheduledMaintenance {
 #[when(
     expr = "the scheduled {word} of the repository {string} comes due, its next one due in {int} day(s)"
 )]
-fn comes_due(agent: &mut Agent, kind: String, name: String, days: i64) {
+async fn comes_due(agent: &mut Agent, kind: String, name: String, days: i64) {
     the_repository(&name);
     let kind = kind_named(&kind);
     let world = &mut agent.scheduled_wait;
+    world.told = Some(world.events.subscribe().await);
     let due = DueMaintenance {
         repository: nas(),
         kind,
@@ -1202,4 +1228,47 @@ async fn daemon_stops(agent: &mut Agent) {
     if let Some((skipped, unrecorded)) = cut_off.pop() {
         world.outcome = Some(Outcome::Skipped(skipped, unrecorded));
     }
+}
+
+#[given("the engine stops answering once it is asked to prune")]
+fn engine_stalls(agent: &mut Agent) {
+    agent
+        .scheduled_wait
+        .engine
+        .prunes
+        .stalling
+        .store(true, Ordering::SeqCst);
+}
+
+#[then(expr = "the scheduled {word} of the repository {string} is held running at its turn")]
+async fn held_running(agent: &mut Agent, kind: String, name: String) {
+    the_repository(&name);
+    let world = &agent.scheduled_wait;
+    assert_eq!(world.kind(), kind_named(&kind));
+    world.engine.prunes.until_stuck().await;
+    assert_eq!(world.status().await, Some(OperationStatus::Running));
+}
+
+#[then(
+    expr = "the scheduled {word} of the repository {string} is left in the operation log as running, for the next start to end"
+)]
+async fn left_running(agent: &mut Agent, kind: String, name: String) {
+    the_repository(&name);
+    let world = &agent.scheduled_wait;
+    assert_eq!(world.kind(), kind_named(&kind));
+    assert!(world.outcome.is_none(), "{:?}", world.outcome);
+    assert_eq!(world.status().await, Some(OperationStatus::Running));
+}
+
+#[then("live pages are told its queued row left the operation log")]
+fn told_left(agent: &mut Agent) {
+    assert_eq!(
+        agent.scheduled_wait.told_removed(),
+        vec![scheduled_operation().as_uuid().hyphenated().to_string()]
+    );
+}
+
+#[then("live pages are told of no row leaving the operation log")]
+fn told_none_left(agent: &mut Agent) {
+    assert_eq!(agent.scheduled_wait.told_removed(), Vec::<String>::new());
 }

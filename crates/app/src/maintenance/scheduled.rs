@@ -469,3 +469,9 @@ impl ScheduledWaits {
         cut_off
     }
 }
+
+/// A scheduled run's queued row that leaves the history is told to live
+/// pages, and one no longer queued isn't.
+#[cfg(test)]
+#[cfg(feature = "fakes")]
+mod leave_tests;

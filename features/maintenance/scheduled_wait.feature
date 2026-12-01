@@ -259,6 +259,19 @@ Feature: A scheduled prune waits for backups, and is skipped when its next one c
     Then the scheduled prune of the repository "nas" ran, recorded with the trigger "schedule"
     And no skipped run of the repository "nas" is recorded
 
+  Scenario: A stop of the daemon while a scheduled prune that waited for its turn runs records no skip
+    Given the repository "nas" is maintained here, pruned on its schedule
+    And another repository's maintenance run is going, so a run of "nas" waits for its turn
+    And the engine stops answering once it is asked to prune
+    When the scheduled prune of the repository "nas" comes due, its next one due in 1 day
+    And 10 minutes pass on this machine's clock
+    Then the scheduled prune of the repository "nas" waits for its turn, queued in the operation log
+    When the other repository's maintenance run ends
+    Then the scheduled prune of the repository "nas" is held running at its turn
+    When the daemon stops
+    Then no skipped run of the repository "nas" is recorded
+    And the scheduled prune of the repository "nas" is left in the operation log as running, for the next start to end
+
   Scenario: A scheduled prune waiting for its turn is in the operation log as queued
     Given the repository "nas" is maintained here, pruned on its schedule
     And another repository's maintenance run is going, so a run of "nas" waits for its turn
@@ -280,6 +293,7 @@ Feature: A scheduled prune waits for backups, and is skipped when its next one c
     Then the scheduled prune of the repository "nas" was skipped
     And its skip is recorded, due when it came due, skipped 10 minutes later, because "held-by-backups"
     And the operation log holds no run of the repository "nas"
+    And live pages are told its queued row left the operation log
 
   Scenario: A person cancels a scheduled prune waiting for its turn, and no skip is recorded
     Given the repository "nas" is maintained here, pruned on its schedule
@@ -302,6 +316,7 @@ Feature: A scheduled prune waits for backups, and is skipped when its next one c
     When a person cancels the scheduled prune waiting for its turn
     And the configuration answers again
     Then the scheduled prune of the repository "nas" ended as canceled, with no skip
+    And live pages are told of no row leaving the operation log
 
   Scenario: A person's cancel that lands as a prune whose schedule is removed reads the configuration at its turn ends it canceled
     Given the repository "nas" is maintained here, pruned on its schedule
@@ -316,6 +331,7 @@ Feature: A scheduled prune waits for backups, and is skipped when its next one c
     When a person cancels the scheduled prune waiting for its turn
     And the configuration answers again
     Then the scheduled prune of the repository "nas" ended as canceled, with no skip
+    And live pages are told of no row leaving the operation log
 
   Scenario: A hold the hub takes while a scheduled prune waits for its turn skips it at its turn, not as a failure
     Given the repository "nas" is maintained here, pruned on its schedule
@@ -366,3 +382,17 @@ Feature: A scheduled prune waits for backups, and is skipped when its next one c
     Then the scheduled prune of the repository "nas" ended, as it is no longer scheduled here
     And no skipped run of the repository "nas" is recorded
     And the operation log holds no run of the repository "nas"
+    And live pages are told its queued row left the operation log
+
+  Scenario: A prune whose repository comes to be maintained by the hub while it waits for its turn ends at its turn, with no skip
+    Given the repository "nas" is maintained here, pruned on its schedule
+    And another repository's maintenance run is going, so a run of "nas" waits for its turn
+    When the scheduled prune of the repository "nas" comes due, its next one due in 1 day
+    And 10 minutes pass on this machine's clock
+    And the repository "nas" is maintained by the hub from now, while its run waits
+    And the other repository's maintenance run ends
+    And 1 second passes on this machine's clock
+    Then the scheduled prune of the repository "nas" ended, as it is no longer scheduled here
+    And no skipped run of the repository "nas" is recorded
+    And the operation log holds no run of the repository "nas"
+    And live pages are told its queued row left the operation log
