@@ -892,6 +892,7 @@ impl ScheduleStore for SqliteStore {
         sqlx::query(sql::PLAN_RUN)
             .bind(run.plan.as_str())
             .bind(run.at.as_millisecond())
+            .bind(run.since.as_millisecond())
             .execute(&self.pool)
             .await
             .map_err(unavailable)?;

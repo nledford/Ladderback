@@ -77,6 +77,11 @@ const PINNED: &[(i64, &str, &str)] = &[
         "report failure words",
         "5bdb364d587a600dd4ac245a39eae7a495b25bcfcdcf719b1b0d3148845d7a668b09bb47138164d5d854baa2a95dab79",
     ),
+    (
+        13,
+        "plan overdue",
+        "550a27b3595d053865c5e493165e79acb00c601c5dbd6adfc12fa17224e1ddaef5a1279d13791ddbb08ffa01bb497736",
+    ),
 ];
 
 /// The migration's file name, as `sqlx::migrate!` reads it: sqlx turns the

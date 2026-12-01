@@ -137,12 +137,12 @@ pub(crate) const LIST_QUEUED: &str = select_operations!(" WHERE status = 'queued
 
 /// Every plan's planned run, in plan order.
 pub(crate) const PLANNED_RUNS: &str =
-    "SELECT plan_id, next_run FROM schedule_state ORDER BY plan_id";
+    "SELECT plan_id, next_run, since FROM schedule_state ORDER BY plan_id";
 
-/// Keeps a plan's planned run, replacing the one kept before. Parameters:
-/// `plan_id`, `next_run`.
+/// Keeps a plan's planned run, replacing the one kept before but keeping
+/// when it was first scheduled. Parameters: `plan_id`, `next_run`, `since`.
 pub(crate) const PLAN_RUN: &str = concat!(
-    "INSERT INTO schedule_state (plan_id, next_run) VALUES (?, ?) ",
+    "INSERT INTO schedule_state (plan_id, next_run, since) VALUES (?, ?, ?) ",
     "ON CONFLICT(plan_id) DO UPDATE SET next_run = excluded.next_run"
 );
 

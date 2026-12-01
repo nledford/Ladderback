@@ -246,7 +246,7 @@ pub(crate) fn planned_run(row: &SqliteRow) -> Result<PlannedRun, StoreError> {
     Ok(PlannedRun {
         plan,
         at: reader.required_time("next_run")?,
-        since: todo!("schedule_state.since"),
+        since: reader.required_time("since")?,
     })
 }
 

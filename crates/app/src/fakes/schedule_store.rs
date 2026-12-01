@@ -137,10 +137,11 @@ impl ScheduleStore for InMemoryScheduleStore {
     }
 
     async fn plan_run(&self, run: &PlannedRun) -> Result<(), StoreError> {
-        self.kept().insert(
-            run.plan.clone(),
-            (to_the_millisecond(run.at), to_the_millisecond(run.since)),
-        );
+        let at = to_the_millisecond(run.at);
+        self.kept()
+            .entry(run.plan.clone())
+            .and_modify(|(next, _)| *next = at)
+            .or_insert((at, to_the_millisecond(run.since)));
         Ok(())
     }
 

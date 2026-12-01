@@ -853,7 +853,7 @@ impl Scheduler {
                     .plan_run(&PlannedRun {
                         plan: plan.clone(),
                         at: next.at,
-                        since: next.at,
+                        since: self.clock.now(),
                     })
                     .await
             }
