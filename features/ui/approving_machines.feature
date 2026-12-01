@@ -16,7 +16,7 @@ Feature: Approving a waiting machine on the hub's page
     When I open the address "/settings#machines"
     And I skip to the content
     Then the table "Waiting for approval" lists "demo-laptop" with the key fingerprint the machine showed
-    When I press Shift+Tab until focus is on the button "Approve demo-laptop"
+    When I press Tab until focus is on the button "Approve demo-laptop"
     And a machine named "demo-desktop" waits for approval on the hub
     Then the table "Waiting for approval" lists "demo-desktop" with the key fingerprint the machine showed
     And focus is on the button "Approve demo-laptop"

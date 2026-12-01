@@ -7,9 +7,9 @@
 
 use jiff::Timestamp;
 
-use super::{TokenId, UNUSED_TOKEN_LIMIT};
 use super::keys::PublicKey;
 use super::registry::TokenRecord;
+use super::{TokenId, UNUSED_TOKEN_LIMIT};
 use crate::AgentId;
 use crate::access::SessionDigest;
 
