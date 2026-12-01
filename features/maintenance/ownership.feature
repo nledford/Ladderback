@@ -4,7 +4,8 @@ Feature: The hub gives each repository at most one maintenance owner
   §7.3). A machine claims a repository by reporting it with the request
   `local`. The hub grants the first claim a lease of 7 days, numbered by an
   epoch that only rises, and renews it each time its holder reports the
-  repository again. Another machine's claim is refused while the lease
+  repository again and proves, with the hub-signed record of its grant, that
+  it still holds that lease. Another machine's claim is refused while the lease
   holds. A lease nobody renews runs out, and an hour later the hub may grant
   the repository to another machine, so a holder whose clock drifted a
   little has stopped first. A lease moves sooner only when its holder
@@ -33,7 +34,7 @@ Feature: The hub gives each repository at most one maintenance owner
   first owner while a machine it had approved before the start hasn't
   reported since: that machine may hold a lease the hub granted after its
   last backup, or just before a power cut took the grant back (decision
-  178). The holder's lease is renewed all the while.
+  178). A holder that proves its lease is renewed all the while.
 
   A hub restored from a backup can't see a lease it granted after the
   backup until its holder reports it. Each machine reports, with each

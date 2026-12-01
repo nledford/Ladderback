@@ -30,7 +30,7 @@ The NAS's floor of 6 would put the hub in recovery mode, but only once the NAS r
 
 ## Why not option B
 
-Option B refused, during the start window, the renewal of a lease that already bound when the window was built. The adversarial review of its implementation found three faults (`agent://Review1709`):
+Option B refused, during the start window, the renewal of a lease that already bound when the window was built. The adversarial review of its implementation (summarized in #1867) found three faults:
 
 1. **High: the holder stops at its first report, not when its lease runs out.** A refused claim is left out of `RepoGrants`, and each `RepoGrants` replaces every lease the machine holds, so the holder dropped its lease at its first report after any start, a plain restart included. With one approved machine switched off, every restart started the pause again: with restarts more often than every 7 days and an hour, no held repository was maintained again. Sending the lease back unrenewed instead would let the #1709 laptop take epoch 5 again, which isn't below its floor.
 2. **Medium (I1): a wall clock set back renews a stale lease.** The restored set was judged with the wall clock when the window was built. A hub that boots with its clock ahead leaves the restored lease out of the set; once its clock steps back, the lease binds again and is renewed: two owners.
@@ -40,10 +40,11 @@ Option C has none of these: a holder that proves its lease is renewed through an
 
 ## Consequences
 
-- **A grant whose answer was lost can't be renewed.** A machine that never received its grant, because the connection dropped after the hub's commit or the hub's flush failed ([decision 178](178-the-start-window-waits-on-every-approved-machine.md)), holds no floor at that epoch: its claims are refused until the lease runs out, 7 days and an hour, then granted at the next epoch. Nobody maintains the repository meanwhile. That's rare, and the safe direction for I1.
+- **A grant whose answer was lost can't be renewed.** A machine that never stored its grant, because the connection dropped after the hub's commit, the hub's flush failed ([decision 178](178-the-start-window-waits-on-every-approved-machine.md)) or the machine failed to store it, holds no floor at that epoch: its claims are refused until the lease runs out, 7 days and an hour, then granted at the next epoch. Nobody maintains the repository meanwhile, and neither side says why yet (#1900). That's rare, and the safe direction for I1.
 - **A holder whose lease ran out on its own clock** but still binds on the hub, in its hour of grace, reports `held: false` and is refused; the lease runs out on the hub an hour later, and its next claim is granted at the next epoch. Before, it was renewed at the same epoch.
 - **The start window no longer has a rule for renewals.** Decision 157's "only a claim with no lease binding waits" stands, and a holder that proves its lease renews through the window, as decision 157 intended.
 - **The hub no longer flushes before a renewal.** Decision 178 marked each call that might store a grant without flushing it, and the start, and flushed before any lease while the mark was set, so that such a grant couldn't go out later as an unflushed renewal. Its machine never held that grant, so it can't prove it and is never renewed: the mark is gone, and only a new grant is flushed.
+- **A new hub key must still prove the old one's grants.** The proof is checked against the hub's current key. Rotating that key, or `hub-recover` ([decision 120](120-agent-hub-connection-security.md), #1468), must also accept a floor signed by a key in the hub's own handover chain, or grant every binding lease again under the new key. Otherwise every holder's claim is refused until its lease runs out, and nothing is maintained anywhere for up to 7 days and an hour.
 - **Not covered:** a machine whose own data folder was restored from a backup reports the floor and `held` of that backup. If it held the lease then, it can prove a lease it has since released. This decision doesn't close that case; a rewound machine is a separate problem from a rewound hub.
 
 ## Amends
