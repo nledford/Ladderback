@@ -427,76 +427,85 @@ pub(super) fn PairedMachine(
         Some(view)
     };
     view! {
-        <div id=GROUP_ID role="group" tabindex="-1" aria-label=name class="flex flex-col gap-4">
-            <dl>
-                <dt>{text(&localizer, msg::UI_MACHINES_HOSTNAME)}</dt>
-                <dd>
-                    <bdi>{hostname}</bdi>
-                </dd>
-                <dt>{text(&localizer, msg::UI_MACHINES_AGENT_ID)}</dt>
-                <dd>
-                    <bdi>{paired.machine}</bdi>
-                </dd>
+        <div
+            id=GROUP_ID
+            role="group"
+            tabindex="-1"
+            aria-label=name
+            class="col-start-1 row-start-1 row-span-2 grid grid-rows-subgrid"
+        >
+            <div class="flex flex-col gap-4">
+                <dl>
+                    <dt>{text(&localizer, msg::UI_MACHINES_HOSTNAME)}</dt>
+                    <dd>
+                        <bdi>{hostname}</bdi>
+                    </dd>
+                    <dt>{text(&localizer, msg::UI_MACHINES_AGENT_ID)}</dt>
+                    <dd>
+                        <bdi>{paired.machine}</bdi>
+                    </dd>
+                    {move || {
+                        row.with(|row| {
+                            row.as_ref()
+                                .map(|row| {
+                                    view! {
+                                        <dt>{key_label.clone()}</dt>
+                                        <dd>
+                                            <Fingerprint
+                                                value=row.fingerprint.clone()
+                                                name=fingerprint_name.clone()
+                                            />
+                                        </dd>
+                                    }
+                                })
+                        })
+                    }}
+                </dl>
                 {move || {
                     row.with(|row| {
                         row.as_ref()
-                            .map(|row| {
+                            .and_then(|row| row.looks_like.as_ref())
+                            .map(|like| {
+                                let words = of_machine(
+                                    &lookalike_localizer,
+                                    msg::UI_MACHINES_REVIEW_LOOKALIKE,
+                                    &like.hostname,
+                                );
                                 view! {
-                                    <dt>{key_label.clone()}</dt>
-                                    <dd>
-                                        <Fingerprint
-                                            value=row.fingerprint.clone()
-                                            name=fingerprint_name.clone()
-                                        />
-                                    </dd>
+                                    <Alert
+                                        localizer=Arc::clone(&lookalike_localizer)
+                                        tone=AlertTone::Warning
+                                    >
+                                        {words}
+                                    </Alert>
                                 }
                             })
                     })
                 }}
-            </dl>
-            {move || {
-                row.with(|row| {
-                    row.as_ref()
-                        .and_then(|row| row.looks_like.as_ref())
-                        .map(|like| {
-                            let words = of_machine(
-                                &lookalike_localizer,
-                                msg::UI_MACHINES_REVIEW_LOOKALIKE,
-                                &like.hostname,
-                            );
-                            view! {
-                                <Alert
-                                    localizer=Arc::clone(&lookalike_localizer)
-                                    tone=AlertTone::Warning
-                                >
-                                    {words}
-                                </Alert>
-                            }
-                        })
-                })
-            }}
-            {move || {
-                group
-                    .problem
-                    .get()
-                    .map(|sentence| dialog_refusal_alert(&problem_localizer, sentence))
-            }}
-            {steps}
-            <p id=STATUS_ID role="status">
                 {move || {
-                    if group.busy.get() {
-                        Some(
-                            if group.step.get() == Step::Rejecting {
-                                rejecting.clone()
-                            } else {
-                                approving.clone()
-                            },
-                        )
-                    } else {
-                        group.said.get().or_else(|| gone.get().then(|| gone_words.clone()))
-                    }
+                    group
+                        .problem
+                        .get()
+                        .map(|sentence| dialog_refusal_alert(&problem_localizer, sentence))
                 }}
-            </p>
+            </div>
+            <div class="flex flex-col gap-4">
+                {steps} <p id=STATUS_ID role="status">
+                    {move || {
+                        if group.busy.get() {
+                            Some(
+                                if group.step.get() == Step::Rejecting {
+                                    rejecting.clone()
+                                } else {
+                                    approving.clone()
+                                },
+                            )
+                        } else {
+                            group.said.get().or_else(|| gone.get().then(|| gone_words.clone()))
+                        }
+                    }}
+                </p>
+            </div>
         </div>
     }
 }

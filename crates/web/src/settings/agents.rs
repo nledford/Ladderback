@@ -796,7 +796,10 @@ fn PairingDialog(
     // isn't kept by closing.
     let close_note = t(msg::UI_PAIRING_CLOSE_NOTE);
     // Whether a machine used the token, which then no longer matters: its
-    // details give way to the machine's.
+    // details give way to the machine's. They stay as an unseen, inert
+    // spacer the machine's group stands over, so the group's Approve, which
+    // may approve at once, falls below where Copy the token was and no click
+    // aimed at Copy lands on it (decision 121).
     let used_up = Memo::new(move |_| token.ended.get() == Some(Ended::Used));
     // What Escape does while the machine that used the token shows, and
     // whether its request is on its way: its group puts them here, and they
@@ -831,102 +834,6 @@ fn PairingDialog(
             holds_escape=holds_escape
         >
             <p id=BODY_ID>{t(msg::UI_PAIRING_DIALOG_BODY)}</p>
-            {move || {
-                let localizer = Arc::clone(&shown_localizer);
-                let name = fingerprint_name.clone();
-                token
-                    .shown
-                    .get()
-                    .filter(|_| !used_up.get())
-                    .map(|shown| {
-                        let lapses_localizer = Arc::clone(&localizer);
-                        let lapses_viewer = viewer.clone();
-                        let expires_at = shown.expires_at.clone();
-                        view! {
-                            <dl>
-                                <dt>{name.clone()}</dt>
-                                <dd>
-                                    <Fingerprint value=shown.fingerprint name=name />
-                                </dd>
-                                <dt>{text(&localizer, msg::UI_PAIRING_ADDRESS)}</dt>
-                                <dd>{shown.address}</dd>
-                                {shown
-                                    .certificate
-                                    .map(|certificate| {
-                                        let said = text(
-                                            &localizer,
-                                            match certificate {
-                                                TokenCertificateDto::Pinned => {
-                                                    msg::UI_PAIRING_CERTIFICATE_PINNED
-                                                }
-                                                TokenCertificateDto::Ca => msg::UI_PAIRING_CERTIFICATE_CA,
-                                            },
-                                        );
-                                        view! {
-                                            <dt>
-                                                {text(&localizer, msg::UI_PAIRING_CERTIFICATE_LABEL)}
-                                            </dt>
-                                            <dd>{said}</dd>
-                                        }
-                                    })}
-                                <dt>{text(&localizer, msg::UI_PAIRING_LAPSES_LABEL)}</dt>
-                                <dd>
-                                    {move || lapses(
-                                        &lapses_localizer,
-                                        lapses_viewer.as_ref(),
-                                        &expires_at,
-                                        token.left.get(),
-                                    )}
-                                </dd>
-                            </dl>
-                        }
-                    })
-            }}
-            {move || {
-                (token.ended.get().is_none())
-                    .then(|| {
-                        view! {
-                            <div class="print:hidden">
-                                <TextField
-                                    id=TOKEN_ID
-                                    localizer=Arc::clone(&token_localizer)
-                                    label=token_t(msg::UI_PAIRING_TOKEN)
-                                    value=token.secret
-                                    kind=Kind::Code
-                                    access=Access::ReadOnly
-                                    token=true
-                                />
-                            </div>
-                            <p class=ACTIONS>
-                                <Button
-                                    id=COPY_ID
-                                    content=Content::Text(token_t(msg::UI_PAIRING_COPY).into())
-                                    node_ref=copy_button
-                                    on_press=copy
-                                />
-                                <Button
-                                    id=CANCEL_ID
-                                    content=Content::Text(token_t(msg::UI_PAIRING_CANCEL).into())
-                                    busy=Signal::derive(move || {
-                                        token
-                                            .canceling
-                                            .with(|canceling| {
-                                                token
-                                                    .shown
-                                                    .with(|shown| {
-                                                        pairing::canceling_shown(
-                                                            canceling.as_deref(),
-                                                            shown.as_ref().map(|shown| shown.id.as_str()),
-                                                        )
-                                                    })
-                                            })
-                                    })
-                                    on_press=cancel
-                                />
-                            </p>
-                        }
-                    })
-            }}
             <p role="status">
                 {move || {
                     let ended = token.ended.get()?;
@@ -956,23 +863,128 @@ fn PairingDialog(
                     )
                 }}
             </p>
-            {move || {
-                token
-                    .following
-                    .get()
-                    .map(|paired| {
-                        view! {
-                            <PairedMachine
-                                localizer=Arc::clone(&paired_localizer)
-                                paired=paired
-                                listed=listed
-                                step_up=step_up.clone()
-                                on_escape=paired_escape
-                                escape_held=paired_held
-                            />
-                        }
-                    })
-            }}
+            <div class="grid grid-cols-[minmax(0,1fr)] gap-4">
+                <div
+                    class="col-start-1 row-start-1 flex flex-col gap-4"
+                    class:invisible=used_up
+                    inert=move || used_up.get().then_some("")
+                >
+                    {move || {
+                        let localizer = Arc::clone(&shown_localizer);
+                        let name = fingerprint_name.clone();
+                        token
+                            .shown
+                            .get()
+                            .map(|shown| {
+                                let lapses_localizer = Arc::clone(&localizer);
+                                let lapses_viewer = viewer.clone();
+                                let expires_at = shown.expires_at.clone();
+                                view! {
+                                    <dl>
+                                        <dt>{name.clone()}</dt>
+                                        <dd>
+                                            <Fingerprint value=shown.fingerprint name=name />
+                                        </dd>
+                                        <dt>{text(&localizer, msg::UI_PAIRING_ADDRESS)}</dt>
+                                        <dd>{shown.address}</dd>
+                                        {shown
+                                            .certificate
+                                            .map(|certificate| {
+                                                let said = text(
+                                                    &localizer,
+                                                    match certificate {
+                                                        TokenCertificateDto::Pinned => {
+                                                            msg::UI_PAIRING_CERTIFICATE_PINNED
+                                                        }
+                                                        TokenCertificateDto::Ca => msg::UI_PAIRING_CERTIFICATE_CA,
+                                                    },
+                                                );
+                                                view! {
+                                                    <dt>
+                                                        {text(&localizer, msg::UI_PAIRING_CERTIFICATE_LABEL)}
+                                                    </dt>
+                                                    <dd>{said}</dd>
+                                                }
+                                            })}
+                                        <dt>{text(&localizer, msg::UI_PAIRING_LAPSES_LABEL)}</dt>
+                                        <dd>
+                                            {move || lapses(
+                                                &lapses_localizer,
+                                                lapses_viewer.as_ref(),
+                                                &expires_at,
+                                                token.left.get(),
+                                            )}
+                                        </dd>
+                                    </dl>
+                                }
+                            })
+                    }}
+                    {move || {
+                        (token.ended.get().is_none() || used_up.get())
+                            .then(|| {
+                                view! {
+                                    <div class="print:hidden">
+                                        <TextField
+                                            id=TOKEN_ID
+                                            localizer=Arc::clone(&token_localizer)
+                                            label=token_t(msg::UI_PAIRING_TOKEN)
+                                            value=token.secret
+                                            kind=Kind::Code
+                                            access=Access::ReadOnly
+                                            token=true
+                                        />
+                                    </div>
+                                    <p class=ACTIONS>
+                                        <Button
+                                            id=COPY_ID
+                                            content=Content::Text(token_t(msg::UI_PAIRING_COPY).into())
+                                            node_ref=copy_button
+                                            on_press=copy
+                                        />
+                                        <Button
+                                            id=CANCEL_ID
+                                            content=Content::Text(
+                                                token_t(msg::UI_PAIRING_CANCEL).into(),
+                                            )
+                                            busy=Signal::derive(move || {
+                                                token
+                                                    .canceling
+                                                    .with(|canceling| {
+                                                        token
+                                                            .shown
+                                                            .with(|shown| {
+                                                                pairing::canceling_shown(
+                                                                    canceling.as_deref(),
+                                                                    shown.as_ref().map(|shown| shown.id.as_str()),
+                                                                )
+                                                            })
+                                                    })
+                                            })
+                                            on_press=cancel
+                                        />
+                                    </p>
+                                }
+                            })
+                    }}
+                </div>
+                {move || {
+                    token
+                        .following
+                        .get()
+                        .map(|paired| {
+                            view! {
+                                <PairedMachine
+                                    localizer=Arc::clone(&paired_localizer)
+                                    paired=paired
+                                    listed=listed
+                                    step_up=step_up.clone()
+                                    on_escape=paired_escape
+                                    escape_held=paired_held
+                                />
+                            }
+                        })
+                }}
+            </div>
             {move || {
                 token
                     .ended
