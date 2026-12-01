@@ -107,6 +107,21 @@ async fn page_says_waiting(agent: &mut Agent) {
     assert_eq!(machine.fingerprint, paired.fingerprint);
 }
 
+// The machine's daemon took the token in its page's requests, so its log,
+// not only the hub's, holds nothing of it (I4).
+#[then("the machine's log holds nothing of the token")]
+fn machine_log_holds_no_token(agent: &mut Agent) {
+    let log = agent
+        .pairing_terminal
+        .machine_log
+        .as_ref()
+        .expect("the machine's daemon started");
+    let text = std::fs::read_to_string(log).expect("the machine's log");
+    let token = token(agent);
+    assert!(!text.contains(token), "{text}");
+    assert!(!text.contains("ladderback_pair_"), "{text}");
+}
+
 #[then(expr = "the hub answers {int} {string}")]
 fn hub_answers(agent: &mut Agent, status: u16, code: String) {
     let (got, body) = answer(agent);

@@ -13,7 +13,7 @@ use crate::fakes::{
     InMemoryIdentity, InMemoryLeaseCache, InMemorySessionStore, LoopbackHubConnector, SeededRandom,
 };
 use crate::pairing::{AgentPairing, HubPairing, Refusal};
-use crate::ports::{AgentRegistry, Identity};
+use crate::ports::{AgentRegistry, HubConnector, HubLink, Identity, LinkError};
 
 const PASSWORD: &str = "demo-admin-pass";
 
@@ -311,4 +311,97 @@ async fn a_machine_that_cant_name_itself_sends_nothing() {
         Err(PageRefused::NotAHostname(NotAHostname(String::new())))
     );
     assert!(world.sent_nothing());
+}
+
+/// Two hubs' connectors, the second reached at `other.example` and the
+/// first at every other host.
+struct TwoHubs {
+    first: Arc<LoopbackHubConnector>,
+    second: Arc<LoopbackHubConnector>,
+}
+
+#[async_trait::async_trait]
+impl HubConnector for TwoHubs {
+    async fn connect(
+        &self,
+        route: &domain::fleet::HubRoute,
+    ) -> Result<Box<dyn HubLink>, LinkError> {
+        if route.host == "other.example" {
+            self.second.connect(route).await
+        } else {
+            self.first.connect(route).await
+        }
+    }
+}
+
+/// Two pairings asked at once, each with another hub's token, pair the
+/// machine with one hub only: the second waits for the first, then finds
+/// the hub this machine pins now and sends the other hub nothing, so no
+/// hub holds a machine that pins another.
+#[tokio::test]
+async fn two_pairings_at_once_pin_one_hub_and_send_the_other_nothing() {
+    let world = world();
+    let (other, other_registry) = hub_pairing(2);
+    let other_connector = Arc::new(LoopbackHubConnector::to(other.clone()));
+    let agent = AgentPairing::new(
+        world.identity.clone(),
+        Arc::new(FakeSigning),
+        Arc::new(SeededRandom::new(9_000)),
+        Arc::new(InMemoryLeaseCache::default()),
+        clock(),
+    );
+    let page = PairFromPage::new(
+        PairWithHub::new(
+            agent,
+            Arc::new(TwoHubs {
+                first: world.connector.clone(),
+                second: other_connector.clone(),
+            }),
+        ),
+        laptop(),
+        Arc::new(|| {}),
+    );
+    let first = world.token().await;
+    let first_key = *first.hub_key();
+    let first_fingerprint = fingerprint_of(&first);
+    let second = token_of(&other, "https://other.example:9443").await;
+    let second_fingerprint = fingerprint_of(&second);
+    // The first waits on its hub's answers while the second is asked.
+    world.connector.hold_answers();
+    let (one, two, ()) = tokio::join!(
+        page.pair(on_loopback(first, &first_fingerprint)),
+        page.pair(on_loopback(second, &second_fingerprint)),
+        async {
+            for _ in 0..100 {
+                tokio::task::yield_now().await;
+            }
+            world.connector.let_answers_go();
+        },
+    );
+    assert!(one.is_ok(), "{one:?}");
+    let Err(PageRefused::Unpaired(Unpaired::Refused(refusal))) = two else {
+        panic!("{two:?}");
+    };
+    assert_eq!(refusal.code, ErrorCode::PinnedToAnotherHub);
+    assert!(other_connector.routes().is_empty());
+    assert!(other_registry.agents().await.unwrap().is_empty());
+    assert_eq!(
+        world.identity.pin().await.unwrap().map(|pin| pin.hub_key),
+        Some(first_key)
+    );
+}
+
+/// An ask's `Debug` names it and shows where it came from, and shows
+/// neither the token nor the confirmation (I4).
+#[tokio::test]
+async fn an_asks_debug_shows_neither_its_token_nor_its_confirmation() {
+    let world = world();
+    let token = world.token().await;
+    let text = token.to_text().expose().to_owned();
+    let shown = format!("{:?}", on_loopback(token, PASSWORD));
+    assert_eq!(
+        shown,
+        "PageAsk { peer: 127.0.0.1, beyond_loopback: false, .. }"
+    );
+    assert!(!shown.contains(&text));
 }

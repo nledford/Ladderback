@@ -67,6 +67,9 @@ pub struct PairingTerminal {
     machine: Option<Owned>,
     /// The address the machine's daemon serves its own page on.
     machine_address: Option<SocketAddr>,
+    /// What the machine's daemon wrote to its standard error, its log among
+    /// it.
+    machine_log: Option<PathBuf>,
     /// The session cookie (`name=value`) and CSRF token a sign-in on the
     /// hub's page kept, which the page's later requests carry.
     session: Option<(String, String)>,

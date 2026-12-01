@@ -1,5 +1,7 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use app::access::Access;
 use app::fakes::{
@@ -7,14 +9,20 @@ use app::fakes::{
     InMemoryIdentity, InMemoryLeaseCache, InMemorySessionStore, LoopbackHubConnector, SeededRandom,
 };
 use app::pairing::{AgentPairing, HubPairing, PairFromPage, PairWithHub, PairingAs, PairingState};
-use app::ports::AgentRegistry as _;
+use app::ports::{AdminPassword, AdminPasswordError, AgentRegistry as _, Identity as _};
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::header::{HOST, SET_COOKIE};
 use axum::http::{Method, StatusCode};
-use domain::fleet::{AgentStatus, Fingerprint, HubAddress, PairingToken, TokenTls};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use domain::access::{Password, PasswordFingerprint};
+use domain::fleet::{
+    AgentStatus, Fingerprint, HubAddress, KeyFile, PairingToken, TOKEN_PREFIX, TokenTls,
+};
 use domain::{AgentId, Timestamp, Uuid};
 use http_body_util::BodyExt;
+use sha2::{Digest as _, Sha256};
 use tower::ServiceExt;
 
 use super::*;
@@ -51,15 +59,46 @@ struct Daemon {
     hub: Arc<HubPairing>,
     registry: Arc<InMemoryAgentRegistry>,
     connector: Arc<LoopbackHubConnector>,
+    identity: Arc<InMemoryIdentity>,
     pairing: Arc<PairingState>,
     access: Option<Arc<Access>>,
 }
 
+/// The machine named "laptop", with a machine ID.
+fn laptop() -> PairingAs {
+    named(
+        || "laptop".to_owned(),
+        || Ok(AgentId::from_uuid(Uuid::from_u128(1))),
+    )
+}
+
+fn named(hostname: fn() -> String, agent_id: fn() -> Result<AgentId, String>) -> PairingAs {
+    PairingAs {
+        agent_id: Box::new(agent_id),
+        hostname: Box::new(hostname),
+        zone: None,
+    }
+}
+
 impl Daemon {
     fn machine(sign_in: bool) -> Self {
-        let access = sign_in.then(|| {
+        Self::of(
+            sign_in.then(|| Arc::new(InMemoryAdminPassword::with(PASSWORD)) as _),
+            Arc::new(InMemoryIdentity::default()),
+            laptop(),
+        )
+    }
+
+    /// A machine's daemon with sign-in on when `password` is given, its key
+    /// files in `identity`, pairing as `machine`.
+    fn of(
+        password: Option<Arc<dyn AdminPassword>>,
+        identity: Arc<InMemoryIdentity>,
+        machine: PairingAs,
+    ) -> Self {
+        let access = password.map(|password| {
             Arc::new(Access::new(
-                Arc::new(InMemoryAdminPassword::with(PASSWORD)),
+                password,
                 Arc::new(SeededRandom::new(7)),
                 clock(),
                 Arc::new(InMemoryApiTokenStore::new()),
@@ -68,7 +107,6 @@ impl Daemon {
         });
         let (hub, registry) = hub(5);
         let connector = Arc::new(LoopbackHubConnector::to(Arc::clone(&hub)));
-        let identity = Arc::new(InMemoryIdentity::default());
         let agent = AgentPairing::new(
             Arc::clone(&identity) as _,
             Arc::new(FakeSigning),
@@ -78,11 +116,7 @@ impl Daemon {
         );
         let page = PairFromPage::new(
             PairWithHub::new(agent, Arc::clone(&connector) as _),
-            PairingAs {
-                agent_id: Box::new(|| Ok(AgentId::from_uuid(Uuid::from_u128(1)))),
-                hostname: Box::new(|| "laptop".to_owned()),
-                zone: None,
-            },
+            machine,
             Arc::new(|| {}),
         );
         let page = match &access {
@@ -93,7 +127,10 @@ impl Daemon {
             hub,
             registry,
             connector,
-            pairing: Arc::new(PairingState::new(identity).with_page(Arc::new(page))),
+            pairing: Arc::new(
+                PairingState::new(Arc::clone(&identity) as _).with_page(Arc::new(page)),
+            ),
+            identity,
             access,
         }
     }
@@ -152,10 +189,14 @@ impl Daemon {
 }
 
 async fn token_of(hub: &HubPairing) -> PairingToken {
+    token_at(hub, HUB_ADDRESS).await
+}
+
+async fn token_at(hub: &HubPairing, address: &str) -> PairingToken {
     let keys = hub.keys().await.unwrap();
     hub.make_token(
         &keys,
-        HubAddress::parse(HUB_ADDRESS).unwrap(),
+        HubAddress::parse(address).unwrap(),
         TokenTls::Ca,
         None,
     )
@@ -368,4 +409,269 @@ async fn a_daemon_that_cant_pair_from_its_page_answers_its_routes_as_unknown() {
             (StatusCode::NOT_FOUND, "route-unknown".to_owned())
         );
     }
+}
+
+/// The admin password [`PASSWORD`] until it is broken; then it can't be
+/// checked, as a damaged hash file can't, in the platform's words, which
+/// name a file of the data folder.
+#[derive(Default)]
+struct Breakable {
+    broken: AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl AdminPassword for Breakable {
+    async fn verify(&self, attempt: &Password) -> Result<bool, AdminPasswordError> {
+        if self.broken.load(Ordering::SeqCst) {
+            return Err(AdminPasswordError::Unreadable(
+                "/data/admin-password is damaged".to_owned(),
+            ));
+        }
+        Ok(attempt.expose() == PASSWORD)
+    }
+
+    async fn set(&self, _: &Password) -> Result<(), AdminPasswordError> {
+        Ok(())
+    }
+
+    fn fingerprint(&self) -> Result<PasswordFingerprint, AdminPasswordError> {
+        Ok(PasswordFingerprint::new(1))
+    }
+}
+
+/// Waits, yielding to the daemon's tasks, until `holds`.
+async fn until(holds: impl Fn() -> bool) {
+    while !holds() {
+        tokio::task::yield_now().await;
+    }
+}
+
+/// A pairing goes on to its end when the browser that asked for it goes
+/// away midway, as on a reload: the hub has the token by then, so the
+/// machine pins it all the same, and the page reads the pairing it made.
+#[tokio::test]
+async fn a_pairing_the_browser_abandons_midway_still_pairs() {
+    let daemon = Daemon::machine(false);
+    let token = daemon.token().await;
+    daemon.connector.hold_answers();
+    // Asked until the hub hears from the machine, then given up.
+    tokio::select! {
+        response = daemon.send(pair_with(LOOPBACK, &[], &token, &fingerprint_of(&token))) => {
+            panic!("answered {} while the hub's answers were held", response.status());
+        }
+        () = until(|| !daemon.sent_nothing()) => {}
+    }
+    daemon.connector.let_answers_go();
+    let paired = tokio::time::timeout(Duration::from_secs(5), async {
+        while !daemon.pairing.read().await.unwrap().paired {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    assert!(paired.is_ok(), "the pairing ended with the request");
+    assert_eq!(daemon.registry.agents().await.unwrap().len(), 1);
+}
+
+/// A failure of this machine's own, as another pairing holding its key
+/// files, answers 503 `unknown`: no gateway failed, and its detail is for
+/// the daemon's log, not whoever asked.
+#[tokio::test]
+async fn a_failure_of_the_machines_own_answers_503_with_no_detail() {
+    let daemon = Daemon::machine(false);
+    let token = daemon.token().await;
+    let _held = daemon.identity.begin_attempt().await.unwrap();
+    let response = daemon
+        .send(pair_with(LOOPBACK, &[], &token, &fingerprint_of(&token)))
+        .await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = json(response).await;
+    assert_eq!(body["code"], "unknown", "{body}");
+    assert!(body["detail"].is_null(), "{body}");
+}
+
+/// A machine ID that can't be read answers 503 `unknown`, its words kept
+/// for the log.
+#[tokio::test]
+async fn a_machine_id_that_cant_be_read_answers_503() {
+    let daemon = Daemon::of(
+        None,
+        Arc::new(InMemoryIdentity::default()),
+        named(
+            || "laptop".to_owned(),
+            || Err("/data/machine-id: disk full".to_owned()),
+        ),
+    );
+    let token = daemon.token().await;
+    let response = daemon
+        .send(pair_with(LOOPBACK, &[], &token, &fingerprint_of(&token)))
+        .await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = json(response).await;
+    assert_eq!(body["code"], "unknown", "{body}");
+    assert!(body["detail"].is_null(), "{body}");
+    assert!(daemon.sent_nothing());
+}
+
+/// A computer name no hub takes is refused 409, naming it.
+#[tokio::test]
+async fn a_computer_name_no_hub_takes_is_refused_naming_it() {
+    let daemon = Daemon::of(
+        None,
+        Arc::new(InMemoryIdentity::default()),
+        named(String::new, || Ok(AgentId::from_uuid(Uuid::from_u128(1)))),
+    );
+    let token = daemon.token().await;
+    let response = daemon
+        .send(pair_with(LOOPBACK, &[], &token, &fingerprint_of(&token)))
+        .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let body = json(response).await;
+    assert_eq!(body["code"], "hostname-unusable", "{body}");
+    assert_eq!(body["args"]["name"]["value"], "", "{body}");
+    assert!(daemon.sent_nothing());
+}
+
+/// A key file others can read is refused 503, naming the file and its
+/// mode in octal, as the terminal says it.
+#[tokio::test]
+async fn a_key_file_others_can_read_is_named_with_its_mode() {
+    let daemon = Daemon::of(
+        None,
+        Arc::new(InMemoryIdentity::unreadable(
+            app::ports::IdentityError::Exposed {
+                file: KeyFile::AgentKey,
+                mode: 0o644,
+            },
+        )),
+        laptop(),
+    );
+    let token = daemon.token().await;
+    let response = daemon
+        .send(pair_with(LOOPBACK, &[], &token, &fingerprint_of(&token)))
+        .await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = json(response).await;
+    assert_eq!(body["code"], "key-file-exposed", "{body}");
+    assert_eq!(body["args"]["mode"]["value"], "0644", "{body}");
+    assert_eq!(body["args"]["file"]["value"], "machine-key", "{body}");
+}
+
+/// A token at a plain address off this computer is refused 400 when read,
+/// and nothing is sent.
+#[tokio::test]
+async fn a_token_at_a_plain_address_off_this_computer_is_refused_400() {
+    let daemon = Daemon::machine(false);
+    let token = token_at(&daemon.hub, "http://192.0.2.7:9898").await;
+    assert_eq!(
+        refusal(daemon.send(read(LOOPBACK, token.to_text().expose())).await).await,
+        (StatusCode::BAD_REQUEST, "plain-address".to_owned())
+    );
+    assert!(daemon.sent_nothing());
+}
+
+/// A token of a later version than this build reads is refused 400 as
+/// one, on both routes.
+#[tokio::test]
+async fn a_token_of_a_later_version_is_refused_as_unsupported() {
+    let daemon = Daemon::machine(false);
+    let mut bytes = vec![2];
+    let sum = Sha256::digest(&bytes);
+    bytes.extend_from_slice(sum.get(..4).unwrap());
+    let later = format!("{TOKEN_PREFIX}{}", URL_SAFE_NO_PAD.encode(bytes));
+    let body = serde_json::json!({ "token": later, "confirmation": "x" }).to_string();
+    for request in [
+        read(LOOPBACK, &later),
+        build(Method::POST, api::PAIRING_PATH, LOOPBACK, &[], &body),
+    ] {
+        assert_eq!(
+            refusal(daemon.send(request).await).await,
+            (StatusCode::BAD_REQUEST, "token-unsupported".to_owned())
+        );
+    }
+}
+
+/// A body that isn't the route's is refused 400 as one, on both routes.
+#[tokio::test]
+async fn a_body_that_isnt_the_routes_is_refused() {
+    let daemon = Daemon::machine(false);
+    for path in [api::PAIRING_TOKEN_PATH, api::PAIRING_PATH] {
+        for body in ["not json", r#"{"token": "x", "extra": 1}"#] {
+            assert_eq!(
+                refusal(
+                    daemon
+                        .send(build(Method::POST, path, LOOPBACK, &[], body))
+                        .await
+                )
+                .await,
+                (StatusCode::BAD_REQUEST, "invalid-body".to_owned()),
+                "{path} {body}"
+            );
+        }
+    }
+}
+
+/// With sign-in on, neither route answers a request without a session.
+#[tokio::test]
+async fn with_sign_in_on_a_request_without_a_session_is_refused_401() {
+    let daemon = Daemon::machine(true);
+    let token = daemon.token().await;
+    for request in [
+        read(LOOPBACK, token.to_text().expose()),
+        pair_with(LOOPBACK, &[], &token, PASSWORD),
+    ] {
+        assert_eq!(
+            daemon.send(request).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    assert!(daemon.sent_nothing());
+}
+
+/// Wrong admin passwords from one address make it wait, as at sign-in:
+/// 429 with the seconds to wait, and nothing is sent.
+#[tokio::test]
+async fn wrong_passwords_make_the_address_wait() {
+    let daemon = Daemon::machine(true);
+    let session = daemon.signed_in().await;
+    let token = daemon.token().await;
+    let mut last = (StatusCode::OK, String::new());
+    for _ in 0..10 {
+        last = refusal(
+            daemon
+                .send(pair_with(REMOTE, &session, &token, "not-the-password"))
+                .await,
+        )
+        .await;
+        if last.0 != StatusCode::FORBIDDEN {
+            break;
+        }
+    }
+    assert_eq!(
+        last,
+        (StatusCode::TOO_MANY_REQUESTS, "sign-in-wait".to_owned())
+    );
+    assert!(daemon.sent_nothing());
+}
+
+/// An admin password that can't be checked answers 503
+/// `sign-in-unavailable`, its words kept for the log.
+#[tokio::test]
+async fn an_admin_password_that_cant_be_checked_answers_503() {
+    let password = Arc::new(Breakable::default());
+    let daemon = Daemon::of(
+        Some(Arc::clone(&password) as _),
+        Arc::new(InMemoryIdentity::default()),
+        laptop(),
+    );
+    let session = daemon.signed_in().await;
+    password.broken.store(true, Ordering::SeqCst);
+    let token = daemon.token().await;
+    let response = daemon
+        .send(pair_with(LOOPBACK, &session, &token, PASSWORD))
+        .await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = json(response).await;
+    assert_eq!(body["code"], "sign-in-unavailable", "{body}");
+    assert!(!body.to_string().contains("/data"), "{body}");
+    assert!(daemon.sent_nothing());
 }

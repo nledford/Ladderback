@@ -4,7 +4,11 @@ use api::{PairedHubDto, PairingDto, TokenCertificateDto};
 use domain::fleet::{Fingerprint, HubAddress, HubPin, PublicKey, TokenTls};
 
 use super::*;
-use crate::fakes::InMemoryIdentity;
+use crate::fakes::{
+    FakeClock, FakeSigning, InMemoryIdentity, InMemoryLeaseCache, LoopbackHubConnector,
+    SeededRandom,
+};
+use crate::pairing::{AgentPairing, PairWithHub, PairingAs};
 
 fn key(byte: u8) -> PublicKey {
     PublicKey::from_bytes([byte; 32]).expect("a public key")
@@ -89,4 +93,32 @@ async fn a_hub_at_a_plain_http_address_names_no_certificate() {
         assert_eq!(hub.address, "http://hub.example:9898");
         assert_eq!(hub.certificate, None);
     }
+}
+
+/// A machine's state holds the page's pairing it was given, and none
+/// otherwise, as on a daemon serving as a hub, whose page pairs with none.
+#[test]
+fn the_page_pairs_only_where_its_pairing_was_given() {
+    let identity = Arc::new(InMemoryIdentity::default());
+    assert!(PairingState::new(identity.clone()).page().is_none());
+    let agent = AgentPairing::new(
+        identity.clone(),
+        Arc::new(FakeSigning),
+        Arc::new(SeededRandom::new(1)),
+        Arc::new(InMemoryLeaseCache::default()),
+        Arc::new(FakeClock::new(
+            domain::Timestamp::from_second(1_800_000_000).expect("a moment"),
+        )),
+    );
+    let page = Arc::new(PairFromPage::new(
+        PairWithHub::new(agent, Arc::new(LoopbackHubConnector::unanswered())),
+        PairingAs {
+            agent_id: Box::new(|| Err("none".to_owned())),
+            hostname: Box::new(|| "laptop".to_owned()),
+            zone: None,
+        },
+        Arc::new(|| {}),
+    ));
+    let state = PairingState::new(identity).with_page(Arc::clone(&page));
+    assert!(state.page().is_some_and(|held| Arc::ptr_eq(held, &page)));
 }

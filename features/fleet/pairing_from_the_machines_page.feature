@@ -49,6 +49,7 @@ Feature: Pairing a machine from its own page
     When the machine's page pairs with the token, confirming the hub's key
     Then the machine's page says it waits for approval, with the key the hub holds for it
     And the hub's log holds nothing of the token
+    And the machine's log holds nothing of the token
 
   @e2e
   Scenario: A hub's daemon pairs with no hub from its page

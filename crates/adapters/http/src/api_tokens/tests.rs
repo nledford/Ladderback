@@ -316,6 +316,9 @@ fn the_permission_table_names_each_route_a_token_may_use_and_no_other() {
         (Method::GET, "/api/v1/pairing", Some(Backups)),
         (Method::HEAD, "/api/v1/pairing", Some(Backups)),
         (Method::POST, "/api/v1/pairing", None),
+        // Reading a pasted pairing token is the page's first step of
+        // pairing, a session's only, as pairing is (decision 193).
+        (Method::POST, "/api/v1/pairing/token", None),
         (Method::POST, "/api/v1/status", None),
         (
             Method::GET,

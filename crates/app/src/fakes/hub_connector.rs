@@ -64,6 +64,12 @@ struct Tap {
     /// Whether the links the machine lets go of stay open on the hub's
     /// side, as a machine that went to sleep or hung leaves them.
     quiet: AtomicBool,
+    /// Whether the hub's answers are held, as on a slow network: a link
+    /// that reads one waits until they are let go.
+    holding: AtomicBool,
+    /// The reads waiting for the held answers, each woken once they are let
+    /// go.
+    held_reads: Mutex<Vec<Waker>>,
 }
 
 impl Tap {
@@ -91,6 +97,25 @@ impl Tap {
                     .any(|waker| waker.will_wake(context.waker()))
                 {
                     listening.push(context.waker().clone());
+                }
+                Poll::Pending
+            } else {
+                Poll::Ready(())
+            }
+        })
+    }
+
+    /// Ready once the hub's answers aren't held. It looks with the waiting
+    /// reads locked, so a release after it looked wakes it.
+    fn answers_let_go(&self) -> impl Future<Output = ()> + '_ {
+        futures::future::poll_fn(|context| {
+            let mut waiting = self
+                .held_reads
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if self.holding.load(Ordering::SeqCst) {
+                if !waiting.iter().any(|waker| waker.will_wake(context.waker())) {
+                    waiting.push(context.waker().clone());
                 }
                 Poll::Pending
             } else {
@@ -264,6 +289,29 @@ impl LoopbackHubConnector {
     /// times out ([`Self::close_silent`]).
     pub fn go_quiet(&self) {
         self.tap.quiet.store(true, Ordering::SeqCst);
+    }
+
+    /// The hub's answers are held from now on: a link that reads one waits,
+    /// whatever it sent, until [`Self::let_answers_go`].
+    pub fn hold_answers(&self) {
+        self.tap.holding.store(true, Ordering::SeqCst);
+    }
+
+    /// The hub's held answers reach the links waiting for them, and no
+    /// answer is held after.
+    pub fn let_answers_go(&self) {
+        let waiting = {
+            let mut waiting = self
+                .tap
+                .held_reads
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            self.tap.holding.store(false, Ordering::SeqCst);
+            std::mem::take(&mut *waiting)
+        };
+        for waker in waiting {
+            waker.wake();
+        }
     }
 
     /// The hub dropping every open link, as a network that went away or a
@@ -531,6 +579,7 @@ impl HubLink for LoopLink {
     }
 
     async fn receive(&mut self) -> Result<HubFrame, LinkError> {
+        self.tap.answers_let_go().await;
         if self.inbox.is_empty() {
             self.deliver_commands().await;
         }
