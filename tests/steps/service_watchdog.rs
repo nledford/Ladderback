@@ -53,7 +53,9 @@ fn manager_listens(agent: &mut Agent) {
     listen(agent, None);
 }
 
-#[given("a service manager listens for the agent's notices, with a 2-second watchdog for another process")]
+#[given(
+    "a service manager listens for the agent's notices, with a 2-second watchdog for another process"
+)]
 fn manager_listens_for_another(agent: &mut Agent) {
     // Process 1 is never the daemon.
     listen(agent, Some("1"));
@@ -83,9 +85,7 @@ async fn hear(agent: &Agent, within: Duration, enough: usize) -> Vec<String> {
             if left.is_zero() {
                 break;
             }
-            socket
-                .set_read_timeout(Some(left))
-                .expect("a read timeout");
+            socket.set_read_timeout(Some(left)).expect("a read timeout");
             match socket.recv(&mut buffer) {
                 Ok(length) => heard.push(String::from_utf8_lossy(&buffer[..length]).into_owned()),
                 Err(_) => break,
@@ -99,7 +99,12 @@ async fn hear(agent: &Agent, within: Duration, enough: usize) -> Vec<String> {
 #[then("the service manager hears that the agent is ready, then that it is alive")]
 async fn hears_ready_then_alive(agent: &mut Agent) {
     let heard = hear(agent, READY_WITHIN, 2).await;
-    assert_eq!(heard, ["READY=1", "WATCHDOG=1"], "{}", agent.events.whole_log());
+    assert_eq!(
+        heard,
+        ["READY=1", "WATCHDOG=1"],
+        "{}",
+        agent.events.whole_log()
+    );
 }
 
 #[then("the service manager hears that the agent is ready")]

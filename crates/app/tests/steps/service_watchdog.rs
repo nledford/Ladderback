@@ -103,7 +103,9 @@ fn running(agent: &mut Agent) -> &mut Running {
 }
 
 async fn start(agent: &mut Agent, watchdog: Option<SignedDuration>) {
-    let clock = Arc::new(FakeClock::new(Timestamp::from_second(1_800_000_000).unwrap()));
+    let clock = Arc::new(FakeClock::new(
+        Timestamp::from_second(1_800_000_000).unwrap(),
+    ));
     let pulse = Arc::new(Pulse::new(clock.clone()));
     let manager = Arc::new(FakeServiceNotices::new(watchdog));
     let use_case = TellServiceManager {
@@ -205,7 +207,10 @@ fn never_unfed(agent: &mut Agent, seconds: i64) {
     feeds.push(running.now());
     let longest = feeds
         .windows(2)
-        .map(|pair| pair[1] - pair[0])
+        .map(|pair| match pair {
+            [earlier, later] => *later - *earlier,
+            _ => SignedDuration::ZERO,
+        })
         .max()
         .expect("the watchdog was fed");
     assert!(
@@ -229,10 +234,14 @@ fn last_fed(agent: &mut Agent) {
     );
 }
 
-#[then(expr = "the service manager restarted the daemon within {int} minutes of the scheduler's last pass")]
+#[then(
+    expr = "the service manager restarted the daemon within {int} minutes of the scheduler's last pass"
+)]
 fn restarted_within(agent: &mut Agent, minutes: i64) {
     let running = running(agent);
-    let restarted = running.restarted_at.expect("the manager restarted the daemon");
+    let restarted = running
+        .restarted_at
+        .expect("the manager restarted the daemon");
     let after = since_last_pass(running, restarted);
     assert!(
         after <= SignedDuration::from_mins(minutes),
@@ -244,5 +253,8 @@ fn restarted_within(agent: &mut Agent, minutes: i64) {
 fn nothing_else(agent: &mut Agent) {
     let running = running(agent);
     assert_eq!(running.manager.heard(), [Notice::Ready]);
-    assert!(running.telling.is_none(), "the daemon still tells its manager");
+    assert!(
+        running.telling.is_none(),
+        "the daemon still tells its manager"
+    );
 }

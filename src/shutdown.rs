@@ -25,6 +25,18 @@ pub(crate) const LIMIT: Duration = Duration::from_secs(
 // cuts a stop short.
 const _: () = assert!(LIMIT.as_secs() < platform::service::KILL_AFTER.as_secs());
 
+// Under systemd the watchdog is fed at least twice within `WatchdogSec`, and
+// `WatchdogSec` outlasts a feed and the whole stop together: a stop the
+// daemon makes of itself feeds no more, and the watchdog never cuts it
+// short (decision 201).
+const _: () = assert!(
+    app::watchdog::FEED_EVERY.as_secs().unsigned_abs() * 2 <= platform::service::WATCHDOG.as_secs()
+);
+const _: () = assert!(
+    app::watchdog::FEED_EVERY.as_secs().unsigned_abs() + LIMIT.as_secs()
+        < platform::service::WATCHDOG.as_secs()
+);
+
 /// One step of the stop, as the log names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Step {

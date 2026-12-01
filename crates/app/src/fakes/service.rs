@@ -154,12 +154,19 @@ impl FakeServiceNotices {
 }
 
 impl ServiceNotices for FakeServiceNotices {
-    fn tell(&self, _notice: Notice) -> Result<(), NotHeard> {
-        todo!()
+    fn tell(&self, notice: Notice) -> Result<(), NotHeard> {
+        let mut notices = self.notices();
+        if notices.away {
+            return Err(NotHeard {
+                detail: "Connection refused".to_owned(),
+            });
+        }
+        notices.heard.push(notice);
+        Ok(())
     }
 
     fn watchdog(&self) -> Option<SignedDuration> {
-        todo!()
+        self.watchdog
     }
 }
 

@@ -87,6 +87,15 @@ Feature: Under systemd, a daemon whose scheduler stops passing is restarted
     Then the service manager heard nothing from the agent once it began to stop
 
   @e2e
+  Scenario: A daemon started by hand tells no service manager anything
+    A `NOTIFY_SOCKET` a daemon started by hand inherits, from a terminal
+    that a service runs, isn't its own manager's.
+
+    Given a service manager listens for the agent's notices, with a 2-second watchdog
+    And Ladderback is serving on loopback, started by hand
+    Then the service manager hears nothing from the agent for 3 seconds
+
+  @e2e
   Scenario: A watchdog kept for another process isn't fed
     systemd names the process its watchdog is for in `WATCHDOG_PID`; a
     daemon that isn't that process says it is ready and feeds nothing.

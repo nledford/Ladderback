@@ -107,12 +107,12 @@ mod rest_server_steps;
 mod restart_from_settings_steps;
 #[path = "steps/restart.rs"]
 mod restart_steps;
-#[path = "steps/service_watchdog.rs"]
-mod service_watchdog_steps;
 #[path = "steps/restore.rs"]
 mod restore_steps;
 #[path = "steps/service.rs"]
 mod service_steps;
+#[path = "steps/service_watchdog.rs"]
+mod service_watchdog_steps;
 #[path = "steps/shutdown.rs"]
 mod shutdown_steps;
 #[path = "steps/sign_in.rs"]

@@ -61,6 +61,15 @@ pub const KILL_AFTER: Duration = Duration::from_secs(75);
 /// never cut short (`src/shutdown.rs` checks both). launchd has none.
 pub const WATCHDOG: Duration = Duration::from_secs(90);
 
+/// How long systemd waits for the agent to say it is ready, at its
+/// scheduler's first pass, before it stops it and, by `Restart=always`,
+/// starts it again 10 s later: the unit's `TimeoutStartSec` (decision 201).
+/// It outlasts the longest way to that pass, 2 minutes for the keyring
+/// service (decision 116), 2 for the network, a minute for each `command`
+/// secret of the first plan, and the store's migrations, so a start that
+/// passes it hung.
+pub const START_LIMIT: Duration = Duration::from_mins(15);
+
 /// The status the agent exits with after an orderly stop asked for as a
 /// restart (EX_TEMPFAIL). The managers start the agent again after any exit
 /// they didn't ask for (#1035); this status is the one `SuccessExitStatus=`
@@ -82,7 +91,7 @@ const STOP_CHECK_EVERY: Duration = Duration::from_millis(100);
 
 /// How long a service told to stop may take to go: [`KILL_AFTER`], the
 /// time to reap the program after the manager's SIGKILL, and some to spare.
-/// `systemctl restart` and `disable --now` return only once the unit has
+/// `systemctl stop` and `disable --now` return only once the unit has
 /// stopped, so each is given this, not [`MANAGER_LIMIT`]. launchd's
 /// `bootout` returns once launchd has sent the agent's program SIGTERM, not
 /// once it has ended, and launchd keeps the label, refusing a `bootstrap`
@@ -360,7 +369,13 @@ impl ServiceManager for UserService {
                 let file = self.file.clone().into_os_string();
                 self.call_os("systemctl", vec!["--user".into(), "enable".into(), file])
                     .await?;
-                self.call_stopping("systemctl", &["--user", "restart", &self.name])
+                // The stop is waited for (#542); the start isn't: a
+                // `Type=notify` start lasts until the agent's scheduler first
+                // passes, and never ends for an agent refused the data folder
+                // another Ladderback holds (decision 201).
+                self.call_stopping("systemctl", &["--user", "stop", &self.name])
+                    .await?;
+                self.call("systemctl", &["--user", "start", "--no-block", &self.name])
                     .await?;
             }
             Kind::Launchd { uid, log, stop } => {

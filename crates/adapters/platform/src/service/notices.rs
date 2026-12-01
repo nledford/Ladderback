@@ -40,7 +40,23 @@ impl SystemdNotices {
     /// it is unset, zero or not a number, or when `WATCHDOG_PID` names
     /// another process or is not a number.
     pub fn from_environment(env: impl Fn(&str) -> Option<OsString>, pid: u32) -> Option<Self> {
-        todo!("{:?} {pid}", env("NOTIFY_SOCKET"))
+        let named = env("NOTIFY_SOCKET")?;
+        let first = *named.as_encoded_bytes().first()?;
+        let socket = match first {
+            b'/' => Socket::Path(PathBuf::from(named)),
+            #[cfg(target_os = "linux")]
+            b'@' => Socket::Abstract(named.as_encoded_bytes().get(1..)?.to_vec()),
+            _ => return None,
+        };
+        let number = |name: &str| env(name)?.to_str()?.parse::<u64>().ok();
+        let for_this_process =
+            env("WATCHDOG_PID").is_none_or(|_| number("WATCHDOG_PID") == Some(u64::from(pid)));
+        let watchdog = number("WATCHDOG_USEC")
+            .filter(|_| for_this_process)
+            .filter(|&micros| micros > 0)
+            .and_then(|micros| i64::try_from(micros).ok())
+            .map(SignedDuration::from_micros);
+        Some(Self { socket, watchdog })
     }
 
     /// What tells the manager listening at the socket `path`, which keeps
@@ -55,12 +71,51 @@ impl SystemdNotices {
 
 impl ServiceNotices for SystemdNotices {
     fn tell(&self, notice: Notice) -> Result<(), NotHeard> {
-        todo!("{notice:?}")
+        let message: &[u8] = match notice {
+            Notice::Ready => b"READY=1",
+            Notice::Alive => b"WATCHDOG=1",
+        };
+        send(&self.socket, message).map_err(|error| NotHeard {
+            detail: error.to_string(),
+        })
     }
 
     fn watchdog(&self) -> Option<SignedDuration> {
         self.watchdog
     }
+}
+
+/// Sends `message` to `socket` as one datagram, on a socket of its own that
+/// never waits.
+#[cfg(unix)]
+fn send(socket: &Socket, message: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::net::UnixDatagram;
+
+    let sender = UnixDatagram::unbound()?;
+    sender.set_nonblocking(true)?;
+    let sent = match socket {
+        Socket::Path(path) => sender.send_to(message, path)?,
+        #[cfg(target_os = "linux")]
+        Socket::Abstract(name) => {
+            use std::os::linux::net::SocketAddrExt;
+            let address = std::os::unix::net::SocketAddr::from_abstract_name(name)?;
+            sender.send_to_addr(message, &address)?
+        }
+    };
+    if sent == message.len() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!(
+            "sent {sent} of {} bytes",
+            message.len()
+        )))
+    }
+}
+
+/// No platform but Unix has the socket systemd listens on.
+#[cfg(not(unix))]
+fn send(_: &Socket, _: &[u8]) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 #[cfg(test)]
@@ -98,7 +153,10 @@ mod tests {
         for unreachable in ["vsock:2:1234", "run/systemd/notify"] {
             assert_eq!(
                 SystemdNotices::from_environment(
-                    variables(&[("NOTIFY_SOCKET", unreachable), ("WATCHDOG_USEC", "90000000")]),
+                    variables(&[
+                        ("NOTIFY_SOCKET", unreachable),
+                        ("WATCHDOG_USEC", "90000000")
+                    ]),
                     PID
                 ),
                 None,
@@ -132,7 +190,9 @@ mod tests {
         #[cfg(target_os = "linux")]
         assert_eq!(
             notices.map(|notices| notices.socket),
-            Some(Socket::Abstract(b"/org/freedesktop/systemd1/notify/42".to_vec()))
+            Some(Socket::Abstract(
+                b"/org/freedesktop/systemd1/notify/42".to_vec()
+            ))
         );
         #[cfg(not(target_os = "linux"))]
         assert_eq!(notices, None);

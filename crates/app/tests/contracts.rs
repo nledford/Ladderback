@@ -1249,10 +1249,7 @@ impl FakeNotices {
 }
 
 impl contract::service_notices::ServiceNoticesHarness for FakeNotices {
-    fn notices(
-        &self,
-        watchdog: Option<SignedDuration>,
-    ) -> Arc<dyn app::ports::ServiceNotices> {
+    fn notices(&self, watchdog: Option<SignedDuration>) -> Arc<dyn app::ports::ServiceNotices> {
         let notices = Arc::new(app::fakes::FakeServiceNotices::new(watchdog));
         *self.0.lock().unwrap() = Some(Arc::clone(&notices));
         notices

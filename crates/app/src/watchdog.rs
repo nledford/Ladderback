@@ -54,7 +54,7 @@ impl TellServiceManager {
     /// watchdog when that is shorter, as systemd advises, never more often
     /// than [`FEED_AT_MOST_EVERY`].
     pub fn feed_every(watchdog: SignedDuration) -> SignedDuration {
-        todo!("{watchdog:?}")
+        FEED_EVERY.min(watchdog / 2).max(FEED_AT_MOST_EVERY)
     }
 
     /// Runs until the future is dropped: tells the manager the daemon is
@@ -64,7 +64,44 @@ impl TellServiceManager {
     /// fresh. For a manager with no watchdog it ends once the manager heard
     /// that the daemon is ready.
     pub async fn run(&self) {
-        todo!()
+        let mut unheard = false;
+        while self.pulse.stale() || !self.tell(Notice::Ready, &mut unheard) {
+            self.clock.sleep(READY_CHECK_EVERY).await;
+        }
+        let Some(watchdog) = self.notices.watchdog() else {
+            return;
+        };
+        let every = Self::feed_every(watchdog).max(FEED_AT_MOST_EVERY);
+        let mut unheard = false;
+        loop {
+            if !self.pulse.stale() {
+                self.tell(Notice::Alive, &mut unheard);
+            }
+            self.clock.sleep(every).await;
+        }
+    }
+
+    /// Tells the manager `notice`, and whether it heard it. The first
+    /// notice it didn't hear after one it did is reported, and so is the
+    /// first it heard after one it didn't; `unheard` keeps which was last.
+    fn tell(&self, notice: Notice, unheard: &mut bool) -> bool {
+        match self.notices.tell(notice) {
+            Ok(()) => {
+                if std::mem::replace(unheard, false) {
+                    (self.reports)(WatchdogReport::HeardAgain { notice });
+                }
+                true
+            }
+            Err(not_heard) => {
+                if !std::mem::replace(unheard, true) {
+                    (self.reports)(WatchdogReport::Unheard {
+                        notice,
+                        detail: not_heard.detail,
+                    });
+                }
+                false
+            }
+        }
     }
 }
 
@@ -88,7 +125,9 @@ mod tests {
     }
 
     fn telling(watchdog: Option<SignedDuration>) -> Telling {
-        let clock = Arc::new(FakeClock::new(Timestamp::from_second(1_800_000_000).unwrap()));
+        let clock = Arc::new(FakeClock::new(
+            Timestamp::from_second(1_800_000_000).unwrap(),
+        ));
         let pulse = Arc::new(Pulse::new(clock.clone()));
         let notices = Arc::new(FakeServiceNotices::new(watchdog));
         let reports = Arc::new(Mutex::new(Vec::new()));
@@ -184,7 +223,11 @@ mod tests {
                 last_fed = t.clock.monotonic();
             }
         }
-        assert_eq!(last_fed, secs(330), "fed last at the pulse's last fresh feed");
+        assert_eq!(
+            last_fed,
+            secs(330),
+            "fed last at the pulse's last fresh feed"
+        );
         assert!(t.reports.lock().unwrap().is_empty());
     }
 
