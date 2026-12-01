@@ -422,7 +422,7 @@ exclude_re = [
     # the AI agents tab's in `features/ui/first_load.feature`. Named by line,
     # so a moved line brings the mutant back to judge.
     'crates/web/src/operations_page\.rs:211:75: replace == with != in Operations$',
-    'crates/web/src/repositories_page\.rs:323:68: replace == with != in Repositories$',
+    'crates/web/src/repositories_page\.rs:325:68: replace == with != in Repositories$',
     'crates/web/src/start_page\.rs:130:67: replace == with != in Start$',
     'crates/web/src/settings/ai_agents\.rs:162:67: replace == with != in AiAgentsSection$',
     # `panic_report::install` sets a hook that writes through `console.error`,
@@ -437,7 +437,7 @@ exclude_re = [
     # page lists the configured repositories without a password" and the one
     # that shows "No repositories yet.". Named by line, so a moved line brings
     # the mutant back to judge.
-    'crates/web/src/repositories_page\.rs:320:63: delete ! in Repositories$',
+    'crates/web/src/repositories_page\.rs:322:63: delete ! in Repositories$',
     # The AI agents tab's save is DOM glue (`spawn_local`, signals, focus):
     # a wrong admin password is the field's error, which the `@ui` scenario
     # "With sign-in on, a wrong admin password is the field's own error, which
