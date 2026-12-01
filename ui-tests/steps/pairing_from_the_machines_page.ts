@@ -202,3 +202,22 @@ Then("the page's alert names the key fingerprints of both hubs and {string}", as
   const said = ((await alert.textContent()) ?? "").replace(ISOLATION_MARKS, "");
   for (const hub of started) assert.ok(said.includes(hub.fingerprint), `the alert doesn't name ${hub.fingerprint}: ${said}`);
 });
+
+// The daemon pairs, but its answer never reaches the page, as when the
+// connection drops on the way back.
+Given("the daemon's answer to the page's pairing is lost on its way back", function (this: BrowserWorld) {
+  this.contextRoutes.push(async (context) => {
+    await context.route("**/api/v1/pairing", async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.fallback();
+        return;
+      }
+      await route.fetch();
+      await route.abort("connectionreset");
+    });
+  });
+});
+
+Then("the page's alert says {string}", async function (this: BrowserWorld, words: string) {
+  await expect(this.page.getByRole("alert").filter({ hasText: words })).toBeVisible();
+});

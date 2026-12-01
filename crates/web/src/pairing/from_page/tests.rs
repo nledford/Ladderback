@@ -1,4 +1,4 @@
-use api::{MachineHeardDto, PairedHubDto};
+use api::{MachineHeardDto, PairedHubDto, TokenCertificateDto};
 use l10n::msg;
 
 use super::*;
@@ -79,4 +79,37 @@ fn the_tab_reads_again_only_while_the_machine_may_still_wait() {
         };
         assert_eq!(still_waiting(&pairing), waiting, "{hub_pinned} {heard:?}");
     }
+}
+
+/// The review says how the hub's certificate is checked, and that a plain
+/// `http://` address has none.
+#[test]
+fn the_review_says_how_the_hubs_certificate_is_checked() {
+    for (certificate, said) in [
+        (
+            Some(TokenCertificateDto::Pinned),
+            msg::UI_PAIRING_CERTIFICATE_PINNED,
+        ),
+        (
+            Some(TokenCertificateDto::Ca),
+            msg::UI_PAIRING_CERTIFICATE_CA,
+        ),
+        (None, msg::UI_PAIR_WITH_HUB_CERTIFICATE_NONE),
+    ] {
+        assert_eq!(certificate_said(certificate), said, "{certificate:?}");
+    }
+}
+
+/// A refused step-up says what was wrong: the admin password with sign-in
+/// on, the hub key fingerprint the review confirmed with it off.
+#[test]
+fn a_refused_step_up_says_what_was_wrong_whether_sign_in_is_on_or_off() {
+    assert_eq!(
+        step_up_failed_said(true),
+        msg::UI_PAIR_WITH_HUB_STEP_UP_FAILED
+    );
+    assert_eq!(
+        step_up_failed_said(false),
+        msg::UI_PAIR_WITH_HUB_CONFIRMATION_FAILED
+    );
 }
