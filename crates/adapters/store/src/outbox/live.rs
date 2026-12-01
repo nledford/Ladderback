@@ -219,6 +219,7 @@ fn plan_of(row: &SqliteRow) -> Result<ReportedPlan, StoreError> {
         last,
         last_success: held_if_any(row, "last_success_at")?.map(EpochSeconds::from_seconds),
         next_run: held_if_any(row, "next_run")?.map(EpochSeconds::from_seconds),
+        overdue: None,
     })
 }
 

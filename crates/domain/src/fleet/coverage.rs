@@ -4,7 +4,7 @@
 //! technical design §3.1; #1880). Times come in, never from a clock: the
 //! caller passes its own `now`, and the answer says when to ask again.
 
-use super::plans::{LastRunOutcome, ReportedSkips};
+use super::plans::{LastRunOutcome, OverdueAt, ReportedPlan, ReportedSkips};
 use crate::{PlanId, SignedDuration, Timestamp};
 
 /// How long after its approval a machine may go without reporting its
@@ -34,6 +34,15 @@ pub enum PlanCadence {
     Planned { next_run: Timestamp },
 }
 
+impl PlanCadence {
+    /// What `plan`'s machine told its hub of its schedule: when it becomes
+    /// overdue, from a machine of decision 198; else its next planned run,
+    /// from a machine before it; else no schedule.
+    pub fn reported(plan: &ReportedPlan) -> Self {
+        todo!()
+    }
+}
+
 /// One plan as the rule reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CoveredPlan {
@@ -46,6 +55,13 @@ pub struct CoveredPlan {
 }
 
 impl CoveredPlan {
+    /// `plan` as its machine told its hub. Its last good backup is the one
+    /// it told, or else its last run's end when that run succeeded, as a
+    /// 0.6.0 machine tells none (decision 175, point 3).
+    pub fn reported(plan: &ReportedPlan) -> Self {
+        todo!()
+    }
+
     /// Whether its own run waits or runs, which holds its age off until it
     /// ends.
     fn runs(&self) -> bool {

@@ -1088,12 +1088,14 @@ fn a_plan_reads_with_its_last_run_its_last_success_and_its_next_run() {
                 }),
                 last_success: Some(seconds(1_799_990_000)),
                 next_run: Some(seconds(1_800_003_600)),
+                overdue: None,
             },
             ReportedPlan {
                 plan: plan("photos"),
                 last: None,
                 last_success: None,
                 next_run: None,
+                overdue: None,
             },
         ],
         2,
@@ -1825,6 +1827,7 @@ async fn a_run_on_a_machine_offline_names_the_plans_next_run() {
         last: None,
         last_success: None,
         next_run: EpochSeconds::from_timestamp(next),
+        overdue: None,
     }]);
     daemon
         .inbox

@@ -17,7 +17,8 @@ use crate::ports::{
 /// millisecond.
 #[derive(Default)]
 pub struct InMemoryScheduleStore {
-    kept: Mutex<BTreeMap<PlanId, Timestamp>>,
+    /// Each plan's planned run and when it was first scheduled.
+    kept: Mutex<BTreeMap<PlanId, (Timestamp, Timestamp)>>,
     retries: Mutex<BTreeMap<PlanId, RetryScheduled>>,
     release_check: Mutex<Option<ReleaseCheck>>,
     maintenance: Mutex<BTreeMap<(RepositoryAlias, ScheduledMaintenance), Timestamp>>,
@@ -66,7 +67,7 @@ impl InMemoryScheduleStore {
 
     // Each call changes one entry whole, so a panic elsewhere can't leave
     // one half-written.
-    fn kept(&self) -> MutexGuard<'_, BTreeMap<PlanId, Timestamp>> {
+    fn kept(&self) -> MutexGuard<'_, BTreeMap<PlanId, (Timestamp, Timestamp)>> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -127,16 +128,19 @@ impl ScheduleStore for InMemoryScheduleStore {
         Ok(self
             .kept()
             .iter()
-            .map(|(plan, at)| PlannedRun {
+            .map(|(plan, (at, since))| PlannedRun {
                 plan: plan.clone(),
                 at: *at,
+                since: *since,
             })
             .collect())
     }
 
     async fn plan_run(&self, run: &PlannedRun) -> Result<(), StoreError> {
-        self.kept()
-            .insert(run.plan.clone(), to_the_millisecond(run.at));
+        self.kept().insert(
+            run.plan.clone(),
+            (to_the_millisecond(run.at), to_the_millisecond(run.since)),
+        );
         Ok(())
     }
 

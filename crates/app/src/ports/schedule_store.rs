@@ -10,12 +10,17 @@ use domain::{OperationId, PlanId, RepositoryAlias, Timestamp};
 use crate::ports::StoreError;
 
 /// A plan's planned run, as the agent keeps it while it is off or asleep
-/// (technical design §5, §9 `schedule_state`): when the plan runs next.
+/// (technical design §5, §9 `schedule_state`): when the plan runs next,
+/// and when it was first scheduled, which a plan never backed up is
+/// counted overdue from (decision 198).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlannedRun {
     pub plan: PlanId,
     /// Kept to the millisecond.
     pub at: Timestamp,
+    /// Kept to the millisecond from the first run kept for the plan, until
+    /// it is unplanned.
+    pub since: Timestamp,
 }
 
 /// A plan's retry, planned and not started yet, as the agent keeps it while
@@ -56,12 +61,13 @@ pub struct ReleaseCheck {
 ///
 /// Contract (checked by `contract::schedule_store`):
 /// - [`planned_runs`](Self::planned_runs) returns every planned run kept, one
-///   per plan, in the order of the plans' IDs, each as it was last kept, its
-///   time cut to the millisecond (never rounded up).
+///   per plan, in the order of the plans' IDs, each as it was last kept but
+///   for its `since`, its times cut to the millisecond (never rounded up).
 /// - [`plan_run`](Self::plan_run) keeps a run for its plan, replacing the
-///   one kept before.
-/// - [`unplan`](Self::unplan) forgets a plan's planned run; a plan with none
-///   is no error.
+///   one kept before but keeping the `since` kept with the plan's first
+///   run: a plan scheduled anew keeps when it was first scheduled.
+/// - [`unplan`](Self::unplan) forgets a plan's planned run, and its
+///   `since` with it; a plan with none is no error.
 /// - [`pending_retries`](Self::pending_retries),
 ///   [`keep_retry`](Self::keep_retry) and [`drop_retry`](Self::drop_retry)
 ///   do the same for each plan's pending retry, its attempt as kept and its
@@ -91,7 +97,8 @@ pub trait ScheduleStore: Send + Sync {
     /// Every plan's planned run, in the order of the plans' IDs.
     async fn planned_runs(&self) -> Result<Vec<PlannedRun>, StoreError>;
 
-    /// Keeps `run` as its plan's planned run, in place of any kept before.
+    /// Keeps `run` as its plan's planned run, in place of any kept before,
+    /// and its `since` only when none is kept for the plan.
     async fn plan_run(&self, run: &PlannedRun) -> Result<(), StoreError>;
 
     /// Forgets `plan`'s planned run: the plan has no schedule any more.

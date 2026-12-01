@@ -68,6 +68,7 @@ impl ReadPlans {
                     .iter()
                     .find(|run| run.plan == standing.plan)
                     .and_then(|run| EpochSeconds::from_timestamp(run.at)),
+                overdue: None,
                 plan: standing.plan,
             })
             .collect();

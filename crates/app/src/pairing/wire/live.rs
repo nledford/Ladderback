@@ -33,6 +33,7 @@ pub fn plans_payload(report: &PlansReport) -> Vec<u8> {
                 }),
                 last_success: plan.last_success.map(EpochSeconds::seconds),
                 next: plan.next_run.map(EpochSeconds::seconds),
+                overdue: None,
             })
             .collect(),
         left_out: report.left_out(),
@@ -109,6 +110,7 @@ pub fn read_plans(bytes: &[u8]) -> Result<PlansReport, WireRefused> {
                     .transpose()?,
                 last_success: plan.last_success.map(time).transpose()?,
                 next_run: plan.next.map(time).transpose()?,
+                overdue: None,
             })
         })
         .collect::<Result<Vec<_>, WireRefused>>()?;

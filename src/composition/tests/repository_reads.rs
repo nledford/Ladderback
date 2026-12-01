@@ -118,6 +118,7 @@ async fn the_plans_list_carries_the_planned_run_of_each_scheduled_plan() {
             .plan_run(&app::ports::PlannedRun {
                 plan: PlanId::try_from(plan.to_owned()).expect("a plan ID"),
                 at: domain::Timestamp::from_second(second).expect("a time"),
+                since: domain::Timestamp::from_second(second).expect("a time"),
             })
             .await
             .expect("the run is kept");

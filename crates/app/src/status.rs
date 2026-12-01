@@ -14,6 +14,7 @@ use domain::execution::skipped::{
     SKIPS_FOR_ATTENTION, ScheduledRun, SkippedInARow, skipped_in_a_row,
 };
 use domain::execution::{OperationKind, OperationStatus, RepositoryReading};
+use domain::fleet::PlanCadence;
 use domain::planning::{AgentConfig, DataRead, Maintenance, Plan, ScheduledMaintenance};
 use domain::{OperationId, PlanId, RepositoryAlias, SignedDuration, TimeZone, Timestamp};
 
@@ -110,6 +111,10 @@ pub struct PlanStanding {
     pub last_success: Option<LastSuccess>,
     /// Whether it is overdue (§3.1): never for a plan without a schedule.
     pub overdue: bool,
+    /// Whether it has a schedule, and when it becomes overdue: counted from
+    /// its last successful backup's start or, before one, from when it was
+    /// first scheduled (decision 198).
+    pub cadence: PlanCadence,
 }
 
 /// A plan's last successful backup, and how long ago it finished.
@@ -385,6 +390,7 @@ impl ReadStatus {
             last,
             last_success,
             overdue,
+            cadence: PlanCadence::Unscheduled,
         })
     }
 

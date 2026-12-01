@@ -260,6 +260,7 @@ async fn a_run_kept_due(agent: &mut Agent, plan: String) {
     let run = PlannedRun {
         plan: PlanId::try_from(plan).expect("a plan ID"),
         at: SystemClock.now() - SignedDuration::from_hours(1),
+        since: SystemClock.now() - SignedDuration::from_hours(2),
     };
     let path = Events::data_dir(agent).join("ladderback.db");
     let store = SqliteStore::open(&path)

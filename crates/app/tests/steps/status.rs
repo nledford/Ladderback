@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use app::fakes::{FakeClock, InMemoryConfigStore, InMemoryOperationStore, InMemoryScheduleStore};
 use app::ports::{
-    CheckSummary, ConfigStore, EngineResult, OperationStore, PlannedMaintenance, ScheduleStore,
+    CheckSummary, ConfigStore, EngineResult, OperationStore, PlannedMaintenance, PlannedRun,
+    ScheduleStore,
 };
 use app::status::{NextMaintenance, ReadStatus, Status};
 use cucumber::{given, then, when};
@@ -132,6 +133,21 @@ async fn backed_up(agent: &mut Agent, plan: String, amount: i64, unit: String) {
     backup.start(started).expect("a queued backup starts");
     backup.succeed(finished).expect("a running backup succeeds");
     agent.status.keep(&backup).await;
+}
+
+/// The scheduler kept the plan's next run, and when it first scheduled it.
+#[given(regex = r#"^the plan "([^"]+)" was first scheduled (\d+) (minutes?|hours?) ago$"#)]
+async fn first_scheduled(agent: &mut Agent, plan: String, amount: i64, unit: String) {
+    agent
+        .status
+        .schedules
+        .plan_run(&PlannedRun {
+            plan: plan_id(&plan),
+            at: now() + SignedDuration::from_mins(30),
+            since: now() - ago(amount, &unit),
+        })
+        .await
+        .expect("the schedule store keeps the run");
 }
 
 #[given(

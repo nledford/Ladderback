@@ -3,7 +3,7 @@ use domain::RepositoryAlias;
 use domain::Uuid;
 use domain::execution::skipped::SkipReason;
 use domain::fleet::{
-    AgentEnvelope, HubEnvelope, MAX_PLANS_REPORTED, MAX_SKIPS_REPORTED, ReportedSkips,
+    AgentEnvelope, HubEnvelope, MAX_PLANS_REPORTED, MAX_SKIPS_REPORTED, OverdueAt, ReportedSkips,
     SIGNATURE_BYTES, Signature, heartbeat_ack_kind, heartbeat_kind, plans_kind,
 };
 use domain::maintenance::MAX_RUNNING_BACKUPS;
@@ -26,6 +26,7 @@ fn plan(name: &str, last: Option<LastRun>, next: Option<u64>) -> ReportedPlan {
         last,
         last_success: None,
         next_run: next.map(EpochSeconds::from_seconds),
+        overdue: None,
     }
 }
 
@@ -199,6 +200,41 @@ fn the_largest_snapshot_goes_whole_in_the_frame_the_sync_sends() {
     assert_eq!(plans_in_one_frame(report()), report());
 }
 
+/// `report` with every plan telling that it becomes overdue at the latest
+/// time a machine can send.
+fn overdue_at_the_latest(report: &PlansReport) -> PlansReport {
+    let plans = report
+        .plans()
+        .iter()
+        .cloned()
+        .map(|plan| ReportedPlan {
+            overdue: Some(OverdueAt::At(EpochSeconds::from_seconds(latest()))),
+            ..plan
+        })
+        .collect();
+    PlansReport::from_parts(plans, report.left_out()).unwrap()
+}
+
+/// Each plan's overdue instant takes some of the frame (decision 198,
+/// §7.2): of the largest plans, 14 go in one frame and the rest are left
+/// out and counted; 16 plans whose IDs are 40 characters long all go.
+#[test]
+fn plans_telling_when_they_become_overdue_fit_one_frame_as_the_design_says() {
+    let largest = overdue_at_the_latest(&largest_plans());
+    assert_eq!(plans_in_one_frame(largest.clone()), first(&largest, 14));
+    let forty = largest
+        .plans()
+        .iter()
+        .zip(0_usize..)
+        .map(|(plan, n)| ReportedPlan {
+            plan: PlanId::parse(&format!("{}{n:02}", "p".repeat(38))).unwrap(),
+            ..plan.clone()
+        })
+        .collect();
+    let forty = PlansReport::from_parts(forty, 3).unwrap();
+    assert_eq!(plans_in_one_frame(forty.clone()), forty);
+}
+
 #[test]
 fn a_snapshot_with_too_many_plans_or_a_field_that_isnt_one_is_refused() {
     let names: Vec<String> = (0..=MAX_PLANS_REPORTED).map(|n| format!("p{n}")).collect();
@@ -227,6 +263,64 @@ fn a_snapshot_with_too_many_plans_or_a_field_that_isnt_one_is_refused() {
             .to_owned(),
     ];
     for text in refused {
+        assert_eq!(read_plans(text.as_bytes()), Err(WireRefused), "{text}");
+    }
+}
+
+/// A plan with a schedule tells when it becomes overdue, and one whose
+/// schedule has no moment left tells `null`, so the hub tells both from a
+/// plan without a schedule, which tells nothing; a machine before decision
+/// 198 tells nothing either, so its plans read as telling none.
+#[test]
+fn a_snapshot_tells_when_each_scheduled_plan_becomes_overdue() {
+    let report = PlansReport::from_parts(
+        vec![
+            ReportedPlan {
+                overdue: Some(OverdueAt::At(EpochSeconds::from_seconds(1_800_007_200))),
+                ..plan("home", None, Some(1_800_003_600))
+            },
+            ReportedPlan {
+                overdue: Some(OverdueAt::Never),
+                ..plan("photos", None, None)
+            },
+            plan("docs", None, None),
+        ],
+        0,
+    )
+    .unwrap();
+    let bytes = plans_payload(&report);
+    assert_eq!(
+        String::from_utf8(bytes.clone()).unwrap(),
+        concat!(
+            r#"{"plans":[{"plan":"home","next":1800003600,"overdue":1800007200},"#,
+            r#"{"plan":"photos","overdue":null},{"plan":"docs"}],"left_out":0}"#
+        )
+    );
+    assert_eq!(read_plans(&bytes), Ok(report));
+    let older = r#"{"plans":[{"plan":"home","next":1800003600}],"left_out":0}"#;
+    assert_eq!(
+        read_plans(older.as_bytes())
+            .unwrap()
+            .plans()
+            .first()
+            .map(|plan| plan.overdue),
+        Some(None)
+    );
+}
+
+/// An overdue instant past `i64::MAX`, which the hub's store can't hold,
+/// past year 9999, which no timestamp holds, or that isn't a number,
+/// refuses the snapshot.
+#[test]
+fn a_snapshot_whose_overdue_instant_isnt_one_is_refused() {
+    for overdue in [
+        "9223372036854775808",
+        "253402300800",
+        "-1",
+        r#""soon""#,
+        "{}",
+    ] {
+        let text = format!(r#"{{"plans":[{{"plan":"home","overdue":{overdue}}}],"left_out":0}}"#);
         assert_eq!(read_plans(text.as_bytes()), Err(WireRefused), "{text}");
     }
 }

@@ -34,6 +34,7 @@ pub async fn run(harness: &dyn ScheduleHarness) {
     a_new_store_keeps_no_planned_run(harness).await;
     a_planned_run_is_kept_for_its_plan(harness).await;
     a_plan_has_one_planned_run_the_last_one_kept(harness).await;
+    a_plan_keeps_when_it_was_first_scheduled_until_it_is_unplanned(harness).await;
     planned_runs_come_in_the_order_of_their_plans(harness).await;
     an_unplanned_plan_has_no_planned_run(harness).await;
     a_plan_with_no_planned_run_can_be_unplanned(harness).await;
@@ -104,10 +105,13 @@ fn at(seconds: i64) -> Timestamp {
     Timestamp::constant(1_800_000_000 + seconds, 0)
 }
 
+/// The plan `name`'s run at `seconds`, first scheduled an hour before the
+/// suite's time.
 fn run_of(name: &str, seconds: i64) -> Option<PlannedRun> {
     Some(PlannedRun {
         plan: plan(name)?,
         at: at(seconds),
+        since: at(-3600),
     })
 }
 
@@ -160,6 +164,29 @@ async fn planned_runs_come_in_the_order_of_their_plans(harness: &dyn ScheduleHar
     assert_eq!(planned(store.as_ref()).await, vec![docs, home, photos]);
 }
 
+/// A plan scheduled anew, as after a run or a changed schedule, keeps when
+/// it was first scheduled; one unplanned and scheduled again counts from
+/// then (decision 198).
+async fn a_plan_keeps_when_it_was_first_scheduled_until_it_is_unplanned(
+    harness: &dyn ScheduleHarness,
+) {
+    let Some(home) = plan("demo-home") else {
+        return;
+    };
+    let run = |seconds, since| PlannedRun {
+        plan: home.clone(),
+        at: at(seconds),
+        since: at(since),
+    };
+    let store = harness.empty().await;
+    keep(store.as_ref(), &run(60, 0)).await;
+    keep(store.as_ref(), &run(120, 60)).await;
+    assert_eq!(planned(store.as_ref()).await, vec![run(120, 0)]);
+    assert_eq!(store.unplan(&home).await, Ok(()));
+    keep(store.as_ref(), &run(240, 180)).await;
+    assert_eq!(planned(store.as_ref()).await, vec![run(240, 180)]);
+}
+
 async fn an_unplanned_plan_has_no_planned_run(harness: &dyn ScheduleHarness) {
     let (Some(home), Some(docs)) = (run_of("demo-home", 60), run_of("demo-docs", 60)) else {
         return;
@@ -190,6 +217,7 @@ async fn a_planned_run_is_kept_to_the_millisecond(harness: &dyn ScheduleHarness)
         &PlannedRun {
             plan: home.clone(),
             at: Timestamp::constant(1_800_000_000, 123_999_999),
+            since: Timestamp::constant(1_799_000_000, 456_999_999),
         },
     )
     .await;
@@ -198,6 +226,7 @@ async fn a_planned_run_is_kept_to_the_millisecond(harness: &dyn ScheduleHarness)
         vec![PlannedRun {
             plan: home,
             at: Timestamp::constant(1_800_000_000, 123_000_000),
+            since: Timestamp::constant(1_799_000_000, 456_000_000),
         }],
         "cut to the millisecond, never rounded up"
     );

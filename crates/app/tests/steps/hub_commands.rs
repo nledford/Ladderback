@@ -763,6 +763,7 @@ async fn told_next_run(agent: &mut Agent, plan: String) {
         last: None,
         last_success: None,
         next_run: EpochSeconds::from_timestamp(next),
+        overdue: None,
     }]);
     side.tell_plans(&plans).await;
 }

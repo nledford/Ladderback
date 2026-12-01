@@ -25,6 +25,17 @@ Feature: A machine's plans and its running operation's progress reach its hub
     And the hub shows the plan "photos" last succeeded and runs next in an hour
     And the hub shows the plan "documents" never ran and has no next run
 
+  Scenario: The hub learns when a scheduled plan becomes overdue, and reads a plan without a schedule as unscheduled
+    Given the plan "photos" runs every hour, first scheduled 3 hours ago
+    When the agent's sync with its hub runs
+    Then the hub reads the plan "photos" as overdue since an hour ago
+    And the hub reads the plan "documents" as unscheduled
+
+  Scenario: A hub before this release reads a machine's plans past when they become overdue
+    Given the plan "photos" runs every hour, first scheduled 3 hours ago
+    When the agent's sync with its hub runs
+    Then a hub before this release reads the agent's plans "photos" and "documents" past when they become overdue
+
   Scenario: A machine that reconnects to its hub tells it its plans again, unchanged as they are
     Given the agent's sync with its hub ran
     When the agent reconnects to its hub

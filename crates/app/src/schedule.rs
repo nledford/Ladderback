@@ -853,6 +853,7 @@ impl Scheduler {
                     .plan_run(&PlannedRun {
                         plan: plan.clone(),
                         at: next.at,
+                        since: next.at,
                     })
                     .await
             }
@@ -1699,6 +1700,7 @@ mod tests {
             vec![crate::ports::PlannedRun {
                 plan: home(),
                 at: at("2026-06-10T03:00:00Z"),
+                since: at("2026-06-10T02:40:00Z"),
             }]
         );
     }

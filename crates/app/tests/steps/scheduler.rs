@@ -1004,6 +1004,7 @@ async fn planned_for(agent: &mut Agent, name: String, text: String) {
         .plan_run(&PlannedRun {
             plan: plan_id(&name),
             at: time(&text),
+            since: time(&text),
         })
         .await
         .expect("the schedule store keeps the run");
