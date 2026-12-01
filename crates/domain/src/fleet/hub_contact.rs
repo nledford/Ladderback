@@ -12,22 +12,22 @@ pub const HUB_UNREACHABLE_ALERT_AFTER: SignedDuration = SignedDuration::from_min
 
 /// When the machine last reached its hub as approved, and whether it
 /// alerted its hub unreachable since. Kept in memory: a daemon that starts
-/// counts nothing until it reaches its hub, since only the hub's `Welcome`
-/// says the machine is approved.
+/// counts nothing until it reaches its hub, since only a heartbeat the hub
+/// answers on an approved connection says the hub holds the machine.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HubContact {
-    /// The hub's last answer to the machine approved, on both of the
-    /// machine's clocks; none before the first, or once the hub held the
-    /// machine pending or refused it.
+    /// The hub's last answer to a heartbeat of the machine approved, on
+    /// both of the machine's clocks; none before the first, or once the hub
+    /// held the machine pending or refused it.
     reached: Option<ClockSample>,
     /// Whether a rule sent `hub.unreachable` since the hub last answered.
     alerted: bool,
 }
 
 impl HubContact {
-    /// The hub answered the machine approved at `now`. When the machine
-    /// alerted its hub unreachable, the time it reached it again, which
-    /// `hub.reachable` tells, once.
+    /// The hub answered a heartbeat of the machine approved at `now`. When
+    /// the machine alerted its hub unreachable, the time it reached it
+    /// again, which `hub.reachable` tells, once.
     pub fn reached(&mut self, now: ClockSample) -> Option<Timestamp> {
         self.reached = Some(now);
         std::mem::take(&mut self.alerted).then_some(now.wall)
@@ -62,9 +62,9 @@ impl HubContact {
     }
 
     /// How long after `now` `hub.unreachable` falls due, when it is still
-    /// to come.
+    /// to come. An alert is sent only once due, so one sent never is.
     pub fn until_due(&self, now: ClockSample) -> Option<SignedDuration> {
-        let reached = self.reached.filter(|_| !self.alerted)?;
+        let reached = self.reached?;
         let left = HUB_UNREACHABLE_ALERT_AFTER - (now.monotonic - reached.monotonic);
         left.is_positive().then_some(left)
     }
