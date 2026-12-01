@@ -451,3 +451,82 @@ async fn a_log_holding_operations_takes_the_owed_trigger_migration_with_every_ro
         "the warnings' foreign key still cascades to the rebuilt table"
     );
 }
+
+/// A log holding skipped runs, and a hub's skipped maintenance of its
+/// machines, takes migration 0011, which rebuilds both tables to allow the
+/// reason `restart` (#1810): every row reads back as it was, the indexes are
+/// the same, and a `restart` row is now allowed in each.
+#[tokio::test]
+async fn a_log_holding_skipped_runs_takes_the_restart_reason_migration_with_every_row_kept() {
+    use std::borrow::Cow;
+
+    use sqlx::migrate::Migrator;
+    use sqlx::sqlite::SqliteConnectOptions;
+    use sqlx::{ConnectOptions as _, Connection as _};
+
+    static MIGRATOR: Migrator = sqlx::migrate!("../../../migrations");
+    let scratch = Scratch::new();
+    let before_restart = Migrator {
+        migrations: Cow::Owned(
+            MIGRATOR
+                .iter()
+                .filter(|migration| migration.version < 11)
+                .cloned()
+                .collect(),
+        ),
+        ..Migrator::DEFAULT
+    };
+    let mut raw = SqliteConnectOptions::new()
+        .filename(scratch.path())
+        .create_if_missing(true)
+        .connect()
+        .await
+        .expect("the log is opened directly");
+    before_restart
+        .run(&mut raw)
+        .await
+        .expect("the migrations before 0011 are applied");
+    for statement in [
+        "INSERT INTO machines (id, pubkey, hostname, hostname_key, status, status_at, counter,
+             last_seen)
+           VALUES ('00000000-0000-0000-0000-000000000001', zeroblob(32), 'Laptop', 'laptop',
+             'approved', 10, '00000000000000000000', 20)",
+        "INSERT INTO skipped_runs (plan_id, alias, kind, due, skipped_at, reason)
+           VALUES ('p1', NULL, NULL, 1, 2, 'on-battery')",
+        "INSERT INTO skipped_runs (plan_id, alias, kind, due, skipped_at, reason)
+           VALUES (NULL, 'nas', 'prune', 3, 4, 'held-by-backups')",
+        "INSERT INTO sync_skipped_maintenance (machine_id, place, alias, kind, reason, skipped_at)
+           VALUES ('00000000-0000-0000-0000-000000000001', 0, 'nas', 'check', 'run-going', 5)",
+    ] {
+        sqlx::query(statement)
+            .execute(&mut raw)
+            .await
+            .expect("a row from before 0011 is written");
+    }
+    let skipped = dump(&mut raw, "skipped_runs").await;
+    let synced = dump(&mut raw, "sync_skipped_maintenance").await;
+    let skipped_indexes = indexes(&mut raw, "skipped_runs").await;
+    let synced_indexes = indexes(&mut raw, "sync_skipped_maintenance").await;
+
+    MIGRATOR.run(&mut raw).await.expect("0011 is applied");
+
+    assert_eq!(dump(&mut raw, "skipped_runs").await, skipped);
+    assert_eq!(dump(&mut raw, "sync_skipped_maintenance").await, synced);
+    assert_eq!(indexes(&mut raw, "skipped_runs").await, skipped_indexes);
+    assert_eq!(
+        indexes(&mut raw, "sync_skipped_maintenance").await,
+        synced_indexes
+    );
+    for statement in [
+        "INSERT INTO skipped_runs (plan_id, alias, kind, due, skipped_at, reason)
+           VALUES (NULL, 'nas', 'check', 6, 7, 'restart')",
+        "INSERT INTO sync_skipped_maintenance (machine_id, place, alias, kind, reason, skipped_at)
+           VALUES ('00000000-0000-0000-0000-000000000001', 1, 'nas', 'prune', 'restart', 8)",
+    ] {
+        sqlx::query(statement)
+            .execute(&mut raw)
+            .await
+            .expect("a restart row is allowed");
+    }
+    raw.close().await.expect("the direct connection closes");
+}
