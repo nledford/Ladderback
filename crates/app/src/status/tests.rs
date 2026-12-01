@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use domain::execution::{
     FailureReason, Operation, OperationKind, OperationStatus, Target, Trigger, Warning, WarningKind,
 };
-use domain::fleet::PlanCadence;
+use domain::fleet::{Attention, CoveredMachine, CoveredPlan, coverage};
 use domain::planning::{
     AgentConfig, AgentSettings, CronExpression, Hooks, Maintenance, Plan, RepositoryConfig,
     RepositorySettings, Schedule, ScheduledMaintenance, Source,
@@ -324,14 +324,71 @@ async fn a_scheduled_plan_that_never_succeeded_stays_overdue_through_a_long_hist
     assert!(status.plans[0].overdue);
 }
 
-/// A scheduled plan never backed up that the scheduler keeps no planned run
-/// for has nothing to count its grace from, so it reads as unscheduled for
-/// now: no instant, rather than one always ahead of the clock.
+/// A scheduled plan never backed up whose grace has nothing to count from,
+/// one the scheduler keeps no planned run for yet or whose planned runs
+/// can't be read, still counts and fails closed: its grace has passed, so
+/// the machine needs attention for it rather than looking covered. It is
+/// not called overdue (§3.1), which needs a time to count from.
 #[tokio::test]
-async fn a_scheduled_plan_with_nothing_to_count_from_reads_as_unscheduled_for_now() {
-    let status = Log::default().read(&daily_config()).await;
-    assert_eq!(status.plans[0].cadence, PlanCadence::Unscheduled);
-    assert!(!status.plans[0].overdue);
+async fn a_scheduled_plan_with_nothing_to_count_from_counts_with_no_grace() {
+    let base = daily_config();
+    let daily = base.plans()[0].clone();
+    let photos = Plan {
+        id: plan_id("photos"),
+        ..daily.clone()
+    };
+    let config = AgentConfig::new(
+        AgentSettings::default(),
+        Hooks::default(),
+        base.repositories().clone(),
+        vec![daily, photos],
+    )
+    .unwrap_or_else(|e| panic!("a valid configuration: {e:?}"));
+    let mut log = Log::default();
+    log.succeeded(OperationKind::Backup, Some("home"), None)
+        .await;
+    log.schedules.fail_planned_runs();
+    let status = log.read(&config).await;
+    let plans: Vec<CoveredPlan> = status
+        .plans
+        .iter()
+        .map(|standing| CoveredPlan {
+            plan: standing.plan.clone(),
+            cadence: standing.cadence,
+            last: None,
+            last_success: standing
+                .last_success
+                .as_ref()
+                .and_then(|success| success.operation.finished_at),
+        })
+        .collect();
+    let verdict = coverage(
+        &CoveredMachine {
+            approved_at: None,
+            online: true,
+            plans: Some(&plans),
+            skips: &[],
+        },
+        now(),
+    );
+    assert_eq!(
+        verdict.attention,
+        Some(Attention::NoBackupYet {
+            plan: plan_id("photos"),
+            scheduled: true,
+        })
+    );
+    assert_eq!(
+        verdict
+            .last_good_backup
+            .map(|last| (last.plan, last.at, last.named)),
+        Some((plan_id("photos"), None, true)),
+        "its last good backup reads none yet"
+    );
+    assert!(
+        status.plans.iter().all(|standing| !standing.overdue),
+        "nothing to count from is not overdue"
+    );
 }
 
 /// Planned runs the store can't read cost only what they tell, as planned
