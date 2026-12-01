@@ -929,3 +929,5 @@ Feature: Pairing a machine with its hub
 **Amended by [decision 185](185-a-hub-recovered-onto-an-empty-disk-takes-its-machines-back-pending.md)** (2026-11-29, #1469): the kit also prints its recovery number, 0 on a hub's first kit, which `hub-recover` asks for on an empty data folder, beside the recovery key's fingerprint the person matches.
 
 **Amended by [decision 186](186-a-machine-follows-its-hub-to-a-new-tls-key-never-to-a-new-address.md)** (2026-11-29, #1470): the token's dialog, `ladderback pairing-token` and the kit recommend reaching the hub by a stable name rather than an IP address, and the kit says that a hub rebuilt at another address is set on each machine with `ladderback pair <address>`.
+
+**Amended by [decision 195](195-the-hubs-own-certificate-is-guessed-only-at-its-own-address.md)** (2026-11-30, #1859): the kind defaults to the hub's own certificate only when the page came over the hub's built-in TLS at the hub's own address, a name its certificate carries at the port it listens on; through a proxy, even one that re-encrypts to the built-in TLS, it defaults to a certificate authority's.
