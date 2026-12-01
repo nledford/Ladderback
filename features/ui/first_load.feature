@@ -121,11 +121,13 @@ Feature: A page's first load
   # WebKit laid a table's size container out empty in the pass it came in, so
   # the page grew shorter for that pass and the window's scroll was lowered
   # with it, which took a control focused below the region out of view
-  # (#1761). Two snapshots, as the still shape has two rows, so the content
-  # stands no taller than its shape.
+  # (#1761). The Snapshots page's history is a table in a section of the box
+  # that stays as the region gives way to it; its rows are no more than its
+  # still shape's, so the content stands no taller than its shape.
   Scenario: A control below the region that holds focus stays in sight when the content takes the region's place
     Given a demo plan "home" with a tiny scratch repository
     And the plan "home" has been backed up 2 times
+    And a viewport of 1280 by 800 pixels
     And the daemon holds back its answer to the Snapshots page's reading of the repository's history
     When I open the address "/snapshots"
     And I skip to the content
@@ -136,6 +138,22 @@ Feature: A page's first load
     And the daemon gives the answer it held back to the Snapshots page's reading of the repository's history, and the page has it
     Then the table "Snapshots of plan home" has 2 rows
     And focus is on the button "Read the stats now", in sight
+
+  # The start page's plans are a table directly in the box, and its window is
+  # short enough that the page scrolls to its last link. Its two rows stand
+  # taller than what is below that link, so a lowered scroll takes all of it
+  # out of view (#1761's review).
+  Scenario: The start page's last link stays in sight when its plans take the region's place
+    Given two demo plans "home" and "work" with a tiny scratch repository
+    And the plan "home" has been backed up 2 times
+    And a viewport of 1280 by 400 pixels
+    And the daemon holds back its answer to the start page's reading of the plans list
+    When I open the address "/"
+    And I skip to the content
+    And I press Tab until focus is on the link "How to write a plan in config.toml by hand, on GitHub (goes to another site)"
+    And the daemon gives the answer it held back to the start page's reading of the plans list, and the page has it
+    Then the table "Plans" has 2 rows
+    And focus is on the link "How to write a plan in config.toml by hand, on GitHub (goes to another site)", in sight
 
   # A size container lays out what it holds on its own, so the margins inside
   # it stopped collapsing with the page's: the box a first load gives way in

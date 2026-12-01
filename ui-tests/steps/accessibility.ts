@@ -5,7 +5,7 @@ import { errors, type Locator } from "playwright";
 
 import { expect } from "../support/expect.ts";
 import { LIVE_REGION } from "../support/gallery.ts";
-import { journey, namePattern, pressUntilFocused, whereFocusIs } from "../support/keyboard.ts";
+import { assertFocusInSight, focusComesTo, journey, namePattern, pressUntilFocused, whereFocusIs } from "../support/keyboard.ts";
 import { patienceMs } from "../support/patience.ts";
 import type { BrowserWorld } from "../support/world.ts";
 
@@ -112,12 +112,17 @@ export async function pressUntilFocusIsOn(world: BrowserWorld, key: string, role
 // focus to `<main>`, and the walk's next press goes to the first control in
 // it. Only the header's own walks start above it.
 When("I skip to the content", async function (this: BrowserWorld) {
-  const keys = journey(this.page);
-  await keys.press("Tab");
-  await keys.assertFocused(keys.byRole("link").first(), `the skip link, the page's first stop, not ${await whereFocusIs(this.page)}`);
-  await keys.press("Enter");
-  await keys.assertFocused(keys.byRole("main"), `the main landmark, not ${await whereFocusIs(this.page)}`);
+  await skipToContent(this);
 });
+
+/** Skips the header from the page's first stop, as "I skip to the content". */
+export async function skipToContent(world: BrowserWorld): Promise<void> {
+  const keys = journey(world.page);
+  await keys.press("Tab");
+  await keys.assertFocused(keys.byRole("link").first(), `the skip link, the page's first stop, not ${await whereFocusIs(world.page)}`);
+  await keys.press("Enter");
+  await keys.assertFocused(keys.byRole("main"), `the main landmark, not ${await whereFocusIs(world.page)}`);
+}
 
 // What a step that has followed a link by keyboard arrived at, where the
 // link's name is in a pseudolocale and so is the page's heading.
@@ -181,6 +186,14 @@ When("I go forward {int} pages in the browser's history", async function (this: 
 
 When("I press Tab until focus is on the {word} {string}", async function (this: BrowserWorld, role: string, name: string) {
   await pressUntilFocusIsOn(this, "Tab", role, name);
+});
+
+// Focus is on the control, in sight with its focus indicator showing, as
+// after a Tab, though the page has changed beneath it since focus came (A1).
+Then("focus is on the {word} {string}, in sight", async function (this: BrowserWorld, role: string, name: string) {
+  const description = `the ${role} ${JSON.stringify(name)}`;
+  await focusComesTo(this.page, journey(this.page).byRole(role, { name: namePattern(name) }), description);
+  await assertFocusInSight(this.page, `the page changed beneath ${description}`);
 });
 
 // A control of the open dialog: the page beneath it may hold one of the same
