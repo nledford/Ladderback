@@ -407,8 +407,19 @@ impl LoopLink {
 /// the hub's transport sees it close and tells the hub, as it does of a
 /// link it closed itself, unless the machine went quiet
 /// ([`LoopbackHubConnector::go_quiet`]). The hub hears it before the drop
-/// returns: the hub's in-memory fakes never hold its presence lock across
-/// a wait, so nothing here waits on another task.
+/// returns.
+///
+/// The `block_on` can't deadlock with the in-memory fakes. It blocks the
+/// dropping thread, and on a current-thread runtime every other task with
+/// it, so it would hang only if `went_away` waited on one of them: on the
+/// hub's `telling` lock while another task held it across a suspension,
+/// or on a future another task wakes. Neither happens. Everything that
+/// takes `telling` (`went_live`, `went_away`, a removal, the offline
+/// alerts) awaits only the registry and the event bus while holding it,
+/// which in the tests that build this fake are in-memory ones whose
+/// futures finish on their first poll; so no task ever suspends holding
+/// the lock, and `went_away` itself finishes in one poll. A registry whose
+/// writes wait on I/O would break this.
 impl Drop for LoopLink {
     fn drop(&mut self) {
         if self.tap.quiet.load(Ordering::SeqCst) {
