@@ -752,6 +752,10 @@ fn run_daemon(
     // The hub's pairing, which its watch of its machines for offline
     // alerts reads once the daemon listens (decision 168).
     let mut watched: Option<Arc<app::pairing::HubPairing>> = None;
+    // The fingerprint of the certificate the hub's built-in TLS serves and
+    // the names it carries, which the page's address is matched against
+    // once the listener's port is known (decision 195).
+    let mut certificate: Option<(domain::fleet::Fingerprint, Vec<String>)> = None;
     if hub && let Some(data_dir) = platform::dirs::data_dir() {
         // It tells the page's browsers of its machines as they pair, are
         // approved and report (#569).
@@ -793,7 +797,7 @@ fn run_daemon(
             Ok((listener, fingerprint)) => {
                 log::info!("serving the hub's pairing at {}", api::sync::PATH);
                 log::info!("serving the hub's built-in TLS, its certificate {fingerprint}");
-                state.sync = state.sync.with_certificate(fingerprint);
+                certificate = Some((fingerprint, names));
                 front_door = Some(Some(listener));
             }
             Err(fix) => {
@@ -836,6 +840,12 @@ fn run_daemon(
             }
         };
         let bound = listener.local_addr();
+        // The certificate is served at the port the listener holds, which
+        // a `--listen` port of 0 leaves to the system.
+        if let (Some((fingerprint, names)), Ok(local)) = (certificate, &bound) {
+            let own = domain::fleet::HubOwnAddress::new(local.port(), names);
+            state.sync = state.sync.with_certificate(fingerprint, own);
+        }
         // A hub takes each connection through its front door first.
         let listener = match (front_door, &bound) {
             (Some(tls), Ok(local)) => {

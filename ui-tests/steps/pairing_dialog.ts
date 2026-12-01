@@ -96,9 +96,10 @@ function keepMadeTokens(world: BrowserWorld): void {
 }
 
 /** Starts the scenario's own daemon serving as a hub, its folders in a
- *  scratch folder the After hook of live.ts removes. */
-async function startHub(world: BrowserWorld, scratch: string): Promise<void> {
-  const { child, url } = await startServer(scratch, folders(scratch), ["--hub", "--listen", "127.0.0.1:0"]);
+ *  scratch folder the After hook of live.ts removes, with `flags` of its
+ *  own after its listening address. */
+async function startHub(world: BrowserWorld, scratch: string, flags: string[] = []): Promise<void> {
+  const { child, url } = await startServer(scratch, folders(scratch), ["--hub", "--listen", "127.0.0.1:0", ...flags]);
   world.ownServer = { child, scratch };
   world.baseUrl = url;
   keepMadeTokens(world);
@@ -123,6 +124,12 @@ function dialog(world: BrowserWorld): Locator {
 
 Given("a hub with sign-in off", async function (this: BrowserWorld) {
   await startHub(this, await mkdtemp(path.join(tmpdir(), "ladderback-ui-hub-")));
+});
+
+// The host is one the hub's request checks admit, as a proxy's name or a
+// name the network gives the hub must be, so its certificate carries it too.
+Given("a hub with sign-in off that allows the host {string}", async function (this: BrowserWorld, host: string) {
+  await startHub(this, await mkdtemp(path.join(tmpdir(), "ladderback-ui-hub-")), ["--allowed-host", host]);
 });
 
 // `ladderback pairing-token` at the hub's terminal before its daemon starts,

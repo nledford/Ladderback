@@ -121,7 +121,7 @@ mod served {
     use axum::extract::{ConnectInfo, Extension};
     use axum::routing::get;
     use domain::AgentId;
-    use domain::fleet::{Fingerprint, KEY_BYTES, SILENCE_LIMIT};
+    use domain::fleet::{Fingerprint, HubOwnAddress, KEY_BYTES, SILENCE_LIMIT};
     use futures::StreamExt as _;
     use futures::future::Either;
     use tokio::sync::Notify;
@@ -161,11 +161,15 @@ mod served {
 
     /// What `/sync/` serves: the handshake, under `serve --hub`, or
     /// nothing; and the fingerprint of the certificate the hub's built-in
-    /// TLS serves, when it serves one.
+    /// TLS serves, with the address it serves it at, when it serves one.
     #[derive(Clone, Debug, Default)]
     pub struct SyncHub {
         served: Option<Arc<Served>>,
         certificate: Option<Fingerprint>,
+        /// The port the built-in TLS listens on and its certificate's
+        /// names, which a page's `Host` must match to be offered a pinned
+        /// token first (decision 195).
+        own_address: Option<Arc<HubOwnAddress>>,
         /// The hub's TLS key doesn't serve, so `/sync/v1` refuses every
         /// machine until it does.
         without_tls: bool,
@@ -185,6 +189,7 @@ mod served {
                     waiting: Mutex::default(),
                 })),
                 certificate: None,
+                own_address: None,
                 without_tls: false,
             }
         }
@@ -195,11 +200,17 @@ mod served {
         }
 
         /// This hub, serving its built-in TLS with the certificate of
-        /// `fingerprint`, which a pinned token names (decision 120).
+        /// `fingerprint`, which a pinned token names (decision 120), at
+        /// `own_address`: its port and the names the certificate carries.
         #[must_use]
-        pub fn with_certificate(self, fingerprint: Fingerprint) -> Self {
+        pub fn with_certificate(
+            self,
+            fingerprint: Fingerprint,
+            own_address: HubOwnAddress,
+        ) -> Self {
             Self {
                 certificate: Some(fingerprint),
+                own_address: Some(Arc::new(own_address)),
                 ..self
             }
         }
@@ -210,6 +221,12 @@ mod served {
             self.certificate
         }
 
+        /// The address the hub's built-in TLS serves its certificate at,
+        /// when it serves one.
+        pub(crate) fn own_address(&self) -> Option<&HubOwnAddress> {
+            self.own_address.as_deref()
+        }
+
         /// This hub, whose built-in TLS key can't serve: `/sync/v1` answers
         /// `503` until a restart with the key restored, rather than serve
         /// machines without it (decision 120, "The hub key"). The pages
@@ -218,6 +235,7 @@ mod served {
         pub fn without_tls(self) -> Self {
             Self {
                 certificate: None,
+                own_address: None,
                 without_tls: true,
                 ..self
             }

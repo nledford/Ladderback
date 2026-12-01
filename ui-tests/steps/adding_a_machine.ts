@@ -35,8 +35,10 @@ interface Answer {
 
 /** Sends the page's request `route` on to the hub at `hub`, at the same
  *  path: over the hub's built-in TLS for an `https:` hub, whose certificate
- *  names only the hub's own computer, so it isn't checked, and plain for an
- *  `http:` one. The hub sees a request from its own computer. */
+ *  isn't checked, and plain for an `http:` one. The hub sees a request from
+ *  its own computer that names the page's address in its `Host` and
+ *  `Origin`, as a proxy passing them on sends, or a browser the network
+ *  takes to the hub straight. */
 async function forward(route: Route, hub: URL): Promise<void> {
   const request = route.request();
   const asked = new URL(request.url());
@@ -45,9 +47,7 @@ async function forward(route: Route, hub: URL): Promise<void> {
   for (const [name, value] of Object.entries(await request.allHeaders())) {
     if (!name.startsWith(":") && !HOP_HEADERS[name]) headers[name] = value;
   }
-  // The hub admits a request that names its own origin, as one the page at
-  // its own address sends.
-  if (headers.origin) headers.origin = hub.origin;
+  headers.host = asked.host;
   delete headers.referer;
   headers["accept-encoding"] = "identity";
   const body = request.postDataBuffer();
@@ -79,17 +79,17 @@ async function forward(route: Route, hub: URL): Promise<void> {
   }
 }
 
-// The browser opens the hub at `address`, as a person whose network names the
-// hub so: each request of the page goes on to the scenario's hub, over its
-// built-in TLS for an https address, and the events stream opens and stays
-// quiet. The address's host never reaches a resolver.
-Given("the browser reaches the hub at {string}", function (this: BrowserWorld, address: string) {
-  assert.ok(this.baseUrl, "no Given started a hub of the scenario's own");
-  const own = new URL(this.baseUrl);
-  const page = new URL(address);
+/** Opens the hub at `page` for `world`, as a person whose network names the
+ *  hub so, or a proxy at that address does: each request of the page goes
+ *  on to the scenario's hub, over its built-in TLS for an https address,
+ *  and the events stream opens and stays quiet. The address's host never
+ *  reaches a resolver. */
+function reach(world: BrowserWorld, page: URL): void {
+  assert.ok(world.baseUrl, "no Given started a hub of the scenario's own");
+  const own = new URL(world.baseUrl);
   const hub = new URL(`${page.protocol}//${own.host}`);
-  this.baseUrl = page.origin;
-  this.contextRoutes.push(async (context: BrowserContext) => {
+  world.baseUrl = page.origin;
+  world.contextRoutes.push(async (context: BrowserContext) => {
     await context.route(
       (url) => url.origin === page.origin,
       (route) => forward(route, hub),
@@ -99,6 +99,17 @@ Given("the browser reaches the hub at {string}", function (this: BrowserWorld, a
       () => {},
     );
   });
+}
+
+Given("the browser reaches the hub at {string}", function (this: BrowserWorld, address: string) {
+  reach(this, new URL(address));
+});
+
+// The hub's own address: a name its certificate carries, at the port its
+// built-in TLS listens on, which the system chose.
+Given("the browser reaches the hub at its own port under the name {string}", function (this: BrowserWorld, name: string) {
+  assert.ok(this.baseUrl, "no Given started a hub of the scenario's own");
+  reach(this, new URL(`https://${name}:${new URL(this.baseUrl).port}`));
 });
 
 // The panel is found by its role and the name its tab gives it
