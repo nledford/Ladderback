@@ -17,7 +17,7 @@ use super::Agent;
 use super::sync_replay::{WAKES, first};
 
 /// Whether the hub shows the first agent online, as its dashboard does.
-async fn online(agent: &mut Agent) -> bool {
+pub(super) async fn online(agent: &mut Agent) -> bool {
     let id = agent.pairing.first().agent_id;
     let machines = agent.pairing.hub().pairing.machines().await.unwrap();
     machines
@@ -135,13 +135,14 @@ async fn connects_again(agent: &mut Agent) {
     first(agent).running.as_ref().unwrap().settle().await;
 }
 
+/// The machine goes quiet: its link stays open on the hub's side until
+/// the hub times it out, as a sleeping or hung machine's does.
 #[when("the agent stops sending anything")]
 #[when("the agent's computer goes to sleep")]
 async fn stops_sending(agent: &mut Agent) {
-    let running = first(agent)
-        .running
-        .take()
-        .expect("the agent keeps syncing");
+    let side = first(agent);
+    side.connector.go_quiet();
+    let running = side.running.take().expect("the agent keeps syncing");
     drop(running);
 }
 

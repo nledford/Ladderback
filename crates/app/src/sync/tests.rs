@@ -433,3 +433,56 @@ async fn plans_that_dont_read_are_logged_once_a_streak() {
         "{logged:?}"
     );
 }
+
+/// A pulse that goes stale after it was fresh is said in the log once, and
+/// its return once; one stale from the start, before the scheduler's first
+/// pass, is said nothing of (decision 196).
+#[tokio::test]
+async fn a_pulse_going_stale_and_its_return_are_logged_once_each() {
+    let clock = a_clock();
+    let pulse = Arc::new(crate::pulse::Pulse::new(clock.clone()));
+    let sync = sync_reading(clock.clone(), None).with_pulse(Arc::clone(&pulse));
+    let mut holding = Holding::default();
+    crate::test_log::capture_the_log();
+
+    assert!(sync.stalled(&mut holding), "never passed yet");
+    pulse.passed();
+    assert!(!sync.stalled(&mut holding));
+    assert_eq!(
+        crate::test_log::logged_by("app::sync"),
+        [],
+        "stale before the first pass, then fresh: nothing to say"
+    );
+
+    clock.advance(SignedDuration::from_secs(331));
+    assert!(sync.stalled(&mut holding));
+    let warned = crate::test_log::logged_by("app::sync");
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert!(
+        warned
+            .first()
+            .is_some_and(|(level, line)| *level == log::Level::Warn
+                && line
+                    .starts_with("the scheduler hasn't passed for over 5 minutes and 30 seconds")),
+        "{warned:?}"
+    );
+
+    assert!(sync.stalled(&mut holding));
+    assert_eq!(
+        crate::test_log::logged_by("app::sync"),
+        [],
+        "staying stale says nothing more"
+    );
+
+    pulse.passed();
+    assert!(!sync.stalled(&mut holding));
+    assert_eq!(
+        crate::test_log::logged_by("app::sync"),
+        [(
+            log::Level::Info,
+            "the scheduler passes again: connecting to the hub".to_owned()
+        )]
+    );
+    assert!(!sync.stalled(&mut holding));
+    assert_eq!(crate::test_log::logged_by("app::sync"), []);
+}

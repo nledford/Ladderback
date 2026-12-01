@@ -44,6 +44,8 @@ mod offline_alerts;
 mod removed_new_id;
 #[path = "removing.rs"]
 mod removing;
+#[path = "scheduler_pulse.rs"]
+mod scheduler_pulse;
 #[path = "second_machine.rs"]
 mod second_machine;
 #[path = "staying_connected.rs"]
@@ -312,6 +314,8 @@ pub struct PairingWorld {
     /// The hub's notification rules for its offline alerts
     /// (`fleet/offline_alerts.feature`).
     alerts: Option<offline_alerts::Alerting>,
+    /// The first agent's scheduler pulse (`fleet/scheduler_pulse.feature`).
+    pulse: scheduler_pulse::PulseWorld,
     /// The hub the first agent paired with after its own
     /// (`fleet/leaving_a_hub.feature`).
     other_hub: Option<Hub>,

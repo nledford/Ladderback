@@ -4,6 +4,7 @@
 //! doesn't accept, or not the pinned one, is refused before anything is sent.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use api::sync::{AgentFrame, PATH};
 use app::contract;
@@ -80,22 +81,38 @@ impl Callback for AtSyncPath {
     }
 }
 
+/// The hub's side of one connection, as the daemon's `/sync/v1` route
+/// serves it: the connection goes live at the agent's first message after
+/// its handshake, and goes away when it ends.
 async fn converse<S>(stream: S, pairing: &HubPairing, exporter: Option<[u8; 32]>)
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    static CONNECTIONS: AtomicU64 = AtomicU64::new(1);
     let Ok(mut socket) = tokio_tungstenite::accept_hdr_async(stream, AtSyncPath).await else {
         return;
     };
+    let connection = CONNECTIONS.fetch_add(1, Ordering::SeqCst);
     let mut session = pairing.session(exporter).await.unwrap();
+    // The agent whose handshake ended, and whether its connection is live.
+    let mut syncing = None;
+    let mut live = false;
     while let Some(Ok(Message::Text(text))) = socket.next().await {
         let frame = AgentFrame::from_text(text.as_str()).unwrap();
-        match pairing.step(&mut session, &frame).await {
+        let step = pairing.step(&mut session, &frame).await;
+        if let Some(agent) = syncing
+            && !live
+        {
+            let _commands = pairing.went_live(agent, connection, Box::new(|| {})).await;
+            live = true;
+        }
+        syncing = syncing.or_else(|| session.syncing_agent());
+        match step {
             HubStep::Reply(answer) => socket.send(Message::text(answer.to_text())).await.unwrap(),
             HubStep::Wait => {}
             HubStep::Last(answer) => {
                 socket.send(Message::text(answer.to_text())).await.unwrap();
-                return;
+                break;
             }
             HubStep::Close(reason) => {
                 let frame = CloseFrame {
@@ -103,10 +120,13 @@ where
                     reason: reason.into(),
                 };
                 let _ = socket.close(Some(frame)).await;
-                return;
+                break;
             }
             HubStep::Fail(error) => panic!("the hub failed: {error:?}"),
         }
+    }
+    if let Some(agent) = syncing.filter(|_| live) {
+        pairing.went_away(agent, connection).await;
     }
 }
 

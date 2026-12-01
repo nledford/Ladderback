@@ -286,8 +286,9 @@ pub(super) async fn keeps_syncing(agent: &mut Agent) {
 /// its own that reads `at`.
 pub(super) fn start_syncing(agent: &mut Agent, at: Timestamp) {
     let machine = agent.pairing.first.take().expect("the first agent");
-    let side = first(agent);
     let clock = Arc::new(FakeClock::new(at));
+    let pulse = agent.pairing.pulse.starting(&clock);
+    let side = first(agent);
     let sync = SyncWithHub::new(
         machine.connecting(side.connector.clone()),
         side.outbox.clone(),
@@ -296,6 +297,12 @@ pub(super) fn start_syncing(agent: &mut Agent, at: Timestamp) {
         machine.hostname.clone(),
         machine.zone.clone(),
     );
+    // The scheduler's pulse gates the connection when the scenario has one
+    // (`fleet/scheduler_pulse.feature`).
+    let sync = match pulse {
+        Some(pulse) => sync.with_pulse(pulse),
+        None => sync,
+    };
     side.running = Some(Running {
         clock,
         task: tokio::spawn(async move { sync.run().await }),

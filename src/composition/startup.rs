@@ -192,6 +192,9 @@ pub(crate) struct Background {
     /// What tells the notification rules, for the hub's offline alerts
     /// (decision 168): none when no notification can be sent.
     notify: Option<Arc<Notify>>,
+    /// The scheduler's pulse, which the scheduler marks and a paired
+    /// machine's sync reads (§16, decision 196).
+    pulse: Arc<app::pulse::Pulse>,
 }
 
 /// What the release check asks (decision 107): its feed, and the version it
@@ -295,6 +298,12 @@ impl Background {
         )
     }
 
+    /// The scheduler's pulse (§16, decision 196): a paired machine's sync
+    /// holds no connection to its hub while it is stale.
+    pub(crate) fn pulse(&self) -> Arc<app::pulse::Pulse> {
+        Arc::clone(&self.pulse)
+    }
+
     /// The listings a paired machine's sync runs before each session, and
     /// what the daemon's listings showed of other agents' snapshots (§7.3,
     /// decision 156).
@@ -350,6 +359,7 @@ impl Background {
                 Arc::clone(&self.schedules),
                 Arc::clone(&events),
                 runs.as_ref(),
+                Arc::clone(&self.pulse),
             )
             .await;
             // Every backup queued before the start has its place again, or
@@ -370,6 +380,7 @@ impl Background {
                 ends: self.ends,
                 events,
                 changes: self.changes,
+                pulse: self.pulse,
             }
             .run()
             .await;
@@ -479,7 +490,8 @@ fn log_backup_copy(error: DailyCopyError) {
 /// configuration read once now. A configuration that can't be read builds
 /// no job, so each ends as failed with `daemon-stopped`, and the log says
 /// why (decision 73): left queued, it would show as queued with nothing to
-/// run it until the next start. Each that ends is announced on `events`.
+/// run it until the next start. Each that ends is announced on `events`,
+/// and each backup run again marks the scheduler's `pulse` (decision 196).
 pub(super) async fn resume_queued(
     queued: Vec<OperationRecord>,
     config: &dyn ConfigStore,
@@ -487,6 +499,7 @@ pub(super) async fn resume_queued(
     schedules: Arc<dyn ScheduleStore>,
     events: Arc<dyn EventBus>,
     runs: &dyn PlanRuns,
+    pulse: Arc<app::pulse::Pulse>,
 ) {
     let config = match config.load().await {
         Ok(config) => Some(config),
@@ -520,6 +533,7 @@ pub(super) async fn resume_queued(
     };
     RecoverOperations::new(store)
         .with_events(events)
+        .with_pulse(pulse)
         .resume(queued, config.as_ref(), &unlock_of, runs, SystemClock.now())
         .await;
 }
@@ -1063,6 +1077,7 @@ async fn state_over(
         listings_due,
         leases: held,
         notify,
+        pulse: Arc::new(app::pulse::Pulse::new(Arc::new(SystemClock))),
     };
     Ok((
         AppState {

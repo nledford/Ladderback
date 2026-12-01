@@ -12,6 +12,7 @@ use domain::{OperationId, PlanId, Timestamp};
 
 use crate::announce::{self, announce_end};
 use crate::ports::{EventBus, OperationRecord, OperationStore, Owing, Recovered, StoreError};
+use crate::pulse::Pulse;
 use crate::schedule::{PlanRuns, ScheduleReport};
 use crate::secrets::UnlockWait;
 
@@ -60,6 +61,7 @@ pub enum QueuedEnd {
 pub struct RecoverOperations {
     store: Arc<dyn OperationStore>,
     events: Option<Arc<dyn EventBus>>,
+    pulse: Option<Arc<Pulse>>,
 }
 
 impl RecoverOperations {
@@ -67,6 +69,7 @@ impl RecoverOperations {
         Self {
             store,
             events: None,
+            pulse: None,
         }
     }
 
@@ -75,6 +78,15 @@ impl RecoverOperations {
     #[must_use]
     pub fn with_events(mut self, events: Arc<dyn EventBus>) -> Self {
         self.events = Some(events);
+        self
+    }
+
+    /// Marks the scheduler's `pulse` after each backup it runs again, as
+    /// the scheduler does after each plan it starts, since each resolves
+    /// its plan's secrets (decision 196).
+    #[must_use]
+    pub fn with_pulse(mut self, pulse: Arc<Pulse>) -> Self {
+        self.pulse = Some(pulse);
         self
     }
 
@@ -158,6 +170,9 @@ impl RecoverOperations {
                                 .and_then(|plan| unlock_of.get(plan))
                                 .cloned();
                             runs.resume(operation, unlock).await;
+                            if let Some(pulse) = &self.pulse {
+                                pulse.passed();
+                            }
                             continue;
                         }
                         QueuedEnd::PlanRunsAgain
@@ -890,6 +905,44 @@ mod tests {
             "it isn't told as cut off: {:?}",
             bus.news()
         );
+    }
+
+    /// Each backup run again marks the scheduler's pulse, as each plan the
+    /// scheduler starts does (decision 196).
+    #[tokio::test]
+    async fn each_backup_run_again_marks_the_pulse() {
+        let store = Arc::new(InMemoryOperationStore::new());
+        let manual = home_backup(
+            &store,
+            OperationId::from_uuid(Uuid::from_u128(0x27b0)),
+            Trigger::Manual,
+            Some(nas_id()),
+        )
+        .await;
+        let pulse = Arc::new(crate::pulse::Pulse::new(Arc::new(
+            crate::fakes::FakeClock::new(at(0)),
+        )));
+        let runs = Recording::default();
+
+        RecoverOperations::new(store.clone())
+            .with_pulse(Arc::clone(&pulse))
+            .resume(
+                vec![OperationRecord::of(&manual, None)],
+                Some(&home_on_nas()),
+                &std::collections::BTreeMap::new(),
+                &runs,
+                at(10),
+            )
+            .await;
+
+        assert_eq!(
+            runs.resumed
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .len(),
+            1
+        );
+        assert!(!pulse.stale(), "the backup run again marked it");
     }
 
     #[tokio::test]

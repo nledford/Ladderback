@@ -4,6 +4,8 @@
 
 **Amended by [decision 183](183-a-backup-a-stop-cut-off-is-owed-once.md)** (2026-11-28, #1724): an owed run the queue doesn't run ends withdrawn (`superseded` when a queued backup of its plan runs in its place, `plan-removed`, `plan-moved`) or missed (`owed-run-missed`), never `daemon-stopped`.
 
+**Amended by [decision 196](196-a-machine-whose-scheduler-stops-passing-lets-go-of-its-hub.md)** (2026-12-01, #1720): the scheduler marks its pulse at each pass, before its wait, and a paired machine holds its hub connection only while the pulse is fresh.
+
 Decided:
 
 1. **Recovery leaves the queue alone.** `OperationStore::recover` ends the running rows and reads the queued ones, oldest first (by ID, a UUIDv7), in one transaction under the write lock, so a crash during it leaves the log as it was. A queued row this build can't read stays queued as it is, and the daemon's log names it by the store's code alone: the store's account of a row repeats what the row holds, which nobody has checked for a value (I4).

@@ -46,6 +46,7 @@ use crate::ports::{
     Clock, ConfigError, ConfigStore, EventBus, Network, NetworkLink, PendingRetry, PlannedRun,
     PlatformError, PowerSupply, Random, ScheduleStore, StoreError,
 };
+use crate::pulse::Pulse;
 use crate::queue::{MaintenanceQueue, Place, RunQueue};
 use crate::recovery::QueuedEnd;
 use crate::retry::{RunEnd, RunEnds, RunOutcome};
@@ -259,6 +260,9 @@ pub struct Scheduler {
     /// The configuration changes the daemon makes, each of which wakes the
     /// scheduler to read the configuration again.
     pub changes: ConfigChanges,
+    /// The pulse the loop marks at each pass, which the sync with a hub
+    /// reads (§16, decision 196).
+    pub pulse: Arc<Pulse>,
 }
 
 /// A scheduled plan, as the loop holds it.
@@ -339,6 +343,9 @@ impl Scheduler {
             self.start_retries(&mut plans.retries).await;
             self.start_due_maintenance(&mut plans.maintenance).await;
             let until = self.until_next(&plans.planned, &plans.retries);
+            // Each pass ends here, before its wait: what reads the pulse
+            // sees a loop that hung in any of its steps (decision 196).
+            self.pulse.passed();
             heard = self
                 .sleep(self.until_next_maintenance(&plans.maintenance, until))
                 .await;
@@ -653,6 +660,9 @@ impl Scheduler {
                 other => other,
             };
             held.next = self.keep(plan, following).await;
+            // After each plan, as a plan's start resolves its secrets: a long
+            // pass that keeps starting plans stays fresh (decision 196).
+            self.pulse.passed();
         }
         due
     }
@@ -954,6 +964,7 @@ mod tests {
         FakeClock, FakeNetwork, FakePower, InMemoryConfigStore, InMemoryScheduleStore, SeededRandom,
     };
     use crate::ports::{PendingRetry, PlatformError};
+    use crate::pulse::Pulse;
     use crate::queue::{MaintenanceQueue, Place, RunQueue};
     use crate::retry::{RunEnd, RunOutcome};
 
@@ -1033,8 +1044,9 @@ mod tests {
     }
 
     fn scheduler(now: &str, runs: Arc<Started>) -> Scheduler {
+        let clock = Arc::new(FakeClock::new(at(now)));
         Scheduler {
-            clock: Arc::new(FakeClock::new(at(now))),
+            clock: clock.clone(),
             random: Arc::new(SeededRandom::new(7)),
             schedules: Arc::new(InMemoryScheduleStore::new()),
             config: Arc::new(InMemoryConfigStore::new()),
@@ -1048,7 +1060,30 @@ mod tests {
             ends: crate::retry::run_ends().1,
             events: Arc::new(crate::fakes::InMemoryEventBus::new()),
             changes: super::config_changes().1,
+            pulse: Arc::new(Pulse::new(clock)),
         }
+    }
+
+    /// The loop marks its pulse at each pass, so it stays fresh while the
+    /// loop passes at least every [`WAKE_CHECK_EVERY`] (decision 196).
+    #[tokio::test]
+    async fn the_loop_marks_its_pulse_at_each_pass() {
+        let clock = Arc::new(FakeClock::new(at("2026-06-10T02:40:00Z")));
+        let scheduler = Scheduler {
+            clock: clock.clone(),
+            pulse: Arc::new(Pulse::new(clock.clone())),
+            ..scheduler("2026-06-10T02:40:00Z", Arc::new(Started::default()))
+        };
+        let pulse = Arc::clone(&scheduler.pulse);
+        assert!(pulse.stale(), "the loop hasn't passed yet");
+        let mut serving = std::pin::pin!(scheduler.run());
+        assert!(futures::poll!(serving.as_mut()).is_pending());
+        assert!(!pulse.stale(), "the first pass marks it");
+        for _ in 0..40 {
+            clock.advance(WAKE_CHECK_EVERY);
+            assert!(futures::poll!(serving.as_mut()).is_pending());
+        }
+        assert!(!pulse.stale(), "20 minutes on, each pass marked it");
     }
 
     /// The plan `home`, scheduled daily at 03:00, with its next run at `next`.
@@ -1157,6 +1192,90 @@ mod tests {
         assert_eq!(
             planned[&home()].next.as_ref().map(|next| next.at),
             Some(at("2026-06-10T03:15:00Z"))
+        );
+    }
+
+    /// Plans whose starts each take [`Marking::TAKES`] on the clock, as one
+    /// whose `command` secrets wait out a locked password manager does, and
+    /// whether the scheduler's pulse was stale as each began.
+    pub(crate) struct Marking {
+        pub(crate) clock: Arc<FakeClock>,
+        pub(crate) pulse: Arc<Pulse>,
+        stale: Mutex<Vec<bool>>,
+    }
+
+    impl Marking {
+        /// 4 minutes: three such starts outlast the pulse's grace.
+        pub(crate) const TAKES: SignedDuration = SignedDuration::from_mins(4);
+
+        /// On `clock`, with a pulse that just passed.
+        pub(crate) fn new(clock: Arc<FakeClock>) -> Self {
+            let pulse = Arc::new(Pulse::new(clock.clone()));
+            pulse.passed();
+            Self {
+                clock,
+                pulse,
+                stale: Mutex::new(Vec::new()),
+            }
+        }
+
+        /// Whether the pulse was stale as each start began, in order.
+        pub(crate) fn stale(&self) -> Vec<bool> {
+            self.stale
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        }
+
+        fn slow(&self) {
+            self.stale
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(self.pulse.stale());
+            self.clock.advance(Self::TAKES);
+        }
+    }
+
+    #[async_trait]
+    impl PlanRuns for Marking {
+        async fn start(&self, _: &PlanId, _: Trigger, _: Place, _: Option<UnlockWait>) {
+            self.slow();
+        }
+
+        async fn resume(&self, _: Operation, _: Option<UnlockWait>) {
+            self.slow();
+        }
+
+        async fn start_scheduled_maintenance(&self, _: crate::maintenance::DueMaintenance) {
+            self.slow();
+        }
+
+        fn report(&self, _: ScheduleReport) {}
+    }
+
+    /// A pass whose plans each take minutes to start marks the pulse after
+    /// each, so it never goes stale while the pass keeps starting plans
+    /// (decision 196).
+    #[tokio::test]
+    async fn a_pass_of_several_slow_plans_keeps_its_pulse_fresh() {
+        let clock = Arc::new(FakeClock::new(at("2026-06-10T03:00:00Z")));
+        let marking = Arc::new(Marking::new(clock.clone()));
+        let mut scheduler = scheduler("2026-06-10T03:00:00Z", Arc::new(Started::default()));
+        scheduler.clock = clock;
+        scheduler.pulse = Arc::clone(&marking.pulse);
+        scheduler.runs = marking.clone();
+        let held = home_planned_for("2026-06-10T03:00:00Z")
+            .remove(&home())
+            .unwrap();
+        let mut planned: BTreeMap<PlanId, Planned> = ["home", "photos", "work"]
+            .into_iter()
+            .map(|plan| (PlanId::parse(plan).unwrap(), held.clone()))
+            .collect();
+        scheduler.start_due(&mut planned).await;
+        assert_eq!(marking.stale(), vec![false, false, false]);
+        assert!(
+            !marking.pulse.stale(),
+            "12 minutes on, the last plan marked it"
         );
     }
 

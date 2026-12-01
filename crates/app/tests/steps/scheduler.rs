@@ -678,6 +678,7 @@ impl SchedulerWorld {
                 events: self.events.clone(),
                 // The scenarios' changes are read at the next wake check.
                 changes: app::schedule::config_changes().1,
+                pulse: Arc::new(app::pulse::Pulse::new(self.clock.clone())),
             };
             async move { scheduler.run().await }.boxed()
         });

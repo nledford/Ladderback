@@ -389,9 +389,10 @@ impl contract::hub_connector::HubConnectorHarness for Loopback {
 }
 
 impl Loopback {
+    /// On loopback, where a plain `http://` address is allowed.
     fn route(&self) -> domain::fleet::HubRoute {
         domain::fleet::HubRoute {
-            host: "hub.example".to_owned(),
+            host: "127.0.0.1".to_owned(),
             port: 9443,
             session: self.0,
         }

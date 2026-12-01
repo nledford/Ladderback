@@ -33,6 +33,7 @@ use crate::pairing::{AgentChannel, ChannelError, ConnectFailure, ConnectToHub, C
 use crate::ports::{
     Appended, Clock, ConfigError, ConfigStore, DriveFlush, OperationStore, Outbox, StoreError,
 };
+use crate::pulse::Pulse;
 use crate::running::RunningBackups;
 
 mod live;
@@ -161,6 +162,9 @@ pub enum SyncFailure {
     /// machine asks for, couldn't be read: the leases it holds are kept
     /// as they were.
     Config(Box<ConfigError>),
+    /// The scheduler's pulse went stale: the machine lets go of its
+    /// connection until its scheduler passes again (§16, decision 196).
+    Stalled,
 }
 
 /// The agent's side of the sync: one connection at a time with the hub it
@@ -187,6 +191,9 @@ pub struct SyncWithHub {
     running: Option<Arc<RunningBackups>>,
     /// What answers the hub's commands, when the machine takes them.
     commands: Option<Arc<AnswerHubCommands>>,
+    /// The scheduler's pulse, when the daemon runs a scheduler: no
+    /// connection is held while it is stale (§16, decision 196).
+    pulse: Option<Arc<Pulse>>,
 }
 
 /// What a session needs to ask for the machine's leases: the repositories
@@ -241,6 +248,7 @@ impl SyncWithHub {
             listings: None,
             running: None,
             commands: None,
+            pulse: None,
         }
     }
 
@@ -312,6 +320,17 @@ impl SyncWithHub {
     #[must_use]
     pub fn with_commands(mut self, answer: Arc<AnswerHubCommands>) -> Self {
         self.commands = Some(answer);
+        self
+    }
+
+    /// This sync holding no connection to its hub while `pulse`, the
+    /// scheduler's, is stale: it connects only once the scheduler passed,
+    /// and lets go of its connection when the scheduler stops passing, so
+    /// the hub shows the machine offline and alerts it (§7.2; §16,
+    /// decisions 168 and 196).
+    #[must_use]
+    pub fn with_pulse(mut self, pulse: Arc<Pulse>) -> Self {
+        self.pulse = Some(pulse);
         self
     }
 
@@ -692,18 +711,31 @@ impl SyncWithHub {
     /// pairing is fresh, after [`PENDING_EVERY`], so a person's approval
     /// reaches it at once (#1665). It never touches the agent's operations,
     /// so an agent that can't reach its hub backs up on schedule all the
-    /// same.
+    /// same. Given the scheduler's pulse, it holds no connection while the
+    /// pulse is stale, looking again every [`POLL`], and lets go of the one
+    /// it holds once the pulse goes stale, so the hub shows the machine
+    /// offline (decision 196).
     pub async fn run(&self) {
         let mut wait = None;
         // Each streak of failures is logged once, at its first.
         let mut failing = false;
         let mut holding = Holding::default();
         loop {
+            if self.stalled(&mut holding) {
+                self.clock.sleep(POLL).await;
+                continue;
+            }
             let mut fresh = false;
             let failure = match self.open().await {
                 Ok((connected, Some(channel))) => {
                     let ended = self.hold(&connected, channel, &mut holding).await;
-                    if std::mem::take(&mut holding.answered) {
+                    let answered = std::mem::take(&mut holding.answered);
+                    if matches!(ended, SyncFailure::Stalled) {
+                        // Let go of on purpose, and said in the log as the
+                        // pulse went stale: no drop to say again.
+                        wait = None;
+                        None
+                    } else if answered {
                         // A connection that held ending is no failure: the
                         // agent connects again after the first backoff.
                         log::info!("the connection to the hub ended; connecting again: {ended:?}");
@@ -746,6 +778,9 @@ impl SyncWithHub {
         // Each connection asks for the leases at its first look.
         let mut leased_at = None;
         loop {
+            if self.stalled(holding) {
+                return SyncFailure::Stalled;
+            }
             if let Err(failure) = self
                 .tell_due(
                     connected,
@@ -819,8 +854,13 @@ impl SyncWithHub {
             leased_at.is_none_or(|at| started.duration_since(at).abs() >= GRANTS_EVERY);
         if leases_due && let Some(leasing) = &self.leases {
             if let Some(listings) = &self.listings {
-                self.beating_while(channel, beat_at, listings.list())
+                self.beating_while(channel, beat_at, holding, listings.list())
                     .await?;
+            }
+            // A scheduler that stalled while the machine listed renews no
+            // lease (decision 196, I1).
+            if self.stalled(holding) {
+                return Err(SyncFailure::Stalled);
             }
             match self.exchange_leases(leasing, connected, channel).await {
                 Ok(()) => {
@@ -845,11 +885,14 @@ impl SyncWithHub {
 
     /// `work`, while a heartbeat goes out on `channel` whenever one is due
     /// at `beat_at`, so the hub keeps a connection that waits on it, and
-    /// each command the hub sends meanwhile is answered.
+    /// each command the hub sends meanwhile is answered. A scheduler's
+    /// pulse gone stale by a heartbeat's turn ends it with
+    /// [`SyncFailure::Stalled`] instead (decision 196).
     async fn beating_while<T>(
         &self,
         channel: &mut AgentChannel,
         beat_at: &mut SignedDuration,
+        holding: &mut Holding,
         work: impl Future<Output = T>,
     ) -> Result<T, SyncFailure> {
         let mut work = std::pin::pin!(work);
@@ -865,6 +908,7 @@ impl SyncWithHub {
                 }
             };
             match woke {
+                None if self.stalled(holding) => return Err(SyncFailure::Stalled),
                 None => self.beat(channel, beat_at).await?,
                 Some(heard) => self.reply(channel, heard).await?,
             }
@@ -933,6 +977,27 @@ impl SyncWithHub {
         *beat_at = self.clock.monotonic().saturating_add(HEARTBEAT_EVERY);
         Ok(())
     }
+
+    /// Whether the scheduler's pulse is stale, so no connection is held;
+    /// never without a pulse. A pulse that goes stale after it was fresh
+    /// is said in the log, and its return; one stale from the start, as
+    /// before the scheduler's first pass, isn't.
+    fn stalled(&self, holding: &mut Holding) -> bool {
+        let stalled = self.pulse.as_ref().is_some_and(|pulse| pulse.stale());
+        let was = holding.stalled.replace(stalled);
+        if stalled && was == Some(false) {
+            log::warn!(
+                "the scheduler hasn't passed for over 5 minutes and 30 seconds: the connection \
+                 to the hub is let go of until it passes again, so the hub shows this machine \
+                 offline"
+            );
+            holding.warned = true;
+        } else if !stalled && holding.warned {
+            log::info!("the scheduler passes again: connecting to the hub");
+            holding.warned = false;
+        }
+        stalled
+    }
 }
 
 /// What the sync loop keeps from one connection to the next.
@@ -946,6 +1011,11 @@ struct Holding {
     unconfigured: bool,
     /// Whether the hub answered a heartbeat on the connection held now.
     answered: bool,
+    /// Whether the scheduler's pulse was stale at the last look; none
+    /// before the first.
+    stalled: Option<bool>,
+    /// Whether a stale pulse was said in the log, so its return is too.
+    warned: bool,
 }
 
 /// How long to wait after a failed session that followed a wait of

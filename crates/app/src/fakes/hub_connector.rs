@@ -61,6 +61,9 @@ struct Tap {
     /// Whether the hub's commands reach the agent ahead of the hub's next
     /// answer on a live link.
     commands_ahead: AtomicBool,
+    /// Whether the links the machine lets go of stay open on the hub's
+    /// side, as a machine that went to sleep or hung leaves them.
+    quiet: AtomicBool,
 }
 
 impl Tap {
@@ -108,14 +111,20 @@ struct Held {
 }
 
 impl Held {
+    /// Closes the link from the hub's side, once: the machine it synced
+    /// for, when this closed it and it had gone live.
+    fn close(&self) -> Option<AgentId> {
+        let live = *self.live.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.closed.swap(true, Ordering::SeqCst) {
+            return None;
+        }
+        live
+    }
+
     /// Closes the link from the hub's side and tells the hub it went away,
     /// once.
     async fn ended(&self, hub: &HubPairing) {
-        let live = *self.live.lock().unwrap_or_else(PoisonError::into_inner);
-        if self.closed.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        if let Some(agent) = live {
+        if let Some(agent) = self.close() {
             hub.went_away(agent, self.connection).await;
         }
     }
@@ -247,6 +256,14 @@ impl LoopbackHubConnector {
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(clock);
         self
+    }
+
+    /// From now on, a link the machine lets go of stays open on the hub's
+    /// side until the hub closes it, as one left by a machine that went to
+    /// sleep or hung, whose connection the hub hears no more from and
+    /// times out ([`Self::close_silent`]).
+    pub fn go_quiet(&self) {
+        self.tap.quiet.store(true, Ordering::SeqCst);
     }
 
     /// The hub dropping every open link, as a network that went away or a
@@ -382,6 +399,34 @@ impl LoopLink {
                 .to_text()
             }
             answer => answer.to_text(),
+        }
+    }
+}
+
+/// The machine letting go of the link, as it does once it stops syncing:
+/// the hub's transport sees it close and tells the hub, as it does of a
+/// link it closed itself, unless the machine went quiet
+/// ([`LoopbackHubConnector::go_quiet`]). The hub hears it before the drop
+/// returns.
+///
+/// The `block_on` can't deadlock with the in-memory fakes. It blocks the
+/// dropping thread, and on a current-thread runtime every other task with
+/// it, so it would hang only if `went_away` waited on one of them: on the
+/// hub's `telling` lock while another task held it across a suspension,
+/// or on a future another task wakes. Neither happens. Everything that
+/// takes `telling` (`went_live`, `went_away`, a removal, the offline
+/// alerts) awaits only the registry and the event bus while holding it,
+/// which in the tests that build this fake are in-memory ones whose
+/// futures finish on their first poll; so no task ever suspends holding
+/// the lock, and `went_away` itself finishes in one poll. A registry whose
+/// writes wait on I/O would break this.
+impl Drop for LoopLink {
+    fn drop(&mut self) {
+        if self.tap.quiet.load(Ordering::SeqCst) {
+            return;
+        }
+        if let Some(agent) = self.held.close() {
+            futures::executor::block_on(self.hub.went_away(agent, self.held.connection));
         }
     }
 }

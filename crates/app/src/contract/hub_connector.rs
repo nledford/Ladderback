@@ -11,12 +11,15 @@ use api::sync::{AgentFrame, HubFrame};
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use domain::Timestamp;
-use domain::fleet::{HubRoute, RouteSession};
+use domain::fleet::{Hostname, HubAddress, HubRoute, RouteSession, TokenTls};
+use domain::{AgentId, Timestamp, Uuid};
 
-use crate::fakes::{FakeClock, FakeSigning, InMemoryAgentRegistry, InMemoryIdentity, SeededRandom};
-use crate::pairing::{HubPairing, PROTOCOL_ERROR};
-use crate::ports::{HubConnector, HubLink, LinkError};
+use crate::fakes::{
+    FakeClock, FakeSigning, InMemoryAgentRegistry, InMemoryIdentity, InMemoryLeaseCache,
+    InMemoryReportInbox, SeededRandom,
+};
+use crate::pairing::{AgentPairing, ConnectToHub, HubPairing, PROTOCOL_ERROR, PairWithHub};
+use crate::ports::{AgentRegistry as _, HubConnector, HubLink, LinkError};
 
 #[async_trait]
 pub trait HubConnectorHarness: Sync {
@@ -35,6 +38,7 @@ pub async fn run(harness: &dyn HubConnectorHarness) {
     a_listen_given_up_loses_no_frame(harness).await;
     only_a_pinned_route_has_an_exporter(harness).await;
     a_route_nothing_answers_on_is_unreachable(harness).await;
+    a_link_the_agent_drops_ends_its_session_on_the_hub(harness).await;
 }
 
 fn pairing() -> Arc<HubPairing> {
@@ -176,5 +180,128 @@ async fn a_listen_given_up_loses_no_frame(harness: &dyn HubConnectorHarness) {
     assert!(
         matches!(heard, Ok(HubFrame::Challenge { .. })),
         "the listen hears the Challenge: {heard:?}"
+    );
+}
+
+/// The address and TLS a pairing token gives for `route`.
+fn token_route(route: &HubRoute) -> Option<(HubAddress, TokenTls)> {
+    let (scheme, tls) = match route.session {
+        RouteSession::Plain => ("http", TokenTls::Ca),
+        RouteSession::Ca => ("https", TokenTls::Ca),
+        RouteSession::Pinned(fingerprint) => ("https", TokenTls::Pinned(fingerprint)),
+    };
+    let address = HubAddress::parse(&format!("{scheme}://{}:{}", route.host, route.port));
+    assert!(address.is_ok(), "the route makes no address: {address:?}");
+    Some((address.ok()?, tls))
+}
+
+/// A link the agent drops ends its session on the hub: the hub's transport
+/// sees it close, and the machine is offline at once rather than once the
+/// hub's idle bound passes, as when the agent's sync lets go of its
+/// connection for a scheduler that stopped (§16, decision 196).
+async fn a_link_the_agent_drops_ends_its_session_on_the_hub(harness: &dyn HubConnectorHarness) {
+    let clock = Arc::new(FakeClock::new(
+        Timestamp::from_second(1_800_000_000).unwrap_or(Timestamp::UNIX_EPOCH),
+    ));
+    let registry = Arc::new(InMemoryAgentRegistry::new());
+    // A hub syncs only with an inbox for the reports it takes.
+    let pairing = Arc::new(
+        HubPairing::new(
+            registry.clone(),
+            Arc::new(InMemoryIdentity::default()),
+            Arc::new(FakeSigning),
+            Arc::new(SeededRandom::new(7)),
+            clock.clone(),
+            "0.0.0-test".to_owned(),
+        )
+        .with_inbox(Arc::new(InMemoryReportInbox::default())),
+    );
+    let (connector, route) = harness.hub(pairing.clone()).await;
+    let Some((address, tls)) = token_route(&route) else {
+        return;
+    };
+    let agent = AgentId::from_uuid(Uuid::from_u128(1));
+    let Ok(hostname) = Hostname::parse("laptop-1") else {
+        return;
+    };
+    let token = match pairing.keys().await {
+        Ok(keys) => pairing.make_token(&keys, address, tls, None).await,
+        Err(error) => Err(error),
+    };
+    assert!(token.is_ok(), "no token: {token:?}");
+    let Ok(token) = token else {
+        return;
+    };
+    let identity = Arc::new(InMemoryIdentity::default());
+    let paired = PairWithHub::new(
+        AgentPairing::new(
+            identity.clone(),
+            Arc::new(FakeSigning),
+            Arc::new(SeededRandom::new(9_001)),
+            Arc::new(InMemoryLeaseCache::default()),
+            clock.clone(),
+        ),
+        connector.clone(),
+    )
+    .pair(token, agent, hostname.clone(), None)
+    .await;
+    assert!(paired.is_ok(), "not paired: {paired:?}");
+    let waiting = registry.agent(agent).await;
+    let approved = match &waiting {
+        Ok(Some(waiting)) => pairing
+            .approve(waiting)
+            .await
+            .is_ok_and(|done| done.is_ok()),
+        _ => false,
+    };
+    assert!(approved, "not approved: {waiting:?}");
+    let connected = ConnectToHub::new(
+        identity,
+        Arc::new(FakeSigning),
+        Arc::new(SeededRandom::new(77)),
+        clock,
+        connector,
+        "0.0.0-test".to_owned(),
+        None,
+    )
+    .connect_channel(agent, hostname, None, None)
+    .await;
+    assert!(
+        connected.is_ok(),
+        "not connected: {:?}",
+        connected.as_ref().err()
+    );
+    let Ok((_, mut channel)) = connected else {
+        return;
+    };
+    // The first message after the `Welcome` makes the connection live.
+    let sent = channel.send_heartbeat(None).await;
+    assert!(sent.is_ok(), "{sent:?}");
+    let acknowledged = channel.receive_heartbeat_ack().await;
+    assert!(acknowledged.is_ok(), "{acknowledged:?}");
+    assert!(pairing.is_online(agent), "the connection went live");
+
+    drop(channel);
+    // The hub's transport hears the close on a task of its own, which runs
+    // while this one yields to its runtime. The core has no timer of its
+    // own, so the wait is bounded by yields: far more than the close needs.
+    for _ in 0..1_000_000 {
+        if !pairing.is_online(agent) {
+            break;
+        }
+        let mut yielded = false;
+        futures::future::poll_fn(|context| {
+            if yielded {
+                return std::task::Poll::Ready(());
+            }
+            yielded = true;
+            context.waker().wake_by_ref();
+            std::task::Poll::Pending
+        })
+        .await;
+    }
+    assert!(
+        !pairing.is_online(agent),
+        "the hub still holds the dropped link"
     );
 }
