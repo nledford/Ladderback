@@ -289,6 +289,34 @@ Feature: A scheduled prune waits for backups, and is skipped when its next one c
     And a person cancels the scheduled prune waiting for its turn
     Then the scheduled prune of the repository "nas" ended as canceled, with no skip
 
+  Scenario: A person's cancel that lands as a scheduled prune reads the configuration at its turn ends it canceled, with no skip
+    Given the repository "nas" is maintained here, pruned on its schedule
+    And another repository's maintenance run is going, so a run of "nas" waits for its turn
+    When the scheduled prune of the repository "nas" comes due, its next one due in 1 day
+    And 10 minutes pass on this machine's clock
+    Then the scheduled prune of the repository "nas" waits for its turn, queued in the operation log
+    When this machine starts backing up to the repository "nas"
+    And the configuration stops answering once it is read
+    And the other repository's maintenance run ends
+    Then the scheduled prune of the repository "nas" is held reading the configuration at its turn
+    When a person cancels the scheduled prune waiting for its turn
+    And the configuration answers again
+    Then the scheduled prune of the repository "nas" ended as canceled, with no skip
+
+  Scenario: A person's cancel that lands as a prune whose schedule is removed reads the configuration at its turn ends it canceled
+    Given the repository "nas" is maintained here, pruned on its schedule
+    And another repository's maintenance run is going, so a run of "nas" waits for its turn
+    When the scheduled prune of the repository "nas" comes due, its next one due in 1 day
+    And 10 minutes pass on this machine's clock
+    Then the scheduled prune of the repository "nas" waits for its turn, queued in the operation log
+    When the prune schedule of the repository "nas" is removed while its run waits
+    And the configuration stops answering once it is read
+    And the other repository's maintenance run ends
+    Then the scheduled prune of the repository "nas" is held reading the configuration at its turn
+    When a person cancels the scheduled prune waiting for its turn
+    And the configuration answers again
+    Then the scheduled prune of the repository "nas" ended as canceled, with no skip
+
   Scenario: A hold the hub takes while a scheduled prune waits for its turn skips it at its turn, not as a failure
     Given the repository "nas" is maintained here, pruned on its schedule
     And this machine is paired with a hub and holds the lease on the repository "nas"

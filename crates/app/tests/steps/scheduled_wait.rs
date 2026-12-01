@@ -459,23 +459,34 @@ impl Engine for Immediate {
 const IN_TIME: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// A store the scenario can stall: once it is `stalling`, each call it
-/// holds does its work, then never answers, as a call the daemon's stop
-/// cuts off. `stuck` counts the calls it holds.
+/// holds does its work, then doesn't answer until the scenario lets it
+/// ([`Self::resume`]), or never, as a call the daemon's stop cuts off.
+/// `stuck` counts the calls it holds.
 #[derive(Default)]
 struct Stall {
     stalling: AtomicBool,
     stuck: AtomicUsize,
+    resumed: tokio::sync::Notify,
 }
 
 impl Stall {
-    /// `done`, the answer of a call that did its work, unless the store
-    /// stalls: then never.
+    /// `done`, the answer of a call that did its work, once the store
+    /// answers.
     async fn answer<T>(&self, done: T) -> T {
         if self.stalling.load(Ordering::SeqCst) {
+            // Made before the call counts as stuck, so a resume the count
+            // let through wakes it.
+            let resumed = self.resumed.notified();
             self.stuck.fetch_add(1, Ordering::SeqCst);
-            std::future::pending::<()>().await;
+            resumed.await;
         }
         done
+    }
+
+    /// Answers the calls it holds, and every call from now on.
+    fn resume(&self) {
+        self.stalling.store(false, Ordering::SeqCst);
+        self.resumed.notify_waiters();
     }
 
     /// Lets the run go on until a call is stuck in this store, or fails
@@ -1155,6 +1166,20 @@ async fn held_reading_config(agent: &mut Agent, kind: String, name: String) {
     let world = &agent.scheduled_wait;
     assert_eq!(world.kind(), kind_named(&kind));
     world.config_stall.until_stuck().await;
+}
+
+/// The configuration answers the read it held, and the run goes on to its
+/// end, on another of the runtime's threads.
+#[when("the configuration answers again")]
+async fn config_answers(agent: &mut Agent) {
+    let world = &mut agent.scheduled_wait;
+    world.config_stall.resume();
+    let run = world.run.take().expect("the run came due");
+    let outcome = tokio::time::timeout(IN_TIME, run)
+        .await
+        .expect("the run ends in time")
+        .expect("the run's task ends");
+    world.outcome = Some(outcome);
 }
 
 /// The daemon's orderly stop: the run's task is dropped where it stands, as
