@@ -278,11 +278,19 @@ a {
 }
 
 /* The bar's pages' links (`Link`, standing alone), then the group's
-   disclosure menu (`DisclosureMenu`). `Link` draws the current page bold
-   with a bar at its start, which is more than its color (§4.5, A2); here
-   the bar takes 3px of the link's inline padding, so its words stay where
-   they were. The navigation stands at the bar's line's end, and on a line
-   of its own, at that line's end too. */
+   disclosure menu (`DisclosureMenu`). The current page is heavier with a
+   bar at its start, which is more than its color (§4.5, A2); here the bar
+   takes 3px of the link's inline padding, so its words stay where they
+   were. The navigation stands at the bar's line's end, and on a line of
+   its own, at that line's end too.
+
+   The weight is a stroke of the words' own color round their letters, not
+   bold (decision 198, #1896): bold letters are wider, up to 13 % in DejaVu
+   Sans, so the line, aligned to its end, moved every link before the
+   current one from page to page, and reserving each link's bold width
+   would cost a hub's line the room it fits in. The stroke takes no room.
+   It overrides `Link`'s `font-bold`, a utility this unlayered rule
+   outranks. */
 .navigation-bar-nav {
   margin-inline-start: auto;
   min-inline-size: 0;
@@ -305,13 +313,16 @@ a {
 
 .navigation-bar-nav a[aria-current="page"] {
   padding-inline-start: calc(0.25rem - 3px);
+  font-weight: inherit;
+  -webkit-text-stroke: 0.04em currentColor;
 }
 
-/* The disclosure menu's button marks the current page's group bold, as a
-   current link is: the base rule gives every button the font of the text
-   around it (`font: inherit`), which outranks a utility. */
+/* The disclosure menu's button marks the current page's group as a current
+   link of the bar is, heavier by a stroke that takes no room, so the line
+   before it doesn't move (#1896): the base rule gives every button the font
+   of the text around it (`font: inherit`), which outranks a utility. */
 .disclosure-menu-button[aria-current="true"] {
-  font-weight: 700;
+  -webkit-text-stroke: 0.04em currentColor;
 }
 
 /* From 58rem up the group's panel stands over the page under its button,

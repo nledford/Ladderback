@@ -44,8 +44,13 @@ Then("the page still carries its mark", async function (this: BrowserWorld) {
 Then("the link {string} is the current page, drawn bold", async function (this: BrowserWorld, name: string) {
   const link = linkNamed(this.page, name);
   await expect(link).toHaveAttribute("aria-current", "page");
-  const weight = await link.evaluate((el) => Number(getComputedStyle(el).fontWeight));
-  assert.ok(weight >= 700, `the link "${name}" is drawn at weight ${weight}, not bold`);
+  const drawn = await link.evaluate((el) => {
+    const style = getComputedStyle(el);
+    return { weight: Number(style.fontWeight), stroke: Number.parseFloat(style.webkitTextStrokeWidth) || 0 };
+  });
+  // Bold, or in the header's bar a stroke round its letters that takes no
+  // room (decision 198): heavier either way.
+  assert.ok(drawn.weight >= 700 || drawn.stroke >= 0.5, `the link "${name}" is drawn at weight ${drawn.weight}, not bold`);
 });
 
 Then(
