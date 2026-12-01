@@ -50,9 +50,9 @@ pub struct NavigationPage {
 ///   shows and hides: `aria-expanded` says whether it shows, `aria-controls`
 ///   names it. Shown, the panel stands over the page under the brand's line,
 ///   so opening and closing it moves nothing on the page. Its rows stand in
-///   as many columns of 10em as its width holds, each at least 2.75rem
-///   tall; the group's button isn't drawn there and its rows are rows of
-///   the panel.
+///   one column, read in the order Tab reaches them, each at least 2.75rem
+///   tall, a hairline before the group's; the group's button isn't drawn
+///   there and its rows are rows of the panel.
 /// - **The panel closes** on Escape, which returns focus to the hamburger
 ///   (only while it is drawn); on a link chosen, the current page's link
 ///   returning focus to the hamburger since it changes no route; on focus

@@ -346,17 +346,18 @@ a {
    the pages', always shown: no menu in a menu (decision 152).
 
    The panel is a bordered box in the page's own color, the width of the
-   bar, its corners the small radius. Its rows stand in as many columns as
-   its width holds at 10em each (two at 390 px with the browser's own text
-   size, one at 320 px with 200 % text), the group's rows starting a row of
-   their own, each at least 2.75rem tall, a finger's target, with 1rem of
-   inline padding. A row tints to Ledger Gray under the pointer; the current
-   page is told by its weight and a 3px bar at its inline start in the
-   text's own color, a border so it stays under forced colors (which draw it
-   in the system's text color), and is the only row with one, so the rows'
-   words stay aligned. The group's last rows end the panel under a hairline,
-   as tall as the links. The focus ring is drawn inside a row, where the
-   panel's clipping can't cut it.
+   bar, its corners the small radius. Its rows stand in one column, so the
+   eye reads down them in the order Tab reaches them, at any width the panel
+   has (#1895), each at least 2.75rem tall, a finger's target, with 1rem of
+   inline padding: the nine rows of a hub's panel, signed in, take 396 px
+   under a 390 × 844 screen's brand line. A hairline sets the group's rows apart
+   from the pages', signed in or not. A row tints to Ledger Gray under the
+   pointer; the current page is told by its weight and a 3px bar at its
+   inline start in the text's own color, a border so it stays under forced
+   colors (which draw it in the system's text color), and is the only row
+   with one, so the rows' words stay aligned. The group's last rows end the
+   panel under a hairline, as tall as the links. The focus ring is drawn
+   inside a row, where the panel's clipping can't cut it.
 
    The rules stay here rather than as Tailwind utilities: the navigation's
    and the header's base rules live outside Tailwind's layers (#931), where
@@ -405,13 +406,11 @@ a {
   }
 
   .navigation-bar-nav ul {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 10em), 1fr));
-    gap: 0;
+    display: block;
   }
 
   .navigation-bar-group {
-    grid-column: 1 / -1;
+    border-block-start: 1px solid var(--field-edge);
   }
 
   .navigation-bar-nav .disclosure-menu-button {
