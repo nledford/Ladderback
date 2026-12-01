@@ -126,7 +126,7 @@ The maintenance owner's config also holds the repo's maintenance settings. For a
 ```toml
 [repositories.nas.check]         # decision 184; checked first, so a damaged repository is found before a prune repacks it
 schedule = { cron = "0 3 * * 0" }
-read-data-subset = "5%"          # optional: "all", "x%" or "n/m"; without it, the structure only
+read-data-subset = "5%"          # optional: "all" or "x%" (a part "n/m" is refused here, #1771); without it, the structure only
 
 [repositories.nas.prune]         # decision 184; waits while backups to the repository run, and is skipped if its next one comes first
 schedule = { cron = "0 4 * * 0" }
