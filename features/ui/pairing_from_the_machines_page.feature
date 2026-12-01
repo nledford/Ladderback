@@ -69,3 +69,20 @@ Feature: Pairing a machine from its own page
     And the page offers no textbox "Pairing token"
     And the page offers no button "Read the token"
     And the page has no accessibility violations
+
+  Scenario: A token changed while it is read opens no review of the hub it named
+    Given a daemon with sign-in off
+    And a hub on another port that made a pairing token for its own address
+    And the daemon holds its answer to the page's first read of a pairing token
+    When I open the address "/settings#pair-with-a-hub"
+    And I skip to the content
+    And I press Tab until focus is on the textbox "Pairing token"
+    And I paste the hub's pairing token
+    And I press Tab until focus is on the button "Read the token"
+    And I press Enter
+    And I press Shift+Tab until focus is on the textbox "Pairing token"
+    And I type "changed"
+    And the daemon answers the read it held
+    Then the button "Read the token" can be pressed again
+    And the dialog "Pair with this hub?" stays closed
+    And the hub lists no machine

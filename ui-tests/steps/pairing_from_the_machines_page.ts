@@ -101,6 +101,38 @@ Given("the browser doesn't treat the page as a secure context", function (this: 
   });
 });
 
+/** The daemon's held answer to the page's first read of a token, per
+ *  scenario: the request once the page sent it, and what lets it go. */
+const heldReads = new WeakMap<BrowserWorld, { sent: Promise<void>; answer: () => void }>();
+
+// The page's first read of a pasted token waits for its answer until a step
+// lets the daemon give it, so the field can change while it is on its way.
+Given("the daemon holds its answer to the page's first read of a pairing token", function (this: BrowserWorld) {
+  const sent = Promise.withResolvers<void>();
+  const answered = Promise.withResolvers<void>();
+  heldReads.set(this, { sent: sent.promise, answer: answered.resolve });
+  let holding = false;
+  this.contextRoutes.push(async (context) => {
+    await context.route("**/api/v1/pairing/token", async (route) => {
+      if (route.request().method() !== "POST" || holding) {
+        await route.fallback();
+        return;
+      }
+      holding = true;
+      sent.resolve();
+      await answered.promise;
+      await route.fallback();
+    });
+  });
+});
+
+When("the daemon answers the read it held", async function (this: BrowserWorld) {
+  const held = heldReads.get(this);
+  assert.ok(held, "no Given held the daemon's answer");
+  await held.sent;
+  held.answer();
+});
+
 // A paste lands as one insertion, as the browser's own paste does.
 When("I paste the hub's pairing token", async function (this: BrowserWorld) {
   await this.page.keyboard.insertText(lastHub(this).token);
