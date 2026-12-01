@@ -233,11 +233,19 @@ impl ReadStatus {
         &self,
         config: &AgentConfig,
     ) -> Result<Vec<MaintainedRepository>, StatusError> {
-        let planned = self
-            .schedules
-            .planned_maintenance()
-            .await
-            .map_err(StatusError::Store)?;
+        // Planned runs the store can't read, such as one of a kind a newer
+        // version wrote, cost only when each repository is next due, not
+        // the summary: they are the scheduler's, which reports them too.
+        let planned = match self.schedules.planned_maintenance().await {
+            Ok(planned) => planned,
+            Err(error) => {
+                log::warn!(
+                    "the planned maintenance runs couldn't be read ({}); the status summary says of no repository when it is next due",
+                    error.code()
+                );
+                Vec::new()
+            }
+        };
         let mut maintained = Vec::new();
         for (alias, entry) in config.repositories() {
             if entry.maintenance != Maintenance::Local {
