@@ -116,9 +116,32 @@ async fn hub(State(state): State<AppState>, request: Request) -> Response {
 /// the hub's own only when the page came over its built-in TLS at its own
 /// address, the `Host` naming one of its certificate's names and the port
 /// it listens on; a certificate authority's otherwise, as through a proxy,
-/// whose address can't verify a pinned token (decision 120).
+/// whose address can't verify a pinned token (decision 120), and while the
+/// hub serves no certificate of its own.
 fn offered_first(sync: &crate::SyncHub, request: &Request) -> api::TokenCertificateDto {
-    todo!("{sync:?} {:?}", request.uri())
+    let scheme = if request.extensions().get::<crate::BuiltInTls>().is_some() {
+        HubScheme::Https
+    } else {
+        HubScheme::Http
+    };
+    // A request without a `Host` names its address in its request line, as
+    // the request checks read it.
+    let host = match request.headers().get(axum::http::header::HOST) {
+        Some(host) => host.to_str().ok(),
+        None => request
+            .uri()
+            .authority()
+            .map(|authority| authority.as_str()),
+    };
+    let own = sync
+        .own_address()
+        .zip(host)
+        .is_some_and(|(address, host)| address.matches(scheme, host));
+    if own {
+        api::TokenCertificateDto::Pinned
+    } else {
+        api::TokenCertificateDto::Ca
+    }
 }
 
 /// A pairing token for a [`api::MakePairingTokenDto`], answered 201 with a
