@@ -10,22 +10,19 @@ import { demoSection } from "../support/gallery.ts";
 import { namePattern } from "../support/keyboard.ts";
 import type { BrowserWorld } from "../support/world.ts";
 
-Then(
-  "the {string} demo shows these times, in order:",
-  async function (this: BrowserWorld, component: string, expected: DataTable) {
-    const rows = expected.hashes();
-    const items = demoSection(this.page, component).getByRole("listitem");
-    await expect(items).toHaveCount(rows.length);
-    for (const [place, row] of rows.entries()) {
-      const item = items.nth(place);
-      await expect(item).toHaveText(namePattern(row.reads ?? ""));
-      const time = item.getByRole("time");
-      if (row.instant) {
-        await expect(time).toHaveCount(1);
-        await expect(time).toHaveAttribute("datetime", row.instant);
-      } else {
-        await expect(time).toHaveCount(0);
-      }
+Then("the {string} demo shows these times, in order:", async function (this: BrowserWorld, component: string, expected: DataTable) {
+  const rows = expected.hashes();
+  const items = demoSection(this.page, component).getByRole("listitem");
+  await expect(items).toHaveCount(rows.length);
+  for (const [place, row] of rows.entries()) {
+    const item = items.nth(place);
+    await expect(item).toHaveText(namePattern(row.reads ?? ""));
+    const time = item.getByRole("time");
+    if (row.instant) {
+      await expect(time).toHaveCount(1);
+      await expect(time).toHaveAttribute("datetime", row.instant);
+    } else {
+      await expect(time).toHaveCount(0);
     }
-  },
-);
+  }
+});

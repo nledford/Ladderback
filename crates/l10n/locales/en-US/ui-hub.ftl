@@ -32,7 +32,7 @@ ui-dashboard-own-unanswered = The { -hub } didn't say which { -machine } it is, 
 ui-dashboard-backup-unanswered = The backup didn't start because the { -hub } couldn't be reached.
 
 # When the machine last connected to the hub.
-# $when (string): the time, as ui-instant or ui-dashboard-time-elsewhere writes it.
+# $when (string): the time: on the dashboard its age, as a ui-time-text-* message writes it ("2 days ago"); on a machine's page as ui-instant or ui-dashboard-time-elsewhere writes it.
 ui-dashboard-last-connected = Last connected { $when }.
 
 # Shown in place of ui-dashboard-last-connected while the hub holds the machine's connection.
@@ -342,29 +342,21 @@ ui-dashboard-resumed =
        *[other] Live updates are on again. { $count } { -machine(form: "other") } changed while they were paused.
     }
 
-# The sentence above the machines' cards, under the dashboard's heading: how many machines the page shows, and how many of them need attention, which the links after it name (decision 175).
+# The sentence above the machines' cards, under the dashboard's heading: how many of the machines the page shows need attention, which the links after it name (decision 175), in one pattern at every count (#1882).
 # $count (number): how many machines the page shows, this hub among them.
 # $attention (number): how many of them need attention.
 ui-dashboard-summary =
     { $attention ->
-        [0]
-            { $count ->
-                [one] One { -machine }, which needs no attention.
-               *[other] { $count } { -machine(form: "other") }, none of which needs attention.
-            }
-        [one]
-            { $count ->
-                [one] One { -machine }, which needs attention:
-               *[other] { $count } { -machine(form: "other") }. One needs attention:
-            }
-       *[other] { $count } { -machine(form: "other") }. { $attention } need attention:
+        [0] None of { $count } { -machine(form: "other") } needs attention.
+        [one] { $attention } of { $count } { -machine(form: "other") } needs attention:
+       *[other] { $attention } of { $count } { -machine(form: "other") } need attention:
     }
 
 # A link after ui-dashboard-summary to the page of a machine that is offline though a planned run of it fell due.
 # $hostname (string): the machine's name.
-# $when (string): when it last connected, as ui-instant or ui-dashboard-time-elsewhere writes it.
+# $when (string): when it last connected, as its age, which a ui-time-text-* message writes ("2 days ago").
 # $due (string): when the run was planned for, written the same way.
-ui-dashboard-attention-offline = { $hostname } last connected { $when } and is offline, past a run planned for { $due }.
+ui-dashboard-attention-offline = { $hostname } last connected { $when } and is offline, past a run that was due { $due }.
 
 # A link after ui-dashboard-summary to the page of a machine whose plan's last run failed.
 # $hostname (string): the machine's name.
@@ -374,7 +366,7 @@ ui-dashboard-attention-failed = The last run of { $plan } on { $hostname } faile
 # A link after ui-dashboard-summary to the page of a machine whose planned run fell due while nothing ran.
 # $hostname (string): the machine's name.
 # $plan (string): the plan's ID.
-# $due (string): when the run was planned for, as ui-instant or ui-dashboard-time-elsewhere writes it.
+# $due (string): when the run was planned for, as its age, which a ui-time-text-* message writes ("3 hours ago").
 ui-dashboard-attention-due = { $plan } on { $hostname } was due { $due } and hasn't run.
 
 # A link after ui-dashboard-summary to the page of a machine whose repository's scheduled runs of one kind were skipped three times or more in a row, as ui-machine-card-skipped says it.
@@ -404,9 +396,9 @@ ui-dashboard-attention-skipped = { $kind ->
 ui-machine-card-this-hub = This { -hub }
 
 # Why a card needs attention: its machine is offline though a planned run of it fell due.
-# $when (string): when it last connected, as ui-instant or ui-dashboard-time-elsewhere writes it.
+# $when (string): when it last connected, as its age, which a ui-time-text-* message writes ("2 days ago").
 # $due (string): when the run was planned for, written the same way.
-ui-machine-card-offline = It last connected { $when } and is offline, past a run planned for { $due }.
+ui-machine-card-offline = It last connected { $when } and is offline, past a run that was due { $due }.
 
 # Why a card needs attention: a plan's last run failed.
 # $plan (string): the plan's ID.
@@ -414,7 +406,7 @@ ui-machine-card-failed = The last run of { $plan } failed.
 
 # Why a card needs attention: a planned run fell due while nothing ran.
 # $plan (string): the plan's ID.
-# $due (string): when the run was planned for, as ui-instant or ui-dashboard-time-elsewhere writes it.
+# $due (string): when the run was planned for, as its age, which a ui-time-text-* message writes ("3 hours ago").
 ui-machine-card-due = { $plan } was due { $due } and hasn't run.
 
 # Why a card needs attention: a repository's scheduled runs of one kind were skipped three times or more in a row, with no run of that kind between them (decision 184, point 6). Three is the count that makes a repository need attention.
@@ -446,7 +438,7 @@ ui-machine-card-plans = Plans
 ui-machine-card-no-backup = None yet
 
 # A card's next run when the earliest of its plans' fell due and hasn't run.
-# $when (string): when it was due, as ui-instant or ui-dashboard-time-elsewhere writes it.
+# $when (string): when it was due, as its age, which a ui-time-text-* message writes ("3 hours ago").
 ui-machine-card-was-due = Was due { $when }
 
 # How many plans a card's machine has, those it left out of its report among them, when every plan it reported runs on a schedule.
@@ -461,7 +453,6 @@ ui-machine-card-plan-count-none-scheduled = { $count }, none scheduled
 # $count (number): how many plans.
 # $scheduled (number): how many of them run on a schedule, at least one and fewer than $count.
 ui-machine-card-plan-count-some-scheduled = { $count }, { $scheduled } scheduled
-
 
 # A card's plans before its machine reported them.
 ui-machine-card-plans-unreported = Not reported yet

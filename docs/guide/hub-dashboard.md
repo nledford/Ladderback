@@ -15,8 +15,10 @@ A card is headed by the machine's hostname, which leads to the machine's page, a
 - **Last good backup**: when its last successful backup ended, or **None yet** before any plan has backed up. While a plan waits to run or runs again, the card goes on showing the last backup that succeeded, once the machine runs 0.7.0 or later.
 - **Last run** and when, too, when the latest run failed or was canceled, so a failure never hides when the machine last backed up.
 - **Next run**, or **Was due** and when, once that run is past and hasn't happened.
-- How many **Plans** it has, those it left out of its report included.
+- How many **Plans** it has, those it left out of its report included, and how many of them run on a schedule when not all do: **2, 1 scheduled** or **2, none scheduled**.
 - **Version**: the version of Ladderback the machine runs, as it last told the hub, or **Not reported yet** until it connects after the hub is upgraded. A version older than the hub's has **Older than the hub.** after it, and a newer one **Newer than the hub.**: then the hub is the one to upgrade. The hub's own card shows the hub's version.
+
+Each time reads as how long ago or how soon it is, in whole minutes, hours or days, such as **2 days ago** or **in 40 minutes**, and moves on as time passes; **Pause live updates** holds it still too.
 
 The cards sit side by side as the window allows, down to one column on a narrow screen.
 

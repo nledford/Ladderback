@@ -455,13 +455,28 @@ pub(crate) struct PlanCount {
 /// What a card says of its plans (#1882): how many, and when not all of
 /// them run on a schedule, how many do: "2", "2, none scheduled", "2, 1
 /// scheduled".
-pub(crate) fn plan_count_words(plans: PlanCount) -> Words {
-    todo!("{plans:?}")
+pub(crate) fn plan_count_words(PlanCount { count, scheduled }: PlanCount) -> Words {
+    let counted = ("count", MsgArg::Count(count));
+    match scheduled {
+        _ if scheduled >= count => Words {
+            id: msg::UI_MACHINE_CARD_PLAN_COUNT,
+            args: vec![counted],
+        },
+        0 => Words {
+            id: msg::UI_MACHINE_CARD_PLAN_COUNT_NONE_SCHEDULED,
+            args: vec![counted],
+        },
+        _ => Words {
+            id: msg::UI_MACHINE_CARD_PLAN_COUNT_SOME_SCHEDULED,
+            args: vec![counted, ("scheduled", MsgArg::Count(scheduled))],
+        },
+    }
 }
 
-/// How many of `listed` run on a schedule.
+/// How many of `listed` run on a schedule: those with a next run.
 fn scheduled(listed: &[MachinePlanDto]) -> u64 {
-    todo!("{}", listed.len())
+    let scheduled = listed.iter().filter(|plan| plan.next_run.is_some()).count();
+    u64::try_from(scheduled).unwrap_or(u64::MAX)
 }
 
 /// The instant `at` (RFC 3339) in ms since the Unix epoch; none when it

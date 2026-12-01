@@ -36,18 +36,46 @@ pub(crate) struct Age {
 /// to the nearest day beyond, so it reads "1 hour" from 59 minutes and a
 /// half, and "1 day" from 23 hours and a half.
 pub(crate) fn age(at_ms: i64, now_ms: i64) -> Age {
-    todo!("{at_ms} {now_ms}")
+    let apart = i128::from(at_ms) - i128::from(now_ms);
+    let distance = u64::try_from(apart.unsigned_abs()).unwrap_or(u64::MAX);
+    let rounded = |unit: u64| distance.saturating_add(unit / 2) / unit;
+    let (count, unit) = match (rounded(MINUTE_MS), rounded(HOUR_MS)) {
+        (minutes, _) if minutes < 60 => (minutes, Unit::Minute),
+        (_, hours) if hours < 24 => (hours, Unit::Hour),
+        _ => (rounded(DAY_MS), Unit::Day),
+    };
+    Age {
+        ahead: apart > 0,
+        count,
+        unit,
+    }
 }
 
 /// The age of `at` (RFC 3339) against `now_ms`; none when `at` can't be
 /// read.
 pub(crate) fn age_of(at: &str, now_ms: i64) -> Option<Age> {
-    todo!("{at} {now_ms}")
+    let at_ms = at.parse::<jiff::Timestamp>().ok()?.as_millisecond();
+    Some(age(at_ms, now_ms))
 }
 
 /// What `age` reads as: "2 days ago", "in 40 minutes", "just now".
 pub(crate) fn words(age: Age) -> Words {
-    todo!("{age:?}")
+    let id = match (age.unit, age.ahead) {
+        (Unit::Minute, false) if age.count == 0 => msg::UI_TIME_TEXT_JUST_NOW,
+        (Unit::Minute, true) if age.count == 0 => msg::UI_TIME_TEXT_IN_A_MOMENT,
+        (Unit::Minute, false) => msg::UI_TIME_TEXT_MINUTES_AGO,
+        (Unit::Minute, true) => msg::UI_TIME_TEXT_IN_MINUTES,
+        (Unit::Hour, false) => msg::UI_TIME_TEXT_HOURS_AGO,
+        (Unit::Hour, true) => msg::UI_TIME_TEXT_IN_HOURS,
+        (Unit::Day, false) => msg::UI_TIME_TEXT_DAYS_AGO,
+        (Unit::Day, true) => msg::UI_TIME_TEXT_IN_DAYS,
+    };
+    let args = if age.count == 0 && age.unit == Unit::Minute {
+        Vec::new()
+    } else {
+        vec![("count", MsgArg::Count(age.count))]
+    };
+    Words { id, args }
 }
 
 #[cfg(test)]

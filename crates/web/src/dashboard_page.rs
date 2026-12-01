@@ -42,9 +42,10 @@ use crate::components::card::{CARD_ITEM, CARDS};
 use crate::components::link::rules::{Destination, LinkPlacement, Matching};
 use crate::components::skeleton::rules::Awaited;
 use crate::components::status_badge::rules::BadgeState;
+use crate::components::time_text::age_text;
 use crate::components::{
-    Button, CardFact, DisclosureMenu, Link, MachineCard, PauseUpdates, State, TitleLevel,
-    first_load, paced, refusal_alert, say_refusals, say_when_shown,
+    Button, CardFact, DisclosureMenu, FactValue, Link, MachineCard, PauseUpdates, State,
+    TitleLevel, first_load, paced, refusal_alert, say_refusals, say_when_shown,
 };
 use crate::dashboard::{
     CardFacts, CardStatus, Fleet, NextRun, Own, OwnStory, attention_link, attention_words,
@@ -286,8 +287,8 @@ pub(crate) fn pause_control(localizer: &Arc<Localizer>, fleet: Fleet) -> impl In
 }
 
 /// One machine that needs attention, as the sentence's link names it: its
-/// ID, its hostname, its zone and why.
-type Needing = (String, String, Option<String>, crate::dashboard::Attention);
+/// ID, its hostname and why.
+type Needing = (String, String, crate::dashboard::Attention);
 
 /// The dashboard itself, a hub's start page: its heading, the start page's
 /// notices, then the sentence and the machines' cards.
@@ -316,7 +317,6 @@ pub(crate) fn Dashboard(localizer: Arc<Localizer>) -> impl IntoView {
                         (
                             machine.machine_id.clone(),
                             machine.hostname.clone(),
-                            machine.zone.clone(),
                             attention,
                         )
                     })
@@ -370,7 +370,7 @@ pub(crate) fn Dashboard(localizer: Arc<Localizer>) -> impl IntoView {
                 let add_localizer = Arc::clone(&localizer);
                 let alert_localizer = Arc::clone(&localizer);
                 view! {
-                    {summary_view(&localizer, shown, counted, viewer.clone())}
+                    {summary_view(&localizer, shown, counted, now)}
                     {move || own_unread.get().then(|| view! { <p>{own_unanswered.clone()}</p> })}
                     {move || {
                         refused.get().map(|sentence| refusal_alert(&alert_localizer, sentence))
@@ -436,7 +436,7 @@ fn summary_view(
     localizer: &Arc<Localizer>,
     shown: Signal<Vec<HubMachineDto>>,
     counted: Memo<(usize, Vec<Needing>)>,
-    viewer: Option<IanaZone>,
+    now: Signal<i64>,
 ) -> impl IntoView + use<> {
     let say = Arc::clone(localizer);
     let sentence = move || {
@@ -459,7 +459,6 @@ fn summary_view(
         <p>{sentence}</p>
         {move || {
             let localizer = Arc::clone(&localizer);
-            let viewer = viewer.clone();
             any.get()
                 .then(move || {
                     view! {
@@ -468,7 +467,7 @@ fn summary_view(
                                 each=move || machine_ids.get()
                                 key=String::clone
                                 children=move |agent_id: String| {
-                                    attention_item(&localizer, counted, viewer.clone(), agent_id)
+                                    attention_item(&localizer, counted, now, agent_id)
                                 }
                             />
                         </ul>
@@ -484,7 +483,7 @@ fn summary_view(
 fn attention_item(
     localizer: &Arc<Localizer>,
     counted: Memo<(usize, Vec<Needing>)>,
-    viewer: Option<IanaZone>,
+    now: Signal<i64>,
     agent_id: String,
 ) -> impl IntoView + use<> {
     let page = format!("/machines/{agent_id}");
@@ -494,10 +493,9 @@ fn attention_item(
             needing
                 .iter()
                 .find(|(id, ..)| *id == agent_id)
-                .map(|(_, hostname, zone, attention)| {
-                    let words = attention_link(hostname, attention, |at| {
-                        shown_instant(&say, at, viewer.as_ref(), zone.as_deref())
-                    });
+                .map(|(_, hostname, attention)| {
+                    let now = now.get();
+                    let words = attention_link(hostname, attention, |at| age_text(&say, at, now));
                     text_with(&say, words.id, &words.args)
                 })
         })
@@ -531,8 +529,9 @@ fn status_badge(localizer: &Localizer, status: &CardStatus) -> (BadgeState, Stri
     }
 }
 
-/// A card's facts, in words, each time as `shown` writes it, and its
-/// machine's `version` (#1707).
+/// A card's facts: each time its instant, which the card reads as its age,
+/// and one inside words as `shown` writes it; and its machine's `version`
+/// (#1707).
 fn card_fact_list(
     localizer: &Localizer,
     facts: &CardFacts,
@@ -540,22 +539,20 @@ fn card_fact_list(
     shown: impl Fn(&str) -> String,
 ) -> Vec<CardFact> {
     let t = |id| text(localizer, id);
-    let at = |raw: &str| (shown(raw), Some(raw.to_owned()));
-    let (backup, backup_at) = facts
+    let fact = |id, value| CardFact { term: t(id), value };
+    let time = |raw: &str| FactValue::Time(raw.to_owned());
+    let backup = facts
         .last_good
         .as_deref()
-        .map_or_else(|| (t(msg::UI_MACHINE_CARD_NO_BACKUP), None), at);
-    let (next, next_at) = match &facts.next_run {
-        NextRun::NotPlanned => (t(msg::UI_DASHBOARD_NOT_PLANNED), None),
-        NextRun::At(raw) => at(raw),
-        NextRun::WasDue(raw) => (
-            text_with(
-                localizer,
-                msg::UI_MACHINE_CARD_WAS_DUE,
-                &[("when", MsgArg::Text(shown(raw)))],
-            ),
-            None,
-        ),
+        .map_or_else(|| FactValue::Words(t(msg::UI_MACHINE_CARD_NO_BACKUP)), time);
+    let next = match &facts.next_run {
+        NextRun::NotPlanned => FactValue::Words(t(msg::UI_DASHBOARD_NOT_PLANNED)),
+        NextRun::At(raw) => time(raw),
+        NextRun::WasDue(raw) => FactValue::Words(text_with(
+            localizer,
+            msg::UI_MACHINE_CARD_WAS_DUE,
+            &[("when", MsgArg::Text(shown(raw)))],
+        )),
     };
     let plans = facts.plans.map_or_else(
         || t(msg::UI_MACHINE_CARD_PLANS_UNREPORTED),
@@ -564,43 +561,25 @@ fn card_fact_list(
             text_with(localizer, words.id, &words.args)
         },
     );
-    let last_run = facts.last_run.as_deref().map(|raw| {
-        let (words, time) = at(raw);
-        CardFact {
-            term: t(msg::UI_MACHINE_CARD_LAST_RUN),
-            words,
-            time,
-            written: false,
-        }
-    });
-    let last_good = CardFact {
-        term: t(msg::UI_MACHINE_CARD_LAST_BACKUP),
-        words: backup,
-        time: backup_at,
-        written: false,
-    };
     let version_said = version_words(version);
+    let version_said = text_with(localizer, version_said.id, &version_said.args);
+    let last_run = facts
+        .last_run
+        .as_deref()
+        .map(|raw| fact(msg::UI_MACHINE_CARD_LAST_RUN, time(raw)));
     let rest = [
-        CardFact {
-            term: t(msg::UI_MACHINE_CARD_NEXT_RUN),
-            words: next,
-            time: next_at,
-            written: false,
-        },
-        CardFact {
-            term: t(msg::UI_MACHINE_CARD_PLANS),
-            words: plans,
-            time: None,
-            written: false,
-        },
-        CardFact {
-            term: t(msg::UI_MACHINE_CARD_VERSION),
-            words: text_with(localizer, version_said.id, &version_said.args),
-            time: None,
-            written: version.is_some(),
-        },
+        fact(msg::UI_MACHINE_CARD_NEXT_RUN, next),
+        fact(msg::UI_MACHINE_CARD_PLANS, FactValue::Words(plans)),
+        fact(
+            msg::UI_MACHINE_CARD_VERSION,
+            if version.is_some() {
+                FactValue::Written(version_said)
+            } else {
+                FactValue::Words(version_said)
+            },
+        ),
     ];
-    std::iter::once(last_good)
+    std::iter::once(fact(msg::UI_MACHINE_CARD_LAST_BACKUP, backup))
         .chain(last_run)
         .chain(rest)
         .collect()
@@ -636,15 +615,13 @@ fn card(
                 .cloned()
         })
     });
-    let zone = Memo::new(move |_| machine.with(|machine| machine.as_ref()?.zone.clone()));
     let facts = Memo::new(move |_| {
         let now = now.get();
         machine.with(|machine| machine.as_ref().map(|machine| card_facts(machine, now)))
     });
     let shown_at = {
         let localizer = Arc::clone(localizer);
-        let viewer = viewer.clone();
-        move |at: &str| shown_instant(&localizer, at, viewer.as_ref(), zone.get().as_deref())
+        move |at: &str| age_text(&localizer, at, now.get())
     };
     let connection = {
         let localizer = Arc::clone(localizer);
@@ -750,6 +727,7 @@ fn card(
             attention=attention
             status=status
             facts=fact_list
+            now=now
             progress_label=progress_label
             progress=progress
             doing=doing

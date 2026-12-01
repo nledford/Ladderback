@@ -68,7 +68,7 @@ pub use fingerprint::Fingerprint;
 pub use footer::Footer;
 pub use icon::Icon;
 pub use link::Link;
-pub use machine_card::{CardFact, MachineCard};
+pub use machine_card::{CardFact, FactValue, MachineCard};
 pub use modal_dialog::{ModalDialog, TitleLevel};
 pub use navigation_bar::{NavigationBar, NavigationPage};
 pub(crate) use pause_updates::PauseUpdates;
@@ -87,6 +87,7 @@ pub use table::{
 };
 pub use tabs::{Tab, Tabs};
 pub use text_field::TextField;
+pub use time_text::TimeText;
 pub use toast::{Toast, ToastTone, Toasts};
 pub use tooltip::{Tip, Tooltip};
 pub(crate) use tree::{FolderLoader, FolderPage, Tree};
