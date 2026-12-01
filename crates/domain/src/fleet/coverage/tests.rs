@@ -650,3 +650,38 @@ fn a_0_6_0_machines_good_last_run_stands_in_for_its_last_good_backup() {
         }
     );
 }
+
+/// A machine that tells `overdue` tells its last good backup too, so a
+/// good last run that backed nothing up (an adopt, a forget) never stands
+/// in for one.
+#[test]
+fn a_machine_that_tells_overdue_has_no_backup_yet_without_telling_one() {
+    let plan = ReportedPlan {
+        last: Some(LastRun {
+            at: EpochSeconds::from_seconds(1_800_000_000),
+            outcome: LastRunOutcome::Succeeded,
+        }),
+        ..reported(
+            Some(OverdueAt::At(EpochSeconds::from_seconds(1_800_003_600))),
+            None,
+        )
+    };
+    let covered = CoveredPlan::reported(&plan);
+    assert_eq!(covered.last_success, None);
+    let answer = coverage(
+        &CoveredMachine {
+            approved_at: None,
+            online: true,
+            plans: Some(&[covered]),
+            skips: &[],
+        },
+        instant(1_800_003_600),
+    );
+    assert_eq!(
+        answer.attention,
+        Some(Attention::NoBackupYet {
+            plan: id("photos"),
+            scheduled: true
+        })
+    );
+}

@@ -66,14 +66,16 @@ pub struct CoveredPlan {
 
 impl CoveredPlan {
     /// `plan` as its machine told its hub. Its last good backup is the one
-    /// it told, or else its last run's end when that run succeeded, as a
-    /// 0.6.0 machine tells none (decision 175, point 3).
+    /// it told. A plan that tells no `overdue` comes from a machine before
+    /// decision 198, maybe a 0.6.0 one that tells none, so there its last
+    /// run's end stands in when that run succeeded (decision 175, point 3).
     pub fn reported(plan: &ReportedPlan) -> Self {
         let succeeded = plan.last.filter(|last| {
-            matches!(
-                last.outcome,
-                LastRunOutcome::Succeeded | LastRunOutcome::SucceededWithWarnings
-            )
+            plan.overdue.is_none()
+                && matches!(
+                    last.outcome,
+                    LastRunOutcome::Succeeded | LastRunOutcome::SucceededWithWarnings
+                )
         });
         Self {
             plan: plan.plan.clone(),
