@@ -366,6 +366,14 @@ fn past_due_names_the_earliest_run() {
         of(&plans, NOW).attention,
         Some(Attention::PastDue { plan, .. }) if plan == id("photos")
     ));
+    let tied = [
+        planned("photos", "2027-01-15T10:00:00Z"),
+        planned("documents", "2027-01-15T10:00:00Z"),
+    ];
+    assert!(matches!(
+        of(&tied, NOW).attention,
+        Some(Attention::PastDue { plan, .. }) if plan == id("photos")
+    ));
 }
 
 #[test]
