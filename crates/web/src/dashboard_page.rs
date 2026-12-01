@@ -48,8 +48,8 @@ use crate::components::{
 };
 use crate::dashboard::{
     CardFacts, CardStatus, Fleet, NextRun, Own, OwnStory, attention_link, attention_words,
-    card_facts, connection_line, instant, own_machine, progress_reading, progress_words,
-    reads_again, summary, version_words,
+    card_facts, connection_line, instant, own_machine, plan_count_words, progress_reading,
+    progress_words, reads_again, summary, version_words,
 };
 use crate::live::reply;
 use crate::operations_page::{StartBackup, badge_of};
@@ -559,12 +559,9 @@ fn card_fact_list(
     };
     let plans = facts.plans.map_or_else(
         || t(msg::UI_MACHINE_CARD_PLANS_UNREPORTED),
-        |count| {
-            text_with(
-                localizer,
-                msg::UI_MACHINE_CARD_PLAN_COUNT,
-                &[("count", MsgArg::Count(count))],
-            )
+        |plans| {
+            let words = plan_count_words(plans);
+            text_with(localizer, words.id, &words.args)
         },
     );
     let last_run = facts.last_run.as_deref().map(|raw| {

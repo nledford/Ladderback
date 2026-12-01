@@ -449,9 +449,19 @@ ui-machine-card-no-backup = None yet
 # $when (string): when it was due, as ui-instant or ui-dashboard-time-elsewhere writes it.
 ui-machine-card-was-due = Was due { $when }
 
-# How many plans a card's machine has, those it left out of its report among them.
+# How many plans a card's machine has, those it left out of its report among them, when every plan it reported runs on a schedule.
 # $count (number): how many.
 ui-machine-card-plan-count = { $count }
+
+# How many plans a card's machine has, those it left out of its report among them, when none it reported runs on a schedule.
+# $count (number): how many.
+ui-machine-card-plan-count-none-scheduled = { $count }, none scheduled
+
+# How many plans a card's machine has, those it left out of its report among them, and how many of those it reported run on a schedule, when some don't.
+# $count (number): how many plans.
+# $scheduled (number): how many of them run on a schedule, at least one and fewer than $count.
+ui-machine-card-plan-count-some-scheduled = { $count }, { $scheduled } scheduled
+
 
 # A card's plans before its machine reported them.
 ui-machine-card-plans-unreported = Not reported yet

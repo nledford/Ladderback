@@ -51,6 +51,7 @@ pub(crate) mod steps;
 pub(crate) mod table;
 pub(crate) mod tabs;
 pub(crate) mod text_field;
+pub(crate) mod time_text;
 mod toast;
 pub(crate) mod tooltip;
 pub(crate) mod tree;

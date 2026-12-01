@@ -217,3 +217,62 @@ ui-live-resumed =
            *[other] Live updates are on again. { $ended } runs ended while they were paused, and { $failed } of them failed.
         }
     }
+
+## The time text (§4.5, #1882): an instant shown as its age against the
+## page's clock, in whole minutes, hours or days, never seconds. Each reads
+## alone as a card's value ("Last good backup: 2 days ago") and inside a
+## sentence ("Last connected 2 days ago."), so it starts in lower case.
+
+# An instant less than half a minute before the page's clock, or at it.
+ui-time-text-just-now = just now
+
+# An instant less than half a minute after the page's clock.
+ui-time-text-in-a-moment = in less than a minute
+
+# An instant before the page's clock, under an hour.
+# $count (number): how many whole minutes before, rounded to the nearest.
+ui-time-text-minutes-ago =
+    { $count ->
+        [one] { $count } minute ago
+       *[other] { $count } minutes ago
+    }
+
+# An instant before the page's clock, under a day.
+# $count (number): how many whole hours before, rounded to the nearest.
+ui-time-text-hours-ago =
+    { $count ->
+        [one] { $count } hour ago
+       *[other] { $count } hours ago
+    }
+
+# An instant before the page's clock, a day or more.
+# $count (number): how many whole days before, rounded to the nearest.
+ui-time-text-days-ago =
+    { $count ->
+        [one] { $count } day ago
+       *[other] { $count } days ago
+    }
+
+# An instant after the page's clock, under an hour.
+# $count (number): how many whole minutes after, rounded to the nearest.
+ui-time-text-in-minutes =
+    { $count ->
+        [one] in { $count } minute
+       *[other] in { $count } minutes
+    }
+
+# An instant after the page's clock, under a day.
+# $count (number): how many whole hours after, rounded to the nearest.
+ui-time-text-in-hours =
+    { $count ->
+        [one] in { $count } hour
+       *[other] in { $count } hours
+    }
+
+# An instant after the page's clock, a day or more.
+# $count (number): how many whole days after, rounded to the nearest.
+ui-time-text-in-days =
+    { $count ->
+        [one] in { $count } day
+       *[other] in { $count } days
+    }

@@ -16,7 +16,11 @@ Feature: The hub's dashboard of its machines
   checks or prunes skipped three times or more in a row (decision 184, point 6),
   says why in words after a mark, right after its badge. A sentence above
   the cards counts the machines and names, as links, those that need
-  attention. Each card's hostname is the link to its machine's page, its
+  attention, in one pattern at every count ("1 of 3 machines needs
+  attention:"). Each time a card or the sentence tells reads as its age
+  against the page's clock, in whole minutes, hours or days ("2 days ago",
+  "in 40 minutes"), the instant itself kept in its time element, and reads
+  on as that clock passes a unit (#1882). Each card's hostname is the link to its machine's page, its
   first stop for Tab,
   where its latest operations and plans are
   (features/ui/machine_page.feature), and the hub's own card ends with a
@@ -68,7 +72,7 @@ Feature: The hub's dashboard of its machines
     And "demo-desktop" reported operation 1 backing up 512 of 2048 bytes at "2026-11-09T10:01:00Z"
     When I open the web UI
     Then the card "demo-laptop" tells its status "Succeeded"
-    And the card "demo-laptop" tells "Plans": "3"
+    And the card "demo-laptop" tells "Plans": "3, 2 scheduled"
     And the card "demo-laptop" tells its "Last good backup" and "Next run" as times
     And the card "demo-laptop" has no attention mark
     And the card "demo-desktop" tells its status "Running"
@@ -121,6 +125,69 @@ Feature: The hub's dashboard of its machines
     And the card "demo-desktop" tells "Last good backup": "None yet"
     And the card "demo-desktop" tells its "Last run" as 5 minutes ago
 
+  Scenario: A card tells its times as ages against the page's clock, each instant in its time element
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run  | last run minutes ago | next run in minutes |
+      | documents | succeeded | 2880                 | 40                  |
+    When I open the web UI
+    Then the card "demo-laptop" tells "Last good backup": "2 days ago"
+    And the card "demo-laptop" tells "Next run": "in 40 minutes"
+    And the card "demo-laptop" tells its "Last good backup" and "Next run" as times
+    And the card "demo-laptop" tells its "Last good backup" as 2880 minutes ago
+
+  Scenario: A card's age reads on as the page's clock passes a unit
+    Given the page's clock can be moved on
+    And a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run  | last run minutes ago | next run in minutes |
+      | documents | succeeded | 50                   | 600                 |
+    When I open the web UI
+    Then the card "demo-laptop" tells "Last good backup": "50 minutes ago"
+    And the card "demo-laptop" tells "Next run": "in 10 hours"
+    When the page's clock moves on 600 seconds
+    Then the card "demo-laptop" tells "Last good backup": "1 hour ago"
+
+  Scenario: A paused dashboard holds its ages until it resumes
+    Given the page's clock can be moved on
+    And a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run  | last run minutes ago | next run in minutes |
+      | documents | succeeded | 50                   | 600                 |
+    When I open the web UI
+    And I skip to the content
+    And I press Tab until focus is on the button "Pause live updates"
+    And I press Enter
+    And the page's clock moves on 600 seconds
+    Then the card "demo-laptop" tells "Last good backup": "50 minutes ago"
+    When I press Enter
+    Then the card "demo-laptop" tells "Last good backup": "1 hour ago"
+
+  Scenario: A card says how many of its machine's plans run on a schedule when not all do
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And a machine named "demo-desktop" is approved on the hub
+    And a machine named "demo-tablet" is approved on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run  | last run minutes ago | next run in minutes |
+      | documents | succeeded | 60                   | 30                  |
+      | music     | succeeded | 60                   |                     |
+    And "demo-desktop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run  | last run minutes ago | next run in minutes |
+      | documents | succeeded | 60                   |                     |
+      | photos    | succeeded | 60                   |                     |
+    And "demo-tablet" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run  | last run minutes ago | next run in minutes |
+      | documents | succeeded | 60                   | 30                  |
+      | photos    | succeeded | 60                   | 90                  |
+    When I open the web UI
+    Then the card "demo-laptop" tells "Plans": "2, 1 scheduled"
+    And the card "demo-desktop" tells "Plans": "2, none scheduled"
+    And the card "demo-tablet" tells "Plans": "2"
+
   Scenario: Each card tells its machine's version, noting quietly one older or newer than the hub's
     Given a hub with sign-in off
     And a machine named "demo-desktop" is approved on the hub
@@ -131,7 +198,7 @@ Feature: The hub's dashboard of its machines
     And the machine "demo-desktop" last said it runs Ladderback "999.0.0+3f937cf"
     And the machine "demo-tablet" last said it runs Ladderback "nightly"
     When I open the web UI
-    Then the page says "5 machines, none of which needs attention."
+    Then the page says "None of 5 machines needs attention."
     And the hub's own card tells "Version": the running version
     And the card "demo-laptop" tells "Version": "0.0.1 Older than the hub."
     And the card "demo-desktop" tells "Version": "999.0.0+3f937cf Newer than the hub."
@@ -155,7 +222,7 @@ Feature: The hub's dashboard of its machines
       | plan      | last run  | last run minutes ago | next run in minutes |
       | documents | succeeded | 1500                 | -60                 |
     When I open the web UI
-    Then the page says "3 machines. One needs attention:"
+    Then the page says "1 of 3 machines needs attention:"
     And the page links to the page of the machine "demo-laptop" with words starting "demo-laptop last connected"
     And the card "demo-laptop" is marked as needing attention, its words starting "It last connected"
     And the card "demo-desktop" has no attention mark
@@ -185,7 +252,7 @@ Feature: The hub's dashboard of its machines
       | documents | succeeded | 60                   | 30                  |
     And "demo-laptop" reported the scheduled prunes of "nas" skipped three times in a row, the last because "held-by-backups"
     When I open the web UI
-    Then the page says "2 machines. One needs attention:"
+    Then the page says "1 of 2 machines needs attention:"
     And the card "demo-laptop" tells its status "Succeeded"
     And the card "demo-laptop" is marked as needing attention, its words starting "Scheduled prunes of nas were skipped at least three times in a row, the last time while backups to it ran."
     When I skip to the content
@@ -199,7 +266,7 @@ Feature: The hub's dashboard of its machines
     Given a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
     And the daemon says the scheduled checks of "demo" were skipped three times in a row, the last because "on-battery"
     When I open the web UI
-    Then the page says "One machine, which needs attention:"
+    Then the page says "1 of 1 machines needs attention:"
     And the hub's own card is marked as needing attention, its words starting "Scheduled checks of demo were skipped at least three times in a row, the last time while the machine ran on battery."
     And the page links to the hub's own page with words starting "Scheduled checks of demo on"
     And the page has no accessibility violations
@@ -220,11 +287,11 @@ Feature: The hub's dashboard of its machines
       | plan   | last run | last run minutes ago | next run in minutes |
       | photos | failed   | 120                  |                     |
     When I open the web UI
-    Then the page says "4 machines. One needs attention:"
+    Then the page says "1 of 4 machines needs attention:"
     When I skip to the content
     And I press Tab until focus is on the link "The last run of photos on demo-laptop failed."
     And the page's clock moves on 480 seconds
-    Then the page says "4 machines. 3 need attention:"
+    Then the page says "3 of 4 machines need attention:"
     And the page links to the page of the machine "demo-desktop" with words starting "demo-desktop last connected"
     And the page links to the page of the machine "demo-tablet" with words starting "demo-tablet last connected"
     And focus stays on the link "The last run of photos on demo-laptop failed."
@@ -247,8 +314,13 @@ Feature: The hub's dashboard of its machines
     And the reader sets the text size to 200 percent
     And a hub with sign-in off
     And a machine named "demo-laptop" is approved on the hub
+    And "demo-laptop" reported these plans to the hub, and 1 more it left out:
+      | plan      | last run  | last run minutes ago | next run in minutes |
+      | documents | succeeded | 2880                 | 40                  |
     When I open the web UI
-    Then the cards stand in one column, each inside the page
+    Then the card "demo-laptop" tells "Last good backup": "2 days ago"
+    And the card "demo-laptop" tells "Plans": "2, 1 scheduled"
+    And the cards stand in one column, each inside the page
     And the page doesn't scroll sideways
     And the page has no accessibility violations
 

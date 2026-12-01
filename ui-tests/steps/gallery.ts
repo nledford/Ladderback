@@ -641,6 +641,21 @@ const SNAPSHOTS: Record<string, string> = {
     - img "W"
     - img "5"
     - img "N"`,
+  "Time text": `- heading "Time text" [level=2]
+- list:
+  - listitem:
+    - time: 2 days ago
+  - listitem:
+    - time: 3 hours ago
+  - listitem:
+    - time: just now
+  - listitem:
+    - time: in 40 minutes
+  - listitem:
+    - time: in less than a minute
+  - listitem:
+    - time: 1 day ago
+  - listitem: 2026-11-31T08:00:00Z`,
   Footer: `- heading "Footer" [level=2]
 - paragraph: Version ⁨0.4.0⁩
 - paragraph: Version ⁨0.4.0+4444444.dirty⁩`,
