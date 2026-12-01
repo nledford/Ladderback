@@ -27,7 +27,7 @@ use crate::ports::{
 /// signed `Welcome`. The connection then carries the agent's reports
 /// ([`Self::connect_channel`]).
 pub struct ConnectToHub {
-    identity: Arc<dyn Identity>,
+    pub(super) identity: Arc<dyn Identity>,
     signing: Arc<dyn Signing>,
     random: Arc<dyn Random>,
     clock: Arc<dyn Clock>,
