@@ -246,9 +246,7 @@ impl Review {
         if due <= self.now {
             return true;
         }
-        if self.at.is_none_or(|earliest| due < earliest) {
-            self.at = Some(due);
-        }
+        self.at = Some(self.at.map_or(due, |earliest| earliest.min(due)));
         false
     }
 }
