@@ -26,7 +26,7 @@ Feature: The navigation bar
     When I note where the button "Demo after the bar" stands
     And I press Enter
     Then the button "Demo menu" is expanded
-    And the rows of the panel of the button "Demo menu" are these, in order, in 2 columns, each at least 2.75 rem tall:
+    And the rows of the panel of the button "Demo menu" are these, in order, in 1 column, each at least 2.75 rem tall:
       | row                        |
       | Demo bar link to this page |
       | Demo bar link to the plans |

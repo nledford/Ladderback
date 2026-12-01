@@ -197,3 +197,86 @@ Then("the navigation {string} and its brand stand on one line", async function (
     "parts below the bar's first line",
   );
 });
+
+/** The drawn rows of a panel, its links and buttons by their words, each
+ *  with its box's top and foot. */
+async function rowsOf(panel: Locator): Promise<{ name: string; top: number; bottom: number }[]> {
+  return panel.evaluate((box) =>
+    Array.from(box.querySelectorAll("a, button"))
+      .map((row) => ({ row, rect: row.getBoundingClientRect() }))
+      .filter(({ rect }) => rect.width > 0 && rect.height > 0)
+      .map(({ row, rect }) => ({ name: (row.textContent ?? "").trim(), top: rect.top, bottom: rect.bottom })),
+  );
+}
+
+// A line sets the row `lower` apart from the row `upper` above it (#1895): a
+// border of the panel's, drawn across the room between them.
+Then(
+  "the panel of the button {string} draws a line between its rows {string} and {string}",
+  async function (this: BrowserWorld, name: string, upper: string, lower: string) {
+    const panel = await panelOf(this.page, name);
+    await expect(panel).toBeVisible();
+    const rows = await rowsOf(panel);
+    const [above, below] = [rows.find((row) => row.name === upper), rows.find((row) => row.name === lower)];
+    assert.ok(above && below, `the panel of the button "${name}" draws no row "${upper}" or "${lower}"`);
+    const lines = await panel.evaluate((box) =>
+      Array.from(box.querySelectorAll("*")).flatMap((part) => {
+        const style = getComputedStyle(part);
+        const rect = part.getBoundingClientRect();
+        if (rect.width === 0) return [];
+        const edges: number[] = [];
+        if (style.borderTopStyle !== "none" && Number.parseFloat(style.borderTopWidth) >= 1) edges.push(rect.top);
+        if (style.borderBottomStyle !== "none" && Number.parseFloat(style.borderBottomWidth) >= 1) edges.push(rect.bottom);
+        return edges;
+      }),
+    );
+    assert.ok(
+      lines.some((at) => at >= above.bottom - ROUNDING_PX && at <= below.top + ROUNDING_PX),
+      `no line between "${upper}" (foot ${above.bottom.toFixed(1)}) and "${lower}" (top ${below.top.toFixed(1)})`,
+    );
+  },
+);
+
+// The panel's last row is `last`, and nothing of the panel is drawn from its
+// foot down: no line and no room for a row that isn't there (#1897). Room
+// under the last row is measured against the room over the first, the
+// panel's own inset, so added padding or a line on a box that holds the last
+// row fails too.
+Then(
+  "the panel of the button {string} ends at its row {string}, with nothing drawn under it",
+  async function (this: BrowserWorld, name: string, last: string) {
+    const panel = await panelOf(this.page, name);
+    await expect(panel).toBeVisible();
+    const rows = await rowsOf(panel);
+    assert.equal(rows.at(-1)?.name, last, `the last row of the panel of the button "${name}"`);
+    const top = rows.at(0)?.top ?? 0;
+    const foot = rows.at(-1)?.bottom ?? 0;
+    const drawn = await panel.evaluate(
+      (box, [from, first]) => {
+        const edge = (part: Element) => {
+          const style = getComputedStyle(part);
+          return style.borderBottomStyle !== "none" && Number.parseFloat(style.borderBottomWidth) > 0;
+        };
+        const panelRect = box.getBoundingClientRect();
+        const parts = Array.from(box.querySelectorAll("*")).map((part) => ({ part, rect: part.getBoundingClientRect() }));
+        return {
+          under: parts
+            .filter(({ rect }) => rect.width > 0 && rect.height > 0 && rect.top >= from - 0.5)
+            .map(({ part, rect }) => `<${part.tagName.toLowerCase()} class="${part.className}">, ${rect.height.toFixed(1)}px tall`),
+          lined: parts
+            .filter(({ part, rect }) => rect.width > 0 && rect.top < from - 0.5 && rect.bottom > from + 0.5 && edge(part))
+            .map(({ part }) => `<${part.tagName.toLowerCase()} class="${part.className}">`),
+          over: first - panelRect.top,
+          below: panelRect.bottom - from,
+        };
+      },
+      [foot, top] as const,
+    );
+    assert.deepEqual(drawn.under, [], `drawn under the row "${last}"`);
+    assert.deepEqual(drawn.lined, [], `a line under the row "${last}" on a box that holds it`);
+    assert.ok(
+      Math.abs(drawn.below - drawn.over) <= ROUNDING_PX,
+      `the panel of the button "${name}" leaves ${drawn.below.toFixed(1)}px under "${last}" and ${drawn.over.toFixed(1)}px over its first row`,
+    );
+  },
+);

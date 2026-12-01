@@ -101,6 +101,8 @@ Feature: The header bar
       | Log      |
       | Sign out |
     And the menu of the button "Settings" stands under its button, ending where it ends
+    And the panel of the button "Settings" draws a line between its rows "Log" and "Sign out"
+    And the panel of the button "Settings" ends at its row "Sign out", with nothing drawn under it
     And the page has no accessibility violations
     When I press Tab
     Then focus is on the link "Settings"
@@ -279,8 +281,9 @@ Feature: The header bar
 
   # The panel holds the Settings menu's rows as rows of its own, after the
   # pages', with no button of its own: no menu in a menu. Its rows stand in
-  # as many columns as its width holds (decision 160), two here.
-  Scenario: The Menu button shows the pages' links, then Settings, Log and Sign out, as rows of a panel in two columns, Tab reaches each in order, and Escape hides them and returns focus to the button
+  # one column, so the eye reads them in the order Tab reaches them, and a
+  # line sets the Settings menu's rows apart from the pages' (#1895).
+  Scenario: The Menu button shows the pages' links, then Settings, Log and Sign out, as rows of a panel in one column, Tab reaches each in order, and Escape hides them and returns focus to the button
     Given a viewport of 390 by 844 pixels
     And a daemon with sign-in on and the admin password "demo-admin-pass"
     When I open the address "/repositories"
@@ -296,7 +299,7 @@ Feature: The header bar
     And the link "Ladderback" and the button "Menu" share a line
     And the menu panel is a bordered box with rounded corners, under the brand's line
     And the banner shows no button "Settings"
-    And the rows of the panel of the button "Menu" are these, in order, in 2 columns, each at least 2.75 rem tall:
+    And the rows of the panel of the button "Menu" are these, in order, in 1 column, each at least 2.75 rem tall:
       | row             |
       | Operations      |
       | Plans           |
@@ -306,6 +309,8 @@ Feature: The header bar
       | Settings        |
       | Log             |
       | Sign out        |
+    And the panel of the button "Menu" draws a line between its rows "Pending changes" and "Settings"
+    And the panel of the button "Menu" draws a line between its rows "Log" and "Sign out"
     And the link "Repositories" is the current page, drawn bold
     And the link "Repositories" is marked by a bar at its inline start that no other row has
     When I press Tab
@@ -654,3 +659,187 @@ Feature: The header bar
     Then the navigation shows 6 links
     And the pages' links and the banner's one button share the header's last line
     And the page doesn't scroll sideways
+
+  # Below 58rem the panel's rows stand in one column at any width the panel
+  # has, so reading down it and pressing Tab meet the rows in one order, and
+  # a line sets the Settings menu's rows apart from the pages' with sign-in
+  # off too, where no Sign out follows them (#1895).
+  Scenario: At 768 pixels with sign-in off the menu's rows stand in one column in the order Tab reaches them, the Settings menu's set apart by a line
+    Given a viewport of 768 by 1024 pixels
+    When I open the address "/operations"
+    And I press Tab until focus is on the button "Menu"
+    And I press Enter
+    Then the rows of the panel of the button "Menu" are these, in order, in 1 column, each at least 2.75 rem tall:
+      | row             |
+      | Operations      |
+      | Plans           |
+      | Snapshots       |
+      | Repositories    |
+      | Pending changes |
+      | Settings        |
+      | Log             |
+    And the panel of the button "Menu" draws a line between its rows "Pending changes" and "Settings"
+    And the page has no accessibility violations
+    When I press Tab
+    Then focus is on the link "Operations"
+    When I press Tab until focus is on the link "Pending changes"
+    And I press Tab
+    Then focus is on the link "Settings"
+
+  # The bold of the current page's link takes no room of its own: each link
+  # is as wide as its bold words, so moving from page to page moves no link
+  # under the reader's eye, on the line and at the switch (#1896).
+  Scenario Outline: Moving between pages moves no link of the header and not the Settings button, at <width> pixels
+    Given a viewport of <width> by 720 pixels
+    And a hub with sign-in off
+    When I open the address "/"
+    Then the navigation shows 6 links
+    When I note where each link and button of the navigation starts
+    And I open the address "/operations"
+    Then the navigation shows 6 links
+    And each link and button of the navigation starts where it started
+    When I open the address "/proposals"
+    Then the navigation shows 6 links
+    And each link and button of the navigation starts where it started
+    When I open the address "/log"
+    Then the navigation shows 6 links
+    And the button "Settings" is marked as the current page's group, drawn bold with a bar at its inline start
+    And each link and button of the navigation starts where it started
+
+    Examples:
+      | width |
+      | 1440  |
+      | 928   |
+
+  # With sign-in off nothing follows Log in the Settings menu, so nothing is
+  # drawn under it: no hairline and no room for a Sign out that isn't there
+  # (#1897). Signed in, the hairline sets Sign out apart.
+  Scenario: With sign-in off the Settings menu ends at Log, with no line under it, at 1280 pixels
+    Given a viewport of 1280 by 720 pixels
+    When I open the address "/operations"
+    And I press Tab until focus is on the button "Settings"
+    And I press Enter
+    Then the panel of the button "Settings" ends at its row "Log", with nothing drawn under it
+
+  Scenario: With sign-in off the menu's panel ends at Log, with no line under it, at 390 pixels
+    Given a viewport of 390 by 844 pixels
+    When I open the address "/operations"
+    And I press Tab until focus is on the button "Menu"
+    And I press Enter
+    Then the panel of the button "Menu" ends at its row "Log", with nothing drawn under it
+
+  # On a hub the link Machines says how many machines need attention, by the
+  # dashboard's rule (decision 175), in its words and so in its name, on
+  # every page: the one count the header carries, in the text's own color,
+  # never red (#1894). With none it is "Machines" alone.
+  Scenario: On a hub the link Machines says in words how many machines need attention, on every page
+    Given a viewport of 1280 by 720 pixels
+    And a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan   | last run | last run minutes ago | next run in minutes |
+      | photos | failed   | 120                  |                     |
+    When I open the address "/operations"
+    Then the navigation's first link comes to read "Machines (1 needs attention)"
+    And each link in the banner is drawn in its tone:
+      | link                         | color              |
+      | Ladderback                   | the text around it |
+      | Machines (1 needs attention) | the text around it |
+      | Operations                   | the text around it |
+      | Plans                        | the text around it |
+      | Snapshots                    | the text around it |
+      | Repositories                 | the text around it |
+      | Pending changes              | the text around it |
+    And the page has no accessibility violations
+    When I open the address "/"
+    Then the navigation's first link comes to read "Machines (1 needs attention)"
+    And the link "Machines (1 needs attention)" is the current page, drawn bold
+    When I open the page of the machine "demo-laptop"
+    Then the navigation's first link comes to read "Machines (1 needs attention)"
+    And the link "Machines (1 needs attention)" is the current page, drawn bold
+
+  # The count follows the hub live on any page: a planned run falling due
+  # on an offline machine makes it need attention while the reader is on
+  # Operations, with no reload.
+  Scenario: On a hub the count on the link Machines follows the machines live, and shows nothing while none needs attention
+    Given the page's clock can be moved on
+    And a viewport of 1280 by 720 pixels
+    And a hub with sign-in off
+    And a machine named "demo-desktop" is approved on the hub
+    And "demo-desktop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run  | last run minutes ago | next run in minutes |
+      | documents | succeeded | 60                   | 1                   |
+    When I open the address "/operations"
+    Then the navigation shows 6 links
+    And the navigation's first link comes to read "Machines"
+    When the page's clock moves on 480 seconds
+    Then the navigation's first link comes to read "Machines (1 needs attention)"
+
+  # Pause live updates on the dashboard holds what the page shows, the
+  # header's count with it (A3): it changes once the reader resumes.
+  Scenario: A pause on the dashboard holds the count on the link Machines until it resumes
+    Given the page's clock can be moved on
+    And a viewport of 1280 by 720 pixels
+    And a hub with sign-in off
+    And a machine named "demo-desktop" is approved on the hub
+    And "demo-desktop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run  | last run minutes ago | next run in minutes |
+      | documents | succeeded | 60                   | 1                   |
+    When I open the web UI
+    Then the navigation's first link comes to read "Machines"
+    When I skip to the content
+    And I press Tab until focus is on the button "Pause live updates"
+    And I press Enter
+    And the page's clock moves on 480 seconds
+    Then the navigation's first link still reads "Machines"
+    When I press Enter
+    Then the navigation's first link comes to read "Machines (1 needs attention)"
+
+  # With a count the hub's line is longer than the frame holds in Linux's
+  # fonts, so the navigation moves whole onto a line of its own under the
+  # brand, as decision 197 designed: nothing clipped, nothing scrolled.
+  Scenario: On a hub with a machine needing attention the header keeps its navigation whole on one line under the brand, at 928 pixels
+    Given a viewport of 928 by 720 pixels
+    And a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan   | last run | last run minutes ago | next run in minutes |
+      | photos | failed   | 120                  |                     |
+    When I open the address "/operations"
+    Then the navigation's first link comes to read "Machines (1 needs attention)"
+    And the pages' links and the banner's one button share the header's last line
+    And the page doesn't scroll sideways
+    And no text is clipped
+
+  # A pseudolocale's longer words wrap the navigation's own list too, inside
+  # the window.
+  Scenario: On a hub with a machine needing attention and the longer words of a pseudolocale, the header stays inside the window
+    Given a viewport of 1280 by 720 pixels
+    And the language chosen in this browser is "en-XA"
+    And a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan   | last run | last run minutes ago | next run in minutes |
+      | photos | failed   | 120                  |                     |
+    When I open the address "/operations"
+    Then the navigation's first link comes to name the count 1
+    And the page doesn't scroll sideways
+    And no text is clipped
+
+  # At 320 pixels with 200 percent text the count stands in the menu's first
+  # row, its words wrapping inside it: nothing clipped, nothing scrolled.
+  Scenario: On a hub with a machine needing attention the menu's first row says so at 320 pixels with 200 percent text, inside the window
+    Given a viewport of 320 by 568 pixels
+    And the reader sets the text size to 200 percent
+    And a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan   | last run | last run minutes ago | next run in minutes |
+      | photos | failed   | 120                  |                     |
+    When I open the address "/operations"
+    And I press Tab until focus is on the button "Menu"
+    And I press Enter
+    Then the navigation's first link comes to read "Machines (1 needs attention)"
+    And the page doesn't scroll sideways
+    And no text is clipped
+    And the page has no accessibility violations
