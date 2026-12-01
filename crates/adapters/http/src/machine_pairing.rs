@@ -83,9 +83,17 @@ async fn pair(State(state): State<AppState>, request: Request) -> Response {
         // no confirmation helps.
         confirmation: StepUpConfirmation::parse(confirmation).ok(),
     };
-    match page.pair(ask).await {
-        Ok(paired) => (StatusCode::CREATED, axum::Json(paired_shown(&paired))).into_response(),
-        Err(refused) => page_refusal(refused),
+    // Run on its own task: a browser that goes away midway, as on a
+    // reload, drops this request, and by then the hub may have the token,
+    // so the pairing goes on to its end and the page reads it after.
+    let page = std::sync::Arc::clone(page);
+    match tokio::spawn(async move { page.pair(ask).await }).await {
+        Ok(Ok(paired)) => (StatusCode::CREATED, axum::Json(paired_shown(&paired))).into_response(),
+        Ok(Err(refused)) => page_refusal(refused),
+        Err(stopped) => {
+            log::error!("the pairing from the page stopped before its end: {stopped}");
+            crate::refused(StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::InternalError)
+        }
     }
 }
 
@@ -144,6 +152,20 @@ fn unpaired_refusal(unpaired: Unpaired) -> Response {
             ],
             None,
         ),
+        // This machine's own failure, not a gateway's: its detail names
+        // what the daemon holds, so the log keeps it for whoever runs the
+        // daemon, not for whoever asked.
+        Unpaired::Refused(Refusal {
+            code: ErrorCode::Unknown,
+            detail,
+            ..
+        }) => {
+            log::error!(
+                "the pairing from the page failed on this machine: {}",
+                detail.as_deref().unwrap_or("no detail")
+            );
+            crate::unavailable(ErrorCode::Unknown, Vec::new(), None)
+        }
         Unpaired::Refused(Refusal { code, args, detail }) => {
             let status = match code {
                 ErrorCode::PinnedToAnotherHub => StatusCode::CONFLICT,
