@@ -175,6 +175,7 @@ impl PairFromPage {
             .pair(ask.token, agent_id, hostname, self.machine.zone.clone())
             .await
             .map_err(|failure| PageRefused::Unpaired(failure.said(&address)))?;
+        self.heard.paired(&paired);
         (self.paired)();
         Ok(paired)
     }

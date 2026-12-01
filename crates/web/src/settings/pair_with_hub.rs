@@ -17,8 +17,9 @@
 use std::sync::Arc;
 
 use api::{
-    ErrorCode, MachinePairedDto, PAIRING_PATH, PAIRING_TOKEN_PATH, PairWithHubDto, PairedHubDto,
-    PairingTokenTextDto, TokenCertificateDto,
+    ErrorCode, MACHINE_PAIRING_PATH, MachineHeardDto, MachinePairedDto, MachinePairingDto, MsgArg,
+    PAIRING_PATH, PAIRING_TOKEN_PATH, PairWithHubDto, PairedHubDto, PairingTokenTextDto,
+    TokenCertificateDto,
 };
 use l10n::{Localizer, MessageId, msg};
 use leptos::prelude::*;
@@ -30,10 +31,12 @@ use crate::components::{
     ACTIONS, Button, Confirmation, Fingerprint, ReviewDialog, StepUp, StepUpField, TextField,
     Working, dialog_refusal_alert, focus_element, point_at_refusal, refusal_alert, say_refusals,
 };
+use crate::pairing::from_page::{WAITING_READ_EVERY, pairing_said, still_waiting};
 use crate::repositories::Sentence;
-use crate::routes::refused_sentence;
+use crate::routes::{refused_sentence, text_with};
 use crate::text;
 use crate::variants::Tone;
+use crate::visit::Visit;
 use crate::ws::{self, Posted};
 
 /// The `id` of the section's heading.
@@ -52,7 +55,10 @@ const BODY_ID: &str = "pair-with-hub-body";
 /// The `id` of the admin password's field in the review, with sign-in on.
 const STEP_UP_ID: &str = "pair-with-hub-password";
 
-/// The `id` of what the section says once the machine paired.
+/// How long the tab waits for the daemon to say how the pairing stands.
+const READ_PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The `id` of what the section says of how the machine's pairing stands.
 const PAIRED_ID: &str = "pair-with-hub-paired";
 
 /// What the section says when the daemon gave no answer it reads.
@@ -70,14 +76,61 @@ const fn certificate_said(certificate: Option<TokenCertificateDto>) -> MessageId
     }
 }
 
-/// What this machine's pairing came to: approved by the hub already, or
-/// waiting for its approval.
-const fn paired_said(paired: &MachinePairedDto) -> MessageId {
-    if paired.approved {
-        msg::UI_PAIR_WITH_HUB_APPROVED
-    } else {
-        msg::UI_PAIR_WITH_HUB_WAITING
+/// How the machine's pairing stands after a pairing that came to `done`.
+fn standing_after(done: MachinePairedDto) -> MachinePairingDto {
+    MachinePairingDto {
+        hub: Some(done.hub),
+        heard: Some(MachineHeardDto {
+            approved: done.approved,
+            fingerprint: done.fingerprint,
+            held_as: done.held_as,
+        }),
     }
+}
+
+/// Reads how the machine's pairing stands into `standing` while `visit`
+/// lasts: now, and again every [`WAITING_READ_EVERY`] while the machine
+/// waits for the hub's approval, so the tab says it once the machine hears
+/// of it. One read goes on at a time: `watching` holds whether it does.
+fn watch(
+    standing: RwSignal<Option<MachinePairingDto>>,
+    watching: StoredValue<bool>,
+    visit: &Visit,
+) {
+    if watching.try_get_value() != Some(false) {
+        return;
+    }
+    watching.set_value(true);
+    let url = format!("{}{MACHINE_PAIRING_PATH}", ws::origin());
+    let visit = visit.clone();
+    spawn_local(async move {
+        let _ = visit
+            .during(async move {
+                loop {
+                    let read = ws::poll::<MachinePairingDto>(&url, READ_PATIENCE).await;
+                    let waiting = match read {
+                        Some(read) => {
+                            let waiting = still_waiting(&read);
+                            if standing.try_set(Some(read)).is_some() {
+                                return;
+                            }
+                            waiting
+                        }
+                        None => {
+                            standing
+                                .try_with_untracked(|now| now.as_ref().is_some_and(still_waiting))
+                                == Some(true)
+                        }
+                    };
+                    if !waiting {
+                        break;
+                    }
+                    gloo_timers::future::sleep(WAITING_READ_EVERY).await;
+                }
+                let _ = watching.try_set_value(false);
+            })
+            .await;
+    });
 }
 
 /// Settings' "Pair with a hub" section, `on` when sign-in is on.
@@ -100,7 +153,13 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
     let step_up_error = RwSignal::new(None::<String>);
     let dialog_problem = RwSignal::new(None::<Sentence>);
     let pairing = RwSignal::new(false);
-    let paired = RwSignal::new(None::<MachinePairedDto>);
+    // How the machine's pairing stands, read as the tab opens, after a
+    // pairing, and while the machine waits for the hub's approval.
+    let standing = RwSignal::new(None::<MachinePairingDto>);
+    let watching = StoredValue::new(false);
+    let (visit, departure) = Visit::begin();
+    on_cleanup(move || drop(departure));
+    watch(standing, watching, &visit);
 
     let read_localizer = Arc::clone(&localizer);
     let read =
@@ -186,6 +245,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
         };
         pairing.set(true);
         let localizer = Arc::clone(&pair_localizer);
+        let visit = visit.clone();
         spawn_local(async move {
             let answer = ws::post(&format!("{}{PAIRING_PATH}", ws::origin()), &ask).await;
             if pairing.try_set(false).is_some() {
@@ -197,8 +257,9 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                         // Used: the token leaves the page (I4).
                         pasted.set(String::new());
                         shown.set(None);
-                        paired.set(Some(done));
+                        standing.set(Some(standing_after(done)));
                         open.set(false);
+                        watch(standing, watching, &visit);
                     }
                     Err(_) => dialog_problem.set(Some(unanswered(&localizer))),
                 },
@@ -218,7 +279,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
     let problem_localizer = Arc::clone(&localizer);
     let dialog_localizer = Arc::clone(&localizer);
     let dialog_problem_localizer = Arc::clone(&localizer);
-    let paired_localizer = Arc::clone(&localizer);
+    let standing_localizer = Arc::clone(&localizer);
     let fingerprint_name = t(msg::UI_PAIRING_FINGERPRINT);
     // A token is taken only in a secure context (decision 120): elsewhere
     // the page says why, and offers no field to paste it in.
@@ -245,22 +306,35 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
             // announced (WCAG 4.1.3).
             <div id=PAIRED_ID role="status">
                 {move || {
-                    paired
+                    standing
                         .get()
-                        .map(|done| {
-                            let localizer = Arc::clone(&paired_localizer);
+                        .and_then(|pairing| {
+                            let said = pairing_said(&pairing)?;
+                            let localizer = Arc::clone(&standing_localizer);
+                            let MachinePairingDto { hub, heard } = pairing;
+                            let held = heard.as_ref().and_then(|heard| heard.held_as.clone());
+                            let words = text_with(
+                                &localizer,
+                                said,
+                                &[("held", MsgArg::Text(held.unwrap_or_default()))],
+                            );
                             let name = text(&localizer, msg::UI_PAIR_WITH_HUB_MACHINE_FINGERPRINT);
-                            view! {
-                                <p>{text(&localizer, paired_said(&done))}</p>
-                                <dl>
+                            let fingerprint = heard.map(|heard| {
+                                view! {
                                     <dt>{name.clone()}</dt>
                                     <dd>
-                                        <Fingerprint value=done.fingerprint name=name />
+                                        <Fingerprint value=heard.fingerprint name=name.clone() />
                                     </dd>
+                                }
+                            });
+                            Some(view! {
+                                <p>{words}</p>
+                                <dl>
+                                    {fingerprint}
                                     <dt>{text(&localizer, msg::UI_PAIRING_ADDRESS)}</dt>
-                                    <dd>{done.hub.address}</dd>
+                                    <dd>{hub.map(|hub| hub.address)}</dd>
                                 </dl>
-                            }
+                            })
                         })
                 }}
             </div>

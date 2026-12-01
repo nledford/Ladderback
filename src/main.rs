@@ -759,6 +759,9 @@ fn run_daemon(
     // Told when the machine's page pairs it, so its reports look for the
     // pairing at once.
     let paired = Arc::new(tokio::sync::Notify::new());
+    // What the hub says of the machine, which its page's pairing and its
+    // reports tell and its page shows.
+    let heard = Arc::new(app::pairing::HeardFromHub::default());
     // A machine that isn't a hub pairs with one from its own page too
     // (decision 193); a hub pairs with none.
     if !hub && let Some(data_dir) = platform::dirs::data_dir() {
@@ -771,6 +774,7 @@ fn run_daemon(
                 Arc::clone(&operation_log.store),
                 &state.sign_in,
                 Arc::clone(&paired),
+                Arc::clone(&heard),
             ))),
         );
     }
@@ -958,6 +962,7 @@ fn run_daemon(
                     runs: hub_runs,
                     pulse,
                     paired,
+                    heard,
                 },
                 standing,
                 Some(plans),

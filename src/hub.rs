@@ -1022,12 +1022,14 @@ fn connecting(identity: Arc<FileIdentity>, data_dir: &Path) -> ConnectToHub {
 /// Pairing this machine from its own page (decision 193): through the same
 /// [`PairWithHub`] as `ladderback pair`, on the key files in `data_dir` and
 /// the lease cache in `store`, with the admin password as its step-up when
-/// `sign_in` is on. Each pairing tells `paired`, which the reports wait on.
+/// `sign_in` is on. Each pairing tells `paired`, which the reports wait on,
+/// and `heard`, which the reports tell too, what the hub said of the machine.
 pub(crate) fn page_pairing(
     data_dir: &Path,
     store: Arc<SqliteStore>,
     sign_in: &http_adapter::SignIn,
     paired: Arc<tokio::sync::Notify>,
+    heard: Arc<app::pairing::HeardFromHub>,
 ) -> PairFromPage {
     let pairing = AgentPairing::new(
         Arc::new(FileIdentity::in_data_dir(data_dir)),
@@ -1047,7 +1049,8 @@ pub(crate) fn page_pairing(
             zone: machine_zone(),
         },
         Arc::new(move || paired.notify_one()),
-    );
+    )
+    .hearing(heard);
     match sign_in {
         http_adapter::SignIn::On(access) => page.with_access(Arc::clone(access)),
         http_adapter::SignIn::Off { .. } => page,
@@ -1079,6 +1082,9 @@ pub(crate) struct Maintained {
     /// Told each time the machine's page pairs it, so the reports look for
     /// the pairing at once rather than at their next [`PAIRING_POLL`].
     pub(crate) paired: Arc<tokio::sync::Notify>,
+    /// Told what the hub says of the machine at each connection, which the
+    /// machine's page shows.
+    pub(crate) heard: Arc<app::pairing::HeardFromHub>,
 }
 
 /// This machine's reports to its hub (§7.2): once it paired, a recorder
@@ -1115,6 +1121,7 @@ pub(crate) async fn reporting(
         runs,
         pulse,
         paired,
+        heard,
     } = maintained;
     let identity = Arc::new(FileIdentity::in_data_dir(&data_dir));
     let mut early = Some(early);
@@ -1176,6 +1183,7 @@ pub(crate) async fn reporting(
     )
     .with_listings(listings)
     .with_standing(standing)
+    .with_heard(heard)
     .with_progress(Arc::clone(&progress))
     .with_running(running)
     .with_commands(answer)
@@ -1547,6 +1555,7 @@ mod tests {
                 running: Arc::default(),
                 runs: Arc::new(NoRuns),
                 paired,
+                heard: Arc::default(),
                 // A scheduler that passed: the sync isn't held for it.
                 pulse: {
                     let pulse = Arc::new(app::pulse::Pulse::new(Arc::new(SystemClock)));

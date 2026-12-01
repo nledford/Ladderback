@@ -48,8 +48,14 @@ impl PairingState {
     /// it pins and what that hub last said of it. None where the page can't
     /// pair, as on a daemon serving as a hub.
     pub async fn machine(&self) -> Result<Option<MachinePairingDto>, IdentityError> {
-        let _ = &self.identity;
-        todo!()
+        let Some(page) = &self.page else {
+            return Ok(None);
+        };
+        let pin = self.identity.pin().await?;
+        Ok(Some(MachinePairingDto {
+            heard: pin.as_ref().and_then(|pin| page.heard().of(&pin.hub_key)),
+            hub: pin.map(|pin| hub_shown(&pin.address, pin.tls, &pin.hub_key)),
+        }))
     }
 
     /// Paired, and with which hub, when the machine holds a pin; not paired

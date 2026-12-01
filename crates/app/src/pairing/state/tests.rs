@@ -124,7 +124,10 @@ fn the_page_pairs_only_where_its_pairing_was_given() {
 }
 
 /// The page that pairs this machine, on `identity`, telling `heard`.
-fn page_on(identity: Arc<InMemoryIdentity>, heard: Arc<crate::pairing::HeardFromHub>) -> Arc<PairFromPage> {
+fn page_on(
+    identity: Arc<InMemoryIdentity>,
+    heard: Arc<crate::pairing::HeardFromHub>,
+) -> Arc<PairFromPage> {
     let agent = AgentPairing::new(
         identity,
         Arc::new(FakeSigning),
@@ -176,7 +179,8 @@ async fn a_daemon_that_cant_pair_from_its_page_shows_no_machines_pairing() {
 async fn the_page_shows_the_pinned_hub_and_what_it_said_of_the_machine() {
     let identity = Arc::new(InMemoryIdentity::default());
     let heard = Arc::new(crate::pairing::HeardFromHub::default());
-    let state = PairingState::new(identity.clone()).with_page(page_on(identity.clone(), heard.clone()));
+    let state =
+        PairingState::new(identity.clone()).with_page(page_on(identity.clone(), heard.clone()));
     assert_eq!(
         state.machine().await.expect("an answer"),
         Some(MachinePairingDto {
@@ -184,7 +188,10 @@ async fn the_page_shows_the_pinned_hub_and_what_it_said_of_the_machine() {
             heard: None,
         })
     );
-    identity.write_pin(&pin(TokenTls::Ca)).await.expect("the pin is kept");
+    identity
+        .write_pin(&pin(TokenTls::Ca))
+        .await
+        .expect("the pin is kept");
     let pinned = PairedHubDto {
         address: "https://hub.example:9898".to_owned(),
         fingerprint: Fingerprint::of_key(&key(7)).to_string(),

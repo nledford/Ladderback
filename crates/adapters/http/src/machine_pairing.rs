@@ -1,12 +1,14 @@
 //! This machine's pairing from its own page (§16, decisions 120, 121 and
 //! 193): `POST /api/v1/pairing/token` reads a pasted token and answers the
-//! hub it names before anything is sent, and `POST /api/v1/pairing` pairs
-//! with it once the person confirmed. The routes aren't in the API tokens'
-//! scope table, so only a session (or anyone on loopback, with sign-in
-//! off) reaches them, and the request checks hold them to the page's own
-//! origin. The token goes in the body only, never the address, and nothing
-//! here logs it (I4). A daemon that can't pair from its page, as one
-//! serving as a hub, answers them as it does any unknown path.
+//! hub it names before anything is sent, `POST /api/v1/pairing` pairs with
+//! it once the person confirmed, and `GET /api/v1/pairing/machine` says how
+//! the pairing stands, so the page shows it after a reload. The routes
+//! aren't in the API tokens' scope table, so only a session (or anyone on
+//! loopback, with sign-in off) reaches them, and the request checks hold
+//! them to the page's own origin. The token goes in the body only, never
+//! the address, and nothing here logs it (I4). A daemon that can't pair
+//! from its page, as one serving as a hub, answers them as it does any
+//! unknown path.
 
 use api::{ErrorCode, MsgArg};
 use app::pairing::{NotAHostname, PageAsk, PageRefused, Refusal, Unpaired, paired_shown};
@@ -26,6 +28,20 @@ pub(crate) fn routes(routes: axum::Router<AppState>) -> axum::Router<AppState> {
             axum::routing::get(crate::read_pairing).post(pair),
         )
         .route(api::PAIRING_TOKEN_PATH, axum::routing::post(read_token))
+        .route(api::MACHINE_PAIRING_PATH, axum::routing::get(read_machine))
+}
+
+/// How this machine's pairing stands, as its page shows it, a
+/// [`api::MachinePairingDto`].
+async fn read_machine(State(state): State<AppState>) -> Response {
+    match state.pairing.machine().await {
+        Ok(Some(pairing)) => (StatusCode::OK, axum::Json(pairing)).into_response(),
+        Ok(None) => crate::refused(StatusCode::NOT_FOUND, ErrorCode::RouteUnknown),
+        Err(error) => {
+            log::error!("could not read this machine's pin of its hub: {error:?}");
+            crate::unavailable(ErrorCode::Unknown, Vec::new(), None)
+        }
+    }
 }
 
 /// The hub a [`api::PairingTokenTextDto`]'s token names, as a

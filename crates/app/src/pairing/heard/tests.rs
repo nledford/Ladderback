@@ -53,7 +53,10 @@ fn nothing_is_heard_before_the_hub_speaks() {
 fn a_pairing_tells_what_its_hub_said_of_the_machine() {
     let from_hub = HeardFromHub::default();
     from_hub.paired(&paired(1, 2, false, Some("old-laptop")));
-    assert_eq!(from_hub.of(&key(1)), Some(heard(false, 2, Some("old-laptop"))));
+    assert_eq!(
+        from_hub.of(&key(1)),
+        Some(heard(false, 2, Some("old-laptop")))
+    );
     assert_eq!(from_hub.of(&key(3)), None, "another hub said nothing");
     from_hub.paired(&paired(1, 2, true, None));
     assert_eq!(from_hub.of(&key(1)), Some(heard(true, 2, None)));
@@ -66,9 +69,15 @@ fn a_connection_tells_the_approval_and_keeps_the_hostname_held() {
     let from_hub = HeardFromHub::default();
     from_hub.paired(&paired(1, 2, false, Some("old-laptop")));
     from_hub.connected(&connected(1, 2, Approval::Approved));
-    assert_eq!(from_hub.of(&key(1)), Some(heard(true, 2, Some("old-laptop"))));
+    assert_eq!(
+        from_hub.of(&key(1)),
+        Some(heard(true, 2, Some("old-laptop")))
+    );
     from_hub.connected(&connected(1, 2, Approval::Pending));
-    assert_eq!(from_hub.of(&key(1)), Some(heard(false, 2, Some("old-laptop"))));
+    assert_eq!(
+        from_hub.of(&key(1)),
+        Some(heard(false, 2, Some("old-laptop")))
+    );
 }
 
 /// A connection after a restart tells what a pairing would have, but the
@@ -90,7 +99,11 @@ fn a_connection_under_another_key_forgets_the_hostname_held() {
         from_hub.connected(&connected(hub, agent, Approval::Approved));
         assert_eq!(from_hub.of(&key(hub)), Some(heard(true, agent, None)));
         if hub != 1 {
-            assert_eq!(from_hub.of(&key(1)), None, "the first hub is no longer heard");
+            assert_eq!(
+                from_hub.of(&key(1)),
+                None,
+                "the first hub is no longer heard"
+            );
         }
     }
 }

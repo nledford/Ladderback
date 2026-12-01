@@ -467,9 +467,9 @@ impl SyncWithHub {
     /// connection, so the machine's page shows a person's approval once the
     /// machine hears of it.
     #[must_use]
-    pub fn with_heard(self, heard: Arc<crate::pairing::HeardFromHub>) -> Self {
-        let _ = (self, heard);
-        todo!()
+    pub fn with_heard(mut self, heard: Arc<crate::pairing::HeardFromHub>) -> Self {
+        self.heard = Some(heard);
+        self
     }
 
     /// One session: lists the repositories whose listing is due, if the
@@ -536,6 +536,9 @@ impl SyncWithHub {
             }
         }
         let (connected, channel) = connected.map_err(SyncFailure::Connect)?;
+        if let Some(heard) = &self.heard {
+            heard.connected(&connected);
+        }
         // Read and told at the session's first look, unchanged or not.
         {
             let mut told = self.told();

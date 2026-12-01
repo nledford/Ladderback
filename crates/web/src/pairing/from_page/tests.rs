@@ -33,8 +33,16 @@ fn a_pairing_says_what_the_hub_said_of_the_machine() {
     for (approved, held_as, said) in [
         (false, None, msg::UI_PAIR_WITH_HUB_WAITING),
         (true, None, msg::UI_PAIR_WITH_HUB_APPROVED),
-        (false, Some("old-laptop"), msg::UI_PAIR_WITH_HUB_WAITING_HELD),
-        (true, Some("old-laptop"), msg::UI_PAIR_WITH_HUB_APPROVED_HELD),
+        (
+            false,
+            Some("old-laptop"),
+            msg::UI_PAIR_WITH_HUB_WAITING_HELD,
+        ),
+        (
+            true,
+            Some("old-laptop"),
+            msg::UI_PAIR_WITH_HUB_APPROVED_HELD,
+        ),
     ] {
         let pairing = MachinePairingDto {
             hub: Some(hub()),
@@ -53,4 +61,22 @@ fn a_pinned_hub_that_said_nothing_yet_is_said_paired() {
         heard: None,
     };
     assert_eq!(pairing_said(&pairing), Some(msg::UI_PAIR_WITH_HUB_UNHEARD));
+}
+
+/// The tab reads again while the machine is paired and not known to be
+/// approved, and stops once it is approved or isn't paired.
+#[test]
+fn the_tab_reads_again_only_while_the_machine_may_still_wait() {
+    for (hub_pinned, heard, waiting) in [
+        (false, None, false),
+        (true, None, true),
+        (true, heard(false, None), true),
+        (true, heard(true, None), false),
+    ] {
+        let pairing = MachinePairingDto {
+            hub: hub_pinned.then(hub),
+            heard: heard.clone(),
+        };
+        assert_eq!(still_waiting(&pairing), waiting, "{hub_pinned} {heard:?}");
+    }
 }

@@ -30,25 +30,47 @@ pub struct HeardFromHub(Mutex<Option<Heard>>);
 impl HeardFromHub {
     /// A pairing that `paired` this machine: all the hub said of it.
     pub fn paired(&self, paired: &PairedHub) {
-        let _ = paired;
-        todo!()
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(Heard {
+            hub_key: paired.pin.hub_key,
+            agent_key: paired.agent_key,
+            approved: paired.approved,
+            held_as: paired.held_as.clone(),
+        });
     }
 
     /// A connection the hub took: whether it holds the machine approved.
     /// The hostname it holds the machine under is said only at a pairing,
     /// so it is kept while the hub and the machine's key are the same.
     pub fn connected(&self, connected: &Connected) {
-        let _ = connected;
-        todo!()
+        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let held_as = held
+            .take()
+            .filter(|heard| {
+                heard.hub_key == connected.pin.hub_key && heard.agent_key == connected.agent_key
+            })
+            .and_then(|heard| heard.held_as);
+        *held = Some(Heard {
+            hub_key: connected.pin.hub_key,
+            agent_key: connected.agent_key,
+            approved: connected.approval == Approval::Approved,
+            held_as,
+        });
     }
 
     /// What the hub whose key is `hub_key` last said of this machine, as
     /// its page shows it; none when that hub hasn't said anything, as when
     /// what was heard came from a hub the machine no longer pins.
     pub fn of(&self, hub_key: &PublicKey) -> Option<api::MachineHeardDto> {
-        let _ = (hub_key, Approval::Pending, Fingerprint::of_key);
-        let _held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        todo!()
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .filter(|heard| heard.hub_key == *hub_key)
+            .map(|heard| api::MachineHeardDto {
+                approved: heard.approved,
+                fingerprint: Fingerprint::of_key(&heard.agent_key).to_string(),
+                held_as: heard.held_as.as_ref().map(|name| name.as_str().to_owned()),
+            })
     }
 }
 
