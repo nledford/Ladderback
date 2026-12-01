@@ -1001,10 +1001,9 @@ mod tests {
         let listed = listed(vec![agent("demo-laptop", AgentStatusDto::Pending, 5)]);
         listed.pause();
         listed.read_after_refusal("agent-demo-laptop");
-        listed
-            .agents
-            .set(vec![agent("demo-laptop", AgentStatusDto::Pending, 1)]);
+        listed.agents.set(Vec::new());
         listed.answered(true);
+        assert_eq!(hostnames(listed, AgentStatusDto::Pending), ["demo-laptop"]);
         listed
             .agents
             .set(vec![agent("demo-laptop", AgentStatusDto::Approved, 1)]);
