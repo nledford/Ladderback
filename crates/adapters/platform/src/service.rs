@@ -18,6 +18,8 @@
 
 mod files;
 pub(crate) mod manager;
+#[cfg(unix)]
+pub mod notify;
 mod program;
 
 use std::ffi::OsString;

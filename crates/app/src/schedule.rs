@@ -46,6 +46,7 @@ use crate::ports::{
     Clock, ConfigError, ConfigStore, EventBus, Network, NetworkLink, PendingRetry, PlannedRun,
     PlatformError, PowerSupply, Random, ScheduleStore, StoreError,
 };
+use crate::pulse::Pulse;
 use crate::queue::{MaintenanceQueue, Place, RunQueue};
 use crate::recovery::QueuedEnd;
 use crate::retry::{RunEnd, RunEnds, RunOutcome};
@@ -259,6 +260,9 @@ pub struct Scheduler {
     /// The configuration changes the daemon makes, each of which wakes the
     /// scheduler to read the configuration again.
     pub changes: ConfigChanges,
+    /// The pulse the loop marks at each pass, which the sync with a hub
+    /// and systemd's watchdog read (§16, decision 196).
+    pub pulse: Arc<Pulse>,
 }
 
 /// A scheduled plan, as the loop holds it.
@@ -954,6 +958,7 @@ mod tests {
         FakeClock, FakeNetwork, FakePower, InMemoryConfigStore, InMemoryScheduleStore, SeededRandom,
     };
     use crate::ports::{PendingRetry, PlatformError};
+    use crate::pulse::Pulse;
     use crate::queue::{MaintenanceQueue, Place, RunQueue};
     use crate::retry::{RunEnd, RunOutcome};
 
@@ -1033,8 +1038,9 @@ mod tests {
     }
 
     fn scheduler(now: &str, runs: Arc<Started>) -> Scheduler {
+        let clock = Arc::new(FakeClock::new(at(now)));
         Scheduler {
-            clock: Arc::new(FakeClock::new(at(now))),
+            clock: clock.clone(),
             random: Arc::new(SeededRandom::new(7)),
             schedules: Arc::new(InMemoryScheduleStore::new()),
             config: Arc::new(InMemoryConfigStore::new()),
@@ -1048,7 +1054,30 @@ mod tests {
             ends: crate::retry::run_ends().1,
             events: Arc::new(crate::fakes::InMemoryEventBus::new()),
             changes: super::config_changes().1,
+            pulse: Arc::new(Pulse::new(clock)),
         }
+    }
+
+    /// The loop marks its pulse at each pass, so it stays fresh while the
+    /// loop passes at least every [`WAKE_CHECK_EVERY`] (decision 196).
+    #[tokio::test]
+    async fn the_loop_marks_its_pulse_at_each_pass() {
+        let clock = Arc::new(FakeClock::new(at("2026-06-10T02:40:00Z")));
+        let scheduler = Scheduler {
+            clock: clock.clone(),
+            pulse: Arc::new(Pulse::new(clock.clone())),
+            ..scheduler("2026-06-10T02:40:00Z", Arc::new(Started::default()))
+        };
+        let pulse = Arc::clone(&scheduler.pulse);
+        assert!(pulse.stale(), "the loop hasn't passed yet");
+        let mut serving = std::pin::pin!(scheduler.run());
+        assert!(futures::poll!(serving.as_mut()).is_pending());
+        assert!(!pulse.stale(), "the first pass marks it");
+        for _ in 0..40 {
+            clock.advance(WAKE_CHECK_EVERY);
+            assert!(futures::poll!(serving.as_mut()).is_pending());
+        }
+        assert!(!pulse.stale(), "20 minutes on, each pass marked it");
     }
 
     /// The plan `home`, scheduled daily at 03:00, with its next run at `next`.

@@ -44,6 +44,7 @@ pub mod plans;
 pub mod ports;
 pub mod progress;
 pub mod proposals;
+pub mod pulse;
 pub mod queue;
 pub mod reads;
 pub mod recent_log;

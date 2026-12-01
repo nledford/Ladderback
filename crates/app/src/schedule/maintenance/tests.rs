@@ -145,8 +145,9 @@ fn nas() -> RepositoryAlias {
 }
 
 fn scheduler(schedules: Arc<dyn ScheduleStore>, said: Arc<Said>) -> Scheduler {
+    let clock = Arc::new(FakeClock::new(at("2026-06-10T00:00:00Z")));
     Scheduler {
-        clock: Arc::new(FakeClock::new(at("2026-06-10T00:00:00Z"))),
+        clock: clock.clone(),
         random: Arc::new(SeededRandom::new(7)),
         schedules,
         config: Arc::new(InMemoryConfigStore::new()),
@@ -160,6 +161,7 @@ fn scheduler(schedules: Arc<dyn ScheduleStore>, said: Arc<Said>) -> Scheduler {
         ends: crate::retry::run_ends().1,
         events: Arc::new(crate::fakes::InMemoryEventBus::new()),
         changes: super::super::config_changes().1,
+        pulse: Arc::new(crate::pulse::Pulse::new(clock)),
     }
 }
 

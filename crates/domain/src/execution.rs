@@ -12,6 +12,7 @@ pub mod owed;
 pub mod plan_tags;
 #[cfg(test)]
 mod properties;
+pub mod pulse;
 pub mod queue;
 pub mod refusal;
 pub mod retry;

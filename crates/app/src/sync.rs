@@ -33,6 +33,7 @@ use crate::pairing::{AgentChannel, ChannelError, ConnectFailure, ConnectToHub, C
 use crate::ports::{
     Appended, Clock, ConfigError, ConfigStore, DriveFlush, OperationStore, Outbox, StoreError,
 };
+use crate::pulse::Pulse;
 use crate::running::RunningBackups;
 
 mod live;
@@ -187,6 +188,9 @@ pub struct SyncWithHub {
     running: Option<Arc<RunningBackups>>,
     /// What answers the hub's commands, when the machine takes them.
     commands: Option<Arc<AnswerHubCommands>>,
+    /// The scheduler's pulse, when the daemon runs a scheduler: no
+    /// connection is held while it is stale (§16, decision 196).
+    pulse: Option<Arc<Pulse>>,
 }
 
 /// What a session needs to ask for the machine's leases: the repositories
@@ -241,6 +245,7 @@ impl SyncWithHub {
             listings: None,
             running: None,
             commands: None,
+            pulse: None,
         }
     }
 
@@ -312,6 +317,17 @@ impl SyncWithHub {
     #[must_use]
     pub fn with_commands(mut self, answer: Arc<AnswerHubCommands>) -> Self {
         self.commands = Some(answer);
+        self
+    }
+
+    /// This sync holding no connection to its hub while `pulse`, the
+    /// scheduler's, is stale: it connects only once the scheduler passed,
+    /// and lets go of its connection when the scheduler stops passing, so
+    /// the hub shows the machine offline and alerts it (§7.2; §16,
+    /// decisions 168 and 196).
+    #[must_use]
+    pub fn with_pulse(mut self, pulse: Arc<Pulse>) -> Self {
+        self.pulse = Some(pulse);
         self
     }
 

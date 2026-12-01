@@ -17,7 +17,7 @@ use super::Agent;
 use super::sync_replay::{WAKES, first};
 
 /// Whether the hub shows the first agent online, as its dashboard does.
-async fn online(agent: &mut Agent) -> bool {
+pub(super) async fn online(agent: &mut Agent) -> bool {
     let id = agent.pairing.first().agent_id;
     let machines = agent.pairing.hub().pairing.machines().await.unwrap();
     machines
