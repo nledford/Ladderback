@@ -2173,6 +2173,7 @@ async fn an_events_stream_tells_a_failures_words_only_to_a_token_with_snapshot_c
             code: api::ErrorCode::EntryUnknown,
             args: words.to_vec(),
             finished_at: "2026-11-09T10:00:02Z".to_owned(),
+            warnings: Vec::new(),
         },
     )
     .await;
@@ -2315,6 +2316,7 @@ async fn an_open_events_stream_stops_telling_a_failures_words_once_its_token_los
             code: api::ErrorCode::EntryUnknown,
             args: vec![api::MsgArg::Text("/home/demo/tax-2026.pdf".to_owned())],
             finished_at: "2026-11-09T10:00:02Z".to_owned(),
+            warnings: Vec::new(),
         },
     )
     .await;

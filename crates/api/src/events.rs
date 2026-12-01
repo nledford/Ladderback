@@ -56,10 +56,14 @@ pub enum UiEvent {
     /// The operation ended well. The run that recorded it announces this once,
     /// after its ending hooks and its last write to the operation log, so a
     /// page that reads the history on hearing it finds the end there, unless
-    /// the log lost that write.
+    /// the log lost that write. `warnings` counts the warnings the operation
+    /// recorded by code, as each end's does: left out when there were none,
+    /// and by a daemon older than the field.
     OperationSucceeded {
         operation: String,
         finished_at: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        warnings: Vec<WarningCount>,
     },
     /// The operation ended badly: announced like [`Self::OperationSucceeded`],
     /// for a failure the run found out itself as well as the engine's own.
@@ -72,6 +76,8 @@ pub enum UiEvent {
         code: ErrorCode,
         args: Vec<MsgArg>,
         finished_at: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        warnings: Vec<WarningCount>,
     },
     /// The operation was canceled: announced like
     /// [`Self::OperationSucceeded`], once the run recorded the cancel. A
@@ -81,6 +87,8 @@ pub enum UiEvent {
     OperationCanceled {
         operation: String,
         finished_at: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        warnings: Vec<WarningCount>,
     },
     /// The queued operation `operation`, which never started, left the
     /// history: a scheduled maintenance run whose turn found it held by
@@ -165,6 +173,13 @@ pub enum UiEvent {
         proposal: String,
         status: ProposalStatusDto,
     },
+}
+
+/// How many warnings of one code an operation recorded, as its end tells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WarningCount {
+    pub code: WarningCode,
+    pub count: u64,
 }
 
 /// A position in one daemon start's live-events stream. The epoch changes

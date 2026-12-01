@@ -161,6 +161,7 @@ impl OperationsState {
             UiEvent::OperationSucceeded {
                 operation,
                 finished_at,
+                ..
             } => {
                 if let Some(row) = self.live_row_mut(operation) {
                     // A run that warned its way to the end is its own status,
@@ -179,6 +180,7 @@ impl OperationsState {
                 code,
                 args,
                 finished_at,
+                ..
             } => {
                 if let Some(row) = self.live_row_mut(operation) {
                     row.summary.status = "failed".to_owned();
@@ -741,6 +743,7 @@ mod tests {
         live.apply(&UiEvent::OperationSucceeded {
             operation: id(SECOND),
             finished_at: "2026-11-09T10:05:00Z".to_owned(),
+            warnings: Vec::new(),
         });
         assert_eq!(live.changes_since(&shown), 1);
     }
@@ -1053,6 +1056,7 @@ mod tests {
         state.apply(&UiEvent::OperationSucceeded {
             operation: id(FIRST),
             finished_at: "2026-11-09T10:05:00Z".to_owned(),
+            warnings: Vec::new(),
         });
         let row = &state.rows[0];
         assert_eq!(row.summary.status, "succeeded");
@@ -1112,6 +1116,7 @@ mod tests {
             code: ErrorCode::EngineUnavailable,
             args: vec![api::MsgArg::Text("no such program".to_owned())],
             finished_at: "2026-11-09T10:05:00Z".to_owned(),
+            warnings: Vec::new(),
         });
         let row = &state.rows[0];
         assert_eq!(row.summary.status, "failed");
@@ -1138,12 +1143,14 @@ mod tests {
             UiEvent::OperationSucceeded {
                 operation: id(FIRST),
                 finished_at: "2026-11-09T10:05:01Z".to_owned(),
+                warnings: Vec::new(),
             },
             UiEvent::OperationFailed {
                 operation: id(FIRST),
                 code: ErrorCode::EngineUnavailable,
                 args: vec![api::MsgArg::Text("the late event".to_owned())],
                 finished_at: "2026-11-09T10:05:01Z".to_owned(),
+                warnings: Vec::new(),
             },
         ] {
             let mut failed = summary(FIRST, "failed", true, true);
@@ -1175,6 +1182,7 @@ mod tests {
         state.apply(&UiEvent::OperationSucceeded {
             operation: id(FIRST),
             finished_at: "2026-11-09T10:05:00Z".to_owned(),
+            warnings: Vec::new(),
         });
         assert_eq!(state.rows[0].summary.status, "succeeded-with-warnings");
     }
@@ -1387,6 +1395,7 @@ mod tests {
         state.apply(&UiEvent::OperationSucceeded {
             operation: id(FIRST),
             finished_at: "2026-11-09T10:05:00Z".to_owned(),
+            warnings: Vec::new(),
         });
         assert_eq!(state.rows[0].summary.result, None);
         state.merge(page(vec![succeeded_backup(FIRST)], None));
@@ -1533,6 +1542,7 @@ mod tests {
         state.apply(&UiEvent::OperationSucceeded {
             operation: id(FIRST),
             finished_at: "2026-11-09T10:05:00Z".to_owned(),
+            warnings: Vec::new(),
         });
         assert_eq!(state.rows[0].summary.status, "succeeded-with-warnings");
     }
@@ -1572,6 +1582,7 @@ mod tests {
         state.apply(&UiEvent::OperationSucceeded {
             operation: id(FIRST),
             finished_at: "2026-11-09T10:05:00.123456Z".to_owned(),
+            warnings: Vec::new(),
         });
         assert_eq!(state.rows[0].summary.status, "succeeded");
         let mut ended = warned(succeeded_backup(FIRST), &[WarningCode::HookWarning]);
@@ -1591,6 +1602,7 @@ mod tests {
         state.apply(&UiEvent::OperationSucceeded {
             operation: id(FIRST),
             finished_at: "2026-11-09T10:05:00Z".to_owned(),
+            warnings: Vec::new(),
         });
         let before = state.clone();
         state.merge(page(
@@ -1618,6 +1630,7 @@ mod tests {
         state.apply(&UiEvent::OperationSucceeded {
             operation: id(FIRST),
             finished_at: "2026-11-09T10:05:00Z".to_owned(),
+            warnings: Vec::new(),
         });
         let mut ended = warned(succeeded_backup(FIRST), &[WarningCode::HookWarning]);
         ended.status = "succeeded-with-warnings".to_owned();
@@ -1642,12 +1655,14 @@ mod tests {
         assert!(asks_for_a_reread(&UiEvent::OperationSucceeded {
             operation: operation.clone(),
             finished_at: finished_at.clone(),
+            warnings: Vec::new(),
         }));
         assert!(asks_for_a_reread(&UiEvent::OperationFailed {
             operation: operation.clone(),
             code: ErrorCode::EngineUnavailable,
             args: Vec::new(),
             finished_at,
+            warnings: Vec::new(),
         }));
         for event in [
             UiEvent::OperationStarted {
@@ -1920,6 +1935,7 @@ mod tests {
         UiEvent::OperationSucceeded {
             operation: id(short),
             finished_at: "2026-11-09T10:05:00Z".to_owned(),
+            warnings: Vec::new(),
         }
     }
 

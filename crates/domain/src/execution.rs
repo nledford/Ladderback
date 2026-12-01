@@ -748,6 +748,11 @@ pub struct Operation {
     /// Every warning recorded; `warnings` keeps only the first
     /// [`MAX_STORED_WARNINGS`].
     warning_count: u64,
+    /// How many warnings of each kind were recorded, kept or not, each kind
+    /// once, in the order the first of each came. An operation an earlier
+    /// build serialized counts none.
+    #[serde(default)]
+    warning_counts: Vec<(WarningKind, u64)>,
     /// The alias this agent gave the repository a maintenance operation runs
     /// on, or a restore or a download reads, as it stood when the log first
     /// wrote the run: a repository renamed since keeps its old name in the
@@ -790,6 +795,7 @@ impl Operation {
             finished_at: None,
             warnings: Vec::new(),
             warning_count: 0,
+            warning_counts: Vec::new(),
             repository_alias: None,
             locations: None,
             entry: None,
@@ -921,7 +927,7 @@ impl Operation {
     /// machine tells its hub (decision 187). A secret file named again
     /// counts once, as [`Self::warning_count`] does.
     pub fn warning_counts(&self) -> &[(WarningKind, u64)] {
-        todo!()
+        &self.warning_counts
     }
 
     /// Time from start to finish; `None` until the operation has both started and finished.
@@ -1006,6 +1012,14 @@ impl Operation {
             return;
         }
         self.warning_count = self.warning_count.saturating_add(1);
+        match self
+            .warning_counts
+            .iter_mut()
+            .find(|(kind, _)| *kind == warning.kind)
+        {
+            Some((_, count)) => *count = count.saturating_add(1),
+            None => self.warning_counts.push((warning.kind, 1)),
+        }
         if self.warnings.len() < MAX_STORED_WARNINGS {
             // Every field is named, so a text field added to `Warning` must
             // be given its cut, or left whole on purpose, to compile.

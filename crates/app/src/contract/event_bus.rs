@@ -67,6 +67,7 @@ fn succeeded(operation: &str) -> UiEvent {
     UiEvent::OperationSucceeded {
         operation: operation.into(),
         finished_at: "2026-11-09T10:05:00Z".into(),
+        warnings: Vec::new(),
     }
 }
 

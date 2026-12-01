@@ -173,6 +173,7 @@ impl Side {
             UiEvent::OperationSucceeded {
                 operation,
                 finished_at: time(started + 42),
+                warnings: Vec::new(),
             },
         ];
         for event in &events {

@@ -25,6 +25,7 @@ fn succeeded() -> UiEvent {
     UiEvent::OperationSucceeded {
         operation: "018f0000-0000-7000-8000-000000000001".into(),
         finished_at: "2026-11-09T10:05:00Z".into(),
+        warnings: Vec::new(),
     }
 }
 
@@ -56,6 +57,7 @@ fn each_event_serializes_with_its_kebab_case_type() {
             UiEvent::OperationCanceled {
                 operation: "018f0000-0000-7000-8000-000000000001".into(),
                 finished_at: "2026-11-09T10:05:00Z".into(),
+                warnings: Vec::new(),
             },
             "operation-cancelled",
         ),
@@ -65,6 +67,7 @@ fn each_event_serializes_with_its_kebab_case_type() {
                 code: ErrorCode::EngineUnavailable,
                 args: Vec::new(),
                 finished_at: "2026-11-09T10:05:00Z".into(),
+                warnings: Vec::new(),
             },
             "operation-failed",
         ),
@@ -218,6 +221,7 @@ fn every_event_round_trips_through_its_wire_form() {
             code: ErrorCode::EngineUnavailable,
             args: Vec::new(),
             finished_at: "2026-11-09T10:05:00Z".into(),
+            warnings: Vec::new(),
         },
         UiEvent::MachineOnline {
             machine: "demo".into(),

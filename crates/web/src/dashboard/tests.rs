@@ -1352,6 +1352,7 @@ fn a_new_operation_or_a_changed_status_reads_the_hubs_status_again() {
     operations.apply(&UiEvent::OperationSucceeded {
         operation: "op-1".to_owned(),
         finished_at: at(3),
+        warnings: Vec::new(),
     });
     assert!(story.moves_on(&operations), "it ended");
     assert!(!story.moves_on(&operations), "the end was read for");

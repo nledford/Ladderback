@@ -58,6 +58,7 @@ fn an_operations_start_and_end_are_reports() {
     let succeeded = UiEvent::OperationSucceeded {
         operation: OP.to_owned(),
         finished_at: "2027-01-15T08:00:09.5Z".to_owned(),
+        warnings: Vec::new(),
     };
     assert_eq!(
         RecordReports::report_of(&succeeded),
@@ -76,6 +77,7 @@ fn a_cancel_is_an_end_report() {
     let canceled = UiEvent::OperationCanceled {
         operation: OP.to_owned(),
         finished_at: "2027-01-15T08:00:09Z".to_owned(),
+        warnings: Vec::new(),
     };
     let report = RecordReports::report_of(&canceled);
     assert_eq!(
@@ -106,6 +108,7 @@ fn a_failure_reports_its_code_in_the_machines_own_words() {
             MsgArg::Text("hook said no".to_owned()),
         ],
         finished_at: "2027-01-15T08:01:00Z".to_owned(),
+        warnings: Vec::new(),
     };
     let report = RecordReports::report_of(&failed).expect("a report");
     let Happening::Failed { code, words } = &report.happening else {
@@ -130,6 +133,7 @@ fn a_failure_reports_its_code_in_the_machines_own_words() {
         code: ErrorCode::Unknown,
         args: Vec::new(),
         finished_at: "2027-01-15T08:01:00Z".to_owned(),
+        warnings: Vec::new(),
     };
     assert_eq!(
         RecordReports::report_of(&bare).map(|report| report.happening),
@@ -140,45 +144,64 @@ fn a_failure_reports_its_code_in_the_machines_own_words() {
     );
 }
 
-/// An operation's warnings ride on its end's report as codes with their
-/// counts, the operation's own and no other's (decision 187).
-#[tokio::test]
-async fn an_ends_report_counts_the_operations_warnings() {
-    let outbox = Arc::new(InMemoryOutbox::new(OutboxEpoch::from_uuid(
-        Uuid::from_u128(7),
-    )));
-    let record = RecordReports::new(outbox.clone());
-    let warning = |operation: &str, code| UiEvent::OperationWarning {
-        operation: operation.to_owned(),
-        code,
-        args: Vec::new(),
+/// Every end's report counts the warnings its event carries, by code, a
+/// cancel's and a failure's as a success's; a start carries none
+/// (decision 187).
+#[test]
+fn each_ends_report_counts_the_warnings_its_end_carries() {
+    let at = "2027-01-15T08:00:09Z".to_owned();
+    let warnings = || {
+        vec![
+            api::WarningCount {
+                code: WarningCode::HookWarning,
+                count: 2,
+            },
+            api::WarningCount {
+                code: WarningCode::SourceUnreadable,
+                count: 1,
+            },
+        ]
     };
-    let other = "018f0000-0000-7000-8000-000000000099";
-    for event in [
-        warning(OP, WarningCode::HookWarning),
-        warning(OP, WarningCode::SourceUnreadable),
-        warning(OP, WarningCode::HookWarning),
-        warning(other, WarningCode::CheckWarning),
+    let ends = [
         UiEvent::OperationSucceeded {
             operation: OP.to_owned(),
-            finished_at: "2027-01-15T08:00:09Z".to_owned(),
+            finished_at: at.clone(),
+            warnings: warnings(),
         },
-    ] {
-        record.record(&event).await.unwrap();
+        UiEvent::OperationCanceled {
+            operation: OP.to_owned(),
+            finished_at: at.clone(),
+            warnings: warnings(),
+        },
+        UiEvent::OperationFailed {
+            operation: OP.to_owned(),
+            code: ErrorCode::OperationFailed,
+            args: Vec::new(),
+            finished_at: at,
+            warnings: warnings(),
+        },
+    ];
+    for end in ends {
+        let report = RecordReports::report_of(&end).expect("an end is a report");
+        let counts: Vec<(&str, u64)> = report
+            .warnings
+            .counts()
+            .iter()
+            .map(|count| (count.code.as_str(), count.count.get()))
+            .collect();
+        assert_eq!(
+            counts,
+            [("hook-warning", 2), ("source-unreadable", 1)],
+            "{end:?}"
+        );
+        assert_eq!(report.warnings.more(), 0);
     }
-    let held = outbox.unacknowledged(None, 10).await.unwrap();
-    let [entry] = held.as_slice() else {
-        panic!("{held:?}")
+    let warned = UiEvent::OperationWarning {
+        operation: OP.to_owned(),
+        code: WarningCode::HookWarning,
+        args: Vec::new(),
     };
-    let counts: Vec<(&str, u64)> = entry
-        .report
-        .warnings
-        .counts()
-        .iter()
-        .map(|count| (count.code.as_str(), count.count.get()))
-        .collect();
-    assert_eq!(counts, [("hook-warning", 2), ("source-unreadable", 1)]);
-    assert_eq!(entry.report.warnings.more(), 0);
+    assert_eq!(RecordReports::report_of(&warned), None);
 }
 
 /// A backup's warnings reach its end's report as the operation keeps them,
@@ -261,16 +284,19 @@ fn progress_warnings_and_unreadable_events_are_no_reports() {
     let other_id = UiEvent::OperationSucceeded {
         operation: "not-an-id".to_owned(),
         finished_at: "2027-01-15T03:00:00Z".to_owned(),
+        warnings: Vec::new(),
     };
     assert_eq!(RecordReports::report_of(&other_id), None);
     let other_time = UiEvent::OperationSucceeded {
         operation: OP.to_owned(),
         finished_at: "yesterday".to_owned(),
+        warnings: Vec::new(),
     };
     assert_eq!(RecordReports::report_of(&other_time), None);
     let before_1970 = UiEvent::OperationSucceeded {
         operation: OP.to_owned(),
         finished_at: "1969-12-31T23:59:59Z".to_owned(),
+        warnings: Vec::new(),
     };
     assert_eq!(RecordReports::report_of(&before_1970), None);
 }
@@ -314,6 +340,7 @@ fn event(happening: &Happening) -> UiEvent {
         _ => UiEvent::OperationSucceeded {
             operation: OP.to_owned(),
             finished_at: at,
+            warnings: Vec::new(),
         },
     }
 }

@@ -190,6 +190,7 @@ fn contents_shown(permissions: Permissions, event: api::UiEvent) -> api::UiEvent
             code,
             args: Vec::new(),
             finished_at,
+            warnings: Vec::new(),
         },
         event => event,
     }

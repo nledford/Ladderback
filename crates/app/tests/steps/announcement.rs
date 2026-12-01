@@ -277,6 +277,7 @@ fn hears_success(agent: &mut Agent) {
                 .finished_at()
                 .expect("the operation ended")
                 .to_string(),
+            warnings: Vec::new(),
         }
     );
 }
@@ -363,6 +364,7 @@ fn hears_cancel(agent: &mut Agent) {
                 .finished_at()
                 .expect("the operation ended")
                 .to_string(),
+            warnings: Vec::new(),
         }
     );
 }

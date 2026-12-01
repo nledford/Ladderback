@@ -20,6 +20,7 @@ fn succeeded(operation: &str) -> UiEvent {
     UiEvent::OperationSucceeded {
         operation: operation.to_owned(),
         finished_at: "2027-01-15T08:01:00Z".to_owned(),
+        warnings: Vec::new(),
     }
 }
 
@@ -58,6 +59,7 @@ fn a_progress_is_let_go_of_when_its_operation_is_canceled() {
     live.hear(&UiEvent::OperationCanceled {
         operation: OP.to_owned(),
         finished_at: "2027-01-15T08:01:00Z".to_owned(),
+        warnings: Vec::new(),
     });
     assert_eq!(live.latest(), None);
 }

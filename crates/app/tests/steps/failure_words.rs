@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use super::Agent;
 use super::sync_replay::first;
-use api::{ErrorCode, MsgArg, UiEvent, WarningCode};
+use api::{ErrorCode, MsgArg, UiEvent, WarningCode, WarningCount};
 use app::ports::ReportInbox;
 use cucumber::{given, then};
 use domain::fleet::{
@@ -38,11 +38,11 @@ async fn failure(agent: &mut Agent) -> (String, FailureWords) {
     }
 }
 
-fn warning(operation: &str, code: WarningCode) -> UiEvent {
-    UiEvent::OperationWarning {
-        operation: operation.to_owned(),
+/// `count` warnings of `code`, as an end tells them.
+fn warnings(code: WarningCode, count: usize) -> WarningCount {
+    WarningCount {
         code,
-        args: Vec::new(),
+        count: u64::try_from(count).expect("a count"),
     }
 }
 
@@ -65,6 +65,7 @@ fn failed(
         code,
         args,
         finished_at: time(42),
+        warnings: Vec::new(),
     }
 }
 
@@ -98,6 +99,16 @@ const CODES: [WarningCode; 18] = [
     WarningCode::CoreDumpsOn,
     WarningCode::DebuggerAttachAllowed,
 ];
+
+/// The first `codes` of [`CODES`], the code numbered n with n warnings.
+fn numbered(codes: usize) -> Vec<WarningCount> {
+    CODES
+        .iter()
+        .take(codes)
+        .enumerate()
+        .map(|(n, code)| warnings(*code, n + 1))
+        .collect()
+}
 
 fn wire_name(code: WarningCode) -> String {
     match serde_json::to_value(code) {
@@ -144,14 +155,14 @@ async fn backup_with_warnings(
     let (code, other) = (warning_code(&code), warning_code(&other));
     first(agent)
         .run(1, |operation, time| {
-            let mut events = vec![started(operation, time)];
-            events.extend((0..few).map(|_| warning(operation, other)));
-            events.extend((0..many).map(|_| warning(operation, code)));
-            events.push(UiEvent::OperationSucceeded {
-                operation: operation.to_owned(),
-                finished_at: time(42),
-            });
-            events
+            vec![
+                started(operation, time),
+                UiEvent::OperationSucceeded {
+                    operation: operation.to_owned(),
+                    finished_at: time(42),
+                    warnings: vec![warnings(other, few), warnings(code, many)],
+                },
+            ]
         })
         .await;
 }
@@ -177,15 +188,14 @@ async fn long_words(agent: &mut Agent, bytes: usize) {
 async fn many_codes(agent: &mut Agent, codes: usize) {
     first(agent)
         .run(1, |operation, time| {
-            let mut events = vec![started(operation, time)];
-            for (n, code) in CODES.iter().take(codes).enumerate() {
-                events.extend((0..=n).map(|_| warning(operation, *code)));
-            }
-            events.push(UiEvent::OperationSucceeded {
-                operation: operation.to_owned(),
-                finished_at: time(42),
-            });
-            events
+            vec![
+                started(operation, time),
+                UiEvent::OperationSucceeded {
+                    operation: operation.to_owned(),
+                    finished_at: time(42),
+                    warnings: numbered(codes),
+                },
+            ]
         })
         .await;
 }
@@ -197,23 +207,22 @@ async fn too_long(agent: &mut Agent) {
     let long = "p".repeat(4096);
     first(agent)
         .run(1, |operation, time| {
-            let mut events = vec![started(operation, time)];
-            for (n, code) in CODES.iter().take(16).enumerate() {
-                events.extend((0..=n).map(|_| warning(operation, *code)));
-            }
-            events.push(failed(
-                operation,
-                time,
-                ErrorCode::HookFailed,
-                vec![
-                    text("plan"),
-                    text(&long),
-                    text("exit"),
-                    text("3"),
-                    text(&long),
-                ],
-            ));
-            events
+            vec![
+                started(operation, time),
+                UiEvent::OperationFailed {
+                    operation: operation.to_owned(),
+                    code: ErrorCode::HookFailed,
+                    args: vec![
+                        text("plan"),
+                        text(&long),
+                        text("exit"),
+                        text("3"),
+                        text(&long),
+                    ],
+                    finished_at: time(42),
+                    warnings: numbered(16),
+                },
+            ]
         })
         .await;
 }

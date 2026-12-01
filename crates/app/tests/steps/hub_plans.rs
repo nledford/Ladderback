@@ -431,6 +431,7 @@ async fn ends(agent: &mut Agent) {
     let event = UiEvent::OperationSucceeded {
         operation: side.backup.expect("a backup").as_uuid().to_string(),
         finished_at: side.clock.now().to_string(),
+        warnings: Vec::new(),
     };
     side.hear(&event).await;
 }
@@ -441,6 +442,7 @@ async fn canceled(agent: &mut Agent) {
     let event = UiEvent::OperationCanceled {
         operation: side.backup.expect("a backup").as_uuid().to_string(),
         finished_at: side.clock.now().to_string(),
+        warnings: Vec::new(),
     };
     side.hear(&event).await;
 }
