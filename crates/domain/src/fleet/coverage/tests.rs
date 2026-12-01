@@ -176,6 +176,35 @@ fn a_plans_own_run_holds_it_off_until_it_ends() {
     }
 }
 
+/// A run reported by a machine that has since gone away may never end, so
+/// it holds its plan off only while the machine is online.
+#[test]
+fn an_offline_machines_run_doesnt_hold_its_plan_off() {
+    for last in [LastRunOutcome::Queued, LastRunOutcome::Running] {
+        let plans = [with_last(
+            scheduled("photos", "2027-01-15T11:00:00Z", None),
+            last,
+        )];
+        let answer = coverage(
+            &CoveredMachine {
+                approved_at: None,
+                online: false,
+                plans: Some(&plans),
+                skips: &[],
+            },
+            at(NOW),
+        );
+        assert_eq!(
+            answer.attention,
+            Some(Attention::NoBackupYet {
+                plan: id("photos"),
+                scheduled: true
+            }),
+            "{last:?}"
+        );
+    }
+}
+
 #[test]
 fn the_overdue_plan_named_is_the_one_backed_up_longest_ago() {
     let plans = [

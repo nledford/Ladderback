@@ -61,8 +61,9 @@ impl CoveredPlan {
 pub struct CoveredMachine<'a> {
     /// When the hub approved it; none for the hub itself.
     pub approved_at: Option<Timestamp>,
-    /// Whether it is connected now; read only for a plan of a machine
-    /// before decision 198 (decision 175's rule).
+    /// Whether it is connected now: a plan's own run holds it off only
+    /// while it is, and a plan of a machine before decision 198 keeps
+    /// decision 175's rule.
     pub online: bool,
     /// Its plans, as it last reported them; none before its first report.
     pub plans: Option<&'a [CoveredPlan]>,
@@ -123,7 +124,8 @@ pub struct Coverage {
 
 /// Whether `machine` is covered at `now`. The counted plans are those
 /// with a schedule, or every plan when none has one; a counted plan whose
-/// own run waits or runs is held off until it ends.
+/// own run waits or runs is held off until it ends while the machine is
+/// online.
 pub fn coverage(machine: &CoveredMachine<'_>, now: Timestamp) -> Coverage {
     let mut review = Review { now, at: None };
     let Some(plans) = machine.plans else {
@@ -158,7 +160,7 @@ pub fn coverage(machine: &CoveredMachine<'_>, now: Timestamp) -> Coverage {
                     past_due = Some((plan, next_run));
                 }
             }
-            _ if plan.runs() => {}
+            _ if plan.runs() && machine.online => {}
             cadence => {
                 let due = match (cadence, plan.last_success) {
                     (PlanCadence::Scheduled { overdue_at }, _) => overdue_at,
