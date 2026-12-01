@@ -247,12 +247,7 @@ impl RunMaintenance {
                 }
             };
             drop(admitted);
-            log::info!(
-                "the scheduled {} of repository {} waits: {}",
-                due.kind.as_str(),
-                alias.as_str(),
-                reason.code()
-            );
+            log_wait(due, reason);
             loop {
                 self.clock
                     .sleep_until(next_look(self.clock.now(), due.until))
@@ -271,9 +266,15 @@ impl RunMaintenance {
                         unrecorded,
                     });
                 }
-                // A skip names what held the run at its last look.
+                // A skip names what held the run at its last look, and the
+                // log says what holds it once each time that changes.
                 match self.holding(due, waits, repository.as_ref()).await {
-                    Some(holding) => reason = holding,
+                    Some(holding) => {
+                        if holding != reason {
+                            log_wait(due, holding);
+                        }
+                        reason = holding;
+                    }
                     None => break,
                 }
             }
@@ -366,6 +367,16 @@ fn log_unscheduled(due: &DueMaintenance) {
         "the scheduled {} of repository {} is no longer scheduled here; its wait ends",
         due.kind.as_str(),
         due.repository.as_str()
+    );
+}
+
+/// Says in the daemon's log that `due` waits, held for `reason`.
+fn log_wait(due: &DueMaintenance, reason: SkipReason) {
+    log::info!(
+        "the scheduled {} of repository {} waits: {}",
+        due.kind.as_str(),
+        due.repository.as_str(),
+        reason.code()
     );
 }
 
