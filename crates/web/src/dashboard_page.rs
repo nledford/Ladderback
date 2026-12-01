@@ -135,10 +135,30 @@ fn read(fleet: Fleet, rereads: StoredValue<Rereads>, visit: &Visit) {
     );
 }
 
+/// The app's one fleet on a hub, which the dashboard, each machine's page
+/// and the header's Machines link (#1894) all show, so the count in the
+/// header is the dashboard's. `main.rs` provides it and follows it on a hub
+/// while the pages show (`FollowFleet`); a page drawn without it follows a
+/// fleet of its own.
+pub(crate) fn shared_fleet(localizer: &Arc<Localizer>) -> Fleet {
+    use_context::<Fleet>().unwrap_or_else(|| {
+        let fleet = Fleet::new();
+        follow(fleet, localizer);
+        fleet
+    })
+}
+
+/// Follows `fleet` for as long as it is drawn: on a hub, while the pages
+/// show (`main.rs`). It draws nothing.
+#[component]
+pub(crate) fn FollowFleet(fleet: Fleet, localizer: Arc<Localizer>) -> impl IntoView {
+    follow(fleet, &localizer);
+}
+
 /// Reads the machines into `fleet` now, when the events stream opens and
 /// when an event asks for it, and the hub's own machine, as long as the
 /// page shows; the time the cards are read at, every minute.
-pub(crate) fn follow(fleet: Fleet, localizer: &Arc<Localizer>) {
+fn follow(fleet: Fleet, localizer: &Arc<Localizer>) {
     let rereads = StoredValue::new(Rereads::default());
     let (visit, departure) = Visit::begin();
     on_cleanup(move || drop(departure));
@@ -260,6 +280,9 @@ fn follow_own(fleet: Fleet, localizer: &Arc<Localizer>, visit: &Visit) {
 /// The pause button of a page that shows `fleet`, and its banner while
 /// paused (A3; §16, decision 65).
 pub(crate) fn pause_control(localizer: &Arc<Localizer>, fleet: Fleet) -> impl IntoView + use<> {
+    // The fleet outlives the page, the header counting it, so the pause
+    // ends with the page that took it (decision 65).
+    on_cleanup(move || fleet.release());
     let (pause_label, paused_said) = (
         text(localizer, msg::UI_LIVE_PAUSE),
         text(localizer, msg::UI_LIVE_PAUSED),
@@ -294,8 +317,7 @@ type Needing = (String, String, crate::dashboard::Attention);
 /// notices, then the sentence and the machines' cards.
 #[component]
 pub(crate) fn Dashboard(localizer: Arc<Localizer>) -> impl IntoView {
-    let fleet = Fleet::new();
-    follow(fleet, &localizer);
+    let fleet = shared_fleet(&localizer);
     let viewer = l10n::viewer_zone();
     let loading = text(&localizer, msg::UI_DASHBOARD_LOADING);
     let unreachable = text(&localizer, msg::UI_DASHBOARD_UNREACHABLE);

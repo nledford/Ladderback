@@ -194,6 +194,14 @@ ui-menu-button = Menu
 # On a hub alone, the navigation's first link, to the dashboard of the machines the hub serves (its start page); current there and on each machine's page. "Machines" as in the glossary's term for a computer running Ladderback.
 ui-nav-machines = Machines
 
+# On a hub alone, the navigation's first link (ui-nav-machines) while machines need attention, by the dashboard's rule (ui-dashboard-summary): its words and its accessible name, the one count the header carries, in words. Keep "Machines" first.
+# $attention (number): how many machines need attention, one or more.
+ui-nav-machines-attention =
+    { $attention ->
+        [one] Machines ({ $attention } needs attention)
+       *[other] Machines ({ $attention } need attention)
+    }
+
 # The navigation's link to the operations page.
 ui-nav-operations = Operations
 

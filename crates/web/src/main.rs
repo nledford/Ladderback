@@ -343,6 +343,7 @@ fn navigation_pages(
                 words: text(localizer, name),
                 to,
                 also: Vec::new(),
+                counted: None,
             })
         })
         .collect()
@@ -351,11 +352,13 @@ fn navigation_pages(
 /// A hub's first page of the navigation, Machines (decision 197): the
 /// dashboard at the start page, current there and on each machine's page
 /// below `/machines`.
-fn machines_page(localizer: &Localizer) -> Option<NavigationPage> {
+/// Its words are `counted` while machines need attention (#1894).
+fn machines_page(localizer: &Localizer, counted: Signal<String>) -> Option<NavigationPage> {
     Some(NavigationPage {
         words: text(localizer, msg::UI_NAV_MACHINES),
         to: Destination::route("/", Matching::Exact)?,
         also: vec![Destination::route("/machines", Matching::Section)?],
+        counted: Some(counted),
     })
 }
 
@@ -363,9 +366,13 @@ fn machines_page(localizer: &Localizer) -> Option<NavigationPage> {
 /// it serves are its first job (decision 197), then the pages used most, as
 /// on any daemon. Until the page knows whether the daemon is a hub (`hub`
 /// `None`), they are a daemon's that isn't one.
-fn header_pages(localizer: &Localizer, hub: Option<bool>) -> Vec<NavigationPage> {
+fn header_pages(
+    localizer: &Localizer,
+    hub: Option<bool>,
+    machines_words: Signal<String>,
+) -> Vec<NavigationPage> {
     let machines = (hub == Some(true))
-        .then(|| machines_page(localizer))
+        .then(|| machines_page(localizer, machines_words))
         .flatten();
     machines
         .into_iter()
@@ -465,7 +472,19 @@ fn App(localizer: Arc<Localizer>) -> impl IntoView {
     // the read of the hub's key answers: only a change of pages rebuilds
     // them, which would drop focus from a link to the page's body (2.4.3).
     let navigation = Arc::clone(&localizer);
-    let nav_pages = Memo::new(move |_| header_pages(&navigation, on_a_hub()));
+    // The hub's machines, which its dashboard, each machine's page and the
+    // header's Machines link show, followed on a hub while the pages show;
+    // the link says how many need attention, in words (#1894).
+    let fleet = dashboard::Fleet::new();
+    provide_context(fleet);
+    let attention = fleet.attention();
+    let counting = Arc::clone(&localizer);
+    let follower = Arc::clone(&localizer);
+    let machines_words = Signal::derive(move || {
+        let words = dashboard::machines_link(attention.get());
+        routes::text_with(&counting, words.id, &words.args)
+    });
+    let nav_pages = Memo::new(move |_| header_pages(&navigation, on_a_hub(), machines_words));
     // Whether a page not found shows, which the header reads (#1893).
     let not_found = NotFoundShown::default();
     provide_context(not_found);
@@ -656,6 +675,17 @@ fn App(localizer: Arc<Localizer>) -> impl IntoView {
                             </p>
                         </NavigationBar>
                         {move || shown.get().shows_pages().then(update.clone())}
+                        {move || {
+                            (on_a_hub() == Some(true) && shown.get().shows_pages())
+                                .then(|| {
+                                    view! {
+                                        <dashboard_page::FollowFleet
+                                            fleet=fleet
+                                            localizer=Arc::clone(&follower)
+                                        />
+                                    }
+                                })
+                        }}
                     </header>
                 </div>
                 <main id="main" tabindex="-1" node_ref=main class=move || width.get().main_class()>
@@ -806,16 +836,18 @@ ui-nav-machines = Maschinen
     #[test]
     fn a_hubs_bar_starts_with_machines_and_any_other_daemons_with_the_pages_used_most() {
         let most_used = navigation_pages(&german(), &PAGES);
+        let counted = Signal::stored("Maschinen (1)".to_owned());
         let machines = NavigationPage {
             words: "Maschinen".to_owned(),
             to: Destination::route("/", Matching::Exact).unwrap(),
             also: vec![section("/machines")],
+            counted: Some(counted),
         };
         assert_eq!(
-            header_pages(&german(), Some(true)),
+            header_pages(&german(), Some(true), counted),
             [vec![machines], most_used.clone()].concat()
         );
-        assert_eq!(header_pages(&german(), Some(false)), most_used);
-        assert_eq!(header_pages(&german(), None), most_used);
+        assert_eq!(header_pages(&german(), Some(false), counted), most_used);
+        assert_eq!(header_pages(&german(), None, counted), most_used);
     }
 }

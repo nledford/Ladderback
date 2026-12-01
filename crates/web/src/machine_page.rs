@@ -25,10 +25,8 @@ use crate::components::{
     AWAITED, Alert, Column, Name, Progress, Sentences, State, StatusBadge, Table, first_load,
     paced, say_when_shown, sentence_view,
 };
-use crate::dashboard::{
-    Fleet, connection_line, no_plans, not_found, outcome_badge, progress_reading,
-};
-use crate::dashboard_page::{follow, pause_control, shown_instant};
+use crate::dashboard::{connection_line, no_plans, not_found, outcome_badge, progress_reading};
+use crate::dashboard_page::{pause_control, shared_fleet, shown_instant};
 use crate::operations::details::{Failure, OperationDetails, details};
 use crate::operations_page::badge_of;
 use crate::routes::{NotFound, PAGE_HEADING_ID, PageHeading, machine_title, text_with, time_view};
@@ -64,8 +62,7 @@ fn set_title(title: &str) {
 fn MachinePage(localizer: Arc<Localizer>) -> impl IntoView {
     let params = use_params_map();
     let id = Memo::new(move |_| params.with(|params| params.get("id").unwrap_or_default()));
-    let fleet = Fleet::new();
-    follow(fleet, &localizer);
+    let fleet = shared_fleet(&localizer);
     let viewer = l10n::viewer_zone();
     let shown = fleet.shown();
     let (state, pace) = paced(

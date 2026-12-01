@@ -148,6 +148,24 @@ impl Fleet {
         self.held.with(Option::is_some)
     }
 
+    /// Drops the copy the reader paused, saying nothing: the page that
+    /// paused it is gone, and a pause ends with its page (decision 65), as
+    /// the fleet the header counts outlives it.
+    pub(crate) fn release(self) {
+        let _ = self.held.try_set(None);
+    }
+
+    /// How many machines the page shows need attention, at the time the
+    /// cards are read at: held while paused, as the cards are (#1894).
+    pub(crate) fn attention(self) -> Signal<usize> {
+        let shown = self.shown();
+        let now = self.shown_now();
+        Signal::derive(move || {
+            let now = now.get();
+            shown.with(|machines| attention_count(machines, now))
+        })
+    }
+
     /// Whether a read has answered, as the page shows it: the page waits
     /// for the hub's own machine too.
     pub(crate) fn shown_state(self) -> Signal<State> {
@@ -677,6 +695,33 @@ pub(crate) fn summary(machines: usize, attention: usize) -> Words {
     Words {
         id: msg::UI_DASHBOARD_SUMMARY,
         args: vec![("count", count(machines)), ("attention", count(attention))],
+    }
+}
+
+/// How many of `machines` need attention at `now_ms`, by the cards' own
+/// rule (`card_facts`, decision 175): the count the dashboard's sentence
+/// says and the header's Machines link carries (#1894).
+pub(crate) fn attention_count(machines: &[HubMachineDto], now_ms: i64) -> usize {
+    machines
+        .iter()
+        .filter(|machine| card_facts(machine, now_ms).attention.is_some())
+        .count()
+}
+
+/// The words of a hub's Machines link in the header (decision 198): its
+/// name alone while no machine needs attention, and with how many do in
+/// words while some do, never a bare number.
+pub(crate) fn machines_link(attention: usize) -> Words {
+    if attention == 0 {
+        Words {
+            id: msg::UI_NAV_MACHINES,
+            args: Vec::new(),
+        }
+    } else {
+        Words {
+            id: msg::UI_NAV_MACHINES_ATTENTION,
+            args: vec![("attention", count(attention))],
+        }
     }
 }
 
