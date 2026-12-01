@@ -41,7 +41,9 @@ fn plans(names: &[&str], left_out: u64) -> Option<PlansReport> {
                     .then_some(EpochSeconds::from_seconds(1_799_990_000 + n as u64)),
                 next_run: (n % 3 != 1).then_some(EpochSeconds::from_seconds(1_800_003_600)),
                 overdue: match n % 3 {
-                    0 => Some(OverdueAt::At(EpochSeconds::from_seconds(1_800_090_000 + n as u64))),
+                    0 => Some(OverdueAt::At(EpochSeconds::from_seconds(
+                        1_800_090_000 + n as u64,
+                    ))),
                     1 => Some(OverdueAt::Never),
                     _ => None,
                 },

@@ -12,8 +12,8 @@ use api::sync::{
 };
 use domain::execution::skipped::SkipReason;
 use domain::fleet::{
-    EpochSeconds, LastRun, LastRunOutcome, MAX_PLANS_REPORTED, PlansReport, ReportedPlan,
-    ReportedProgress, ReportedSkips, SIGNATURE_BYTES, WireName, plans_kind,
+    EpochSeconds, LastRun, LastRunOutcome, MAX_PLANS_REPORTED, OverdueAt, PlansReport,
+    ReportedPlan, ReportedProgress, ReportedSkips, SIGNATURE_BYTES, WireName, plans_kind,
 };
 use domain::maintenance::{MAX_RUNNING_BACKUPS, RunningBackup};
 use domain::planning::ScheduledMaintenance;
@@ -33,7 +33,10 @@ pub fn plans_payload(report: &PlansReport) -> Vec<u8> {
                 }),
                 last_success: plan.last_success.map(EpochSeconds::seconds),
                 next: plan.next_run.map(EpochSeconds::seconds),
-                overdue: None,
+                overdue: plan.overdue.map(|overdue| match overdue {
+                    OverdueAt::At(at) => Some(at.seconds()),
+                    OverdueAt::Never => None,
+                }),
             })
             .collect(),
         left_out: report.left_out(),
@@ -110,7 +113,12 @@ pub fn read_plans(bytes: &[u8]) -> Result<PlansReport, WireRefused> {
                     .transpose()?,
                 last_success: plan.last_success.map(time).transpose()?,
                 next_run: plan.next.map(time).transpose()?,
-                overdue: None,
+                overdue: plan
+                    .overdue
+                    .map(|overdue| {
+                        overdue.map_or(Ok(OverdueAt::Never), |at| time(at).map(OverdueAt::At))
+                    })
+                    .transpose()?,
             })
         })
         .collect::<Result<Vec<_>, WireRefused>>()?;
