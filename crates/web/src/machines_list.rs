@@ -188,15 +188,12 @@ impl Listed {
     /// found them. While another read is `owed`, this one may have been
     /// asked before a refusal, so the refusal waits for that one too.
     pub(crate) fn answered(self, owed: bool) {
+        if owed {
+            return;
+        }
         let ids = self
             .refusals
-            .try_update_value(|ids| {
-                if owed {
-                    ids.clone()
-                } else {
-                    std::mem::take(ids)
-                }
-            })
+            .try_update_value(std::mem::take)
             .unwrap_or_default();
         for id in ids {
             self.refused(&id);
