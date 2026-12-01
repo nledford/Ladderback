@@ -102,3 +102,27 @@ Feature: The pairing dialog follows its token
     Then the dialog "Copy the pairing token" says "demo-laptop no longer waits for approval"
     And the group "demo-laptop, paired with this token" holds the buttons "Approve demo-laptop" and "Reject demo-laptop", both unavailable
     And the group "demo-laptop, paired with this token" shows the key fingerprint "demo-laptop" showed
+
+  Scenario: Escape pressed twice while a rejection waits leaves the dialog open, and the outcome is then said
+    Given a hub with sign-in off
+    And the hub holds its answer to the page's next rejection of a machine
+    When I make a pairing token on the Machines tab
+    And a machine named "demo-laptop" pairs with the token the dialog showed
+    And I press Tab until focus is on the button "Reject demo-laptop" in the dialog
+    And I press Enter
+    And I press Shift+Tab until focus is on the button "Reject demo-laptop" in the dialog
+    And I press Enter
+    And I press Escape
+    And I press Escape
+    Then the dialog "Copy the pairing token" stays open
+    When the hub answers the rejection of a machine it held
+    Then the dialog "Copy the pairing token" says "demo-laptop is rejected."
+
+  Scenario: A machine another page approves keeps its fingerprint in the dialog, and Approve and Reject no longer act
+    Given a hub with sign-in off
+    When I make a pairing token on the Machines tab
+    And a machine named "demo-laptop" pairs with the token the dialog showed
+    And a person approves "demo-laptop" on another page of the hub
+    Then the dialog "Copy the pairing token" says "demo-laptop no longer waits for approval"
+    And the group "demo-laptop, paired with this token" holds the buttons "Approve demo-laptop" and "Reject demo-laptop", both unavailable
+    And the group "demo-laptop, paired with this token" shows the key fingerprint "demo-laptop" showed
