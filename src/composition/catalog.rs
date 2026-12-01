@@ -75,13 +75,16 @@ impl Catalog for ConfigCatalog {
         full_disk_access: api::FullDiskAccessStateDto,
     ) -> Result<api::StatusDto, CatalogError> {
         let listed = self.plans().await?;
-        let read = ReadStatus::new(
+        let mut read = ReadStatus::new(
             Arc::clone(&self.config),
             Arc::clone(&self.operations),
             Arc::clone(&self.schedules),
             Arc::new(SystemClock),
             domain::TimeZone::system(),
         );
+        if let Some(leases) = &self.leases {
+            read = read.with_leases(Arc::clone(leases));
+        }
         let status = read.read().await.map_err(|error| match error {
             StatusError::Config(error) => catalog_refusal(*error),
             // The log's own words say what it couldn't do, as the history

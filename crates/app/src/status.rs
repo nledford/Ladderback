@@ -42,6 +42,9 @@ pub struct ReadStatus {
     /// The machine's time zone, which a cron schedule that names none is
     /// read in.
     zone: TimeZone,
+    /// The hub's leases a paired machine maintains under, when it may be
+    /// paired with one (decision 151).
+    leases: Option<Arc<crate::leases::MaintenanceLeases>>,
 }
 
 /// The status summary.
@@ -66,7 +69,8 @@ pub struct Status {
 /// kind, and when each of its scheduled runs is next due, the check before
 /// the prune. A kind with no schedule here needs no attention, whatever its
 /// skips kept from before, and is due at no time, whatever run the scheduler
-/// kept for it.
+/// kept for it; nor is any run of a repository whose maintenance is paused
+/// for want of a lease, since each would be refused (decision 151).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MaintainedRepository {
     pub repository: RepositoryAlias,
@@ -149,14 +153,18 @@ impl ReadStatus {
             schedules,
             clock,
             zone,
+            leases: None,
         }
     }
 
     /// With `leases`, the hub's leases a paired machine maintains under: a
     /// repository whose maintenance is paused for want of one is next due
     /// at no time (decision 151).
-    pub fn with_leases(self, _leases: Arc<crate::leases::MaintenanceLeases>) -> Self {
-        todo!()
+    pub fn with_leases(self, leases: Arc<crate::leases::MaintenanceLeases>) -> Self {
+        Self {
+            leases: Some(leases),
+            ..self
+        }
     }
 
     /// The summary as it stands now.
@@ -236,6 +244,10 @@ impl ReadStatus {
                 continue;
             }
             let checks = self.checks(alias).await?;
+            let paused = match &self.leases {
+                Some(leases) => leases.paused(entry.id.as_ref()).await.is_some(),
+                None => false,
+            };
             let mut in_a_row = Vec::new();
             let mut next_runs = Vec::new();
             for kind in [ScheduledMaintenance::Check, ScheduledMaintenance::Prune] {
@@ -244,12 +256,14 @@ impl ReadStatus {
                 if entry.schedules.schedule(kind).is_none() {
                     continue;
                 }
-                next_runs.extend(
-                    planned
-                        .iter()
-                        .filter(|run| run.kind == kind && run.repository == *alias)
-                        .map(|run| NextMaintenance { kind, at: run.at }),
-                );
+                if !paused {
+                    next_runs.extend(
+                        planned
+                            .iter()
+                            .filter(|run| run.kind == kind && run.repository == *alias)
+                            .map(|run| NextMaintenance { kind, at: run.at }),
+                    );
+                }
                 let run = ScheduledRun::Maintenance {
                     repository: alias.clone(),
                     kind,
