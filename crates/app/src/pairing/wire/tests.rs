@@ -1172,3 +1172,33 @@ fn a_report_always_fits_its_frame() {
     let small = report_entry(failed_with(Some(&args), "exit 3")).report;
     assert_eq!(fitted(small.clone()), small);
 }
+
+/// A payload says nothing of warnings left out when none were.
+#[test]
+fn a_payload_without_warnings_left_out_leaves_out_their_field() {
+    let mut entry = report_entry(failed_with(None, "exit 3"));
+    entry.report.warnings = warnings(3);
+    let bytes = String::from_utf8(report_payload(&entry)).unwrap();
+    assert!(!bytes.contains("more_warnings"), "{bytes}");
+}
+
+/// One warning that doesn't read, a code out of shape or a count of none,
+/// leaves out the whole list rather than a part of it (decision 187).
+#[test]
+fn a_warning_that_doesnt_read_leaves_out_them_all() {
+    for bad in [
+        r#"{"code":"Not A Code","count":1}"#,
+        r#"{"code":"w2","count":0}"#,
+    ] {
+        let payload = format!(
+            r#"{{"epoch":"{}","seq":3,"op_id":"{}","event":"succeeded","at":1,"warnings":[{{"code":"w1","count":2}},{bad}],"more_warnings":4}}"#,
+            Uuid::from_u128(0xe0),
+            Uuid::from_u128(0x0b)
+        );
+        let report = read_report(payload.as_bytes()).unwrap().report;
+        assert!(
+            report.warnings.counts().is_empty() && report.warnings.more() == 0,
+            "{bad}"
+        );
+    }
+}

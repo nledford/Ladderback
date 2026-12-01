@@ -396,9 +396,6 @@ pub fn read_report(bytes: &[u8]) -> Result<OutboxEntry, WireRefused> {
 fn typed_args(args: serde_json::Map<String, serde_json::Value>) -> Option<String> {
     let typed: BTreeMap<String, MsgArg> =
         serde_json::from_value(serde_json::Value::Object(args)).ok()?;
-    if typed.is_empty() {
-        return None;
-    }
     serde_json::to_string(&typed).ok()
 }
 

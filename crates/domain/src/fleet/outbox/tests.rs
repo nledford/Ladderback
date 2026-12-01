@@ -295,6 +295,11 @@ fn counts_read_back_only_as_a_report_holds_them() {
         WarningCounts::from_parts(vec![count("a", 3), count("a", 1)], 0),
         None
     );
+    let most: Vec<_> = (0..MAX_WARNING_CODES)
+        .map(|n| count(&format!("c{n}"), 1))
+        .collect();
+    let full = WarningCounts::from_parts(most.clone(), 0).unwrap();
+    assert_eq!(full.counts(), most.as_slice());
     let many = (0..=MAX_WARNING_CODES)
         .map(|n| count(&format!("c{n}"), 1))
         .collect();

@@ -239,3 +239,18 @@ fn an_operation_keeps_its_ends_words_and_warnings() {
     );
     assert_eq!(operation.warnings, warnings);
 }
+
+/// An end heard before its start, the operation's first report, keeps its
+/// warnings (decision 187).
+#[test]
+fn an_end_heard_first_keeps_its_warnings() {
+    let warnings = WarningCounts::of([(WireName::parse("hook-warning").unwrap(), 2)]);
+    let end = AgentReport {
+        warnings: warnings.clone(),
+        ..report(1, Happening::Succeeded, 160)
+    };
+    let [operation] = latest_operations(&[end], OPERATIONS_SHOWN)
+        .try_into()
+        .unwrap();
+    assert_eq!(operation.warnings, warnings);
+}
