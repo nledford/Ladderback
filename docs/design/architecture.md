@@ -267,6 +267,7 @@ Each adapter translates its input, calls one use case, and maps the result; no a
 | `Network` | Whether the machine is online (§16, decision 63) | `/sys/class/net` on Linux, `scutil --nwi` on macOS | Scripted fake |
 | `NetworkLink` | The network link (§3.1): wired, Wi-Fi with its name when it can be read, other, or mixed (each IP family's default route apart), or why the platform can't say (§16, decision 80) | `/proc/net/route`, `/proc/net/ipv6_route`, `/sys/class/net` and NetworkManager's D-Bus API on Linux; `route`, `networksetup`, `ifconfig` and `system_profiler` run as decision 63 runs its commands, on macOS | Scripted fake |
 | `ServiceManager` | Install, start, stop and remove the agent's user service (§12, decision 64) | systemd user unit through `systemctl --user` on Linux, launchd agent through `launchctl` on macOS | In-memory fake |
+| `ServiceNotices` | Tell the service manager the agent is ready and alive, feeding its watchdog (§12, decision 201) | `sd_notify` datagrams to systemd's `NOTIFY_SOCKET`; none on macOS | In-memory fake |
 | `EventPublisher` | Deliver domain events to in-process subscribers (UI, outbox, notifications) | Broadcast channel | Recording fake |
 | `Notifier` | Deliver a rendered notification | reqwest, lettre | Recording fake |
 | `ReleaseFeed` | Ladderback's newest release: its version and whether it is a prerelease (§10.7; §16, decision 107) | reqwest `GET` of GitHub's latest-release API | Scripted fake that records when it was asked |
