@@ -1842,6 +1842,7 @@ fn elsewhere_the_headers_count_is_read_as_the_page_opens_and_holds_until_another
     page.set("/plans".to_owned());
     assert_eq!(count.get_untracked(), 3);
     page.set("/operations".to_owned());
+    assert_eq!(count.get_untracked(), 3);
     fleet
         .machines
         .update(|machines| machines.push(failing("demo-nas")));
@@ -1867,5 +1868,25 @@ fn a_page_opened_before_the_first_read_counts_once_it_lands() {
     fleet
         .machines
         .update(|machines| machines.push(failing("demo-nas")));
+    assert_eq!(count.get_untracked(), 2);
+}
+
+/// Signed out and in again on the same page, the count the page read is the
+/// last session's: it is read again once the new session's first read
+/// lands.
+#[test]
+fn a_reset_fleet_counts_again_on_the_same_page_once_its_first_read_lands() {
+    let fleet = read_fleet(vec![failing("demo-laptop")]);
+    let page = RwSignal::new("/operations".to_owned());
+    let count = fleet.header_attention(page.into());
+    assert_eq!(count.get_untracked(), 1);
+    fleet.reset();
+    assert_eq!(count.get_untracked(), 0, "nothing read yet");
+    fleet.now.set(AT_MS);
+    fleet
+        .machines
+        .set(vec![failing("demo-laptop"), failing("demo-nas")]);
+    fleet.own.set(Own::Read(None));
+    fleet.state.set(State::Ready);
     assert_eq!(count.get_untracked(), 2);
 }

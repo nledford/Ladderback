@@ -160,7 +160,11 @@ impl Fleet {
     /// was another session's, and the next shows "Loading…" until its own
     /// read lands.
     pub(crate) fn reset(self) {
-        todo!()
+        let _ = self.machines.try_set(Vec::new());
+        let _ = self.state.try_set(State::Loading);
+        let _ = self.own.try_set(Own::Waiting);
+        let _ = self.held.try_set(None);
+        let _ = self.now.try_set(0);
     }
 
     /// How many machines the page shows need attention, at the time the
@@ -180,7 +184,32 @@ impl Fleet {
     /// as the fleet read them when the page opened, or once its first read
     /// landed, unchanged until another page opens.
     pub(crate) fn header_attention(self, path: Signal<String>) -> Signal<usize> {
-        todo!()
+        let live = self.attention();
+        let counted = Memo::new(move |before: Option<&(String, Option<usize>)>| {
+            let path = path.get();
+            if counts_live(&path) {
+                return (path, Some(live.get()));
+            }
+            // Held while the reader stays on the page, unless the fleet has
+            // been reset since (signed out and in again).
+            if let Some((opened, Some(count))) = before
+                && *opened == path
+                && self.state.with(|state| *state != State::Loading)
+            {
+                return (path, Some(*count));
+            }
+            // Tracked until the first read lands, the hub's own with it;
+            // untracked after, so what the fleet reads meanwhile waits for
+            // the next page.
+            let read = self.state.with(|state| *state != State::Loading)
+                && self.own.with(|own| *own != Own::Waiting);
+            let count = read.then(|| {
+                let machines = with_own(self.machines.get_untracked(), self.own.get_untracked());
+                attention_count(&machines, self.now.get_untracked())
+            });
+            (path, count)
+        });
+        Signal::derive(move || counted.with(|(_, count)| count.unwrap_or(0)))
     }
 
     /// Whether a read has answered, as the page shows it: the page waits
@@ -207,16 +236,11 @@ impl Fleet {
     pub(crate) fn shown(self) -> Signal<Vec<HubMachineDto>> {
         let own = self.shown_own();
         Signal::derive(move || {
-            let mut machines = self.held.with(|held| match held {
+            let machines = self.held.with(|held| match held {
                 Some(held) => held.machines.clone(),
                 None => self.machines.get(),
             });
-            if let Own::Read(Some(own)) = own.get() {
-                // Never twice, should the hub list itself among its machines.
-                machines.retain(|machine| machine.machine_id != own.machine_id);
-                machines.insert(0, *own);
-            }
-            machines
+            with_own(machines, own.get())
         })
     }
 
@@ -746,7 +770,20 @@ pub(crate) fn machines_link(attention: usize) -> Words {
 /// (decision 200): the dashboard's and each machine's, whose own pause
 /// holds it, where the Machines link is current.
 pub(crate) fn counts_live(path: &str) -> bool {
-    todo!()
+    path == "/"
+        || path
+            .strip_prefix("/machines")
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// `machines` as a page shows them, with the hub's own card first when it
+/// has one; never twice, should the hub list itself among its machines.
+fn with_own(mut machines: Vec<HubMachineDto>, own: Own) -> Vec<HubMachineDto> {
+    if let Own::Read(Some(own)) = own {
+        machines.retain(|machine| machine.machine_id != own.machine_id);
+        machines.insert(0, *own);
+    }
+    machines
 }
 
 /// Why a card needs attention, in words, its times as `shown` writes them.

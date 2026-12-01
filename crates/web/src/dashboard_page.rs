@@ -149,9 +149,12 @@ pub(crate) fn shared_fleet(localizer: &Arc<Localizer>) -> Fleet {
 }
 
 /// Follows `fleet` for as long as it is drawn: on a hub, while the pages
-/// show (`main.rs`). It draws nothing.
+/// show (`main.rs`). It draws nothing. Once it stops (signing out, or the
+/// daemon no longer a hub) the fleet forgets what it read, so the next
+/// session shows "Loading…" rather than this one's machines as current.
 #[component]
 pub(crate) fn FollowFleet(fleet: Fleet, localizer: Arc<Localizer>) -> impl IntoView {
+    on_cleanup(move || fleet.reset());
     follow(fleet, &localizer);
 }
 
