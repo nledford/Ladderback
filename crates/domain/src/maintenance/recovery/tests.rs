@@ -185,3 +185,25 @@ fn the_floors_a_store_kept_are_held_again() {
     assert!(recovery.is_on());
     assert_eq!(recovery.floors().collect::<Vec<_>>(), [&floor(1, 3, true)]);
 }
+
+/// A holder's renewal needs the lease it proves it still holds: its floor
+/// on that repository, when `held` (decision 194).
+#[test]
+fn the_held_epoch_is_the_floor_the_agent_still_holds_on_that_repository() {
+    let mut other = floor(1, 2, true);
+    other.repository = repository('b');
+    let proven = [floor(1, 5, true), other];
+    assert_eq!(held_epoch(&proven, &repository('a')), Some(epoch(5)));
+    assert_eq!(held_epoch(&proven, &repository('b')), Some(epoch(2)));
+    assert_eq!(
+        held_epoch(&[floor(1, 5, false)], &repository('a')),
+        None,
+        "a floor whose lease was let go proves nothing"
+    );
+    assert_eq!(
+        held_epoch(&proven, &repository('c')),
+        None,
+        "nor a floor on another repository"
+    );
+    assert_eq!(held_epoch(&[], &repository('a')), None);
+}

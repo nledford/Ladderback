@@ -43,7 +43,7 @@ pub use others_snapshots::{LISTING_LASTS, OtherAgentsSnapshots, listing_stands};
 pub use prune_guard::{
     HOLDS_STAND_FOR, MAX_RUNNING_BACKUPS, PruneHolds, RunningBackup, held_prunes,
 };
-pub use recovery::{HubRecovery, ProvenFloor, ReportedFloor};
+pub use recovery::{HubRecovery, ProvenFloor, ReportedFloor, held_epoch};
 pub use start_window::{START_WINDOW, StartWindow};
 pub use stats::{READINGS_KEPT_FOR, RepositoryStats, StatsReading};
 

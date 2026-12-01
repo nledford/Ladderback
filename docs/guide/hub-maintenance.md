@@ -6,7 +6,9 @@ The MVP's release is the first with hubs ([The hub](hub.md)).
 
 ## Leases
 
-A paired machine maintains a repository it asks to maintain only while it holds the hub's **lease** on it. The machine asks with each report of the repositories it uses, about every 15 minutes while it can reach the hub. The hub grants the first machine that asks a lease of 7 days, and renews it each time that machine asks again. Only one machine holds a repository's lease at a time: the hub refuses every other while it holds. A machine waiting for approval is granted nothing.
+A paired machine maintains a repository it asks to maintain only while it holds the hub's **lease** on it. The machine asks with each report of the repositories it uses, about every 15 minutes while it can reach the hub. The hub grants the first machine that asks a lease of 7 days, and renews it each time that machine asks again and shows, with the record the hub signed when it granted the lease, that it still holds it. Only one machine holds a repository's lease at a time: the hub refuses every other while it holds. A machine waiting for approval is granted nothing.
+
+A machine that can't show the record, because the hub's answer to its grant was lost or the machine forgot its leases, isn't renewed: nobody maintains the repository until its lease runs out on the hub, up to 7 days and an hour, and the hub then grants it again.
 
 A lease runs out on the hub's clock, never the machine's, so a machine whose clock is wrong still stops in time. When its holder stops asking, because it is off, removed from the hub or can't reach it, its lease runs out 7 days after it was last renewed, and an hour later the hub may grant the repository to another machine that asks. A machine that stops maintaining a repository, with **Stop maintaining from this machine**, gives its lease back, so another can have it at once.
 
@@ -34,7 +36,7 @@ The hub learns what each machine runs from the heartbeat it sends every 30 secon
 
 ## After the hub restarts
 
-After any start, the hub gives no repository to another machine until every machine that used it, and every machine approved before the start, has reported since, or 7 days and an hour have passed. The machine that holds the lease keeps it, renewed as before. A machine that was off when the hub restarted therefore doesn't lose its repositories, but while one stays off, no repository gets a new maintainer until those 7 days and an hour are up.
+After any start, the hub gives no repository to another machine until every machine that used it, and every machine approved before the start, has reported since, or 7 days and an hour have passed. The machine that holds the lease keeps it, renewed as before as long as it shows it still holds it. A machine that was off when the hub restarted therefore doesn't lose its repositories, but while one stays off, no repository gets a new maintainer until those 7 days and an hour are up.
 
 A hub restored from an older backup of its data folder may be shown, by a machine, a lease it granted after that backup. It then grants and renews no lease, and its **Machines** tab says why, until you confirm that the hub that granted it is stopped or gone for good: press **End recovery mode**, and confirm as for a pairing token. Do that only once the old hub can't run again, since two hubs that both grant leases could each give one repository to a different machine.
 

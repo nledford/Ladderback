@@ -4,7 +4,7 @@ use std::sync::{Mutex, PoisonError};
 use async_trait::async_trait;
 use domain::maintenance::{
     HubRecovery, LeaseEpoch, ProvenFloor, ReleaseRefused, RepositoryOwnership, RepositoryReport,
-    RepositoryReports, StartWindow, report_counts,
+    RepositoryReports, StartWindow, held_epoch, report_counts,
 };
 use domain::{AgentId, RepositoryId, Timestamp};
 
@@ -88,11 +88,12 @@ impl OwnershipRegistry for InMemoryOwnershipRegistry {
                 let outcome = owners
                     .entry(entry.repository.clone())
                     .or_insert_with(|| RepositoryOwnership::new(entry.repository.clone()))
-                    .claim_after_start(
+                    .claim_proving(
                         window,
                         agent,
                         entry.request,
                         entry.shared(others_report),
+                        held_epoch(proven, &entry.repository),
                         now,
                     );
                 ClaimDecision {

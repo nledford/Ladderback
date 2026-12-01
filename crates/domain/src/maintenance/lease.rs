@@ -162,6 +162,12 @@ pub enum ClaimRefused {
     /// the start hasn't reported since ([`StartWindow`]): no repository
     /// changes owner until it has (§7.3, decision 137).
     Starting,
+    /// The binding lease is the claimant's, but its report didn't prove it
+    /// still holds it: no checked floor at the lease's epoch that it holds
+    /// (§7.3, decision 194). It may have released the lease after the
+    /// backup a restored hub started from, and another agent been granted
+    /// the repository since.
+    Unproven,
     /// Every epoch has been given. A hub never gives that many; only a
     /// tampered database could hold the last.
     EpochsSpent,
@@ -215,7 +221,7 @@ impl RepositoryOwnership {
     /// than it had, so a hub clock set back can't shorten a lease its holder
     /// was told of; and with no lease binding, a new one is granted at the
     /// next epoch.
-    pub fn claim(
+    fn claim(
         &mut self,
         agent: AgentId,
         request: Maintenance,
@@ -259,26 +265,30 @@ impl RepositoryOwnership {
         }
     }
 
-    /// Decides a claim as [`claim`](Self::claim) does, once the hub has
-    /// started: while `window` holds the repository, a claim with no lease
-    /// binding is refused, so nobody is granted a repository a lease the
-    /// hub doesn't know of may still hold; its holder's lease is renewed
-    /// as before.
-    pub fn claim_after_start(
+    /// Decides a claim once the hub has started, `held` being the epoch of
+    /// the lease the claimant's report proved it still holds on this
+    /// repository: while `window` holds the repository, a claim with no
+    /// lease binding is refused; at any time, the holder's lease is renewed
+    /// only when it proved that lease's epoch (decision 194).
+    pub fn claim_proving(
         &mut self,
         window: &StartWindow,
         agent: AgentId,
         request: Maintenance,
         shared: bool,
+        held: Option<LeaseEpoch>,
         now: Timestamp,
     ) -> ClaimOutcome {
-        if request == Maintenance::Local
-            && window.holds(&self.repository)
-            && self.binding(now).is_none()
-        {
-            return ClaimOutcome::Refused(ClaimRefused::Starting);
+        if request != Maintenance::Local {
+            return ClaimOutcome::NoClaim;
         }
-        self.claim(agent, request, shared, now)
+        match self.binding(now) {
+            Some(lease) if lease.holder == agent && held != Some(lease.epoch) => {
+                ClaimOutcome::Refused(ClaimRefused::Unproven)
+            }
+            None if window.holds(&self.repository) => ClaimOutcome::Refused(ClaimRefused::Starting),
+            _ => self.claim(agent, request, shared, now),
+        }
     }
 
     /// Ends the lease `agent` holds at `epoch`, at its holder's signed

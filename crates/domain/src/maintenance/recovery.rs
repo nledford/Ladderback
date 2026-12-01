@@ -39,6 +39,16 @@ pub struct ProvenFloor {
     pub held: bool,
 }
 
+/// The epoch of the lease on `repository` that one agent's `proven` floors
+/// show it still holds: its floor there, when the floor is `held`. What a
+/// holder's renewal needs (decision 194).
+pub fn held_epoch(proven: &[ProvenFloor], repository: &RepositoryId) -> Option<LeaseEpoch> {
+    proven
+        .iter()
+        .find(|floor| floor.held && &floor.repository == repository)
+        .map(|floor| floor.epoch)
+}
+
 /// The floors a restored hub heard above its counters, at most one per
 /// repository: the highest. The hub is in recovery mode while it holds any.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

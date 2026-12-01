@@ -75,6 +75,12 @@ pub(super) struct OwnershipWorld {
     last: BTreeMap<String, Reported>,
     /// The lease each machine was last granted.
     granted: BTreeMap<String, Lease>,
+    /// The lease a machine with no side of its own was last told it holds
+    /// on each repository, which its reports prove as an honest machine's
+    /// floor would (decision 194).
+    told: BTreeMap<(String, RepositoryId), Lease>,
+    /// The machines whose reports carry no floor.
+    floorless: BTreeSet<String>,
     /// The two machines that claimed at once.
     racers: Option<(String, String)>,
     released: Option<Result<(), ReleaseRefused>>,
@@ -144,6 +150,8 @@ impl Default for OwnershipWorld {
             repositories: BTreeMap::new(),
             last: BTreeMap::new(),
             granted: BTreeMap::new(),
+            told: BTreeMap::new(),
+            floorless: BTreeSet::new(),
             racers: None,
             released: None,
             holders: BTreeMap::new(),
@@ -238,15 +246,18 @@ impl OwnershipWorld {
     async fn report(&mut self, machine: &str, entries: Vec<RepositoryReport>) {
         let agent = self.machine(machine);
         let entries = match self.holders.get(machine) {
-            Some(holder) => holder
+            Some(holder) if !self.floorless.contains(machine) => holder
                 .leases
                 .with_floors(entries)
                 .await
                 .expect("the cache answers"),
-            None => entries,
+            _ => entries,
         };
         let reports = RepositoryReports::new(entries);
-        let proven = self.proven(agent, &reports);
+        let mut proven = self.proven(agent, &reports);
+        if !self.holders.contains_key(machine) && !self.floorless.contains(machine) {
+            proven.extend(self.told_floors(machine, agent, &reports));
+        }
         let reported = self
             .use_case()
             .report(agent, &reports, &proven)
@@ -254,12 +265,49 @@ impl OwnershipWorld {
             .expect("the registry answers");
         if let Reported::Decided(decided) = &reported {
             for decision in decided {
-                if let ClaimOutcome::Granted(lease) = decision.outcome {
-                    self.granted.insert(machine.to_owned(), lease);
+                let key = (machine.to_owned(), decision.repository.clone());
+                match decision.outcome {
+                    ClaimOutcome::Granted(lease) => {
+                        self.granted.insert(machine.to_owned(), lease);
+                        self.told.insert(key, lease);
+                    }
+                    ClaimOutcome::Renewed(lease) | ClaimOutcome::Unrenewed(lease) => {
+                        self.told.insert(key, lease);
+                    }
+                    ClaimOutcome::Refused(_) | ClaimOutcome::NoClaim => {
+                        self.told.remove(&key);
+                    }
                 }
             }
         }
         self.last.insert(machine.to_owned(), reported);
+    }
+
+    /// The floors a machine with no side of its own proves: the leases it
+    /// was told of on the repositories it reports, still running.
+    fn told_floors(
+        &self,
+        machine: &str,
+        agent: AgentId,
+        reports: &RepositoryReports,
+    ) -> Vec<ProvenFloor> {
+        let now = self.clock.now();
+        reports
+            .entries()
+            .iter()
+            .filter_map(|report| {
+                let lease = self
+                    .told
+                    .get(&(machine.to_owned(), report.repository.clone()))?;
+                Some(ProvenFloor {
+                    repository: report.repository.clone(),
+                    holder: agent,
+                    epoch: lease.epoch,
+                    expires_at: lease.expires_at,
+                    held: now < lease.expires_at,
+                })
+            })
+            .collect()
     }
 
     async fn claim(&mut self, machine: &str, repository: &str, others_snapshots: bool) {
@@ -388,18 +436,22 @@ impl OwnershipWorld {
         let id = self.repository(repository);
         let agent = self.machine(machine);
         let asked_at = self.holder(machine).await.clock.now();
-        let reports = self
-            .holder(machine)
-            .await
-            .leases
-            .with_floors(vec![RepositoryReport {
-                repository: id,
-                request: Maintenance::Local,
-                holds_other_agents_snapshots: false,
-                floor: None,
-            }])
-            .await
-            .expect("the cache answers");
+        let report = RepositoryReport {
+            repository: id,
+            request: Maintenance::Local,
+            holds_other_agents_snapshots: false,
+            floor: None,
+        };
+        let reports = if self.floorless.contains(machine) {
+            vec![report]
+        } else {
+            self.holder(machine)
+                .await
+                .leases
+                .with_floors(vec![report])
+                .await
+                .expect("the cache answers")
+        };
         let reports = RepositoryReports::new(reports);
         let proven = self.proven(agent, &reports);
         let granting = self
@@ -655,6 +707,30 @@ impl OwnershipWorld {
             .collect();
         holder.told.clone_from(&told);
         self.report(machine, told).await;
+        self.take_decided(machine).await;
+    }
+
+    /// `machine` takes the leases the hub decided of its last report, as
+    /// the grants that answer it.
+    async fn take_decided(&mut self, machine: &str) {
+        let Some(Reported::Decided(decided)) = self.last.get(machine) else {
+            return;
+        };
+        let leases = decided
+            .iter()
+            .filter_map(|decision| match decision.outcome {
+                ClaimOutcome::Granted(lease)
+                | ClaimOutcome::Renewed(lease)
+                | ClaimOutcome::Unrenewed(lease) => Some((decision.repository.clone(), lease)),
+                ClaimOutcome::Refused(_) | ClaimOutcome::NoClaim => None,
+            })
+            .collect();
+        let agent = self.machine(machine);
+        let signed_at = self.clock.now();
+        let keys = self.keys().await;
+        let grants = signed_grants(&FakeSigning, keys, agent, GENERATION, signed_at, leases)
+            .expect("the hub signs");
+        self.take(machine, &grants).await;
     }
 
     /// What `machine` last told the hub of `repository`.
@@ -849,6 +925,9 @@ async fn releases(world: &mut Agent, machine: String, repository: String, number
         .release(agent, &repository, epoch(number))
         .await
         .expect("the registry answers");
+    if released.is_ok() {
+        world.ownership.told.remove(&(machine, repository));
+    }
     world.ownership.released = Some(released);
 }
 
@@ -1042,6 +1121,19 @@ fn refused_starting(world: &mut Agent, machine: String) {
         world.ownership.outcome(&machine),
         ClaimOutcome::Refused(ClaimRefused::Starting)
     );
+}
+
+#[then(expr = "the claim of {string} was refused because it didn't prove it holds the lease")]
+fn refused_unproven(world: &mut Agent, machine: String) {
+    assert_eq!(
+        world.ownership.outcome(&machine),
+        ClaimOutcome::Refused(ClaimRefused::Unproven)
+    );
+}
+
+#[given(expr = "{string} sends no floor with its reports")]
+fn sends_no_floor(world: &mut Agent, machine: String) {
+    world.ownership.floorless.insert(machine);
 }
 
 #[then(
