@@ -169,6 +169,85 @@ pub fn watched(version: &str, branch: Option<&str>, tag: ReleaseTag) -> Vec<Vec<
     groups
 }
 
+/// What the build script learned of its own run of `git`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Probed {
+    /// Whether the package folder holds `.git` (a folder, or a file in a
+    /// linked work tree). Without it the build is from a source archive,
+    /// whose commit is unknown and stays so: it never asks again or warns.
+    pub checkout: bool,
+    /// Whether a packager named the commit: `git` isn't asked.
+    pub packaged: bool,
+    /// Whether `git` answered about the checkout (`Answers`).
+    pub answered: bool,
+    /// Whether `git` named the git files to watch (`Watch`). A known commit
+    /// whose files went unwatched would stick as an unknown one does.
+    pub watched: bool,
+}
+
+/// The instruction that has Cargo run the script again on the next build,
+/// when `probed` is a checkout's build that no packager named and `git`
+/// didn't answer in full: no file is watched then that a commit or a pull
+/// would change (#1869). The path, in the script's `out_dir`, never exists,
+/// and Cargo reruns a script on every build while a path it watches is
+/// missing.
+pub fn ask_again(probed: &Probed, out_dir: &Path) -> Option<String> {
+    if !probed.checkout || probed.packaged || (probed.answered && probed.watched) {
+        return None;
+    }
+    let path = out_dir.join("git-did-not-answer-so-ask-again");
+    // A path Cargo's instructions can't carry is left unwatched, as in
+    // `build.rs`: the build then keeps its unknown commit.
+    path.to_str()
+        .filter(|path| !path.contains('\n'))
+        .map(|path| format!("cargo:rerun-if-changed={path}"))
+}
+
+/// Why `git` gave no answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GitError {
+    /// No `git` was found on `PATH`.
+    Missing,
+    /// `git` couldn't be started, for this reason.
+    Unstarted(String),
+    /// `git` ran and failed, printing this on standard error.
+    Failed(String),
+}
+
+/// The warning that `git` couldn't run `command`, for a build in a
+/// `checkout` (`Probed::checkout`); none for a source archive's. A failure
+/// carries the first line `git` printed on standard error, cut to at most
+/// `FAILURE_LIMIT` characters, its last then `…`.
+pub fn failure(checkout: bool, command: &str, error: &GitError) -> Option<String> {
+    if !checkout {
+        return None;
+    }
+    let reason = match error {
+        GitError::Missing => {
+            return Some("cargo:warning=`git` was not found; the build's commit is unknown".into());
+        }
+        GitError::Unstarted(reason) => reason,
+        GitError::Failed(stderr) => stderr,
+    };
+    let first = reason.lines().map(str::trim).find(|line| !line.is_empty());
+    let Some(first) = first else {
+        return Some(format!(
+            "cargo:warning=`{command}` failed and printed no error"
+        ));
+    };
+    let error = if first.chars().nth(FAILURE_LIMIT).is_some() {
+        let mut cut: String = first.chars().take(FAILURE_LIMIT - 1).collect();
+        cut.push('…');
+        cut
+    } else {
+        first.to_owned()
+    };
+    Some(format!("cargo:warning=`{command}` failed: {error}"))
+}
+
+/// The most characters of `git`'s error a warning carries.
+pub const FAILURE_LIMIT: usize = 200;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -436,5 +515,173 @@ mod tests {
             "packed-refs".to_owned(),
         ]);
         assert_eq!(watched("0.3.0", None, ReleaseTag::AtHead), expected);
+    }
+
+    const OUT: &str = "/home/demo/target/debug/build/ladderback-0123/out";
+
+    /// A checkout's build that no packager named, which `git` answered in
+    /// full.
+    const ANSWERED: Probed = Probed {
+        checkout: true,
+        packaged: false,
+        answered: true,
+        watched: true,
+    };
+
+    #[test]
+    fn a_build_git_did_not_answer_asks_again_on_the_next_build() {
+        let unanswered = Probed {
+            answered: false,
+            watched: false,
+            ..ANSWERED
+        };
+        let line = ask_again(&unanswered, Path::new(OUT)).expect("an instruction");
+        let path = line
+            .strip_prefix("cargo:rerun-if-changed=")
+            .expect("a watched path");
+        assert!(path.starts_with(OUT), "{path}");
+        assert!(!Path::new(path).exists(), "{path}");
+    }
+
+    #[test]
+    fn a_known_commit_whose_files_went_unwatched_asks_again() {
+        let unwatched = Probed {
+            watched: false,
+            ..ANSWERED
+        };
+        assert!(ask_again(&unwatched, Path::new(OUT)).is_some());
+    }
+
+    #[test]
+    fn a_build_git_answered_or_a_packager_named_does_not_ask_again() {
+        assert_eq!(ask_again(&ANSWERED, Path::new(OUT)), None);
+        for answered in [false, true] {
+            let packaged = Probed {
+                packaged: true,
+                answered,
+                watched: answered,
+                ..ANSWERED
+            };
+            assert_eq!(ask_again(&packaged, Path::new(OUT)), None, "{answered}");
+        }
+    }
+
+    #[test]
+    fn a_source_archive_never_asks_again() {
+        let archive = Probed {
+            checkout: false,
+            answered: false,
+            watched: false,
+            ..ANSWERED
+        };
+        assert_eq!(ask_again(&archive, Path::new(OUT)), None);
+    }
+
+    #[test]
+    fn an_out_dir_cargo_cannot_carry_asks_nothing() {
+        let unanswered = Probed {
+            answered: false,
+            ..ANSWERED
+        };
+        assert_eq!(
+            ask_again(&unanswered, Path::new("/home/demo/tar\nget/out")),
+            None
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_out_dir_that_is_not_utf8_asks_nothing() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let unanswered = Probed {
+            answered: false,
+            ..ANSWERED
+        };
+        let out = Path::new(OsStr::from_bytes(b"/home/demo/\xff/out"));
+        assert_eq!(ask_again(&unanswered, out), None);
+    }
+
+    fn failed(stderr: &str) -> GitError {
+        GitError::Failed(stderr.to_owned())
+    }
+
+    #[test]
+    fn a_git_failure_is_named_by_its_command_and_first_line() {
+        assert_eq!(
+            failure(
+                true,
+                "git rev-parse HEAD",
+                &failed("fatal: detected dubious ownership in repository at '/srv'\nTo add an exception...\n")
+            ),
+            Some("cargo:warning=`git rev-parse HEAD` failed: fatal: detected dubious ownership in repository at '/srv'".to_owned())
+        );
+        assert_eq!(
+            failure(true, "git status", &failed("")),
+            Some("cargo:warning=`git status` failed and printed no error".to_owned())
+        );
+    }
+
+    #[test]
+    fn blank_lines_before_a_git_error_are_skipped_and_it_is_trimmed() {
+        assert_eq!(
+            failure(true, "git status", &failed("\n  \n  fatal: no  \nmore\n")),
+            Some("cargo:warning=`git status` failed: fatal: no".to_owned())
+        );
+    }
+
+    #[test]
+    fn git_that_cannot_start_is_named_by_its_reason() {
+        assert_eq!(
+            failure(
+                true,
+                "git status",
+                &GitError::Unstarted("Permission denied (os error 13)".to_owned())
+            ),
+            Some("cargo:warning=`git status` failed: Permission denied (os error 13)".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_missing_git_is_one_short_warning() {
+        assert_eq!(
+            failure(true, "git status", &GitError::Missing),
+            Some("cargo:warning=`git` was not found; the build's commit is unknown".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_source_archive_never_warns() {
+        for error in [GitError::Missing, failed("fatal: not a git repository")] {
+            assert_eq!(failure(false, "git status", &error), None, "{error:?}");
+        }
+    }
+
+    /// The error `failure` carries for `stderr`.
+    fn carried(stderr: &str) -> String {
+        failure(true, "git status", &failed(stderr))
+            .expect("a warning")
+            .strip_prefix("cargo:warning=`git status` failed: ")
+            .expect("the error")
+            .to_owned()
+    }
+
+    #[test]
+    fn a_git_error_of_the_limit_is_kept_whole() {
+        let whole = "é".repeat(FAILURE_LIMIT);
+        assert_eq!(carried(&whole), whole);
+    }
+
+    #[test]
+    fn a_long_git_error_is_cut_to_the_limit() {
+        for length in [FAILURE_LIMIT + 1, FAILURE_LIMIT + 50] {
+            let error = carried(&"é".repeat(length));
+            assert_eq!(error.chars().count(), FAILURE_LIMIT, "{length}");
+            assert_eq!(
+                error,
+                format!("{}…", "é".repeat(FAILURE_LIMIT - 1)),
+                "{length}"
+            );
+        }
     }
 }
