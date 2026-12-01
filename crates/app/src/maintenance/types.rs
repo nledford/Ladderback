@@ -1,14 +1,10 @@
 use super::*;
 
-/// The `keep-delete` a manual prune uses when nothing else says: six days,
-/// just under the weekly interval a prune is expected to run on (§7.3).
-#[expect(
-    clippy::expect_used,
-    reason = "six days is always at least rustic's own 23-hour minimum"
-)]
+/// The `keep-delete` a manual prune uses when nothing else says: Ladderback's
+/// own, [`KeepDelete::DEFAULT`], the one a created repository's scheduled
+/// prune starts with too (decision 184, point 8).
 pub fn default_keep_delete() -> KeepDelete {
-    KeepDelete::new(SignedDuration::from_hours(24 * 6))
-        .expect("six days is never shorter than rustic's own minimum")
+    KeepDelete::DEFAULT
 }
 
 /// How long `assess` waits for each of its reads (the repository's ID, its

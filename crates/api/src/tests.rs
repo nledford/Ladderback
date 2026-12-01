@@ -1177,3 +1177,22 @@ fn a_plan_read_carries_its_note_beside_its_table_and_not_in_it() {
         serde_json::json!({"id": "home", "sources": ["/home/demo"]})
     );
 }
+
+/// A repository maintained here says when each scheduled run is next due,
+/// and an answer from a daemon that doesn't say reads as none due.
+#[test]
+fn a_maintained_repositorys_next_runs_travel_by_kind_and_time() {
+    let maintained = MaintainedRepositoryDto {
+        repository: "nas".to_owned(),
+        last_check: None,
+        skipped_in_a_row: Vec::new(),
+        next_runs: vec![NextMaintenanceRunDto {
+            kind: ScheduledMaintenanceDto::Check,
+            at: "2026-06-14T03:00:00Z".to_owned(),
+        }],
+    };
+    let text = r#"{"repository":"nas","next-runs":[{"kind":"check","at":"2026-06-14T03:00:00Z"}]}"#;
+    assert_eq!(serde_json::to_string(&maintained).unwrap(), text);
+    let older: MaintainedRepositoryDto = serde_json::from_str(r#"{"repository":"nas"}"#).unwrap();
+    assert!(older.next_runs.is_empty());
+}

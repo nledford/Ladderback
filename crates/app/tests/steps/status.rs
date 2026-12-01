@@ -6,8 +6,10 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use app::fakes::{FakeClock, InMemoryConfigStore, InMemoryOperationStore, InMemoryScheduleStore};
-use app::ports::{CheckSummary, ConfigStore, EngineResult, OperationStore, ScheduleStore};
-use app::status::{ReadStatus, Status};
+use app::ports::{
+    CheckSummary, ConfigStore, EngineResult, OperationStore, PlannedMaintenance, ScheduleStore,
+};
+use app::status::{NextMaintenance, ReadStatus, Status};
 use cucumber::{given, then, when};
 use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedInARow, SkippedRun};
 use domain::execution::{
@@ -665,4 +667,48 @@ fn needs_no_attention(agent: &mut Agent, repository: String, _for: String, kind:
         .filter(|row| kind.is_none_or(|kind| row.kind == kind))
         .collect();
     assert!(skipped.is_empty(), "{skipped:?}");
+}
+
+/// What the daemon's scheduler keeps when it plans a repository's scheduled
+/// run (`app::schedule`, its tests): the planned run.
+#[given(
+    regex = r#"^the next scheduled (check|prune) of the repository "([^"]+)" is planned in (\d+) days?$"#
+)]
+async fn planned(agent: &mut Agent, kind: String, repository: String, days: i64) {
+    agent
+        .status
+        .schedules
+        .plan_maintenance(&PlannedMaintenance {
+            repository: repository_alias(&repository),
+            kind: ScheduledMaintenance::parse(&kind).expect("a kind of scheduled run"),
+            at: now() + days_or_hours(days, "days"),
+        })
+        .await
+        .expect("the store keeps the planned run");
+}
+
+fn next(kind: ScheduledMaintenance, days: i64) -> NextMaintenance {
+    NextMaintenance {
+        kind,
+        at: now() + days_or_hours(days, "days"),
+    }
+}
+
+#[then(expr = "the repository {string} is next checked in {int} days, then pruned in {int} days")]
+fn next_checked_then_pruned(agent: &mut Agent, repository: String, check: i64, prune: i64) {
+    assert_eq!(
+        agent.status.maintained_here(&repository).next_runs,
+        [
+            next(ScheduledMaintenance::Check, check),
+            next(ScheduledMaintenance::Prune, prune),
+        ]
+    );
+}
+
+#[then(expr = "the repository {string} is next checked in {int} days, with no prune due")]
+fn next_checked_only(agent: &mut Agent, repository: String, check: i64) {
+    assert_eq!(
+        agent.status.maintained_here(&repository).next_runs,
+        [next(ScheduledMaintenance::Check, check)]
+    );
 }

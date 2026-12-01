@@ -8,7 +8,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use super::{InvalidValue, Schedule, ValueKind, format_duration, parse_duration};
+use super::{CronExpression, InvalidValue, Schedule, ValueKind, format_duration, parse_duration};
 use crate::execution::deadline::KeepDelete;
 
 /// A maintenance run a repository's own schedule starts (decision 184).
@@ -69,6 +69,42 @@ impl MaintenanceSchedules {
                 .is_some_and(|check| check.read != DataRead::Structure),
         }
     }
+
+    /// What a repository created in Ladderback, and so maintained here,
+    /// starts with (decision 184, point 8): a check on Sunday at 03:00 that
+    /// reads 5% of the data, and a prune an hour later that keeps what it
+    /// marks for six days, just under the week between prunes (§7.3). The
+    /// check is scheduled an hour before the prune; when both wait behind
+    /// backups, their order isn't kept yet (#1907). Both are read in the
+    /// machine's own time. A repository connected or imported starts with
+    /// neither: another machine may already maintain it.
+    pub fn for_created_repository() -> Self {
+        Self {
+            check: Some(ScheduledCheck {
+                schedule: Schedule::new(created_cron(CREATED_CHECK)),
+                read: DataRead::Share(Share(500)),
+            }),
+            prune: Some(ScheduledPrune {
+                schedule: Schedule::new(created_cron(CREATED_PRUNE)),
+                keep_delete: KeepDelete::DEFAULT,
+            }),
+        }
+    }
+}
+
+/// When a created repository is checked: Sunday at 03:00.
+const CREATED_CHECK: &str = "0 3 * * 0";
+
+/// When a created repository is pruned: an hour after its check.
+const CREATED_PRUNE: &str = "0 4 * * 0";
+
+/// One of the created repository's own expressions, read.
+#[expect(
+    clippy::expect_used,
+    reason = "both expressions are this module's constants, and its tests read each one"
+)]
+fn created_cron(cron: &str) -> CronExpression {
+    CronExpression::parse(cron).expect("a created repository's schedule is a valid expression")
 }
 
 /// A scheduled check: when it runs, and what it reads.
@@ -574,5 +610,43 @@ mod tests {
     fn a_share_is_told_to_rustic_as_its_percentage() {
         assert!((Share(1250).percent() - 12.5).abs() < f64::EPSILON);
         assert!((Share(1).percent() - 0.01).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn a_created_repository_is_checked_on_sunday_and_pruned_an_hour_later_every_week() {
+        let created = MaintenanceSchedules::for_created_repository();
+        let (Some(check), Some(prune)) = (&created.check, &created.prune) else {
+            panic!("a created repository is checked and pruned: {created:?}");
+        };
+        let zone = crate::TimeZone::UTC;
+        let at = |text: &str| text.parse::<crate::Timestamp>().expect("a time");
+        let next = |schedule: &Schedule, after| {
+            schedule
+                .cadence()
+                .moment_after(after, &zone)
+                .expect("a next moment")
+        };
+        // A Wednesday: the next Sunday is the 14th.
+        let wednesday = at("2026-06-10T12:00:00Z");
+        assert_eq!(next(&check.schedule, wednesday), at("2026-06-14T03:00:00Z"));
+        assert_eq!(next(&prune.schedule, wednesday), at("2026-06-14T04:00:00Z"));
+        assert_eq!(
+            next(&check.schedule, at("2026-06-14T03:00:00Z")),
+            at("2026-06-21T03:00:00Z")
+        );
+        // In the machine's own time, as any schedule that names no zone.
+        assert_eq!(
+            check.schedule,
+            Schedule::new(check.schedule.cadence().clone())
+        );
+        assert_eq!(
+            prune.schedule,
+            Schedule::new(prune.schedule.cadence().clone())
+        );
+        assert_eq!(check.read, read("5%"));
+        assert_eq!(
+            prune.keep_delete.get(),
+            crate::SignedDuration::from_hours(6 * 24)
+        );
     }
 }

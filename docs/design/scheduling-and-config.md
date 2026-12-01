@@ -126,7 +126,7 @@ The maintenance owner's config also holds the repo's maintenance settings. For a
 ```toml
 [repositories.nas.check]         # decision 184; checked first, so a damaged repository is found before a prune repacks it
 schedule = { cron = "0 3 * * 0" }
-read-data-subset = "5%"          # optional: "all", "x%" or "n/m"; without it, the structure only
+read-data-subset = "5%"          # optional: "all" or "x%" (a part "n/m" is refused here, #1771); without it, the structure only
 
 [repositories.nas.prune]         # decision 184; waits while backups to the repository run, and is skipped if its next one comes first
 schedule = { cron = "0 4 * * 0" }
@@ -180,7 +180,7 @@ A **parity test** per mapped `rustic_core` struct lists every upstream field as 
 Decisions the models make where this document was silent:
 
 - **Names.** `RetentionPolicy` and `RetryPolicy`, as in architecture.md §3.1.
-- **Maintenance defaults to `none`.** A repository that doesn't say is not asking anyone to run forget, prune or check on it; owning that work is something a user grants (§7.3).
+- **Maintenance defaults to `none`.** A repository that doesn't say is not asking anyone to run forget, prune or check on it; owning that work is something a user grants (§7.3). The one exception is a repository created in Ladderback under a name: it asks for `local`, and starts with the `[check]` and `[prune]` tables shown above, a check on Sunday at 03:00 asking to read 5% of the data (a share asked for, which a small repository may not reach, decision 184) and a prune at 04:00 with `keep-delete = "6d"`, in the machine's own time (decision 184, point 8). A repository connected or imported, or an imported entry created where it says, gets no schedule.
 - **Cron has five fields.** Seconds and a year are refused, and nicknames such as `@daily` are read. A cron string is capped at 512 bytes. This leaves the other two fields to be allowed later without breaking a valid file. An expression that never fires (`0 0 31 2 *`) is refused; `0 0 29 2 *` fires, once in four years.
 - **Durations.** A `jitter` is not negative and at most 366 days. An `every` is at least 1 minute and at most 366 days, written as a jitter is (decision 72). A `backoff` is at least 1 s and at most 1 h, the cap §5 puts on the doubling wait; **retry attempts** are 1 to 100, so that a plan with no schedule, which has no next run to stop its retries, still stops. A `keep-within` is not negative and has no cap: rustic adds it to a snapshot's time with a saturating add.
 - **Limits.** `concurrency` and `maintenance-concurrency` are each 1 to 64, `nice` 0 to 19. The cap on concurrency is Ladderback's, so that a number from a file can't size a pool of threads. A `keep-*` count is `-1` (all) or 0 up to `i32::MAX`, as in rustic.

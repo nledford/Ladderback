@@ -10,7 +10,8 @@ use app::ports::Problem;
 use config_adapter::{Schemas, parse, render};
 use domain::planning::{
     AgentConfig, AgentSettings, CronExpression, GroupBy, HookEntry, Hooks, Interval, Maintenance,
-    OnFailure, Overlap, Plan, RepositoryConfig, RepositorySettings, Schedule, Source,
+    MaintenanceSchedules, OnFailure, Overlap, Plan, RepositoryConfig, RepositorySettings, Schedule,
+    Source,
 };
 use domain::secrets::{FileRead, SecretRef, SecretValue};
 use domain::{PlanId, RepositoryAlias, SignedDuration};
@@ -112,6 +113,31 @@ fn a_schedule_writes_only_what_differs_from_its_defaults() {
     let config = config(SecretRef::Env("X".to_owned()), vec![plan], Hooks::default());
     let table = table_of(&render(file(), &config).expect("written"));
     assert_eq!(keys(&table["plans"][0]["schedule"]), ["cron"]);
+}
+
+#[test]
+fn a_created_repositorys_schedules_are_written_as_the_design_shows_them_and_read_back() {
+    let mut created = repository(SecretRef::Env("X".to_owned()));
+    created.maintenance = Maintenance::Local;
+    created.schedules = MaintenanceSchedules::for_created_repository();
+    let config = AgentConfig::new(
+        AgentSettings::default(),
+        Hooks::default(),
+        BTreeMap::from([(alias("nas"), created)]),
+        Vec::new(),
+    )
+    .expect("a valid configuration");
+    let text = render(file(), &config).expect("written");
+    let nas = &table_of(&text)["repositories"]["nas"];
+    // scheduling-and-config.md §6.1, decision 184's point 8.
+    let expected = table_of(
+        "[check]\nschedule = { cron = \"0 3 * * 0\" }\nread-data-subset = \"5%\"\n\
+         [prune]\nschedule = { cron = \"0 4 * * 0\" }\nkeep-delete = \"6d\"\n",
+    );
+    assert_eq!(nas["check"], expected["check"]);
+    assert_eq!(nas["prune"], expected["prune"]);
+    let read = parse(file(), &text, &Schemas::production()).expect("read back");
+    assert_eq!(read.config, config);
 }
 
 #[test]

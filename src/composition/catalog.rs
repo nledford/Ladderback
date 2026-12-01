@@ -75,13 +75,16 @@ impl Catalog for ConfigCatalog {
         full_disk_access: api::FullDiskAccessStateDto,
     ) -> Result<api::StatusDto, CatalogError> {
         let listed = self.plans().await?;
-        let read = ReadStatus::new(
+        let mut read = ReadStatus::new(
             Arc::clone(&self.config),
             Arc::clone(&self.operations),
             Arc::clone(&self.schedules),
             Arc::new(SystemClock),
             domain::TimeZone::system(),
         );
+        if let Some(leases) = &self.leases {
+            read = read.with_leases(Arc::clone(leases));
+        }
         let status = read.read().await.map_err(|error| match error {
             StatusError::Config(error) => catalog_refusal(*error),
             // The log's own words say what it couldn't do, as the history
@@ -887,12 +890,17 @@ fn maintenance_requested(
     }
 }
 
-/// A repository maintained here, on the wire (decision 184, points 6 and 7):
-/// its last check, what it read as its summary keeps it, and its kinds of
-/// scheduled runs skipped three times in a row.
+/// A repository maintained here, on the wire (decision 184, points 3, 6 and
+/// 7): its last check, what it read as its summary keeps it, its kinds of
+/// scheduled runs skipped three times in a row, and when each of its
+/// scheduled runs is next due.
 fn maintained_dto(maintained: &app::status::MaintainedRepository) -> api::MaintainedRepositoryDto {
     use domain::execution::skipped::SkipReason;
     use domain::planning::ScheduledMaintenance;
+    let kind_dto = |kind: ScheduledMaintenance| match kind {
+        ScheduledMaintenance::Check => api::ScheduledMaintenanceDto::Check,
+        ScheduledMaintenance::Prune => api::ScheduledMaintenanceDto::Prune,
+    };
     api::MaintainedRepositoryDto {
         repository: maintained.repository.as_str().to_owned(),
         last_check: maintained
@@ -909,16 +917,21 @@ fn maintained_dto(maintained: &app::status::MaintainedRepository) -> api::Mainta
             .skipped_in_a_row
             .iter()
             .map(|row| api::SkippedInARowDto {
-                kind: match row.kind {
-                    ScheduledMaintenance::Check => api::ScheduledMaintenanceDto::Check,
-                    ScheduledMaintenance::Prune => api::ScheduledMaintenanceDto::Prune,
-                },
+                kind: kind_dto(row.kind),
                 reason: match row.reason {
                     SkipReason::HeldByBackups => api::SkipReasonDto::HeldByBackups,
                     SkipReason::RunGoing => api::SkipReasonDto::RunGoing,
                     SkipReason::OnBattery => api::SkipReasonDto::OnBattery,
                 },
                 skipped_at: row.skipped_at.to_string(),
+            })
+            .collect(),
+        next_runs: maintained
+            .next_runs
+            .iter()
+            .map(|next| api::NextMaintenanceRunDto {
+                kind: kind_dto(next.kind),
+                at: next.at.to_string(),
             })
             .collect(),
     }

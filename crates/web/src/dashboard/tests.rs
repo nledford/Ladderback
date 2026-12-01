@@ -1194,6 +1194,7 @@ fn the_hubs_own_runs_skipped_in_a_row_read_as_a_paired_machines() {
         repository: repository.to_owned(),
         last_check: None,
         skipped_in_a_row: skips,
+        next_runs: Vec::new(),
     };
     let status = StatusDto {
         plans: Vec::new(),

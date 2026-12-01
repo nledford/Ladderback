@@ -974,6 +974,12 @@ async fn a_retention_value_that_is_not_one_is_refused() {
 async fn prune_is_not_copied_the_repository_asks_for_local_maintenance_and_says_so() {
     let profile = read_ok(&profile_text("[forget]\nkeep-last = 3\nprune = true\n")).await;
     assert_eq!(profile.repository.maintenance, Maintenance::Local);
+    // Maintained here, yet with no schedule: another machine may already
+    // maintain the repository the profile names (decision 184, point 8).
+    assert_eq!(
+        profile.repository.schedules,
+        domain::planning::MaintenanceSchedules::default()
+    );
     assert!(profile.notices.contains(&ProfileNotice::Prune));
     assert!(
         profile

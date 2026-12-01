@@ -10,6 +10,7 @@ fn maintained(alias: &str) -> MaintainedRepositoryDto {
         repository: alias.to_owned(),
         last_check: None,
         skipped_in_a_row: Vec::new(),
+        next_runs: Vec::new(),
     }
 }
 

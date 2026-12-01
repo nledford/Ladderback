@@ -42,6 +42,9 @@ pub struct ReadStatus {
     /// The machine's time zone, which a cron schedule that names none is
     /// read in.
     zone: TimeZone,
+    /// The hub's leases a paired machine maintains under, when it may be
+    /// paired with one (decision 151).
+    leases: Option<Arc<crate::leases::MaintenanceLeases>>,
 }
 
 /// The status summary.
@@ -61,15 +64,27 @@ pub struct Status {
 }
 
 /// A repository maintained here as the summary shows it: its last check
-/// that ran to the end, however far back the log holds it, and each kind
-/// of its scheduled runs that was skipped three times in a row since a run
-/// of that kind, the check before the prune. A kind with no schedule here
-/// needs no attention, whatever its skips kept from before.
+/// that ran to the end, however far back the log holds it, each kind of its
+/// scheduled runs that was skipped three times in a row since a run of that
+/// kind, and when each of its scheduled runs is next due, the check before
+/// the prune. A kind with no schedule here needs no attention, whatever its
+/// skips kept from before, and is due at no time, whatever run the scheduler
+/// kept for it; nor is any run of a repository whose maintenance is paused
+/// for want of a lease, since each would be refused (decision 151).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MaintainedRepository {
     pub repository: RepositoryAlias,
     pub last_check: Option<LastCheck>,
     pub skipped_in_a_row: Vec<SkippedInARow>,
+    pub next_runs: Vec<NextMaintenance>,
+}
+
+/// When a repository's scheduled run of `kind` is next due: the run the
+/// scheduler planned (decision 184, point 3), jitter included.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NextMaintenance {
+    pub kind: ScheduledMaintenance,
+    pub at: Timestamp,
 }
 
 /// A repository's last check that ran to the end: when it finished, what it
@@ -138,6 +153,17 @@ impl ReadStatus {
             schedules,
             clock,
             zone,
+            leases: None,
+        }
+    }
+
+    /// With `leases`, the hub's leases a paired machine maintains under: a
+    /// repository whose maintenance is paused for want of one is next due
+    /// at no time (decision 151).
+    pub fn with_leases(self, leases: Arc<crate::leases::MaintenanceLeases>) -> Self {
+        Self {
+            leases: Some(leases),
+            ..self
         }
     }
 
@@ -198,24 +224,53 @@ impl ReadStatus {
             .map_err(StatusError::Store)
     }
 
-    /// Each repository maintained here, in alias order, with its last check
-    /// and its kinds of scheduled runs skipped three times in a row. Each is
-    /// read from the repository's own runs of one kind, so a repository
-    /// never checked here costs one small read, however long the log.
+    /// Each repository maintained here, in alias order, with its last check,
+    /// its kinds of scheduled runs skipped three times in a row and when
+    /// each of its scheduled runs is next due. Each is read from the
+    /// repository's own runs of one kind, so a repository never checked here
+    /// costs one small read, however long the log.
     async fn maintained(
         &self,
         config: &AgentConfig,
     ) -> Result<Vec<MaintainedRepository>, StatusError> {
+        // Planned runs the store can't read, such as one of a kind a newer
+        // version wrote, cost only when each repository is next due, not
+        // the summary: they are the scheduler's, which reports them too.
+        let planned = match self.schedules.planned_maintenance().await {
+            Ok(planned) => planned,
+            Err(error) => {
+                log::warn!(
+                    "the planned maintenance runs couldn't be read ({}); the status summary says of no repository when it is next due",
+                    error.code()
+                );
+                Vec::new()
+            }
+        };
         let mut maintained = Vec::new();
         for (alias, entry) in config.repositories() {
             if entry.maintenance != Maintenance::Local {
                 continue;
             }
             let checks = self.checks(alias).await?;
+            let paused = match &self.leases {
+                Some(leases) => leases.paused(entry.id.as_ref()).await.is_some(),
+                None => false,
+            };
             let mut in_a_row = Vec::new();
+            let mut next_runs = Vec::new();
             for kind in [ScheduledMaintenance::Check, ScheduledMaintenance::Prune] {
+                // A run kept for a schedule just removed is the scheduler's
+                // to forget, not a run, as a plan's is.
                 if entry.schedules.schedule(kind).is_none() {
                     continue;
+                }
+                if !paused {
+                    next_runs.extend(
+                        planned
+                            .iter()
+                            .filter(|run| run.kind == kind && run.repository == *alias)
+                            .map(|run| NextMaintenance { kind, at: run.at }),
+                    );
                 }
                 let run = ScheduledRun::Maintenance {
                     repository: alias.clone(),
@@ -239,6 +294,7 @@ impl ReadStatus {
                 repository: alias.clone(),
                 last_check: checks.last,
                 skipped_in_a_row: in_a_row,
+                next_runs,
             });
         }
         Ok(maintained)

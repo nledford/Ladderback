@@ -1,4 +1,4 @@
-Feature: A repository's last check, and the attention its skipped scheduled runs need
+Feature: A repository's last check, when its maintenance is next due, and the attention its skipped scheduled runs need
   A check that ran to its end proves what it read: the structure only, all
   of the data, or a share of it. A share is the share asked for, which a
   small repository may not fill (decision 184, known limits), so it is told
@@ -9,7 +9,10 @@ Feature: A repository's last check, and the attention its skipped scheduled runs
   run of that kind between them needs attention, with why the last of them
   was skipped (decision 184, points 6 and 7; #974). Only a kind this machine
   still runs on a schedule can need it, and only for skips since it was
-  last scheduled here.
+  last scheduled here. The summary also says when the repository's
+  scheduled check and prune are next due, as the scheduler planned them,
+  the check first; a run kept for a schedule since removed is due at no
+  time.
 
   Background:
     Given the repository "nas" is maintained here, checked and pruned on its schedules
@@ -36,6 +39,19 @@ Feature: A repository's last check, and the attention its skipped scheduled runs
     And 250 checks of the repository "nas" failed since
     When an AI agent reads the status summary
     Then the last check of the repository "nas" finished 30 days ago, read "all", and found 0 errors and 0 warnings
+
+  Scenario: The summary says when the check and the prune are next due, the check first
+    Given the next scheduled prune of the repository "nas" is planned in 4 days
+    And the next scheduled check of the repository "nas" is planned in 3 days
+    When an AI agent reads the status summary
+    Then the repository "nas" is next checked in 3 days, then pruned in 4 days
+
+  Scenario: A run planned for a schedule since removed isn't due
+    Given the next scheduled check of the repository "nas" is planned in 3 days
+    And the next scheduled prune of the repository "nas" is planned in 4 days
+    And the repository "nas" is no longer pruned on a schedule
+    When an AI agent reads the status summary
+    Then the repository "nas" is next checked in 3 days, with no prune due
 
   Scenario: A repository never checked here has no last check
     When an AI agent reads the status summary
