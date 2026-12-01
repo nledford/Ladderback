@@ -11,6 +11,7 @@
 //! one case it can't see; its pinned guess fails closed (decision 186), and
 //! the form's Change corrects it.
 
+use super::route::{HTTPS_PORT, host_and_port, port_number};
 use super::token::HubScheme;
 
 /// The hub's own address: the port its built-in TLS listens on and the
@@ -35,7 +36,12 @@ impl HubOwnAddress {
     /// certificate to pin.
     #[must_use]
     pub fn matches(&self, scheme: HubScheme, host: &str) -> bool {
-        todo!("whether {host} over {scheme:?} is {self:?}")
+        let Ok((name, port)) = host_and_port(host) else {
+            return false;
+        };
+        scheme == HubScheme::Https
+            && port.map_or(Ok(HTTPS_PORT), port_number) == Ok(self.port)
+            && self.names.iter().any(|own| own.eq_ignore_ascii_case(name))
     }
 }
 

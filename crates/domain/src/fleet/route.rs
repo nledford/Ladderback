@@ -11,7 +11,7 @@ use super::fingerprint::Fingerprint;
 use super::token::{HubAddress, TokenTls};
 
 /// The port an `https://` address without one means.
-const HTTPS_PORT: u16 = 443;
+pub(super) const HTTPS_PORT: u16 = 443;
 /// The port an `http://` address without one means.
 const HTTP_PORT: u16 = 80;
 
@@ -88,7 +88,7 @@ impl HubRoute {
 
 /// The host and, when there is one, the port's text of `authority`: an
 /// IPv6 address stands in brackets, which the host loses.
-fn host_and_port(authority: &str) -> Result<(&str, Option<&str>), RouteRefused> {
+pub(super) fn host_and_port(authority: &str) -> Result<(&str, Option<&str>), RouteRefused> {
     let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
         let (inside, after) = rest.split_once(']').ok_or(RouteRefused::Malformed)?;
         inside
@@ -112,7 +112,7 @@ fn host_and_port(authority: &str) -> Result<(&str, Option<&str>), RouteRefused> 
 }
 
 /// A port written as 1 to 65535 in decimal digits only.
-fn port_number(text: &str) -> Result<u16, RouteRefused> {
+pub(super) fn port_number(text: &str) -> Result<u16, RouteRefused> {
     if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(RouteRefused::Malformed);
     }
