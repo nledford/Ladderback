@@ -852,16 +852,9 @@ fn kind_named(kind: &str) -> ScheduledMaintenance {
     ScheduledMaintenance::parse(kind).unwrap_or_else(|| panic!("no scheduled {kind}"))
 }
 
-/// Starts the scheduled run `operation` of `kind`, due now, its next one
-/// due in `days`, as the daemon does, listening for `canceled`.
-fn start_due(
-    world: &ScheduledWaitWorld,
-    kind: ScheduledMaintenance,
-    days: i64,
-    operation: OperationId,
-    canceled: impl Future<Output = ()> + Send + 'static,
-) -> JoinHandle<Outcome> {
-    let due = DueMaintenance {
+/// The scheduled run of `kind`, due now, its next one due in `days`.
+fn due_now(world: &ScheduledWaitWorld, kind: ScheduledMaintenance, days: i64) -> DueMaintenance {
+    DueMaintenance {
         repository: nas(),
         kind,
         trigger: Trigger::Schedule,
@@ -871,7 +864,29 @@ fn start_due(
             .now()
             .checked_add(SignedDuration::from_hours(24 * days))
             .ok(),
-    };
+    }
+}
+
+/// Starts the scheduled run `operation` of `kind`, due now, its next one
+/// due in `days`, as the daemon does, listening for `canceled`.
+fn start_due(
+    world: &ScheduledWaitWorld,
+    kind: ScheduledMaintenance,
+    days: i64,
+    operation: OperationId,
+    canceled: impl Future<Output = ()> + Send + 'static,
+) -> JoinHandle<Outcome> {
+    spawn_due(world, due_now(world, kind, days), operation, canceled)
+}
+
+/// Runs `due`, the scheduled run `operation`, on a task of its own, as the
+/// daemon does, listening for `canceled`.
+fn spawn_due(
+    world: &ScheduledWaitWorld,
+    due: DueMaintenance,
+    operation: OperationId,
+    canceled: impl Future<Output = ()> + Send + 'static,
+) -> JoinHandle<Outcome> {
     let use_case = world.use_case();
     let skips = Arc::clone(&world.skips);
     let restarting = Arc::clone(&world.restarting);
@@ -941,6 +956,41 @@ fn comes_due_too(agent: &mut Agent, kind: String, name: String, days: i64) {
         run: Some(run),
         outcome: None,
     });
+}
+
+#[when(
+    expr = "the scheduled check and prune of the repository {string} come due at once, the prune's task going first"
+)]
+async fn come_due_at_once(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    let world = &mut agent.scheduled_wait;
+    let check = due_now(world, ScheduledMaintenance::Check, 7);
+    // The daemon keeps each run as waiting as it comes due, the check
+    // first, as the scheduler starts it first; the prune's task may go on
+    // before the check's does, as on another of the runtime's threads.
+    world
+        .use_case()
+        .keep_scheduled(scheduled_operation(), &check);
+    let prune = start_due(
+        world,
+        ScheduledMaintenance::Prune,
+        7,
+        later_operation(),
+        futures::future::pending(),
+    );
+    world.later = Some(LaterRun {
+        kind: ScheduledMaintenance::Prune,
+        run: Some(prune),
+        outcome: None,
+    });
+    world.settle().await;
+    world.run = Some(spawn_due(
+        world,
+        check,
+        scheduled_operation(),
+        futures::future::pending(),
+    ));
+    world.kind = Some(ScheduledMaintenance::Check);
 }
 
 /// `count` of `unit`, as a step names a length of time.

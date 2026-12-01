@@ -25,6 +25,12 @@ use super::*;
 use crate::ports::ScheduleStore;
 
 impl RunMaintenance {
+    /// Keeps the scheduled run `due`, the operation `op`, as waiting from
+    /// the moment it comes due, before its task goes on (#1907).
+    pub fn keep_scheduled(&self, _op: OperationId, _due: &DueMaintenance) {
+        todo!()
+    }
+
     /// Assesses and queues the scheduled run `due` as `op`, waiting while
     /// it is held: by backups to the repository, for a prune or a check
     /// that reads data, or by another maintenance run of it. The run is
@@ -511,7 +517,8 @@ impl ScheduledWaits {
 mod leave_tests;
 
 /// What the daemon's log says of a scheduled run that ends with no run,
-/// and what a stop finds of a run whose turn came at once.
+/// and what a stop finds of a run whose turn came at once, or that was
+/// refused before it waited.
 #[cfg(test)]
 #[cfg(feature = "fakes")]
 mod log_tests;

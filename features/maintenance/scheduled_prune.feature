@@ -31,6 +31,13 @@ Feature: A repository is pruned on its own schedule
     Then the repository "nas" was pruned once, on schedule, due at "2026-06-13 03:00+00:00", waiting no later than "2026-06-20 03:00+00:00"
     And the repository "nas" was checked once, on schedule, at "2026-06-14 04:00+00:00"
 
+  Scenario: A check and a prune of one repository due at the same moment start check first
+    Given the repository "nas" is maintained here and checked on the schedule "0 3 * * 0"
+    And the repository "nas" is pruned on the schedule "0 3 * * 0" too
+    And the agent starts at "2026-06-10 00:00+00:00"
+    When the agent serves until "2026-06-14 04:00+00:00"
+    Then the schedule started the check of the repository "nas" before its prune, both due at "2026-06-14 03:00+00:00"
+
   Scenario: A prune skipped for want of AC power is recorded as skipped
     Given the repository "nas" is maintained here and pruned on the schedule "0 3 * * 0"
     And the prune of the repository "nas" runs only on AC power

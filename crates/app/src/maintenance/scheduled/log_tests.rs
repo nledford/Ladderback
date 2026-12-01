@@ -1,7 +1,7 @@
 //! What the daemon's log says of a scheduled run that ends with no run: one
 //! no longer scheduled here, and one skipped, at each place that ends it
 //! so (decision 184, points 5 and 6); and what a stop finds of a run whose
-//! turn came at once.
+//! turn came at once, or that was refused before it waited.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -262,6 +262,27 @@ async fn a_stop_records_nothing_of_a_run_whose_turn_came_at_once() {
     assert!(matches!(*queued, Queued::Turn(_)), "its turn came at once");
     drop(queued);
     machine.skips.refuse_skips();
+
+    let cut_off = machine.cut_off().await;
+    assert!(cut_off.is_empty(), "{cut_off:?}");
+}
+
+/// A run the daemon kept as it came due, then refused as the daemon waits
+/// to restart, stored nothing and never waited: no stop records it.
+#[tokio::test]
+async fn a_stop_records_nothing_of_a_run_refused_as_the_daemon_waits_to_restart() {
+    let machine = Machine::new(FakeClock::new(due_at())).await;
+    let use_case = machine.use_case();
+    let due = due(SignedDuration::from_hours(24));
+    use_case.keep_scheduled(scheduled_operation(), &due);
+    let started = at_once(use_case.queue_scheduled(
+        scheduled_operation(),
+        &due,
+        machine.skips.as_ref(),
+        || None::<()>,
+    ))
+    .await;
+    assert!(matches!(started, Err(MaintenanceError::RestartPending)));
 
     let cut_off = machine.cut_off().await;
     assert!(cut_off.is_empty(), "{cut_off:?}");
