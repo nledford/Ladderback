@@ -13,7 +13,7 @@ import { journey, namePattern } from "../support/keyboard.ts";
 import type { BrowserWorld } from "../support/world.ts";
 import { pressUntilFocusIsOn, region, tabInDialog, untilRegionSays } from "./accessibility.ts";
 import { ownBase } from "./api_tokens.ts";
-import { askHub, runOnMachine, table } from "./approving_machines.ts";
+import { askHub, keepShownKey, runOnMachine, table } from "./approving_machines.ts";
 import { ISOLATION_MARKS, madeToken } from "./pairing_dialog.ts";
 
 /** The row of the token the dialog showed in the table `name`. */
@@ -112,11 +112,14 @@ Then("the polite region reads that the token the dialog showed was revoked", asy
   await untilRegionSays(await region(this, "polite"), "polite", (said) => said.replace(ISOLATION_MARKS, "") === expected);
 });
 
+// A machine that pairs keeps the key it showed, which a later step compares
+// with the page's; one refused shows none, and says why.
 When("a machine named {string} pairs with the token the dialog showed", async function (this: BrowserWorld, hostname: string) {
   const { token } = madeToken(this);
   const base = ownBase(this);
   const { code, said } = await runOnMachine(this, hostname, ["pair", base, "--hostname", hostname, "--yes"], `${token}\n`);
   machineSaid.set(this, { code, said });
+  if (code === 0) keepShownKey(this, hostname, said);
 });
 
 /** What the last machine that paired said, and how it ended, per scenario. */

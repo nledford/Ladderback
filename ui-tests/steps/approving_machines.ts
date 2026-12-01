@@ -81,7 +81,7 @@ export async function askHub(world: BrowserWorld, route: string, body?: unknown)
 }
 
 /** The hub key's fingerprint, which a step-up with sign-in off asks for. */
-async function hubFingerprint(world: BrowserWorld): Promise<string> {
+export async function hubFingerprint(world: BrowserWorld): Promise<string> {
   const answer = await askHub(world, "/api/v1/hub");
   assert.equal(answer.status, 200, `the hub's key could not be read: ${answer.text}`);
   const { fingerprint } = JSON.parse(answer.text) as { fingerprint?: string };
@@ -91,13 +91,19 @@ async function hubFingerprint(world: BrowserWorld): Promise<string> {
 
 /** A machine named `hostname` pairs with a token the hub's page made, and
  *  waits for approval: the key it showed is kept. */
-async function pairMachine(world: BrowserWorld, hostname: string): Promise<void> {
+export async function pairMachine(world: BrowserWorld, hostname: string): Promise<void> {
   const base = ownBase(world);
   const fingerprint = await hubFingerprint(world);
   const made = await askHub(world, "/api/v1/hub/pairing-tokens", { address: base, confirmation: fingerprint });
   assert.equal(made.status, 201, `the hub made no token: ${made.text}`);
   const { token } = JSON.parse(made.text) as { token: string };
   const said = await onMachine(world, hostname, ["pair", base, "--hostname", hostname, "--yes"], `${token}\n`);
+  keepShownKey(world, hostname, said);
+}
+
+/** Keeps the key the machine named `hostname` showed as it paired, from
+ *  what `ladderback pair` wrote, which must name one. */
+export function keepShownKey(world: BrowserWorld, hostname: string, said: string): void {
   const key = /This machine's key: ([0-9A-Z-]+)\./.exec(said)?.[1];
   assert.ok(key, `the machine showed no key:\n${said}`);
   const keys = shownKeys.get(world) ?? new Map<string, string>();
@@ -105,7 +111,7 @@ async function pairMachine(world: BrowserWorld, hostname: string): Promise<void>
   shownKeys.set(world, keys);
 }
 
-function shownKey(world: BrowserWorld, hostname: string): string {
+export function shownKey(world: BrowserWorld, hostname: string): string {
   const key = shownKeys.get(world)?.get(hostname);
   assert.ok(key, `no machine named ${hostname} paired`);
   return key;
@@ -117,7 +123,7 @@ function spokenFingerprint(name: string, fingerprint: string): string {
   return `- group "${name}":\n${characters}`;
 }
 
-async function showsFingerprint(scope: Locator, hostname: string, fingerprint: string): Promise<void> {
+export async function showsFingerprint(scope: Locator, hostname: string, fingerprint: string): Promise<void> {
   const name = `${hostname}'s key fingerprint`;
   const group = scope.getByRole("group", { name: namePattern(name) });
   await expect(group).toBeVisible();

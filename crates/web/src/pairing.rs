@@ -309,6 +309,30 @@ pub(crate) fn uses_a_token(event: &UiEvent) -> bool {
     matches!(event, UiEvent::MachinePending { .. })
 }
 
+/// A machine that paired with a token and waits for approval, as the hub
+/// tells it: the token's ID, the machine's ID and hostname, and when it
+/// paired (RFC 3339).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Paired {
+    pub(crate) token: String,
+    pub(crate) machine: String,
+    pub(crate) hostname: String,
+    pub(crate) at: String,
+}
+
+/// The machine the hub's `event` says paired with a token and waits: none
+/// for any other event.
+pub(crate) fn paired(event: &UiEvent) -> Option<Paired> {
+    todo!("{event:?}")
+}
+
+/// Whether the dialog, `open` and showing the token `shown`, follows the
+/// machine that `paired` says paired: only one that paired with that very
+/// token, while the dialog follows none yet (`following`).
+pub(crate) fn follows(open: bool, shown: Option<&str>, following: bool, paired: &Paired) -> bool {
+    todo!("{open} {shown:?} {following} {paired:?}")
+}
+
 /// Whether `held` and `other`, IDs the page holds, name the same token:
 /// the last token the dialog showed, the one it shows, or the one a cancel
 /// is on its way for. Holding none is naming no token.

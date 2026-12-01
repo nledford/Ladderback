@@ -7,6 +7,7 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 
+use api::UiEvent;
 use app::access::Access;
 use app::fakes::{
     FakeSigning, InMemoryAdminPassword, InMemoryApiTokenStore, InMemorySessionStore, SeededRandom,
@@ -20,6 +21,7 @@ use domain::fleet::{
     AgentStatus, ApprovalRefused, Fingerprint, HubAddress, PublicKey, SigningSeed, TokenId,
     TokenTls,
 };
+use futures::{FutureExt as _, StreamExt as _};
 
 use super::{Agent, Hub, Machine, PairingWorld};
 
@@ -433,4 +435,74 @@ fn approval_refused(agent: &mut Agent, why: String) {
         _ => Ok(Err(ApprovalRefused::AlreadyApproved)),
     };
     assert_eq!(agent.pairing.approval(), &expected);
+}
+
+#[when("a second agent pairs with a token of its own")]
+async fn second_pairs_with_its_own(agent: &mut Agent) {
+    let world = &mut agent.pairing;
+    world.new_token().await;
+    let machine = Machine::new(2, "desktop");
+    world.pair_and_keep(&machine).await;
+    assert!(matches!(world.outcome, Some(Ok(_))), "{:?}", world.outcome);
+    world.second = Some(machine);
+}
+
+impl PairingWorld {
+    /// The token ID the hub's browsers heard `machine` start waiting with,
+    /// once: reading what they heard since the last step that read it.
+    fn heard_waiting_with(&mut self, machine: &Machine) -> String {
+        let heard = Arc::clone(&self.hub().heard);
+        {
+            let mut stream = heard.lock().unwrap();
+            while let Some(Some(event)) = stream.next().now_or_never() {
+                if let UiEvent::MachinePending { machine, token, .. } = event {
+                    self.heard_waiting.push((machine, token));
+                }
+            }
+        }
+        let id = machine.agent_id.as_uuid().to_string();
+        let heard: Vec<&String> = self
+            .heard_waiting
+            .iter()
+            .filter(|(waiting, _)| *waiting == id)
+            .map(|(_, token)| token)
+            .collect();
+        let [token] = heard.as_slice() else {
+            panic!("{id} heard waiting once: {:?}", self.heard_waiting);
+        };
+        (*token).clone()
+    }
+
+    /// The token ID of the world's token, the last one made.
+    fn token_id(&self) -> String {
+        let token = self.token.as_ref().expect("a token");
+        let key = FakeSigning
+            .public_key(token.pairing_seed())
+            .expect("the pairing key");
+        TokenId::of_pairing_key(&key).to_string()
+    }
+}
+
+#[then("the hub's browsers heard the agent start waiting, paired with the token the page made")]
+fn heard_first_with_the_pages_token(agent: &mut Agent) {
+    let world = &mut agent.pairing;
+    let made = match world.asked.as_ref().expect("a token asked for") {
+        Ok(made) => made.id.to_string(),
+        Err(refused) => panic!("no token was made: {refused:?}"),
+    };
+    let first = world.first.clone().expect("the agent");
+    assert_eq!(world.heard_waiting_with(&first), made);
+}
+
+#[then("the hub's browsers heard the second agent start waiting, paired with another token")]
+fn heard_second_with_another(agent: &mut Agent) {
+    let world = &mut agent.pairing;
+    let made = match world.asked.as_ref().expect("a token asked for") {
+        Ok(made) => made.id.to_string(),
+        Err(refused) => panic!("no token was made: {refused:?}"),
+    };
+    let second = world.second.clone().expect("the second agent");
+    let heard = world.heard_waiting_with(&second);
+    assert_eq!(heard, world.token_id());
+    assert_ne!(heard, made);
 }

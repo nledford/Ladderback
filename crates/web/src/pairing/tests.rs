@@ -468,6 +468,7 @@ fn only_a_machine_that_starts_waiting_may_have_used_a_listed_token() {
     assert!(uses_a_token(&UiEvent::MachinePending {
         machine: machine.clone(),
         hostname: hostname.clone(),
+        token: "3F9A8B21".to_owned(),
         at: at.clone(),
     }));
     assert!(!uses_a_token(&UiEvent::MachineApproved {
@@ -480,6 +481,70 @@ fn only_a_machine_that_starts_waiting_may_have_used_a_listed_token() {
         hostname,
         at
     }));
+}
+
+/// A machine that started waiting, told with the token it paired with.
+fn pending(token: &str) -> UiEvent {
+    UiEvent::MachinePending {
+        machine: "m1".to_owned(),
+        hostname: "laptop".to_owned(),
+        token: token.to_owned(),
+        at: "2026-12-01T10:00:00Z".to_owned(),
+    }
+}
+
+#[test]
+fn a_machine_that_starts_waiting_is_heard_with_the_token_it_paired_with() {
+    assert_eq!(
+        paired(&pending("3F9A8B21")),
+        Some(Paired {
+            token: "3F9A8B21".to_owned(),
+            machine: "m1".to_owned(),
+            hostname: "laptop".to_owned(),
+            at: "2026-12-01T10:00:00Z".to_owned(),
+        })
+    );
+    let (machine, hostname, at) = ("m1".to_owned(), "laptop".to_owned(), "2026".to_owned());
+    assert_eq!(
+        paired(&UiEvent::MachineApproved {
+            machine: machine.clone(),
+            hostname: hostname.clone(),
+            at: at.clone(),
+        }),
+        None
+    );
+    assert_eq!(
+        paired(&UiEvent::MachineRemoved {
+            machine,
+            hostname,
+            at
+        }),
+        None
+    );
+}
+
+#[test]
+fn the_dialog_follows_only_the_machine_that_paired_with_the_token_it_shows() {
+    let Some(mine) = paired(&pending("3F9A8B21")) else {
+        panic!("a machine that paired");
+    };
+    assert!(follows(true, Some("3F9A8B21"), false, &mine));
+    let Some(other) = paired(&pending("0C1D2E3F")) else {
+        panic!("a machine that paired");
+    };
+    assert!(
+        !follows(true, Some("3F9A8B21"), false, &other),
+        "another token's machine"
+    );
+    assert!(
+        !follows(false, Some("3F9A8B21"), false, &mine),
+        "a closed dialog"
+    );
+    assert!(!follows(true, None, false, &mine), "a dialog with no token");
+    assert!(
+        !follows(true, Some("3F9A8B21"), true, &mine),
+        "a dialog that follows a machine already"
+    );
 }
 
 #[test]
