@@ -495,3 +495,9 @@ impl ScheduledWaits {
 #[cfg(test)]
 #[cfg(feature = "fakes")]
 mod leave_tests;
+
+/// What the daemon's log says of a scheduled run that ends with no run,
+/// and what a stop finds of a run whose turn came at once.
+#[cfg(test)]
+#[cfg(feature = "fakes")]
+mod log_tests;
