@@ -8,6 +8,8 @@
 
 The alert still names the wall-clock time the machine went offline as since when, but never later than the hub's time now less the monotonic time offline, so a clock set back since names no time in the future. After a forward step, as a hub restarted with a clock 3 days behind and then synced, the alert names the stale time: a forward step and a hub that slept look the same on the two clocks, so the saved time is kept. A known limit: the monotonic clock doesn't count time the hub spends asleep (`CLOCK_MONOTONIC` on Linux, `CLOCK_UPTIME_RAW` on macOS), so the alert can come up to 15 minutes after the hub wakes, however long the machine was offline while the hub slept.
 
+**See also (2026-12-01, #1721):** a hub that is down sends no `machine.offline`; each approved machine then tells its own rules `hub.unreachable` after 15 minutes, and `hub.reachable` after that alert, as [decision 199](199-a-machine-alerts-its-own-rules-when-its-hub-is-unreachable.md) records.
+
 ## Why
 
 The dashboard shows a machine offline once its connection ends, 90 seconds after it last sent anything at most ([decision 159](159-long-lived-hub-connections.md)), but nobody watches a dashboard. A machine whose daemon stopped, or whose network broke, backs up nothing its hub can see, and the person should hear of it. A laptop closed for lunch or a router restarting shouldn't page anyone.
