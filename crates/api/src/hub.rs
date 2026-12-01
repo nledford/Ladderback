@@ -16,7 +16,15 @@ pub const PAIRING_TOKENS_PATH: &str = "/api/v1/hub/pairing-tokens";
 
 /// Where a machine says whether it is paired with a hub, and with which:
 /// `GET`, answering a [`PairingDto`] (components §4.6, `pairing_state`).
+/// Its own page pairs it there with a token: `POST` a [`PairWithHubDto`],
+/// answered 201 with a [`MachinePairedDto`] (§16, decision 193).
 pub const PAIRING_PATH: &str = "/api/v1/pairing";
+
+/// Where the machine's own page reads a pasted pairing token before
+/// anything is sent to the hub: `POST` a [`PairingTokenTextDto`], answered
+/// with the [`PairedHubDto`] the token names (§16, decision 193). The
+/// token goes in the body, never the address (I4).
+pub const PAIRING_TOKEN_PATH: &str = "/api/v1/pairing/token";
 
 /// The certificate a pairing token's address shows: the hub's own, which
 /// the token pins, or one a certificate authority signed, as a proxy's in
@@ -101,6 +109,55 @@ impl std::fmt::Debug for MakePairingTokenDto {
             .field("life_minutes", &self.life_minutes)
             .finish_non_exhaustive()
     }
+}
+
+/// A pairing token as the machine's page sends it to be read, pasted as the
+/// person pasted it. Its `Debug` hides the token (I4).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct PairingTokenTextDto {
+    pub token: String,
+}
+
+impl std::fmt::Debug for PairingTokenTextDto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PairingTokenTextDto")
+            .finish_non_exhaustive()
+    }
+}
+
+/// The machine's page pairing it with the hub a token names, once the
+/// person confirmed what [`PAIRING_TOKEN_PATH`] read of it: the token as
+/// pasted, and the step-up confirmation, the admin password with sign-in
+/// on and the token's hub key's fingerprint otherwise (§16, decisions 120
+/// and 193). Its `Debug` hides both (I4).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct PairWithHubDto {
+    pub token: String,
+    pub confirmation: String,
+}
+
+impl std::fmt::Debug for PairWithHubDto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PairWithHubDto").finish_non_exhaustive()
+    }
+}
+
+/// What a pairing from the machine's page came to: whether the hub holds
+/// the machine approved already, as a machine that pairs again may be, or
+/// waiting for a person's approval there; this machine's key fingerprint
+/// in full, for the person to compare with the hub's screen; the hostname
+/// the hub holds it under, when that isn't this machine's own; and the hub
+/// it now pins.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct MachinePairedDto {
+    pub approved: bool,
+    pub fingerprint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_as: Option<String>,
+    pub hub: PairedHubDto,
 }
 
 /// A pairing token made, shown once: its text, its token ID, the hub key's

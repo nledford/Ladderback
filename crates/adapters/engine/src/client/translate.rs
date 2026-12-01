@@ -471,6 +471,8 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 | ErrorCode::GenerationLower
                 | ErrorCode::ProtocolOutOfDate
                 | ErrorCode::PairingNeedsSignIn
+                | ErrorCode::HostnameUnusable
+                | ErrorCode::KeyFileExposed
                 | ErrorCode::HubAddressInvalid
                 | ErrorCode::PairingTokenLife
                 | ErrorCode::PairingTokenLimit

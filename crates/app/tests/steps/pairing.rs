@@ -40,6 +40,8 @@ mod hub_plans;
 mod leaving;
 #[path = "offline_alerts.rs"]
 mod offline_alerts;
+#[path = "pairing_from_the_page.rs"]
+mod page;
 #[path = "removed_new_id.rs"]
 mod removed_new_id;
 #[path = "removing.rs"]
@@ -325,6 +327,9 @@ pub struct PairingWorld {
     /// each with the token ID it paired with, as the steps read them
     /// (`fleet/pairing_dialog.feature`).
     heard_waiting: Vec<(String, String)>,
+    /// The machine pairing from its own page
+    /// (`fleet/pairing_from_the_machines_page.feature`).
+    page: page::PageWorld,
 }
 
 impl std::fmt::Debug for PairingWorld {

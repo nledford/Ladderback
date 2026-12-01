@@ -1,0 +1,62 @@
+@ui
+Feature: Pairing a machine from its own page
+  On a machine that isn't a hub, Settings' "Pair with a hub" tab takes a
+  pasted pairing token, shows the hub it names, its address and the
+  fingerprint of its key, in a review before anything is sent, and pairs
+  once the person confirms there (§16, decision 193). The review starts on
+  Cancel. With sign-in off, confirming it sends the hub key fingerprint it
+  showed; with sign-in on, it asks for the admin password. The page then
+  says the machine waits for the hub's approval, with this machine's key
+  fingerprint to compare on the hub's page. Everything is reached by the
+  keyboard alone.
+
+  Scenario: With only a keyboard, a pasted token shows its hub before anything is sent, and confirming pairs the machine
+    Given a daemon with sign-in off
+    And a hub on another port that made a pairing token for its own address
+    When I open the address "/settings#pair-with-a-hub"
+    And I skip to the content
+    And I press Tab until focus is on the textbox "Pairing token"
+    And I paste the hub's pairing token
+    And I press Tab until focus is on the button "Read the token"
+    And I press Enter
+    Then the dialog "Pair with this hub?" opens with focus inside it
+    And focus is on the button "Cancel"
+    And the dialog "Pair with this hub?" shows the hub's address and the fingerprint of its key
+    And the hub lists no machine
+    And the page has no accessibility violations
+    When I press Tab until focus is on the button "Pair" in the dialog
+    And I press Enter
+    Then the dialog "Pair with this hub?" is closed
+    And the page says "Waiting for approval" with the key fingerprint the hub lists for the machine
+    And the page has no accessibility violations
+
+  Scenario: With sign-in on, the review asks for the admin password
+    Given a daemon with sign-in on and the admin password "demo-admin-pass"
+    And the admin is signed in with "demo-admin-pass"
+    And a hub on another port that made a pairing token for its own address
+    When I open the address "/settings#pair-with-a-hub"
+    And I skip to the content
+    And I press Tab until focus is on the textbox "Pairing token"
+    And I paste the hub's pairing token
+    And I press Tab until focus is on the button "Read the token"
+    And I press Enter
+    Then the dialog "Pair with this hub?" opens with focus inside it
+    When I press Tab until focus is on the textbox "Admin password" in the dialog
+    And I type "demo-admin-pass"
+    And I press Tab until focus is on the button "Pair" in the dialog
+    And I press Enter
+    Then the page says "Waiting for approval" with the key fingerprint the hub lists for the machine
+
+  Scenario: A machine paired with another hub is told of both hubs and of ladderback unpair
+    Given a daemon with sign-in off
+    And a hub on another port that made a pairing token for its own address
+    And the daemon is paired with that hub
+    And a second hub on another port that made a pairing token for its own address
+    When I open the address "/settings#pair-with-a-hub"
+    And I skip to the content
+    And I press Tab until focus is on the textbox "Pairing token"
+    And I paste the hub's pairing token
+    And I press Tab until focus is on the button "Read the token"
+    And I press Enter
+    Then the page's alert names the key fingerprints of both hubs and "ladderback unpair"
+    And the page has no accessibility violations

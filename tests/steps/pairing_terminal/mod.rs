@@ -11,7 +11,8 @@
 //! folders of its own, and the scenarios of
 //! `features/fleet/hub_keys_at_start.feature`,
 //! `features/fleet/hub_mode.feature` and
-//! `features/fleet/hub_commands_e2e.feature`.
+//! `features/fleet/hub_commands_e2e.feature`, and the `@e2e` scenarios of
+//! `features/fleet/pairing_from_the_machines_page.feature`.
 
 use std::io::Write as _;
 use std::net::SocketAddr;
@@ -28,6 +29,7 @@ mod hub_mode;
 mod hub_page;
 mod hub_terminal;
 mod leaving;
+mod machine_page;
 mod machine_terminal;
 mod staying_connected;
 

@@ -45,6 +45,15 @@ impl PairWithHub {
         Self { pairing, connector }
     }
 
+    /// What `pair` checks of `token` before anything is sent: the route to
+    /// its hub, once its address is one this machine connects to and it
+    /// pins no other hub. The machine's page shows the token's hub only
+    /// once this holds (decision 193).
+    pub async fn check(&self, token: &PairingToken) -> Result<HubRoute, PairFailure> {
+        let _ = (token, &self.connector);
+        todo!()
+    }
+
     /// Pairs this machine, as `agent_id` under `hostname` in the machine
     /// zone `zone`, with the hub `token` names. The pin, the route and the
     /// hub's proof are checked before anything of the token leaves the

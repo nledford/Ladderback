@@ -1,0 +1,220 @@
+//! Steps for `features/fleet/pairing_from_the_machines_page.feature`: a
+//! machine pairing from its own page through [`PairFromPage`], with the
+//! hub in process on fakes (§16, decisions 121 and 193).
+
+use std::net::{IpAddr, Ipv4Addr};
+use std::sync::Arc;
+
+use api::{ErrorCode, MachinePairedDto, MsgArg, PairedHubDto};
+use app::fakes::LoopbackHubConnector;
+use app::pairing::{
+    PageAsk, PageRefused, PairFromPage, PairWithHub, PairingAs, Unpaired, paired_shown,
+};
+use cucumber::{given, then, when};
+use domain::access::step_up::StepUpConfirmation;
+use domain::fleet::{AgentStatus, Fingerprint, PairingToken};
+
+use super::{Agent, Hub, Machine, PairingWorld};
+
+/// The machine whose page pairs, and what its page last came to.
+#[derive(Default)]
+pub struct PageWorld {
+    machine: Option<Machine>,
+    connector: Option<Arc<LoopbackHubConnector>>,
+    read: Option<Result<PairedHubDto, Unpaired>>,
+    paired: Option<Result<MachinePairedDto, PageRefused>>,
+    /// The hub whose token the page read last, when it isn't the world's.
+    other: Option<Hub>,
+}
+
+impl PairingWorld {
+    /// The machine's page's pairing, with sign-in off, through a
+    /// connector to the world's hub.
+    fn page(&mut self) -> PairFromPage {
+        let machine = self
+            .page
+            .machine
+            .get_or_insert_with(|| Machine::new(1, "laptop"))
+            .clone();
+        let hub = Arc::clone(&self.hub().pairing);
+        let connector = Arc::clone(
+            self.page
+                .connector
+                .get_or_insert_with(|| Arc::new(LoopbackHubConnector::to(hub))),
+        );
+        let agent_id = machine.agent_id;
+        let hostname = machine.hostname.as_str().to_owned();
+        PairFromPage::new(
+            PairWithHub::new(machine.pairing(), connector),
+            PairingAs {
+                agent_id: Box::new(move || Ok(agent_id)),
+                hostname: Box::new(move || hostname.clone()),
+                zone: None,
+            },
+            Arc::new(|| {}),
+        )
+    }
+
+    async fn pair_from_page(&mut self, beyond_loopback: bool, confirmation: Option<String>) {
+        let token = self.token.clone().expect("a token");
+        let confirmation = confirmation.unwrap_or_else(|| hub_fingerprint(&token));
+        let ask = PageAsk {
+            token,
+            peer: if beyond_loopback {
+                IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10))
+            } else {
+                IpAddr::V4(Ipv4Addr::LOCALHOST)
+            },
+            beyond_loopback,
+            confirmation: StepUpConfirmation::parse(confirmation).ok(),
+        };
+        let page = self.page();
+        self.page.paired = Some(page.pair(ask).await.map(|paired| paired_shown(&paired)));
+    }
+}
+
+fn hub_fingerprint(token: &PairingToken) -> String {
+    Fingerprint::of_key(token.hub_key()).to_string()
+}
+
+#[when("the person pastes the token on the machine's page")]
+async fn pastes(agent: &mut Agent) {
+    let world = &mut agent.pairing;
+    let token = world.token.clone().expect("a token");
+    let page = world.page();
+    world.page.read = Some(page.read(&token).await);
+}
+
+#[when("the person pastes the token on the machine's page and confirms the hub's key fingerprint")]
+async fn pastes_and_confirms(agent: &mut Agent) {
+    agent.pairing.pair_from_page(false, None).await;
+}
+
+#[when("the person pastes the token on the machine's page and confirms another fingerprint")]
+async fn confirms_another(agent: &mut Agent) {
+    agent
+        .pairing
+        .pair_from_page(false, Some("AAAA-BBBB-CCCC-DDDD-EEEE".to_owned()))
+        .await;
+}
+
+#[when(
+    "the person pastes the token on the machine's page from another computer and confirms the hub's key fingerprint"
+)]
+async fn from_another_computer(agent: &mut Agent) {
+    agent.pairing.pair_from_page(true, None).await;
+}
+
+#[given("the machine of the page paired with the hub")]
+async fn page_paired(agent: &mut Agent) {
+    let world = &mut agent.pairing;
+    world.pair_from_page(false, None).await;
+    assert!(
+        matches!(world.page.paired, Some(Ok(_))),
+        "{:?}",
+        world.page.paired
+    );
+}
+
+#[when("the person pastes another hub's token on the machine's page")]
+async fn pastes_another(agent: &mut Agent) {
+    let world = &mut agent.pairing;
+    let other = Hub::new(500).await;
+    let token = other.token().await;
+    let page = world.page();
+    world.page.read = Some(page.read(&token).await);
+    world.page.other = Some(other);
+    world.page.paired = None;
+    world.token = Some(token);
+}
+
+#[then("the page shows the hub's address and the fingerprint of its key")]
+fn shows_the_hub(agent: &mut Agent) {
+    let world = &agent.pairing;
+    let token = world.token.as_ref().expect("a token");
+    let shown = world
+        .page
+        .read
+        .clone()
+        .expect("a read")
+        .expect("the hub shown");
+    assert_eq!(shown.address, token.address().as_str());
+    assert_eq!(shown.fingerprint, hub_fingerprint(token));
+}
+
+#[then("the machine's page sent nothing to the hub")]
+fn sent_nothing(agent: &mut Agent) {
+    let world = &agent.pairing;
+    if let Some(connector) = &world.page.connector {
+        assert!(connector.routes().is_empty(), "{:?}", connector.routes());
+    }
+}
+
+#[then("the page says the machine waits for approval, with the machine's key fingerprint")]
+async fn waits(agent: &mut Agent) {
+    let world = &agent.pairing;
+    let paired = world
+        .page
+        .paired
+        .clone()
+        .expect("a pairing")
+        .expect("paired");
+    assert!(!paired.approved);
+    let agents = world.agents().await;
+    let [listed] = agents.as_slice() else {
+        panic!("one machine: {agents:?}");
+    };
+    assert_eq!(
+        paired.fingerprint,
+        Fingerprint::of_key(&listed.key).to_string()
+    );
+}
+
+#[then("the hub lists the machine of the page as waiting for approval")]
+async fn listed_waiting(agent: &mut Agent) {
+    let world = &agent.pairing;
+    let machine = world.page.machine.as_ref().expect("the machine");
+    let agents = world.agents().await;
+    let [listed] = agents.as_slice() else {
+        panic!("one machine: {agents:?}");
+    };
+    assert_eq!(listed.agent_id, machine.agent_id);
+    assert_eq!(listed.hostname, machine.hostname);
+    assert!(matches!(listed.status, AgentStatus::Pending { .. }));
+}
+
+#[then("the page refuses because the step-up failed")]
+fn step_up_failed(agent: &mut Agent) {
+    assert_eq!(
+        agent.pairing.page.paired,
+        Some(Err(PageRefused::StepUpFailed))
+    );
+}
+
+#[then("the page refuses because pairing from beyond loopback needs sign-in")]
+fn needs_sign_in(agent: &mut Agent) {
+    assert_eq!(
+        agent.pairing.page.paired,
+        Some(Err(PageRefused::NeedsSignIn))
+    );
+}
+
+#[then(
+    "the page refuses the token, naming the key of the hub it is paired with and the key of the token's hub"
+)]
+fn names_both(agent: &mut Agent) {
+    let world = &agent.pairing;
+    let pinned = Fingerprint::of_key(world.hub().keys.key()).to_string();
+    let token = hub_fingerprint(world.token.as_ref().expect("a token"));
+    let Some(Err(Unpaired::Refused(refusal))) = world.page.read.clone() else {
+        panic!("refused: {:?}", world.page.read);
+    };
+    assert_eq!(refusal.code, ErrorCode::PinnedToAnotherHub);
+    assert_eq!(
+        refusal.args,
+        vec![
+            ("pinned", MsgArg::Text(pinned)),
+            ("token", MsgArg::Text(token))
+        ]
+    );
+}

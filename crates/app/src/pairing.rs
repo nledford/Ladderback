@@ -9,6 +9,7 @@ mod client;
 mod connection;
 mod hub;
 mod machine;
+mod page;
 mod session;
 mod state;
 mod wire;
@@ -27,6 +28,7 @@ pub use hub::{
     proven_floors, signed_grants, time_of,
 };
 pub use machine::{Followed, NotAHostname, Refusal, Unconnected, Unpaired, hostname_or_own};
+pub use page::{PageAsk, PageRefused, PairFromPage, PairingAs, paired_shown};
 pub use session::{
     BINDING_UNAVAILABLE, HubSession, HubStep, OUTBOX_DIVERGED, PROTOCOL_ERROR, SEQUENCE_ERROR,
 };
