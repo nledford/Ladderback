@@ -5,6 +5,7 @@
 //! caller passes its own `now`, and the answer says when to ask again.
 
 use super::plans::{LastRunOutcome, OverdueAt, ReportedPlan, ReportedSkips};
+use super::signed::EpochSeconds;
 use crate::{PlanId, SignedDuration, Timestamp};
 
 /// How long after its approval a machine may go without reporting its
@@ -39,7 +40,16 @@ impl PlanCadence {
     /// overdue, from a machine of decision 198; else its next planned run,
     /// from a machine before it; else no schedule.
     pub fn reported(plan: &ReportedPlan) -> Self {
-        todo!()
+        match plan.overdue {
+            Some(OverdueAt::At(at)) => Self::Scheduled {
+                overdue_at: at.timestamp(),
+            },
+            Some(OverdueAt::Never) => Self::Scheduled { overdue_at: None },
+            None => plan
+                .next_run
+                .and_then(EpochSeconds::timestamp)
+                .map_or(Self::Unscheduled, |next_run| Self::Planned { next_run }),
+        }
     }
 }
 
@@ -59,7 +69,21 @@ impl CoveredPlan {
     /// it told, or else its last run's end when that run succeeded, as a
     /// 0.6.0 machine tells none (decision 175, point 3).
     pub fn reported(plan: &ReportedPlan) -> Self {
-        todo!()
+        let succeeded = plan.last.filter(|last| {
+            matches!(
+                last.outcome,
+                LastRunOutcome::Succeeded | LastRunOutcome::SucceededWithWarnings
+            )
+        });
+        Self {
+            plan: plan.plan.clone(),
+            cadence: PlanCadence::reported(plan),
+            last: plan.last.map(|last| last.outcome),
+            last_success: plan
+                .last_success
+                .or(succeeded.map(|last| last.at))
+                .and_then(EpochSeconds::timestamp),
+        }
     }
 
     /// Whether its own run waits or runs, which holds its age off until it
