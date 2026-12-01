@@ -17,8 +17,8 @@ Feature: Maintenance takes its turn under a limit of its own
   repository meanwhile, ends it as failed with why, having run nothing. A
   scheduled run is the exception: a turn that finds backups to its
   repository holding it moves its queued row to the skipped runs, and one
-  whose schedule is gone takes its row out of the history (decision 184,
-  point 5).
+  that finds its schedule gone, or its repository no longer maintained
+  here, takes its row out of the history (decision 184, point 5).
 
   A restart that waits for the running operations holds the queue: no
   waiting run starts, and the restart waits only for the ones running. A
@@ -27,7 +27,8 @@ Feature: Maintenance takes its turn under a limit of its own
   because the daemon stopped, as it ends any queued maintenance (decision
   73). An orderly stop moves a scheduled run still queued to the skipped
   runs instead, as cut off by the restart, and takes its row out of the
-  history (decision 184, point 6).
+  history; one no longer scheduled here leaves it with no skip (decision
+  184, point 5).
 
   Background:
     Given the repositories "nas" and "laptop" are maintained by this agent

@@ -10,10 +10,12 @@ Feature: A scheduled prune waits for backups, and is skipped when its next one c
   the operation log as queued, where a person sees it and may cancel it,
   and looks again at its turn: backups to the repository that hold it then
   skip it, its queued row leaving the log for the skipped runs, rather than
-  failing it or running beside them. After each wait the run reads the
-  configuration again: it ends, with no skip, once its schedule is gone,
-  and runs with what its entry says then. One its next occurrence finds
-  still waiting is skipped, and the skip is recorded with why, as is one a
+  failing it or running beside them; a person's cancel that lands before
+  then ends it canceled. After each wait the run reads the configuration
+  again: it ends, with no skip, once its schedule is gone or its
+  repository is no longer maintained here, and runs with what its entry
+  says then. One its next occurrence finds still waiting is skipped, and
+  the skip is recorded with why, as is one still scheduled here that a
   stop or a restart of the daemon cuts off; operations stay what ran
   (decision 184, points 5 and 6; #974, #1808, #1809, #1810).
 
