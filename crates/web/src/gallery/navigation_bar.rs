@@ -15,7 +15,7 @@ use crate::text;
 /// header's, its brand a link to the start page, its pages a link to this
 /// page, so marked as the current one, and a link to the Plans page, its
 /// group a link to the Log and a button under the hairline; then a button
-/// after it, where focus goes when it leaves the bar. From 54rem up it is
+/// after it, where focus goes when it leaves the bar. From 58rem up it is
 /// one line; below, its rows sit behind its hamburger, "Demo menu". The
 /// button keeps 14rem of room under it, so the open panel at 390 px covers
 /// it alone and never part of the next demo's controls, whose targets would

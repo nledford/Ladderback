@@ -1,7 +1,7 @@
 // The navigation bar (technical design §4.5,
 // features/ui/components/navigation_bar.feature, and the header's): the
 // brand, the pages' links and a group behind a disclosure menu, on one line
-// where they fit and behind a hamburger below 54rem. Its parts are found by
+// where they fit and behind a hamburger below 58rem. Its parts are found by
 // role and name, its panel through the hamburger's `aria-controls`, as a
 // screen reader finds it; only their boxes and styles are read.
 
@@ -160,7 +160,7 @@ When(
 );
 
 // A button that is on the page but drawn nowhere (`display: none`), as the
-// hamburger is from 54rem up: found among hidden elements too, so a name
+// hamburger is from 58rem up: found among hidden elements too, so a name
 // with no button at all fails rather than passing as hidden.
 Then("the button {string} is on the page but not drawn", async function (this: BrowserWorld, name: string) {
   const button = this.page.getByRole("button", { name: namePattern(name), includeHidden: true });

@@ -42,9 +42,9 @@ pub struct NavigationPage {
 /// told by its weight and a bar at its start, never by color alone; the
 /// group's button is marked while the reader is on one of its pages.
 ///
-/// - **From 54rem up** it is one line: the brand, then the links and the
+/// - **From 58rem up** it is one line: the brand, then the links and the
 ///   group's button at the line's end (`style.css`).
-/// - **Below 54rem** a hamburger button, the shared `Button`, Ghost, XLarge,
+/// - **Below 58rem** a hamburger button, the shared `Button`, Ghost, XLarge,
 ///   icon-only and named `menu_label` in both states, ends the brand's line,
 ///   and every link and the group's rows sit in a panel (`panel_id`) it
 ///   shows and hides: `aria-expanded` says whether it shows, `aria-controls`
@@ -244,7 +244,7 @@ pub fn NavigationBar(
         <div class="navigation-bar" node_ref=root on:keydown=on_keydown on:focusout=on_focusout>
             // The brand's line: the brand takes the room the navigation
             // leaves, so the navigation stands at the line's end, and below
-            // 54rem the hamburger ends it, level with it.
+            // 58rem the hamburger ends it, level with it.
             <div class="flex flex-wrap items-center gap-x-4 grow">{children()} {hamburger}</div>
             {panel}
         </div>
@@ -287,7 +287,7 @@ fn page_links(
         .collect_view()
 }
 
-/// The hamburger, which below 54rem ends the brand's line and shows the
+/// The hamburger, which below 58rem ends the brand's line and shows the
 /// panel, and is drawn only there (`style.css`). Icon-only, so its name
 /// ("Menu", the same in both states) is its label and its tooltip, as every
 /// icon-only button's is; the icon is a hamburger while the panel is hidden
@@ -318,7 +318,7 @@ fn MenuButton(name: String, id: String, controls: String, open: RwSignal<bool>) 
     }
 }
 
-/// Whether the element `id` is drawn now: the hamburger is below 54rem
+/// Whether the element `id` is drawn now: the hamburger is below 58rem
 /// alone, where `style.css` draws it (a `display: none` box has no size).
 /// Read from the box, not from the breakpoint, so the glue never repeats
 /// the CSS.

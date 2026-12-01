@@ -10,7 +10,7 @@ Feature: The header bar
   a press outside it. While the reader is on one of its pages, its button
   says so. A sign-out that fails says so in the page, not in the header,
   which keeps its height, and isn't said again once the session has ended.
-  Below 54rem the line doesn't fit, so everything sits in a menu behind a
+  Below 58rem the line doesn't fit, so everything sits in a menu behind a
   hamburger button, an icon-only one named "Menu": the header is then the
   brand's line, with the button at its end, and, shown, a panel of one row
   for each page and for Sign out, in the same groups (decision 143).
@@ -47,7 +47,7 @@ Feature: The header bar
   # font and 838 px in DejaVu Sans, CI's Linux font. With the frame's 1rem
   # at each side, 58rem (928 px) holds it in both with more than 5 % to
   # spare, by 58 px (7.0 %) in DejaVu Sans.
-  Scenario Outline: The header is one line from 54rem up and the hamburger below it, at <width> pixels
+  Scenario Outline: The header is one line from 58rem up and the hamburger below it, at <width> pixels
     Given a viewport of <width> by 720 pixels
     When I open the address "/operations"
     Then <layout>
@@ -189,11 +189,11 @@ Feature: The header bar
       | width | height | size | colors       |
       | 1280  | 720    | 100  | light colors |
 
-  # Below 54rem Sign out is a row of the menu's panel, so the button shows the
+  # Below 58rem Sign out is a row of the menu's panel, so the button shows the
   # panel first. The panel stands over the top of the page, where the alert
   # is, so the failed sign-out hands focus to the alert, which closes the
   # panel: a sighted reader sees it, a screen reader lands on it (decision 160).
-  Scenario: A sign-out that reaches no daemon from the menu below 54rem is an error alert said assertively, which takes focus and closes the menu, and leaves the header's height as it was, at 320 pixels with 200 percent text in dark colors
+  Scenario: A sign-out that reaches no daemon from the menu below 58rem is an error alert said assertively, which takes focus and closes the menu, and leaves the header's height as it was, at 320 pixels with 200 percent text in dark colors
     Given a viewport of 320 by 256 pixels
     And the reader sets the text size to 200 percent
     And the browser asks for "dark colors"
@@ -245,12 +245,12 @@ Feature: The header bar
     Then focus is on the heading "Settings"
     And the page shows no error alert containing "did not answer"
 
-  # Below 54rem the pages' links and the Settings button no longer fit on the
+  # Below 58rem the pages' links and the Settings button no longer fit on the
   # brand's line, so every page and Sign out sit in a panel behind a hamburger
   # button, as on most small screens (decision 143): the brand's line ends
   # with the icon-only button, a finger's target, and the panel stands under
   # it when shown.
-  Scenario Outline: On a screen narrower than 54rem the pages' links and Sign out sit behind an icon-only Menu button, at <size> percent text
+  Scenario Outline: On a screen narrower than 58rem the pages' links and Sign out sit behind an icon-only Menu button, at <size> percent text
     Given a viewport of <width> by <height> pixels
     And the reader sets the text size to <size> percent
     And a daemon with sign-in on and the admin password "demo-admin-pass"
@@ -323,7 +323,7 @@ Feature: The header bar
   # The panel stands over the page, as the Settings menu's does, rather than
   # in its flow (decision 160): opening it moves nothing on the page, and
   # closing it moves nothing back.
-  Scenario: Opening the menu below 54rem moves nothing on the page: its panel stands over it
+  Scenario: Opening the menu below 58rem moves nothing on the page: its panel stands over it
     Given a viewport of 390 by 844 pixels
     And a daemon with sign-in on and the admin password "demo-admin-pass"
     When I open the address "/repositories"
@@ -435,9 +435,9 @@ Feature: The header bar
       | dark colors   |
       | forced colors |
 
-  # The button is drawn below 54rem alone. Where it isn't, Escape has nothing
+  # The button is drawn below 58rem alone. Where it isn't, Escape has nothing
   # to close and nowhere to return focus to, so it changes nothing.
-  Scenario: Escape in the header with the window widened past 54rem leaves the Menu button as it was
+  Scenario: Escape in the header with the window widened past 58rem leaves the Menu button as it was
     Given a viewport of 390 by 844 pixels
     And a daemon with sign-in on and the admin password "demo-admin-pass"
     When I open the address "/repositories"

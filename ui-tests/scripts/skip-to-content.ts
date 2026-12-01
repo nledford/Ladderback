@@ -58,7 +58,7 @@ const MAIN_HEADING = /^the main heading\b/;
 // The header's own stops, by their messages in the English catalog: the
 // skip link, the product's name, the pages' links (every `ui-nav-` message
 // but the navigation's own name), the available update's notes, the menu
-// button, which shows every page and Sign out below 54rem (decisions 143
+// button, which shows every page and Sign out below 58rem (decisions 143
 // and 152), the Settings menu's button and Sign out.
 // The notes are on another site, so their link's name ends with the words
 // every outside link adds (`ui-link-outside`, §4.5). A walk to one of them

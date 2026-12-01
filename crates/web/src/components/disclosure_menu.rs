@@ -39,7 +39,7 @@ pub(crate) mod rules;
 ///   outside it; and on a press of the pointer outside it. Escape does
 ///   nothing while the button isn't drawn: a page may show the panel's
 ///   rows in a menu of its own and hide the button, as the header's
-///   hamburger panel does below 54rem
+///   hamburger panel does below 58rem
 ///   (`style.css`), and that menu's Escape is then its own.
 ///
 /// What the caller owes WCAG 2.2 AA, since the menu does none of it:

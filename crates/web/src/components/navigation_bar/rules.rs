@@ -1,5 +1,5 @@
 //! What the navigation bar decides (components §4.5, decisions 143, 152 and
-//! 160): below 54rem its pages' links and its group's rows sit in a panel
+//! 160): below 58rem its pages' links and its group's rows sit in a panel
 //! behind a hamburger button, which shows and hides it. Decided here and
 //! tested on the host; `components/navigation_bar.rs`'s `NavigationBar` is
 //! the glue that draws it. When the panel closes on a press or on focus
@@ -40,7 +40,7 @@ pub(crate) fn glyph(open: bool) -> LucideGlyph {
 }
 
 /// The panel's classes: its own, and the one that says whether it is open,
-/// which `style.css` reads below 54rem alone.
+/// which `style.css` reads below 58rem alone.
 pub(crate) fn panel_class(open: bool) -> &'static str {
     if open {
         "navigation-bar-panel navigation-bar-open"
@@ -51,7 +51,7 @@ pub(crate) fn panel_class(open: bool) -> &'static str {
 
 /// Whether a key pressed in the bar hides the panel and returns focus to
 /// the button: Escape, only while the panel is shown and only while the
-/// button is drawn, which is below 54rem alone. Where it isn't drawn there is
+/// button is drawn, which is below 58rem alone. Where it isn't drawn there is
 /// nothing to close and nowhere for focus to return to.
 pub(crate) fn escape_closes(open: bool, key: &str, button_drawn: bool) -> bool {
     open && button_drawn && key == "Escape"
@@ -136,7 +136,7 @@ mod tests {
             (true, "Tab", true),
             (true, "escape", true),
             // Links opened on a narrow screen, the window widened past
-            // 54rem: the button is undrawn, so Escape has nothing to do.
+            // 58rem: the button is undrawn, so Escape has nothing to do.
             (true, "Escape", false),
             (false, "Escape", false),
         ] {

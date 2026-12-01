@@ -326,7 +326,7 @@ const SETTINGS_PAGES: [(&str, MessageId); 2] = [
     ("/log", msg::UI_NAV_LOG),
 ];
 
-/// The `id` of the navigation bar's panel below 54rem, which its hamburger
+/// The `id` of the navigation bar's panel below 58rem, which its hamburger
 /// controls; the hamburger's and the Settings menu's are made from it.
 const MENU_ID: &str = "menu";
 
@@ -606,7 +606,7 @@ fn App(localizer: Arc<Localizer>) -> impl IntoView {
                         // (decision 197). It is drawn in the color of the
                         // text around it, so it still looks like the brand.
                         // The pages' links and the Settings menu stand on its
-                        // line wherever they fit, and below 54rem in the
+                        // line wherever they fit, and below 58rem in the
                         // bar's panel behind its hamburger (decisions 143,
                         // 152 and 160). A page not found marks none of them.
                         <NavigationBar

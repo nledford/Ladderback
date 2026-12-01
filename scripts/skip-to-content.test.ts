@@ -424,7 +424,7 @@ test("the header's stops come from the English catalog, the navigation's own nam
   assert.doesNotMatch('the link "Version 1.2.3 is available"', stops, "an outside link's name says it leaves");
   assert.match('the button "Sign out"', stops);
   assert.match('the button "Menu"', stops, "the button that shows the pages' links and Sign out on a narrow screen");
-  assert.match('the button "Settings"', stops, "the Settings menu's button, from 54rem up");
+  assert.match('the button "Settings"', stops, "the Settings menu's button, from 58rem up");
   assert.doesNotMatch('the button "Pending changes"', stops);
   assert.doesNotMatch('the link "Pages"', stops);
   assert.doesNotMatch('the button "Plans"', stops);

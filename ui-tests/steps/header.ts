@@ -183,7 +183,7 @@ Then("the header keeps the height noted", async function (this: BrowserWorld) {
   assert.ok(Math.abs(now - noted) <= ROUNDING_PX, `the header was ${Math.round(noted)}px tall, now ${Math.round(now)}px`);
 });
 
-// A screen narrower than 54rem (decisions 143, 152): the pages' links and Sign out
+// A screen narrower than 58rem (decisions 143, 152): the pages' links and Sign out
 // sit in a panel behind a hamburger button. The header as the reader sees it
 // is the band behind the banner, its parent, padding included.
 Then("the header is under {int} rem tall", async function (this: BrowserWorld, limit: number) {
@@ -247,7 +247,7 @@ Then("the button {string} is at least {int} pixels square", async function (this
   assert.ok(Math.abs(box.width - box.height) <= 0.5, `the button "${name}" is ${box.width}px by ${box.height}px`);
 });
 
-// Closed, Sign out is not drawn below 54rem.
+// Closed, Sign out is not drawn below 58rem.
 Then("the button {string} is hidden", async function (this: BrowserWorld, name: string) {
   await expect(this.page.getByRole("banner").getByRole("button", { name: namePattern(name) })).toBeHidden();
 });
