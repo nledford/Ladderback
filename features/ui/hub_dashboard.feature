@@ -266,7 +266,7 @@ Feature: The hub's dashboard of its machines
     Given a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
     And the daemon says the scheduled checks of "demo" were skipped three times in a row, the last because "on-battery"
     When I open the web UI
-    Then the page says "1 of 1 machines needs attention:"
+    Then the page says "This machine needs attention:"
     And the hub's own card is marked as needing attention, its words starting "Scheduled checks of demo were skipped at least three times in a row, the last time while the machine ran on battery."
     And the page links to the hub's own page with words starting "Scheduled checks of demo on"
     And the page has no accessibility violations
