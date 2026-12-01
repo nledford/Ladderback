@@ -1,10 +1,11 @@
 Feature: A machine tells its own rules when it can't reach its hub
   A hub that is down sends no alert, so each approved machine counts how
   long it hasn't reached its hub, on its monotonic clock, from the hub's
-  last answer. Once that is 15 minutes, it tells its own notification
-  rules, once, with `hub.unreachable`, naming itself and since when. When
-  it reaches its hub again, it tells them `hub.reachable`, but only when it
-  alerted. A machine its hub holds pending sends neither. A healthchecks
+  last answer to a heartbeat. Once that is 15 minutes, it tells its own
+  notification rules, once, with `hub.unreachable`, naming itself and
+  since when. When the hub answers a heartbeat again, it tells them
+  `hub.reachable`, but only when it alerted. A machine its hub holds
+  pending, or removed, sends neither. A healthchecks
   channel is pinged `fail` for the alert and success for the return
   (technical design §7.2, §11; §16, decision 199).
 

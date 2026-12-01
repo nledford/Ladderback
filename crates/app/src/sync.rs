@@ -790,7 +790,6 @@ impl SyncWithHub {
             let mut fresh = false;
             let failure = match self.open().await {
                 Ok((connected, Some(channel))) => {
-                    self.hub_answered(&mut holding).await;
                     let ended = self.hold(&connected, channel, &mut holding).await;
                     let answered = std::mem::take(&mut holding.answered);
                     if matches!(ended, SyncFailure::Stalled) {
@@ -841,6 +840,9 @@ impl SyncWithHub {
     /// Holds the approved connection `channel` until it fails: a heartbeat
     /// at once, so the hub shows the machine online, then what is due every
     /// [`POLL`] and a heartbeat every [`HEARTBEAT_EVERY`]; why it ended.
+    /// The first answered heartbeat tells the machine's rules
+    /// `hub.reachable` when they were told `hub.unreachable`, while the
+    /// heartbeats go on (decision 199).
     async fn hold(
         &self,
         connected: &Connected,
@@ -852,7 +854,19 @@ impl SyncWithHub {
             return failure;
         }
         holding.answered = true;
-        self.answered_beat(holding);
+        if let Some(at) = self.answered_beat(holding)
+            && let Some(alerts) = &self.hub_alerts
+            && let Err(failure) = self
+                .beating_while(
+                    &mut channel,
+                    &mut beat_at,
+                    holding,
+                    self.tell_reachable(alerts, at),
+                )
+                .await
+        {
+            return failure;
+        }
         // Each connection asks for the leases at its first look.
         let mut leased_at = None;
         loop {
@@ -988,7 +1002,10 @@ impl SyncWithHub {
             };
             match woke {
                 None if self.stalled(holding) => return Err(SyncFailure::Stalled),
-                None => self.beat(channel, beat_at).await?,
+                None => {
+                    self.beat(channel, beat_at).await?;
+                    self.answered_beat(holding);
+                }
                 Some(heard) => self.reply(channel, heard).await?,
             }
         }
@@ -1078,18 +1095,10 @@ impl SyncWithHub {
         stalled
     }
 
-    /// The hub answered the machine approved: when the machine had told
-    /// its rules the hub was unreachable, it tells them `hub.reachable`.
-    async fn hub_answered(&self, holding: &mut Holding) {
-        let Some(alerts) = &self.hub_alerts else {
-            return;
-        };
-        let Some(at) = holding
-            .contact
-            .reached(conditions::sample(self.clock.as_ref()))
-        else {
-            return;
-        };
+    /// Tells the machine's rules, through `alerts`, `hub.reachable` at
+    /// `at`, when the hub answered a heartbeat again after they were told
+    /// `hub.unreachable`.
+    async fn tell_reachable(&self, alerts: &HubAlerts, at: Timestamp) {
         let event = Event::hub_reachable(self.hostname.clone(), at);
         let (_, reports) = alerts.notify.tell_machines(&[event]).await;
         reports
@@ -1098,14 +1107,15 @@ impl SyncWithHub {
     }
 
     /// The hub answered a heartbeat on the connection held: the count of
-    /// its outage starts over. No alert is told between two answers, so
-    /// no return is due.
-    fn answered_beat(&self, holding: &mut Holding) {
-        if self.hub_alerts.is_some() {
-            holding
-                .contact
-                .reached(conditions::sample(self.clock.as_ref()));
-        }
+    /// its outage starts over. When the machine's rules were told
+    /// `hub.unreachable`, the time it answered, which `hub.reachable`
+    /// tells. Only the connection's first answer can return one, since no
+    /// alert is told while a connection is held.
+    fn answered_beat(&self, holding: &mut Holding) -> Option<Timestamp> {
+        self.hub_alerts.as_ref()?;
+        holding
+            .contact
+            .reached(conditions::sample(self.clock.as_ref()))
     }
 
     /// Tells the machine's rules `hub.unreachable` when it is due; how
@@ -1117,9 +1127,14 @@ impl SyncWithHub {
         if let Some(since) = holding.contact.due(now) {
             let event = Event::hub_unreachable(self.hostname.clone(), since);
             let (sent, reports) = alerts.notify.tell_machines(&[event]).await;
-            reports
-                .into_iter()
-                .for_each(|report| (alerts.report)(report));
+            // Each retry tells the alert again while it stays due: what is
+            // left to report is said only when it changes.
+            if reports != holding.alert_reports {
+                reports
+                    .iter()
+                    .for_each(|report| (alerts.report)(report.clone()));
+                holding.alert_reports = reports;
+            }
             if sent.first() == Some(&true) {
                 holding.contact.alerted();
             }
@@ -1147,6 +1162,9 @@ struct Holding {
     /// When the hub last answered the machine approved, and whether its
     /// outage was told (decision 199).
     contact: HubContact,
+    /// What telling `hub.unreachable` last left to report, so a streak of
+    /// the same is reported once.
+    alert_reports: Vec<Report>,
 }
 
 /// How long to wait after a failed session that followed a wait of

@@ -22,10 +22,10 @@ use domain::SignedDuration;
 use domain::notifications::{ChannelKind, Ping};
 
 use super::held_prunes;
-use super::{Agent, Machine};
 use super::offline_alerts::Alerting;
 use super::staying_connected::online;
 use super::sync_replay::{WAKES, first};
+use super::{Agent, Machine};
 
 /// What the agent's own rules were sent, in order.
 fn sent(agent: &Agent) -> Vec<Notification> {
@@ -277,7 +277,9 @@ async fn pending_again(agent: &mut Agent) {
     first(agent).connector.drop_links().await;
 }
 
-#[when(regex = r#"^the agent's rule is changed to send "([^"]+)" to the webhook channel "([^"]+)"$"#)]
+#[when(
+    regex = r#"^the agent's rule is changed to send "([^"]+)" to the webhook channel "([^"]+)"$"#
+)]
 async fn own_rule_changed(agent: &mut Agent, events: String, channel: String) {
     agent
         .pairing
