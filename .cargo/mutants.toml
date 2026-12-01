@@ -222,9 +222,12 @@
 # `crates/web/src/machine_page.rs` is the DOM glue of a machine's page on a
 # hub (§4.4, decision 175): it reads and follows the machine as the
 # dashboard does, sets the page's title and draws its section and its
-# tables. What it shows is `crates/web/src/dashboard.rs`'s, tested on the
-# host and gated. The `@ui` scenarios of `features/ui/machine_page.feature`
-# run the glue in Chromium, Firefox and WebKit.
+# tables. What it shows is decided on the host and gated: the machine and
+# its plans by `crates/web/src/dashboard.rs`, and what an operation says
+# beside how it came out (its failure and warning counts, decision 187) by
+# `crates/web/src/operations/details.rs`. The `@ui` scenarios of
+# `features/ui/machine_page.feature` run the glue in Chromium, Firefox and
+# WebKit.
 #
 # The wasm32-only test modules of `web` (`formatting.rs`, `time_zones.rs`) are
 # not listed: they are declared `#[cfg(test)]`, which cargo-mutants skips (see

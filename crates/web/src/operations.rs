@@ -4,6 +4,8 @@
 //! the run's end. Which message, and with which values, is decided here, on
 //! the host; `operations_page.rs` renders it.
 
+pub(crate) mod details;
+
 use api::{ErrorDto, MsgArg, OperationResultDto, OperationSummaryDto, RestoredToDto};
 use l10n::{Localizer, MessageId, msg};
 
