@@ -12,8 +12,7 @@ use app::leases::MaintenanceLeases;
 use app::ownership::RepositoryOwners;
 use app::pairing::{
     AgentPairing, AgentPairingError, ConnectFailure, ConnectToHub, Connected, Followed, HubPairing,
-    HubPairingError, HubStart, NotAHostname, PairFailure, PairWithHub, follows_its_hub,
-    hostname_or_own,
+    HubPairingError, HubStart, NotAHostname, PairWithHub, follows_its_hub, hostname_or_own,
 };
 use app::ports::{
     AgentRegistry as _, EventBus, Identity as _, IdentityError, Signing as _, StoreError,
@@ -891,7 +890,7 @@ async fn on_the_agent(
             Ok(ExitCode::SUCCESS)
         }
         Err(failure) => {
-            if let PairFailure::Pairing(AgentPairingError::Identity(identity)) = &failure
+            if let Some(identity) = failure.key_files()
                 && let Some(args) = exposed(identity)
             {
                 say(localizer, msg::CLI_KEY_FILE_EXPOSED, &args)?;
@@ -1151,11 +1150,11 @@ fn say_unconnected(
     failure: &ConnectFailure,
     address: &str,
 ) -> io::Result<ExitCode> {
-    if let ConnectFailure::NotPaired = failure {
+    if failure.not_paired() {
         say(localizer, msg::CLI_HUB_STATUS_NOT_PAIRED, &[])?;
         return Ok(ExitCode::FAILURE);
     }
-    if let ConnectFailure::Identity(identity) = failure
+    if let Some(identity) = failure.key_files()
         && let Some(args) = exposed(identity)
     {
         say(localizer, msg::CLI_KEY_FILE_EXPOSED, &args)?;
@@ -1710,7 +1709,7 @@ mod tests {
     #[test]
     fn a_pin_on_another_hub_names_both_keys_and_the_way_out() {
         let key = |byte| domain::fleet::PublicKey::from_bytes([byte; 32]).expect("a key");
-        let failure = PairFailure::Pairing(AgentPairingError::PinnedToAnotherHub {
+        let failure = app::pairing::PairFailure::Pairing(AgentPairingError::PinnedToAnotherHub {
             pinned: key(7),
             token: key(9),
         });

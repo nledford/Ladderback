@@ -12,7 +12,7 @@ use domain::{AgentId, Timestamp};
 use super::agent::{AgentPairingError, ChallengeRefused};
 use super::client::PairFailure;
 use super::connection::{ConnectFailure, ConnectToHub, Connected};
-use crate::ports::{Identity, LinkError};
+use crate::ports::{Identity, IdentityError, LinkError};
 
 /// The name this machine pairs and connects under: `asked`, the one the
 /// person gave, or else `own`, the machine's own name.
@@ -102,6 +102,15 @@ impl Refusal {
 }
 
 impl PairFailure {
+    /// The error the machine's key files gave, when they stopped the
+    /// pairing.
+    pub const fn key_files(&self) -> Option<&IdentityError> {
+        match self {
+            Self::Pairing(AgentPairingError::Identity(error)) => Some(error),
+            _ => None,
+        }
+    }
+
     /// What `pair` says this failure with, the token's hub at `address`.
     /// Nothing names anything of the token but its address (I4).
     pub fn refusal(&self, address: &str) -> Refusal {
@@ -241,6 +250,20 @@ impl ConnectFailure {
             self,
             Self::Challenge(ChallengeRefused::HubKeyMismatch | ChallengeRefused::HubProofInvalid)
         )
+    }
+
+    /// Whether this machine never paired: it holds no pin, or no agent key.
+    pub const fn not_paired(&self) -> bool {
+        matches!(self, Self::NotPaired)
+    }
+
+    /// The error the machine's key files gave, when they stopped the
+    /// connection, as [`PairFailure::key_files`] tells it.
+    pub const fn key_files(&self) -> Option<&IdentityError> {
+        match self {
+            Self::Identity(error) => Some(error),
+            _ => None,
+        }
     }
 
     /// Whether a failure to follow the hub leaves pairing again with a

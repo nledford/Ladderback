@@ -459,3 +459,43 @@ fn a_machine_pairs_under_the_name_asked_or_else_its_own() {
     assert_eq!(named(Some(""), "laptop"), Err(NotAHostname(String::new())));
     assert_eq!(named(None, ""), Err(NotAHostname(String::new())));
 }
+
+/// A key file that stopped the pairing or the connection is told apart
+/// from every other failure, so it can be said by its file and mode.
+#[test]
+fn a_key_file_that_stopped_it_is_told_apart() {
+    let exposed = IdentityError::Exposed {
+        file: KeyFile::AgentKey,
+        mode: 0o644,
+    };
+    assert_eq!(
+        PairFailure::Pairing(AgentPairingError::Identity(exposed.clone())).key_files(),
+        Some(&exposed)
+    );
+    assert_eq!(
+        ConnectFailure::Identity(exposed.clone()).key_files(),
+        Some(&exposed)
+    );
+    for other in [
+        PairFailure::Pairing(AgentPairingError::Unsigned),
+        PairFailure::OutOfTurn,
+    ] {
+        assert_eq!(other.key_files(), None, "{other:?}");
+    }
+    for other in [ConnectFailure::NotPaired, ConnectFailure::Unsigned] {
+        assert_eq!(other.key_files(), None, "{other:?}");
+    }
+}
+
+/// Only a machine with no pin or no agent key never paired.
+#[test]
+fn only_a_machine_with_no_pairing_is_not_paired() {
+    assert!(ConnectFailure::NotPaired.not_paired());
+    for other in [
+        ConnectFailure::PinFull,
+        ConnectFailure::Refused(signed("proof-refused", None)),
+        ConnectFailure::Identity(IdentityError::AttemptInFlight),
+    ] {
+        assert!(!other.not_paired(), "{other:?}");
+    }
+}
