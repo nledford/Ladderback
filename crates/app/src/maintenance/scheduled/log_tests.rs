@@ -197,9 +197,13 @@ impl Machine {
         due: &DueMaintenance,
     ) -> (Place, Queued) {
         let other = self.run_going("laptop", 0xee);
-        let started = use_case
-            .queue_scheduled(scheduled_operation(), due, self.skips.as_ref(), || Some(()))
-            .await;
+        let started = at_once(use_case.queue_scheduled(
+            scheduled_operation(),
+            due,
+            self.skips.as_ref(),
+            || Some(()),
+        ))
+        .await;
         match started {
             Ok(ScheduledStart::Queued { queued, .. }) if matches!(*queued, Queued::Waiting(_)) => {
                 (other, *queued)
@@ -213,6 +217,14 @@ impl Machine {
             .cut_off(self.clock.now(), self.skips.as_ref(), self.config.as_ref())
             .await
     }
+}
+
+/// What `started` answers, which it does at once as nothing holds the run,
+/// or a failed test rather than a wait on a clock that never moves.
+async fn at_once<T>(started: impl Future<Output = T>) -> T {
+    tokio::time::timeout(std::time::Duration::from_secs(5), started)
+        .await
+        .expect("nothing holds the run, so it doesn't wait")
 }
 
 /// What `app::maintenance` logged since the log was last read.
@@ -237,14 +249,13 @@ fn skipped(reason: &str) -> String {
 async fn a_stop_records_nothing_of_a_run_whose_turn_came_at_once() {
     let machine = Machine::new(FakeClock::new(due_at())).await;
     let use_case = machine.use_case();
-    let started = use_case
-        .queue_scheduled(
-            scheduled_operation(),
-            &due(SignedDuration::from_hours(24 * 7)),
-            machine.skips.as_ref(),
-            || Some(()),
-        )
-        .await;
+    let started = at_once(use_case.queue_scheduled(
+        scheduled_operation(),
+        &due(SignedDuration::from_hours(24 * 7)),
+        machine.skips.as_ref(),
+        || Some(()),
+    ))
+    .await;
     let Ok(ScheduledStart::Queued { queued, .. }) = started else {
         panic!("the run has its place");
     };
