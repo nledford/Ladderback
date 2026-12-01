@@ -947,6 +947,7 @@ fn runs_skipped_in_a_row_read_in_their_own_sentence_on_the_card_and_in_the_link(
             (SkipReasonDto::HeldByBackups, "held-by-backups"),
             (SkipReasonDto::RunGoing, "run-going"),
             (SkipReasonDto::OnBattery, "on-battery"),
+            (SkipReasonDto::Restart, "restart"),
         ] {
             let attention = Attention::Skipped {
                 repository: "nas".to_owned(),

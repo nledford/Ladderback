@@ -264,8 +264,9 @@ pub struct DueMaintenance {
 
 /// How a scheduled run's wait for its place ended
 /// ([`RunMaintenance::queue_scheduled`]): it has its place, kept with what
-/// admitted its last try, or its next occurrence came first and it was
-/// skipped. The place is boxed, as it is much larger than a skip.
+/// admitted its last try, its next occurrence came first and it was
+/// skipped, or its schedule was gone here after a wait. The place is boxed,
+/// as it is much larger than a skip.
 pub enum ScheduledStart<G> {
     Queued {
         queued: Box<Queued>,
@@ -277,6 +278,9 @@ pub enum ScheduledStart<G> {
         skipped: SkippedRun,
         unrecorded: Option<StoreError>,
     },
+    /// Ended with no skip: after a wait, the configuration no longer
+    /// schedules the run here (#1808).
+    Unscheduled,
 }
 
 /// A run whose turn came as it took its place.

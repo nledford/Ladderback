@@ -195,8 +195,8 @@ pub enum ScheduledMaintenanceDto {
 
 /// Why a scheduled run was skipped (decision 184, point 6): the hub or
 /// this machine's backups held it, another maintenance run of the
-/// repository went on, or its schedule asks for AC power and the machine
-/// ran on battery.
+/// repository went on, its schedule asks for AC power and the machine
+/// ran on battery, or the daemon stopped or restarted while it waited.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
@@ -204,6 +204,7 @@ pub enum SkipReasonDto {
     HeldByBackups,
     RunGoing,
     OnBattery,
+    Restart,
 }
 
 /// The build a program came from (§3.1, decision 90): its version, the

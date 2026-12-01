@@ -159,3 +159,22 @@ impl RunMaintenance {
         (skipped, unrecorded)
     }
 }
+
+/// The scheduled runs that wait, which the daemon's stop records as
+/// skipped, cut off (decision 184, point 6).
+#[derive(Default)]
+pub struct ScheduledWaits;
+
+impl ScheduledWaits {
+    /// Records each run still waiting as skipped at `now`, cut off by the
+    /// stop, in `skips`, and tells each with why the store couldn't keep
+    /// it, if it couldn't.
+    pub async fn cut_off(
+        &self,
+        now: Timestamp,
+        skips: &dyn ScheduleStore,
+    ) -> Vec<(SkippedRun, Option<StoreError>)> {
+        let _ = (now, skips);
+        todo!()
+    }
+}

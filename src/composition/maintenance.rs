@@ -240,6 +240,8 @@ pub(super) fn start_scheduled(runner: &PlanRunner, due: DueMaintenance) {
                 }
                 return;
             }
+            // The use case logged why.
+            Ok(ScheduledStart::Unscheduled) => return,
             Err(MaintenanceError::RestartPending) => {
                 log::info!(
                     "the scheduled {} of repository {} didn't start: the daemon waits to restart",
