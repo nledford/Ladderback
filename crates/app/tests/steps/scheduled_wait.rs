@@ -1066,14 +1066,14 @@ impl ScheduledWaitWorld {
 }
 
 #[then(
-    expr = "the scheduled {word} of the repository {string} waits for the {word} scheduled ahead of it"
+    expr = "the scheduled {word} of the repository {string} waits while its scheduled {word} waits"
 )]
-async fn waits_for_earlier(agent: &mut Agent, kind: String, name: String, earlier: String) {
+async fn waits_while_other_waits(agent: &mut Agent, kind: String, name: String, other: String) {
     the_repository(&name);
     let world = &agent.scheduled_wait;
     let later = world.later();
     assert_eq!(later.kind, kind_named(&kind));
-    assert_eq!(world.kind(), kind_named(&earlier));
+    assert_eq!(world.kind(), kind_named(&other));
     assert!(
         later.outcome.is_none() && later.run.as_ref().is_some_and(|run| !run.is_finished()),
         "the {kind} ended: {:?}",
@@ -1081,7 +1081,7 @@ async fn waits_for_earlier(agent: &mut Agent, kind: String, name: String, earlie
     );
     assert!(
         world.outcome.is_none() && world.run.as_ref().is_some_and(|run| !run.is_finished()),
-        "the {earlier} ended: {:?}",
+        "the {other} ended: {:?}",
         world.outcome
     );
     assert_eq!(world.engine_ran(), Vec::new(), "a run ran");

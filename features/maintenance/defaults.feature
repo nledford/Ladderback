@@ -2,8 +2,10 @@ Feature: The maintenance schedules a new repository starts with
   A repository created in Ladderback under a name is maintained here, and
   starts with a check on Sunday at 03:00 that reads 5% of its data, and a
   prune an hour later that keeps what it marks for 6 days before a later
-  prune deletes it. The check comes first, and the prune waits for it, even
-  when both wait behind backups (#1907). Both run in the machine's own time.
+  prune deletes it. The prune waits while a scheduled check of the
+  repository waits or is queued, even when both wait behind backups
+  (#1907); a check skipped, at its turn or for want of AC power, lets the
+  prune run with no check that week. Both run in the machine's own time.
   A repository connected or imported starts with neither, since another
   machine may already maintain it; nor does a repository created where an
   entry the configuration already held says, whose entry stays as it was

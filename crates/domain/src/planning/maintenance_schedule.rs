@@ -13,7 +13,8 @@ use crate::execution::deadline::KeepDelete;
 
 /// A maintenance run a repository's own schedule starts (decision 184). A
 /// check orders before a prune: the scheduler starts a repository's check
-/// before a prune due with it, which waits for it (#1907).
+/// before a prune due with it, which then waits while the check waits or
+/// is queued (#1907).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ScheduledMaintenance {
     Check,
@@ -76,8 +77,9 @@ impl MaintenanceSchedules {
     /// starts with (decision 184, point 8): a check on Sunday at 03:00 that
     /// reads 5% of the data, and a prune an hour later that keeps what it
     /// marks for six days, just under the week between prunes (§7.3). The
-    /// check comes first, and a prune waits for it, even when both wait
-    /// behind backups (#1907). Both are read in the machine's own time. A
+    /// prune waits while a scheduled check of the repository waits or is
+    /// queued, even when both wait behind backups (#1907); a check skipped
+    /// holds nothing. Both are read in the machine's own time. A
     /// repository connected or imported starts with neither: another
     /// machine may already maintain it.
     pub fn for_created_repository() -> Self {

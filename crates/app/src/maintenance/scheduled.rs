@@ -1,9 +1,9 @@
 //! A run a repository's own schedule started (decision 184, points 5 and
 //! 6): assessed and queued as a person's run is, but one held by backups
 //! to its repository, or by another maintenance run of it, waits rather
-//! than ends; a prune waits for a scheduled check of its repository that
-//! waits or is queued too, so the check runs first (#1907). It waits
-//! before it takes its place in the maintenance queue,
+//! than ends; a prune waits too while a scheduled check of its repository
+//! waits or is queued (#1907). It waits before it takes its place in the
+//! maintenance queue,
 //! so it holds no place under `maintenance-concurrency` and nothing is
 //! stored while it waits: operations stay what ran. It looks again every
 //! [`WAIT_LOOK_EVERY`](domain::execution::skipped::WAIT_LOOK_EVERY) without
@@ -38,7 +38,8 @@ impl RunMaintenance {
 
     /// Assesses and queues the scheduled run `due` as `op`, waiting while
     /// it is held: by backups to the repository, for a prune or a check
-    /// that reads data, or by another maintenance run of it. The run is
+    /// that reads data, by another maintenance run of it, or, for a prune,
+    /// by a scheduled check of it that waits or is queued (#1907). The run is
     /// assessed once, opening the repository once; its slot judges the
     /// configuration, the lease and the hub's hold again when it is taken.
     /// Each try runs with what `admit` gives, kept with the run's place
@@ -305,8 +306,8 @@ impl RunMaintenance {
     /// What holds `due`'s scheduled run now, if anything: backups to
     /// `repository` when the run `waits` for them, or another maintenance
     /// run of its repository, for a prune a scheduled check of it that
-    /// waits or is queued included, so the check runs first (#1907). A
-    /// read of what the machine already knows; it opens nothing.
+    /// waits or is queued included (#1907). A read of what the machine
+    /// already knows; it opens nothing.
     async fn holding(
         &self,
         due: &DueMaintenance,
