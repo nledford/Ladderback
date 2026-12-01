@@ -31,6 +31,134 @@
             }
           ]
         },
+        "AttentionDto": {
+          "oneOf": [
+            {
+              "properties": {
+                "reason": {
+                  "const": "not-reported",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "reason"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "reason": {
+                  "const": "no-plans",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "reason"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "plan": {
+                  "type": "string"
+                },
+                "reason": {
+                  "const": "failed",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "reason",
+                "plan"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "plan": {
+                  "type": "string"
+                },
+                "reason": {
+                  "const": "no-backup-yet",
+                  "type": "string"
+                },
+                "scheduled": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "reason",
+                "plan",
+                "scheduled"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "last-success": {
+                  "type": "string"
+                },
+                "plan": {
+                  "type": "string"
+                },
+                "reason": {
+                  "const": "overdue",
+                  "type": "string"
+                },
+                "scheduled": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "reason",
+                "plan",
+                "last-success",
+                "scheduled"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "due": {
+                  "type": "string"
+                },
+                "plan": {
+                  "type": "string"
+                },
+                "reason": {
+                  "const": "past-due",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "reason",
+                "plan",
+                "due"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "kind": {
+                  "$ref": "#/$defs/ScheduledMaintenanceDto"
+                },
+                "reason": {
+                  "const": "skipped",
+                  "type": "string"
+                },
+                "repository": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "reason",
+                "repository",
+                "kind"
+              ],
+              "type": "object"
+            }
+          ]
+        },
         "BuildDto": {
           "properties": {
             "commit": {
@@ -55,6 +183,37 @@
             "dirty",
             "release"
           ],
+          "type": "object"
+        },
+        "CoverageDto": {
+          "properties": {
+            "attention": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AttentionDto"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "last-good-backup": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LastGoodBackupDto"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "review-at": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
           "type": "object"
         },
         "DaemonStatus": {
@@ -153,6 +312,27 @@
             "read",
             "errors",
             "warnings"
+          ],
+          "type": "object"
+        },
+        "LastGoodBackupDto": {
+          "properties": {
+            "at": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "named": {
+              "type": "boolean"
+            },
+            "plan": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "plan",
+            "named"
           ],
           "type": "object"
         },
@@ -809,6 +989,16 @@
         },
         "build": {
           "$ref": "#/$defs/BuildDto"
+        },
+        "coverage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CoverageDto"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "daemon": {
           "anyOf": [

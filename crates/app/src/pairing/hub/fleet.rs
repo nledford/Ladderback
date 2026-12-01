@@ -110,7 +110,21 @@ fn covered(
     plans: Option<&PlansReport>,
     now: Timestamp,
 ) -> Coverage {
-    todo!()
+    let approved_at = match record.status {
+        AgentStatus::Approved { at } => Some(at),
+        AgentStatus::Pending { .. } => None,
+    };
+    let covered: Option<Vec<CoveredPlan>> =
+        plans.map(|report| report.plans().iter().map(CoveredPlan::reported).collect());
+    coverage(
+        &CoveredMachine {
+            approved_at,
+            online,
+            plans: covered.as_deref(),
+            skips: plans.map_or(&[], PlansReport::skipped),
+        },
+        now,
+    )
 }
 
 /// What the browsers hear of `pairing`, made with the token `token`: that

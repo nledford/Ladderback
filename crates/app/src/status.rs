@@ -490,13 +490,49 @@ fn own_coverage(
     maintained: &[MaintainedRepository],
     now: Timestamp,
 ) -> Coverage {
-    todo!()
+    let plans: Vec<CoveredPlan> = plans
+        .iter()
+        .map(|standing| CoveredPlan {
+            plan: standing.plan.clone(),
+            cadence: standing.cadence,
+            last: standing
+                .last
+                .as_ref()
+                .map(|last| LastRunOutcome::of(&last.status)),
+            last_success: standing.last_success.as_ref().map(LastSuccess::ended_at),
+        })
+        .collect();
+    let skips: Vec<ReportedSkips> = maintained
+        .iter()
+        .flat_map(|repository| repository.skipped_in_a_row.iter().cloned())
+        .filter_map(ReportedSkips::of)
+        .collect();
+    coverage(
+        &CoveredMachine {
+            approved_at: None,
+            online: true,
+            plans: Some(&plans),
+            skips: &skips,
+        },
+        now,
+    )
 }
 
 /// `coverage` on the wire (decision 198), its times RFC 3339: what the
 /// status answer and the hub's dashboard carry.
 pub fn coverage_dto(coverage: &Coverage) -> api::CoverageDto {
-    todo!()
+    api::CoverageDto {
+        attention: coverage.attention.as_ref().map(attention_dto),
+        last_good_backup: coverage
+            .last_good_backup
+            .as_ref()
+            .map(|last| api::LastGoodBackupDto {
+                plan: last.plan.as_str().to_owned(),
+                at: last.at.map(|at| at.to_string()),
+                named: last.named,
+            }),
+        review_at: coverage.review_at.map(|at| at.to_string()),
+    }
 }
 
 /// Why a machine needs attention, on the wire.
