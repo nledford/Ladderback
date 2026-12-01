@@ -74,10 +74,10 @@ impl MaintenanceSchedules {
     /// starts with (decision 184, point 8): a check on Sunday at 03:00 that
     /// reads 5% of the data, and a prune an hour later that keeps what it
     /// marks for six days, just under the week between prunes (§7.3). The
-    /// check is scheduled an hour before the prune; when both wait behind
-    /// backups, their order isn't kept yet (#1907). Both are read in the
-    /// machine's own time. A repository connected or imported starts with
-    /// neither: another machine may already maintain it.
+    /// check comes first, and a prune waits for it, even when both wait
+    /// behind backups (#1907). Both are read in the machine's own time. A
+    /// repository connected or imported starts with neither: another
+    /// machine may already maintain it.
     pub fn for_created_repository() -> Self {
         Self {
             check: Some(ScheduledCheck {
