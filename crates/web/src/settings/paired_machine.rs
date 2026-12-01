@@ -14,14 +14,14 @@
 use std::sync::Arc;
 
 use api::{
-    ApproveAgentDto, ErrorCode, HUB_MACHINES_PATH, HubAgentDto, HubAgentsDto, RemoveAgentDto,
-    machine_approval_path, machine_rejection_path,
+    ApproveAgentDto, ErrorCode, HubAgentDto, RemoveAgentDto, machine_approval_path,
+    machine_rejection_path,
 };
 use l10n::{Localizer, msg};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use super::machines::{land, of_machine};
+use super::machines::of_machine;
 use crate::components::alert::rules::AlertTone;
 use crate::components::button::{Appearance, Content};
 use crate::components::{
@@ -46,8 +46,6 @@ const APPROVE_ID: &str = "pairing-paired-approve";
 const REJECT_ID: &str = "pairing-paired-reject";
 /// The button Reject's question starts on.
 const KEEP_WAITING_ID: &str = "pairing-paired-keep-waiting";
-/// How long the list may take to be read again after a refusal.
-const READ_PATIENCE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Where the group stands.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -104,13 +102,12 @@ impl Group {
     }
 
     /// A refusal of the hub's: said in the group, and the machine's row
-    /// shown as a new read of the list finds it, since another tab may have
-    /// approved or rejected it, or it paired again under a new key.
-    async fn refused(self, listed: Listed, machine: &str, sentence: Sentence) {
+    /// shown as the read it asks of the Machines tab's reader finds it,
+    /// since another tab may have approved or rejected it, or it paired
+    /// again under a new key.
+    fn refused(self, listed: Listed, machine: &str, sentence: Sentence) {
         self.problem.set(Some(sentence));
-        let url = format!("{}{HUB_MACHINES_PATH}", ws::origin());
-        land(listed, ws::poll::<HubAgentsDto>(&url, READ_PATIENCE).await);
-        listed.refused(machine);
+        listed.read_after_refusal(machine);
     }
 }
 
@@ -209,7 +206,7 @@ pub(super) fn PairedMachine(
                 }
                 Some(Posted::Refused(code, args, detail)) => {
                     let sentence = refused_sentence(&localizer, code, &args, detail.as_deref());
-                    group.refused(listed, &agent.machine_id, sentence).await;
+                    group.refused(listed, &agent.machine_id, sentence);
                 }
                 None => group.problem.set(Some(Sentence::new(
                     &text(&localizer, msg::UI_PAIRING_UNANSWERED),
@@ -255,7 +252,7 @@ pub(super) fn PairedMachine(
                 }
                 Some(Posted::Refused(code, args, detail)) => {
                     let sentence = refused_sentence(&localizer, code, &args, detail.as_deref());
-                    group.refused(listed, &agent.machine_id, sentence).await;
+                    group.refused(listed, &agent.machine_id, sentence);
                 }
                 None => group.problem.set(Some(Sentence::new(
                     &text(&localizer, msg::UI_PAIRING_UNANSWERED),

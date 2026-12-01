@@ -171,8 +171,12 @@ impl Listed {
     /// reader, one at a time, so no answer read before a removal lands after
     /// it and brings the machine back.
     pub(crate) fn read_after_refusal(self, agent_id: &str) {
-        let _ = agent_id;
-        todo!()
+        self.refusals.try_update_value(|ids| {
+            if !ids.iter().any(|id| id == agent_id) {
+                ids.push(agent_id.to_owned());
+            }
+        });
+        self.asked.notify();
     }
 
     /// Tracks the reads refusals ask for, for the reader.
@@ -184,8 +188,19 @@ impl Listed {
     /// found them. While another read is `owed`, this one may have been
     /// asked before a refusal, so the refusal waits for that one too.
     pub(crate) fn answered(self, owed: bool) {
-        let _ = owed;
-        todo!()
+        let ids = self
+            .refusals
+            .try_update_value(|ids| {
+                if owed {
+                    ids.clone()
+                } else {
+                    std::mem::take(ids)
+                }
+            })
+            .unwrap_or_default();
+        for id in ids {
+            self.refused(&id);
+        }
     }
 
     /// Shows `agent_id` as the hub last listed it, in the copy too, once its
@@ -193,7 +208,7 @@ impl Listed {
     /// reader's own press, so the row they compare and approve next is the
     /// hub's, not the one taken at the pause. Gone from the list, it leaves
     /// the copy too. Settings gone, nothing is left to show it.
-    pub(crate) fn refused(self, agent_id: &str) {
+    fn refused(self, agent_id: &str) {
         if self.held.try_with_untracked(Option::is_none) != Some(false) {
             return;
         }
@@ -994,16 +1009,10 @@ mod tests {
             .agents
             .set(vec![agent("demo-laptop", AgentStatusDto::Approved, 1)]);
         listed.answered(false);
-        assert_eq!(
-            hostnames(listed, AgentStatusDto::Approved),
-            ["demo-laptop"]
-        );
+        assert_eq!(hostnames(listed, AgentStatusDto::Approved), ["demo-laptop"]);
         listed.agents.set(Vec::new());
         listed.answered(false);
-        assert_eq!(
-            hostnames(listed, AgentStatusDto::Approved),
-            ["demo-laptop"]
-        );
+        assert_eq!(hostnames(listed, AgentStatusDto::Approved), ["demo-laptop"]);
     }
 
     /// A read that lands once Settings is left, and its lists with it,
