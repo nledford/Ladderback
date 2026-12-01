@@ -17,11 +17,11 @@ Feature: A machine tells its own rules when it can't reach its hub
     And the agent keeps syncing with its hub while it runs
     And the agent is connected to its hub
     When the agent's hub goes down
-    And 14 minutes pass on the agent's clock
+    And 14 minutes go by on the agent's clock
     Then the agent's rules were sent nothing
-    When 1 more minute passes on the agent's clock
+    When 1 more minute goes by on the agent's clock
     Then the agent's rules were sent "hub.unreachable" for "laptop", since 15 minutes ago
-    When 60 more minutes pass on the agent's clock
+    When 60 more minutes go by on the agent's clock
     Then the agent's rules were sent only "hub.unreachable"
 
   Scenario: A machine that reaches its hub again after its alert tells it
@@ -30,7 +30,7 @@ Feature: A machine tells its own rules when it can't reach its hub
     And the agent keeps syncing with its hub while it runs
     And the agent is connected to its hub
     When the agent's hub goes down
-    And 20 minutes pass on the agent's clock
+    And 20 minutes go by on the agent's clock
     And the agent's hub comes back
     And the agent reaches its hub again
     Then the agent's rules were sent "hub.unreachable", then "hub.reachable" for "laptop", now
@@ -41,21 +41,21 @@ Feature: A machine tells its own rules when it can't reach its hub
     And the agent keeps syncing with its hub while it runs
     And the agent is connected to its hub
     When the agent's hub goes down
-    And 14 minutes pass on the agent's clock
+    And 14 minutes go by on the agent's clock
     And the agent's hub comes back
     And the agent reaches its hub again
-    And 60 more minutes pass on the agent's clock
+    And 60 more minutes go by on the agent's clock
     Then the agent's rules were sent nothing
 
   Scenario: A machine still waiting for approval alerts nothing
     Given the agent has a rule that sends "hub.unreachable, hub.reachable" to the webhook channel "home"
     And the agent keeps syncing with its hub while it runs
-    And 1 minute passes on the agent's clock
+    And 1 minute goes by on the agent's clock
     And the hub holds the agent pending
     When the agent's hub goes down
-    And 60 minutes pass on the agent's clock
+    And 60 minutes go by on the agent's clock
     And the agent's hub comes back
-    And 10 more minutes pass on the agent's clock
+    And 10 more minutes go by on the agent's clock
     Then the agent's rules were sent nothing
 
   Scenario: A healthchecks channel is pinged fail when the hub is unreachable and success when it is back
@@ -64,7 +64,7 @@ Feature: A machine tells its own rules when it can't reach its hub
     And the agent keeps syncing with its hub while it runs
     And the agent is connected to its hub
     When the agent's hub goes down
-    And 15 minutes pass on the agent's clock
+    And 15 minutes go by on the agent's clock
     And the agent's hub comes back
     And the agent reaches its hub again
     Then the agent's rules pinged "fail" and then "success"

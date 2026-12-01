@@ -47,13 +47,20 @@ async fn agent_rule(agent: &mut Agent, events: String, kind: String, channel: St
     agent.pairing.own_alerts = Some(Alerting::new(&events, &channel, kind).await);
 }
 
+/// The agent reached its hub, which holds it pending: it shows on no
+/// dashboard.
 #[given("the hub holds the agent pending")]
 async fn held_pending(agent: &mut Agent) {
     assert!(
         !first(agent).connector.routes().is_empty(),
         "never connected"
     );
-    assert!(!online(agent).await, "the agent is approved");
+    let id = agent.pairing.first().agent_id;
+    let machines = agent.pairing.hub().pairing.machines().await.unwrap();
+    assert!(
+        machines.iter().all(|machine| machine.record.agent_id != id),
+        "the agent is approved"
+    );
 }
 
 /// The hub stops answering, and its open links drop, as a hub that went
@@ -86,6 +93,31 @@ async fn reaches_again(agent: &mut Agent) {
         running.settle().await;
     }
     panic!("the agent never reached its hub");
+}
+
+/// The agent's clock moves on exactly `minutes` minutes, waking the loop
+/// at each of its waits that ends by then, so an alert due at a minute is
+/// sent at that minute and none later is.
+#[given(regex = r"^(\d+) (?:more )?minutes? (?:go|goes) by on the agent's clock$")]
+#[when(regex = r"^(\d+) (?:more )?minutes? (?:go|goes) by on the agent's clock$")]
+async fn minutes_go_by(agent: &mut Agent, minutes: i64) {
+    let running = first(agent)
+        .running
+        .as_ref()
+        .expect("the agent keeps syncing");
+    let until = running.clock.monotonic() + SignedDuration::from_mins(minutes);
+    loop {
+        running.settle().await;
+        let left = until - running.clock.monotonic();
+        match running.clock.until_next_sleeper() {
+            Some(next) if next <= left => running.clock.advance(next),
+            _ => {
+                running.clock.advance(left);
+                running.settle().await;
+                return;
+            }
+        }
+    }
 }
 
 #[then("the agent's rules were sent nothing")]

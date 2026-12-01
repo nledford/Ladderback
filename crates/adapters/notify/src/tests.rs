@@ -326,6 +326,8 @@ fn each_event_has_a_title_that_says_what_happened() {
             "Maintenance paused",
             "Machine offline",
             "Machine back online",
+            "Hub unreachable",
+            "Hub reachable again",
         ]
     );
 }

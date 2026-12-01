@@ -304,6 +304,13 @@ impl Background {
         Arc::clone(&self.pulse)
     }
 
+    /// What tells this machine's own notification rules, which a paired
+    /// machine's sync tells when its hub is unreachable (§16, decision
+    /// 199): none when no notification can be sent.
+    pub(crate) fn notify(&self) -> Option<Arc<Notify>> {
+        self.notify.clone()
+    }
+
     /// The listings a paired machine's sync runs before each session, and
     /// what the daemon's listings showed of other agents' snapshots (§7.3,
     /// decision 156).
@@ -1258,7 +1265,7 @@ async fn notify_over(
 /// notification that wasn't delivered, with the event, the rule, the channel
 /// and why; or a configuration that couldn't be read, as its code's message
 /// says it.
-pub(super) fn report_line(localizer: &l10n::Localizer, report: &Report) -> String {
+pub(crate) fn report_line(localizer: &l10n::Localizer, report: &Report) -> String {
     match report {
         Report::Undelivered(undelivered) => {
             let args = [

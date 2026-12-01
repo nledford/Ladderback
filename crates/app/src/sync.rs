@@ -18,13 +18,15 @@ use futures::future::{Either, select};
 use api::{ErrorCode, ErrorDto, UiEvent, WarningCode};
 use domain::fleet::{
     AckRefused, AgentReport, Approval, EpochSeconds, FailureDetail, FailureWords, HEARTBEAT_EVERY,
-    Happening, Hostname, MAX_OUTBOX_REPORTS, MachineCheck, MachineZone, PairRefusal, PlansReport,
-    ReportedProgress, SEND_WINDOW, WarningCounts, WireName, check_ack,
+    Happening, Hostname, HubContact, MAX_OUTBOX_REPORTS, MachineCheck, MachineZone, PairRefusal,
+    PlansReport, ReportedProgress, SEND_WINDOW, WarningCounts, WireName, check_ack,
 };
 use domain::maintenance::RepositoryReports;
+use domain::notifications::Event;
 use domain::planning::Maintenance;
 use domain::{AgentId, OperationId, SignedDuration, Timestamp, Uuid};
 
+use crate::conditions;
 use crate::hub_commands::{AnswerHubCommands, ReceivedCommand};
 use crate::leases::MaintenanceLeases;
 use crate::machine::MachineStanding;
@@ -211,6 +213,17 @@ pub struct SyncWithHub {
     /// The scheduler's pulse, when the daemon runs a scheduler: no
     /// connection is held while it is stale (§16, decision 196).
     pulse: Option<Arc<Pulse>>,
+    /// The machine's own notification rules, told when its hub has been
+    /// unreachable 15 minutes and when it is reachable again (§16,
+    /// decision 199).
+    hub_alerts: Option<HubAlerts>,
+}
+
+/// What tells the machine's own rules of its hub unreachable, and what
+/// says what telling them left to report.
+struct HubAlerts {
+    notify: Arc<Notify>,
+    report: Arc<dyn Fn(Report) + Send + Sync>,
 }
 
 /// What a session needs to ask for the machine's leases: the repositories
@@ -267,6 +280,7 @@ impl SyncWithHub {
             running: None,
             commands: None,
             pulse: None,
+            hub_alerts: None,
         }
     }
 
@@ -360,12 +374,12 @@ impl SyncWithHub {
     /// (§7.2, §11; §16, decision 199).
     #[must_use]
     pub fn with_hub_alerts(
-        self,
+        mut self,
         notify: Arc<Notify>,
         report: Arc<dyn Fn(Report) + Send + Sync>,
     ) -> Self {
-        let _ = (notify, report);
-        todo!()
+        self.hub_alerts = Some(HubAlerts { notify, report });
+        self
     }
 
     /// Releases what the configuration no longer asks to maintain here,
@@ -768,12 +782,15 @@ impl SyncWithHub {
         let mut holding = Holding::default();
         loop {
             if self.stalled(&mut holding) {
+                // Let go of on purpose: no outage of the hub to count.
+                holding.contact.forget();
                 self.clock.sleep(POLL).await;
                 continue;
             }
             let mut fresh = false;
             let failure = match self.open().await {
                 Ok((connected, Some(channel))) => {
+                    self.hub_answered(&mut holding).await;
                     let ended = self.hold(&connected, channel, &mut holding).await;
                     let answered = std::mem::take(&mut holding.answered);
                     if matches!(ended, SyncFailure::Stalled) {
@@ -792,10 +809,19 @@ impl SyncWithHub {
                     }
                 }
                 Ok((connected, None)) => {
+                    // A machine its hub holds pending has no hub to lose.
+                    holding.contact.forget();
                     fresh = connected.pin.fresh_at(self.clock.now());
                     None
                 }
-                Err(failure) => Some(failure),
+                Err(failure) => {
+                    // A signed refusal is the hub answering: a machine it
+                    // refused has no hub to lose either.
+                    if matches!(failure, SyncFailure::Connect(ConnectFailure::Refused(_))) {
+                        holding.contact.forget();
+                    }
+                    Some(failure)
+                }
             };
             if !failing && let Some(failure) = &failure {
                 log::warn!("the agent's reports didn't reach its hub: {failure:?}");
@@ -803,7 +829,12 @@ impl SyncWithHub {
             failing = failure.is_some();
             let next = if fresh { PENDING_EVERY } else { backoff(wait) };
             wait = Some(next);
-            self.clock.sleep(next).await;
+            // The loop wakes when the alert falls due, not at the next
+            // retry only, which can be 5 minutes later.
+            let until_due = self.alert_unreachable(&mut holding).await;
+            self.clock
+                .sleep(until_due.map_or(next, |until| until.min(next)))
+                .await;
         }
     }
 
@@ -821,6 +852,7 @@ impl SyncWithHub {
             return failure;
         }
         holding.answered = true;
+        self.answered_beat(holding);
         // Each connection asks for the leases at its first look.
         let mut leased_at = None;
         loop {
@@ -842,10 +874,11 @@ impl SyncWithHub {
             if let Err(failure) = self.answer_held(&mut channel).await {
                 return failure;
             }
-            if self.clock.monotonic() >= beat_at
-                && let Err(failure) = self.beat(&mut channel, &mut beat_at).await
-            {
-                return failure;
+            if self.clock.monotonic() >= beat_at {
+                if let Err(failure) = self.beat(&mut channel, &mut beat_at).await {
+                    return failure;
+                }
+                self.answered_beat(holding);
             }
             let left = beat_at.saturating_sub(self.clock.monotonic());
             // The hub's command, if one comes before the next poll, is
@@ -1044,6 +1077,55 @@ impl SyncWithHub {
         }
         stalled
     }
+
+    /// The hub answered the machine approved: when the machine had told
+    /// its rules the hub was unreachable, it tells them `hub.reachable`.
+    async fn hub_answered(&self, holding: &mut Holding) {
+        let Some(alerts) = &self.hub_alerts else {
+            return;
+        };
+        let Some(at) = holding
+            .contact
+            .reached(conditions::sample(self.clock.as_ref()))
+        else {
+            return;
+        };
+        let event = Event::hub_reachable(self.hostname.clone(), at);
+        let (_, reports) = alerts.notify.tell_machines(&[event]).await;
+        reports
+            .into_iter()
+            .for_each(|report| (alerts.report)(report));
+    }
+
+    /// The hub answered a heartbeat on the connection held: the count of
+    /// its outage starts over. No alert is told between two answers, so
+    /// no return is due.
+    fn answered_beat(&self, holding: &mut Holding) {
+        if self.hub_alerts.is_some() {
+            holding
+                .contact
+                .reached(conditions::sample(self.clock.as_ref()));
+        }
+    }
+
+    /// Tells the machine's rules `hub.unreachable` when it is due; how
+    /// long until it falls due, when it is still to come. An alert no rule
+    /// sent stays due (decision 199).
+    async fn alert_unreachable(&self, holding: &mut Holding) -> Option<SignedDuration> {
+        let alerts = self.hub_alerts.as_ref()?;
+        let now = conditions::sample(self.clock.as_ref());
+        if let Some(since) = holding.contact.due(now) {
+            let event = Event::hub_unreachable(self.hostname.clone(), since);
+            let (sent, reports) = alerts.notify.tell_machines(&[event]).await;
+            reports
+                .into_iter()
+                .for_each(|report| (alerts.report)(report));
+            if sent.first() == Some(&true) {
+                holding.contact.alerted();
+            }
+        }
+        holding.contact.until_due(now)
+    }
 }
 
 /// What the sync loop keeps from one connection to the next.
@@ -1062,6 +1144,9 @@ struct Holding {
     stalled: Option<bool>,
     /// Whether a stale pulse was said in the log, so its return is too.
     warned: bool,
+    /// When the hub last answered the machine approved, and whether its
+    /// outage was told (decision 199).
+    contact: HubContact,
 }
 
 /// How long to wait after a failed session that followed a wait of

@@ -351,15 +351,13 @@ impl Event {
     /// its hub since `since` for
     /// [`HUB_UNREACHABLE_ALERT_AFTER`](crate::fleet::HUB_UNREACHABLE_ALERT_AFTER).
     pub fn hub_unreachable(machine: Hostname, since: Timestamp) -> Self {
-        let _ = (machine, since);
-        todo!("#1721")
+        Self::of_machine(EventKind::HubUnreachable, machine, since)
     }
 
     /// The event of the machine `machine`, which alerted its hub
     /// unreachable, reaching it again at `at`.
     pub fn hub_reachable(machine: Hostname, at: Timestamp) -> Self {
-        let _ = (machine, at);
-        todo!("#1721")
+        Self::of_machine(EventKind::HubReachable, machine, at)
     }
 
     /// A machine's event: no operation, plan, repository or code.

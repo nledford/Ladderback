@@ -29,14 +29,15 @@ impl HubContact {
     /// alerted its hub unreachable, the time it reached it again, which
     /// `hub.reachable` tells, once.
     pub fn reached(&mut self, now: ClockSample) -> Option<Timestamp> {
-        todo!("{now:?}")
+        self.reached = Some(now);
+        std::mem::take(&mut self.alerted).then_some(now.wall)
     }
 
     /// The hub held the machine pending or refused it, or the machine let
     /// go of its hub on purpose: nothing is counted, and an alert sent is
     /// forgotten, until the hub answers it approved again.
     pub fn forget(&mut self) {
-        todo!()
+        *self = Self::default();
     }
 
     /// Since when the hub is unreachable, when `hub.unreachable` is due at
@@ -45,19 +46,27 @@ impl HubContact {
     /// wall-clock time of the last answer, never later than `now` less the
     /// monotonic time since.
     pub fn due(&self, now: ClockSample) -> Option<Timestamp> {
-        todo!("{now:?}")
+        let reached = self.reached.filter(|_| !self.alerted)?;
+        let unreachable_for = now.monotonic - reached.monotonic;
+        (unreachable_for >= HUB_UNREACHABLE_ALERT_AFTER).then(|| {
+            now.wall
+                .checked_sub(unreachable_for)
+                .map_or(reached.wall, |latest| reached.wall.min(latest))
+        })
     }
 
     /// A rule sent `hub.unreachable`: it isn't due again until the hub
     /// answered.
     pub fn alerted(&mut self) {
-        todo!()
+        self.alerted = true;
     }
 
     /// How long after `now` `hub.unreachable` falls due, when it is still
     /// to come.
     pub fn until_due(&self, now: ClockSample) -> Option<SignedDuration> {
-        todo!("{now:?}")
+        let reached = self.reached.filter(|_| !self.alerted)?;
+        let left = HUB_UNREACHABLE_ALERT_AFTER - (now.monotonic - reached.monotonic);
+        left.is_positive().then_some(left)
     }
 }
 
