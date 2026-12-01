@@ -115,7 +115,8 @@ impl Group {
 
 /// The group of the machine that `paired` with the dialog's token, read from
 /// `listed` and approved with `step_up`. It puts in `on_escape` what Escape
-/// does in the dialog while the group shows.
+/// does in the dialog while the group shows, and in `escape_held` whether
+/// its request is on its way, when Escape must not close the dialog at all.
 #[component]
 pub(super) fn PairedMachine(
     localizer: Arc<Localizer>,
@@ -123,6 +124,7 @@ pub(super) fn PairedMachine(
     listed: Listed,
     step_up: StepUp,
     on_escape: StoredValue<Option<Callback<(), bool>>>,
+    escape_held: StoredValue<Option<Signal<bool>>>,
 ) -> impl IntoView {
     // The machine's last listing: kept once the list holds it, and updated
     // while it does, so a rejection, which drops it, leaves the group whole.
@@ -286,7 +288,9 @@ pub(super) fn PairedMachine(
     // put it there, and an Escape pressed between them goes back too. An
     // Escape in a dialog opened above it, such as Sign in again, is that
     // dialog's. The callback goes with the group, so a dialog that no longer
-    // shows it closes on Escape.
+    // shows it closes on Escape. While the request is on its way, the dialog
+    // also holds Escape's key press back, since Chromium lets the cancel of a
+    // second Escape through and would close it, the answer unsaid.
     on_escape.set_value(Some(Callback::new(move |()| {
         let to = match group.step.try_get_untracked() {
             Some(Step::Approving) => APPROVE_ID,
@@ -296,6 +300,7 @@ pub(super) fn PairedMachine(
         group.back(to);
         true
     })));
+    escape_held.set_value(Some(group.busy.into()));
 
     let name = of_machine(&localizer, msg::UI_PAIRING_PAIRED_NAME, &hostname);
     let fingerprint_name = of_machine(&localizer, msg::UI_MACHINES_FINGERPRINT, &hostname);

@@ -72,7 +72,10 @@ pub struct Working {
 /// `true` says it took Escape, by going back from that step, and the dialog
 /// stays open; `false`, or a callback whose owner has gone, closes it as
 /// before. Escape pressed in a dialog opened above this one is that
-/// dialog's, and never reaches it.
+/// dialog's, and never reaches it. While the run is being started, or
+/// `holds_escape` says `true`, Escape's key press in the dialog is held back
+/// too, since Chromium lets a second Escape close a dialog that took the
+/// first.
 #[component]
 pub fn ReviewDialog(
     open: RwSignal<bool>,
@@ -87,6 +90,7 @@ pub fn ReviewDialog(
     #[prop(optional)] fallback: Option<String>,
     #[prop(optional)] starts_on: Option<NodeRef<leptos::html::Button>>,
     #[prop(optional)] on_escape: Option<Callback<(), bool>>,
+    #[prop(optional)] holds_escape: Option<Callback<(), bool>>,
     children: Children,
 ) -> impl IntoView {
     let dismiss = NodeRef::<leptos::html::Button>::new();
@@ -176,6 +180,9 @@ pub fn ReviewDialog(
             open.set(false);
         }
     });
+    let holds_escape = Callback::new(move |()| {
+        busy.get_untracked() || holds_escape.and_then(|holds| holds.try_run(())) == Some(true)
+    });
     view! {
         <ModalDialog
             open=open
@@ -185,6 +192,7 @@ pub fn ReviewDialog(
             described_by=described_by
             starts_on=starts_on.unwrap_or(dismiss)
             on_cancel=escape
+            holds_escape=holds_escape
             returns_to=returns_to
             fallback=fallback
         >
