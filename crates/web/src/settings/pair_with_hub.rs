@@ -5,7 +5,8 @@
 //! and asks the person's word; confirming pairs this machine through the
 //! same use case as `ladderback pair`, and the section then says the
 //! machine waits for the hub's approval, with this machine's key
-//! fingerprint to compare on the hub's page. With sign-in on, the review
+//! fingerprint to compare on the hub's page; the announcer says how the
+//! pairing stands each time that changes (§4.5). With sign-in on, the review
 //! asks for the admin password; with it off, confirming the review sends
 //! the hub key fingerprint it showed as the step-up (decision 193,
 //! answer 2). The token is held only in its field and in the review's
@@ -24,12 +25,14 @@ use l10n::{Localizer, msg};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
+use crate::announcer::Politeness;
 use crate::components::button::Content;
 use crate::components::text_field::Kind;
 use crate::components::{
     ACTIONS, Button, Confirmation, Fingerprint, ReviewDialog, StepUp, StepUpField, TextField,
     Working, dialog_refusal_alert, focus_element, point_at_refusal, refusal_alert, say_refusals,
 };
+use crate::live::say;
 use crate::pairing::from_page::{
     WAITING_READ_EVERY, certificate_said, pairing_said, step_up_failed_said, still_waiting,
 };
@@ -77,6 +80,21 @@ fn standing_after(done: MachinePairedDto) -> MachinePairingDto {
             held_as: done.held_as,
         }),
     }
+}
+
+/// The words for how the machine's `pairing` stands, none while it isn't
+/// paired.
+fn standing_words(localizer: &Localizer, pairing: &MachinePairingDto) -> Option<String> {
+    let said = pairing_said(pairing)?;
+    let held = pairing
+        .heard
+        .as_ref()
+        .and_then(|heard| heard.held_as.clone());
+    Some(text_with(
+        localizer,
+        said,
+        &[("held", MsgArg::Text(held.unwrap_or_default()))],
+    ))
 }
 
 /// Reads how the machine's pairing stands into `standing` while `visit`
@@ -151,6 +169,23 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
     let (visit, departure) = Visit::begin();
     on_cleanup(move || drop(departure));
     watch(standing, watching, &visit);
+    // The page's one live region is the announcer's (§4.5): it says how the
+    // pairing stands when that is first read and each time it changes, as
+    // the hub approves the machine.
+    let said_localizer = Arc::clone(&localizer);
+    Effect::new(move |before: Option<Option<String>>| {
+        let words = standing.with(|standing| {
+            standing
+                .as_ref()
+                .and_then(|pairing| standing_words(&said_localizer, pairing))
+        });
+        if let Some(said) = &words
+            && before.flatten().as_ref() != Some(said)
+        {
+            say(Politeness::Polite, said);
+        }
+        words
+    });
 
     let read_localizer = Arc::clone(&localizer);
     let read =
@@ -312,22 +347,14 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
             </h2>
             <p>{t(msg::UI_PAIR_WITH_HUB_INTRO)}</p>
             {move || problem.get().map(|sentence| refusal_alert(&problem_localizer, sentence))}
-            // In the page from the start, so what it then says is
-            // announced (WCAG 4.1.3).
-            <div id=PAIRED_ID role="status">
+            <div id=PAIRED_ID>
                 {move || {
                     standing
                         .get()
                         .and_then(|pairing| {
-                            let said = pairing_said(&pairing)?;
                             let localizer = Arc::clone(&standing_localizer);
+                            let words = standing_words(&localizer, &pairing)?;
                             let MachinePairingDto { hub, heard } = pairing;
-                            let held = heard.as_ref().and_then(|heard| heard.held_as.clone());
-                            let words = text_with(
-                                &localizer,
-                                said,
-                                &[("held", MsgArg::Text(held.unwrap_or_default()))],
-                            );
                             let name = text(&localizer, msg::UI_PAIR_WITH_HUB_MACHINE_FINGERPRINT);
                             let fingerprint = heard
                                 .map(|heard| {
