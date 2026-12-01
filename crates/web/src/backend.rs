@@ -66,6 +66,11 @@ pub(crate) struct OperationsState {
     pub(crate) rows: Vec<OperationRow>,
     /// The newest numbered event each row merged, by operation ID.
     event_positions: HashMap<String, EventCursor>,
+    /// The operations a live event said left the history: a scheduled
+    /// run's queued row (decision 184, point 5). Each is kept until a read
+    /// no longer names it, so a read that was out before the news doesn't
+    /// bring it back.
+    removed: HashSet<String>,
     /// The keyset cursor older operations follow, when any remain.
     pub(crate) next: Option<String>,
 }
@@ -86,6 +91,7 @@ impl OperationsState {
                 })
                 .collect(),
             event_positions: HashMap::new(),
+            removed: HashSet::new(),
             next,
         }
     }
@@ -96,7 +102,9 @@ impl OperationsState {
     /// event take a row back: the page reads the history again once its
     /// stream is open (#305), so news told before that read can arrive after
     /// it. A start moves only a queued row, and progress, warnings and ends
-    /// reach only a row that has not ended.
+    /// reach only a row that has not ended. A removal is the exception: the
+    /// row goes, held or not, and no read brings it back, since a merge
+    /// keeps a row that hasn't ended.
     pub(crate) fn apply(&mut self, event: &UiEvent) {
         match event {
             UiEvent::OperationStarted {
@@ -180,6 +188,11 @@ impl OperationsState {
                     row.progress = None;
                 }
             }
+            UiEvent::OperationRemoved { operation } => {
+                self.rows.retain(|row| row.summary.id != *operation);
+                self.event_positions.remove(operation);
+                self.removed.insert(operation.clone());
+            }
             // The fleet's comings and goings, a machine's approval and
             // reports, a retry planned and a proposal's status are no row of
             // this table: the retry is one once it is queued. A cancel is
@@ -195,7 +208,6 @@ impl OperationsState {
             | UiEvent::BackupRetrying { .. }
             | UiEvent::BackupMissed { .. }
             | UiEvent::OperationCanceled { .. }
-            | UiEvent::OperationRemoved { .. }
             | UiEvent::ProposalChanged { .. } => {}
         }
     }
@@ -207,8 +219,13 @@ impl OperationsState {
     /// (decision 179). What makes a replay after a read harmless is `apply`'s
     /// own rules. Another epoch is another daemon start, whose numbers start
     /// over. A row the page doesn't hold keeps no position: the history that
-    /// brings it brings what came before.
+    /// brings it brings what came before. A removal is applied whatever its
+    /// number, held or not: nothing comes after it.
     pub(crate) fn apply_sequenced(&mut self, event: &SequencedEvent) {
+        if matches!(event.event, UiEvent::OperationRemoved { .. }) {
+            self.apply(&event.event);
+            return;
+        }
         let Some(operation) = operation_of(&event.event) else {
             return;
         };
@@ -247,10 +264,10 @@ impl OperationsState {
             .collect();
         let mut rows = Vec::with_capacity(page.operations.len());
         // An operation the page names again is dropped, as `from_history`
-        // drops it.
+        // drops it, and one a live event removed stays out.
         let mut seen = HashSet::with_capacity(page.operations.len());
         for mut summary in page.operations {
-            if !seen.insert(summary.id.clone()) {
+            if !seen.insert(summary.id.clone()) || self.removed.contains(&summary.id) {
                 continue;
             }
             let live = held.remove(&summary.id);
@@ -303,6 +320,9 @@ impl OperationsState {
         self.rows = rows;
         self.event_positions
             .retain(|operation, _| self.rows.iter().any(|row| row.summary.id == *operation));
+        // A read that no longer names a removed run was made after it left,
+        // as is every read after it.
+        self.removed.retain(|operation| seen.contains(operation));
         self.next = page.next;
     }
 
@@ -2135,10 +2155,7 @@ mod tests {
             state.row(&id(SECOND)).is_none(),
             "a read from before the removal doesn't bring it back"
         );
-        assert!(
-            state.row(&id(FIRST)).is_some(),
-            "and keeps every other row"
-        );
+        assert!(state.row(&id(FIRST)).is_some(), "and keeps every other row");
     }
 
     #[test]
