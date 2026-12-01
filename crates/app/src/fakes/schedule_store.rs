@@ -76,6 +76,39 @@ impl InMemoryScheduleStore {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// The refusal of a write of skipped runs, while the store refuses them.
+    fn refusing(&self) -> Result<(), StoreError> {
+        if self
+            .refusing_skips
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(StoreError::Unavailable {
+                detail: "the database is locked".to_owned(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Keeps `skipped`, as the real store does once its write may go
+    /// ahead.
+    fn keep_skipped(&self, skipped: &SkippedRun) {
+        let mut all = self.skipped.lock().unwrap_or_else(PoisonError::into_inner);
+        let kept = all.entry(skipped.run.clone()).or_default();
+        let skipped = SkippedRun {
+            due: to_the_millisecond(skipped.due),
+            skipped_at: to_the_millisecond(skipped.skipped_at),
+            ..skipped.clone()
+        };
+        // Newest first, by when each was skipped; one skipped at the same
+        // moment as another, after it, as the real store orders them.
+        let at = kept
+            .iter()
+            .position(|other| other.skipped_at <= skipped.skipped_at)
+            .unwrap_or(kept.len());
+        kept.insert(at, skipped);
+        kept.truncate(MAX_SKIPPED_KEPT);
+    }
 }
 
 /// `at` cut to the millisecond, as the real store keeps it.
@@ -204,14 +237,10 @@ impl ScheduleStore for InMemoryScheduleStore {
         queued: OperationId,
         skipped: Option<&SkippedRun>,
     ) -> Result<bool, StoreError> {
-        if skipped.is_some()
-            && self
-                .refusing_skips
-                .load(std::sync::atomic::Ordering::SeqCst)
-        {
-            return Err(StoreError::Unavailable {
-                detail: "the database is locked".to_owned(),
-            });
+        // Refused before anything changes, as the real store's one
+        // transaction is: once the row goes, its skip is kept.
+        if skipped.is_some() {
+            self.refusing()?;
         }
         // With no operation log beside it, there is no queued row to find.
         let Some(operations) = &self.operations else {
@@ -221,35 +250,14 @@ impl ScheduleStore for InMemoryScheduleStore {
             return Ok(false);
         }
         if let Some(skipped) = skipped {
-            self.record_skipped(skipped).await?;
+            self.keep_skipped(skipped);
         }
         Ok(true)
     }
 
     async fn record_skipped(&self, skipped: &SkippedRun) -> Result<(), StoreError> {
-        if self
-            .refusing_skips
-            .load(std::sync::atomic::Ordering::SeqCst)
-        {
-            return Err(StoreError::Unavailable {
-                detail: "the database is locked".to_owned(),
-            });
-        }
-        let mut all = self.skipped.lock().unwrap_or_else(PoisonError::into_inner);
-        let kept = all.entry(skipped.run.clone()).or_default();
-        let skipped = SkippedRun {
-            due: to_the_millisecond(skipped.due),
-            skipped_at: to_the_millisecond(skipped.skipped_at),
-            ..skipped.clone()
-        };
-        // Newest first, by when each was skipped; one skipped at the same
-        // moment as another, after it, as the real store orders them.
-        let at = kept
-            .iter()
-            .position(|other| other.skipped_at <= skipped.skipped_at)
-            .unwrap_or(kept.len());
-        kept.insert(at, skipped);
-        kept.truncate(MAX_SKIPPED_KEPT);
+        self.refusing()?;
+        self.keep_skipped(skipped);
         Ok(())
     }
 
