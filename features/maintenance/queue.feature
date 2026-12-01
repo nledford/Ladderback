@@ -14,7 +14,11 @@ Feature: Maintenance takes its turn under a limit of its own
   naming that one, as before. A run takes its turn first and its
   repository's slot when its turn comes, and a turn that finds the run can
   no longer go ahead, as when this machine stopped maintaining the
-  repository meanwhile, ends it as failed with why, having run nothing.
+  repository meanwhile, ends it as failed with why, having run nothing. A
+  scheduled run is the exception: a turn that finds backups to its
+  repository holding it moves its queued row to the skipped runs, and one
+  whose schedule is gone takes its row out of the history (decision 184,
+  point 5).
 
   A restart that waits for the running operations holds the queue: no
   waiting run starts, and the restart waits only for the ones running. The
