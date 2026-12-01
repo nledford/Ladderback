@@ -31,9 +31,9 @@ impl RunMaintenance {
     /// once it has one, and `admit` gives nothing while a restart holds new
     /// runs: before any wait that ends it with
     /// [`MaintenanceError::RestartPending`], and after one it skips the run
-    /// as cut off by the restart ([`SkipReason::Restart`]). Until it ends or
-    /// starts, the run is kept in the agent's [`ScheduledWaits`], so a stop
-    /// that cuts it off records it.
+    /// as cut off by the restart ([`SkipReason::Restart`]). Until it ends,
+    /// or starts when its turn came at once, the run is kept in the agent's
+    /// [`ScheduledWaits`], so a stop that cuts it off records it.
     /// Any other refusal ends it with that refusal, as a person's run would
     /// meet it. At each look the run reads the configuration again: once
     /// it no longer schedules the run here, the run ends
@@ -123,7 +123,6 @@ impl RunMaintenance {
         if !turn {
             return ScheduledEnd::Finished(Box::new(self.canceled_waiting(operation, place).await));
         }
-        self.waits.end(operation.id());
         // A configuration that can't be read now is the slot's to refuse.
         if let Ok(config) = self.load().await {
             let Some(entry) = scheduled_here(&config, due) else {
@@ -377,11 +376,12 @@ fn with_current_values(job: &mut Job, schedules: &MaintenanceSchedules) {
 
 /// The scheduled runs that wait, which the daemon's stop records as
 /// skipped, cut off (decision 184, point 6): each by its operation, from its
-/// first admission until it starts or ends. A run cut off where it stands
-/// stays here, as nothing ends it; [`cut_off`](Self::cut_off) records it.
+/// first admission until it ends, or until it starts when its turn came at
+/// once. A run cut off where it stands stays here, as nothing ends it;
+/// [`cut_off`](Self::cut_off) records it.
 #[derive(Default)]
 pub struct ScheduledWaits {
-    /// Each run, and whether it is in the history as queued.
+    /// Each run, and whether it is known to be in the history as queued.
     runs: Mutex<BTreeMap<OperationId, (DueMaintenance, bool)>>,
 }
 
@@ -404,16 +404,20 @@ impl ScheduledWaits {
         }
     }
 
-    /// Forgets the run `op`: it started, or it ended.
+    /// Forgets the run `op`: it started, its turn having come at once, or
+    /// it ended.
     fn end(&self, op: OperationId) {
         self.runs().remove(&op);
     }
 
     /// Records each run still waiting as skipped at `now`, cut off by the
     /// stop, in `skips`, and tells each with why the store couldn't keep
-    /// it, if it couldn't. One waiting for its turn leaves the history for
-    /// the skipped runs, as one its turn skips does; one no longer queued
-    /// there, as a person canceled it, is left as it is.
+    /// it, if it couldn't. A run still queued in the history leaves it for
+    /// the skipped runs, as one its turn skips does, even one the stop cut
+    /// off as the queue stored its row, before it knew it was queued. One
+    /// known to have been queued that no longer is, as a person canceled
+    /// it or it started, is left as it is; one never queued is recorded as
+    /// skipped alone.
     pub async fn cut_off(
         &self,
         now: Timestamp,
@@ -422,16 +426,15 @@ impl ScheduledWaits {
         let runs = std::mem::take(&mut *self.runs());
         let mut cut_off = Vec::with_capacity(runs.len());
         for (op, (due, queued)) in &runs {
-            if !*queued {
-                cut_off.push(RunMaintenance::skip(due, now, SkipReason::Restart, skips).await);
-                continue;
-            }
             let skipped = skipped_run(due, now, SkipReason::Restart);
             match skips.skip_queued(*op, Some(&skipped)).await {
-                Ok(false) => {}
                 Ok(true) => {
                     log_skip(due, skipped.reason);
                     cut_off.push((skipped, None));
+                }
+                Ok(false) if *queued => {}
+                Ok(false) => {
+                    cut_off.push(RunMaintenance::skip(due, now, SkipReason::Restart, skips).await);
                 }
                 Err(error) => cut_off.push((skipped, Some(error))),
             }
