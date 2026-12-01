@@ -242,18 +242,25 @@ a {
 }
 
 /* The group's last rows (Sign out in the header), under its pages' links and
-   a hairline (`.navigation-bar-end`, which draws nothing when it holds
-   nothing): a row as tall as theirs, its icon where their words start. It
-   may be narrower than its longest unbreakable run, as a flex item is not
-   unless told, so with larger text it never pushes the page sideways
-   (1.4.10). The button's own look is `Button`'s; only the size it takes
-   and where its content starts are set here, through the properties it
-   reads. */
+   a hairline (`.navigation-bar-end`): a row as tall as theirs, its icon
+   where their words start. It may be narrower than its longest unbreakable
+   run, as a flex item is not unless told, so with larger text it never
+   pushes the page sideways (1.4.10). The button's own look is `Button`'s;
+   only the size it takes and where its content starts are set here, through
+   the properties it reads. */
 .navigation-bar-end {
   display: block;
   min-inline-size: 0;
   margin-block-start: 0.25rem;
   border-block-start: 1px solid var(--field-edge);
+}
+
+/* Holding nothing (sign-in off, so no Sign out), it draws nothing: no
+   hairline and no room under the group's last link (#1897). Here rather than
+   Tailwind's `empty:hidden`, which the rule above, outside Tailwind's
+   layers, outranks. */
+.navigation-bar-end:empty {
+  display: none;
 }
 
 .navigation-bar-end .button {

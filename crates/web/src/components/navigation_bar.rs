@@ -225,7 +225,7 @@ pub fn NavigationBar(
                                     current=in_group
                                 >
                                     <ul>{group_rows}</ul>
-                                    <div class="navigation-bar-end empty:hidden">
+                                    <div class="navigation-bar-end">
                                         {group_end.run()}
                                     </div>
                                 </DisclosureMenu>
