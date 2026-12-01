@@ -209,3 +209,43 @@ async fn an_orderly_stop_whose_end_fails_part_way_ends_none_and_still_closes_the
         );
     }
 }
+
+/// A scheduled run's queued operation skipped at its turn, or cut off by a
+/// stop, leaves the log for the skipped runs in one transaction (decision
+/// 184, point 5): the row is gone and the skip kept. One a person canceled
+/// first is left as it is, and no skip is kept.
+#[tokio::test]
+async fn a_queued_scheduled_run_skipped_leaves_the_log_for_the_skipped_runs() {
+    use app::ports::ScheduleStore;
+    use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedRun};
+    use domain::planning::ScheduledMaintenance;
+
+    let scratch = Scratch::new();
+    let store = scratch.open().await;
+    let run = ScheduledRun::Maintenance {
+        repository: domain::RepositoryAlias::parse("nas").expect("an alias"),
+        kind: ScheduledMaintenance::Prune,
+    };
+    let skipped = SkippedRun {
+        run: run.clone(),
+        due: at(1),
+        skipped_at: at(2),
+        reason: SkipReason::HeldByBackups,
+    };
+    let queued = queued_backup(1);
+    save(&store, &queued, None).await;
+    let mut canceled = queued_backup(2);
+    canceled
+        .cancel(at(3))
+        .expect("a queued operation is canceled");
+    save(&store, &canceled, None).await;
+
+    assert_eq!(store.skip_queued(id(2), Some(&skipped)).await, Ok(false));
+    assert!(store.get(id(2)).await.expect("the log answers").is_some());
+    assert_eq!(store.skipped_runs(&run).await, Ok(Vec::new()));
+
+    assert_eq!(store.skip_queued(id(1), Some(&skipped)).await, Ok(true));
+    assert_eq!(store.get(id(1)).await.expect("the log answers"), None);
+    assert_eq!(store.skipped_runs(&run).await, Ok(vec![skipped]));
+    store.close().await;
+}

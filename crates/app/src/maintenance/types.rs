@@ -283,6 +283,30 @@ pub enum ScheduledStart<G> {
     Unscheduled,
 }
 
+/// How a scheduled run that had its place ended
+/// ([`RunMaintenance::run_scheduled`]).
+pub enum ScheduledEnd {
+    /// It ran, or ended before it ran as a person's run would: canceled
+    /// while it waited, or refused at its turn.
+    Finished(Box<Finished>),
+    /// Its turn came at once, and its slot refused it.
+    Refused(MaintenanceError),
+    /// Its turn found backups holding it: its queued row left the history
+    /// for the skipped runs. `unrecorded` is why the store couldn't do
+    /// that, if it couldn't: its row is then still queued.
+    Skipped {
+        skipped: SkippedRun,
+        unrecorded: Option<StoreError>,
+    },
+    /// Its turn found it no longer scheduled here, and its queued row left
+    /// the history with no skip; or found the row no longer queued, as a
+    /// person's cancel ended it first.
+    Unscheduled,
+    /// Its turn found it no longer scheduled here, and its queued row
+    /// couldn't be taken out of the history.
+    Unrecorded(StoreError),
+}
+
 /// A run whose turn came as it took its place.
 pub struct TurnNow {
     pub(super) assessment: MaintenanceAssessment,

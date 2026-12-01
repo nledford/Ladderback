@@ -5,7 +5,7 @@ use domain::execution::skipped::MAX_SKIPPED_KEPT;
 use domain::execution::skipped::{ScheduledRun, SkippedRun};
 use domain::planning::ScheduledMaintenance;
 use domain::updates::Version;
-use domain::{PlanId, RepositoryAlias, Timestamp};
+use domain::{OperationId, PlanId, RepositoryAlias, Timestamp};
 
 use crate::ports::StoreError;
 
@@ -135,6 +135,19 @@ pub trait ScheduleStore: Send + Sync {
     /// Keeps `skipped`, dropping the oldest skipped runs of what it skipped
     /// beyond [`MAX_SKIPPED_KEPT`].
     async fn record_skipped(&self, skipped: &SkippedRun) -> Result<(), StoreError>;
+
+    /// Removes the operation `queued`, a scheduled run still queued that
+    /// never started, from the operation log, and keeps `skipped`, if any,
+    /// in its place as [`record_skipped`](Self::record_skipped) does, in
+    /// one transaction (decision 184, point 5): a run whose turn finds it
+    /// skipped, or no longer scheduled here, leaves the history for the
+    /// skipped runs. `false`, with nothing changed, when the operation is
+    /// no longer queued: a person canceled it, or it started.
+    async fn skip_queued(
+        &self,
+        queued: OperationId,
+        skipped: Option<&SkippedRun>,
+    ) -> Result<bool, StoreError>;
 
     /// The skipped runs kept of `run`, the newest first.
     async fn skipped_runs(&self, run: &ScheduledRun) -> Result<Vec<SkippedRun>, StoreError>;

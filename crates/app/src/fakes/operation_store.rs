@@ -24,6 +24,19 @@ impl InMemoryOperationStore {
         Self::default()
     }
 
+    /// Removes `op` while it is queued, as the real store does when a
+    /// scheduled run's turn finds it skipped; `false` when it isn't.
+    pub fn drop_queued(&self, op: OperationId) -> bool {
+        let mut stored = self.stored();
+        let queued = stored
+            .get(&op)
+            .is_some_and(|detail| detail.record.status == OperationStatus::Queued);
+        if queued {
+            stored.remove(&op);
+        }
+        queued
+    }
+
     // Each change is an insert or a plain assignment that cannot panic partway,
     // so a panic elsewhere can't leave the map half-written.
     fn stored(&self) -> MutexGuard<'_, BTreeMap<OperationId, OperationDetail>> {

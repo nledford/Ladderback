@@ -195,6 +195,7 @@ impl OperationsState {
             | UiEvent::BackupRetrying { .. }
             | UiEvent::BackupMissed { .. }
             | UiEvent::OperationCanceled { .. }
+            | UiEvent::OperationRemoved { .. }
             | UiEvent::ProposalChanged { .. } => {}
         }
     }
@@ -522,7 +523,9 @@ pub(crate) fn succeeded(status: u16) -> bool {
 pub(crate) fn asks_for_a_reread(event: &UiEvent) -> bool {
     matches!(
         event,
-        UiEvent::OperationSucceeded { .. } | UiEvent::OperationFailed { .. }
+        UiEvent::OperationSucceeded { .. }
+            | UiEvent::OperationFailed { .. }
+            | UiEvent::OperationRemoved { .. }
     )
 }
 
@@ -535,6 +538,7 @@ fn operation_of(event: &UiEvent) -> Option<&str> {
         | UiEvent::OperationSucceeded { operation, .. }
         | UiEvent::OperationFailed { operation, .. }
         | UiEvent::OperationCanceled { operation, .. }
+        | UiEvent::OperationRemoved { operation }
         | UiEvent::BackupRetrying { operation, .. } => Some(operation),
         UiEvent::MachineOnline { .. }
         | UiEvent::MachineOffline { .. }

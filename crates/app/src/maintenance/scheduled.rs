@@ -16,6 +16,8 @@ use domain::planning::{Maintenance, MaintenanceSchedules, RepositoryConfig};
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use api::UiEvent;
+
 use super::*;
 use crate::ports::ScheduleStore;
 
@@ -51,8 +53,136 @@ impl RunMaintenance {
         let admitted = admit().ok_or(MaintenanceError::RestartPending)?;
         self.waits.wait(op, due);
         let started = self.wait_scheduled(op, due, skips, admitted, admit).await;
-        self.waits.end(op);
+        // A run waiting for its turn stays kept until
+        // [`Self::run_scheduled`] ends it.
+        match &started {
+            Ok(ScheduledStart::Queued { queued, .. }) if matches!(**queued, Queued::Waiting(_)) => {
+                self.waits.queued(op);
+            }
+            _ => self.waits.end(op),
+        }
         started
+    }
+
+    /// Runs the scheduled run `due`, the operation `op`, once it has its
+    /// place (decision 184, point 5). A run whose turn came at once runs as
+    /// a person's does. One that waited for its turn is in the history as
+    /// queued meanwhile, where a person sees it and may cancel it; at its
+    /// turn it reads the configuration again: once it no longer schedules
+    /// the run here, its queued row leaves the history, with no skip, and
+    /// while it does, the run takes what its entry says then, and backups
+    /// to the repository that hold it skip it: its queued row leaves the
+    /// history for the skipped runs, in one write to `skips`, rather than
+    /// ending as failed or canceled, or running beside them.
+    pub async fn run_scheduled(
+        &self,
+        op: OperationId,
+        queued: Queued,
+        due: &DueMaintenance,
+        skips: &dyn ScheduleStore,
+        cancel: impl Future<Output = ()> + Send,
+    ) -> ScheduledEnd {
+        let ended = match queued {
+            Queued::Turn(turn) => {
+                self.waits.end(op);
+                match self.start_turn(turn).await {
+                    Ok(prepared) => {
+                        ScheduledEnd::Finished(Box::new(self.execute(prepared, cancel).await))
+                    }
+                    Err(refused) => ScheduledEnd::Refused(refused),
+                }
+            }
+            Queued::Waiting(waiting) => self.scheduled_turn(waiting, due, skips, cancel).await,
+        };
+        self.waits.end(op);
+        ended
+    }
+
+    /// [`Self::run_scheduled`] of a run that waits for its turn.
+    async fn scheduled_turn(
+        &self,
+        waiting: WaitingMaintenance,
+        due: &DueMaintenance,
+        skips: &dyn ScheduleStore,
+        cancel: impl Future<Output = ()> + Send,
+    ) -> ScheduledEnd {
+        let WaitingMaintenance {
+            mut assessment,
+            operation,
+            mut place,
+        } = waiting;
+        let operation = *operation;
+        let mut cancel = pin!(cancel.fuse());
+        let turn = {
+            let mut turn = pin!(place.turn().fuse());
+            select_biased! {
+                () = cancel.as_mut() => false,
+                () = turn => true,
+            }
+        };
+        if !turn {
+            return ScheduledEnd::Finished(Box::new(self.canceled_waiting(operation, place).await));
+        }
+        self.waits.end(operation.id());
+        // A configuration that can't be read now is the slot's to refuse.
+        if let Ok(config) = self.load().await {
+            let Some(entry) = scheduled_here(&config, due) else {
+                drop(place);
+                return match self.leave_queue(&operation, None, skips).await {
+                    Ok(_) => {
+                        log_unscheduled(due);
+                        ScheduledEnd::Unscheduled
+                    }
+                    Err(error) => ScheduledEnd::Unrecorded(error),
+                };
+            };
+            with_current_values(&mut assessment.job, &entry.schedules);
+            let repository = assessment.job.access().and_then(|access| access.id.clone());
+            if entry.schedules.waits_for_backups(due.kind)
+                && self.held_by_backups(repository.as_ref()).await
+            {
+                drop(place);
+                let skipped = skipped_run(due, self.clock.now(), SkipReason::HeldByBackups);
+                return match self.leave_queue(&operation, Some(&skipped), skips).await {
+                    Ok(true) => {
+                        log_skip(due, skipped.reason);
+                        ScheduledEnd::Skipped {
+                            skipped,
+                            unrecorded: None,
+                        }
+                    }
+                    // No longer queued: a person's cancel ended it first.
+                    Ok(false) => ScheduledEnd::Unscheduled,
+                    Err(error) => ScheduledEnd::Skipped {
+                        skipped,
+                        unrecorded: Some(error),
+                    },
+                };
+            }
+        }
+        ScheduledEnd::Finished(Box::new(
+            self.run_turn(assessment, operation, place, cancel).await,
+        ))
+    }
+
+    /// Takes `operation`, still queued, out of the history, keeping
+    /// `skipped` in its place, and tells live pages it left; `false` when it
+    /// was no longer queued.
+    async fn leave_queue(
+        &self,
+        operation: &Operation,
+        skipped: Option<&SkippedRun>,
+        skips: &dyn ScheduleStore,
+    ) -> Result<bool, StoreError> {
+        let left = skips.skip_queued(operation.id(), skipped).await?;
+        if left && let Some(events) = &self.events {
+            events
+                .publish(UiEvent::OperationRemoved {
+                    operation: operation.id().as_uuid().hyphenated().to_string(),
+                })
+                .await;
+        }
+        Ok(left)
     }
 
     /// [`Self::queue_scheduled`] once `due` was first `admitted`, kept as
@@ -137,11 +267,7 @@ impl RunMaintenance {
     /// Ends `due`, which the configuration no longer schedules here, with
     /// no skip, and logs it: its skips went with its planned run.
     fn unscheduled<G>(due: &DueMaintenance) -> ScheduledStart<G> {
-        log::info!(
-            "the scheduled {} of repository {} is no longer scheduled here; its wait ends",
-            due.kind.as_str(),
-            due.repository.as_str()
-        );
+        log_unscheduled(due);
         ScheduledStart::Unscheduled
     }
 
@@ -181,24 +307,43 @@ impl RunMaintenance {
         reason: SkipReason,
         skips: &dyn ScheduleStore,
     ) -> (SkippedRun, Option<StoreError>) {
-        let skipped = SkippedRun {
-            run: ScheduledRun::Maintenance {
-                repository: due.repository.clone(),
-                kind: due.kind,
-            },
-            due: due.due,
-            skipped_at: now,
-            reason,
-        };
+        let skipped = skipped_run(due, now, reason);
         let unrecorded = skips.record_skipped(&skipped).await.err();
-        log::info!(
-            "the scheduled {} of repository {} was skipped: {}; its next one is due",
-            due.kind.as_str(),
-            due.repository.as_str(),
-            reason.code()
-        );
+        log_skip(due, reason);
         (skipped, unrecorded)
     }
+}
+
+/// `due`, skipped at `now` for `reason`.
+fn skipped_run(due: &DueMaintenance, now: Timestamp, reason: SkipReason) -> SkippedRun {
+    SkippedRun {
+        run: ScheduledRun::Maintenance {
+            repository: due.repository.clone(),
+            kind: due.kind,
+        },
+        due: due.due,
+        skipped_at: now,
+        reason,
+    }
+}
+
+/// Says in the daemon's log that `due` is no longer scheduled here.
+fn log_unscheduled(due: &DueMaintenance) {
+    log::info!(
+        "the scheduled {} of repository {} is no longer scheduled here; its wait ends",
+        due.kind.as_str(),
+        due.repository.as_str()
+    );
+}
+
+/// Says in the daemon's log that `due` was skipped for `reason`.
+fn log_skip(due: &DueMaintenance, reason: SkipReason) {
+    log::info!(
+        "the scheduled {} of repository {} was skipped: {}; its next one is due",
+        due.kind.as_str(),
+        due.repository.as_str(),
+        reason.code()
+    );
 }
 
 /// `due`'s repository's entry in `config`, while it still schedules `due`
@@ -236,19 +381,27 @@ fn with_current_values(job: &mut Job, schedules: &MaintenanceSchedules) {
 /// stays here, as nothing ends it; [`cut_off`](Self::cut_off) records it.
 #[derive(Default)]
 pub struct ScheduledWaits {
-    runs: Mutex<BTreeMap<OperationId, DueMaintenance>>,
+    /// Each run, and whether it is in the history as queued.
+    runs: Mutex<BTreeMap<OperationId, (DueMaintenance, bool)>>,
 }
 
 impl ScheduledWaits {
     // Each call inserts or removes one entry whole, so a panic elsewhere
     // can't leave the map half-written.
-    fn runs(&self) -> MutexGuard<'_, BTreeMap<OperationId, DueMaintenance>> {
+    fn runs(&self) -> MutexGuard<'_, BTreeMap<OperationId, (DueMaintenance, bool)>> {
         self.runs.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Keeps `due`, the run `op`, as waiting.
     fn wait(&self, op: OperationId, due: &DueMaintenance) {
-        self.runs().insert(op, due.clone());
+        self.runs().insert(op, (due.clone(), false));
+    }
+
+    /// Marks the run `op` as in the history as queued, waiting for its turn.
+    fn queued(&self, op: OperationId) {
+        if let Some((_, queued)) = self.runs().get_mut(&op) {
+            *queued = true;
+        }
     }
 
     /// Forgets the run `op`: it started, or it ended.
@@ -258,7 +411,9 @@ impl ScheduledWaits {
 
     /// Records each run still waiting as skipped at `now`, cut off by the
     /// stop, in `skips`, and tells each with why the store couldn't keep
-    /// it, if it couldn't.
+    /// it, if it couldn't. One waiting for its turn leaves the history for
+    /// the skipped runs, as one its turn skips does; one no longer queued
+    /// there, as a person canceled it, is left as it is.
     pub async fn cut_off(
         &self,
         now: Timestamp,
@@ -266,8 +421,20 @@ impl ScheduledWaits {
     ) -> Vec<(SkippedRun, Option<StoreError>)> {
         let runs = std::mem::take(&mut *self.runs());
         let mut cut_off = Vec::with_capacity(runs.len());
-        for due in runs.values() {
-            cut_off.push(RunMaintenance::skip(due, now, SkipReason::Restart, skips).await);
+        for (op, (due, queued)) in &runs {
+            if !*queued {
+                cut_off.push(RunMaintenance::skip(due, now, SkipReason::Restart, skips).await);
+                continue;
+            }
+            let skipped = skipped_run(due, now, SkipReason::Restart);
+            match skips.skip_queued(*op, Some(&skipped)).await {
+                Ok(false) => {}
+                Ok(true) => {
+                    log_skip(due, skipped.reason);
+                    cut_off.push((skipped, None));
+                }
+                Err(error) => cut_off.push((skipped, Some(error))),
+            }
         }
         cut_off
     }

@@ -5,8 +5,9 @@ use async_trait::async_trait;
 use domain::execution::retry::RetryScheduled;
 use domain::execution::skipped::{MAX_SKIPPED_KEPT, ScheduledRun, SkippedRun};
 use domain::planning::ScheduledMaintenance;
-use domain::{PlanId, RepositoryAlias, Timestamp};
+use domain::{OperationId, PlanId, RepositoryAlias, Timestamp};
 
+use crate::fakes::InMemoryOperationStore;
 use crate::ports::{
     PendingRetry, PlannedMaintenance, PlannedRun, ReleaseCheck, ScheduleStore, StoreError,
 };
@@ -27,11 +28,22 @@ pub struct InMemoryScheduleStore {
     /// Whether its planned maintenance holds a row it can't read, as one a
     /// newer version wrote.
     unreadable_maintenance: std::sync::atomic::AtomicBool,
+    /// The operation log in the same database, whose queued scheduled runs
+    /// a skip at their turn removes.
+    operations: Option<std::sync::Arc<InMemoryOperationStore>>,
 }
 
 impl InMemoryScheduleStore {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Shares a database with `operations`, as the real stores do.
+    pub fn with_operations(operations: std::sync::Arc<InMemoryOperationStore>) -> Self {
+        Self {
+            operations: Some(operations),
+            ..Self::default()
+        }
     }
 
     /// From now on, refuses to keep a skipped run.
@@ -185,6 +197,33 @@ impl ScheduleStore for InMemoryScheduleStore {
                 kind,
             });
         Ok(())
+    }
+
+    async fn skip_queued(
+        &self,
+        queued: OperationId,
+        skipped: Option<&SkippedRun>,
+    ) -> Result<bool, StoreError> {
+        if skipped.is_some()
+            && self
+                .refusing_skips
+                .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(StoreError::Unavailable {
+                detail: "the database is locked".to_owned(),
+            });
+        }
+        // With no operation log beside it, there is no queued row to find.
+        let Some(operations) = &self.operations else {
+            return Ok(false);
+        };
+        if !operations.drop_queued(queued) {
+            return Ok(false);
+        }
+        if let Some(skipped) = skipped {
+            self.record_skipped(skipped).await?;
+        }
+        Ok(true)
     }
 
     async fn record_skipped(&self, skipped: &SkippedRun) -> Result<(), StoreError> {

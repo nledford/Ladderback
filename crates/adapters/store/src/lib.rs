@@ -1005,37 +1005,38 @@ impl ScheduleStore for SqliteStore {
     }
 
     async fn record_skipped(&self, skipped: &SkippedRun) -> Result<(), StoreError> {
-        let (plan, alias, kind) = match &skipped.run {
-            ScheduledRun::Plan(plan) => (Some(plan.as_str()), None, None),
-            ScheduledRun::Maintenance { repository, kind } => {
-                (None, Some(repository.as_str()), Some(kind.as_str()))
-            }
-        };
-        let kept = i64::try_from(MAX_SKIPPED_KEPT).unwrap_or(i64::MAX);
         let _call = self.call().await;
         // One transaction: the new row and the trim of the oldest land
         // together, so no reader sees more than the newest few.
         let mut tx = self.pool.begin().await.map_err(unavailable)?;
-        sqlx::query(sql::RECORD_SKIPPED)
-            .bind(plan)
-            .bind(alias)
-            .bind(kind)
-            .bind(skipped.due.as_millisecond())
-            .bind(skipped.skipped_at.as_millisecond())
-            .bind(skipped.reason.code())
-            .execute(&mut *tx)
-            .await
-            .map_err(unavailable)?;
-        sqlx::query(sql::TRIM_SKIPPED)
-            .bind(plan)
-            .bind(alias)
-            .bind(kind)
-            .bind(kept)
-            .execute(&mut *tx)
-            .await
-            .map_err(unavailable)?;
+        record_skipped(&mut tx, skipped).await?;
         tx.commit().await.map_err(unavailable)?;
         Ok(())
+    }
+
+    async fn skip_queued(
+        &self,
+        queued: OperationId,
+        skipped: Option<&SkippedRun>,
+    ) -> Result<bool, StoreError> {
+        let _call = self.call().await;
+        // One transaction: the queued row goes and its skip comes together,
+        // and a row no longer queued keeps no skip.
+        let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        let dropped = sqlx::query(sql::DROP_QUEUED)
+            .bind(queued.as_uuid().to_string())
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?
+            .rows_affected();
+        if dropped == 0 {
+            return Ok(false);
+        }
+        if let Some(skipped) = skipped {
+            record_skipped(&mut tx, skipped).await?;
+        }
+        tx.commit().await.map_err(unavailable)?;
+        Ok(true)
     }
 
     async fn skipped_runs(&self, run: &ScheduledRun) -> Result<Vec<SkippedRun>, StoreError> {
@@ -1060,4 +1061,38 @@ impl ScheduleStore for SqliteStore {
             .map(|found| row::skipped_run(run, found))
             .collect()
     }
+}
+
+/// Keeps `skipped` in `tx`, dropping the oldest skipped runs of what it
+/// skipped beyond [`MAX_SKIPPED_KEPT`].
+async fn record_skipped(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    skipped: &SkippedRun,
+) -> Result<(), StoreError> {
+    let (plan, alias, kind) = match &skipped.run {
+        ScheduledRun::Plan(plan) => (Some(plan.as_str()), None, None),
+        ScheduledRun::Maintenance { repository, kind } => {
+            (None, Some(repository.as_str()), Some(kind.as_str()))
+        }
+    };
+    let kept = i64::try_from(MAX_SKIPPED_KEPT).unwrap_or(i64::MAX);
+    sqlx::query(sql::RECORD_SKIPPED)
+        .bind(plan)
+        .bind(alias)
+        .bind(kind)
+        .bind(skipped.due.as_millisecond())
+        .bind(skipped.skipped_at.as_millisecond())
+        .bind(skipped.reason.code())
+        .execute(&mut **tx)
+        .await
+        .map_err(unavailable)?;
+    sqlx::query(sql::TRIM_SKIPPED)
+        .bind(plan)
+        .bind(alias)
+        .bind(kind)
+        .bind(kept)
+        .execute(&mut **tx)
+        .await
+        .map_err(unavailable)?;
+    Ok(())
 }

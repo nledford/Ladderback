@@ -9,7 +9,7 @@ use std::sync::Arc;
 use api::{ErrorCode, MsgArg};
 use app::maintenance::{
     Adoption, AdoptionSource, DueMaintenance, MaintenanceError, MaintenanceKind,
-    MaintenancePreview, Queued, RepositoryGroups, RunMaintenance, ScheduledStart,
+    MaintenancePreview, Queued, RepositoryGroups, RunMaintenance, ScheduledEnd, ScheduledStart,
 };
 use app::ports::{ConfigStore, EngineError, StoreError};
 use app::secrets::ResolveError;
@@ -253,24 +253,42 @@ pub(super) fn start_scheduled(runner: &PlanRunner, due: DueMaintenance) {
             }
             Err(error) => Err(error),
         };
-        let run = match queued {
-            Ok(Queued::Turn(turn)) => match use_case.start_turn(turn).await {
-                Ok(prepared) => Run::Now(Box::new(prepared)),
-                Err(error) => return log_refused(config.as_ref(), alias, kind, error).await,
-            },
-            Ok(Queued::Waiting(waiting)) => Run::Waiting(Box::new(waiting)),
+        let queued = match queued {
+            Ok(queued) => queued,
             Err(error) => return log_refused(config.as_ref(), alias, kind, error).await,
         };
         let cancel = registry.register(operation);
         let cancel = async move {
             let _ = cancel.await;
         };
-        let finished = match run {
-            Run::Now(prepared) => use_case.execute(*prepared, cancel).await,
-            Run::Waiting(waiting) => use_case.run_waiting(*waiting, cancel).await,
-        };
+        let ended = use_case
+            .run_scheduled(operation, queued, &due, schedules.as_ref(), cancel)
+            .await;
         registry.finish(&operation);
-        super::plan_runner::log_ended(&finished);
+        match ended {
+            ScheduledEnd::Finished(finished) => super::plan_runner::log_ended(&finished),
+            ScheduledEnd::Refused(error) => log_refused(config.as_ref(), alias, kind, error).await,
+            // The use case logged the skip, or why the run ended.
+            ScheduledEnd::Skipped {
+                unrecorded: None, ..
+            }
+            | ScheduledEnd::Unscheduled => {}
+            ScheduledEnd::Skipped {
+                unrecorded: Some(error),
+                ..
+            } => log::warn!(
+                "the scheduled {} of repository {} was skipped at its turn, but its queued \
+                 operation couldn't be moved to the skipped runs: {error}",
+                kind.as_str(),
+                alias.as_str()
+            ),
+            ScheduledEnd::Unrecorded(error) => log::warn!(
+                "the scheduled {} of repository {} is no longer scheduled here, but its queued \
+                 operation couldn't be taken out of the history: {error}",
+                kind.as_str(),
+                alias.as_str()
+            ),
+        }
     }));
 }
 

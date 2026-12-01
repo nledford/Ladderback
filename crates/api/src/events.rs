@@ -82,6 +82,12 @@ pub enum UiEvent {
         operation: String,
         finished_at: String,
     },
+    /// The queued operation `operation`, which never started, left the
+    /// history: a scheduled maintenance run whose turn found it held by
+    /// backups, and moved it to the skipped runs, or no longer scheduled
+    /// here (decision 184, point 5). A page that shows it reads the history
+    /// again on hearing it.
+    OperationRemoved { operation: String },
     /// A plan's backup failed, and the agent retries it (`backup.retrying`,
     /// §5, §11): `operation` is the run that failed, `attempt` which of the
     /// plan's `attempts` retries this is, and `at` when it runs. Told once,
