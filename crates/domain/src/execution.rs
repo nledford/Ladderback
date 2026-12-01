@@ -916,6 +916,14 @@ impl Operation {
         self.warning_count
     }
 
+    /// How many warnings of each kind it recorded, kept or not, each kind
+    /// once, in the order the first of each came: the counts a paired
+    /// machine tells its hub (decision 187). A secret file named again
+    /// counts once, as [`Self::warning_count`] does.
+    pub fn warning_counts(&self) -> &[(WarningKind, u64)] {
+        todo!()
+    }
+
     /// Time from start to finish; `None` until the operation has both started and finished.
     pub fn duration(&self) -> Option<SignedDuration> {
         Some(self.finished_at?.duration_since(self.started_at?))

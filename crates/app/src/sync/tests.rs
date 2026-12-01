@@ -181,6 +181,72 @@ async fn an_ends_report_counts_the_operations_warnings() {
     assert_eq!(entry.report.warnings.more(), 0);
 }
 
+/// A backup's warnings reach its end's report as the operation keeps them,
+/// whether or not a page was told of them: a secret file others can read,
+/// handed with the queued run and met twice more by its job, is one warning
+/// (#386, decision 187).
+#[tokio::test]
+async fn an_ends_report_counts_the_warnings_the_operation_kept() {
+    use domain::execution::{Trigger, Warning, WarningKind};
+    use futures::{FutureExt, StreamExt};
+
+    use crate::execution::RunOperation;
+    use crate::fakes::{FakeClock, InMemoryEventBus, InMemoryOperationStore, SimulatedEngine};
+    use crate::ports::{EventBus, FakeEnd, FakeJob, Job};
+
+    let readable = Warning {
+        kind: WarningKind::SecretFileReadable,
+        item: Some("/home/demo/nas-password".to_owned()),
+        during: "secret".to_owned(),
+        detail: "0644".to_owned(),
+    };
+    let clock = Arc::new(FakeClock::new(
+        domain::Timestamp::from_second(1_800_000_000).unwrap(),
+    ));
+    let bus = Arc::new(InMemoryEventBus::new());
+    let mut heard = bus.subscribe().await;
+    let use_case = RunOperation::new(
+        Arc::new(SimulatedEngine::new(clock.clone())),
+        clock,
+        Arc::new(InMemoryOperationStore::new()),
+    )
+    .with_events(bus);
+    let job = Job::Fake(FakeJob {
+        steps: 0,
+        step_delay: std::time::Duration::ZERO,
+        warnings: vec![readable.clone(), readable.clone()],
+        end: FakeEnd::Succeed,
+        deadline_budget: None,
+    });
+    let queued = use_case
+        .queue(op(), Trigger::Manual, job)
+        .await
+        .with_warnings(vec![readable]);
+    use_case
+        .run_queued(queued, std::future::pending::<()>())
+        .await;
+    let outbox = Arc::new(InMemoryOutbox::new(OutboxEpoch::from_uuid(
+        Uuid::from_u128(8),
+    )));
+    let record = RecordReports::new(outbox.clone());
+    while let Some(Some(event)) = heard.next().now_or_never() {
+        record.record(&event).await.unwrap();
+    }
+    let held = outbox.unacknowledged(None, 10).await.unwrap();
+    let Some(end) = held.last() else {
+        panic!("no report was kept")
+    };
+    let counts: Vec<(&str, u64)> = end
+        .report
+        .warnings
+        .counts()
+        .iter()
+        .map(|count| (count.code.as_str(), count.count.get()))
+        .collect();
+    assert_eq!(end.report.happening, Happening::Succeeded);
+    assert_eq!(counts, [("secret-file-readable", 1)]);
+}
+
 #[test]
 fn progress_warnings_and_unreadable_events_are_no_reports() {
     let progress = UiEvent::OperationProgress {

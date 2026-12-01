@@ -149,6 +149,41 @@ fn an_operation_names_a_readable_secret_file_once() {
         ]
     );
     assert_eq!(op.warning_count(), 3);
+    assert_eq!(
+        op.warning_counts(),
+        [
+            (WarningKind::SecretFileReadable, 2),
+            (WarningKind::SourceUnreadable, 1),
+        ],
+        "each code counts the warnings the operation kept, not its reads"
+    );
+}
+
+/// Each code counts every warning of it, past the ones the log keeps too,
+/// so a hub is told how many there were (decision 187).
+#[test]
+fn an_operation_counts_each_code_past_the_warnings_it_keeps() {
+    let mut op = running();
+    let hook = Warning {
+        kind: WarningKind::Hook,
+        item: None,
+        during: "after".to_owned(),
+        detail: String::new(),
+    };
+    for _ in 0..MAX_STORED_WARNINGS {
+        op.record_warning(unreadable("/home/demo/a")).unwrap();
+    }
+    op.record_warning(hook.clone()).unwrap();
+    op.record_warning(unreadable("/home/demo/b")).unwrap();
+    op.record_warning(hook).unwrap();
+    assert_eq!(
+        op.warning_counts(),
+        [
+            (WarningKind::SourceUnreadable, 10_001),
+            (WarningKind::Hook, 2),
+        ]
+    );
+    assert!(queued().warning_counts().is_empty());
 }
 
 /// An operation names a secret file others can change once too, however
