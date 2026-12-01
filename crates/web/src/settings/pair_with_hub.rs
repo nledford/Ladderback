@@ -241,14 +241,16 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
             </h2>
             <p>{t(msg::UI_PAIR_WITH_HUB_INTRO)}</p>
             {move || problem.get().map(|sentence| refusal_alert(&problem_localizer, sentence))}
-            {move || {
-                paired
-                    .get()
-                    .map(|done| {
-                        let localizer = Arc::clone(&paired_localizer);
-                        let name = text(&localizer, msg::UI_PAIR_WITH_HUB_MACHINE_FINGERPRINT);
-                        view! {
-                            <div id=PAIRED_ID role="status">
+            // In the page from the start, so what it then says is
+            // announced (WCAG 4.1.3).
+            <div id=PAIRED_ID role="status">
+                {move || {
+                    paired
+                        .get()
+                        .map(|done| {
+                            let localizer = Arc::clone(&paired_localizer);
+                            let name = text(&localizer, msg::UI_PAIR_WITH_HUB_MACHINE_FINGERPRINT);
+                            view! {
                                 <p>{text(&localizer, paired_said(&done))}</p>
                                 <dl>
                                     <dt>{name.clone()}</dt>
@@ -258,10 +260,10 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                                     <dt>{text(&localizer, msg::UI_PAIRING_ADDRESS)}</dt>
                                     <dd>{done.hub.address}</dd>
                                 </dl>
-                            </div>
-                        }
-                    })
-            }}
+                            }
+                        })
+                }}
+            </div>
             {if secure {
                 view! {
                     <TextField
