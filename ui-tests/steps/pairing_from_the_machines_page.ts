@@ -141,6 +141,22 @@ Then("the region {string} holds a status that says nothing yet", async function 
   await expect(status).toHaveText("");
 });
 
+// A person approves the machine on the hub's own page, which the machine
+// hears of at its next connection to the hub.
+When("the hub approves the machine", async function (this: BrowserWorld) {
+  const hub = lastHub(this);
+  const listed = await ask(hub.base, "/api/v1/hub/machines");
+  assert.equal(listed.status, 200, `the hub listed no machines: ${listed.text}`);
+  const { machines } = JSON.parse(listed.text) as { machines: { "machine-id": string; key: string }[] };
+  const [machine] = machines;
+  assert.ok(machine, "the hub lists no machine");
+  const approved = await ask(hub.base, `/api/v1/hub/machines/${machine["machine-id"]}/approval`, {
+    key: machine.key,
+    confirmation: hub.fingerprint,
+  });
+  assert.equal(approved.status, 200, `the hub approved nothing: ${approved.text}`);
+});
+
 // A paste lands as one insertion, as the browser's own paste does.
 When("I paste the hub's pairing token", async function (this: BrowserWorld) {
   await this.page.keyboard.insertText(lastHub(this).token);

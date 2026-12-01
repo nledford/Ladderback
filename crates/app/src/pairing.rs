@@ -7,6 +7,7 @@ mod agent;
 mod channel;
 mod client;
 mod connection;
+mod heard;
 mod hub;
 mod machine;
 mod page;
@@ -20,6 +21,7 @@ pub use agent::{
 pub use channel::{AgentChannel, ChannelError};
 pub use client::{PairFailure, PairWithHub};
 pub use connection::{ConnectFailure, ConnectToHub, Connected};
+pub use heard::HeardFromHub;
 pub use hub::{
     AgentsListed, ApprovalAsk, CloseConnection, CommandAsk, CommandAskRefused, CommandQueue,
     HelloAnswer, HubHandshake, HubKeys, HubPairing, HubPairingError, HubStart,

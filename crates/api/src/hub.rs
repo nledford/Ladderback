@@ -26,6 +26,12 @@ pub const PAIRING_PATH: &str = "/api/v1/pairing";
 /// token goes in the body, never the address (I4).
 pub const PAIRING_TOKEN_PATH: &str = "/api/v1/pairing/token";
 
+/// Where the machine's own page reads how its pairing stands: `GET`,
+/// answered with a [`MachinePairingDto`], and 404 by a daemon that can't
+/// pair from its page, as one serving as a hub (§16, decision 193). Only a
+/// session reaches it, never an API token.
+pub const MACHINE_PAIRING_PATH: &str = "/api/v1/pairing/machine";
+
 /// The certificate a pairing token's address shows: the hub's own, which
 /// the token pins, or one a certificate authority signed, as a proxy's in
 /// front of the hub is (decision 120, "Binding to the TLS session").
@@ -158,6 +164,31 @@ pub struct MachinePairedDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_as: Option<String>,
     pub hub: PairedHubDto,
+}
+
+/// How this machine's pairing stands, as its page shows it: the hub it
+/// pins, none when it hasn't paired; and what that hub last said of it,
+/// since the daemon started, none before the hub has said anything.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct MachinePairingDto {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub: Option<PairedHubDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heard: Option<MachineHeardDto>,
+}
+
+/// What the pinned hub last said of this machine: whether it holds it
+/// approved or waiting for a person's approval, this machine's key
+/// fingerprint in full, and the hostname the hub holds it under when that
+/// isn't this machine's own, as the pairing learned it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct MachineHeardDto {
+    pub approved: bool,
+    pub fingerprint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_as: Option<String>,
 }
 
 /// A pairing token made, shown once: its text, its token ID, the hub key's

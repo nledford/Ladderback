@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use api::{PairedHubDto, PairingDto, TokenCertificateDto};
+use api::{MachinePairingDto, PairedHubDto, PairingDto, TokenCertificateDto};
 use domain::fleet::{Fingerprint, HubAddress, HubPin, PublicKey, TokenTls};
 
 use super::*;
@@ -121,4 +121,102 @@ fn the_page_pairs_only_where_its_pairing_was_given() {
     ));
     let state = PairingState::new(identity).with_page(Arc::clone(&page));
     assert!(state.page().is_some_and(|held| Arc::ptr_eq(held, &page)));
+}
+
+/// The page that pairs this machine, on `identity`, telling `heard`.
+fn page_on(identity: Arc<InMemoryIdentity>, heard: Arc<crate::pairing::HeardFromHub>) -> Arc<PairFromPage> {
+    let agent = AgentPairing::new(
+        identity,
+        Arc::new(FakeSigning),
+        Arc::new(SeededRandom::new(1)),
+        Arc::new(InMemoryLeaseCache::default()),
+        Arc::new(FakeClock::new(
+            domain::Timestamp::from_second(1_800_000_000).expect("a moment"),
+        )),
+    );
+    Arc::new(
+        PairFromPage::new(
+            PairWithHub::new(agent, Arc::new(LoopbackHubConnector::unanswered())),
+            PairingAs {
+                agent_id: Box::new(|| Err("none".to_owned())),
+                hostname: Box::new(|| "laptop".to_owned()),
+                zone: None,
+            },
+            Arc::new(|| {}),
+        )
+        .hearing(heard),
+    )
+}
+
+fn heard_from(hub_key: PublicKey, approved: bool) -> crate::pairing::PairedHub {
+    crate::pairing::PairedHub {
+        pin: HubPin::new(
+            hub_key,
+            TokenTls::Ca,
+            key(9),
+            HubAddress::parse("https://hub.example:9898").expect("an address"),
+        ),
+        agent_key: key(4),
+        held_as: Some(domain::fleet::Hostname::parse("old-laptop").expect("a hostname")),
+        approved,
+    }
+}
+
+/// A daemon whose page can't pair, as a hub's, says nothing of a pairing
+/// from its page.
+#[tokio::test]
+async fn a_daemon_that_cant_pair_from_its_page_shows_no_machines_pairing() {
+    let state = state_of(Some(pin(TokenTls::Ca))).await;
+    assert_eq!(state.machine().await.expect("an answer"), None);
+}
+
+/// The page shows the hub this machine pins and what that hub last said
+/// of it; nothing before it paired.
+#[tokio::test]
+async fn the_page_shows_the_pinned_hub_and_what_it_said_of_the_machine() {
+    let identity = Arc::new(InMemoryIdentity::default());
+    let heard = Arc::new(crate::pairing::HeardFromHub::default());
+    let state = PairingState::new(identity.clone()).with_page(page_on(identity.clone(), heard.clone()));
+    assert_eq!(
+        state.machine().await.expect("an answer"),
+        Some(MachinePairingDto {
+            hub: None,
+            heard: None,
+        })
+    );
+    identity.write_pin(&pin(TokenTls::Ca)).await.expect("the pin is kept");
+    let pinned = PairedHubDto {
+        address: "https://hub.example:9898".to_owned(),
+        fingerprint: Fingerprint::of_key(&key(7)).to_string(),
+        certificate: Some(TokenCertificateDto::Ca),
+    };
+    assert_eq!(
+        state.machine().await.expect("an answer"),
+        Some(MachinePairingDto {
+            hub: Some(pinned.clone()),
+            heard: None,
+        }),
+        "pinned, and nothing heard since the daemon started"
+    );
+    heard.paired(&heard_from(key(7), true));
+    assert_eq!(
+        state.machine().await.expect("an answer"),
+        Some(MachinePairingDto {
+            hub: Some(pinned.clone()),
+            heard: Some(api::MachineHeardDto {
+                approved: true,
+                fingerprint: Fingerprint::of_key(&key(4)).to_string(),
+                held_as: Some("old-laptop".to_owned()),
+            }),
+        })
+    );
+    heard.paired(&heard_from(key(3), true));
+    assert_eq!(
+        state.machine().await.expect("an answer"),
+        Some(MachinePairingDto {
+            hub: Some(pinned),
+            heard: None,
+        }),
+        "what a hub the machine doesn't pin said isn't shown"
+    );
 }

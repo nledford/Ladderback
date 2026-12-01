@@ -87,3 +87,13 @@ Feature: Pairing a machine from its own page
     Then the button "Read the token" can be pressed again
     And the dialog "Pair with this hub?" stays closed
     And the hub lists no machine
+
+  Scenario: A paired machine's tab says how its pairing stands, and says so again once the hub approves it
+    Given a daemon with sign-in off
+    And a hub on another port that made a pairing token for its own address
+    And the daemon is paired with that hub
+    When I open the address "/settings#pair-with-a-hub"
+    Then the page says "Waiting for approval" with the key fingerprint the hub lists for the machine
+    When the hub approves the machine
+    Then the page says "Paired and approved" with the key fingerprint the hub lists for the machine
+    And the page has no accessibility violations

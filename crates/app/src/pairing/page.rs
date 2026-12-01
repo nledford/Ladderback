@@ -21,6 +21,7 @@ use domain::fleet::{Fingerprint, MachineZone, PairingToken, needs_sign_in};
 
 use super::agent::PairedHub;
 use super::client::PairWithHub;
+use super::heard::HeardFromHub;
 use super::machine::{NotAHostname, Unpaired, hostname_or_own};
 use super::state::hub_shown;
 use crate::access::{Access, StepUpRefused, confirm_step_up};
@@ -88,6 +89,8 @@ pub struct PairFromPage {
     /// both pass the pin check, and the second hub would get the token and
     /// hold a machine that pins another.
     one_at_a_time: futures::lock::Mutex<()>,
+    /// Told what the hub said of the machine at each pairing.
+    heard: Arc<HeardFromHub>,
 }
 
 impl PairFromPage {
@@ -100,6 +103,7 @@ impl PairFromPage {
             access: None,
             paired,
             one_at_a_time: futures::lock::Mutex::new(()),
+            heard: Arc::default(),
         }
     }
 
@@ -110,6 +114,18 @@ impl PairFromPage {
             access: Some(access),
             ..self
         }
+    }
+
+    /// The same, telling `heard` what the hub said of the machine at each
+    /// pairing, which the machine's reports tell too.
+    #[must_use]
+    pub fn hearing(self, heard: Arc<HeardFromHub>) -> Self {
+        Self { heard, ..self }
+    }
+
+    /// What the machine's hub last said of it.
+    pub(super) fn heard(&self) -> &HeardFromHub {
+        &self.heard
     }
 
     /// What the page shows of `token` before anything is sent: the hub it

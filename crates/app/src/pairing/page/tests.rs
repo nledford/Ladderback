@@ -405,3 +405,29 @@ async fn an_asks_debug_shows_neither_its_token_nor_its_confirmation() {
     );
     assert!(!shown.contains(&text));
 }
+
+/// A pairing tells what the hub said of the machine, so its page shows it
+/// after a reload; a refused one tells nothing.
+#[tokio::test]
+async fn a_pairing_tells_what_the_hub_said_of_the_machine() {
+    let world = world();
+    let heard = Arc::new(crate::pairing::HeardFromHub::default());
+    let page = world.page().hearing(heard.clone());
+    let token = world.token().await;
+    let hub_key = *token.hub_key();
+    page.pair(on_loopback(token, "AAAA-BBBB-CCCC-DDDD-EEEE"))
+        .await
+        .unwrap_err();
+    assert_eq!(heard.of(&hub_key), None);
+    let token = world.token().await;
+    let fingerprint = fingerprint_of(&token);
+    let paired = page.pair(on_loopback(token, &fingerprint)).await.unwrap();
+    assert_eq!(
+        heard.of(&hub_key),
+        Some(api::MachineHeardDto {
+            approved: false,
+            fingerprint: Fingerprint::of_key(&paired.agent_key).to_string(),
+            held_as: None,
+        })
+    );
+}

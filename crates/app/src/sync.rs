@@ -173,6 +173,9 @@ pub struct SyncWithHub {
     /// Where the machine stands, which each session tells what the hub made
     /// of it, when the sync is given it.
     standing: Option<Arc<MachineStanding>>,
+    /// Told what the hub says of the machine at each connection, for its
+    /// page.
+    heard: Option<Arc<crate::pairing::HeardFromHub>>,
     connect: ConnectToHub,
     outbox: Arc<dyn Outbox>,
     clock: Arc<dyn Clock>,
@@ -235,6 +238,7 @@ impl SyncWithHub {
     ) -> Self {
         Self {
             standing: None,
+            heard: None,
             connect,
             outbox,
             clock,
@@ -457,6 +461,15 @@ impl SyncWithHub {
     pub fn with_standing(mut self, standing: Arc<MachineStanding>) -> Self {
         self.standing = Some(standing);
         self
+    }
+
+    /// This sync telling `heard` what its hub says of the machine at each
+    /// connection, so the machine's page shows a person's approval once the
+    /// machine hears of it.
+    #[must_use]
+    pub fn with_heard(self, heard: Arc<crate::pairing::HeardFromHub>) -> Self {
+        let _ = (self, heard);
+        todo!()
     }
 
     /// One session: lists the repositories whose listing is due, if the

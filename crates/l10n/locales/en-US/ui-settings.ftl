@@ -977,8 +977,20 @@ ui-pair-with-hub-step-up-failed = That isn't the admin password, so nothing was 
 # Said once this machine paired and the hub holds it waiting.
 ui-pair-with-hub-waiting = Waiting for approval. This { -machine } is paired, and the { -hub } holds it until someone approves it on the { -hub }'s Settings, in its Machines tab. Check there that this { -machine }'s key fingerprint is the one below.
 
-# Said once this machine paired with a hub that approved it already.
-ui-pair-with-hub-approved = Paired and approved. The { -hub } approved this { -machine } already.
+# Said once the hub this machine paired with has approved it.
+ui-pair-with-hub-approved = Paired and approved. The { -hub } has approved this { -machine }, so it reports to the { -hub }.
+
+# Said while the hub holds this machine waiting under another hostname
+# than its own: the one the machine first paired under, which the hub keeps.
+ui-pair-with-hub-waiting-held = Waiting for approval. This { -machine } is paired, and the { -hub } holds it under the hostname { $held }, the one it first paired under, until someone approves it on the { -hub }'s Settings, in its Machines tab. Check there that this { -machine }'s key fingerprint is the one below.
+
+# Said once the hub approved this machine, which it holds under another
+# hostname than its own: the one the machine first paired under.
+ui-pair-with-hub-approved-held = Paired and approved. The { -hub } has approved this { -machine }, which it holds under the hostname { $held }, the one it first paired under, so it reports to the { -hub }.
+
+# Said of a machine that holds its hub's pin, whose hub hasn't said
+# anything of it since the daemon started.
+ui-pair-with-hub-unheard = Paired. Whether the { -hub } has approved this { -machine } is said here once the { -machine } next reaches the { -hub }.
 
 # The name of this machine's key fingerprint, as the section lists it.
 ui-pair-with-hub-machine-fingerprint = This { -machine }'s key fingerprint

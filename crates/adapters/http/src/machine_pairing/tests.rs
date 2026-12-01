@@ -675,3 +675,60 @@ async fn an_admin_password_that_cant_be_checked_answers_503() {
     assert!(!body.to_string().contains("/data"), "{body}");
     assert!(daemon.sent_nothing());
 }
+
+fn standing(peer: IpAddr, headers: &[(&str, String)]) -> Request {
+    build(Method::GET, api::MACHINE_PAIRING_PATH, peer, headers, "")
+}
+
+/// The machine's page reads how its pairing stands: nothing before it
+/// paired; then the hub it pins and what that hub said of it, so a reload
+/// shows the pairing (#1665).
+#[tokio::test]
+async fn the_page_reads_how_the_machines_pairing_stands() {
+    let daemon = Daemon::machine(false);
+    let before = daemon.send(standing(LOOPBACK, &[])).await;
+    assert_eq!(before.status(), StatusCode::OK);
+    assert_eq!(json(before).await, serde_json::json!({}));
+    let token = daemon.token().await;
+    let paired = daemon
+        .send(pair_with(LOOPBACK, &[], &token, &fingerprint_of(&token)))
+        .await;
+    assert_eq!(paired.status(), StatusCode::CREATED);
+    let after = daemon.send(standing(LOOPBACK, &[])).await;
+    assert_eq!(after.status(), StatusCode::OK);
+    let agents = daemon.registry.agents().await.unwrap();
+    assert_eq!(
+        json(after).await,
+        serde_json::json!({
+            "hub": {
+                "address": HUB_ADDRESS,
+                "fingerprint": fingerprint_of(&token),
+                "certificate": "ca",
+            },
+            "heard": {
+                "approved": false,
+                "fingerprint": Fingerprint::of_key(&agents[0].key).to_string(),
+            },
+        })
+    );
+}
+
+/// A daemon whose page can't pair answers the read as an unknown path; and
+/// with sign-in on, only a session reads it.
+#[tokio::test]
+async fn the_machines_pairing_is_read_only_where_and_by_whom_the_page_pairs() {
+    assert_eq!(
+        refusal(Daemon::cant_pair().send(standing(LOOPBACK, &[])).await).await,
+        (StatusCode::NOT_FOUND, "route-unknown".to_owned())
+    );
+    let daemon = Daemon::machine(true);
+    assert_eq!(
+        daemon.send(standing(LOOPBACK, &[])).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let session = daemon.signed_in().await;
+    assert_eq!(
+        daemon.send(standing(LOOPBACK, &session)).await.status(),
+        StatusCode::OK
+    );
+}

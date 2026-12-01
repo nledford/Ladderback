@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use api::{PairedHubDto, PairingDto, TokenCertificateDto};
+use api::{MachinePairingDto, PairedHubDto, PairingDto, TokenCertificateDto};
 use domain::fleet::{Fingerprint, HubAddress, HubScheme, PublicKey, TokenTls};
 
 use super::page::PairFromPage;
@@ -42,6 +42,14 @@ impl PairingState {
     /// a daemon serving as a hub.
     pub fn page(&self) -> Option<&Arc<PairFromPage>> {
         self.page.as_ref()
+    }
+
+    /// How the machine's pairing stands, as its own page shows it: the hub
+    /// it pins and what that hub last said of it. None where the page can't
+    /// pair, as on a daemon serving as a hub.
+    pub async fn machine(&self) -> Result<Option<MachinePairingDto>, IdentityError> {
+        let _ = &self.identity;
+        todo!()
     }
 
     /// Paired, and with which hub, when the machine holds a pin; not paired
