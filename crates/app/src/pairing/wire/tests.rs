@@ -1121,6 +1121,12 @@ fn a_report_always_fits_its_frame() {
         "{}",
         cut.len()
     );
+    // The cut is the longest that fits: one more character doesn't.
+    let mut longer = fit.clone();
+    if let Happening::Failed { words, .. } = &mut longer.happening {
+        words.detail = domain::fleet::FailureDetail::cut(detail.get(..=cut.len()).unwrap());
+    }
+    assert!(frame(&longer) > MAX_FRAME_BYTES, "{}", frame(&longer));
     assert_eq!(fit.warnings, report.warnings);
     // Arguments too long for any frame leave the code alone, every warning
     // counted with the rest.
