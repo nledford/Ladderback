@@ -14,6 +14,7 @@ Feature: Pairing a machine from its own page
     Given a daemon with sign-in off
     And a hub on another port that made a pairing token for its own address
     When I open the address "/settings#pair-with-a-hub"
+    Then the region "Pair with a hub" holds a status that says nothing yet
     And I skip to the content
     And I press Tab until focus is on the textbox "Pairing token"
     And I paste the hub's pairing token

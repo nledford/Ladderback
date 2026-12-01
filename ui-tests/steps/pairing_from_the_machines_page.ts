@@ -133,6 +133,14 @@ When("the daemon answers the read it held", async function (this: BrowserWorld) 
   held.answer();
 });
 
+// A status region is announced only when it is in the page before its words
+// change (WCAG 4.1.3), so the tab holds it, empty, from the start.
+Then("the region {string} holds a status that says nothing yet", async function (this: BrowserWorld, name: string) {
+  const status = this.page.getByRole("region", { name: namePattern(name) }).getByRole("status");
+  await expect(status).toHaveCount(1);
+  await expect(status).toHaveText("");
+});
+
 // A paste lands as one insertion, as the browser's own paste does.
 When("I paste the hub's pairing token", async function (this: BrowserWorld) {
   await this.page.keyboard.insertText(lastHub(this).token);
