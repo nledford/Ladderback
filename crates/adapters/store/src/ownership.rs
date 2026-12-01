@@ -12,7 +12,7 @@ use app::ports::{ClaimDecision, OwnershipRegistry, StoreError};
 use async_trait::async_trait;
 use domain::maintenance::{
     HubRecovery, Lease, LeaseEpoch, ProvenFloor, ReleaseRefused, RepositoryOwnership,
-    RepositoryReports, StartWindow, report_counts,
+    RepositoryReports, StartWindow, held_epoch, report_counts,
 };
 use domain::{AgentId, RepositoryId, Timestamp, Uuid};
 use sqlx::sqlite::SqliteRow;
@@ -106,11 +106,12 @@ impl OwnershipRegistry for SqliteStore {
             } else {
                 let before = owner(&mut tx, &entry.repository).await?;
                 let mut after = before.clone();
-                let outcome = after.claim_after_start(
+                let outcome = after.claim_proving(
                     window,
                     agent,
                     entry.request,
                     entry.shared(others_report),
+                    held_epoch(proven, &entry.repository),
                     now,
                 );
                 if after != before {

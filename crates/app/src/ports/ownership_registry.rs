@@ -22,7 +22,8 @@ pub struct ClaimDecision {
 pub trait OwnershipRegistry: Send + Sync {
     /// Takes `reports` as every repository `agent` uses, in place of its
     /// last report, and decides each with
-    /// [`RepositoryOwnership::claim_after_start`] in `window` at `now`,
+    /// [`RepositoryOwnership::claim_proving`] in `window` at `now`, with the
+    /// epoch `proven` shows it still holds there (`held_epoch`),
     /// shared when another agent's report of it still counts
     /// (`domain::maintenance::report_counts`) or the report says so,
     /// keeping what it decided. Each repository is decided and kept in one

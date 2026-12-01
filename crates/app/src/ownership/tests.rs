@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use domain::fleet::{AgentRecord, AgentStatus, Hostname, PublicKey};
-use domain::maintenance::{ClaimRefused, RepositoryOwnership, RepositoryReport};
+use domain::maintenance::{ClaimRefused, Lease, RepositoryOwnership, RepositoryReport};
 use domain::planning::Maintenance;
 use domain::{Timestamp, Uuid};
 
@@ -11,12 +11,10 @@ use crate::fakes::{
     FakeClock, InMemoryAgentRegistry, InMemoryDriveFlush, InMemoryOwnershipRegistry,
 };
 
-/// The in-memory registry, whose next report, or next read of the
-/// recovery state, fails once told to.
+/// The in-memory registry, whose next report fails once told to.
 struct FailingReport {
     registry: InMemoryOwnershipRegistry,
     fail: AtomicBool,
-    fail_recovery: AtomicBool,
 }
 
 #[async_trait]
@@ -40,11 +38,6 @@ impl OwnershipRegistry for FailingReport {
     }
 
     async fn recovery(&self) -> Result<domain::maintenance::HubRecovery, StoreError> {
-        if self.fail_recovery.swap(false, Ordering::SeqCst) {
-            return Err(StoreError::Unavailable {
-                detail: "the database is locked".to_owned(),
-            });
-        }
         self.registry.recovery().await
     }
 
@@ -125,7 +118,6 @@ async fn a_report_that_wasnt_stored_doesnt_end_the_start_window() {
     let registry = Arc::new(FailingReport {
         registry,
         fail: AtomicBool::new(true),
-        fail_recovery: AtomicBool::new(false),
     });
     let hub = RepositoryOwners::new(
         agents,
@@ -159,11 +151,22 @@ fn clock() -> Arc<FakeClock> {
     ))
 }
 
-/// How many leases the hub gives to be signed.
-fn given(granting: Granting) -> usize {
+/// The leases the hub gives to be signed.
+fn given(granting: Granting) -> Vec<(RepositoryId, Lease)> {
     match granting {
-        Granting::Leases { leases, .. } => leases.len(),
-        Granting::Withheld | Granting::NotApproved => 0,
+        Granting::Leases { leases, .. } => leases,
+        Granting::Withheld | Granting::NotApproved => Vec::new(),
+    }
+}
+
+/// `holder`'s floor on `repository` at `lease`, checked and still held.
+fn proof(holder: AgentId, repository: &RepositoryId, lease: Lease) -> ProvenFloor {
+    ProvenFloor {
+        repository: repository.clone(),
+        holder,
+        epoch: lease.epoch,
+        expires_at: lease.expires_at,
+        held: true,
     }
 }
 
@@ -218,7 +221,8 @@ async fn the_start_window_waits_for_every_machine_approved_before_the_start_and_
 /// A new grant is on the drive's permanent storage before the hub gives
 /// it to be signed and sent, so a power cut can't take back a grant a
 /// machine holds; a renewal isn't flushed, and a grant whose flush fails
-/// isn't given (§16, decision 178).
+/// isn't given, then or later: its machine can't prove it holds it, so it
+/// is never renewed (§16, decisions 178 and 194).
 #[tokio::test]
 async fn a_new_grant_is_flushed_before_it_is_given_to_be_signed_and_a_renewal_isnt() {
     let clock = clock();
@@ -243,115 +247,35 @@ async fn a_new_grant_is_flushed_before_it_is_given_to_be_signed_and_a_renewal_is
         "a grant whose flush failed isn't given to be signed"
     );
     drive.recover();
-    let renewed = hub
-        .grant(laptop, &reports(Maintenance::Local), &[])
-        .await
-        .unwrap();
-    assert_eq!(given(renewed), 1);
     assert_eq!(
-        drive.flushed(),
-        1,
-        "a grant whose flush failed is flushed before it goes out as a renewal"
+        given(
+            hub.grant(laptop, &reports(Maintenance::Local), &[])
+                .await
+                .unwrap()
+        ),
+        Vec::new(),
+        "nor later, as a renewal of a lease its machine never held"
     );
-    hub.grant(laptop, &reports(Maintenance::Local), &[])
-        .await
-        .unwrap();
-    assert_eq!(drive.flushed(), 1, "a renewal");
+    assert_eq!(drive.flushed(), 0);
 
     let tablet = machine(&agents, 2, clock.now());
+    let books = RepositoryId::parse(&"b".repeat(64)).unwrap();
     let other = RepositoryReports::new([RepositoryReport {
-        repository: RepositoryId::parse(&"b".repeat(64)).unwrap(),
+        repository: books.clone(),
         request: Maintenance::Local,
         holds_other_agents_snapshots: false,
         floor: None,
     }]);
-    let granted = hub.grant(tablet, &other, &[]).await.unwrap();
-    assert_eq!(given(granted), 1);
-    assert_eq!(drive.flushed(), 2, "a new grant");
-}
-
-/// A hub that stopped after a grant whose flush failed may have sent it, and
-/// sends it again as a renewal after its start: the first lease it gives
-/// after any start is flushed first, a renewal included (§16, decision
-/// 178).
-#[tokio::test]
-async fn the_first_lease_given_after_the_start_is_flushed_a_renewal_included() {
-    let clock = clock();
-    let agents = Arc::new(InMemoryAgentRegistry::new());
-    let registry = Arc::new(InMemoryOwnershipRegistry::new());
-    let laptop = machine(&agents, 1, clock.now());
-    let before = Arc::new(InMemoryDriveFlush::default());
-    let stopped = RepositoryOwners::new(
-        agents.clone(),
-        registry.clone(),
-        clock.clone(),
-        before.clone(),
-    );
-    stopped.open().await.unwrap();
-    before.fail(StoreError::Unavailable {
-        detail: "the drive".to_owned(),
-    });
-    assert!(
-        stopped
-            .grant(laptop, &reports(Maintenance::Local), &[])
-            .await
-            .is_err()
-    );
-
-    let drive = Arc::new(InMemoryDriveFlush::default());
-    let hub = RepositoryOwners::new(agents, registry, clock, drive.clone());
-    hub.open().await.unwrap();
-    let renewed = hub
-        .grant(laptop, &reports(Maintenance::Local), &[])
-        .await
-        .unwrap();
-    assert_eq!(given(renewed), 1);
-    assert_eq!(drive.flushed(), 1, "the first lease after the start");
-    hub.grant(laptop, &reports(Maintenance::Local), &[])
-        .await
-        .unwrap();
-    assert_eq!(drive.flushed(), 1, "a renewal after that");
-}
-
-/// A grant stored but not given, because the hub's answer failed after its
-/// commit, is flushed before it goes out as a renewal (§16, decision 178).
-#[tokio::test]
-async fn a_grant_whose_answer_failed_after_its_commit_is_flushed_before_it_goes_out() {
-    let clock = clock();
-    let agents = Arc::new(InMemoryAgentRegistry::new());
-    let registry = Arc::new(FailingReport {
-        registry: InMemoryOwnershipRegistry::new(),
-        fail: AtomicBool::new(false),
-        fail_recovery: AtomicBool::new(false),
-    });
-    let drive = Arc::new(InMemoryDriveFlush::default());
-    let hub = RepositoryOwners::new(
-        agents.clone(),
-        registry.clone(),
-        clock.clone(),
-        drive.clone(),
-    );
-    hub.open().await.unwrap();
-    let laptop = machine(&agents, 1, clock.now());
-    hub.grant(laptop, &reports(Maintenance::Local), &[])
-        .await
-        .unwrap();
+    let granted = given(hub.grant(tablet, &other, &[]).await.unwrap());
+    let [(_, lease)] = granted.as_slice() else {
+        panic!("one grant: {granted:?}");
+    };
     assert_eq!(drive.flushed(), 1, "a new grant");
-
-    registry.fail_recovery.store(true, Ordering::SeqCst);
-    let tablet = machine(&agents, 2, clock.now());
-    let other = RepositoryReports::new([RepositoryReport {
-        repository: RepositoryId::parse(&"b".repeat(64)).unwrap(),
-        request: Maintenance::Local,
-        holds_other_agents_snapshots: false,
-        floor: None,
-    }]);
-    assert!(hub.grant(tablet, &other, &[]).await.is_err());
-    let renewed = hub.grant(tablet, &other, &[]).await.unwrap();
-    assert_eq!(given(renewed), 1);
-    assert_eq!(
-        drive.flushed(),
-        2,
-        "the grant stored before the failure is flushed before it goes out"
+    let renewed = given(
+        hub.grant(tablet, &other, &[proof(tablet, &books, *lease)])
+            .await
+            .unwrap(),
     );
+    assert_eq!(renewed.len(), 1);
+    assert_eq!(drive.flushed(), 1, "a renewal");
 }

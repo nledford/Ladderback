@@ -4,7 +4,7 @@
 
 **Amended by [decision 185](185-a-hub-recovered-onto-an-empty-disk-takes-its-machines-back-pending.md)** (2026-11-29, #1469): after a recovery onto an empty data folder the hub holds more than this window: for 7 days and an hour it grants no lease at all, moves no owner and runs no maintenance of its own, however few machines have reported, since every machine that held a lease from the dead hub is unknown to the registry the window reads. The hold survives a restart.
 
-**Amended by [decision 194](194-a-holder-renews-only-the-lease-it-proves-it-holds.md)** (2026-11-30, #1709; a draft for the maintainer): a lease is renewed only when its holder proves it still holds it, so a lease the restored backup records, which its holder may have released after the backup, can't make a second owner, and a grant that wasn't sent can't go out later as a renewal.
+**Amended by [decision 194](194-a-holder-renews-only-the-lease-it-proves-it-holds.md)** (2026-11-30, #1709): a lease is renewed only when its holder proves it still holds it, so a lease the restored backup records, which its holder may have released after the backup, can't make a second owner, and a grant that wasn't sent can't go out later as a renewal. The mark below, and the flush before the first lease after each start, are gone: only a new grant is flushed.
 
 ## Why
 

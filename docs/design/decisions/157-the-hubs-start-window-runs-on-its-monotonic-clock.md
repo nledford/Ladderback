@@ -2,7 +2,7 @@
 
 **After any start, the hub refuses a claim on a repository with no lease binding until every agent whose last report named it, however long ago, has reported since the start, or until 7 days and an hour have passed since the start on the hub's monotonic clock. A repository no agent's last report named is held until every agent whose last report named any has reported. Its holder's lease is renewed all the while. The hub reads who used each repository at the first report after the start, and an agent's report counts as its heartbeat once it is stored.**
 
-**Amended by [decision 194](194-a-holder-renews-only-the-lease-it-proves-it-holds.md)** (2026-11-30, #1709; a draft for the maintainer): the holder's lease is renewed all the while only when its report proves it still holds that lease, by its hub-signed floor at the lease's epoch with `held`. The check applies at any time, inside the window and after it.
+**Amended by [decision 194](194-a-holder-renews-only-the-lease-it-proves-it-holds.md)** (2026-11-30, #1709): the holder's lease is renewed all the while only when its report proves it still holds that lease, by its hub-signed floor at the lease's epoch with `held`. The check applies at any time, inside the window and after it.
 
 ## Why
 

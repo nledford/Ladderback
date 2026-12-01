@@ -1,6 +1,6 @@
 # Decision 194: A holder renews only the lease it proves it still holds
 
-**Draft, for the maintainer.** **The hub renews a lease only when the claimant's report of the repository proves that it still holds the lease at that epoch: the epoch floor it already reports with each repository (`ReposSnapshot`, `floor`), whose hub signature the hub checks, is at the binding lease's epoch and says `held`. A claim from the holder that proves less is refused, at any time, not only during the start window, and the hub sends it nothing for that repository. The wire doesn't change: every release since 0.6.0 sends that floor. The start window goes back to decisions 157 and 178: only a claim with no lease binding waits** (drafted 2026-11-30, #1709, the maintainer's choice of option C in #1867, replacing option B; §7.2, §7.3, I1).
+**The hub renews a lease only when the claimant's report of the repository proves that it still holds the lease at that epoch: the epoch floor it already reports with each repository (`ReposSnapshot`, `floor`), whose hub signature the hub checks, is at the binding lease's epoch and says `held`. A claim from the holder that proves less is refused, at any time, not only during the start window, and the hub sends it nothing for that repository. The wire doesn't change: every release since 0.6.0 sends that floor. The start window goes back to decisions 157 and 178: only a claim with no lease binding waits** (2026-11-30, #1709, the maintainer's choice of option C in #1867, replacing option B; §7.2, §7.3, I1).
 
 ## Why
 
@@ -24,7 +24,7 @@ The NAS's floor of 6 would put the hub in recovery mode, but only once the NAS r
 ## Compatibility
 
 - **The message and its field:** `ReposSnapshot`, its `repos[].floor` (`FloorPayload { epoch, expires_at, signature, held }`), which `crates/api/src/sync.rs` already defines and every release since 0.6.0 sends (`held: self.holds(repository, now) == Ok(floor.epoch)`). No field is added, and the protocol number doesn't change.
-- **What changes is a meaning.** `held` was informational, read only by recovery mode; it now decides a renewal. Decision 88's item 9 asks a new protocol number for a change in what ownership means, but its amendment of 2026-11-25 lets the sync protocol change in place before 1.0, as a breaking change: the release that builds this lists it under **Breaking**.
+- **What changes is a meaning.** `held` was informational, read only by recovery mode; it now decides a renewal. Decision 88's item 9 asks a new protocol number for a change in what ownership means, but its amendment of 2026-11-25 lets the sync protocol change in place before 1.0, as a breaking change. **The release that ships this needs a Breaking entry in `CHANGELOG.md`**, with its upgrade step: upgrade the hub; a machine since 0.6.0 needs no change.
 - **An older machine** (0.6.0 or 0.7.0) already sends the floor with `held`, computed the same way, so a holder on it renews as before, and one that released its lease is refused. A machine that sends no floor for a repository, as one that forgot its floors when it paired with another hub, proves nothing: its claim on a lease the hub records for it is refused until the lease runs out, then granted at the next epoch. It never gets a second owner (I1).
 - **An older hub** already reads the field, for recovery mode only, and renews as before: it keeps the #1709 bug until it is upgraded. The machine needs no change.
 
@@ -43,12 +43,13 @@ Option C has none of these: a holder that proves its lease is renewed through an
 - **A grant whose answer was lost can't be renewed.** A machine that never received its grant, because the connection dropped after the hub's commit or the hub's flush failed ([decision 178](178-the-start-window-waits-on-every-approved-machine.md)), holds no floor at that epoch: its claims are refused until the lease runs out, 7 days and an hour, then granted at the next epoch. Nobody maintains the repository meanwhile. That's rare, and the safe direction for I1.
 - **A holder whose lease ran out on its own clock** but still binds on the hub, in its hour of grace, reports `held: false` and is refused; the lease runs out on the hub an hour later, and its next claim is granted at the next epoch. Before, it was renewed at the same epoch.
 - **The start window no longer has a rule for renewals.** Decision 157's "only a claim with no lease binding waits" stands, and a holder that proves its lease renews through the window, as decision 157 intended.
+- **The hub no longer flushes before a renewal.** Decision 178 marked each call that might store a grant without flushing it, and the start, and flushed before any lease while the mark was set, so that such a grant couldn't go out later as an unflushed renewal. Its machine never held that grant, so it can't prove it and is never renewed: the mark is gone, and only a new grant is flushed.
 - **Not covered:** a machine whose own data folder was restored from a backup reports the floor and `held` of that backup. If it held the lease then, it can prove a lease it has since released. This decision doesn't close that case; a rewound machine is a separate problem from a rewound hub.
 
 ## Amends
 
 - [Decision 157](157-the-hubs-start-window-runs-on-its-monotonic-clock.md): "its holder's lease is renewed all the while" now holds only for a holder that proves its lease, during the window and after it.
-- [Decision 178](178-the-start-window-waits-on-every-approved-machine.md): its consequence naming #1709 as an open bug is closed by this decision. A grant that wasn't sent can no longer go out later as a renewal.
+- [Decision 178](178-the-start-window-waits-on-every-approved-machine.md): its consequence naming #1709 as an open bug is closed by this decision. A grant that wasn't sent can no longer go out later as a renewal, so its mark and the flush before the first lease after each start are removed: "A grant whose flush failed isn't sent, then or later" now holds through the proof.
 
 ## Rejected
 

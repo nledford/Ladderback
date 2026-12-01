@@ -221,7 +221,7 @@ impl RepositoryOwnership {
     /// than it had, so a hub clock set back can't shorten a lease its holder
     /// was told of; and with no lease binding, a new one is granted at the
     /// next epoch.
-    pub fn claim(
+    fn claim(
         &mut self,
         agent: AgentId,
         request: Maintenance,
@@ -265,28 +265,6 @@ impl RepositoryOwnership {
         }
     }
 
-    /// Decides a claim as [`claim`](Self::claim) does, once the hub has
-    /// started: while `window` holds the repository, a claim with no lease
-    /// binding is refused, so nobody is granted a repository a lease the
-    /// hub doesn't know of may still hold; its holder's lease is renewed
-    /// as before.
-    pub fn claim_after_start(
-        &mut self,
-        window: &StartWindow,
-        agent: AgentId,
-        request: Maintenance,
-        shared: bool,
-        now: Timestamp,
-    ) -> ClaimOutcome {
-        if request == Maintenance::Local
-            && window.holds(&self.repository)
-            && self.binding(now).is_none()
-        {
-            return ClaimOutcome::Refused(ClaimRefused::Starting);
-        }
-        self.claim(agent, request, shared, now)
-    }
-
     /// Decides a claim once the hub has started, `held` being the epoch of
     /// the lease the claimant's report proved it still holds on this
     /// repository: while `window` holds the repository, a claim with no
@@ -301,7 +279,16 @@ impl RepositoryOwnership {
         held: Option<LeaseEpoch>,
         now: Timestamp,
     ) -> ClaimOutcome {
-        todo!("{window:?}{agent:?}{request:?}{shared}{held:?}{now}")
+        if request != Maintenance::Local {
+            return ClaimOutcome::NoClaim;
+        }
+        match self.binding(now) {
+            Some(lease) if lease.holder == agent && held != Some(lease.epoch) => {
+                ClaimOutcome::Refused(ClaimRefused::Unproven)
+            }
+            None if window.holds(&self.repository) => ClaimOutcome::Refused(ClaimRefused::Starting),
+            _ => self.claim(agent, request, shared, now),
+        }
     }
 
     /// Ends the lease `agent` holds at `epoch`, at its holder's signed

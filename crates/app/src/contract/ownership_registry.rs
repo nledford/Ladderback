@@ -39,6 +39,7 @@ pub async fn run(harness: &dyn OwnershipRegistryHarness) {
     another_agents_report_stops_the_renewal(harness).await;
     a_report_replaces_the_agents_last(harness).await;
     a_renewal_is_kept(harness).await;
+    a_holder_that_proves_nothing_isnt_renewed(harness).await;
     a_report_stops_counting_after_its_life(harness).await;
     a_report_of_another_agents_snapshots_is_refused(harness).await;
     a_release_ends_the_lease_and_epochs_keep_rising(harness).await;
@@ -116,7 +117,8 @@ async fn report(
 }
 
 /// What `registry` decided of `agent`'s report of `entries` at `now`, in
-/// `window`.
+/// `window`. The agent proves each lease the registry holds for it, as a
+/// machine that heard every grant does (decision 194).
 async fn report_in(
     registry: &dyn OwnershipRegistry,
     window: &StartWindow,
@@ -127,8 +129,21 @@ async fn report_in(
     let (Some(reports), Some(now)) = (reports(entries), now) else {
         return None;
     };
+    let mut proven = Vec::new();
+    for entry in reports.entries() {
+        let kept = ok(registry.ownership(&entry.repository).await, "an ownership")?;
+        if let Some(lease) = kept.lease.filter(|lease| lease.holder == agent) {
+            proven.push(ProvenFloor {
+                repository: entry.repository.clone(),
+                holder: agent,
+                epoch: lease.epoch,
+                expires_at: lease.expires_at,
+                held: true,
+            });
+        }
+    }
     ok(
-        registry.report(agent, &reports, &[], now, window).await,
+        registry.report(agent, &reports, &proven, now, window).await,
         "a report",
     )
 }
@@ -331,6 +346,38 @@ async fn a_renewal_is_kept(harness: &dyn OwnershipRegistryHarness) {
         claim(reopened.as_ref(), agent(2), 'a', first_lease_ends).await,
         Some(ClaimOutcome::Refused(ClaimRefused::HeldByAnother(agent(1)))),
         "the renewed lease still binds once the first would have ended"
+    );
+}
+
+/// A holder whose report proves no lease it holds isn't renewed, and its
+/// lease is kept as it was (I1, decision 194).
+async fn a_holder_that_proves_nothing_isnt_renewed(harness: &dyn OwnershipRegistryHarness) {
+    let registry = harness.empty().await;
+    claim(registry.as_ref(), agent(1), 'a', at(0)).await;
+    let (Some(reports), Some(now)) = (reports(&[entry('a', Maintenance::Local)]), at(100)) else {
+        return;
+    };
+    let decided = ok(
+        registry
+            .report(agent(1), &reports, &[], now, &StartWindow::default())
+            .await,
+        "a report",
+    );
+    assert_eq!(
+        decided
+            .unwrap_or_default()
+            .into_iter()
+            .map(|decision| decision.outcome)
+            .collect::<Vec<_>>(),
+        vec![ClaimOutcome::Refused(ClaimRefused::Unproven)]
+    );
+    let reopened = harness.reopened().await;
+    assert_eq!(
+        ownership(reopened.as_ref(), 'a')
+            .await
+            .and_then(|kept| kept.lease),
+        lease(agent(1), 1, at(0)),
+        "the lease runs out as it was"
     );
 }
 

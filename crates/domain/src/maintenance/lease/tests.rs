@@ -345,12 +345,19 @@ fn holding_a() -> StartWindow {
 fn the_start_window_grants_nobody_a_repository_with_no_lease_binding() {
     let mut free = RepositoryOwnership::new(repository('a'));
     assert_eq!(
-        free.claim_after_start(&holding_a(), agent(1), Maintenance::Local, false, at(0)),
+        free.claim_proving(
+            &holding_a(),
+            agent(1),
+            Maintenance::Local,
+            false,
+            None,
+            at(0)
+        ),
         ClaimOutcome::Refused(ClaimRefused::Starting)
     );
     assert_eq!(free, RepositoryOwnership::new(repository('a')));
     assert_eq!(
-        free.claim_after_start(&holding_a(), agent(1), Maintenance::Hub, false, at(0)),
+        free.claim_proving(&holding_a(), agent(1), Maintenance::Hub, false, None, at(0)),
         ClaimOutcome::NoClaim,
         "a report that claims nothing is refused nothing"
     );
@@ -360,11 +367,12 @@ fn the_start_window_grants_nobody_a_repository_with_no_lease_binding() {
     let before = lapsed.clone();
     for claimant in [1, 2] {
         assert_eq!(
-            lapsed.claim_after_start(
+            lapsed.claim_proving(
                 &holding_a(),
                 agent(claimant),
                 Maintenance::Local,
                 false,
+                Some(epoch(3)),
                 end
             ),
             ClaimOutcome::Refused(ClaimRefused::Starting),
@@ -372,27 +380,6 @@ fn the_start_window_grants_nobody_a_repository_with_no_lease_binding() {
         );
     }
     assert_eq!(lapsed, before);
-}
-
-#[test]
-fn the_start_window_renews_the_holders_lease_and_refuses_another() {
-    let mut ownership = held(1, 3, at(0));
-    assert_eq!(
-        ownership.claim_after_start(&holding_a(), agent(1), Maintenance::Local, false, at(100)),
-        ClaimOutcome::Renewed(Lease {
-            holder: agent(1),
-            epoch: epoch(3),
-            expires_at: plus(at(100), LEASE_LIFE),
-        })
-    );
-    assert_eq!(
-        ownership.claim_after_start(&holding_a(), agent(2), Maintenance::Local, false, at(100)),
-        ClaimOutcome::Refused(ClaimRefused::HeldByAnother(agent(1)))
-    );
-    assert_eq!(
-        ownership.claim_after_start(&holding_a(), agent(2), Maintenance::None, false, at(100)),
-        ClaimOutcome::NoClaim
-    );
 }
 
 #[test]
@@ -405,7 +392,7 @@ fn a_repository_the_start_window_doesnt_hold_is_decided_as_ever() {
     assert!(window.holds(&repository('a')));
     let mut ownership = RepositoryOwnership::new(repository('b'));
     assert_eq!(
-        ownership.claim_after_start(&window, agent(1), Maintenance::Local, false, at(0)),
+        ownership.claim_proving(&window, agent(1), Maintenance::Local, false, None, at(0)),
         ClaimOutcome::Granted(Lease {
             holder: agent(1),
             epoch: LeaseEpoch::FIRST,
@@ -511,17 +498,20 @@ fn a_holder_that_doesnt_prove_the_leases_epoch_is_refused_at_any_time() {
 #[test]
 fn a_claim_on_anothers_lease_or_on_no_lease_is_decided_as_before() {
     let mut ownership = held(1, 5, at(0));
-    assert_eq!(
-        ownership.claim_proving(
-            &no_window(),
-            agent(2),
-            Maintenance::Local,
-            false,
-            Some(epoch(5)),
-            at(100)
-        ),
-        ClaimOutcome::Refused(ClaimRefused::HeldByAnother(agent(1)))
-    );
+    for proved in [None, Some(epoch(5))] {
+        assert_eq!(
+            ownership.claim_proving(
+                &no_window(),
+                agent(2),
+                Maintenance::Local,
+                false,
+                proved,
+                at(100)
+            ),
+            ClaimOutcome::Refused(ClaimRefused::HeldByAnother(agent(1))),
+            "proved {proved:?}"
+        );
+    }
     let end = plus(plus(at(0), LEASE_LIFE), LEASE_GRACE);
     let mut lapsed = held(1, 5, at(0));
     assert_eq!(

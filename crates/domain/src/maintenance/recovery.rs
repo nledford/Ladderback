@@ -43,7 +43,10 @@ pub struct ProvenFloor {
 /// show it still holds: its floor there, when the floor is `held`. What a
 /// holder's renewal needs (decision 194).
 pub fn held_epoch(proven: &[ProvenFloor], repository: &RepositoryId) -> Option<LeaseEpoch> {
-    todo!("{proven:?}{repository:?}")
+    proven
+        .iter()
+        .find(|floor| floor.held && &floor.repository == repository)
+        .map(|floor| floor.epoch)
 }
 
 /// The floors a restored hub heard above its counters, at most one per

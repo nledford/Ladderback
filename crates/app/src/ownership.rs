@@ -10,7 +10,6 @@
 //! grant is on the drive's permanent storage before it is given to be
 //! signed (decision 178).
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use domain::fleet::GENERATION;
@@ -58,10 +57,6 @@ pub struct RepositoryOwners {
     clock: Arc<dyn Clock>,
     /// The drive the registry is on, flushed before a new grant goes out.
     drive: Arc<dyn DriveFlush>,
-    /// Whether a grant may be off the drive's permanent storage: set from
-    /// the start, since a run before it may have stopped before its flush,
-    /// and while a grant's call hasn't flushed it.
-    unflushed: AtomicBool,
     /// The hub's monotonic time at its start.
     started: SignedDuration,
     /// The start window, once [`open`](Self::open) or the first report
@@ -82,7 +77,6 @@ impl RepositoryOwners {
             owners,
             clock,
             drive,
-            unflushed: AtomicBool::new(true),
             window: Mutex::new(None),
         }
     }
@@ -127,12 +121,6 @@ impl RepositoryOwners {
         proven: &[ProvenFloor],
     ) -> Result<Granting, StoreError> {
         let now = self.clock.now();
-        // Marked before the decision commits a grant: one stored but not
-        // given, because what follows failed or the call was dropped,
-        // stays marked, and the next lease given is flushed first. Grants
-        // are given one at a time (`HubPairing`), so no other call clears
-        // the mark meanwhile.
-        let outstanding = self.unflushed.swap(true, Ordering::SeqCst);
         let Some(decided) = self.decide(agent, reports, proven, now).await? else {
             return Ok(Granting::NotApproved);
         };
@@ -150,13 +138,13 @@ impl RepositoryOwners {
             })
             .collect();
         // A new grant goes out only once the drive holds it, so a power
-        // cut can't take back a grant a machine holds; so does any lease
-        // while a grant may be off the drive, since it may go out now as a
-        // renewal.
-        if outstanding || given.iter().any(|(_, _, new)| *new) {
+        // cut can't take back a grant a machine holds. A grant stored but
+        // not given, because what follows failed or the call was dropped,
+        // never goes out later as a renewal: its agent never held it, so
+        // it can't prove it (decision 194).
+        if given.iter().any(|(_, _, new)| *new) {
             self.drive.flush().await?;
         }
-        self.unflushed.store(false, Ordering::SeqCst);
         Ok(Granting::Leases {
             generation: GENERATION,
             signed_at: now,
