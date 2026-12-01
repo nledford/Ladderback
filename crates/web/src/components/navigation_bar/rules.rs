@@ -7,6 +7,7 @@
 //! ([`crate::components::disclosure_menu::rules`]), so the bar's two
 //! disclosures close alike.
 
+use crate::components::link::rules::Destination;
 use lepticons_data::LucideGlyph;
 
 /// The `id` of the menu button, given the panel's `id`: focus returns to it
@@ -63,9 +64,26 @@ pub(crate) fn hidden_without_pages(shows_pages: bool) -> bool {
     !shows_pages
 }
 
+/// A page's link's `aria-current`: `page` while the location (`path` and
+/// `query`) is the page its link goes `to` or one of those it is `also`
+/// current on, each as its [`Matching`](crate::components::link::rules::Matching)
+/// says, and never while the location is no page (`on_a_page` false), the
+/// page not found, which is in no page's section (#1893).
+pub(crate) fn link_current(
+    to: &Destination,
+    also: &[Destination],
+    path: &str,
+    query: &str,
+    on_a_page: bool,
+) -> Option<&'static str> {
+    let _ = (to, also, path, query, on_a_page);
+    todo!()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::components::link::rules::Matching;
 
     #[test]
     fn the_button_and_the_group_take_ids_of_their_own_from_the_panels() {
@@ -131,5 +149,42 @@ mod tests {
     fn the_panel_is_hidden_whenever_the_page_shows_none() {
         assert!(hidden_without_pages(false));
         assert!(!hidden_without_pages(true));
+    }
+
+    fn route(href: &str, matching: Matching) -> Destination {
+        Destination::route(href, matching).unwrap_or_else(|| panic!("{href} is a route"))
+    }
+
+    /// The hub's Machines link goes to the start page and is current there
+    /// and on each machine's page, never on a page not found below it.
+    #[test]
+    fn a_link_is_current_on_its_page_and_those_it_is_also_current_on_while_they_are_pages() {
+        let to = route("/", Matching::Exact);
+        let also = [route("/machines", Matching::Section)];
+        assert_eq!(link_current(&to, &also, "/", "", true), Some("page"));
+        assert_eq!(
+            link_current(&to, &also, "/machines/agent-1", "", true),
+            Some("page")
+        );
+        assert_eq!(link_current(&to, &also, "/operations", "", true), None);
+        assert_eq!(
+            link_current(&to, &also, "/machines/agent-1", "", false),
+            None
+        );
+        let snapshots = route("/snapshots", Matching::Section);
+        assert_eq!(
+            link_current(&snapshots, &[], "/snapshots/demo/3f2a", "", true),
+            Some("page")
+        );
+        assert_eq!(
+            link_current(&snapshots, &[], "/snapshots/demo", "", false),
+            None
+        );
+        // A page at its address with a trailing slash is still that page.
+        let operations = route("/operations", Matching::Section);
+        assert_eq!(
+            link_current(&operations, &[], "/operations/", "", true),
+            Some("page")
+        );
     }
 }

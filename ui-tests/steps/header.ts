@@ -423,3 +423,15 @@ Then("focus is on the error alert containing {string}", async function (this: Br
     )
     .toBe(true);
 });
+
+// A page not found is in no page's section, whatever its path: nothing in
+// the header tells the reader they are on one of the navigation's pages.
+Then("no link in the banner is the current page", async function (this: BrowserWorld) {
+  const banner = this.page.getByRole("banner");
+  await expect(banner.getByRole("link").first()).toBeVisible();
+  await expect(banner.locator("[aria-current]")).toHaveCount(0);
+});
+
+Then("the navigation shows {int} links", async function (this: BrowserWorld, count: number) {
+  await expect(this.page.getByRole("banner").getByRole("navigation").getByRole("link")).toHaveCount(count);
+});

@@ -24,7 +24,11 @@ use crate::text;
 pub(super) fn NavigationBarDemo(localizer: Arc<Localizer>) -> impl IntoView {
     let t = |id| text(&localizer, id);
     let page = |path: &str, words: String| {
-        Destination::route(path, Matching::Section).map(|to| NavigationPage { words, to })
+        Destination::route(path, Matching::Section).map(|to| NavigationPage {
+            words,
+            to,
+            also: Vec::new(),
+        })
     };
     let pages = [
         page("/_gallery", t(msg::UI_GALLERY_NAVIGATION_BAR_HERE)),

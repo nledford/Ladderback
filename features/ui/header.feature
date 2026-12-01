@@ -42,10 +42,11 @@ Feature: The header bar
     Then focus is on a control in the main content
     And the page has no accessibility violations
 
-  # The line holds "Pending changes (12)", the count #1476 adds, with 5 %
-  # to spare for the wider fonts of a Linux machine: in the macOS system font
-  # the line needs about 785 px with it, 815 px with 2rem between the brand
-  # and the links, so 54rem (864 px) is the narrowest whole rem where it fits.
+  # The switch is one for every daemon, set by a hub's line, the longest
+  # (decision 197): with Machines first it needs 768 px in the macOS system
+  # font and 838 px in DejaVu Sans, CI's Linux font. With the frame's 1rem
+  # at each side, 58rem (928 px) holds it in both with more than 5 % to
+  # spare, by 58 px (7.0 %) in DejaVu Sans.
   Scenario Outline: The header is one line from 54rem up and the hamburger below it, at <width> pixels
     Given a viewport of <width> by 720 pixels
     When I open the address "/operations"
@@ -55,8 +56,8 @@ Feature: The header bar
 
     Examples:
       | width | layout                                                                                 |
-      | 864   | the link "Ladderback", the pages' links and the button "Settings" share one line |
-      | 863   | the button "Menu" is collapsed                                                         |
+      | 928   | the link "Ladderback", the pages' links and the button "Settings" share one line |
+      | 927   | the button "Menu" is collapsed                                                         |
 
   # Inside the page's frame a pseudolocale's longer words don't fit on the
   # brand's line, so the navigation moves whole onto a line of its own under
@@ -558,3 +559,98 @@ Feature: The header bar
     And no link in the banner is underlined, 6 in all
     And the link "Operations" is the current page, drawn bold
     And the link "Operations" is marked by a bar at its inline start, in the text's color
+
+  # On a hub the machines it serves are its first job, so the navigation's
+  # first link is Machines, to the dashboard at the start page, current
+  # there and on each machine's page. The product's name still leads to the
+  # start page, but no longer stands in for the dashboard, so it is never
+  # the current page on a hub (#1893, decision 197).
+  Scenario: On a hub the first link is Machines, current on the dashboard, and the product's name isn't the current page
+    Given a viewport of 1280 by 720 pixels
+    And a hub with sign-in off
+    When I open the address "/"
+    Then the navigation shows these links, in order:
+      | link            |
+      | Machines        |
+      | Operations      |
+      | Plans           |
+      | Snapshots       |
+      | Repositories    |
+      | Pending changes |
+    And the link "Machines" is the current page, drawn bold
+    And the link "Machines" is marked by a bar at its inline start, in the text's color
+    And the link "Ladderback" is not the current page, drawn in the weight of the text around it
+    And the page has no accessibility violations
+    When I open the address "/operations"
+    Then the link "Operations" is the current page, drawn bold
+    And the link "Machines" is not the current page, drawn in the weight of the text around it
+
+  # The page shown decides, not its path: an address that names a machine
+  # the hub hasn't approved (a removed one, an old bookmark) shows the page
+  # not found, which is in no page's section, though its path is below
+  # Machines.
+  Scenario: On a hub the link Machines is current on a machine's page, and no link is on the page not found at a machine's address
+    Given a viewport of 1280 by 720 pixels
+    And a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    When I open the page of the machine "demo-laptop"
+    Then the link "Machines" is the current page, drawn bold
+    And the link "Ladderback" is not the current page, drawn in the weight of the text around it
+    When I open the address "/machines/no-such-id"
+    Then the page shows the heading "Page not found"
+    And no link in the banner is the current page
+
+  # A path below a page of the navigation that is no page of its own is
+  # the page not found: no link says the reader is in its section. A
+  # daemon that isn't a hub has no link Machines, and its product's name
+  # is still the start page's current link, unmarked to the eye (decision
+  # 141). A page at its address with a trailing slash is still that page.
+  Scenario: On a daemon that isn't a hub, a page not found marks no link of the header current, whatever its path
+    Given a viewport of 1280 by 720 pixels
+    When I open the address "/"
+    Then the navigation shows these links, in order:
+      | link            |
+      | Operations      |
+      | Plans           |
+      | Snapshots       |
+      | Repositories    |
+      | Pending changes |
+    And the link "Ladderback" in the banner is marked as the current page
+    When I open the address "/snapshots/demo"
+    Then the page shows the heading "Page not found"
+    And no link in the banner is the current page
+    When I open the address "/settings/more"
+    Then the page shows the heading "Page not found"
+    And no link in the banner is the current page
+    And the button "Settings" is not marked as the current page's group
+    When I open the address "/operations/"
+    Then the link "Operations" is the current page, drawn bold
+
+  # With Machines first the hub's line is one link longer: at 58rem it fits
+  # by 128 px in the macOS system font and by 58 px in DejaVu Sans, CI's
+  # Linux font. With the Pending changes count (#1476) it may wrap in
+  # DejaVu Sans (decision 197, "Known limits").
+  Scenario: On a hub the header is one line at 58rem, with Machines first
+    Given a viewport of 928 by 720 pixels
+    And a hub with sign-in off
+    When I open the address "/operations"
+    Then the navigation shows these links, in order:
+      | link            |
+      | Machines        |
+      | Operations      |
+      | Plans           |
+      | Snapshots       |
+      | Repositories    |
+      | Pending changes |
+    And the link "Ladderback", the pages' links and the button "Settings" share one line
+    And the page doesn't scroll sideways
+    And no text is clipped
+
+  Scenario: On a hub with the longer words of a pseudolocale, the pages' links and the Settings button still share one line
+    Given a viewport of 1280 by 720 pixels
+    And the language chosen in this browser is "en-XA"
+    And a hub with sign-in off
+    When I open the address "/operations"
+    Then the navigation shows 6 links
+    And the pages' links and the banner's one button share the header's last line
+    And the page doesn't scroll sideways

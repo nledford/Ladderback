@@ -21,12 +21,16 @@ use crate::variants::{Side, Size};
 // `NavigationBar` is its glue.
 pub(crate) mod rules;
 
-/// A page of the navigation bar: the words of its link and where it goes.
-/// Its link is current wherever `to` says it is (`Destination::current`).
+/// A page of the navigation bar: the words of its link, where it goes, and
+/// the pages it is current on besides its own (a hub's Machines link, on
+/// each machine's page; #1893). Its link is current wherever `to` or one of
+/// `also` says it is (`Destination::current`), on a page that is one
+/// ([`rules::link_current`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NavigationPage {
     pub words: String,
     pub to: Destination,
+    pub also: Vec<Destination>,
 }
 
 /// The navigation bar (§4.5, decisions 143, 152 and 160): `children`, the

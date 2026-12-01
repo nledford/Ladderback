@@ -255,6 +255,32 @@ pub(crate) fn short_id(id: &str) -> String {
     id.chars().take(8).collect()
 }
 
+/// How many pages not found the page shows: [`NotFound`] counts itself in
+/// as it is built and out as it goes, whatever path or page built it (the
+/// router's fallback, a machine the hub hasn't approved), and the header
+/// marks no link current while one shows, whatever the path (#1893). A
+/// count, not a flag, so the order in which one goes and the next comes
+/// doesn't matter. `App` provides it, none shown at first.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct NotFoundShown(RwSignal<usize>);
+
+impl NotFoundShown {
+    /// Whether the page shows a page of its own: no page not found.
+    pub(crate) fn on_a_page(self) -> bool {
+        todo!()
+    }
+
+    /// One more page not found shows.
+    fn shown(self) {
+        todo!()
+    }
+
+    /// One page not found is gone.
+    fn gone(self) {
+        todo!()
+    }
+}
+
 /// What any path nothing serves shows.
 #[component]
 pub(crate) fn NotFound(localizer: Arc<Localizer>) -> impl IntoView {
@@ -379,6 +405,22 @@ mod tests {
     /// The title of `path` on a daemon serving as a hub.
     fn title_on_a_hub(path: &str) -> String {
         title(&Localizer::new(&[]), path, Some(true))
+    }
+
+    /// The location is no page while any page not found shows, whatever its
+    /// path, and a page again once the last has gone, in whichever order
+    /// one goes and the next comes (#1893).
+    #[test]
+    fn the_location_is_no_page_while_a_page_not_found_shows() {
+        let shown = NotFoundShown::default();
+        assert!(shown.on_a_page());
+        shown.shown();
+        assert!(!shown.on_a_page());
+        shown.shown();
+        shown.gone();
+        assert!(!shown.on_a_page());
+        shown.gone();
+        assert!(shown.on_a_page());
     }
 
     #[test]

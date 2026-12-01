@@ -342,9 +342,19 @@ fn navigation_pages(
             Destination::route(path, Matching::Section).map(|to| NavigationPage {
                 words: text(localizer, name),
                 to,
+                also: Vec::new(),
             })
         })
         .collect()
+}
+
+/// The navigation bar's pages: on a hub, Machines first, since the machines
+/// it serves are its first job (decision 197), then the pages used most, as
+/// on any daemon. Until the page knows whether the daemon is a hub (`hub`
+/// `None`), they are a daemon's that isn't one.
+fn header_pages(localizer: &Localizer, hub: Option<bool>) -> Vec<NavigationPage> {
+    let _ = (localizer, hub);
+    todo!()
 }
 
 /// The Settings menu's last row, under the pages': while the page has a
@@ -703,6 +713,7 @@ ui-nav-repositories = Speicherorte
 ui-nav-proposals = Ausstehende Änderungen
 ui-nav-settings = Einstellungen
 ui-nav-log = Protokoll
+ui-nav-machines = Maschinen
 ",
         }],
     };
@@ -747,5 +758,26 @@ ui-nav-log = Protokoll
                 ("Protokoll".to_owned(), section("/log")),
             ]
         );
+    }
+
+    /// On a hub the bar's first page is Machines, in the page's language:
+    /// the dashboard at the start page, current there alone and on each
+    /// machine's page below `/machines`, before the pages used most. A
+    /// daemon that isn't a hub, and a page that doesn't know yet, show the
+    /// pages used most alone (decision 197).
+    #[test]
+    fn a_hubs_bar_starts_with_machines_and_any_other_daemons_with_the_pages_used_most() {
+        let most_used = navigation_pages(&german(), &PAGES);
+        let machines = NavigationPage {
+            words: "Maschinen".to_owned(),
+            to: Destination::route("/", Matching::Exact).unwrap(),
+            also: vec![section("/machines")],
+        };
+        assert_eq!(
+            header_pages(&german(), Some(true)),
+            [vec![machines], most_used.clone()].concat()
+        );
+        assert_eq!(header_pages(&german(), Some(false)), most_used);
+        assert_eq!(header_pages(&german(), None), most_used);
     }
 }
