@@ -1,9 +1,8 @@
 //! The scheduler's pulse, shared by the scheduler that marks each of its
-//! passes and what reads it: the sync loop, which holds no connection to
-//! its hub while the pulse is stale, and on Linux the feed of systemd's
-//! watchdog (technical design §5, §7.2; §16, decision 196; #1720). Kept in
-//! memory only: a daemon that starts again starts with a pulse its
-//! scheduler hasn't marked yet.
+//! passes and the sync loop that reads it, which holds no connection to
+//! its hub while the pulse is stale (technical design §5, §7.2; §16,
+//! decision 196; #1720). Kept in memory only: a daemon that starts again
+//! starts with a pulse its scheduler hasn't marked yet.
 
 use std::sync::{Arc, Mutex, PoisonError};
 

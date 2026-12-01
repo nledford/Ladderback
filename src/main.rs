@@ -920,9 +920,6 @@ fn run_daemon(
         // A hub watches its machines for offline alerts beside the
         // scheduler (§11, decision 168).
         let watching = watched.and_then(|pairing| background.watch_machines(pairing));
-        // systemd hears the daemon listens, and its watchdog is fed while
-        // the scheduler passes (decision 196).
-        let feeding = background.feed_systemd();
         // A paired machine's sync holds no connection to its hub while the
         // scheduler doesn't pass (decision 196).
         let pulse = background.pulse();
@@ -987,9 +984,6 @@ fn run_daemon(
         }
         if let Some(watching) = &watching {
             watching.abort();
-        }
-        if let Some(feeding) = &feeding {
-            feeding.abort();
         }
         let workers_stopped = workers.stop();
         runs.freeze();

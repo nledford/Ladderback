@@ -193,7 +193,7 @@ pub(crate) struct Background {
     /// (decision 168): none when no notification can be sent.
     notify: Option<Arc<Notify>>,
     /// The scheduler's pulse, which the scheduler marks and a paired
-    /// machine's sync and systemd's watchdog read (§16, decision 196).
+    /// machine's sync reads (§16, decision 196).
     pulse: Arc<app::pulse::Pulse>,
 }
 
@@ -266,49 +266,6 @@ impl Background {
                 ticks.tick().await;
                 for report in watch.watch().await {
                     log::warn!("{}", report_line(&localizer, &report));
-                }
-            }
-        }))
-    }
-
-    /// systemd's watchdog, for a daemon systemd started with one (§16,
-    /// decision 196): tells systemd the daemon is ready, as it listens now,
-    /// then feeds the watchdog every 30 seconds while the scheduler's pulse
-    /// is fresh, so systemd restarts a daemon whose scheduler stopped
-    /// passing. None for a daemon systemd didn't start.
-    pub(crate) fn feed_systemd(&self) -> Option<tokio::task::JoinHandle<()>> {
-        let notify = match platform::service::notify::SystemdNotify::from_env()? {
-            Ok(notify) => notify,
-            Err(error) => {
-                log::warn!("systemd's notification socket can't be reached: {error}");
-                return None;
-            }
-        };
-        if let Err(error) = notify.ready() {
-            log::warn!("systemd wasn't told the daemon is ready: {error}");
-        }
-        let pulse = Arc::clone(&self.pulse);
-        Some(tokio::spawn(async move {
-            let every = domain::execution::wake::WAKE_CHECK_EVERY
-                .as_secs()
-                .unsigned_abs();
-            let mut ticks = tokio::time::interval(std::time::Duration::from_secs(every));
-            ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            // Each streak of failed feeds is logged once, at its first.
-            let mut failing = false;
-            loop {
-                ticks.tick().await;
-                if pulse.stale() {
-                    continue;
-                }
-                match notify.watchdog() {
-                    Ok(()) => failing = false,
-                    Err(error) => {
-                        if !failing {
-                            log::warn!("systemd's watchdog couldn't be fed: {error}");
-                        }
-                        failing = true;
-                    }
                 }
             }
         }))

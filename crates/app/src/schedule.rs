@@ -261,7 +261,7 @@ pub struct Scheduler {
     /// scheduler to read the configuration again.
     pub changes: ConfigChanges,
     /// The pulse the loop marks at each pass, which the sync with a hub
-    /// and systemd's watchdog read (§16, decision 196).
+    /// reads (§16, decision 196).
     pub pulse: Arc<Pulse>,
 }
 
