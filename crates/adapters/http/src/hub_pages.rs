@@ -1,17 +1,19 @@
-//! The hub's own routes under `/api/v1/hub` (§16, decisions 120 and 121):
-//! the key its page shows, the pairing tokens the page makes and cancels,
-//! the agents it lists, approves, rejects and removes, and its recovery
-//! mode, which the page reads and a person ends (decision 137). A daemon
-//! not serving as a hub answers them as it does any unknown path.
+//! The hub's own routes under `/api/v1/hub` (§16, decisions 120, 121 and
+//! 193): the key its page shows, the pairing tokens the page makes, lists
+//! and cancels (revoking one from the list is the same cancel), the agents
+//! it lists, approves, rejects and removes, and its recovery mode, which the
+//! page reads and a person ends (decision 137). A daemon not serving as a
+//! hub answers them as it does any unknown path.
 //!
 //! Making a token, approving an agent and ending recovery mode are
 //! high-impact actions: a session's only (no API token permission opens
 //! them, so a token is refused before it gets here), confirmed by a fresh
 //! step-up each time, and refused from beyond loopback while sign-in is off
-//! (decision 120, "Who may make a token, approve or re-key"). Rejecting or
-//! removing an agent only takes authority away: a session's only too, and
-//! refused beyond loopback while sign-in is off, but with no step-up
-//! (decision 154).
+//! (decision 120, "Who may make a token, approve or re-key"). Canceling a
+//! token, rejecting or removing an agent only take authority away: a
+//! session's only too, and refused beyond loopback while sign-in is off,
+//! but with no step-up (decisions 154 and 193). Listing the unused tokens,
+//! as listing the agents, changes nothing and needs a session alone.
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -62,7 +64,10 @@ const MACHINE_CANCEL_PATH: &str = "/api/v1/hub/machines/{id}/operations/{operati
 pub(crate) fn routes(routes: Router<AppState>) -> Router<AppState> {
     routes
         .route(api::HUB_PATH, axum::routing::get(hub))
-        .route(api::PAIRING_TOKENS_PATH, axum::routing::post(make_token))
+        .route(
+            api::PAIRING_TOKENS_PATH,
+            axum::routing::post(make_token).get(unused_tokens),
+        )
         .route(PAIRING_TOKEN_PATH, axum::routing::delete(cancel_token))
         .route(api::HUB_MACHINES_PATH, axum::routing::get(agents))
         .route(api::HUB_DASHBOARD_PATH, axum::routing::get(machines))
@@ -184,7 +189,7 @@ fn peer_of(request: &Request) -> Result<IpAddr, Box<Response>> {
         Some(ConnectInfo(crate::PeerAddr(peer))) => Ok(peer.ip()),
         None => {
             log::error!(
-                "a step-up was asked for without its connection's address; the server must be served with its connect info"
+                "a request that counts its connection's address came without it; the server must be served with its connect info"
             );
             Err(Box::new(crate::unavailable(
                 ErrorCode::SignInUnavailable,
@@ -731,20 +736,58 @@ fn token_dto(made: &MadeToken) -> api::PairingTokenDto {
     }
 }
 
-/// Cancels the unused token `id`: 204, or 404 `pairing-token-unknown` when
-/// none is waiting by that ID.
-async fn cancel_token(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+/// The unused pairing tokens, oldest first, as a [`api::PairingTokensDto`]:
+/// the page's Machines tab lists them, never their text (I4).
+async fn unused_tokens(State(state): State<AppState>) -> Response {
     let Some(pairing) = pairing_of(&state) else {
         return not_a_hub();
     };
+    match pairing.unused_tokens_listed().await {
+        Ok(listed) => axum::Json(api::PairingTokensDto {
+            tokens: listed
+                .tokens
+                .iter()
+                .map(|token| api::UnusedPairingTokenDto {
+                    token_id: token.id().to_string(),
+                    made_at: token.made_at.to_string(),
+                    expires_at: token.expires_at.to_string(),
+                    seconds_left: u64::try_from(
+                        token.expires_at.duration_since(listed.at).as_secs(),
+                    )
+                    .unwrap_or(0),
+                })
+                .collect(),
+        })
+        .into_response(),
+        Err(error) => hub_refusal(&error),
+    }
+}
+
+/// Cancels, or revokes, the unused token `id`: 204, or 404
+/// `pairing-token-unknown` when none is waiting by that ID. It only takes
+/// authority away, so no step-up is asked, but beyond loopback sign-in must
+/// be on (decisions 154 and 193).
+async fn cancel_token(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let Some(pairing) = pairing_of(&state) else {
+        return not_a_hub();
+    };
+    let peer = match peer_of(&request) {
+        Ok(peer) => peer,
+        Err(refused) => return *refused,
+    };
+    let beyond = beyond_loopback(request.headers(), peer);
     let unknown = || crate::refused(StatusCode::NOT_FOUND, ErrorCode::PairingTokenUnknown);
     let Some(id) = TokenId::parse(&id) else {
         return unknown();
     };
-    match pairing.revoke_token(id).await {
+    match pairing.revoke_token_asked(id, beyond).await {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => unknown(),
-        Err(error) => hub_refusal(&error),
+        Err(refused) => ask_refusal(refused),
     }
 }
 
@@ -759,7 +802,7 @@ fn hub_refusal(error: &HubPairingError) -> Response {
             crate::refused(StatusCode::CONFLICT, ErrorCode::PairingTokenLimit)
         }
         other => {
-            log::error!("the hub could not make or cancel a pairing token: {other:?}");
+            log::error!("the hub could not make, list or cancel a pairing token: {other:?}");
             crate::unavailable(ErrorCode::HubUnavailable, Vec::new(), None)
         }
     }

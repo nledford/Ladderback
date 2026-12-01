@@ -31,6 +31,8 @@ mod language;
 // The Machines tab's waiting and approved machines, on a hub.
 mod machines;
 mod page_width;
+// The Machines tab's unused pairing tokens, on a hub.
+mod pairing_tokens;
 mod password;
 mod sign_in;
 

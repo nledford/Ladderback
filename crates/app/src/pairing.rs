@@ -22,8 +22,8 @@ pub use hub::{
     AgentsListed, ApprovalAsk, CloseConnection, CommandAsk, CommandAskRefused, CommandQueue,
     HelloAnswer, HubHandshake, HubKeys, HubPairing, HubPairingError, HubStart,
     MACHINES_WATCHED_EVERY, Machine, MadeToken, MessageRefused, OutgoingCommand, ProofAnswer,
-    RecoveryAsk, RemovalAsk, TokenAsk, TokenAskRefused, WatchMachines, progress_dto, proven_floors,
-    signed_grants, time_of,
+    RecoveryAsk, RemovalAsk, TokenAsk, TokenAskRefused, UnusedTokens, WatchMachines, progress_dto,
+    proven_floors, signed_grants, time_of,
 };
 pub use session::{
     BINDING_UNAVAILABLE, HubSession, HubStep, OUTBOX_DIVERGED, PROTOCOL_ERROR, SEQUENCE_ERROR,

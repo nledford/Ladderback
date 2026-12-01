@@ -43,7 +43,7 @@ interface Made {
 const made = new WeakMap<BrowserWorld, Made>();
 
 /** The token the hub made for the page, which a step before made. */
-function madeToken(world: BrowserWorld): Made {
+export function madeToken(world: BrowserWorld): Made {
   const token = made.get(world);
   assert.ok(token, "the hub made no pairing token for the page");
   return token;
@@ -298,18 +298,6 @@ Then("the hub has canceled the token the dialog showed", async function (this: B
 // page cancels it.
 Then("the hub has canceled the token it made", async function (this: BrowserWorld) {
   await hubCanceled(this);
-});
-
-// The hub answers each cancel as it does when it can't keep its tokens
-// (503 hub-unavailable), so the token still works until it lapses.
-Given("the hub fails to cancel pairing tokens", function (this: BrowserWorld) {
-  this.contextRoutes.push(async (context) => {
-    await context.route("**/api/v1/hub/pairing-tokens/*", (route) =>
-      route.request().method() === "DELETE"
-        ? route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ code: "hub-unavailable" }) })
-        : route.fallback(),
-    );
-  });
 });
 
 /** A request of the page's the hub holds, and the step's way to let the

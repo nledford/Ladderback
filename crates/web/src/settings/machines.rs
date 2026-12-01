@@ -20,8 +20,10 @@
 //! machine starts waiting for approval, is approved or is removed (#569):
 //! each reads the list again, and a machine that starts waiting is said
 //! politely while the tables aren't paused. "Pause live updates" holds both
-//! tables still (A3, decision 65); what they show while paused, and what the
-//! resume says, is `machines_list.rs`'s. A link leads to the hub's dashboard,
+//! tables still, and the unused pairing tokens' list below the token form
+//! (A3, decision 65); what they show while paused, and what the resume
+//! says, is `machines_list.rs`'s and `pairing/unused.rs`'s. The same stream
+//! asks that list to be read again. A link leads to the hub's dashboard,
 //! its start page (§16, decision 173).
 //!
 //! While the hub is in recovery mode, read when the tab is built, a warning
@@ -57,6 +59,8 @@ use crate::live::{reply, say};
 use crate::machines_list::{
     Heard, Listed, WaysBack, heard, newly_refused, second_computer, shown_ms, ways_back,
 };
+use crate::pairing::unused::UnusedTokens;
+use crate::pairing::uses_a_token;
 use crate::pause;
 use crate::repositories::Sentence;
 use crate::routes::{refused_sentence, text_with};
@@ -207,8 +211,10 @@ fn say_refused(localizer: &Localizer, hostnames: Vec<String>) {
 /// opens and when an event of the hub's asks for it, until Settings is
 /// left, paused or not: a pause holds what the page shows, not the reads.
 /// A machine that starts waiting is said politely unless the tables are
-/// paused, whose resume counts it instead.
-fn follow(localizer: &Arc<Localizer>, listed: Listed) {
+/// paused, whose resume counts it instead. The stream's opening and a
+/// machine that may have used a token ask the unused `tokens` to be read
+/// again too, so the tab holds one stream.
+fn follow(localizer: &Arc<Localizer>, listed: Listed, tokens: UnusedTokens) {
     let rereads = StoredValue::new(Rereads::default());
     let (visit, departure) = Visit::begin();
     on_cleanup(move || drop(departure));
@@ -219,29 +225,44 @@ fn follow(localizer: &Arc<Localizer>, listed: Listed) {
     ws::listen(
         &ws::origin(),
         &visit,
-        move || read(listed, rereads, &opening, &opened),
-        move |event| match heard(&event) {
-            Heard::Nothing => {}
-            Heard::ReadAgain => read(listed, rereads, &hearing, &heard_by),
-            Heard::Waiting(hostname) => {
-                if !listed.paused_untracked() {
-                    let words = of_machine(&localizer, msg::UI_MACHINES_STARTED_WAITING, &hostname);
-                    say(Politeness::Polite, &words);
+        move || {
+            read(listed, rereads, &opening, &opened);
+            tokens.ask();
+        },
+        move |event| {
+            if uses_a_token(&event) {
+                tokens.ask();
+            }
+            match heard(&event) {
+                Heard::Nothing => {}
+                Heard::ReadAgain => read(listed, rereads, &hearing, &heard_by),
+                Heard::Waiting(hostname) => {
+                    if !listed.paused_untracked() {
+                        let words =
+                            of_machine(&localizer, msg::UI_MACHINES_STARTED_WAITING, &hostname);
+                        say(Politeness::Polite, &words);
+                    }
+                    read(listed, rereads, &hearing, &heard_by);
                 }
-                read(listed, rereads, &hearing, &heard_by);
             }
         },
     );
 }
 
+/// The Machines tab's tables, and "Pause live updates", which holds the
+/// unused `tokens` still with them (A3).
 #[component]
-pub(crate) fn Machines(localizer: Arc<Localizer>, step_up: StepUp) -> impl IntoView {
+pub(crate) fn Machines(
+    localizer: Arc<Localizer>,
+    step_up: StepUp,
+    tokens: UnusedTokens,
+) -> impl IntoView {
     let t = {
         let localizer = Arc::clone(&localizer);
         move |id| text(&localizer, id)
     };
     let listed = Listed::new();
-    follow(&localizer, listed);
+    follow(&localizer, listed, tokens);
     let (pause_label, paused_said) = (
         text(&localizer, msg::UI_LIVE_PAUSE),
         text(&localizer, msg::UI_LIVE_PAUSED),
@@ -250,6 +271,7 @@ pub(crate) fn Machines(localizer: Arc<Localizer>, step_up: StepUp) -> impl IntoV
     let resume_localizer = Arc::clone(&localizer);
     let on_resume = Callback::new(move |()| {
         say_refused(&resume_localizer, listed.refused_while_paused());
+        tokens.resume();
         let words = listed.resume();
         text_with(&resume_localizer, words.id, &words.args)
     });
@@ -439,11 +461,14 @@ pub(crate) fn Machines(localizer: Arc<Localizer>, step_up: StepUp) -> impl IntoV
             paused_said=paused_said
             paused=Signal::derive(move || listed.paused())
             banner=Signal::derive(move || {
-                let words = pause::banner(listed.pending());
+                let words = pause::banner(listed.pending().saturating_add(tokens.pending()));
                 text_with(&banner_localizer, words.id, &words.args)
             })
             banner_id=PAUSED_ID
-            on_pause=Callback::new(move |()| listed.pause())
+            on_pause=Callback::new(move |()| {
+                listed.pause();
+                tokens.pause();
+            })
             on_resume=on_resume
         />
         <p>{move || said.get()}</p>

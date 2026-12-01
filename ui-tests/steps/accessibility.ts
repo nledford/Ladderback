@@ -268,7 +268,7 @@ Then("focus is inside the dialog {string}", async function (this: BrowserWorld, 
 });
 
 /** The one live region of this politeness, found by its role. */
-async function region(world: BrowserWorld, politeness: string): Promise<Locator> {
+export async function region(world: BrowserWorld, politeness: string): Promise<Locator> {
   const role = REGIONS[politeness];
   assert.ok(role !== undefined, `no live region is polite "${politeness}": say polite or assertive`);
   const found = journey(world.page).byRole(role);
@@ -283,7 +283,7 @@ const textOf = async (found: Locator) => ((await found.textContent()) ?? "").tri
  *  limit with the last text read. The page tells of each change to the region
  *  as it sets an announcement, so the wait ends then, and a text said only for
  *  a moment is heard too. */
-async function untilRegionSays(found: Locator, politeness: string, wanted: (said: string) => boolean): Promise<string> {
+export async function untilRegionSays(found: Locator, politeness: string, wanted: (said: string) => boolean): Promise<string> {
   const ends = Date.now() + patienceMs();
   let said = (await textOf(found)).replace(ISOLATION_MARKS, "");
   while (!wanted(said)) {

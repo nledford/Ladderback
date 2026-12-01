@@ -5,14 +5,17 @@
 //! the page and what it says of its guess (decision 193), what a token is
 //! asked for, how long it has left on the page's own clock and how its
 //! lapse reads, the life typed, which token the dialog and a cancel are
-//! about, and what the section says of a cancel once the dialog is closed.
-//! `settings/agents.rs` is its glue.
+//! about, what the section says of a cancel once the dialog is closed, and
+//! when the unused tokens' list is read again. `settings/agents.rs` and
+//! `settings/pairing_tokens.rs` are its glue.
 
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::str::FromStr;
 use std::time::Duration;
 
-use api::{ErrorCode, MsgArg, PAIRING_TOKENS_PATH, TokenCertificateDto};
+use api::{
+    ErrorCode, MsgArg, PAIRING_TOKENS_PATH, TokenCertificateDto, UiEvent, UnusedPairingTokenDto,
+};
 use l10n::{Localizer, MessageId, msg};
 
 use crate::routes::{instant, text_with};
@@ -284,6 +287,28 @@ pub(crate) fn cancel_url(origin: &str, id: &str) -> String {
     format!("{origin}{PAIRING_TOKENS_PATH}/{id}")
 }
 
+/// The longest life a token can have, in seconds: the hub's
+/// `LONGEST_TOKEN_LIFE` (24 hours), which the page's crate doesn't depend on.
+const LONGEST_TOKEN_LIFE_SECS: u64 = 24 * 60 * 60;
+
+/// How long the unused tokens' list waits before it is read again because
+/// its soonest token lapses: a second past that token's `seconds_left`, so
+/// the hub no longer lists it; `None` while it lists none. The wait is no
+/// longer than the longest token life and a second, so a hub whose clock
+/// stepped back can't set a timer the browser overflows.
+pub(crate) fn next_lapse(tokens: &[UnusedPairingTokenDto]) -> Option<Duration> {
+    let soonest = tokens.iter().map(|token| token.seconds_left).min()?;
+    Some(Duration::from_secs(
+        soonest.min(LONGEST_TOKEN_LIFE_SECS).saturating_add(1),
+    ))
+}
+
+/// Whether the hub's `event` may have used a token the list shows: a
+/// machine that pairs starts waiting for approval.
+pub(crate) fn uses_a_token(event: &UiEvent) -> bool {
+    matches!(event, UiEvent::MachinePending { .. })
+}
+
 /// Whether `held` and `other`, IDs the page holds, name the same token:
 /// the last token the dialog showed, the one it shows, or the one a cancel
 /// is on its way for. Holding none is naming no token.
@@ -303,8 +328,8 @@ pub(crate) fn counts_down(shown: Option<&str>, id: &str, ended: bool) -> bool {
     !ended && same_token(shown, Some(id))
 }
 
-/// Whether Cancel this token, or leaving the dialog, cancels the token
-/// `id`: it hasn't `ended`, and no cancel of it is on its way
+/// Whether Cancel this token cancels the token `id`: it hasn't `ended`,
+/// and no cancel of it is on its way
 /// (`canceling`), whose answer is what the page says. A second cancel
 /// would find none.
 pub(crate) fn cancelable(ended: bool, canceling: Option<&str>, id: &str) -> bool {
@@ -375,6 +400,9 @@ fn said_once_closed(answer: Option<&Posted>) -> Option<MessageId> {
         Some(Posted::Refused(..)) | None => Some(msg::UI_PAIRING_CLOSED_NOT_CANCELED),
     }
 }
+
+// The unused tokens' list, paused or not, and when it is read again.
+pub(crate) mod unused;
 
 #[cfg(test)]
 mod tests;

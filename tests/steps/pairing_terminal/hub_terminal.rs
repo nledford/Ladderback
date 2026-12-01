@@ -408,23 +408,25 @@ fn refused_make_while_running(agent: &mut Agent) {
     );
 }
 
-#[then("the terminal refuses to list the unused tokens while the daemon runs")]
+#[then(
+    "the terminal refuses to list the unused tokens while the daemon runs, and points to the Machines tab"
+)]
 fn refused_list_while_running(agent: &mut Agent) {
     refused_while_running(
         agent,
         "this terminal lists the unused pairing tokens only while it is stopped",
-        false,
+        true,
     );
 }
 
 #[then(
-    "the terminal refuses to revoke the token while the daemon runs, and says it can still pair a machine"
+    "the terminal refuses to revoke the token while the daemon runs, says it can still pair a machine, and points to the Machines tab"
 )]
 fn refused_revoke_while_running(agent: &mut Agent) {
     refused_while_running(
         agent,
         "this terminal revokes a pairing token only while it is stopped, so the token can still pair a machine",
-        false,
+        true,
     );
 }
 

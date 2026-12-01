@@ -1,8 +1,11 @@
 Feature: Making a pairing token on the hub's page
   A pairing token authorizes a machine, so making one on the hub's web page
   is a high-impact action: it needs a fresh step-up every time, and beyond
-  loopback it needs sign-in to be on. Closing the dialog cancels a token no
-  agent has used (§16, decisions 120 and 121).
+  loopback it needs sign-in to be on. Closing the dialog keeps the token
+  until it lapses, and the page lists the unused tokens, each with Revoke.
+  Listing changes nothing and revoking only takes authority away: neither
+  needs a step-up, and like removing a machine, revoking needs sign-in to
+  be on beyond loopback (§16, decisions 120, 121, 154 and 193).
 
   Scenario: A token can't be made without a recent confirmation
     Given a hub with sign-in on
@@ -36,12 +39,29 @@ Feature: Making a pairing token on the hub's page
     When the person asks for a new pairing token on this machine and types the hub key's fingerprint
     Then the hub shows a token for its own key and the address asked for
 
-  Scenario: Closing the dialog cancels an unused token
+  Scenario: The page lists the unused tokens, and neither a used nor a lapsed one
+    Given a hub with sign-in off
+    And the person has made a pairing token on this machine, which a machine used
+    And the person has made a pairing token on this machine, which lapsed
+    And the person has made a pairing token on this machine
+    When the person lists the unused pairing tokens on the hub's page
+    Then the page lists only the last token, with when it was made and when it lapses
+
+  Scenario: A token revoked from the page's list is refused to a machine that uses it afterward
     Given a hub with sign-in off
     And the person has made a pairing token on this machine
-    When the person closes the dialog
+    When the person revokes the listed token on the hub's page
     And an agent pairs with the token
     Then the pairing is refused as revoked
+    And the hub's page lists no unused pairing token
+
+  Scenario: A remote page can't revoke a token while sign-in is off, and the token still pairs a machine
+    Given a hub with sign-in off
+    And the person has made a pairing token on this machine
+    When the person revokes the token from another computer
+    Then the hub refuses the revoke and says to set an admin password
+    When an agent pairs with the token
+    Then the hub lists the agent under its hostname as waiting for approval
 
   Scenario: The life a token is shown with is counted from when the hub has kept it
     Given a hub with sign-in off

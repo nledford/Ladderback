@@ -438,3 +438,61 @@ fn cancel_this_token_is_busy_only_while_the_shown_tokens_cancel_is_on_its_way() 
     assert!(!canceling_shown(None, Some("t1")), "no cancel on its way");
     assert!(!canceling_shown(None, None), "no token shown");
 }
+
+fn unused(token_id: &str, seconds_left: u64) -> UnusedPairingTokenDto {
+    UnusedPairingTokenDto {
+        token_id: token_id.to_owned(),
+        made_at: "2026-11-25T09:45:00Z".to_owned(),
+        expires_at: "2026-11-25T10:00:00Z".to_owned(),
+        seconds_left,
+    }
+}
+
+#[test]
+fn the_list_is_read_again_a_second_after_its_soonest_token_lapses() {
+    assert_eq!(next_lapse(&[]), None, "no token lapses");
+    assert_eq!(
+        next_lapse(&[unused("t1", 900), unused("t2", 60), unused("t3", 300)]),
+        Some(Duration::from_secs(61))
+    );
+    assert_eq!(
+        next_lapse(&[unused("t1", 0)]),
+        Some(Duration::from_secs(1)),
+        "a token the hub counts as lapsing now"
+    );
+}
+
+#[test]
+fn only_a_machine_that_starts_waiting_may_have_used_a_listed_token() {
+    let (machine, hostname, at) = ("m1".to_owned(), "laptop".to_owned(), "2026".to_owned());
+    assert!(uses_a_token(&UiEvent::MachinePending {
+        machine: machine.clone(),
+        hostname: hostname.clone(),
+        at: at.clone(),
+    }));
+    assert!(!uses_a_token(&UiEvent::MachineApproved {
+        machine: machine.clone(),
+        hostname: hostname.clone(),
+        at: at.clone(),
+    }));
+    assert!(!uses_a_token(&UiEvent::MachineRemoved {
+        machine,
+        hostname,
+        at
+    }));
+}
+
+#[test]
+fn a_lapse_is_waited_for_no_longer_than_the_longest_token_lives() {
+    let longest = Duration::from_secs(24 * 60 * 60 + 1);
+    assert_eq!(
+        next_lapse(&[unused("t1", u64::MAX)]),
+        Some(longest),
+        "a hub whose clock stepped back"
+    );
+    assert_eq!(next_lapse(&[unused("t1", 24 * 60 * 60)]), Some(longest));
+    assert_eq!(
+        next_lapse(&[unused("t1", 24 * 60 * 60 - 1)]),
+        Some(Duration::from_secs(24 * 60 * 60))
+    );
+}
