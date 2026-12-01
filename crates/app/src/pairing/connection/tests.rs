@@ -3351,10 +3351,11 @@ async fn an_unreadable_configuration_keeps_the_connection_to_the_hub() {
         }
         assert!(slept, "the sync loop stopped waiting");
     }
+    // Online while the loop runs: stopping it lets go of the connection.
+    assert!(hub.pairing.is_online(agent_id(1)));
     stop.send(()).unwrap();
     runner.join().unwrap();
     assert_eq!(connector.routes().len(), 1, "one connection held");
-    assert!(hub.pairing.is_online(agent_id(1)));
 }
 
 /// An approved agent's session asks for its leases: the hub grants the

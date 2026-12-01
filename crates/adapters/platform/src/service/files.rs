@@ -22,6 +22,11 @@ pub const LAUNCHD_MARK: &str =
 /// a SIGTERM another program sent among them (#1035); a restart's
 /// [`RESTART_STATUS`] doesn't mark the unit failed (decision 94). Files the
 /// agent and its children create are its user's alone (`UMask=0077`, #1139).
+/// It is `Type=notify` with a watchdog (decision 196): the daemon says it is
+/// ready once it listens, however long its start takes, and feeds the
+/// watchdog every 30 seconds while its scheduler's pulse is fresh, so
+/// systemd restarts one whose scheduler stopped passing, 2 minutes after
+/// the last feed.
 pub fn systemd_unit(program: &ServicePath) -> String {
     format!(
         "{SYSTEMD_MARK}\n\
@@ -30,14 +35,17 @@ pub fn systemd_unit(program: &ServicePath) -> String {
          Documentation=https://github.com/nledford/Ladderback\n\
          \n\
          [Service]\n\
-         Type=exec\n\
+         Type=notify\n\
+         NotifyAccess=main\n\
          ExecStart=:{} serve {SERVICE_MANAGED}\n\
          CacheDirectory=ladderback\n\
          CacheDirectoryMode=0700\n\
          Environment=LADDERBACK_CACHE_DIR=%C/ladderback\n\
          KillMode=mixed\n\
          UMask=0077\n\
+         TimeoutStartSec=infinity\n\
          TimeoutStopSec={kill_after}\n\
+         WatchdogSec=120\n\
          Restart=always\n\
          RestartSec=10\n\
          SuccessExitStatus={RESTART_STATUS}\n\

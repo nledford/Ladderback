@@ -69,10 +69,23 @@ impl PulseWorld {
     }
 }
 
+/// Once the sync started, the scheduler's first pass lands before the
+/// step ends, as the scheduler's loop passes before the agent's clock
+/// moves on.
 #[given("the agent's scheduler passes every 30 seconds")]
 #[when("the agent's scheduler passes every 30 seconds")]
-fn scheduler_passes(agent: &mut Agent) {
+async fn scheduler_passes(agent: &mut Agent) {
     agent.pairing.pulse.pass();
+    let Some(pulse) = agent.pairing.pulse.pulse.clone() else {
+        return;
+    };
+    for _ in 0..WAKES {
+        if !pulse.stale() {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+    panic!("the scheduler never passed");
 }
 
 #[given("the agent's scheduler hasn't passed yet")]
@@ -101,6 +114,24 @@ fn agent_time(agent: &mut Agent) -> SignedDuration {
         .monotonic()
 }
 
+/// Waits until the agent's loop sleeps on its clock again, done with what
+/// its last wake made due, beside the scheduler's own sleep while it
+/// passes: without counting that, the next wake would move the clock to
+/// the scheduler's next pass before the loop had slept.
+async fn settle(agent: &mut Agent) {
+    let sleepers = 1 + usize::from(agent.pairing.pulse.scheduler.is_some());
+    let running = first(agent)
+        .running
+        .as_ref()
+        .expect("the agent keeps syncing");
+    for _ in 0..1_000 {
+        if running.clock.sleepers() >= sleepers {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+}
+
 #[when(regex = r"^(\d+) (?:more )?minutes? pass(?:es)? on the agent's clock$")]
 async fn minutes_pass(agent: &mut Agent, minutes: i64) {
     let until = agent_time(agent) + SignedDuration::from_mins(minutes);
@@ -110,8 +141,8 @@ async fn minutes_pass(agent: &mut Agent, minutes: i64) {
             .as_ref()
             .expect("the agent keeps syncing");
         assert!(running.wake().await, "the agent's loop stopped");
+        settle(agent).await;
     }
-    first(agent).running.as_ref().unwrap().settle().await;
 }
 
 #[then("the agent never connected to its hub")]
@@ -133,7 +164,7 @@ async fn connects_within(agent: &mut Agent) {
             .as_ref()
             .expect("the agent keeps syncing");
         assert!(running.wake().await, "the agent's loop stopped");
-        running.settle().await;
+        settle(agent).await;
     }
     panic!("the agent never connected");
 }

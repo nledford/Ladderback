@@ -8,6 +8,7 @@
 
 use std::ffi::OsStr;
 use std::io;
+use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::net::{SocketAddr, UnixDatagram};
 
 /// The variable systemd names its notification socket in.
@@ -30,19 +31,44 @@ impl SystemdNotify {
 
     /// The socket at `socket`: a path, or an abstract name after `@`.
     pub fn at(socket: &OsStr) -> io::Result<Self> {
-        let _ = socket;
-        todo!()
+        let address = match socket.as_bytes().strip_prefix(b"@") {
+            Some(name) => abstract_address(name)?,
+            None => SocketAddr::from_pathname(socket)?,
+        };
+        Ok(Self {
+            socket: UnixDatagram::unbound()?,
+            address,
+        })
     }
 
     /// Tells systemd the daemon is ready: it listens.
     pub fn ready(&self) -> io::Result<()> {
-        todo!()
+        self.send("READY=1")
     }
 
     /// Feeds systemd's watchdog: the scheduler's pulse is fresh.
     pub fn watchdog(&self) -> io::Result<()> {
-        todo!()
+        self.send("WATCHDOG=1")
     }
+
+    fn send(&self, state: &str) -> io::Result<()> {
+        self.socket
+            .send_to_addr(state.as_bytes(), &self.address)
+            .map(|_| ())
+    }
+}
+
+/// The abstract socket `name` names, on Linux, where systemd may name one.
+#[cfg(target_os = "linux")]
+fn abstract_address(name: &[u8]) -> io::Result<SocketAddr> {
+    use std::os::linux::net::SocketAddrExt as _;
+    SocketAddr::from_abstract_name(name)
+}
+
+/// No abstract sockets here: systemd runs only on Linux.
+#[cfg(not(target_os = "linux"))]
+fn abstract_address(_name: &[u8]) -> io::Result<SocketAddr> {
+    Err(io::Error::from(io::ErrorKind::Unsupported))
 }
 
 #[cfg(test)]

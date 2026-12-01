@@ -920,6 +920,12 @@ fn run_daemon(
         // A hub watches its machines for offline alerts beside the
         // scheduler (§11, decision 168).
         let watching = watched.and_then(|pairing| background.watch_machines(pairing));
+        // systemd hears the daemon listens, and its watchdog is fed while
+        // the scheduler passes (decision 196).
+        let feeding = background.feed_systemd();
+        // A paired machine's sync holds no connection to its hub while the
+        // scheduler doesn't pass (decision 196).
+        let pulse = background.pulse();
         let scheduled = tokio::spawn(background.run(random));
         // A paired machine's reports to its hub run beside the scheduler
         // and never hold it up (§7.2).
@@ -935,6 +941,7 @@ fn run_daemon(
                     leases,
                     running,
                     runs: hub_runs,
+                    pulse,
                 },
                 standing,
                 Some(plans),
@@ -980,6 +987,9 @@ fn run_daemon(
         }
         if let Some(watching) = &watching {
             watching.abort();
+        }
+        if let Some(feeding) = &feeding {
+            feeding.abort();
         }
         let workers_stopped = workers.stop();
         runs.freeze();

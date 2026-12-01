@@ -343,6 +343,9 @@ impl Scheduler {
             self.start_retries(&mut plans.retries).await;
             self.start_due_maintenance(&mut plans.maintenance).await;
             let until = self.until_next(&plans.planned, &plans.retries);
+            // Each pass ends here, before its wait: what reads the pulse
+            // sees a loop that hung in any of its steps (decision 196).
+            self.pulse.passed();
             heard = self
                 .sleep(self.until_next_maintenance(&plans.maintenance, until))
                 .await;

@@ -162,6 +162,9 @@ pub enum SyncFailure {
     /// machine asks for, couldn't be read: the leases it holds are kept
     /// as they were.
     Config(Box<ConfigError>),
+    /// The scheduler's pulse went stale: the machine lets go of its
+    /// connection until its scheduler passes again (§16, decision 196).
+    Stalled,
 }
 
 /// The agent's side of the sync: one connection at a time with the hub it
@@ -708,13 +711,20 @@ impl SyncWithHub {
     /// pairing is fresh, after [`PENDING_EVERY`], so a person's approval
     /// reaches it at once (#1665). It never touches the agent's operations,
     /// so an agent that can't reach its hub backs up on schedule all the
-    /// same.
+    /// same. Given the scheduler's pulse, it holds no connection while the
+    /// pulse is stale, looking again every [`POLL`], and lets go of the one
+    /// it holds once the pulse goes stale, so the hub shows the machine
+    /// offline (decision 196).
     pub async fn run(&self) {
         let mut wait = None;
         // Each streak of failures is logged once, at its first.
         let mut failing = false;
         let mut holding = Holding::default();
         loop {
+            if self.stalled(&mut holding) {
+                self.clock.sleep(POLL).await;
+                continue;
+            }
             let mut fresh = false;
             let failure = match self.open().await {
                 Ok((connected, Some(channel))) => {
@@ -762,6 +772,9 @@ impl SyncWithHub {
         // Each connection asks for the leases at its first look.
         let mut leased_at = None;
         loop {
+            if self.stalled(holding) {
+                return SyncFailure::Stalled;
+            }
             if let Err(failure) = self
                 .tell_due(
                     connected,
@@ -949,6 +962,26 @@ impl SyncWithHub {
         *beat_at = self.clock.monotonic().saturating_add(HEARTBEAT_EVERY);
         Ok(())
     }
+
+    /// Whether the scheduler's pulse is stale, so no connection is held;
+    /// never without a pulse. A pulse that goes stale after it was fresh
+    /// is said in the log, and its return; one stale from the start, as
+    /// before the scheduler's first pass, isn't.
+    fn stalled(&self, holding: &mut Holding) -> bool {
+        let stalled = self.pulse.as_ref().is_some_and(|pulse| pulse.stale());
+        let was = holding.stalled.replace(stalled);
+        if stalled && was == Some(false) {
+            log::warn!(
+                "the scheduler hasn't passed for over 5 minutes: the connection to the hub is \
+                 let go of until it passes again, so the hub shows this machine offline"
+            );
+            holding.warned = true;
+        } else if !stalled && holding.warned {
+            log::info!("the scheduler passes again: connecting to the hub");
+            holding.warned = false;
+        }
+        stalled
+    }
 }
 
 /// What the sync loop keeps from one connection to the next.
@@ -962,6 +995,11 @@ struct Holding {
     unconfigured: bool,
     /// Whether the hub answered a heartbeat on the connection held now.
     answered: bool,
+    /// Whether the scheduler's pulse was stale at the last look; none
+    /// before the first.
+    stalled: Option<bool>,
+    /// Whether a stale pulse was said in the log, so its return is too.
+    warned: bool,
 }
 
 /// How long to wait after a failed session that followed a wait of

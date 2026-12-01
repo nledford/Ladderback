@@ -26,16 +26,16 @@ pub struct SchedulerPulse {
 impl SchedulerPulse {
     /// The scheduler passed at `at`, on the monotonic clock.
     pub fn passed(&mut self, at: SignedDuration) {
-        let _ = at;
-        todo!()
+        self.last = Some(at);
     }
 
     /// Whether the pulse is stale at `now`, on the monotonic clock: the
     /// scheduler hasn't passed yet, or last passed more than
     /// [`WAKE_CHECK_EVERY`] and [`PULSE_GRACE`] before.
     pub fn stale_at(&self, now: SignedDuration) -> bool {
-        let _ = (now, WAKE_CHECK_EVERY);
-        todo!()
+        self.last.is_none_or(|last| {
+            now.saturating_sub(last) > WAKE_CHECK_EVERY.saturating_add(PULSE_GRACE)
+        })
     }
 }
 

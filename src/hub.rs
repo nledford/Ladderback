@@ -1038,6 +1038,9 @@ pub(crate) struct Maintained {
     pub(crate) running: Arc<app::running::RunningBackups>,
     /// What starts, finds and cancels the backups the hub asks for (§7.2).
     pub(crate) runs: Arc<dyn app::hub_commands::HubRuns>,
+    /// The scheduler's pulse: the machine holds no connection to its hub
+    /// while it is stale (§16, decision 196).
+    pub(crate) pulse: Arc<app::pulse::Pulse>,
 }
 
 /// This machine's reports to its hub (§7.2): once it paired, a recorder
@@ -1072,6 +1075,7 @@ pub(crate) async fn reporting(
         leases,
         running,
         runs,
+        pulse,
     } = maintained;
     let identity = Arc::new(FileIdentity::in_data_dir(&data_dir));
     let mut early = Some(early);
@@ -1132,7 +1136,8 @@ pub(crate) async fn reporting(
     .with_standing(standing)
     .with_progress(Arc::clone(&progress))
     .with_running(running)
-    .with_commands(answer);
+    .with_commands(answer)
+    .with_pulse(pulse);
     if let Some(plans) = plans {
         syncing = syncing.with_plans(plans);
     }
@@ -1500,6 +1505,12 @@ mod tests {
                 )),
                 running: Arc::default(),
                 runs: Arc::new(NoRuns),
+                // A scheduler that passed: the sync isn't held for it.
+                pulse: {
+                    let pulse = Arc::new(app::pulse::Pulse::new(Arc::new(SystemClock)));
+                    pulse.passed();
+                    pulse
+                },
             },
             Arc::default(),
             None,
