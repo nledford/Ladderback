@@ -59,6 +59,10 @@ fn each_answer_starts_the_count_over() {
     contact.reached(now(10));
     assert_eq!(contact.due(now(24)), None);
     assert_eq!(contact.due(now(25)), Some(at(10)));
+    assert_eq!(
+        contact.until_due(now(20)),
+        Some(SignedDuration::from_mins(5))
+    );
 }
 
 #[test]

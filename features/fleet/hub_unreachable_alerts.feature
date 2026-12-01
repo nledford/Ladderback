@@ -11,11 +11,12 @@ Feature: A machine tells its own rules when it can't reach its hub
   Background:
     Given an agent paired with a hub
 
-  Scenario: A machine that can't reach its hub for 15 minutes is alerted once
+  Scenario: A machine whose hub hasn't answered for 15 minutes is alerted once, counted from the last answer
     Given a person approved the agent on the hub
     And the agent has a rule that sends "hub.unreachable, hub.reachable" to the webhook channel "home"
     And the agent keeps syncing with its hub while it runs
     And the agent is connected to its hub
+    And 10 minutes go by on the agent's clock
     When the agent's hub goes down
     And 14 minutes go by on the agent's clock
     Then the agent's rules were sent nothing
