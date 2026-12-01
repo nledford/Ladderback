@@ -152,6 +152,13 @@ impl ReadStatus {
         }
     }
 
+    /// With `leases`, the hub's leases a paired machine maintains under: a
+    /// repository whose maintenance is paused for want of one is next due
+    /// at no time (decision 151).
+    pub fn with_leases(self, _leases: Arc<crate::leases::MaintenanceLeases>) -> Self {
+        todo!()
+    }
+
     /// The summary as it stands now.
     pub async fn read(&self) -> Result<Status, StatusError> {
         let config = self

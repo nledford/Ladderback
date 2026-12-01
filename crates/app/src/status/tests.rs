@@ -10,12 +10,12 @@ use domain::execution::{
 };
 use domain::planning::{
     AgentConfig, AgentSettings, CronExpression, Hooks, Maintenance, Plan, RepositoryConfig,
-    RepositorySettings, Schedule, Source,
+    RepositorySettings, Schedule, ScheduledMaintenance, Source,
 };
 use domain::secrets::{SecretRef, SecretValue};
 use domain::{OperationId, PlanId, RepositoryAlias, SignedDuration, TimeZone, Timestamp, Uuid};
 
-use super::{ReadStatus, Status};
+use super::{NextMaintenance, ReadStatus, Status};
 use crate::fakes::{FakeClock, InMemoryConfigStore, InMemoryOperationStore};
 use crate::ports::{
     ConfigStore, HistoryPage, HistoryQuery, OperationDetail, OperationStore, Owing, Recovered,
@@ -580,20 +580,23 @@ async fn a_last_check_that_is_the_newest_check_costs_a_few_rows() {
     );
 }
 
-/// Each repository maintained here is due when the scheduler planned its
-/// own runs, never another repository's.
-#[tokio::test]
-async fn each_repository_is_next_due_at_its_own_planned_runs() {
-    use domain::planning::{MaintenanceSchedules, ScheduledMaintenance};
+/// The repositories "nas" and "office", each maintained here with a created
+/// repository's schedules and recording its ID, "a…" and "b…", with a check
+/// of "office" planned in a day and a prune of "nas" in two.
+async fn planned_for_both() -> (
+    Arc<InMemoryConfigStore>,
+    Arc<crate::fakes::InMemoryScheduleStore>,
+) {
+    use domain::planning::MaintenanceSchedules;
 
-    use super::NextMaintenance;
     use crate::ports::{PlannedMaintenance, ScheduleStore};
 
     let mut repositories = BTreeMap::new();
-    for name in ["nas", "office"] {
+    for (name, digit) in [("nas", 'a'), ("office", 'b')] {
         let mut entry = repository(name);
         entry.maintenance = Maintenance::Local;
         entry.schedules = MaintenanceSchedules::for_created_repository();
+        entry.id = Some(repository_id(digit));
         repositories.insert(alias(name), entry);
     }
     let config = AgentConfig::new(
@@ -603,7 +606,6 @@ async fn each_repository_is_next_due_at_its_own_planned_runs() {
         Vec::new(),
     )
     .unwrap_or_else(|e| panic!("a valid configuration: {e:?}"));
-    let in_days = |days: i64| now() + SignedDuration::from_hours(24 * days);
     let schedules = Arc::new(crate::fakes::InMemoryScheduleStore::new());
     for (name, kind, days) in [
         ("office", ScheduledMaintenance::Check, 1),
@@ -618,28 +620,61 @@ async fn each_repository_is_next_due_at_its_own_planned_runs() {
             .await
             .unwrap_or_else(|e| panic!("the run is planned: {e:?}"));
     }
-    let store = InMemoryConfigStore::new();
+    let store = Arc::new(InMemoryConfigStore::new());
     store
         .save(&config)
         .await
         .unwrap_or_else(|e| panic!("the configuration is kept: {e:?}"));
-    let status = ReadStatus::new(
-        Arc::new(store),
+    (store, schedules)
+}
+
+fn repository_id(digit: char) -> domain::RepositoryId {
+    domain::RepositoryId::parse(&digit.to_string().repeat(64))
+        .unwrap_or_else(|e| panic!("a repository ID: {e:?}"))
+}
+
+fn in_days(days: i64) -> Timestamp {
+    now() + SignedDuration::from_hours(24 * days)
+}
+
+/// The summary `status` reads, which must be read.
+async fn summary(status: ReadStatus) -> Status {
+    status
+        .read()
+        .await
+        .unwrap_or_else(|e| panic!("the summary is read: {e:?}"))
+}
+
+/// When each repository maintained here is next due, by alias.
+fn next_runs(status: &Status) -> Vec<(&str, Vec<NextMaintenance>)> {
+    status
+        .maintained
+        .iter()
+        .map(|maintained| (maintained.repository.as_str(), maintained.next_runs.clone()))
+        .collect()
+}
+
+fn reading(
+    config: Arc<InMemoryConfigStore>,
+    schedules: Arc<crate::fakes::InMemoryScheduleStore>,
+) -> ReadStatus {
+    ReadStatus::new(
+        config,
         Arc::new(InMemoryOperationStore::new()),
         schedules,
         Arc::new(FakeClock::new(now())),
         TimeZone::UTC,
     )
-    .read()
-    .await
-    .unwrap_or_else(|e| panic!("the summary is read: {e:?}"));
-    let next: Vec<_> = status
-        .maintained
-        .iter()
-        .map(|maintained| (maintained.repository.as_str(), maintained.next_runs.clone()))
-        .collect();
+}
+
+/// Each repository maintained here is due when the scheduler planned its
+/// own runs, never another repository's.
+#[tokio::test]
+async fn each_repository_is_next_due_at_its_own_planned_runs() {
+    let (config, schedules) = planned_for_both().await;
+    let status = summary(reading(config, schedules)).await;
     assert_eq!(
-        next,
+        next_runs(&status),
         [
             (
                 "nas",
@@ -648,6 +683,56 @@ async fn each_repository_is_next_due_at_its_own_planned_runs() {
                     at: in_days(2),
                 }]
             ),
+            (
+                "office",
+                vec![NextMaintenance {
+                    kind: ScheduledMaintenance::Check,
+                    at: in_days(1),
+                }]
+            ),
+        ]
+    );
+}
+
+/// A paired machine whose maintenance of a repository is paused for want
+/// of a lease has every run there refused (decision 151), so the summary
+/// says of it no next run; a repository whose maintenance isn't paused
+/// keeps its own.
+#[tokio::test]
+async fn a_repository_whose_maintenance_is_paused_is_next_due_at_no_time() {
+    use domain::fleet::{HubAddress, HubPin, PublicKey, TokenTls};
+
+    use crate::fakes::{InMemoryIdentity, InMemoryLeaseCache};
+    use crate::leases::MaintenanceLeases;
+    use crate::ports::Identity;
+
+    let (config, schedules) = planned_for_both().await;
+    let identity = Arc::new(InMemoryIdentity::default());
+    let key = |byte| PublicKey::from_bytes([byte; 32]).unwrap_or_else(|e| panic!("a key: {e:?}"));
+    identity
+        .write_pin(&HubPin::new(
+            key(7),
+            TokenTls::Ca,
+            key(9),
+            HubAddress::parse("https://hub.example:9898")
+                .unwrap_or_else(|e| panic!("an address: {e:?}")),
+        ))
+        .await
+        .unwrap_or_else(|e| panic!("the pin is kept: {e:?}"));
+    let leases = Arc::new(MaintenanceLeases::new(
+        identity,
+        Arc::new(InMemoryLeaseCache::default()),
+        Arc::new(FakeClock::new(now())),
+    ));
+    leases
+        .watch(&[repository_id('a')])
+        .await
+        .unwrap_or_else(|e| panic!("the pause is noted: {e:?}"));
+    let status = summary(reading(config, schedules).with_leases(leases)).await;
+    assert_eq!(
+        next_runs(&status),
+        [
+            ("nas", Vec::new()),
             (
                 "office",
                 vec![NextMaintenance {
