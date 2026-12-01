@@ -48,6 +48,12 @@ Each answer, and the slice of #1665 that builds it. The slices are built in thei
   - A daemon already backing off when its machine pairs again, after a lapse or with `pair <address>`, waits out its current wait, up to 5 minutes.
   - The 30-second check for a new pairing delays an approval given in the first seconds.
 
+### Slice 4, the dialog that follows its token
+
+- **The hub tells its page which token each waiting machine paired with.** `MachinePending` carries the token's ID, never its text (I4), so the dialog follows only the machine that paired with the token it shows. A machine that paired with another token waits on the Machines tab alone, and the dialog goes on showing its own token.
+- **The machine takes the token's place.** The token's text, its details, Copy, Cancel this token and the note beside Close go. The dialog's status line names the machine and when it paired, and a group named "laptop, paired with this token" holds its hostname, machine ID and key fingerprint in full, the lookalike warning and "Approve laptop" and "Reject laptop". Focus goes to the group when it was on the token's field or a button that went.
+- **Approving and rejecting stay in the group,** as decision 121's "Approving in the pairing dialog" designs. Approve puts the step-up in place, with "Approve laptop" and Cancel, asked for as every approval is until slice 6. Reject asks again in place, "Reject laptop" and Keep waiting, starting on Keep waiting. Escape or Cancel goes back to the choice rather than closing the dialog. The group's status line says "laptop is approved." or "laptop is rejected.", and the Machines tab's tables follow at once.
+
 ## Chosen here, not by the maintainer
 
 - **A guided `/machines/add` page** waits for trials, as the maintainer's answer 4 says: the tab's action and the Dashboard's link come first.
