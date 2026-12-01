@@ -328,6 +328,7 @@ pub(super) fn start_syncing(agent: &mut Agent, at: Timestamp) {
         .own_alerts
         .as_ref()
         .map(|rules| rules.notify());
+    let listing_takes = agent.pairing.listing_takes;
     let side = first(agent);
     let sync = SyncWithHub::new(
         machine.connecting(side.connector.clone()),
@@ -345,6 +346,12 @@ pub(super) fn start_syncing(agent: &mut Agent, at: Timestamp) {
     };
     let sync = match own_alerts {
         Some(notify) => sync.with_hub_alerts(notify, Arc::new(|_| {})),
+        None => sync,
+    };
+    // Listings before each session, and the leases they are for, when the
+    // scenario makes the listings slow (`fleet/hub_unreachable_alerts.feature`).
+    let sync = match listing_takes {
+        Some(long) => super::hub_unreachable::listing(sync, &machine, &clock, long),
         None => sync,
     };
     side.running = Some(Running {

@@ -330,6 +330,10 @@ pub struct PairingWorld {
     other_hub: Option<Hub>,
     /// How the first agent's last leaving of its hub ended.
     left: Option<Result<(), AgentPairingError>>,
+    /// How long each listing the first agent's sync runs before its
+    /// sessions takes, when the sync runs them
+    /// (`fleet/hub_unreachable_alerts.feature`).
+    listing_takes: Option<domain::SignedDuration>,
     /// The machines the hub's browsers heard start waiting, by machine ID,
     /// each with the token ID it paired with, as the steps read them
     /// (`fleet/pairing_dialog.feature`).

@@ -1,13 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use domain::execution::FailureReason;
-use domain::{OperationId, RepositoryId, Timestamp};
+use domain::{OperationId, RepositoryId, SignedDuration, Timestamp};
 use futures::stream::{self, StreamExt};
 
 use crate::ports::{
-    Engine, EngineError, EngineEvent, EngineResult, Job, JobControl, RunningJob, SnapshotSummary,
+    Clock, Engine, EngineError, EngineEvent, EngineResult, Job, JobControl, RunningJob,
+    SnapshotSummary,
 };
 
 /// An engine of repositories and the snapshots each holds: a listing opens
@@ -19,9 +20,18 @@ pub struct ListingEngine {
     held: Mutex<BTreeMap<RepositoryId, Vec<SnapshotSummary>>>,
     failing: Mutex<BTreeSet<RepositoryId>>,
     listed: Mutex<BTreeMap<RepositoryId, usize>>,
+    /// How long each listing takes, on which clock, once it opened its
+    /// repository; none when it ends at once.
+    taking: Mutex<Option<(Arc<dyn Clock>, SignedDuration)>>,
 }
 
 impl ListingEngine {
+    /// Each listing takes `long` on `clock` from now on, between opening
+    /// its repository and its end, as one of a large or remote repository.
+    pub fn takes(&self, clock: Arc<dyn Clock>, long: SignedDuration) {
+        *self.taking.lock().unwrap_or_else(PoisonError::into_inner) = Some((clock, long));
+    }
+
     /// `repository` holds `snapshots` from now on, in place of what it
     /// held.
     pub fn holds(&self, repository: RepositoryId, snapshots: Vec<SnapshotSummary>) {
@@ -97,15 +107,23 @@ impl Engine for ListingEngine {
                 .unwrap_or_default();
             EngineEvent::Succeeded(EngineResult::Snapshots(snapshots))
         };
-        let events = vec![
-            EngineEvent::Started {
-                index_read_at: Timestamp::UNIX_EPOCH,
-                repository: Some(repository),
-            },
-            end,
-        ];
+        let started = EngineEvent::Started {
+            index_read_at: Timestamp::UNIX_EPOCH,
+            repository: Some(repository),
+        };
+        let taking = self
+            .taking
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let end = stream::once(async move {
+            if let Some((clock, long)) = taking {
+                clock.sleep(long).await;
+            }
+            end
+        });
         Ok(RunningJob {
-            events: stream::iter(events).boxed(),
+            events: stream::iter([started]).chain(end).boxed(),
             control: Box::new(Stop),
         })
     }

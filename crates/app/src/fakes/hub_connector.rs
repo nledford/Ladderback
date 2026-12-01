@@ -70,6 +70,9 @@ struct Tap {
     /// The reads waiting for the held answers, each woken once they are let
     /// go.
     held_reads: Mutex<Vec<Waker>>,
+    /// Whether each heartbeat ends its link unanswered, as a hub whose
+    /// heartbeat path fails while its handshakes still hold.
+    failing_beats: AtomicBool,
 }
 
 impl Tap {
@@ -232,6 +235,12 @@ impl LoopbackHubConnector {
     /// didn't make, as one from anyone but the hub it paired with.
     pub fn forge_refusals(&self) {
         self.tap.forging.store(true, Ordering::SeqCst);
+    }
+
+    /// Each heartbeat from now on ends its link unanswered, as a hub that
+    /// takes handshakes but fails to answer heartbeats.
+    pub fn fail_heartbeats(&self) {
+        self.tap.failing_beats.store(true, Ordering::SeqCst);
     }
 
     /// The hub sends the agent, on the link it holds open, the command of
@@ -510,6 +519,12 @@ impl HubLink for LoopLink {
             .is_some();
         if live && self.tap.commands_ahead.load(Ordering::SeqCst) {
             self.deliver_commands().await;
+        }
+        if self.tap.failing_beats.load(Ordering::SeqCst)
+            && matches!(frame, AgentFrame::Signed { kind, .. } if kind == "Heartbeat")
+        {
+            self.close(None).await;
+            return Ok(());
         }
         let Some(session) = self.session.as_mut() else {
             self.close(None).await;

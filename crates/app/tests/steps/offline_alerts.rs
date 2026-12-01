@@ -108,6 +108,14 @@ impl Alerting {
     pub(super) fn sent(&self) -> Vec<Notification> {
         self.notifier.delivered()
     }
+
+    /// The one rule now sends `events` to the webhook channel `channel`.
+    pub(super) async fn send_only(&self, events: &str, channel: &str) {
+        self.config
+            .save(&rule(events, channel, ChannelKind::Webhook))
+            .await
+            .unwrap();
+    }
 }
 
 #[given(regex = r#"^the hub has a rule that sends "([^"]+)" to the webhook channel "([^"]+)"$"#)]

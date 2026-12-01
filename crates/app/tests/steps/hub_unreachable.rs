@@ -5,12 +5,24 @@
 //! the agent's own clock, which `N minutes pass on the agent's clock` moves
 //! from one of its waits to the next.
 
-use app::ports::{Clock as _, Notification};
+use std::sync::Arc;
+
+use app::fakes::{
+    FakeClock, FakeSecrets, InMemoryConfigStore, InMemoryDriveFlush, InMemoryLeaseCache,
+    InMemoryOperationStore, ListingEngine, SeededRandom,
+};
+use app::leases::MaintenanceLeases;
+use app::others_snapshots::{ListingsDue, NoteListings, OthersSnapshots};
+use app::ports::{Clock as _, ConfigStore as _, Notification};
+use app::secrets::ResolveRepository;
+use app::snapshots::ListSnapshots;
+use app::sync::SyncWithHub;
 use cucumber::{given, then, when};
 use domain::SignedDuration;
 use domain::notifications::{ChannelKind, Ping};
 
-use super::Agent;
+use super::held_prunes;
+use super::{Agent, Machine};
 use super::offline_alerts::Alerting;
 use super::staying_connected::online;
 use super::sync_replay::{WAKES, first};
@@ -189,4 +201,110 @@ fn pinged(agent: &mut Agent, first_ping: String, second_ping: String) {
         .map(|notification| notification.event.kind.ping())
         .collect();
     assert_eq!(pings, [ping(&first_ping), ping(&second_ping)]);
+}
+
+/// `sync`, of `machine` on `clock`, listing the repositories its
+/// configuration asks it to maintain before each session, each listing
+/// taking `long`, and asking for their leases after.
+pub(super) fn listing(
+    sync: SyncWithHub,
+    machine: &Machine,
+    clock: &Arc<FakeClock>,
+    long: SignedDuration,
+) -> SyncWithHub {
+    let configs = Arc::new(InMemoryConfigStore::new());
+    futures::executor::block_on(configs.save(&held_prunes::config()))
+        .expect("the configuration saves");
+    let operations = Arc::new(InMemoryOperationStore::default());
+    let engine = Arc::new(ListingEngine::default());
+    engine.takes(clock.clone(), long);
+    let seen = Arc::new(OthersSnapshots::default());
+    let listing = ListSnapshots::new(
+        Arc::new(NoteListings::new(
+            engine,
+            Arc::clone(&seen),
+            machine.agent_id,
+            clock.clone(),
+        )),
+        clock.clone(),
+        ResolveRepository::new(Arc::new(FakeSecrets::default())),
+        Arc::default(),
+    );
+    let listings = ListingsDue::new(
+        configs.clone(),
+        operations.clone(),
+        Arc::clone(&seen),
+        listing,
+        Arc::new(SeededRandom::new(1)),
+        machine.agent_id,
+        clock.clone(),
+    );
+    sync.with_leases(
+        configs,
+        Arc::new(MaintenanceLeases::new(
+            machine.identity.clone(),
+            Arc::new(InMemoryLeaseCache::default()),
+            clock.clone(),
+        )),
+        operations,
+        seen,
+        Arc::new(InMemoryDriveFlush::default()),
+    )
+    .with_listings(Arc::new(listings))
+}
+
+#[given(regex = r"^the agent's listings each take (\d+) minutes$")]
+fn listings_take(agent: &mut Agent, minutes: i64) {
+    agent.pairing.listing_takes = Some(SignedDuration::from_mins(minutes));
+}
+
+/// The hub's handshakes still hold, but each heartbeat ends its link
+/// unanswered, as a hub whose heartbeat path fails.
+#[when("the agent's hub takes its handshakes but never answers its heartbeats")]
+async fn heartbeats_fail(agent: &mut Agent) {
+    let connector = &first(agent).connector;
+    connector.fail_heartbeats();
+    connector.drop_links().await;
+}
+
+/// The hub holds the approved agent pending again, as a hub restored
+/// from a copy taken before its approval, and its open links drop.
+#[when("the hub holds the agent pending again")]
+async fn pending_again(agent: &mut Agent) {
+    let id = agent.pairing.first().agent_id;
+    let hub = agent.pairing.hub();
+    hub.registry.hold_pending(id, hub.clock.now());
+    first(agent).connector.drop_links().await;
+}
+
+#[when(regex = r#"^the agent's rule is changed to send "([^"]+)" to the webhook channel "([^"]+)"$"#)]
+async fn own_rule_changed(agent: &mut Agent, events: String, channel: String) {
+    agent
+        .pairing
+        .own_alerts
+        .as_ref()
+        .expect("the agent has a notification rule")
+        .send_only(&events, &channel)
+        .await;
+}
+
+/// The agent's loop moves from one of its waits to the next until the hub
+/// shows it online, which it must within `seconds` on its clock.
+#[then(regex = r"^the agent reaches its hub again within (\d+) seconds$")]
+async fn reaches_within(agent: &mut Agent, seconds: i64) {
+    let from = first(agent)
+        .running
+        .as_ref()
+        .expect("the agent keeps syncing")
+        .clock
+        .monotonic();
+    reaches_again(agent).await;
+    let after = first(agent)
+        .running
+        .as_ref()
+        .expect("the agent keeps syncing")
+        .clock
+        .monotonic()
+        - from;
+    assert!(after <= SignedDuration::from_secs(seconds), "{after:?}");
 }
