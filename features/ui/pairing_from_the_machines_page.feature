@@ -60,3 +60,12 @@ Feature: Pairing a machine from its own page
     And I press Enter
     Then the page's alert names the key fingerprints of both hubs and "ladderback unpair"
     And the page has no accessibility violations
+
+  Scenario: A page that isn't a secure context takes no token
+    Given a daemon with sign-in off
+    And the browser doesn't treat the page as a secure context
+    When I open the address "/settings#pair-with-a-hub"
+    Then the page says "This page can't take a pairing token: it didn't come over https:// or from this machine's own address, so the browser doesn't treat it as secure. Open Ladderback at an https:// address, or at localhost on this machine, to pair it."
+    And the page offers no textbox "Pairing token"
+    And the page offers no button "Read the token"
+    And the page has no accessibility violations

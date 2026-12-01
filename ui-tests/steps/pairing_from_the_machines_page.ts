@@ -91,6 +91,16 @@ Given("the daemon is paired with that hub", async function (this: BrowserWorld) 
   assert.equal(paired.status, 201, `the machine didn't pair: ${paired.text}`);
 });
 
+// A page the browser doesn't hold to be a secure context, as one that came
+// over plain http to an address other than loopback (decision 120).
+Given("the browser doesn't treat the page as a secure context", function (this: BrowserWorld) {
+  this.contextRoutes.push(async (context) => {
+    await context.addInitScript(() => {
+      Object.defineProperty(window, "isSecureContext", { get: () => false, configurable: true });
+    });
+  });
+});
+
 // A paste lands as one insertion, as the browser's own paste does.
 When("I paste the hub's pairing token", async function (this: BrowserWorld) {
   await this.page.keyboard.insertText(lastHub(this).token);
