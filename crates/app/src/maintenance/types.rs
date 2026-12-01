@@ -299,8 +299,7 @@ pub enum ScheduledEnd {
         unrecorded: Option<StoreError>,
     },
     /// Its turn found it no longer scheduled here, and its queued row left
-    /// the history with no skip; or found the row no longer queued, as a
-    /// person's cancel ended it first.
+    /// the history with no skip.
     Unscheduled,
     /// Its turn found it no longer scheduled here, and its queued row
     /// couldn't be taken out of the history.

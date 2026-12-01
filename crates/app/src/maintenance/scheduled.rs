@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use api::UiEvent;
+use futures::future::Fuse;
 
 use super::*;
 use crate::ports::ScheduleStore;
@@ -73,7 +74,9 @@ impl RunMaintenance {
     /// while it does, the run takes what its entry says then, and backups
     /// to the repository that hold it skip it: its queued row leaves the
     /// history for the skipped runs, in one write to `skips`, rather than
-    /// ending as failed or canceled, or running beside them.
+    /// ending as failed or canceled, or running beside them. A person's
+    /// cancel that lands before its row leaves ends it canceled all the
+    /// same; one after is refused.
     pub async fn run_scheduled(
         &self,
         op: OperationId,
@@ -126,6 +129,11 @@ impl RunMaintenance {
         // A configuration that can't be read now is the slot's to refuse.
         if let Ok(config) = self.load().await {
             let Some(entry) = scheduled_here(&config, due) else {
+                if canceled_by_now(&mut cancel) {
+                    return ScheduledEnd::Finished(Box::new(
+                        self.canceled_waiting(operation, place).await,
+                    ));
+                }
                 drop(place);
                 return match self.leave_queue(&operation, None, skips).await {
                     Ok(_) => {
@@ -140,6 +148,11 @@ impl RunMaintenance {
             if entry.schedules.waits_for_backups(due.kind)
                 && self.held_by_backups(repository.as_ref()).await
             {
+                if canceled_by_now(&mut cancel) {
+                    return ScheduledEnd::Finished(Box::new(
+                        self.canceled_waiting(operation, place).await,
+                    ));
+                }
                 drop(place);
                 let skipped = skipped_run(due, self.clock.now(), SkipReason::HeldByBackups);
                 return match self.leave_queue(&operation, Some(&skipped), skips).await {
@@ -150,7 +163,9 @@ impl RunMaintenance {
                             unrecorded: None,
                         }
                     }
-                    // No longer queued: a person's cancel ended it first.
+                    // Not expected: only this run takes its queued row out
+                    // of the queue, a cancel included. Were it gone, the
+                    // store kept nothing.
                     Ok(false) => ScheduledEnd::Unscheduled,
                     Err(error) => ScheduledEnd::Skipped {
                         skipped,
@@ -343,6 +358,18 @@ fn log_skip(due: &DueMaintenance, reason: SkipReason) {
         due.repository.as_str(),
         reason.code()
     );
+}
+
+/// Whether a person's cancel of a run whose turn came landed as it read the
+/// configuration and looked at backups. One that didn't is given up here,
+/// before the run's queued row leaves the history: its switch is dropped,
+/// so a cancel from now on is refused rather than answered and lost.
+fn canceled_by_now<F: Future<Output = ()>>(cancel: &mut Pin<&mut Fuse<F>>) -> bool {
+    if cancel.as_mut().now_or_never().is_some() {
+        return true;
+    }
+    cancel.set(Fuse::terminated());
+    false
 }
 
 /// `due`'s repository's entry in `config`, while it still schedules `due`
