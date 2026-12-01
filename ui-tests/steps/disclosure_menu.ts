@@ -62,6 +62,94 @@ Then(
   },
 );
 
+// Over its button, its inline end at the button's: near the window's foot,
+// where it fits over the button and not under it.
+Then(
+  "the menu of the button {string} stands over its button, ending where it ends",
+  async function (this: BrowserWorld, name: string) {
+    const panel = await menuOf(this.page, name);
+    await expect(panel).toBeVisible();
+    const [button, box] = await Promise.all([
+      buttonNamed(this.page, name).evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect),
+      panel.evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect),
+    ]);
+    assert.ok(box.bottom <= button.top + ROUNDING_PX, `the menu ends ${Math.round(box.bottom - button.top)}px under its button's top`);
+    assert.ok(
+      Math.abs(box.right - button.right) <= ROUNDING_PX,
+      `the menu ends ${Math.round(box.right - button.right)}px from its button's end`,
+    );
+  },
+);
+
+/** The rows of the panel of the button `name`, its links and buttons. */
+async function rowsOf(page: Page, name: string): Promise<Locator[]> {
+  const panel = await menuOf(page, name);
+  await expect(panel).toBeVisible();
+  const rows = await panel.getByRole("link").or(panel.getByRole("button")).all();
+  assert.ok(rows.length > 0, `the menu of the button "${name}" has no rows`);
+  return rows;
+}
+
+// The page scrolls itself until the button's foot is the window's, as a
+// reader's scrolling would leave a menu at the end of a page, then the step
+// waits two frames for the scroll to settle. Focus stays where it was.
+When("the page scrolls until the button {string} stands at the window's foot", async function (this: BrowserWorld, name: string) {
+  const button = buttonNamed(this.page, name);
+  await expect(button).toHaveCount(1);
+  const room = await button.evaluate(async (el) => {
+    el.scrollIntoView({ block: "end", behavior: "instant" });
+    for (let frames = 0; frames < 2; frames += 1) await new Promise(requestAnimationFrame);
+    return document.documentElement.clientHeight - el.getBoundingClientRect().bottom;
+  });
+  assert.ok(Math.abs(room) <= ROUNDING_PX, `the button "${name}" ends ${Math.round(room)}px above the window's foot`);
+});
+
+// Each row whole in the window, none of it past an edge, so the reader
+// sees every row of the open menu without scrolling.
+Then("each row of the menu of the button {string} lies inside the window", async function (this: BrowserWorld, name: string) {
+  for (const row of await rowsOf(this.page, name)) {
+    const drawn = await row.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const { clientWidth, clientHeight } = document.documentElement;
+      return {
+        words: (el.textContent ?? "").trim(),
+        past: [-box.left, box.right - clientWidth, -box.top, box.bottom - clientHeight],
+      };
+    });
+    const [left, right, top, bottom] = drawn.past.map(Math.round);
+    assert.ok(
+      drawn.past.every((past) => past <= ROUNDING_PX),
+      `the row "${drawn.words}" lies ${left}px past the window's left edge, ${right}px past its right, ${top}px above its top and ${bottom}px below its foot`,
+    );
+  }
+});
+
+// A row's words stand on one line: the panel is as wide as its longest
+// row, short of its cap. Only the text's own boxes are read; a word on a
+// line of its own starts below the line before it.
+Then("each row of the menu of the button {string} holds its words on one line", async function (this: BrowserWorld, name: string) {
+  for (const row of await rowsOf(this.page, name)) {
+    const drawn = await row.evaluate((el) => {
+      const tops: number[] = [];
+      let tallest = 0;
+      const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let text = texts.nextNode(); text; text = texts.nextNode()) {
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        for (const line of range.getClientRects()) {
+          if (line.width === 0) continue;
+          tops.push(line.top);
+          tallest = Math.max(tallest, line.height);
+        }
+      }
+      return { words: (el.textContent ?? "").trim(), tops, tallest };
+    });
+    assert.ok(drawn.tops.length > 0, `the row "${drawn.words}" has no words drawn`);
+    const spread = Math.max(...drawn.tops) - Math.min(...drawn.tops);
+    assert.ok(spread < drawn.tallest / 2, `the row "${drawn.words}" wraps: its words start on lines ${Math.round(spread)}px apart`);
+  }
+});
+
 /** Checks every edge of the panel of the button `name` is within the
  * window's width: nothing of it is past an edge a reader would have to
  * scroll sideways to (1.4.10). */

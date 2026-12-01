@@ -9,7 +9,9 @@ Feature: The disclosure menu
   closes the panel and returns focus to the button, and so does a row's
   button pressed, as a menu button's item does; the panel closes as well
   when a row's link is chosen, when focus moves out of it and when the
-  pointer presses outside it. Focus is never kept in it.
+  pointer presses outside it. Focus is never kept in it. The panel is as
+  wide as its longest row, up to a cap, and opens over its button where it
+  runs past the window's foot and fits over the button.
 
   Scenario: Enter on the button shows the panel's rows, Tab reaches each in order, and Escape hides them and returns focus to the button
     When I open the "Disclosure menu" demo
@@ -109,5 +111,27 @@ Feature: The disclosure menu
     And I press Tab until focus is on the button "Demo pages"
     And I press Enter
     Then the menu of the button "Demo pages" lies inside the window
+    And the page doesn't scroll sideways
+    And no text is clipped
+
+  Scenario: Near the window's foot the panel opens over its button, every row in view, each row's words on one line
+    Given a viewport of 1280 by 400 pixels
+    When I open the "Disclosure menu" demo
+    And I press Tab until focus is on the button "Demo pages"
+    And the page scrolls until the button "Demo pages" stands at the window's foot
+    And I press Enter
+    Then the menu of the button "Demo pages" stands over its button, ending where it ends
+    And each row of the menu of the button "Demo pages" lies inside the window
+    And each row of the menu of the button "Demo pages" holds its words on one line
+
+  Scenario: On a small screen with larger text, near the window's foot, the panel opens over its button inside the window
+    Given a viewport of 320 by 640 pixels
+    And the reader sets the text size to 200 percent
+    When I open the "Disclosure menu" demo
+    And I press Tab until focus is on the button "Demo pages"
+    And the page scrolls until the button "Demo pages" stands at the window's foot
+    And I press Enter
+    Then the menu of the button "Demo pages" stands over its button, ending where it ends
+    And each row of the menu of the button "Demo pages" lies inside the window
     And the page doesn't scroll sideways
     And no text is clipped

@@ -3,6 +3,7 @@
 //! button marks the current page's group. Decided here and tested on the
 //! host; `components/disclosure_menu.rs`'s `DisclosureMenu` is the glue.
 
+use l10n::Direction;
 use lepticons_data::LucideGlyph;
 
 /// Where focus went as it left an element of the menu.
@@ -92,6 +93,69 @@ pub(crate) fn is_drawn(width: f64, height: f64) -> bool {
     width > 0.0 && height > 0.0
 }
 
+/// Which side of its button the open panel stands on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Side {
+    /// Under the button, where it opens first.
+    #[default]
+    Below,
+    /// Over the button, where the window has more room for it.
+    Above,
+}
+
+/// What the open panel's side is chosen from, measured with the panel
+/// under its button: in CSS pixels from the window's top, the button's top
+/// and foot and the panel's foot, and the window's height without its
+/// scroll bar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Placement {
+    pub(crate) button_top: f64,
+    pub(crate) button_foot: f64,
+    pub(crate) panel_foot: f64,
+    pub(crate) window_height: f64,
+}
+
+/// The side the open panel stands on: under its button while it fits
+/// there, and over it where it doesn't and fits over it, as a menu at the
+/// window's foot does. A panel that fits neither side stays under its
+/// button: its first row stays beside the button, where over it the rows
+/// it starts with would be above the window, and the page scrolls on to
+/// the rest.
+pub(crate) fn side(at: Placement) -> Side {
+    let needed = at.panel_foot - at.button_foot;
+    let below = at.window_height - at.button_foot;
+    if needed > below && needed <= at.button_top {
+        Side::Above
+    } else {
+        Side::Below
+    }
+}
+
+/// The room the panel has toward its inline start, in CSS pixels: from the
+/// button's inline end, where the panel's end stands, to the window's
+/// inline start, given the button's box (its `left` and `right` from the
+/// window's left edge), the window's width without its scroll bar and the
+/// direction the menu's text runs.
+pub(crate) fn room_toward_start(
+    direction: Direction,
+    left: f64,
+    right: f64,
+    window_width: f64,
+) -> f64 {
+    match direction {
+        Direction::Ltr => right,
+        Direction::Rtl => window_width - left,
+    }
+}
+
+/// The cap on the panel's width once it has `room` toward its inline
+/// start, as its `--disclosure-menu-room`: the room less the page's 1rem
+/// margin, so it never runs past the window's inline start, wherever its
+/// button stands.
+pub(crate) fn room_cap(room: f64) -> String {
+    format!("calc({room}px - 1rem)")
+}
+
 /// The button's classes, in Tailwind utilities (decision 117), logical ones
 /// only: a native button drawn as the links beside it are, in the text's
 /// color with no box, its words then its chevron, underlined under the
@@ -109,9 +173,10 @@ pub(crate) const BUTTON: &str = "disclosure-menu-button inline-flex items-center
 macro_rules! panel {
     ($state:literal) => {
         concat!(
-            "disclosure-menu-panel absolute top-full inset-e-0 z-10 mt-1 bg-bg border \
-             border-solid border-field-edge rounded-(--radius-small) \
-             [min-inline-size:min(12rem,100vw-2rem)] [max-inline-size:calc(100vw-2rem)] py-1 \
+            "disclosure-menu-panel absolute inset-e-0 z-10 bg-bg border \
+             border-solid border-field-edge rounded-(--radius-small) [inline-size:max-content] \
+             [min-inline-size:min(max(100%,12rem),100vw-2rem,var(--disclosure-menu-room))] \
+             [max-inline-size:min(22rem,100vw-2rem,var(--disclosure-menu-room))] py-1 \
              [&_ul]:m-0 [&_ul]:p-0 [&_ul]:list-none [&_a]:flex [&_a]:items-center [&_a]:min-h-11 \
              [&_a]:px-4 ",
             $state
@@ -119,19 +184,22 @@ macro_rules! panel {
     };
 }
 
-/// The panel's classes: under the button, its inline end at the button's,
-/// over what follows; the page's color inside an edge in `--field-edge`
-/// with the small radius (Flat Ledger: no shadow); at least 12rem wide and
-/// never wider than the window less the page's 1rem margins (1.4.10). Its
-/// rows, the links of a list, are blocks 2.75rem tall with 1rem of inline
-/// padding. Hidden until the button shows it, from a screen reader too
-/// (`hidden`, a `display: none` a page's own rules may override where it
-/// shows the rows without the button, as the header's hamburger panel does).
-pub(crate) fn panel_class(open: bool) -> &'static str {
-    if open {
-        panel!("block")
-    } else {
-        panel!("hidden")
+/// The panel's classes: on `side` of the button, its inline end at the
+/// button's, over what lies there; the page's color inside an edge in
+/// `--field-edge` with the small radius (Flat Ledger: no shadow). As wide as
+/// its longest row, at least as its button and 12rem, at most 22rem, beyond
+/// which its rows wrap; never wider than the window less the page's 1rem
+/// margins (1.4.10), nor than its room toward the inline start less one
+/// ([`room_cap`]). Its rows, the links of a list, are blocks 2.75rem tall
+/// with 1rem of inline padding. Hidden until the button shows it, from a
+/// screen reader too (`hidden`, a `display: none` a page's own rules may
+/// override where it shows the rows without the button, as the header's
+/// hamburger panel does).
+pub(crate) fn panel_class(open: bool, side: Side) -> &'static str {
+    match (open, side) {
+        (false, _) => panel!("hidden"),
+        (true, Side::Below) => panel!("block top-full mt-1"),
+        (true, Side::Above) => panel!("block bottom-full mb-1"),
     }
 }
 
@@ -217,11 +285,14 @@ mod tests {
 
     #[test]
     fn the_panel_is_hidden_until_the_button_shows_it() {
-        let has = |open: bool, class: &str| panel_class(open).split(' ').any(|c| c == class);
-        assert!(has(false, "hidden"));
-        assert!(!has(true, "hidden"));
-        assert!(has(true, "disclosure-menu-panel"));
-        assert!(has(false, "disclosure-menu-panel"));
+        for side in [Side::Below, Side::Above] {
+            let has =
+                |open: bool, class: &str| panel_class(open, side).split(' ').any(|c| c == class);
+            assert!(has(false, "hidden"), "{side:?}");
+            assert!(!has(true, "hidden"), "{side:?}");
+            assert!(has(true, "disclosure-menu-panel"), "{side:?}");
+            assert!(has(false, "disclosure-menu-panel"), "{side:?}");
+        }
     }
 
     #[test]
@@ -231,5 +302,65 @@ mod tests {
         for (width, height) in [(0.0, 48.0), (48.0, 0.0), (0.0, 0.0), (-1.0, 48.0)] {
             assert!(!is_drawn(width, height), "{width} by {height}");
         }
+    }
+
+    /// A placement with the button 40px tall at `button_top` in a window
+    /// 600px tall and a panel `panel` tall from its button's foot.
+    fn placed(button_top: f64, panel: f64) -> Placement {
+        Placement {
+            button_top,
+            button_foot: button_top + 40.0,
+            panel_foot: button_top + 40.0 + panel,
+            window_height: 600.0,
+        }
+    }
+
+    #[test]
+    fn the_panel_opens_under_its_button_while_it_fits_there() {
+        // 300px under the button, 260px over it.
+        assert_eq!(side(placed(260.0, 100.0)), Side::Below);
+        // 260px under it, 300px over it: exactly to the window's foot.
+        assert_eq!(side(placed(300.0, 260.0)), Side::Below);
+        // 60px under it, 500px over it.
+        assert_eq!(side(placed(500.0, 60.0)), Side::Below);
+    }
+
+    #[test]
+    fn a_panel_past_the_windows_foot_opens_over_its_button_where_it_fits_there() {
+        // 60px under the button, 500px over it.
+        assert_eq!(side(placed(500.0, 61.0)), Side::Above);
+        // Exactly to the window's top.
+        assert_eq!(side(placed(500.0, 500.0)), Side::Above);
+    }
+
+    #[test]
+    fn a_panel_that_fits_neither_side_stays_under_its_button_whichever_has_more_room() {
+        // 60px under the button, 500px over it.
+        assert_eq!(side(placed(500.0, 501.0)), Side::Below);
+        // 380px under it, 180px over it.
+        assert_eq!(side(placed(180.0, 400.0)), Side::Below);
+    }
+
+    #[test]
+    fn with_equal_room_on_each_side_the_panel_stays_under_its_button() {
+        // 280px each side: it fits, then fits neither.
+        assert_eq!(side(placed(280.0, 280.0)), Side::Below);
+        assert_eq!(side(placed(280.0, 281.0)), Side::Below);
+    }
+
+    #[test]
+    fn the_room_toward_the_inline_start_runs_from_the_buttons_end_to_the_windows_start() {
+        // A button from 200px to 300px in a window 1000px wide.
+        assert!(
+            (room_toward_start(Direction::Ltr, 200.0, 300.0, 1000.0) - 300.0).abs() < f64::EPSILON
+        );
+        assert!(
+            (room_toward_start(Direction::Rtl, 200.0, 300.0, 1000.0) - 800.0).abs() < f64::EPSILON
+        );
+    }
+
+    #[test]
+    fn the_panels_width_is_capped_at_its_room_less_the_pages_margin() {
+        assert_eq!(room_cap(288.5), "calc(288.5px - 1rem)");
     }
 }

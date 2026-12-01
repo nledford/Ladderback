@@ -1,6 +1,7 @@
 //! The disclosure menu (components §4.5): a button that shows and hides a
-//! panel of links under it. [`rules`] decides when it opens and closes,
-//! host-tested; this module is the glue that draws it.
+//! panel of links under it, or over it near the window's foot. [`rules`]
+//! decides when it opens and closes and where, host-tested; this module is
+//! the glue that draws it.
 
 use leptos::html;
 use leptos::prelude::*;
@@ -30,9 +31,12 @@ pub(crate) mod rules;
 ///   shows with the panel closed.
 /// - **The panel** stands under the button, its inline end at the button's,
 ///   in the page's color with an edge in `--field-edge` and the small radius,
-///   never wider than the window less 2rem (1.4.10). It covers what lies
-///   under it, so it closes whenever focus moves out of the menu (2.4.11);
-///   focus is never kept in it.
+///   as wide as its longest row up to 22rem, never wider than the window
+///   less 2rem nor past the window's inline start (1.4.10). Where it would
+///   run past the window's foot and fits over the button, it stands there
+///   instead, chosen as it opens. It
+///   covers what lies under it, so it closes whenever focus moves out of the
+///   menu (2.4.11); focus is never kept in it.
 /// - **It closes** on Escape, which returns focus to the button; on a row's
 ///   link chosen; on a row's button pressed, which returns focus to the
 ///   button, as a menu button's item does; on focus moving to an element
@@ -55,8 +59,35 @@ pub fn DisclosureMenu(
     children: Children,
 ) -> impl IntoView {
     let open = RwSignal::new(false);
+    let side = RwSignal::new(rules::Side::Below);
     let root = NodeRef::<html::Div>::new();
     let button = NodeRef::<html::Button>::new();
+    let panel = NodeRef::<html::Div>::new();
+
+    // The button pressed: as the panel opens, its width is capped at its
+    // room toward the inline start, measured from the button, and it stands
+    // under the button; once it is drawn there, its side is chosen from
+    // what it measures, before the frame is painted.
+    let on_click = move |_| {
+        let opens = rules::toggled(open.get_untracked());
+        if opens {
+            if let (Some(button), Some(panel)) = (button.get_untracked(), panel.get_untracked()) {
+                cap_width(&button, &panel);
+            }
+            side.set(rules::Side::Below);
+            request_animation_frame(move || {
+                let measured = button
+                    .try_get_untracked()
+                    .flatten()
+                    .zip(panel.try_get_untracked().flatten())
+                    .and_then(|(button, panel)| placement(&button, &panel));
+                if let Some(at) = measured {
+                    let _ = side.try_set(rules::side(at));
+                }
+            });
+        }
+        open.set(opens);
+    };
 
     // Escape closes the panel and returns focus to the button, while the
     // button is drawn: a `display: none` box has no size.
@@ -154,14 +185,64 @@ pub fn DisclosureMenu(
                 aria-expanded=move || if open.get() { "true" } else { "false" }
                 aria-controls=panel_id.clone()
                 aria-current=move || rules::current(current.get())
-                on:click=move |_| open.update(|open| *open = rules::toggled(*open))
+                on:click=on_click
             >
                 {label}
                 <Icon glyph=Signal::derive(move || rules::chevron(open.get())) />
             </button>
-            <div id=panel_id class=move || rules::panel_class(open.get()) on:click=on_panel_click>
+            <div
+                id=panel_id
+                class=move || rules::panel_class(open.get(), side.get())
+                node_ref=panel
+                on:click=on_panel_click
+            >
                 {children()}
             </div>
         </div>
     }
+}
+
+/// Caps the panel's width at its room toward the inline start from
+/// `button`'s inline end, as `--disclosure-menu-room` ([`rules::room_cap`]),
+/// through the style object, which the page's content security policy
+/// allows where a `style` attribute is refused. Nothing where the page
+/// can't be measured.
+fn cap_width(button: &web_sys::Element, panel: &web_sys::HtmlElement) {
+    let window = window();
+    let Some(root) = window
+        .document()
+        .and_then(|document| document.document_element())
+    else {
+        return;
+    };
+    let Ok(Some(computed)) = window.get_computed_style(button) else {
+        return;
+    };
+    let direction =
+        l10n::Direction::of_computed(&computed.get_property_value("direction").unwrap_or_default());
+    let rect = button.get_bounding_client_rect();
+    let room = rules::room_toward_start(
+        direction,
+        rect.left(),
+        rect.right(),
+        f64::from(root.client_width()),
+    );
+    // An element's own style is never read-only, so this doesn't fail.
+    let _ = panel
+        .style()
+        .set_property("--disclosure-menu-room", &rules::room_cap(room));
+}
+
+/// What the open panel's side is chosen from ([`rules::Placement`]),
+/// measured with it drawn under `button`; none where the page can't be
+/// measured.
+fn placement(button: &web_sys::Element, panel: &web_sys::Element) -> Option<rules::Placement> {
+    let root = window().document()?.document_element()?;
+    let button = button.get_bounding_client_rect();
+    Some(rules::Placement {
+        button_top: button.top(),
+        button_foot: button.bottom(),
+        panel_foot: panel.get_bounding_client_rect().bottom(),
+        window_height: f64::from(root.client_height()),
+    })
 }
