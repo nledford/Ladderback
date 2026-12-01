@@ -269,6 +269,10 @@ pub enum AttentionDto {
         repository: String,
         kind: ScheduledMaintenanceDto,
     },
+    /// A reason a later daemon or hub gives that this release doesn't
+    /// know, so the rest of the answer still reads. Never sent.
+    #[serde(other)]
+    Unknown,
 }
 
 /// A machine's last good backup: the oldest of its counted plans' last

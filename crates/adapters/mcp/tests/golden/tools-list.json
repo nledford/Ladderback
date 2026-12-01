@@ -156,6 +156,18 @@
                 "kind"
               ],
               "type": "object"
+            },
+            {
+              "properties": {
+                "reason": {
+                  "const": "unknown",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "reason"
+              ],
+              "type": "object"
             }
           ]
         },
