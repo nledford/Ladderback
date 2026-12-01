@@ -143,6 +143,8 @@ const startDaemon = `
  *  child, and checks that both are gone once the process has exited. */
 async function assertNoDaemonOutlives(t: TestContext, run: string): Promise<void> {
   const runner = spawn(process.execPath, ["--input-type=module", "-e", run], { stdio: ["ignore", "pipe", "inherit"] });
+  // A run that never prints (its worker failed) must not outlive the test.
+  t.after(() => runner.kill("SIGKILL"));
   const [line] = await once(runner.stdout, "data");
   const [daemon = 0, child = 0] = String(line).trim().split(" ").map(Number);
   killAfter(t, daemon, child);
@@ -195,7 +197,9 @@ test("a daemon is killed when the run's process exits even if the process has no
     import ${JSON.stringify(teardownModule)};
     const ready = new Int32Array(new SharedArrayBuffer(12));
     new Worker(${JSON.stringify(worker)}, { eval: true, workerData: ready });
-    Atomics.wait(ready, 0, 0);
+    // A worker that fails before it is ready ends the run, rather than
+    // leaving it waiting forever.
+    if (Atomics.wait(ready, 0, 0, 5_000) === "timed-out") process.exit(1);
     writeSync(1, Atomics.load(ready, 1) + " " + Atomics.load(ready, 2) + "\\n");
     process.exit(0);
   `;
