@@ -436,18 +436,22 @@ impl OwnershipWorld {
         let id = self.repository(repository);
         let agent = self.machine(machine);
         let asked_at = self.holder(machine).await.clock.now();
-        let reports = self
-            .holder(machine)
-            .await
-            .leases
-            .with_floors(vec![RepositoryReport {
-                repository: id,
-                request: Maintenance::Local,
-                holds_other_agents_snapshots: false,
-                floor: None,
-            }])
-            .await
-            .expect("the cache answers");
+        let report = RepositoryReport {
+            repository: id,
+            request: Maintenance::Local,
+            holds_other_agents_snapshots: false,
+            floor: None,
+        };
+        let reports = if self.floorless.contains(machine) {
+            vec![report]
+        } else {
+            self.holder(machine)
+                .await
+                .leases
+                .with_floors(vec![report])
+                .await
+                .expect("the cache answers")
+        };
         let reports = RepositoryReports::new(reports);
         let proven = self.proven(agent, &reports);
         let granting = self
