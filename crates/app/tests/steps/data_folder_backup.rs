@@ -1,4 +1,5 @@
-//! Steps for `features/execution/data_folder_backup.feature`: a backup run
+//! Steps for `features/execution/data_folder_backup.feature` and
+//! `features/planning/plan_leaves_out.feature`: a backup run
 //! through `RunOperation` with the fresh copy of the database it takes at
 //! its start, over the daily copy's in-memory fake and its clock, and an
 //! engine that notes how many copies had been taken when it was asked.
@@ -7,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use app::data_folder::CopyBeforeBackup;
+use app::data_folder::{CopyBeforeBackup, walks_data_folder};
 use app::execution::RunOperation;
 use app::fakes::{FakeSources, InMemoryDailyCopy};
 use app::ports::{
@@ -19,20 +20,22 @@ use cucumber::{given, then, when};
 use domain::execution::Trigger;
 use domain::execution::data_folder::DataFolder;
 use domain::execution::plan_tags::PlanTags;
-use domain::planning::SourceFilter;
+use domain::planning::{Source, SourceFilter};
 use domain::secrets::SecretValue;
 use domain::{AgentId, OperationId, PlanId, RepositoryId, SignedDuration, SnapshotId, Uuid};
 use futures::StreamExt;
 
 use super::Agent;
 
-/// The scenario's data folder and plan, and how many copies had been taken
-/// when the engine was asked for the backup.
+/// The scenario's data folder and plan, how many copies had been taken
+/// when the engine was asked for the backup, and whether the opened plan
+/// says what its backups leave out.
 #[derive(Default)]
 pub struct DataFolderBackupWorld {
     folder: Option<PathBuf>,
     plan: Option<(String, Vec<String>)>,
     copies_when_begun: Arc<Mutex<Option<usize>>>,
+    says_left_out: Option<bool>,
 }
 
 #[given(expr = "Ladderback's data folder is {string}")]
@@ -48,6 +51,36 @@ fn one_source(agent: &mut Agent, plan: String, source: String) {
 #[given(expr = "the plan {string} has the sources {string} and {string}")]
 fn two_sources(agent: &mut Agent, plan: String, first: String, second: String) {
     agent.data_folder_backup.plan = Some((plan, vec![first, second]));
+}
+
+/// The plan as its page reads it: whether its sources, as the backup
+/// walks them, hold the data folder, which is when it says what every
+/// backup of it leaves out.
+#[when(expr = "the person opens the plan {string}")]
+async fn opens_the_plan(agent: &mut Agent, plan: String) {
+    let world = &mut agent.data_folder_backup;
+    let (named, sources) = world.plan.clone().expect("the scenario has a plan");
+    assert_eq!(named, plan, "the scenario's plan");
+    let folder = world
+        .folder
+        .clone()
+        .expect("the scenario has a data folder");
+    let sources: Vec<Source> = sources
+        .iter()
+        .map(|source| Source::parse(source).expect("a source"))
+        .collect();
+    world.says_left_out =
+        Some(walks_data_folder(&DataFolder::new(folder, None), &FakeSources, &sources).await);
+}
+
+#[then("the plan says its backups leave out the key files and the live database")]
+fn says_what_it_leaves_out(agent: &mut Agent) {
+    assert_eq!(agent.data_folder_backup.says_left_out, Some(true));
+}
+
+#[then("the plan says nothing of the key files or the live database")]
+fn says_nothing_of_them(agent: &mut Agent) {
+    assert_eq!(agent.data_folder_backup.says_left_out, Some(false));
 }
 
 #[when(expr = "the daemon backs up the plan {string}")]

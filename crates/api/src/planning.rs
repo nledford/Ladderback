@@ -44,6 +44,24 @@ pub struct PlansDto {
 #[serde(transparent)]
 pub struct PlanDto(pub serde_json::Map<String, serde_json::Value>);
 
+/// One plan as the Plans page's form opens it: its table, as [`PlanDto`]
+/// holds it, and beside its keys what the daemon says of it. The note is
+/// read into its own field, so the table the form sends back holds the
+/// plan's keys only.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct PlanReadDto {
+    /// The plan's table.
+    #[serde(flatten)]
+    pub plan: PlanDto,
+    /// Whether the plan's sources, as its backup walks them, hold the
+    /// daemon's data folder, so every backup of it leaves out the key files
+    /// and the live database and holds a fresh copy of the database (§16,
+    /// decision 192; #1770). Left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub walks_data_folder: bool,
+}
+
 /// What is wrong with a plan's setting a
 /// [`ErrorCode::PlanInvalid`](crate::ErrorCode::PlanInvalid) names, sent as
 /// its `problem` argument by its wire name.

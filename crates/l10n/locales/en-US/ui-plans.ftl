@@ -34,6 +34,9 @@ ui-plan-form-new = New plan
 # $plan (text): the plan's ID, such as demo-home.
 ui-plan-form-change = Change the plan { $plan }
 
+# Shown in the form of a plan whose sources hold the data folder, and read as the description of its group of what to back up: what every backup of it leaves out, and the copy of the database it holds instead. The file names are literals, never translated.
+ui-plan-leaves-out = Every backup of this plan leaves out the key files { "hub-key" }, { "hub-tls-key" }, { "hub-recovery-seed" }, { "machine-key" } and { "agent-key" }, and each file whose name starts with one of theirs. It leaves out the live database too, { "ladderback.db" }, { "ladderback.db-wal" }, { "ladderback.db-shm" } and { "ladderback.db-journal" }, and each file whose name starts with { "ladderback.db.daily-new" }, where the copy is written. In their place it holds a fresh copy of the database, { "ladderback.db.daily" }, or the last daily copy when a fresh one can't be taken, unless the plan's own settings leave that file out.
+
 # The legend of the form's group of what a plan backs up and leaves out.
 ui-plan-group-sources = What to back up
 

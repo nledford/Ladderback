@@ -14,6 +14,22 @@ use domain::planning::Source;
 
 use crate::ports::{DailyCopy, DailyCopyError, NormalizeSources};
 
+/// Whether a backup of `sources` walks the data folder at `folder`: one
+/// of them, as `walked` resolves it the way the backup walks it, holds the
+/// folder. The one rule that decides both the fresh copy a backup takes
+/// and what a plan says its backups leave out (§16, decision 192).
+pub async fn walks_data_folder(
+    folder: &DataFolder,
+    walked: &dyn NormalizeSources,
+    sources: &[Source],
+) -> bool {
+    walked
+        .walked(sources)
+        .await
+        .iter()
+        .any(|source| folder.is_walked_from(source))
+}
+
 /// What every backup checks at its start: whether it walks the data
 /// folder, and so takes a fresh copy of the database.
 pub struct CopyBeforeBackup {
@@ -37,11 +53,7 @@ impl CopyBeforeBackup {
     /// copy in place whose folder couldn't be synced counts as taken: the
     /// snapshot holds it all the same, and the daemon's log says so.
     pub async fn before_backup(&self, sources: &[Source]) -> Option<Warning> {
-        let walked = self.sources.walked(sources).await;
-        if !walked
-            .iter()
-            .any(|source| self.folder.is_walked_from(source))
-        {
+        if !walks_data_folder(&self.folder, self.sources.as_ref(), sources).await {
             return None;
         }
         match self.copies.take().await {

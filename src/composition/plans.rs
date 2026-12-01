@@ -5,32 +5,72 @@
 //! plan's setting, never with a value.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use api::{ErrorCode, PlanProblem};
+use app::data_folder::walks_data_folder;
 use app::plans::{EditError, EditPlans};
-use app::ports::{ConfigError, ConfigStore, Problem};
+use app::ports::{ConfigError, ConfigStore, NormalizeSources, Problem, SourcesError};
 use async_trait::async_trait;
 use domain::PlanId;
-use domain::planning::{ChangeRefused, Plan, Violation};
+use domain::execution::data_folder::DataFolder;
+use domain::planning::{ChangeRefused, Plan, Source, Violation};
 use http_adapter::{Plans, PlansError};
 
 use app::ports::config_unusable;
 
-/// The plans of the configuration `config`, edited by `edits`.
+/// The plans of the configuration `config`, edited by `edits`, each read
+/// with whether its sources, as `sources` resolves them, hold the data
+/// folder `data_folder`. The whole walk of a plan's sources is given up
+/// after `walk_limit`, so a disk that stopped answering delays a read once,
+/// however many sources the plan has.
 pub(super) struct PlanService {
     config: Arc<dyn ConfigStore>,
     edits: EditPlans,
+    data_folder: DataFolder,
+    sources: Arc<dyn NormalizeSources>,
+    walk_limit: Duration,
 }
 
 impl PlanService {
-    pub(super) fn new(config: Arc<dyn ConfigStore>, edits: EditPlans) -> Self {
-        Self { config, edits }
+    pub(super) fn new(
+        config: Arc<dyn ConfigStore>,
+        edits: EditPlans,
+        data_folder: DataFolder,
+        sources: Arc<dyn NormalizeSources>,
+        walk_limit: Duration,
+    ) -> Self {
+        Self {
+            config,
+            edits,
+            data_folder,
+            sources,
+            walk_limit,
+        }
+    }
+}
+
+/// `sources`, its walk of a plan's sources given up as a whole after
+/// `limit`, each source then as written, as the walk takes one it can't
+/// resolve.
+struct WalkWithin<'a>(&'a dyn NormalizeSources, Duration);
+
+#[async_trait]
+impl NormalizeSources for WalkWithin<'_> {
+    async fn normalized(&self, sources: &[Source]) -> Result<Vec<Source>, SourcesError> {
+        self.0.normalized(sources).await
+    }
+
+    async fn walked(&self, sources: &[Source]) -> Vec<Source> {
+        tokio::time::timeout(self.1, self.0.walked(sources))
+            .await
+            .unwrap_or_else(|_| sources.to_vec())
     }
 }
 
 #[async_trait]
 impl Plans for PlanService {
-    async fn plan(&self, id: String) -> Result<api::PlanDto, PlansError> {
+    async fn plan(&self, id: String) -> Result<api::PlanReadDto, PlansError> {
         let wanted = named(&id)?;
         let config = self.config.load().await.map_err(unusable)?;
         let plan = config
@@ -38,7 +78,17 @@ impl Plans for PlanService {
             .iter()
             .find(|plan| plan.id == wanted)
             .ok_or(PlansError::Unknown { plan: id })?;
-        shown(plan)
+        Ok(api::PlanReadDto {
+            plan: shown(plan)?,
+            // Judged by the rule the backup's fresh copy follows, for the
+            // plan as the file holds it now (#1770).
+            walks_data_folder: walks_data_folder(
+                &self.data_folder,
+                &WalkWithin(self.sources.as_ref(), self.walk_limit),
+                &plan.sources,
+            )
+            .await,
+        })
     }
 
     async fn create(&self, plan: api::PlanDto) -> Result<api::PlanDto, PlansError> {
@@ -173,6 +223,7 @@ mod tests {
     use platform::SystemClock;
     use serde_json::{Value, json};
 
+    use super::super::startup::WithinLimit;
     use super::*;
 
     const CONFIG: &str = r#"schema = 1
@@ -198,9 +249,23 @@ plans = ["home"]
 
     /// The service over a file holding `CONFIG`, and the file.
     fn service() -> (PlanService, tempfile::TempDir, std::path::PathBuf) {
+        service_over(
+            CONFIG,
+            Arc::new(app::fakes::FakeSources),
+            Duration::from_secs(1),
+        )
+    }
+
+    /// The service over a file holding `text`, its plans' sources resolved
+    /// by `sources` and each walk of them given up after `walk_limit`.
+    fn service_over(
+        text: &str,
+        sources: Arc<dyn NormalizeSources>,
+        walk_limit: Duration,
+    ) -> (PlanService, tempfile::TempDir, std::path::PathBuf) {
         let scratch = tempfile::tempdir().expect("a scratch dir");
         let file = scratch.path().join("config.toml");
-        std::fs::write(&file, CONFIG).expect("the config file");
+        std::fs::write(&file, text).expect("the config file");
         let config: Arc<dyn ConfigStore> =
             Arc::new(FileConfigStore::new(file.clone(), Arc::new(SystemClock)));
         let edits = EditPlans::new(
@@ -208,7 +273,42 @@ plans = ["home"]
             Arc::new(ConfigWrites::default()),
             config_changes().0,
         );
-        (PlanService::new(config, edits), scratch, file)
+        let service = PlanService::new(
+            config,
+            edits,
+            DataFolder::new("/home/demo/.ladderback".into(), None),
+            sources,
+            walk_limit,
+        );
+        (service, scratch, file)
+    }
+
+    /// A disk that never answers, as a mount whose server is down.
+    struct Stalled;
+
+    #[async_trait]
+    impl NormalizeSources for Stalled {
+        async fn normalized(&self, _: &[Source]) -> Result<Vec<Source>, SourcesError> {
+            std::future::pending().await
+        }
+    }
+
+    /// A plan of three sources on a disk that stopped answering, each look
+    /// given up after the limit, delays its read by the limit once, not
+    /// three times, and is judged by its sources as written (#1770).
+    #[tokio::test(start_paused = true)]
+    async fn a_plan_on_a_disk_that_stopped_answering_is_read_within_one_limit() {
+        let limit = Duration::from_secs(1);
+        let text = CONFIG.replace(
+            r#"sources = ["/home/demo"]"#,
+            r#"sources = ["/srv/a", "/srv/b", "/home/demo"]"#,
+        );
+        let (plans, _scratch, _file) =
+            service_over(&text, Arc::new(WithinLimit(Stalled, limit)), limit);
+        let started = tokio::time::Instant::now();
+        let read = plans.plan("home".to_owned()).await.expect("the plan");
+        assert_eq!(started.elapsed(), limit);
+        assert!(read.walks_data_folder, "/home/demo, as written, holds it");
     }
 
     fn table(value: Value) -> api::PlanDto {
@@ -299,15 +399,15 @@ plans = ["home"]
         let (plans, _scratch, _file) = service();
         let sent = || table(json!({"repository": "demo", "sources": ["/p"]}));
         for id in ["gone", "Not An ID"] {
-            let unknown = Err(PlansError::Unknown {
+            let unknown = PlansError::Unknown {
                 plan: id.to_owned(),
-            });
-            assert_eq!(plans.plan(id.to_owned()).await, unknown.clone());
-            assert_eq!(plans.change(id.to_owned(), sent()).await, unknown.clone());
+            };
+            assert_eq!(plans.plan(id.to_owned()).await, Err(unknown.clone()));
             assert_eq!(
-                plans.delete(id.to_owned()).await,
-                unknown.map(|_: api::PlanDto| ())
+                plans.change(id.to_owned(), sent()).await,
+                Err(unknown.clone())
             );
+            assert_eq!(plans.delete(id.to_owned()).await, Err(unknown));
         }
     }
 
@@ -329,8 +429,26 @@ plans = ["home"]
         let (plans, _scratch, _file) = service();
         let shown = plans.plan("home".to_owned()).await.expect("the plan");
         assert_eq!(
-            Value::Object(shown.0),
+            Value::Object(shown.plan.0),
             json!({"id": "home", "repository": "demo", "sources": ["/home/demo"]})
         );
+    }
+
+    /// The plan is judged as the file holds it when it is read, so a plan
+    /// changed to back up other folders no longer says it walks the data
+    /// folder (#1770).
+    #[tokio::test]
+    async fn a_plan_says_whether_it_walks_the_data_folder_as_it_is_now() {
+        let (plans, _scratch, _file) = service();
+        let read = plans.plan("home".to_owned()).await.expect("the plan");
+        assert!(read.walks_data_folder, "/home/demo holds the data folder");
+
+        let changed = table(json!({"repository": "demo", "sources": ["/srv/photos"]}));
+        plans
+            .change("home".to_owned(), changed)
+            .await
+            .expect("the change");
+        let read = plans.plan("home".to_owned()).await.expect("the plan");
+        assert!(!read.walks_data_folder, "/srv/photos doesn't");
     }
 }

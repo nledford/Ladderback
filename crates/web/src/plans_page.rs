@@ -9,7 +9,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use api::{MsgArg, PlanDto, PlanSummaryDto, PlansDto, RepositoriesDto};
+use api::{MsgArg, PlanDto, PlanReadDto, PlanSummaryDto, PlansDto, RepositoriesDto};
 use l10n::{Localizer, msg};
 use lepticons_data::LucideGlyph;
 use leptos::prelude::*;
@@ -20,7 +20,7 @@ use crate::components::ACTIONS;
 use crate::components::button::{self, Appearance, Content};
 use crate::components::skeleton::rules::Awaited;
 use crate::components::{
-    Button, Checkbox, Column, ColumnsChoice, Confirmation, ErrorSummary, Name, ReviewDialog,
+    Alert, Button, Checkbox, Column, ColumnsChoice, Confirmation, ErrorSummary, Name, ReviewDialog,
     Sentences, State, SummaryItem, Table, TextField, Toast, ToastTone, Toasts, Working,
     dialog_refusal_alert, focus_element, hand_focus_when_gone, recover_focus, refusal_alert,
     say_refusals, text_field,
@@ -28,10 +28,11 @@ use crate::components::{
 use crate::components::{first_load, paced};
 use crate::live::reply;
 use crate::plans::{
-    ADD_ID, DELETE_BODY_ID, FORM_HEADING_ID, Field, Kind, NEXT_RUN_EVERY, NEXT_RUN_TRIES,
-    PLANS_PATH, PlanForm, READ_PATIENCE, REPOSITORIES_PATH, Said, awaits_next_run, change_id,
-    change_label, delete_id, delete_label, delete_successor, delete_title, deleted, error_of,
-    form_change_heading, hint_of, new_plan, plan_path, problems_of, refusal_of, saved, saved_id,
+    ADD_ID, DELETE_BODY_ID, FORM_HEADING_ID, Field, Kind, LEAVES_OUT_ID, NEXT_RUN_EVERY,
+    NEXT_RUN_TRIES, PLANS_PATH, PlanForm, READ_PATIENCE, REPOSITORIES_PATH, Said, awaits_next_run,
+    change_id, change_label, delete_id, delete_label, delete_successor, delete_title, deleted,
+    error_of, form_change_heading, hint_of, new_plan, plan_path, problems_of, refusal_of, saved,
+    saved_id,
 };
 use crate::repositories::Sentence;
 use crate::routes::{
@@ -132,12 +133,15 @@ impl List {
 }
 
 /// The plan form that is open: the plan it changes (`None` for a new one),
-/// the plan as it came, and the button that opened it, where focus returns
-/// once it is closed, or saved while focus fell to the page with it.
+/// the plan as it came, whether the daemon said, as it read the plan, that
+/// its sources hold the data folder, and the button that opened it, where
+/// focus returns once it is closed, or saved while focus fell to the page
+/// with it.
 #[derive(Clone)]
 struct Open {
     id: Option<String>,
     base: PlanDto,
+    walks_data_folder: bool,
     opener: String,
 }
 
@@ -158,18 +162,33 @@ pub(crate) fn Plans(localizer: Arc<Localizer>) -> impl IntoView {
     let editing = RwSignal::<Option<Open>>::new(None);
     let not_opened = RwSignal::<Option<Sentence>>::new(None);
     say_refusals(not_opened);
+    // Each press of a Change button or of Add a plan opens a form once its
+    // read is answered; only the latest press's answer opens one, so a slow
+    // answer to an earlier press never replaces a form already in use.
+    let opening = StoredValue::new(0_u64);
+    let next_opening = move || {
+        opening.update_value(|latest| *latest = latest.wrapping_add(1));
+        opening.get_value()
+    };
+    let still_latest = move |press: u64| opening.try_get_value() == Some(press);
     let change_localizer = Arc::clone(&localizer);
     let change = Callback::new(move |id: String| {
         not_opened.set(None);
+        let press = next_opening();
         let url = list.url(&plan_path(&id));
         let localizer = Arc::clone(&change_localizer);
         spawn_local(async move {
-            match ws::get::<PlanDto>(&url).await {
-                Some(Got::Read(base)) => {
+            let read = ws::get::<PlanReadDto>(&url).await;
+            if !still_latest(press) {
+                return;
+            }
+            match read {
+                Some(Got::Read(read)) => {
                     let opener = change_id(&id);
                     editing.try_set(Some(Open {
                         id: Some(id),
-                        base,
+                        base: read.plan,
+                        walks_data_folder: read.walks_data_folder,
                         opener,
                     }));
                 }
@@ -189,6 +208,7 @@ pub(crate) fn Plans(localizer: Arc<Localizer>) -> impl IntoView {
     });
     let add = move |_| {
         not_opened.set(None);
+        let press = next_opening();
         let url = list.url(REPOSITORIES_PATH);
         spawn_local(async move {
             // A list that can't be read starts the plan with no repository,
@@ -197,9 +217,13 @@ pub(crate) fn Plans(localizer: Arc<Localizer>) -> impl IntoView {
                 Some(Got::Read(read)) => read.repositories,
                 _ => Vec::new(),
             };
+            if !still_latest(press) {
+                return;
+            }
             editing.try_set(Some(Open {
                 id: None,
                 base: new_plan(&repositories),
+                walks_data_folder: false,
                 opener: ADD_ID.to_owned(),
             }));
         });
@@ -543,7 +567,12 @@ fn PlanEditor(
     close: Callback<()>,
     toasts: Toasts,
 ) -> impl IntoView {
-    let Open { id, base, opener } = open;
+    let Open {
+        id,
+        base,
+        walks_data_folder,
+        opener,
+    } = open;
     let inputs = Inputs::of(&PlanForm::of(&base));
     // The hints are said of the plan as it came, which the save takes along.
     let shown = base.clone();
@@ -560,6 +589,25 @@ fn PlanEditor(
         None => text(&localizer, msg::UI_PLAN_FORM_NEW),
     };
     let new = id.is_none();
+    // A saved plan whose sources hold the data folder, as the daemon judged
+    // it when it read the plan for the form, says what every backup of it
+    // leaves out (§16, decisions 120 and 192). Its group of what to back up
+    // is described by the note, so a reader who tabs through the form
+    // hears it.
+    let leaves_out = walks_data_folder
+        .then(|| {
+            (
+                Arc::clone(&localizer),
+                text(&localizer, msg::UI_PLAN_LEAVES_OUT),
+            )
+        })
+        .map(|(localizer, note)| {
+            view! {
+                <Alert localizer=localizer>
+                    <p id=LEAVES_OUT_ID>{note}</p>
+                </Alert>
+            }
+        });
     let cancel_opener = opener.clone();
     let request = StoredValue::new((id, base, opener));
     let save_localizer = Arc::clone(&localizer);
@@ -676,9 +724,9 @@ fn PlanEditor(
         }
         .into_any()
     };
-    let group = |legend, fields: &[Field]| {
+    let group = |legend, fields: &[Field], described: Option<&'static str>| {
         view! {
-            <fieldset class="choices">
+            <fieldset class="choices" aria-describedby=described>
                 <legend>{text(&localizer, legend)}</legend>
                 {fields.iter().map(|field| field_view(*field)).collect_view()}
             </fieldset>
@@ -687,10 +735,14 @@ fn PlanEditor(
     let name = new.then(|| field_view(Field::Name));
     let repository = field_view(Field::Repository);
     let groups = (
-        group(msg::UI_PLAN_GROUP_SOURCES, &Field::SOURCES),
-        group(msg::UI_PLAN_GROUP_SCHEDULE, &[Field::Cron]),
-        group(msg::UI_PLAN_GROUP_RETENTION, &Field::RETENTION),
-        group(msg::UI_PLAN_GROUP_HOOKS, &Field::HOOKS),
+        group(
+            msg::UI_PLAN_GROUP_SOURCES,
+            &Field::SOURCES,
+            walks_data_folder.then_some(LEAVES_OUT_ID),
+        ),
+        group(msg::UI_PLAN_GROUP_SCHEDULE, &[Field::Cron], None),
+        group(msg::UI_PLAN_GROUP_RETENTION, &Field::RETENTION, None),
+        group(msg::UI_PLAN_GROUP_HOOKS, &Field::HOOKS, None),
     );
     let save_label = text(&localizer, msg::UI_PLAN_SAVE);
     let cancel_label = text(&localizer, msg::UI_PLAN_CANCEL);
@@ -724,6 +776,7 @@ fn PlanEditor(
             >
                 {name}
                 {repository}
+                {leaves_out}
                 {groups}
                 <p class=ACTIONS>
                     <Button

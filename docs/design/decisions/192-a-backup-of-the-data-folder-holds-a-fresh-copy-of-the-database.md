@@ -25,6 +25,9 @@
 - With no daily copy yet and a copy that fails, the snapshot holds no database; the warning says so.
 - The fresh copy renews the daily copy's date, so the daily loop's next copy comes a day after it.
 - A source the resolution can't reach in time is judged as written.
+- The rule reads a plan's sources only, never its filters. A plan whose own globs, iglobs, `exclude-if-present` or git-ignore leave the data folder out still takes the copy, and its snapshot holds no copy at all; the plan's form says the backup holds the copy unless the plan's own settings leave that file out (#1770).
+- A copy that fails leaves the last daily copy in the snapshot, as old as that copy, and the plan's form says so in advance; the backup's warning names the run it happened to.
+- Reading a plan for its form walks its sources to judge it, under one time limit for the whole walk, after which its sources are judged as written. So a disk that stopped answering delays the form by that limit once, however many sources the plan has, and can leave a blocking thread behind, as a backup's copy does.
 
 ## Rejected
 

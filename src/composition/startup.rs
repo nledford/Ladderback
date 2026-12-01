@@ -854,6 +854,7 @@ async fn state_over(
     ));
     let engine: Arc<dyn Engine> = Arc::<ChooseLocation>::clone(&locations);
     let (run_ends, ends) = app::retry::run_ends();
+    let data_folder = DataFolder::new(data_dir.to_owned(), std::fs::canonicalize(data_dir).ok());
     let runner = Arc::new(PlanRunner {
         config: Arc::clone(&config),
         writes: Arc::clone(&writes),
@@ -864,7 +865,7 @@ async fn state_over(
         // database at its start, and none holds the live one (§16, decision
         // 192): on every daemon, hub or not.
         database_copy: Some(Arc::new(CopyBeforeBackup {
-            folder: DataFolder::new(data_dir.to_owned(), std::fs::canonicalize(data_dir).ok()),
+            folder: data_folder.clone(),
             copies: Arc::<SqliteStore>::clone(&log.store),
             sources: Arc::new(WithinLimit(engine::RusticSources, SOURCES_LOOK_LIMIT)),
             reports: Arc::new(log_backup_copy),
@@ -1004,6 +1005,9 @@ async fn state_over(
         Arc::clone(&config),
         app::plans::EditPlans::new(Arc::clone(&config), writes, changed)
             .with_proposals(Arc::new(proposal_parts.proposals())),
+        data_folder,
+        Arc::new(WithinLimit(engine::RusticSources, SOURCES_LOOK_LIMIT)),
+        SOURCES_LOOK_LIMIT,
     ));
     let proposals: Arc<dyn http_adapter::Proposals> = Arc::new(proposals::ProposalService::new(
         &proposal_parts,

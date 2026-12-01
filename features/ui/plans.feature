@@ -8,7 +8,8 @@ Feature: Plans page
   form, or to the page's heading when the list can't be read again and that
   button is gone, unless the reader
   has moved it out of the form while the plan was saved, and leaves open a
-  form they opened meanwhile for another plan (A1). A refusal moves
+  form they opened meanwhile for another plan (A1), as a late answer to an
+  earlier Change button or Add a plan does. A refusal moves
   focus to an error summary that names each problem and links to its field
   (A4, components/accessibility.md §4.5). Deleting a plan asks first, and says what
   becomes of its snapshots: they stay in the repository, and since forget
@@ -272,6 +273,32 @@ Feature: Plans page
     Then focus is on the heading "Change the plan demo-work"
     When the daemon has answered the held reads of the plans list
     Then focus stays on the heading "Change the plan demo-work"
+
+  Scenario: A plan's form opened while an earlier one is still being read stays open
+    Given two demo plans "demo-home" and "demo-work" with a scratch repository
+    And the daemon holds its answer to the page's next reading of a plan
+    When I open the address "/plans"
+    And I skip to the content
+    And I press Tab until focus is on the button "Change demo-home"
+    And I press Enter
+    And I press Tab until focus is on the button "Change demo-work"
+    And I press Enter
+    Then focus is on the heading "Change the plan demo-work"
+    When the daemon answers the reading it held
+    Then focus stays on the heading "Change the plan demo-work"
+
+  Scenario: A plan's form opened while a new plan's form is still being read stays open
+    Given a demo plan "demo-home" with a scratch repository
+    And the daemon holds its answer to the page's next reading of the repositories
+    When I open the address "/plans"
+    And I skip to the content
+    And I press Tab until focus is on the button "Add a plan"
+    And I press Enter
+    And I press Shift+Tab until focus is on the button "Change demo-home"
+    And I press Enter
+    Then focus is on the heading "Change the plan demo-home"
+    When the daemon answers the reading of the repositories it held
+    Then focus stays on the heading "Change the plan demo-home"
 
   Scenario: Leaving the Plans page while a saved plan is listed again breaks nothing
     Given a demo plan "demo-home" with a scratch repository

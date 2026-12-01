@@ -1145,3 +1145,35 @@ fn a_machines_cancel_keeps_its_wire_spelling() {
         r#""cancelled""#
     );
 }
+
+/// A plan read for the form carries the note beside the plan's keys, and the
+/// table read back holds the plan's keys only, so the form sends back no key
+/// the file doesn't have (#1770).
+#[test]
+fn a_plan_read_carries_its_note_beside_its_table_and_not_in_it() {
+    let read = PlanReadDto {
+        plan: PlanDto(
+            serde_json::json!({"id": "home", "sources": ["/home/demo"]})
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+        ),
+        walks_data_folder: true,
+    };
+    let wire = serde_json::to_value(&read).expect("serializes");
+    assert_eq!(
+        wire,
+        serde_json::json!({"id": "home", "sources": ["/home/demo"], "walks-data-folder": true})
+    );
+    let back: PlanReadDto = serde_json::from_value(wire).expect("reads back");
+    assert_eq!(back, read);
+
+    let plain = PlanReadDto {
+        walks_data_folder: false,
+        ..read
+    };
+    assert_eq!(
+        serde_json::to_value(&plain).expect("serializes"),
+        serde_json::json!({"id": "home", "sources": ["/home/demo"]})
+    );
+}
