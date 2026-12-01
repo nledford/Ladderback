@@ -117,3 +117,22 @@ Feature: A page's first load
     Then no region of the page is busy
     And the table "Plans" has the row "demo-home"
     And the page doesn't show "Loading…"
+
+  # WebKit laid a table's size container out empty in the pass it came in, so
+  # the page grew shorter for that pass and the window's scroll was lowered
+  # with it, which took a control focused below the region out of view
+  # (#1761). Two snapshots, as the still shape has two rows, so the content
+  # stands no taller than its shape.
+  Scenario: A control below the region that holds focus stays in sight when the content takes the region's place
+    Given a demo plan "home" with a tiny scratch repository
+    And the plan "home" has been backed up 2 times
+    And the daemon holds back its answer to the Snapshots page's reading of the repository's history
+    When I open the address "/snapshots"
+    And I skip to the content
+    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Enter
+    And the main content shows the line "No stats have been read yet."
+    And I press Tab until focus is on the button "Read the stats now"
+    And the daemon gives the answer it held back to the Snapshots page's reading of the repository's history, and the page has it
+    Then the table "Snapshots of plan home" has 2 rows
+    And focus is on the button "Read the stats now", in sight

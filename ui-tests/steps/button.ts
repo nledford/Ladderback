@@ -9,7 +9,7 @@ import { type DataTable, Then, When } from "@cucumber/cucumber";
 import type { Locator, Page } from "playwright";
 
 import { expect } from "../support/expect.ts";
-import { focusComesTo, journey, namePattern, pressUntilFocused } from "../support/keyboard.ts";
+import { assertFocusInSight, focusComesTo, journey, namePattern, pressUntilFocused } from "../support/keyboard.ts";
 import { patienceMs } from "../support/patience.ts";
 import type { BrowserWorld } from "../support/world.ts";
 import { demoSection } from "../support/gallery.ts";
@@ -22,6 +22,14 @@ Then("focus is on the button {string}", async function (this: BrowserWorld, name
     journey(this.page).byRole("button", { name: namePattern(name) }),
     `the button ${JSON.stringify(name)}`,
   );
+});
+
+// As above, and the button is in sight with its focus indicator showing, as
+// after a Tab, though the page has changed beneath it since focus came (A1).
+Then("focus is on the button {string}, in sight", async function (this: BrowserWorld, name: string) {
+  const description = `the button ${JSON.stringify(name)}`;
+  await focusComesTo(this.page, journey(this.page).byRole("button", { name: namePattern(name) }), description);
+  await assertFocusInSight(this.page, `the page changed beneath ${description}`);
 });
 
 // One of several buttons of one name, told apart by the whole of what it is
