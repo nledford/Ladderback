@@ -113,7 +113,8 @@ pub struct PlanStanding {
     pub overdue: bool,
     /// Whether it has a schedule, and when it becomes overdue: counted from
     /// its last successful backup's start or, before one, from when it was
-    /// first scheduled (decision 198); unscheduled while it has neither.
+    /// first scheduled (decision 198); with a schedule and neither, an
+    /// instant long past, so it counts with no grace.
     pub cadence: PlanCadence,
     /// Its next planned run; none while the scheduler plans none, or its
     /// planned runs can't be read.
@@ -401,11 +402,13 @@ impl ReadStatus {
             operation: record,
         });
         // Counted from its last successful backup's start or, before one,
-        // from when it was first scheduled (decision 198, point 3). A plan
-        // with neither, one the scheduler keeps no planned run for yet or
-        // whose planned runs can't be read, has nothing to count from and
-        // reads as unscheduled for now: counted from now, its instant would
-        // stay ahead of the clock and never come.
+        // from when it was first scheduled (decision 198, point 3). A
+        // scheduled plan with neither, one the scheduler keeps no planned
+        // run for yet or whose planned runs can't be read, still counts and
+        // fails closed: it has no grace left, so its instant is one long
+        // past that never moves, rather than one counted from now that
+        // would stay ahead of the clock. It isn't overdue (§3.1), which
+        // needs a time to count from.
         let since = last_success
             .as_ref()
             .map(|success| {
@@ -419,12 +422,16 @@ impl ReadStatus {
             (Some(schedule), Some(since)) => PlanCadence::Scheduled {
                 overdue_at: schedule.overdue_at(&self.zone, since),
             },
-            _ => PlanCadence::Unscheduled,
+            (Some(_), None) => PlanCadence::Scheduled {
+                overdue_at: Some(Timestamp::UNIX_EPOCH),
+            },
+            (None, _) => PlanCadence::Unscheduled,
         };
-        let overdue = matches!(
-            cadence,
-            PlanCadence::Scheduled { overdue_at: Some(at) } if at <= now
-        );
+        let overdue = since.is_some()
+            && matches!(
+                cadence,
+                PlanCadence::Scheduled { overdue_at: Some(at) } if at <= now
+            );
         Ok(PlanStanding {
             plan: plan.id.clone(),
             last,
