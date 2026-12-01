@@ -8,3 +8,5 @@ node_modules/
 /target-clippy
 /crates/*/target
 /docs/guide/book
+# Impeccable's live mode: per-session annotations, not settings
+**/.impeccable/live/
