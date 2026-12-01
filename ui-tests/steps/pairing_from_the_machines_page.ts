@@ -133,14 +133,6 @@ When("the daemon answers the read it held", async function (this: BrowserWorld) 
   held.answer();
 });
 
-// A status region is announced only when it is in the page before its words
-// change (WCAG 4.1.3), so the tab holds it, empty, from the start.
-Then("the region {string} holds a status that says nothing yet", async function (this: BrowserWorld, name: string) {
-  const status = this.page.getByRole("region", { name: namePattern(name) }).getByRole("status");
-  await expect(status).toHaveCount(1);
-  await expect(status).toHaveText("");
-});
-
 // A person approves the machine on the hub's own page, which the machine
 // hears of at its next connection to the hub.
 When("the hub approves the machine", async function (this: BrowserWorld) {
@@ -180,14 +172,15 @@ Then("the hub lists no machine", async function (this: BrowserWorld) {
 Then(
   "the page says {string} with the key fingerprint the hub lists for the machine",
   async function (this: BrowserWorld, words: string) {
-    // Shown once the hub has answered the pairing, which it then lists.
-    const status = this.page.getByRole("status").filter({ hasText: words });
-    await expect(status).toBeVisible();
+    // Shown once the hub has answered the pairing, which it then lists, as
+    // plain text: the announcer says it (§4.5).
+    const section = this.page.getByRole("region", { name: namePattern("Pair with a hub") });
+    await expect(section.getByText(words)).toBeVisible();
     const listed = await machinesOf(lastHub(this));
     assert.equal(listed.length, 1, `the hub lists ${listed.length} machines`);
     const [machine] = listed;
     assert.ok(machine);
-    const group = status.getByRole("group", { name: namePattern("This machine's key fingerprint") });
+    const group = section.getByRole("group", { name: namePattern("This machine's key fingerprint") });
     const spoken = (await group.ariaSnapshot()).replace(ISOLATION_MARKS, "");
     const characters = [...spoken.matchAll(/img "(.)"/g)].map((match) => match[1]).join("");
     assert.equal(characters, machine.fingerprint.replaceAll("-", ""));

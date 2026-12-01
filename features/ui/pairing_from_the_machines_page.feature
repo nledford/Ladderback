@@ -7,14 +7,15 @@ Feature: Pairing a machine from its own page
   Cancel. With sign-in off, confirming it sends the hub key fingerprint it
   showed; with sign-in on, it asks for the admin password. The page then
   says the machine waits for the hub's approval, with this machine's key
-  fingerprint to compare on the hub's page. Everything is reached by the
-  keyboard alone.
+  fingerprint to compare on the hub's page, and the announcer says it, and
+  says it again when it changes. Everything is reached by the keyboard
+  alone.
 
   Scenario: With only a keyboard, a pasted token shows its hub before anything is sent, and confirming pairs the machine
     Given a daemon with sign-in off
     And a hub on another port that made a pairing token for its own address
     When I open the address "/settings#pair-with-a-hub"
-    Then the region "Pair with a hub" holds a status that says nothing yet
+    Then the page has no live region but the announcer's
     And I skip to the content
     And I press Tab until focus is on the textbox "Pairing token"
     And I paste the hub's pairing token
@@ -29,6 +30,8 @@ Feature: Pairing a machine from its own page
     And I press Enter
     Then the dialog "Pair with this hub?" is closed
     And the page says "Waiting for approval" with the key fingerprint the hub lists for the machine
+    And the polite region comes to contain "Waiting for approval"
+    And the page has no live region but the announcer's
     And the page has no accessibility violations
 
   Scenario: With sign-in on, the review asks for the admin password
@@ -94,8 +97,11 @@ Feature: Pairing a machine from its own page
     And the daemon is paired with that hub
     When I open the address "/settings#pair-with-a-hub"
     Then the page says "Waiting for approval" with the key fingerprint the hub lists for the machine
+    And the polite region comes to contain "Waiting for approval"
     When the hub approves the machine
     Then the page says "Paired and approved" with the key fingerprint the hub lists for the machine
+    And the polite region comes to contain "Paired and approved"
+    And the page has no live region but the announcer's
     And the page has no accessibility violations
 
   Scenario: A pairing whose answer is lost says so, then shows the pairing the daemon holds
