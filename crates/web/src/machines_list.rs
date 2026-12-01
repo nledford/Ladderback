@@ -505,6 +505,8 @@ pub(crate) fn heard(event: &UiEvent) -> Heard {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use l10n::Localizer;
 
     use super::*;
@@ -1009,6 +1011,45 @@ mod tests {
         listed.agents.set(Vec::new());
         listed.answered(false);
         assert_eq!(hostnames(listed, AgentStatusDto::Approved), ["demo-laptop"]);
+    }
+
+    /// Two refusals before the read they asked for answers: that read shows
+    /// both machines as it finds them, not only the first refused.
+    #[test]
+    fn refusals_of_two_machines_before_one_read_both_show_as_it_finds_them() {
+        let listed = listed(vec![
+            agent("demo-laptop", AgentStatusDto::Pending, 5),
+            agent("demo-mini", AgentStatusDto::Pending, 5),
+        ]);
+        listed.pause();
+        listed.read_after_refusal("agent-demo-laptop");
+        listed.read_after_refusal("agent-demo-mini");
+        let mut repaired = agent("demo-laptop", AgentStatusDto::Pending, 1);
+        repaired.key = "key-again".to_owned();
+        listed.agents.set(vec![repaired.clone()]);
+        listed.answered(false);
+        assert_eq!(
+            listed.of(AgentStatusDto::Pending).get_untracked(),
+            [repaired]
+        );
+    }
+
+    /// A refusal asks the reader for a read: what follows the asked reads
+    /// runs again on each refusal, and not before one.
+    #[test]
+    fn a_refusal_asks_whoever_follows_the_asked_reads() {
+        let listed = listed(vec![agent("demo-laptop", AgentStatusDto::Pending, 5)]);
+        let runs = AtomicUsize::new(0);
+        let reader = Memo::new(move |_| {
+            listed.track_asked();
+            runs.fetch_add(1, Ordering::Relaxed) + 1
+        });
+        assert_eq!(reader.get_untracked(), 1);
+        assert_eq!(reader.get_untracked(), 1);
+        listed.read_after_refusal("agent-demo-laptop");
+        assert_eq!(reader.get_untracked(), 2);
+        listed.read_after_refusal("agent-demo-laptop");
+        assert_eq!(reader.get_untracked(), 3);
     }
 
     /// A read that lands once Settings is left, and its lists with it,
