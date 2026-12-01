@@ -285,7 +285,7 @@ a {
    its own, at that line's end too.
 
    The weight is a stroke of the words' own color round their letters, not
-   bold (decision 198, #1896): bold letters are wider, up to 13 % in DejaVu
+   bold (decision 200, #1896): bold letters are wider, up to 13 % in DejaVu
    Sans, so the line, aligned to its end, moved every link before the
    current one from page to page, and reserving each link's bold width
    would cost a hub's line the room it fits in. The stroke takes no room.

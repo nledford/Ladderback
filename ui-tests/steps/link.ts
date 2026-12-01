@@ -49,7 +49,7 @@ Then("the link {string} is the current page, drawn bold", async function (this: 
     return { weight: Number(style.fontWeight), stroke: Number.parseFloat(style.webkitTextStrokeWidth) || 0 };
   });
   // Bold, or in the header's bar a stroke round its letters that takes no
-  // room (decision 198): heavier either way.
+  // room (decision 200): heavier either way.
   assert.ok(drawn.weight >= 700 || drawn.stroke >= 0.5, `the link "${name}" is drawn at weight ${drawn.weight}, not bold`);
 });
 

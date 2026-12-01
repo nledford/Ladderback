@@ -1,4 +1,4 @@
-# Decision 198: The header counts in words and holds still
+# Decision 200: The header counts in words and holds still
 
 **On a hub the Machines link says in words how many machines need attention, by the dashboard's rule, the header's one count and never red. Below 58rem the header's panel lists its rows in one column, the order the eye reads them the order Tab reaches them, with a hairline before the Settings menu's rows whether or not Sign out follows them. The current page's link, and the Settings button on its pages, are drawn heavier by a stroke round their letters rather than in bold, so moving between pages moves no link** (recorded 2026-12-01, decided with the maintainer, §4.4 and §4.5, #1898; amends [decision 160](160-the-navigation-bar-is-a-shared-component.md)).
 

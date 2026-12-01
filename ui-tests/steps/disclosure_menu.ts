@@ -207,7 +207,7 @@ Then(
         style: style.borderInlineStartStyle,
       };
     });
-    // Heavier by a stroke round its letters that takes no room (decision 198).
+    // Heavier by a stroke round its letters that takes no room (decision 200).
     assert.ok(drawn.weight >= 700 || drawn.stroke >= 0.5, `the button "${name}" is drawn at weight ${drawn.weight}, not bold`);
     assert.ok(drawn.bar >= 3 && drawn.style === "solid", `the button "${name}"'s bar is ${drawn.bar}px ${drawn.style}`);
   },

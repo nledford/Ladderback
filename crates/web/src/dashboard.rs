@@ -708,7 +708,7 @@ pub(crate) fn attention_count(machines: &[HubMachineDto], now_ms: i64) -> usize 
         .count()
 }
 
-/// The words of a hub's Machines link in the header (decision 198): its
+/// The words of a hub's Machines link in the header (decision 200): its
 /// name alone while no machine needs attention, and with how many do in
 /// words while some do, never a bare number.
 pub(crate) fn machines_link(attention: usize) -> Words {

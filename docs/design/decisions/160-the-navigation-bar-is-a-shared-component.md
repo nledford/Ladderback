@@ -2,7 +2,7 @@
 
 **The header's navigation is `NavigationBar`, a shared component (§4.5): the brand, the pages' links and a group of rows behind a disclosure menu, one line from 54rem up and behind a hamburger below. Below 54rem its panel stands over the page under the brand's line, as the Settings menu's panel does, rather than in the page's flow, and closes as that panel does: on Escape, a row chosen, focus leaving the bar or a press outside it. Its rows stand in as many columns of 10em as its width holds, each at least 2.75rem tall. The header stays where the page puts it: it doesn't stick to the window's top** (recorded 2026-11-24, §4.4 and §4.5, #796 and #1582; it supersedes the panel "in the page's flow" and the 3rem rows of [decision 143](143-a-hamburger-menu-holds-the-pages-links-below-41rem.md)).
 
-**Amended by [decision 198](198-the-header-counts-in-words-and-holds-still.md)** (2026-12-01, #1895): below 58rem the panel's rows stand in one column at any width, so the eye reads them in the order Tab reaches them, and a hairline sets the group's rows apart from the pages', signed in or not; item 4's columns of 10em are gone.
+**Amended by [decision 200](200-the-header-counts-in-words-and-holds-still.md)** (2026-12-01, #1895): below 58rem the panel's rows stand in one column at any width, so the eye reads them in the order Tab reaches them, and a hairline sets the group's rows apart from the pages', signed in or not; item 4's columns of 10em are gone.
 
 ## Why
 
