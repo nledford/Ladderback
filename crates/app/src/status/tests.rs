@@ -335,16 +335,26 @@ async fn a_scheduled_plan_with_nothing_to_count_from_reads_as_unscheduled_for_no
 }
 
 /// Planned runs the store can't read cost only what they tell, as planned
-/// maintenance does: the summary still answers.
+/// maintenance does: the summary still answers, and a planned run it can't
+/// read makes no plan overdue.
 #[tokio::test]
 async fn the_summary_answers_when_the_planned_runs_cant_be_read() {
-    let mut log = Log::default();
-    log.succeeded(OperationKind::Backup, Some("home"), None)
-        .await;
+    let log = Log::default();
+    log.schedules
+        .plan_run(&crate::ports::PlannedRun {
+            plan: PlanId::parse("home").unwrap_or_else(|e| panic!("a plan ID: {e:?}")),
+            at: now() + SignedDuration::from_hours(1),
+            since: now() - SignedDuration::from_hours(72),
+        })
+        .await
+        .unwrap_or_else(|e| panic!("the run is planned: {e:?}"));
     log.schedules.fail_planned_runs();
     let status = log.read(&daily_config()).await;
-    assert!(status.plans[0].last_success.is_some());
-    assert!(!status.plans[0].overdue);
+    assert_eq!(status.plans[0].last_success, None);
+    assert!(
+        !status.plans[0].overdue,
+        "read, the run planned 72 hours ago would make it overdue"
+    );
 }
 
 #[tokio::test]
