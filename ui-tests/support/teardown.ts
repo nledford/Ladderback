@@ -14,7 +14,7 @@
 import { type ChildProcess, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { rm } from "node:fs/promises";
-import { BroadcastChannel, isMainThread } from "node:worker_threads";
+import { BroadcastChannel, isMainThread, type MessagePort, receiveMessageOnPort } from "node:worker_threads";
 
 /** How long a daemon has to stop in order after SIGTERM before it is killed,
  *  and the hook fails saying so: an idle one takes well under a second. Below
@@ -132,9 +132,14 @@ export async function tearDown(started: Started, { closeMs = CLOSE_MS, stopMs = 
 // that ends, or is terminated, emits no `exit` of its own, while the daemons
 // it started are processes that outlive it. So each daemon's ID goes to the
 // main thread, which kills those still running when the process exits.
+//
+// The main thread's event loop reads a worker's news only when it next runs,
+// and the channel doesn't keep it running: the loop can end, and the process
+// exit, with news still unread, and the exit hook once killed nothing then
+// (#1863). So the hook reads what is left on the channel first.
 
 /** The channel on which a worker tells the main thread of its daemons. */
-export const DAEMONS_CHANNEL = "ladderback-ui-daemons";
+const DAEMONS_CHANNEL = "ladderback-ui-daemons";
 
 /** What a worker says of one of its daemons. */
 interface DaemonNews {
@@ -145,26 +150,32 @@ interface DaemonNews {
 /** The main thread's list of the daemons still running. */
 const running = new Set<number>();
 
+/** Notes in the main thread's list whether the daemon `pid` runs. */
+function note({ pid, running: alive }: DaemonNews): void {
+  if (alive) running.add(pid);
+  else running.delete(pid);
+}
+
 const channel = new BroadcastChannel(DAEMONS_CHANNEL);
 // Neither the main thread nor a worker waits for this channel to end.
 channel.unref();
 
 if (isMainThread) {
-  channel.onmessage = (event: unknown) => {
-    const { pid, running: alive } = (event as MessageEvent<DaemonNews>).data;
-    if (alive) running.add(pid);
-    else running.delete(pid);
-  };
+  channel.onmessage = (event: unknown) => note((event as MessageEvent<DaemonNews>).data);
   process.on("exit", () => {
+    // Node takes a BroadcastChannel here since 15.12.0; its types don't say so.
+    const port = channel as unknown as MessagePort;
+    for (let unread = receiveMessageOnPort(port); unread !== undefined; unread = receiveMessageOnPort(port)) {
+      note(unread.message as DaemonNews);
+    }
     for (const pid of running) killWithChildren(pid);
   });
 }
 
 /** Tells the main thread whether the daemon `pid` runs. */
 function report(news: DaemonNews): void {
-  if (!isMainThread) channel.postMessage(news);
-  else if (news.running) running.add(news.pid);
-  else running.delete(news.pid);
+  if (isMainThread) note(news);
+  else channel.postMessage(news);
 }
 
 /** Puts `daemon` under the backstop: if it still runs when the run's process
