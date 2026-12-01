@@ -13,6 +13,7 @@ import path from "node:path";
 import { After, type DataTable, Given, Then, When } from "@cucumber/cucumber";
 import type { Locator } from "playwright";
 
+import { pageTime, stopClockAt } from "../support/clock.ts";
 import { expect } from "../support/expect.ts";
 import { clockStandsStill, ISOLATION, namePattern } from "../support/keyboard.ts";
 import { besideIconProblems, partsBrokenInside, wordsBesideIcon } from "../support/parts.ts";
@@ -615,14 +616,13 @@ When(
 // The page's clock, which a Given installed and which keeps real time until
 // then, stops: from here only a step moves it on, so the time the browser
 // takes over the steps between (a slow engine, a run that keeps a trace)
-// lets no timer fall due that a step didn't ask for. It stops a tenth of a
-// second past the page's time as read, about as far as real time moves it
-// before the stop lands, since a clock can't be set back. Not for a scenario
-// that checks accessibility afterwards: axe-core runs on the page's timers.
+// lets no timer fall due that a step didn't ask for. It stops at the page's
+// time as read, or where real time has moved it since, never further on
+// (support/clock.ts). Not for a scenario that checks accessibility
+// afterwards: axe-core runs on the page's timers.
 When("the page's clock stands still until a step moves it on", async function (this: BrowserWorld) {
   assert.ok(this.fakeClock, "the page's clock can't stand still: no Given installed it");
-  const now = await this.page.evaluate(() => Date.now());
-  await this.page.clock.pauseAt(now + 100);
+  await stopClockAt(this.page, await pageTime(this.page));
   clockStandsStill(this.page);
 });
 
