@@ -63,7 +63,7 @@ Then(
 );
 
 // Over its button, its inline end at the button's: near the window's foot,
-// where the window has more room above the button than under it.
+// where it fits over the button and not under it.
 Then(
   "the menu of the button {string} stands over its button, ending where it ends",
   async function (this: BrowserWorld, name: string) {
@@ -73,10 +73,7 @@ Then(
       buttonNamed(this.page, name).evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect),
       panel.evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect),
     ]);
-    assert.ok(
-      box.bottom <= button.top + ROUNDING_PX,
-      `the menu ends ${Math.round(box.bottom - button.top)}px under its button's top`,
-    );
+    assert.ok(box.bottom <= button.top + ROUNDING_PX, `the menu ends ${Math.round(box.bottom - button.top)}px under its button's top`);
     assert.ok(
       Math.abs(box.right - button.right) <= ROUNDING_PX,
       `the menu ends ${Math.round(box.right - button.right)}px from its button's end`,
@@ -149,10 +146,7 @@ Then("each row of the menu of the button {string} holds its words on one line", 
     });
     assert.ok(drawn.tops.length > 0, `the row "${drawn.words}" has no words drawn`);
     const spread = Math.max(...drawn.tops) - Math.min(...drawn.tops);
-    assert.ok(
-      spread < drawn.tallest / 2,
-      `the row "${drawn.words}" wraps: its words start on lines ${Math.round(spread)}px apart`,
-    );
+    assert.ok(spread < drawn.tallest / 2, `the row "${drawn.words}" wraps: its words start on lines ${Math.round(spread)}px apart`);
   }
 });
 

@@ -10,8 +10,8 @@ Feature: The disclosure menu
   button pressed, as a menu button's item does; the panel closes as well
   when a row's link is chosen, when focus moves out of it and when the
   pointer presses outside it. Focus is never kept in it. The panel is as
-  wide as its longest row, up to a cap, and opens over its button where the
-  window has no room for it under the button and more above.
+  wide as its longest row, up to a cap, and opens over its button where it
+  runs past the window's foot and fits over the button.
 
   Scenario: Enter on the button shows the panel's rows, Tab reaches each in order, and Escape hides them and returns focus to the button
     When I open the "Disclosure menu" demo

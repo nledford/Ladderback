@@ -421,6 +421,7 @@ a {
     border: 0;
     border-radius: 0;
     background: none;
+    inline-size: auto;
     min-inline-size: 0;
     max-inline-size: none;
   }
