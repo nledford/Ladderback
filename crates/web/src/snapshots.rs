@@ -31,12 +31,12 @@ use crate::components::button::Content;
 use crate::components::link::rules::LinkPlacement;
 use crate::components::skeleton::rules::Awaited;
 use crate::components::tree::rules::snapshot_link;
+use crate::components::{AWAITED, first_load, paced};
 use crate::components::{
     Alert, Button, Column, Confirmation, Link, Name as TableName, ReviewDialog, Sentences, State,
     Table, Working, dialog_refusal_alert, recover_focus, refusal_alert, say_refusals,
     sentence_view,
 };
-use crate::components::{first_load, paced};
 use crate::live::{reply, say};
 use crate::maintenance::{
     self, Kind, Owner, Panel, Refusal, Review, Rows, Shown, Standing, Step, Told, shown,
@@ -1012,14 +1012,16 @@ fn Repository(
                 (listed, more)
             }}
         </section>
-        {move || match area.get() {
-            Shown::Loading => first_load(loading.clone(), Awaited::table(2), pace).into_any(),
-            Shown::Empty => view! { <p>{empty.clone()}</p> }.into_any(),
-            Shown::Nothing => ().into_any(),
-            Shown::Lists => {
-                (move || page.groups.get().map(|groups| groups_view(page, groups))).into_any()
-            }
-        }}
+        <div class=AWAITED>
+            {move || match area.get() {
+                Shown::Loading => first_load(loading.clone(), Awaited::table(2), pace).into_any(),
+                Shown::Empty => view! { <p>{empty.clone()}</p> }.into_any(),
+                Shown::Nothing => ().into_any(),
+                Shown::Lists => {
+                    (move || page.groups.get().map(|groups| groups_view(page, groups))).into_any()
+                }
+            }}
+        </div>
         {stats_view(page, stats_heading)}
         {move || page.review.get().map(|reviewing| review_view(page, reviewing))}
         {move || page.switch.get().map(|maintained| switch_view(page, maintained))}
@@ -1047,16 +1049,18 @@ fn stats_view(page: Page, heading: String) -> impl IntoView {
     view! {
         <section aria-labelledby=STATS_HEADING>
             <h2 id=STATS_HEADING>{heading}</h2>
-            {move || match shown.get() {
-                stats::Shown::Loading => {
-                    first_load(loading.clone(), Awaited::table(2), pace).into_any()
-                }
-                stats::Shown::Never => view! { <p>{never.clone()}</p> }.into_any(),
-                stats::Shown::Table => {
-                    (move || latest.get().map(|reading| stats_table(page, reading))).into_any()
-                }
-                stats::Shown::Nothing => ().into_any(),
-            }}
+            <div class=AWAITED>
+                {move || match shown.get() {
+                    stats::Shown::Loading => {
+                        first_load(loading.clone(), Awaited::table(2), pace).into_any()
+                    }
+                    stats::Shown::Never => view! { <p>{never.clone()}</p> }.into_any(),
+                    stats::Shown::Table => {
+                        (move || latest.get().map(|reading| stats_table(page, reading))).into_any()
+                    }
+                    stats::Shown::Nothing => ().into_any(),
+                }}
+            </div>
             <p class=ACTIONS>
                 <Button
                     content=Content::Text(read.into())

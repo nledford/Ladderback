@@ -21,12 +21,12 @@ use crate::components::alert::rules::AlertTone;
 use crate::components::banner::rules::BannerTone;
 use crate::components::button::{Content, Kind};
 use crate::components::skeleton::rules::Awaited;
+use crate::components::{AWAITED, first_load, paced};
 use crate::components::{
     Alert, Banner, Button, Checkbox, Column, ColumnsChoice, ErrorSummary, Name as TableName,
     RadioGroup, Sentences, State, SummaryItem, Table, TextField, address_view, refusal_alert,
     runs_view, say_refusals, text_field,
 };
-use crate::components::{first_load, paced};
 use crate::live::reply;
 use crate::repositories::{
     Action, Field, Form, Outcome, RowCreated, Sentence, advises_retry, create_label,
@@ -350,19 +350,21 @@ pub(crate) fn Repositories(localizer: Arc<Localizer>) -> impl IntoView {
                 })
                 .collect_view()
         }}
-        {move || match shape.get() {
-            (Phase::Loading, _, _) => {
-                first_load(loading.clone(), Awaited::table(4), pace).into_any()
-            }
-            (Phase::Unreachable, _, _) => view! { <p>{unreachable_body.clone()}</p> }.into_any(),
-            (Phase::Ready, Some(sentence), _) => {
-                refusal_alert(&table_localizer, sentence).into_any()
-            }
-            (Phase::Ready, None, true) => {
-                repositories_table(&table_localizer, base.get_value(), creates, rows, tested)
-            }
-            (Phase::Ready, None, false) => view! { <p>{empty.clone()}</p> }.into_any(),
-        }}
+        <div class=AWAITED>
+            {move || match shape.get() {
+                (Phase::Loading, _, _) => {
+                    first_load(loading.clone(), Awaited::table(4), pace).into_any()
+                }
+                (Phase::Unreachable, _, _) => view! { <p>{unreachable_body.clone()}</p> }.into_any(),
+                (Phase::Ready, Some(sentence), _) => {
+                    refusal_alert(&table_localizer, sentence).into_any()
+                }
+                (Phase::Ready, None, true) => {
+                    repositories_table(&table_localizer, base.get_value(), creates, rows, tested)
+                }
+                (Phase::Ready, None, false) => view! { <p>{empty.clone()}</p> }.into_any(),
+            }}
+        </div>
         {move || {
             creates
                 .created

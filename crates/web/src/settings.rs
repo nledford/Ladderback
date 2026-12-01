@@ -72,13 +72,13 @@ use crate::components::alert::rules::AlertTone;
 use crate::components::button::{Appearance, Content, Kind};
 use crate::components::skeleton::rules::Awaited;
 use crate::components::tabs::{Orientation, TabSet, TabsName};
+use crate::components::{AWAITED, first_load, paced};
 use crate::components::{
     Alert, Banner, Button, Column, ColumnsChoice, Confirmation, ErrorSummary, Name, RadioGroup,
     ReviewDialog, Sentences, State, StepUp, StepUpField, SummaryItem, Tab, Table, Tabs, TextField,
     Toast, ToastTone, Toasts, Working, copy_text, dialog_refusal_alert, hand_focus_when_gone,
     refusal_alert, say_refusals, sentence_view, show_answer, text_field,
 };
-use crate::components::{first_load, paced};
 use crate::live::reply;
 use crate::page_width::PageWidth;
 use crate::repositories::Sentence;
@@ -667,33 +667,37 @@ fn ApiTokens(localizer: Arc<Localizer>) -> impl IntoView {
             <p>{body}</p>
             // Dismissed, a toast hands focus to the heading just before it.
             <Toast localizer=Arc::clone(&localizer) toasts=toasts then_focus=HEADING_ID />
-            {move || match phase.get() {
-                Phase::Loading => first_load(loading.clone(), Awaited::table(5), pace).into_any(),
-                Phase::Unreachable => view! { <p>{unreachable.clone()}</p> }.into_any(),
-                Phase::Ready => {
-                    match (refused.get(), tokens.get()) {
-                        (Some((tone, sentence)), _) => {
-                            view! {
-                                <Alert localizer=Arc::clone(&list_localizer) tone=tone>
-                                    {sentence_view(sentence)}
-                                </Alert>
-                            }
-                                .into_any()
-                        }
-                        (None, Some(list)) if !list.is_empty() => {
-                            tokens_table(
-                                    &list_localizer,
-                                    list,
-                                    ask_change,
-                                    ask_revoke,
-                                    viewer.as_ref(),
-                                )
-                                .into_any()
-                        }
-                        _ => view! { <p>{none.clone()}</p> }.into_any(),
+            <div class=AWAITED>
+                {move || match phase.get() {
+                    Phase::Loading => {
+                        first_load(loading.clone(), Awaited::table(5), pace).into_any()
                     }
-                }
-            }}
+                    Phase::Unreachable => view! { <p>{unreachable.clone()}</p> }.into_any(),
+                    Phase::Ready => {
+                        match (refused.get(), tokens.get()) {
+                            (Some((tone, sentence)), _) => {
+                                view! {
+                                    <Alert localizer=Arc::clone(&list_localizer) tone=tone>
+                                        {sentence_view(sentence)}
+                                    </Alert>
+                                }
+                                    .into_any()
+                            }
+                            (None, Some(list)) if !list.is_empty() => {
+                                tokens_table(
+                                        &list_localizer,
+                                        list,
+                                        ask_change,
+                                        ask_revoke,
+                                        viewer.as_ref(),
+                                    )
+                                    .into_any()
+                            }
+                            _ => view! { <p>{none.clone()}</p> }.into_any(),
+                        }
+                    }
+                }}
+            </div>
             {move || {
                 readable
                     .get()

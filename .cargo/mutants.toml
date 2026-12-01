@@ -479,7 +479,7 @@ exclude_re = [
     # glob of a plan that can never match is pointed out on its row in words"
     # of `features/ui/start_page.feature`, whose one plan has a note, checks
     # it. Named by line, so a moved line brings the mutant back to judge.
-    'crates/web/src/start_page\.rs:228:41: delete ! in start_plans_table$',
+    'crates/web/src/start_page\.rs:230:41: delete ! in start_plans_table$',
     # The sync loop with its hub sleeps on its clock between heartbeats and
     # polls, and every wait it makes in a held session is on the fake clock
     # or the loopback link, each ready at once when its moment has come.

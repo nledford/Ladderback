@@ -232,6 +232,19 @@ async function assertFocusVisibleAndUnobscured(page: Page, key: string): Promise
   }
 }
 
+/** The check every Tab makes, made on the element focus is on once the page
+ *  has drawn what it changed last: for a page that changed beneath focus since
+ *  it came, as a region's content taking its place above it does (A1). The
+ *  frame it waits for runs only once a step moves a stopped clock on, so on
+ *  such a page it looks at once. `after` names the change, for the failure's
+ *  words. */
+export async function assertFocusInSight(page: Page, after: string): Promise<void> {
+  if (!stoppedClocks.has(page)) {
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(done)));
+  }
+  await assertFocusVisibleAndUnobscured(page, after);
+}
+
 // How many times the check looks for the focused element before it gives up
 // on a page that keeps moving it. A page that draws something new above the
 // element, as when a skeleton gives way to its table, moves it once; the

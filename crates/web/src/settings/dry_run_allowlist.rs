@@ -17,8 +17,8 @@ use leptos::task::spawn_local;
 
 use super::say;
 use crate::announcer::Politeness;
-use crate::components::ACTIONS;
 use crate::components::button::{Appearance, Content, Kind};
+use crate::components::{ACTIONS, AWAITED};
 use crate::components::{
     Button, Column, Confirmation, Name, ReviewDialog, Sentences, State, Table, TextField, Working,
     dialog_refusal_alert, hand_focus_when_gone, refusal_alert, say_refusals,
@@ -269,13 +269,23 @@ pub(super) fn DryRunAllowlistSection(localizer: Arc<Localizer>) -> impl IntoView
                 {heading}
             </h2>
             <p>{body}</p>
-            {move || match read_refused.get() {
-                Some(sentence) => refusal_alert(&read_alert_localizer, sentence).into_any(),
-                None => {
-                    folders_table(&table_localizer, shown, state.into(), list.saving, ask_remove)
-                        .into_any()
-                }
-            }}
+            // The table, or a refusal in its place, in one box that stays:
+            // the table's size container (#1761, `AWAITED`).
+            <div class=AWAITED>
+                {move || match read_refused.get() {
+                    Some(sentence) => refusal_alert(&read_alert_localizer, sentence).into_any(),
+                    None => {
+                        folders_table(
+                                &table_localizer,
+                                shown,
+                                state.into(),
+                                list.saving,
+                                ask_remove,
+                            )
+                            .into_any()
+                    }
+                }}
+            </div>
             {move || {
                 offered
                     .get()

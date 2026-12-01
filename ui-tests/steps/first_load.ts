@@ -128,6 +128,33 @@ Then("no region of the page is busy", async function (this: BrowserWorld) {
   await expect(this.page.getByRole("main").locator('[aria-busy="true"]')).toHaveCount(0);
 });
 
+// The gap above a line, in its own font's em, rounded to a hundredth: from
+// the paragraph before it, the last one that ends above it, to its own
+// block. A paragraph's margin is 1em, and the margins between two blocks
+// collapse into the larger, so two paragraphs stand 1em apart however a
+// region between them is boxed. A size container lays out what it holds on
+// its own, and the margins inside it added to the page's (#1761's review).
+Then("the line {string} stands 1em below the paragraph before it", async function (this: BrowserWorld, words: string) {
+  const line = this.page.getByRole("main").getByText(words).first();
+  await expect(line).toBeVisible();
+  await expect
+    .poll(
+      () =>
+        line.evaluate((element) => {
+          const block = element.closest("p") ?? element;
+          const { top } = block.getBoundingClientRect();
+          const above = [...document.querySelectorAll("main p")]
+            .map((paragraph) => paragraph.getBoundingClientRect())
+            .filter((box) => box.height > 0 && box.bottom <= top)
+            .map((box) => box.bottom);
+          const gap = top - Math.max(...above);
+          return Math.round((gap / Number.parseFloat(getComputedStyle(block).fontSize)) * 100) / 100;
+        }),
+      { message: `the gap above "${words}", in em` },
+    )
+    .toBe(1);
+});
+
 // The page's timers run on a clock that stands still from before the page
 // loads, so the steps say when the wait it shows begins and ends, however
 // long the browser takes over them.

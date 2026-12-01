@@ -246,6 +246,56 @@ pub(crate) fn dialog_refusal_alert(
     view! { <div role="alert">{refusal_alert(localizer, sentence)}</div> }
 }
 
+/// The utilities of a size container (`@container`) that the page's margins
+/// pass as they pass a plain box, for a box that holds content which comes
+/// and goes (#1761's review). A size container lays out what it holds on
+/// its own, so its content's margins no longer collapse with the page's
+/// around it, and each gap at its edges would be the two added. So the box
+/// takes back at each edge the margin of a paragraph beside it (`-1em`) and
+/// gives it back inside, as the margin of an empty line at each end, which
+/// collapses with its content's: each gap is the larger of the two margins,
+/// as it was. Last in its parent, dialogs aside, the box keeps its content's
+/// margin inside, where a parent that lays out its own content keeps it.
+///
+/// Its look is static: no state of its content picks its margins, nor a
+/// class a page sets with that content. WebKit lays out a size container
+/// whose own style, or its parent's, is computed again as its content
+/// changes as if that content had not come, which shortens the page for
+/// that pass and lowers the window's scroll, taking focus below it out of
+/// view, as a container that comes does (#1761). Only what stands beside
+/// it may change its look, since that changes with no content of its own.
+/// A macro, so [`AWAITED`] and the table's own box (`Table`) join it at
+/// compile time.
+macro_rules! size_container {
+    () => {
+        "@container -my-[1em] before:block before:my-[1em] after:block after:my-[1em] \
+         [&:not(:has(~:not(dialog)))]:mbe-0 [&:not(:has(~:not(dialog)))]:after:hidden"
+    };
+}
+pub(crate) use size_container;
+
+/// The classes of the box a page draws a [`first_load`] and the content that
+/// takes its place in, when that content holds tables (§4.5): the tables'
+/// size container ([`size_container`]), which stays as they come, where a
+/// table's own would come with it. WebKit lays a size container out empty in
+/// the pass it comes in, which shortened the page for that pass and lowered
+/// the window's scroll, taking focus below the region out of view (#1761). A
+/// table directly in the box, or in a section directly in it, measures
+/// against it and is a plain box itself (`@container-normal`, with none of
+/// the margins and empty lines a container of its own takes), so nothing
+/// between them may take inline room. After a toast's slot or a pause
+/// button's row, whose margin is 0.5rem, not a paragraph's, the box takes
+/// back and gives back 0.5rem above.
+pub(crate) const AWAITED: &str = concat!(
+    size_container!(),
+    " [:is(.toast-slot,.pause-updates)+&]:-mbs-2",
+    " [:is(.toast-slot,.pause-updates)+&]:before:my-2",
+    " [:is(&,&>section)>.data-table-place]:@container-normal",
+    " [:is(&,&>section)>.data-table-place]:my-0",
+    " [:is(&,&>section)>.data-table-place]:before:hidden",
+    " [:is(&,&>section)>.data-table-place]:after:hidden",
+);
+
 /// A region's first load (§4.5, the skeleton's caller): the wait said in
 /// `words`, visible, on a line just before the region and outside it, since
 /// ARIA lets assistive technology leave a busy region unread until it stops
@@ -255,6 +305,9 @@ pub(crate) fn dialog_refusal_alert(
 /// The page draws it where its content will stand and drops it whole when
 /// the content comes, so nothing busy or saying the wait stays, focus stays
 /// where it was, and nothing is announced: the announcer stays the page's.
+///
+/// Where the content holds tables, the page draws the first load and the
+/// content in turn in one box of the class [`AWAITED`], which stays.
 ///
 /// The region is busy from the start, but its words and shape show only as
 /// `pace` says ([`paced`]): until then they keep their room unseen, and a

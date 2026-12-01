@@ -316,9 +316,10 @@ const PINNED_SHARE: u8 = 40;
 const WHOLE_SHARE: u8 = 60;
 
 /// The row header column's width: `width`, or, in a frame too narrow for it
-/// to leave the others room, its share of the frame (`cqi`: the frame is the
-/// size container around the table). Where its header's words must read
-/// whole, that share is `whole`, but at most three fifths of the frame.
+/// to leave the others room, its share of the frame (`cqi`: the size
+/// container around the table is as wide as the frame). Where its header's
+/// words must read whole, that share is `whole`, but at most three fifths of
+/// the frame.
 pub fn row_header_width(width: Rem, whole: Option<Rem>) -> String {
     match whole {
         None => format!("min({width}, {PINNED_SHARE}cqi)"),
