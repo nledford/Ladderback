@@ -17,8 +17,8 @@ use domain::access::api_token::{ApiTokenLabel, TokenPermissions};
 use domain::access::permissions::{Permission, Permissions};
 use domain::fleet::{
     Accepts, AgentRecord, AgentReport, AgentStatus, EpochSeconds, Fingerprint, Happening, Hostname,
-    LastRun, LastRunOutcome, MachineFingerprint, MachineVersion, OutboxEpoch, PlansReport,
-    ReportSeq, ReportedPlan, SigningSeed, WireName,
+    HubOwnAddress, LastRun, LastRunOutcome, MachineFingerprint, MachineVersion, OutboxEpoch,
+    PlansReport, ReportSeq, ReportedPlan, SigningSeed, WireName,
 };
 use domain::{AgentId, OperationId, Timestamp, Uuid};
 use http_body_util::BodyExt;
@@ -34,6 +34,26 @@ const REMOTE: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10));
 const ADDRESS: &str = "https://hub.example:9443";
 /// The certificate of the hub's built-in TLS, when a test's hub serves it.
 const CERTIFICATE: Fingerprint = Fingerprint::from_digest([0x3c; 32]);
+/// The `Host` a page at the hub's own address sends: its port, 8080, and a
+/// name its certificate carries.
+const OWN_HOST: &str = "127.0.0.1:8080";
+
+/// The host names the test's hub admits: its own name and a proxy's.
+const ALLOWED_HOSTS: [&str; 2] = ["hub.example", "ladder.example"];
+
+/// The address of the hub's built-in TLS, when a test's hub serves it: it
+/// listens on 8080, and its certificate carries loopback's names and every
+/// allowed host, as `certificate_names` makes them.
+fn own_address() -> HubOwnAddress {
+    HubOwnAddress::new(
+        8080,
+        ["127.0.0.1", "::1", "localhost"]
+            .into_iter()
+            .chain(ALLOWED_HOSTS)
+            .map(str::to_owned)
+            .collect(),
+    )
+}
 
 fn clock() -> Arc<FakeClock> {
     Arc::new(FakeClock::new(
@@ -129,11 +149,11 @@ impl Daemon {
             state.sync = SyncHub::serving(Arc::clone(pairing));
         }
         if let Some(certificate) = self.certificate {
-            state.sync = state.sync.with_certificate(certificate);
+            state.sync = state.sync.with_certificate(certificate, own_address());
         }
         router(
             Arc::new(NoUi),
-            RequestChecks::new(["hub.example".to_owned()]),
+            RequestChecks::new(ALLOWED_HOSTS.map(str::to_owned)),
             state,
         )
         .oneshot(request)
@@ -242,28 +262,111 @@ async fn the_hub_answers_its_keys_fingerprint_in_full_and_no_other_id() {
     );
 }
 
-/// A page that came over the hub's built-in TLS is offered the hub's own
-/// certificate first; one that came in plain, as through a proxy, a
-/// certificate authority's. Both are told the certificate's fingerprint.
+/// A read of the hub's key by a page whose `Host` is `host`.
+fn hub_read_at(host: &str) -> Request {
+    let mut request = build(Method::GET, api::HUB_PATH, LOOPBACK, &[], "");
+    request.headers_mut().insert(HOST, host.parse().unwrap());
+    request
+}
+
+/// A read of the hub's key with no `Host`, the address in its request line
+/// instead, `https://<authority>/…`.
+fn hub_read_by_uri(authority: &str) -> Request {
+    let uri = format!("https://{authority}{}", api::HUB_PATH);
+    let mut request = build(Method::GET, &uri, LOOPBACK, &[], "");
+    request.headers_mut().remove(HOST);
+    request
+}
+
+/// The certificate `daemon` offers a page first for `request`, which it
+/// answers with the certificate's fingerprint when it serves one.
+async fn offered(daemon: &Daemon, request: Request) -> api::TokenCertificateDto {
+    let response = daemon.send(request).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let hub: api::HubDto = serde_json::from_value(json(response).await).unwrap();
+    assert_eq!(
+        hub.own_certificate,
+        daemon
+            .certificate
+            .map(|certificate| certificate.to_string())
+    );
+    hub.certificate
+}
+
+/// A page that came over the hub's built-in TLS at its own address, a name
+/// its certificate carries and the port it listens on, is offered the
+/// hub's own certificate first (decision 195). A proxy's name is in the
+/// certificate too, as every allowed host is, so a proxy at the hub's own
+/// port is offered it as well: decision 195's residual, which fails closed.
 #[tokio::test]
-async fn the_page_is_offered_first_the_certificate_it_came_in_by() {
+async fn a_page_at_the_hubs_own_address_is_offered_its_certificate_first() {
     let daemon = Daemon::hub_on_tls();
-    for (request, offered) in [
-        (
-            over_tls(build(Method::GET, api::HUB_PATH, LOOPBACK, &[], "")),
-            api::TokenCertificateDto::Pinned,
-        ),
-        (
-            build(Method::GET, api::HUB_PATH, LOOPBACK, &[], ""),
-            api::TokenCertificateDto::Ca,
-        ),
+    for host in [
+        OWN_HOST,
+        "[::1]:8080",
+        "hub.example:8080",
+        "ladder.example:8080",
     ] {
-        let response = daemon.send(request).await;
-        assert_eq!(response.status(), StatusCode::OK);
-        let hub: api::HubDto = serde_json::from_value(json(response).await).unwrap();
-        assert_eq!(hub.certificate, offered);
-        assert_eq!(hub.own_certificate, Some(CERTIFICATE.to_string()));
+        assert_eq!(
+            offered(&daemon, over_tls(hub_read_at(host))).await,
+            api::TokenCertificateDto::Pinned,
+            "{host}"
+        );
     }
+}
+
+/// A request with no `Host` is matched by the address in its request line,
+/// as the request checks read it.
+#[tokio::test]
+async fn a_request_without_a_host_is_matched_by_its_request_line() {
+    let daemon = Daemon::hub_on_tls();
+    for (authority, first) in [
+        (OWN_HOST, api::TokenCertificateDto::Pinned),
+        ("hub.example:443", api::TokenCertificateDto::Ca),
+    ] {
+        assert_eq!(
+            offered(&daemon, over_tls(hub_read_by_uri(authority))).await,
+            first,
+            "{authority}"
+        );
+    }
+}
+
+/// A page that came through a proxy, even one re-encrypting to the hub's
+/// built-in TLS, is offered a certificate authority's first: the proxy's
+/// own name, or the hub's name on the proxy's port (decision 195).
+#[tokio::test]
+async fn a_page_at_a_proxys_address_is_offered_a_certificate_authoritys_first() {
+    let daemon = Daemon::hub_on_tls();
+    for host in ["ladder.example", "hub.example", "hub.example:443"] {
+        assert_eq!(
+            offered(&daemon, over_tls(hub_read_at(host))).await,
+            api::TokenCertificateDto::Ca,
+            "{host}"
+        );
+    }
+}
+
+/// A page that came in plain shows no certificate to pin, even at the
+/// hub's own name and port.
+#[tokio::test]
+async fn a_plain_page_is_offered_a_certificate_authoritys_first() {
+    let daemon = Daemon::hub_on_tls();
+    assert_eq!(
+        offered(&daemon, hub_read_at(OWN_HOST)).await,
+        api::TokenCertificateDto::Ca
+    );
+}
+
+/// A hub serving no certificate of its own has none to offer, even to a
+/// page at its own address over TLS.
+#[tokio::test]
+async fn a_hub_without_its_own_certificate_offers_a_certificate_authoritys_first() {
+    let daemon = Daemon::hub(false);
+    assert_eq!(
+        offered(&daemon, over_tls(hub_read_at(OWN_HOST))).await,
+        api::TokenCertificateDto::Ca
+    );
 }
 
 /// A pinned ask on a hub serving its built-in TLS makes a token that pins

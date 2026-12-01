@@ -15,6 +15,7 @@ mod key_files;
 mod keys;
 mod machine;
 mod outbox;
+mod own_address;
 mod pin;
 mod plans;
 mod presence;
@@ -61,6 +62,7 @@ pub use outbox::{
     ack_kind, admit, check_ack, diverges, fresh_on_hub_time, grants_kind, ingest, release_kind,
     released_kind, report_kind, repos_kind, starts_new_epoch, withheld_kind,
 };
+pub use own_address::HubOwnAddress;
 pub use pin::{FRESH_PAIRING, HubPin, MAX_PIN_BYTES, PinRefused};
 pub use plans::{
     LastRun, LastRunOutcome, MAX_PLANS_REPORTED, MAX_SKIPS_REPORTED, PlansReport, ReportedPlan,
