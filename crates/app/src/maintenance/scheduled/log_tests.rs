@@ -290,7 +290,12 @@ async fn a_run_whose_schedule_is_gone_at_a_look_is_logged() {
     machine.configure(false).await;
     machine.clock.advance(WAIT_LOOK_EVERY);
 
-    assert!(matches!(started.await, Ok(ScheduledStart::Unscheduled)));
+    // Taken at the look the clock wakes, so a run that waits on fails the
+    // test rather than hanging it.
+    assert!(matches!(
+        started.now_or_never(),
+        Some(Ok(ScheduledStart::Unscheduled))
+    ));
     assert_eq!(
         logged(),
         vec![
