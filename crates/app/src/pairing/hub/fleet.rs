@@ -94,16 +94,17 @@ impl HubPairing {
     }
 }
 
-/// What the browsers hear of `pairing`, on the token `token`: that its
-/// machine waits for approval, unless it paired before with this same
-/// request.
+/// What the browsers hear of `pairing`, made with the token `token`: that
+/// its machine waits for approval, and on which token, so that token's
+/// dialog follows it (decision 193), unless it paired before with this
+/// same request.
 pub(super) fn waiting(pairing: &Pairing, token: TokenId, at: Timestamp) -> Option<UiEvent> {
     let record = pairing.record();
     let again = matches!(pairing, Pairing::Repeated(_));
     (record.is_pending() && !again).then(|| UiEvent::MachinePending {
         machine: record.agent_id.as_uuid().to_string(),
         hostname: record.hostname.to_string(),
-        token: todo!("the token ID {token}"),
+        token: token.to_string(),
         at: at.to_string(),
     })
 }
