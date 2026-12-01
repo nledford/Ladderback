@@ -27,6 +27,16 @@ Each answer, and the slice of #1665 that builds it. The slices are built in thei
 - **The form guesses the address from the page.** On an `https://` page beyond loopback, the form names the page's address and the certificate the token will trust, the one decision 121 offers first, and asks for neither. **Change** opens the address field and the certificate choice. On a loopback or plain `http://` page, the form asks for the address at once, with its warning.
 - **The token is unchanged.** What a token carries, its life, the step-up that makes it and every check the hub and the machine make stay as decisions 120 and 121 say.
 
+### Answer 5, as slice 2 builds it
+
+- **Only the hub's "pending" brings the next ask 5 seconds later.** A connection that fails keeps backing off from 1 s, even inside the 15 minutes.
+- **The 15 minutes count from `paired-at` in `hub-pin`.** Every token pairing writes it, including pairing again with the same hub. It is written after the hub's new address, and only if there is room, so it never crowds out an address. A pin without `paired-at`, or one whose time is after the clock's now, never counts as fresh.
+- **After the 15 minutes the wait doubles up to 5 minutes**: from 10 s in a daemon that was asking every 5 s, and from 1 s in one started later.
+- **The hub's added load is bounded.** Its 20 waiting places cap it at about 240 handshakes a minute.
+- **Known limits, kept on purpose with no wake-up built:**
+  - A daemon already backing off when its machine pairs again, after a lapse or with `pair <address>`, waits out its current wait, up to 5 minutes.
+  - The 30-second check for a new pairing delays an approval given in the first seconds.
+
 ## Chosen here, not by the maintainer
 
 - **A guided `/machines/add` page** waits for trials, as the maintainer's answer 4 says: the tab's action and the Dashboard's link come first.
