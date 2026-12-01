@@ -2173,7 +2173,10 @@ async fn an_events_stream_tells_a_failures_words_only_to_a_token_with_snapshot_c
             code: api::ErrorCode::EntryUnknown,
             args: words.to_vec(),
             finished_at: "2026-11-09T10:00:02Z".to_owned(),
-            warnings: Vec::new(),
+            warnings: vec![api::WarningCount {
+                code: api::WarningCode::SourceUnreadable,
+                count: 3,
+            }],
         },
     )
     .await;
@@ -2190,6 +2193,12 @@ async fn an_events_stream_tells_a_failures_words_only_to_a_token_with_snapshot_c
         assert_eq!(seen["code"], "entry-unknown", "{seen}");
         assert_eq!(seen["finished_at"], "2026-11-09T10:00:02Z", "{seen}");
         assert_eq!(seen["args"], args, "{seen}");
+        // The warnings' codes and counts name no file: both are told them.
+        assert_eq!(
+            seen["warnings"],
+            serde_json::json!([{ "code": "source-unreadable", "count": 3 }]),
+            "{seen}"
+        );
     }
 }
 
