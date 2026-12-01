@@ -37,7 +37,8 @@ CREATE INDEX op_warnings_by_op ON op_warnings(op_id);   -- capped at 10,000 rows
 CREATE TABLE op_logs     (op_id TEXT, seq INTEGER, ts INTEGER, level TEXT, line TEXT,
                           PRIMARY KEY (op_id, seq));      -- redacted; retained N days
 
-CREATE TABLE schedule_state (plan_id TEXT PRIMARY KEY, next_run INTEGER, last_success INTEGER);   -- last_success: not built yet
+CREATE TABLE schedule_state (plan_id TEXT PRIMARY KEY, next_run INTEGER, last_success INTEGER,   -- last_success: not built yet
+                             since INTEGER NOT NULL DEFAULT 0);   -- when the plan was first scheduled (decision 198)
 CREATE TABLE retry_state (plan_id TEXT PRIMARY KEY NOT NULL, attempt INTEGER NOT NULL,
                           retry_at INTEGER NOT NULL, until INTEGER);   -- each plan's pending retry (§5)
 CREATE TABLE maintenance_schedule_state (alias TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('check', 'prune')),
@@ -153,6 +154,8 @@ A copy that fails is `OpenError::BaselineCopy`, whose `CopyFailure` cause says w
 `0011_skip_reason_restart.sql` rebuilds `skipped_runs` and the hub's `sync_skipped_maintenance`, every row and index kept, so their `reason` allows `restart`: a scheduled maintenance run an orderly stop or a restart of the daemon cut off while it waited ([decision 184](decisions/184-maintenance-runs-on-its-own-schedule.md), points 5 and 6). A scheduled run skipped at its turn leaves `operations` for `skipped_runs` in one transaction, its queued row deleted only while it is still `queued`.
 
 `0012_report_failure_words.sql` adds to `sync_outbox` and the hub's `sync_reports` what a paired machine's end report says beside its code ([decision 187](decisions/187-the-hub-shows-a-machines-failure-in-the-machines-own-words.md)): `args`, the failure's arguments as the machine typed them, as a JSON object; `detail`, the engine's own words, masked on the machine and at most 1 KiB; `warnings`, the operation's warnings as a JSON array of codes with their counts, at most 16, most frequent first; and `more_warnings`, how many warnings of other codes there were, 0 by default. Each is NULL, and 0, for a report of a release before it.
+
+`0013_plan_overdue.sql` adds `schedule_state.since`, when each plan was first scheduled, in Unix milliseconds as `next_run` is: the scheduler writes it with a plan's first planned run and keeps it until the plan is unplanned, and a plan never backed up becomes overdue a whole run of its schedule after it ([decision 198](decisions/198-a-machine-needs-attention-when-it-isnt-covered.md), point 3). A plan scheduled before the migration counts from the migration, never from 1970, which would make it overdue at once. It also adds the hub's `sync_plans.overdue_at`, when a plan a machine reported becomes overdue, in seconds since the Unix epoch, NULL when the machine told none, and `sync_plans.never_overdue`, 1 for a plan whose schedule has no moment left (its `overdue` told as `null`, §7.2) and 0 otherwise.
 
 **The hub's tables ship in every build,** as the hub does from the MVP's release; a release before it held them empty (§16, decision 122).
 

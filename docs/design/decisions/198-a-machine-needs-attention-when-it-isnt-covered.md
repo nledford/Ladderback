@@ -30,5 +30,6 @@ Decision 175 flagged a machine for a failed run or a run a few minutes late, so 
 
 - Decision 175's known limit on the viewer's clock goes once the hub decides: the answer is the hub's, on the hub's clock, and the page reads it again at `review-at`.
 - A machine that never reported its plans no longer shows only "None yet" and "Not run yet": 15 minutes after its approval it needs attention for it.
-- Until a machine keeps when each plan was first scheduled, its status summary still counts a scheduled plan never backed up as overdue at once.
+- Telling `overdue` costs each plan up to 23 bytes, so one 4096-byte frame holds 14 of the longest plans instead of 16 (§7.2), the rest counted in `left_out`; 16 still fit with 40-character IDs.
+- A plan scheduled before migration 0012 counts its grace from the migration, as no earlier time is known.
 - A machine before this decision keeps decision 175's reasons and its 5 minutes, judged on the hub's clock against its planned time, until it is upgraded.
