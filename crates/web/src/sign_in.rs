@@ -436,7 +436,7 @@ const SIGN_OUT_FAILURE_ID: &str = "sign-out-failure";
 /// and one laid over the page would hide what is under it. A new failure
 /// takes focus to the alert, so a screen reader lands on it, and focus
 /// leaving the header closes its menu, whose panel would stand over the
-/// alert below 54rem (decision 160). An alert already shown when this mounts
+/// alert below 58rem (decision 160). An alert already shown when this mounts
 /// keeps focus where it is.
 #[component]
 pub(crate) fn SignOutFailure(localizer: Arc<Localizer>, failed: RwSignal<bool>) -> impl IntoView {

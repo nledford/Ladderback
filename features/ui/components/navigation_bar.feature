@@ -1,15 +1,15 @@
 @ui
 Feature: The navigation bar
   The brand, the pages' links and a group of rows behind a disclosure menu:
-  the header of every page (decisions 143, 152 and 160). From 54rem up it is
-  one line. Below 54rem a hamburger button ends the brand's line and shows
+  the header of every page (decisions 143, 152 and 160). From 58rem up it is
+  one line. Below 58rem a hamburger button ends the brand's line and shows
   every row in a panel that stands over the page, so opening and closing it
   moves nothing on the page. The panel closes as the group's menu does: on
   Escape, which returns focus to the hamburger, on a row chosen, on focus
   leaving the bar and on a press of the pointer outside it. Focus is never
   kept in it, and Tab reaches every row in order with no arrow keys.
 
-  Scenario: From 54rem up the brand, the pages' links and the group's button stand on one line, and the hamburger isn't drawn
+  Scenario: From 58rem up the brand, the pages' links and the group's button stand on one line, and the hamburger isn't drawn
     Given a viewport of 1280 by 800 pixels
     When I open the "Navigation bar" demo
     Then the navigation "Demo navigation" and its brand stand on one line
@@ -18,7 +18,7 @@ Feature: The navigation bar
     And the button "Demo more pages" is collapsed
     And the "Navigation bar" demo has no accessibility violations
 
-  Scenario: Below 54rem Enter on the hamburger shows every row over the page, Tab reaches each in order, and Escape hides them and returns focus to it
+  Scenario: Below 58rem Enter on the hamburger shows every row over the page, Tab reaches each in order, and Escape hides them and returns focus to it
     Given a viewport of 390 by 844 pixels
     When I open the "Navigation bar" demo
     And I press Tab until focus is on the button "Demo menu"

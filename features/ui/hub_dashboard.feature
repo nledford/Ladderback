@@ -412,7 +412,7 @@ Feature: The hub's dashboard of its machines
     And the page doesn't show "There are no plans yet"
     And the page has no accessibility violations
 
-  Scenario: The product name in the banner leads a hub's reader to its machines, by keyboard
+  Scenario: The product name in the banner leads a hub's reader to its machines, by keyboard, where the link Machines is current
     Given a hub with sign-in off
     And a machine named "demo-laptop" is approved on the hub
     When I open the address "/operations"
@@ -420,7 +420,8 @@ Feature: The hub's dashboard of its machines
     And I press Enter
     Then focus is on the main heading "Dashboard"
     And the page shows the machine "demo-laptop"
-    And the link "Ladderback" in the banner is marked as the current page
+    And the link "Machines" in the banner is marked as the current page
+    And the link "Ladderback" is not the current page, drawn in the weight of the text around it
     And the page is titled "Dashboard – Ladderback"
     And the page has no accessibility violations
 

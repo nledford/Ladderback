@@ -188,8 +188,11 @@ ui-not-found-link = Go to the start page
 # The accessible name of the navigation in the header, the list of links to the pages.
 ui-nav-label = Pages
 
-# The accessible name of the header's icon-only hamburger button, on a screen narrower than 54rem, that shows and hides the menu: every page's link and Sign out. The same name whether the menu shows or not.
+# The accessible name of the header's icon-only hamburger button, on a screen narrower than 58rem, that shows and hides the menu: every page's link and Sign out. The same name whether the menu shows or not.
 ui-menu-button = Menu
+
+# On a hub alone, the navigation's first link, to the dashboard of the machines the hub serves (its start page); current there and on each machine's page. "Machines" as in the glossary's term for a computer running Ladderback.
+ui-nav-machines = Machines
 
 # The navigation's link to the operations page.
 ui-nav-operations = Operations

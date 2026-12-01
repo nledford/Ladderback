@@ -174,7 +174,7 @@ a {
    navigation moves whole onto a line of its own under the brand, at that
    line's end, and its own list wraps only when even that line is too short.
    Every part of the line stands on one baseline, no part is taller than the
-   links and nothing lies under them: the group's panel, and below 54rem the
+   links and nothing lies under them: the group's panel, and below 58rem the
    bar's own, stand over the page (decision 160), so the bar is as tall
    with either open as with both closed.
 
@@ -293,11 +293,11 @@ a {
 
 .navigation-bar-nav a {
   display: inline-block;
-  padding: 0.25rem 0.5rem;
+  padding: 0.25rem;
 }
 
 .navigation-bar-nav a[aria-current="page"] {
-  padding-inline-start: calc(0.5rem - 3px);
+  padding-inline-start: calc(0.25rem - 3px);
 }
 
 /* The disclosure menu's button marks the current page's group bold, as a
@@ -307,10 +307,10 @@ a {
   font-weight: 700;
 }
 
-/* From 54rem up the group's panel stands over the page under its button,
+/* From 58rem up the group's panel stands over the page under its button,
    its rows the list's links, each a block 2.75rem tall, a row of its own
    rather than a link of the bar's line. */
-@media (width >= 54rem) {
+@media (width >= 58rem) {
   .navigation-bar-nav .disclosure-menu-panel ul {
     display: block;
   }
@@ -327,11 +327,11 @@ a {
   }
 }
 
-/* Below 54rem the pages' links and the group's button no longer fit on the
+/* Below 58rem the pages' links and the group's button no longer fit on the
    brand's line, so every page and the group's rows sit in a panel
    (`.navigation-bar-panel`) behind the hamburger (`.navigation-bar-button`),
    which ends the brand's line: the bar is that line. Shown, the panel
-   stands over the page under it, as the group's panel does from 54rem up
+   stands over the page under it, as the group's panel does from 58rem up
    (decision 160): opening and closing it moves nothing on the page, and it
    closes as that one does, on Escape, a row chosen, focus leaving the bar
    or a press outside it. No overlay, no focus trap. The group's button
@@ -354,7 +354,7 @@ a {
    The rules stay here rather than as Tailwind utilities: the navigation's
    and the header's base rules live outside Tailwind's layers (#931), where
    a utility could not override them, so the narrow screen's rules lie
-   beside them, in one block with one breakpoint. From 54rem up none of
+   beside them, in one block with one breakpoint. From 58rem up none of
    this applies: the button isn't drawn and the panel, which draws no box of
    its own (`display: contents`), leaves the navigation on the bar's line,
    always shown, whatever the button was last pressed to do. */
@@ -366,7 +366,7 @@ a {
   display: none;
 }
 
-@media (width < 54rem) {
+@media (width < 58rem) {
   .navigation-bar-button {
     display: flex;
     margin-inline-start: auto;

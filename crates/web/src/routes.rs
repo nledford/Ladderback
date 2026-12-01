@@ -255,9 +255,40 @@ pub(crate) fn short_id(id: &str) -> String {
     id.chars().take(8).collect()
 }
 
-/// What any path nothing serves shows.
+/// How many pages not found the page shows: [`NotFound`] counts itself in
+/// as it is built and out as it goes, whatever path or page built it (the
+/// router's fallback, a machine the hub hasn't approved), and the header
+/// marks no link current while one shows, whatever the path (#1893). A
+/// count, not a flag, so the order in which one goes and the next comes
+/// doesn't matter. `App` provides it, none shown at first.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct NotFoundShown(RwSignal<usize>);
+
+impl NotFoundShown {
+    /// Whether the page shows a page of its own: no page not found.
+    pub(crate) fn on_a_page(self) -> bool {
+        self.0.get() == 0
+    }
+
+    /// One more page not found shows.
+    fn shown(self) {
+        self.0.update(|count| *count = count.saturating_add(1));
+    }
+
+    /// One page not found is gone.
+    fn gone(self) {
+        self.0.update(|count| *count = count.saturating_sub(1));
+    }
+}
+
+/// What any path nothing serves shows. While it shows, the location is no
+/// page ([`NotFoundShown`]).
 #[component]
 pub(crate) fn NotFound(localizer: Arc<Localizer>) -> impl IntoView {
+    if let Some(shown) = use_context::<NotFoundShown>() {
+        shown.shown();
+        on_cleanup(move || shown.gone());
+    }
     let heading = text(&localizer, msg::UI_NOT_FOUND_HEADING);
     let to = Destination::route("/", Matching::Exact);
     let body = text(&localizer, msg::UI_NOT_FOUND_BODY);
@@ -379,6 +410,22 @@ mod tests {
     /// The title of `path` on a daemon serving as a hub.
     fn title_on_a_hub(path: &str) -> String {
         title(&Localizer::new(&[]), path, Some(true))
+    }
+
+    /// The location is no page while any page not found shows, whatever its
+    /// path, and a page again once the last has gone, in whichever order
+    /// one goes and the next comes (#1893).
+    #[test]
+    fn the_location_is_no_page_while_a_page_not_found_shows() {
+        let shown = NotFoundShown::default();
+        assert!(shown.on_a_page());
+        shown.shown();
+        assert!(!shown.on_a_page());
+        shown.shown();
+        shown.gone();
+        assert!(!shown.on_a_page());
+        shown.gone();
+        assert!(shown.on_a_page());
     }
 
     #[test]

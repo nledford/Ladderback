@@ -190,7 +190,7 @@ use page_width::PageWidth;
 use plans_page::Plans;
 use proposals_page::Proposals;
 use repositories_page::Repositories;
-use routes::NotFound;
+use routes::{NotFound, NotFoundShown};
 use session::{SignInOffNotice, Standing, Title};
 use settings::Settings;
 use sign_in::{
@@ -326,7 +326,7 @@ const SETTINGS_PAGES: [(&str, MessageId); 2] = [
     ("/log", msg::UI_NAV_LOG),
 ];
 
-/// The `id` of the navigation bar's panel below 54rem, which its hamburger
+/// The `id` of the navigation bar's panel below 58rem, which its hamburger
 /// controls; the hamburger's and the Settings menu's are made from it.
 const MENU_ID: &str = "menu";
 
@@ -342,8 +342,34 @@ fn navigation_pages(
             Destination::route(path, Matching::Section).map(|to| NavigationPage {
                 words: text(localizer, name),
                 to,
+                also: Vec::new(),
             })
         })
+        .collect()
+}
+
+/// A hub's first page of the navigation, Machines (decision 197): the
+/// dashboard at the start page, current there and on each machine's page
+/// below `/machines`.
+fn machines_page(localizer: &Localizer) -> Option<NavigationPage> {
+    Some(NavigationPage {
+        words: text(localizer, msg::UI_NAV_MACHINES),
+        to: Destination::route("/", Matching::Exact)?,
+        also: vec![Destination::route("/machines", Matching::Section)?],
+    })
+}
+
+/// The navigation bar's pages: on a hub, Machines first, since the machines
+/// it serves are its first job (decision 197), then the pages used most, as
+/// on any daemon. Until the page knows whether the daemon is a hub (`hub`
+/// `None`), they are a daemon's that isn't one.
+fn header_pages(localizer: &Localizer, hub: Option<bool>) -> Vec<NavigationPage> {
+    let machines = (hub == Some(true))
+        .then(|| machines_page(localizer))
+        .flatten();
+    machines
+        .into_iter()
+        .chain(navigation_pages(localizer, &PAGES))
         .collect()
 }
 
@@ -434,6 +460,15 @@ fn App(localizer: Arc<Localizer>) -> impl IntoView {
     // 121).
     let hub = RwSignal::new(None::<(Standing, Option<api::HubDto>)>);
     provide_context(settings::agents::HubKey(hub));
+    let on_a_hub = settings::agents::hub_known();
+    // A memo, so a daemon that isn't a hub keeps its links as they are when
+    // the read of the hub's key answers: only a change of pages rebuilds
+    // them, which would drop focus from a link to the page's body (2.4.3).
+    let navigation = Arc::clone(&localizer);
+    let nav_pages = Memo::new(move |_| header_pages(&navigation, on_a_hub()));
+    // Whether a page not found shows, which the header reads (#1893).
+    let not_found = NotFoundShown::default();
+    provide_context(not_found);
     spawn_local(async move {
         // A live session's CSRF token and lease are the page's once read.
         let read = ws::session().await;
@@ -565,21 +600,25 @@ fn App(localizer: Arc<Localizer>) -> impl IntoView {
                 <div class="py-3 bg-surface">
                     <header class=move || { format!("site-header {}", width.get().frame_class()) }>
                         // The brand leads back to the start page, marked as
-                        // the current page there and only there, in the color
-                        // of the text around it, so it still looks like the
-                        // brand. The pages' links and the Settings menu
-                        // stand on its line wherever they fit, and below
-                        // 54rem in the bar's panel behind its hamburger
-                        // (decisions 143, 152 and 160).
+                        // the current page there and only there on a daemon
+                        // that isn't a hub; on a hub the link Machines is the
+                        // dashboard's, and the brand is never current
+                        // (decision 197). It is drawn in the color of the
+                        // text around it, so it still looks like the brand.
+                        // The pages' links and the Settings menu stand on its
+                        // line wherever they fit, and below 58rem in the
+                        // bar's panel behind its hamburger (decisions 143,
+                        // 152 and 160). A page not found marks none of them.
                         <NavigationBar
                             localizer=Arc::clone(&localizer)
                             panel_id=MENU_ID.to_owned()
                             label=text(&localizer, msg::UI_NAV_LABEL)
                             menu_label=text(&localizer, msg::UI_MENU_BUTTON)
                             shows_pages=Signal::derive(move || shown.get().shows_pages())
-                            pages=navigation_pages(&localizer, &PAGES)
+                            pages=nav_pages
                             group_label=text(&localizer, msg::UI_SETTINGS_MENU_BUTTON)
                             group_pages=navigation_pages(&localizer, &SETTINGS_PAGES)
+                            is_page=Signal::derive(move || not_found.on_a_page())
                             group_end=move || {
                                 view! {
                                     <Account
@@ -593,12 +632,21 @@ fn App(localizer: Arc<Localizer>) -> impl IntoView {
                             <p class="brand">
                                 {Destination::route("/", Matching::Exact)
                                     .map(|to| {
+                                        let location = use_location();
+                                        let start = to.clone();
+                                        let current = Signal::derive(move || {
+                                            on_a_hub() != Some(true)
+                                                && start
+                                                    .current(&location.pathname.get(), &location.search.get())
+                                                    .is_some()
+                                        });
                                         view! {
                                             <Link
                                                 to=to
                                                 localizer=Arc::clone(&localizer)
                                                 tone=LinkTone::Inherit
                                                 placement=LinkPlacement::Alone
+                                                current=current
                                             >
                                                 <BrandMark />
                                                 {text(&localizer, msg::UI_BRAND)}
@@ -703,6 +751,7 @@ ui-nav-repositories = Speicherorte
 ui-nav-proposals = Ausstehende Änderungen
 ui-nav-settings = Einstellungen
 ui-nav-log = Protokoll
+ui-nav-machines = Maschinen
 ",
         }],
     };
@@ -747,5 +796,26 @@ ui-nav-log = Protokoll
                 ("Protokoll".to_owned(), section("/log")),
             ]
         );
+    }
+
+    /// On a hub the bar's first page is Machines, in the page's language:
+    /// the dashboard at the start page, current there alone and on each
+    /// machine's page below `/machines`, before the pages used most. A
+    /// daemon that isn't a hub, and a page that doesn't know yet, show the
+    /// pages used most alone (decision 197).
+    #[test]
+    fn a_hubs_bar_starts_with_machines_and_any_other_daemons_with_the_pages_used_most() {
+        let most_used = navigation_pages(&german(), &PAGES);
+        let machines = NavigationPage {
+            words: "Maschinen".to_owned(),
+            to: Destination::route("/", Matching::Exact).unwrap(),
+            also: vec![section("/machines")],
+        };
+        assert_eq!(
+            header_pages(&german(), Some(true)),
+            [vec![machines], most_used.clone()].concat()
+        );
+        assert_eq!(header_pages(&german(), Some(false)), most_used);
+        assert_eq!(header_pages(&german(), None), most_used);
     }
 }

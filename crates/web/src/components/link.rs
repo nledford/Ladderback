@@ -37,7 +37,10 @@ pub(crate) mod rules;
 ///   `A`, which sets its own `aria-current` from the path alone, so a link
 ///   to a page of a list (`?page=2`) would be current on every page of it,
 ///   and a second `aria-current` would race it. A route link stands inside
-///   the router, whose location it reads.
+///   the router, whose location it reads. A caller that knows more than
+///   the route's [`Matching`] says when it is current in `current` instead:
+///   the header's links, none current on a page not found, and the brand,
+///   never current on a hub (decision 197).
 /// - **An outside address** is an `<a href rel="external noreferrer">`,
 ///   never routed, even one that turns out to be the app's own, which opens
 ///   where the reader is: the reader's browser offers a new tab. It says it
@@ -56,6 +59,7 @@ pub fn Link(
     to: Destination,
     localizer: Arc<Localizer>,
     #[prop(optional)] tone: LinkTone,
+    #[prop(optional)] current: Option<Signal<bool>>,
     placement: LinkPlacement,
     children: Children,
 ) -> impl IntoView {
@@ -68,11 +72,13 @@ pub fn Link(
     };
     // Only a route asks the router where the reader is: an outside link is
     // never the current page.
-    let current = if leaves {
-        Signal::stored(None)
-    } else {
-        let location = use_location();
-        Signal::derive(move || to.current(&location.pathname.get(), &location.search.get()))
+    let current = match (leaves, current) {
+        (true, _) => Signal::stored(None),
+        (false, Some(current)) => Signal::derive(move || current.get().then_some("page")),
+        (false, None) => {
+            let location = use_location();
+            Signal::derive(move || to.current(&location.pathname.get(), &location.search.get()))
+        }
     };
     // The words that say it goes to another site, after its own: in its
     // name, for a screen reader, and out of sight, as the live regions are.

@@ -15,7 +15,7 @@ use crate::text;
 /// header's, its brand a link to the start page, its pages a link to this
 /// page, so marked as the current one, and a link to the Plans page, its
 /// group a link to the Log and a button under the hairline; then a button
-/// after it, where focus goes when it leaves the bar. From 54rem up it is
+/// after it, where focus goes when it leaves the bar. From 58rem up it is
 /// one line; below, its rows sit behind its hamburger, "Demo menu". The
 /// button keeps 14rem of room under it, so the open panel at 390 px covers
 /// it alone and never part of the next demo's controls, whose targets would
@@ -24,9 +24,13 @@ use crate::text;
 pub(super) fn NavigationBarDemo(localizer: Arc<Localizer>) -> impl IntoView {
     let t = |id| text(&localizer, id);
     let page = |path: &str, words: String| {
-        Destination::route(path, Matching::Section).map(|to| NavigationPage { words, to })
+        Destination::route(path, Matching::Section).map(|to| NavigationPage {
+            words,
+            to,
+            also: Vec::new(),
+        })
     };
-    let pages = [
+    let pages: Vec<NavigationPage> = [
         page("/_gallery", t(msg::UI_GALLERY_NAVIGATION_BAR_HERE)),
         page("/plans", t(msg::UI_GALLERY_NAVIGATION_BAR_PLANS)),
     ]
@@ -56,6 +60,7 @@ pub(super) fn NavigationBarDemo(localizer: Arc<Localizer>) -> impl IntoView {
                 pages=pages
                 group_label=group_label
                 group_pages=group_pages
+                is_page=true
                 group_end=move || {
                     view! {
                         <Button

@@ -21,12 +21,16 @@ use crate::variants::{Side, Size};
 // `NavigationBar` is its glue.
 pub(crate) mod rules;
 
-/// A page of the navigation bar: the words of its link and where it goes.
-/// Its link is current wherever `to` says it is (`Destination::current`).
+/// A page of the navigation bar: the words of its link, where it goes, and
+/// the pages it is current on besides its own (a hub's Machines link, on
+/// each machine's page; #1893). Its link is current wherever `to` or one of
+/// `also` says it is (`Destination::current`), on a page that is one
+/// ([`rules::link_current`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NavigationPage {
     pub words: String,
     pub to: Destination,
+    pub also: Vec<Destination>,
 }
 
 /// The navigation bar (§4.5, decisions 143, 152 and 160): `children`, the
@@ -38,9 +42,9 @@ pub struct NavigationPage {
 /// told by its weight and a bar at its start, never by color alone; the
 /// group's button is marked while the reader is on one of its pages.
 ///
-/// - **From 54rem up** it is one line: the brand, then the links and the
+/// - **From 58rem up** it is one line: the brand, then the links and the
 ///   group's button at the line's end (`style.css`).
-/// - **Below 54rem** a hamburger button, the shared `Button`, Ghost, XLarge,
+/// - **Below 58rem** a hamburger button, the shared `Button`, Ghost, XLarge,
 ///   icon-only and named `menu_label` in both states, ends the brand's line,
 ///   and every link and the group's rows sit in a panel (`panel_id`) it
 ///   shows and hides: `aria-expanded` says whether it shows, `aria-controls`
@@ -59,7 +63,10 @@ pub struct NavigationPage {
 ///   alike.
 ///
 /// While `shows_pages` doesn't hold (the sign-in page) the bar is the brand
-/// alone.
+/// alone. `pages` may change while it shows (a hub's Machines link, once
+/// the page knows it is on a hub). While `is_page` doesn't hold (the page
+/// shows the page not found) no link of the bar is current and the group's
+/// button isn't marked, whatever the path (#1893).
 ///
 /// What the caller owes WCAG 2.2 AA, since the bar does none of it:
 ///
@@ -79,10 +86,11 @@ pub fn NavigationBar(
     label: String,
     menu_label: String,
     #[prop(into)] shows_pages: Signal<bool>,
-    pages: Vec<NavigationPage>,
+    #[prop(into)] pages: Signal<Vec<NavigationPage>>,
     group_label: String,
     group_pages: Vec<NavigationPage>,
     #[prop(optional, into)] group_end: ViewFn,
+    #[prop(into)] is_page: Signal<bool>,
     children: Children,
 ) -> impl IntoView {
     let open = RwSignal::new(false);
@@ -112,6 +120,7 @@ pub fn NavigationBar(
         group_routes
             .iter()
             .any(|route| route.current(&path, &query).is_some())
+            && is_page.get()
     });
 
     // Escape hides the panel and returns focus to the hamburger, while the
@@ -192,13 +201,14 @@ pub fn NavigationBar(
             }
         })
     };
-    let rows = Arc::new((pages, group_pages, label, group_label));
+    let rows = Arc::new((group_pages, label, group_label));
     let panel = move || {
         shows_pages.get().then(|| {
-            let (pages, group_pages, label, group_label) = &*rows;
+            let (group_pages, label, group_label) = &*rows;
             let (label, group_label) = (label.clone(), group_label.clone());
-            let page_rows = page_links(&localizer, pages);
-            let group_rows = page_links(&localizer, group_pages);
+            let pages_localizer = Arc::clone(&localizer);
+            let page_rows = move || page_links(&pages_localizer, &pages.get(), is_page);
+            let group_rows = page_links(&localizer, group_pages, is_page);
             let group_end = group_end.clone();
             view! {
                 <div
@@ -234,7 +244,7 @@ pub fn NavigationBar(
         <div class="navigation-bar" node_ref=root on:keydown=on_keydown on:focusout=on_focusout>
             // The brand's line: the brand takes the room the navigation
             // leaves, so the navigation stands at the line's end, and below
-            // 54rem the hamburger ends it, level with it.
+            // 58rem the hamburger ends it, level with it.
             <div class="flex flex-wrap items-center gap-x-4 grow">{children()} {hamburger}</div>
             {panel}
         </div>
@@ -244,11 +254,22 @@ pub fn NavigationBar(
 
 /// One list item for each page, its link standing alone in the color of
 /// the text around it.
-fn page_links(localizer: &Arc<Localizer>, pages: &[NavigationPage]) -> impl IntoView + use<> {
+fn page_links(
+    localizer: &Arc<Localizer>,
+    pages: &[NavigationPage],
+    is_page: Signal<bool>,
+) -> impl IntoView + use<> {
+    let location = use_location();
     pages
         .iter()
         .map(|page| {
-            let (to, words) = (page.to.clone(), page.words.clone());
+            let NavigationPage { words, to, also } = page.clone();
+            let route = to.clone();
+            let current = Signal::derive(move || {
+                let (path, query) = (location.pathname.get(), location.search.get());
+                let on_a_page = is_page.get();
+                rules::link_current(&route, &also, &path, &query, on_a_page).is_some()
+            });
             view! {
                 <li>
                     <Link
@@ -256,6 +277,7 @@ fn page_links(localizer: &Arc<Localizer>, pages: &[NavigationPage]) -> impl Into
                         localizer=Arc::clone(localizer)
                         tone=LinkTone::Inherit
                         placement=LinkPlacement::Alone
+                        current=current
                     >
                         {words}
                     </Link>
@@ -265,7 +287,7 @@ fn page_links(localizer: &Arc<Localizer>, pages: &[NavigationPage]) -> impl Into
         .collect_view()
 }
 
-/// The hamburger, which below 54rem ends the brand's line and shows the
+/// The hamburger, which below 58rem ends the brand's line and shows the
 /// panel, and is drawn only there (`style.css`). Icon-only, so its name
 /// ("Menu", the same in both states) is its label and its tooltip, as every
 /// icon-only button's is; the icon is a hamburger while the panel is hidden
@@ -296,7 +318,7 @@ fn MenuButton(name: String, id: String, controls: String, open: RwSignal<bool>) 
     }
 }
 
-/// Whether the element `id` is drawn now: the hamburger is below 54rem
+/// Whether the element `id` is drawn now: the hamburger is below 58rem
 /// alone, where `style.css` draws it (a `display: none` box has no size).
 /// Read from the box, not from the breakpoint, so the glue never repeats
 /// the CSS.
