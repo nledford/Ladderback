@@ -24,6 +24,9 @@ pub struct InMemoryScheduleStore {
     skipped: Mutex<BTreeMap<ScheduledRun, Vec<SkippedRun>>>,
     /// Whether it refuses to keep a skipped run, as a locked database does.
     refusing_skips: std::sync::atomic::AtomicBool,
+    /// Whether its planned maintenance holds a row it can't read, as one a
+    /// newer version wrote.
+    unreadable_maintenance: std::sync::atomic::AtomicBool,
 }
 
 impl InMemoryScheduleStore {
@@ -34,6 +37,13 @@ impl InMemoryScheduleStore {
     /// From now on, refuses to keep a skipped run.
     pub fn refuse_skips(&self) {
         self.refusing_skips
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// From now on, reports its planned maintenance corrupt, as a row of a
+    /// kind a newer version wrote makes the real store do.
+    pub fn corrupt_planned_maintenance(&self) {
+        self.unreadable_maintenance
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
@@ -134,6 +144,14 @@ impl ScheduleStore for InMemoryScheduleStore {
     }
 
     async fn planned_maintenance(&self) -> Result<Vec<PlannedMaintenance>, StoreError> {
+        if self
+            .unreadable_maintenance
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(StoreError::Corrupt {
+                detail: "the planned maintenance of nas: column kind: \"defrag\" is not a scheduled maintenance".to_owned(),
+            });
+        }
         Ok(self
             .maintenance()
             .iter()

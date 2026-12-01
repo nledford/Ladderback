@@ -743,3 +743,26 @@ async fn a_repository_whose_maintenance_is_paused_is_next_due_at_no_time() {
         ]
     );
 }
+
+/// A planned run the store can't read, such as one of a kind a newer
+/// version wrote, costs the summary only when each repository is next due:
+/// the rest is read, and the log says why.
+#[tokio::test]
+async fn planned_runs_that_cant_be_read_leave_the_summary_without_next_runs() {
+    let (config, schedules) = planned_for_both().await;
+    schedules.corrupt_planned_maintenance();
+    crate::test_log::capture_the_log();
+    let status = summary(reading(config, schedules)).await;
+    assert_eq!(
+        next_runs(&status),
+        [("nas", Vec::new()), ("office", Vec::new())]
+    );
+    let logged = crate::test_log::logged_by("app::status");
+    assert!(
+        matches!(
+            logged.as_slice(),
+            [(log::Level::Warn, line)] if line.contains("\"defrag\" is not a scheduled maintenance")
+        ),
+        "the log: {logged:?}"
+    );
+}
