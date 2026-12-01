@@ -283,9 +283,12 @@ async fn a_link_the_agent_drops_ends_its_session_on_the_hub(harness: &dyn HubCon
 
     drop(channel);
     // The hub's transport hears the close on a task of its own, which runs
-    // while this one yields: within 5 seconds.
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while pairing.is_online(agent) && std::time::Instant::now() < until {
+    // while this one yields to its runtime. The core has no timer of its
+    // own, so the wait is bounded by yields: far more than the close needs.
+    for _ in 0..1_000_000 {
+        if !pairing.is_online(agent) {
+            break;
+        }
         let mut yielded = false;
         futures::future::poll_fn(|context| {
             if yielded {
