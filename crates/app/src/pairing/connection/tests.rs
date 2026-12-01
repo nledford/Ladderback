@@ -1602,10 +1602,7 @@ async fn syncing_plans(
         hostname(1),
         None,
     )
-    .with_plans(ReadPlans::new(
-        status,
-        Arc::new(crate::fakes::InMemoryScheduleStore::new()),
-    ));
+    .with_plans(ReadPlans::new(status));
     (sync, connector, clock)
 }
 

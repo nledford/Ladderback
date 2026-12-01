@@ -284,18 +284,15 @@ impl Background {
     }
 
     /// What a paired machine tells its hub of its plans (§7.2): their
-    /// standing in the log this daemon keeps, and their planned runs.
+    /// standing in the log this daemon keeps, with their planned runs.
     pub(crate) fn read_plans(&self) -> app::sync::ReadPlans {
-        app::sync::ReadPlans::new(
-            app::status::ReadStatus::new(
-                Arc::clone(&self.config),
-                Arc::clone(&self.store),
-                Arc::clone(&self.schedules),
-                Arc::new(SystemClock),
-                domain::TimeZone::system(),
-            ),
+        app::sync::ReadPlans::new(app::status::ReadStatus::new(
+            Arc::clone(&self.config),
+            Arc::clone(&self.store),
             Arc::clone(&self.schedules),
-        )
+            Arc::new(SystemClock),
+            domain::TimeZone::system(),
+        ))
     }
 
     /// The scheduler's pulse (§16, decision 196): a paired machine's sync

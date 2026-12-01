@@ -118,7 +118,7 @@ impl Side {
                     agent.hostname.clone(),
                     agent.zone.clone(),
                 )
-                .with_plans(ReadPlans::new(status, self.schedules.clone()))
+                .with_plans(ReadPlans::new(status))
                 .with_progress(self.progress.clone()),
             );
         }

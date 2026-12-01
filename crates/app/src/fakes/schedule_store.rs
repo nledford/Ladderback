@@ -29,6 +29,9 @@ pub struct InMemoryScheduleStore {
     /// Whether its planned maintenance holds a row it can't read, as one a
     /// newer version wrote.
     unreadable_maintenance: std::sync::atomic::AtomicBool,
+    /// Whether its planned runs can't be read, as a database that fails
+    /// does.
+    unreadable_runs: std::sync::atomic::AtomicBool,
     /// The operation log in the same database, whose queued scheduled runs
     /// a skip at their turn removes: one of its own, unless it shares one.
     operations: std::sync::Arc<InMemoryOperationStore>,
@@ -62,6 +65,12 @@ impl InMemoryScheduleStore {
     /// kind a newer version wrote makes the real store do.
     pub fn corrupt_planned_maintenance(&self) {
         self.unreadable_maintenance
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// From now on, fails to read its planned runs.
+    pub fn fail_planned_runs(&self) {
+        self.unreadable_runs
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
@@ -125,6 +134,14 @@ fn to_the_millisecond(at: Timestamp) -> Timestamp {
 #[async_trait]
 impl ScheduleStore for InMemoryScheduleStore {
     async fn planned_runs(&self) -> Result<Vec<PlannedRun>, StoreError> {
+        if self
+            .unreadable_runs
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(StoreError::Corrupt {
+                detail: "the planned run of home: column at: not a time".to_owned(),
+            });
+        }
         Ok(self
             .kept()
             .iter()

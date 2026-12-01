@@ -406,8 +406,8 @@ async fn an_outbox_full_of_ends_refuses_a_report_and_says_so() {
     );
 }
 
-/// A schedule store the agent's database can't read.
-struct UnreadableSchedules;
+/// An operation log the agent's database can't read.
+struct UnreadableOperations;
 
 fn locked() -> StoreError {
     StoreError::Unavailable {
@@ -416,92 +416,64 @@ fn locked() -> StoreError {
 }
 
 #[async_trait::async_trait]
-impl crate::ports::ScheduleStore for UnreadableSchedules {
-    async fn planned_runs(&self) -> Result<Vec<crate::ports::PlannedRun>, StoreError> {
-        Err(locked())
-    }
-
-    async fn plan_run(&self, _: &crate::ports::PlannedRun) -> Result<(), StoreError> {
-        Err(locked())
-    }
-
-    async fn unplan(&self, _: &domain::PlanId) -> Result<(), StoreError> {
-        Err(locked())
-    }
-
-    async fn skip_queued(
+impl crate::ports::OperationStore for UnreadableOperations {
+    async fn save(
         &self,
-        _: domain::OperationId,
-        _: Option<&domain::execution::skipped::SkippedRun>,
-    ) -> Result<bool, StoreError> {
-        Err(locked())
-    }
-
-    async fn pending_retries(&self) -> Result<Vec<crate::ports::PendingRetry>, StoreError> {
-        Err(locked())
-    }
-
-    async fn keep_retry(&self, _: &crate::ports::PendingRetry) -> Result<(), StoreError> {
-        Err(locked())
-    }
-
-    async fn drop_retry(&self, _: &domain::PlanId) -> Result<(), StoreError> {
-        Err(locked())
-    }
-
-    async fn release_check(&self) -> Result<Option<crate::ports::ReleaseCheck>, StoreError> {
-        Err(locked())
-    }
-
-    async fn keep_release_check(&self, _: &crate::ports::ReleaseCheck) -> Result<(), StoreError> {
-        Err(locked())
-    }
-
-    async fn planned_maintenance(
-        &self,
-    ) -> Result<Vec<crate::ports::PlannedMaintenance>, StoreError> {
-        Err(locked())
-    }
-
-    async fn plan_maintenance(
-        &self,
-        _: &crate::ports::PlannedMaintenance,
+        _: &domain::execution::Operation,
+        _: Option<&crate::ports::EngineResult>,
     ) -> Result<(), StoreError> {
         Err(locked())
     }
 
-    async fn unplan_maintenance(
+    async fn try_start(
         &self,
-        _: &domain::RepositoryAlias,
-        _: domain::planning::ScheduledMaintenance,
-    ) -> Result<(), StoreError> {
+        _: &domain::execution::Operation,
+    ) -> Result<crate::ports::Start, StoreError> {
         Err(locked())
     }
 
-    async fn record_skipped(
+    async fn running_maintenance(
         &self,
-        _: &domain::execution::skipped::SkippedRun,
-    ) -> Result<(), StoreError> {
+        _: Option<&domain::RepositoryId>,
+    ) -> Result<Option<OperationId>, StoreError> {
         Err(locked())
     }
 
-    async fn skipped_runs(
+    async fn get(
         &self,
-        _: &domain::execution::skipped::ScheduledRun,
-    ) -> Result<Vec<domain::execution::skipped::SkippedRun>, StoreError> {
+        _: OperationId,
+    ) -> Result<Option<crate::ports::OperationDetail>, StoreError> {
+        Err(locked())
+    }
+
+    async fn list(
+        &self,
+        _: &crate::ports::HistoryQuery,
+    ) -> Result<crate::ports::HistoryPage, StoreError> {
+        Err(locked())
+    }
+
+    async fn ever_succeeded(&self, _: &domain::PlanId) -> Result<bool, StoreError> {
+        Err(locked())
+    }
+
+    async fn recover(
+        &self,
+        _: &domain::execution::FailureReason,
+        _: &crate::ports::Owing<'_>,
+    ) -> Result<crate::ports::Recovered, StoreError> {
         Err(locked())
     }
 }
 
 /// A sync on `clock` that never reaches a hub, reading its plans from
-/// `schedules` when given them.
+/// `operations` when given them.
 fn sync_reading(
     clock: Arc<crate::fakes::FakeClock>,
-    schedules: Option<Arc<dyn crate::ports::ScheduleStore>>,
+    operations: Option<Arc<dyn crate::ports::OperationStore>>,
 ) -> SyncWithHub {
     use crate::fakes::{
-        FakeSigning, InMemoryConfigStore, InMemoryIdentity, InMemoryOperationStore,
-        LoopbackHubConnector, SeededRandom,
+        FakeSigning, InMemoryConfigStore, InMemoryIdentity, LoopbackHubConnector, SeededRandom,
     };
 
     let connect = ConnectToHub::new(
@@ -523,17 +495,14 @@ fn sync_reading(
         Hostname::parse("laptop-1").unwrap(),
         None,
     );
-    match schedules {
-        Some(schedules) => sync.with_plans(ReadPlans::new(
-            crate::status::ReadStatus::new(
-                Arc::new(InMemoryConfigStore::new()),
-                Arc::new(InMemoryOperationStore::new()),
-                Arc::new(crate::fakes::InMemoryScheduleStore::new()),
-                clock,
-                domain::TimeZone::UTC,
-            ),
-            schedules,
-        )),
+    match operations {
+        Some(operations) => sync.with_plans(ReadPlans::new(crate::status::ReadStatus::new(
+            Arc::new(InMemoryConfigStore::new()),
+            operations,
+            Arc::new(crate::fakes::InMemoryScheduleStore::new()),
+            clock,
+            domain::TimeZone::UTC,
+        ))),
         None => sync,
     }
 }
@@ -559,7 +528,7 @@ async fn plans_are_due_at_first_and_then_every_plans_check() {
     let clock = a_clock();
     let sync = sync_reading(
         clock.clone(),
-        Some(Arc::new(crate::fakes::InMemoryScheduleStore::new())),
+        Some(Arc::new(crate::fakes::InMemoryOperationStore::new())),
     );
     assert!(sync.plans_due(), "never read yet");
     assert!(sync.plans_to_tell().await.is_some(), "the hub holds none");
@@ -577,7 +546,7 @@ async fn changed_plans_wait_for_the_plans_check_before_a_live_session() {
     let clock = a_clock();
     let sync = sync_reading(
         clock.clone(),
-        Some(Arc::new(crate::fakes::InMemoryScheduleStore::new())),
+        Some(Arc::new(crate::fakes::InMemoryOperationStore::new())),
     );
     assert!(sync.live_due().await, "plans never told");
     assert!(!sync.live_due().await, "read just now");
@@ -585,10 +554,26 @@ async fn changed_plans_wait_for_the_plans_check_before_a_live_session() {
     assert!(sync.live_due().await);
 }
 
+/// Planned runs that can't be read don't keep the plans from the hub: they
+/// tell no next run.
+#[tokio::test]
+async fn plans_are_told_when_their_planned_runs_cant_be_read() {
+    let schedules = Arc::new(crate::fakes::InMemoryScheduleStore::new());
+    schedules.fail_planned_runs();
+    let plans = ReadPlans::new(crate::status::ReadStatus::new(
+        Arc::new(crate::fakes::InMemoryConfigStore::new()),
+        Arc::new(crate::fakes::InMemoryOperationStore::new()),
+        schedules,
+        a_clock(),
+        domain::TimeZone::UTC,
+    ));
+    assert!(plans.read().await.is_ok());
+}
+
 /// A streak of plans that don't read is logged once, at its first.
 #[tokio::test]
 async fn plans_that_dont_read_are_logged_once_a_streak() {
-    let sync = sync_reading(a_clock(), Some(Arc::new(UnreadableSchedules)));
+    let sync = sync_reading(a_clock(), Some(Arc::new(UnreadableOperations)));
     crate::test_log::capture_the_log();
     for _ in 0..3 {
         assert!(sync.plans_to_tell().await.is_none());

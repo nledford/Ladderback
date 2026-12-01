@@ -20,7 +20,7 @@ use domain::{OperationId, PlanId, RepositoryAlias, SignedDuration, TimeZone, Tim
 
 use crate::ports::{
     Clock, ConfigError, ConfigStore, EngineResult, HistoryPage, HistoryQuery, MAX_PAGE_SIZE,
-    OperationRecord, OperationStore, PageSize, RunsOf, ScheduleStore, StoreError,
+    OperationRecord, OperationStore, PageSize, PlannedRun, RunsOf, ScheduleStore, StoreError,
 };
 
 /// How many operations the summary reads from the log at a time: the
@@ -115,6 +115,9 @@ pub struct PlanStanding {
     /// its last successful backup's start or, before one, from when it was
     /// first scheduled (decision 198).
     pub cadence: PlanCadence,
+    /// Its next planned run; none while the scheduler plans none, or its
+    /// planned runs can't be read.
+    pub next_run: Option<Timestamp>,
 }
 
 /// A plan's last successful backup, and how long ago it finished.
@@ -194,19 +197,26 @@ impl ReadStatus {
             .collect();
         let maintained = self.maintained(&config).await?;
         let unreadable = self.unreadable(&config, newest).await?;
-        // When each plan was first scheduled, which a plan never backed up
-        // counts from (decision 198, point 3).
-        let since: BTreeMap<PlanId, Timestamp> = self
-            .schedules
-            .planned_runs()
-            .await
-            .map_err(StatusError::Store)?
-            .into_iter()
-            .map(|run| (run.plan, run.since))
-            .collect();
+        // Each plan's next planned run, and when it was first scheduled,
+        // which a plan never backed up counts from (decision 198, point 3).
+        // Planned runs the store can't read cost only what they tell, not
+        // the summary: they are the scheduler's, which reports them too.
+        let planned: BTreeMap<PlanId, PlannedRun> = match self.schedules.planned_runs().await {
+            Ok(planned) => planned
+                .into_iter()
+                .map(|run| (run.plan.clone(), run))
+                .collect(),
+            Err(error) => {
+                log::warn!(
+                    "the planned runs couldn't be read ({}); the status summary tells no plan's next run",
+                    error.code()
+                );
+                BTreeMap::new()
+            }
+        };
         let mut plans = Vec::with_capacity(config.plans().len());
         for plan in config.plans() {
-            plans.push(self.standing(plan, since.get(&plan.id), now).await?);
+            plans.push(self.standing(plan, planned.get(&plan.id), now).await?);
         }
         Ok(Status {
             plans,
@@ -372,7 +382,7 @@ impl ReadStatus {
     async fn standing(
         &self,
         plan: &Plan,
-        scheduled: Option<&Timestamp>,
+        planned: Option<&PlannedRun>,
         now: Timestamp,
     ) -> Result<PlanStanding, StatusError> {
         let mut page = self.page(Some(&plan.id), None).await?;
@@ -394,7 +404,7 @@ impl ReadStatus {
         // from when it was first scheduled; a plan the scheduler hasn't
         // planned yet is first scheduled now (decision 198, point 3).
         let since = last_success.as_ref().map_or_else(
-            || scheduled.copied().unwrap_or(now),
+            || planned.map_or(now, |run| run.since),
             |success| {
                 success
                     .operation
@@ -420,6 +430,7 @@ impl ReadStatus {
             last_success,
             overdue,
             cadence,
+            next_run: planned.map(|run| run.at),
         })
     }
 

@@ -323,6 +323,19 @@ async fn a_scheduled_plan_that_never_succeeded_stays_overdue_through_a_long_hist
     assert!(status.plans[0].overdue);
 }
 
+/// Planned runs the store can't read cost only what they tell, as planned
+/// maintenance does: the summary still answers.
+#[tokio::test]
+async fn the_summary_answers_when_the_planned_runs_cant_be_read() {
+    let mut log = Log::default();
+    log.succeeded(OperationKind::Backup, Some("home"), None)
+        .await;
+    log.schedules.fail_planned_runs();
+    let status = log.read(&daily_config()).await;
+    assert!(status.plans[0].last_success.is_some());
+    assert!(!status.plans[0].overdue);
+}
+
 #[tokio::test]
 async fn a_repository_whose_last_reading_failed_before_the_newest_page_is_still_unreadable() {
     let mut log = Log::default();
