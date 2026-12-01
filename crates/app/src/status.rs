@@ -368,14 +368,17 @@ impl ReadStatus {
             ago: now.duration_since(record.finished_at.unwrap_or(record.queued_at)),
             operation: record,
         });
+        // A plan never backed up is overdue at once until the machine
+        // keeps when each plan was first scheduled to count its grace from
+        // (decision 198, "Known limits").
         let overdue = plan.schedule.as_ref().is_some_and(|schedule| {
-            let started = last_success.as_ref().map(|success| {
-                success
+            last_success.as_ref().is_none_or(|success| {
+                let started = success
                     .operation
                     .started_at
-                    .unwrap_or(success.operation.queued_at)
-            });
-            schedule.is_overdue(&self.zone, started, now)
+                    .unwrap_or(success.operation.queued_at);
+                schedule.is_overdue(&self.zone, started, now)
+            })
         });
         Ok(PlanStanding {
             plan: plan.id.clone(),

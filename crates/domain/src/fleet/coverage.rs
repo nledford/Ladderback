@@ -125,8 +125,95 @@ pub struct Coverage {
 /// with a schedule, or every plan when none has one; a counted plan whose
 /// own run waits or runs is held off until it ends.
 pub fn coverage(machine: &CoveredMachine<'_>, now: Timestamp) -> Coverage {
-    let _ = (machine, now);
-    todo!()
+    let mut review = Review { now, at: None };
+    let Some(plans) = machine.plans else {
+        let due = machine.approved_at.map_or(Some(now), |approved| {
+            approved.checked_add(REPORT_GRACE).ok()
+        });
+        return Coverage {
+            attention: review.reached(due).then_some(Attention::NotReported),
+            last_good_backup: None,
+            review_at: review.at,
+        };
+    };
+    let scheduled = plans
+        .iter()
+        .any(|plan| plan.cadence != PlanCadence::Unscheduled);
+    let counted: Vec<&CoveredPlan> = plans
+        .iter()
+        .filter(|plan| !scheduled || plan.cadence != PlanCadence::Unscheduled)
+        .collect();
+    let anything_runs = plans.iter().any(CoveredPlan::runs);
+    let mut no_backup: Option<&CoveredPlan> = None;
+    let mut overdue: Option<(&CoveredPlan, Timestamp)> = None;
+    let mut past_due: Option<(&CoveredPlan, Timestamp)> = None;
+    for plan in &counted {
+        match plan.cadence {
+            PlanCadence::Planned { next_run } => {
+                let due = next_run.checked_add(PAST_DUE_AFTER).ok();
+                if review.reached(due)
+                    && (!machine.online || !anything_runs)
+                    && past_due.is_none_or(|(_, earliest)| next_run < earliest)
+                {
+                    past_due = Some((plan, next_run));
+                }
+            }
+            _ if plan.runs() => {}
+            cadence => {
+                let due = match (cadence, plan.last_success) {
+                    (PlanCadence::Scheduled { overdue_at }, _) => overdue_at,
+                    (_, None) => Some(now),
+                    (_, Some(success)) => success.checked_add(UNSCHEDULED_LIMIT).ok(),
+                };
+                if !review.reached(due) {
+                    continue;
+                }
+                match plan.last_success {
+                    None => {
+                        no_backup.get_or_insert(plan);
+                    }
+                    Some(success) => {
+                        if overdue.is_none_or(|(_, oldest)| success < oldest) {
+                            overdue = Some((plan, success));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let failed = plans
+        .iter()
+        .find(|plan| plan.last == Some(LastRunOutcome::Failed));
+    let attention = if plans.is_empty() {
+        Some(Attention::NoPlans)
+    } else if let Some(plan) = failed {
+        Some(Attention::Failed {
+            plan: plan.plan.clone(),
+        })
+    } else if let Some(plan) = no_backup {
+        Some(Attention::NoBackupYet {
+            plan: plan.plan.clone(),
+            scheduled,
+        })
+    } else if let Some((plan, last_success)) = overdue {
+        Some(Attention::Overdue {
+            plan: plan.plan.clone(),
+            last_success,
+            scheduled,
+        })
+    } else if let Some((plan, due)) = past_due {
+        Some(Attention::PastDue {
+            plan: plan.plan.clone(),
+            due,
+        })
+    } else {
+        machine.skips.first().cloned().map(Attention::Skipped)
+    };
+    Coverage {
+        attention,
+        last_good_backup: last_good_backup(&counted),
+        review_at: review.at,
+    }
 }
 
 /// The oldest of `counted`'s last good backups, or the first that has
