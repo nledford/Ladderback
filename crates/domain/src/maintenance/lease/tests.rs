@@ -413,3 +413,127 @@ fn a_repository_the_start_window_doesnt_hold_is_decided_as_ever() {
         })
     );
 }
+
+/// A start window that holds nothing: the hub's start is long past.
+fn no_window() -> StartWindow {
+    StartWindow::default()
+}
+
+/// The holder's lease is renewed when its report proves it still holds
+/// that lease, while the start window holds the repository and after it:
+/// a hub restart costs a holder nothing (decision 194).
+#[test]
+fn a_holder_that_proves_its_lease_is_renewed_in_the_start_window_and_after_it() {
+    for window in [holding_a(), no_window()] {
+        let mut ownership = held(1, 3, at(0));
+        assert_eq!(
+            ownership.claim_proving(
+                &window,
+                agent(1),
+                Maintenance::Local,
+                false,
+                Some(epoch(3)),
+                at(100)
+            ),
+            ClaimOutcome::Renewed(Lease {
+                holder: agent(1),
+                epoch: epoch(3),
+                expires_at: plus(at(100), LEASE_LIFE),
+            }),
+            "{window:?}"
+        );
+    }
+    let mut shared = held(1, 3, at(0));
+    assert_eq!(
+        shared.claim_proving(
+            &no_window(),
+            agent(1),
+            Maintenance::Local,
+            true,
+            Some(epoch(3)),
+            at(100)
+        ),
+        ClaimOutcome::Unrenewed(Lease {
+            holder: agent(1),
+            epoch: epoch(3),
+            expires_at: plus(at(0), LEASE_LIFE),
+        }),
+        "a holder of a repository another agent uses is sent its lease unrenewed"
+    );
+}
+
+/// #1709: a hub restored from a backup in which agent 1 held epoch 5.
+/// Since the backup, agent 1 released it and another agent was granted
+/// epoch 6, which the restored hub can't see. Agent 1's report proves no
+/// lease it holds at epoch 5, so it isn't renewed, at any time, nor sent
+/// its lease unrenewed, which it would take back (I1, decision 194).
+#[test]
+fn a_holder_that_doesnt_prove_the_leases_epoch_is_refused_at_any_time() {
+    for window in [holding_a(), no_window()] {
+        for shared in [false, true] {
+            for proved in [None, Some(epoch(4)), Some(epoch(6))] {
+                let mut restored = held(1, 5, at(0));
+                let before = restored.clone();
+                assert_eq!(
+                    restored.claim_proving(
+                        &window,
+                        agent(1),
+                        Maintenance::Local,
+                        shared,
+                        proved,
+                        at(100)
+                    ),
+                    ClaimOutcome::Refused(ClaimRefused::Unproven),
+                    "{window:?}, shared {shared}, proved {proved:?}"
+                );
+                assert_eq!(restored, before, "the lease runs out as it was");
+            }
+        }
+    }
+    let mut restored = held(1, 5, at(0));
+    assert_eq!(
+        restored.claim_proving(
+            &no_window(),
+            agent(1),
+            Maintenance::Hub,
+            false,
+            None,
+            at(100)
+        ),
+        ClaimOutcome::NoClaim,
+        "a report that claims nothing is refused nothing"
+    );
+}
+
+/// The rest is decided as before: another agent's claim on a binding lease
+/// is refused whatever it proves, a claim with no lease binding waits for
+/// the start window, and once it ends is granted the next epoch.
+#[test]
+fn a_claim_on_anothers_lease_or_on_no_lease_is_decided_as_before() {
+    let mut ownership = held(1, 5, at(0));
+    assert_eq!(
+        ownership.claim_proving(
+            &no_window(),
+            agent(2),
+            Maintenance::Local,
+            false,
+            Some(epoch(5)),
+            at(100)
+        ),
+        ClaimOutcome::Refused(ClaimRefused::HeldByAnother(agent(1)))
+    );
+    let end = plus(plus(at(0), LEASE_LIFE), LEASE_GRACE);
+    let mut lapsed = held(1, 5, at(0));
+    assert_eq!(
+        lapsed.claim_proving(&holding_a(), agent(1), Maintenance::Local, false, None, end),
+        ClaimOutcome::Refused(ClaimRefused::Starting)
+    );
+    assert_eq!(
+        lapsed.claim_proving(&no_window(), agent(1), Maintenance::Local, false, None, end),
+        ClaimOutcome::Granted(Lease {
+            holder: agent(1),
+            epoch: epoch(6),
+            expires_at: plus(end, LEASE_LIFE),
+        })
+    );
+}

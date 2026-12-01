@@ -162,6 +162,12 @@ pub enum ClaimRefused {
     /// the start hasn't reported since ([`StartWindow`]): no repository
     /// changes owner until it has (§7.3, decision 137).
     Starting,
+    /// The binding lease is the claimant's, but its report didn't prove it
+    /// still holds it: no checked floor at the lease's epoch that it holds
+    /// (§7.3, decision 194). It may have released the lease after the
+    /// backup a restored hub started from, and another agent been granted
+    /// the repository since.
+    Unproven,
     /// Every epoch has been given. A hub never gives that many; only a
     /// tampered database could hold the last.
     EpochsSpent,
@@ -279,6 +285,23 @@ impl RepositoryOwnership {
             return ClaimOutcome::Refused(ClaimRefused::Starting);
         }
         self.claim(agent, request, shared, now)
+    }
+
+    /// Decides a claim once the hub has started, `held` being the epoch of
+    /// the lease the claimant's report proved it still holds on this
+    /// repository: while `window` holds the repository, a claim with no
+    /// lease binding is refused; at any time, the holder's lease is renewed
+    /// only when it proved that lease's epoch (decision 194).
+    pub fn claim_proving(
+        &mut self,
+        window: &StartWindow,
+        agent: AgentId,
+        request: Maintenance,
+        shared: bool,
+        held: Option<LeaseEpoch>,
+        now: Timestamp,
+    ) -> ClaimOutcome {
+        todo!("{window:?}{agent:?}{request:?}{shared}{held:?}{now}")
     }
 
     /// Ends the lease `agent` holds at `epoch`, at its holder's signed

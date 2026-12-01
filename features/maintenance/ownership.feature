@@ -365,6 +365,49 @@ Feature: The hub gives each repository at most one maintenance owner
     And "laptop" claims the repository "photos"
     Then "laptop" holds the lease on "photos" at epoch 1, for 7 days from now
 
+  Scenario: A restored hub doesn't renew a lease its holder released after the backup
+    Given "laptop" claims the repository "photos" and hears the hub's grants
+    And the hub's database is backed up
+    When "laptop" stops using "photos" and the hub acknowledges its release
+    And "nas" claims the repository "photos" and hears the hub's grants
+    And the hub is restored from that backup and starts
+    And "laptop" claims the repository "photos"
+    Then the claim of "laptop" was refused because it didn't prove it holds the lease
+    And "laptop" may not maintain "photos", because it holds no lease on it
+    And "nas" may maintain "photos"
+
+  Scenario: A holder that still holds its lease is renewed through a hub restart, and keeps maintaining
+    Given "nas" reported the repository "photos" without claiming it
+    And 8 days passed on the hub
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    When the hub restarts
+    And 3 days pass on the hub
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    And 5 days pass on the hub
+    Then "laptop" may maintain "photos"
+
+  Scenario: A lease recovery mode gives back is renewed, and its holder keeps maintaining
+    Given "laptop" reported the repository "photos" without claiming it
+    And the hub's database is backed up
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    When the hub is restored from that backup and starts
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    And a person confirms on the hub that the old hub is stopped or gone
+    And 3 days pass on the hub
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    And 5 days pass on the hub
+    Then "laptop" may maintain "photos"
+
+  Scenario: A holder whose reports carry no floor isn't renewed, and is granted the next epoch once its lease runs out
+    Given "laptop" holds the lease on "photos"
+    And "laptop" sends no floor with its reports
+    When "laptop" claims the repository "photos"
+    Then the claim of "laptop" was refused because it didn't prove it holds the lease
+    When 7 days pass on the hub
+    And 1 hour passes on the hub
+    And "laptop" claims the repository "photos"
+    Then "laptop" holds the lease on "photos" at epoch 2, for 7 days from now
+
   Scenario: A machine that never reports keeps a repository from moving for 7 days and an hour, whatever the hub's clock says
     Given 8 days passed on the hub
     And "laptop" holds the lease on "photos"
