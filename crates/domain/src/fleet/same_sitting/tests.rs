@@ -1,6 +1,6 @@
 use super::*;
 use crate::Uuid;
-use crate::fleet::{BindingKind, KEY_BYTES, TokenUse};
+use crate::fleet::{BindingKind, KEY_BYTES, TokenUse, UNUSED_TOKEN_LIMIT};
 
 fn key(byte: u8) -> PublicKey {
     PublicKey::from_bytes([byte; KEY_BYTES]).unwrap()
@@ -121,4 +121,50 @@ fn what_lapsed_is_let_go_when_a_token_is_made_or_an_approval_asked() {
     sittings.made(session(1), &later, at(899));
     assert!(!sittings.take(&session(1), agent(3), &key(4), at(901)));
     assert_eq!(sittings, SameSittings::default());
+}
+
+#[test]
+fn a_revoked_token_approves_nothing_and_leaves_the_others_standing() {
+    let mut sittings = sitting();
+    sittings.made(session(1), &token(5), at(10));
+    sittings.paired(&key(5), agent(6), key(6));
+    sittings.revoked(token(2).id());
+    assert!(!sittings.take(&session(1), agent(3), &key(3), at(60)));
+    assert!(sittings.take(&session(1), agent(6), &key(6), at(60)));
+}
+
+#[test]
+fn no_more_sittings_are_kept_than_unused_tokens_and_the_oldest_goes() {
+    let mut sittings = SameSittings::default();
+    let first = 10;
+    let last = first + u8::try_from(UNUSED_TOKEN_LIMIT).unwrap();
+    for n in first..=last {
+        sittings.made(session(1), &token(n), at(0));
+        sittings.paired(&key(n), agent(n), key(n));
+    }
+    assert!(!sittings.take(&session(1), agent(first), &key(first), at(60)));
+    for n in first + 1..=last {
+        assert!(sittings.take(&session(1), agent(n), &key(n), at(60)), "{n}");
+    }
+}
+
+#[test]
+fn the_oldest_goes_even_after_an_approval_took_one() {
+    let mut sittings = SameSittings::default();
+    let first = 10;
+    let last = first + u8::try_from(UNUSED_TOKEN_LIMIT).unwrap() - 1;
+    for n in first..=last {
+        sittings.made(session(1), &token(n), at(0));
+        sittings.paired(&key(n), agent(n), key(n));
+    }
+    // An approval takes the sixth made; seven more tokens then push out the
+    // seven oldest left, the newest of the first twenty included last.
+    assert!(sittings.take(&session(1), agent(first + 5), &key(first + 5), at(1)));
+    for n in last + 1..=last + 7 {
+        sittings.made(session(1), &token(n), at(2));
+        sittings.paired(&key(n), agent(n), key(n));
+    }
+    assert!(!sittings.take(&session(1), agent(first + 6), &key(first + 6), at(60)));
+    assert!(sittings.take(&session(1), agent(last), &key(last), at(60)));
+    assert!(sittings.take(&session(1), agent(first + 7), &key(first + 7), at(60)));
 }

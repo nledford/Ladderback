@@ -75,3 +75,11 @@ Feature: Approving a machine in the sitting that made its token
     And the token's life has passed
     When the person approves "laptop" in that session, confirming with the admin password
     Then the hub lists "laptop" as approved
+
+  Scenario: With sign-in off, nothing typed approves nothing, even on this machine
+    Given a hub with sign-in off
+    And the person has made a pairing token on this machine
+    And an agent paired with that token under the hostname "laptop"
+    When the person approves "laptop" on this machine without a step-up
+    Then the hub refuses the approval as a step-up that failed
+    And the hub lists "laptop" as waiting for approval

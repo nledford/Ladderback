@@ -7,6 +7,7 @@
 
 use jiff::Timestamp;
 
+use super::TokenId;
 use super::keys::PublicKey;
 use super::registry::TokenRecord;
 use crate::AgentId;
@@ -78,6 +79,11 @@ impl SameSittings {
             .iter()
             .position(|sitting| sitting.session == *session && sitting.machine == machine);
         found.map(|at| self.sittings.swap_remove(at)).is_some()
+    }
+
+    /// The token `id` was revoked or cancelled.
+    pub fn revoked(&mut self, id: TokenId) {
+        let _ = id;
     }
 
     /// Lets go of every sitting whose token lapsed by `now`.

@@ -1276,15 +1276,20 @@ async fn an_approval_is_confirmed_as_a_token_is() {
     // The hub key is made while no agent is registered, as on a real hub.
     let fingerprint = daemon.fingerprint().await;
     daemon.registry.hold(waiting.clone());
-    assert_eq!(
-        refusal(
-            daemon
-                .send(approve(REMOTE, &[], &waiting, &fingerprint))
-                .await
-        )
-        .await,
-        (StatusCode::FORBIDDEN, "pairing-needs-sign-in".to_owned())
-    );
+    // Nothing typed, too: no sitting stands beyond loopback with sign-in
+    // off, and the page says to set an admin password.
+    for confirmation in [fingerprint.as_str(), ""] {
+        assert_eq!(
+            refusal(
+                daemon
+                    .send(approve(REMOTE, &[], &waiting, confirmation))
+                    .await
+            )
+            .await,
+            (StatusCode::FORBIDDEN, "pairing-needs-sign-in".to_owned()),
+            "confirmed by {confirmation:?}"
+        );
+    }
     let wrong = if fingerprint == "0000-0000-0000-0000-0000" {
         "1111-1111-1111-1111-1111"
     } else {

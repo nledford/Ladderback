@@ -6,6 +6,7 @@
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { once } from "node:events";
 import { cp, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -151,6 +152,20 @@ Given("a hub with sign-in on and the admin password {string}", async function (t
   await cp(fixtureRepo, path.join(scratch, "repo"), { recursive: true });
   await setPassword(scratch, password);
   await startHub(this, scratch);
+});
+
+// The hub stops and starts again on the same address with the same folders:
+// its sessions and its registry are on disk and stay, and what it held only
+// in memory, the step-ups its tokens' approvals stand on included, goes.
+When("the hub starts again", async function (this: BrowserWorld) {
+  const own = this.ownServer;
+  assert.ok(own, "no Given started a hub of the scenario's own");
+  assert.ok(this.baseUrl, "the hub of the scenario's own has no address");
+  const address = new URL(this.baseUrl).host;
+  own.child.kill("SIGTERM");
+  await once(own.child, "exit");
+  const { child } = await startServer(own.scratch, folders(own.scratch), ["--hub", "--listen", address]);
+  this.ownServer = { child, scratch: own.scratch };
 });
 
 // The browser's wall clock a day ahead of the hub's, as a machine whose clock
@@ -475,6 +490,13 @@ Then("the dialog {string} doesn't hold the pairing token it showed", async funct
 });
 
 // The token's field is on the page, and a printout leaves it out.
+// No refusal is shown in the dialog: no shared Alert, and no
+// `role="alert"` either.
+Then("the dialog {string} shows no alert", async function (this: BrowserWorld, name: string) {
+  const shown = this.page.getByRole("dialog", { name: namePattern(name) });
+  await expect(shown.locator(".alert, [role~='alert']")).toHaveCount(0);
+});
+
 Then("the dialog {string} shows no pairing token", async function (this: BrowserWorld, name: string) {
   const shown = this.page
     .getByRole("dialog", { name: namePattern(name) })
