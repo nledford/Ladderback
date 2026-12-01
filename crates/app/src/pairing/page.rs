@@ -16,13 +16,14 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 use domain::AgentId;
-use domain::access::step_up::StepUpConfirmation;
-use domain::fleet::{MachineZone, PairingToken};
+use domain::access::step_up::{StepUpConfirmation, StepUpFor};
+use domain::fleet::{Fingerprint, MachineZone, PairingToken, needs_sign_in};
 
 use super::agent::PairedHub;
 use super::client::PairWithHub;
-use super::machine::{NotAHostname, Unpaired};
-use crate::access::Access;
+use super::machine::{NotAHostname, Unpaired, hostname_or_own};
+use super::state::hub_shown;
+use crate::access::{Access, StepUpRefused, confirm_step_up};
 
 /// What this machine pairs as: its machine ID, read as it pairs, since a
 /// new one taken since the daemon started is the one a pairing uses; its
@@ -109,16 +110,49 @@ impl PairFromPage {
     /// names, its address and how its certificate is checked, once this
     /// machine would pair with it, or why it wouldn't, as `pair` says it.
     pub async fn read(&self, token: &PairingToken) -> Result<api::PairedHubDto, Unpaired> {
-        let _ = (token, &self.pair, &self.machine, &self.access, &self.paired);
-        todo!()
+        self.pair
+            .check(token)
+            .await
+            .map(|_| hub_shown(token.address(), token.tls(), token.hub_key()))
+            .map_err(|failure| failure.said(token.address().as_str()))
     }
 
     /// Pairs this machine with the hub `ask`'s token names, once its
     /// step-up holds, and tells the reports to the hub. Nothing is read of
     /// the machine before the step-up holds.
     pub async fn pair(&self, ask: PageAsk) -> Result<PairedHub, PageRefused> {
-        let _ = ask;
-        todo!()
+        if needs_sign_in(self.access.is_some(), ask.beyond_loopback) {
+            return Err(PageRefused::NeedsSignIn);
+        }
+        // Nothing typed is no confirmation: refused as a wrong one, in no
+        // sign-in wait.
+        let Some(confirmation) = ask.confirmation else {
+            return Err(PageRefused::StepUpFailed);
+        };
+        let fingerprint = Fingerprint::of_key(ask.token.hub_key());
+        confirm_step_up(
+            self.access.as_deref(),
+            ask.peer,
+            &confirmation,
+            StepUpFor::HubKey(&fingerprint),
+        )
+        .await
+        .map_err(|refused| match refused {
+            StepUpRefused::Failed => PageRefused::StepUpFailed,
+            StepUpRefused::Wait { seconds } => PageRefused::StepUpWait { seconds },
+            StepUpRefused::Unavailable(text) => PageRefused::StepUpUnavailable(text),
+        })?;
+        let agent_id = (self.machine.agent_id)().map_err(PageRefused::NoMachineId)?;
+        let hostname = hostname_or_own(None, || (self.machine.hostname)())
+            .map_err(PageRefused::NotAHostname)?;
+        let address = ask.token.address().as_str().to_owned();
+        let paired = self
+            .pair
+            .pair(ask.token, agent_id, hostname, self.machine.zone.clone())
+            .await
+            .map_err(|failure| PageRefused::Unpaired(failure.said(&address)))?;
+        (self.paired)();
+        Ok(paired)
     }
 }
 
@@ -127,8 +161,12 @@ impl PairFromPage {
 /// the hub holds it under when that isn't its own, and the hub it pins.
 #[must_use]
 pub fn paired_shown(paired: &PairedHub) -> api::MachinePairedDto {
-    let _ = paired;
-    todo!()
+    api::MachinePairedDto {
+        approved: paired.approved,
+        fingerprint: Fingerprint::of_key(&paired.agent_key).to_string(),
+        held_as: paired.held_as.as_ref().map(|name| name.as_str().to_owned()),
+        hub: hub_shown(&paired.pin.address, paired.pin.tls, &paired.pin.hub_key),
+    }
 }
 
 #[cfg(test)]

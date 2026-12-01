@@ -50,8 +50,9 @@ impl PairWithHub {
     /// pins no other hub. The machine's page shows the token's hub only
     /// once this holds (decision 193).
     pub async fn check(&self, token: &PairingToken) -> Result<HubRoute, PairFailure> {
-        let _ = (token, &self.connector);
-        todo!()
+        let route = HubRoute::of(token.address(), token.tls()).map_err(PairFailure::Route)?;
+        self.pairing.pins_no_other(token).await?;
+        Ok(route)
     }
 
     /// Pairs this machine, as `agent_id` under `hostname` in the machine
