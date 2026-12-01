@@ -353,6 +353,7 @@ async fn reports_past_the_cap_are_let_go_of_counted_and_warned_of_once() {
         op_id: domain::OperationId::from_uuid(Uuid::from_u128(0x0b_0000_0000 + u128::from(n))),
         happening: Happening::Started,
         at: EpochSeconds::from_seconds(1_800_000_000),
+        warnings: domain::fleet::WarningCounts::none(),
     };
     let earlier = OutboxEpoch::from_uuid(Uuid::from_u128(0xe0));
     for place in 1..=MAX_REPORTS_HELD {
@@ -533,6 +534,7 @@ async fn a_step_cut_short_after_letting_go_of_a_report_loses_no_warning() {
             op_id: domain::OperationId::from_uuid(Uuid::from_u128(0x0b)),
             happening: Happening::Started,
             at: EpochSeconds::from_seconds(1_800_000_000),
+            warnings: domain::fleet::WarningCounts::none(),
         },
     };
     crate::test_log::capture_the_log();
@@ -589,6 +591,7 @@ async fn reports_far_behind_the_last_taken_are_warned_of_once() {
         op_id: domain::OperationId::from_uuid(Uuid::from_u128(0x0c_0000_0000 + u128::from(n))),
         happening: Happening::Succeeded,
         at: EpochSeconds::from_seconds(1_800_000_000),
+        warnings: domain::fleet::WarningCounts::none(),
     };
     let epoch = OutboxEpoch::from_uuid(Uuid::from_u128(0xe1));
     let taken_before = u64::try_from(SEND_WINDOW).unwrap() + 8;
@@ -790,6 +793,7 @@ impl GappedOutbox {
                     op_id: domain::OperationId::from_uuid(Uuid::from_u128(u128::from(place))),
                     happening: domain::fleet::Happening::Succeeded,
                     at: EpochSeconds::from_seconds(1_800_000_000),
+                    warnings: domain::fleet::WarningCounts::none(),
                 },
             })
             .collect();
@@ -1063,6 +1067,7 @@ async fn an_outbox_position_that_cant_be_read_sends_nothing() {
             op_id: domain::OperationId::from_uuid(Uuid::from_u128(0x10)),
             happening: domain::fleet::Happening::Succeeded,
             at: EpochSeconds::from_seconds(1_800_000_000),
+            warnings: domain::fleet::WarningCounts::none(),
         })
         .await
         .unwrap();
@@ -1103,6 +1108,7 @@ async fn a_new_epoch_that_cant_be_started_sends_nothing() {
         op_id: domain::OperationId::from_uuid(Uuid::from_u128(n)),
         happening: domain::fleet::Happening::Succeeded,
         at: domain::fleet::EpochSeconds::from_seconds(1_800_000_000),
+        warnings: domain::fleet::WarningCounts::none(),
     };
     let now = Timestamp::from_second(1_800_000_030).unwrap();
     for n in 1..=3 {
@@ -1269,6 +1275,7 @@ async fn the_sync_loop_logs_a_streak_of_failures_once() {
             op_id: domain::OperationId::from_uuid(Uuid::from_u128(0x0c)),
             happening: Happening::Started,
             at: EpochSeconds::from_seconds(1_800_000_000),
+            warnings: domain::fleet::WarningCounts::none(),
         })
         .await
         .unwrap();
@@ -2687,6 +2694,7 @@ fn one_report() -> crate::ports::OutboxEntry {
             op_id: domain::OperationId::from_uuid(Uuid::from_u128(0x0d)),
             happening: Happening::Started,
             at: EpochSeconds::from_seconds(1_800_000_000),
+            warnings: domain::fleet::WarningCounts::none(),
         },
     }
 }
@@ -3902,6 +3910,7 @@ async fn the_hub_keeps_the_commands_a_live_machine_takes() {
             op_id: domain::OperationId::from_uuid(Uuid::from_u128(0x0b)),
             happening: Happening::Started,
             at: EpochSeconds::from_seconds(1_800_000_000),
+            warnings: domain::fleet::WarningCounts::none(),
         },
     };
     for (accepts, kept) in [
@@ -4823,6 +4832,7 @@ async fn a_replay_answers_the_hubs_commands_between_its_windows() {
                 )),
                 happening: Happening::Started,
                 at: EpochSeconds::from_seconds(1_800_000_000),
+                warnings: domain::fleet::WarningCounts::none(),
             })
             .await
             .unwrap();

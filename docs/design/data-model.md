@@ -152,6 +152,8 @@ A copy that fails is `OpenError::BaselineCopy`, whose `CopyFailure` cause says w
 
 `0011_skip_reason_restart.sql` rebuilds `skipped_runs` and the hub's `sync_skipped_maintenance`, every row and index kept, so their `reason` allows `restart`: a scheduled maintenance run an orderly stop or a restart of the daemon cut off while it waited ([decision 184](decisions/184-maintenance-runs-on-its-own-schedule.md), points 5 and 6). A scheduled run skipped at its turn leaves `operations` for `skipped_runs` in one transaction, its queued row deleted only while it is still `queued`.
 
+`0012_report_failure_words.sql` adds to `sync_outbox` and the hub's `sync_reports` what a paired machine's end report says beside its code ([decision 187](decisions/187-the-hub-shows-a-machines-failure-in-the-machines-own-words.md)): `args`, the failure's arguments as the machine typed them, as a JSON object; `detail`, the engine's own words, masked on the machine and at most 1 KiB; `warnings`, the operation's warnings as a JSON array of codes with their counts, at most 16, most frequent first; and `more_warnings`, how many warnings of other codes there were, 0 by default. Each is NULL, and 0, for a report of a release before it.
+
 **The hub's tables ship in every build,** as the hub does from the MVP's release; a release before it held them empty (§16, decision 122).
 
 The tables:

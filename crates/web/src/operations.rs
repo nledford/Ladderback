@@ -4,7 +4,7 @@
 //! the run's end. Which message, and with which values, is decided here, on
 //! the host; `operations_page.rs` renders it.
 
-use api::{MsgArg, OperationResultDto, OperationSummaryDto, RestoredToDto};
+use api::{ErrorDto, MsgArg, OperationResultDto, OperationSummaryDto, RestoredToDto};
 use l10n::{Localizer, MessageId, msg};
 
 use crate::announcer::Politeness;
@@ -132,18 +132,23 @@ impl<T> Said<T> {
 /// failure in the catalog's words, with the engine's own marked as English;
 /// none for a run that didn't fail.
 pub(crate) fn failure(localizer: &Localizer, operation: &OperationSummaryDto) -> Option<Sentence> {
-    let failure = operation.failure.as_ref()?;
+    operation
+        .failure
+        .as_ref()
+        .map(|failure| failure_sentence(localizer, failure))
+}
+
+/// An operation's failure in the catalog's words, with the engine's own
+/// marked as English: the sentence this machine's Operations page says,
+/// and the hub's page of a paired machine says of the machine's failure
+/// (decision 187).
+pub(crate) fn failure_sentence(localizer: &Localizer, failure: &ErrorDto) -> Sentence {
     let args: Vec<(String, MsgArg)> = failure
         .args
         .iter()
         .map(|(name, arg)| (name.clone(), arg.clone()))
         .collect();
-    Some(crate::routes::refused_sentence(
-        localizer,
-        failure.code,
-        &args,
-        failure.detail.as_deref(),
-    ))
+    crate::routes::refused_sentence(localizer, failure.code, &args, failure.detail.as_deref())
 }
 
 /// What a run that succeeded produced, then how long it took.

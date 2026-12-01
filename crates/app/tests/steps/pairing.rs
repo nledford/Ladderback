@@ -30,6 +30,8 @@ use super::Agent;
 
 #[path = "pairing_dialog.rs"]
 mod dialog;
+#[path = "failure_words.rs"]
+mod failure_words;
 #[path = "held_prunes.rs"]
 mod held_prunes;
 #[path = "hub_commands.rs"]

@@ -4,18 +4,23 @@
 //! into the core's types here, once, as it arrives, and a field that doesn't
 //! hold what it must refuses the whole frame.
 
+use std::collections::BTreeMap;
+use std::num::NonZeroU64;
+
+use api::MsgArg;
 use api::sync::{
     AckPayload, AgentApproval, AgentFrame, FloorPayload, GrantPayload, GrantsPayload, HelloPayload,
     HolderFrame, HubFrame, MAX_FRAME_BYTES, OutboxPayload, ReleasePayload, ReleasedPayload,
-    RepoPayload, ReportPayload, ReposPayload, WelcomePayload, WithheldPayload,
+    RepoPayload, ReportPayload, ReposPayload, WarningCountPayload, WelcomePayload, WithheldPayload,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use domain::fleet::{
     Accepts, Ack, AgentEnvelope, AgentReport, Approval, BindingKind, Challenge, Connect,
-    EpochSeconds, Handshakes, Happening, Hello, Holder, Hostname, HubEnvelope, KEY_BYTES,
-    MachineFingerprint, MachineZone, Nonce, OutboxEpoch, OutboxPosition, Pair, PairAnswer, Paired,
-    Proof, Protocols, PublicKey, Refused, ReportSeq, SIGNATURE_BYTES, Signature, Welcome, WireName,
+    EpochSeconds, FailureDetail, FailureWords, Handshakes, Happening, Hello, Holder, Hostname,
+    HubEnvelope, KEY_BYTES, MachineFingerprint, MachineZone, Nonce, OutboxEpoch, OutboxPosition,
+    Pair, PairAnswer, Paired, Proof, Protocols, PublicKey, Refused, ReportSeq, SIGNATURE_BYTES,
+    Signature, WarningCount, WarningCounts, Welcome, WireName,
 };
 use domain::maintenance::{
     Grant, LeaseEpoch, RepoGrants, ReportedFloor, RepositoryReport, RepositoryReports,
@@ -236,14 +241,18 @@ pub fn read_welcome(bytes: &[u8]) -> Result<Welcome, WireRefused> {
 
 /// The bytes of a report's payload, which the agent signs: the epoch and
 /// the operation as their UUIDs' text, what happened as `started`,
-/// `succeeded`, `cancelled` or `failed` with the code's wire name.
+/// `succeeded`, `cancelled` or `failed` with the code's wire name and the
+/// machine's own words for it, and an end's warnings (decision 187).
 pub fn report_payload(entry: &OutboxEntry) -> Vec<u8> {
-    let (event, code) = match &entry.report.happening {
-        Happening::Started => ("started", None),
-        Happening::Succeeded => ("succeeded", None),
-        Happening::Failed { code } => ("failed", Some(code.as_str().to_owned())),
-        Happening::Canceled => ("cancelled", None),
+    let (event, code, words) = match &entry.report.happening {
+        Happening::Started => ("started", None, None),
+        Happening::Succeeded => ("succeeded", None, None),
+        Happening::Failed { code, words } => {
+            ("failed", Some(code.as_str().to_owned()), Some(words))
+        }
+        Happening::Canceled => ("cancelled", None, None),
     };
+    let warnings = &entry.report.warnings;
     ReportPayload {
         epoch: entry.epoch.as_uuid().to_string(),
         seq: entry.seq.get(),
@@ -251,23 +260,96 @@ pub fn report_payload(entry: &OutboxEntry) -> Vec<u8> {
         event: event.to_owned(),
         at: entry.report.at.seconds(),
         code,
+        args: words
+            .and_then(|words| words.args.as_deref())
+            .and_then(|args| serde_json::from_str(args).ok()),
+        detail: words
+            .and_then(|words| words.detail.as_ref())
+            .map(|detail| detail.as_str().to_owned()),
+        warnings: warnings
+            .counts()
+            .iter()
+            .map(|count| WarningCountPayload {
+                code: count.code.as_str().to_owned(),
+                count: count.count.get(),
+            })
+            .collect(),
+        more_warnings: (warnings.more() > 0).then_some(warnings.more()),
     }
     .to_bytes()
+}
+
+/// `report` as it fits its frame however late in its outbox it comes
+/// (decision 187, "A report always fits its frame"): the engine's words
+/// cut shorter at a character boundary, then left out, then the warnings
+/// past what fits counted with the rest, and at last the arguments, which
+/// leaves the code alone.
+pub fn fitted(mut report: AgentReport) -> AgentReport {
+    loop {
+        let over = frame_bytes(&report).saturating_sub(MAX_FRAME_BYTES);
+        if over == 0 {
+            return report;
+        }
+        if let Happening::Failed { words, .. } = &mut report.happening
+            && let Some(detail) = &words.detail
+        {
+            words.detail = detail.shorter(detail.as_str().len().saturating_sub(over));
+        } else if !report.warnings.counts().is_empty() {
+            report.warnings = report.warnings.without_last();
+        } else if let Happening::Failed { words, .. } = &mut report.happening
+            && words.args.is_some()
+        {
+            words.args = None;
+        } else {
+            return report;
+        }
+    }
+}
+
+/// The most bytes `report`'s frame can take: at the last place an outbox
+/// gives, signed.
+fn frame_bytes(report: &AgentReport) -> usize {
+    let entry = OutboxEntry {
+        epoch: OutboxEpoch::from_uuid(Uuid::nil()),
+        seq: ReportSeq::new(i64::MAX.unsigned_abs()).unwrap_or(ReportSeq::FIRST),
+        report: report.clone(),
+    };
+    AgentFrame::Signed {
+        kind: domain::fleet::report_kind().as_str().to_owned(),
+        seq: u64::MAX,
+        payload: encoded(&report_payload(&entry)),
+        signature: encoded(&[0; SIGNATURE_BYTES]),
+    }
+    .to_text()
+    .len()
 }
 
 /// The report a payload's bytes hold: a place of 0 or past `i64::MAX`,
 /// which the hub's store can't hold, an event this build doesn't know, a
 /// failure without its code or a start, success or cancel with one refuses
-/// it.
+/// it. The machine's words for a failure and an end's warnings refuse
+/// nothing: what doesn't read is left out, and the code shows alone
+/// (decision 187).
 pub fn read_report(bytes: &[u8]) -> Result<OutboxEntry, WireRefused> {
     let payload = ReportPayload::from_bytes(bytes).map_err(|_| WireRefused)?;
     let code = payload.code.as_deref().map(WireName::parse);
     let happening = match (payload.event.as_str(), code) {
         ("started", None) => Happening::Started,
         ("succeeded", None) => Happening::Succeeded,
-        ("failed", Some(Ok(code))) => Happening::Failed { code },
+        ("failed", Some(Ok(code))) => Happening::Failed {
+            code,
+            words: FailureWords {
+                args: payload.args.and_then(typed_args),
+                detail: payload.detail.as_deref().and_then(FailureDetail::cut),
+            },
+        },
         ("cancelled", None) => Happening::Canceled,
         _ => return Err(WireRefused),
+    };
+    let warnings = if matches!(happening, Happening::Started) {
+        WarningCounts::none()
+    } else {
+        warnings_of(payload.warnings, payload.more_warnings.unwrap_or(0))
     };
     Ok(OutboxEntry {
         epoch: OutboxEpoch::from_uuid(uuid(&payload.epoch)?),
@@ -278,8 +360,37 @@ pub fn read_report(bytes: &[u8]) -> Result<OutboxEntry, WireRefused> {
             op_id: OperationId::from_uuid(uuid(&payload.op_id)?),
             happening,
             at: EpochSeconds::from_seconds(payload.at),
+            warnings,
         },
     })
+}
+
+/// A failure's arguments as the store keeps them, when each is one this
+/// build reads ([`MsgArg`]); none otherwise, or when there are none.
+fn typed_args(args: serde_json::Map<String, serde_json::Value>) -> Option<String> {
+    let typed: BTreeMap<String, MsgArg> =
+        serde_json::from_value(serde_json::Value::Object(args)).ok()?;
+    if typed.is_empty() {
+        return None;
+    }
+    serde_json::to_string(&typed).ok()
+}
+
+/// An end's warnings as a report's payload counts them; none when they
+/// don't read as decision 187 has them.
+fn warnings_of(warnings: Vec<WarningCountPayload>, more: u64) -> WarningCounts {
+    let counts = warnings
+        .into_iter()
+        .map(|warning| {
+            Some(WarningCount {
+                code: WireName::parse(&warning.code).ok()?,
+                count: NonZeroU64::new(warning.count)?,
+            })
+        })
+        .collect::<Option<Vec<_>>>();
+    counts
+        .and_then(|counts| WarningCounts::from_parts(counts, more))
+        .unwrap_or_default()
 }
 
 /// The bytes of `ack`'s payload, which the hub signs.

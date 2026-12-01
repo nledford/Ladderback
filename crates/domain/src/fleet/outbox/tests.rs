@@ -9,6 +9,7 @@ fn report(happening: Happening) -> AgentReport {
         op_id: OperationId::from_uuid(Uuid::from_u128(1)),
         happening,
         at: EpochSeconds::from_seconds(1_800_000_000),
+        warnings: WarningCounts::none(),
     }
 }
 
@@ -19,6 +20,7 @@ fn start() -> AgentReport {
 fn failure() -> AgentReport {
     report(Happening::Failed {
         code: WireName::parse("engine-failed").unwrap(),
+        words: FailureWords::none(),
     })
 }
 
@@ -48,6 +50,7 @@ fn a_report_at_a_taken_place_diverges_unless_it_is_the_one_taken() {
     assert!(!diverges(&sent, Some(&later), false));
     let other_code = report(Happening::Failed {
         code: WireName::parse("hook-failed").unwrap(),
+        words: FailureWords::none(),
     });
     assert!(!diverges(&failure(), Some(&other_code), false));
     assert!(diverges(&sent, Some(&of(2, Happening::Succeeded)), true));
@@ -205,4 +208,92 @@ fn a_hubs_message_holds_until_its_expiry_on_the_hubs_time() {
         fresh_on_hub_time(signed_at, after(-5_000), at(1_900)),
         "a monotonic clock read backwards counts as no time"
     );
+}
+
+fn name(text: &str) -> WireName {
+    WireName::parse(text).unwrap()
+}
+
+fn counted(counts: &WarningCounts) -> Vec<(&str, u64)> {
+    counts
+        .counts()
+        .iter()
+        .map(|count| (count.code.as_str(), count.count.get()))
+        .collect()
+}
+
+/// The engine's words are cut to 1 KiB at a character boundary, never
+/// inside one, and empty words are none (decision 187).
+#[test]
+fn a_failures_detail_is_cut_to_1_kib_at_a_character_boundary() {
+    assert_eq!(FailureDetail::cut(""), None);
+    assert_eq!(FailureDetail::cut("exit 3").unwrap().as_str(), "exit 3");
+    let whole = "a".repeat(MAX_FAILURE_DETAIL_BYTES);
+    assert_eq!(FailureDetail::cut(&whole).unwrap().as_str(), whole);
+    // A three-byte character straddles the limit: it is left out whole.
+    let straddling = format!("{}€tail", "a".repeat(MAX_FAILURE_DETAIL_BYTES - 1));
+    assert_eq!(
+        FailureDetail::cut(&straddling).unwrap().as_str(),
+        "a".repeat(MAX_FAILURE_DETAIL_BYTES - 1)
+    );
+    let detail = FailureDetail::cut("né à").unwrap();
+    assert_eq!(detail.shorter(2).unwrap().as_str(), "n");
+    assert_eq!(detail.shorter(3).unwrap().as_str(), "né");
+    assert_eq!(detail.shorter(0), None);
+}
+
+/// The most frequent 16 codes are named, ties by code, a code counted
+/// twice adds up, and the warnings of the rest are counted together.
+#[test]
+fn warnings_keep_the_16_most_frequent_codes_and_count_the_rest() {
+    let mut counts: Vec<(WireName, u64)> = (0..20_u64)
+        .map(|n| (name(&format!("code-{n:02}")), n + 1))
+        .collect();
+    counts.push((name("code-00"), 1));
+    counts.push((name("tie-b"), 10));
+    counts.push((name("tie-a"), 10));
+    let warnings = WarningCounts::of(counts);
+    let kept = counted(&warnings);
+    assert_eq!(kept.len(), MAX_WARNING_CODES);
+    assert_eq!(kept[0], ("code-19", 20));
+    assert_eq!(kept[MAX_WARNING_CODES - 1], ("tie-a", 10));
+    assert!(!kept.iter().any(|(code, _)| *code == "tie-b"));
+    // Left out: tie-b (10), code-08 (9) … code-01 (2), code-00 (1 + 1).
+    assert_eq!(warnings.more(), 10 + (2..=9).sum::<u64>() + 2);
+    assert!(WarningCounts::of([]).is_empty());
+    assert_eq!(counted(&WarningCounts::of([(name("hook-warning"), 0)])), []);
+}
+
+/// Leaving out the last code counts its warnings with the rest.
+#[test]
+fn leaving_out_the_last_code_counts_it_with_the_rest() {
+    let warnings = WarningCounts::of([(name("a"), 3), (name("b"), 1)]);
+    let shorter = warnings.without_last();
+    assert_eq!(counted(&shorter), [("a", 3)]);
+    assert_eq!(shorter.more(), 1);
+    let none = shorter.without_last();
+    assert_eq!(counted(&none), []);
+    assert_eq!(none.more(), 4);
+    assert_eq!(none.without_last(), none);
+}
+
+/// Counts read back as they were kept; more than 16 codes, or one code
+/// twice, isn't a report's.
+#[test]
+fn counts_read_back_only_as_a_report_holds_them() {
+    let count = |code: &str, n: u64| WarningCount {
+        code: name(code),
+        count: NonZeroU64::new(n).unwrap(),
+    };
+    let kept = WarningCounts::from_parts(vec![count("a", 3), count("b", 1)], 4).unwrap();
+    assert_eq!(counted(&kept), [("a", 3), ("b", 1)]);
+    assert_eq!(kept.more(), 4);
+    assert_eq!(
+        WarningCounts::from_parts(vec![count("a", 3), count("a", 1)], 0),
+        None
+    );
+    let many = (0..=MAX_WARNING_CODES)
+        .map(|n| count(&format!("c{n}"), 1))
+        .collect();
+    assert_eq!(WarningCounts::from_parts(many, 0), None);
 }

@@ -3,7 +3,11 @@
 //! revokes. Every daemon also answers which hub it is paired with, at
 //! [`PAIRING_PATH`].
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
+
+use crate::MsgArg;
 
 /// Where the hub's key is read: `GET`, answered 404 by a daemon that isn't
 /// a hub.
@@ -375,8 +379,13 @@ pub enum MachineOutcomeDto {
 
 /// One of a machine's latest operations, from its reports (§7.2): when it
 /// started and ended by the machine's clock (RFC 3339), either unknown when
-/// the hub didn't take that report, how it came out, and the wire name of
-/// the error code it failed with.
+/// the hub didn't take that report, how it came out, the wire name of the
+/// error code it failed with, which can be one the hub doesn't know, and
+/// the machine's own words for it: the code's arguments as the machine
+/// typed them and the engine's words, masked on the machine (decision
+/// 187). Its warnings, at most 16 codes with their counts, the most
+/// frequent first, and how many warnings of other codes there were. A
+/// machine of a release before decision 187 sends the code alone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct MachineOperationDto {
@@ -388,6 +397,23 @@ pub struct MachineOperationDto {
     pub outcome: MachineOutcomeDto,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub args: BTreeMap<String, MsgArg>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<MachineWarningDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more_warnings: Option<u64>,
+}
+
+/// How many warnings of one code a machine's operation had, the code by
+/// its wire name, which can be one the hub doesn't know (decision 187).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct MachineWarningDto {
+    pub code: String,
+    pub count: u64,
 }
 
 /// One approved machine on the hub's dashboard: when the hub last heard

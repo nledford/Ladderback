@@ -441,6 +441,7 @@ fn report_entry(happening: Happening) -> OutboxEntry {
             op_id: OperationId::from_uuid(Uuid::from_u128(0x0b)),
             happening,
             at: EpochSeconds::from_seconds(1_800_000_000),
+            warnings: domain::fleet::WarningCounts::none(),
         },
     }
 }
@@ -454,7 +455,10 @@ fn a_report_of_each_event_reads_back_from_its_payload() {
     for happening in [
         Happening::Started,
         Happening::Succeeded,
-        Happening::Failed { code },
+        Happening::Failed {
+            code,
+            words: domain::fleet::FailureWords::none(),
+        },
         Happening::Canceled,
     ] {
         let entry = report_entry(happening);
@@ -1015,4 +1019,123 @@ fn the_hub_passes_on_only_an_answer_to_the_command_it_sent() {
     ] {
         assert_eq!(cancel(answer.clone()), cancel_refused, "{answer:?}");
     }
+}
+
+fn failed_with(args: Option<&str>, detail: &str) -> Happening {
+    Happening::Failed {
+        code: WireName::parse("hook-failed").unwrap(),
+        words: domain::fleet::FailureWords {
+            args: args.map(str::to_owned),
+            detail: domain::fleet::FailureDetail::cut(detail),
+        },
+    }
+}
+
+fn warnings(codes: u64) -> domain::fleet::WarningCounts {
+    domain::fleet::WarningCounts::of((0..codes).map(|n| {
+        (
+            WireName::parse(&format!("warning-code-{n:02}")).unwrap(),
+            n + 1,
+        )
+    }))
+}
+
+/// A failure's words and an end's warnings read back from the payload
+/// (decision 187).
+#[test]
+fn a_reports_words_and_warnings_read_back_from_its_payload() {
+    let mut entry = report_entry(failed_with(
+        Some(r#"{"phase":{"type":"text","value":"before"}}"#),
+        "exit 3",
+    ));
+    entry.report.warnings = warnings(3);
+    assert_eq!(read_report(&report_payload(&entry)), Ok(entry));
+}
+
+/// Words that don't read refuse nothing: arguments of a kind this build
+/// doesn't know are left out, warnings past 16 codes too, and the code
+/// shows alone; the warnings of a start are none.
+#[test]
+fn words_that_dont_read_leave_the_code_alone() {
+    let payload = |extra: &str| {
+        format!(
+            r#"{{"epoch":"{}","seq":3,"op_id":"{}","event":"failed","at":1,"code":"hook-failed",{extra}}}"#,
+            Uuid::from_u128(0xe0),
+            Uuid::from_u128(0x0b)
+        )
+    };
+    let read = |extra: &str| read_report(payload(extra).as_bytes()).unwrap().report;
+    let newer = read(r#""args":{"phase":{"type":"hue","value":1}},"detail":"exit 3""#);
+    assert_eq!(newer.happening, failed_with(None, "exit 3"));
+    let many: Vec<String> = (0..17)
+        .map(|n| format!(r#"{{"code":"w{n}","count":1}}"#))
+        .collect();
+    let crowded = read(&format!(r#""warnings":[{}]"#, many.join(",")));
+    assert!(crowded.warnings.is_empty());
+    let started = payload(r#""warnings":[{"code":"w","count":1}]"#)
+        .replace(r#""event":"failed""#, r#""event":"started""#)
+        .replace(r#","code":"hook-failed""#, "");
+    let started = read_report(started.as_bytes()).unwrap().report;
+    assert!(started.warnings.is_empty());
+}
+
+/// However much a failure says, its report fits one frame: the engine's
+/// words are cut first, then the warnings past what fits are counted with
+/// the rest, and the code always stays (decision 187).
+#[test]
+fn a_report_always_fits_its_frame() {
+    let frame = |report: &AgentReport| {
+        let entry = OutboxEntry {
+            epoch: OutboxEpoch::from_uuid(Uuid::from_u128(0xe0)),
+            seq: ReportSeq::new(i64::MAX.unsigned_abs()).unwrap(),
+            report: report.clone(),
+        };
+        agent_envelope_frame(&AgentEnvelope {
+            kind: domain::fleet::report_kind(),
+            seq: u64::MAX,
+            payload: report_payload(&entry),
+            signature: signature(7),
+        })
+        .to_text()
+        .len()
+    };
+    // Control characters are six bytes each once written as JSON.
+    let detail = "\u{1}".repeat(domain::fleet::MAX_FAILURE_DETAIL_BYTES);
+    let args = format!(
+        r#"{{"phase":{{"type":"text","value":"{}"}}}}"#,
+        "p".repeat(200)
+    );
+    let mut report = report_entry(failed_with(Some(&args), &detail)).report;
+    report.warnings = warnings(16);
+    assert!(frame(&report) > MAX_FRAME_BYTES);
+    let fit = fitted(report.clone());
+    assert!(frame(&fit) <= MAX_FRAME_BYTES, "{}", frame(&fit));
+    let Happening::Failed { code, words } = &fit.happening else {
+        panic!("{fit:?}")
+    };
+    assert_eq!(code.as_str(), "hook-failed");
+    assert_eq!(words.args.as_deref(), Some(args.as_str()));
+    let cut = words.detail.as_ref().unwrap().as_str();
+    assert!(
+        cut.len() < detail.len() && detail.starts_with(cut),
+        "{}",
+        cut.len()
+    );
+    assert_eq!(fit.warnings, report.warnings);
+    // Arguments too long for any frame leave the code alone, every warning
+    // counted with the rest.
+    let huge = format!(
+        r#"{{"phase":{{"type":"text","value":"{}"}}}}"#,
+        "p".repeat(4096)
+    );
+    let mut report = report_entry(failed_with(Some(&huge), &detail)).report;
+    report.warnings = warnings(16);
+    let alone = fitted(report);
+    assert!(frame(&alone) <= MAX_FRAME_BYTES);
+    assert_eq!(alone.happening, failed_with(None, ""));
+    assert!(alone.warnings.counts().is_empty());
+    assert_eq!(alone.warnings.more(), (1..=16).sum::<u64>());
+    // A report that fits is kept whole.
+    let small = report_entry(failed_with(Some(&args), "exit 3")).report;
+    assert_eq!(fitted(small.clone()), small);
 }

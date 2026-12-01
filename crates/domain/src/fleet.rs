@@ -62,10 +62,11 @@ pub use machine::{
     SecondMachine,
 };
 pub use outbox::{
-    Ack, AckRefused, AgentReport, Happening, Ingest, MAX_EPOCHS_HELD, MAX_OUTBOX_REPORTS,
-    MAX_REPORTS_HELD, OutboxAdmission, OutboxEpoch, OutboxPosition, ReportSeq, SEND_WINDOW,
-    ack_kind, admit, check_ack, diverges, fresh_on_hub_time, grants_kind, ingest, release_kind,
-    released_kind, report_kind, repos_kind, starts_new_epoch, withheld_kind,
+    Ack, AckRefused, AgentReport, FailureDetail, FailureWords, Happening, Ingest, MAX_EPOCHS_HELD,
+    MAX_FAILURE_DETAIL_BYTES, MAX_OUTBOX_REPORTS, MAX_REPORTS_HELD, MAX_WARNING_CODES,
+    OutboxAdmission, OutboxEpoch, OutboxPosition, ReportSeq, SEND_WINDOW, WarningCount,
+    WarningCounts, ack_kind, admit, check_ack, diverges, fresh_on_hub_time, grants_kind, ingest,
+    release_kind, released_kind, report_kind, repos_kind, starts_new_epoch, withheld_kind,
 };
 pub use own_address::HubOwnAddress;
 pub use pin::{FRESH_PAIRING, HubPin, MAX_PIN_BYTES, PinRefused};

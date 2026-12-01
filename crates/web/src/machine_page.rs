@@ -22,13 +22,14 @@ use crate::components::alert::rules::AlertTone;
 use crate::components::skeleton::rules::Awaited;
 use crate::components::{
     AWAITED, Alert, Column, Name, Progress, Sentences, State, StatusBadge, Table, first_load,
-    paced, say_when_shown,
+    paced, say_when_shown, sentence_view,
 };
 use crate::dashboard::{
     Fleet, connection_line, no_plans, not_found, outcome_badge, progress_reading,
 };
 use crate::dashboard_page::{follow, pause_control, shown_instant};
 use crate::operations_page::badge_of;
+use crate::repositories::Sentence;
 use crate::routes::{NotFound, PAGE_HEADING_ID, PageHeading, machine_title, text_with, time_view};
 use crate::settings::agents::hub_known;
 use crate::text;
@@ -435,16 +436,43 @@ fn operation_columns(
             },
         )
     };
-    let code = Column::new(
-        "code",
-        text(localizer, msg::UI_DASHBOARD_CODE),
-        Rem::tenths(120),
-        |row: Signal<MachineOperationDto>| {
-            view! { <bdi>{move || row.with(|row| row.code.clone().unwrap_or_default())}</bdi> }
+    let details = {
+        let localizer = Arc::clone(localizer);
+        Column::new(
+            "details",
+            text(&localizer, msg::UI_DASHBOARD_DETAILS),
+            Rem::tenths(320),
+            move |row: Signal<MachineOperationDto>| {
+                let localizer = Arc::clone(&localizer);
+                (move || {
+                    let OperationDetails { failure, warnings } =
+                        row.with(|row| details(&localizer, row));
+                    let failure = failure.map(|failure| match failure {
+                        Failure::Sentence(sentence) => {
+                            view! { <p>{sentence_view(sentence)}</p> }.into_any()
+                        }
+                        Failure::Code(code) => view! { <p><bdi>{code}</bdi></p> }.into_any(),
+                    });
+                    let warnings = (!warnings.is_empty()).then(|| {
+                        view! {
+                            <ul>
+                                {warnings
+                                    .into_iter()
+                                    .map(|warning| view! { <li>{warning}</li> })
+                                    .collect_view()}
+                            </ul>
+                        }
+                    });
+                    view! {
+                        {failure}
+                        {warnings}
+                    }
+                })
                 .into_any()
-        },
-    );
-    (started, vec![ended, outcome, code])
+            },
+        )
+    };
+    (started, vec![ended, outcome, details])
 }
 
 /// The columns of a machine's plans: each plan, its row's header, how and
@@ -517,3 +545,33 @@ fn plan_columns(
     };
     (plan, vec![last_run, next_run])
 }
+
+/// How a machine's failed operation reads on the hub (decision 187).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Failure {
+    /// In the sentence the machine's own Operations page says, or, for a
+    /// code the hub doesn't know, the code with a note that the machine
+    /// runs a newer release.
+    Sentence(Sentence),
+    /// Its code alone, as a machine of a release before decision 187
+    /// reports a code whose sentence needs arguments.
+    Code(String),
+}
+
+/// What a machine's operation says beside how it came out: why it failed,
+/// and each of its warning codes in the catalog's words with its count,
+/// then how many warnings of other codes it had (decision 187).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OperationDetails {
+    failure: Option<Failure>,
+    warnings: Vec<String>,
+}
+
+/// The details `operation` says, in `localizer`'s words.
+fn details(localizer: &Localizer, operation: &MachineOperationDto) -> OperationDetails {
+    let _ = (localizer, operation);
+    todo!()
+}
+
+#[cfg(test)]
+mod tests;

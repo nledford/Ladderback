@@ -181,6 +181,10 @@ fn reports_and_acks_read_back_as_written() {
         event: "failed".to_owned(),
         at: 1_800_000_000,
         code: Some(code_name(ErrorCode::TokenUsed)),
+        args: None,
+        detail: None,
+        warnings: Vec::new(),
+        more_warnings: None,
     };
     let bytes = report.to_bytes();
     assert_eq!(

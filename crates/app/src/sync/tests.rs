@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use api::{ErrorCode, MsgArg, UiEvent};
+use api::{ErrorCode, MsgArg, UiEvent, WarningCode};
 use domain::fleet::{
     AgentReport, EpochSeconds, Happening, MAX_OUTBOX_REPORTS, OutboxEpoch, ReportSeq, WireName,
 };
@@ -52,6 +52,7 @@ fn an_operations_start_and_end_are_reports() {
             op_id: op(),
             happening: Happening::Started,
             at: at(1_800_000_000),
+            warnings: domain::fleet::WarningCounts::none(),
         })
     );
     let succeeded = UiEvent::OperationSucceeded {
@@ -64,6 +65,7 @@ fn an_operations_start_and_end_are_reports() {
             op_id: op(),
             happening: Happening::Succeeded,
             at: at(1_800_000_009),
+            warnings: domain::fleet::WarningCounts::none(),
         })
     );
 }
@@ -82,27 +84,101 @@ fn a_cancel_is_an_end_report() {
             op_id: op(),
             happening: Happening::Canceled,
             at: at(1_800_000_009),
+            warnings: domain::fleet::WarningCounts::none(),
         })
     );
     assert!(report.is_some_and(|report| report.kept()));
 }
 
+/// A failure reports its code in the machine's own words: the code's
+/// arguments as typed, and the engine's words as the event carries them,
+/// masked as the operation log holds them (decision 187).
 #[test]
-fn a_failure_reports_its_code_and_none_of_its_arguments() {
+fn a_failure_reports_its_code_in_the_machines_own_words() {
     let failed = UiEvent::OperationFailed {
         operation: OP.to_owned(),
-        code: ErrorCode::Unknown,
-        args: vec![MsgArg::Text("/home/someone/secret-plans.txt".to_owned())],
+        code: ErrorCode::HookFailed,
+        args: vec![
+            MsgArg::Text("plan".to_owned()),
+            MsgArg::Text("2".to_owned()),
+            MsgArg::Text("exit".to_owned()),
+            MsgArg::Text("3".to_owned()),
+            MsgArg::Text("hook said no".to_owned()),
+        ],
         finished_at: "2027-01-15T08:01:00Z".to_owned(),
     };
     let report = RecordReports::report_of(&failed).expect("a report");
+    let Happening::Failed { code, words } = &report.happening else {
+        panic!("{report:?}")
+    };
+    assert_eq!(code.as_str(), "hook-failed");
+    let args: std::collections::BTreeMap<String, MsgArg> =
+        serde_json::from_str(words.args.as_deref().expect("its arguments")).unwrap();
+    assert_eq!(args.get("position"), Some(&MsgArg::Text("2".to_owned())));
+    assert_eq!(args.get("exit_code"), Some(&MsgArg::Text("3".to_owned())));
     assert_eq!(
-        report.happening,
-        Happening::Failed {
-            code: WireName::parse(&api::sync::code_name(ErrorCode::Unknown)).unwrap()
-        }
+        words
+            .detail
+            .as_ref()
+            .map(domain::fleet::FailureDetail::as_str),
+        Some("hook said no")
     );
     assert_eq!(report.at, at(1_800_000_060));
+    // A code that takes no arguments, from a program that sent none.
+    let bare = UiEvent::OperationFailed {
+        operation: OP.to_owned(),
+        code: ErrorCode::Unknown,
+        args: Vec::new(),
+        finished_at: "2027-01-15T08:01:00Z".to_owned(),
+    };
+    assert_eq!(
+        RecordReports::report_of(&bare).map(|report| report.happening),
+        Some(Happening::Failed {
+            code: WireName::parse("unknown").unwrap(),
+            words: domain::fleet::FailureWords::none(),
+        })
+    );
+}
+
+/// An operation's warnings ride on its end's report as codes with their
+/// counts, the operation's own and no other's (decision 187).
+#[tokio::test]
+async fn an_ends_report_counts_the_operations_warnings() {
+    let outbox = Arc::new(InMemoryOutbox::new(OutboxEpoch::from_uuid(
+        Uuid::from_u128(7),
+    )));
+    let record = RecordReports::new(outbox.clone());
+    let warning = |operation: &str, code| UiEvent::OperationWarning {
+        operation: operation.to_owned(),
+        code,
+        args: Vec::new(),
+    };
+    let other = "018f0000-0000-7000-8000-000000000099";
+    for event in [
+        warning(OP, WarningCode::HookWarning),
+        warning(OP, WarningCode::SourceUnreadable),
+        warning(OP, WarningCode::HookWarning),
+        warning(other, WarningCode::CheckWarning),
+        UiEvent::OperationSucceeded {
+            operation: OP.to_owned(),
+            finished_at: "2027-01-15T08:00:09Z".to_owned(),
+        },
+    ] {
+        record.record(&event).await.unwrap();
+    }
+    let held = outbox.unacknowledged(None, 10).await.unwrap();
+    let [entry] = held.as_slice() else {
+        panic!("{held:?}")
+    };
+    let counts: Vec<(&str, u64)> = entry
+        .report
+        .warnings
+        .counts()
+        .iter()
+        .map(|count| (count.code.as_str(), count.count.get()))
+        .collect();
+    assert_eq!(counts, [("hook-warning", 2), ("source-unreadable", 1)]);
+    assert_eq!(entry.report.warnings.more(), 0);
 }
 
 #[test]

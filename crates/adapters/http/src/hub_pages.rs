@@ -309,21 +309,40 @@ fn machine_dto(machine: &Machine) -> api::HubMachineDto {
             .operations
             .iter()
             .map(|operation| {
-                let (outcome, code) = match &operation.outcome {
+                let (outcome, failure) = match &operation.outcome {
                     ReportedOutcome::Running => (api::MachineOutcomeDto::Running, None),
                     ReportedOutcome::Succeeded => (api::MachineOutcomeDto::Succeeded, None),
-                    ReportedOutcome::Failed { code } => (
-                        api::MachineOutcomeDto::Failed,
-                        Some(code.as_str().to_owned()),
-                    ),
+                    ReportedOutcome::Failed { code, words } => {
+                        (api::MachineOutcomeDto::Failed, Some((code, words)))
+                    }
                     ReportedOutcome::Canceled => (api::MachineOutcomeDto::Canceled, None),
                 };
+                let words = failure.map(|(_, words)| words);
                 api::MachineOperationDto {
                     operation: operation.op_id.as_uuid().to_string(),
                     started_at: operation.started_at.and_then(time_of),
                     ended_at: operation.ended_at.and_then(time_of),
                     outcome,
-                    code,
+                    code: failure.map(|(code, _)| code.as_str().to_owned()),
+                    // The store keeps the arguments as the wire read them:
+                    // arguments that don't read show the code alone.
+                    args: words
+                        .and_then(|words| words.args.as_deref())
+                        .and_then(|args| serde_json::from_str(args).ok())
+                        .unwrap_or_default(),
+                    detail: words
+                        .and_then(|words| words.detail.as_ref())
+                        .map(|detail| detail.as_str().to_owned()),
+                    warnings: operation
+                        .warnings
+                        .counts()
+                        .iter()
+                        .map(|count| api::MachineWarningDto {
+                            code: count.code.as_str().to_owned(),
+                            count: count.count.get(),
+                        })
+                        .collect(),
+                    more_warnings: Some(operation.warnings.more()).filter(|more| *more > 0),
                 }
             })
             .collect(),

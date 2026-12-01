@@ -57,13 +57,39 @@ function nowOf(world: BrowserWorld): number {
   return now;
 }
 
+/** A failure's arguments as the hub's store keeps them (decision 187), from
+ * a scenario's `name=value, name=value`: each a text, as the machine typed
+ * them; none for an empty cell. */
+function failureArgs(cell: string): string | null {
+  if (cell.trim() === "") return null;
+  const args: Record<string, { type: "text"; value: string }> = {};
+  for (const pair of cell.split(",")) {
+    const [name, value] = pair.split("=").map((part) => part.trim());
+    args[name ?? ""] = { type: "text", value: value ?? "" };
+  }
+  return JSON.stringify(args);
+}
+
+/** An end's warnings as the hub's store keeps them (decision 187), from a
+ * scenario's `code count, code count`; none for an empty cell. */
+function warningCounts(cell: string): string | null {
+  if (cell.trim() === "") return null;
+  return JSON.stringify(
+    cell.split(",").map((pair) => {
+      const [code, count] = pair.trim().split(/\s+/);
+      return { code, count: Number(count) };
+    }),
+  );
+}
+
 Given("the hub took these reports of {string}:", async function (this: BrowserWorld, hostname: string, table: DataTable) {
   const agent = (await listedMachine(this, hostname))["machine-id"];
   const now = nowOf(this);
   const database = hubDatabase(this);
   try {
     const take = database.prepare(
-      "INSERT INTO sync_reports (machine_id, epoch, seq, op_id, happening, code, at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO sync_reports (machine_id, epoch, seq, op_id, happening, code, args, detail, warnings, at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     const rows = table.hashes();
     rows.forEach((row, place) => {
@@ -74,6 +100,9 @@ Given("the hub took these reports of {string}:", async function (this: BrowserWo
         operationId(Number(row.operation)),
         row.happening ?? "",
         row.code ? row.code : null,
+        failureArgs(row.arguments ?? ""),
+        row["engine's words"] ? row["engine's words"] : null,
+        warningCounts(row.warnings ?? ""),
         now - Number(row["minutes ago"]) * 60,
       );
     });
@@ -289,9 +318,13 @@ Then("the table {string} lists, newest first:", async function (this: BrowserWor
   await expect(rows).toHaveCount(wanted.length + 1);
   for (const [place, row] of wanted.entries()) {
     const shown = rows.nth(place + 1);
-    const code = row["error code"] ?? "";
+    const details = row.details ?? "";
     await expect(shown).toContainText(row.result ?? "");
-    if (code !== "") await expect(shown).toContainText(code);
+    // The catalog isolates each placeable with bidi marks, which a reader
+    // never sees.
+    if (details !== "") {
+      await expect.poll(async () => (await shown.innerText()).replace(/[\u2068\u2069]/g, "")).toContain(details);
+    }
   }
 });
 

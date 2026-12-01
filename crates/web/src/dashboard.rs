@@ -778,6 +778,10 @@ pub(crate) fn own_machine(
                     .failure_code
                     .and_then(|code| serde_json::to_value(code).ok())
                     .and_then(|code| code.as_str().map(str::to_owned)),
+                args: std::collections::BTreeMap::new(),
+                detail: None,
+                warnings: Vec::new(),
+                more_warnings: None,
             })
         })
         .take(OWN_OPERATIONS)

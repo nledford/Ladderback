@@ -5,7 +5,10 @@ Feature: A machine's page on the hub
   says that the machine is online now, while the hub holds its connection,
   or else when it last connected (§16, decision 159), and shows its latest
   operations as its reports told them (when each started and ended, how it
-  came out, and the error code of a failure), with a warning when the hub
+  came out, why a failure failed in the machine's own words, as its own
+  Operations page says it, and its warnings in the catalog's words with
+  their counts, a code the hub doesn't know shown as the code with a note
+  that the machine runs a newer release (decision 187)), with a warning when the hub
   let go of its oldest reports. It shows the machine's plans as it last
   reported them (how and when each last ran, and when it runs next), a
   warning when it has more than it reports, and the progress of the
@@ -24,27 +27,42 @@ Feature: A machine's page on the hub
   machine's page to another's is a route change like any other: focus
   moves to the heading of the page it lands on (§4.5, #1701).
 
-  Scenario: A machine's page shows its latest operations, a failure's code and the reports let go of
+  Scenario: A machine's page shows its latest operations, a failure in the machine's own words, its warnings and the reports let go of
     Given a hub with sign-in off
     And a machine named "demo-laptop" is approved on the hub
     And the hub took these reports of "demo-laptop":
-      | operation | happening | minutes ago | code                   |
-      | 1         | started   | 90          |                        |
-      | 1         | succeeded | 80          |                        |
-      | 2         | started   | 30          |                        |
-      | 2         | failed    | 25          | repository-unreachable |
-      | 3         | started   | 5           |                        |
+      | operation | happening | minutes ago | code        | arguments                                       | warnings                            |
+      | 1         | started   | 90          |             |                                                 |                                     |
+      | 1         | succeeded | 80          |             |                                                 | source-unreadable 3, hook-warning 1 |
+      | 2         | started   | 30          |             |                                                 |                                     |
+      | 2         | failed    | 25          | hook-failed | level=plan, position=2, ended=exit, exit_code=3 |                                     |
+      | 3         | started   | 5           |             |                                                 |                                     |
     And the hub let go of 3 of the reports of "demo-laptop"
     When I open the page of the machine "demo-laptop"
     Then the main heading reads "demo-laptop"
     And the page is titled after the machine: "demo-laptop – Ladderback"
     And the table "Latest operations of demo-laptop" lists, newest first:
-      | result    | error code             |
-      | Running   |                        |
-      | Failed    | repository-unreachable |
-      | Succeeded |                        |
+      | result    | details                                                                                                                                                                                                  |
+      | Running   |                                                                                                                                                                                                          |
+      | Failed    | Hook 2 of the plan's run-before list failed, so Ladderback stopped the operation before it began. It exited with status 3. Check the hook's command, or set its on-failure to warn to go on when it fails. |
+      | Succeeded | 3 items couldn't be read and were left out                                                                                                                                                               |
     And the page says "The hub let go of 3 of this machine's oldest reports to keep within its limit, so older operations may be missing."
     And the page has no accessibility violations
+
+  Scenario: A machine's failure the hub doesn't know shows as its code, with a note that the machine runs a newer release
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And the hub took these reports of "demo-laptop":
+      | operation | happening | minutes ago | code         | engine's words | warnings       |
+      | 1         | started   | 30          |              |                |                |
+      | 1         | failed    | 25          | disk-on-fire | the disk burns | disk-smoking 2 |
+    When I open the page of the machine "demo-laptop"
+    Then the table "Latest operations of demo-laptop" lists, newest first:
+      | result | details                                                                                                                                                       |
+      | Failed | It failed with disk-on-fire, which the machine names in a newer release of Ladderback than the hub's, so the hub can't say more. Update the hub to read it. |
+    And the table "Latest operations of demo-laptop" lists, newest first:
+      | result | details                                                                                                   |
+      | Failed | 2 warnings disk-smoking, which the machine names in a newer release of Ladderback than the hub's.         |
 
   Scenario: A machine's page in another time zone shows its own time beside the viewer's
     Given a hub with sign-in off

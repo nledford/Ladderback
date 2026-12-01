@@ -174,7 +174,13 @@ pub struct WelcomePayload {
 /// The payload of the agent's `OpEvent`: one report from its outbox (§7.2).
 /// `epoch` is the outbox's UUID, `seq` the report's place in it, `event`
 /// `started`, `succeeded`, `failed` or `cancelled`, `at` when it happened,
-/// and `code` the error code of a failure, by its wire name.
+/// and `code` the error code of a failure, by its wire name. A failure
+/// carries the machine's own words beside its code (decision 187): `args`,
+/// the code's arguments as the machine typed them, and `detail`, the
+/// engine's words, masked on the machine and at most 1 KiB. An end carries
+/// the operation's `warnings`, at most 16 codes with their counts, and
+/// `more_warnings`, how many warnings of other codes there were. A release
+/// before decision 187 sends none of these, and reads past them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReportPayload {
     pub epoch: String,
@@ -184,6 +190,23 @@ pub struct ReportPayload {
     pub at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
+    /// Read as JSON, so an argument of a kind this build doesn't know
+    /// leaves out the arguments rather than refusing the report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args: Option<serde_json::Map<String, serde_json::Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<WarningCountPayload>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more_warnings: Option<u64>,
+}
+
+/// One warning code of a report and how many warnings of it there were.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WarningCountPayload {
+    pub code: String,
+    pub count: u64,
 }
 
 /// The payload of the hub's `Ack`: it holds every report of `epoch` through

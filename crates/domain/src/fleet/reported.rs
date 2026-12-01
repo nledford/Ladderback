@@ -5,7 +5,7 @@
 //! its end hasn't reached the hub), or by its end alone when the machine's
 //! full outbox gave its start up (§16, decision 145).
 
-use super::outbox::{AgentReport, Happening};
+use super::outbox::{AgentReport, FailureWords, Happening, WarningCounts};
 use super::{EpochSeconds, WireName};
 use crate::OperationId;
 
@@ -23,9 +23,11 @@ pub enum ReportedOutcome {
     /// Its start, and no end yet.
     Running,
     Succeeded,
-    /// It failed with this error code, by its wire name.
+    /// It failed with this error code, by its wire name, in the machine's
+    /// own words for it (decision 187).
     Failed {
         code: WireName,
+        words: FailureWords,
     },
     Canceled,
 }
@@ -40,6 +42,8 @@ pub struct ReportedOperation {
     /// None while it runs.
     pub ended_at: Option<EpochSeconds>,
     pub outcome: ReportedOutcome,
+    /// Its warnings, as its end's report counted them; none while it runs.
+    pub warnings: WarningCounts,
 }
 
 /// The latest `limit` operations `reports` tell of, newest first: the
@@ -57,7 +61,10 @@ pub fn latest_operations(reports: &[AgentReport], limit: usize) -> Vec<ReportedO
         let outcome = match &report.happening {
             Happening::Started => None,
             Happening::Succeeded => Some(ReportedOutcome::Succeeded),
-            Happening::Failed { code } => Some(ReportedOutcome::Failed { code: code.clone() }),
+            Happening::Failed { code, words } => Some(ReportedOutcome::Failed {
+                code: code.clone(),
+                words: words.clone(),
+            }),
             Happening::Canceled => Some(ReportedOutcome::Canceled),
         };
         match (held, outcome) {
@@ -68,6 +75,7 @@ pub fn latest_operations(reports: &[AgentReport], limit: usize) -> Vec<ReportedO
                 if operation.ended_at.is_none() {
                     operation.ended_at = Some(report.at);
                     operation.outcome = outcome;
+                    operation.warnings = report.warnings.clone();
                     *changed = place;
                 }
             }
@@ -77,6 +85,11 @@ pub fn latest_operations(reports: &[AgentReport], limit: usize) -> Vec<ReportedO
                     op_id: report.op_id,
                     started_at: outcome.is_none().then_some(report.at),
                     ended_at: outcome.is_some().then_some(report.at),
+                    warnings: if outcome.is_some() {
+                        report.warnings.clone()
+                    } else {
+                        WarningCounts::none()
+                    },
                     outcome: outcome.unwrap_or(ReportedOutcome::Running),
                 },
             )),

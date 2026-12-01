@@ -144,6 +144,10 @@ fn each_machine_that_came_went_or_changed_is_one_change() {
             ended_at: None,
             outcome: MachineOutcomeDto::Running,
             code: None,
+            args: std::collections::BTreeMap::new(),
+            detail: None,
+            warnings: Vec::new(),
+            more_warnings: None,
         });
     }
     assert_eq!(changes_since(&held, &later), 1);
@@ -351,6 +355,10 @@ fn running(mut machine: HubMachineDto) -> HubMachineDto {
         ended_at: None,
         outcome: MachineOutcomeDto::Running,
         code: None,
+        args: std::collections::BTreeMap::new(),
+        detail: None,
+        warnings: Vec::new(),
+        more_warnings: None,
     }];
     machine
 }
@@ -436,6 +444,10 @@ fn a_machine_whose_newer_operation_ended_while_an_older_one_runs_reads_running()
         ended_at: Some(at(-1)),
         outcome: MachineOutcomeDto::Succeeded,
         code: None,
+        args: std::collections::BTreeMap::new(),
+        detail: None,
+        warnings: Vec::new(),
+        more_warnings: None,
     };
     for place in [0, 1] {
         let mut both = busy.clone();
@@ -672,6 +684,10 @@ fn a_backup_of_the_one_running_plan_names_it_and_any_other_run_says_its_step() {
         ended_at: None,
         outcome: MachineOutcomeDto::Running,
         code: None,
+        args: std::collections::BTreeMap::new(),
+        detail: None,
+        warnings: Vec::new(),
+        more_warnings: None,
     };
     let backing_up = |plans| {
         let mut machine = online(with_plans(machine("demo-desktop", AT), plans, 0));
@@ -1092,6 +1108,10 @@ fn the_hubs_own_machine_reads_as_a_paired_one_does() {
             ended_at: None,
             outcome: MachineOutcomeDto::Running,
             code: None,
+            args: std::collections::BTreeMap::new(),
+            detail: None,
+            warnings: Vec::new(),
+            more_warnings: None,
         })
     );
     assert_eq!(
@@ -1102,6 +1122,10 @@ fn the_hubs_own_machine_reads_as_a_paired_one_does() {
             ended_at: Some(at(-59)),
             outcome: MachineOutcomeDto::Failed,
             code: Some("daemon-unreachable".to_owned()),
+            args: std::collections::BTreeMap::new(),
+            detail: None,
+            warnings: Vec::new(),
+            more_warnings: None,
         })
     );
     assert_eq!(
@@ -1289,6 +1313,10 @@ fn the_hubs_own_canceled_operation_reads_canceled() {
             ended_at: Some(at(-9)),
             outcome: MachineOutcomeDto::Canceled,
             code: None,
+            args: std::collections::BTreeMap::new(),
+            detail: None,
+            warnings: Vec::new(),
+            more_warnings: None,
         }])
     );
 }

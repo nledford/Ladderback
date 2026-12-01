@@ -186,6 +186,38 @@ impl Side {
         }
     }
 
+    /// One operation, numbered as a backup is, whose events `events`
+    /// makes from its ID and when it started, recorded as the agent's
+    /// operations make them.
+    pub(super) async fn run(
+        &mut self,
+        agent: u128,
+        events: impl FnOnce(&str, &dyn Fn(i64) -> String) -> Vec<UiEvent>,
+    ) {
+        self.backups += 1;
+        let operation = Uuid::from_u128((agent << 64) | self.backups).to_string();
+        let started = 1_800_000_000 + 600 * i64::try_from(self.backups).unwrap();
+        let time = move |second: i64| {
+            Timestamp::from_second(started + second)
+                .unwrap()
+                .to_string()
+        };
+        for event in events(&operation, &time) {
+            self.record.record(&event).await.expect("recorded");
+            if let Some(report) = RecordReports::report_of(&event) {
+                self.recorded.push(report);
+            }
+        }
+    }
+
+    /// Puts `report` in the agent's outbox as a machine of another release
+    /// would have.
+    pub(super) async fn append(&mut self, report: AgentReport) {
+        let kept = self.outbox.append(&report).await.expect("appended");
+        assert!(matches!(kept, Appended::Kept(_)), "{kept:?}");
+        self.recorded.push(report);
+    }
+
     pub(super) async fn sync(&mut self, machine: &Machine) -> &Result<Synced, SyncFailure> {
         let outbox: Arc<dyn Outbox> = if self.silent {
             Arc::new(Silent(self.outbox.clone()))
