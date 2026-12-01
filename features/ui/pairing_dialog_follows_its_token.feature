@@ -6,9 +6,11 @@ Feature: The pairing dialog follows its token
   Reject named for it. Approve asks for the step-up in the same place, as
   every approval does; Reject asks again in place, starting on Keep waiting;
   Escape or Cancel goes back to the choice. The dialog's status line says
-  each outcome. A machine that paired with another token waits in the
-  Machines tab's table, and the dialog goes on showing its own token (§16,
-  decisions 121 and 193).
+  each outcome. Once another page approves, rejects or removes the machine,
+  the dialog keeps its fingerprint, says it no longer waits, and its
+  Approve and Reject no longer act. A machine that paired with another
+  token waits in the Machines tab's table, and the dialog goes on showing
+  its own token (§16, decisions 121 and 193).
 
   Scenario: A machine that pairs with the shown token takes its place, and is approved in the dialog by keyboard alone
     Given a hub with sign-in off
@@ -70,3 +72,12 @@ Feature: The pairing dialog follows its token
     And the dialog "Copy the pairing token" doesn't say "demo-desktop"
     And the textbox "The pairing token" holds the pairing token the dialog showed
     And focus is on the button "Copy the token"
+
+  Scenario: A machine another page removes keeps its fingerprint in the dialog, and Approve and Reject no longer act
+    Given a hub with sign-in off
+    When I make a pairing token on the Machines tab
+    And a machine named "demo-laptop" pairs with the token the dialog showed
+    And a person removes "demo-laptop" on another page of the hub
+    Then the dialog "Copy the pairing token" says "demo-laptop no longer waits for approval"
+    And the group "demo-laptop, paired with this token" holds the buttons "Approve demo-laptop" and "Reject demo-laptop", both unavailable
+    And the group "demo-laptop, paired with this token" shows the key fingerprint "demo-laptop" showed

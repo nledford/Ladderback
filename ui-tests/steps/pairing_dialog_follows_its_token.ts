@@ -70,3 +70,12 @@ Then(
 Then("the group {string} holds no button", async function (this: BrowserWorld, name: string) {
   await expect(group(this, name).getByRole("button")).toHaveCount(0);
 });
+
+Then(
+  "the group {string} holds the buttons {string} and {string}, both unavailable",
+  async function (this: BrowserWorld, name: string, first: string, second: string) {
+    for (const button of [first, second]) {
+      await expect(group(this, name).getByRole("button", { name: namePattern(button) })).toHaveAttribute("aria-disabled", "true");
+    }
+  },
+);
