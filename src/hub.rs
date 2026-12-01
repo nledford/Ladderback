@@ -12,8 +12,8 @@ use app::leases::MaintenanceLeases;
 use app::ownership::RepositoryOwners;
 use app::pairing::{
     AgentPairing, AgentPairingError, ConnectFailure, ConnectToHub, Connected, Followed, HubPairing,
-    HubPairingError, HubStart, NotAHostname, PairWithHub, Refusal, Unconnected, Unpaired,
-    hostname_or_own,
+    HubPairingError, HubStart, NotAHostname, PairFromPage, PairWithHub, PairingAs, Refusal,
+    Unconnected, Unpaired, hostname_or_own,
 };
 use app::ports::{
     AgentRegistry as _, EventBus, Identity as _, IdentityError, Signing as _, StoreError,
@@ -1019,6 +1019,41 @@ fn connecting(identity: Arc<FileIdentity>, data_dir: &Path) -> ConnectToHub {
     )
 }
 
+/// Pairing this machine from its own page (decision 193): through the same
+/// [`PairWithHub`] as `ladderback pair`, on the key files in `data_dir` and
+/// the lease cache in `store`, with the admin password as its step-up when
+/// `sign_in` is on. Each pairing tells `paired`, which the reports wait on.
+pub(crate) fn page_pairing(
+    data_dir: &Path,
+    store: Arc<SqliteStore>,
+    sign_in: &http_adapter::SignIn,
+    paired: Arc<tokio::sync::Notify>,
+) -> PairFromPage {
+    let pairing = AgentPairing::new(
+        Arc::new(FileIdentity::in_data_dir(data_dir)),
+        Arc::new(AwsLcSigning),
+        Arc::new(OsRandom),
+        store,
+        Arc::new(SystemClock),
+    );
+    let ids = data_dir.to_owned();
+    let page = PairFromPage::new(
+        PairWithHub::new(pairing, Arc::new(WebSocketHubConnector::new())),
+        PairingAs {
+            agent_id: Box::new(move || {
+                platform::agent_id::load_or_create(&ids).map_err(|error| error.to_string())
+            }),
+            hostname: Box::new(platform::hostname),
+            zone: machine_zone(),
+        },
+        Arc::new(move || paired.notify_one()),
+    );
+    match sign_in {
+        http_adapter::SignIn::On(access) => page.with_access(Arc::clone(access)),
+        http_adapter::SignIn::Off { .. } => page,
+    }
+}
+
 /// How often a daemon on a machine that hasn't paired looks for its pairing.
 const PAIRING_POLL: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -1041,6 +1076,9 @@ pub(crate) struct Maintained {
     /// The scheduler's pulse: the machine holds no connection to its hub
     /// while it is stale (§16, decision 196).
     pub(crate) pulse: Arc<app::pulse::Pulse>,
+    /// Told each time the machine's page pairs it, so the reports look for
+    /// the pairing at once rather than at their next [`PAIRING_POLL`].
+    pub(crate) paired: Arc<tokio::sync::Notify>,
 }
 
 /// This machine's reports to its hub (§7.2): once it paired, a recorder
@@ -1076,6 +1114,7 @@ pub(crate) async fn reporting(
         running,
         runs,
         pulse,
+        paired,
     } = maintained;
     let identity = Arc::new(FileIdentity::in_data_dir(&data_dir));
     let mut early = Some(early);
@@ -1086,7 +1125,10 @@ pub(crate) async fn reporting(
             break agent_id;
         }
         early = None;
-        tokio::time::sleep(PAIRING_POLL).await;
+        tokio::select! {
+            () = tokio::time::sleep(PAIRING_POLL) => {}
+            () = paired.notified() => {}
+        }
     };
     let Ok(hostname) = Hostname::parse(&platform::hostname()) else {
         log::warn!(
@@ -1505,6 +1547,7 @@ mod tests {
                 )),
                 running: Arc::default(),
                 runs: Arc::new(NoRuns),
+                paired: Arc::default(),
                 // A scheduler that passed: the sync isn't held for it.
                 pulse: {
                     let pulse = Arc::new(app::pulse::Pulse::new(Arc::new(SystemClock)));

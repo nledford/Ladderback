@@ -756,6 +756,24 @@ fn run_daemon(
     // the names it carries, which the page's address is matched against
     // once the listener's port is known (decision 195).
     let mut certificate: Option<(domain::fleet::Fingerprint, Vec<String>)> = None;
+    // Told when the machine's page pairs it, so its reports look for the
+    // pairing at once.
+    let paired = Arc::new(tokio::sync::Notify::new());
+    // A machine that isn't a hub pairs with one from its own page too
+    // (decision 193); a hub pairs with none.
+    if !hub && let Some(data_dir) = platform::dirs::data_dir() {
+        state.pairing = Arc::new(
+            app::pairing::PairingState::new(Arc::new(
+                platform::identity::FileIdentity::in_data_dir(&data_dir),
+            ))
+            .with_page(Arc::new(hub::page_pairing(
+                &data_dir,
+                Arc::clone(&operation_log.store),
+                &state.sign_in,
+                Arc::clone(&paired),
+            ))),
+        );
+    }
     if hub && let Some(data_dir) = platform::dirs::data_dir() {
         // It tells the page's browsers of its machines as they pair, are
         // approved and report (#569).
@@ -939,6 +957,7 @@ fn run_daemon(
                     running,
                     runs: hub_runs,
                     pulse,
+                    paired,
                 },
                 standing,
                 Some(plans),
