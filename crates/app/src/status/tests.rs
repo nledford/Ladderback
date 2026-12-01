@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use domain::execution::{
     FailureReason, Operation, OperationKind, OperationStatus, Target, Trigger, Warning, WarningKind,
 };
+use domain::fleet::PlanCadence;
 use domain::planning::{
     AgentConfig, AgentSettings, CronExpression, Hooks, Maintenance, Plan, RepositoryConfig,
     RepositorySettings, Schedule, ScheduledMaintenance, Source,
@@ -321,6 +322,16 @@ async fn a_scheduled_plan_that_never_succeeded_stays_overdue_through_a_long_hist
     let status = log.read(&daily_config()).await;
     assert_eq!(status.plans[0].last_success, None);
     assert!(status.plans[0].overdue);
+}
+
+/// A scheduled plan never backed up that the scheduler keeps no planned run
+/// for has nothing to count its grace from, so it reads as unscheduled for
+/// now: no instant, rather than one always ahead of the clock.
+#[tokio::test]
+async fn a_scheduled_plan_with_nothing_to_count_from_reads_as_unscheduled_for_now() {
+    let status = Log::default().read(&daily_config()).await;
+    assert_eq!(status.plans[0].cadence, PlanCadence::Unscheduled);
+    assert!(!status.plans[0].overdue);
 }
 
 /// Planned runs the store can't read cost only what they tell, as planned
