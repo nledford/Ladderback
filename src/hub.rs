@@ -11,19 +11,18 @@ use app::hub_tls::{HubTlsKey, TlsKeyRefusal};
 use app::leases::MaintenanceLeases;
 use app::ownership::RepositoryOwners;
 use app::pairing::{
-    AgentPairing, AgentPairingError, ChallengeRefused, ConnectFailure, ConnectToHub, Connected,
-    HubPairing, HubPairingError, HubStart, PairFailure, PairWithHub,
+    AgentPairing, AgentPairingError, ConnectFailure, ConnectToHub, Connected, HubPairing,
+    HubPairingError, HubStart, PairFailure, PairWithHub,
 };
 use app::ports::{
-    AgentRegistry as _, EventBus, Identity as _, IdentityError, LinkError, Signing as _,
-    StoreError, ThisMachine as _,
+    AgentRegistry as _, EventBus, Identity as _, IdentityError, Signing as _, StoreError,
+    ThisMachine as _,
 };
 use app::sync::{LiveProgress, ReadPlans, RecordReports, SyncWithHub};
 use domain::execution::data_folder::DATABASE_FILE;
 use domain::fleet::{
     AgentStatus, Approval, ApprovalRefused, Fingerprint, Hostname, HubAddress, HubRoute, HubScheme,
-    KeyFile, MachineZone, PairingToken, RouteRefused, RouteSession, TokenId, TokenTls,
-    WelcomeRefused, is_loopback,
+    KeyFile, MachineZone, PairingToken, RouteRefused, RouteSession, TokenId, TokenTls, is_loopback,
 };
 use domain::{SignedDuration, Timestamp};
 use futures::StreamExt as _;
@@ -897,8 +896,13 @@ async fn on_the_agent(
                 say(localizer, msg::CLI_KEY_FILE_EXPOSED, &args)?;
                 return Ok(ExitCode::FAILURE);
             }
-            let (code, args, detail) = failed(&failure, &address);
-            to_stderr(&refusal_line(localizer, code, &args, detail.as_deref()))?;
+            let refusal = failure.refusal(&address);
+            to_stderr(&refusal_line(
+                localizer,
+                refusal.code,
+                &refusal.args,
+                refusal.detail.as_deref(),
+            ))?;
             Ok(ExitCode::FAILURE)
         }
     }
@@ -1169,12 +1173,21 @@ fn say_unconnected(
         say(localizer, msg::CLI_KEY_FILE_EXPOSED, &args)?;
         return Ok(ExitCode::FAILURE);
     }
-    if let Some(message) = connect_message(failure) {
-        say(localizer, message, &[("address", text(address))])?;
+    if failure.hub_unproved() {
+        say(
+            localizer,
+            msg::CLI_HUB_STATUS_HUB_UNPROVED,
+            &[("address", text(address))],
+        )?;
         return Ok(ExitCode::FAILURE);
     }
-    let (code, args, detail) = connect_failed(failure, address);
-    to_stderr(&refusal_line(localizer, code, &args, detail.as_deref()))?;
+    let refusal = failure.refusal(address);
+    to_stderr(&refusal_line(
+        localizer,
+        refusal.code,
+        &refusal.args,
+        refusal.detail.as_deref(),
+    ))?;
     Ok(ExitCode::FAILURE)
 }
 
@@ -1373,157 +1386,6 @@ fn identity_refused(localizer: &Localizer, error: &IdentityError) -> io::Result<
     }
 }
 
-/// What `hub-status` says a failure with. Nothing names anything of the pin
-/// but its address.
-fn connect_failed(failure: &ConnectFailure, address: &str) -> Said {
-    match failure {
-        ConnectFailure::Route(route) => failed(&PairFailure::Route(*route), address),
-        ConnectFailure::Link(LinkError::Closed {
-            reason: Some(reason),
-        }) if wire_code(reason) == Some(ErrorCode::BindingUnavailable) => {
-            (ErrorCode::BindingUnavailable, vec![], None)
-        }
-        ConnectFailure::Link(LinkError::Closed { .. } | LinkError::Unreadable)
-        | ConnectFailure::OutOfTurn
-        | ConnectFailure::Unsigned
-        | ConnectFailure::Welcome(WelcomeRefused::Expiry | WelcomeRefused::Protocols) => {
-            (ErrorCode::HubLinkLost, vec![], None)
-        }
-        ConnectFailure::Link(link) => failed(&PairFailure::Link(link.clone()), address),
-        ConnectFailure::Challenge(ChallengeRefused::HubKeyMismatch) => {
-            (ErrorCode::HubKeyMismatch, vec![], None)
-        }
-        ConnectFailure::Challenge(ChallengeRefused::HubProofInvalid) => {
-            (ErrorCode::HubProofInvalid, vec![], None)
-        }
-        ConnectFailure::Challenge(ChallengeRefused::BindingUnavailable) => {
-            (ErrorCode::BindingUnavailable, vec![], None)
-        }
-        ConnectFailure::Challenge(ChallengeRefused::NoCommonHandshake)
-        | ConnectFailure::Welcome(WelcomeRefused::NoCommonProtocol) => {
-            (ErrorCode::ProtocolOutOfDate, vec![], None)
-        }
-        ConnectFailure::Welcome(WelcomeRefused::GenerationLower) => {
-            (ErrorCode::GenerationLower, vec![], None)
-        }
-        // A hub refuses a proof only as `proof-refused`, a second computer
-        // under the ID as `identity-conflict`, and a removed machine as
-        // `machine-removed`; any other code, pairing's among them, would
-        // show advice for something else.
-        ConnectFailure::Refused(refusal) => match api::sync::refusal_code(refusal.code.as_str()) {
-            code @ (ErrorCode::ProofRefused
-            | ErrorCode::IdentityConflict
-            | ErrorCode::MachineRemoved) => (code, vec![], None),
-            _ => (
-                ErrorCode::HubLinkLost,
-                vec![],
-                Some(refusal.code.as_str().to_owned()),
-            ),
-        },
-        ConnectFailure::NotPaired
-        | ConnectFailure::PinFull
-        | ConnectFailure::Identity(_)
-        | ConnectFailure::Signing(_)
-        | ConnectFailure::Random(_) => (ErrorCode::Unknown, vec![], Some(format!("{failure:?}"))),
-    }
-}
-
-/// The message `hub-status` says `failure` with in place of its code's, when
-/// the code's advice is pairing's and can't be followed: a hub that didn't
-/// prove the key this machine pinned is no reason to pair again.
-fn connect_message(failure: &ConnectFailure) -> Option<MessageId> {
-    match failure {
-        ConnectFailure::Challenge(
-            ChallengeRefused::HubKeyMismatch | ChallengeRefused::HubProofInvalid,
-        ) => Some(msg::CLI_HUB_STATUS_HUB_UNPROVED),
-        _ => None,
-    }
-}
-
-/// An error code, its arguments, and the detail the system gave.
-type Said = (ErrorCode, Vec<(&'static str, MsgArg)>, Option<String>);
-
-/// What `pair` says a failure with. Nothing names anything of the token but
-/// its address (I4).
-fn failed(failure: &PairFailure, address: &str) -> Said {
-    let at = || vec![("address", text(address))];
-    let lost = || (ErrorCode::HubConnectionLost, vec![], None);
-    match failure {
-        PairFailure::Route(RouteRefused::PlainOffLoopback) => {
-            (ErrorCode::PlainAddress, vec![], None)
-        }
-        PairFailure::Route(RouteRefused::Malformed) => (ErrorCode::HubUnreachable, at(), None),
-        PairFailure::Link(LinkError::Unreachable { detail }) => {
-            (ErrorCode::HubUnreachable, at(), Some(detail.clone()))
-        }
-        PairFailure::Link(LinkError::PinMismatch) => (ErrorCode::HubPinMismatch, at(), None),
-        PairFailure::Link(LinkError::Untrusted { detail }) => {
-            (ErrorCode::HubUntrusted, at(), Some(detail.clone()))
-        }
-        PairFailure::Link(LinkError::TlsRefused { detail }) => {
-            (ErrorCode::HubTlsRefused, at(), Some(detail.clone()))
-        }
-        PairFailure::Link(LinkError::Closed {
-            reason: Some(reason),
-        }) => {
-            // Before its proof, a peer names only what it can't serve: any
-            // other reason would show advice nothing backs.
-            wire_code(reason)
-                .filter(|code| *code == ErrorCode::BindingUnavailable)
-                .map_or_else(lost, |code| (code, vec![], None))
-        }
-        PairFailure::Link(LinkError::Closed { reason: None } | LinkError::Unreadable)
-        | PairFailure::OutOfTurn
-        | PairFailure::Pairing(AgentPairingError::Unsigned) => lost(),
-        PairFailure::Pairing(AgentPairingError::HubKeyMismatch) => {
-            (ErrorCode::HubKeyMismatch, vec![], None)
-        }
-        PairFailure::Pairing(AgentPairingError::HubProofInvalid) => {
-            (ErrorCode::HubProofInvalid, vec![], None)
-        }
-        PairFailure::Pairing(AgentPairingError::BindingUnavailable) => {
-            (ErrorCode::BindingUnavailable, vec![], None)
-        }
-        PairFailure::Pairing(AgentPairingError::Refused(refusal)) => {
-            let code = api::sync::refusal_code(refusal.code.as_str());
-            let args = refusal.holder.as_ref().map_or_else(Vec::new, |holder| {
-                vec![
-                    ("hostname", text(holder.hostname.as_str())),
-                    ("last_seen", text(when(holder.last_seen.seconds()))),
-                ]
-            });
-            (code, args, None)
-        }
-        PairFailure::Pairing(AgentPairingError::PinnedToAnotherHub { pinned, token }) => (
-            ErrorCode::PinnedToAnotherHub,
-            vec![
-                ("pinned", text(Fingerprint::of_key(pinned))),
-                ("token", text(Fingerprint::of_key(token))),
-            ],
-            None,
-        ),
-        PairFailure::Pairing(other) => (ErrorCode::Unknown, vec![], Some(format!("{other:?}"))),
-    }
-}
-
-/// The error code a hub's wire name names, if this build knows it.
-fn wire_code(name: &str) -> Option<ErrorCode> {
-    serde_json::from_value(serde_json::Value::String(name.to_owned()))
-        .ok()
-        .filter(|code| *code != ErrorCode::Unknown)
-}
-
-/// A moment as `pair` shows it: the date and minute in UTC.
-fn when(seconds: u64) -> String {
-    i64::try_from(seconds)
-        .ok()
-        .and_then(|seconds| Timestamp::from_second(seconds).ok())
-        .map_or_else(
-            || seconds.to_string(),
-            |moment| moment.strftime("%Y-%m-%d %H:%M UTC").to_string(),
-        )
-}
-
 /// A time as the person at this terminal reads it: the instant, which the
 /// catalog writes in `zone`, and that zone's offset from UTC at the
 /// instant. A zone with no IANA name is read as UTC, with UTC's offset, so
@@ -1675,11 +1537,6 @@ mod tests {
         assert!(kept.is_ok(), "the start wasn't kept in the outbox");
     }
 
-    #[test]
-    fn a_moment_shows_as_its_date_and_minute_in_utc() {
-        assert_eq!(when(1_795_000_000), "2026-11-18 11:06 UTC");
-    }
-
     /// A line of the three that carry a time, rendered in English with the
     /// narrow no-break space before `AM` folded to a plain one.
     fn said_in_english(id: MessageId, args: &[(&str, MsgArg)]) -> String {
@@ -1756,120 +1613,23 @@ mod tests {
         );
     }
 
-    /// Each way `hub-status` can fail is said with the code that names it;
-    /// a link that broke for no reason the agent can act on is lost.
+    /// A hub's signed refusal other than one a proof may get is a lost link
+    /// whose text still names the hub's code, so the person can report it.
     #[test]
-    fn each_connect_failure_is_said_with_its_code() {
-        let code = |failure: ConnectFailure| connect_failed(&failure, "https://hub.example").0;
-        let closed = |reason: Option<&str>| {
-            ConnectFailure::Link(LinkError::Closed {
-                reason: reason.map(str::to_owned),
-            })
-        };
-        let refused = |name: &str| {
-            ConnectFailure::Refused(domain::fleet::Refused {
+    fn a_refusal_a_proof_cannot_get_is_said_with_the_hubs_code() {
+        for name in ["hostname-taken", "generation-lower", "token-used"] {
+            let failure = ConnectFailure::Refused(domain::fleet::Refused {
                 code: domain::fleet::WireName::parse(name).unwrap(),
                 holder: None,
                 signature: domain::fleet::Signature::from_bytes([0; 64]).unwrap(),
-            })
-        };
-        let lost = [
-            ConnectFailure::Unsigned,
-            ConnectFailure::OutOfTurn,
-            closed(None),
-            closed(Some("token-used")),
-            ConnectFailure::Link(LinkError::Unreadable),
-            ConnectFailure::Welcome(WelcomeRefused::Expiry),
-            ConnectFailure::Welcome(WelcomeRefused::Protocols),
-        ];
-        for failure in lost {
-            let said = format!("{failure:?}");
-            assert_eq!(code(failure), ErrorCode::HubLinkLost, "{said}");
-        }
-        let cases = [
-            (
-                closed(Some("binding-unavailable")),
-                ErrorCode::BindingUnavailable,
-            ),
-            (
-                ConnectFailure::Challenge(ChallengeRefused::BindingUnavailable),
-                ErrorCode::BindingUnavailable,
-            ),
-            (
-                ConnectFailure::Challenge(ChallengeRefused::NoCommonHandshake),
-                ErrorCode::ProtocolOutOfDate,
-            ),
-            (
-                ConnectFailure::Welcome(WelcomeRefused::NoCommonProtocol),
-                ErrorCode::ProtocolOutOfDate,
-            ),
-            (
-                ConnectFailure::Welcome(WelcomeRefused::GenerationLower),
-                ErrorCode::GenerationLower,
-            ),
-            (
-                ConnectFailure::Link(LinkError::PinMismatch),
-                ErrorCode::HubPinMismatch,
-            ),
-            (
-                ConnectFailure::Route(RouteRefused::PlainOffLoopback),
-                ErrorCode::PlainAddress,
-            ),
-            (refused("proof-refused"), ErrorCode::ProofRefused),
-            (refused("identity-conflict"), ErrorCode::IdentityConflict),
-            (refused("machine-removed"), ErrorCode::MachineRemoved),
-            (refused("generation-lower"), ErrorCode::HubLinkLost),
-            (refused("hostname-taken"), ErrorCode::HubLinkLost),
-            (refused("token-used"), ErrorCode::HubLinkLost),
-        ];
-        for (failure, expected) in cases {
-            let said = format!("{failure:?}");
-            assert_eq!(code(failure), expected, "{said}");
-        }
-        let (code, args, _) = connect_failed(
-            &ConnectFailure::Link(LinkError::Unreachable {
-                detail: "refused".to_owned(),
-            }),
-            "https://hub.example",
-        );
-        assert_eq!(code, ErrorCode::HubUnreachable);
-        assert_eq!(
-            args,
-            vec![("address", MsgArg::Text("https://hub.example".to_owned()))]
-        );
-        // A hub's signed refusal other than `proof-refused` is a lost link
-        // whose text still names the hub's code, so the person can report it.
-        for name in ["hostname-taken", "generation-lower", "token-used"] {
-            let (code, args, detail) = connect_failed(&refused(name), "https://hub.example");
-            let text = l10n::Localizer::new(&[]).error(code, &args, detail.as_deref());
-            assert!(text.text().contains(name), "{name}: {text}");
-        }
-    }
-
-    /// A hub that didn't prove the key this machine pinned gets hub-status's
-    /// own message, never pairing's advice to pair again, which `pair` can't
-    /// follow while the machine holds that pin; every other failure is said
-    /// by its code.
-    #[test]
-    fn a_hub_that_proves_another_key_is_no_reason_to_pair_again() {
-        for refused in [
-            ChallengeRefused::HubKeyMismatch,
-            ChallengeRefused::HubProofInvalid,
-        ] {
-            assert_eq!(
-                connect_message(&ConnectFailure::Challenge(refused)),
-                Some(msg::CLI_HUB_STATUS_HUB_UNPROVED),
-                "{refused:?}"
+            });
+            let refusal = failure.refusal("https://hub.example");
+            let text = l10n::Localizer::new(&[]).error(
+                refusal.code,
+                &refusal.args,
+                refusal.detail.as_deref(),
             );
-        }
-        for other in [
-            ConnectFailure::Challenge(ChallengeRefused::BindingUnavailable),
-            ConnectFailure::Challenge(ChallengeRefused::NoCommonHandshake),
-            ConnectFailure::Link(LinkError::PinMismatch),
-            ConnectFailure::Unsigned,
-        ] {
-            let said = format!("{other:?}");
-            assert_eq!(connect_message(&other), None, "{said}");
+            assert!(text.text().contains(name), "{name}: {text}");
         }
     }
 
@@ -1889,8 +1649,8 @@ mod tests {
         assert!(pairs_again(&refused("proof-refused")));
         for other in [
             refused("hub-unavailable"),
-            ConnectFailure::Challenge(ChallengeRefused::HubKeyMismatch),
-            ConnectFailure::Link(LinkError::PinMismatch),
+            ConnectFailure::Challenge(app::pairing::ChallengeRefused::HubKeyMismatch),
+            ConnectFailure::Link(app::ports::LinkError::PinMismatch),
             ConnectFailure::Unsigned,
         ] {
             let said = format!("{other:?}");
@@ -1981,21 +1741,6 @@ mod tests {
         assert_eq!(args, vec![("detail", MsgArg::Text("a row".to_owned()))]);
     }
 
-    #[test]
-    fn a_peer_closing_before_its_proof_names_only_what_it_cannot_serve() {
-        let closed = |reason: &str| {
-            PairFailure::Link(LinkError::Closed {
-                reason: Some(reason.to_owned()),
-            })
-        };
-        let (code, _, _) = failed(&closed("binding-unavailable"), "https://hub.example");
-        assert_eq!(code, ErrorCode::BindingUnavailable);
-        for reason in ["token-used", "hub-key-mismatch", "nonsense"] {
-            let (code, _, _) = failed(&closed(reason), "https://hub.example");
-            assert_eq!(code, ErrorCode::HubConnectionLost, "{reason}");
-        }
-    }
-
     /// A machine pinned to another hub is told so in words of their own,
     /// naming both hubs' key fingerprints and the command that leaves the
     /// hub it pins, never in the error's debug text (#1637; decision 169).
@@ -2006,11 +1751,11 @@ mod tests {
             pinned: key(7),
             token: key(9),
         });
-        let (code, args, detail) = failed(&failure, "https://hub.example");
-        assert_ne!(code, ErrorCode::Unknown);
-        assert_eq!(detail, None);
+        let refusal = failure.refusal("https://hub.example");
+        assert_ne!(refusal.code, ErrorCode::Unknown);
+        assert_eq!(refusal.detail, None);
         let localizer = Localizer::new(&["en-US".parse().expect("a locale")]);
-        let said = refusal_line(&localizer, code, &args, None);
+        let said = refusal_line(&localizer, refusal.code, &refusal.args, None);
         for expected in [
             Fingerprint::of_key(&key(7)).to_string(),
             Fingerprint::of_key(&key(9)).to_string(),

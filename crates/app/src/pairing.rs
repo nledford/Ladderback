@@ -8,6 +8,7 @@ mod channel;
 mod client;
 mod connection;
 mod hub;
+mod machine;
 mod session;
 mod state;
 mod wire;
@@ -25,6 +26,7 @@ pub use hub::{
     RecoveryAsk, RemovalAsk, TokenAsk, TokenAskRefused, UnusedTokens, WatchMachines, progress_dto,
     proven_floors, signed_grants, time_of,
 };
+pub use machine::Refusal;
 pub use session::{
     BINDING_UNAVAILABLE, HubSession, HubStep, OUTBOX_DIVERGED, PROTOCOL_ERROR, SEQUENCE_ERROR,
 };
