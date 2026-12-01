@@ -1,8 +1,10 @@
-//! Steps for `features/fleet/pairing_dialog.feature` and
-//! `features/fleet/approving_on_the_hubs_page.feature`: a pairing token
-//! asked for, and a waiting agent approved, on the hub's web page, with the
-//! step-up (§16, decision 120, "Who may make a token, approve or re-key";
-//! decision 121, "The hub's dialog", "Waiting for approval").
+//! Steps for `features/fleet/pairing_dialog.feature`,
+//! `features/fleet/approving_on_the_hubs_page.feature` and
+//! `features/fleet/same_sitting_approval.feature`: a pairing token asked
+//! for, and a waiting agent approved, on the hub's web page, with the
+//! step-up or in the sitting that made the token (§16, decision 120, "Who
+//! may make a token, approve or re-key"; decision 121, "The hub's dialog",
+//! "Waiting for approval"; decision 193, answer 1).
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
@@ -17,6 +19,7 @@ use app::ports::{AgentRegistry, Clock, Signing};
 use cucumber::{given, then, when};
 use domain::SignedDuration;
 use domain::access::step_up::StepUpConfirmation;
+use domain::access::{Password, Token};
 use domain::fleet::{
     AgentStatus, ApprovalRefused, Fingerprint, HubAddress, PublicKey, SigningSeed, TokenId,
     TokenTls,
@@ -30,6 +33,32 @@ const ADDRESS: &str = "https://hub.example:9443";
 
 /// The fingerprint of the certificate the hub's built-in TLS serves.
 const CERTIFICATE: Fingerprint = Fingerprint::from_digest([0x3c; 32]);
+
+/// The hub's sign-in, when it is on, and the sessions the person signed in
+/// with, oldest first: the first is the one that made the token.
+#[derive(Default)]
+pub(super) struct Sittings {
+    access: Option<Arc<Access>>,
+    sessions: Vec<Token>,
+}
+
+impl Sittings {
+    /// A new session of the person's, signed in from `from`.
+    async fn sign_in(&mut self, from: IpAddr) {
+        let access = self.access.as_ref().expect("a hub with sign-in on");
+        let password = Password::parse(PASSWORD.to_owned()).expect("a password");
+        let signed_in = access
+            .sign_in(from, &password, false, false)
+            .await
+            .expect("a session");
+        self.sessions.push(signed_in.token);
+    }
+
+    /// The session that made the token.
+    fn first(&self) -> Option<Token> {
+        self.sessions.first().cloned()
+    }
+}
 
 impl PairingWorld {
     /// Asks the hub for a token as its page does, from beyond loopback or
@@ -53,6 +82,7 @@ impl PairingWorld {
             },
             beyond_loopback,
             confirmation: StepUpConfirmation::parse(confirmation.to_owned()).ok(),
+            session: self.sittings.first(),
         };
         let asked = self.hub().pairing.make_token_asked(ask).await;
         if let Ok(made) = &asked {
@@ -89,6 +119,19 @@ impl PairingWorld {
         key: Option<PublicKey>,
         confirmation: &str,
     ) {
+        self.ask_to_approve_in(hostname, beyond_loopback, key, confirmation, None)
+            .await;
+    }
+
+    /// Asks as [`Self::ask_to_approve`] does, from loopback, in `session`.
+    async fn ask_to_approve_in(
+        &mut self,
+        hostname: &str,
+        beyond_loopback: bool,
+        key: Option<PublicKey>,
+        confirmation: &str,
+        session: Option<Token>,
+    ) {
         let record = self.agent_named(hostname).await;
         let ask = ApprovalAsk {
             agent_id: record.agent_id,
@@ -96,6 +139,7 @@ impl PairingWorld {
             peer: peer(beyond_loopback),
             beyond_loopback,
             confirmation: StepUpConfirmation::parse(confirmation.to_owned()).ok(),
+            session,
         };
         self.approved = Some(self.hub().pairing.approve_asked(ask).await);
     }
@@ -126,14 +170,15 @@ fn peer(beyond_loopback: bool) -> IpAddr {
 #[given("a hub with sign-in on")]
 async fn sign_in_on(agent: &mut Agent) {
     let clock = Arc::new(domain_clock());
-    let access = Access::new(
+    let access = Arc::new(Access::new(
         Arc::new(InMemoryAdminPassword::with(PASSWORD)),
         Arc::new(SeededRandom::new(3)),
         clock,
         Arc::new(InMemoryApiTokenStore::new()),
         Arc::new(InMemorySessionStore::new()),
-    );
-    agent.pairing.hub = Some(Hub::with_access(1, Some(Arc::new(access))).await);
+    ));
+    agent.pairing.sittings.access = Some(Arc::clone(&access));
+    agent.pairing.hub = Some(Hub::with_access(1, Some(access)).await);
 }
 
 fn domain_clock() -> app::fakes::FakeClock {
@@ -505,4 +550,107 @@ fn heard_second_with_another(agent: &mut Agent) {
     let heard = world.heard_waiting_with(&second);
     assert_eq!(heard, world.token_id());
     assert_ne!(heard, made);
+}
+
+/// Another key than any agent's.
+fn another_key() -> PublicKey {
+    FakeSigning
+        .public_key(&SigningSeed::from_bytes([0x5a; 32]))
+        .expect("a key")
+}
+
+#[given("the person signed in and made a pairing token with the admin password")]
+async fn made_in_a_session(agent: &mut Agent) {
+    let world = &mut agent.pairing;
+    world.sittings.sign_in(peer(false)).await;
+    world.ask_for_token(false, PASSWORD).await;
+    assert!(matches!(world.asked, Some(Ok(_))), "{:?}", world.asked);
+}
+
+#[given("the person signed in again elsewhere")]
+async fn signed_in_again(agent: &mut Agent) {
+    agent
+        .pairing
+        .sittings
+        .sign_in(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 9)))
+        .await;
+}
+
+#[given("the person signed out of that session")]
+async fn signed_out(agent: &mut Agent) {
+    let sittings = &agent.pairing.sittings;
+    let access = sittings.access.as_ref().expect("a hub with sign-in on");
+    let session = sittings.first().expect("a session");
+    access.sign_out(&session).await.expect("signed out");
+}
+
+#[given(regex = r#"^an agent paired with (that|another) token under the hostname "([^"]+)"$"#)]
+async fn paired_with(agent: &mut Agent, which: String, hostname: String) {
+    let world = &mut agent.pairing;
+    let machine = if which == "that" {
+        Machine::new(1, &hostname)
+    } else {
+        // A token made at the hub's terminal, which no session made.
+        world.new_token().await;
+        Machine::new(2, &hostname)
+    };
+    world.pair_and_keep(&machine).await;
+    assert!(matches!(world.outcome, Some(Ok(_))), "{:?}", world.outcome);
+    world.first = Some(machine);
+}
+
+#[given("the token's life has passed")]
+async fn token_lapsed(agent: &mut Agent) {
+    agent
+        .pairing
+        .hub()
+        .clock
+        .advance(SignedDuration::from_mins(15));
+}
+
+#[when(
+    regex = r#"^the person approves "([^"]+)" in (that|the new) session( with another key,)? without a step-up$"#
+)]
+async fn approves_in_a_session(agent: &mut Agent, hostname: String, which: String, key: String) {
+    let world = &mut agent.pairing;
+    let session = if which == "that" {
+        world.sittings.first()
+    } else {
+        world.sittings.sessions.last().cloned()
+    };
+    let key = (!key.is_empty()).then(another_key);
+    world
+        .ask_to_approve_in(&hostname, false, key, "", session)
+        .await;
+}
+
+#[given(expr = "the person approved {string} in that session without a step-up")]
+async fn approved_in_a_session(agent: &mut Agent, hostname: String) {
+    let world = &mut agent.pairing;
+    let session = world.sittings.first();
+    world
+        .ask_to_approve_in(&hostname, false, None, "", session)
+        .await;
+    assert!(
+        matches!(world.approval(), Ok(Ok(_))),
+        "{:?}",
+        world.approved
+    );
+}
+
+#[when(expr = "the person approves {string} in that session, confirming with the admin password")]
+async fn approves_with_password_in_a_session(agent: &mut Agent, hostname: String) {
+    let world = &mut agent.pairing;
+    let session = world.sittings.first();
+    world
+        .ask_to_approve_in(&hostname, false, None, PASSWORD, session)
+        .await;
+}
+
+#[when(expr = "the person approves {string} on this machine without a step-up")]
+async fn approves_without_step_up(agent: &mut Agent, hostname: String) {
+    agent
+        .pairing
+        .ask_to_approve(&hostname, false, None, "")
+        .await;
 }

@@ -24,6 +24,7 @@ mod presence;
 mod registry;
 mod reported;
 mod route;
+mod same_sitting;
 mod signed;
 mod token;
 mod version;
@@ -94,6 +95,7 @@ pub use reported::{
     OPERATIONS_SHOWN, REPORTS_READ, ReportedOperation, ReportedOutcome, latest_operations,
 };
 pub use route::{HubRoute, RouteRefused, RouteSession, is_loopback};
+pub use same_sitting::SameSittings;
 pub use signed::{
     Binding, EpochSeconds, Handshakes, InvalidWireName, LABEL_PREFIX, MAX_WIRE_NAME_BYTES, Nonce,
     PayloadDigest, SignedBytes, SignedMessage, WireName,

@@ -160,6 +160,7 @@ async fn make_token(State(state): State<AppState>, request: Request) -> Response
         Err(refused) => return *refused,
     };
     let beyond = beyond_loopback(request.headers(), peer);
+    let session = session_of(&request);
     // The body limit has already read the body, bounded by the API's limit
     // (`body_limit`), so this only takes the bytes it holds.
     let Ok(body) = axum::body::to_bytes(request.into_body(), usize::MAX).await else {
@@ -202,6 +203,7 @@ async fn make_token(State(state): State<AppState>, request: Request) -> Response
         // Checked after the sign-in rule: beyond loopback with sign-in off,
         // no confirmation helps.
         confirmation: StepUpConfirmation::parse(confirmation).ok(),
+        session,
     };
     match pairing.make_token_asked(ask).await {
         Ok(made) => (StatusCode::CREATED, axum::Json(token_dto(&made))).into_response(),
@@ -229,6 +231,14 @@ pub(crate) fn peer_of(request: &Request) -> Result<IpAddr, Box<Response>> {
             )))
         }
     }
+}
+
+/// The session that asked, with sign-in on: none with it off.
+fn session_of(request: &Request) -> Option<domain::access::Token> {
+    request
+        .extensions()
+        .get::<crate::sign_in::SessionOf>()
+        .map(|session| session.token.clone())
 }
 
 /// The answer to an ask the hub refused before doing it.
@@ -421,6 +431,7 @@ async fn approve(
         Err(refused) => return *refused,
     };
     let beyond = beyond_loopback(request.headers(), peer);
+    let session = session_of(&request);
     // No agent ID was ever made from a path that isn't one.
     let Ok(agent_id) = Uuid::parse_str(&id).map(AgentId::from_uuid) else {
         return crate::refused(StatusCode::NOT_FOUND, ErrorCode::MachineUnknown);
@@ -441,6 +452,7 @@ async fn approve(
         peer,
         beyond_loopback: beyond,
         confirmation: StepUpConfirmation::parse(confirmation).ok(),
+        session,
     };
     match pairing.approve_asked(ask).await {
         Ok(Ok(record)) => {

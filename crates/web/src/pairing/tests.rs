@@ -557,3 +557,45 @@ fn a_lapse_is_waited_for_no_longer_than_the_longest_token_lives() {
         Some(Duration::from_secs(24 * 60 * 60))
     );
 }
+
+#[test]
+fn approve_asks_the_hub_at_once_only_where_the_token_was_made_with_the_password() {
+    assert!(approves_at_once(&StepUp::Password));
+    let fingerprint = StepUp::Fingerprint {
+        label: "Hub key fingerprint".to_owned(),
+        hint: "From the hub's screen.".to_owned(),
+        fingerprint: "0000-1111-2222-3333-4444".to_owned(),
+    };
+    assert!(!approves_at_once(&fingerprint));
+    let short = StepUp::ShortId {
+        label: "Short ID".to_owned(),
+        hint: "From the list.".to_owned(),
+        short: "3f9a8b21".to_owned(),
+    };
+    assert!(!approves_at_once(&short));
+}
+
+#[test]
+fn an_approval_asked_at_once_and_refused_as_a_step_up_asks_for_it_without_an_error() {
+    assert_eq!(
+        approval_refusal(true, ErrorCode::StepUpFailed),
+        ApprovalRefusal::AskStepUp
+    );
+    assert_eq!(
+        approval_refusal(false, ErrorCode::StepUpFailed),
+        ApprovalRefusal::StepUpWrong
+    );
+    for at_once in [true, false] {
+        for code in [
+            ErrorCode::MachineUnknown,
+            ErrorCode::MachineApprovedAlready,
+            ErrorCode::PairingNeedsSignIn,
+        ] {
+            assert_eq!(
+                approval_refusal(at_once, code),
+                ApprovalRefusal::Said,
+                "{code:?}"
+            );
+        }
+    }
+}
