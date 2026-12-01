@@ -83,6 +83,11 @@ pub struct PairFromPage {
     machine: PairingAs,
     access: Option<Arc<Access>>,
     paired: Arc<dyn Fn() + Send + Sync>,
+    /// Held by the pairing on its way, so a second waits for it and then
+    /// finds the hub it pinned before anything is sent: two at once would
+    /// both pass the pin check, and the second hub would get the token and
+    /// hold a machine that pins another.
+    one_at_a_time: futures::lock::Mutex<()>,
 }
 
 impl PairFromPage {
@@ -94,6 +99,7 @@ impl PairFromPage {
             machine,
             access: None,
             paired,
+            one_at_a_time: futures::lock::Mutex::new(()),
         }
     }
 
@@ -119,7 +125,8 @@ impl PairFromPage {
 
     /// Pairs this machine with the hub `ask`'s token names, once its
     /// step-up holds, and tells the reports to the hub. Nothing is read of
-    /// the machine before the step-up holds.
+    /// the machine before the step-up holds, and one pairing goes at a
+    /// time.
     pub async fn pair(&self, ask: PageAsk) -> Result<PairedHub, PageRefused> {
         if needs_sign_in(self.access.is_some(), ask.beyond_loopback) {
             return Err(PageRefused::NeedsSignIn);
@@ -142,6 +149,7 @@ impl PairFromPage {
             StepUpRefused::Wait { seconds } => PageRefused::StepUpWait { seconds },
             StepUpRefused::Unavailable(text) => PageRefused::StepUpUnavailable(text),
         })?;
+        let _one = self.one_at_a_time.lock().await;
         let agent_id = (self.machine.agent_id)().map_err(PageRefused::NoMachineId)?;
         let hostname = hostname_or_own(None, || (self.machine.hostname)())
             .map_err(PageRefused::NotAHostname)?;
