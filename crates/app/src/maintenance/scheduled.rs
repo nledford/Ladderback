@@ -1,7 +1,9 @@
 //! A run a repository's own schedule started (decision 184, points 5 and
 //! 6): assessed and queued as a person's run is, but one held by backups
 //! to its repository, or by another maintenance run of it, waits rather
-//! than ends. It waits before it takes its place in the maintenance queue,
+//! than ends; a prune waits for a scheduled check of its repository that
+//! waits or is queued too, so the check runs first (#1907). It waits
+//! before it takes its place in the maintenance queue,
 //! so it holds no place under `maintenance-concurrency` and nothing is
 //! stored while it waits: operations stay what ran. It looks again every
 //! [`WAIT_LOOK_EVERY`](domain::execution::skipped::WAIT_LOOK_EVERY) without
@@ -11,7 +13,7 @@
 //! comes first it is skipped, and the skip recorded.
 
 use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedRun, next_look, skipped_at};
-use domain::planning::{Maintenance, MaintenanceSchedules, RepositoryConfig};
+use domain::planning::{Maintenance, MaintenanceSchedules, RepositoryConfig, ScheduledMaintenance};
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -220,7 +222,7 @@ impl RunMaintenance {
             .await?;
         let repository = assessment.job.access().and_then(|access| access.id.clone());
         loop {
-            let mut reason = match self.holding(alias, waits, repository.as_ref()).await {
+            let mut reason = match self.holding(due, waits, repository.as_ref()).await {
                 Some(reason) => reason,
                 None => {
                     let queued = self.queue(assessment).await?;
@@ -256,7 +258,7 @@ impl RunMaintenance {
                     });
                 }
                 // A skip names what held the run at its last look.
-                match self.holding(alias, waits, repository.as_ref()).await {
+                match self.holding(due, waits, repository.as_ref()).await {
                     Some(holding) => reason = holding,
                     None => break,
                 }
@@ -285,20 +287,23 @@ impl RunMaintenance {
         ScheduledStart::Unscheduled
     }
 
-    /// What holds `alias`'s scheduled run now, if anything: backups to
+    /// What holds `due`'s scheduled run now, if anything: backups to
     /// `repository` when the run `waits` for them, or another maintenance
-    /// run of it. A read of what the machine already knows; it opens
-    /// nothing.
+    /// run of its repository, for a prune a scheduled check of it that
+    /// waits or is queued included, so the check runs first (#1907). A
+    /// read of what the machine already knows; it opens nothing.
     async fn holding(
         &self,
-        alias: &RepositoryAlias,
+        due: &DueMaintenance,
         waits: bool,
         repository: Option<&RepositoryId>,
     ) -> Option<SkipReason> {
         if waits && self.held_by_backups(repository).await {
             return Some(SkipReason::HeldByBackups);
         }
-        self.queue.is_going(alias).then_some(SkipReason::RunGoing)
+        let check_ahead =
+            || due.kind == ScheduledMaintenance::Prune && self.waits.checks(&due.repository);
+        (self.queue.is_going(&due.repository) || check_ahead()).then_some(SkipReason::RunGoing)
     }
 
     /// Whether backups to `repository` hold a prune of it: the hub holds
@@ -435,6 +440,15 @@ impl ScheduledWaits {
     /// it ended.
     fn end(&self, op: OperationId) {
         self.runs().remove(&op);
+    }
+
+    /// Whether a scheduled check of `repository` waits, or is queued
+    /// waiting for its turn: a scheduled prune of it waits for that check
+    /// (#1907).
+    fn checks(&self, repository: &RepositoryAlias) -> bool {
+        self.runs().values().any(|(due, _)| {
+            due.kind == ScheduledMaintenance::Check && due.repository == *repository
+        })
     }
 
     /// Records each run still waiting as skipped at `now`, cut off by the
