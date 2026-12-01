@@ -80,6 +80,15 @@ impl contract::schedule_store::ScheduleHarness for InMemorySchedules {
     async fn reopened(&self) -> Arc<dyn ScheduleStore> {
         self.0.lock().unwrap().clone().expect("a store was opened")
     }
+
+    async fn operations(&self) -> Arc<dyn app::ports::OperationStore> {
+        self.0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .expect("a store was opened")
+            .operations()
+    }
 }
 
 #[tokio::test]
@@ -105,6 +114,11 @@ async fn in_memory_schedule_store_keeps_each_repositorys_planned_maintenance() {
 #[tokio::test]
 async fn in_memory_schedule_store_keeps_the_newest_skipped_runs() {
     contract::schedule_store::run_skipped(&InMemorySchedules::default()).await;
+}
+
+#[tokio::test]
+async fn in_memory_schedule_store_meets_the_schedule_store_contract_for_queued_runs() {
+    contract::schedule_store::run_skip_queued(&InMemorySchedules::default()).await;
 }
 
 /// The scripted feed, told each answer as the real one's server is.

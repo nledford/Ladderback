@@ -46,6 +46,11 @@ impl InMemoryScheduleStore {
         }
     }
 
+    /// The operation log in the same database.
+    pub fn operations(&self) -> std::sync::Arc<InMemoryOperationStore> {
+        todo!("the fake keeps an operation log of its own")
+    }
+
     /// From now on, refuses to keep a skipped run.
     pub fn refuse_skips(&self) {
         self.refusing_skips
