@@ -225,6 +225,33 @@ fn a_wall_clock_set_back_doesnt_delay_the_alert() {
     assert_eq!(alerts.due(&approved, stepped(14, 14)), DueAlerts::default());
     assert_eq!(
         alerts.due(&approved, stepped(15, 15)).offline,
-        [(machine(1), at(60))]
+        [(machine(1), at(0))]
+    );
+}
+
+#[test]
+fn after_a_wall_clock_set_back_the_alert_names_no_future_time() {
+    let mut alerts = OfflineAlerts::default();
+    // The hub's clock runs 45 minutes fast; it is set back 5 minutes in.
+    alerts.went_offline(machine(1), stepped(60, 0));
+    let approved = [(machine(1), false)];
+    assert_eq!(alerts.due(&approved, stepped(20, 5)), DueAlerts::default());
+    assert_eq!(
+        alerts.due(&approved, stepped(30, 15)).offline,
+        [(machine(1), at(15))]
+    );
+}
+
+#[test]
+fn an_unsent_alert_after_a_wall_clock_set_back_is_due_again() {
+    let mut alerts = OfflineAlerts::default();
+    alerts.went_offline(machine(1), stepped(60, 0));
+    let approved = [(machine(1), false)];
+    let due = alerts.due(&approved, stepped(15, 15));
+    let (machine_offline, named) = due.offline[0];
+    alerts.untold(machine_offline, named);
+    assert_eq!(
+        alerts.due(&approved, stepped(16, 16)).offline,
+        [(machine(1), at(0))]
     );
 }
