@@ -444,16 +444,35 @@ impl ScheduledWaits {
     /// off as the queue stored its row, before it knew it was queued. One
     /// known to have been queued that no longer is, as a person canceled
     /// it or it started, is left as it is; one never queued is recorded as
-    /// skipped alone.
+    /// skipped alone. A run `config` no longer schedules here, as its look
+    /// or its turn would have found, is recorded as nothing: its queued
+    /// row, if it has one, leaves the history with no skip. While `config`
+    /// can't be read, every run is taken as still scheduled.
     pub async fn cut_off(
         &self,
         now: Timestamp,
         skips: &dyn ScheduleStore,
-        _config: &dyn ConfigStore,
+        config: &dyn ConfigStore,
     ) -> Vec<(SkippedRun, Option<StoreError>)> {
         let runs = std::mem::take(&mut *self.runs());
+        let config = config.load().await.ok();
         let mut cut_off = Vec::with_capacity(runs.len());
         for (op, (due, queued)) in &runs {
+            if config
+                .as_ref()
+                .is_some_and(|config| scheduled_here(config, due).is_none())
+            {
+                if let Err(error) = skips.skip_queued(*op, None).await {
+                    log::warn!(
+                        "stopping: the scheduled {} of repository {} is no longer scheduled here, \
+                         but its queued operation couldn't be taken out of the history: {error}",
+                        due.kind.as_str(),
+                        due.repository.as_str()
+                    );
+                }
+                log_unscheduled(due);
+                continue;
+            }
             let skipped = skipped_run(due, now, SkipReason::Restart);
             match skips.skip_queued(*op, Some(&skipped)).await {
                 Ok(true) => {
