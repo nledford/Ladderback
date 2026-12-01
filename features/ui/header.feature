@@ -758,10 +758,33 @@ Feature: The header bar
     Then the navigation's first link comes to read "Machines (1 needs attention)"
     And the link "Machines (1 needs attention)" is the current page, drawn bold
 
-  # The count follows the hub live on any page: a planned run falling due
-  # on an offline machine makes it need attention while the reader is on
-  # Operations, with no reload.
-  Scenario: On a hub the count on the link Machines follows the machines live, and shows nothing while none needs attention
+  # Away from the dashboard and a machine's page, the count is read as a
+  # page opens and holds while the reader is on it, so nothing in the header
+  # changes under them and its height holds (2.2.2; decision 200): a planned
+  # run falling due on an offline machine shows once another page opens.
+  Scenario: On a hub the count on the link Machines holds while the reader is on Operations, and the next page opened reads it again
+    Given the page's clock can be moved on
+    And a viewport of 1280 by 720 pixels
+    And a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan   | last run | last run minutes ago | next run in minutes |
+      | photos | failed   | 120                  |                     |
+    And a machine named "demo-desktop" is approved on the hub
+    And "demo-desktop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run  | last run minutes ago | next run in minutes |
+      | documents | succeeded | 60                   | 1                   |
+    When I open the address "/operations"
+    Then the navigation shows 6 links
+    And the navigation's first link comes to read "Machines (1 needs attention)"
+    When the page's clock moves on 480 seconds
+    Then the navigation's first link still reads "Machines (1 needs attention)"
+    When I press Tab until focus is on the link "Plans"
+    And I press Enter
+    Then the navigation's first link comes to read "Machines (2 need attention)"
+
+  # On the dashboard the count follows the machines live, as the cards do.
+  Scenario: On the dashboard the count on the link Machines follows the machines live, and shows nothing while none needs attention
     Given the page's clock can be moved on
     And a viewport of 1280 by 720 pixels
     And a hub with sign-in off
@@ -769,14 +792,16 @@ Feature: The header bar
     And "demo-desktop" reported these plans to the hub, and 0 more it left out:
       | plan      | last run  | last run minutes ago | next run in minutes |
       | documents | succeeded | 60                   | 1                   |
-    When I open the address "/operations"
-    Then the navigation shows 6 links
+    When I open the web UI
+    Then the page shows the machine "demo-desktop"
+    And the navigation shows 6 links
     And the navigation's first link comes to read "Machines"
     When the page's clock moves on 480 seconds
     Then the navigation's first link comes to read "Machines (1 needs attention)"
 
   # Pause live updates on the dashboard holds what the page shows, the
-  # header's count with it (A3): it changes once the reader resumes.
+  # header's count with it (A3): it changes once the reader resumes. The
+  # cards are read before the pause, so it holds what was read.
   Scenario: A pause on the dashboard holds the count on the link Machines until it resumes
     Given the page's clock can be moved on
     And a viewport of 1280 by 720 pixels
@@ -786,7 +811,8 @@ Feature: The header bar
       | plan      | last run  | last run minutes ago | next run in minutes |
       | documents | succeeded | 60                   | 1                   |
     When I open the web UI
-    Then the navigation's first link comes to read "Machines"
+    Then the page shows the machine "demo-desktop"
+    And the navigation's first link comes to read "Machines"
     When I skip to the content
     And I press Tab until focus is on the button "Pause live updates"
     And I press Enter
@@ -794,6 +820,30 @@ Feature: The header bar
     Then the navigation's first link still reads "Machines"
     When I press Enter
     Then the navigation's first link comes to read "Machines (1 needs attention)"
+
+  # A pause ends with the page that took it (decision 65): a machine's page
+  # opened from a paused dashboard is live, and so is the count.
+  Scenario: A pause on the dashboard ends with the page, so a machine's page opened from it is live, the count on the link Machines with it
+    Given the page's clock can be moved on
+    And a viewport of 1280 by 720 pixels
+    And a hub with sign-in off
+    And a machine named "demo-desktop" is approved on the hub
+    And "demo-desktop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run  | last run minutes ago | next run in minutes |
+      | documents | succeeded | 60                   | 1                   |
+    When I open the web UI
+    Then the page shows the machine "demo-desktop"
+    When I skip to the content
+    And I press Tab until focus is on the button "Pause live updates"
+    And I press Enter
+    Then the button "Pause live updates" is pressed
+    When the page's clock moves on 480 seconds
+    Then the navigation's first link still reads "Machines"
+    When I press Tab until focus is on the link "demo-desktop"
+    And I press Enter
+    Then the page's address is the page of the machine "demo-desktop"
+    And the button "Pause live updates" is not pressed
+    And the navigation's first link comes to read "Machines (1 needs attention)"
 
   # With a count the hub's line is longer than the frame holds in Linux's
   # fonts, so the navigation moves whole onto a line of its own under the

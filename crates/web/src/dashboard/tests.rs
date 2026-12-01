@@ -1656,3 +1656,216 @@ fn a_machines_page_is_not_found_only_once_the_hubs_own_was_read() {
     assert!(!not_found(State::Loading, false, false));
     assert!(!not_found(State::Unreachable, false, false));
 }
+
+/// An offline machine whose planned run is a minute away at `AT`: it needs
+/// attention once the run is more than five minutes past.
+fn falls_due(hostname: &str) -> HubMachineDto {
+    with_plans(
+        machine(hostname, AT),
+        vec![plan("documents", Some(("succeeded", -60)), Some(1))],
+        0,
+    )
+}
+
+/// A machine whose last run failed: it needs attention at any time.
+fn failing(hostname: &str) -> HubMachineDto {
+    with_plans(
+        machine(hostname, AT),
+        vec![plan("photos", Some(("failed", -120)), None)],
+        0,
+    )
+}
+
+/// A fleet that has read `machines`, and the hub's own machine as none, at
+/// `AT`.
+fn read_fleet(machines: Vec<HubMachineDto>) -> Fleet {
+    let fleet = Fleet::new();
+    fleet.machines.set(machines);
+    fleet.state.set(State::Ready);
+    fleet.own.set(Own::Read(None));
+    fleet.now.set(AT_MS);
+    fleet
+}
+
+/// The count is the machines that need attention at the time given, by the
+/// cards' own rule.
+#[test]
+fn the_count_is_the_machines_that_need_attention_at_the_time() {
+    assert_eq!(attention_count(&[], AT_MS), 0);
+    let machines = [
+        failing("demo-a"),
+        falls_due("demo-b"),
+        machine("demo-c", AT),
+        failing("demo-d"),
+    ];
+    assert_eq!(attention_count(&machines, AT_MS), 2);
+    assert_eq!(attention_count(&machines, AT_MS + 8 * MINUTE_MS), 3);
+}
+
+/// The link is "Machines" alone while no machine needs attention, and says
+/// how many do in words, by its plural, while some do.
+#[test]
+fn the_machines_link_says_how_many_need_attention_only_while_some_do() {
+    assert_eq!(
+        machines_link(0),
+        Words {
+            id: msg::UI_NAV_MACHINES,
+            args: Vec::new(),
+        }
+    );
+    for (attention, said) in [(1, 1), (2, 2)] {
+        assert_eq!(
+            machines_link(attention),
+            Words {
+                id: msg::UI_NAV_MACHINES_ATTENTION,
+                args: vec![("attention", MsgArg::Count(said))],
+            }
+        );
+    }
+}
+
+/// A pause holds the count with the cards, the time they are read at with
+/// them; the resume counts the latest.
+#[test]
+fn a_paused_fleets_count_holds_until_it_resumes() {
+    let fleet = read_fleet(vec![falls_due("demo-desktop")]);
+    let attention = fleet.attention();
+    assert_eq!(attention.get_untracked(), 0);
+    fleet.now.set(AT_MS + 8 * MINUTE_MS);
+    assert_eq!(attention.get_untracked(), 1, "live, it follows the time");
+    fleet.pause();
+    fleet.now.set(AT_MS + 9 * MINUTE_MS);
+    fleet
+        .machines
+        .update(|machines| machines.push(failing("demo-laptop")));
+    assert_eq!(attention.get_untracked(), 1, "paused, it holds");
+    fleet.resume();
+    assert_eq!(attention.get_untracked(), 2);
+}
+
+/// A pause ends with the page that took it: the fleet shows the latest
+/// again, saying nothing.
+#[test]
+fn a_released_pause_shows_the_latest_again() {
+    let fleet = read_fleet(vec![machine("demo-a", AT)]);
+    fleet.pause();
+    fleet
+        .machines
+        .update(|machines| machines.push(machine("demo-b", AT)));
+    fleet.release();
+    assert!(!fleet.paused());
+    assert_eq!(fleet.shown().get_untracked().len(), 2);
+    fleet.release();
+    assert!(!fleet.paused(), "a fleet not paused stays so");
+}
+
+/// Once following stops, the fleet forgets what it read: the next session
+/// shows "Loading…" until its own read lands, never the last one's cards.
+#[test]
+fn a_reset_fleet_waits_for_its_first_read_as_a_new_one_does() {
+    let fleet = read_fleet(vec![failing("demo-a")]);
+    fleet
+        .own
+        .set(Own::Read(Some(Box::new(machine("demo-hub", AT)))));
+    fleet.pause();
+    fleet.reset();
+    assert!(fleet.machines.get_untracked().is_empty());
+    assert_eq!(fleet.state.get_untracked(), State::Loading);
+    assert_eq!(fleet.own.get_untracked(), Own::Waiting);
+    assert_eq!(fleet.now.get_untracked(), 0);
+    assert!(!fleet.paused());
+    assert_eq!(fleet.shown_state().get_untracked(), State::Loading);
+    assert!(fleet.shown().get_untracked().is_empty());
+}
+
+/// The header's count follows the fleet live where the Machines link is
+/// current: the dashboard and each machine's page, below `/machines`.
+#[test]
+fn the_count_is_live_on_the_dashboard_and_each_machines_page_alone() {
+    for live in ["/", "/machines", "/machines/agent-demo-laptop"] {
+        assert!(counts_live(live), "{live}");
+    }
+    for fixed in [
+        "/operations",
+        "/plans",
+        "/machinesx",
+        "/settings/machines",
+        "",
+    ] {
+        assert!(!counts_live(fixed), "{fixed}");
+    }
+}
+
+/// On the dashboard and a machine's page the header's count follows the
+/// fleet live, and their pause holds it as it holds the cards.
+#[test]
+fn the_headers_count_follows_the_fleet_live_on_the_dashboard_held_by_its_pause() {
+    let fleet = read_fleet(vec![falls_due("demo-desktop")]);
+    let page = RwSignal::new("/".to_owned());
+    let count = fleet.header_attention(page.into());
+    assert_eq!(count.get_untracked(), 0);
+    fleet.now.set(AT_MS + 8 * MINUTE_MS);
+    assert_eq!(count.get_untracked(), 1);
+    fleet.pause();
+    fleet
+        .machines
+        .update(|machines| machines.push(failing("demo-laptop")));
+    assert_eq!(count.get_untracked(), 1, "paused, it holds");
+    fleet.resume();
+    assert_eq!(count.get_untracked(), 2);
+    page.set("/machines/agent-demo-desktop".to_owned());
+    fleet
+        .machines
+        .update(|machines| machines.push(failing("demo-nas")));
+    assert_eq!(count.get_untracked(), 3, "a machine's page is live too");
+}
+
+/// On any other page the header's count is read as the page opens and holds
+/// while the reader is there, whatever the fleet reads meanwhile; the next
+/// page opened reads it again (decision 200).
+#[test]
+fn elsewhere_the_headers_count_is_read_as_the_page_opens_and_holds_until_another_opens() {
+    let fleet = read_fleet(vec![falls_due("demo-desktop")]);
+    let page = RwSignal::new("/operations".to_owned());
+    let count = fleet.header_attention(page.into());
+    assert_eq!(count.get_untracked(), 0);
+    fleet.now.set(AT_MS + 8 * MINUTE_MS);
+    assert_eq!(count.get_untracked(), 0, "a run falling due");
+    fleet
+        .machines
+        .update(|machines| machines.push(failing("demo-laptop")));
+    fleet
+        .own
+        .set(Own::Read(Some(Box::new(failing("demo-hub")))));
+    fleet.state.set(State::Unreachable);
+    assert_eq!(count.get_untracked(), 0, "reads landing");
+    page.set("/plans".to_owned());
+    assert_eq!(count.get_untracked(), 3);
+    page.set("/operations".to_owned());
+    fleet
+        .machines
+        .update(|machines| machines.push(failing("demo-nas")));
+    assert_eq!(count.get_untracked(), 3, "another page opened, it holds");
+}
+
+/// A page opened before the fleet's first read has landed counts once it
+/// lands, the hub's own machine with it, then holds.
+#[test]
+fn a_page_opened_before_the_first_read_counts_once_it_lands() {
+    let fleet = Fleet::new();
+    fleet.now.set(AT_MS);
+    let page = RwSignal::new("/operations".to_owned());
+    let count = fleet.header_attention(page.into());
+    fleet.machines.set(vec![failing("demo-laptop")]);
+    assert_eq!(count.get_untracked(), 0, "the machines still loading");
+    fleet.state.set(State::Ready);
+    assert_eq!(count.get_untracked(), 0, "the hub's own still waited for");
+    fleet
+        .own
+        .set(Own::Read(Some(Box::new(failing("demo-hub")))));
+    assert_eq!(count.get_untracked(), 2);
+    fleet
+        .machines
+        .update(|machines| machines.push(failing("demo-nas")));
+    assert_eq!(count.get_untracked(), 2);
+}

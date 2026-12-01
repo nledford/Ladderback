@@ -758,3 +758,28 @@ Then("the hub's own table of latest operations lists one, {string}", async funct
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(1)).toContainText(outcome);
 });
+
+/** Lets the hub answer the dashboard's readings it holds back, per
+ *  scenario: set by the step that holds them. */
+const answerReadings = new WeakMap<BrowserWorld, () => void>();
+
+// From now on the hub holds back every reading of its machines (`GET
+// /api/v1/hub/dashboard`) until a later step lets them through, so a step
+// between sees what the page shows while it waits, however long its checks
+// take; each reading after that reaches the hub at once.
+When("the hub holds back its answers to the dashboard's readings of the hub's machines", async function (this: BrowserWorld) {
+  const { promise: through, resolve } = Promise.withResolvers<void>();
+  answerReadings.set(this, resolve);
+  await this.page.context().route("**/api/v1/hub/dashboard", async (route) => {
+    if (route.request().method() === "GET") {
+      await through;
+    }
+    await route.fallback();
+  });
+});
+
+When("the hub gives the answers it held back to the dashboard's readings of the hub's machines", function (this: BrowserWorld) {
+  const answer = answerReadings.get(this);
+  assert.ok(answer, "no step held back the dashboard's readings of the hub's machines");
+  answer();
+});

@@ -155,6 +155,14 @@ impl Fleet {
         let _ = self.held.try_set(None);
     }
 
+    /// Forgets all the fleet has read, as a fleet new: once following it
+    /// stops (signing out, or the daemon no longer a hub), what it read
+    /// was another session's, and the next shows "Loading…" until its own
+    /// read lands.
+    pub(crate) fn reset(self) {
+        todo!()
+    }
+
     /// How many machines the page shows need attention, at the time the
     /// cards are read at: held while paused, as the cards are (#1894).
     pub(crate) fn attention(self) -> Signal<usize> {
@@ -164,6 +172,15 @@ impl Fleet {
             let now = now.get();
             shown.with(|machines| attention_count(machines, now))
         })
+    }
+
+    /// How many machines the header's Machines link says need attention on
+    /// the page at `path` (decision 200): on the dashboard and a machine's
+    /// page, live, held by their pause as the cards are; on any other page,
+    /// as the fleet read them when the page opened, or once its first read
+    /// landed, unchanged until another page opens.
+    pub(crate) fn header_attention(self, path: Signal<String>) -> Signal<usize> {
+        todo!()
     }
 
     /// Whether a read has answered, as the page shows it: the page waits
@@ -723,6 +740,13 @@ pub(crate) fn machines_link(attention: usize) -> Words {
             args: vec![("attention", count(attention))],
         }
     }
+}
+
+/// Whether the header's count follows the fleet live on the page at `path`
+/// (decision 200): the dashboard's and each machine's, whose own pause
+/// holds it, where the Machines link is current.
+pub(crate) fn counts_live(path: &str) -> bool {
+    todo!()
 }
 
 /// Why a card needs attention, in words, its times as `shown` writes them.
