@@ -7,7 +7,7 @@ use api::{MachineOutcomeDto, UiEvent};
 use async_trait::async_trait;
 use domain::fleet::{
     AgentReport, EpochSeconds, Fingerprint, Happening, Hostname, HubAddress, OPERATIONS_SHOWN,
-    OutboxEpoch, Pairing, ReportSeq, ReportedOperation, ReportedOutcome, TokenTls,
+    OutboxEpoch, Pairing, ReportSeq, ReportedOperation, ReportedOutcome, TokenId, TokenTls,
 };
 use domain::{AgentId, OperationId, Timestamp, Uuid};
 
@@ -19,7 +19,7 @@ use crate::pairing::{
     AgentPairing, ConnectToHub, HubPairing, PairWithHub, RemovalAsk, TokenAskRefused,
 };
 use crate::ports::{
-    AgentRegistry as _, EventBus, EventSubscription, OutboxEntry, ReportInbox as _,
+    AgentRegistry as _, EventBus, EventSubscription, OutboxEntry, ReportInbox as _, Signing as _,
 };
 
 /// The events the hub told, in order.
@@ -100,6 +100,12 @@ fn now() -> String {
 
 /// Machine `n`'s key files, paired with `hub`.
 async fn paired(hub: &Hub, n: u128) -> Arc<InMemoryIdentity> {
+    paired_on_a_token(hub, n).await.0
+}
+
+/// Machine `n`'s key files, paired with `hub`, and the token ID of the
+/// token it paired with.
+async fn paired_on_a_token(hub: &Hub, n: u128) -> (Arc<InMemoryIdentity>, TokenId) {
     let keys = hub.pairing.keys().await.unwrap();
     let address = HubAddress::parse("https://hub.example:9443").unwrap();
     let tls = TokenTls::Pinned(Fingerprint::from_digest([7; 32]));
@@ -108,6 +114,7 @@ async fn paired(hub: &Hub, n: u128) -> Arc<InMemoryIdentity> {
         .make_token(&keys, address, tls, None)
         .await
         .unwrap();
+    let id = TokenId::of_pairing_key(&FakeSigning.public_key(token.pairing_seed()).unwrap());
     let identity = Arc::new(InMemoryIdentity::default());
     let pairing = AgentPairing::new(
         identity.clone(),
@@ -125,7 +132,7 @@ async fn paired(hub: &Hub, n: u128) -> Arc<InMemoryIdentity> {
     .pair(token, agent_id(n), hostname(n), None)
     .await
     .unwrap();
-    identity
+    (identity, id)
 }
 
 async fn approve(hub: &Hub, n: u128) {
@@ -333,16 +340,19 @@ async fn a_machine_that_states_no_outbox_has_a_report_unlike_the_one_taken_ackno
 }
 
 /// A machine that pairs is told to the browsers as waiting, once: the same
-/// pairing again tells nothing new. Its approval is told as well.
+/// pairing again tells nothing new. The token it paired with is told with
+/// it, so that token's dialog follows it (decision 193). Its approval is
+/// told as well.
 #[tokio::test]
 async fn a_machine_that_pairs_and_is_approved_is_told() {
     let hub = hub();
-    paired(&hub, 1).await;
+    let (_, token) = paired_on_a_token(&hub, 1).await;
     assert_eq!(
         hub.told.taken(),
         [UiEvent::MachinePending {
             machine: agent_id(1).as_uuid().to_string(),
             hostname: "laptop-1".to_owned(),
+            token: token.to_string(),
             at: now(),
         }]
     );
@@ -362,14 +372,20 @@ async fn a_machine_that_pairs_and_is_approved_is_told() {
 #[tokio::test]
 async fn only_a_pairing_that_makes_a_machine_wait_is_told() {
     let hub = hub();
-    paired(&hub, 1).await;
+    let (_, token) = paired_on_a_token(&hub, 1).await;
     let at = Timestamp::from_second(NOW).unwrap();
     let pending = hub.registry.agent(agent_id(1)).await.unwrap().unwrap();
-    assert!(super::fleet::waiting(&Pairing::Again(pending.clone()), at).is_some());
-    assert_eq!(super::fleet::waiting(&Pairing::Repeated(pending), at), None);
+    assert!(super::fleet::waiting(&Pairing::Again(pending.clone()), token, at).is_some());
+    assert_eq!(
+        super::fleet::waiting(&Pairing::Repeated(pending), token, at),
+        None
+    );
     approve(&hub, 1).await;
     let approved = hub.registry.agent(agent_id(1)).await.unwrap().unwrap();
-    assert_eq!(super::fleet::waiting(&Pairing::Again(approved), at), None);
+    assert_eq!(
+        super::fleet::waiting(&Pairing::Again(approved), token, at),
+        None
+    );
 }
 
 /// Each report the hub takes is told, with how the operation stands; one

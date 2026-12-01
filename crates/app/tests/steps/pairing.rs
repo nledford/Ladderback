@@ -317,6 +317,10 @@ pub struct PairingWorld {
     other_hub: Option<Hub>,
     /// How the first agent's last leaving of its hub ended.
     left: Option<Result<(), AgentPairingError>>,
+    /// The machines the hub's browsers heard start waiting, by machine ID,
+    /// each with the token ID it paired with, as the steps read them
+    /// (`fleet/pairing_dialog.feature`).
+    heard_waiting: Vec<(String, String)>,
 }
 
 impl std::fmt::Debug for PairingWorld {

@@ -5,7 +5,9 @@ Feature: Making a pairing token on the hub's page
   until it lapses, and the page lists the unused tokens, each with Revoke.
   Listing changes nothing and revoking only takes authority away: neither
   needs a step-up, and like removing a machine, revoking needs sign-in to
-  be on beyond loopback (§16, decisions 120, 121, 154 and 193).
+  be on beyond loopback. A machine that starts waiting is told to the page
+  with the token it paired with, so a token's dialog shows only its own
+  machine (§16, decisions 120, 121, 154 and 193).
 
   Scenario: A token can't be made without a recent confirmation
     Given a hub with sign-in on
@@ -68,3 +70,11 @@ Feature: Making a pairing token on the hub's page
     And the hub's registry takes 2 seconds to keep a token
     When the person asks for a new pairing token on this machine and types the hub key's fingerprint
     Then the token is shown with 898 seconds of its life left
+
+  Scenario: The hub tells its page which token each machine that starts waiting paired with, so a token's dialog follows only its own
+    Given a hub with sign-in off
+    And the person has made a pairing token on this machine
+    When an agent pairs with the token
+    And a second agent pairs with a token of its own
+    Then the hub's browsers heard the agent start waiting, paired with the token the page made
+    And the hub's browsers heard the second agent start waiting, paired with another token

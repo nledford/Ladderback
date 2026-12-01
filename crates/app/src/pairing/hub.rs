@@ -606,7 +606,8 @@ impl HubPairing {
         match self.registry.pair(&request, self.clock.now()).await? {
             Ok(pairing) => {
                 log::info!("{}", logged::paired(&request, &pairing));
-                if let Some(event) = fleet::waiting(&pairing, self.clock.now()) {
+                let token = TokenId::of_pairing_key(&request.pairing_key);
+                if let Some(event) = fleet::waiting(&pairing, token, self.clock.now()) {
                     self.tell(event).await;
                 }
                 let paired = SignedMessage::Paired {

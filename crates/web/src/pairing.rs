@@ -303,10 +303,54 @@ pub(crate) fn next_lapse(tokens: &[UnusedPairingTokenDto]) -> Option<Duration> {
     ))
 }
 
-/// Whether the hub's `event` may have used a token the list shows: a
-/// machine that pairs starts waiting for approval.
-pub(crate) fn uses_a_token(event: &UiEvent) -> bool {
-    matches!(event, UiEvent::MachinePending { .. })
+/// A machine that paired with a token and waits for approval, as the hub
+/// tells it: the token's ID, the machine's ID and hostname, and when it
+/// paired (RFC 3339).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Paired {
+    pub(crate) token: String,
+    pub(crate) machine: String,
+    pub(crate) hostname: String,
+    pub(crate) at: String,
+}
+
+/// The machine the hub's `event` says paired with a token and waits, which
+/// may have used a token the list shows: none for any other event.
+pub(crate) fn paired(event: &UiEvent) -> Option<Paired> {
+    match event {
+        UiEvent::MachinePending {
+            machine,
+            hostname,
+            token,
+            at,
+        } => Some(Paired {
+            token: token.clone(),
+            machine: machine.clone(),
+            hostname: hostname.clone(),
+            at: at.clone(),
+        }),
+        _ => None,
+    }
+}
+
+/// What the dialog says once the machine that `paired` used its token: its
+/// hostname and when it paired, in the viewer's `zone`.
+pub(crate) fn used(localizer: &Localizer, zone: Option<&api::IanaZone>, paired: &Paired) -> String {
+    text_with(
+        localizer,
+        msg::UI_PAIRING_USED,
+        &[
+            ("hostname", MsgArg::Text(paired.hostname.clone())),
+            ("when", MsgArg::Text(instant(localizer, &paired.at, zone))),
+        ],
+    )
+}
+
+/// Whether the dialog, `open` and showing the token `shown`, follows the
+/// machine that `paired` says paired: only one that paired with that very
+/// token, while the dialog follows none yet (`following`).
+pub(crate) fn follows(open: bool, shown: Option<&str>, following: bool, paired: &Paired) -> bool {
+    !following && shows(open, shown, &paired.token)
 }
 
 /// Whether `held` and `other`, IDs the page holds, name the same token:

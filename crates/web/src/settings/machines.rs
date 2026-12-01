@@ -60,7 +60,7 @@ use crate::machines_list::{
     Heard, Listed, WaysBack, heard, newly_refused, second_computer, shown_ms, ways_back,
 };
 use crate::pairing::unused::UnusedTokens;
-use crate::pairing::uses_a_token;
+use crate::pairing::{Paired, paired};
 use crate::pause;
 use crate::repositories::Sentence;
 use crate::routes::{refused_sentence, text_with};
@@ -145,7 +145,7 @@ impl LeaveWords {
 }
 
 /// What `id` says of a machine named `hostname`.
-fn of_machine(localizer: &Localizer, id: l10n::MessageId, hostname: &str) -> String {
+pub(super) fn of_machine(localizer: &Localizer, id: l10n::MessageId, hostname: &str) -> String {
     text_with(
         localizer,
         id,
@@ -156,7 +156,7 @@ fn of_machine(localizer: &Localizer, id: l10n::MessageId, hostname: &str) -> Str
 /// Lands one read's answer in `listed`, or its lack of one: an answer
 /// replaces the rows, and no answer keeps them, or says the hub didn't
 /// answer while none has. Whether the tab still waits for its first answer.
-fn land(listed: Listed, read: Option<HubAgentsDto>) -> bool {
+pub(super) fn land(listed: Listed, read: Option<HubAgentsDto>) -> bool {
     if let Some(read) = read {
         let _ = listed.agents.try_set(read.machines);
         let _ = listed.state.try_set(State::Ready);
@@ -213,8 +213,14 @@ fn say_refused(localizer: &Localizer, hostnames: Vec<String>) {
 /// A machine that starts waiting is said politely unless the tables are
 /// paused, whose resume counts it instead. The stream's opening and a
 /// machine that may have used a token ask the unused `tokens` to be read
-/// again too, so the tab holds one stream.
-fn follow(localizer: &Arc<Localizer>, listed: Listed, tokens: UnusedTokens) {
+/// again too, and such a machine goes to `on_paired`, for the pairing
+/// dialog to follow, so the tab holds one stream.
+fn follow(
+    localizer: &Arc<Localizer>,
+    listed: Listed,
+    tokens: UnusedTokens,
+    on_paired: Callback<Paired>,
+) {
     let rereads = StoredValue::new(Rereads::default());
     let (visit, departure) = Visit::begin();
     on_cleanup(move || drop(departure));
@@ -230,8 +236,9 @@ fn follow(localizer: &Arc<Localizer>, listed: Listed, tokens: UnusedTokens) {
             tokens.ask();
         },
         move |event| {
-            if uses_a_token(&event) {
+            if let Some(paired) = paired(&event) {
                 tokens.ask();
+                on_paired.run(paired);
             }
             match heard(&event) {
                 Heard::Nothing => {}
@@ -250,19 +257,22 @@ fn follow(localizer: &Arc<Localizer>, listed: Listed, tokens: UnusedTokens) {
 }
 
 /// The Machines tab's tables, and "Pause live updates", which holds the
-/// unused `tokens` still with them (A3).
+/// unused `tokens` still with them (A3). The tab reads the machines into
+/// `listed`, which the pairing dialog shares, and hands it each machine
+/// that pairs (`on_paired`).
 #[component]
 pub(crate) fn Machines(
     localizer: Arc<Localizer>,
     step_up: StepUp,
     tokens: UnusedTokens,
+    listed: Listed,
+    on_paired: Callback<Paired>,
 ) -> impl IntoView {
     let t = {
         let localizer = Arc::clone(&localizer);
         move |id| text(&localizer, id)
     };
-    let listed = Listed::new();
-    follow(&localizer, listed, tokens);
+    follow(&localizer, listed, tokens, on_paired);
     let (pause_label, paused_said) = (
         text(&localizer, msg::UI_LIVE_PAUSE),
         text(&localizer, msg::UI_LIVE_PAUSED),

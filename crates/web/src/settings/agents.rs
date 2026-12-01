@@ -4,12 +4,15 @@
 //! dialog that shows the token once. On the hub's own https page the form
 //! names the address and certificate it guessed, with Change; elsewhere it
 //! asks for the address at once. The token's text is held in one signal
-//! only while its dialog shows it: a cancel, a lapse or leaving the dialog
-//! clears it from the page (I4). Leaving the dialog, by Close or Escape,
-//! keeps the token until it lapses (decision 193): the unused tokens'
-//! list below the form shows it, with Revoke. With sign-in off it warns
-//! that a hub behind a reverse proxy must turn sign-in on (decision 120).
-//! It is DOM glue: `pairing.rs` decides for it.
+//! only while its dialog shows it: a cancel, a lapse, a machine pairing
+//! with it or leaving the dialog clears it from the page (I4). Leaving the
+//! dialog, by Close or Escape, keeps the token until it lapses (decision
+//! 193): the unused tokens' list below the form shows it, with Revoke. Once
+//! a machine pairs with the token the dialog shows, the dialog follows it:
+//! the machine takes the token's place, with Approve and Reject
+//! (`paired_machine.rs`). With sign-in off it warns that a hub behind a
+//! reverse proxy must turn sign-in on (decision 120). It is DOM glue:
+//! `pairing.rs` decides for it.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,6 +26,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use super::machines;
+use super::paired_machine::{GROUP_ID, PairedMachine};
 use super::pairing_tokens::PairingTokens;
 use crate::announcer::{Clock, Politeness};
 use crate::components::ACTIONS;
@@ -35,9 +39,11 @@ use crate::components::{
     focus_element, holds_focus, point_at_refusal, refusal_alert, say_refusals,
 };
 use crate::live::{PageClock, reply};
+use crate::machines_list::Listed;
 use crate::pairing::unused::UnusedTokens;
 use crate::pairing::{
-    self, AddressWarning, CA, ClosedCancel, Countdown, PINNED, Scheme, asked, lapsed, lapses, life,
+    self, AddressWarning, CA, ClosedCancel, Countdown, PINNED, Paired, Scheme, asked, lapsed,
+    lapses, life, used,
 };
 use crate::repositories::Sentence;
 use crate::routes::refused_sentence;
@@ -143,6 +149,8 @@ struct Shown {
 enum Ended {
     Canceled,
     Lapsed,
+    /// A machine paired with it: the dialog follows that machine.
+    Used,
 }
 
 /// The signals of a token the dialog shows, so its parts share them.
@@ -174,6 +182,9 @@ struct Token {
     /// The unused tokens' list, asked to read itself again when a token is
     /// made or a cancel answered.
     unused: UnusedTokens,
+    /// The machine that paired with the token the dialog shows, which the
+    /// dialog follows in the token's place.
+    following: RwSignal<Option<Paired>>,
 }
 
 impl Token {
@@ -190,6 +201,7 @@ impl Token {
             last_shown: StoredValue::new(None),
             earlier_said: RwSignal::new(None),
             unused: UnusedTokens::new(),
+            following: RwSignal::new(None),
         }
     }
 
@@ -251,6 +263,7 @@ impl Token {
         self.secret.set(made.token);
         self.left.set(made.seconds_left);
         self.ended.set(None);
+        self.following.set(None);
         self.said.set(None);
         self.shown.set(Some(Shown {
             id: made.token_id,
@@ -291,8 +304,8 @@ impl Token {
     }
 
     /// Ends the live token: its text and buttons give way to a status and
-    /// Make a new token, which takes focus if the token's field or a button
-    /// that went had it.
+    /// Make a new token, or to the machine that used it, which takes focus
+    /// if the token's field or a button that went had it.
     fn end(self, how: Ended) {
         let had_focus = [TOKEN_ID, COPY_ID, CANCEL_ID].into_iter().any(|id| {
             web_sys::window()
@@ -303,9 +316,36 @@ impl Token {
         self.secret.set(String::new());
         self.ended.set(Some(how));
         if had_focus {
-            request_animation_frame(|| {
-                focus_element(MAKE_NEW_ID);
+            let to = if how == Ended::Used {
+                GROUP_ID
+            } else {
+                MAKE_NEW_ID
+            };
+            request_animation_frame(move || {
+                focus_element(to);
             });
+        }
+    }
+
+    /// Follows the machine that `paired`, in the token's place, when it
+    /// paired with the token the open dialog shows and the dialog follows
+    /// none yet. A section gone with Settings has no dialog to follow it.
+    fn follow(self, paired: Paired) {
+        let follows = self.open.try_get_untracked().is_some_and(|open| {
+            self.shown.with_untracked(|shown| {
+                self.following.with_untracked(|following| {
+                    pairing::follows(
+                        open,
+                        shown.as_ref().map(|shown| shown.id.as_str()),
+                        following.is_some(),
+                        &paired,
+                    )
+                })
+            })
+        });
+        if follows {
+            self.following.set(Some(paired));
+            self.end(Ended::Used);
         }
     }
 }
@@ -380,6 +420,10 @@ pub(crate) fn Agents(localizer: Arc<Localizer>, on: bool) -> impl IntoView {
     say_refusals(problem);
     let busy = RwSignal::new(false);
     let token = Token::new();
+    // The Machines tab's list, which the dialog's machine shares, and each
+    // machine that pairs, for the dialog to follow.
+    let listed = Listed::new();
+    let on_paired = Callback::new(move |paired: Paired| token.follow(paired));
 
     let make_localizer = Arc::clone(&localizer);
     let make = Callback::new(move |()| {
@@ -455,6 +499,7 @@ pub(crate) fn Agents(localizer: Arc<Localizer>, on: bool) -> impl IntoView {
             token.secret.set(String::new());
             token.shown.set(None);
             token.ended.set(None);
+            token.following.set(None);
             token.said.set(None);
         }
         now
@@ -479,6 +524,8 @@ pub(crate) fn Agents(localizer: Arc<Localizer>, on: bool) -> impl IntoView {
                 localizer=Arc::clone(&localizer)
                 step_up=step_up.clone()
                 tokens=token.unused
+                listed=listed
+                on_paired=on_paired
             />
             <h3>{t(msg::UI_PAIRING_NEW_HEADING)}</h3>
             {move || problem.get().map(|sentence| refusal_alert(&problem_localizer, sentence))}
@@ -529,7 +576,7 @@ pub(crate) fn Agents(localizer: Arc<Localizer>, on: bool) -> impl IntoView {
             <StepUpField
                 id=STEP_UP_ID
                 localizer=Arc::clone(&localizer)
-                step_up=step_up
+                step_up=step_up.clone()
                 value=confirmation
                 error=step_up_error
                 on_page=true
@@ -543,7 +590,12 @@ pub(crate) fn Agents(localizer: Arc<Localizer>, on: bool) -> impl IntoView {
                 />
             </p>
             <PairingTokens localizer=Arc::clone(&localizer) list=token.unused />
-            <PairingDialog localizer=Arc::clone(&localizer) token=token />
+            <PairingDialog
+                localizer=Arc::clone(&localizer)
+                token=token
+                listed=listed
+                step_up=step_up
+            />
         </section>
     }
 }
@@ -660,9 +712,18 @@ fn ProxyWarning(localizer: Arc<Localizer>) -> impl IntoView {
 /// the hub key's fingerprint in full, the address, the certificate and when
 /// it lapses, counted down, then the token, which a printout leaves out. It
 /// starts on Copy, so a stray Enter copies rather than throwing the token
-/// away, and says beside Close that closing keeps it until it lapses.
+/// away, and says beside Close that closing keeps it until it lapses. Once
+/// a machine pairs with the token, the token, its details and its buttons
+/// give way to a status line naming the machine and to the machine's group,
+/// with Approve, by `step_up`, and Reject; it reads the machine from
+/// `listed`, the Machines tab's list.
 #[component]
-fn PairingDialog(localizer: Arc<Localizer>, token: Token) -> impl IntoView {
+fn PairingDialog(
+    localizer: Arc<Localizer>,
+    token: Token,
+    listed: Listed,
+    step_up: StepUp,
+) -> impl IntoView {
     let t = {
         let localizer = Arc::clone(&localizer);
         move |id| text(&localizer, id)
@@ -730,9 +791,13 @@ fn PairingDialog(localizer: Arc<Localizer>, token: Token) -> impl IntoView {
     let token_t = t.clone();
     let token_localizer = Arc::clone(&localizer);
     let new_t = t.clone();
-    // True only while the token still works: a canceled or lapsed one isn't
-    // kept by closing.
+    let paired_localizer = Arc::clone(&localizer);
+    // True only while the token still works: a canceled, lapsed or used one
+    // isn't kept by closing.
     let close_note = t(msg::UI_PAIRING_CLOSE_NOTE);
+    // Whether a machine used the token, which then no longer matters: its
+    // details give way to the machine's.
+    let used_up = Memo::new(move |_| token.ended.get() == Some(Ended::Used));
     view! {
         <ReviewDialog
             open=token.open
@@ -751,6 +816,7 @@ fn PairingDialog(localizer: Arc<Localizer>, token: Token) -> impl IntoView {
                 token
                     .shown
                     .get()
+                    .filter(|_| !used_up.get())
                     .map(|shown| {
                         let lapses_localizer = Arc::clone(&localizer);
                         let lapses_viewer = viewer.clone();
@@ -854,14 +920,41 @@ fn PairingDialog(localizer: Arc<Localizer>, token: Token) -> impl IntoView {
                                     })?;
                                 lapsed(&status_localizer, status_viewer.as_ref(), &expires_at)
                             }
+                            Ended::Used => {
+                                token
+                                    .following
+                                    .with(|following| {
+                                        following
+                                            .as_ref()
+                                            .map(|paired| {
+                                                used(&status_localizer, status_viewer.as_ref(), paired)
+                                            })
+                                    })?
+                            }
                         },
                     )
                 }}
             </p>
             {move || {
                 token
+                    .following
+                    .get()
+                    .map(|paired| {
+                        view! {
+                            <PairedMachine
+                                localizer=Arc::clone(&paired_localizer)
+                                paired=paired
+                                listed=listed
+                                step_up=step_up.clone()
+                            />
+                        }
+                    })
+            }}
+            {move || {
+                token
                     .ended
                     .get()
+                    .filter(|ended| *ended != Ended::Used)
                     .map(|_| {
                         view! {
                             <p class=ACTIONS>
