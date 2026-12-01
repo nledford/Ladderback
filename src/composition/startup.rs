@@ -654,6 +654,7 @@ pub(super) async fn daemon_at(
         store: Arc::new(store),
         database,
         waits: Arc::default(),
+        config: Arc::clone(&config),
     };
     // Every refusal from here on closes the log first: the refused daemon
     // leaves it as tidy as one that served and stopped.

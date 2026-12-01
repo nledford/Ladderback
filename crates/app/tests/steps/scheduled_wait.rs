@@ -1222,7 +1222,7 @@ async fn daemon_stops(agent: &mut Agent) {
     }
     let mut cut_off = world
         .waits
-        .cut_off(world.clock.now(), world.skips.as_ref())
+        .cut_off(world.clock.now(), world.skips.as_ref(), world.config.as_ref())
         .await;
     assert!(cut_off.len() <= 1, "one run was scheduled: {cut_off:?}");
     if let Some((skipped, unrecorded)) = cut_off.pop() {

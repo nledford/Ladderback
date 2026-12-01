@@ -238,6 +238,9 @@ pub(crate) struct OperationLog {
     /// The scheduled maintenance runs that wait, which the orderly stop
     /// records as skipped, cut off (decision 184, point 6).
     pub(crate) waits: Arc<app::maintenance::ScheduledWaits>,
+    /// The configuration, which says whether each run cut off is still
+    /// scheduled here.
+    pub(crate) config: Arc<dyn app::ports::ConfigStore>,
 }
 
 impl OperationLog {
@@ -263,7 +266,7 @@ impl OperationLog {
         // waiting was cut off where it stood.
         for (skipped, unrecorded) in self
             .waits
-            .cut_off(SystemClock.now(), self.store.as_ref())
+            .cut_off(SystemClock.now(), self.store.as_ref(), self.config.as_ref())
             .await
         {
             let ScheduledRun::Maintenance { repository, kind } = &skipped.run else {

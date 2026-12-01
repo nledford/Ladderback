@@ -272,6 +272,27 @@ Feature: A scheduled prune waits for backups, and is skipped when its next one c
     Then no skipped run of the repository "nas" is recorded
     And the scheduled prune of the repository "nas" is left in the operation log as running, for the next start to end
 
+  Scenario: A stop of the daemon once a waiting prune's schedule is removed records no skip
+    Given the repository "nas" is maintained here, pruned on its schedule
+    And this machine is backing up to the repository "nas"
+    When the scheduled prune of the repository "nas" comes due, its next one due in 1 day
+    And 10 minutes pass on this machine's clock
+    And the prune schedule of the repository "nas" is removed while its run waits
+    And the daemon stops
+    Then no skipped run of the repository "nas" is recorded
+    And the operation log holds no run of the repository "nas"
+
+  Scenario: A stop of the daemon once the schedule of a prune waiting for its turn is removed records no skip, its queued row gone
+    Given the repository "nas" is maintained here, pruned on its schedule
+    And another repository's maintenance run is going, so a run of "nas" waits for its turn
+    When the scheduled prune of the repository "nas" comes due, its next one due in 1 day
+    And 10 minutes pass on this machine's clock
+    Then the scheduled prune of the repository "nas" waits for its turn, queued in the operation log
+    When the prune schedule of the repository "nas" is removed while its run waits
+    And the daemon stops
+    Then no skipped run of the repository "nas" is recorded
+    And the operation log holds no run of the repository "nas"
+
   Scenario: A scheduled prune waiting for its turn is in the operation log as queued
     Given the repository "nas" is maintained here, pruned on its schedule
     And another repository's maintenance run is going, so a run of "nas" waits for its turn

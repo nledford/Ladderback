@@ -449,6 +449,7 @@ impl ScheduledWaits {
         &self,
         now: Timestamp,
         skips: &dyn ScheduleStore,
+        _config: &dyn ConfigStore,
     ) -> Vec<(SkippedRun, Option<StoreError>)> {
         let runs = std::mem::take(&mut *self.runs());
         let mut cut_off = Vec::with_capacity(runs.len());
