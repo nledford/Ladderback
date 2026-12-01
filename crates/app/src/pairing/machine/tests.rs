@@ -1,11 +1,14 @@
+use std::sync::Arc;
+
+use domain::Uuid;
 use domain::fleet::{
     Approval, EpochSeconds, Holder, HubPin, KeyFile, PublicKey, Refused, Signature, TokenTls,
     WireName,
 };
 
 use super::*;
-use crate::fakes::InMemoryIdentity;
-use crate::ports::{IdentityError, RandomUnavailable, SigningError};
+use crate::fakes::{FakeClock, FakeSigning, InMemoryIdentity, LoopbackHubConnector, SeededRandom};
+use crate::ports::{Identity, IdentityError, RandomUnavailable, SigningError};
 
 const ADDRESS: &str = "https://hub.example";
 
@@ -404,9 +407,9 @@ fn only_a_refused_proof_or_a_lost_key_pairs_again() {
     }
 }
 
-/// Following the hub keeps the address once the hub there proved itself,
-/// pairs again with a token where the hub no longer knows the machine,
-/// and stops at any other failure.
+/// A connection to the address the person gave keeps it once the hub there
+/// proved itself, pairs again with a token where the hub no longer knows
+/// the machine, and stops at any other failure.
 #[test]
 fn a_follow_keeps_the_address_pairs_again_or_stops() {
     let address = HubAddress::parse(ADDRESS).unwrap();
@@ -416,30 +419,34 @@ fn a_follow_keeps_the_address_pairs_again_or_stops() {
         agent_key: key(9),
         new_epoch: false,
     };
+    assert_eq!(followed(Ok(connected.clone())), Followed::Kept(connected));
     assert_eq!(
-        Followed::from(Ok(connected.clone())),
-        Followed::Kept(connected)
-    );
-    assert_eq!(
-        Followed::from(Err(ConnectFailure::NotPaired)),
+        followed(Err(ConnectFailure::NotPaired)),
         Followed::PairsAgain(ConnectFailure::NotPaired)
     );
     let mismatch = ConnectFailure::Link(LinkError::PinMismatch);
-    assert_eq!(
-        Followed::from(Err(mismatch.clone())),
-        Followed::NotKept(mismatch)
-    );
+    assert_eq!(followed(Err(mismatch.clone())), Followed::NotKept(mismatch));
 }
 
-/// `pair <address>` follows the hub once the machine holds a pin, even
-/// one that can't be read, whose reason connecting then says; with none,
-/// the address goes with a token.
-#[tokio::test]
-async fn only_a_machine_holding_a_pin_follows_its_hub() {
-    let unpaired = InMemoryIdentity::default();
-    assert!(!follows_its_hub(&unpaired).await);
-    let paired = InMemoryIdentity::default();
-    paired
+/// Connecting on the key files in `identity`, to no hub.
+fn connecting(identity: InMemoryIdentity) -> ConnectToHub {
+    ConnectToHub::new(
+        Arc::new(identity),
+        Arc::new(FakeSigning),
+        Arc::new(SeededRandom::new(77)),
+        Arc::new(FakeClock::new(
+            Timestamp::from_second(1_800_000_000).unwrap(),
+        )),
+        Arc::new(LoopbackHubConnector::unanswered()),
+        "0.5.0-agent".to_owned(),
+        None,
+    )
+}
+
+/// Key files holding a pin of the hub at [`ADDRESS`], and no agent key.
+async fn pinned_only() -> InMemoryIdentity {
+    let identity = InMemoryIdentity::default();
+    identity
         .write_pin(&HubPin::new(
             key(7),
             TokenTls::Ca,
@@ -448,11 +455,81 @@ async fn only_a_machine_holding_a_pin_follows_its_hub() {
         ))
         .await
         .unwrap();
-    assert!(follows_its_hub(&paired).await);
-    let damaged = InMemoryIdentity::unreadable(IdentityError::Damaged {
+    identity
+}
+
+/// `pair <address>` as the terminal or the web UI asks it: `asked` the
+/// name the person gave, `own` the machine's.
+async fn follow(
+    identity: InMemoryIdentity,
+    agent_id: Option<AgentId>,
+    address: &str,
+    asked: Option<&str>,
+    own: &str,
+) -> Followed {
+    let own = own.to_owned();
+    connecting(identity)
+        .follow(agent_id, address, asked.map(str::to_owned), || own, None)
+        .await
+}
+
+fn machine_id() -> Option<AgentId> {
+    Some(AgentId::from_uuid(Uuid::from_u128(1)))
+}
+
+/// A machine with no machine ID, or one that holds no pin, never paired:
+/// the address goes with a token, and nothing is checked of it yet.
+#[tokio::test]
+async fn a_machine_that_never_paired_follows_no_hub() {
+    assert_eq!(
+        follow(pinned_only().await, None, ADDRESS, None, "laptop").await,
+        Followed::NeedsToken
+    );
+    assert_eq!(
+        follow(
+            InMemoryIdentity::default(),
+            machine_id(),
+            "nonsense",
+            None,
+            ""
+        )
+        .await,
+        Followed::NeedsToken
+    );
+}
+
+/// A machine that holds a pin follows its hub, even when the pin can't be
+/// read, whose reason connecting then says rather than pairing with a
+/// token.
+#[tokio::test]
+async fn a_machine_whose_pin_cannot_be_read_still_follows_its_hub() {
+    let damaged = IdentityError::Damaged {
         file: KeyFile::HubPin,
-    });
-    assert!(follows_its_hub(&damaged).await);
+    };
+    let identity = InMemoryIdentity::unreadable(damaged.clone());
+    assert_eq!(
+        follow(identity, machine_id(), ADDRESS, None, "laptop").await,
+        Followed::NotKept(ConnectFailure::Identity(damaged))
+    );
+}
+
+/// A paired machine checks the address, then the name it pairs under,
+/// before it connects; a machine that lost its key pairs again with a
+/// token.
+#[tokio::test]
+async fn a_paired_machine_checks_the_address_and_its_name_before_it_connects() {
+    assert_eq!(
+        follow(pinned_only().await, machine_id(), "nonsense", None, "").await,
+        Followed::NotAnAddress
+    );
+    assert_eq!(
+        follow(pinned_only().await, machine_id(), ADDRESS, None, "").await,
+        Followed::NotAHostname(NotAHostname(String::new()))
+    );
+    assert_eq!(
+        follow(pinned_only().await, machine_id(), ADDRESS, Some("desk"), "").await,
+        Followed::PairsAgain(ConnectFailure::NotPaired)
+    );
 }
 
 /// The machine pairs under the name the person gave, or else its own; a

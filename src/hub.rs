@@ -13,7 +13,7 @@ use app::ownership::RepositoryOwners;
 use app::pairing::{
     AgentPairing, AgentPairingError, ConnectFailure, ConnectToHub, Connected, Followed, HubPairing,
     HubPairingError, HubStart, NotAHostname, PairWithHub, Refusal, Unconnected, Unpaired,
-    follows_its_hub, hostname_or_own,
+    hostname_or_own,
 };
 use app::ports::{
     AgentRegistry as _, EventBus, Identity as _, IdentityError, Signing as _, StoreError,
@@ -916,10 +916,10 @@ async fn on_the_agent(
     }
 }
 
-/// `ladderback pair <address>` on a machine that paired: the hub's new
-/// address, which needs no token (decision 120, "Addresses and the
-/// transport statement"). `None` when the machine holds no pin, so the
-/// address goes with the token it pairs with.
+/// `ladderback pair <address>` before any token is read: a machine that
+/// paired follows its hub to the new address, which needs no token
+/// (decision 120, "Addresses and the transport statement"). `None` when the
+/// pairing with a token follows, which then gives the exit code.
 fn follow(
     localizer: &Localizer,
     runtime: &tokio::runtime::Runtime,
@@ -927,50 +927,48 @@ fn follow(
     address: &str,
     hostname: Option<String>,
 ) -> io::Result<Option<ExitCode>> {
-    let Ok(Some(agent_id)) = platform::agent_id::load(data_dir) else {
-        return Ok(None);
-    };
+    let agent_id = platform::agent_id::load(data_dir).ok().flatten();
     let identity = Arc::new(FileIdentity::in_data_dir(data_dir));
-    if !runtime.block_on(follows_its_hub(identity.as_ref())) {
-        return Ok(None);
-    }
-    let Ok(parsed) = HubAddress::parse(address) else {
-        say(
-            localizer,
-            msg::CLI_PAIRING_TOKEN_BAD_ADDRESS,
-            &[("address", text(address))],
-        )?;
-        return Ok(Some(ExitCode::from(2)));
-    };
-    let Some(hostname) = hostname_or_said(localizer, hostname)? else {
-        return Ok(Some(ExitCode::from(2)));
-    };
     let followed = runtime.block_on(connecting(identity, data_dir).follow(
         agent_id,
+        address,
         hostname,
+        platform::hostname,
         machine_zone(),
-        parsed,
     ));
-    let connected = match followed {
-        Followed::Kept(connected) => connected,
+    match followed {
+        Followed::NeedsToken => Ok(None),
+        Followed::NotAnAddress => {
+            say(
+                localizer,
+                msg::CLI_PAIRING_TOKEN_BAD_ADDRESS,
+                &[("address", text(address))],
+            )?;
+            Ok(Some(ExitCode::from(2)))
+        }
+        Followed::NotAHostname(name) => {
+            say_not_a_hostname(localizer, name)?;
+            Ok(Some(ExitCode::from(2)))
+        }
+        Followed::Kept(connected) => {
+            say(
+                localizer,
+                msg::CLI_PAIR_ADDRESS_KEPT,
+                &[("address", text(address))],
+            )?;
+            say_connected(localizer, &connected)?;
+            Ok(Some(ExitCode::SUCCESS))
+        }
         Followed::PairsAgain(failure) => {
-            // The pairing that follows gives the exit code.
             let _ = say_unconnected(localizer, &failure, address)?;
-            return Ok(None);
+            Ok(None)
         }
         Followed::NotKept(failure) => {
             let code = say_unconnected(localizer, &failure, address)?;
             say(localizer, msg::CLI_PAIR_ADDRESS_NOT_KEPT, &[])?;
-            return Ok(Some(code));
+            Ok(Some(code))
         }
-    };
-    say(
-        localizer,
-        msg::CLI_PAIR_ADDRESS_KEPT,
-        &[("address", text(address))],
-    )?;
-    say_connected(localizer, &connected)?;
-    Ok(Some(ExitCode::SUCCESS))
+    }
 }
 
 /// `hostname`, or the machine's, when it is one; `None` once it said why
@@ -981,15 +979,20 @@ fn hostname_or_said(
 ) -> io::Result<Option<Hostname>> {
     match hostname_or_own(hostname, platform::hostname) {
         Ok(hostname) => Ok(Some(hostname)),
-        Err(NotAHostname(name)) => {
-            say(
-                localizer,
-                msg::CLI_PAIR_BAD_HOSTNAME,
-                &[("name", text(name))],
-            )?;
+        Err(name) => {
+            say_not_a_hostname(localizer, name)?;
             Ok(None)
         }
     }
+}
+
+/// Says that `name` isn't a hostname a hub takes.
+fn say_not_a_hostname(localizer: &Localizer, NotAHostname(name): NotAHostname) -> io::Result<()> {
+    say(
+        localizer,
+        msg::CLI_PAIR_BAD_HOSTNAME,
+        &[("name", text(name))],
+    )
 }
 
 /// The machine zone of the time zone this machine runs in, which it tells
