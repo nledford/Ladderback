@@ -171,3 +171,22 @@ Feature: The pairing dialog follows its token
     Then the dialog "Copy the pairing token" says "demo-laptop no longer waits for approval"
     And the group "demo-laptop, paired with this token" holds the buttons "Approve demo-laptop" and "Reject demo-laptop", both unavailable
     And the group "demo-laptop, paired with this token" shows the key fingerprint "demo-laptop" showed
+
+  # With sign-in on Approve approves at once, so a click or double click
+  # aimed at Copy the token must not land on it once the machine takes the
+  # token's place, before its fingerprint is compared (decision 121).
+  Scenario Outline: Approve doesn't take the place of Copy the token, at <width> pixels wide with <size> percent text
+    Given a viewport of <width> by <height> pixels
+    And the reader sets the text size to <size> percent
+    And a hub with sign-in off
+    When I make a pairing token on the Machines tab
+    And I note where the button "Copy the token" is in the dialog
+    And a machine named "demo-laptop" pairs with the token the dialog showed
+    Then the group "demo-laptop, paired with this token" shows the key fingerprint "demo-laptop" showed
+    And focus is on the group "demo-laptop, paired with this token"
+    And the button "Approve demo-laptop" in the dialog stands clear of where "Copy the token" was
+
+    Examples:
+      | width | height | size |
+      | 1280  | 720    | 100  |
+      | 320   | 640    | 200  |

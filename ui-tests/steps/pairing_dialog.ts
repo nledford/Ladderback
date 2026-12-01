@@ -525,3 +525,36 @@ Then("Settings has no tab {string}", async function (this: BrowserWorld, name: s
   await expect(this.page.getByRole("tab", { name: namePattern("Language") })).toBeVisible();
   await expect(this.page.getByRole("tab", { name: namePattern(name) })).toHaveCount(0);
 });
+
+/** Where a button of the pairing dialog stood when noted, per scenario and name. */
+const notedBoxes = new WeakMap<BrowserWorld, Map<string, { x: number; y: number; width: number; height: number }>>();
+
+When("I note where the button {string} is in the dialog", async function (this: BrowserWorld, name: string) {
+  const box = await dialog(this)
+    .getByRole("button", { name: namePattern(name) })
+    .boundingBox();
+  assert.ok(box, `the button "${name}" has no box`);
+  const boxes = notedBoxes.get(this) ?? new Map();
+  boxes.set(name, box);
+  notedBoxes.set(this, boxes);
+});
+
+// A click or double click aimed at the noted button must not land on this
+// one, which may act at once (decision 121).
+Then(
+  "the button {string} in the dialog stands clear of where {string} was",
+  async function (this: BrowserWorld, name: string, was: string) {
+    const before = notedBoxes.get(this)?.get(was);
+    assert.ok(before, `where "${was}" was is not noted`);
+    const box = await dialog(this)
+      .getByRole("button", { name: namePattern(name) })
+      .boundingBox();
+    assert.ok(box, `the button "${name}" has no box`);
+    const apart =
+      box.x >= before.x + before.width ||
+      before.x >= box.x + box.width ||
+      box.y >= before.y + before.height ||
+      before.y >= box.y + box.height;
+    assert.ok(apart, `"${name}" at ${JSON.stringify(box)} overlaps where "${was}" was, ${JSON.stringify(before)}`);
+  },
+);
