@@ -136,3 +136,14 @@ Feature: A page's first load
     And the daemon gives the answer it held back to the Snapshots page's reading of the repository's history, and the page has it
     Then the table "Snapshots of plan home" has 2 rows
     And focus is on the button "Read the stats now", in sight
+
+  # A size container lays out what it holds on its own, so the margins inside
+  # it stopped collapsing with the page's: the box a first load gives way in
+  # stood 2em below the page's words, not 1em (#1761's review).
+  Scenario: The first load and what takes its place stand a paragraph's margin below the page's words
+    Given a daemon with sign-in off
+    And the daemon holds back its answer to the start page's reading of the plans list
+    When I open the web UI
+    Then the line "Loading…" stands 1em below the paragraph before it
+    When the daemon gives the answer it held back to the start page's reading of the plans list, and the page has it
+    Then the line "There are no plans yet." stands 1em below the paragraph before it
