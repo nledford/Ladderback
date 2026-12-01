@@ -1,17 +1,84 @@
 //! The machine's side of pairing, as `ladderback pair` and `hub-status` take
 //! it at the terminal and the machine's web UI takes it over HTTP (§16,
-//! decisions 120 and 121; #1849): each failure to pair or to connect as the
-//! error code and arguments a person reads it with, so both say a failure
-//! the same way.
+//! decisions 120 and 121; #1849): the name the machine pairs under, whether
+//! `pair <address>` follows the hub it paired with or pairs with a token,
+//! and each failure to pair or to connect as the error code and arguments a
+//! person reads it with, so both ask and say the same.
 
 use api::{ErrorCode, MsgArg};
-use domain::Timestamp;
-use domain::fleet::{Fingerprint, RouteRefused, WelcomeRefused};
+use domain::fleet::{Fingerprint, Hostname, HubAddress, MachineZone, RouteRefused, WelcomeRefused};
+use domain::{AgentId, Timestamp};
 
 use super::agent::{AgentPairingError, ChallengeRefused};
 use super::client::PairFailure;
-use super::connection::ConnectFailure;
-use crate::ports::LinkError;
+use super::connection::{ConnectFailure, ConnectToHub, Connected};
+use crate::ports::{Identity, LinkError};
+
+/// The name this machine pairs and connects under: `asked`, the one the
+/// person gave, or else `own`, the machine's own name.
+pub fn hostname_or_own(
+    asked: Option<String>,
+    own: impl FnOnce() -> String,
+) -> Result<Hostname, NotAHostname> {
+    let name = asked.unwrap_or_else(own);
+    Hostname::parse(&name).map_err(|_| NotAHostname(name))
+}
+
+/// A name a hub doesn't take as a hostname, as it was given.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotAHostname(pub String);
+
+/// Whether `pair <address>` follows the hub this machine paired with to
+/// that address, with no token, rather than pairing with a token there
+/// (decision 120, "Addresses and the transport statement"). It follows
+/// once the machine holds a pin, one that can't be read included:
+/// connecting then says why.
+pub async fn follows_its_hub(identity: &dyn Identity) -> bool {
+    !matches!(identity.pin().await, Ok(None))
+}
+
+/// What following the hub this machine paired with to a new address came
+/// to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Followed {
+    /// The hub there proved the pinned key and its `Welcome` held: the pin
+    /// keeps the address.
+    Kept(Connected),
+    /// The hub there no longer knows this machine, or the machine lost its
+    /// key: it pairs again, with a token, at that address.
+    PairsAgain(ConnectFailure),
+    /// Any other failure: the pin keeps the addresses it had, and the
+    /// machine stops there.
+    NotKept(ConnectFailure),
+}
+
+impl From<Result<Connected, ConnectFailure>> for Followed {
+    fn from(outcome: Result<Connected, ConnectFailure>) -> Self {
+        match outcome {
+            Ok(connected) => Self::Kept(connected),
+            Err(failure) if failure.pairs_again() => Self::PairsAgain(failure),
+            Err(failure) => Self::NotKept(failure),
+        }
+    }
+}
+
+impl ConnectToHub {
+    /// Follows the hub this machine paired with to `address`, the one the
+    /// person gave it (`ladderback pair <address>`), as `agent_id` under
+    /// `hostname` in the machine zone `zone`: [`Self::connect_at`], and
+    /// whether a failure leaves pairing again with a token as the way on.
+    pub async fn follow(
+        &self,
+        agent_id: AgentId,
+        hostname: Hostname,
+        zone: Option<MachineZone>,
+        address: HubAddress,
+    ) -> Followed {
+        self.connect_at(agent_id, hostname, zone, address)
+            .await
+            .into()
+    }
+}
 
 /// A failure as a person reads it: its error code, the arguments the code's
 /// message takes, and the system's own words, when it gave some. An HTTP
@@ -174,6 +241,19 @@ impl ConnectFailure {
             self,
             Self::Challenge(ChallengeRefused::HubKeyMismatch | ChallengeRefused::HubProofInvalid)
         )
+    }
+
+    /// Whether a failure to follow the hub leaves pairing again with a
+    /// token as the way on: the hub refused the proof, so it no longer
+    /// knows this machine, or the machine holds a pin but no key.
+    pub fn pairs_again(&self) -> bool {
+        match self {
+            Self::NotPaired => true,
+            Self::Refused(refusal) => {
+                api::sync::refusal_code(refusal.code.as_str()) == ErrorCode::ProofRefused
+            }
+            _ => false,
+        }
     }
 }
 

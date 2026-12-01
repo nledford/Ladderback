@@ -26,7 +26,7 @@ pub use hub::{
     RecoveryAsk, RemovalAsk, TokenAsk, TokenAskRefused, UnusedTokens, WatchMachines, progress_dto,
     proven_floors, signed_grants, time_of,
 };
-pub use machine::Refusal;
+pub use machine::{Followed, NotAHostname, Refusal, follows_its_hub, hostname_or_own};
 pub use session::{
     BINDING_UNAVAILABLE, HubSession, HubStep, OUTBOX_DIVERGED, PROTOCOL_ERROR, SEQUENCE_ERROR,
 };

@@ -1,6 +1,10 @@
-use domain::fleet::{EpochSeconds, Holder, Hostname, PublicKey, Refused, Signature, WireName};
+use domain::fleet::{
+    Approval, EpochSeconds, Holder, HubPin, KeyFile, PublicKey, Refused, Signature, TokenTls,
+    WireName,
+};
 
 use super::*;
+use crate::fakes::InMemoryIdentity;
 use crate::ports::{IdentityError, RandomUnavailable, SigningError};
 
 const ADDRESS: &str = "https://hub.example";
@@ -370,4 +374,88 @@ fn a_hub_that_proves_another_key_is_no_reason_to_pair_again() {
     ] {
         assert!(!other.hub_unproved(), "{other:?}");
     }
+}
+
+/// A machine the hub no longer knows, or one that lost its key, pairs again
+/// at the address it was given; any other failure keeps the addresses it
+/// had and ends there.
+#[test]
+fn only_a_refused_proof_or_a_lost_key_pairs_again() {
+    let refused = |name: &str| ConnectFailure::Refused(signed(name, None));
+    assert!(ConnectFailure::NotPaired.pairs_again());
+    assert!(refused("proof-refused").pairs_again());
+    for other in [
+        refused("hub-unavailable"),
+        refused("identity-conflict"),
+        ConnectFailure::Challenge(ChallengeRefused::HubKeyMismatch),
+        ConnectFailure::Link(LinkError::PinMismatch),
+        ConnectFailure::Unsigned,
+    ] {
+        assert!(!other.pairs_again(), "{other:?}");
+    }
+}
+
+/// Following the hub keeps the address once the hub there proved itself,
+/// pairs again with a token where the hub no longer knows the machine,
+/// and stops at any other failure.
+#[test]
+fn a_follow_keeps_the_address_pairs_again_or_stops() {
+    let address = HubAddress::parse(ADDRESS).unwrap();
+    let connected = Connected {
+        approval: Approval::Approved,
+        pin: HubPin::new(key(7), TokenTls::Ca, key(8), address),
+        agent_key: key(9),
+        new_epoch: false,
+    };
+    assert_eq!(
+        Followed::from(Ok(connected.clone())),
+        Followed::Kept(connected)
+    );
+    assert_eq!(
+        Followed::from(Err(ConnectFailure::NotPaired)),
+        Followed::PairsAgain(ConnectFailure::NotPaired)
+    );
+    let mismatch = ConnectFailure::Link(LinkError::PinMismatch);
+    assert_eq!(
+        Followed::from(Err(mismatch.clone())),
+        Followed::NotKept(mismatch)
+    );
+}
+
+/// `pair <address>` follows the hub once the machine holds a pin, even
+/// one that can't be read, whose reason connecting then says; with none,
+/// the address goes with a token.
+#[tokio::test]
+async fn only_a_machine_holding_a_pin_follows_its_hub() {
+    let unpaired = InMemoryIdentity::default();
+    assert!(!follows_its_hub(&unpaired).await);
+    let paired = InMemoryIdentity::default();
+    paired
+        .write_pin(&HubPin::new(
+            key(7),
+            TokenTls::Ca,
+            key(8),
+            HubAddress::parse(ADDRESS).unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert!(follows_its_hub(&paired).await);
+    let damaged = InMemoryIdentity::unreadable(IdentityError::Damaged {
+        file: KeyFile::HubPin,
+    });
+    assert!(follows_its_hub(&damaged).await);
+}
+
+/// The machine pairs under the name the person gave, or else its own; a
+/// name a hub doesn't take is given back as it was, to be said.
+#[test]
+fn a_machine_pairs_under_the_name_asked_or_else_its_own() {
+    let named = |asked: Option<&str>, own: &str| {
+        hostname_or_own(asked.map(str::to_owned), || own.to_owned())
+            .map(|hostname| hostname.as_str().to_owned())
+    };
+    assert_eq!(named(Some("desk"), "laptop"), Ok("desk".to_owned()));
+    assert_eq!(named(None, "laptop"), Ok("laptop".to_owned()));
+    assert_eq!(named(Some(""), "laptop"), Err(NotAHostname(String::new())));
+    assert_eq!(named(None, ""), Err(NotAHostname(String::new())));
 }

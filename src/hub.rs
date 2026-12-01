@@ -6,13 +6,14 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use api::{ErrorCode, MsgArg};
+use api::MsgArg;
 use app::hub_tls::{HubTlsKey, TlsKeyRefusal};
 use app::leases::MaintenanceLeases;
 use app::ownership::RepositoryOwners;
 use app::pairing::{
-    AgentPairing, AgentPairingError, ConnectFailure, ConnectToHub, Connected, HubPairing,
-    HubPairingError, HubStart, PairFailure, PairWithHub,
+    AgentPairing, AgentPairingError, ConnectFailure, ConnectToHub, Connected, Followed, HubPairing,
+    HubPairingError, HubStart, NotAHostname, PairFailure, PairWithHub, follows_its_hub,
+    hostname_or_own,
 };
 use app::ports::{
     AgentRegistry as _, EventBus, Identity as _, IdentityError, Signing as _, StoreError,
@@ -923,8 +924,7 @@ fn follow(
         return Ok(None);
     };
     let identity = Arc::new(FileIdentity::in_data_dir(data_dir));
-    // A pin that can't be read is still a pin: connecting says why.
-    if matches!(runtime.block_on(identity.pin()), Ok(None)) {
+    if !runtime.block_on(follows_its_hub(identity.as_ref())) {
         return Ok(None);
     }
     let Ok(parsed) = HubAddress::parse(address) else {
@@ -938,20 +938,20 @@ fn follow(
     let Some(hostname) = hostname_or_said(localizer, hostname)? else {
         return Ok(Some(ExitCode::from(2)));
     };
-    let connecting = connecting(identity, data_dir);
-    let outcome =
-        runtime.block_on(connecting.connect_at(agent_id, hostname, machine_zone(), parsed));
-    let connected = match outcome {
-        Ok(connected) => connected,
-        // The hub there proved the pinned key but no longer knows this
-        // machine, or the machine lost its key: it pairs again, with a
-        // token, at that address.
-        Err(failure) if pairs_again(&failure) => {
+    let followed = runtime.block_on(connecting(identity, data_dir).follow(
+        agent_id,
+        hostname,
+        machine_zone(),
+        parsed,
+    ));
+    let connected = match followed {
+        Followed::Kept(connected) => connected,
+        Followed::PairsAgain(failure) => {
             // The pairing that follows gives the exit code.
             let _ = say_unconnected(localizer, &failure, address)?;
             return Ok(None);
         }
-        Err(failure) => {
+        Followed::NotKept(failure) => {
             let code = say_unconnected(localizer, &failure, address)?;
             say(localizer, msg::CLI_PAIR_ADDRESS_NOT_KEPT, &[])?;
             return Ok(Some(code));
@@ -966,35 +966,23 @@ fn follow(
     Ok(Some(ExitCode::SUCCESS))
 }
 
-/// Whether a failure to follow the hub leaves pairing again with a token
-/// as the way on: the hub refused the proof, so it no longer knows this
-/// machine, or the machine holds a pin but no key.
-fn pairs_again(failure: &ConnectFailure) -> bool {
-    match failure {
-        ConnectFailure::NotPaired => true,
-        ConnectFailure::Refused(refusal) => {
-            api::sync::refusal_code(refusal.code.as_str()) == ErrorCode::ProofRefused
-        }
-        _ => false,
-    }
-}
-
 /// `hostname`, or the machine's, when it is one; `None` once it said why
 /// it isn't.
 fn hostname_or_said(
     localizer: &Localizer,
     hostname: Option<String>,
 ) -> io::Result<Option<Hostname>> {
-    let hostname = hostname.unwrap_or_else(platform::hostname);
-    let Ok(parsed) = Hostname::parse(&hostname) else {
-        say(
-            localizer,
-            msg::CLI_PAIR_BAD_HOSTNAME,
-            &[("name", text(hostname))],
-        )?;
-        return Ok(None);
-    };
-    Ok(Some(parsed))
+    match hostname_or_own(hostname, platform::hostname) {
+        Ok(hostname) => Ok(Some(hostname)),
+        Err(NotAHostname(name)) => {
+            say(
+                localizer,
+                msg::CLI_PAIR_BAD_HOSTNAME,
+                &[("name", text(name))],
+            )?;
+            Ok(None)
+        }
+    }
 }
 
 /// The machine zone of the time zone this machine runs in, which it tells
@@ -1633,31 +1621,6 @@ mod tests {
         }
     }
 
-    /// A machine the hub no longer knows, or one that lost its key, pairs
-    /// again at the address it was given; any other failure keeps the
-    /// addresses it had and ends there.
-    #[test]
-    fn only_a_refused_proof_or_a_lost_key_pairs_again() {
-        let refused = |code: &str| {
-            ConnectFailure::Refused(domain::fleet::Refused {
-                code: domain::fleet::WireName::parse(code).unwrap(),
-                holder: None,
-                signature: domain::fleet::Signature::from_bytes([0; 64]).unwrap(),
-            })
-        };
-        assert!(pairs_again(&ConnectFailure::NotPaired));
-        assert!(pairs_again(&refused("proof-refused")));
-        for other in [
-            refused("hub-unavailable"),
-            ConnectFailure::Challenge(app::pairing::ChallengeRefused::HubKeyMismatch),
-            ConnectFailure::Link(app::ports::LinkError::PinMismatch),
-            ConnectFailure::Unsigned,
-        ] {
-            let said = format!("{other:?}");
-            assert!(!pairs_again(&other), "{said}");
-        }
-    }
-
     /// While the daemon holds the data folder, `--forget-computer` is
     /// refused in words of its own, saying what it would have done.
     #[test]
@@ -1752,7 +1715,7 @@ mod tests {
             token: key(9),
         });
         let refusal = failure.refusal("https://hub.example");
-        assert_ne!(refusal.code, ErrorCode::Unknown);
+        assert_ne!(refusal.code, api::ErrorCode::Unknown);
         assert_eq!(refusal.detail, None);
         let localizer = Localizer::new(&["en-US".parse().expect("a locale")]);
         let said = refusal_line(&localizer, refusal.code, &refusal.args, None);
