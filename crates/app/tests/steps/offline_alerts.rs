@@ -137,6 +137,16 @@ async fn watches_for(agent: &mut Agent, minutes: i64) {
     }
 }
 
+#[when(regex = r"^the hub's clock is set forward (\d+) hours?$")]
+fn clock_set_forward(agent: &mut Agent, hours: i64) {
+    // Only the wall clock steps: the hub's monotonic time doesn't move.
+    agent
+        .pairing
+        .hub()
+        .clock
+        .suspend(SignedDuration::from_hours(hours));
+}
+
 #[when("the agent starts again and connects to its hub")]
 async fn starts_again(agent: &mut Agent) {
     keeps_syncing(agent).await;

@@ -21,6 +21,7 @@ use domain::{AgentId, SignedDuration};
 use futures::channel::{mpsc, oneshot};
 
 use super::HubPairing;
+use crate::conditions;
 use crate::hub_commands::CommandAnswer;
 
 /// What closes a live connection the hub let go of.
@@ -204,9 +205,9 @@ impl HubPairing {
             // What it ran ends with it: a machine offline holds no prune.
             self.forget_running(agent);
             self.forget_commands(agent);
-            let now = self.clock.now();
+            let now = conditions::sample(self.clock.as_ref());
             self.presence.alerts().went_offline(agent, now);
-            if let Err(error) = self.registry.record_seen(agent, now).await {
+            if let Err(error) = self.registry.record_seen(agent, now.wall).await {
                 log::warn!("the hub couldn't keep when it last heard from a machine: {error:?}");
             }
             self.tell(self.heard(agent, false)).await;

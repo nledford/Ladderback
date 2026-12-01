@@ -1,9 +1,9 @@
 //! The hub's offline alerts (technical design §7.2, §11; §16, decision
 //! 168): every [`MACHINES_WATCHED_EVERY`], the hub tells its notification
 //! rules, once, of each approved machine offline for
-//! [`OFFLINE_ALERT_AFTER`](domain::fleet::OFFLINE_ALERT_AFTER), with
-//! `machine.offline`, and of each that came back after such an alert, with
-//! `machine.online`.
+//! [`OFFLINE_ALERT_AFTER`](domain::fleet::OFFLINE_ALERT_AFTER) on its
+//! monotonic clock, with `machine.offline`, and of each that came back
+//! after such an alert, with `machine.online`.
 
 use std::sync::Arc;
 
@@ -12,6 +12,7 @@ use domain::notifications::{Event, EventKind};
 use domain::{AgentId, SignedDuration, Timestamp};
 
 use super::HubPairing;
+use crate::conditions;
 use crate::notifications::{Notify, Report};
 use crate::ports::StoreError;
 
@@ -73,7 +74,10 @@ impl HubPairing {
             .filter(|record| matches!(record.status, AgentStatus::Approved { .. }))
             .map(|record| (record.agent_id, self.is_online(record.agent_id)))
             .collect();
-        let due = self.presence.alerts().due(&approved, self.clock.now());
+        let due = self
+            .presence
+            .alerts()
+            .due(&approved, conditions::sample(self.clock.as_ref()));
         let hostname = |agent: AgentId| {
             records
                 .iter()

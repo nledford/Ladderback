@@ -2,6 +2,8 @@
 
 **Yes, on a paired machine: its hub holds the prune while another machine it holds a connection of is backing up to the repository, or while it can't tell what such a machine runs, and the machine refuses a held prune with `maintenance-prune-held` before anything is stored. Decided 2026-11-25 for #573 (slice 2), on [decision 159](159-long-lived-hub-connections.md)'s heartbeat and beside [decision 161](161-a-prune-asks-before-it-deletes.md)'s re-check before deletion.**
 
+**Amended 2026-12-01 (#1722):** the heartbeat's `index_read_at` and `deadline`, which §7.3 once designed for each running backup, aren't wanted. They fed a guard that waited only on the backups that started reading the index before the previous prune finished, each until its deadline. This hold waits on every backup another online machine runs, until its machine says it ended or goes offline, so it reads neither; the filter they would feed compares clocks across machines (below). Layer 1's deadline, which the machine running the backup enforces, stays the guarantee for what the hold leaves out.
+
 ## Context
 
 §7.3's layer 2 of I3 says that the owner prunes only once the backups that may reference the packs it deletes have finished. Before this, a paired owner pruned whenever it held its lease, and only layer 1 (each backup's deadline) protected another machine's long backup. The heartbeat every machine sends every 30 seconds was `{}`.

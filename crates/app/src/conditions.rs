@@ -348,7 +348,8 @@ impl WakeWatch {
     }
 }
 
-fn sample(clock: &dyn Clock) -> ClockSample {
+/// The clocks read together: the wall clock and the monotonic one.
+pub(crate) fn sample(clock: &dyn Clock) -> ClockSample {
     ClockSample {
         wall: clock.now(),
         monotonic: clock.monotonic(),

@@ -8,8 +8,9 @@ Feature: The hub alerts when a paired machine stays offline
   the machine was offline. A laptop asleep for 15 minutes is alerted like
   any other machine. Removing a machine cancels its alert. The hub keeps
   what it alerted in memory, so after it restarts a machine still offline
-  is alerted 15 minutes after the restart (technical design §7.2, §11; §16,
-  decision 168).
+  is alerted 15 minutes after the restart. It counts the 15 minutes on its
+  monotonic clock, so a step of its wall clock neither hastens nor delays
+  an alert (technical design §7.2, §11; §16, decision 168).
 
   Background:
     Given an agent paired with a hub
@@ -28,6 +29,16 @@ Feature: The hub alerts when a paired machine stays offline
     Then "ops" was sent "machine.offline" for "laptop", offline since 15 minutes ago
     When the hub watches its machines for 60 more minutes
     Then "ops" was sent only "machine.offline"
+
+  Scenario: A hub clock set forward doesn't hasten the alert
+    When the agent stops sending anything
+    And 90 seconds pass on the hub's clock
+    And the hub watches its machines for 1 minute
+    And the hub's clock is set forward 1 hour
+    And the hub watches its machines for 13 more minutes
+    Then "ops" was sent nothing
+    When the hub watches its machines for 1 more minute
+    Then "ops" was sent "machine.offline" for "laptop", offline since 75 minutes ago
 
   Scenario: A laptop asleep for 15 minutes is alerted like any other machine
     When the agent's computer goes to sleep

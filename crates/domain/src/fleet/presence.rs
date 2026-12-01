@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 
 use super::WireName;
+use crate::execution::wake::ClockSample;
 use crate::{AgentId, SignedDuration, Timestamp};
 
 /// How often an approved machine sends its hub a heartbeat while it holds
@@ -37,19 +38,23 @@ pub const OFFLINE_ALERT_AFTER: SignedDuration = SignedDuration::from_mins(15);
 /// The hub's offline alerts (§11; §16, decision 168): since when each
 /// approved machine is offline, whether the hub alerted it, and each
 /// machine that came back after an alert, whose return is told once. The
-/// hub keeps it in memory: after a restart, a machine still offline is
-/// offline since the hub's first watch.
+/// 15 minutes are counted on the hub's monotonic clock, so a step of its
+/// wall clock neither hastens nor delays an alert; the alert names the
+/// wall-clock time the machine went offline. The hub keeps it in memory:
+/// after a restart, a machine still offline is offline since the hub's
+/// first watch.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OfflineAlerts {
     offline: BTreeMap<AgentId, Offline>,
     back: Vec<(AgentId, Timestamp)>,
 }
 
-/// One offline machine: since when, and whether the hub alerted it.
+/// One offline machine: since when, on both of the hub's clocks, and the
+/// time the hub's alert of it named, once it alerted it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Offline {
-    since: Timestamp,
-    alerted: bool,
+    since: ClockSample,
+    told: Option<Timestamp>,
 }
 
 /// What a watch of the machines finds to tell.
@@ -66,10 +71,10 @@ pub struct DueAlerts {
 impl OfflineAlerts {
     /// `machine` went offline at `at`. One already offline stays offline
     /// since when it went.
-    pub fn went_offline(&mut self, machine: AgentId, at: Timestamp) {
+    pub fn went_offline(&mut self, machine: AgentId, at: ClockSample) {
         self.offline.entry(machine).or_insert(Offline {
             since: at,
-            alerted: false,
+            told: None,
         });
     }
 
@@ -79,7 +84,7 @@ impl OfflineAlerts {
         if self
             .offline
             .remove(&machine)
-            .is_some_and(|offline| offline.alerted)
+            .is_some_and(|offline| offline.told.is_some())
         {
             self.back.push((machine, at));
         }
@@ -95,9 +100,12 @@ impl OfflineAlerts {
     /// with whether it is online. An approved machine offline that the
     /// alerts don't know of yet, as each is after the hub starts, is
     /// offline since `now`; a machine no longer approved is forgotten. Each
-    /// machine offline for [`OFFLINE_ALERT_AFTER`] is due once, and noted
-    /// as alerted; each that came back after an alert is due once.
-    pub fn due(&mut self, approved: &[(AgentId, bool)], now: Timestamp) -> DueAlerts {
+    /// machine offline for [`OFFLINE_ALERT_AFTER`] of monotonic time is due
+    /// once, with the wall-clock time it went offline, and noted as
+    /// alerted; each that came back after an alert is due once. The time
+    /// named is at most `now` less the monotonic time offline, so a wall
+    /// clock set back since names no time in the future.
+    pub fn due(&mut self, approved: &[(AgentId, bool)], now: ClockSample) -> DueAlerts {
         let online: BTreeMap<AgentId, bool> = approved.iter().copied().collect();
         self.offline
             .retain(|machine, _| online.get(machine) == Some(&false));
@@ -110,9 +118,14 @@ impl OfflineAlerts {
         }
         let mut offline = Vec::new();
         for (machine, watched) in &mut self.offline {
-            if !watched.alerted && now.duration_since(watched.since) >= OFFLINE_ALERT_AFTER {
-                watched.alerted = true;
-                offline.push((*machine, watched.since));
+            let offline_for = now.monotonic.saturating_sub(watched.since.monotonic);
+            if watched.told.is_none() && offline_for >= OFFLINE_ALERT_AFTER {
+                let since = now
+                    .wall
+                    .checked_sub(offline_for)
+                    .map_or(watched.since.wall, |latest| watched.since.wall.min(latest));
+                watched.told = Some(since);
+                offline.push((*machine, since));
             }
         }
         DueAlerts {
@@ -121,14 +134,15 @@ impl OfflineAlerts {
         }
     }
 
-    /// No rule took the alert of `machine` offline since `since`: it is
-    /// due again at the next watch while the machine stays offline, and a
-    /// return the alert would have announced is told to no one.
+    /// No rule took the alert of `machine` offline since `since`, the time
+    /// [`Self::due`] named: it is due again at the next watch while the
+    /// machine stays offline, and a return the alert would have announced
+    /// is told to no one.
     pub fn untold(&mut self, machine: AgentId, since: Timestamp) {
         if let Some(watched) = self.offline.get_mut(&machine)
-            && watched.since == since
+            && watched.told == Some(since)
         {
-            watched.alerted = false;
+            watched.told = None;
         }
         self.back.retain(|(back, _)| *back != machine);
     }
