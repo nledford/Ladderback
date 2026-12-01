@@ -843,6 +843,23 @@ fn other_repository_run_ends(agent: &mut Agent) {
     );
 }
 
+#[given("a scheduled check of another repository waits")]
+fn other_repository_check_waits(agent: &mut Agent) {
+    let world = &agent.scheduled_wait;
+    let now = world.clock.now();
+    let check = DueMaintenance {
+        repository: RepositoryAlias::parse("laptop").expect("an alias"),
+        kind: ScheduledMaintenance::Check,
+        trigger: Trigger::Schedule,
+        due: now,
+        until: now.checked_add(SignedDuration::from_hours(24 * 7)).ok(),
+    };
+    // Kept as the daemon keeps a run as it comes due, and while it waits.
+    world
+        .use_case()
+        .keep_scheduled(OperationId::from_uuid(Uuid::from_u128(0xdd)), &check);
+}
+
 #[given("this machine's data folder was copied from another computer")]
 fn data_folder_copied(agent: &mut Agent) {
     agent.scheduled_wait.standing = Standing::Copied;

@@ -191,6 +191,13 @@ Feature: A scheduled prune waits for backups, and is skipped when its next one c
     Then the scheduled check of the repository "nas" ran before its scheduled prune
     And no skipped run of the repository "nas" is recorded
 
+  Scenario: A scheduled prune doesn't wait for a check of another repository
+    Given the repository "nas" is maintained here, pruned on its schedule
+    And a scheduled check of another repository waits
+    When the scheduled prune of the repository "nas" comes due, its next one due in 1 day
+    And 1 second passes on this machine's clock
+    Then the scheduled prune of the repository "nas" ran, recorded with the trigger "schedule"
+
   Scenario: A skip is recorded with what held the run last
     Given the repository "nas" is maintained here, pruned on its schedule
     And this machine is backing up to the repository "nas"
