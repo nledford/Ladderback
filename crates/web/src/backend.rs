@@ -2107,4 +2107,52 @@ mod tests {
             "a repeated frame changes nothing after a merge"
         );
     }
+
+    /// The live event that a queued run left the history.
+    fn removed(short: &str) -> UiEvent {
+        UiEvent::OperationRemoved {
+            operation: id(short),
+        }
+    }
+
+    #[test]
+    fn a_removed_run_leaves_the_page_and_a_read_from_before_brings_it_not_back() {
+        let history = || {
+            vec![
+                summary(SECOND, "queued", false, false),
+                summary(FIRST, "running", true, false),
+            ]
+        };
+        let mut state = OperationsState::from_history(history(), None);
+        state.apply_sequenced(&numbered("e1", 5, removed(SECOND)));
+        assert!(
+            state.row(&id(SECOND)).is_none(),
+            "the queued row goes with the news"
+        );
+        // A read that was out before the removal still names the row.
+        state.merge(page(history(), None));
+        assert!(
+            state.row(&id(SECOND)).is_none(),
+            "a read from before the removal doesn't bring it back"
+        );
+        assert!(
+            state.row(&id(FIRST)).is_some(),
+            "and keeps every other row"
+        );
+    }
+
+    #[test]
+    fn a_run_removed_before_the_page_held_it_stays_out_of_a_read_from_before() {
+        let mut state =
+            OperationsState::from_history(vec![summary(FIRST, "running", true, false)], None);
+        state.apply_sequenced(&numbered("e1", 5, removed(SECOND)));
+        state.merge(page(
+            vec![
+                summary(SECOND, "queued", false, false),
+                summary(FIRST, "running", true, false),
+            ],
+            None,
+        ));
+        assert!(state.row(&id(SECOND)).is_none());
+    }
 }
