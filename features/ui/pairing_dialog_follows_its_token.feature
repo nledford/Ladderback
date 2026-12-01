@@ -64,6 +64,27 @@ Feature: The pairing dialog follows its token
     Then the dialog "Copy the pairing token" says "demo-laptop is rejected."
     And the page lists no machine waiting for approval
 
+  Scenario: Escape in the dialog asking to sign in again closes that dialog while a rejection waits for it
+    Given a hub with sign-in on and the admin password "demo-admin-pass"
+    And the admin is signed in with "demo-admin-pass"
+    When I open the address "/settings#machines"
+    And I skip to the content
+    And I press Tab until focus is on the textbox "Admin password"
+    And I type "demo-admin-pass"
+    And I press Tab until focus is on the button "Make a pairing token"
+    And I press Enter
+    Then the dialog "Copy the pairing token" shows the hub key's fingerprint in full
+    When a machine named "demo-laptop" pairs with the token the dialog showed
+    And I press Tab until focus is on the button "Reject demo-laptop" in the dialog
+    And I press Enter
+    And I press Shift+Tab until focus is on the button "Reject demo-laptop" in the dialog
+    And the admin password is set anew to "another-admin-pass"
+    And I press Enter
+    Then the dialog "Sign in again" opens with focus inside it
+    When I press Escape
+    Then the dialog "Sign in again" is closed
+    And the dialog "Copy the pairing token" stays open
+
   Scenario: A machine that pairs with another token is left to the Machines tab, and the dialog goes on showing its own token
     Given a hub with sign-in off
     When I make a pairing token on the Machines tab
