@@ -1054,7 +1054,8 @@ fn a_reports_words_and_warnings_read_back_from_its_payload() {
 
 /// Words that don't read refuse nothing: arguments of a kind this build
 /// doesn't know are left out, warnings past 16 codes too, and the code
-/// shows alone; the warnings of a start are none.
+/// shows alone; the warnings of a start are none. A field of the wrong
+/// type is left out too, so the outbox never stalls at its report.
 #[test]
 fn words_that_dont_read_leave_the_code_alone() {
     let payload = |extra: &str| {
@@ -1077,6 +1078,32 @@ fn words_that_dont_read_leave_the_code_alone() {
         .replace(r#","code":"hook-failed""#, "");
     let started = read_report(started.as_bytes()).unwrap().report;
     assert!(started.warnings.counts().is_empty() && started.warnings.more() == 0);
+    for wrong in [
+        r#""warnings":"x""#,
+        r#""more_warnings":-1"#,
+        r#""detail":5"#,
+        r#""args":[]"#,
+    ] {
+        let report = read_report(payload(wrong).as_bytes())
+            .unwrap_or_else(|_| panic!("{wrong} refuses the report"))
+            .report;
+        assert_eq!(report.happening, failed_with(None, ""), "{wrong}");
+        assert!(
+            report.warnings.counts().is_empty() && report.warnings.more() == 0,
+            "{wrong}"
+        );
+    }
+    // A field of the wrong type leaves the others as they read.
+    let kept = read(r#""more_warnings":"x","warnings":[{"code":"w","count":2}],"detail":"exit 3""#);
+    assert_eq!(kept.happening, failed_with(None, "exit 3"));
+    let counted: Vec<(&str, u64)> = kept
+        .warnings
+        .counts()
+        .iter()
+        .map(|count| (count.code.as_str(), count.count.get()))
+        .collect();
+    assert_eq!(counted, [("w", 2)]);
+    assert_eq!(kept.warnings.more(), 0);
 }
 
 /// However much a failure says, its report fits one frame: the engine's
