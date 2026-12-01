@@ -192,7 +192,15 @@ pub struct Probed {
 /// and Cargo reruns a script on every build while a path it watches is
 /// missing.
 pub fn ask_again(probed: &Probed, out_dir: &Path) -> Option<String> {
-    todo!("{probed:?} {}", out_dir.display())
+    if !probed.checkout || probed.packaged || (probed.answered && probed.watched) {
+        return None;
+    }
+    let path = out_dir.join("git-did-not-answer-so-ask-again");
+    // A path Cargo's instructions can't carry is left unwatched, as in
+    // `build.rs`: the build then keeps its unknown commit.
+    path.to_str()
+        .filter(|path| !path.contains('\n'))
+        .map(|path| format!("cargo:rerun-if-changed={path}"))
 }
 
 /// Why `git` gave no answer.
@@ -211,7 +219,30 @@ pub enum GitError {
 /// carries the first line `git` printed on standard error, cut to at most
 /// `FAILURE_LIMIT` characters, its last then `…`.
 pub fn failure(checkout: bool, command: &str, error: &GitError) -> Option<String> {
-    todo!("{checkout} {command} {error:?}")
+    if !checkout {
+        return None;
+    }
+    let reason = match error {
+        GitError::Missing => {
+            return Some("cargo:warning=`git` was not found; the build's commit is unknown".into());
+        }
+        GitError::Unstarted(reason) => reason,
+        GitError::Failed(stderr) => stderr,
+    };
+    let first = reason.lines().map(str::trim).find(|line| !line.is_empty());
+    let Some(first) = first else {
+        return Some(format!(
+            "cargo:warning=`{command}` failed and printed no error"
+        ));
+    };
+    let error = if first.chars().nth(FAILURE_LIMIT).is_some() {
+        let mut cut: String = first.chars().take(FAILURE_LIMIT - 1).collect();
+        cut.push('…');
+        cut
+    } else {
+        first.to_owned()
+    };
+    Some(format!("cargo:warning=`{command}` failed: {error}"))
 }
 
 /// The most characters of `git`'s error a warning carries.

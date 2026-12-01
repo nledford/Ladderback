@@ -7,6 +7,7 @@
 //! is `src/build_info/probe.rs`, which the program's tests test.
 
 use std::env;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -29,6 +30,10 @@ fn main() {
             "cargo:warning={NAMED}={named:?} is not a commit hash (7 to 64 hex digits); it is ignored"
         );
     }
+    // No `.git` in the package folder (a folder, or a file in a linked work
+    // tree) is a source archive's build: its commit is unknown, and `git`
+    // failing there is no news (decision 90).
+    let checkout = package.join(".git").exists();
     let canonical = package.canonicalize().ok();
     // A packager's commit wins: `git` isn't asked.
     let asked = if named.as_deref().is_some_and(probe::is_commit) {
@@ -38,7 +43,7 @@ fn main() {
             // Found before `git` answers, so a change made while it answers
             // lands in a file watched and the next build runs the script.
             let watch = Watch::of(package);
-            Answers::of(package).map(|answers| (answers, watch))
+            Answers::of(package, checkout).map(|answers| (answers, watch))
         })
     };
     let found = probe::found(
@@ -52,6 +57,33 @@ fn main() {
     );
     if let Some((_, watch)) = &asked {
         watch.instruct(found.release);
+        // Warned only once the answers came: when they didn't, `git`'s
+        // failure there was warned of already.
+        if let Some(warning) = watch
+            .unanswered
+            .as_ref()
+            .and_then(|error| probe::failure(checkout, "git rev-parse --git-path …", error))
+        {
+            println!("{warning}");
+        }
+    }
+    // Nothing a commit or a pull changes is watched when `git` didn't answer
+    // in full, so the script runs again on the next build to ask it again
+    // (#1869).
+    let probed = probe::Probed {
+        checkout,
+        packaged: named.as_deref().is_some_and(probe::is_commit),
+        answered: asked.is_some(),
+        watched: asked
+            .as_ref()
+            .is_some_and(|(_, watch)| watch.unanswered.is_none()),
+    };
+    let out_dir = env::var_os("OUT_DIR").map(PathBuf::from);
+    if let Some(line) = out_dir
+        .as_deref()
+        .and_then(|out_dir| probe::ask_again(&probed, out_dir))
+    {
+        println!("{line}");
     }
     for line in probe::instructions(&found) {
         println!("{line}");
@@ -69,25 +101,23 @@ struct Answers {
 
 impl Answers {
     /// `None` when `git` couldn't answer: it isn't installed, or `package` is
-    /// in no work tree.
-    fn of(package: &Path) -> Option<Self> {
-        let top = git(package, &["rev-parse", "--show-toplevel"])?;
+    /// in no work tree. Why is a warning in a `checkout` (`answer`).
+    fn of(package: &Path, checkout: bool) -> Option<Self> {
+        let answer = |args: &[&str]| answer(package, args, checkout);
+        let top = answer(&["rev-parse", "--show-toplevel"])?;
         let top = Path::new(probe::line(&top)).canonicalize().ok()?;
         Some(Self {
             top: top.to_str()?.to_owned(),
-            head: git(package, &["rev-parse", "HEAD"])?,
-            tags: git(package, &["tag", "--points-at", "HEAD"])?,
+            head: answer(&["rev-parse", "HEAD"])?,
+            tags: answer(&["tag", "--points-at", "HEAD"])?,
             // `--no-optional-locks`: `status` would otherwise refresh the
             // index, a file this script watches, so it ran again every build.
-            changes: git(
-                package,
-                &[
-                    "--no-optional-locks",
-                    "status",
-                    "--porcelain",
-                    "--untracked-files=no",
-                ],
-            )?,
+            changes: answer(&[
+                "--no-optional-locks",
+                "status",
+                "--porcelain",
+                "--untracked-files=no",
+            ])?,
         })
     }
 
@@ -115,6 +145,9 @@ struct Watch {
     existing: Vec<(String, PathBuf)>,
     /// The tracked files that exist.
     tracked: Vec<PathBuf>,
+    /// Why `git` didn't name the git files to watch, when it didn't: then
+    /// none is watched.
+    unanswered: Option<probe::GitError>,
 }
 
 impl Watch {
@@ -152,7 +185,10 @@ impl Watch {
             asked.push("--git-path");
             asked.push(name);
         }
-        let in_git = git(package, &asked).unwrap_or_default();
+        let (in_git, unanswered) = match git_run(package, &asked) {
+            Ok(in_git) => (in_git, None),
+            Err(error) => (String::new(), Some(error)),
+        };
         // `--git-path` prints one line for each path asked, in order.
         let existing = names
             .into_iter()
@@ -172,6 +208,7 @@ impl Watch {
             tag,
             existing,
             tracked,
+            unanswered,
         }
     }
 
@@ -203,19 +240,42 @@ impl Watch {
     }
 }
 
-/// What `git` printed with `args` in `folder`, when it ran and succeeded. A
-/// name that isn't UTF-8 (a tracked file's) is read with replacement
-/// characters, so it names no path that exists, and the rest are still read.
+/// What `git` printed with `args` in `folder`, or, in a `checkout`, a warning
+/// why it couldn't (`probe::failure`).
+fn answer(folder: &Path, args: &[&str], checkout: bool) -> Option<String> {
+    git_run(folder, args)
+        .map_err(|error| {
+            let command = format!("git {}", args.join(" "));
+            if let Some(warning) = probe::failure(checkout, &command, &error) {
+                println!("{warning}");
+            }
+        })
+        .ok()
+}
+
+/// What `git` printed with `args` in `folder`, when it ran and succeeded, for
+/// the questions whose failure is an answer too (no branch, no tag).
 fn git(folder: &Path, args: &[&str]) -> Option<String> {
+    git_run(folder, args).ok()
+}
+
+/// What `git` printed with `args` in `folder`. A name that isn't UTF-8 (a
+/// tracked file's) is read with replacement characters, so it names no path
+/// that exists, and the rest are still read.
+fn git_run(folder: &Path, args: &[&str]) -> Result<String, probe::GitError> {
     let output = Command::new("git")
         .args(args)
         .current_dir(folder)
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
         .output()
-        .ok()?;
+        .map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => probe::GitError::Missing,
+            _ => probe::GitError::Unstarted(error.to_string()),
+        })?;
     if !output.status.success() {
-        return None;
+        return Err(probe::GitError::Failed(
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        ));
     }
-    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
