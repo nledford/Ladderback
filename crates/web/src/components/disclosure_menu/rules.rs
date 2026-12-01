@@ -3,6 +3,7 @@
 //! button marks the current page's group. Decided here and tested on the
 //! host; `components/disclosure_menu.rs`'s `DisclosureMenu` is the glue.
 
+use l10n::Direction;
 use lepticons_data::LucideGlyph;
 
 /// Where focus went as it left an element of the menu.
@@ -90,6 +91,56 @@ pub(crate) fn current(group_holds_page: bool) -> Option<&'static str> {
 /// host's and the glue only reads the DOM.
 pub(crate) fn is_drawn(width: f64, height: f64) -> bool {
     width > 0.0 && height > 0.0
+}
+
+/// Which side of its button the open panel stands on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Side {
+    /// Under the button, where it opens first.
+    #[default]
+    Below,
+    /// Over the button, where the window has more room for it.
+    Above,
+}
+
+/// What the open panel's side is chosen from, measured with the panel
+/// under its button: in CSS pixels from the window's top, the button's top
+/// and foot and the panel's foot; the window's height without its scroll
+/// bar; and how far the page is scrolled down, the room above the window
+/// the reader can scroll back to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Placement {
+    pub(crate) button_top: f64,
+    pub(crate) button_foot: f64,
+    pub(crate) panel_foot: f64,
+    pub(crate) window_height: f64,
+    pub(crate) scrolled: f64,
+}
+
+/// The side the open panel stands on: under its button while it fits
+/// there, and over it when it doesn't and the window has more room above
+/// the button than under it, so the reader sees as much of it as the
+/// window holds. Never over it when it would then start above the page,
+/// where no scrolling reaches it; past the window's foot, the page
+/// scrolls on to it.
+pub(crate) fn side(at: Placement) -> Side {
+    let _ = at;
+    todo!()
+}
+
+/// The room the panel has toward its inline start, in CSS pixels: from the
+/// button's inline end, where the panel's end stands, to the window's
+/// inline start, given the button's box (its `left` and `right` from the
+/// window's left edge), the window's width without its scroll bar and the
+/// direction the menu's text runs.
+pub(crate) fn room_toward_start(
+    direction: Direction,
+    left: f64,
+    right: f64,
+    window_width: f64,
+) -> f64 {
+    let _ = (direction, left, right, window_width);
+    todo!()
 }
 
 /// The button's classes, in Tailwind utilities (decision 117), logical ones
@@ -231,5 +282,65 @@ mod tests {
         for (width, height) in [(0.0, 48.0), (48.0, 0.0), (0.0, 0.0), (-1.0, 48.0)] {
             assert!(!is_drawn(width, height), "{width} by {height}");
         }
+    }
+
+    /// A placement with the button 40px tall at `button_top` in a window
+    /// 600px tall, scrolled `scrolled`, and a panel `panel` tall from its
+    /// button's foot.
+    fn placed(button_top: f64, panel: f64, scrolled: f64) -> Placement {
+        Placement {
+            button_top,
+            button_foot: button_top + 40.0,
+            panel_foot: button_top + 40.0 + panel,
+            window_height: 600.0,
+            scrolled,
+        }
+    }
+
+    #[test]
+    fn the_panel_opens_under_its_button_while_it_fits_there() {
+        // 300px under the button, 260px over it.
+        assert_eq!(side(placed(260.0, 100.0, 0.0)), Side::Below);
+        // Exactly to the window's foot.
+        assert_eq!(side(placed(260.0, 300.0, 0.0)), Side::Below);
+        // Room over it too, more than under it.
+        assert_eq!(side(placed(500.0, 60.0, 1000.0)), Side::Below);
+    }
+
+    #[test]
+    fn a_panel_past_the_windows_foot_opens_over_its_button_where_the_window_has_more_room() {
+        // 60px under the button, 500px over it: it fits over it.
+        assert_eq!(side(placed(500.0, 61.0, 0.0)), Side::Above);
+        assert_eq!(side(placed(500.0, 200.0, 1000.0)), Side::Above);
+        // 100px under, 460px over: neither fits, over it shows more.
+        assert_eq!(side(placed(460.0, 900.0, 1000.0)), Side::Above);
+    }
+
+    #[test]
+    fn with_equal_room_or_more_under_its_button_the_panel_stays_under_it() {
+        // 280px each side.
+        assert_eq!(side(placed(280.0, 400.0, 1000.0)), Side::Below);
+        // 380px under, 180px over: neither fits, under it shows more.
+        assert_eq!(side(placed(180.0, 900.0, 1000.0)), Side::Below);
+    }
+
+    #[test]
+    fn the_panel_never_opens_over_its_button_past_the_pages_start() {
+        // 60px under the button, 500px over it in the window, 20px more
+        // above the window: a panel 520px tall reaches the page's start, one
+        // taller would pass it.
+        assert_eq!(side(placed(500.0, 520.0, 20.0)), Side::Above);
+        assert_eq!(side(placed(500.0, 521.0, 20.0)), Side::Below);
+    }
+
+    #[test]
+    fn the_room_toward_the_inline_start_runs_from_the_buttons_end_to_the_windows_start() {
+        // A button from 200px to 300px in a window 1000px wide.
+        assert!(
+            (room_toward_start(Direction::Ltr, 200.0, 300.0, 1000.0) - 300.0).abs() < f64::EPSILON
+        );
+        assert!(
+            (room_toward_start(Direction::Rtl, 200.0, 300.0, 1000.0) - 800.0).abs() < f64::EPSILON
+        );
     }
 }
