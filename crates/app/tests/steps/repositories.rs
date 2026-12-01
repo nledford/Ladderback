@@ -357,6 +357,13 @@ async fn connects_keeping_in_keyring(agent: &mut super::Agent, name: String) {
     connect(agent, name, Maintenance::None, true).await;
 }
 
+#[when(
+    expr = "the agent connects it as {string} to maintain it from this agent, keeping the password in the keyring"
+)]
+async fn connects_to_maintain_keeping_in_keyring(agent: &mut super::Agent, name: String) {
+    connect(agent, name, Maintenance::Local, true).await;
+}
+
 async fn connect(agent: &mut super::Agent, name: String, maintenance: Maintenance, keyring: bool) {
     let secrets = agent.repositories.secrets.clone();
     let mut use_case = ConnectRepository::new(

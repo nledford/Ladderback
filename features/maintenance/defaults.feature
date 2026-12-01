@@ -21,10 +21,19 @@ Feature: The maintenance schedules a new repository starts with
     Then the repository "demo" asks this agent to maintain it
     And the repository "demo" is neither checked nor pruned on a schedule
 
+  Scenario: A repository connected to be maintained here, its password kept in the keyring, starts with no schedule
+    Given a repository the engine identifies
+    When the agent connects it as "demo" to maintain it from this agent, keeping the password in the keyring
+    Then the keyring entry "ladderback/demo" holds the typed password
+    And the repository "demo" asks this agent to maintain it
+    And the repository "demo" is neither checked nor pruned on a schedule
+
   Scenario: Creating a saved repository adds no schedule to its entry
     Given a location the engine finds empty
     And the agent has the repository "demo" configured with its settings, backed up to by the plan "demo-home"
+    And the repository "demo" was set by hand to be maintained from this agent
     And the latest operation of the plan "demo-home" failed because no repository is there
     When the agent creates the saved repository "demo"
     Then the creation reports the repository's ID
+    And the repository "demo" asks this agent to maintain it
     And the repository "demo" is neither checked nor pruned on a schedule
