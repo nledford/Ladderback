@@ -3,7 +3,9 @@
 //! a sentence that counts the machines and links to those that need
 //! attention, then a machine card for each, the hub's own first, with its
 //! Back up menu, then each approved machine in the order it was approved.
-//! Each card links to its machine's page (`machine_page.rs`). Its old
+//! Each card links to its machine's page (`machine_page.rs`). While no
+//! machine but the hub is approved, a link "Add a machine" leads to the
+//! Machines tab of Settings, where pairing starts (decision 193). Its old
 //! address, `/dashboard`, leads there. What it shows while paused, counts,
 //! says, reads again for, how its times and progress read and what each
 //! card tells is `dashboard.rs`'s, decided on the host; this is the DOM
@@ -56,6 +58,7 @@ use crate::repositories::Sentence;
 use crate::routes::{NotFound, PageHeading, refused_sentence, text_with};
 use crate::session::Told;
 use crate::settings::agents::hub_known;
+use crate::settings_tabs::Section;
 use crate::start_page::notices;
 use crate::text;
 use crate::visit::Visit;
@@ -364,6 +367,7 @@ pub(crate) fn Dashboard(localizer: Arc<Localizer>) -> impl IntoView {
                 let card_viewer = viewer.clone();
                 let none = none.clone();
                 let own_unanswered = own_unanswered.clone();
+                let add_localizer = Arc::clone(&localizer);
                 let alert_localizer = Arc::clone(&localizer);
                 view! {
                     {summary_view(&localizer, shown, counted, viewer.clone())}
@@ -390,12 +394,36 @@ pub(crate) fn Dashboard(localizer: Arc<Localizer>) -> impl IntoView {
                             }
                         />
                     </ul>
-                    {move || none_approved.get().then(|| view! { <p>{none.clone()}</p> })}
+                    {move || {
+                        none_approved
+                            .get()
+                            .then(|| {
+                                view! {
+                                    <p>{none.clone()}</p>
+                                    <p>{add_machine_link(&add_localizer)}</p>
+                                }
+                            })
+                    }}
                 }
                     .into_any()
             }
         }}
     }
+}
+
+/// The link to the Machines tab of Settings, where pairing a machine starts
+/// (decision 193), under the sentence that no machine is approved.
+fn add_machine_link(localizer: &Arc<Localizer>) -> impl IntoView + use<> {
+    let words = text(localizer, msg::UI_DASHBOARD_ADD_MACHINE);
+    let localizer = Arc::clone(localizer);
+    let href = format!("/settings#{}", Section::Agents.fragment());
+    Destination::route(&href, Matching::Exact).map(|to| {
+        view! {
+            <Link to=to localizer=localizer placement=LinkPlacement::Alone>
+                {words}
+            </Link>
+        }
+    })
 }
 
 /// The sentence above the cards (decision 175): how many machines show,

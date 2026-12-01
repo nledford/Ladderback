@@ -19,6 +19,9 @@ ui-dashboard-loading = Loading the { -machine(form: "other") }…
 # Shown in place of the machines when none is approved.
 ui-dashboard-none = No { -machine } is approved yet. Approve one on the Machines tab of Settings.
 
+# The link under that sentence, to the Machines tab of Settings, where pairing a machine starts (decision 193).
+ui-dashboard-add-machine = Add a { -machine }
+
 # Shown in place of the machines when the hub didn't answer the page's request for them.
 ui-dashboard-unreachable = The { -hub } didn't answer, so its { -machine(form: "other") } can't be shown. The page asks again in a few seconds.
 

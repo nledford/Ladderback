@@ -1,10 +1,11 @@
 //! What the hub's pairing dialog and its section decide (§16, decision 121,
 //! "The hub's dialog"), host-tested: whether the daemon is a hub, the
 //! certificate the form offers first, whether the address agents will use
-//! is warned of or shows a certificate, what a token is asked for, how long
-//! it has left on the page's own clock and how its lapse reads, the life
-//! typed, which token the dialog and a cancel are about, and what the
-//! section says of a cancel once the dialog is closed.
+//! is warned of or shows a certificate, whether the form guesses it from
+//! the page and what it says of its guess (decision 193), what a token is
+//! asked for, how long it has left on the page's own clock and how its
+//! lapse reads, the life typed, which token the dialog and a cancel are
+//! about, and what the section says of a cancel once the dialog is closed.
 //! `settings/agents.rs` is its glue.
 
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -217,6 +218,27 @@ pub(crate) fn asked(typed: &str, chosen: &str) -> (String, TokenCertificateDto) 
         _ => TokenCertificateDto::Ca,
     };
     (typed.to_owned(), certificate)
+}
+
+/// Whether the form names the address it guessed from the page's own,
+/// `origin`, with Change, rather than asking for one at once: only an
+/// `https://` address beyond loopback is one another machine can use. A
+/// loopback or plain address, or one the hub refuses, is asked for, with
+/// its warning (decision 193, answer 4).
+pub(crate) fn guessed(origin: &str) -> bool {
+    Scheme::of(origin) == Some(Scheme::Https) && AddressWarning::of(origin).is_none()
+}
+
+/// What the form says of the address and certificate it guessed: the
+/// address `typed` and the certificate `chosen`, as a token would be asked
+/// for them.
+pub(crate) fn guess(localizer: &Localizer, typed: &str, chosen: &str) -> String {
+    let (address, certificate) = asked(typed, chosen);
+    let id = match certificate {
+        TokenCertificateDto::Pinned => msg::UI_PAIRING_GUESS_PINNED,
+        TokenCertificateDto::Ca => msg::UI_PAIRING_GUESS_CA,
+    };
+    text_with(localizer, id, &[("address", MsgArg::Text(address))])
 }
 
 /// When the token lapses, in the viewer's `zone` with its offset named,

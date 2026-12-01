@@ -50,7 +50,9 @@ Pairing takes two steps: a pairing token from the hub, given to `ladderback pair
 
 ### Making a pairing token
 
-In the hub's web UI, open **Settings**, then its **Machines** tab. Under **Make a pairing token**:
+In the hub's web UI, press **Add a machine**: the first button of the **Machines** tab in **Settings**, and a link on the **Dashboard** while no machine is approved. It leads to **Make a pairing token**.
+
+When you opened the hub at an `https://` address another machine can reach, as `https://nas.example.com:9898`, the form names that address and the certificate the token will trust, and asks for neither; press **Change** to edit them. When you opened it at a loopback address, as `http://127.0.0.1:9898`, or over plain `http://`, the form asks for the address at once, since another machine can't use that one. The form holds:
 
 - **Address machines will use**: the hub's address as the machine reaches it, such as `https://nas.example.com:9898`. The field warns when an address is loopback, which another machine can't reach, or plain `http://`, which a machine refuses.
 - **Certificate the token trusts**: **The hub's own certificate** when the hub serves the address itself, as it does for its `https://` address; it is chosen at first when you opened the page at that address. **A certificate authority's certificate**, chosen at first when you opened the page through a proxy or over `http://127.0.0.1`, is for a proxy in front of the hub whose certificate a certificate authority signed.
