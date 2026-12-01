@@ -92,7 +92,9 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
     let problem = RwSignal::new(None::<Sentence>);
     say_refusals(problem);
     let reading = RwSignal::new(false);
-    let shown = RwSignal::new(None::<PairedHubDto>);
+    // The hub the review shows, with the token that named it: Pair sends
+    // that token, never what the field holds by then.
+    let shown = RwSignal::new(None::<(String, PairedHubDto)>);
     let open = RwSignal::new(false);
     let password = RwSignal::new(String::new());
     let step_up_error = RwSignal::new(None::<String>);
@@ -125,10 +127,15 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                 if reading.try_set(false).is_some() {
                     return;
                 }
+                // A field changed while the token was read no longer holds
+                // the token the answer is about: nothing of it is shown.
+                if pasted.get_untracked() != ask.token {
+                    return;
+                }
                 match answer {
                     Some(Posted::Done(body)) => match serde_json::from_str::<PairedHubDto>(&body) {
                         Ok(hub) => {
-                            shown.set(Some(hub));
+                            shown.set(Some((ask.token, hub)));
                             password.set(String::new());
                             step_up_error.set(None);
                             dialog_problem.set(None);
@@ -159,7 +166,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
         if pairing.get_untracked() {
             return;
         }
-        let Some(hub) = shown.get_untracked() else {
+        let Some((token, hub)) = shown.get_untracked() else {
             return;
         };
         dialog_problem.set(None);
@@ -174,7 +181,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
         // The step-up is asked for again each time.
         password.set(String::new());
         let ask = PairWithHubDto {
-            token: pasted.get_untracked(),
+            token,
             confirmation,
         };
         pairing.set(true);
@@ -189,6 +196,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                     Ok(done) => {
                         // Used: the token leaves the page (I4).
                         pasted.set(String::new());
+                        shown.set(None);
                         paired.set(Some(done));
                         open.set(false);
                     }
@@ -302,7 +310,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                     let name = fingerprint_name.clone();
                     shown
                         .get()
-                        .map(|hub| {
+                        .map(|(_, hub)| {
                             view! {
                                 <dl>
                                     <dt>{text(&localizer, msg::UI_PAIRING_ADDRESS)}</dt>
