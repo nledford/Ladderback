@@ -8,7 +8,7 @@ Decision 175 flagged a machine for a failed run or a run a few minutes late, so 
 
 ## Decided
 
-1. **The rule lives in `domain`** (`domain::fleet::coverage`), with every time passed in. The hub's machines use case and the status use case call it with their `Clock`, and `HubMachineDto` and the status answer carry the reason, the machine's last good backup and `review-at`, the next instant the answer can change, at which the page reads again. The browser only shows it, so the hub's own card, the start page (#1681), the health summary (#1282), MCP and later alerts read one answer.
+1. **The rule lives in `domain`** (`domain::fleet::coverage`), with every time passed in. The hub's machines use case and the status use case call it with their `Clock`, and `HubMachineDto` and the status answer carry the reason, the machine's last good backup and `review-at`, the next instant the answer can change, at which the page reads again, counted from `read-at`, when the answer was read, so the browser's clock never enters. The browser only shows it, so the hub's own card, the start page (#1681), the health summary (#1282), MCP and later alerts read one answer.
 2. **Too old is Overdue, as §3.1 defines it**: a whole run of the schedule behind. A machine sends the instant each plan becomes overdue (`overdue` in its plans snapshot, §7.2), worked out from its schedule by `Schedule::overdue_at`, so the hub needs no schedule and an offline machine still turns overdue on time. #1750's `overdue-after` later replaces it plan by plan.
 3. **Grace.** A scheduled plan never backed up is given a whole run of its schedule from when it was first scheduled, which the machine keeps per plan; when that time can't be read, or the scheduler hasn't planned the plan yet, it has no grace and needs attention at once. A machine approved but not yet reporting its plans is given 15 minutes from its approval. A plan whose own run waits or runs is held off until that run ends, so a long first backup isn't flagged while it runs, but only while its machine is online: a machine that went away mid-run may never report the run's end, and its age must still catch it.
 4. **The plans that count** are those with a schedule, or every plan when none has one. With nothing scheduled, each plan is held to 7 days from its last good backup, and one never backed up has no grace. A failed last run is attention for any plan, counted or not.
@@ -28,7 +28,7 @@ Decision 175 flagged a machine for a failed run or a run a few minutes late, so 
 
 ## Known limits
 
-- Decision 175's known limit on the viewer's clock goes once the hub decides: the answer is the hub's, on the hub's clock, and the page reads it again at `review-at`.
+- Decision 175's known limit on the viewer's clock goes once the hub decides: the answer is the hub's, on the hub's clock, and the page reads it again `review-at` minus `read-at` after it read it.
 - A machine that never reported its plans no longer shows only "None yet" and "Not run yet": 15 minutes after its approval it needs attention for it.
 - Telling `overdue` costs each plan up to 23 bytes, so one 4096-byte frame holds 14 of the longest plans instead of 16 (§7.2), the rest counted in `left_out`; 16 still fit with 40-character IDs.
 - The hub decides from the plans a machine's report carries. A machine with more plans than its frame holds (14 to 16, the rest counted in `left_out`) can look covered on the hub while a plan left out needs attention; the machine's own status still tells it.
