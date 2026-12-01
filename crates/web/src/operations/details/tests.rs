@@ -105,6 +105,11 @@ fn a_code_alone_whose_sentence_needs_arguments_shows_as_the_code() {
     let bare_code = details(&localizer, &operation(Some("deadline-passed")));
     assert!(matches!(bare_code.failure, Some(Failure::Sentence(_))));
     assert_eq!(details(&localizer, &operation(None)).failure, None);
+    let mut told = operation(Some("protocol-violated"));
+    told.args
+        .insert("transition".to_owned(), MsgArg::Text("start".to_owned()));
+    let told = said(&details(&localizer, &told));
+    assert!(told.contains("step “start”"), "{told}");
 }
 
 /// Each warning code reads in the catalog's words with its count, one the
@@ -144,4 +149,7 @@ fn warnings_read_in_the_catalogs_words_with_their_counts() {
     assert_eq!(shown[3], "4 more warnings of other kinds");
     assert_eq!(shown.len(), 4);
     assert!(details(&localizer, &operation(None)).warnings.is_empty());
+    let mut none_more = operation(None);
+    none_more.more_warnings = Some(0);
+    assert!(details(&localizer, &none_more).warnings.is_empty());
 }
