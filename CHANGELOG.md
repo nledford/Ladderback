@@ -7,6 +7,48 @@ All notable changes to Ladderback are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0](https://github.com/nledford/Ladderback/compare/v0.7.0...v0.8.0) - 2026-12-01
+
+### Breaking
+
+- A restored hub renews a lease only when its holder proves it still holds it ([#1899](https://github.com/nledford/Ladderback/pull/1899))
+
+### Added
+
+- Run a repository's check on its own schedule ([#1783](https://github.com/nledford/Ladderback/pull/1783))
+- A card's status follows its title, its title links to its page, and a menu ends its actions ([#1793](https://github.com/nledford/Ladderback/pull/1793))
+- The hub's dashboard first loads as still cards ([#1799](https://github.com/nledford/Ladderback/pull/1799))
+- Prune a repository on its own schedule, waiting for backups and recording skips ([#1807](https://github.com/nledford/Ladderback/pull/1807))
+- Back up a fresh copy of the database with the data folder ([#1853](https://github.com/nledford/Ladderback/pull/1853))
+- Show each repository's last check and the attention three skipped runs need ([#1831](https://github.com/nledford/Ladderback/pull/1831))
+- Add a machine from the Machines tab and the empty Dashboard ([#1855](https://github.com/nledford/Ladderback/pull/1855))
+- A machine waiting for approval asks its hub every 5 seconds for 15 minutes ([#1860](https://github.com/nledford/Ladderback/pull/1860))
+- Keep a closed pairing dialog's token, and list and revoke unused tokens on the Machines tab ([#1872](https://github.com/nledford/Ladderback/pull/1872))
+- Offer the hub's own certificate first only when the page is at the hub's own address ([#1877](https://github.com/nledford/Ladderback/pull/1877))
+- The form of a plan over the data folder names what its backups leave out ([#1874](https://github.com/nledford/Ladderback/pull/1874))
+- The pairing dialog turns to the machine that paired with its token, to approve or reject it ([#1905](https://github.com/nledford/Ladderback/pull/1905))
+- Check a new repository every week, prune it after, and say when maintenance is next due ([#1906](https://github.com/nledford/Ladderback/pull/1906))
+- A machine whose scheduler stops lets go of its hub, so the hub shows it offline ([#1923](https://github.com/nledford/Ladderback/pull/1923))
+
+### Fixed
+
+- A narrow card keeps its words whole, its facts a ledger, and a running card says Running once ([#1806](https://github.com/nledford/Ladderback/pull/1806))
+- Say sign-in off on the API tokens tab as information ([#1816](https://github.com/nledford/Ladderback/pull/1816))
+- Keep the dashboard's attention links, and their focus, across changes ([#1820](https://github.com/nledford/Ladderback/pull/1820))
+- Move focus to the heading when Back or Forward changes one machine's page to another's ([#1826](https://github.com/nledford/Ladderback/pull/1826))
+- Run the script tests' git without the caller's GIT_DIR ([#1852](https://github.com/nledford/Ladderback/pull/1852))
+- Keep the toolchain managers' folders out of the local test home ([#1837](https://github.com/nledford/Ladderback/pull/1837))
+- Name every empty required field of the plan form at once ([#1856](https://github.com/nledford/Ladderback/pull/1856))
+- Say a plan saved without a schedule runs only when started ([#1857](https://github.com/nledford/Ladderback/pull/1857))
+- Clear the repository form's problems as its request is sent ([#1861](https://github.com/nledford/Ladderback/pull/1861))
+- Kill a daemon at exit even when the run hasn't read its worker's news ([#1870](https://github.com/nledford/Ladderback/pull/1870))
+- Ask git again on the next build when it didn't answer, and say why it failed ([#1873](https://github.com/nledford/Ladderback/pull/1873))
+- Follow the beat mutant's exclusion to its new line ([#1875](https://github.com/nledford/Ladderback/pull/1875))
+- A hub's clock set forward or back no longer hastens or delays a machine's offline alert ([#1913](https://github.com/nledford/Ladderback/pull/1913))
+- Stop the page's clock where it stands, not a tenth of a second past its read ([#1915](https://github.com/nledford/Ladderback/pull/1915))
+- Scheduled maintenance follows config changes during its wait, is skipped when held at its turn, and records a restart ([#1911](https://github.com/nledford/Ladderback/pull/1911))
+- A scheduled prune waits while its repository's scheduled check waits ([#1924](https://github.com/nledford/Ladderback/pull/1924))
+
 ## [0.7.0](https://github.com/nledford/Ladderback/compare/v0.6.0...v0.7.0) - 2026-11-29
 
 ### Upgrading from 0.6.0
