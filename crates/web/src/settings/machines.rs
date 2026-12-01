@@ -39,7 +39,7 @@ use std::time::Duration;
 use api::{
     AgentStatusDto, ApproveAgentDto, EndRecoveryDto, ErrorCode, HUB_MACHINES_PATH,
     HUB_RECOVERY_CONFIRMATION_PATH, HUB_RECOVERY_PATH, HubAgentDto, HubAgentsDto, HubRecoveryDto,
-    MsgArg, RemoveAgentDto, machine_approval_path, machine_removal_path,
+    MsgArg, RemoveAgentDto, machine_approval_path, machine_rejection_path, machine_removal_path,
 };
 use l10n::{Localizer, msg};
 use leptos::prelude::*;
@@ -110,8 +110,10 @@ fn leave_id(agent_id: &str) -> String {
     format!("machines-leave-{agent_id}")
 }
 
-/// What rejecting a waiting machine, or removing an approved one, says, and
-/// the heading of its table, where focus goes once its row is gone.
+/// What rejecting a waiting machine, or removing an approved one, says, the
+/// heading of its table, where focus goes once its row is gone, and where
+/// the page asks for it: a rejection takes only a machine that still waits,
+/// so one another tab approved meanwhile stays (decision 154, as amended).
 struct LeaveWords {
     button: l10n::MessageId,
     title: l10n::MessageId,
@@ -119,6 +121,7 @@ struct LeaveWords {
     working: l10n::MessageId,
     done: l10n::MessageId,
     heading: &'static str,
+    path: fn(&str) -> String,
 }
 
 impl LeaveWords {
@@ -131,6 +134,7 @@ impl LeaveWords {
                 working: msg::UI_MACHINES_REJECTING,
                 done: msg::UI_MACHINES_REJECTED,
                 heading: WAITING_HEADING_ID,
+                path: machine_rejection_path,
             },
             AgentStatusDto::Approved => Self {
                 button: msg::UI_MACHINES_REMOVE,
@@ -139,6 +143,7 @@ impl LeaveWords {
                 working: msg::UI_MACHINES_REMOVING,
                 done: msg::UI_MACHINES_REMOVED,
                 heading: APPROVED_HEADING_ID,
+                path: machine_removal_path,
             },
         }
     }
@@ -393,11 +398,8 @@ pub(crate) fn Machines(
         leave_busy.set(true);
         let localizer = Arc::clone(&leave_localizer);
         spawn_local(async move {
-            let url = format!(
-                "{}{}",
-                ws::origin(),
-                machine_removal_path(&agent.machine_id)
-            );
+            let words = LeaveWords::of(&agent.status);
+            let url = format!("{}{}", ws::origin(), (words.path)(&agent.machine_id));
             let answer = ws::post(&url, &ask).await;
             if leave_busy.try_set(false).is_some() {
                 // The tab was left while the removal was on its way.
@@ -406,11 +408,10 @@ pub(crate) fn Machines(
             match answer {
                 Some(Posted::Done(_)) => {
                     listed.removed(&agent.machine_id);
-                    let done = LeaveWords::of(&agent.status).done;
-                    let words = of_machine(&localizer, done, &agent.hostname);
+                    let said_now = of_machine(&localizer, words.done, &agent.hostname);
                     // Said through the announcer, as an approval is.
-                    reply(Politeness::Polite, &words);
-                    said.set(Some(words));
+                    reply(Politeness::Polite, &said_now);
+                    said.set(Some(said_now));
                     leave_open.set(false);
                     // The hub's `AgentRemoved` reads the list again.
                 }
@@ -421,8 +422,9 @@ pub(crate) fn Machines(
                         &args,
                         detail.as_deref(),
                     )));
-                    // Another tab removed it, or it paired again under a
-                    // new key: the row shows as this read finds it.
+                    // Another tab removed it or approved it, or it paired
+                    // again under a new key: the row shows as this read
+                    // finds it.
                     let url = format!("{}{HUB_MACHINES_PATH}", ws::origin());
                     land(listed, ws::poll::<HubAgentsDto>(&url, READ_PATIENCE).await);
                     listed.refused(&agent.machine_id);

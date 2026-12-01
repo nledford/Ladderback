@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use api::{
     ApproveAgentDto, ErrorCode, HUB_MACHINES_PATH, HubAgentDto, HubAgentsDto, RemoveAgentDto,
-    machine_approval_path, machine_removal_path,
+    machine_approval_path, machine_rejection_path,
 };
 use l10n::{Localizer, msg};
 use leptos::prelude::*;
@@ -237,7 +237,7 @@ pub(super) fn PairedMachine(
             let url = format!(
                 "{}{}",
                 ws::origin(),
-                machine_removal_path(&agent.machine_id)
+                machine_rejection_path(&agent.machine_id)
             );
             let answer = ws::post(&url, &ask).await;
             if group.busy.try_set(false).is_some() {

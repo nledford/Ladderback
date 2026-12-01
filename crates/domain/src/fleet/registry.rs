@@ -328,8 +328,8 @@ pub fn decide_removal(
     let record = record
         .filter(|record| record.key == *agent_key)
         .ok_or(RemovalRefused::Unknown)?;
-    if leaving == Leaving::Rejected {
-        todo!()
+    if leaving == Leaving::Rejected && matches!(record.status, AgentStatus::Approved { .. }) {
+        return Err(RemovalRefused::Approved);
     }
     Ok(Tombstone {
         agent_id: record.agent_id,

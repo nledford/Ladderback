@@ -48,9 +48,13 @@ const PAIRING_TOKEN_PATH: &str = "/api/v1/hub/pairing-tokens/{id}";
 /// [`api::machine_approval_path`] names it.
 const MACHINE_APPROVAL_PATH: &str = "/api/v1/hub/machines/{id}/approval";
 
-/// The path the page rejects or removes one machine at: `POST`, as
-/// [`api::machine_removal_path`] names it.
+/// The path the page removes one machine at, waiting or approved: `POST`,
+/// as [`api::machine_removal_path`] names it.
 const MACHINE_REMOVAL_PATH: &str = "/api/v1/hub/machines/{id}/removal";
+
+/// The path the page rejects one waiting machine at: `POST`, as
+/// [`api::machine_rejection_path`] names it.
+const MACHINE_REJECTION_PATH: &str = "/api/v1/hub/machines/{id}/rejection";
 
 /// The path the page runs a plan on one machine at: `POST`, as
 /// [`api::machine_runs_path`] names it.
@@ -73,6 +77,7 @@ pub(crate) fn routes(routes: Router<AppState>) -> Router<AppState> {
         .route(api::HUB_DASHBOARD_PATH, axum::routing::get(machines))
         .route(MACHINE_APPROVAL_PATH, axum::routing::post(approve))
         .route(MACHINE_REMOVAL_PATH, axum::routing::post(remove))
+        .route(MACHINE_REJECTION_PATH, axum::routing::post(reject))
         .route(MACHINE_RUNS_PATH, axum::routing::post(run_plan))
         .route(MACHINE_CANCEL_PATH, axum::routing::post(cancel_operation))
         .route(api::HUB_RECOVERY_PATH, axum::routing::get(recovery))
@@ -477,15 +482,31 @@ async fn end_recovery(State(state): State<AppState>, request: Request) -> Respon
     }
 }
 
-/// The agent the path names rejected while it waits, or removed once
-/// approved, under the key the [`api::RemoveAgentDto`] holds: the one the
-/// person saw. Answered `204 No Content`; no step-up is asked.
+/// The agent the path names removed, waiting or approved, under the key the
+/// [`api::RemoveAgentDto`] holds: the one the person saw. Answered `204 No
+/// Content`; no step-up is asked.
 async fn remove(
     State(state): State<AppState>,
     Path(id): Path<String>,
     request: Request,
 ) -> Response {
-    let Some(pairing) = pairing_of(&state) else {
+    leave(&state, &id, request, Leaving::Removed).await
+}
+
+/// The agent the path names rejected while it waits, as [`remove`] removes
+/// it, or refused `machine-approved-already` once another tab approved it:
+/// the approval and the rejection decide on the same record, so one wins.
+async fn reject(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    leave(&state, &id, request, Leaving::Rejected).await
+}
+
+/// The agent `id` names rejected or removed, as `leaving` asks.
+async fn leave(state: &AppState, id: &str, request: Request, leaving: Leaving) -> Response {
+    let Some(pairing) = pairing_of(state) else {
         return not_a_hub();
     };
     let peer = match peer_of(&request) {
@@ -494,7 +515,7 @@ async fn remove(
     };
     let beyond = beyond_loopback(request.headers(), peer);
     // No agent ID was ever made from a path that isn't one.
-    let Ok(agent_id) = Uuid::parse_str(&id).map(AgentId::from_uuid) else {
+    let Ok(agent_id) = Uuid::parse_str(id).map(AgentId::from_uuid) else {
         return crate::refused(StatusCode::NOT_FOUND, ErrorCode::MachineUnknown);
     };
     // Bounded by the API's body limit, as an approval's is.
@@ -510,7 +531,7 @@ async fn remove(
     let ask = RemovalAsk {
         agent_id,
         agent_key,
-        leaving: Leaving::Removed,
+        leaving,
         beyond_loopback: beyond,
     };
     match pairing.remove_asked(ask).await {
@@ -518,7 +539,9 @@ async fn remove(
         Ok(Err(RemovalRefused::Unknown)) => {
             crate::refused(StatusCode::NOT_FOUND, ErrorCode::MachineUnknown)
         }
-        Ok(Err(RemovalRefused::Approved)) => todo!(),
+        Ok(Err(RemovalRefused::Approved)) => {
+            crate::refused(StatusCode::CONFLICT, ErrorCode::MachineApprovedAlready)
+        }
         Err(refused) => ask_refusal(refused),
     }
 }

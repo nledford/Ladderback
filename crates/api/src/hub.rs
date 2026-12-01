@@ -178,7 +178,7 @@ pub fn machine_removal_path(machine_id: &str) -> String {
 /// approval: `POST` a [`RemoveAgentDto`], answered `204 No Content`, or
 /// refused `machine-approved-already` once another tab approved it.
 pub fn machine_rejection_path(machine_id: &str) -> String {
-    todo!("{machine_id}")
+    format!("{HUB_MACHINES_PATH}/{machine_id}/rejection")
 }
 
 /// Where the hub's page runs a plan on the machine `machine_id` (§16,
