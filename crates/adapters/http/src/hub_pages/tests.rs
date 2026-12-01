@@ -1988,3 +1988,26 @@ async fn a_live_machine_starts_and_cancels_the_backup_the_page_asks_for() {
         assert_eq!(done.operation, operation);
     }
 }
+
+/// The dashboard's answer says when the hub read it, on the hub's clock,
+/// so a page counts `review-at` from that instant rather than from its
+/// own clock (decision 198).
+#[tokio::test]
+async fn the_dashboards_answer_says_when_the_hub_read_it() {
+    let daemon = Daemon::hub(false);
+    let response = daemon
+        .send(build(
+            Method::GET,
+            api::HUB_DASHBOARD_PATH,
+            LOOPBACK,
+            &[],
+            "",
+        ))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let wire = json(response).await;
+    assert_eq!(
+        wire.get("read-at").and_then(serde_json::Value::as_str),
+        Some(now().to_string().as_str())
+    );
+}

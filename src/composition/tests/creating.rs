@@ -425,6 +425,25 @@ async fn offers_listed(
     operations: Arc<dyn OperationStore>,
     demo_id: Option<RepositoryId>,
 ) -> Vec<(String, bool)> {
+    let listed = demo_catalog(operations, demo_id)
+        .await
+        .repositories()
+        .await
+        .expect("the list");
+    listed
+        .repositories
+        .into_iter()
+        .map(|row| (row.alias, row.create_offered))
+        .collect()
+}
+
+/// The catalog of a configuration of `demo`, which the plan `demo-home`
+/// backs up to and whose entry records `demo_id`, and `spare`, which no
+/// plan does, over `operations`.
+async fn demo_catalog(
+    operations: Arc<dyn OperationStore>,
+    demo_id: Option<RepositoryId>,
+) -> ConfigCatalog {
     let config = Arc::new(InMemoryConfigStore::new());
     let entry = |name: &str, id| domain::planning::RepositoryConfig {
         locations: Default::default(),
@@ -463,7 +482,7 @@ async fn offers_listed(
         )
         .await
         .expect("the configuration saves");
-    let catalog = ConfigCatalog {
+    ConfigCatalog {
         config,
         engine: engine(),
         operations,
@@ -476,13 +495,37 @@ async fn offers_listed(
             Arc::new(app::fakes::FakeNetworkLink::new()),
             || {},
         )),
-    };
-    let listed = catalog.repositories().await.expect("the list");
-    listed
-        .repositories
-        .into_iter()
-        .map(|row| (row.alias, row.create_offered))
-        .collect()
+    }
+}
+
+/// The status answer carries whether this machine is covered, by the rule
+/// its hub runs (decision 198), and the instant it was read on this
+/// machine's clock, which `review-at` is counted against: `demo-home`,
+/// never backed up and with nothing scheduled, has no backup yet.
+#[tokio::test]
+async fn the_status_answer_says_whether_the_machine_is_covered_and_when_it_was_read() {
+    let catalog = demo_catalog(Arc::new(app::fakes::InMemoryOperationStore::new()), None).await;
+    let before = domain::Timestamp::now();
+    let answer = catalog
+        .status(api::FullDiskAccessStateDto::NotApplicable)
+        .await
+        .expect("the status");
+    let after = domain::Timestamp::now();
+    let wire = serde_json::to_value(&answer).expect("the answer as JSON");
+    assert_eq!(
+        wire.get("coverage"),
+        Some(&serde_json::json!({
+            "attention": {"reason": "no-backup-yet", "plan": "demo-home", "scheduled": false},
+            "last-good-backup": {"plan": "demo-home", "named": false},
+        }))
+    );
+    let read_at: domain::Timestamp = wire
+        .get("read-at")
+        .and_then(serde_json::Value::as_str)
+        .expect("read-at")
+        .parse()
+        .expect("read-at is RFC 3339");
+    assert!(before <= read_at && read_at <= after, "read at {read_at}");
 }
 
 fn rows(offers: [(&str, bool); 2]) -> Vec<(String, bool)> {
