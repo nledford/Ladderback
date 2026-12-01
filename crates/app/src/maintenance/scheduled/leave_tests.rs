@@ -6,7 +6,6 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use domain::execution::{OperationKind, Target, Trigger};
 use domain::{AgentId, Timestamp, Uuid};
-use futures::StreamExt as _;
 
 use super::*;
 use crate::fakes::{
