@@ -8,6 +8,8 @@ Pairing took nine steps across two screens, and the person had to find each one.
 
 A same-sitting approval is safe for the step-up but not for the comparison. The password given minutes before proves the same person in the same session, so asking for it again adds nothing; it covers only the token it made, so a stolen session can approve only that token's machine, and only before the token lapses. A thief who spends a leaked token first appears in the same place as the person's own machine, so the person still compares the fingerprint before Approve.
 
+Keeping a closed dialog's token has a cost. Before, closing ended its exposure: no machine could use a token nobody copied. Now a token shown on a shared screen, or caught in a screenshot, stays valid for its whole life, at most 24 hours, unless someone revokes it. Decision 120 already answers a leaked token by revoking it, so the list with Revoke is what makes this trade acceptable.
+
 ## Decided
 
 Each answer, and the slice of #1665 that builds it. The slices are built in their numbers' order: 1, 2, 3, 5, 6 (slice 4, the dialog that follows its token, answers none of the questions).
@@ -26,6 +28,13 @@ Each answer, and the slice of #1665 that builds it. The slices are built in thei
 - **The empty Dashboard links to it.** While no machine but the hub is approved, a link "Add a machine" stands under the Dashboard's sentence that says so, and leads to the Machines tab.
 - **The form guesses the address from the page.** On an `https://` page beyond loopback, the form names the page's address and the certificate the token will trust, the one decision 121 offers first, and asks for neither. **Change** opens the address field and the certificate choice. On a loopback or plain `http://` page, the form asks for the address at once, with its warning.
 - **The token is unchanged.** What a token carries, its life, the step-up that makes it and every check the hub and the machine make stay as decisions 120 and 121 say.
+
+### Answer 3, as slice 3 builds it
+
+- **Closing keeps the token.** Close and Escape clear the token from the page and leave it working until it lapses. The note beside Close says so, and that Cancel this token or Revoke ends it sooner; once the token is canceled or lapsed, the note goes.
+- **"Unused pairing tokens" lists them on the Machines tab,** in the shared Table under the token form: each token's ID, when it was made and when it lapses, never its text (I4). It lists neither a used token nor a lapsed one, and reads itself again when a token is made or canceled on the page, when the tab's events stream opens or hears a machine start waiting, and a second after the soonest token lapses. A token made or revoked in another tab therefore shows only at the next of these. "Pause live updates" holds the list still with the machines' tables, and the banner counts its changes (A3). Reading the list needs a session alone, from anywhere, as the machines' list does.
+- **Revoke opens a review,** named as the Machines tab names its own: the row's button "Revoke token 3F9A8B21", the review "Revoke token 3F9A8B21?", which starts on Cancel, and its button "Revoke token 3F9A8B21". It needs a session and no step-up, as decision 120 lets an action that only takes authority away; beyond loopback it needs sign-in on, as removing a machine does ([154](154-removing-a-machine.md)). The dialog's own Cancel this token, the same request, now needs it too. The announcer says the revoke, and focus goes to the list's heading.
+- **The hub's terminal points to it.** `ladderback pairing-token --list` and `--revoke` refuse while the daemon runs, as before, and now point to the Machines tab, which does each while it runs (#1272 part 2).
 
 ### Answer 5, as slice 2 builds it
 
@@ -49,7 +58,7 @@ Each answer, and the slice of #1665 that builds it. The slices are built in thei
 
 ## Supersedes
 
-- **Decision 121's rule that closing the dialog cancels an unused token** (answer 3). Closing keeps the token until it lapses, and Settings lists unused tokens with Revoke. Until slice 3 is built, Close and Escape still cancel the token, and the dialog says so.
+- **Decision 121's rule that closing the dialog cancels an unused token** (answer 3). Closing keeps the token until it lapses, and Settings lists unused tokens with Revoke. The trade, a shown token valid for up to its life unless revoked, is the one "Why" names.
 
 ## Rejected
 

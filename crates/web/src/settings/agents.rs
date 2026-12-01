@@ -6,9 +6,10 @@
 //! asks for the address at once. The token's text is held in one signal
 //! only while its dialog shows it: a cancel, a lapse or leaving the dialog
 //! clears it from the page (I4). Leaving the dialog, by Close or Escape,
-//! cancels a token no agent has used, and the section says so. With
-//! sign-in off it warns that a hub behind a reverse proxy must turn sign-in
-//! on (decision 120). It is DOM glue: `pairing.rs` decides for it.
+//! keeps the token until it lapses (decision 193): the unused tokens'
+//! list below the form shows it, with Revoke. With sign-in off it warns
+//! that a hub behind a reverse proxy must turn sign-in on (decision 120).
+//! It is DOM glue: `pairing.rs` decides for it.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,6 +23,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use super::machines;
+use super::pairing_tokens::PairingTokens;
 use crate::announcer::{Clock, Politeness};
 use crate::components::ACTIONS;
 use crate::components::alert::rules::AlertTone;
@@ -33,6 +35,7 @@ use crate::components::{
     focus_element, holds_focus, point_at_refusal, refusal_alert, say_refusals,
 };
 use crate::live::{PageClock, reply};
+use crate::pairing::unused::UnusedTokens;
 use crate::pairing::{
     self, AddressWarning, CA, ClosedCancel, Countdown, PINNED, Scheme, asked, lapsed, lapses, life,
 };
@@ -153,8 +156,8 @@ struct Token {
     left: RwSignal<u64>,
     open: RwSignal<bool>,
     /// The ID of the token Cancel this token is canceling, while its cancel
-    /// is on its way: leaving the dialog meanwhile sends no second one, and
-    /// this one's answer is what the page says.
+    /// is on its way: this one's answer is what the page says, in the
+    /// section once the dialog is closed.
     canceling: RwSignal<Option<String>>,
     /// What the section says once a closed dialog's token is canceled.
     page_said: RwSignal<Option<String>>,
@@ -168,6 +171,9 @@ struct Token {
     /// What the section says of an earlier token whose cancel failed once
     /// a later token was shown.
     earlier_said: RwSignal<Option<String>>,
+    /// The unused tokens' list, asked to read itself again when a token is
+    /// made or a cancel answered.
+    unused: UnusedTokens,
 }
 
 impl Token {
@@ -183,7 +189,13 @@ impl Token {
             said: RwSignal::new(None),
             last_shown: StoredValue::new(None),
             earlier_said: RwSignal::new(None),
+            unused: UnusedTokens::new(),
         }
+    }
+
+    /// Has the unused tokens' list read itself again.
+    fn list_again(self) {
+        self.unused.ask();
     }
 
     /// Says what the cancel of the closed token `id` came to: in full for
@@ -216,8 +228,7 @@ impl Token {
             .unwrap_or(false)
     }
 
-    /// Whether Cancel this token, or leaving the dialog, cancels the token
-    /// `id`.
+    /// Whether Cancel this token cancels the token `id`.
     fn cancelable(self, id: &str) -> bool {
         let ended = self.ended.with_untracked(Option::is_some);
         self.canceling
@@ -413,7 +424,10 @@ pub(crate) fn Agents(localizer: Arc<Localizer>, on: bool) -> impl IntoView {
             busy.set(false);
             match answer {
                 Some(Posted::Done(body)) => match serde_json::from_str::<PairingTokenDto>(&body) {
-                    Ok(made) => token.show(made),
+                    Ok(made) => {
+                        token.show(made);
+                        token.list_again();
+                    }
                     Err(_) => problem.set(Some(unanswered(&localizer))),
                 },
                 Some(Posted::Refused(ErrorCode::StepUpFailed, ..)) => {
@@ -432,31 +446,16 @@ pub(crate) fn Agents(localizer: Arc<Localizer>, on: bool) -> impl IntoView {
         });
     });
 
-    // Leaving the dialog clears the token from the page, and cancels one
-    // still live: no agent can use a token nobody copied (decision 121).
-    // A cancel the hub refuses or doesn't answer is said, since the dialog
-    // promised it; one the hub no longer holds was used or lapsed already.
-    // A cancel Cancel this token sent, still on its way, answers for the
-    // token: no second one goes out, which would find none.
-    let close_localizer = Arc::clone(&localizer);
+    // Leaving the dialog clears the token from the page and keeps it until
+    // it lapses (decision 193): the unused tokens' list shows it. A cancel
+    // Cancel this token sent, still on its way, answers for the token.
     Effect::new(move |was_open: Option<bool>| {
         let now = token.open.get();
         if pairing::left(was_open, now) {
-            let live = token
-                .shown
-                .get_untracked()
-                .filter(|live| token.cancelable(&live.id));
             token.secret.set(String::new());
             token.shown.set(None);
             token.ended.set(None);
             token.said.set(None);
-            if let Some(live) = live {
-                let localizer = Arc::clone(&close_localizer);
-                spawn_local(async move {
-                    let answer = ws::delete(&pairing::cancel_url(&ws::origin(), &live.id)).await;
-                    token.say_closed(&localizer, &live.id, answer.as_ref());
-                });
-            }
         }
         now
     });
@@ -476,7 +475,11 @@ pub(crate) fn Agents(localizer: Arc<Localizer>, on: bool) -> impl IntoView {
             {proxy_warning}
             <p>{move || token.page_said.get()}</p>
             <p>{move || token.earlier_said.get()}</p>
-            <machines::Machines localizer=Arc::clone(&localizer) step_up=step_up.clone() />
+            <machines::Machines
+                localizer=Arc::clone(&localizer)
+                step_up=step_up.clone()
+                tokens=token.unused
+            />
             <h3>{t(msg::UI_PAIRING_NEW_HEADING)}</h3>
             {move || problem.get().map(|sentence| refusal_alert(&problem_localizer, sentence))}
             {move || {
@@ -539,6 +542,7 @@ pub(crate) fn Agents(localizer: Arc<Localizer>, on: bool) -> impl IntoView {
                     on_press=make
                 />
             </p>
+            <PairingTokens localizer=Arc::clone(&localizer) list=token.unused />
             <PairingDialog localizer=Arc::clone(&localizer) token=token />
         </section>
     }
@@ -656,7 +660,7 @@ fn ProxyWarning(localizer: Arc<Localizer>) -> impl IntoView {
 /// the hub key's fingerprint in full, the address, the certificate and when
 /// it lapses, counted down, then the token, which a printout leaves out. It
 /// starts on Copy, so a stray Enter copies rather than throwing the token
-/// away, and says beside Close that closing cancels it.
+/// away, and says beside Close that closing keeps it until it lapses.
 #[component]
 fn PairingDialog(localizer: Arc<Localizer>, token: Token) -> impl IntoView {
     let t = {
@@ -691,6 +695,7 @@ fn PairingDialog(localizer: Arc<Localizer>, token: Token) -> impl IntoView {
             if token.canceling.try_get_untracked().is_none() {
                 return;
             }
+            token.list_again();
             if token
                 .canceling
                 .with_untracked(|canceling| pairing::cancel_on_its_way(canceling.as_deref(), &id))
@@ -698,7 +703,7 @@ fn PairingDialog(localizer: Arc<Localizer>, token: Token) -> impl IntoView {
                 token.canceling.set(None);
             }
             // Left while the cancel was on its way: the section says its
-            // answer, as it does a cancel sent on leaving.
+            // answer, since closing the dialog sends no cancel of its own.
             if !token.shows(&id) {
                 token.say_closed(&localizer, &id, answer.as_ref());
                 return;
@@ -725,6 +730,9 @@ fn PairingDialog(localizer: Arc<Localizer>, token: Token) -> impl IntoView {
     let token_t = t.clone();
     let token_localizer = Arc::clone(&localizer);
     let new_t = t.clone();
+    // True only while the token still works: a canceled or lapsed one isn't
+    // kept by closing.
+    let close_note = t(msg::UI_PAIRING_CLOSE_NOTE);
     view! {
         <ReviewDialog
             open=token.open
@@ -869,7 +877,7 @@ fn PairingDialog(localizer: Arc<Localizer>, token: Token) -> impl IntoView {
             <p aria-live="polite" aria-atomic="true">
                 {move || token.said.get()}
             </p>
-            <p>{t(msg::UI_PAIRING_CLOSE_NOTE)}</p>
+            {move || { token.ended.get().is_none().then(|| view! { <p>{close_note.clone()}</p> }) }}
         </ReviewDialog>
     }
 }

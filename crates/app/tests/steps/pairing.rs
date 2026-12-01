@@ -284,6 +284,10 @@ pub struct PairingWorld {
             app::pairing::TokenAskRefused,
         >,
     >,
+    /// What the hub's page listed of the unused tokens last.
+    listed: Option<app::pairing::UnusedTokens>,
+    /// What the hub answered the last revoke asked for on its page.
+    revoked: Option<Result<bool, app::pairing::TokenAskRefused>>,
     /// What the hub answered the last removal asked for on its page.
     removed: Option<removing::Removal>,
     /// The one host and port the hub answers at, once it answers at one.

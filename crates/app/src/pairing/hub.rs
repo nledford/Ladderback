@@ -40,6 +40,7 @@ mod tests;
 pub use commands::{CommandAsk, CommandAskRefused};
 pub use dialog::{
     AgentsListed, ApprovalAsk, MadeToken, RecoveryAsk, RemovalAsk, TokenAsk, TokenAskRefused,
+    UnusedTokens,
 };
 pub use fleet::Machine;
 pub use lease_proof::{proven_floors, signed_grants};
