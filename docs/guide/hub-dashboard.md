@@ -24,6 +24,8 @@ The cards sit side by side as the window allows, down to one column on a narrow 
 
 A running machine holds one connection to its hub and sends something on it at least every 30 seconds. The hub closes a connection that sent nothing for 90 seconds, so a machine that sleeps, shuts down or loses the network shows when it last connected within 90 seconds. After the hub restarts, each machine shows when it last connected until it connects again.
 
+A machine whose scheduler stops, so it would start no backup, lets go of its connection once its scheduler hasn't run for 5 and a half minutes, and shows offline, so the hub's `machine.offline` alert covers it too. It connects again as soon as its scheduler runs again. A machine that has just started connects once its scheduler has run, within a few seconds.
+
 ## Backing up from the hub's own card
 
 **Back up** and the hub's name, on the hub's own card, starts a backup of the plan you choose. When the hub doesn't answer within 15 seconds, the card says **The backup didn't start because the hub couldn't be reached.**, and the button can be pressed again. A paired machine's card has no such button yet ([The hub's commands](hub-commands.md#known-limits)).

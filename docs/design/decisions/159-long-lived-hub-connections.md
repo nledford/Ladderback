@@ -104,3 +104,5 @@ the owner prune guard (#573).
   look while idle is a later change if they matter.
 
 **Amended by [decision 163](163-the-wire-and-stored-names-say-machine.md)** (2026-11-25, #1220): the events `AgentOnline` and `AgentOffline` are `machine-online` and `machine-offline`, and the frames' `agent_*` fields are `machine_*`.
+
+**Amended by [decision 196](196-a-machine-whose-scheduler-stops-passing-lets-go-of-its-hub.md)** (2026-12-01, #1720): an approved machine holds its connection while it runs and its scheduler passes: it connects only after the scheduler's first pass, and closes its connection once the scheduler hasn't passed for 5 minutes and 30 seconds.
