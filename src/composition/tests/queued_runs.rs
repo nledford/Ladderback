@@ -257,6 +257,7 @@ async fn the_queue_ends_as_daemon_stopped_when_the_background_task_cannot_read_t
         Arc::new(app::fakes::InMemoryScheduleStore::new()),
         Arc::clone(&runner.events),
         &runner,
+        Arc::new(app::pulse::Pulse::new(Arc::new(platform::SystemClock))),
     )
     .await;
 

@@ -202,6 +202,51 @@ fn checked_on(cron: Option<&str>) -> AgentConfig {
     .unwrap()
 }
 
+/// A pass whose maintenance runs each take minutes to start marks the
+/// pulse after each, so it never goes stale while the pass keeps starting
+/// them (decision 196).
+#[tokio::test]
+async fn a_pass_of_several_slow_maintenance_runs_keeps_its_pulse_fresh() {
+    let clock = Arc::new(FakeClock::new(at("2026-06-10T00:00:00Z")));
+    let marking = Arc::new(super::super::tests::Marking::new(clock.clone()));
+    let mut scheduler = scheduler(
+        Arc::new(InMemoryScheduleStore::new()),
+        Arc::new(Said::default()),
+    );
+    scheduler.clock = clock.clone();
+    scheduler.pulse = Arc::clone(&marking.pulse);
+    scheduler.runs = marking.clone();
+    let checked = checked_on(Some("0 4 * * 0"));
+    let repository = checked.repositories()[&nas()].clone();
+    let config = AgentConfig::new(
+        AgentSettings::default(),
+        Hooks::default(),
+        ["nas", "usb", "cloud"]
+            .into_iter()
+            .map(|alias| {
+                let mut repository = repository.clone();
+                repository.settings.repository = format!("/srv/{alias}");
+                (RepositoryAlias::parse(alias).unwrap(), repository)
+            })
+            .collect(),
+        Vec::new(),
+    )
+    .unwrap();
+    let mut plans = super::MaintenancePlans::default();
+    scheduler
+        .refresh_maintenance(&config, &mut plans, at("2026-06-10T00:00:00Z"))
+        .await;
+    // A week on, Sunday 04:00 has come for all three checks.
+    clock.advance(domain::SignedDuration::from_hours(7 * 24));
+    marking.pulse.passed();
+    scheduler.start_due_maintenance(&mut plans).await;
+    assert_eq!(marking.stale(), vec![false, false, false]);
+    assert!(
+        !marking.pulse.stale(),
+        "12 minutes on, the last run marked it"
+    );
+}
+
 #[tokio::test]
 async fn kept_checks_the_store_cannot_read_are_reported_and_none_is_resumed() {
     let said = Arc::new(Said::default());

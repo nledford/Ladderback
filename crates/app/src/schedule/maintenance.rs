@@ -256,6 +256,8 @@ impl Scheduler {
                 }
             }
             held.next = self.keep_maintenance(key, following).await;
+            // After each run, as the plans' starts do (decision 196).
+            self.pulse.passed();
         }
     }
 

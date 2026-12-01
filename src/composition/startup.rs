@@ -359,6 +359,7 @@ impl Background {
                 Arc::clone(&self.schedules),
                 Arc::clone(&events),
                 runs.as_ref(),
+                Arc::clone(&self.pulse),
             )
             .await;
             // Every backup queued before the start has its place again, or
@@ -489,7 +490,8 @@ fn log_backup_copy(error: DailyCopyError) {
 /// configuration read once now. A configuration that can't be read builds
 /// no job, so each ends as failed with `daemon-stopped`, and the log says
 /// why (decision 73): left queued, it would show as queued with nothing to
-/// run it until the next start. Each that ends is announced on `events`.
+/// run it until the next start. Each that ends is announced on `events`,
+/// and each backup run again marks the scheduler's `pulse` (decision 196).
 pub(super) async fn resume_queued(
     queued: Vec<OperationRecord>,
     config: &dyn ConfigStore,
@@ -497,6 +499,7 @@ pub(super) async fn resume_queued(
     schedules: Arc<dyn ScheduleStore>,
     events: Arc<dyn EventBus>,
     runs: &dyn PlanRuns,
+    pulse: Arc<app::pulse::Pulse>,
 ) {
     let config = match config.load().await {
         Ok(config) => Some(config),
@@ -530,6 +533,7 @@ pub(super) async fn resume_queued(
     };
     RecoverOperations::new(store)
         .with_events(events)
+        .with_pulse(pulse)
         .resume(queued, config.as_ref(), &unlock_of, runs, SystemClock.now())
         .await;
 }
