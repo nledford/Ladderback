@@ -356,6 +356,7 @@ fn machine_dto(machine: &Machine) -> api::HubMachineDto {
                 domain::fleet::CommandKind::CancelOp => api::MachineCommandDto::CancelOp,
             })
             .collect(),
+        coverage: Some(app::status::coverage_dto(&machine.coverage)),
     }
 }
 

@@ -88,6 +88,10 @@ pub struct StatusDto {
     /// Left out by a daemon before decision 184's slice 3, read as none.
     #[serde(default)]
     pub maintained: Vec<MaintainedRepositoryDto>,
+    /// Whether this machine is covered (decision 198); left out by a
+    /// daemon before decision 198, read as none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<CoverageDto>,
 }
 
 /// One plan in the status summary: the plans list's entry, its last
@@ -205,6 +209,80 @@ pub enum SkipReasonDto {
     RunGoing,
     OnBattery,
     Restart,
+}
+
+/// Whether a machine is covered, as the rule of decision 198 answers on
+/// the clock of whoever asked: why it needs attention, none when it is
+/// covered; its last good backup, none before it reported a plan; and when
+/// the answer can next change with nothing else changing (RFC 3339), at
+/// which a page reads it again, none when only a new report can change it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub struct CoverageDto {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attention: Option<AttentionDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_good_backup: Option<LastGoodBackupDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_at: Option<String>,
+}
+
+/// Why a machine needs attention (decision 198, point 5), named by
+/// `reason`; plans and repositories by their IDs and aliases, times RFC
+/// 3339. `scheduled` is false when none of the machine's plans runs on a
+/// schedule. `past-due` is decision 175's rule, which a machine before
+/// decision 198 keeps: a plan more than 5 minutes past its next run `due`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "reason",
+    rename_all = "kebab-case",
+    rename_all_fields = "kebab-case"
+)]
+pub enum AttentionDto {
+    /// It hasn't reported its plans 15 minutes after its approval.
+    NotReported,
+    NoPlans,
+    /// The plan's last run failed.
+    Failed {
+        plan: String,
+    },
+    /// A counted plan has no good backup and is past its grace.
+    NoBackupYet {
+        plan: String,
+        scheduled: bool,
+    },
+    /// A counted plan is overdue, the one with the oldest last good backup.
+    Overdue {
+        plan: String,
+        last_success: String,
+        scheduled: bool,
+    },
+    PastDue {
+        plan: String,
+        due: String,
+    },
+    /// A repository's scheduled runs of `kind` were skipped three times in
+    /// a row; why and when are in the skips the answer lists beside it.
+    Skipped {
+        repository: String,
+        kind: ScheduledMaintenanceDto,
+    },
+}
+
+/// A machine's last good backup: the oldest of its counted plans' last
+/// good backups, from the plan `plan`, at `at` (RFC 3339), none while that
+/// plan has none; `named` when more than one plan counts, so the plan is
+/// named beside it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub struct LastGoodBackupDto {
+    pub plan: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    pub named: bool,
 }
 
 /// The build a program came from (§3.1, decision 90): its version, the

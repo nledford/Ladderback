@@ -854,6 +854,7 @@ pub(crate) fn own_machine(
         plans,
         progress,
         accepts: Vec::new(),
+        coverage: status.and_then(|status| status.coverage.clone()),
     })
 }
 

@@ -15,6 +15,7 @@ fn machine(hostname: &str, last_seen: &str) -> HubMachineDto {
         plans: None,
         progress: None,
         accepts: Vec::new(),
+        coverage: None,
     }
 }
 
@@ -1092,6 +1093,7 @@ fn the_hubs_own_machine_reads_as_a_paired_one_does() {
         running: Vec::new(),
         unreadable_repositories: Vec::new(),
         full_disk_access: api::FullDiskAccessStateDto::NotApplicable,
+        coverage: None,
         maintained: Vec::new(),
     };
     let mut operations = OperationsState::from_history(
@@ -1216,6 +1218,7 @@ fn the_hubs_own_plan_tells_its_last_run_and_its_last_success() {
             running: Vec::new(),
             unreadable_repositories: Vec::new(),
             full_disk_access: api::FullDiskAccessStateDto::NotApplicable,
+            coverage: None,
             maintained: Vec::new(),
         };
         own_machine(
@@ -1268,6 +1271,7 @@ fn the_hubs_own_runs_skipped_in_a_row_read_as_a_paired_machines() {
         running: Vec::new(),
         unreadable_repositories: Vec::new(),
         full_disk_access: api::FullDiskAccessStateDto::NotApplicable,
+        coverage: None,
         maintained: vec![
             maintained("demo", Vec::new()),
             maintained(

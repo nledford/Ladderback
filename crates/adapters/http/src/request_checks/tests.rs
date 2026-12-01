@@ -336,6 +336,7 @@ impl crate::Catalog for EmptyCatalog {
             running: Vec::new(),
             unreadable_repositories: Vec::new(),
             full_disk_access,
+            coverage: None,
             maintained: Vec::new(),
         })
     }

@@ -5,18 +5,23 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use domain::execution::skipped::SkipReason;
 use domain::execution::{
     FailureReason, Operation, OperationKind, OperationStatus, Target, Trigger, Warning, WarningKind,
 };
-use domain::fleet::{Attention, CoveredMachine, CoveredPlan, coverage};
+use domain::fleet::{
+    Attention, Coverage, CoveredMachine, CoveredPlan, EpochSeconds, LastGoodBackup, PlanCadence,
+    ReportedSkips, coverage,
+};
 use domain::planning::{
     AgentConfig, AgentSettings, CronExpression, Hooks, Maintenance, Plan, RepositoryConfig,
     RepositorySettings, Schedule, ScheduledMaintenance, Source,
 };
 use domain::secrets::{SecretRef, SecretValue};
 use domain::{OperationId, PlanId, RepositoryAlias, SignedDuration, TimeZone, Timestamp, Uuid};
+use serde_json::json;
 
-use super::{NextMaintenance, ReadStatus, Status};
+use super::{NextMaintenance, ReadStatus, Status, coverage_dto};
 use crate::fakes::{FakeClock, InMemoryConfigStore, InMemoryOperationStore};
 use crate::ports::{
     ConfigStore, HistoryPage, HistoryQuery, OperationDetail, OperationStore, Owing, Recovered,
@@ -867,4 +872,137 @@ async fn planned_runs_that_cant_be_read_leave_the_summary_without_next_runs() {
         ),
         "the log: {logged:?}"
     );
+}
+
+/// The summary says whether the machine is covered, on its own clock: a
+/// daily plan backed up this morning needs no attention, its last good
+/// backup is that backup's end, and the answer is read again when the plan
+/// becomes overdue, a whole run of its schedule after that backup started.
+#[tokio::test]
+async fn the_summary_says_the_machine_is_covered_and_when_to_read_it_again() {
+    let mut log = Log::default();
+    log.succeeded(OperationKind::Backup, Some("home"), None)
+        .await;
+    let status = log.read(&daily_config()).await;
+    let backed_up = now() - SignedDuration::from_hours(5) + SignedDuration::from_mins(1);
+    assert_eq!(
+        status.coverage,
+        Coverage {
+            attention: None,
+            last_good_backup: Some(LastGoodBackup {
+                plan: plan_id("home"),
+                at: Some(backed_up),
+                named: false,
+            }),
+            // 03:00 two days on, the second moment after 03:01.
+            review_at: Some(now() + SignedDuration::from_hours(43)),
+        }
+    );
+}
+
+/// A plan whose last run failed makes the machine need attention, however
+/// recent its last good backup.
+#[tokio::test]
+async fn a_failed_last_run_makes_the_machine_need_attention() {
+    let mut log = Log::default();
+    log.succeeded(OperationKind::Backup, Some("home"), None)
+        .await;
+    log.failed(Some("home"), None, FailureReason::DeadlinePassed)
+        .await;
+    let status = log.read(&daily_config()).await;
+    assert_eq!(
+        status.coverage.attention,
+        Some(Attention::Failed {
+            plan: plan_id("home"),
+        })
+    );
+}
+
+/// The answer goes on the wire with its reason named and its times RFC
+/// 3339; a reason that names a plan or a repository names it by its ID or
+/// its alias.
+#[test]
+fn the_coverage_goes_on_the_wire_with_its_reason_named() {
+    let home = plan_id("home");
+    let skips = |kind| {
+        Attention::Skipped(ReportedSkips {
+            repository: alias("nas"),
+            kind,
+            reason: SkipReason::RunGoing,
+            skipped_at: EpochSeconds::from_seconds(1_799_999_000),
+        })
+    };
+    let at = "2027-01-15T08:00:00Z";
+    for (attention, wire) in [
+        (Attention::NotReported, json!({"reason": "not-reported"})),
+        (Attention::NoPlans, json!({"reason": "no-plans"})),
+        (
+            Attention::Failed { plan: home.clone() },
+            json!({"reason": "failed", "plan": "home"}),
+        ),
+        (
+            Attention::NoBackupYet {
+                plan: home.clone(),
+                scheduled: false,
+            },
+            json!({"reason": "no-backup-yet", "plan": "home", "scheduled": false}),
+        ),
+        (
+            Attention::Overdue {
+                plan: home.clone(),
+                last_success: now(),
+                scheduled: true,
+            },
+            json!({"reason": "overdue", "plan": "home", "last-success": at, "scheduled": true}),
+        ),
+        (
+            Attention::PastDue {
+                plan: home.clone(),
+                due: now(),
+            },
+            json!({"reason": "past-due", "plan": "home", "due": at}),
+        ),
+        (
+            skips(ScheduledMaintenance::Check),
+            json!({"reason": "skipped", "repository": "nas", "kind": "check"}),
+        ),
+        (
+            skips(ScheduledMaintenance::Prune),
+            json!({"reason": "skipped", "repository": "nas", "kind": "prune"}),
+        ),
+    ] {
+        let dto = coverage_dto(&Coverage {
+            attention: Some(attention),
+            last_good_backup: None,
+            review_at: None,
+        });
+        assert_eq!(to_value(&dto), json!({ "attention": wire }));
+    }
+    let covered = |at| Coverage {
+        attention: None,
+        last_good_backup: Some(LastGoodBackup {
+            plan: home.clone(),
+            at,
+            named: at.is_some(),
+        }),
+        review_at: Some(now() + SignedDuration::from_hours(1)),
+    };
+    assert_eq!(
+        to_value(&coverage_dto(&covered(Some(now())))),
+        json!({
+            "last-good-backup": {"plan": "home", "at": at, "named": true},
+            "review-at": "2027-01-15T09:00:00Z",
+        })
+    );
+    assert_eq!(
+        to_value(&coverage_dto(&covered(None))),
+        json!({
+            "last-good-backup": {"plan": "home", "named": false},
+            "review-at": "2027-01-15T09:00:00Z",
+        })
+    );
+}
+
+fn to_value(dto: &api::CoverageDto) -> serde_json::Value {
+    serde_json::to_value(dto).unwrap_or_else(|e| panic!("the answer is JSON: {e:?}"))
 }

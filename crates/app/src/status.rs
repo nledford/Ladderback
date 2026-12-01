@@ -4,8 +4,10 @@
 //! agent, the operations queued or running and the repositories that couldn't
 //! be read at their last attempt; and for each repository maintained here,
 //! its last check and its scheduled runs skipped three times in a row
-//! (decision 184, points 6 and 7). Plans and repositories are named by their
-//! IDs and aliases, never by anything a secret could be in (I4).
+//! (decision 184, points 6 and 7); and whether the machine is covered, by
+//! the rule its hub runs too (decision 198). Plans and repositories are
+//! named by their IDs and aliases, never by anything a secret could be in
+//! (I4).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -14,7 +16,10 @@ use domain::execution::skipped::{
     SKIPS_FOR_ATTENTION, ScheduledRun, SkippedInARow, skipped_in_a_row,
 };
 use domain::execution::{OperationKind, OperationStatus, RepositoryReading};
-use domain::fleet::PlanCadence;
+use domain::fleet::{
+    Attention, Coverage, CoveredMachine, CoveredPlan, LastRunOutcome, PlanCadence, ReportedSkips,
+    coverage,
+};
 use domain::planning::{AgentConfig, DataRead, Maintenance, Plan, ScheduledMaintenance};
 use domain::{OperationId, PlanId, RepositoryAlias, SignedDuration, TimeZone, Timestamp};
 
@@ -62,6 +67,8 @@ pub struct Status {
     /// Each repository whose entry asks this agent to maintain it, in the
     /// order of their aliases (decision 184, points 6 and 7).
     pub maintained: Vec<MaintainedRepository>,
+    /// Whether this machine is covered (decision 198), on its own clock.
+    pub coverage: Coverage,
 }
 
 /// A repository maintained here as the summary shows it: its last check
@@ -126,6 +133,15 @@ pub struct PlanStanding {
 pub struct LastSuccess {
     pub operation: OperationRecord,
     pub ago: SignedDuration,
+}
+
+impl LastSuccess {
+    /// When it ended: its end, else its start, else when it was queued, as
+    /// a hub is told it.
+    pub fn ended_at(&self) -> Timestamp {
+        let run = &self.operation;
+        run.finished_at.or(run.started_at).unwrap_or(run.queued_at)
+    }
 }
 
 /// A repository that couldn't be read at its last attempt.
@@ -219,11 +235,13 @@ impl ReadStatus {
         for plan in config.plans() {
             plans.push(self.standing(plan, planned.get(&plan.id), now).await?);
         }
+        let coverage = own_coverage(&plans, &maintained, now);
         Ok(Status {
             plans,
             queue,
             unreadable,
             maintained,
+            coverage,
         })
     }
 
@@ -461,6 +479,58 @@ impl ReadStatus {
             page = self.page(None, Some(next)).await?;
         }
         Ok(told.unreadable())
+    }
+}
+
+/// Whether this machine is covered at `now` (decision 198): its plans, as
+/// it tells a hub of them, and its repositories' scheduled runs skipped in
+/// a row, read as a machine online with no approval to wait for.
+fn own_coverage(
+    plans: &[PlanStanding],
+    maintained: &[MaintainedRepository],
+    now: Timestamp,
+) -> Coverage {
+    todo!()
+}
+
+/// `coverage` on the wire (decision 198), its times RFC 3339: what the
+/// status answer and the hub's dashboard carry.
+pub fn coverage_dto(coverage: &Coverage) -> api::CoverageDto {
+    todo!()
+}
+
+/// Why a machine needs attention, on the wire.
+fn attention_dto(attention: &Attention) -> api::AttentionDto {
+    match attention {
+        Attention::NotReported => api::AttentionDto::NotReported,
+        Attention::NoPlans => api::AttentionDto::NoPlans,
+        Attention::Failed { plan } => api::AttentionDto::Failed {
+            plan: plan.as_str().to_owned(),
+        },
+        Attention::NoBackupYet { plan, scheduled } => api::AttentionDto::NoBackupYet {
+            plan: plan.as_str().to_owned(),
+            scheduled: *scheduled,
+        },
+        Attention::Overdue {
+            plan,
+            last_success,
+            scheduled,
+        } => api::AttentionDto::Overdue {
+            plan: plan.as_str().to_owned(),
+            last_success: last_success.to_string(),
+            scheduled: *scheduled,
+        },
+        Attention::PastDue { plan, due } => api::AttentionDto::PastDue {
+            plan: plan.as_str().to_owned(),
+            due: due.to_string(),
+        },
+        Attention::Skipped(skips) => api::AttentionDto::Skipped {
+            repository: skips.repository.as_str().to_owned(),
+            kind: match skips.kind {
+                ScheduledMaintenance::Check => api::ScheduledMaintenanceDto::Check,
+                ScheduledMaintenance::Prune => api::ScheduledMaintenanceDto::Prune,
+            },
+        },
     }
 }
 

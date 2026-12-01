@@ -918,7 +918,9 @@ async fn the_page_lists_each_agent_with_its_key_its_wait_its_lookalike_and_a_sec
 
 /// The dashboard's route: each approved machine with its latest
 /// operations, newest first, a failure's code, a cancel and the count let
-/// go of; no waiting machine.
+/// go of; no waiting machine; and whether it is covered by the hub's clock:
+/// one approved 10 minutes ago that hasn't reported its plans needs no
+/// attention yet, and is read again 15 minutes after its approval.
 #[tokio::test]
 async fn the_page_shows_each_approved_machine_with_its_latest_operations() {
     let daemon = Daemon::hub(false);
@@ -1012,6 +1014,11 @@ async fn the_page_shows_each_approved_machine_with_its_latest_operations() {
             plans: None,
             progress: None,
             accepts: Vec::new(),
+            coverage: Some(api::CoverageDto {
+                attention: None,
+                last_good_backup: None,
+                review_at: time(1_800_000_300),
+            }),
         }]
     );
 }

@@ -2130,6 +2130,7 @@ fn the_status_shows_each_operation_in_it_as_the_operation_itself_is_shown() {
             operation: failed_on_a_file(),
         }],
         full_disk_access: api::FullDiskAccessStateDto::NotApplicable,
+        coverage: None,
         maintained: Vec::new(),
     };
     let code_only = summary_shown(granting(&[Permission::Backups]), failed_on_a_file());
@@ -2216,6 +2217,7 @@ impl crate::Catalog for FailedOnAFile {
             running: vec![failed_on_a_file()],
             unreadable_repositories: Vec::new(),
             full_disk_access,
+            coverage: None,
             maintained: Vec::new(),
         })
     }
