@@ -12,6 +12,7 @@ use domain::notifications::{Event, EventKind};
 use domain::{AgentId, SignedDuration, Timestamp};
 
 use super::HubPairing;
+use crate::conditions;
 use crate::notifications::{Notify, Report};
 use crate::ports::StoreError;
 
@@ -73,7 +74,10 @@ impl HubPairing {
             .filter(|record| matches!(record.status, AgentStatus::Approved { .. }))
             .map(|record| (record.agent_id, self.is_online(record.agent_id)))
             .collect();
-        let due = self.presence.alerts().due(&approved, self.clock_sample());
+        let due = self
+            .presence
+            .alerts()
+            .due(&approved, conditions::sample(self.clock.as_ref()));
         let hostname = |agent: AgentId| {
             records
                 .iter()

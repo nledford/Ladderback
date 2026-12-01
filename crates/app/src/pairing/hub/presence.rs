@@ -13,7 +13,6 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use api::UiEvent;
-use domain::execution::wake::ClockSample;
 use domain::fleet::{
     Accepts, AgentStatus, CommandId, MAX_COMMANDS_IN_FLIGHT, OfflineAlerts, WireName,
 };
@@ -22,6 +21,7 @@ use domain::{AgentId, SignedDuration};
 use futures::channel::{mpsc, oneshot};
 
 use super::HubPairing;
+use crate::conditions;
 use crate::hub_commands::CommandAnswer;
 
 /// What closes a live connection the hub let go of.
@@ -205,7 +205,7 @@ impl HubPairing {
             // What it ran ends with it: a machine offline holds no prune.
             self.forget_running(agent);
             self.forget_commands(agent);
-            let now = self.clock_sample();
+            let now = conditions::sample(self.clock.as_ref());
             self.presence.alerts().went_offline(agent, now);
             if let Err(error) = self.registry.record_seen(agent, now.wall).await {
                 log::warn!("the hub couldn't keep when it last heard from a machine: {error:?}");
@@ -216,15 +216,6 @@ impl HubPairing {
             // that read it just before the swap sent its command there once
             // the replacement forgot its commands (#1686).
             self.forget_commands_on(agent, connection);
-        }
-    }
-
-    /// The hub's clocks read together: the offline alerts count on the
-    /// monotonic one and name the wall-clock time (decision 168).
-    pub(super) fn clock_sample(&self) -> ClockSample {
-        ClockSample {
-            wall: self.clock.now(),
-            monotonic: self.clock.monotonic(),
         }
     }
 
