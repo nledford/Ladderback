@@ -29,3 +29,5 @@ Settings and the Log are one more press away from 54rem up, behind the Settings 
 - **An ARIA menu (`role="menu"`) for Settings:** arrow keys and roving focus that a list of links doesn't need, and screen readers announce it as an application menu (APG's disclosure navigation pattern is the one for links).
 - **A breakpoint at 41rem with a smaller font in the header:** the 320 Rule's text sizes would differ by place.
 - **Every link underlined, standing alone or not:** consistent, and the noise this decision removes.
+
+**Amended by [decision 197](197-a-hubs-header-names-its-machines.md)** (2026-12-01, #1893): the header is one line from 58rem up, not 54rem, on every daemon, so a hub's line, with Machines first, fits, and the bar's page links keep 0.25rem of inline padding rather than 0.5rem: it fits by 128 px on macOS and by 58 px (7.0 %) in DejaVu Sans, CI's Linux font. With the Pending changes count (#1476) it may wrap in DejaVu Sans, as decision 197's known limits record.
