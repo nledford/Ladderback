@@ -61,15 +61,26 @@ pub struct Status {
 }
 
 /// A repository maintained here as the summary shows it: its last check
-/// that ran to the end, however far back the log holds it, and each kind
-/// of its scheduled runs that was skipped three times in a row since a run
-/// of that kind, the check before the prune. A kind with no schedule here
-/// needs no attention, whatever its skips kept from before.
+/// that ran to the end, however far back the log holds it, each kind of its
+/// scheduled runs that was skipped three times in a row since a run of that
+/// kind, and when each of its scheduled runs is next due, the check before
+/// the prune. A kind with no schedule here needs no attention, whatever its
+/// skips kept from before, and is due at no time, whatever run the scheduler
+/// kept for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MaintainedRepository {
     pub repository: RepositoryAlias,
     pub last_check: Option<LastCheck>,
     pub skipped_in_a_row: Vec<SkippedInARow>,
+    pub next_runs: Vec<NextMaintenance>,
+}
+
+/// When a repository's scheduled run of `kind` is next due: the run the
+/// scheduler planned (decision 184, point 3), jitter included.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NextMaintenance {
+    pub kind: ScheduledMaintenance,
+    pub at: Timestamp,
 }
 
 /// A repository's last check that ran to the end: when it finished, what it
@@ -239,6 +250,7 @@ impl ReadStatus {
                 repository: alias.clone(),
                 last_check: checks.last,
                 skipped_in_a_row: in_a_row,
+                next_runs: Vec::new(),
             });
         }
         Ok(maintained)

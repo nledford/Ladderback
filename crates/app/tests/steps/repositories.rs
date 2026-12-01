@@ -14,7 +14,10 @@ use async_trait::async_trait;
 use cucumber::{given, then, when};
 use domain::execution::FailureReason;
 use domain::execution::deadline::REPOSITORY_JOB_BUDGET;
-use domain::planning::{AgentConfig, Maintenance, RepositoryConfig, RepositorySettings};
+use domain::planning::{
+    AgentConfig, CronExpression, Maintenance, MaintenanceSchedules, RepositoryConfig,
+    RepositorySettings, Schedule, ScheduledCheck, ScheduledPrune, parse_keep_delete,
+};
 use domain::secrets::{KeyringEntry, SecretRef, SecretValue};
 use domain::{OperationId, RepositoryAlias, RepositoryId, Timestamp, Uuid};
 
@@ -580,6 +583,59 @@ async fn asks_this_agent(agent: &mut super::Agent, name: String) {
 #[then(expr = "the repository {string} asks nobody to maintain it")]
 async fn asks_nobody(agent: &mut super::Agent, name: String) {
     assert_eq!(maintenance_of(agent, &name).await, Maintenance::None);
+}
+
+/// The maintenance schedules the saved entry of `name` holds.
+async fn schedules_of(agent: &super::Agent, name: &str) -> MaintenanceSchedules {
+    saved(agent)
+        .await
+        .repository(&alias(name))
+        .unwrap_or_else(|| panic!("no repository {name} was saved"))
+        .schedules
+        .clone()
+}
+
+/// A schedule as the step writes it: a cron expression in the machine's own
+/// time, with no jitter and the other settings at their defaults.
+fn cron_schedule(cron: &str) -> Schedule {
+    Schedule::new(CronExpression::parse(cron).expect("the step's cron expression is valid"))
+}
+
+#[then(expr = "the repository {string} is checked on the schedule {string}, reading {string}")]
+async fn checked_on_schedule(agent: &mut super::Agent, name: String, cron: String, read: String) {
+    assert_eq!(
+        schedules_of(agent, &name).await.check,
+        Some(ScheduledCheck {
+            schedule: cron_schedule(&cron),
+            read: read.parse().expect("the step's share is valid"),
+        }),
+    );
+}
+
+#[then(
+    expr = "the repository {string} is pruned on the schedule {string}, keeping what it marks for {string}"
+)]
+async fn pruned_on_schedule(
+    agent: &mut super::Agent,
+    name: String,
+    cron: String,
+    keep_delete: String,
+) {
+    assert_eq!(
+        schedules_of(agent, &name).await.prune,
+        Some(ScheduledPrune {
+            schedule: cron_schedule(&cron),
+            keep_delete: parse_keep_delete(&keep_delete).expect("the step's keep-delete is valid"),
+        }),
+    );
+}
+
+#[then(expr = "the repository {string} is neither checked nor pruned on a schedule")]
+async fn not_on_a_schedule(agent: &mut super::Agent, name: String) {
+    assert_eq!(
+        schedules_of(agent, &name).await,
+        MaintenanceSchedules::default()
+    );
 }
 
 #[then("the connection is refused because the alias is taken")]

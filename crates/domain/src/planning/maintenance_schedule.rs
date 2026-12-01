@@ -69,6 +69,18 @@ impl MaintenanceSchedules {
                 .is_some_and(|check| check.read != DataRead::Structure),
         }
     }
+
+    /// What a repository created in Ladderback, and so maintained here,
+    /// starts with (decision 184, point 8): a check on Sunday at 03:00 that
+    /// reads 5% of the data, and a prune an hour later that keeps what it
+    /// marks for six days, just under the week between prunes (§7.3). The
+    /// check comes first, so a damaged repository is found before a prune
+    /// repacks it. Both are read in the machine's own time. A repository
+    /// connected or imported starts with neither: another machine may
+    /// already maintain it.
+    pub fn for_created_repository() -> Self {
+        todo!()
+    }
 }
 
 /// A scheduled check: when it runs, and what it reads.
@@ -574,5 +586,43 @@ mod tests {
     fn a_share_is_told_to_rustic_as_its_percentage() {
         assert!((Share(1250).percent() - 12.5).abs() < f64::EPSILON);
         assert!((Share(1).percent() - 0.01).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn a_created_repository_is_checked_on_sunday_and_pruned_an_hour_later_every_week() {
+        let created = MaintenanceSchedules::for_created_repository();
+        let (Some(check), Some(prune)) = (&created.check, &created.prune) else {
+            panic!("a created repository is checked and pruned: {created:?}");
+        };
+        let zone = crate::TimeZone::UTC;
+        let at = |text: &str| text.parse::<crate::Timestamp>().expect("a time");
+        let next = |schedule: &Schedule, after| {
+            schedule
+                .cadence()
+                .moment_after(after, &zone)
+                .expect("a next moment")
+        };
+        // A Wednesday: the next Sunday is the 14th.
+        let wednesday = at("2026-06-10T12:00:00Z");
+        assert_eq!(next(&check.schedule, wednesday), at("2026-06-14T03:00:00Z"));
+        assert_eq!(next(&prune.schedule, wednesday), at("2026-06-14T04:00:00Z"));
+        assert_eq!(
+            next(&check.schedule, at("2026-06-14T03:00:00Z")),
+            at("2026-06-21T03:00:00Z")
+        );
+        // In the machine's own time, as any schedule that names no zone.
+        assert_eq!(
+            check.schedule,
+            Schedule::new(check.schedule.cadence().clone())
+        );
+        assert_eq!(
+            prune.schedule,
+            Schedule::new(prune.schedule.cadence().clone())
+        );
+        assert_eq!(check.read, read("5%"));
+        assert_eq!(
+            prune.keep_delete.get(),
+            crate::SignedDuration::from_hours(6 * 24)
+        );
     }
 }
