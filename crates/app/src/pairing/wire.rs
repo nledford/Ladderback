@@ -310,30 +310,26 @@ pub fn fitted(mut report: AgentReport) -> AgentReport {
     }
 }
 
-/// The longest cut of `detail` with which `report`'s frame fits, found by
-/// halving: none when even the shortest doesn't.
+/// The longest cut of `detail` with which `report`'s frame fits, found by a
+/// binary search over where its characters end, since a shorter cut never
+/// makes a longer frame: none when even its first character doesn't fit.
 fn longest_fit(report: &AgentReport, detail: &FailureDetail) -> Option<FailureDetail> {
-    let with = |bytes: usize| {
-        let cut = detail.shorter(bytes);
+    let fits = |end: usize| {
         let mut tried = report.clone();
         if let Happening::Failed { words, .. } = &mut tried.happening {
-            words.detail.clone_from(&cut);
+            words.detail = detail.shorter(end);
         }
-        (frame_bytes(&tried) <= MAX_FRAME_BYTES).then_some(cut)
+        frame_bytes(&tried) <= MAX_FRAME_BYTES
     };
-    let (mut fits, mut over) = (0, detail.as_str().len());
-    let mut best = None;
-    while fits < over {
-        let middle = fits + (over - fits).div_ceil(2);
-        match with(middle) {
-            Some(cut) => {
-                best = cut;
-                fits = middle;
-            }
-            None => over = middle - 1,
-        }
-    }
-    best
+    let text = detail.as_str();
+    let ends: Vec<usize> = text
+        .char_indices()
+        .map(|(at, _)| at)
+        .skip(1)
+        .chain([text.len()])
+        .collect();
+    let fitting = ends.partition_point(|&end| fits(end));
+    detail.shorter(*ends.get(fitting.checked_sub(1)?)?)
 }
 
 /// The most bytes `report`'s frame can take: at the last place an outbox
