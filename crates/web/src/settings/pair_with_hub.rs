@@ -1,0 +1,318 @@
+//! Settings' "Pair with a hub" section, on a machine that isn't a hub (§16,
+//! decisions 121 and 193; #1665): a pairing token pasted here is read by the
+//! daemon, which answers the hub it names, by address, key fingerprint and
+//! certificate, before anything is sent to that hub. A review shows them
+//! and asks the person's word; confirming pairs this machine through the
+//! same use case as `ladderback pair`, and the section then says the
+//! machine waits for the hub's approval, with this machine's key
+//! fingerprint to compare on the hub's page. With sign-in on, the review
+//! asks for the admin password; with it off, confirming the review sends
+//! the hub key fingerprint it showed as the step-up (decision 193,
+//! answer 2). The token is held only in its field and in the review's
+//! request, sent in a request's body, never its address (I4); a pairing
+//! clears it from the page. The `@ui` scenarios of
+//! `features/ui/pairing_from_the_machines_page.feature` run it in Chromium.
+
+use std::sync::Arc;
+
+use api::{
+    ErrorCode, MachinePairedDto, PAIRING_PATH, PAIRING_TOKEN_PATH, PairWithHubDto, PairedHubDto,
+    PairingTokenTextDto, TokenCertificateDto,
+};
+use l10n::{Localizer, MessageId, msg};
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+
+use crate::components::button::Content;
+use crate::components::text_field::Kind;
+use crate::components::{
+    ACTIONS, Button, Confirmation, Fingerprint, ReviewDialog, StepUp, StepUpField, TextField,
+    Working, dialog_refusal_alert, focus_element, point_at_refusal, refusal_alert, say_refusals,
+};
+use crate::repositories::Sentence;
+use crate::routes::refused_sentence;
+use crate::text;
+use crate::variants::Tone;
+use crate::ws::{self, Posted};
+
+/// The `id` of the section's heading.
+const HEADING_ID: &str = "pair-with-hub-heading";
+
+/// The `id` of the field the token is pasted in.
+const TOKEN_ID: &str = "pair-with-hub-token";
+
+/// The `id` of the button that reads the token, which the review returns
+/// focus to.
+const READ_ID: &str = "pair-with-hub-read";
+
+/// The `id` of what the review says, which describes it.
+const BODY_ID: &str = "pair-with-hub-body";
+
+/// The `id` of the admin password's field in the review, with sign-in on.
+const STEP_UP_ID: &str = "pair-with-hub-password";
+
+/// The `id` of what the section says once the machine paired.
+const PAIRED_ID: &str = "pair-with-hub-paired";
+
+/// What the section says when the daemon gave no answer it reads.
+fn unanswered(localizer: &Localizer) -> Sentence {
+    Sentence::new(&text(localizer, msg::UI_PAIR_WITH_HUB_UNANSWERED), None)
+}
+
+/// The words for how a hub's certificate is checked, none at a plain
+/// `http://` address.
+const fn certificate_said(certificate: Option<TokenCertificateDto>) -> MessageId {
+    match certificate {
+        Some(TokenCertificateDto::Pinned) => msg::UI_PAIRING_CERTIFICATE_PINNED,
+        Some(TokenCertificateDto::Ca) => msg::UI_PAIRING_CERTIFICATE_CA,
+        None => msg::UI_PAIR_WITH_HUB_CERTIFICATE_NONE,
+    }
+}
+
+/// What this machine's pairing came to: approved by the hub already, or
+/// waiting for its approval.
+const fn paired_said(paired: &MachinePairedDto) -> MessageId {
+    if paired.approved {
+        msg::UI_PAIR_WITH_HUB_APPROVED
+    } else {
+        msg::UI_PAIR_WITH_HUB_WAITING
+    }
+}
+
+/// Settings' "Pair with a hub" section, `on` when sign-in is on.
+#[component]
+pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView {
+    let t = {
+        let localizer = Arc::clone(&localizer);
+        move |id| text(&localizer, id)
+    };
+    let pasted = RwSignal::new(String::new());
+    let token_error = RwSignal::new(None::<String>);
+    let problem = RwSignal::new(None::<Sentence>);
+    say_refusals(problem);
+    let reading = RwSignal::new(false);
+    let shown = RwSignal::new(None::<PairedHubDto>);
+    let open = RwSignal::new(false);
+    let password = RwSignal::new(String::new());
+    let step_up_error = RwSignal::new(None::<String>);
+    let dialog_problem = RwSignal::new(None::<Sentence>);
+    let pairing = RwSignal::new(false);
+    let paired = RwSignal::new(None::<MachinePairedDto>);
+
+    let read_localizer = Arc::clone(&localizer);
+    let read =
+        Callback::new(move |()| {
+            if reading.get_untracked() {
+                return;
+            }
+            problem.set(None);
+            let token = pasted.get_untracked();
+            if token.trim().is_empty() {
+                token_error.set(Some(text(
+                    &read_localizer,
+                    msg::UI_PAIR_WITH_HUB_TOKEN_MISSING,
+                )));
+                focus_element(TOKEN_ID);
+                return;
+            }
+            token_error.set(None);
+            reading.set(true);
+            let localizer = Arc::clone(&read_localizer);
+            spawn_local(async move {
+                let ask = PairingTokenTextDto { token };
+                let answer = ws::post(&format!("{}{PAIRING_TOKEN_PATH}", ws::origin()), &ask).await;
+                if reading.try_set(false).is_some() {
+                    return;
+                }
+                match answer {
+                    Some(Posted::Done(body)) => match serde_json::from_str::<PairedHubDto>(&body) {
+                        Ok(hub) => {
+                            shown.set(Some(hub));
+                            password.set(String::new());
+                            step_up_error.set(None);
+                            dialog_problem.set(None);
+                            open.set(true);
+                        }
+                        Err(_) => problem.set(Some(unanswered(&localizer))),
+                    },
+                    Some(Posted::Refused(
+                        code @ (ErrorCode::TokenMalformed | ErrorCode::TokenUnsupported),
+                        args,
+                        detail,
+                    )) => {
+                        let words =
+                            refused_sentence(&localizer, code, &args, detail.as_deref()).plain();
+                        token_error.set(Some(words.clone()));
+                        point_at_refusal(TOKEN_ID, &words);
+                    }
+                    Some(Posted::Refused(code, args, detail)) => problem.set(Some(
+                        refused_sentence(&localizer, code, &args, detail.as_deref()),
+                    )),
+                    None => problem.set(Some(unanswered(&localizer))),
+                }
+            });
+        });
+
+    let pair_localizer = Arc::clone(&localizer);
+    let pair = Callback::new(move |()| {
+        if pairing.get_untracked() {
+            return;
+        }
+        let Some(hub) = shown.get_untracked() else {
+            return;
+        };
+        dialog_problem.set(None);
+        step_up_error.set(None);
+        // With sign-in off, the person's word on the review is the step-up:
+        // the hub key fingerprint it showed (decision 193, answer 2).
+        let confirmation = if on {
+            password.get_untracked()
+        } else {
+            hub.fingerprint.clone()
+        };
+        // The step-up is asked for again each time.
+        password.set(String::new());
+        let ask = PairWithHubDto {
+            token: pasted.get_untracked(),
+            confirmation,
+        };
+        pairing.set(true);
+        let localizer = Arc::clone(&pair_localizer);
+        spawn_local(async move {
+            let answer = ws::post(&format!("{}{PAIRING_PATH}", ws::origin()), &ask).await;
+            if pairing.try_set(false).is_some() {
+                return;
+            }
+            match answer {
+                Some(Posted::Done(body)) => match serde_json::from_str::<MachinePairedDto>(&body) {
+                    Ok(done) => {
+                        // Used: the token leaves the page (I4).
+                        pasted.set(String::new());
+                        paired.set(Some(done));
+                        open.set(false);
+                    }
+                    Err(_) => dialog_problem.set(Some(unanswered(&localizer))),
+                },
+                Some(Posted::Refused(ErrorCode::StepUpFailed, ..)) if on => {
+                    let words = text(&localizer, msg::UI_PAIR_WITH_HUB_STEP_UP_FAILED);
+                    step_up_error.set(Some(words.clone()));
+                    point_at_refusal(STEP_UP_ID, &words);
+                }
+                Some(Posted::Refused(code, args, detail)) => dialog_problem.set(Some(
+                    refused_sentence(&localizer, code, &args, detail.as_deref()),
+                )),
+                None => dialog_problem.set(Some(unanswered(&localizer))),
+            }
+        });
+    });
+
+    let problem_localizer = Arc::clone(&localizer);
+    let dialog_localizer = Arc::clone(&localizer);
+    let dialog_problem_localizer = Arc::clone(&localizer);
+    let paired_localizer = Arc::clone(&localizer);
+    let fingerprint_name = t(msg::UI_PAIRING_FINGERPRINT);
+    let step_up_field = on.then(|| {
+        view! {
+            <StepUpField
+                id=STEP_UP_ID
+                localizer=Arc::clone(&localizer)
+                step_up=StepUp::Password
+                value=password
+                error=step_up_error
+            />
+        }
+    });
+    view! {
+        <section aria-labelledby=HEADING_ID>
+            <h2 id=HEADING_ID tabindex="-1">
+                {t(msg::UI_PAIR_WITH_HUB_HEADING)}
+            </h2>
+            <p>{t(msg::UI_PAIR_WITH_HUB_INTRO)}</p>
+            {move || problem.get().map(|sentence| refusal_alert(&problem_localizer, sentence))}
+            {move || {
+                paired
+                    .get()
+                    .map(|done| {
+                        let localizer = Arc::clone(&paired_localizer);
+                        let name = text(&localizer, msg::UI_PAIR_WITH_HUB_MACHINE_FINGERPRINT);
+                        view! {
+                            <div id=PAIRED_ID role="status">
+                                <p>{text(&localizer, paired_said(&done))}</p>
+                                <dl>
+                                    <dt>{name.clone()}</dt>
+                                    <dd>
+                                        <Fingerprint value=done.fingerprint name=name />
+                                    </dd>
+                                    <dt>{text(&localizer, msg::UI_PAIRING_ADDRESS)}</dt>
+                                    <dd>{done.hub.address}</dd>
+                                </dl>
+                            </div>
+                        }
+                    })
+            }}
+            <TextField
+                id=TOKEN_ID
+                localizer=Arc::clone(&localizer)
+                label=t(msg::UI_PAIR_WITH_HUB_TOKEN_LABEL)
+                description=t(msg::UI_PAIR_WITH_HUB_TOKEN_HINT)
+                error=token_error
+                value=pasted
+                kind=Kind::Code
+                token=true
+            />
+            <p class=ACTIONS>
+                <Button
+                    id=READ_ID
+                    content=Content::Text(t(msg::UI_PAIR_WITH_HUB_READ).into())
+                    busy=reading
+                    on_press=read
+                />
+            </p>
+            <ReviewDialog
+                open=open
+                title=t(msg::UI_PAIR_WITH_HUB_REVIEW_TITLE)
+                dismiss_label=t(msg::UI_REVIEW_CANCEL)
+                confirm=Some(Confirmation {
+                    label: t(msg::UI_PAIR_WITH_HUB_CONFIRM),
+                    tone: Tone::Primary,
+                    action: pair,
+                })
+                returns_to=READ_ID.to_owned()
+                described_by=BODY_ID.to_owned()
+                fallback=HEADING_ID.to_owned()
+                working=Working {
+                    active: pairing.into(),
+                    status: t(msg::UI_PAIR_WITH_HUB_PAIRING),
+                }
+            >
+                <p id=BODY_ID>{t(msg::UI_PAIR_WITH_HUB_REVIEW_BODY)}</p>
+                {move || {
+                    let localizer = Arc::clone(&dialog_localizer);
+                    let name = fingerprint_name.clone();
+                    shown
+                        .get()
+                        .map(|hub| {
+                            view! {
+                                <dl>
+                                    <dt>{text(&localizer, msg::UI_PAIRING_ADDRESS)}</dt>
+                                    <dd>{hub.address}</dd>
+                                    <dt>{name.clone()}</dt>
+                                    <dd>
+                                        <Fingerprint value=hub.fingerprint name=name />
+                                    </dd>
+                                    <dt>{text(&localizer, msg::UI_PAIRING_CERTIFICATE_LABEL)}</dt>
+                                    <dd>{text(&localizer, certificate_said(hub.certificate))}</dd>
+                                </dl>
+                            }
+                        })
+                }}
+                {move || {
+                    dialog_problem
+                        .get()
+                        .map(|sentence| dialog_refusal_alert(&dialog_problem_localizer, sentence))
+                }}
+                {step_up_field}
+            </ReviewDialog>
+        </section>
+    }
+}

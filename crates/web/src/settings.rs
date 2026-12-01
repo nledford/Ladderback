@@ -33,6 +33,9 @@ mod machines;
 mod page_width;
 // The machine that paired with the pairing dialog's token, in its place.
 mod paired_machine;
+// Pairing this machine with a hub from its own page, on a machine that
+// isn't one.
+mod pair_with_hub;
 // The Machines tab's unused pairing tokens, on a hub.
 mod pairing_tokens;
 mod password;
@@ -179,6 +182,10 @@ fn SettingsTabs(localizer: Arc<Localizer>, hub: bool) -> impl IntoView {
     if hub {
         let agents = view! { <agents::Agents localizer=Arc::clone(&localizer) on=signed_in /> };
         sections.push((Section::Agents, agents.into_any()));
+    } else {
+        let pair =
+            view! { <pair_with_hub::PairWithHub localizer=Arc::clone(&localizer) on=!off /> };
+        sections.push((Section::PairWithHub, pair.into_any()));
     }
     let restart = view! { <RestartSection localizer=Arc::clone(&localizer) /> };
     let allowlist = view! { <DryRunAllowlistSection localizer=Arc::clone(&localizer) /> };
