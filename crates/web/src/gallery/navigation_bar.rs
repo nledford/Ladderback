@@ -30,7 +30,7 @@ pub(super) fn NavigationBarDemo(localizer: Arc<Localizer>) -> impl IntoView {
             also: Vec::new(),
         })
     };
-    let pages = [
+    let pages: Vec<NavigationPage> = [
         page("/_gallery", t(msg::UI_GALLERY_NAVIGATION_BAR_HERE)),
         page("/plans", t(msg::UI_GALLERY_NAVIGATION_BAR_PLANS)),
     ]
@@ -60,6 +60,7 @@ pub(super) fn NavigationBarDemo(localizer: Arc<Localizer>) -> impl IntoView {
                 pages=pages
                 group_label=group_label
                 group_pages=group_pages
+                is_page=true
                 group_end=move || {
                     view! {
                         <Button

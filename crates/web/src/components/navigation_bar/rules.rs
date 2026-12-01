@@ -76,8 +76,10 @@ pub(crate) fn link_current(
     query: &str,
     on_a_page: bool,
 ) -> Option<&'static str> {
-    let _ = (to, also, path, query, on_a_page);
-    todo!()
+    let current = std::iter::once(to)
+        .chain(also)
+        .any(|page| page.current(path, query).is_some());
+    (on_a_page && current).then_some("page")
 }
 
 #[cfg(test)]

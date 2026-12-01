@@ -267,23 +267,28 @@ pub(crate) struct NotFoundShown(RwSignal<usize>);
 impl NotFoundShown {
     /// Whether the page shows a page of its own: no page not found.
     pub(crate) fn on_a_page(self) -> bool {
-        todo!()
+        self.0.get() == 0
     }
 
     /// One more page not found shows.
     fn shown(self) {
-        todo!()
+        self.0.update(|count| *count = count.saturating_add(1));
     }
 
     /// One page not found is gone.
     fn gone(self) {
-        todo!()
+        self.0.update(|count| *count = count.saturating_sub(1));
     }
 }
 
-/// What any path nothing serves shows.
+/// What any path nothing serves shows. While it shows, the location is no
+/// page ([`NotFoundShown`]).
 #[component]
 pub(crate) fn NotFound(localizer: Arc<Localizer>) -> impl IntoView {
+    if let Some(shown) = use_context::<NotFoundShown>() {
+        shown.shown();
+        on_cleanup(move || shown.gone());
+    }
     let heading = text(&localizer, msg::UI_NOT_FOUND_HEADING);
     let to = Destination::route("/", Matching::Exact);
     let body = text(&localizer, msg::UI_NOT_FOUND_BODY);
