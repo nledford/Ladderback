@@ -44,6 +44,17 @@ thread_local! {
 /// storage, before the table's id.
 const KEPT_KEY: &str = "ladderback-columns-";
 
+/// The classes of the table's outermost box, its size container
+/// (`size_container!`), which its width, its row header's and its
+/// caption's are measured against (`cqi`), as wide as the frame. It stays as
+/// the table takes its loading state's or its empty sentence's place: WebKit
+/// lays a size container out empty in the pass it comes in, so a frame that
+/// was one shortened the page for that pass, and the window's scroll was
+/// lowered with it, taking focus below the table out of view (#1761). Inside
+/// a region a page's first load gives way to (`AWAITED`), that region is the
+/// container instead, and this box a plain one.
+const PLACE: &str = concat!("data-table-place ", super::size_container!());
+
 /// A table's Columns panel, where the reader hides, shows and reorders the
 /// columns after the row header's and any it always shows (decision 140): `id` names the table's
 /// choice, which this browser keeps for every table of that id, and the
@@ -569,16 +580,7 @@ where
         })
     });
     view! {
-        // The table's own size container, which its width, its row header's
-        // and its caption's are measured against (`cqi`), as wide as the
-        // frame: the outermost box, which stays as the table takes its
-        // loading state's or its empty sentence's place. WebKit lays a size
-        // container out empty in the pass it comes in, so a frame that was
-        // one shortened the page for that pass, and the window's scroll was
-        // lowered with it, taking focus below the table out of view (#1761).
-        // Inside a region a page's first load gives way to (`AWAITED`),
-        // that region is the container instead (`style.css`).
-        <div class="data-table-place">
+        <div class=PLACE>
             {panel}
             {move || {
                 (shown.get() == Shown::Loading).then(|| view! { <Spinner label=loading.clone() /> })

@@ -864,25 +864,6 @@ td {
   overflow-x: auto;
 }
 
-/* The size container is a box that stays as the table comes: WebKit lays a
-   size container out empty in the pass it comes in, so the page grows
-   shorter for that pass and the window's scroll is lowered with it, which
-   took focus below a table out of view as the table came (#1761). The
-   table's own outermost box stays as its loading state or its empty
-   sentence gives way to it. A region a page's first load gives way to
-   (`AWAITED`, `components.rs`) stays as its tables come, so it is their
-   container, and a table in it, or in a section in it, adds none: the
-   table's box and the section take no inline room, so the region is as wide
-   as the frame. */
-.data-table-place,
-.awaited {
-  container-type: inline-size;
-}
-
-:is(.awaited, .awaited > section) > .data-table-place {
-  container-type: normal;
-}
-
 /* Borders kept apart with no space between them look as collapsed ones do,
    and each cell keeps its own rule, which a pinned row header then carries
    along: a collapsed border is the table's, and stays behind as it scrolls.
