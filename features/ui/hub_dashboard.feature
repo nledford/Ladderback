@@ -16,7 +16,7 @@ Feature: The hub's dashboard of its machines
   checks or prunes skipped three times or more in a row (decision 184, point 6),
   says why in words after a mark, right after its badge. A sentence above
   the cards counts the machines and names, as links, those that need
-  attention, in one pattern at every count ("1 of 3 machines needs
+  attention, in one pattern at every count but one ("1 of 3 machines needs
   attention:"). Each time a card or the sentence tells reads as its age
   against the page's clock, in whole minutes, hours or days ("2 days ago",
   "in 40 minutes"), the instant itself kept in its time element, and reads

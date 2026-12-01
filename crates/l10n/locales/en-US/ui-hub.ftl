@@ -342,14 +342,22 @@ ui-dashboard-resumed =
        *[other] Live updates are on again. { $count } { -machine(form: "other") } changed while they were paused.
     }
 
-# The sentence above the machines' cards, under the dashboard's heading: how many of the machines the page shows need attention, which the links after it name (decision 175), in one pattern at every count (#1882).
+# The sentence above the machines' cards, under the dashboard's heading: how many of the machines the page shows need attention, which the links after it name (decision 175), in one pattern at every count but one machine, which it calls "this machine" (#1882). The form of the whole is chosen by the plural of $count.
 # $count (number): how many machines the page shows, this hub among them.
 # $attention (number): how many of them need attention.
 ui-dashboard-summary =
-    { $attention ->
-        [0] None of { $count } { -machine(form: "other") } needs attention.
-        [one] { $attention } of { $count } { -machine(form: "other") } needs attention:
-       *[other] { $attention } of { $count } { -machine(form: "other") } need attention:
+    { $count ->
+        [one]
+            { $attention ->
+                [0] This { -machine } needs no attention.
+               *[other] This { -machine } needs attention:
+            }
+       *[other]
+            { $attention ->
+                [0] None of { $count } { -machine(form: "other") } needs attention.
+                [one] { $attention } of { $count } { -machine(form: "other") } needs attention:
+               *[other] { $attention } of { $count } { -machine(form: "other") } need attention:
+            }
     }
 
 # A link after ui-dashboard-summary to the page of a machine that is offline though a planned run of it fell due.
