@@ -8,7 +8,8 @@ use async_trait::async_trait;
 use domain::fleet::{
     AgentReport, Attention, Coverage, EpochSeconds, Fingerprint, Happening, Hostname, HubAddress,
     LastGoodBackup, LastRun, LastRunOutcome, OPERATIONS_SHOWN, OutboxEpoch, OverdueAt, Pairing,
-    PlansReport, ReportSeq, ReportedOperation, ReportedOutcome, ReportedPlan, TokenId, TokenTls,
+    PlansReport, ReportSeq, ReportedOperation, ReportedOutcome, ReportedPlan, ReportedSkips,
+    TokenId, TokenTls,
 };
 use domain::{AgentId, OperationId, PlanId, SignedDuration, Timestamp, Uuid};
 
@@ -1269,4 +1270,33 @@ async fn a_plans_own_run_holds_it_off_only_while_its_machine_is_online() {
     let closed = Arc::new(Mutex::new(0));
     hub.pairing.went_live(agent_id(1), 1, closer(&closed)).await;
     assert_eq!(machine_coverage(&hub).await.attention, None);
+}
+
+/// A covered machine whose repository's scheduled runs were skipped three
+/// times in a row, as its report tells, needs attention on the hub for it
+/// (decision 198, point 5).
+#[tokio::test]
+async fn a_machines_reported_skips_make_it_need_attention_on_the_hub() {
+    use domain::execution::skipped::SkipReason;
+    use domain::planning::ScheduledMaintenance;
+
+    let hub = reporting(photos(LastRunOutcome::Succeeded, 60)).await;
+    let skips = ReportedSkips {
+        repository: domain::RepositoryAlias::parse("nas").unwrap(),
+        kind: ScheduledMaintenance::Check,
+        reason: SkipReason::OnBattery,
+        skipped_at: wire_at(-60),
+    };
+    hub.inbox
+        .keep_plans(
+            agent_id(1),
+            &PlansReport::of(vec![photos(LastRunOutcome::Succeeded, 60)])
+                .with_skipped(vec![skips.clone()]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        machine_coverage(&hub).await.attention,
+        Some(Attention::Skipped(skips))
+    );
 }

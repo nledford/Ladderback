@@ -1006,3 +1006,73 @@ fn the_coverage_goes_on_the_wire_with_its_reason_named() {
 fn to_value(dto: &api::CoverageDto) -> serde_json::Value {
     serde_json::to_value(dto).unwrap_or_else(|e| panic!("the answer is JSON: {e:?}"))
 }
+
+/// A covered machine whose repository's scheduled checks were skipped
+/// three times in a row needs attention for it (decision 198, point 5).
+#[tokio::test]
+async fn skips_in_a_row_make_the_machine_need_attention() {
+    use domain::execution::skipped::{ScheduledRun, SkippedRun};
+    use domain::planning::MaintenanceSchedules;
+
+    let base = config();
+    let mut nas = repository("nas");
+    nas.maintenance = Maintenance::Local;
+    nas.schedules = MaintenanceSchedules::for_created_repository();
+    let config = AgentConfig::new(
+        AgentSettings::default(),
+        Hooks::default(),
+        BTreeMap::from([(alias("nas"), nas)]),
+        base.plans().to_vec(),
+    )
+    .unwrap_or_else(|e| panic!("a valid configuration: {e:?}"));
+    let mut log = Log::default();
+    log.succeeded(OperationKind::Backup, Some("home"), None)
+        .await;
+    for hours in [3, 2, 1] {
+        let at = now() - SignedDuration::from_hours(hours);
+        log.schedules
+            .record_skipped(&SkippedRun {
+                run: ScheduledRun::Maintenance {
+                    repository: alias("nas"),
+                    kind: ScheduledMaintenance::Check,
+                },
+                due: at,
+                skipped_at: at,
+                reason: SkipReason::OnBattery,
+            })
+            .await
+            .unwrap_or_else(|e| panic!("the skip is kept: {e:?}"));
+    }
+    let status = log.read(&config).await;
+    assert_eq!(
+        status.coverage.attention,
+        Some(Attention::Skipped(ReportedSkips {
+            repository: alias("nas"),
+            kind: ScheduledMaintenance::Check,
+            reason: SkipReason::OnBattery,
+            skipped_at: EpochSeconds::from_seconds(
+                u64::try_from((now() - SignedDuration::from_hours(1)).as_second()).unwrap_or(0)
+            ),
+        }))
+    );
+}
+
+/// A plan whose own run waits or runs is held off until that run ends: the
+/// machine reading its own status is online, so a long first backup isn't
+/// flagged while it runs (decision 198, point 3).
+#[tokio::test]
+async fn a_plans_own_run_holds_it_off_on_its_own_machine() {
+    let mut log = Log::default();
+    log.schedules
+        .plan_run(&crate::ports::PlannedRun {
+            plan: plan_id("home"),
+            at: now() + SignedDuration::from_hours(1),
+            since: now() - SignedDuration::from_hours(72),
+        })
+        .await
+        .unwrap_or_else(|e| panic!("the run is planned: {e:?}"));
+    let running = log.started(OperationKind::Backup, Some("home"), None);
+    log.keep(&running).await;
+    let status = log.read(&daily_config()).await;
+    assert_eq!(status.coverage.attention, None);
+}
