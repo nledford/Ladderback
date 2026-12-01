@@ -340,6 +340,52 @@ async fn a_run_whose_schedule_is_gone_at_a_look_is_logged() {
     );
 }
 
+/// A run whose hold changes as it waits says what holds it now, once, so
+/// the log doesn't name backups through a whole check that holds it.
+#[tokio::test]
+async fn a_run_whose_hold_changes_logs_its_wait_again() {
+    let machine = Machine::new(FakeClock::new(due_at())).await;
+    let use_case = machine.use_case();
+    let backup = machine.running.begin(
+        OperationId::from_uuid(Uuid::from_u128(0xbb)),
+        Some(nas_id()),
+    );
+    let due = due(SignedDuration::from_hours(24));
+    use_case.keep_scheduled(scheduled_operation(), &due);
+    crate::test_log::capture_the_log();
+    let mut started = pin!(use_case.queue_scheduled(
+        scheduled_operation(),
+        &due,
+        machine.skips.as_ref(),
+        || Some(())
+    ));
+    assert!(
+        started.as_mut().now_or_never().is_none(),
+        "the backup holds the run"
+    );
+    let check = DueMaintenance {
+        kind: ScheduledMaintenance::Check,
+        ..due.clone()
+    };
+    use_case.keep_scheduled(OperationId::from_uuid(Uuid::from_u128(0xcd)), &check);
+    drop(backup);
+
+    for _ in 0..2 {
+        machine.clock.advance(WAIT_LOOK_EVERY);
+        assert!(
+            started.as_mut().now_or_never().is_none(),
+            "the check holds the run"
+        );
+    }
+    assert_eq!(
+        logged(),
+        vec![
+            "the scheduled prune of repository nas waits: held-by-backups".to_owned(),
+            "the scheduled prune of repository nas waits: run-going".to_owned()
+        ]
+    );
+}
+
 #[tokio::test]
 async fn a_run_whose_schedule_is_gone_at_its_turn_is_logged() {
     let machine = Machine::new(FakeClock::new(due_at())).await;
