@@ -225,6 +225,32 @@ Feature: A scheduled prune waits for backups, and is skipped when its next one c
     And its skip is recorded, due when it came due, skipped 10 minutes later, because "restart"
     And the operation log holds no run of the repository "nas"
 
+  Scenario: A stop of the daemon as a scheduled prune takes its place in the queue records it as skipped, its queued row gone
+    Given the repository "nas" is maintained here, pruned on its schedule
+    And another repository's maintenance run is going, so a run of "nas" waits for its turn
+    And the operation log stops answering once it stores a row
+    When the scheduled prune of the repository "nas" comes due, its next one due in 1 day
+    Then the scheduled prune of the repository "nas" waits for its turn, queued in the operation log
+    When 10 minutes pass on this machine's clock
+    And the daemon stops
+    Then the scheduled prune of the repository "nas" was skipped
+    And its skip is recorded, due when it came due, skipped 10 minutes later, because "restart"
+    And the operation log holds no run of the repository "nas"
+
+  Scenario: A stop of the daemon as a scheduled prune reads the configuration at its turn records it as skipped, its queued row gone
+    Given the repository "nas" is maintained here, pruned on its schedule
+    And another repository's maintenance run is going, so a run of "nas" waits for its turn
+    When the scheduled prune of the repository "nas" comes due, its next one due in 1 day
+    And 10 minutes pass on this machine's clock
+    Then the scheduled prune of the repository "nas" waits for its turn, queued in the operation log
+    When the configuration stops answering once it is read
+    And the other repository's maintenance run ends
+    Then the scheduled prune of the repository "nas" is held reading the configuration at its turn
+    When the daemon stops
+    Then the scheduled prune of the repository "nas" was skipped
+    And its skip is recorded, due when it came due, skipped 10 minutes later, because "restart"
+    And the operation log holds no run of the repository "nas"
+
   Scenario: A stop of the daemon after a scheduled prune ran records no skip
     Given the repository "nas" is maintained here, pruned on its schedule
     When the scheduled prune of the repository "nas" comes due, its next one due in 1 day

@@ -24,9 +24,10 @@ use app::maintenance::{
     ScheduledStart, ScheduledWaits,
 };
 use app::ports::{
-    CheckSummary, Clock as _, ConfigStore as _, Engine, EngineError, EngineEvent, EngineResult,
-    Identity as _, Job, JobControl, OperationStore as _, PruneSummary, RunningJob,
-    ScheduleStore as _, StoreError,
+    CheckSummary, Clock as _, ConfigError, ConfigStore, Engine, EngineError, EngineEvent,
+    EngineResult, HistoryPage, HistoryQuery, Identity as _, Job, JobControl, OperationDetail,
+    OperationStore, Owing, PruneSummary, RecordError, Recovered, RunningJob, ScheduleStore as _,
+    Start, StoreError,
 };
 use app::queue::{MaintenanceQueue, Place};
 use app::running::{BackupRunning, RunningBackups};
@@ -35,7 +36,7 @@ use async_trait::async_trait;
 use cucumber::{given, then, when};
 use domain::execution::deadline::KeepDelete;
 use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedRun};
-use domain::execution::{OperationStatus, Trigger};
+use domain::execution::{FailureReason, Operation, OperationStatus, Trigger};
 use domain::fleet::{HubAddress, HubPin, PublicKey, Signature, TokenTls};
 use domain::maintenance::{Grant, LeaseEpoch, RepoGrants};
 use domain::planning::{
@@ -44,7 +45,7 @@ use domain::planning::{
     ScheduledMaintenance, ScheduledPrune, parse_keep_delete,
 };
 use domain::secrets::{SecretRef, SecretValue};
-use domain::{OperationId, RepositoryAlias, RepositoryId, SignedDuration, Timestamp, Uuid};
+use domain::{OperationId, PlanId, RepositoryAlias, RepositoryId, SignedDuration, Timestamp, Uuid};
 use futures::{StreamExt as _, stream};
 use tokio::task::JoinHandle;
 
@@ -112,6 +113,10 @@ pub struct ScheduledWaitWorld {
     outcome: Option<Outcome>,
     /// Whether the daemon waits to restart, so no run is admitted.
     restarting: Arc<AtomicBool>,
+    /// The operation log's saves, which a step can stall.
+    log_stall: Arc<Stall>,
+    /// The configuration's reads, which a step can stall.
+    config_stall: Arc<Stall>,
 }
 
 impl Default for ScheduledWaitWorld {
@@ -139,6 +144,8 @@ impl Default for ScheduledWaitWorld {
             run: None,
             cancel: None,
             outcome: None,
+            log_stall: Arc::default(),
+            config_stall: Arc::default(),
         }
     }
 }
@@ -178,10 +185,16 @@ impl ScheduledWaitWorld {
         let mut use_case = RunMaintenance::new(
             Arc::clone(&self.engine) as Arc<dyn Engine>,
             self.clock.clone(),
-            self.store.clone(),
+            Arc::new(StallingLog {
+                log: Arc::clone(&self.store),
+                stall: Arc::clone(&self.log_stall),
+            }),
             ResolveRepository::new(Arc::new(FakeSecrets::default())),
             Arc::new(FakeRetention),
-            self.config.clone(),
+            Arc::new(StallingConfig {
+                config: Arc::clone(&self.config),
+                stall: Arc::clone(&self.config_stall),
+            }),
             Arc::default(),
             this_machine(),
             "demo-host".to_owned(),
@@ -309,6 +322,21 @@ impl ScheduledWaitWorld {
             .is_none()
     }
 
+    /// Lets the run go on until its operation is in the log, or fails the
+    /// step. A run waiting for its turn sleeps on no clock of the
+    /// scenario's, so [`Self::settle`] can't tell it was admitted: it goes
+    /// on on another thread, maybe still on its way to the log.
+    async fn until_logged(&self) {
+        let logged = async {
+            while self.logged_nothing().await {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::time::timeout(IN_TIME, logged)
+            .await
+            .expect("the run is in the operation log in time");
+    }
+
     async fn skipped(&self, kind: ScheduledMaintenance) -> Vec<SkippedRun> {
         self.skips
             .skipped_runs(&ScheduledRun::Maintenance {
@@ -423,6 +451,120 @@ impl Engine for Immediate {
             events: stream::iter([started, EngineEvent::Succeeded(result)]).boxed(),
             control: Box::new(Nothing),
         })
+    }
+}
+
+/// How long a step waits, at most, for the run's task, which goes on on
+/// another of the runtime's threads, to come to what the step waits for.
+const IN_TIME: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// A store the scenario can stall: once it is `stalling`, each call it
+/// holds does its work, then never answers, as a call the daemon's stop
+/// cuts off. `stuck` counts the calls it holds.
+#[derive(Default)]
+struct Stall {
+    stalling: AtomicBool,
+    stuck: AtomicUsize,
+}
+
+impl Stall {
+    /// `done`, the answer of a call that did its work, unless the store
+    /// stalls: then never.
+    async fn answer<T>(&self, done: T) -> T {
+        if self.stalling.load(Ordering::SeqCst) {
+            self.stuck.fetch_add(1, Ordering::SeqCst);
+            std::future::pending::<()>().await;
+        }
+        done
+    }
+
+    /// Lets the run go on until a call is stuck in this store, or fails
+    /// the step.
+    async fn until_stuck(&self) {
+        let stuck = async {
+            while self.stuck.load(Ordering::SeqCst) == 0 {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::time::timeout(IN_TIME, stuck)
+            .await
+            .expect("the run comes to the stalled store in time");
+    }
+}
+
+/// The operation log, whose saves the scenario can stall.
+struct StallingLog {
+    log: Arc<InMemoryOperationStore>,
+    stall: Arc<Stall>,
+}
+
+#[async_trait]
+impl OperationStore for StallingLog {
+    async fn save(
+        &self,
+        operation: &Operation,
+        result: Option<&EngineResult>,
+    ) -> Result<(), StoreError> {
+        let saved = self.log.save(operation, result).await;
+        self.stall.answer(saved).await
+    }
+
+    async fn try_start(&self, operation: &Operation) -> Result<Start, StoreError> {
+        self.log.try_start(operation).await
+    }
+
+    async fn running_maintenance(
+        &self,
+        repository: Option<&RepositoryId>,
+    ) -> Result<Option<OperationId>, StoreError> {
+        self.log.running_maintenance(repository).await
+    }
+
+    async fn get(&self, id: OperationId) -> Result<Option<OperationDetail>, StoreError> {
+        self.log.get(id).await
+    }
+
+    async fn list(&self, query: &HistoryQuery) -> Result<HistoryPage, StoreError> {
+        self.log.list(query).await
+    }
+
+    async fn ever_succeeded(&self, plan: &PlanId) -> Result<bool, StoreError> {
+        self.log.ever_succeeded(plan).await
+    }
+
+    async fn recover(
+        &self,
+        reason: &FailureReason,
+        owing: &Owing<'_>,
+    ) -> Result<Recovered, StoreError> {
+        self.log.recover(reason, owing).await
+    }
+}
+
+/// The configuration, whose reads the scenario can stall.
+struct StallingConfig {
+    config: Arc<InMemoryConfigStore>,
+    stall: Arc<Stall>,
+}
+
+#[async_trait]
+impl ConfigStore for StallingConfig {
+    async fn load(&self) -> Result<AgentConfig, ConfigError> {
+        let loaded = self.config.load().await;
+        self.stall.answer(loaded).await
+    }
+
+    async fn save(&self, config: &AgentConfig) -> Result<(), ConfigError> {
+        self.config.save(config).await
+    }
+
+    async fn record_id(
+        &self,
+        alias: &RepositoryAlias,
+        read: &RepositoryConfig,
+        id: &RepositoryId,
+    ) -> Result<(), RecordError> {
+        self.config.record_id(alias, read, id).await
     }
 }
 
@@ -718,6 +860,7 @@ async fn waits(agent: &mut Agent, kind: String, name: String) {
 async fn waits_queued(agent: &mut Agent, kind: String, name: String) {
     the_repository(&name);
     let world = &agent.scheduled_wait;
+    world.until_logged().await;
     assert_eq!(world.kind(), kind_named(&kind));
     assert!(
         world.outcome.is_none() && world.run.as_ref().is_some_and(|run| !run.is_finished()),
@@ -984,6 +1127,34 @@ fn daemon_restarts(agent: &mut Agent) {
         .scheduled_wait
         .restarting
         .store(true, Ordering::SeqCst);
+}
+
+#[given("the operation log stops answering once it stores a row")]
+fn log_stalls(agent: &mut Agent) {
+    agent
+        .scheduled_wait
+        .log_stall
+        .stalling
+        .store(true, Ordering::SeqCst);
+}
+
+#[when("the configuration stops answering once it is read")]
+fn config_stalls(agent: &mut Agent) {
+    agent
+        .scheduled_wait
+        .config_stall
+        .stalling
+        .store(true, Ordering::SeqCst);
+}
+
+#[then(
+    expr = "the scheduled {word} of the repository {string} is held reading the configuration at its turn"
+)]
+async fn held_reading_config(agent: &mut Agent, kind: String, name: String) {
+    the_repository(&name);
+    let world = &agent.scheduled_wait;
+    assert_eq!(world.kind(), kind_named(&kind));
+    world.config_stall.until_stuck().await;
 }
 
 /// The daemon's orderly stop: the run's task is dropped where it stands, as
