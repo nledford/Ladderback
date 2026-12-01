@@ -974,6 +974,10 @@ ui-pair-with-hub-pairing = Pairing…
 # Said in the admin password's field when the password was wrong.
 ui-pair-with-hub-step-up-failed = That isn't the admin password, so nothing was paired. Try again.
 
+# Said in the review when the daemon refused the hub key fingerprint the
+# review confirmed with, with sign-in off.
+ui-pair-with-hub-confirmation-failed = The { -hub } key fingerprint confirmed isn't the one of the token's { -hub }, so nothing was paired. Read the token again.
+
 # Said once this machine paired and the hub holds it waiting.
 ui-pair-with-hub-waiting = Waiting for approval. This { -machine } is paired, and the { -hub } holds it until someone approves it on the { -hub }'s Settings, in its Machines tab. Check there that this { -machine }'s key fingerprint is the one below.
 
@@ -997,3 +1001,7 @@ ui-pair-with-hub-machine-fingerprint = This { -machine }'s key fingerprint
 
 # Said when the daemon gave no answer the page reads.
 ui-pair-with-hub-unanswered = { -brand-name } didn't answer, so nothing was paired. Check that its daemon is running, then try again.
+
+# Said when the daemon gave no answer to Pair: it may have paired all the
+# same, which the section says once the daemon answers.
+ui-pair-with-hub-pair-unanswered = { -brand-name } didn't answer, so whether this { -machine } paired isn't known. What it holds is said here once its daemon answers. Check that the daemon is running.

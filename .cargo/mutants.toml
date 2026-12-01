@@ -269,6 +269,18 @@
 # `crates/app/src/pairing/`). The `@ui` scenarios of
 # `features/ui/pairing_dialog_follows_its_token.feature` run the glue in
 # Chromium.
+#
+# `crates/web/src/settings/pair_with_hub.rs` is the DOM glue of Settings'
+# "Pair with a hub" tab on a machine that isn't a hub (decision 193, #1665):
+# it reads the browser's secure context, sends the pasted token and the
+# pairing, keeps the token the review showed, places a refusal in the field
+# or the dialog, and reads how the pairing stands while the tab is open.
+# What it says of the pairing, of the hub's certificate and of a refused
+# step-up, and when it reads again, are `pairing/from_page.rs`'s, mutated on
+# the host; the daemon's answers are tested in
+# `crates/adapters/http/src/machine_pairing/tests.rs`. The `@ui` scenarios of
+# `features/ui/pairing_from_the_machines_page.feature` run the glue in
+# Chromium.
 exclude_globs = [
     "crates/app/src/contract/**",
     "crates/l10n/src/browser.rs",
@@ -298,6 +310,7 @@ exclude_globs = [
     "crates/web/src/settings/agents.rs",
     "crates/web/src/settings/pairing_tokens.rs",
     "crates/web/src/settings/paired_machine.rs",
+    "crates/web/src/settings/pair_with_hub.rs",
 ]
 # Mutants that no test can tell from the real code, or that no host can run:
 exclude_re = [

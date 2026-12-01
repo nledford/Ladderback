@@ -19,9 +19,8 @@ use std::sync::Arc;
 use api::{
     ErrorCode, MACHINE_PAIRING_PATH, MachineHeardDto, MachinePairedDto, MachinePairingDto, MsgArg,
     PAIRING_PATH, PAIRING_TOKEN_PATH, PairWithHubDto, PairedHubDto, PairingTokenTextDto,
-    TokenCertificateDto,
 };
-use l10n::{Localizer, MessageId, msg};
+use l10n::{Localizer, msg};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
@@ -31,7 +30,9 @@ use crate::components::{
     ACTIONS, Button, Confirmation, Fingerprint, ReviewDialog, StepUp, StepUpField, TextField,
     Working, dialog_refusal_alert, focus_element, point_at_refusal, refusal_alert, say_refusals,
 };
-use crate::pairing::from_page::{WAITING_READ_EVERY, pairing_said, still_waiting};
+use crate::pairing::from_page::{
+    WAITING_READ_EVERY, certificate_said, pairing_said, step_up_failed_said, still_waiting,
+};
 use crate::repositories::Sentence;
 use crate::routes::{refused_sentence, text_with};
 use crate::text;
@@ -64,16 +65,6 @@ const PAIRED_ID: &str = "pair-with-hub-paired";
 /// What the section says when the daemon gave no answer it reads.
 fn unanswered(localizer: &Localizer) -> Sentence {
     Sentence::new(&text(localizer, msg::UI_PAIR_WITH_HUB_UNANSWERED), None)
-}
-
-/// The words for how a hub's certificate is checked, none at a plain
-/// `http://` address.
-const fn certificate_said(certificate: Option<TokenCertificateDto>) -> MessageId {
-    match certificate {
-        Some(TokenCertificateDto::Pinned) => msg::UI_PAIRING_CERTIFICATE_PINNED,
-        Some(TokenCertificateDto::Ca) => msg::UI_PAIRING_CERTIFICATE_CA,
-        None => msg::UI_PAIR_WITH_HUB_CERTIFICATE_NONE,
-    }
 }
 
 /// How the machine's pairing stands after a pairing that came to `done`.
@@ -251,6 +242,18 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
             if pairing.try_set(false).is_some() {
                 return;
             }
+            // No answer the page reads: the daemon may have paired all the
+            // same, so the review closes, its token leaves the page, and
+            // the section says what the daemon holds once it answers.
+            let lost = |localizer: &Localizer| {
+                pasted.set(String::new());
+                shown.set(None);
+                open.set(false);
+                problem.set(Some(Sentence::new(
+                    &text(localizer, msg::UI_PAIR_WITH_HUB_PAIR_UNANSWERED),
+                    None,
+                )));
+            };
             match answer {
                 Some(Posted::Done(body)) => match serde_json::from_str::<MachinePairedDto>(&body) {
                     Ok(done) => {
@@ -260,19 +263,26 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                         standing.set(Some(standing_after(done)));
                         open.set(false);
                         watch(standing, watching, &visit);
+                        return;
                     }
-                    Err(_) => dialog_problem.set(Some(unanswered(&localizer))),
+                    Err(_) => lost(&localizer),
                 },
-                Some(Posted::Refused(ErrorCode::StepUpFailed, ..)) if on => {
-                    let words = text(&localizer, msg::UI_PAIR_WITH_HUB_STEP_UP_FAILED);
-                    step_up_error.set(Some(words.clone()));
-                    point_at_refusal(STEP_UP_ID, &words);
+                Some(Posted::Refused(ErrorCode::StepUpFailed, ..)) => {
+                    let words = text(&localizer, step_up_failed_said(on));
+                    if on {
+                        step_up_error.set(Some(words.clone()));
+                        point_at_refusal(STEP_UP_ID, &words);
+                    } else {
+                        dialog_problem.set(Some(Sentence::new(&words, None)));
+                    }
                 }
                 Some(Posted::Refused(code, args, detail)) => dialog_problem.set(Some(
                     refused_sentence(&localizer, code, &args, detail.as_deref()),
                 )),
-                None => dialog_problem.set(Some(unanswered(&localizer))),
+                None => lost(&localizer),
             }
+            // Whatever went wrong, the tab reads what the daemon holds now.
+            watch(standing, watching, &visit);
         });
     });
 
@@ -319,22 +329,25 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                                 &[("held", MsgArg::Text(held.unwrap_or_default()))],
                             );
                             let name = text(&localizer, msg::UI_PAIR_WITH_HUB_MACHINE_FINGERPRINT);
-                            let fingerprint = heard.map(|heard| {
+                            let fingerprint = heard
+                                .map(|heard| {
+                                    view! {
+                                        <dt>{name.clone()}</dt>
+                                        <dd>
+                                            <Fingerprint value=heard.fingerprint name=name.clone() />
+                                        </dd>
+                                    }
+                                });
+                            Some(
                                 view! {
-                                    <dt>{name.clone()}</dt>
-                                    <dd>
-                                        <Fingerprint value=heard.fingerprint name=name.clone() />
-                                    </dd>
-                                }
-                            });
-                            Some(view! {
-                                <p>{words}</p>
-                                <dl>
-                                    {fingerprint}
-                                    <dt>{text(&localizer, msg::UI_PAIRING_ADDRESS)}</dt>
-                                    <dd>{hub.map(|hub| hub.address)}</dd>
-                                </dl>
-                            })
+                                    <p>{words}</p>
+                                    <dl>
+                                        {fingerprint}
+                                        <dt>{text(&localizer, msg::UI_PAIRING_ADDRESS)}</dt>
+                                        <dd>{hub.map(|hub| hub.address)}</dd>
+                                    </dl>
+                                },
+                            )
                         })
                 }}
             </div>

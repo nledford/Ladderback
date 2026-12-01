@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use api::MachinePairingDto;
+use api::{MachinePairingDto, TokenCertificateDto};
 use l10n::{MessageId, msg};
 
 /// How often the tab reads how the pairing stands while the machine waits
@@ -34,6 +34,27 @@ pub(crate) fn pairing_said(pairing: &MachinePairingDto) -> Option<MessageId> {
             (true, true) => msg::UI_PAIR_WITH_HUB_APPROVED_HELD,
         },
     })
+}
+
+/// The words for how a hub's certificate is checked, none at a plain
+/// `http://` address.
+pub(crate) const fn certificate_said(certificate: Option<TokenCertificateDto>) -> MessageId {
+    match certificate {
+        Some(TokenCertificateDto::Pinned) => msg::UI_PAIRING_CERTIFICATE_PINNED,
+        Some(TokenCertificateDto::Ca) => msg::UI_PAIRING_CERTIFICATE_CA,
+        None => msg::UI_PAIR_WITH_HUB_CERTIFICATE_NONE,
+    }
+}
+
+/// What a refused step-up says, `on` when sign-in is on: the admin password
+/// was wrong, or, with sign-in off, the hub key fingerprint the review
+/// confirmed with.
+pub(crate) const fn step_up_failed_said(on: bool) -> MessageId {
+    if on {
+        msg::UI_PAIR_WITH_HUB_STEP_UP_FAILED
+    } else {
+        msg::UI_PAIR_WITH_HUB_CONFIRMATION_FAILED
+    }
 }
 
 #[cfg(test)]
