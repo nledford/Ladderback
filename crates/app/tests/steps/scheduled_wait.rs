@@ -110,6 +110,9 @@ pub struct ScheduledWaitWorld {
     /// The scheduled run's kind, once it came due.
     kind: Option<ScheduledMaintenance>,
     run: Option<JoinHandle<Outcome>>,
+    /// A scheduled run of the other kind, which came due while the
+    /// scenario's run waited (#1907).
+    later: Option<LaterRun>,
     /// A person's cancel of the scheduled run, which its run listens for.
     cancel: Option<futures::channel::oneshot::Sender<()>>,
     outcome: Option<Outcome>,
@@ -148,6 +151,7 @@ impl Default for ScheduledWaitWorld {
             waits: Arc::default(),
             kind: None,
             run: None,
+            later: None,
             cancel: None,
             outcome: None,
             log_stall: Arc::default(),
@@ -266,10 +270,18 @@ impl ScheduledWaitWorld {
             .expect("this machine is paired with a hub")
     }
 
-    /// Lets the run go on until it sleeps on the clock or ends.
+    /// Lets the runs go on until each sleeps on the clock or ends.
     async fn settle(&self) {
         for _ in 0..PATIENCE {
-            if self.clock.sleepers() > 0 || self.run.as_ref().is_none_or(JoinHandle::is_finished) {
+            let going = [
+                self.run.as_ref(),
+                self.later.as_ref().and_then(|later| later.run.as_ref()),
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|run| !run.is_finished())
+            .count();
+            if going == 0 || self.clock.sleepers() >= going {
                 return;
             }
             tokio::task::yield_now().await;
@@ -297,6 +309,12 @@ impl ScheduledWaitWorld {
             && let Some(run) = self.run.take()
         {
             self.outcome = Some(run.await.expect("the run's task ends"));
+        }
+        if let Some(later) = &mut self.later
+            && later.run.as_ref().is_some_and(JoinHandle::is_finished)
+            && let Some(run) = later.run.take()
+        {
+            later.outcome = Some(run.await.expect("the later run's task ends"));
         }
     }
 
@@ -375,6 +393,20 @@ fn scheduled_operation() -> OperationId {
     OperationId::from_uuid(Uuid::from_u128(0xaa))
 }
 
+/// The operation of the scheduled run that came due while the scenario's
+/// run waited.
+fn later_operation() -> OperationId {
+    OperationId::from_uuid(Uuid::from_u128(0xab))
+}
+
+/// A scheduled run of the other kind, which came due while the scenario's
+/// run waited.
+struct LaterRun {
+    kind: ScheduledMaintenance,
+    run: Option<JoinHandle<Outcome>>,
+    outcome: Option<Outcome>,
+}
+
 /// Runs `queued`, a person's run `operation`, to its end, as the daemon
 /// does once a run has its place.
 async fn run_queued(use_case: &RunMaintenance, operation: OperationId, queued: Queued) -> Outcome {
@@ -419,6 +451,17 @@ struct Immediate {
     keep_deletes: Mutex<Vec<KeepDelete>>,
     reads: Mutex<Vec<DataRead>>,
     prunes: Stall,
+    /// Each prune and check, in the order they ran.
+    ran: Mutex<Vec<ScheduledMaintenance>>,
+}
+
+impl Immediate {
+    fn ran(&self, kind: ScheduledMaintenance) {
+        self.ran
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(kind);
+    }
 }
 
 struct Nothing;
@@ -438,6 +481,7 @@ impl Engine for Immediate {
             }
             Job::Ls(_) => EngineResult::Snapshots(Vec::new()),
             Job::Prune(job) => {
+                self.ran(ScheduledMaintenance::Prune);
                 self.prunes.answer(()).await;
                 self.keep_deletes
                     .lock()
@@ -451,6 +495,7 @@ impl Engine for Immediate {
                 })
             }
             Job::Check(job) => {
+                self.ran(ScheduledMaintenance::Check);
                 self.reads
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -627,11 +672,14 @@ async fn pruned_here(agent: &mut Agent, name: String) {
     pruned_keeping(agent, &name, app::maintenance::default_keep_delete()).await;
 }
 
-#[when(expr = "the prune schedule of the repository {string} is removed while its run waits")]
-async fn prune_schedule_removed(agent: &mut Agent, name: String) {
+#[when(expr = "the {word} schedule of the repository {string} is removed while its run waits")]
+async fn schedule_removed(agent: &mut Agent, kind: String, name: String) {
     the_repository(&name);
     let world = &mut agent.scheduled_wait;
-    world.schedules.prune = None;
+    match kind_named(&kind) {
+        ScheduledMaintenance::Check => world.schedules.check = None,
+        ScheduledMaintenance::Prune => world.schedules.prune = None,
+    }
     world.save().await;
 }
 
@@ -795,6 +843,23 @@ fn other_repository_run_ends(agent: &mut Agent) {
     );
 }
 
+#[given("a scheduled check of another repository waits")]
+fn other_repository_check_waits(agent: &mut Agent) {
+    let world = &agent.scheduled_wait;
+    let now = world.clock.now();
+    let check = DueMaintenance {
+        repository: RepositoryAlias::parse("laptop").expect("an alias"),
+        kind: ScheduledMaintenance::Check,
+        trigger: Trigger::Schedule,
+        due: now,
+        until: now.checked_add(SignedDuration::from_hours(24 * 7)).ok(),
+    };
+    // Kept as the daemon keeps a run as it comes due, and while it waits.
+    world
+        .use_case()
+        .keep_scheduled(OperationId::from_uuid(Uuid::from_u128(0xdd)), &check);
+}
+
 #[given("this machine's data folder was copied from another computer")]
 fn data_folder_copied(agent: &mut Agent) {
     agent.scheduled_wait.standing = Standing::Copied;
@@ -804,15 +869,9 @@ fn kind_named(kind: &str) -> ScheduledMaintenance {
     ScheduledMaintenance::parse(kind).unwrap_or_else(|| panic!("no scheduled {kind}"))
 }
 
-#[when(
-    expr = "the scheduled {word} of the repository {string} comes due, its next one due in {int} day(s)"
-)]
-async fn comes_due(agent: &mut Agent, kind: String, name: String, days: i64) {
-    the_repository(&name);
-    let kind = kind_named(&kind);
-    let world = &mut agent.scheduled_wait;
-    world.told = Some(world.events.subscribe().await);
-    let due = DueMaintenance {
+/// The scheduled run of `kind`, due now, its next one due in `days`.
+fn due_now(world: &ScheduledWaitWorld, kind: ScheduledMaintenance, days: i64) -> DueMaintenance {
+    DueMaintenance {
         repository: nas(),
         kind,
         trigger: Trigger::Schedule,
@@ -822,15 +881,36 @@ async fn comes_due(agent: &mut Agent, kind: String, name: String, days: i64) {
             .now()
             .checked_add(SignedDuration::from_hours(24 * days))
             .ok(),
-    };
+    }
+}
+
+/// Starts the scheduled run `operation` of `kind`, due now, its next one
+/// due in `days`, as the daemon does: kept as waiting, then on a task of
+/// its own, listening for `canceled`.
+fn start_due(
+    world: &ScheduledWaitWorld,
+    kind: ScheduledMaintenance,
+    days: i64,
+    operation: OperationId,
+    canceled: impl Future<Output = ()> + Send + 'static,
+) -> JoinHandle<Outcome> {
+    let due = due_now(world, kind, days);
+    world.use_case().keep_scheduled(operation, &due);
+    spawn_due(world, due, operation, canceled)
+}
+
+/// Runs `due`, the scheduled run `operation` the daemon kept as waiting, on
+/// a task of its own, as the daemon does, listening for `canceled`.
+fn spawn_due(
+    world: &ScheduledWaitWorld,
+    due: DueMaintenance,
+    operation: OperationId,
+    canceled: impl Future<Output = ()> + Send + 'static,
+) -> JoinHandle<Outcome> {
     let use_case = world.use_case();
     let skips = Arc::clone(&world.skips);
     let restarting = Arc::clone(&world.restarting);
-    let (cancel, canceled) = futures::channel::oneshot::channel();
-    world.cancel = Some(cancel);
-    world.kind = Some(kind);
-    world.run = Some(tokio::spawn(async move {
-        let operation = scheduled_operation();
+    tokio::spawn(async move {
         match use_case
             .queue_scheduled(operation, &due, skips.as_ref(), || {
                 (!restarting.load(Ordering::SeqCst)).then_some(())
@@ -838,9 +918,6 @@ async fn comes_due(agent: &mut Agent, kind: String, name: String, days: i64) {
             .await
         {
             Ok(ScheduledStart::Queued { queued, .. }) => {
-                let canceled = async move {
-                    let _ = canceled.await;
-                };
                 let ended = use_case
                     .run_scheduled(operation, *queued, &due, skips.as_ref(), canceled)
                     .await;
@@ -853,7 +930,87 @@ async fn comes_due(agent: &mut Agent, kind: String, name: String, days: i64) {
             Ok(ScheduledStart::Unscheduled) => Outcome::Unscheduled,
             Err(refused) => Outcome::Refused(refused),
         }
-    }));
+    })
+}
+
+#[when(
+    expr = "the scheduled {word} of the repository {string} comes due, its next one due in {int} day(s)"
+)]
+async fn comes_due(agent: &mut Agent, kind: String, name: String, days: i64) {
+    the_repository(&name);
+    let kind = kind_named(&kind);
+    let world = &mut agent.scheduled_wait;
+    world.told = Some(world.events.subscribe().await);
+    let (cancel, canceled) = futures::channel::oneshot::channel::<()>();
+    let canceled = async move {
+        let _ = canceled.await;
+    };
+    world.run = Some(start_due(
+        world,
+        kind,
+        days,
+        scheduled_operation(),
+        canceled,
+    ));
+    world.cancel = Some(cancel);
+    world.kind = Some(kind);
+}
+
+#[when(
+    expr = "the scheduled {word} of the repository {string} comes due too, its next one due in {int} day(s)"
+)]
+fn comes_due_too(agent: &mut Agent, kind: String, name: String, days: i64) {
+    the_repository(&name);
+    let kind = kind_named(&kind);
+    let world = &mut agent.scheduled_wait;
+    assert_ne!(Some(kind), world.kind, "the later run is of the other kind");
+    let run = start_due(
+        world,
+        kind,
+        days,
+        later_operation(),
+        futures::future::pending(),
+    );
+    world.later = Some(LaterRun {
+        kind,
+        run: Some(run),
+        outcome: None,
+    });
+}
+
+#[when(
+    expr = "the scheduled check and prune of the repository {string} come due at once, the prune's task going first"
+)]
+async fn come_due_at_once(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    let world = &mut agent.scheduled_wait;
+    let check = due_now(world, ScheduledMaintenance::Check, 7);
+    // The daemon keeps each run as waiting as it comes due, the check
+    // first, as the scheduler starts it first; the prune's task may go on
+    // before the check's does, as on another of the runtime's threads.
+    world
+        .use_case()
+        .keep_scheduled(scheduled_operation(), &check);
+    let prune = start_due(
+        world,
+        ScheduledMaintenance::Prune,
+        7,
+        later_operation(),
+        futures::future::pending(),
+    );
+    world.later = Some(LaterRun {
+        kind: ScheduledMaintenance::Prune,
+        run: Some(prune),
+        outcome: None,
+    });
+    world.settle().await;
+    world.run = Some(spawn_due(
+        world,
+        check,
+        scheduled_operation(),
+        futures::future::pending(),
+    ));
+    world.kind = Some(ScheduledMaintenance::Check);
 }
 
 /// `count` of `unit`, as a step names a length of time.
@@ -861,12 +1018,13 @@ fn length(count: i64, unit: &str) -> SignedDuration {
     match unit.trim_end_matches('s') {
         "second" => SignedDuration::from_secs(count),
         "minute" => SignedDuration::from_mins(count),
+        "hour" => SignedDuration::from_hours(count),
         _ => SignedDuration::from_hours(24 * count),
     }
 }
 
 #[when(
-    regex = r"^(\d+) (second|seconds|minute|minutes|day|days) pass(?:es)? on this machine's clock$"
+    regex = r"^(\d+) (second|seconds|minute|minutes|hour|hours|day|days) pass(?:es)? on this machine's clock$"
 )]
 async fn time_passes(agent: &mut Agent, count: i64, unit: String) {
     agent.scheduled_wait.pass(length(count, &unit)).await;
@@ -889,6 +1047,89 @@ async fn waits(agent: &mut Agent, kind: String, name: String) {
         "the operation log holds the run"
     );
     assert_eq!(world.skipped(world.kind()).await, Vec::new());
+}
+
+impl ScheduledWaitWorld {
+    fn later(&self) -> &LaterRun {
+        self.later
+            .as_ref()
+            .expect("a scheduled run came due while the scenario's run waited")
+    }
+
+    fn engine_ran(&self) -> Vec<ScheduledMaintenance> {
+        self.engine
+            .ran
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+#[then(
+    expr = "the scheduled {word} of the repository {string} waits while its scheduled {word} waits"
+)]
+async fn waits_while_other_waits(agent: &mut Agent, kind: String, name: String, other: String) {
+    the_repository(&name);
+    let world = &agent.scheduled_wait;
+    let later = world.later();
+    assert_eq!(later.kind, kind_named(&kind));
+    assert_eq!(world.kind(), kind_named(&other));
+    assert!(
+        later.outcome.is_none() && later.run.as_ref().is_some_and(|run| !run.is_finished()),
+        "the {kind} ended: {:?}",
+        later.outcome
+    );
+    assert!(
+        world.outcome.is_none() && world.run.as_ref().is_some_and(|run| !run.is_finished()),
+        "the {other} ended: {:?}",
+        world.outcome
+    );
+    assert_eq!(world.engine_ran(), Vec::new(), "a run ran");
+    assert!(
+        world
+            .store
+            .get(later_operation())
+            .await
+            .expect("the log answers")
+            .is_none(),
+        "the operation log holds the {kind}"
+    );
+}
+
+#[then(expr = "the scheduled {word} of the repository {string} ran before its scheduled {word}")]
+fn ran_before(agent: &mut Agent, first: String, name: String, second: String) {
+    the_repository(&name);
+    let world = &agent.scheduled_wait;
+    let (first, second) = (kind_named(&first), kind_named(&second));
+    assert_eq!(world.kind(), first);
+    assert!(
+        matches!(world.outcome, Some(Outcome::Ran(_))),
+        "{:?}",
+        world.outcome
+    );
+    let later = world.later();
+    assert_eq!(later.kind, second);
+    assert!(
+        matches!(later.outcome, Some(Outcome::Ran(_))),
+        "{:?}",
+        later.outcome
+    );
+    assert_eq!(world.engine_ran(), vec![first, second]);
+}
+
+#[then(expr = "only the scheduled {word} of the repository {string} ran")]
+fn only_later_ran(agent: &mut Agent, kind: String, name: String) {
+    the_repository(&name);
+    let world = &agent.scheduled_wait;
+    let kind = kind_named(&kind);
+    let later = world.later();
+    assert_eq!(later.kind, kind);
+    assert!(
+        matches!(later.outcome, Some(Outcome::Ran(_))),
+        "{:?}",
+        later.outcome
+    );
+    assert_eq!(world.engine_ran(), vec![kind]);
 }
 
 #[then(

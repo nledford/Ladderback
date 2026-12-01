@@ -1,7 +1,9 @@
 //! A run a repository's own schedule started (decision 184, points 5 and
 //! 6): assessed and queued as a person's run is, but one held by backups
 //! to its repository, or by another maintenance run of it, waits rather
-//! than ends. It waits before it takes its place in the maintenance queue,
+//! than ends; a prune waits too while a scheduled check of its repository
+//! waits or is queued (#1907). It waits before it takes its place in the
+//! maintenance queue,
 //! so it holds no place under `maintenance-concurrency` and nothing is
 //! stored while it waits: operations stay what ran. It looks again every
 //! [`WAIT_LOOK_EVERY`](domain::execution::skipped::WAIT_LOOK_EVERY) without
@@ -11,7 +13,7 @@
 //! comes first it is skipped, and the skip recorded.
 
 use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedRun, next_look, skipped_at};
-use domain::planning::{Maintenance, MaintenanceSchedules, RepositoryConfig};
+use domain::planning::{Maintenance, MaintenanceSchedules, RepositoryConfig, ScheduledMaintenance};
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -23,18 +25,32 @@ use super::*;
 use crate::ports::ScheduleStore;
 
 impl RunMaintenance {
+    /// Keeps the scheduled run `due`, the operation `op`, in the agent's
+    /// [`ScheduledWaits`] as waiting, from the moment it comes due until
+    /// [`Self::queue_scheduled`] or [`Self::run_scheduled`] ends it. The
+    /// daemon calls it as it starts the run, before the run's task goes on,
+    /// and the scheduler starts a repository's check before its prune: so a
+    /// prune that comes due with a check of its repository finds the check
+    /// waiting, whichever of their tasks goes on first (#1907).
+    pub fn keep_scheduled(&self, op: OperationId, due: &DueMaintenance) {
+        self.waits.wait(op, due);
+    }
+
     /// Assesses and queues the scheduled run `due` as `op`, waiting while
     /// it is held: by backups to the repository, for a prune or a check
-    /// that reads data, or by another maintenance run of it. The run is
+    /// that reads data, by another maintenance run of it, or, for a prune,
+    /// by a scheduled check of it that waits or is queued (#1907). The run is
     /// assessed once, opening the repository once; its slot judges the
     /// configuration, the lease and the hub's hold again when it is taken.
     /// Each try runs with what `admit` gives, kept with the run's place
     /// once it has one, and `admit` gives nothing while a restart holds new
     /// runs: before any wait that ends it with
     /// [`MaintenanceError::RestartPending`], and after one it skips the run
-    /// as cut off by the restart ([`SkipReason::Restart`]). Until it ends,
-    /// or starts when its turn came at once, the run is kept in the agent's
-    /// [`ScheduledWaits`], so a stop that cuts it off records it.
+    /// as cut off by the restart ([`SkipReason::Restart`]). The run is kept
+    /// in the agent's [`ScheduledWaits`] from
+    /// [`Self::keep_scheduled`], which comes first, until it ends, or
+    /// starts when its turn came at once, so a stop that cuts it off
+    /// records it.
     /// Any other refusal ends it with that refusal, as a person's run would
     /// meet it. At each look the run reads the configuration again: once
     /// it no longer schedules the run here, the run ends
@@ -51,9 +67,10 @@ impl RunMaintenance {
         skips: &dyn ScheduleStore,
         mut admit: impl FnMut() -> Option<G> + Send,
     ) -> Result<ScheduledStart<G>, MaintenanceError> {
-        let admitted = admit().ok_or(MaintenanceError::RestartPending)?;
-        self.waits.wait(op, due);
-        let started = self.wait_scheduled(op, due, skips, admitted, admit).await;
+        let started = match admit() {
+            Some(admitted) => self.wait_scheduled(op, due, skips, admitted, admit).await,
+            None => Err(MaintenanceError::RestartPending),
+        };
         // A run waiting for its turn stays kept until
         // [`Self::run_scheduled`] ends it.
         match &started {
@@ -220,7 +237,7 @@ impl RunMaintenance {
             .await?;
         let repository = assessment.job.access().and_then(|access| access.id.clone());
         loop {
-            let mut reason = match self.holding(alias, waits, repository.as_ref()).await {
+            let mut reason = match self.holding(due, waits, repository.as_ref()).await {
                 Some(reason) => reason,
                 None => {
                     let queued = self.queue(assessment).await?;
@@ -231,12 +248,7 @@ impl RunMaintenance {
                 }
             };
             drop(admitted);
-            log::info!(
-                "the scheduled {} of repository {} waits: {}",
-                due.kind.as_str(),
-                alias.as_str(),
-                reason.code()
-            );
+            log_wait(due, reason);
             loop {
                 self.clock
                     .sleep_until(next_look(self.clock.now(), due.until))
@@ -255,9 +267,15 @@ impl RunMaintenance {
                         unrecorded,
                     });
                 }
-                // A skip names what held the run at its last look.
-                match self.holding(alias, waits, repository.as_ref()).await {
-                    Some(holding) => reason = holding,
+                // A skip names what held the run at its last look, and the
+                // log says what holds it once each time that changes.
+                match self.holding(due, waits, repository.as_ref()).await {
+                    Some(holding) => {
+                        if holding != reason {
+                            log_wait(due, holding);
+                        }
+                        reason = holding;
+                    }
                     None => break,
                 }
             }
@@ -285,20 +303,23 @@ impl RunMaintenance {
         ScheduledStart::Unscheduled
     }
 
-    /// What holds `alias`'s scheduled run now, if anything: backups to
+    /// What holds `due`'s scheduled run now, if anything: backups to
     /// `repository` when the run `waits` for them, or another maintenance
-    /// run of it. A read of what the machine already knows; it opens
-    /// nothing.
+    /// run of its repository, for a prune a scheduled check of it that
+    /// waits or is queued included (#1907). A read of what the machine
+    /// already knows; it opens nothing.
     async fn holding(
         &self,
-        alias: &RepositoryAlias,
+        due: &DueMaintenance,
         waits: bool,
         repository: Option<&RepositoryId>,
     ) -> Option<SkipReason> {
         if waits && self.held_by_backups(repository).await {
             return Some(SkipReason::HeldByBackups);
         }
-        self.queue.is_going(alias).then_some(SkipReason::RunGoing)
+        let check_ahead =
+            || due.kind == ScheduledMaintenance::Prune && self.waits.checks(&due.repository);
+        (self.queue.is_going(&due.repository) || check_ahead()).then_some(SkipReason::RunGoing)
     }
 
     /// Whether backups to `repository` hold a prune of it: the hub holds
@@ -347,6 +368,16 @@ fn log_unscheduled(due: &DueMaintenance) {
         "the scheduled {} of repository {} is no longer scheduled here; its wait ends",
         due.kind.as_str(),
         due.repository.as_str()
+    );
+}
+
+/// Says in the daemon's log that `due` waits, held for `reason`.
+fn log_wait(due: &DueMaintenance, reason: SkipReason) {
+    log::info!(
+        "the scheduled {} of repository {} waits: {}",
+        due.kind.as_str(),
+        due.repository.as_str(),
+        reason.code()
     );
 }
 
@@ -402,10 +433,11 @@ fn with_current_values(job: &mut Job, schedules: &MaintenanceSchedules) {
 }
 
 /// The scheduled runs that wait, which the daemon's stop records as
-/// skipped, cut off (decision 184, point 6): each by its operation, from its
-/// first admission until it ends, or until it starts when its turn came at
-/// once. A run cut off where it stands stays here, as nothing ends it;
-/// [`cut_off`](Self::cut_off) records it.
+/// skipped, cut off (decision 184, point 6): each by its operation, from the
+/// moment it comes due ([`RunMaintenance::keep_scheduled`]) until it ends,
+/// or until it starts when its turn came at once. A run cut off where it
+/// stands stays here, as nothing ends it; [`cut_off`](Self::cut_off)
+/// records it.
 #[derive(Default)]
 pub struct ScheduledWaits {
     /// Each run, and whether it is known to be in the history as queued.
@@ -435,6 +467,15 @@ impl ScheduledWaits {
     /// it ended.
     fn end(&self, op: OperationId) {
         self.runs().remove(&op);
+    }
+
+    /// Whether a scheduled check of `repository` waits, or is queued
+    /// waiting for its turn: a scheduled prune of it waits for that check
+    /// (#1907).
+    fn checks(&self, repository: &RepositoryAlias) -> bool {
+        self.runs().values().any(|(due, _)| {
+            due.kind == ScheduledMaintenance::Check && due.repository == *repository
+        })
     }
 
     /// Records each run still waiting as skipped at `now`, cut off by the
@@ -497,7 +538,8 @@ impl ScheduledWaits {
 mod leave_tests;
 
 /// What the daemon's log says of a scheduled run that ends with no run,
-/// and what a stop finds of a run whose turn came at once.
+/// and what a stop finds of a run whose turn came at once, or that was
+/// refused before it waited.
 #[cfg(test)]
 #[cfg(feature = "fakes")]
 mod log_tests;

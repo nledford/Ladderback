@@ -197,7 +197,9 @@ impl Scheduler {
     }
 
     /// Starts every maintenance run that is due, in the order of the
-    /// repositories' aliases, after its schedule's power condition, in the
+    /// repositories' aliases, a repository's check before its prune, which
+    /// waits for a check it finds waiting (#1907; [`MaintenanceKey`]'s
+    /// order), after its schedule's power condition, in the
     /// maintenance queue, and plans each schedule's following run from the
     /// time it came to start it, before it does, so a held run waits no
     /// later than that following run. A catch-up after a wake has

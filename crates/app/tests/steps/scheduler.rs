@@ -1888,6 +1888,29 @@ fn not_pruned(agent: &mut Agent, name: String) {
     assert_eq!(pruned, Vec::new());
 }
 
+#[then(
+    expr = "the schedule started the check of the repository {string} before its prune, both due at {string}"
+)]
+fn check_started_first(agent: &mut Agent, name: String, due: String) {
+    let repository = RepositoryAlias::parse(&name).expect("an alias");
+    let started: Vec<(ScheduledMaintenance, Timestamp)> = agent
+        .scheduler
+        .runs
+        .due()
+        .into_iter()
+        .filter(|run| run.repository == repository)
+        .map(|run| (run.kind, run.due))
+        .collect();
+    let due = time(&due);
+    assert_eq!(
+        started,
+        vec![
+            (ScheduledMaintenance::Check, due),
+            (ScheduledMaintenance::Prune, due)
+        ]
+    );
+}
+
 /// When `name`'s scheduled run of `kind` is planned next.
 async fn planned(agent: &Agent, name: &str, kind: ScheduledMaintenance) -> Option<Timestamp> {
     let repository = RepositoryAlias::parse(name).expect("an alias");
