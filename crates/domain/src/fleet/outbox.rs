@@ -309,10 +309,6 @@ impl WarningCounts {
     pub const fn more(&self) -> u64 {
         self.more
     }
-
-    pub const fn is_empty(&self) -> bool {
-        self.counts.is_empty() && self.more == 0
-    }
 }
 
 /// One report of the agent's to its hub.

@@ -262,7 +262,8 @@ fn warnings_keep_the_16_most_frequent_codes_and_count_the_rest() {
     assert!(!kept.iter().any(|(code, _)| *code == "tie-b"));
     // Left out: tie-b (6), code-04 (5) … code-01 (2), code-00 (1 + 1).
     assert_eq!(warnings.more(), 6 + (2..=5).sum::<u64>() + 2);
-    assert!(WarningCounts::of([]).is_empty());
+    let none = WarningCounts::of([]);
+    assert!(none.counts().is_empty() && none.more() == 0);
     assert_eq!(counted(&WarningCounts::of([(name("hook-warning"), 0)])), []);
 }
 

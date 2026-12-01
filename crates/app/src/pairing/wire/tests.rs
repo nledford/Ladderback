@@ -1071,12 +1071,12 @@ fn words_that_dont_read_leave_the_code_alone() {
         .map(|n| format!(r#"{{"code":"w{n}","count":1}}"#))
         .collect();
     let crowded = read(&format!(r#""warnings":[{}]"#, many.join(",")));
-    assert!(crowded.warnings.is_empty());
+    assert!(crowded.warnings.counts().is_empty() && crowded.warnings.more() == 0);
     let started = payload(r#""warnings":[{"code":"w","count":1}]"#)
         .replace(r#""event":"failed""#, r#""event":"started""#)
         .replace(r#","code":"hook-failed""#, "");
     let started = read_report(started.as_bytes()).unwrap().report;
-    assert!(started.warnings.is_empty());
+    assert!(started.warnings.counts().is_empty() && started.warnings.more() == 0);
 }
 
 /// However much a failure says, its report fits one frame: the engine's
