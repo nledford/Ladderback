@@ -29,8 +29,8 @@ pub struct InMemoryScheduleStore {
     /// newer version wrote.
     unreadable_maintenance: std::sync::atomic::AtomicBool,
     /// The operation log in the same database, whose queued scheduled runs
-    /// a skip at their turn removes.
-    operations: Option<std::sync::Arc<InMemoryOperationStore>>,
+    /// a skip at their turn removes: one of its own, unless it shares one.
+    operations: std::sync::Arc<InMemoryOperationStore>,
 }
 
 impl InMemoryScheduleStore {
@@ -41,14 +41,14 @@ impl InMemoryScheduleStore {
     /// Shares a database with `operations`, as the real stores do.
     pub fn with_operations(operations: std::sync::Arc<InMemoryOperationStore>) -> Self {
         Self {
-            operations: Some(operations),
+            operations,
             ..Self::default()
         }
     }
 
     /// The operation log in the same database.
     pub fn operations(&self) -> std::sync::Arc<InMemoryOperationStore> {
-        todo!("the fake keeps an operation log of its own")
+        std::sync::Arc::clone(&self.operations)
     }
 
     /// From now on, refuses to keep a skipped run.
@@ -247,11 +247,7 @@ impl ScheduleStore for InMemoryScheduleStore {
         if skipped.is_some() {
             self.refusing()?;
         }
-        // With no operation log beside it, there is no queued row to find.
-        let Some(operations) = &self.operations else {
-            return Ok(false);
-        };
-        if !operations.drop_queued(queued) {
+        if !self.operations.drop_queued(queued) {
             return Ok(false);
         }
         if let Some(skipped) = skipped {
