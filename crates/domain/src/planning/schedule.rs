@@ -381,6 +381,15 @@ impl Schedule {
         });
         second.checked_add(delay).is_ok_and(|due| due <= now)
     }
+
+    /// When a plan on this schedule becomes overdue (§3.1), counting from
+    /// `since`: when its last successful backup started, or, before it
+    /// had one, when it was first scheduled. None when the schedule has no
+    /// moment left.
+    pub fn overdue_at(&self, machine: &TimeZone, since: Timestamp) -> Option<Timestamp> {
+        let _ = (machine, since);
+        todo!()
+    }
 }
 
 #[cfg(test)]
@@ -944,6 +953,28 @@ mod tests {
         let success = Some(at("2027-01-15T00:00:00Z"));
         assert!(!every.is_overdue(&utc, success, at("2027-01-15T00:29:59.998Z")));
         assert!(every.is_overdue(&utc, success, at("2027-01-15T00:29:59.999Z")));
+    }
+
+    #[test]
+    fn a_plan_becomes_overdue_at_the_moment_after_the_first_since_it_was_counted_from() {
+        let utc = zone("UTC");
+        assert_eq!(
+            hourly().overdue_at(&utc, at("2027-01-15T05:10:00Z")),
+            Some(at("2027-01-15T07:00:00Z"))
+        );
+        let jittered = hourly().with_jitter(SignedDuration::from_mins(59)).unwrap();
+        assert_eq!(
+            jittered.overdue_at(&utc, at("2027-01-15T05:58:00Z")),
+            Some(at("2027-01-15T07:59:00Z"))
+        );
+    }
+
+    #[test]
+    fn a_schedule_with_no_moment_left_has_no_overdue_instant() {
+        assert_eq!(hourly().overdue_at(&zone("UTC"), Timestamp::MAX), None);
+        let every = Schedule::new(Interval::new(SignedDuration::from_hours(6)).unwrap());
+        let late = Timestamp::MAX - SignedDuration::from_hours(7);
+        assert_eq!(every.overdue_at(&zone("UTC"), late), None);
     }
 
     #[test]

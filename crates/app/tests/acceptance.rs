@@ -23,6 +23,9 @@ mod conditions_steps;
 #[path = "steps/config.rs"]
 mod config_steps;
 
+#[path = "steps/coverage.rs"]
+mod coverage_steps;
+
 #[path = "steps/daily_copy.rs"]
 mod daily_copy_steps;
 
@@ -148,6 +151,7 @@ struct Agent {
     status: status_steps::StatusWorld,
     ownership: ownership_steps::OwnershipWorld,
     prune_guard: prune_guard_steps::PruneGuardWorld,
+    coverage: coverage_steps::CoverageWorld,
 }
 
 impl std::fmt::Debug for Agent {
@@ -210,6 +214,7 @@ impl Agent {
             machine: Default::default(),
             full_disk_access: Default::default(),
             prune_guard: Default::default(),
+            coverage: Default::default(),
             status: Default::default(),
             ownership: Default::default(),
         }
