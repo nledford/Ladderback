@@ -28,6 +28,7 @@ use domain::{AgentId, OperationId, SignedDuration, Timestamp, Uuid};
 use crate::hub_commands::{AnswerHubCommands, ReceivedCommand};
 use crate::leases::MaintenanceLeases;
 use crate::machine::MachineStanding;
+use crate::notifications::{Notify, Report};
 use crate::others_snapshots::{ListingsDue, OthersSnapshots};
 use crate::pairing::{AgentChannel, ChannelError, ConnectFailure, ConnectToHub, Connected};
 use crate::ports::{
@@ -349,6 +350,22 @@ impl SyncWithHub {
     pub fn with_pulse(mut self, pulse: Arc<Pulse>) -> Self {
         self.pulse = Some(pulse);
         self
+    }
+
+    /// This sync telling `notify`, the machine's own notification rules,
+    /// once its hub, which approved it, hasn't answered for
+    /// [`HUB_UNREACHABLE_ALERT_AFTER`](domain::fleet::HUB_UNREACHABLE_ALERT_AFTER),
+    /// with `hub.unreachable`, and once it answers again after that alert,
+    /// with `hub.reachable`; `report` says what telling them left to report
+    /// (§7.2, §11; §16, decision 199).
+    #[must_use]
+    pub fn with_hub_alerts(
+        self,
+        notify: Arc<Notify>,
+        report: Arc<dyn Fn(Report) + Send + Sync>,
+    ) -> Self {
+        let _ = (notify, report);
+        todo!()
     }
 
     /// Releases what the configuration no longer asks to maintain here,

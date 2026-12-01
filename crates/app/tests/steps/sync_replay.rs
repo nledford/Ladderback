@@ -321,6 +321,13 @@ pub(super) fn start_syncing(agent: &mut Agent, at: Timestamp) {
     let machine = agent.pairing.first.take().expect("the first agent");
     let clock = Arc::new(FakeClock::new(at));
     let pulse = agent.pairing.pulse.starting(&clock);
+    // The agent's own rules hear of its hub unreachable when the scenario
+    // gives it some (`fleet/hub_unreachable_alerts.feature`).
+    let own_alerts = agent
+        .pairing
+        .own_alerts
+        .as_ref()
+        .map(|rules| rules.notify());
     let side = first(agent);
     let sync = SyncWithHub::new(
         machine.connecting(side.connector.clone()),
@@ -334,6 +341,10 @@ pub(super) fn start_syncing(agent: &mut Agent, at: Timestamp) {
     // (`fleet/scheduler_pulse.feature`).
     let sync = match pulse {
         Some(pulse) => sync.with_pulse(pulse),
+        None => sync,
+    };
+    let sync = match own_alerts {
+        Some(notify) => sync.with_hub_alerts(notify, Arc::new(|_| {})),
         None => sync,
     };
     side.running = Some(Running {

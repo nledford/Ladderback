@@ -38,6 +38,8 @@ mod held_prunes;
 mod hub_commands;
 #[path = "hub_plans.rs"]
 mod hub_plans;
+#[path = "hub_unreachable.rs"]
+mod hub_unreachable;
 #[path = "leaving.rs"]
 mod leaving;
 #[path = "offline_alerts.rs"]
@@ -318,6 +320,9 @@ pub struct PairingWorld {
     /// The hub's notification rules for its offline alerts
     /// (`fleet/offline_alerts.feature`).
     alerts: Option<offline_alerts::Alerting>,
+    /// The first agent's own notification rules, for its alerts of its hub
+    /// unreachable (`fleet/hub_unreachable_alerts.feature`).
+    own_alerts: Option<offline_alerts::Alerting>,
     /// The first agent's scheduler pulse (`fleet/scheduler_pulse.feature`).
     pulse: scheduler_pulse::PulseWorld,
     /// The hub the first agent paired with after its own

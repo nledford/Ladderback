@@ -70,6 +70,16 @@ notify-machine-offline = The { -machine } { $machine } has been offline since { 
 # $at (instant): when the machine came back, read in UTC; the zone's name follows it.
 notify-machine-online = The { -machine } { $machine } came back online at { DATETIME($at) } { DATETIME($at, timeZoneName: "short") }.
 
+# This machine, paired with a hub and approved, hasn't reached its hub for 15 minutes; the machine sends this itself, through its own rules, since its hub can't (technical design §7.2, §11).
+# $machine (text): this machine's hostname, such as laptop.
+# $since (instant): when the hub last answered the machine, read in UTC; the zone's name follows it.
+notify-hub-unreachable = The { -machine } { $machine } hasn't reached its { -hub } since { DATETIME($since) } { DATETIME($since, timeZoneName: "short") }.
+
+# This machine, which said it couldn't reach its hub, reached it again (technical design §7.2, §11).
+# $machine (text): this machine's hostname, such as laptop.
+# $at (instant): when the machine reached its hub again, read in UTC; the zone's name follows it.
+notify-hub-reachable = The { -machine } { $machine } reached its { -hub } again at { DATETIME($at) } { DATETIME($at, timeZoneName: "short") }.
+
 ### The title of a notification of each event (technical design §11): the
 ### line an ntfy topic shows above the message, on a phone's lock screen too.
 ### A short sentence that names what happened, with nothing of the event's
@@ -113,3 +123,9 @@ notify-title-machine-offline = Machine offline
 
 # The title of a notification that a machine paired with this hub, told as offline, is online again.
 notify-title-machine-online = Machine back online
+
+# The title of a notification that this machine hasn't reached its hub for 15 minutes.
+notify-title-hub-unreachable = Hub unreachable
+
+# The title of a notification that this machine, which said it couldn't reach its hub, reached it again.
+notify-title-hub-reachable = Hub reachable again

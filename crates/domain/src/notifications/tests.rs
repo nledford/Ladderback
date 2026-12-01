@@ -106,6 +106,8 @@ fn each_event_is_named_as_section_11_names_it_and_read_back_by_that_name() {
             "repo.maintenance_paused",
             "machine.offline",
             "machine.online",
+            "hub.unreachable",
+            "hub.reachable",
         ]
     );
     for kind in EventKind::ALL {
@@ -1013,6 +1015,49 @@ fn a_machine_back_online_tells_the_machine_and_when_and_pings_success() {
         template.render(&event),
         "machine.online laptop 2026-11-12T09:30:00Z"
     );
+}
+
+#[test]
+fn a_hub_unreachable_tells_the_machine_and_since_when_and_pings_fail() {
+    let machine = crate::fleet::Hostname::parse("laptop").unwrap();
+    let event = Event::hub_unreachable(machine.clone(), at());
+    assert_eq!(
+        event,
+        Event {
+            kind: EventKind::HubUnreachable,
+            operation: None,
+            plan: None,
+            repository: None,
+            at: at(),
+            codes: Vec::new(),
+            attempt: None,
+            machine: Some(machine),
+        }
+    );
+    assert_eq!(
+        EventKind::parse("hub.unreachable"),
+        Ok(EventKind::HubUnreachable)
+    );
+    assert_eq!(event.kind.ping(), Ping::Fail);
+    let template = Template::parse("{event} {machine} {time}").unwrap();
+    assert_eq!(
+        template.render(&event),
+        "hub.unreachable laptop 2026-11-12T09:30:00Z"
+    );
+}
+
+#[test]
+fn a_hub_reachable_again_tells_the_machine_and_when_and_pings_success() {
+    let machine = crate::fleet::Hostname::parse("laptop").unwrap();
+    let event = Event::hub_reachable(machine.clone(), at());
+    assert_eq!(event.kind, EventKind::HubReachable);
+    assert_eq!(event.machine, Some(machine));
+    assert_eq!(event.at, at());
+    assert_eq!(
+        EventKind::parse("hub.reachable"),
+        Ok(EventKind::HubReachable)
+    );
+    assert_eq!(event.kind.ping(), Ping::Success);
 }
 
 #[test]

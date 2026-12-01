@@ -1,0 +1,23 @@
+# Decision 199: A machine that can't reach its hub for 15 minutes tells its own notification rules, once, and its return only after an alert
+
+**A paired machine its hub approved that hasn't reached its hub for 15 minutes, counted on its monotonic clock, tells its own notification rules once as `hub.unreachable`, with its hostname and since when it last reached the hub. Once it reaches its hub again it tells them `hub.reachable`, with when, only if it sent the alert. A machine its hub holds pending, or refused, sends neither. On a healthchecks channel `hub.unreachable` pings `fail` and `hub.reachable` pings success.** (Recorded 2026-12-01, #1721; decided by the maintainer on 2026-12-01, mirroring [decision 168](168-the-hubs-offline-alerts.md)'s `machine.offline`.)
+
+## Why
+
+A hub that is down, or a network that can't reach it, sends no alert of its own: decision 168's `machine.offline` goes through the hub's rules, and only a hub that runs sends it. Each machine already counts its failed connections ([multi-machine.md §7.2](../multi-machine.md), "Retries"), so it is the one that knows its hub has been gone, and its own `config.toml` rules are the ones it can reach. Rules the hub pushed would need a command ([decision 191](191-what-a-hub-command-may-make-a-machine-do.md)) and would never be read while the hub is down.
+
+- **15 minutes, once, as decision 168.** A hub restarting for an update, or a router restarting, is back within minutes. One alert per outage keeps a hub down for a week from repeating it.
+- **Back only after an alert.** As `machine.online`: a person told nothing has nothing to close, so a drop shorter than 15 minutes says nothing at all.
+- **Since the hub last answered.** The machine reaches its hub when the hub's `Welcome` approves it and each time it answers a heartbeat, every 30 seconds while the connection holds. The 15 minutes count from the last of those on the machine's monotonic clock, as decision 168 counts on the hub's: a step of the wall clock neither hastens nor delays the alert, and the alert names the wall-clock time of the last answer, never later than the time now less the monotonic time since. Monotonic time stands still while the machine sleeps, so a laptop asleep for an hour is not alerted on waking: it reconnects first.
+- **On time, not on the next retry.** The retries back off to 5 minutes; the loop wakes at the 15 minutes as well, so the alert is not up to 5 minutes late.
+- **Approved only.** A machine whose hub holds it pending never had its hub to lose, and a person approving it is watching its hub's page. A hub that refused the machine with a signed refusal, as when a person removed it or it is a second computer under one machine ID ([decision 150](150-the-hub-takes-one-computer-per-machine-id.md)), answered: it is reachable, and neither event is sent.
+- **Sent means a rule took it,** as decision 168: the alert counts as sent once a rule sends `hub.unreachable`, whether or not its channel answered (decision 74). While no rule sends it, or the configuration can't be read, it is due again at the next retry, so no return is told for an alert nobody sent.
+- **The machine's hostname.** The event names the machine, `{machine}` in a template and `machine` in a webhook's body, so a person whose machines send to one channel knows which lost its hub.
+
+## Consequences
+
+- **In memory only.** The machine learns that its hub approved it from the hub's `Welcome`, which it doesn't keep. A daemon that starts while its hub is unreachable sends nothing until it has reached its hub once; one restarted after an alert forgets it, so it tells no return. The maintainer's lead agent accepted this limit on 2026-12-01: keeping the approval would need a migration for one alert.
+- **The alert needs the machine's network.** With the home internet down, only a rule whose channel is on the local network, a LAN ntfy or webhook, gets through. Each notification is tried once (decision 74), so an alert lost in the outage is not sent again.
+- **A hub down and its machines both alert.** A hub that stopped for an hour alerts nothing, and each machine alerts its own rules; a person with one channel for all hears once per machine.
+- **A stalled scheduler** ([decision 196](196-a-machine-whose-scheduler-stops-passing-lets-go-of-its-hub.md)) lets go of its connection on purpose: the machine stops counting and forgets an alert it sent, and counts again only once it reaches its hub; the hub's `machine.offline` tells of the stall instead.
+- `config.toml` accepts `hub.unreachable` and `hub.reachable` in a rule's events; on a machine that never paired they are never sent.

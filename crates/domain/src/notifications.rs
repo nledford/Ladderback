@@ -68,6 +68,13 @@ pub enum EventKind {
     MachineOffline,
     /// A machine the hub alerted offline came back: told once per alert.
     MachineOnline,
+    /// An approved machine hasn't reached its hub for 15 minutes, as the
+    /// machine sees it, told through its own rules (§7.2; §16, decision
+    /// 199): told once per time its hub goes unreachable.
+    HubUnreachable,
+    /// A machine that alerted its hub unreachable reached it again: told
+    /// once per alert.
+    HubReachable,
 }
 
 /// How an operation ended, as far as a notification tells it.
@@ -89,7 +96,7 @@ pub enum Ping {
 
 impl EventKind {
     /// Every event, in the order rules list them.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 15] = [
         Self::BackupStarted,
         Self::BackupSucceeded,
         Self::BackupWarning,
@@ -103,6 +110,8 @@ impl EventKind {
         Self::RepoMaintenancePaused,
         Self::MachineOffline,
         Self::MachineOnline,
+        Self::HubUnreachable,
+        Self::HubReachable,
     ];
 
     /// The event's name, as a rule, a template and a webhook's body say it:
@@ -122,6 +131,8 @@ impl EventKind {
             Self::RepoMaintenancePaused => "repo.maintenance_paused",
             Self::MachineOffline => "machine.offline",
             Self::MachineOnline => "machine.online",
+            Self::HubUnreachable => "hub.unreachable",
+            Self::HubReachable => "hub.reachable",
         }
     }
 
@@ -137,7 +148,10 @@ impl EventKind {
     pub fn ping(self) -> Ping {
         match self {
             Self::BackupStarted => Ping::Start,
-            Self::BackupSucceeded | Self::BackupWarning | Self::MachineOnline => Ping::Success,
+            Self::BackupSucceeded
+            | Self::BackupWarning
+            | Self::MachineOnline
+            | Self::HubReachable => Ping::Success,
             Self::BackupMissed
             | Self::BackupFailed
             | Self::BackupRetrying
@@ -146,7 +160,8 @@ impl EventKind {
             | Self::CheckFailed
             | Self::RestoreFailed
             | Self::RepoMaintenancePaused
-            | Self::MachineOffline => Ping::Fail,
+            | Self::MachineOffline
+            | Self::HubUnreachable => Ping::Fail,
         }
     }
 
@@ -330,6 +345,21 @@ impl Event {
     /// at `at`.
     pub fn machine_online(machine: Hostname, at: Timestamp) -> Self {
         Self::of_machine(EventKind::MachineOnline, machine, at)
+    }
+
+    /// The event of the machine `machine`, approved, that hasn't reached
+    /// its hub since `since` for
+    /// [`HUB_UNREACHABLE_ALERT_AFTER`](crate::fleet::HUB_UNREACHABLE_ALERT_AFTER).
+    pub fn hub_unreachable(machine: Hostname, since: Timestamp) -> Self {
+        let _ = (machine, since);
+        todo!("#1721")
+    }
+
+    /// The event of the machine `machine`, which alerted its hub
+    /// unreachable, reaching it again at `at`.
+    pub fn hub_reachable(machine: Hostname, at: Timestamp) -> Self {
+        let _ = (machine, at);
+        todo!("#1721")
     }
 
     /// A machine's event: no operation, plan, repository or code.
