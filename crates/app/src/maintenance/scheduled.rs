@@ -5,11 +5,13 @@
 //! so it holds no place under `maintenance-concurrency` and nothing is
 //! stored while it waits: operations stay what ran. It looks again every
 //! [`WAIT_LOOK_EVERY`](domain::execution::skipped::WAIT_LOOK_EVERY) without
-//! opening the repository again, and once its next occurrence comes first
-//! it is skipped, and the skip recorded.
+//! opening the repository again, but reading the configuration again: a
+//! run whose schedule is gone here ends with no skip, and one that goes on
+//! runs with what its entry says then (#1808). Once its next occurrence
+//! comes first it is skipped, and the skip recorded.
 
 use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedRun, next_look, skipped_at};
-use domain::planning::Maintenance;
+use domain::planning::{Maintenance, MaintenanceSchedules, RepositoryConfig};
 
 use super::*;
 use crate::ports::ScheduleStore;
@@ -24,10 +26,14 @@ impl RunMaintenance {
     /// once it has one, and `admit` gives nothing while a restart holds new
     /// runs, which ends the wait with [`MaintenanceError::RestartPending`].
     /// Any other refusal ends it with that refusal, as a person's run would
-    /// meet it. A run its next occurrence finds still held is skipped, and
-    /// the skip recorded in `skips` unless the configuration no longer
-    /// schedules the run here by then: a skip the store refuses is told back
-    /// with the store's error, and the run is skipped all the same.
+    /// meet it. At each look the run reads the configuration again: once
+    /// it no longer schedules the run here, the run ends
+    /// [`ScheduledStart::Unscheduled`], and while it does, the run waits
+    /// for backups as its entry says then, and runs with the keep-delete or
+    /// the share to read the entry says then. A run its next occurrence
+    /// finds still held is skipped, and the skip recorded in `skips`: a
+    /// skip the store refuses is told back with the store's error, and the
+    /// run is skipped all the same.
     pub async fn queue_scheduled<G: Send>(
         &self,
         op: OperationId,
@@ -37,12 +43,12 @@ impl RunMaintenance {
     ) -> Result<ScheduledStart<G>, MaintenanceError> {
         let alias = &due.repository;
         let mut admitted = admit().ok_or(MaintenanceError::RestartPending)?;
-        let waits = self
+        let mut waits = self
             .load()
             .await?
             .repository(alias)
             .is_some_and(|entry| entry.schedules.waits_for_backups(due.kind));
-        let assessment = self
+        let mut assessment = self
             .assess_scheduled(op, alias, due.kind, due.trigger.clone())
             .await?;
         let repository = assessment.job.access().and_then(|access| access.id.clone());
@@ -69,13 +75,14 @@ impl RunMaintenance {
                     .sleep_until(next_look(self.clock.now(), due.until))
                     .await;
                 let now = self.clock.now();
+                let config = self.load().await?;
+                let Some(entry) = scheduled_here(&config, due) else {
+                    return Ok(Self::unscheduled(due));
+                };
+                waits = entry.schedules.waits_for_backups(due.kind);
+                with_current_values(&mut assessment.job, &entry.schedules);
                 if skipped_at(now, due.until) {
-                    let scheduled = self.load().await?.repository(alias).is_some_and(|entry| {
-                        entry.maintenance == Maintenance::Local
-                            && entry.schedules.schedule(due.kind).is_some()
-                    });
-                    let (skipped, unrecorded) =
-                        Self::skip(due, now, reason, scheduled.then_some(skips)).await;
+                    let (skipped, unrecorded) = Self::skip(due, now, reason, skips).await;
                     return Ok(ScheduledStart::Skipped {
                         skipped,
                         unrecorded,
@@ -89,6 +96,17 @@ impl RunMaintenance {
             }
             admitted = admit().ok_or(MaintenanceError::RestartPending)?;
         }
+    }
+
+    /// Ends `due`, which the configuration no longer schedules here, with
+    /// no skip, and logs it: its skips went with its planned run.
+    fn unscheduled<G>(due: &DueMaintenance) -> ScheduledStart<G> {
+        log::info!(
+            "the scheduled {} of repository {} is no longer scheduled here; its wait ends",
+            due.kind.as_str(),
+            due.repository.as_str()
+        );
+        ScheduledStart::Unscheduled
     }
 
     /// What holds `alias`'s scheduled run now, if anything: backups to
@@ -118,16 +136,14 @@ impl RunMaintenance {
         hub_holds || self.running.backing_up_to(repository)
     }
 
-    /// Skips `due` at `now` for `reason`, and logs it; records the skip in
-    /// `skips`, when given: a run no longer scheduled here by then is
-    /// skipped unrecorded, as the skips of a schedule gone are forgotten
-    /// with its planned run. The skip is told back with why the store
-    /// couldn't keep it, if it couldn't.
+    /// Skips `due` at `now` for `reason`, records the skip in `skips`, and
+    /// logs it. The skip is told back with why the store couldn't keep it,
+    /// if it couldn't.
     async fn skip(
         due: &DueMaintenance,
         now: Timestamp,
         reason: SkipReason,
-        skips: Option<&dyn ScheduleStore>,
+        skips: &dyn ScheduleStore,
     ) -> (SkippedRun, Option<StoreError>) {
         let skipped = SkippedRun {
             run: ScheduledRun::Maintenance {
@@ -138,18 +154,7 @@ impl RunMaintenance {
             skipped_at: now,
             reason,
         };
-        let unrecorded = match skips {
-            Some(skips) => skips.record_skipped(&skipped).await.err(),
-            None => {
-                log::info!(
-                    "the scheduled {} of repository {} is no longer scheduled here; its skip \
-                     isn't recorded",
-                    due.kind.as_str(),
-                    due.repository.as_str()
-                );
-                None
-            }
-        };
+        let unrecorded = skips.record_skipped(&skipped).await.err();
         log::info!(
             "the scheduled {} of repository {} was skipped: {}; its next one is due",
             due.kind.as_str(),
@@ -157,6 +162,35 @@ impl RunMaintenance {
             reason.code()
         );
         (skipped, unrecorded)
+    }
+}
+
+/// `due`'s repository's entry in `config`, while it still schedules `due`
+/// here: maintained here, with a schedule of `due`'s kind.
+fn scheduled_here<'a>(
+    config: &'a AgentConfig,
+    due: &DueMaintenance,
+) -> Option<&'a RepositoryConfig> {
+    config.repository(&due.repository).filter(|entry| {
+        entry.maintenance == Maintenance::Local && entry.schedules.schedule(due.kind).is_some()
+    })
+}
+
+/// Gives `job` what `schedules` say now (#1808): a prune's keep-delete, a
+/// check's share to read.
+fn with_current_values(job: &mut Job, schedules: &MaintenanceSchedules) {
+    match job {
+        Job::Prune(prune) => {
+            if let Some(table) = &schedules.prune {
+                prune.keep_delete = table.keep_delete;
+            }
+        }
+        Job::Check(check) => {
+            if let Some(table) = &schedules.check {
+                check.read = table.read;
+            }
+        }
+        _ => {}
     }
 }
 
