@@ -698,11 +698,21 @@ pub enum ErrorCode {
     /// The hub and the agent share no protocol: one of them is on an older
     /// release than the other can use.
     ProtocolOutOfDate,
-    /// A pairing token, or another high-impact action on the hub, was asked
-    /// for from beyond loopback while sign-in is off, so there is no
-    /// password to confirm it with (§16, decision 120, "Who may make a
-    /// token, approve or re-key"). Nothing was made.
+    /// A pairing token, another high-impact action on the hub, or a pairing
+    /// from the machine's own page was asked for from beyond loopback while
+    /// sign-in is off, so there is no password to confirm it with (§16,
+    /// decision 120, "Who may make a token, approve or re-key"). Nothing
+    /// was done.
     PairingNeedsSignIn,
+    /// This computer's name, the argument `name`, can't name the machine to
+    /// a hub: it is empty, too long, or holds a character that shows as
+    /// nothing. Nothing was sent (§16, decision 193).
+    HostnameUnusable,
+    /// A key file in the data folder, the argument `file`, was refused
+    /// because other users of this machine can read or change it: its
+    /// permissions are the argument `mode`, in octal. It was not used and
+    /// was left as it is (#1137).
+    KeyFileExposed,
     /// The address asked for a pairing token isn't `http://` or
     /// `https://` with a host and a port, or is longer than a token holds.
     HubAddressInvalid,
@@ -1219,6 +1229,23 @@ impl ErrorCode {
                 },
                 ArgSpec {
                     name: "token",
+                    kind: ArgKind::Text,
+                    optional: false,
+                },
+            ],
+            Self::HostnameUnusable => &[ArgSpec {
+                name: "name",
+                kind: ArgKind::Text,
+                optional: false,
+            }],
+            Self::KeyFileExposed => &[
+                ArgSpec {
+                    name: "file",
+                    kind: ArgKind::Text,
+                    optional: false,
+                },
+                ArgSpec {
+                    name: "mode",
                     kind: ArgKind::Text,
                     optional: false,
                 },

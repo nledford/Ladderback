@@ -12,8 +12,8 @@ use app::leases::MaintenanceLeases;
 use app::ownership::RepositoryOwners;
 use app::pairing::{
     AgentPairing, AgentPairingError, ConnectFailure, ConnectToHub, Connected, Followed, HubPairing,
-    HubPairingError, HubStart, NotAHostname, PairWithHub, Refusal, Unconnected, Unpaired,
-    hostname_or_own,
+    HubPairingError, HubStart, NotAHostname, PairFromPage, PairWithHub, PairingAs, Refusal,
+    Unconnected, Unpaired, hostname_or_own,
 };
 use app::ports::{
     AgentRegistry as _, EventBus, Identity as _, IdentityError, Signing as _, StoreError,
@@ -1019,6 +1019,44 @@ fn connecting(identity: Arc<FileIdentity>, data_dir: &Path) -> ConnectToHub {
     )
 }
 
+/// Pairing this machine from its own page (decision 193): through the same
+/// [`PairWithHub`] as `ladderback pair`, on the key files in `data_dir` and
+/// the lease cache in `store`, with the admin password as its step-up when
+/// `sign_in` is on. Each pairing tells `paired`, which the reports wait on,
+/// and `heard`, which the reports tell too, what the hub said of the machine.
+pub(crate) fn page_pairing(
+    data_dir: &Path,
+    store: Arc<SqliteStore>,
+    sign_in: &http_adapter::SignIn,
+    paired: Arc<tokio::sync::Notify>,
+    heard: Arc<app::pairing::HeardFromHub>,
+) -> PairFromPage {
+    let pairing = AgentPairing::new(
+        Arc::new(FileIdentity::in_data_dir(data_dir)),
+        Arc::new(AwsLcSigning),
+        Arc::new(OsRandom),
+        store,
+        Arc::new(SystemClock),
+    );
+    let ids = data_dir.to_owned();
+    let page = PairFromPage::new(
+        PairWithHub::new(pairing, Arc::new(WebSocketHubConnector::new())),
+        PairingAs {
+            agent_id: Box::new(move || {
+                platform::agent_id::load_or_create(&ids).map_err(|error| error.to_string())
+            }),
+            hostname: Box::new(platform::hostname),
+            zone: machine_zone(),
+        },
+        Arc::new(move || paired.notify_one()),
+    )
+    .hearing(heard);
+    match sign_in {
+        http_adapter::SignIn::On(access) => page.with_access(Arc::clone(access)),
+        http_adapter::SignIn::Off { .. } => page,
+    }
+}
+
 /// How often a daemon on a machine that hasn't paired looks for its pairing.
 const PAIRING_POLL: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -1041,6 +1079,12 @@ pub(crate) struct Maintained {
     /// The scheduler's pulse: the machine holds no connection to its hub
     /// while it is stale (§16, decision 196).
     pub(crate) pulse: Arc<app::pulse::Pulse>,
+    /// Told each time the machine's page pairs it, so the reports look for
+    /// the pairing at once rather than at their next [`PAIRING_POLL`].
+    pub(crate) paired: Arc<tokio::sync::Notify>,
+    /// Told what the hub says of the machine at each connection, which the
+    /// machine's page shows.
+    pub(crate) heard: Arc<app::pairing::HeardFromHub>,
 }
 
 /// This machine's reports to its hub (§7.2): once it paired, a recorder
@@ -1076,6 +1120,8 @@ pub(crate) async fn reporting(
         running,
         runs,
         pulse,
+        paired,
+        heard,
     } = maintained;
     let identity = Arc::new(FileIdentity::in_data_dir(&data_dir));
     let mut early = Some(early);
@@ -1086,7 +1132,10 @@ pub(crate) async fn reporting(
             break agent_id;
         }
         early = None;
-        tokio::time::sleep(PAIRING_POLL).await;
+        tokio::select! {
+            () = tokio::time::sleep(PAIRING_POLL) => {}
+            () = paired.notified() => {}
+        }
     };
     let Ok(hostname) = Hostname::parse(&platform::hostname()) else {
         log::warn!(
@@ -1134,6 +1183,7 @@ pub(crate) async fn reporting(
     )
     .with_listings(listings)
     .with_standing(standing)
+    .with_heard(heard)
     .with_progress(Arc::clone(&progress))
     .with_running(running)
     .with_commands(answer)
@@ -1447,19 +1497,14 @@ mod tests {
         }
     }
 
-    /// A paired machine's reporting keeps the start of an operation the
-    /// scheduler began before the reporting task first ran, on the events
-    /// it was subscribed to before the scheduler started (§7.2).
-    #[tokio::test]
-    async fn a_start_published_before_reporting_runs_is_kept_for_the_hub() {
-        use app::ports::Outbox as _;
+    /// Pins a hub at an address nothing answers on in the data folder
+    /// `data`, as a pairing does.
+    async fn pin_in(data: &Path) {
         use domain::fleet::{Fingerprint, HubPin, TokenTls};
 
         const KEY: &str = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
-        let data = tempfile::tempdir().unwrap();
-        platform::agent_id::load_or_create(data.path()).unwrap();
         let key = domain::fleet::PublicKey::from_hex(KEY).unwrap();
-        FileIdentity::in_data_dir(data.path())
+        FileIdentity::in_data_dir(data)
             .write_pin(&HubPin::new(
                 key,
                 TokenTls::Pinned(Fingerprint::from_digest([0x5a; 32])),
@@ -1468,17 +1513,21 @@ mod tests {
             ))
             .await
             .unwrap();
-        let store = Arc::new(
-            SqliteStore::open(&data.path().join("store.db"))
-                .await
-                .unwrap(),
-        );
-        let events: Arc<dyn EventBus> = Arc::new(app::event_bus::BroadcastEventBus::new());
-        let early = events.subscribe().await;
+    }
+
+    /// This machine's reports on the data folder `data` and `store`, from
+    /// the events of `events` since `early` subscribed, woken by `paired`.
+    fn reporting_in(
+        data: &Path,
+        store: &Arc<SqliteStore>,
+        events: &Arc<dyn EventBus>,
+        early: futures::stream::BoxStream<'static, api::UiEvent>,
+        paired: Arc<tokio::sync::Notify>,
+    ) -> tokio::task::JoinHandle<()> {
         let config = Arc::new(app::fakes::InMemoryConfigStore::default());
         let listings = Arc::new(app::others_snapshots::ListingsDue::new(
             config.clone(),
-            Arc::clone(&store) as Arc<dyn app::ports::OperationStore>,
+            Arc::clone(store) as Arc<dyn app::ports::OperationStore>,
             Arc::default(),
             app::snapshots::ListSnapshots::new(
                 Arc::new(app::fakes::ListingEngine::default()),
@@ -1490,21 +1539,23 @@ mod tests {
             domain::AgentId::from_uuid(domain::Uuid::from_u128(1)),
             Arc::new(SystemClock),
         ));
-        let task = tokio::spawn(reporting(
-            data.path().to_owned(),
-            Arc::clone(&events),
+        tokio::spawn(reporting(
+            data.to_owned(),
+            Arc::clone(events),
             early,
-            Arc::clone(&store),
+            Arc::clone(store),
             Maintained {
                 config,
                 listings,
                 leases: Arc::new(MaintenanceLeases::new(
-                    Arc::new(FileIdentity::in_data_dir(data.path())),
-                    Arc::<SqliteStore>::clone(&store),
+                    Arc::new(FileIdentity::in_data_dir(data)),
+                    Arc::<SqliteStore>::clone(store),
                     Arc::new(SystemClock),
                 )),
                 running: Arc::default(),
                 runs: Arc::new(NoRuns),
+                paired,
+                heard: Arc::default(),
                 // A scheduler that passed: the sync isn't held for it.
                 pulse: {
                     let pulse = Arc::new(app::pulse::Pulse::new(Arc::new(SystemClock)));
@@ -1514,25 +1565,84 @@ mod tests {
             },
             Arc::default(),
             None,
-        ));
-        events
-            .publish(api::UiEvent::OperationStarted {
-                operation: "0190f3a0-0000-7000-8000-000000000001".to_owned(),
-                repository: None,
-                started_at: "2027-01-15T08:00:00Z".to_owned(),
-            })
-            .await;
-        let kept = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        ))
+    }
+
+    /// An operation's start, as the scheduler publishes it.
+    fn a_start() -> api::UiEvent {
+        api::UiEvent::OperationStarted {
+            operation: "0190f3a0-0000-7000-8000-000000000001".to_owned(),
+            repository: None,
+            started_at: "2027-01-15T08:00:00Z".to_owned(),
+        }
+    }
+
+    /// Whether `store`'s outbox comes to hold a report within 5 seconds,
+    /// `events` publishing an operation's start each time it looks when
+    /// `again`.
+    async fn kept_within_5_s(store: &SqliteStore, events: &Arc<dyn EventBus>, again: bool) -> bool {
+        use app::ports::Outbox as _;
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {
+                if again {
+                    events.publish(a_start()).await;
+                }
                 if !store.unacknowledged(None, 1).await.unwrap().is_empty() {
                     break;
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
         })
-        .await;
+        .await
+        .is_ok()
+    }
+
+    /// A paired machine's reporting keeps the start of an operation the
+    /// scheduler began before the reporting task first ran, on the events
+    /// it was subscribed to before the scheduler started (§7.2).
+    #[tokio::test]
+    async fn a_start_published_before_reporting_runs_is_kept_for_the_hub() {
+        let data = tempfile::tempdir().unwrap();
+        platform::agent_id::load_or_create(data.path()).unwrap();
+        pin_in(data.path()).await;
+        let store = Arc::new(
+            SqliteStore::open(&data.path().join("store.db"))
+                .await
+                .unwrap(),
+        );
+        let events: Arc<dyn EventBus> = Arc::new(app::event_bus::BroadcastEventBus::new());
+        let early = events.subscribe().await;
+        let task = reporting_in(data.path(), &store, &events, early, Arc::default());
+        events.publish(a_start()).await;
+        let kept = kept_within_5_s(&store, &events, false).await;
         task.abort();
-        assert!(kept.is_ok(), "the start wasn't kept in the outbox");
+        assert!(kept, "the start wasn't kept in the outbox");
+    }
+
+    /// A machine its own page pairs reports at once, not at its next look
+    /// for a pairing [`PAIRING_POLL`] later: the page's pairing wakes its
+    /// reports (decision 193).
+    #[tokio::test]
+    async fn a_pairing_from_the_page_wakes_the_reports_at_once() {
+        let data = tempfile::tempdir().unwrap();
+        platform::agent_id::load_or_create(data.path()).unwrap();
+        let store = Arc::new(
+            SqliteStore::open(&data.path().join("store.db"))
+                .await
+                .unwrap(),
+        );
+        let events: Arc<dyn EventBus> = Arc::new(app::event_bus::BroadcastEventBus::new());
+        let early = events.subscribe().await;
+        let paired = Arc::new(tokio::sync::Notify::new());
+        let task = reporting_in(data.path(), &store, &events, early, Arc::clone(&paired));
+        // Its first look finds no pairing.
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        pin_in(data.path()).await;
+        paired.notify_one();
+        let kept = kept_within_5_s(&store, &events, true).await;
+        task.abort();
+        assert!(kept, "the reports didn't start once the page paired");
     }
 
     /// A line of the three that carry a time, rendered in English with the

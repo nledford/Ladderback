@@ -46,7 +46,7 @@ A hub whose `hub-key` is gone while machines are paired with it makes no new one
 
 ## Pairing a machine
 
-Pairing takes two steps: a pairing token from the hub, given to `ladderback pair` on the machine; then your approval on the hub, once you have compared the machine's key. Each token pairs one machine, once.
+Pairing takes two steps: a pairing token from the hub, given to the machine, at its terminal with `ladderback pair` or in its own web UI; then your approval on the hub, once you have compared the machine's key. Each token pairs one machine, once.
 
 ### Making a pairing token
 
@@ -83,9 +83,15 @@ Once the hub has taken the pairing, `pair` says `Paired. The hub holds this mach
 - **The address.** An address after `pair`, as in `ladderback pair https://192.0.2.10:9898`, replaces the token's when the machine reaches the hub another way. `pair` refuses a plain `http://` address on another computer, which would show the token to the network.
 - **In a script.** `pair` reads the token as standard input too; `--yes` then answers its question, once you have compared the fingerprint.
 
+### Pairing from the machine's web UI
+
+A machine that isn't the hub can pair from its own web UI instead: open **Settings**, then **Pair with a hub**. Paste the token in **Pairing token** and press **Read the token**. The review **Pair with this hub?** shows the hub's address, the hub key's fingerprint and the certificate the machine will trust, before anything is sent to the hub; it starts on **Cancel**. Compare the fingerprint with the one on the hub's screen, and press **Pair** only when they match. With sign-in on, the review asks for the admin password first. With sign-in off, pressing **Pair** confirms the fingerprint the review showed, and only works when you opened the web UI on the machine itself, at a loopback address such as `http://127.0.0.1:9898`.
+
+Once the hub has taken the pairing, the tab says **Waiting for approval** and shows this machine's key fingerprint, which you compare on the hub. A failure is said in the same words as `ladderback pair` says it. A machine paired with another hub refuses the token and names both hubs' key fingerprints and `ladderback unpair` ([Leaving a hub](#leaving-a-hub)). The hub's own web UI has no **Pair with a hub** tab.
+
 ### Approving it on the hub
 
-The hub's **Machines** tab lists the machine under **Waiting for approval**, with its hostname, its machine ID (the **Machine ID** column), its key fingerprint and how long it has waited. A name that looks like another machine's, as `lаptop` with a Cyrillic `а` looks like `laptop`, is noted on its row. Press **Approve** on the machine's row: the review shows its key fingerprint in full. Compare it with the one `ladderback pair` printed on that machine, confirm as for a token, and approve it.
+The hub's **Machines** tab lists the machine under **Waiting for approval**, with its hostname, its machine ID (the **Machine ID** column), its key fingerprint and how long it has waited. A name that looks like another machine's, as `lаptop` with a Cyrillic `а` looks like `laptop`, is noted on its row. Press **Approve** on the machine's row: the review shows its key fingerprint in full. Compare it with the one `ladderback pair`, or the machine's **Pair with a hub** tab, showed on that machine, confirm as for a token, and approve it.
 
 If the dialog **Copy the pairing token** is still open when a machine pairs with its token and waits for approval, the machine takes the token's place there: its hostname, machine ID and key fingerprint in full, with **Approve** and **Reject** named for it. An approved machine that pairs again isn't shown there, since it doesn't wait. **Approve** asks you to confirm in the same place; **Escape** or **Cancel** goes back. **Reject** asks once more, starting on **Keep waiting**. If another page approves, rejects or removes the machine meanwhile, the dialog says it no longer waits, and its buttons no longer act. A machine that paired with another token isn't shown in the dialog; approve it on the tab.
 

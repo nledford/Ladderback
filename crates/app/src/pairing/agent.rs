@@ -256,14 +256,7 @@ impl AgentPairing {
         hostname: Hostname,
         zone: Option<MachineZone>,
     ) -> Result<(Connect, AgentHandshake), AgentPairingError> {
-        if let Some(pin) = self.identity.pin().await?
-            && pin.hub_key != *token.hub_key()
-        {
-            return Err(AgentPairingError::PinnedToAnotherHub {
-                pinned: pin.hub_key,
-                token: *token.hub_key(),
-            });
-        }
+        self.pins_no_other(&token).await?;
         let handshake = AgentHandshake {
             kind: BindingKind::of_token(token.tls()),
             token,
@@ -274,6 +267,21 @@ impl AgentPairing {
         };
         let connect = handshake.connect();
         Ok((connect, handshake))
+    }
+
+    /// Whether this machine may pair with `token`'s hub: it pins none, or
+    /// that one. It pairs with no other until it leaves its own with
+    /// `ladderback unpair` (decision 169).
+    pub async fn pins_no_other(&self, token: &PairingToken) -> Result<(), AgentPairingError> {
+        match self.identity.pin().await? {
+            Some(pin) if pin.hub_key != *token.hub_key() => {
+                Err(AgentPairingError::PinnedToAnotherHub {
+                    pinned: pin.hub_key,
+                    token: *token.hub_key(),
+                })
+            }
+            _ => Ok(()),
+        }
     }
 
     /// The agent's `Pair`, once the hub's `Challenge` proves it holds the

@@ -928,3 +928,80 @@ ui-dry-run-home-narrower = A narrower folder is safer, such as the one a draft p
 
 # The dialog's button that adds the home folder. Cancel comes first.
 ui-dry-run-home-confirm = Add the home folder
+
+## Settings' "Pair with a hub" section, on a machine that isn't a hub
+## (decision 193): a pasted pairing token is read, its hub shown in a
+## review, and this machine paired once the person confirms.
+
+# The section's heading and its tab.
+ui-pair-with-hub-heading = Pair with a { -hub }
+
+# What the section says above its field.
+ui-pair-with-hub-intro = To pair this { -machine } with a { -hub }, make a pairing token on the { -hub }'s Settings, in its Machines tab, and paste it here. Nothing is sent to the { -hub } until you have checked its address and key fingerprint and confirmed.
+
+# Said in place of the field and its button on a page the browser doesn't
+# treat as a secure context: one that came over plain http to an address
+# other than this machine's own.
+ui-pair-with-hub-insecure = This page can't take a pairing token: it didn't come over { "https://" } or from this { -machine }'s own address, so the browser doesn't treat it as secure. Open { -brand-name } at an { "https://" } address, or at { "localhost" } on this { -machine }, to pair it.
+
+# The label of the field the token is pasted in.
+ui-pair-with-hub-token-label = Pairing token
+
+# The hint under that field.
+ui-pair-with-hub-token-hint = Paste the whole token, as the { -hub } showed it. It works once, for a few minutes.
+
+# Said under the field when Read the token is pressed with it empty.
+ui-pair-with-hub-token-missing = Paste a pairing token first.
+
+# The button that reads the pasted token and shows its hub.
+ui-pair-with-hub-read = Read the token
+
+# The title of the review that shows the token's hub.
+ui-pair-with-hub-review-title = Pair with this { -hub }?
+
+# What the review says above the hub's details.
+ui-pair-with-hub-review-body = Check that the address and the key fingerprint below are the ones the { -hub }'s page showed beside the token. Nothing has been sent to the { -hub } yet.
+
+# What the review lists as the certificate of a plain http address.
+ui-pair-with-hub-certificate-none = None: the address starts with { "http://" }, so the connection isn't encrypted. The { -hub } key still proves that what answers there is the { -hub }.
+
+# The review's button that pairs.
+ui-pair-with-hub-confirm = Pair
+
+# Said while the pairing is on its way.
+ui-pair-with-hub-pairing = Pairing…
+
+# Said in the admin password's field when the password was wrong.
+ui-pair-with-hub-step-up-failed = That isn't the admin password, so nothing was paired. Try again.
+
+# Said in the review when the daemon refused the hub key fingerprint the
+# review confirmed with, with sign-in off.
+ui-pair-with-hub-confirmation-failed = The { -hub } key fingerprint confirmed isn't the one of the token's { -hub }, so nothing was paired. Read the token again.
+
+# Said once this machine paired and the hub holds it waiting.
+ui-pair-with-hub-waiting = Waiting for approval. This { -machine } is paired, and the { -hub } holds it until someone approves it on the { -hub }'s Settings, in its Machines tab. Check there that this { -machine }'s key fingerprint is the one below.
+
+# Said once the hub this machine paired with has approved it.
+ui-pair-with-hub-approved = Paired and approved. The { -hub } has approved this { -machine }, so it reports to the { -hub }.
+
+# Said while the hub holds this machine waiting under another hostname
+# than its own: the one the machine first paired under, which the hub keeps.
+ui-pair-with-hub-waiting-held = Waiting for approval. This { -machine } is paired, and the { -hub } holds it under the hostname { $held }, the one it first paired under, until someone approves it on the { -hub }'s Settings, in its Machines tab. Check there that this { -machine }'s key fingerprint is the one below.
+
+# Said once the hub approved this machine, which it holds under another
+# hostname than its own: the one the machine first paired under.
+ui-pair-with-hub-approved-held = Paired and approved. The { -hub } has approved this { -machine }, which it holds under the hostname { $held }, the one it first paired under, so it reports to the { -hub }.
+
+# Said of a machine that holds its hub's pin, whose hub hasn't said
+# anything of it since the daemon started.
+ui-pair-with-hub-unheard = Paired. Whether the { -hub } has approved this { -machine } is said here once the { -machine } next reaches the { -hub }.
+
+# The name of this machine's key fingerprint, as the section lists it.
+ui-pair-with-hub-machine-fingerprint = This { -machine }'s key fingerprint
+
+# Said when the daemon gave no answer the page reads.
+ui-pair-with-hub-unanswered = { -brand-name } didn't answer, so nothing was paired. Check that its daemon is running, then try again.
+
+# Said when the daemon gave no answer to Pair: it may have paired all the
+# same, which the section says once the daemon answers.
+ui-pair-with-hub-pair-unanswered = { -brand-name } didn't answer, so whether this { -machine } paired isn't known. What it holds is said here once its daemon answers. Check that the daemon is running.

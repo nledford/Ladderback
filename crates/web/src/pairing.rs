@@ -446,6 +446,7 @@ fn said_once_closed(answer: Option<&Posted>) -> Option<MessageId> {
 }
 
 // The unused tokens' list, paused or not, and when it is read again.
+pub(crate) mod from_page;
 pub(crate) mod unused;
 
 #[cfg(test)]

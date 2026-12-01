@@ -1,0 +1,438 @@
+use std::net::{IpAddr, Ipv4Addr};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use api::{ErrorCode, PairedHubDto, TokenCertificateDto};
+use domain::access::step_up::StepUpConfirmation;
+use domain::fleet::{AgentStatus, Fingerprint, HubAddress, PairingToken, TokenTls};
+use domain::{AgentId, Timestamp, Uuid};
+
+use super::*;
+use crate::fakes::{
+    FakeClock, FakeSigning, InMemoryAdminPassword, InMemoryAgentRegistry, InMemoryApiTokenStore,
+    InMemoryIdentity, InMemoryLeaseCache, InMemorySessionStore, LoopbackHubConnector, SeededRandom,
+};
+use crate::pairing::{AgentPairing, HubPairing, Refusal};
+use crate::ports::{AgentRegistry, HubConnector, HubLink, Identity, LinkError};
+
+const PASSWORD: &str = "demo-admin-pass";
+
+/// A hub in this process, a machine's key files, the connector between
+/// them, and the machine's page's pairing.
+struct World {
+    hub: Arc<HubPairing>,
+    registry: Arc<InMemoryAgentRegistry>,
+    identity: Arc<InMemoryIdentity>,
+    connector: Arc<LoopbackHubConnector>,
+    /// How many times the page told the reports it paired.
+    paired: Arc<AtomicUsize>,
+}
+
+fn clock() -> Arc<FakeClock> {
+    Arc::new(FakeClock::new(
+        Timestamp::from_second(1_800_000_000).unwrap(),
+    ))
+}
+
+fn hub_pairing(seed: u64) -> (Arc<HubPairing>, Arc<InMemoryAgentRegistry>) {
+    let registry = Arc::new(InMemoryAgentRegistry::new());
+    let hub = HubPairing::new(
+        registry.clone(),
+        Arc::new(InMemoryIdentity::default()),
+        Arc::new(FakeSigning),
+        Arc::new(SeededRandom::new(seed)),
+        clock(),
+        "0.0.0-test".to_owned(),
+    );
+    (Arc::new(hub), registry)
+}
+
+fn world() -> World {
+    let (hub, registry) = hub_pairing(1);
+    World {
+        connector: Arc::new(LoopbackHubConnector::to(hub.clone())),
+        hub,
+        registry,
+        identity: Arc::new(InMemoryIdentity::default()),
+        paired: Arc::default(),
+    }
+}
+
+fn agent_id() -> AgentId {
+    AgentId::from_uuid(Uuid::from_u128(1))
+}
+
+/// The machine named "laptop", with a machine ID.
+fn laptop() -> PairingAs {
+    named("laptop", Ok(agent_id()))
+}
+
+fn named(hostname: &'static str, agent_id: Result<AgentId, String>) -> PairingAs {
+    PairingAs {
+        agent_id: Box::new(move || agent_id.clone()),
+        hostname: Box::new(move || hostname.to_owned()),
+        zone: None,
+    }
+}
+
+impl World {
+    /// The machine's page's pairing, as `machine`, with sign-in off.
+    fn page_as(&self, machine: PairingAs) -> PairFromPage {
+        let agent = AgentPairing::new(
+            self.identity.clone(),
+            Arc::new(FakeSigning),
+            Arc::new(SeededRandom::new(9_000)),
+            Arc::new(InMemoryLeaseCache::default()),
+            clock(),
+        );
+        let paired = self.paired.clone();
+        PairFromPage::new(
+            PairWithHub::new(agent, self.connector.clone()),
+            machine,
+            Arc::new(move || {
+                paired.fetch_add(1, Ordering::SeqCst);
+            }),
+        )
+    }
+
+    fn page(&self) -> PairFromPage {
+        self.page_as(laptop())
+    }
+
+    /// The same, with sign-in on.
+    fn signed_in_page(&self) -> PairFromPage {
+        self.page().with_access(Arc::new(Access::new(
+            Arc::new(InMemoryAdminPassword::with(PASSWORD)),
+            Arc::new(SeededRandom::new(7)),
+            clock(),
+            Arc::new(InMemoryApiTokenStore::new()),
+            Arc::new(InMemorySessionStore::new()),
+        )))
+    }
+
+    /// A CA-checked token for this world's hub at `address`.
+    async fn token_at(&self, address: &str) -> PairingToken {
+        token_of(&self.hub, address).await
+    }
+
+    async fn token(&self) -> PairingToken {
+        self.token_at("https://hub.example:9443").await
+    }
+
+    fn sent_nothing(&self) -> bool {
+        self.connector.routes().is_empty()
+    }
+}
+
+async fn token_of(hub: &HubPairing, address: &str) -> PairingToken {
+    let keys = hub.keys().await.unwrap();
+    hub.make_token(
+        &keys,
+        HubAddress::parse(address).unwrap(),
+        TokenTls::Ca,
+        None,
+    )
+    .await
+    .unwrap()
+}
+
+fn fingerprint_of(token: &PairingToken) -> String {
+    Fingerprint::of_key(token.hub_key()).to_string()
+}
+
+/// An ask from the machine's own computer, confirmed by `confirmation`.
+fn on_loopback(token: PairingToken, confirmation: &str) -> PageAsk {
+    PageAsk {
+        token,
+        peer: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        beyond_loopback: false,
+        confirmation: StepUpConfirmation::parse(confirmation.to_owned()).ok(),
+    }
+}
+
+/// The page shows the hub a token names, as the machine would pin it,
+/// before anything is sent: the token is read, not used.
+#[tokio::test]
+async fn a_token_read_shows_its_hub_and_sends_nothing() {
+    let world = world();
+    let token = world.token().await;
+    let shown = world.page().read(&token).await;
+    assert_eq!(
+        shown,
+        Ok(PairedHubDto {
+            address: "https://hub.example:9443".to_owned(),
+            fingerprint: fingerprint_of(&token),
+            certificate: Some(TokenCertificateDto::Ca),
+        })
+    );
+    assert!(world.sent_nothing());
+    assert_eq!(world.identity.pin().await.unwrap(), None);
+}
+
+/// A plain address off this computer would show the token to the network:
+/// the read says so, as `pair` does, and nothing is sent.
+#[tokio::test]
+async fn a_token_at_a_plain_address_off_this_computer_is_refused_when_read() {
+    let world = world();
+    let token = world.token_at("http://192.0.2.7:9898").await;
+    assert_eq!(
+        world.page().read(&token).await,
+        Err(Unpaired::Refused(Refusal {
+            code: ErrorCode::PlainAddress,
+            args: Vec::new(),
+            detail: None,
+        }))
+    );
+    assert!(world.sent_nothing());
+}
+
+/// A machine paired with one hub reads another's token as `pair` refuses
+/// it, naming both keys, before the person confirms anything.
+#[tokio::test]
+async fn a_token_for_another_hub_is_refused_when_read() {
+    let world = world();
+    let page = world.page();
+    page.pair(on_loopback(
+        world.token().await,
+        &fingerprint_of(&world.token().await),
+    ))
+    .await
+    .unwrap();
+    let (other, _) = hub_pairing(2);
+    let token = token_of(&other, "https://other.example:9443").await;
+    let routes = world.connector.routes().len();
+    let shown = page.read(&token).await;
+    let Err(Unpaired::Refused(refusal)) = shown else {
+        panic!("{shown:?}");
+    };
+    assert_eq!(refusal.code, ErrorCode::PinnedToAnotherHub);
+    assert_eq!(world.connector.routes().len(), routes);
+}
+
+/// With sign-in off, on loopback, the token's hub key's fingerprint
+/// confirms the pairing: the machine pins the hub, the hub holds it
+/// waiting, and the machine's reports are told, to ask after it.
+#[tokio::test]
+async fn with_sign_in_off_the_hub_keys_fingerprint_confirms_a_pairing() {
+    let world = world();
+    let token = world.token().await;
+    let fingerprint = fingerprint_of(&token);
+    let paired = world
+        .page()
+        .pair(on_loopback(token, &fingerprint))
+        .await
+        .unwrap();
+    assert!(!paired.approved);
+    assert_eq!(world.identity.pin().await.unwrap(), Some(paired.pin));
+    let agents = world.registry.agents().await.unwrap();
+    assert_eq!(agents.len(), 1);
+    assert_eq!(agents[0].hostname.as_str(), "laptop");
+    assert!(matches!(agents[0].status, AgentStatus::Pending { .. }));
+    assert_eq!(world.paired.load(Ordering::SeqCst), 1);
+}
+
+/// A confirmation that isn't the token's hub key's fingerprint, or none,
+/// pairs nothing and sends nothing.
+#[tokio::test]
+async fn a_wrong_confirmation_pairs_nothing() {
+    let world = world();
+    for typed in ["AAAA-BBBB-CCCC-DDDD-EEEE", ""] {
+        let token = world.token().await;
+        assert_eq!(
+            world.page().pair(on_loopback(token, typed)).await,
+            Err(PageRefused::StepUpFailed),
+            "{typed:?}"
+        );
+    }
+    assert!(world.sent_nothing());
+    assert_eq!(world.identity.pin().await.unwrap(), None);
+    assert_eq!(world.paired.load(Ordering::SeqCst), 0);
+}
+
+/// From beyond loopback with sign-in off, no confirmation helps: the
+/// fingerprint is no password (decision 120).
+#[tokio::test]
+async fn beyond_loopback_with_sign_in_off_nothing_pairs() {
+    let world = world();
+    let token = world.token().await;
+    let fingerprint = fingerprint_of(&token);
+    let ask = PageAsk {
+        beyond_loopback: true,
+        ..on_loopback(token, &fingerprint)
+    };
+    assert_eq!(world.page().pair(ask).await, Err(PageRefused::NeedsSignIn));
+    assert!(world.sent_nothing());
+}
+
+/// With sign-in on, the admin password confirms a pairing, from beyond
+/// loopback too; the hub key's fingerprint doesn't.
+#[tokio::test]
+async fn with_sign_in_on_the_admin_password_confirms_a_pairing() {
+    let world = world();
+    let page = world.signed_in_page();
+    let token = world.token().await;
+    let fingerprint = fingerprint_of(&token);
+    assert_eq!(
+        page.pair(on_loopback(token, &fingerprint)).await,
+        Err(PageRefused::StepUpFailed)
+    );
+    assert!(world.sent_nothing());
+    // From another address: the wrong one above made its own wait.
+    let ask = PageAsk {
+        beyond_loopback: true,
+        peer: IpAddr::V4(Ipv4Addr::new(192, 0, 2, 7)),
+        ..on_loopback(world.token().await, PASSWORD)
+    };
+    page.pair(ask).await.unwrap();
+    assert_eq!(world.registry.agents().await.unwrap().len(), 1);
+}
+
+/// A machine ID that can't be read, or a computer name no hub takes, is
+/// said before anything is sent.
+#[tokio::test]
+async fn a_machine_that_cant_name_itself_sends_nothing() {
+    let world = world();
+    let token = world.token().await;
+    let fingerprint = fingerprint_of(&token);
+    let refused = world
+        .page_as(named("laptop", Err("the disk is full".to_owned())))
+        .pair(on_loopback(token.clone(), &fingerprint))
+        .await;
+    assert_eq!(
+        refused,
+        Err(PageRefused::NoMachineId("the disk is full".to_owned()))
+    );
+    let refused = world
+        .page_as(named("", Ok(agent_id())))
+        .pair(on_loopback(token, &fingerprint))
+        .await;
+    assert_eq!(
+        refused,
+        Err(PageRefused::NotAHostname(NotAHostname(String::new())))
+    );
+    assert!(world.sent_nothing());
+}
+
+/// Two hubs' connectors, the second reached at `other.example` and the
+/// first at every other host.
+struct TwoHubs {
+    first: Arc<LoopbackHubConnector>,
+    second: Arc<LoopbackHubConnector>,
+}
+
+#[async_trait::async_trait]
+impl HubConnector for TwoHubs {
+    async fn connect(
+        &self,
+        route: &domain::fleet::HubRoute,
+    ) -> Result<Box<dyn HubLink>, LinkError> {
+        if route.host == "other.example" {
+            self.second.connect(route).await
+        } else {
+            self.first.connect(route).await
+        }
+    }
+}
+
+/// Two pairings asked at once, each with another hub's token, pair the
+/// machine with one hub only: the second waits for the first, then finds
+/// the hub this machine pins now and sends the other hub nothing, so no
+/// hub holds a machine that pins another.
+#[tokio::test]
+async fn two_pairings_at_once_pin_one_hub_and_send_the_other_nothing() {
+    let world = world();
+    let (other, other_registry) = hub_pairing(2);
+    let other_connector = Arc::new(LoopbackHubConnector::to(other.clone()));
+    let agent = AgentPairing::new(
+        world.identity.clone(),
+        Arc::new(FakeSigning),
+        Arc::new(SeededRandom::new(9_000)),
+        Arc::new(InMemoryLeaseCache::default()),
+        clock(),
+    );
+    let page = PairFromPage::new(
+        PairWithHub::new(
+            agent,
+            Arc::new(TwoHubs {
+                first: world.connector.clone(),
+                second: other_connector.clone(),
+            }),
+        ),
+        laptop(),
+        Arc::new(|| {}),
+    );
+    let first = world.token().await;
+    let first_key = *first.hub_key();
+    let first_fingerprint = fingerprint_of(&first);
+    let second = token_of(&other, "https://other.example:9443").await;
+    let second_fingerprint = fingerprint_of(&second);
+    // The first waits on its hub's answers while the second is asked. A
+    // bound turns answers never let go into a failure, not a hang.
+    world.connector.hold_answers();
+    let (one, two, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(
+            page.pair(on_loopback(first, &first_fingerprint)),
+            page.pair(on_loopback(second, &second_fingerprint)),
+            async {
+                for _ in 0..100 {
+                    tokio::task::yield_now().await;
+                }
+                world.connector.let_answers_go();
+            },
+        )
+    })
+    .await
+    .expect("both pairings end once the held answers are let go");
+    assert!(one.is_ok(), "{one:?}");
+    let Err(PageRefused::Unpaired(Unpaired::Refused(refusal))) = two else {
+        panic!("{two:?}");
+    };
+    assert_eq!(refusal.code, ErrorCode::PinnedToAnotherHub);
+    assert!(other_connector.routes().is_empty());
+    assert!(other_registry.agents().await.unwrap().is_empty());
+    assert_eq!(
+        world.identity.pin().await.unwrap().map(|pin| pin.hub_key),
+        Some(first_key)
+    );
+}
+
+/// An ask's `Debug` names it and shows where it came from, and shows
+/// neither the token nor the confirmation (I4).
+#[tokio::test]
+async fn an_asks_debug_shows_neither_its_token_nor_its_confirmation() {
+    let world = world();
+    let token = world.token().await;
+    let text = token.to_text().expose().to_owned();
+    let shown = format!("{:?}", on_loopback(token, PASSWORD));
+    assert_eq!(
+        shown,
+        "PageAsk { peer: 127.0.0.1, beyond_loopback: false, .. }"
+    );
+    assert!(!shown.contains(&text));
+}
+
+/// A pairing tells what the hub said of the machine, so its page shows it
+/// after a reload; a refused one tells nothing.
+#[tokio::test]
+async fn a_pairing_tells_what_the_hub_said_of_the_machine() {
+    let world = world();
+    let heard = Arc::new(crate::pairing::HeardFromHub::default());
+    let page = world.page().hearing(heard.clone());
+    let token = world.token().await;
+    let hub_key = *token.hub_key();
+    page.pair(on_loopback(token, "AAAA-BBBB-CCCC-DDDD-EEEE"))
+        .await
+        .unwrap_err();
+    assert_eq!(heard.of(&hub_key), None);
+    let token = world.token().await;
+    let fingerprint = fingerprint_of(&token);
+    let paired = page.pair(on_loopback(token, &fingerprint)).await.unwrap();
+    assert_eq!(
+        heard.of(&hub_key),
+        Some(api::MachineHeardDto {
+            approved: false,
+            fingerprint: Fingerprint::of_key(&paired.agent_key).to_string(),
+            held_as: None,
+        })
+    );
+}

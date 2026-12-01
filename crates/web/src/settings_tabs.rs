@@ -26,6 +26,9 @@ pub(crate) enum Section {
     /// The pairing tokens a hub makes for another machine (decision 121),
     /// only on a daemon serving as one.
     Agents,
+    /// Pairing this machine with a hub (decision 193), only on a daemon
+    /// that isn't one.
+    PairWithHub,
     /// The dry-run allowlist: the folders a plan dry run an AI agent asks
     /// for may read (decision 89).
     DryRunAllowlist,
@@ -35,7 +38,7 @@ pub(crate) enum Section {
 
 impl Section {
     /// Every section, in the order of the tabs.
-    pub(crate) const ALL: [Self; 9] = [
+    pub(crate) const ALL: [Self; 10] = [
         Self::Language,
         Self::PageWidth,
         Self::AdminPassword,
@@ -43,6 +46,7 @@ impl Section {
         Self::ApiTokens,
         Self::AiAgents,
         Self::Agents,
+        Self::PairWithHub,
         Self::DryRunAllowlist,
         Self::Restart,
     ];
@@ -61,6 +65,7 @@ impl Section {
             Self::ApiTokens => "api-tokens",
             Self::AiAgents => "ai-agents",
             Self::Agents => "machines",
+            Self::PairWithHub => "pair-with-a-hub",
             Self::DryRunAllowlist => "dry-run-allowlist",
             Self::Restart => "restart",
         }
@@ -76,6 +81,7 @@ impl Section {
             Self::ApiTokens => msg::UI_API_TOKENS_HEADING,
             Self::AiAgents => msg::UI_AI_AGENTS_TAB,
             Self::Agents => msg::UI_AGENTS_HEADING,
+            Self::PairWithHub => msg::UI_PAIR_WITH_HUB_HEADING,
             Self::DryRunAllowlist => msg::UI_DRY_RUN_ALLOWLIST_HEADING,
             Self::Restart => msg::UI_RESTART_HEADING,
         }
@@ -109,6 +115,8 @@ impl Section {
             // Shown only with sign-in off or in a session, always with its
             // form.
             Self::Agents => Holds::Controls,
+            // Its token field, in any standing.
+            Self::PairWithHub => Holds::Controls,
             Self::SigningIn | Self::ApiTokens if signed_in => Holds::Controls,
             Self::SigningIn
             | Self::ApiTokens
@@ -156,6 +164,7 @@ mod tests {
             ("#api-tokens", "API tokens"),
             ("#ai-agents", "AI agents"),
             ("#machines", "Machines"),
+            ("#pair-with-a-hub", "Pair with a hub"),
             ("#dry-run-allowlist", "Dry-run allowlist"),
             ("#restart", "Restart Ladderback"),
         ] {
@@ -176,6 +185,7 @@ mod tests {
                 "api-tokens",
                 "ai-agents",
                 "machines",
+                "pair-with-a-hub",
                 "dry-run-allowlist",
                 "restart"
             ]
@@ -258,6 +268,7 @@ mod tests {
                 Holds::Controls,
                 Holds::Controls,
                 Holds::Controls,
+                Holds::Controls,
                 Holds::Text,
                 Holds::Text
             ]
@@ -278,6 +289,7 @@ mod tests {
                 Holds::Controls,
                 Holds::Text,
                 Holds::Text,
+                Holds::Controls,
                 Holds::Controls,
                 Holds::Controls,
                 Holds::Text,

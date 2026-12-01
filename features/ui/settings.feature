@@ -26,6 +26,7 @@ Feature: Settings shows its sections as tabs
       | Signing in         |
       | API tokens         |
       | AI agents          |
+      | Pair with a hub    |
       | Dry-run allowlist  |
       | Restart Ladderback |
     And the tab "Language" is selected and the one Tab stop of its list

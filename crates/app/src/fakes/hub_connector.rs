@@ -64,6 +64,12 @@ struct Tap {
     /// Whether the links the machine lets go of stay open on the hub's
     /// side, as a machine that went to sleep or hung leaves them.
     quiet: AtomicBool,
+    /// Whether the hub's answers are held, as on a slow network: a link
+    /// that reads one waits until they are let go.
+    holding: AtomicBool,
+    /// The reads waiting for the held answers, each woken once they are let
+    /// go.
+    held_reads: Mutex<Vec<Waker>>,
 }
 
 impl Tap {
@@ -91,6 +97,25 @@ impl Tap {
                     .any(|waker| waker.will_wake(context.waker()))
                 {
                     listening.push(context.waker().clone());
+                }
+                Poll::Pending
+            } else {
+                Poll::Ready(())
+            }
+        })
+    }
+
+    /// Ready once the hub's answers aren't held. It looks with the waiting
+    /// reads locked, so a release after it looked wakes it.
+    fn answers_let_go(&self) -> impl Future<Output = ()> + '_ {
+        futures::future::poll_fn(|context| {
+            let mut waiting = self
+                .held_reads
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if self.holding.load(Ordering::SeqCst) {
+                if !waiting.iter().any(|waker| waker.will_wake(context.waker())) {
+                    waiting.push(context.waker().clone());
                 }
                 Poll::Pending
             } else {
@@ -264,6 +289,29 @@ impl LoopbackHubConnector {
     /// times out ([`Self::close_silent`]).
     pub fn go_quiet(&self) {
         self.tap.quiet.store(true, Ordering::SeqCst);
+    }
+
+    /// The hub's answers are held from now on: a link that reads one waits,
+    /// whatever it sent, until [`Self::let_answers_go`].
+    pub fn hold_answers(&self) {
+        self.tap.holding.store(true, Ordering::SeqCst);
+    }
+
+    /// The hub's held answers reach the links waiting for them, and no
+    /// answer is held after.
+    pub fn let_answers_go(&self) {
+        let waiting = {
+            let mut waiting = self
+                .tap
+                .held_reads
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            self.tap.holding.store(false, Ordering::SeqCst);
+            std::mem::take(&mut *waiting)
+        };
+        for waker in waiting {
+            waker.wake();
+        }
     }
 
     /// The hub dropping every open link, as a network that went away or a
@@ -531,6 +579,7 @@ impl HubLink for LoopLink {
     }
 
     async fn receive(&mut self) -> Result<HubFrame, LinkError> {
+        self.tap.answers_let_go().await;
         if self.inbox.is_empty() {
             self.deliver_commands().await;
         }
@@ -739,5 +788,37 @@ mod tests {
             queue: None,
         };
         assert_eq!(link.receive().await, Err(LinkError::Unreadable));
+    }
+
+    /// Counts the times it was woken.
+    #[derive(Default)]
+    struct Woken(AtomicUsize);
+
+    impl std::task::Wake for Woken {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// A read waits while the hub's answers are held, whatever already
+    /// came, and is woken to take its answer once they are let go.
+    #[tokio::test]
+    async fn a_read_waits_while_answers_are_held_and_is_woken_once_let_go() {
+        let connector = LoopbackHubConnector::to(hub(Arc::new(FakeClock::new(start()))));
+        let mut link = connector.connect(&route()).await.unwrap();
+        assert_eq!(link.send(&connect()).await, Ok(()));
+        connector.hold_answers();
+        let woken = Arc::new(Woken::default());
+        let waker = Waker::from(woken.clone());
+        let mut context = std::task::Context::from_waker(&waker);
+        let mut read = std::pin::pin!(link.receive());
+        assert!(read.as_mut().poll(&mut context).is_pending());
+        assert_eq!(woken.0.load(Ordering::SeqCst), 0);
+        connector.let_answers_go();
+        assert_eq!(woken.0.load(Ordering::SeqCst), 1, "the held read is woken");
+        assert!(matches!(
+            read.as_mut().poll(&mut context),
+            Poll::Ready(Ok(_))
+        ));
     }
 }

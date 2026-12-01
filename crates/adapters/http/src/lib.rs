@@ -20,6 +20,7 @@ mod handed;
 mod hub_pages;
 mod listener;
 mod machine;
+mod machine_pairing;
 mod maintenance;
 mod plans;
 mod precompressed;
@@ -761,9 +762,9 @@ pub fn router(assets: Arc<dyn AssetSource>, checks: RequestChecks, state: AppSta
                 .delete(restart::cancel),
         );
     // The hub's own routes under `/api/v1/hub` are the page's, behind every
-    // check the others are, and so is this machine's own pairing state.
-    let routes =
-        hub_pages::routes(routes).route(api::PAIRING_PATH, axum::routing::get(read_pairing));
+    // check the others are, and so are this machine's own pairing state and
+    // its pairing from the page.
+    let routes = machine_pairing::routes(hub_pages::routes(routes));
     let app = routes
         .with_state(state)
         .fallback(move |method: Method, uri: Uri, headers: HeaderMap| {
@@ -1053,7 +1054,7 @@ async fn recent_log(State(state): State<AppState>) -> Response {
 /// Whether this machine is paired with a hub, and with which, as its pin
 /// says (components §4.6). A pin that can't be read is `unknown`, told in
 /// the daemon's log; the error names the key file, never its text (I4).
-async fn read_pairing(State(state): State<AppState>) -> Response {
+pub(crate) async fn read_pairing(State(state): State<AppState>) -> Response {
     match state.pairing.read().await {
         Ok(answer) => (StatusCode::OK, axum::Json(answer)).into_response(),
         Err(error) => {

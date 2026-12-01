@@ -143,7 +143,7 @@ Not part of the contract: UI layout and wording, log text, the CLI's sentences (
 - **Error codes:** the hub's and pairing's codes in `--json` and the API, `pinned-to-another-hub` among them (decision 169).
 - **Webhook events:** `machine.offline` and `machine.online`, with the `machine` key and `{machine}` in a rule's text (§11, decision 168).
 - **`config.toml`:** `hub` in the `[serve]` table (§16, decision 167).
-- **Routes:** `GET /api/v1/pairing`; `/api/v1/hub`, `/api/v1/hub/pairing-tokens` and `/api/v1/hub/pairing-tokens/{id}`, `/api/v1/hub/machines`, `/api/v1/hub/machines/{id}/approval`, `/removal` and `/rejection`, the dashboard's and the recovery routes under `/api/v1/hub` (§4.2); the MCP tool `pairing_state` and the resource `ladderback://pairing` (§4.6).
+- **Routes:** `GET` and `POST /api/v1/pairing`, `POST /api/v1/pairing/token`, `GET /api/v1/pairing/machine`; `/api/v1/hub`, `/api/v1/hub/pairing-tokens` and `/api/v1/hub/pairing-tokens/{id}`, `/api/v1/hub/machines`, `/api/v1/hub/machines/{id}/approval`, `/removal` and `/rejection`, the dashboard's and the recovery routes under `/api/v1/hub` (§4.2); the MCP tool `pairing_state` and the resource `ladderback://pairing` (§4.6).
 - **Protocol 1** at `/sync/v1` (§7.2): its handshake and messages, under decision 88 from that release.
 
 **Bump rules.** A release takes the highest bump among its changes, judged by the table, not by commit labels:

@@ -187,6 +187,8 @@ code_messages!(ERRORS, error_message, ErrorCode {
     GenerationLower => msg::ERROR_GENERATION_LOWER,
     ProtocolOutOfDate => msg::ERROR_PROTOCOL_OUT_OF_DATE,
     PairingNeedsSignIn => msg::ERROR_PAIRING_NEEDS_SIGN_IN,
+    HostnameUnusable => msg::ERROR_HOSTNAME_UNUSABLE,
+    KeyFileExposed => msg::ERROR_KEY_FILE_EXPOSED,
     HubAddressInvalid => msg::ERROR_HUB_ADDRESS_INVALID,
     PairingTokenLife => msg::ERROR_PAIRING_TOKEN_LIFE,
     PairingTokenLimit => msg::ERROR_PAIRING_TOKEN_LIMIT,

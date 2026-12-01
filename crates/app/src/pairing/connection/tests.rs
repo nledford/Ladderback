@@ -5126,3 +5126,54 @@ async fn a_machine_whose_scheduler_passes_beats_on_through_a_listing() {
     );
     assert_eq!(held.engine.listings(&photos()), 0, "the listing went on");
 }
+
+/// Each connection the reports make tells the machine's page what the hub
+/// said of it: waiting, then approved once a person approved it (#1665).
+#[tokio::test]
+async fn each_connection_tells_the_page_what_the_hub_said_of_the_machine() {
+    use crate::pairing::HeardFromHub;
+    use crate::sync::SyncWithHub;
+    use domain::fleet::OutboxEpoch;
+
+    let hub = hub(1);
+    let identity = paired(&hub, 1).await;
+    let hub_key = identity.pin().await.unwrap().unwrap().hub_key;
+    let heard = Arc::new(HeardFromHub::default());
+    let sync = SyncWithHub::new(
+        connecting(
+            identity.clone(),
+            Arc::new(LoopbackHubConnector::to(hub.pairing.clone())),
+        ),
+        Arc::new(crate::fakes::InMemoryOutbox::new(OutboxEpoch::from_uuid(
+            Uuid::from_u128(0xe1),
+        ))),
+        Arc::new(FakeClock::new(
+            Timestamp::from_second(1_800_000_030).unwrap(),
+        )),
+        agent_id(1),
+        hostname(1),
+        None,
+    )
+    .with_heard(heard.clone());
+    sync.sync_once().await.unwrap();
+    let waiting = hub.registry.agent(agent_id(1)).await.unwrap().unwrap();
+    let fingerprint = Fingerprint::of_key(&waiting.key).to_string();
+    assert_eq!(
+        heard.of(&hub_key),
+        Some(api::MachineHeardDto {
+            approved: false,
+            fingerprint: fingerprint.clone(),
+            held_as: None,
+        })
+    );
+    hub.pairing.approve(&waiting).await.unwrap().unwrap();
+    sync.sync_once().await.unwrap();
+    assert_eq!(
+        heard.of(&hub_key),
+        Some(api::MachineHeardDto {
+            approved: true,
+            fingerprint,
+            held_as: None,
+        })
+    );
+}

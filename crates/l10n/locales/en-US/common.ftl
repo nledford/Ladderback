@@ -716,8 +716,21 @@ error-protocol-out-of-date = The { -hub } is on an older release than this machi
 
 # A pairing token, an approval, a removal, or the revoke or cancel of a
 # pairing token was asked for on the hub's page from another computer while
-# sign-in is off, so there is no password to confirm it with.
-error-pairing-needs-sign-in = Pairing, approving or removing a { -machine }, or revoking a pairing token, from another computer needs sign-in to be on, so the { -hub } did nothing. Set an admin password under Settings, start { -brand-name } again, then sign in and try again.
+# sign-in is off, or a pairing on the machine's own page was, so there is no
+# password to confirm it with.
+error-pairing-needs-sign-in = Pairing, approving or removing a { -machine }, or revoking a pairing token, from another computer needs sign-in to be on, so nothing was done. Set an admin password under Settings, start { -brand-name } again, then sign in and try again.
+
+# This computer's name can't name the machine to a hub: it is empty, too
+# long, or holds a character that shows as nothing. Nothing was sent.
+# $name (text): the computer's name, as the system gives it.
+error-hostname-unusable = This computer's name, { $name }, can't name this { -machine } to a { -hub }: it is empty, too long, or holds a character that shows as nothing. Nothing was sent. Give the computer another name in its system settings, then pair again.
+
+# A key file in the data folder was refused because other users of this
+# machine can read or change it. It was not used and was left as it is.
+# $file (text): the file's name in the data folder, such as machine-key.
+# $mode (text): the file's permissions in octal, such as 0644.
+# `chmod 600` is typed as it is: keep it a string literal.
+error-key-file-exposed = The key file { $file } in the data folder was not used, because other users of this computer can read or change it (permissions { $mode }). If you copied or restored it yourself, run { "chmod 600" } on it and try again. If you didn't, someone else may hold this key.
 
 # The address for a pairing token isn't one a machine can use.
 error-hub-address-invalid = That address isn't one a { -machine } can use. Type it as { "https://" }, then the host name and the port, such as { "https://hub.example:9443" }.

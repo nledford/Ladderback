@@ -20,7 +20,7 @@ const SHOWN_WITHIN: Duration = Duration::from_secs(45);
 #[given("the machine's daemon starts")]
 #[when("the machine's daemon starts")]
 async fn machine_starts(agent: &mut Agent) {
-    let (child, outcome, _log) = start(
+    let (child, outcome, log) = start(
         agent.scratch(),
         Some(&machine_root(agent)),
         &["--listen", "127.0.0.1:0"],
@@ -32,6 +32,7 @@ async fn machine_starts(agent: &mut Agent) {
     };
     agent.pairing_terminal.machine = Some(child);
     agent.pairing_terminal.machine_address = Some(address);
+    agent.pairing_terminal.machine_log = Some(log);
 }
 
 #[when("the machine's daemon stops")]
