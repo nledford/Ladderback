@@ -517,14 +517,6 @@ exclude_re = [
     'crates/app/src/fakes/clock\.rs:145:9: replace FakeClock::wait_for with \(\)$',
     'crates/app/src/fakes/clock\.rs:183:9: replace <impl Clock for FakeClock>::sleep with \(\)$',
     'crates/app/src/fakes/hub_connector\.rs:639:9: replace LoopLink::deliver_commands with \(\)$',
-    # A loopback connector that never lets the hub's held answers go
-    # (`let_answers_go` -> `()`) leaves each read of one waiting forever.
-    # `fakes::hub_connector::tests::a_read_waits_while_answers_are_held_and_is_woken_once_let_go`
-    # fails at once, but `pairing::page::tests::two_pairings_at_once_pin_one_hub_and_send_the_other_nothing`
-    # then waits on its first pairing with no timeout of its own, so the run
-    # ends only at cargo-mutants' limit: caught, only as a timeout (#1932).
-    # Named by line, so a moved line brings the mutant back to judge.
-    'crates/app/src/fakes/hub_connector\.rs:303:9: replace LoopbackHubConnector::let_answers_go with \(\)$',
 ]
 # A mutant that makes a test hang is caught, but slowly; fail fast instead.
 timeout_multiplier = 3.0

@@ -366,18 +366,23 @@ async fn two_pairings_at_once_pin_one_hub_and_send_the_other_nothing() {
     let first_fingerprint = fingerprint_of(&first);
     let second = token_of(&other, "https://other.example:9443").await;
     let second_fingerprint = fingerprint_of(&second);
-    // The first waits on its hub's answers while the second is asked.
+    // The first waits on its hub's answers while the second is asked. A
+    // bound turns answers never let go into a failure, not a hang.
     world.connector.hold_answers();
-    let (one, two, ()) = tokio::join!(
-        page.pair(on_loopback(first, &first_fingerprint)),
-        page.pair(on_loopback(second, &second_fingerprint)),
-        async {
-            for _ in 0..100 {
-                tokio::task::yield_now().await;
-            }
-            world.connector.let_answers_go();
-        },
-    );
+    let (one, two, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(
+            page.pair(on_loopback(first, &first_fingerprint)),
+            page.pair(on_loopback(second, &second_fingerprint)),
+            async {
+                for _ in 0..100 {
+                    tokio::task::yield_now().await;
+                }
+                world.connector.let_answers_go();
+            },
+        )
+    })
+    .await
+    .expect("both pairings end once the held answers are let go");
     assert!(one.is_ok(), "{one:?}");
     let Err(PageRefused::Unpaired(Unpaired::Refused(refusal))) = two else {
         panic!("{two:?}");
