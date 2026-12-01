@@ -20,8 +20,8 @@ use app::fakes::{
 use app::leases::MaintenanceLeases;
 use app::machine::{MachineStanding, Standing};
 use app::maintenance::{
-    DueMaintenance, MaintenanceError, MaintenanceKind, Queued, RunMaintenance, ScheduledStart,
-    ScheduledWaits,
+    DueMaintenance, MaintenanceError, MaintenanceKind, Queued, RunMaintenance, ScheduledEnd,
+    ScheduledStart, ScheduledWaits,
 };
 use app::ports::{
     CheckSummary, Clock as _, ConfigStore as _, Engine, EngineError, EngineEvent, EngineResult,
@@ -107,6 +107,8 @@ pub struct ScheduledWaitWorld {
     /// The scheduled run's kind, once it came due.
     kind: Option<ScheduledMaintenance>,
     run: Option<JoinHandle<Outcome>>,
+    /// A person's cancel of the scheduled run, which its run listens for.
+    cancel: Option<futures::channel::oneshot::Sender<()>>,
     outcome: Option<Outcome>,
     /// Whether the daemon waits to restart, so no run is admitted.
     restarting: Arc<AtomicBool>,
@@ -114,13 +116,14 @@ pub struct ScheduledWaitWorld {
 
 impl Default for ScheduledWaitWorld {
     fn default() -> Self {
+        let store = Arc::new(InMemoryOperationStore::new());
         Self {
             clock: Arc::new(FakeClock::new(due_at())),
             config: Arc::new(InMemoryConfigStore::new()),
             maintenance: Maintenance::Local,
             schedules: MaintenanceSchedules::default(),
-            store: Arc::new(InMemoryOperationStore::new()),
-            skips: Arc::new(InMemoryScheduleStore::new()),
+            store: Arc::clone(&store),
+            skips: Arc::new(InMemoryScheduleStore::with_operations(store)),
             engine: Arc::new(Immediate::default()),
             identity: Arc::new(InMemoryIdentity::default()),
             leases: None,
@@ -134,6 +137,7 @@ impl Default for ScheduledWaitWorld {
             waits: Arc::default(),
             kind: None,
             run: None,
+            cancel: None,
             outcome: None,
         }
     }
@@ -288,6 +292,15 @@ impl ScheduledWaitWorld {
     }
 
     /// Whether the log holds no scheduled run.
+    /// The scheduled run's status in the operation log, if it is there.
+    async fn status(&self) -> Option<OperationStatus> {
+        self.store
+            .get(scheduled_operation())
+            .await
+            .expect("the log answers")
+            .map(|detail| detail.record.status)
+    }
+
     async fn logged_nothing(&self) -> bool {
         self.store
             .get(scheduled_operation())
@@ -312,8 +325,8 @@ fn scheduled_operation() -> OperationId {
     OperationId::from_uuid(Uuid::from_u128(0xaa))
 }
 
-/// Runs `queued`, the run `operation`, to its end, as the daemon does once
-/// a run has its place.
+/// Runs `queued`, a person's run `operation`, to its end, as the daemon
+/// does once a run has its place.
 async fn run_queued(use_case: &RunMaintenance, operation: OperationId, queued: Queued) -> Outcome {
     let finished = match queued {
         Queued::Turn(turn) => match use_case.start_turn(turn).await {
@@ -328,6 +341,23 @@ async fn run_queued(use_case: &RunMaintenance, operation: OperationId, queued: Q
     };
     assert_eq!(finished.operation.id(), operation);
     Outcome::Ran(operation)
+}
+
+/// The outcome of the scheduled run `operation` that had its place, as it `ended`.
+fn ran(operation: OperationId, ended: ScheduledEnd) -> Outcome {
+    match ended {
+        ScheduledEnd::Finished(finished) => {
+            assert_eq!(finished.operation.id(), operation);
+            Outcome::Ran(operation)
+        }
+        ScheduledEnd::Refused(refused) => Outcome::Refused(refused),
+        ScheduledEnd::Skipped {
+            skipped,
+            unrecorded,
+        } => Outcome::Skipped(skipped, unrecorded),
+        ScheduledEnd::Unscheduled => Outcome::Unscheduled,
+        ScheduledEnd::Unrecorded(error) => panic!("the queued run stayed in the log: {error}"),
+    }
 }
 
 /// An engine that reads the repository's ID, lists no snapshots, and ends
@@ -617,6 +647,8 @@ fn comes_due(agent: &mut Agent, kind: String, name: String, days: i64) {
     let use_case = world.use_case();
     let skips = Arc::clone(&world.skips);
     let restarting = Arc::clone(&world.restarting);
+    let (cancel, canceled) = futures::channel::oneshot::channel();
+    world.cancel = Some(cancel);
     world.kind = Some(kind);
     world.run = Some(tokio::spawn(async move {
         let operation = scheduled_operation();
@@ -627,7 +659,13 @@ fn comes_due(agent: &mut Agent, kind: String, name: String, days: i64) {
             .await
         {
             Ok(ScheduledStart::Queued { queued, .. }) => {
-                run_queued(&use_case, operation, *queued).await
+                let canceled = async move {
+                    let _ = canceled.await;
+                };
+                let ended = use_case
+                    .run_scheduled(operation, *queued, &due, skips.as_ref(), canceled)
+                    .await;
+                ran(operation, ended)
             }
             Ok(ScheduledStart::Skipped {
                 skipped,
@@ -671,6 +709,40 @@ async fn waits(agent: &mut Agent, kind: String, name: String) {
         world.logged_nothing().await,
         "the operation log holds the run"
     );
+    assert_eq!(world.skipped(world.kind()).await, Vec::new());
+}
+
+#[then(
+    expr = "the scheduled {word} of the repository {string} waits for its turn, queued in the operation log"
+)]
+async fn waits_queued(agent: &mut Agent, kind: String, name: String) {
+    the_repository(&name);
+    let world = &agent.scheduled_wait;
+    assert_eq!(world.kind(), kind_named(&kind));
+    assert!(
+        world.outcome.is_none() && world.run.as_ref().is_some_and(|run| !run.is_finished()),
+        "the run ended: {:?}",
+        world.outcome
+    );
+    assert_eq!(world.status().await, Some(OperationStatus::Queued));
+    assert_eq!(world.skipped(world.kind()).await, Vec::new());
+}
+
+#[when(expr = "a person cancels the scheduled {word} waiting for its turn")]
+async fn person_cancels(agent: &mut Agent, kind: String) {
+    let world = &mut agent.scheduled_wait;
+    assert_eq!(world.kind(), kind_named(&kind));
+    let cancel = world.cancel.take().expect("the run came due");
+    assert!(cancel.send(()).is_ok(), "the run no longer listens");
+    world.pass(SignedDuration::from_secs(1)).await;
+}
+
+#[then(expr = "the scheduled {word} of the repository {string} ended as canceled, with no skip")]
+async fn ended_canceled(agent: &mut Agent, kind: String, name: String) {
+    the_repository(&name);
+    let world = &agent.scheduled_wait;
+    assert_eq!(world.kind(), kind_named(&kind));
+    assert_eq!(world.status().await, Some(OperationStatus::Canceled));
     assert_eq!(world.skipped(world.kind()).await, Vec::new());
 }
 

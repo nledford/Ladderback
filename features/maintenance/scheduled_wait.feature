@@ -6,9 +6,11 @@ Feature: A scheduled prune waits for backups, and is skipped when its next one c
   the repository goes on. It waits before it takes its place in the
   maintenance queue, so nothing is in the operation log while it waits,
   and it looks again every 30 seconds without opening the repository
-  again. A run that waits for its turn under the maintenance limit isn't in
-  the operation log either, and looks again at its turn: backups to the
-  repository send it back to waiting. After each wait the run reads the
+  again. A run that waits for its turn under the maintenance limit is in
+  the operation log as queued, where a person sees it and may cancel it,
+  and looks again at its turn: backups to the repository that hold it then
+  skip it, its queued row leaving the log for the skipped runs, rather than
+  failing it or running beside them. After each wait the run reads the
   configuration again: it ends, with no skip, once its schedule is gone,
   and runs with what its entry says then. One its next occurrence finds
   still waiting is skipped, and the skip is recorded with why, as is one a
@@ -231,17 +233,17 @@ Feature: A scheduled prune waits for backups, and is skipped when its next one c
     Then the scheduled prune of the repository "nas" ran, recorded with the trigger "schedule"
     And no skipped run of the repository "nas" is recorded
 
-  Scenario: A scheduled prune waiting for its turn isn't in the operation log
+  Scenario: A scheduled prune waiting for its turn is in the operation log as queued
     Given the repository "nas" is maintained here, pruned on its schedule
     And another repository's maintenance run is going, so a run of "nas" waits for its turn
     When the scheduled prune of the repository "nas" comes due, its next one due in 1 day
     And 10 minutes pass on this machine's clock
-    Then the scheduled prune of the repository "nas" waits, with nothing in the operation log
+    Then the scheduled prune of the repository "nas" waits for its turn, queued in the operation log
     When the other repository's maintenance run ends
     And 1 second passes on this machine's clock
     Then the scheduled prune of the repository "nas" ran, recorded with the trigger "schedule"
 
-  Scenario: A scheduled prune whose turn comes while this machine backs up to the repository waits again, then runs
+  Scenario: A scheduled prune whose turn comes while this machine backs up to the repository is skipped, leaving the operation log
     Given the repository "nas" is maintained here, pruned on its schedule
     And another repository's maintenance run is going, so a run of "nas" waits for its turn
     When the scheduled prune of the repository "nas" comes due, its next one due in 1 day
@@ -249,24 +251,19 @@ Feature: A scheduled prune waits for backups, and is skipped when its next one c
     And this machine starts backing up to the repository "nas"
     And the other repository's maintenance run ends
     And 1 second passes on this machine's clock
-    Then the scheduled prune of the repository "nas" waits, with nothing in the operation log
-    When this machine's backup to the repository "nas" ends
-    And 30 seconds pass on this machine's clock
-    Then the scheduled prune of the repository "nas" ran, recorded with the trigger "schedule"
+    Then the scheduled prune of the repository "nas" was skipped
+    And its skip is recorded, due when it came due, skipped 10 minutes later, because "held-by-backups"
+    And the operation log holds no run of the repository "nas"
 
-  Scenario: A scheduled prune sent back to waiting at its turn is skipped when its next one comes first
+  Scenario: A person cancels a scheduled prune waiting for its turn, and no skip is recorded
     Given the repository "nas" is maintained here, pruned on its schedule
     And another repository's maintenance run is going, so a run of "nas" waits for its turn
     When the scheduled prune of the repository "nas" comes due, its next one due in 1 day
     And 10 minutes pass on this machine's clock
-    And this machine starts backing up to the repository "nas"
-    And the other repository's maintenance run ends
-    And 1 day passes on this machine's clock
-    Then the scheduled prune of the repository "nas" was skipped
-    And its skip is recorded, due when it came due, skipped 1 day later, because "held-by-backups"
-    And the operation log holds no run of the repository "nas"
+    And a person cancels the scheduled prune waiting for its turn
+    Then the scheduled prune of the repository "nas" ended as canceled, with no skip
 
-  Scenario: A hold the hub takes while a scheduled prune waits for its turn sends it back to waiting, not to a failure
+  Scenario: A hold the hub takes while a scheduled prune waits for its turn skips it at its turn, not as a failure
     Given the repository "nas" is maintained here, pruned on its schedule
     And this machine is paired with a hub and holds the lease on the repository "nas"
     And another repository's maintenance run is going, so a run of "nas" waits for its turn
@@ -275,12 +272,11 @@ Feature: A scheduled prune waits for backups, and is skipped when its next one c
     And the hub comes to hold prunes of the repository "nas", as another machine backs up to it
     And the other repository's maintenance run ends
     And 1 second passes on this machine's clock
-    Then the scheduled prune of the repository "nas" waits, with nothing in the operation log
-    When the hub stops holding prunes of the repository "nas"
-    And 30 seconds pass on this machine's clock
-    Then the scheduled prune of the repository "nas" ran, recorded with the trigger "schedule"
+    Then the scheduled prune of the repository "nas" was skipped
+    And its skip is recorded, due when it came due, skipped 10 minutes later, because "held-by-backups"
+    And the operation log holds no run of the repository "nas"
 
-  Scenario: A check set to read data while it waits for its turn waits for this machine's backup at its turn
+  Scenario: A check set to read data while it waits for its turn is skipped at its turn while this machine backs up
     Given the repository "nas" is maintained here, its scheduled check reading "structure"
     And another repository's maintenance run is going, so a run of "nas" waits for its turn
     When the scheduled check of the repository "nas" comes due, its next one due in 1 day
@@ -289,11 +285,9 @@ Feature: A scheduled prune waits for backups, and is skipped when its next one c
     And this machine starts backing up to the repository "nas"
     And the other repository's maintenance run ends
     And 1 second passes on this machine's clock
-    Then the scheduled check of the repository "nas" waits, with nothing in the operation log
-    When this machine's backup to the repository "nas" ends
-    And 30 seconds pass on this machine's clock
-    Then the scheduled check of the repository "nas" ran, recorded with the trigger "schedule"
-    And the check read "5%"
+    Then the scheduled check of the repository "nas" was skipped
+    And its skip is recorded, due when it came due, skipped 10 minutes later, because "held-by-backups"
+    And the operation log holds no run of the repository "nas"
 
   Scenario: A check set to read the structure only while it waits for its turn runs at its turn beside this machine's backup
     Given the repository "nas" is maintained here, its scheduled check reading "5%"
