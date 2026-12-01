@@ -158,6 +158,34 @@ fn each_machine_that_came_went_or_changed_is_one_change() {
     assert_eq!(changes_since(&held, &later), 3, "one came");
 }
 
+/// A machine whose card reads the same is no change: when its verdict
+/// next changes (`review-at`) isn't on its card, but why it needs
+/// attention is.
+#[test]
+fn a_machine_whose_card_reads_the_same_is_no_change() {
+    let failed = |review_at: Option<&str>| HubMachineDto {
+        coverage: Some(api::CoverageDto {
+            attention: Some(api::AttentionDto::Failed {
+                plan: "photos".to_owned(),
+            }),
+            last_good_backup: None,
+            review_at: review_at.map(str::to_owned),
+        }),
+        ..machine("demo-a", AT)
+    };
+    let held = vec![failed(Some(AT))];
+    assert_eq!(changes_since(&held, &[failed(None)]), 0);
+    let covered = HubMachineDto {
+        coverage: Some(api::CoverageDto {
+            attention: None,
+            last_good_backup: None,
+            review_at: None,
+        }),
+        ..machine("demo-a", AT)
+    };
+    assert_eq!(changes_since(&held, &[covered]), 1);
+}
+
 /// A paused dashboard shows the copy and counts what waits; the resume
 /// shows the latest and says how many machines changed.
 #[test]
@@ -1093,7 +1121,13 @@ fn the_hubs_own_machine_reads_as_a_paired_one_does() {
         running: Vec::new(),
         unreadable_repositories: Vec::new(),
         full_disk_access: api::FullDiskAccessStateDto::NotApplicable,
-        coverage: None,
+        coverage: Some(api::CoverageDto {
+            attention: Some(api::AttentionDto::Failed {
+                plan: "documents".to_owned(),
+            }),
+            last_good_backup: None,
+            review_at: None,
+        }),
         maintained: Vec::new(),
     };
     let mut operations = OperationsState::from_history(
@@ -1134,6 +1168,7 @@ fn the_hubs_own_machine_reads_as_a_paired_one_does() {
         }),
         "the hub's own build, with no note"
     );
+    assert_eq!(own.coverage, status.coverage, "its status's verdict");
     assert_eq!(own.reports_dropped, 0);
     assert_eq!(
         own.plans,
