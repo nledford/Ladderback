@@ -18,7 +18,9 @@ use std::sync::Arc;
 
 use domain::execution::FailureReason;
 use domain::execution::deadline::{Deadline, REPOSITORY_JOB_BUDGET};
-use domain::planning::{AgentConfig, Maintenance, RepositoryConfig, RepositorySettings};
+use domain::planning::{
+    AgentConfig, Maintenance, MaintenanceSchedules, RepositoryConfig, RepositorySettings,
+};
 use domain::secrets::{KeyringEntry, SecretValue};
 use domain::{OperationId, RepositoryAlias, RepositoryId};
 use futures::{FutureExt, StreamExt, pin_mut, select_biased};
@@ -181,7 +183,9 @@ impl InitRepository {
     /// refused request has created no repository the person could not then
     /// find again. A repository created here asks this agent to maintain it
     /// (`maintenance = "local"`, §7.3): nothing else knows it yet, so no
-    /// other party maintains it.
+    /// other party maintains it. It starts with a weekly check and a prune
+    /// after it ([`MaintenanceSchedules::for_created_repository`], decision
+    /// 184, point 8).
     pub async fn init(
         &self,
         op: OperationId,
@@ -215,7 +219,15 @@ impl InitRepository {
         let saved = match alias {
             Some(alias) => {
                 let settings = kept.as_ref().map_or(settings, |kept| &kept.settings);
-                save(&*self.config, &alias, settings, &id, Maintenance::Local).await?;
+                save(
+                    &*self.config,
+                    &alias,
+                    settings,
+                    &id,
+                    Maintenance::Local,
+                    MaintenanceSchedules::for_created_repository(),
+                )
+                .await?;
                 true
             }
             None => false,
@@ -354,7 +366,9 @@ impl ConnectRepository {
     /// Tests the repository and, once the test passed, saves it under `alias`
     /// with the ID the test read and with `maintenance`, the person's choice
     /// of who maintains it (§7.3): a repository that exists may already be
-    /// maintained by another party, and only one may do it (I1).
+    /// maintained by another party, and only one may do it (I1). For the
+    /// same reason it starts with no maintenance schedule, whoever maintains
+    /// it (decision 184, point 8).
     pub async fn connect(
         &self,
         op: OperationId,
@@ -365,14 +379,31 @@ impl ConnectRepository {
         let access = access(&self.resolve, settings).await?;
         let id = run(&*self.clock, &*self.engine, op, Job::Identify(access)).await?;
         let Some(typed) = typed_password(self.keyring.as_deref(), &alias, settings) else {
-            save(&*self.config, &alias, settings, &id, maintenance).await?;
+            save(
+                &*self.config,
+                &alias,
+                settings,
+                &id,
+                maintenance,
+                MaintenanceSchedules::default(),
+            )
+            .await?;
             return Ok(id);
         };
         // What saving refuses is refused before anything is kept, so a
         // request refused for its alias or its repository keeps nothing.
         unused(&*self.config, &alias, settings, Some(&id)).await?;
         let kept = typed.keep().await?;
-        if let Err(error) = save(&*self.config, &alias, &kept.settings, &id, maintenance).await {
+        let saved = save(
+            &*self.config,
+            &alias,
+            &kept.settings,
+            &id,
+            maintenance,
+            MaintenanceSchedules::default(),
+        )
+        .await;
+        if let Err(error) = saved {
             kept.undo().await;
             return Err(error);
         }
@@ -587,10 +618,10 @@ async fn unused(
     Ok(loaded)
 }
 
-/// Saves `settings` under `alias`, with the repository's `id` and with
-/// `maintenance` as its request of who maintains it, refusing what [`unused`]
-/// refuses. What is saved is the settings as written: a secret stays a
-/// reference.
+/// Saves `settings` under `alias`, with the repository's `id`, with
+/// `maintenance` as its request of who maintains it and with `schedules` as
+/// when its maintenance runs on its own, refusing what [`unused`] refuses.
+/// What is saved is the settings as written: a secret stays a reference.
 #[expect(clippy::result_large_err, reason = "`RepositoryError`, as above")]
 async fn save(
     config: &dyn ConfigStore,
@@ -598,6 +629,7 @@ async fn save(
     settings: &RepositorySettings,
     id: &RepositoryId,
     maintenance: Maintenance,
+    schedules: MaintenanceSchedules,
 ) -> Result<(), RepositoryError> {
     let loaded = unused(config, alias, settings, Some(id)).await?;
     let mut repositories = loaded.repositories().clone();
@@ -610,7 +642,7 @@ async fn save(
             maintenance,
             group_by: Default::default(),
             hooks: Default::default(),
-            schedules: Default::default(),
+            schedules,
         },
     );
     // [`unused`] has refused a second alias for the repository, and the

@@ -8,7 +8,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use super::{InvalidValue, Schedule, ValueKind, format_duration, parse_duration};
+use super::{CronExpression, InvalidValue, Schedule, ValueKind, format_duration, parse_duration};
 use crate::execution::deadline::KeepDelete;
 
 /// A maintenance run a repository's own schedule starts (decision 184).
@@ -79,8 +79,32 @@ impl MaintenanceSchedules {
     /// connected or imported starts with neither: another machine may
     /// already maintain it.
     pub fn for_created_repository() -> Self {
-        todo!()
+        Self {
+            check: Some(ScheduledCheck {
+                schedule: Schedule::new(created_cron(CREATED_CHECK)),
+                read: DataRead::Share(Share(500)),
+            }),
+            prune: Some(ScheduledPrune {
+                schedule: Schedule::new(created_cron(CREATED_PRUNE)),
+                keep_delete: KeepDelete::DEFAULT,
+            }),
+        }
     }
+}
+
+/// When a created repository is checked: Sunday at 03:00.
+const CREATED_CHECK: &str = "0 3 * * 0";
+
+/// When a created repository is pruned: an hour after its check.
+const CREATED_PRUNE: &str = "0 4 * * 0";
+
+/// One of the created repository's own expressions, read.
+#[expect(
+    clippy::expect_used,
+    reason = "both expressions are this module's constants, and its tests read each one"
+)]
+fn created_cron(cron: &str) -> CronExpression {
+    CronExpression::parse(cron).expect("a created repository's schedule is a valid expression")
 }
 
 /// A scheduled check: when it runs, and what it reads.

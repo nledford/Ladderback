@@ -17,6 +17,12 @@ pub struct KeepDelete(SignedDuration);
 impl KeepDelete {
     pub const MIN: Self = Self(RUSTIC_KEEP_DELETE);
 
+    /// Ladderback's own `keep-delete` when nothing else says: six days,
+    /// just under the weekly interval a prune is expected to run on (§7.3).
+    /// A whole week would let a prune that starts a moment early skip the
+    /// last one's marks, and reclaim their space only a week later.
+    pub const DEFAULT: Self = Self(SignedDuration::from_hours(24 * 6));
+
     pub fn new(value: SignedDuration) -> Result<Self, KeepDeleteTooShort> {
         if value < Self::MIN.0 {
             Err(KeepDeleteTooShort { value })

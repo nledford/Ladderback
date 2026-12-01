@@ -14,3 +14,17 @@ Feature: The maintenance schedules a new repository starts with
     When the agent initializes the repository as "demo"
     Then the repository "demo" is checked on the schedule "0 3 * * 0", reading "5%"
     And the repository "demo" is pruned on the schedule "0 4 * * 0", keeping what it marks for "6d"
+
+  Scenario: A repository connected to be maintained here starts with no schedule
+    Given a repository the engine identifies
+    When the agent connects it as "demo" to maintain it from this agent
+    Then the repository "demo" asks this agent to maintain it
+    And the repository "demo" is neither checked nor pruned on a schedule
+
+  Scenario: Creating a saved repository adds no schedule to its entry
+    Given a location the engine finds empty
+    And the agent has the repository "demo" configured with its settings, backed up to by the plan "demo-home"
+    And the latest operation of the plan "demo-home" failed because no repository is there
+    When the agent creates the saved repository "demo"
+    Then the creation reports the repository's ID
+    And the repository "demo" is neither checked nor pruned on a schedule
