@@ -9,8 +9,7 @@ Feature: The icon
     Then the "Icon" demo shows the text "The next demo backup starts at 02:00 every night." beside an icon a screen reader skips, in the text's color, as tall as it and centered on it
 
   Scenario: An icon-only button is named by its own label, and the icon inside it is skipped by a screen reader
-    When I open the component gallery
-    And I skip to the content
+    When I open the "Icon" demo
     And I press Tab until focus is on the button "Demo notifications"
     Then the button "Demo notifications" shows only an icon, which a screen reader skips
     And the button "Demo notifications" is not pressed
