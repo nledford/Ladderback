@@ -211,10 +211,7 @@ impl FailureDetail {
     }
 
     fn cut_to(text: &str, bytes: usize) -> Option<Self> {
-        let mut end = text.len().min(bytes);
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
+        let end = text.floor_char_boundary(text.len().min(bytes));
         let cut = text.get(..end)?;
         (!cut.is_empty()).then(|| Self(cut.to_owned()))
     }

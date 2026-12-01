@@ -426,6 +426,12 @@ exclude_re = [
     # the decode succeeds: a guard of `true` takes the same branch every
     # time. Named by line, so a moved line brings the mutant back to judge.
     'crates/app/src/pairing/wire\.rs:797:23: replace match guard length == N with true in decoded$',
+    # `fitted` cuts a failure's detail to `longest_fit` until its frame fits.
+    # With the fit's `<=` turned to `>`, every cut "fits" only when it is too
+    # big, so the whole detail comes back and `fitted` loops forever without
+    # yielding: synchronous code no test can bound. Named by line, so a moved
+    # line brings the mutant back to judge.
+    'crates/app/src/pairing/wire\.rs:322:29: replace <= with > in longest_fit$',
     # A token ID's byte is a high hex digit shifted left four bits and a low one
     # below it: the two never share a bit, so `|` and `^` give the same byte.
     # Other bytes (`&`) are caught.
