@@ -1238,6 +1238,44 @@ async fn fake_service_manager_meets_the_service_manager_contract() {
     contract::service::run(&harness).await;
 }
 
+/// Each `notices` a fake manager of its own; the steps after it ask the latest.
+#[derive(Default)]
+struct FakeNotices(Mutex<Option<Arc<app::fakes::FakeServiceNotices>>>);
+
+impl FakeNotices {
+    fn latest(&self) -> Arc<app::fakes::FakeServiceNotices> {
+        Arc::clone(self.0.lock().unwrap().as_ref().expect("notices were made"))
+    }
+}
+
+impl contract::service_notices::ServiceNoticesHarness for FakeNotices {
+    fn notices(
+        &self,
+        watchdog: Option<SignedDuration>,
+    ) -> Arc<dyn app::ports::ServiceNotices> {
+        let notices = Arc::new(app::fakes::FakeServiceNotices::new(watchdog));
+        *self.0.lock().unwrap() = Some(Arc::clone(&notices));
+        notices
+    }
+
+    fn heard(&self) -> Vec<app::ports::Notice> {
+        self.latest().heard()
+    }
+
+    fn go_away(&self) {
+        self.latest().go_away();
+    }
+
+    fn come_back(&self) {
+        self.latest().come_back();
+    }
+}
+
+#[test]
+fn fake_service_notices_meet_the_service_notices_contract() {
+    contract::service_notices::run(&FakeNotices::default());
+}
+
 /// Channels for the recording fake: each URL is fresh, and one that doesn't
 /// accept is told to fail as its behavior says.
 #[derive(Default)]

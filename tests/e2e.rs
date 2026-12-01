@@ -107,6 +107,8 @@ mod rest_server_steps;
 mod restart_from_settings_steps;
 #[path = "steps/restart.rs"]
 mod restart_steps;
+#[path = "steps/service_watchdog.rs"]
+mod service_watchdog_steps;
 #[path = "steps/restore.rs"]
 mod restore_steps;
 #[path = "steps/service.rs"]
@@ -160,6 +162,7 @@ struct Agent {
     api_tokens: api_tokens_steps::ApiTokensE2e,
     proposals: proposals_steps::ProposalsE2e,
     restarting: restart_from_settings_steps::Restarting,
+    service_watchdog: service_watchdog_steps::ServiceWatchdogE2e,
     mcp: mcp_steps::McpE2e,
     mcp_call: mcp_call_steps::McpCallE2e,
     core_dumps: core_dumps_steps::CoreDumpsE2e,
@@ -223,6 +226,7 @@ impl Agent {
             api_tokens: api_tokens_steps::ApiTokensE2e::default(),
             proposals: proposals_steps::ProposalsE2e::default(),
             restarting: restart_from_settings_steps::Restarting::default(),
+            service_watchdog: service_watchdog_steps::ServiceWatchdogE2e::default(),
             mcp: mcp_steps::McpE2e::default(),
             mcp_call: mcp_call_steps::McpCallE2e::default(),
             core_dumps: core_dumps_steps::CoreDumpsE2e::default(),

@@ -304,8 +304,13 @@ async fn the_launchd_service_meets_the_contract_with_a_stand_in_manager() {
     contract::service::run(&Faked::new(Which::Launchd)).await;
 }
 
+/// The unit is stopped, waited for as #542 asks, then started without
+/// waiting: a `Type=notify` start lasts until the agent's scheduler first
+/// passes, minutes after a wait for the keyring or a migration, and never
+/// ends for an agent refused the data folder another Ladderback holds,
+/// which `install-service` names rather than fails on (#459, decision 201).
 #[tokio::test]
-async fn systemd_is_asked_to_load_enable_and_restart_the_unit() {
+async fn systemd_is_asked_to_load_enable_stop_and_start_the_unit_without_waiting_for_it() {
     let faked = Faked::new(Which::Systemd);
     let file = faked.service.file().display().to_string();
     faked.service.install(&faked.program("bin")).await.unwrap();
@@ -314,12 +319,13 @@ async fn systemd_is_asked_to_load_enable_and_restart_the_unit() {
         [
             "systemctl --user daemon-reload".to_owned(),
             format!("systemctl --user enable {file}"),
-            "systemctl --user restart ladderback.service".to_owned(),
+            "systemctl --user stop ladderback.service".to_owned(),
+            "systemctl --user start --no-block ladderback.service".to_owned(),
         ]
     );
     faked.service.remove().await.unwrap();
     assert_eq!(
-        faked.fakes.commands()[3..],
+        faked.fakes.commands()[4..],
         [
             "systemctl --user disable --now ladderback.service".to_owned(),
             "systemctl --user daemon-reload".to_owned(),
@@ -727,7 +733,7 @@ async fn a_removed_service_runs_no_process() {
     }
 }
 
-/// `systemctl restart` and `disable --now` return only once the unit has
+/// `systemctl stop` and `disable --now` return only once the unit has
 /// stopped, which systemd gives up to its `TimeoutStopSec`: they are waited
 /// for while it stops, not given up at one call's limit (#543).
 #[tokio::test]
@@ -984,14 +990,27 @@ impl Real {
     /// to end, as the daemon does while it shuts down: the manager has the
     /// service until then, and an install or a removal that didn't wait
     /// for it would race it. Once its trap is set it leaves a file,
-    /// [`Real::started`], beside itself.
+    /// [`Real::started`], beside itself. Under systemd it says it is ready
+    /// first, as the unit's `Type=notify` asks, with `systemd-notify
+    /// --exec`, which sends it from the service's main process and then
+    /// becomes the program.
     fn program(&self, folder: &str) -> ServicePath {
         let program = self.scratch.path().join(folder).join("ladderback");
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
-        let script = format!(
-            "#!/bin/sh\ntrap '/bin/sleep 2; exit 0' TERM\n: > '{}'\nwhile :; do /bin/sleep 1; done\n",
+        let body = format!(
+            "trap '/bin/sleep 2; exit 0' TERM\n: > '{}'\nwhile :; do /bin/sleep 1; done\n",
             Self::started(&program).display()
         );
+        let script = if cfg!(target_os = "linux") {
+            let file = program.with_file_name("body");
+            std::fs::write(&file, body).unwrap();
+            format!(
+                "#!/bin/sh\nexec systemd-notify --exec --ready \\; /bin/sh '{}'\n",
+                file.display()
+            )
+        } else {
+            format!("#!/bin/sh\n{body}")
+        };
         spawn_gate::hold(|| {
             std::fs::write(&program, script).unwrap();
             std::fs::set_permissions(
@@ -1051,12 +1070,36 @@ impl ServiceHarness for Real {
     }
 }
 
+/// Whether systemd has the service, once its start is over: a `Type=notify`
+/// start, which `install` doesn't wait for, lasts until the program says
+/// it is ready.
 #[cfg(target_os = "linux")]
 fn real_runs(name: &str) -> bool {
-    Command::new("systemctl")
-        .args(["--user", "is-active", "--quiet", name])
-        .status()
-        .is_ok_and(|status| status.success())
+    for _ in 0..200 {
+        let Ok(output) = Command::new("systemctl")
+            .args(["--user", "is-active", name])
+            .output()
+        else {
+            return false;
+        };
+        match String::from_utf8_lossy(&output.stdout).trim() {
+            "active" => return true,
+            "activating" => std::thread::sleep(Duration::from_millis(50)),
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Whether `systemd-notify` can say a program is ready from the process it
+/// becomes (`--exec`, systemd 254 and later), as a `Type=notify` unit's
+/// main process must.
+#[cfg(target_os = "linux")]
+fn notify_can_exec() -> bool {
+    Command::new("systemd-notify")
+        .arg("--help")
+        .output()
+        .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("--exec"))
 }
 
 #[cfg(target_os = "macos")]
@@ -1127,6 +1170,13 @@ async fn the_real_manager_meets_the_contract() {
     }
     if !real_manager_answers() {
         testkit::skip!("no user service manager answers here (no user session?)");
+    }
+    #[cfg(target_os = "linux")]
+    if !notify_can_exec() {
+        testkit::skip!(
+            "systemd-notify has no --exec (systemd 254 and later), so the test's \
+             program can't say it is ready from the service's main process"
+        );
     }
     let real = Real {
         service,

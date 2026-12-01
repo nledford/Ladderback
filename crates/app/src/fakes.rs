@@ -70,7 +70,7 @@ pub use release_feed::ScriptedReleaseFeed;
 pub use retention::FakeRetention;
 pub use schedule_store::InMemoryScheduleStore;
 pub use secrets::{FakeSecrets, Script};
-pub use service::FakeServiceManager;
+pub use service::{FakeServiceManager, FakeServiceNotices};
 pub use session_store::InMemorySessionStore;
 pub use signing::FakeSigning;
 pub use sources::FakeSources;

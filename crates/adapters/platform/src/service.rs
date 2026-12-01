@@ -18,6 +18,7 @@
 
 mod files;
 pub(crate) mod manager;
+mod notices;
 mod program;
 
 use std::ffi::OsString;
@@ -32,6 +33,7 @@ use domain::service::ServicePath;
 use files::{LAUNCHD_MARK, SYSTEMD_MARK};
 pub use files::{launchd_plist, systemd_unit};
 pub use manager::Environment;
+pub use notices::SystemdNotices;
 pub use program::program_path;
 
 /// The unit's name under systemd.
@@ -50,6 +52,14 @@ const MANAGER_LIMIT: Duration = Duration::from_secs(30);
 /// than the agent's own limit on its stop, 65 s, so the manager never cuts a
 /// stop short (decision 92, #543).
 pub const KILL_AFTER: Duration = Duration::from_secs(75);
+
+/// How long systemd waits for the agent to feed its watchdog before it
+/// stops it, with SIGTERM, and starts it again: the unit's `WatchdogSec`
+/// (§16, decision 201). The agent feeds it while its scheduler passes, at
+/// least twice within it, and it outlasts a feed and the agent's whole stop
+/// together, so a stop the agent makes of itself, which feeds no more, is
+/// never cut short (`src/shutdown.rs` checks both). launchd has none.
+pub const WATCHDOG: Duration = Duration::from_secs(90);
 
 /// The status the agent exits with after an orderly stop asked for as a
 /// restart (EX_TEMPFAIL). The managers start the agent again after any exit

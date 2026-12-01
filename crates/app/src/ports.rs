@@ -95,7 +95,10 @@ pub use schedule_store::{
     PendingRetry, PlannedMaintenance, PlannedRun, ReleaseCheck, ScheduleStore,
 };
 pub use secrets::{KeyringLock, Resolved, SecretResolver};
-pub use service::{Installed, Removed, ServiceError, ServiceManager, ServiceProblem};
+pub use service::{
+    Installed, NotHeard, Notice, Removed, ServiceError, ServiceManager, ServiceNotices,
+    ServiceProblem,
+};
 pub use session_store::SessionStore;
 pub use signing::{Signing, SigningError};
 pub use sources::{NormalizeSources, SourcesError};
