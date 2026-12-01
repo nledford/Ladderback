@@ -69,6 +69,9 @@ pub struct Status {
     pub maintained: Vec<MaintainedRepository>,
     /// Whether this machine is covered (decision 198), on its own clock.
     pub coverage: Coverage,
+    /// When it was read, on this machine's clock: what `coverage`'s
+    /// `review_at` is counted against.
+    pub read_at: Timestamp,
 }
 
 /// A repository maintained here as the summary shows it: its last check
@@ -242,6 +245,7 @@ impl ReadStatus {
             unreadable,
             maintained,
             coverage,
+            read_at: now,
         })
     }
 

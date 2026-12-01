@@ -332,6 +332,7 @@ impl crate::Catalog for EmptyCatalog {
         full_disk_access: api::FullDiskAccessStateDto,
     ) -> Result<api::StatusDto, crate::CatalogError> {
         Ok(api::StatusDto {
+            read_at: None,
             plans: Vec::new(),
             running: Vec::new(),
             unreadable_repositories: Vec::new(),

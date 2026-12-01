@@ -10,8 +10,8 @@ use domain::execution::{
     FailureReason, Operation, OperationKind, OperationStatus, Target, Trigger, Warning, WarningKind,
 };
 use domain::fleet::{
-    Attention, Coverage, CoveredMachine, CoveredPlan, EpochSeconds, LastGoodBackup, PlanCadence,
-    ReportedSkips, coverage,
+    Attention, Coverage, CoveredMachine, CoveredPlan, EpochSeconds, LastGoodBackup, ReportedSkips,
+    coverage,
 };
 use domain::planning::{
     AgentConfig, AgentSettings, CronExpression, Hooks, Maintenance, Plan, RepositoryConfig,

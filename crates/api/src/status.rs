@@ -92,6 +92,11 @@ pub struct StatusDto {
     /// daemon before decision 198, read as none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coverage: Option<CoverageDto>,
+    /// When this answer was read, on the daemon's clock (RFC 3339): a page
+    /// counts `coverage`'s `review-at` from it, never from its own clock.
+    /// Left out by a daemon before decision 198, read as none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_at: Option<String>,
 }
 
 /// One plan in the status summary: the plans list's entry, its last

@@ -133,7 +133,15 @@ async fn both_backends_tell_the_status_alike() {
         .await
         .expect("a status");
 
-    assert_eq!(in_process.summary, connect.summary);
+    // Each is read at its own instant, which only the two reads tell apart.
+    let unread = |summary: &api::StatusDto| {
+        assert!(summary.read_at.is_some(), "each says when it was read");
+        api::StatusDto {
+            read_at: None,
+            ..summary.clone()
+        }
+    };
+    assert_eq!(unread(&in_process.summary), unread(&connect.summary));
     // What the two are told is the daemon's state, not an empty one.
     let plans: Vec<&str> = in_process
         .summary
@@ -585,8 +593,16 @@ async fn both_backends_name_a_file_alike_only_once_ai_agents_have_snapshot_conte
         assert_eq!(summary, connect.summary(id).await, "{table}");
         let page = in_process.history(None, None, 10).await;
         assert_eq!(page, connect.history(None, None, 10).await, "{table}");
-        let status = in_process.status().await.map(|status| status.summary);
-        let connect_status = connect.status().await.map(|status| status.summary);
+        // Each read carries its own `read-at`, which only the reads tell apart.
+        let unread = |summary: api::StatusDto| api::StatusDto {
+            read_at: None,
+            ..summary
+        };
+        let status = in_process
+            .status()
+            .await
+            .map(|status| unread(status.summary));
+        let connect_status = connect.status().await.map(|status| unread(status.summary));
         assert_eq!(status, connect_status, "{table}");
 
         let told = serde_json::to_string(&(

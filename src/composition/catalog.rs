@@ -138,6 +138,7 @@ impl Catalog for ConfigCatalog {
             full_disk_access,
             maintained: status.maintained.iter().map(maintained_dto).collect(),
             coverage: Some(app::status::coverage_dto(&status.coverage)),
+            read_at: Some(status.read_at.to_string()),
         })
     }
 

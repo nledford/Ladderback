@@ -43,6 +43,14 @@ pub struct Machine {
     pub coverage: Coverage,
 }
 
+/// The approved machines, and the instant the hub read them, on its
+/// clock: a page counts their coverage's `review_at` from it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MachinesRead {
+    pub machines: Vec<Machine>,
+    pub at: Timestamp,
+}
+
 impl HubPairing {
     /// Tells the browsers `event`, when the hub tells them anything.
     pub(super) async fn tell(&self, event: UiEvent) {
@@ -54,6 +62,12 @@ impl HubPairing {
     /// Every approved machine, oldest first, with its latest operations:
     /// none of a hub that takes no reports.
     pub async fn machines(&self) -> Result<Vec<Machine>, HubPairingError> {
+        Ok(self.machines_read().await?.machines)
+    }
+
+    /// [`HubPairing::machines`], with the instant they were read on the
+    /// hub's clock, which each one's coverage is decided at.
+    pub async fn machines_read(&self) -> Result<MachinesRead, HubPairingError> {
         let hub_version = MachineVersion::parse(&self.version).ok();
         let now = self.clock.now();
         let mut machines = Vec::new();
@@ -97,7 +111,7 @@ impl HubPairing {
                 against_hub,
             });
         }
-        Ok(machines)
+        Ok(MachinesRead { machines, at: now })
     }
 }
 

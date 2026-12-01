@@ -477,11 +477,16 @@ pub enum AgainstHubDto {
     Newer,
 }
 
-/// The hub's approved machines, oldest first.
+/// The hub's approved machines, oldest first, and when it read them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct HubMachinesDto {
     pub machines: Vec<HubMachineDto>,
+    /// When the hub read them, on its clock (RFC 3339): a page counts each
+    /// machine's `review-at` from it, never from its own clock (decision
+    /// 198). Left out by a hub before decision 198, read as none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_at: Option<String>,
 }
 
 /// An approval asked for: the key the person compared (64 hex digits, as

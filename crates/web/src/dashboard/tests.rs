@@ -1106,6 +1106,7 @@ fn identity(machine_id: Option<&str>) -> MachineDto {
 #[test]
 fn the_hubs_own_machine_reads_as_a_paired_one_does() {
     let status = StatusDto {
+        read_at: None,
         plans: vec![api::PlanStatusDto {
             plan: api::PlanSummaryDto {
                 id: "documents".to_owned(),
@@ -1249,6 +1250,7 @@ fn the_hubs_own_plan_tells_its_last_run_and_its_last_success() {
     };
     let read = |plan: api::PlanStatusDto| {
         let status = StatusDto {
+            read_at: None,
             plans: vec![plan],
             running: Vec::new(),
             unreadable_repositories: Vec::new(),
@@ -1302,6 +1304,7 @@ fn the_hubs_own_runs_skipped_in_a_row_read_as_a_paired_machines() {
         next_runs: Vec::new(),
     };
     let status = StatusDto {
+        read_at: None,
         plans: Vec::new(),
         running: Vec::new(),
         unreadable_repositories: Vec::new(),
