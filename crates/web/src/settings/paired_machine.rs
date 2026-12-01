@@ -14,7 +14,7 @@
 use std::sync::Arc;
 
 use api::{
-    ApproveAgentDto, ErrorCode, HubAgentDto, RemoveAgentDto, machine_approval_path,
+    AgentStatusDto, ApproveAgentDto, ErrorCode, HubAgentDto, RemoveAgentDto, machine_approval_path,
     machine_rejection_path,
 };
 use l10n::{Localizer, msg};
@@ -46,6 +46,8 @@ const APPROVE_ID: &str = "pairing-paired-approve";
 const REJECT_ID: &str = "pairing-paired-reject";
 /// The button Reject's question starts on.
 const KEEP_WAITING_ID: &str = "pairing-paired-keep-waiting";
+/// The group's status line, which says why Approve and Reject no longer act.
+const STATUS_ID: &str = "pairing-paired-status";
 
 /// Where the group stands.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -124,6 +126,7 @@ pub(super) fn PairedMachine(
     // while it does, so a rejection, which drops it, leaves the group whole.
     let row = RwSignal::new(None::<HubAgentDto>);
     let machine = paired.machine.clone();
+    let waiting_machine = paired.machine.clone();
     Effect::new(move |_| {
         let found = listed.agents.with(|agents| {
             agents
@@ -135,6 +138,18 @@ pub(super) fn PairedMachine(
             row.set(found);
         }
     });
+    // Whether the latest list still shows the machine waiting: once another
+    // page approves, rejects or removes it, Approve and Reject no longer act,
+    // and the group keeps its fingerprint and says why.
+    let waits = Memo::new(move |_| {
+        listed.agents.with(|agents| {
+            agents.iter().any(|agent| {
+                agent.machine_id == waiting_machine && agent.status == AgentStatusDto::Pending
+            })
+        })
+    });
+    let gone = Signal::derive(move || row.with(Option::is_some) && !waits.get());
+    let gone_said = Signal::derive(move || gone.get().then(|| STATUS_ID.to_owned()));
     let group = Group {
         step: RwSignal::new(Step::Choice),
         confirmation: RwSignal::new(String::new()),
@@ -289,6 +304,7 @@ pub(super) fn PairedMachine(
         of_machine(&localizer, msg::UI_MACHINES_REJECT, &hostname),
     );
     let reject_ask = of_machine(&localizer, msg::UI_PAIRING_REJECT_ASK, &hostname);
+    let gone_words = of_machine(&localizer, msg::UI_PAIRING_PAIRED_GONE, &hostname);
     let (approving, rejecting) = (
         of_machine(&localizer, msg::UI_MACHINES_APPROVING, &hostname),
         of_machine(&localizer, msg::UI_MACHINES_REJECTING, &hostname),
@@ -313,12 +329,16 @@ pub(super) fn PairedMachine(
                         content=Content::Text(approve_label.clone().into())
                         appearance=Appearance::Filled
                         tone=Tone::Primary
+                        disabled=gone
+                        described_by=gone_said
                         on_press=choose_approve
                     />
                     <Button
                         id=REJECT_ID
                         content=Content::Text(reject_label.clone().into())
                         tone=Tone::Error
+                        disabled=gone
+                        described_by=gone_said
                         on_press=choose_reject
                     />
                 </p>
@@ -338,6 +358,8 @@ pub(super) fn PairedMachine(
                         appearance=Appearance::Filled
                         tone=Tone::Primary
                         busy=group.busy
+                        disabled=gone
+                        described_by=gone_said
                         on_press=approve
                     />
                     <Button
@@ -356,6 +378,8 @@ pub(super) fn PairedMachine(
                         appearance=Appearance::Filled
                         tone=Tone::Error
                         busy=group.busy
+                        disabled=gone
+                        described_by=gone_said
                         on_press=reject
                     />
                     <Button
@@ -427,7 +451,7 @@ pub(super) fn PairedMachine(
                     .map(|sentence| dialog_refusal_alert(&problem_localizer, sentence))
             }}
             {steps}
-            <p role="status">
+            <p id=STATUS_ID role="status">
                 {move || {
                     if group.busy.get() {
                         Some(
@@ -438,7 +462,7 @@ pub(super) fn PairedMachine(
                             },
                         )
                     } else {
-                        group.said.get()
+                        group.said.get().or_else(|| gone.get().then(|| gone_words.clone()))
                     }
                 }}
             </p>
