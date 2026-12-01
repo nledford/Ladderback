@@ -729,7 +729,13 @@ impl SyncWithHub {
             let failure = match self.open().await {
                 Ok((connected, Some(channel))) => {
                     let ended = self.hold(&connected, channel, &mut holding).await;
-                    if std::mem::take(&mut holding.answered) {
+                    let answered = std::mem::take(&mut holding.answered);
+                    if matches!(ended, SyncFailure::Stalled) {
+                        // Let go of on purpose, and said in the log as the
+                        // pulse went stale: no drop to say again.
+                        wait = None;
+                        None
+                    } else if answered {
                         // A connection that held ending is no failure: the
                         // agent connects again after the first backoff.
                         log::info!("the connection to the hub ended; connecting again: {ended:?}");
@@ -848,8 +854,13 @@ impl SyncWithHub {
             leased_at.is_none_or(|at| started.duration_since(at).abs() >= GRANTS_EVERY);
         if leases_due && let Some(leasing) = &self.leases {
             if let Some(listings) = &self.listings {
-                self.beating_while(channel, beat_at, listings.list())
+                self.beating_while(channel, beat_at, holding, listings.list())
                     .await?;
+            }
+            // A scheduler that stalled while the machine listed renews no
+            // lease (decision 196, I1).
+            if self.stalled(holding) {
+                return Err(SyncFailure::Stalled);
             }
             match self.exchange_leases(leasing, connected, channel).await {
                 Ok(()) => {
@@ -874,11 +885,14 @@ impl SyncWithHub {
 
     /// `work`, while a heartbeat goes out on `channel` whenever one is due
     /// at `beat_at`, so the hub keeps a connection that waits on it, and
-    /// each command the hub sends meanwhile is answered.
+    /// each command the hub sends meanwhile is answered. A scheduler's
+    /// pulse gone stale by a heartbeat's turn ends it with
+    /// [`SyncFailure::Stalled`] instead (decision 196).
     async fn beating_while<T>(
         &self,
         channel: &mut AgentChannel,
         beat_at: &mut SignedDuration,
+        holding: &mut Holding,
         work: impl Future<Output = T>,
     ) -> Result<T, SyncFailure> {
         let mut work = std::pin::pin!(work);
@@ -894,6 +908,7 @@ impl SyncWithHub {
                 }
             };
             match woke {
+                None if self.stalled(holding) => return Err(SyncFailure::Stalled),
                 None => self.beat(channel, beat_at).await?,
                 Some(heard) => self.reply(channel, heard).await?,
             }
@@ -972,8 +987,9 @@ impl SyncWithHub {
         let was = holding.stalled.replace(stalled);
         if stalled && was == Some(false) {
             log::warn!(
-                "the scheduler hasn't passed for over 5 minutes: the connection to the hub is \
-                 let go of until it passes again, so the hub shows this machine offline"
+                "the scheduler hasn't passed for over 5 minutes and 30 seconds: the connection \
+                 to the hub is let go of until it passes again, so the hub shows this machine \
+                 offline"
             );
             holding.warned = true;
         } else if !stalled && holding.warned {

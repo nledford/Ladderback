@@ -1139,14 +1139,29 @@ async fn a_new_epoch_that_cant_be_started_sends_nothing() {
 }
 
 /// Runs the agent's sync loop through `waits` of its waits on `clock`, and
-/// returns the warnings it logged. The loop runs on a thread of its own, so
-/// a loop that never waits fails the test within a second rather than
-/// holding it up forever.
+/// returns the warnings it logged.
 async fn warned_by_the_sync_loop(
     sync: crate::sync::SyncWithHub,
     clock: &FakeClock,
     waits: usize,
 ) -> Vec<String> {
+    logged_by_the_sync_loop(sync, clock, waits)
+        .await
+        .into_iter()
+        .filter(|(level, _)| *level == log::Level::Warn)
+        .map(|(_, line)| line)
+        .collect()
+}
+
+/// Runs the agent's sync loop through `waits` of its waits on `clock`, and
+/// returns what it logged, with the levels. The loop runs on a thread of
+/// its own, so a loop that never waits fails the test within a second
+/// rather than holding it up forever.
+async fn logged_by_the_sync_loop(
+    sync: crate::sync::SyncWithHub,
+    clock: &FakeClock,
+    waits: usize,
+) -> Vec<(log::Level, String)> {
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let (logged, logs) = tokio::sync::oneshot::channel();
     std::thread::spawn(move || {
@@ -1180,10 +1195,58 @@ async fn warned_by_the_sync_loop(
         .await
         .expect("the sync loop stops when told")
         .unwrap()
-        .into_iter()
-        .filter(|(level, _)| *level == log::Level::Warn)
-        .map(|(_, line)| line)
-        .collect()
+}
+
+/// A machine whose scheduler stopped passing lets go of its connection and
+/// says so once, as a warning: not again as a connection that ended and is
+/// connected again (decision 196).
+#[tokio::test]
+async fn a_stall_is_logged_once_and_not_as_a_connection_that_ended() {
+    use domain::fleet::OutboxEpoch;
+
+    let hub = keeping_reports(2);
+    hub.pairing.start().await.unwrap();
+    let identity = approved(&hub).await;
+    let clock = Arc::new(FakeClock::new(
+        Timestamp::from_second(1_800_000_030).unwrap(),
+    ));
+    // The scheduler last passed 5 minutes ago: its pulse goes stale within
+    // the connection's first minute.
+    let pulse = Arc::new(crate::pulse::Pulse::new(clock.clone()));
+    pulse.passed();
+    clock.advance(SignedDuration::from_mins(5));
+    let sync = crate::sync::SyncWithHub::new(
+        connecting(
+            identity,
+            Arc::new(LoopbackHubConnector::to(hub.pairing.clone())),
+        ),
+        Arc::new(crate::fakes::InMemoryOutbox::new(OutboxEpoch::from_uuid(
+            Uuid::from_u128(0xe5),
+        ))),
+        clock.clone(),
+        agent_id(1),
+        hostname(1),
+        None,
+    )
+    .with_pulse(pulse);
+    let logged = logged_by_the_sync_loop(sync, &clock, 60).await;
+    assert!(!hub.pairing.is_online(agent_id(1)), "{logged:?}");
+    let stalls: Vec<_> = logged
+        .iter()
+        .filter(|(_, line)| line.starts_with("the scheduler hasn't passed"))
+        .collect();
+    assert_eq!(stalls.len(), 1, "{logged:?}");
+    assert!(
+        stalls.iter().all(|(level, _)| *level == log::Level::Warn),
+        "{logged:?}"
+    );
+    assert!(
+        !logged.iter().any(
+            |(_, line)| line.starts_with("the connection to the hub ended")
+                || line.starts_with("the agent's reports didn't reach its hub")
+        ),
+        "{logged:?}"
+    );
 }
 
 /// The agent's sync loop logs a streak of failures once, at its first: a hub
@@ -4884,4 +4947,118 @@ async fn a_machine_forgets_the_oldest_of_more_commands_dropped_than_it_holds() {
         .chain((held + 2..=sent).map(|number| (id(number), false)))
         .collect();
     assert_eq!(answered, expected);
+}
+
+/// A listing engine whose listings take `.1` on the machine's clock `.0`,
+/// as a slow repository's do.
+struct SlowListings(Arc<FakeClock>, crate::fakes::ListingEngine);
+
+#[async_trait]
+impl crate::ports::Engine for SlowListings {
+    async fn run(
+        &self,
+        op: domain::OperationId,
+        job: crate::ports::Job,
+    ) -> Result<crate::ports::RunningJob, crate::ports::EngineError> {
+        self.0.advance(SignedDuration::from_mins(6));
+        self.1.run(op, job).await
+    }
+}
+
+/// A machine whose scheduler stalls while it lists renews no lease: it
+/// lets go of its connection before it asks (decision 196, I1).
+#[tokio::test]
+async fn i1_a_machine_whose_scheduler_stalled_while_it_listed_renews_no_lease() {
+    use crate::ports::OwnershipRegistry as _;
+
+    let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    let engine = Arc::new(SlowListings(
+        leasing.machine_clock.clone(),
+        crate::fakes::ListingEngine::default(),
+    ));
+    let pulse = Arc::new(crate::pulse::Pulse::new(leasing.machine_clock.clone()));
+    pulse.passed();
+    let sync = listing_first(
+        &leasing,
+        engine.clone(),
+        Arc::new(LoopbackHubConnector::to(leasing.hub.pairing.clone())),
+    )
+    .with_pulse(pulse);
+    let watched = async {
+        for _ in 0..200 {
+            if engine.1.listings(&photos()) > 0 && !leasing.hub.pairing.is_online(agent_id(1)) {
+                return true;
+            }
+            tokio::task::yield_now().await;
+        }
+        false
+    };
+    let running = std::pin::pin!(sync.run());
+    let watched = std::pin::pin!(watched);
+    let let_go = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        futures::future::select(running, watched),
+    )
+    .await;
+    assert!(
+        matches!(let_go, Ok(futures::future::Either::Right((true, _)))),
+        "the machine didn't let go of its connection"
+    );
+    let held = leasing.owners.ownership(&photos()).await.unwrap();
+    assert_eq!(held.binding(leasing.hub.clock.now()), None);
+}
+
+/// A machine whose scheduler stalls during a listing that holds its
+/// session lets go of its connection at the next heartbeat's turn, rather
+/// than beat on through the listing (decision 196).
+#[tokio::test]
+async fn a_machine_whose_scheduler_stalls_during_a_listing_lets_go_of_its_hub() {
+    let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    let held = Arc::new(HeldListings {
+        engine: crate::fakes::ListingEngine::default(),
+        begun: tokio::sync::Notify::new(),
+        through: tokio::sync::Notify::new(),
+    });
+    // The scheduler last passed 5 minutes ago: its pulse is fresh still,
+    // and goes stale within the next minute.
+    let pulse = Arc::new(crate::pulse::Pulse::new(leasing.machine_clock.clone()));
+    pulse.passed();
+    leasing.machine_clock.advance(SignedDuration::from_mins(5));
+    let sync = listing_first(
+        &leasing,
+        held.clone(),
+        Arc::new(LoopbackHubConnector::to(leasing.hub.pairing.clone())),
+    )
+    .with_pulse(pulse);
+    let watched = async {
+        held.begun.notified().await;
+        assert!(leasing.hub.pairing.is_online(agent_id(1)));
+        // 3 minutes of heartbeats, the listing held all along.
+        for _ in 0..6 {
+            if !leasing.hub.pairing.is_online(agent_id(1)) {
+                return true;
+            }
+            leasing
+                .machine_clock
+                .advance(domain::fleet::HEARTBEAT_EVERY);
+            tokio::task::yield_now().await;
+        }
+        false
+    };
+    let running = std::pin::pin!(sync.run());
+    let watched = std::pin::pin!(watched);
+    let let_go = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        futures::future::select(running, watched),
+    )
+    .await;
+    assert!(
+        matches!(let_go, Ok(futures::future::Either::Right((true, _)))),
+        "the machine beat on through the listing"
+    );
+    assert_eq!(
+        held.engine.listings(&photos()),
+        0,
+        "the listing never ended"
+    );
 }
