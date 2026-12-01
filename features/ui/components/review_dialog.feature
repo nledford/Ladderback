@@ -1,7 +1,8 @@
 @ui
 Feature: The review dialog
   A review dialog opens on its dismiss button, keeps Tab inside, says why it
-  is held, and returns focus as it closes.
+  is held, lets a step of its own take Escape first, and returns focus as it
+  closes.
 
   Scenario: A review dialog opens on its dismiss button, keeps Tab inside and returns focus on Escape
     When I open the component gallery
@@ -81,6 +82,20 @@ Feature: The review dialog
     When I press Escape
     Then focus is on the button "Open a held demo review"
 
+  Scenario: Escape in a review dialog with a step of its own goes back from that step first, then closes the dialog
+    When I open the "Review dialog" demo
+    And I press Tab until focus is on the button "Open a demo review with a step"
+    And I press Enter
+    And I press Tab until focus is on the button "Take the demo step"
+    And I press Enter
+    Then the dialog "Demo review with a step" says "You took the demo step."
+    When I press Escape
+    Then the dialog "Demo review with a step" stays open
+    And the dialog "Demo review with a step" doesn't say "You took the demo step."
+    And focus is on the button "Take the demo step"
+    When I press Escape
+    Then focus is on the button "Open a demo review with a step"
+
   Scenario Outline: An open review dialog has no accessibility violations
     When I open the component gallery
     And I skip to the content
@@ -90,8 +105,9 @@ Feature: The review dialog
     And the page has no accessibility violations
 
     Examples:
-      | opener                    | dialog                         |
-      | Open a demo review        | Demo review to confirm         |
-      | Open an empty demo review | Demo review with nothing to do |
-      | Open a demo secret        | Demo secret shown once         |
-      | Open a held demo review   | Demo review on hold            |
+      | opener                         | dialog                         |
+      | Open a demo review             | Demo review to confirm         |
+      | Open an empty demo review      | Demo review with nothing to do |
+      | Open a demo secret             | Demo secret shown once         |
+      | Open a held demo review        | Demo review on hold            |
+      | Open a demo review with a step | Demo review with a step        |

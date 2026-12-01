@@ -6,9 +6,11 @@ Feature: The pairing dialog follows its token
   Reject named for it. Approve asks for the step-up in the same place, as
   every approval does; Reject asks again in place, starting on Keep waiting;
   Escape or Cancel goes back to the choice. The dialog's status line says
-  each outcome. A machine that paired with another token waits in the
-  Machines tab's table, and the dialog goes on showing its own token (§16,
-  decisions 121 and 193).
+  each outcome. Once another page approves, rejects or removes the machine,
+  the dialog keeps its fingerprint, says it no longer waits, and its
+  Approve and Reject no longer act. A machine that paired with another
+  token waits in the Machines tab's table, and the dialog goes on showing
+  its own token (§16, decisions 121 and 193).
 
   Scenario: A machine that pairs with the shown token takes its place, and is approved in the dialog by keyboard alone
     Given a hub with sign-in off
@@ -62,6 +64,27 @@ Feature: The pairing dialog follows its token
     Then the dialog "Copy the pairing token" says "demo-laptop is rejected."
     And the page lists no machine waiting for approval
 
+  Scenario: Escape in the dialog asking to sign in again closes that dialog while a rejection waits for it
+    Given a hub with sign-in on and the admin password "demo-admin-pass"
+    And the admin is signed in with "demo-admin-pass"
+    When I open the address "/settings#machines"
+    And I skip to the content
+    And I press Tab until focus is on the textbox "Admin password"
+    And I type "demo-admin-pass"
+    And I press Tab until focus is on the button "Make a pairing token"
+    And I press Enter
+    Then the dialog "Copy the pairing token" shows the hub key's fingerprint in full
+    When a machine named "demo-laptop" pairs with the token the dialog showed
+    And I press Tab until focus is on the button "Reject demo-laptop" in the dialog
+    And I press Enter
+    And I press Shift+Tab until focus is on the button "Reject demo-laptop" in the dialog
+    And the admin password is set anew to "another-admin-pass"
+    And I press Enter
+    Then the dialog "Sign in again" opens with focus inside it
+    When I press Escape
+    Then the dialog "Sign in again" is closed
+    And the dialog "Copy the pairing token" stays open
+
   Scenario: A machine that pairs with another token is left to the Machines tab, and the dialog goes on showing its own token
     Given a hub with sign-in off
     When I make a pairing token on the Machines tab
@@ -70,3 +93,36 @@ Feature: The pairing dialog follows its token
     And the dialog "Copy the pairing token" doesn't say "demo-desktop"
     And the textbox "The pairing token" holds the pairing token the dialog showed
     And focus is on the button "Copy the token"
+
+  Scenario: A machine another page removes keeps its fingerprint in the dialog, and Approve and Reject no longer act
+    Given a hub with sign-in off
+    When I make a pairing token on the Machines tab
+    And a machine named "demo-laptop" pairs with the token the dialog showed
+    And a person removes "demo-laptop" on another page of the hub
+    Then the dialog "Copy the pairing token" says "demo-laptop no longer waits for approval"
+    And the group "demo-laptop, paired with this token" holds the buttons "Approve demo-laptop" and "Reject demo-laptop", both unavailable
+    And the group "demo-laptop, paired with this token" shows the key fingerprint "demo-laptop" showed
+
+  Scenario: Escape pressed twice while a rejection waits leaves the dialog open, and the outcome is then said
+    Given a hub with sign-in off
+    And the hub holds its answer to the page's next rejection of a machine
+    When I make a pairing token on the Machines tab
+    And a machine named "demo-laptop" pairs with the token the dialog showed
+    And I press Tab until focus is on the button "Reject demo-laptop" in the dialog
+    And I press Enter
+    And I press Shift+Tab until focus is on the button "Reject demo-laptop" in the dialog
+    And I press Enter
+    And I press Escape
+    And I press Escape
+    Then the dialog "Copy the pairing token" stays open
+    When the hub answers the rejection of a machine it held
+    Then the dialog "Copy the pairing token" says "demo-laptop is rejected."
+
+  Scenario: A machine another page approves keeps its fingerprint in the dialog, and Approve and Reject no longer act
+    Given a hub with sign-in off
+    When I make a pairing token on the Machines tab
+    And a machine named "demo-laptop" pairs with the token the dialog showed
+    And a person approves "demo-laptop" on another page of the hub
+    Then the dialog "Copy the pairing token" says "demo-laptop no longer waits for approval"
+    And the group "demo-laptop, paired with this token" holds the buttons "Approve demo-laptop" and "Reject demo-laptop", both unavailable
+    And the group "demo-laptop, paired with this token" shows the key fingerprint "demo-laptop" showed

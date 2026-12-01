@@ -302,7 +302,9 @@ const SNAPSHOTS: Record<string, string> = {
 - paragraph:
   - button "Open a demo secret"
 - paragraph:
-  - button "Open a held demo review"`,
+  - button "Open a held demo review"
+- paragraph:
+  - button "Open a demo review with a step"`,
   "Pause control": `- heading "Pause control" [level=2]
 - button "Pause the demo updates"
 - paragraph:

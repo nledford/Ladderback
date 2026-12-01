@@ -1,5 +1,6 @@
 use leptos::either::Either;
 use leptos::prelude::*;
+use leptos::wasm_bindgen::JsCast;
 
 use super::button::Content;
 use super::{Button, recover_focus, return_focus, trap_focus};
@@ -38,7 +39,10 @@ pub enum TitleLevel {
 /// Escape closes it, unless the owner takes Escape with `on_cancel`: the
 /// dialog then stays open, and the owner closes it by clearing `open` once it
 /// has done what Escape asks. A browser may still close it on a second
-/// Escape (Chromium's close watcher), which clears `open` as any close does.
+/// Escape (Chromium's close watcher), which clears `open` as any close does,
+/// unless `holds_escape` says `true` when Escape is pressed in the dialog
+/// itself: its key press is then held back, so no Escape closes it. An
+/// Escape in a dialog opened above it is that dialog's, and isn't held.
 /// `on_close` runs each time it closes while its owner still shows it,
 /// before `open` is cleared; taking the dialog away closes it without.
 #[component]
@@ -52,6 +56,7 @@ pub fn ModalDialog(
     #[prop(optional)] starts_on: Option<NodeRef<leptos::html::Button>>,
     #[prop(optional)] on_cancel: Option<Callback<()>>,
     #[prop(optional)] on_close: Option<Callback<()>>,
+    #[prop(optional)] holds_escape: Option<Callback<(), bool>>,
     #[prop(optional, into)] returns_to: Option<String>,
     // Not stripped, so a component drawn with it passes on its own optional
     // fallback.
@@ -144,11 +149,34 @@ pub fn ModalDialog(
                     (None, None) => {}
                 }
             }
-            on:keydown=move |event: web_sys::KeyboardEvent| trap_focus(&dialog, &event)
+            on:keydown=move |event: web_sys::KeyboardEvent| {
+                if event.key() == "Escape" && escape_held(&dialog, &event, holds_escape) {
+                    event.prevent_default();
+                }
+                trap_focus(&dialog, &event);
+            }
         >
             {heading}
             {body}
             {close}
         </dialog>
     }
+}
+
+/// Whether Escape's key `event` is pressed in `dialog` itself, not in a dialog
+/// opened above it, while `holds_escape` says to hold it back.
+fn escape_held(
+    dialog: &NodeRef<leptos::html::Dialog>,
+    event: &web_sys::KeyboardEvent,
+    holds_escape: Option<Callback<(), bool>>,
+) -> bool {
+    let Some(own) = dialog.try_get_untracked().flatten() else {
+        return false;
+    };
+    let in_own = event
+        .target()
+        .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+        .and_then(|target| target.closest("dialog").ok().flatten())
+        .is_some_and(|closest| own.is_same_node(Some(&closest)));
+    in_own && holds_escape.and_then(|holds| holds.try_run(())) == Some(true)
 }

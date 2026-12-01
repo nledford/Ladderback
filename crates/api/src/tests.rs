@@ -1042,14 +1042,18 @@ mod catalog_dto_tests {
     }
 }
 
-/// The page rejects or removes a machine at a path of its own under the
-/// hub's machines, beside its approval, as the hub routes it.
+/// The page rejects or removes a machine at paths of their own under the
+/// hub's machines, beside its approval, as the hub routes them.
 #[test]
-fn a_machines_removal_has_a_path_of_its_own() {
+fn a_machines_removal_and_rejection_have_paths_of_their_own() {
     let id = "0194f3a2-6b1c-7d2e-8f30-415263748596";
     assert_eq!(
         machine_removal_path(id),
         "/api/v1/hub/machines/0194f3a2-6b1c-7d2e-8f30-415263748596/removal"
+    );
+    assert_eq!(
+        machine_rejection_path(id),
+        "/api/v1/hub/machines/0194f3a2-6b1c-7d2e-8f30-415263748596/rejection"
     );
     assert_ne!(machine_removal_path(id), machine_approval_path(id));
 }

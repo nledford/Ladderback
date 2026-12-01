@@ -732,7 +732,7 @@ fn a_removed_agent_leaves_its_tombstone() {
         waiting_with(1, key(4), "laptop"),
     ] {
         assert_eq!(
-            decide_removal(Some(&registered), &key(4), at(10)),
+            decide_removal(Some(&registered), &key(4), Leaving::Removed, at(10)),
             Ok(Tombstone {
                 agent_id: id(1),
                 hostname: name("laptop"),
@@ -743,19 +743,41 @@ fn a_removed_agent_leaves_its_tombstone() {
     }
 }
 
+/// A rejection takes a waiting agent as a removal does, and leaves one
+/// approved meanwhile, as from another tab, registered.
+#[test]
+fn a_rejection_takes_only_a_waiting_agent() {
+    let waiting = waiting_with(1, key(4), "laptop");
+    assert_eq!(
+        decide_removal(Some(&waiting), &key(4), Leaving::Rejected, at(10)),
+        decide_removal(Some(&waiting), &key(4), Leaving::Removed, at(10)),
+    );
+    let approved = record(1, key(4), "laptop");
+    assert_eq!(
+        decide_removal(Some(&approved), &key(4), Leaving::Rejected, at(10)),
+        Err(RemovalRefused::Approved)
+    );
+    assert_eq!(
+        decide_removal(Some(&approved), &key(5), Leaving::Rejected, at(10)),
+        Err(RemovalRefused::Unknown)
+    );
+}
+
 /// A removal names the key the person saw: none registered, or another key
 /// under the ID, removes nothing.
 #[test]
 fn a_removal_under_another_key_or_of_no_agent_is_refused() {
     let registered = record(1, key(4), "laptop");
-    assert_eq!(
-        decide_removal(Some(&registered), &key(5), at(10)),
-        Err(RemovalRefused::Unknown)
-    );
-    assert_eq!(
-        decide_removal(None, &key(4), at(10)),
-        Err(RemovalRefused::Unknown)
-    );
+    for leaving in [Leaving::Removed, Leaving::Rejected] {
+        assert_eq!(
+            decide_removal(Some(&registered), &key(5), leaving, at(10)),
+            Err(RemovalRefused::Unknown)
+        );
+        assert_eq!(
+            decide_removal(None, &key(4), leaving, at(10)),
+            Err(RemovalRefused::Unknown)
+        );
+    }
 }
 
 /// An ordinary token under a removed agent's ID is refused as removed,

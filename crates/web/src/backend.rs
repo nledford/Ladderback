@@ -628,6 +628,13 @@ impl Rereads {
         self.reading = std::mem::take(&mut self.owed);
         self.reading.then_some(Duration::ZERO)
     }
+
+    /// Whether one more read is owed after the one out: an end, an opening
+    /// or a refusal asked for one while it was out, so the one out may have
+    /// been read before it.
+    pub(crate) fn owes(&self) -> bool {
+        self.owed
+    }
 }
 
 #[cfg(test)]
@@ -1693,8 +1700,10 @@ mod tests {
     fn ends_during_a_reread_are_owed_one_more_and_only_one() {
         let mut rereads = Rereads::default();
         assert!(rereads.ask());
+        assert!(!rereads.owes(), "the first is owed nothing after it");
         assert!(!rereads.ask(), "one re-read is out at a time");
         assert!(!rereads.ask(), "a third end shares the one owed");
+        assert!(rereads.owes(), "the one out may have been read before them");
         assert_eq!(
             rereads.finish(true),
             AT_ONCE,

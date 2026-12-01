@@ -39,7 +39,7 @@ use std::time::Duration;
 use api::{
     AgentStatusDto, ApproveAgentDto, EndRecoveryDto, ErrorCode, HUB_MACHINES_PATH,
     HUB_RECOVERY_CONFIRMATION_PATH, HUB_RECOVERY_PATH, HubAgentDto, HubAgentsDto, HubRecoveryDto,
-    MsgArg, RemoveAgentDto, machine_approval_path, machine_removal_path,
+    MsgArg, RemoveAgentDto, machine_approval_path, machine_rejection_path, machine_removal_path,
 };
 use l10n::{Localizer, msg};
 use leptos::prelude::*;
@@ -110,8 +110,10 @@ fn leave_id(agent_id: &str) -> String {
     format!("machines-leave-{agent_id}")
 }
 
-/// What rejecting a waiting machine, or removing an approved one, says, and
-/// the heading of its table, where focus goes once its row is gone.
+/// What rejecting a waiting machine, or removing an approved one, says, the
+/// heading of its table, where focus goes once its row is gone, and where
+/// the page asks for it: a rejection takes only a machine that still waits,
+/// so one another tab approved meanwhile stays (decision 154, as amended).
 struct LeaveWords {
     button: l10n::MessageId,
     title: l10n::MessageId,
@@ -119,6 +121,7 @@ struct LeaveWords {
     working: l10n::MessageId,
     done: l10n::MessageId,
     heading: &'static str,
+    path: fn(&str) -> String,
 }
 
 impl LeaveWords {
@@ -131,6 +134,7 @@ impl LeaveWords {
                 working: msg::UI_MACHINES_REJECTING,
                 done: msg::UI_MACHINES_REJECTED,
                 heading: WAITING_HEADING_ID,
+                path: machine_rejection_path,
             },
             AgentStatusDto::Approved => Self {
                 button: msg::UI_MACHINES_REMOVE,
@@ -139,6 +143,7 @@ impl LeaveWords {
                 working: msg::UI_MACHINES_REMOVING,
                 done: msg::UI_MACHINES_REMOVED,
                 heading: APPROVED_HEADING_ID,
+                path: machine_removal_path,
             },
         }
     }
@@ -156,7 +161,7 @@ pub(super) fn of_machine(localizer: &Localizer, id: l10n::MessageId, hostname: &
 /// Lands one read's answer in `listed`, or its lack of one: an answer
 /// replaces the rows, and no answer keeps them, or says the hub didn't
 /// answer while none has. Whether the tab still waits for its first answer.
-pub(super) fn land(listed: Listed, read: Option<HubAgentsDto>) -> bool {
+fn land(listed: Listed, read: Option<HubAgentsDto>) -> bool {
     if let Some(read) = read {
         let _ = listed.agents.try_set(read.machines);
         let _ = listed.state.try_set(State::Ready);
@@ -184,11 +189,16 @@ fn read(listed: Listed, rereads: StoredValue<Rereads>, visit: &Visit, localizer:
         visit,
         (READ_PATIENCE, ASK_AGAIN),
         move |read| {
+            let answered = read.is_some();
             let before = (listed.state.try_get_untracked() == Some(State::Ready)
                 && !listed.paused_untracked())
             .then(|| listed.agents.try_get_untracked())
             .flatten();
             let waiting = land(listed, read);
+            if answered {
+                let owed = rereads.try_with_value(Rereads::owes).unwrap_or(false);
+                listed.answered(owed);
+            }
             if let Some(before) = before {
                 let now = listed.agents.try_get_untracked().unwrap_or_default();
                 say_refused(&localizer, newly_refused(&before, &now));
@@ -208,13 +218,13 @@ fn say_refused(localizer: &Localizer, hostnames: Vec<String>) {
 }
 
 /// Reads the list into `listed` now, and again when the events stream
-/// opens and when an event of the hub's asks for it, until Settings is
-/// left, paused or not: a pause holds what the page shows, not the reads.
-/// A machine that starts waiting is said politely unless the tables are
-/// paused, whose resume counts it instead. The stream's opening and a
-/// machine that may have used a token ask the unused `tokens` to be read
-/// again too, and such a machine goes to `on_paired`, for the pairing
-/// dialog to follow, so the tab holds one stream.
+/// opens, when an event of the hub's asks for it and when a refusal does,
+/// until Settings is left, paused or not: a pause holds what the page
+/// shows, not the reads. A machine that starts waiting is said politely
+/// unless the tables are paused, whose resume counts it instead. The
+/// stream's opening and a machine that may have used a token ask the unused
+/// `tokens` to be read again too, and such a machine goes to `on_paired`,
+/// for the pairing dialog to follow, so the tab holds one stream.
 fn follow(
     localizer: &Arc<Localizer>,
     listed: Listed,
@@ -225,6 +235,15 @@ fn follow(
     let (visit, departure) = Visit::begin();
     on_cleanup(move || drop(departure));
     read(listed, rereads, &visit, localizer);
+    // A refusal's read, here or in the pairing dialog, goes through the
+    // same reader, so it lands in turn with the others.
+    let (asking, asked_by) = (visit.clone(), Arc::clone(localizer));
+    Effect::new(move |seen: Option<()>| {
+        listed.track_asked();
+        if seen.is_some() {
+            read(listed, rereads, &asking, &asked_by);
+        }
+    });
     let localizer = Arc::clone(localizer);
     let (opening, hearing) = (visit.clone(), visit.clone());
     let (opened, heard_by) = (Arc::clone(&localizer), Arc::clone(&localizer));
@@ -356,10 +375,8 @@ pub(crate) fn Machines(
                     // The list may have changed under the review: another
                     // tab approved it, or it paired again under a new key.
                     // The refusal answers the reader, so that row shows as
-                    // this read of it finds it, even while paused.
-                    let url = format!("{}{HUB_MACHINES_PATH}", ws::origin());
-                    land(listed, ws::poll::<HubAgentsDto>(&url, READ_PATIENCE).await);
-                    listed.refused(&agent.machine_id);
+                    // the read it asks for finds it, even while paused.
+                    listed.read_after_refusal(&agent.machine_id);
                 }
                 None => problem.set(Some(Sentence::new(
                     &text(&localizer, msg::UI_PAIRING_UNANSWERED),
@@ -393,11 +410,8 @@ pub(crate) fn Machines(
         leave_busy.set(true);
         let localizer = Arc::clone(&leave_localizer);
         spawn_local(async move {
-            let url = format!(
-                "{}{}",
-                ws::origin(),
-                machine_removal_path(&agent.machine_id)
-            );
+            let words = LeaveWords::of(&agent.status);
+            let url = format!("{}{}", ws::origin(), (words.path)(&agent.machine_id));
             let answer = ws::post(&url, &ask).await;
             if leave_busy.try_set(false).is_some() {
                 // The tab was left while the removal was on its way.
@@ -406,11 +420,10 @@ pub(crate) fn Machines(
             match answer {
                 Some(Posted::Done(_)) => {
                     listed.removed(&agent.machine_id);
-                    let done = LeaveWords::of(&agent.status).done;
-                    let words = of_machine(&localizer, done, &agent.hostname);
+                    let said_now = of_machine(&localizer, words.done, &agent.hostname);
                     // Said through the announcer, as an approval is.
-                    reply(Politeness::Polite, &words);
-                    said.set(Some(words));
+                    reply(Politeness::Polite, &said_now);
+                    said.set(Some(said_now));
                     leave_open.set(false);
                     // The hub's `AgentRemoved` reads the list again.
                 }
@@ -421,11 +434,10 @@ pub(crate) fn Machines(
                         &args,
                         detail.as_deref(),
                     )));
-                    // Another tab removed it, or it paired again under a
-                    // new key: the row shows as this read finds it.
-                    let url = format!("{}{HUB_MACHINES_PATH}", ws::origin());
-                    land(listed, ws::poll::<HubAgentsDto>(&url, READ_PATIENCE).await);
-                    listed.refused(&agent.machine_id);
+                    // Another tab removed it or approved it, or it paired
+                    // again under a new key: the row shows as the read it
+                    // asks for finds it.
+                    listed.read_after_refusal(&agent.machine_id);
                 }
                 None => leave_problem.set(Some(Sentence::new(
                     &text(&localizer, msg::UI_PAIRING_UNANSWERED),

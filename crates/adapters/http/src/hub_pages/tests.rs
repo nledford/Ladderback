@@ -1339,6 +1339,12 @@ fn remove(peer: IpAddr, headers: &[(&str, String)], agent: &AgentRecord) -> Requ
     build(Method::POST, &path, peer, headers, &body.to_string())
 }
 
+fn reject(peer: IpAddr, headers: &[(&str, String)], agent: &AgentRecord) -> Request {
+    let body = serde_json::json!({ "key": agent.key.to_hex() });
+    let path = api::machine_rejection_path(&agent.agent_id.as_uuid().to_string());
+    build(Method::POST, &path, peer, headers, &body.to_string())
+}
+
 #[tokio::test]
 async fn on_loopback_a_waiting_or_approved_agent_is_removed_under_its_key_once() {
     let daemon = Daemon::hub(false);
@@ -1387,6 +1393,36 @@ async fn on_loopback_a_waiting_or_approved_agent_is_removed_under_its_key_once()
             "{body:?}"
         );
     }
+}
+
+/// A rejection takes a waiting agent, and leaves one another tab approved
+/// in between approved, with no tombstone: only a removal takes it.
+#[tokio::test]
+async fn a_rejection_takes_a_waiting_agent_and_leaves_an_approved_one() {
+    let daemon = Daemon::hub(false);
+    let approved = agent(1, "macbook", true, now());
+    let waiting = agent(2, "laptop", false, now());
+    daemon.registry.hold(approved.clone());
+    daemon.registry.hold(waiting.clone());
+    assert_eq!(
+        refusal(daemon.send(reject(LOOPBACK, &[], &approved)).await).await,
+        (StatusCode::CONFLICT, "machine-approved-already".to_owned())
+    );
+    let kept = daemon.registry.agent(approved.agent_id).await.unwrap();
+    assert_eq!(kept, Some(approved.clone()));
+    let tombstone = daemon.registry.tombstone(approved.agent_id).await.unwrap();
+    assert_eq!(tombstone, None);
+    let rejected = daemon.send(reject(LOOPBACK, &[], &waiting)).await;
+    assert_eq!(rejected.status(), StatusCode::NO_CONTENT);
+    assert_eq!(daemon.registry.agent(waiting.agent_id).await.unwrap(), None);
+    assert_eq!(
+        refusal(daemon.send(reject(LOOPBACK, &[], &waiting)).await).await,
+        (StatusCode::NOT_FOUND, "machine-unknown".to_owned())
+    );
+    assert_eq!(
+        refusal(daemon.send(reject(REMOTE, &[], &approved)).await).await,
+        (StatusCode::FORBIDDEN, "pairing-needs-sign-in".to_owned())
+    );
 }
 
 #[tokio::test]

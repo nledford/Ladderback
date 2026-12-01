@@ -542,6 +542,7 @@ fn removal(n: u128, key: domain::fleet::PublicKey, beyond_loopback: bool) -> Rem
     RemovalAsk {
         agent_id: agent_id(n),
         agent_key: key,
+        leaving: domain::fleet::Leaving::Removed,
         beyond_loopback,
     }
 }

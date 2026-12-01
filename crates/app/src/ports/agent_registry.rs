@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use domain::fleet::{
-    AgentRecord, ApprovalRefused, Fingerprint, MachineCheck, MachineFingerprint, MachineVersion,
-    MachineZone, PairRefusal, PairRequest, Pairing, ProofRefusal, ProofRequest, Proved, PublicKey,
-    RemovalRefused, SecondMachine, TokenId, TokenRecord, Tombstone,
+    AgentRecord, ApprovalRefused, Fingerprint, Leaving, MachineCheck, MachineFingerprint,
+    MachineVersion, MachineZone, PairRefusal, PairRequest, Pairing, ProofRefusal, ProofRequest,
+    Proved, PublicKey, RemovalRefused, SecondMachine, TokenId, TokenRecord, Tombstone,
 };
 use domain::{AgentId, Timestamp};
 
@@ -140,14 +140,17 @@ pub trait AgentRegistry: Send + Sync {
     ) -> Result<Result<AgentRecord, ApprovalRefused>, StoreError>;
 
     /// Removes the agent registered under `agent_id` with `agent_key`, the
-    /// key the person saw, pending or approved, at `now`, with
+    /// key the person saw, as `leaving` asks, at `now`, with
     /// [`domain::fleet::decide_removal`] on the record it holds, and keeps
     /// its tombstone in the same step: of two removals at once, one removes
-    /// and the other is refused `Unknown`. A refusal changes nothing.
+    /// and the other is refused `Unknown`, and a rejection racing an
+    /// approval either rejects first or is refused `Approved`. A refusal
+    /// changes nothing.
     async fn remove(
         &self,
         agent_id: AgentId,
         agent_key: PublicKey,
+        leaving: Leaving,
         now: Timestamp,
     ) -> Result<Result<Tombstone, RemovalRefused>, StoreError>;
 

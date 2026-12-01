@@ -135,6 +135,7 @@ const APPROVAL = "approval of a proposal";
 const REJECTION = "rejection of a proposal";
 const READING = "reading of a plan";
 const REPOSITORIES_READING = "reading of the repositories";
+const MACHINE_REJECTION = "rejection of a machine";
 
 const isProposal = (decision: string) => (pathname: string) =>
   pathname.startsWith("/api/v1/proposals/") && pathname.endsWith(`/${decision}`);
@@ -158,6 +159,10 @@ Given("the daemon holds its answer to the page's next approval of a proposal", f
 
 Given("the daemon holds its answer to the page's next rejection of a proposal", function (this: BrowserWorld) {
   hold(this, REJECTION, isProposal("reject"));
+});
+
+Given("the hub holds its answer to the page's next rejection of a machine", function (this: BrowserWorld) {
+  hold(this, MACHINE_REJECTION, (pathname) => pathname.startsWith("/api/v1/hub/machines/") && pathname.endsWith("/rejection"));
 });
 
 // One plan's table, which a Change button reads to open its form; the list
@@ -215,6 +220,10 @@ When("the daemon answers the approval it held", async function (this: BrowserWor
 
 When("the daemon answers the rejection it held", async function (this: BrowserWorld) {
   await answerHeld(this, REJECTION);
+});
+
+When("the hub answers the rejection of a machine it held", async function (this: BrowserWorld) {
+  await answerHeld(this, MACHINE_REJECTION);
 });
 
 Then("the page asked to save a plan once", function (this: BrowserWorld) {

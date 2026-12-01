@@ -45,3 +45,5 @@ The hub tells its browsers `AgentRemoved` with the machine's agent ID, hostname 
 - The waiting table shows how long a machine has waited, not how long is left, and a lapsed machine leaves it only when the page next reads the hub.
 
 **Amended by [decision 163](163-the-wire-and-stored-names-say-machine.md)** (2026-11-25, #1220): removal is `POST /api/v1/hub/machines/{id}/removal`, the codes `agent-removed`, `agent-key-removed` and `agent-unknown` are `machine-removed`, `machine-key-removed` and `machine-unknown`, the event is `machine-removed`, and the table `agent_tombstones` is `machine_tombstones` (migration `0029_machine_names.sql`).
+
+**Amended** (2026-12-01, #1665): a rejection is a request of its own, `POST /api/v1/hub/machines/{id}/rejection`, and takes only a machine that still waits. A machine another tab approved while Reject's question was open stays approved, and the rejection is refused `machine-approved-already` in the transaction that would have removed it; only Remove, `/removal`, takes an approved machine.

@@ -14,14 +14,14 @@
 use std::sync::Arc;
 
 use api::{
-    ApproveAgentDto, ErrorCode, HUB_MACHINES_PATH, HubAgentDto, HubAgentsDto, RemoveAgentDto,
-    machine_approval_path, machine_removal_path,
+    AgentStatusDto, ApproveAgentDto, ErrorCode, HubAgentDto, RemoveAgentDto, machine_approval_path,
+    machine_rejection_path,
 };
 use l10n::{Localizer, msg};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use super::machines::{land, of_machine};
+use super::machines::of_machine;
 use crate::components::alert::rules::AlertTone;
 use crate::components::button::{Appearance, Content};
 use crate::components::{
@@ -46,8 +46,8 @@ const APPROVE_ID: &str = "pairing-paired-approve";
 const REJECT_ID: &str = "pairing-paired-reject";
 /// The button Reject's question starts on.
 const KEEP_WAITING_ID: &str = "pairing-paired-keep-waiting";
-/// How long the list may take to be read again after a refusal.
-const READ_PATIENCE: std::time::Duration = std::time::Duration::from_secs(5);
+/// The group's status line, which says why Approve and Reject no longer act.
+const STATUS_ID: &str = "pairing-paired-status";
 
 /// Where the group stands.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -104,29 +104,33 @@ impl Group {
     }
 
     /// A refusal of the hub's: said in the group, and the machine's row
-    /// shown as a new read of the list finds it, since another tab may have
-    /// approved or rejected it, or it paired again under a new key.
-    async fn refused(self, listed: Listed, machine: &str, sentence: Sentence) {
+    /// shown as the read it asks of the Machines tab's reader finds it,
+    /// since another tab may have approved or rejected it, or it paired
+    /// again under a new key.
+    fn refused(self, listed: Listed, machine: &str, sentence: Sentence) {
         self.problem.set(Some(sentence));
-        let url = format!("{}{HUB_MACHINES_PATH}", ws::origin());
-        land(listed, ws::poll::<HubAgentsDto>(&url, READ_PATIENCE).await);
-        listed.refused(machine);
+        listed.read_after_refusal(machine);
     }
 }
 
 /// The group of the machine that `paired` with the dialog's token, read from
-/// `listed` and approved with `step_up`.
+/// `listed` and approved with `step_up`. It puts in `on_escape` what Escape
+/// does in the dialog while the group shows, and in `escape_held` whether
+/// its request is on its way, when Escape must not close the dialog at all.
 #[component]
 pub(super) fn PairedMachine(
     localizer: Arc<Localizer>,
     paired: Paired,
     listed: Listed,
     step_up: StepUp,
+    on_escape: StoredValue<Option<Callback<(), bool>>>,
+    escape_held: StoredValue<Option<Signal<bool>>>,
 ) -> impl IntoView {
     // The machine's last listing: kept once the list holds it, and updated
     // while it does, so a rejection, which drops it, leaves the group whole.
     let row = RwSignal::new(None::<HubAgentDto>);
     let machine = paired.machine.clone();
+    let waiting_machine = paired.machine.clone();
     Effect::new(move |_| {
         let found = listed.agents.with(|agents| {
             agents
@@ -138,6 +142,18 @@ pub(super) fn PairedMachine(
             row.set(found);
         }
     });
+    // Whether the latest list still shows the machine waiting: once another
+    // page approves, rejects or removes it, Approve and Reject no longer act,
+    // and the group keeps its fingerprint and says why.
+    let waits = Memo::new(move |_| {
+        listed.agents.with(|agents| {
+            agents.iter().any(|agent| {
+                agent.machine_id == waiting_machine && agent.status == AgentStatusDto::Pending
+            })
+        })
+    });
+    let gone = Signal::derive(move || row.with(Option::is_some) && !waits.get());
+    let gone_said = Signal::derive(move || gone.get().then(|| STATUS_ID.to_owned()));
     let group = Group {
         step: RwSignal::new(Step::Choice),
         confirmation: RwSignal::new(String::new()),
@@ -209,7 +225,7 @@ pub(super) fn PairedMachine(
                 }
                 Some(Posted::Refused(code, args, detail)) => {
                     let sentence = refused_sentence(&localizer, code, &args, detail.as_deref());
-                    group.refused(listed, &agent.machine_id, sentence).await;
+                    group.refused(listed, &agent.machine_id, sentence);
                 }
                 None => group.problem.set(Some(Sentence::new(
                     &text(&localizer, msg::UI_PAIRING_UNANSWERED),
@@ -237,7 +253,7 @@ pub(super) fn PairedMachine(
             let url = format!(
                 "{}{}",
                 ws::origin(),
-                machine_removal_path(&agent.machine_id)
+                machine_rejection_path(&agent.machine_id)
             );
             let answer = ws::post(&url, &ask).await;
             if group.busy.try_set(false).is_some() {
@@ -255,7 +271,7 @@ pub(super) fn PairedMachine(
                 }
                 Some(Posted::Refused(code, args, detail)) => {
                     let sentence = refused_sentence(&localizer, code, &args, detail.as_deref());
-                    group.refused(listed, &agent.machine_id, sentence).await;
+                    group.refused(listed, &agent.machine_id, sentence);
                 }
                 None => group.problem.set(Some(Sentence::new(
                     &text(&localizer, msg::UI_PAIRING_UNANSWERED),
@@ -267,23 +283,24 @@ pub(super) fn PairedMachine(
 
     // Escape takes the step-up or Reject's question back to the choice,
     // rather than closing the dialog, and does nothing while a request is
-    // on its way. It is heard on the window, wherever focus is in the modal
-    // dialog: focus moves to the step-up or Keep waiting a frame after the
-    // press that put it there, and an Escape pressed between them would
-    // otherwise close the dialog.
-    let escaped = window_event_listener(leptos::ev::keydown, move |event| {
-        if event.key() != "Escape" {
-            return;
-        }
+    // on its way. The dialog asks it first, wherever focus is in the dialog:
+    // focus moves to the step-up or Keep waiting a frame after the press that
+    // put it there, and an Escape pressed between them goes back too. An
+    // Escape in a dialog opened above it, such as Sign in again, is that
+    // dialog's. The callback goes with the group, so a dialog that no longer
+    // shows it closes on Escape. While the request is on its way, the dialog
+    // also holds Escape's key press back, since Chromium lets the cancel of a
+    // second Escape through and would close it, the answer unsaid.
+    on_escape.set_value(Some(Callback::new(move |()| {
         let to = match group.step.try_get_untracked() {
             Some(Step::Approving) => APPROVE_ID,
             Some(Step::Rejecting) => REJECT_ID,
-            Some(Step::Choice | Step::Done) | None => return,
+            Some(Step::Choice | Step::Done) | None => return false,
         };
-        event.prevent_default();
         group.back(to);
-    });
-    on_cleanup(move || escaped.remove());
+        true
+    })));
+    escape_held.set_value(Some(group.busy.into()));
 
     let name = of_machine(&localizer, msg::UI_PAIRING_PAIRED_NAME, &hostname);
     let fingerprint_name = of_machine(&localizer, msg::UI_MACHINES_FINGERPRINT, &hostname);
@@ -292,6 +309,7 @@ pub(super) fn PairedMachine(
         of_machine(&localizer, msg::UI_MACHINES_REJECT, &hostname),
     );
     let reject_ask = of_machine(&localizer, msg::UI_PAIRING_REJECT_ASK, &hostname);
+    let gone_words = of_machine(&localizer, msg::UI_PAIRING_PAIRED_GONE, &hostname);
     let (approving, rejecting) = (
         of_machine(&localizer, msg::UI_MACHINES_APPROVING, &hostname),
         of_machine(&localizer, msg::UI_MACHINES_REJECTING, &hostname),
@@ -316,12 +334,16 @@ pub(super) fn PairedMachine(
                         content=Content::Text(approve_label.clone().into())
                         appearance=Appearance::Filled
                         tone=Tone::Primary
+                        disabled=gone
+                        described_by=gone_said
                         on_press=choose_approve
                     />
                     <Button
                         id=REJECT_ID
                         content=Content::Text(reject_label.clone().into())
                         tone=Tone::Error
+                        disabled=gone
+                        described_by=gone_said
                         on_press=choose_reject
                     />
                 </p>
@@ -341,6 +363,8 @@ pub(super) fn PairedMachine(
                         appearance=Appearance::Filled
                         tone=Tone::Primary
                         busy=group.busy
+                        disabled=gone
+                        described_by=gone_said
                         on_press=approve
                     />
                     <Button
@@ -359,6 +383,8 @@ pub(super) fn PairedMachine(
                         appearance=Appearance::Filled
                         tone=Tone::Error
                         busy=group.busy
+                        disabled=gone
+                        described_by=gone_said
                         on_press=reject
                     />
                     <Button
@@ -430,7 +456,7 @@ pub(super) fn PairedMachine(
                     .map(|sentence| dialog_refusal_alert(&problem_localizer, sentence))
             }}
             {steps}
-            <p role="status">
+            <p id=STATUS_ID role="status">
                 {move || {
                     if group.busy.get() {
                         Some(
@@ -441,7 +467,7 @@ pub(super) fn PairedMachine(
                             },
                         )
                     } else {
-                        group.said.get()
+                        group.said.get().or_else(|| gone.get().then(|| gone_words.clone()))
                     }
                 }}
             </p>

@@ -74,7 +74,7 @@ pub use presence::{
 };
 pub use registry::{
     AgentRecord, AgentStatus, ApprovalRefused, HostnameKey, HostnameSkeleton, HubModeOffRefused,
-    LONGEST_TOKEN_LIFE, ListedAgent, Lookalike, PENDING_LIFE, PENDING_LIMIT, PairRefusal,
+    LONGEST_TOKEN_LIFE, Leaving, ListedAgent, Lookalike, PENDING_LIFE, PENDING_LIMIT, PairRefusal,
     PairRequest, Pairing, PairingView, ProofRefusal, ProofRequest, ProofView, Proved,
     RemovalRefused, SHORTEST_TOKEN_LIFE, TOKEN_LIFE, TokenLifeRefused, TokenRecord, TokenUse,
     Tombstone, UNUSED_TOKEN_LIMIT, UnusedTokensFull, admits_unused_token, decide_approval,

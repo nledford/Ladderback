@@ -586,6 +586,10 @@ ui-pairing-reject-ask = Reject { $hostname }? It stops waiting and can't sync wi
 # The button that takes back a Reject in the dialog: the machine goes on waiting for approval.
 ui-pairing-keep-waiting = Keep waiting
 
+# Said in the dialog's group of the machine that paired with its token once the hub's list no longer shows it waiting, as when another page approved, rejected or removed it: its Approve and Reject then no longer act.
+# $hostname (text): the machine's hostname.
+ui-pairing-paired-gone = { $hostname } no longer waits for approval, so it can't be approved or rejected here.
+
 # Said on the page when Cancel this token was pressed, the dialog was closed before the hub answered, and the hub canceled the token.
 ui-pairing-closed-canceled = The unused pairing token was canceled.
 

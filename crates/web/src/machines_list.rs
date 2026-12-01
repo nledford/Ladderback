@@ -34,6 +34,12 @@ pub(crate) struct Listed {
     /// Whether a read has answered.
     pub(crate) state: RwSignal<State>,
     held: RwSignal<Option<Held>>,
+    /// The machines whose approval or rejection the hub refused, each shown
+    /// as the read the refusal asked for finds it.
+    refusals: StoredValue<Vec<String>>,
+    /// Asks the Machines tab's reader, which every read of the list goes
+    /// through, for a read.
+    asked: Trigger,
 }
 
 impl Listed {
@@ -42,6 +48,8 @@ impl Listed {
             agents: RwSignal::new(Vec::new()),
             state: RwSignal::new(State::Loading),
             held: RwSignal::new(None),
+            refusals: StoredValue::new(Vec::new()),
+            asked: Trigger::new(),
         }
     }
 
@@ -157,31 +165,68 @@ impl Listed {
         }
     }
 
+    /// The hub refused the page's approval or rejection of `agent_id`: the
+    /// reader is asked for a read, and the read that answers it shows the
+    /// row as it finds it ([`Self::refused`]). Every read goes through the
+    /// reader, one at a time, so no answer read before a removal lands after
+    /// it and brings the machine back.
+    pub(crate) fn read_after_refusal(self, agent_id: &str) {
+        self.refusals.try_update_value(|ids| {
+            if !ids.iter().any(|id| id == agent_id) {
+                ids.push(agent_id.to_owned());
+            }
+        });
+        self.asked.notify();
+    }
+
+    /// Tracks the reads refusals ask for, for the reader.
+    pub(crate) fn track_asked(self) {
+        self.asked.track();
+    }
+
+    /// A read answered and landed: the rows refusals wait on show as it
+    /// found them. While another read is `owed`, this one may have been
+    /// asked before a refusal, so the refusal waits for that one too.
+    pub(crate) fn answered(self, owed: bool) {
+        if owed {
+            return;
+        }
+        let ids = self
+            .refusals
+            .try_update_value(std::mem::take)
+            .unwrap_or_default();
+        for id in ids {
+            self.refused(&id);
+        }
+    }
+
     /// Shows `agent_id` as the hub last listed it, in the copy too, once its
     /// approval was refused and the list read again: the refusal answers the
     /// reader's own press, so the row they compare and approve next is the
     /// hub's, not the one taken at the pause. Gone from the list, it leaves
-    /// the copy too.
-    pub(crate) fn refused(self, agent_id: &str) {
-        if self.held.with_untracked(Option::is_none) {
+    /// the copy too. Settings gone, nothing is left to show it.
+    fn refused(self, agent_id: &str) {
+        if self.held.try_with_untracked(Option::is_none) != Some(false) {
             return;
         }
-        let now = self.agents.with_untracked(|agents| {
+        let Some(now) = self.agents.try_with_untracked(|agents| {
             agents
                 .iter()
                 .find(|agent| agent.machine_id == agent_id)
                 .cloned()
-        });
-        self.held.update(|held| {
+        }) else {
+            return;
+        };
+        self.held.try_update(|held| {
             if let Some(held) = held {
-                match &now {
+                match now {
                     Some(now) => {
                         for row in held
                             .agents
                             .iter_mut()
                             .filter(|row| row.machine_id == agent_id)
                         {
-                            row.clone_from(now);
+                            row.clone_from(&now);
                         }
                     }
                     None => held.agents.retain(|row| row.machine_id != agent_id),
@@ -460,6 +505,8 @@ pub(crate) fn heard(event: &UiEvent) -> Heard {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use l10n::Localizer;
 
     use super::*;
@@ -918,17 +965,19 @@ mod tests {
         // demo-desktop started to wait.
         let mut repaired = agent("demo-laptop", AgentStatusDto::Pending, 1);
         repaired.key = "key-again".to_owned();
+        listed.read_after_refusal("agent-demo-laptop");
         listed.agents.set(vec![
             repaired.clone(),
             agent("demo-desktop", AgentStatusDto::Pending, 1),
         ]);
-        listed.refused("agent-demo-laptop");
+        listed.answered(false);
         let shown = listed.of(AgentStatusDto::Pending).get_untracked();
         assert_eq!(
             shown,
             [repaired, agent("demo-mini", AgentStatusDto::Pending, 5)]
         );
-        listed.refused("agent-demo-mini");
+        listed.read_after_refusal("agent-demo-mini");
+        listed.answered(false);
         assert_eq!(hostnames(listed, AgentStatusDto::Pending), ["demo-laptop"]);
         assert!(listed.paused());
         assert_eq!(listed.pending(), 1);
@@ -937,9 +986,86 @@ mod tests {
     #[test]
     fn a_refusal_while_not_paused_changes_nothing() {
         let listed = listed(vec![agent("demo-laptop", AgentStatusDto::Pending, 5)]);
-        listed.refused("agent-demo-laptop");
+        listed.read_after_refusal("agent-demo-laptop");
+        listed.answered(false);
         assert!(!listed.paused());
         assert_eq!(hostnames(listed, AgentStatusDto::Pending), ["demo-laptop"]);
+    }
+
+    /// A read that was out when the hub refused may have been read before
+    /// another tab acted: the refusal's row shows as the read after it finds
+    /// it, and later reads reach the paused copy no more.
+    #[test]
+    fn a_refusal_waits_for_the_read_it_asked_for() {
+        let listed = listed(vec![agent("demo-laptop", AgentStatusDto::Pending, 5)]);
+        listed.pause();
+        listed.read_after_refusal("agent-demo-laptop");
+        listed.agents.set(Vec::new());
+        listed.answered(true);
+        assert_eq!(hostnames(listed, AgentStatusDto::Pending), ["demo-laptop"]);
+        listed
+            .agents
+            .set(vec![agent("demo-laptop", AgentStatusDto::Approved, 1)]);
+        listed.answered(false);
+        assert_eq!(hostnames(listed, AgentStatusDto::Approved), ["demo-laptop"]);
+        listed.agents.set(Vec::new());
+        listed.answered(false);
+        assert_eq!(hostnames(listed, AgentStatusDto::Approved), ["demo-laptop"]);
+    }
+
+    /// Two refusals before the read they asked for answers: that read shows
+    /// both machines as it finds them, not only the first refused.
+    #[test]
+    fn refusals_of_two_machines_before_one_read_both_show_as_it_finds_them() {
+        let listed = listed(vec![
+            agent("demo-laptop", AgentStatusDto::Pending, 5),
+            agent("demo-mini", AgentStatusDto::Pending, 5),
+        ]);
+        listed.pause();
+        listed.read_after_refusal("agent-demo-laptop");
+        listed.read_after_refusal("agent-demo-mini");
+        let mut repaired = agent("demo-laptop", AgentStatusDto::Pending, 1);
+        repaired.key = "key-again".to_owned();
+        listed.agents.set(vec![repaired.clone()]);
+        listed.answered(false);
+        assert_eq!(
+            listed.of(AgentStatusDto::Pending).get_untracked(),
+            [repaired]
+        );
+    }
+
+    /// A refusal asks the reader for a read: what follows the asked reads
+    /// runs again on each refusal, and not before one.
+    #[test]
+    fn a_refusal_asks_whoever_follows_the_asked_reads() {
+        let listed = listed(vec![agent("demo-laptop", AgentStatusDto::Pending, 5)]);
+        let runs = AtomicUsize::new(0);
+        let reader = Memo::new(move |_| {
+            listed.track_asked();
+            runs.fetch_add(1, Ordering::Relaxed) + 1
+        });
+        assert_eq!(reader.get_untracked(), 1);
+        assert_eq!(reader.get_untracked(), 1);
+        listed.read_after_refusal("agent-demo-laptop");
+        assert_eq!(reader.get_untracked(), 2);
+        listed.read_after_refusal("agent-demo-laptop");
+        assert_eq!(reader.get_untracked(), 3);
+    }
+
+    /// A read that lands once Settings is left, and its lists with it,
+    /// changes nothing and doesn't panic.
+    #[test]
+    fn a_read_landing_after_settings_is_left_changes_nothing() {
+        let owner = Owner::new();
+        let listed = owner.with(|| {
+            let listed = listed(vec![agent("demo-laptop", AgentStatusDto::Pending, 5)]);
+            listed.pause();
+            listed.read_after_refusal("agent-demo-laptop");
+            listed
+        });
+        owner.cleanup();
+        listed.read_after_refusal("agent-demo-laptop");
+        listed.answered(false);
     }
 
     #[test]

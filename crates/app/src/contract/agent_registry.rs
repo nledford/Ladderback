@@ -9,9 +9,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use domain::fleet::{
     AgentRecord, AgentStatus, ApprovalRefused, BindingKind, Fingerprint, Hostname, KEY_BYTES,
-    MachineCheck, MachineFingerprint, MachineVersion, MachineZone, PENDING_LIFE, PENDING_LIMIT,
-    PairRefusal, PairRequest, Pairing, ProofRefusal, ProofRequest, PublicKey, RemovalRefused,
-    SecondMachine, TokenRecord, TokenUse, Tombstone,
+    Leaving, MachineCheck, MachineFingerprint, MachineVersion, MachineZone, PENDING_LIFE,
+    PENDING_LIMIT, PairRefusal, PairRequest, Pairing, ProofRefusal, ProofRequest, PublicKey,
+    RemovalRefused, SecondMachine, TokenRecord, TokenUse, Tombstone,
 };
 use domain::{AgentId, Timestamp, Uuid};
 
@@ -40,6 +40,7 @@ async fn removals_and_lapses(harness: &dyn AgentRegistryHarness) {
     a_removed_key_is_refused_under_a_new_id(harness).await;
     a_removal_of_an_unknown_agent_or_another_key_changes_nothing(harness).await;
     racing_removals_remove_once(harness).await;
+    a_rejection_leaves_an_agent_approved_first(harness).await;
     lapsed_pending_agents_are_dropped_without_a_tombstone(harness).await;
 }
 
@@ -1188,9 +1189,18 @@ async fn remove(
     request: &PairRequest,
     now: Timestamp,
 ) -> Option<Result<Tombstone, RemovalRefused>> {
+    leave(registry, request, Leaving::Removed, now).await
+}
+
+async fn leave(
+    registry: &dyn AgentRegistry,
+    request: &PairRequest,
+    leaving: Leaving,
+    now: Timestamp,
+) -> Option<Result<Tombstone, RemovalRefused>> {
     ok(
         registry
-            .remove(request.agent_id, request.agent_key, now)
+            .remove(request.agent_id, request.agent_key, leaving, now)
             .await,
         "removing",
     )
@@ -1379,7 +1389,14 @@ async fn racing_removals_remove_once(harness: &dyn AgentRegistryHarness) {
     let registry = harness.empty().await;
     add(registry.as_ref(), &token).await;
     pair(registry.as_ref(), &request, at(10)).await;
-    let removals = (0..8).map(|n| registry.remove(request.agent_id, request.agent_key, at(20 + n)));
+    let removals = (0..8).map(|n| {
+        registry.remove(
+            request.agent_id,
+            request.agent_key,
+            Leaving::Removed,
+            at(20 + n),
+        )
+    });
     let results = futures::future::join_all(removals).await;
     let removed = results
         .iter()
@@ -1390,6 +1407,62 @@ async fn racing_removals_remove_once(harness: &dyn AgentRegistryHarness) {
         .filter(|result| matches!(result, Ok(Err(RemovalRefused::Unknown))))
         .count();
     assert_eq!((removed, refused), (1, 7), "{results:?}");
+}
+
+/// A rejection takes a waiting agent, and leaves one approved before it,
+/// as from another tab, approved and with no tombstone. Racing, the
+/// approval and the rejection decide on the same record: one of them wins.
+async fn a_rejection_leaves_an_agent_approved_first(harness: &dyn AgentRegistryHarness) {
+    let (Some(first), Some(second), Some(waiting), Some(approved)) = (
+        token(1, 0),
+        token(2, 0),
+        request(1, 1, "laptop"),
+        request(2, 2, "desktop"),
+    ) else {
+        return;
+    };
+    let registry = harness.empty().await;
+    add(registry.as_ref(), &first).await;
+    add(registry.as_ref(), &second).await;
+    pair(registry.as_ref(), &waiting, at(10)).await;
+    pair(registry.as_ref(), &approved, at(10)).await;
+    approve(registry.as_ref(), &approved, at(15)).await;
+    let before = agents(registry.as_ref()).await;
+    assert_eq!(
+        leave(registry.as_ref(), &approved, Leaving::Rejected, at(20)).await,
+        Some(Err(RemovalRefused::Approved))
+    );
+    assert_eq!(agents(registry.as_ref()).await, before);
+    assert_eq!(tombstone(registry.as_ref(), approved.agent_id).await, None);
+    assert!(matches!(
+        leave(registry.as_ref(), &waiting, Leaving::Rejected, at(20)).await,
+        Some(Ok(_))
+    ));
+    assert!(
+        tombstone(registry.as_ref(), waiting.agent_id)
+            .await
+            .is_some()
+    );
+
+    let (Some(third), Some(racing)) = (token(3, 0), request(3, 3, "tablet")) else {
+        return;
+    };
+    add(registry.as_ref(), &third).await;
+    pair(registry.as_ref(), &racing, at(30)).await;
+    let (approval, rejection) = futures::join!(
+        registry.approve(racing.agent_id, racing.agent_key, at(40)),
+        registry.remove(racing.agent_id, racing.agent_key, Leaving::Rejected, at(40)),
+    );
+    let kept = tombstone(registry.as_ref(), racing.agent_id).await;
+    let one_wins = match (&approval, &rejection) {
+        (Ok(Ok(_)), Ok(Err(RemovalRefused::Approved))) => kept.is_none(),
+        (Ok(Err(ApprovalRefused::Unknown)), Ok(Ok(_))) => kept.is_some(),
+        _ => false,
+    };
+    assert!(
+        one_wins,
+        "one of the approval and the rejection wins: {approval:?}, {rejection:?}, {kept:?}"
+    );
 }
 
 async fn lapsed_pending_agents_are_dropped_without_a_tombstone(harness: &dyn AgentRegistryHarness) {

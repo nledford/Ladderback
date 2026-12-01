@@ -1800,7 +1800,12 @@ async fn only_a_signed_agent_removed_stands_the_machine_removed() {
     let identity = paired(&hub, 1).await;
     let record = hub.registry.agent(agent_id(1)).await.unwrap().unwrap();
     hub.registry
-        .remove(agent_id(1), record.key, hub.clock.now())
+        .remove(
+            agent_id(1),
+            record.key,
+            domain::fleet::Leaving::Removed,
+            hub.clock.now(),
+        )
         .await
         .unwrap()
         .unwrap();
@@ -4038,7 +4043,12 @@ async fn a_command_to_a_machine_not_approved_is_refused_and_nothing_is_sent() {
         .went_live_taking(agent_id(1), 1, Box::new(|| {}), Some(Accepts::all()))
         .await;
     hub.registry
-        .remove(agent_id(1), approved.key, hub.clock.now())
+        .remove(
+            agent_id(1),
+            approved.key,
+            domain::fleet::Leaving::Removed,
+            hub.clock.now(),
+        )
         .await
         .unwrap()
         .unwrap();
