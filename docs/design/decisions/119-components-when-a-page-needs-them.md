@@ -8,7 +8,7 @@
 
 **Amended 2026-12-01 (the maintainer):** `0.8.0` takes M5 (#974) alone, released once it is done; `0.9.0` takes M8 and M9 together, once both are done. The amendment of 2026-11-29 is replaced. Milestones after them still take one release each, in the order they finish (operations.md §12.1).
 
-**Amended 2026-12-01, later (the maintainer):** `0.9.0` takes M8 and M9, now "Hub, pairing and recovery" (#1665, #1664, #1466, #1467, #1468, #1471), and no longer M9's control half; this replaces the previous amendment's `0.9.0` sentence. Real-world testing goes better with a shorter `0.9.0`, and the hub's managed maintenance (#572), restore from the hub (#575) and owner choice (#1445) each need their own threat model first. They are M12, "Hub, managed maintenance and restore", released after `0.9.0` and before `1.0.0`, which follows M10 and M12.
+**Amended 2026-12-01, later (the maintainer):** `0.9.0` takes M8 and M9, now "Hub, pairing and recovery" (#1665, #1664, #1466, #1467, #1468, #1471), and no longer M9's control half; this replaces the previous amendment's `0.9.0` sentence. Real-world testing goes better with short releases, and the hub's managed maintenance (#572), restore from the hub (#575) and owner choice (#1445) each need their own threat model first. Releases before `1.0.0` needn't match milestone numbers, and there are as many as needed: `0.10.0` takes M12, "Hub, managed maintenance and restore", and M13, "Safety and upgrades"; `0.11.0` takes M14, "Set and forget"; then M10, renamed "Polish and docs" on 2026-12-01, in one release or several; `1.0.0` follows M10.
 
 ## The rule
 
