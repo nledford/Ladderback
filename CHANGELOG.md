@@ -9,6 +9,12 @@ All notable changes to Ladderback are listed here. The format follows
 
 ## [0.8.0](https://github.com/nledford/Ladderback/compare/v0.7.0...v0.8.0) - 2026-12-01
 
+### Upgrading from 0.7.0
+
+Upgrade the hub first, then its machines. A 0.7.0 machine keeps working with a 0.8.0 hub, with no change on the machine, so they can follow at your own pace. On its first start, 0.8.0 adds what scheduled maintenance keeps to its database, with every existing row kept. Going back to 0.7.0 afterward needs a copy of the data folder made before the upgrade ([Upgrading before 1.0](https://github.com/nledford/Ladderback/blob/main/docs/guide/hub.md#upgrading-before-10)).
+
+Existing repositories keep the maintenance they had: only a repository you create in 0.8.0 gets the weekly check and the prune after it.
+
 ### Breaking
 
 - A restored hub renews a lease only when its holder proves it still holds it ([#1899](https://github.com/nledford/Ladderback/pull/1899))
@@ -36,16 +42,11 @@ All notable changes to Ladderback are listed here. The format follows
 - Say sign-in off on the API tokens tab as information ([#1816](https://github.com/nledford/Ladderback/pull/1816))
 - Keep the dashboard's attention links, and their focus, across changes ([#1820](https://github.com/nledford/Ladderback/pull/1820))
 - Move focus to the heading when Back or Forward changes one machine's page to another's ([#1826](https://github.com/nledford/Ladderback/pull/1826))
-- Run the script tests' git without the caller's GIT_DIR ([#1852](https://github.com/nledford/Ladderback/pull/1852))
-- Keep the toolchain managers' folders out of the local test home ([#1837](https://github.com/nledford/Ladderback/pull/1837))
 - Name every empty required field of the plan form at once ([#1856](https://github.com/nledford/Ladderback/pull/1856))
 - Say a plan saved without a schedule runs only when started ([#1857](https://github.com/nledford/Ladderback/pull/1857))
 - Clear the repository form's problems as its request is sent ([#1861](https://github.com/nledford/Ladderback/pull/1861))
 - Kill a daemon at exit even when the run hasn't read its worker's news ([#1870](https://github.com/nledford/Ladderback/pull/1870))
-- Ask git again on the next build when it didn't answer, and say why it failed ([#1873](https://github.com/nledford/Ladderback/pull/1873))
-- Follow the beat mutant's exclusion to its new line ([#1875](https://github.com/nledford/Ladderback/pull/1875))
 - A hub's clock set forward or back no longer hastens or delays a machine's offline alert ([#1913](https://github.com/nledford/Ladderback/pull/1913))
-- Stop the page's clock where it stands, not a tenth of a second past its read ([#1915](https://github.com/nledford/Ladderback/pull/1915))
 - Scheduled maintenance follows config changes during its wait, is skipped when held at its turn, and records a restart ([#1911](https://github.com/nledford/Ladderback/pull/1911))
 - A scheduled prune waits while its repository's scheduled check waits ([#1924](https://github.com/nledford/Ladderback/pull/1924))
 
