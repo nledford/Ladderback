@@ -211,7 +211,12 @@ impl FailureDetail {
     }
 
     fn cut_to(text: &str, bytes: usize) -> Option<Self> {
-        todo!("{text}{bytes}")
+        let mut end = text.len().min(bytes);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let cut = text.get(..end)?;
+        (!cut.is_empty()).then(|| Self(cut.to_owned()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -249,21 +254,51 @@ impl WarningCounts {
     /// there were (a code named twice counts both): the most frequent
     /// [`MAX_WARNING_CODES`] codes, ties by code, and the rest counted.
     pub fn of(counts: impl IntoIterator<Item = (WireName, u64)>) -> Self {
-        let _ = counts.into_iter();
-        todo!()
+        let mut summed: Vec<(WireName, u64)> = Vec::new();
+        for (code, count) in counts {
+            match summed.iter_mut().find(|(held, _)| *held == code) {
+                Some((_, held)) => *held = held.saturating_add(count),
+                None => summed.push((code, count)),
+            }
+        }
+        summed.sort_by(|(a, a_count), (b, b_count)| {
+            b_count
+                .cmp(a_count)
+                .then_with(|| a.as_str().cmp(b.as_str()))
+        });
+        let mut counts = Vec::new();
+        let mut more = 0_u64;
+        for (code, count) in summed {
+            match NonZeroU64::new(count) {
+                Some(count) if counts.len() < MAX_WARNING_CODES => {
+                    counts.push(WarningCount { code, count });
+                }
+                _ => more = more.saturating_add(count),
+            }
+        }
+        Self { counts, more }
     }
 
     /// The counts a report read holds, as it holds them; none when they
     /// name more than [`MAX_WARNING_CODES`] codes, or a code twice.
     pub fn from_parts(counts: Vec<WarningCount>, more: u64) -> Option<Self> {
-        let _ = (counts, more);
-        todo!()
+        let distinct = counts.iter().enumerate().all(|(place, count)| {
+            counts
+                .iter()
+                .take(place)
+                .all(|other| other.code != count.code)
+        });
+        (counts.len() <= MAX_WARNING_CODES && distinct).then_some(Self { counts, more })
     }
 
     /// These counts with the last code left out and its warnings counted
     /// with the rest, so a report fits its frame; as they are without codes.
     pub fn without_last(&self) -> Self {
-        todo!()
+        let mut shorter = self.clone();
+        if let Some(last) = shorter.counts.pop() {
+            shorter.more = shorter.more.saturating_add(last.count.get());
+        }
+        shorter
     }
 
     pub fn counts(&self) -> &[WarningCount] {

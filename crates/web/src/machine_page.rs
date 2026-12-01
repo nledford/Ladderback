@@ -13,8 +13,11 @@
 
 use std::sync::Arc;
 
-use api::{HubMachineDto, IanaZone, MachineOperationDto, MachinePlanDto, MsgArg};
-use l10n::{Localizer, msg};
+use api::{
+    ErrorCode, ErrorDto, HubMachineDto, IanaZone, MachineOperationDto, MachinePlanDto, MsgArg,
+    WarningCode,
+};
+use l10n::{Localizer, code, msg};
 use leptos::prelude::*;
 use leptos_router::hooks::use_params_map;
 
@@ -28,6 +31,7 @@ use crate::dashboard::{
     Fleet, connection_line, no_plans, not_found, outcome_badge, progress_reading,
 };
 use crate::dashboard_page::{follow, pause_control, shown_instant};
+use crate::operations::failure_sentence;
 use crate::operations_page::badge_of;
 use crate::repositories::Sentence;
 use crate::routes::{NotFound, PAGE_HEADING_ID, PageHeading, machine_title, text_with, time_view};
@@ -451,17 +455,14 @@ fn operation_columns(
                         Failure::Sentence(sentence) => {
                             view! { <p>{sentence_view(sentence)}</p> }.into_any()
                         }
-                        Failure::Code(code) => view! { <p><bdi>{code}</bdi></p> }.into_any(),
+                        Failure::Code(code) => view! {
+                            <p>
+                                <bdi>{code}</bdi>
+                            </p>
+                        }.into_any(),
                     });
                     let warnings = (!warnings.is_empty()).then(|| {
-                        view! {
-                            <ul>
-                                {warnings
-                                    .into_iter()
-                                    .map(|warning| view! { <li>{warning}</li> })
-                                    .collect_view()}
-                            </ul>
-                        }
+                        view! { <ul>{warnings.into_iter().map(|warning| view! { <li>{warning}</li> }).collect_view()}</ul> }
                     });
                     view! {
                         {failure}
@@ -569,8 +570,66 @@ struct OperationDetails {
 
 /// The details `operation` says, in `localizer`'s words.
 fn details(localizer: &Localizer, operation: &MachineOperationDto) -> OperationDetails {
-    let _ = (localizer, operation);
-    todo!()
+    let failure = operation.code.as_deref().map(|code| {
+        let Some(known) = known::<ErrorCode>(code, ErrorCode::Unknown) else {
+            let note = localizer
+                .message(
+                    msg::UI_MACHINE_FAILURE_NEWER,
+                    &[("code", MsgArg::Text(code.to_owned()))],
+                )
+                .into_text();
+            return Failure::Sentence(Sentence::new(&note, None));
+        };
+        let error = ErrorDto {
+            code: known,
+            args: operation.args.clone(),
+            detail: operation.detail.clone(),
+        };
+        // A release before decision 187 sends the code alone: a sentence
+        // that needs an argument it lacks would read wrong.
+        let lacks = known
+            .args()
+            .iter()
+            .any(|spec| !spec.optional && !error.args.contains_key(spec.name));
+        if lacks {
+            Failure::Code(code.to_owned())
+        } else {
+            Failure::Sentence(failure_sentence(localizer, &error))
+        }
+    });
+    let mut warnings: Vec<String> = operation
+        .warnings
+        .iter()
+        .map(|warning| {
+            let count = ("count", MsgArg::Count(warning.count));
+            match known::<WarningCode>(&warning.code, WarningCode::Unknown) {
+                Some(code) => localizer.message(code::warning_count_message(code), &[count]),
+                None => localizer.message(
+                    msg::UI_MACHINE_WARNINGS_NEWER,
+                    &[("code", MsgArg::Text(warning.code.clone())), count],
+                ),
+            }
+            .into_text()
+        })
+        .collect();
+    if let Some(more) = operation.more_warnings.filter(|more| *more > 0) {
+        warnings.push(
+            localizer
+                .message(
+                    msg::UI_MACHINE_WARNINGS_MORE,
+                    &[("count", MsgArg::Count(more))],
+                )
+                .into_text(),
+        );
+    }
+    OperationDetails { failure, warnings }
+}
+
+/// The code `name` names, when this build knows it: a name it doesn't know
+/// reads as `unknown`, which is that code only when the machine named it.
+fn known<C: serde::de::DeserializeOwned + PartialEq>(name: &str, unknown: C) -> Option<C> {
+    let code: C = serde_json::from_value(serde_json::Value::String(name.to_owned())).ok()?;
+    (code != unknown || name == "unknown").then_some(code)
 }
 
 #[cfg(test)]

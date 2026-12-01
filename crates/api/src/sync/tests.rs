@@ -170,6 +170,29 @@ fn a_refusal_names_its_error_code() {
     }
 }
 
+/// A failure's words and an end's warnings ride beside the code, and a
+/// report that names fields this build doesn't know still reads, as a
+/// release before decision 187 reads one of a newer machine.
+#[test]
+fn a_reports_words_and_warnings_read_back_and_unknown_fields_pass() {
+    let text = r#"{"epoch":"e","seq":7,"op_id":"o","event":"failed","at":1800000000,"code":"hook-failed","args":{"phase":{"type":"text","value":"before"}},"detail":"exit 3","warnings":[{"code":"hook-warning","count":3}],"more_warnings":2,"later":true}"#;
+    let report = ReportPayload::from_bytes(text.as_bytes()).unwrap();
+    assert_eq!(report.detail.as_deref(), Some("exit 3"));
+    assert_eq!(
+        report.warnings,
+        [WarningCountPayload {
+            code: "hook-warning".to_owned(),
+            count: 3,
+        }]
+    );
+    assert_eq!(report.more_warnings, Some(2));
+    assert_eq!(
+        report.args.as_ref().and_then(|args| args.get("phase")),
+        Some(&serde_json::json!({"type": "text", "value": "before"}))
+    );
+    assert_eq!(ReportPayload::from_bytes(&report.to_bytes()), Ok(report));
+}
+
 /// A report and its acknowledgement are the JSON the other side reads, and
 /// read back as written; a failure's code goes by its wire name (§7.2).
 #[test]

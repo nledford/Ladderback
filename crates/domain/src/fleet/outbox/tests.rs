@@ -250,16 +250,18 @@ fn warnings_keep_the_16_most_frequent_codes_and_count_the_rest() {
         .map(|n| (name(&format!("code-{n:02}")), n + 1))
         .collect();
     counts.push((name("code-00"), 1));
-    counts.push((name("tie-b"), 10));
-    counts.push((name("tie-a"), 10));
+    counts.push((name("tie-b"), 6));
+    counts.push((name("tie-a"), 6));
     let warnings = WarningCounts::of(counts);
     let kept = counted(&warnings);
     assert_eq!(kept.len(), MAX_WARNING_CODES);
     assert_eq!(kept[0], ("code-19", 20));
-    assert_eq!(kept[MAX_WARNING_CODES - 1], ("tie-a", 10));
+    // Ties by code: code-05 and tie-a are kept, tie-b is left out.
+    assert_eq!(kept[MAX_WARNING_CODES - 2], ("code-05", 6));
+    assert_eq!(kept[MAX_WARNING_CODES - 1], ("tie-a", 6));
     assert!(!kept.iter().any(|(code, _)| *code == "tie-b"));
-    // Left out: tie-b (10), code-08 (9) … code-01 (2), code-00 (1 + 1).
-    assert_eq!(warnings.more(), 10 + (2..=9).sum::<u64>() + 2);
+    // Left out: tie-b (6), code-04 (5) … code-01 (2), code-00 (1 + 1).
+    assert_eq!(warnings.more(), 6 + (2..=5).sum::<u64>() + 2);
     assert!(WarningCounts::of([]).is_empty());
     assert_eq!(counted(&WarningCounts::of([(name("hook-warning"), 0)])), []);
 }

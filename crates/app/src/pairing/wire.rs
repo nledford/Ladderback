@@ -290,10 +290,14 @@ pub fn fitted(mut report: AgentReport) -> AgentReport {
         if over == 0 {
             return report;
         }
-        if let Happening::Failed { words, .. } = &mut report.happening
+        if let Happening::Failed { words, .. } = &report.happening
             && let Some(detail) = &words.detail
         {
-            words.detail = detail.shorter(detail.as_str().len().saturating_sub(over));
+            let detail = detail.clone();
+            let cut = longest_fit(&report, &detail);
+            if let Happening::Failed { words, .. } = &mut report.happening {
+                words.detail = cut;
+            }
         } else if !report.warnings.counts().is_empty() {
             report.warnings = report.warnings.without_last();
         } else if let Happening::Failed { words, .. } = &mut report.happening
@@ -304,6 +308,32 @@ pub fn fitted(mut report: AgentReport) -> AgentReport {
             return report;
         }
     }
+}
+
+/// The longest cut of `detail` with which `report`'s frame fits, found by
+/// halving: none when even the shortest doesn't.
+fn longest_fit(report: &AgentReport, detail: &FailureDetail) -> Option<FailureDetail> {
+    let with = |bytes: usize| {
+        let cut = detail.shorter(bytes);
+        let mut tried = report.clone();
+        if let Happening::Failed { words, .. } = &mut tried.happening {
+            words.detail.clone_from(&cut);
+        }
+        (frame_bytes(&tried) <= MAX_FRAME_BYTES).then_some(cut)
+    };
+    let (mut fits, mut over) = (0, detail.as_str().len());
+    let mut best = None;
+    while fits < over {
+        let middle = fits + (over - fits).div_ceil(2);
+        match with(middle) {
+            Some(cut) => {
+                best = cut;
+                fits = middle;
+            }
+            None => over = middle - 1,
+        }
+    }
+    best
 }
 
 /// The most bytes `report`'s frame can take: at the last place an outbox
