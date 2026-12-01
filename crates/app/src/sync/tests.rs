@@ -655,3 +655,71 @@ async fn a_pulse_going_stale_and_its_return_are_logged_once_each() {
     assert!(!sync.stalled(&mut holding));
     assert_eq!(crate::test_log::logged_by("app::sync"), []);
 }
+
+/// A configuration store that can't read its file.
+struct ConfigUnreadable;
+
+fn config_error() -> crate::ports::ConfigError {
+    crate::ports::ConfigError::Unavailable {
+        file: "/home/demo/.config/ladderback/config.toml".to_owned(),
+        detail: "permission denied".to_owned(),
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::ports::ConfigStore for ConfigUnreadable {
+    async fn load(&self) -> Result<domain::planning::AgentConfig, crate::ports::ConfigError> {
+        Err(config_error())
+    }
+
+    async fn save(
+        &self,
+        _config: &domain::planning::AgentConfig,
+    ) -> Result<(), crate::ports::ConfigError> {
+        Err(config_error())
+    }
+
+    async fn record_id(
+        &self,
+        _alias: &domain::RepositoryAlias,
+        _read: &domain::planning::RepositoryConfig,
+        _id: &domain::RepositoryId,
+    ) -> Result<(), crate::ports::RecordError> {
+        Err(crate::ports::RecordError::Store(config_error()))
+    }
+}
+
+/// While `hub.unreachable` stays due because the configuration can't be
+/// read, each retry tells it again, but the report of the configuration
+/// is made only when it changes, so a long outage logs it once
+/// (decision 199).
+#[tokio::test]
+async fn an_unreadable_configuration_is_reported_once_while_an_alert_stays_due() {
+    use std::sync::Mutex;
+
+    use crate::fakes::{FakeSecrets, InMemoryOperationStore, RecordingNotifier};
+    use crate::notifications::{Notify, Report};
+
+    let clock = a_clock();
+    let reports: Arc<Mutex<Vec<Report>>> = Arc::default();
+    let heard = Arc::clone(&reports);
+    let sync = sync_reading(clock.clone(), None).with_hub_alerts(
+        Arc::new(Notify::new(
+            Arc::new(ConfigUnreadable),
+            Arc::new(InMemoryOperationStore::new()),
+            Arc::new(FakeSecrets::new()),
+            Arc::new(RecordingNotifier::new()),
+        )),
+        Arc::new(move |report| heard.lock().unwrap().push(report)),
+    );
+    let mut holding = Holding::default();
+    holding.contact.reached(conditions::sample(clock.as_ref()));
+    clock.advance(SignedDuration::from_mins(15));
+    assert_eq!(sync.alert_unreachable(&mut holding).await, None);
+    clock.advance(LONGEST_BACKOFF);
+    assert_eq!(sync.alert_unreachable(&mut holding).await, None);
+    assert_eq!(
+        *reports.lock().unwrap(),
+        [Report::ConfigUnavailable(config_error())]
+    );
+}
