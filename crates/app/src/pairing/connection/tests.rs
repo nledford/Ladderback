@@ -5062,3 +5062,57 @@ async fn a_machine_whose_scheduler_stalls_during_a_listing_lets_go_of_its_hub() 
         "the listing never ended"
     );
 }
+
+/// A machine whose scheduler passes holds its connection through a listing
+/// that outlasts several heartbeats, beating at each one's turn: only a
+/// stalled scheduler ends it there (decision 196).
+#[tokio::test]
+async fn a_machine_whose_scheduler_passes_beats_on_through_a_listing() {
+    let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    let held = Arc::new(HeldListings {
+        engine: crate::fakes::ListingEngine::default(),
+        begun: tokio::sync::Notify::new(),
+        through: tokio::sync::Notify::new(),
+    });
+    // The scheduler just passed: its pulse stays fresh for the 3 minutes.
+    let pulse = Arc::new(crate::pulse::Pulse::new(leasing.machine_clock.clone()));
+    pulse.passed();
+    let connector = Arc::new(LoopbackHubConnector::to(leasing.hub.pairing.clone()));
+    let sync = listing_first(&leasing, held.clone(), connector.clone()).with_pulse(pulse);
+    let heartbeat = domain::fleet::heartbeat_kind();
+    let watched = async {
+        held.begun.notified().await;
+        let before = sent_of(&connector, &heartbeat).len();
+        // 3 minutes of heartbeats, the listing held all along.
+        for _ in 0..6 {
+            if !leasing.hub.pairing.is_online(agent_id(1)) {
+                return None;
+            }
+            leasing
+                .machine_clock
+                .advance(domain::fleet::HEARTBEAT_EVERY);
+            tokio::task::yield_now().await;
+        }
+        leasing
+            .hub
+            .pairing
+            .is_online(agent_id(1))
+            .then(|| sent_of(&connector, &heartbeat).len() - before)
+    };
+    let running = std::pin::pin!(sync.run());
+    let watched = std::pin::pin!(watched);
+    let beat = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        futures::future::select(running, watched),
+    )
+    .await;
+    assert!(
+        matches!(beat, Ok(futures::future::Either::Right((Some(6), _)))),
+        "the machine didn't beat on through the listing: {:?}",
+        beat.map(|either| match either {
+            futures::future::Either::Right((beats, _)) => beats,
+            futures::future::Either::Left(_) => None,
+        })
+    );
+    assert_eq!(held.engine.listings(&photos()), 0, "the listing went on");
+}
