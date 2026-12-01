@@ -5,9 +5,11 @@
 //! the page and what it says of its guess (decision 193), what a token is
 //! asked for, how long it has left on the page's own clock and how its
 //! lapse reads, the life typed, which token the dialog and a cancel are
-//! about, what the section says of a cancel once the dialog is closed, and
-//! when the unused tokens' list is read again. `settings/agents.rs` and
-//! `settings/pairing_tokens.rs` are its glue.
+//! about, what the section says of a cancel once the dialog is closed,
+//! when the unused tokens' list is read again, and whether Approve in the
+//! dialog asks the hub at once and what a refusal of it does (#1665, slice
+//! 6). `settings/agents.rs`, `settings/pairing_tokens.rs` and
+//! `settings/paired_machine.rs` are its glue.
 
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::str::FromStr;
@@ -452,8 +454,7 @@ fn said_once_closed(answer: Option<&Posted>) -> Option<MessageId> {
 /// that paired with it in the same session. With sign-in off, the hub key's
 /// fingerprint is asked for each approval, in place, as before.
 pub(crate) fn approves_at_once(step_up: &StepUp) -> bool {
-    let _ = step_up;
-    todo!()
+    matches!(step_up, StepUp::Password)
 }
 
 /// What the dialog's machine group does with an approval the hub refused
@@ -473,8 +474,11 @@ pub(crate) enum ApprovalRefusal {
 /// What the group does with an approval refused with `code`, asked `at_once`
 /// with no confirmation, or confirmed by the step-up typed.
 pub(crate) fn approval_refusal(at_once: bool, code: ErrorCode) -> ApprovalRefusal {
-    let _ = (at_once, code);
-    todo!()
+    match code {
+        ErrorCode::StepUpFailed if at_once => ApprovalRefusal::AskStepUp,
+        ErrorCode::StepUpFailed => ApprovalRefusal::StepUpWrong,
+        _ => ApprovalRefusal::Said,
+    }
 }
 
 // The unused tokens' list, paused or not, and when it is read again.

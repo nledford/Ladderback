@@ -37,8 +37,13 @@ impl SameSittings {
     /// lapses. What lapsed by `now` is let go, so the hub keeps no more
     /// than the tokens that live.
     pub fn made(&mut self, session: SessionDigest, token: &TokenRecord, now: Timestamp) {
-        let _ = (session, token, now);
-        todo!()
+        self.let_go(now);
+        self.sittings.push(Sitting {
+            session,
+            pairing_key: token.pairing_key,
+            lapses_at: token.expires_at,
+            machine: None,
+        });
     }
 
     /// The agent `agent_id` with `agent_key` paired with the token whose
@@ -46,8 +51,13 @@ impl SameSittings {
     /// agent with that key alone. The first pairing on a token is kept, and
     /// one again on it changes nothing.
     pub fn paired(&mut self, pairing_key: &PublicKey, agent_id: AgentId, agent_key: PublicKey) {
-        let _ = (pairing_key, agent_id, agent_key);
-        todo!()
+        if let Some(sitting) = self
+            .sittings
+            .iter_mut()
+            .find(|sitting| sitting.pairing_key == *pairing_key)
+        {
+            sitting.machine.get_or_insert((agent_id, agent_key));
+        }
     }
 
     /// Whether the step-up of a token made by `session` approves the agent
@@ -61,8 +71,18 @@ impl SameSittings {
         agent_key: &PublicKey,
         now: Timestamp,
     ) -> bool {
-        let _ = (session, agent_id, agent_key, now);
-        todo!()
+        self.let_go(now);
+        let machine = Some((agent_id, *agent_key));
+        let found = self
+            .sittings
+            .iter()
+            .position(|sitting| sitting.session == *session && sitting.machine == machine);
+        found.map(|at| self.sittings.swap_remove(at)).is_some()
+    }
+
+    /// Lets go of every sitting whose token lapsed by `now`.
+    fn let_go(&mut self, now: Timestamp) {
+        self.sittings.retain(|sitting| now < sitting.lapses_at);
     }
 }
 
