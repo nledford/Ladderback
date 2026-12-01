@@ -960,6 +960,21 @@ mod tests {
     }
 
     #[test]
+    fn a_schedule_whose_jitter_alone_runs_past_the_last_time_has_no_overdue_instant() {
+        let every = Schedule::new(Interval::new(SignedDuration::from_hours(6)).unwrap())
+            .with_jitter(SignedDuration::from_hours(2))
+            .unwrap();
+        let late = Timestamp::MAX - SignedDuration::from_hours(13);
+        assert_eq!(every.overdue_at(&zone("UTC"), late), None);
+        assert!(
+            Schedule::new(Interval::new(SignedDuration::from_hours(6)).unwrap())
+                .overdue_at(&zone("UTC"), late)
+                .is_some(),
+            "without the jitter it has one"
+        );
+    }
+
+    #[test]
     fn a_schedule_whose_moment_after_the_next_is_past_the_last_time_is_never_overdue() {
         let every = Schedule::new(Interval::new(SignedDuration::from_hours(6)).unwrap());
         let success = Timestamp::MAX - SignedDuration::from_hours(7);
