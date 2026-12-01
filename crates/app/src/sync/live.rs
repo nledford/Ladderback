@@ -72,17 +72,24 @@ fn reported_plan(standing: PlanStanding) -> ReportedPlan {
         }),
         next_run: standing.next_run.and_then(EpochSeconds::from_timestamp),
         overdue: match standing.cadence {
-            // An instant before 1970 is told as 1970: it has come.
             PlanCadence::Scheduled {
                 overdue_at: Some(at),
-            } => Some(OverdueAt::At(
-                EpochSeconds::from_timestamp(at).unwrap_or(EpochSeconds::from_seconds(0)),
-            )),
+            } => Some(OverdueAt::At(second_from(at))),
             PlanCadence::Scheduled { overdue_at: None } => Some(OverdueAt::Never),
             PlanCadence::Unscheduled | PlanCadence::Planned { .. } => None,
         },
         plan: standing.plan,
     }
+}
+
+/// The first whole second at or after `at`, so the hub never flags a plan
+/// before its machine would; an instant before 1970 is told as 1970, which
+/// has come.
+fn second_from(at: Timestamp) -> EpochSeconds {
+    let second = at
+        .as_second()
+        .saturating_add(i64::from(at.subsec_nanosecond() > 0));
+    u64::try_from(second).map_or(EpochSeconds::from_seconds(0), EpochSeconds::from_seconds)
 }
 
 /// The latest progress of the operation the agent runs, as its events tell
