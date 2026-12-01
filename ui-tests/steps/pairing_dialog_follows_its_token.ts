@@ -68,6 +68,7 @@ Then(
 );
 
 Then("the group {string} holds no button", async function (this: BrowserWorld, name: string) {
+  await expect(group(this, name)).toBeVisible();
   await expect(group(this, name).getByRole("button")).toHaveCount(0);
 });
 
