@@ -735,7 +735,8 @@ error-pairing-token-unknown = That pairing token isn't waiting any more: it was 
 # approve or to remove.
 error-machine-unknown = No { -machine } is registered under that ID with that key: it never paired, it was removed, rejected or dropped, or it holds another key now. Read the list again and compare the key with the one on the { -machine }'s own screen.
 
-# The machine asked to be approved is approved already.
+# The machine asked to be approved, or rejected while it waited, is approved
+# already: another page approved it first.
 error-machine-approved-already = That { -machine } is approved already.
 
 # The hub couldn't read or keep its key or its tokens.

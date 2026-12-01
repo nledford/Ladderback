@@ -717,7 +717,8 @@ pub enum ErrorCode {
     /// No machine waits for approval under the agent ID and the key asked
     /// for: it never paired, it was dropped, or it holds another key now.
     MachineUnknown,
-    /// The machine asked to be approved is approved already.
+    /// The machine asked to be approved or rejected is approved already: a
+    /// rejection takes only a machine that still waits (decision 154).
     MachineApprovedAlready,
     /// The hub couldn't read or keep its key or its tokens.
     HubUnavailable,
