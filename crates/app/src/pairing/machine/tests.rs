@@ -37,6 +37,20 @@ fn key(byte: u8) -> PublicKey {
     PublicKey::from_bytes([byte; 32]).unwrap()
 }
 
+/// A connect failure said by its code: the refusal it is said with.
+trait SaidByCode {
+    fn refusal(&self, address: &str) -> Refusal;
+}
+
+impl SaidByCode for ConnectFailure {
+    fn refusal(&self, address: &str) -> Refusal {
+        match self.said(address) {
+            Unconnected::Refused(refusal) => refusal,
+            other => panic!("{self:?} is said as {other:?}, not by its code"),
+        }
+    }
+}
+
 /// Each way `pair` can fail is said with the code that names it, the
 /// address where the person can check it, and the system's words where
 /// they say more than the code.
@@ -246,14 +260,6 @@ fn each_connect_failure_is_said_with_its_code() {
             ErrorCode::BindingUnavailable,
         ),
         (
-            ConnectFailure::Challenge(ChallengeRefused::HubKeyMismatch),
-            ErrorCode::HubKeyMismatch,
-        ),
-        (
-            ConnectFailure::Challenge(ChallengeRefused::HubProofInvalid),
-            ErrorCode::HubProofInvalid,
-        ),
-        (
             ConnectFailure::Challenge(ChallengeRefused::NoCommonHandshake),
             ErrorCode::ProtocolOutOfDate,
         ),
@@ -328,12 +334,11 @@ fn a_refusal_a_proof_cannot_get_names_the_hubs_code() {
     }
 }
 
-/// A connection that failed in the machine itself, or with no pairing to
-/// connect with, is said as unknown with what went wrong as its detail.
+/// A connection that failed in the machine itself is said as unknown with
+/// what went wrong as its detail.
 #[test]
 fn a_connect_failure_no_code_names_is_unknown_with_its_detail() {
     for failure in [
-        ConnectFailure::NotPaired,
         ConnectFailure::PinFull,
         ConnectFailure::Identity(IdentityError::AttemptInFlight),
         ConnectFailure::Signing(SigningError("no key".to_owned())),
@@ -361,8 +366,9 @@ fn a_hub_that_proves_another_key_is_no_reason_to_pair_again() {
         ChallengeRefused::HubKeyMismatch,
         ChallengeRefused::HubProofInvalid,
     ] {
-        assert!(
-            ConnectFailure::Challenge(refused).hub_unproved(),
+        assert_eq!(
+            ConnectFailure::Challenge(refused).said(ADDRESS),
+            Unconnected::HubUnproved,
             "{refused:?}"
         );
     }
@@ -372,7 +378,10 @@ fn a_hub_that_proves_another_key_is_no_reason_to_pair_again() {
         ConnectFailure::Link(LinkError::PinMismatch),
         ConnectFailure::Unsigned,
     ] {
-        assert!(!other.hub_unproved(), "{other:?}");
+        assert!(
+            matches!(other.said(ADDRESS), Unconnected::Refused(_)),
+            "{other:?}"
+        );
     }
 }
 
@@ -460,42 +469,60 @@ fn a_machine_pairs_under_the_name_asked_or_else_its_own() {
     assert_eq!(named(None, ""), Err(NotAHostname(String::new())));
 }
 
-/// A key file that stopped the pairing or the connection is told apart
-/// from every other failure, so it can be said by its file and mode.
+/// A key file other users can read or change, which stopped the pairing or
+/// the connection, is said by its file and mode rather than as a refusal;
+/// any other key file error is said by its code.
 #[test]
-fn a_key_file_that_stopped_it_is_told_apart() {
-    let exposed = IdentityError::Exposed {
+fn an_exposed_key_file_is_said_by_its_file_and_mode() {
+    let exposed = || IdentityError::Exposed {
         file: KeyFile::AgentKey,
         mode: 0o644,
     };
     assert_eq!(
-        PairFailure::Pairing(AgentPairingError::Identity(exposed.clone())).key_files(),
-        Some(&exposed)
+        PairFailure::Pairing(AgentPairingError::Identity(exposed())).said(ADDRESS),
+        Unpaired::KeyFileExposed {
+            file: KeyFile::AgentKey,
+            mode: 0o644,
+        }
     );
     assert_eq!(
-        ConnectFailure::Identity(exposed.clone()).key_files(),
-        Some(&exposed)
+        ConnectFailure::Identity(exposed()).said(ADDRESS),
+        Unconnected::KeyFileExposed {
+            file: KeyFile::AgentKey,
+            mode: 0o644,
+        }
     );
-    for other in [
-        PairFailure::Pairing(AgentPairingError::Unsigned),
-        PairFailure::OutOfTurn,
-    ] {
-        assert_eq!(other.key_files(), None, "{other:?}");
-    }
-    for other in [ConnectFailure::NotPaired, ConnectFailure::Unsigned] {
-        assert_eq!(other.key_files(), None, "{other:?}");
-    }
+    let damaged = || IdentityError::Damaged {
+        file: KeyFile::AgentKey,
+    };
+    assert!(matches!(
+        PairFailure::Pairing(AgentPairingError::Identity(damaged())).said(ADDRESS),
+        Unpaired::Refused(Refusal {
+            code: ErrorCode::Unknown,
+            ..
+        })
+    ));
+    assert_eq!(
+        ConnectFailure::Identity(damaged()).refusal(ADDRESS).code,
+        ErrorCode::Unknown
+    );
 }
 
-/// Only a machine with no pin or no agent key never paired.
+/// A pairing failure other than an exposed key file is said by its code.
 #[test]
-fn only_a_machine_with_no_pairing_is_not_paired() {
-    assert!(ConnectFailure::NotPaired.not_paired());
-    for other in [
-        ConnectFailure::PinFull,
-        ConnectFailure::Refused(signed("proof-refused", None)),
-        ConnectFailure::Identity(IdentityError::AttemptInFlight),
-    ] {
-        assert!(!other.not_paired(), "{other:?}");
-    }
+fn a_pairing_failure_is_said_by_its_code() {
+    assert_eq!(
+        PairFailure::Route(RouteRefused::PlainOffLoopback).said(ADDRESS),
+        Unpaired::Refused(Refusal::of(ErrorCode::PlainAddress))
+    );
+}
+
+/// A machine with no pin or no agent key is told it never paired, not
+/// given a code.
+#[test]
+fn a_machine_that_never_paired_is_told_so() {
+    assert_eq!(
+        ConnectFailure::NotPaired.said(ADDRESS),
+        Unconnected::NotPaired
+    );
 }

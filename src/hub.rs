@@ -12,7 +12,8 @@ use app::leases::MaintenanceLeases;
 use app::ownership::RepositoryOwners;
 use app::pairing::{
     AgentPairing, AgentPairingError, ConnectFailure, ConnectToHub, Connected, Followed, HubPairing,
-    HubPairingError, HubStart, NotAHostname, PairWithHub, follows_its_hub, hostname_or_own,
+    HubPairingError, HubStart, NotAHostname, PairWithHub, Refusal, Unconnected, Unpaired,
+    follows_its_hub, hostname_or_own,
 };
 use app::ports::{
     AgentRegistry as _, EventBus, Identity as _, IdentityError, Signing as _, StoreError,
@@ -689,16 +690,28 @@ fn tls_refused(localizer: &Localizer, refusal: &TlsKeyRefusal) -> io::Result<Exi
 }
 
 /// The arguments of `cli-key-file-exposed` when `error` refused a key file
-/// other users can read or change: its name and its mode in octal, as
-/// `chmod` takes it (#1137).
+/// other users can read or change.
 fn exposed(error: &IdentityError) -> Option<Vec<(&'static str, MsgArg)>> {
     match error {
-        IdentityError::Exposed { file, mode } => Some(vec![
-            ("file", text(file)),
-            ("mode", text(format!("{mode:04o}"))),
-        ]),
+        IdentityError::Exposed { file, mode } => Some(key_file_exposed(*file, *mode)),
         _ => None,
     }
+}
+
+/// The arguments of `cli-key-file-exposed`: the key file's name and its
+/// mode in octal, as `chmod` takes it (#1137).
+fn key_file_exposed(file: KeyFile, mode: u32) -> Vec<(&'static str, MsgArg)> {
+    vec![("file", text(file)), ("mode", text(format!("{mode:04o}")))]
+}
+
+/// Writes `refusal` on standard error.
+fn say_refused(localizer: &Localizer, refusal: &Refusal) -> io::Result<()> {
+    to_stderr(&refusal_line(
+        localizer,
+        refusal.code,
+        &refusal.args,
+        refusal.detail.as_deref(),
+    ))
 }
 
 fn refused(localizer: &Localizer, detail: &str) -> io::Result<ExitCode> {
@@ -890,19 +903,14 @@ async fn on_the_agent(
             Ok(ExitCode::SUCCESS)
         }
         Err(failure) => {
-            if let Some(identity) = failure.key_files()
-                && let Some(args) = exposed(identity)
-            {
-                say(localizer, msg::CLI_KEY_FILE_EXPOSED, &args)?;
-                return Ok(ExitCode::FAILURE);
+            match failure.said(&address) {
+                Unpaired::KeyFileExposed { file, mode } => say(
+                    localizer,
+                    msg::CLI_KEY_FILE_EXPOSED,
+                    &key_file_exposed(file, mode),
+                )?,
+                Unpaired::Refused(refusal) => say_refused(localizer, &refusal)?,
             }
-            let refusal = failure.refusal(&address);
-            to_stderr(&refusal_line(
-                localizer,
-                refusal.code,
-                &refusal.args,
-                refusal.detail.as_deref(),
-            ))?;
             Ok(ExitCode::FAILURE)
         }
     }
@@ -1150,31 +1158,20 @@ fn say_unconnected(
     failure: &ConnectFailure,
     address: &str,
 ) -> io::Result<ExitCode> {
-    if failure.not_paired() {
-        say(localizer, msg::CLI_HUB_STATUS_NOT_PAIRED, &[])?;
-        return Ok(ExitCode::FAILURE);
-    }
-    if let Some(identity) = failure.key_files()
-        && let Some(args) = exposed(identity)
-    {
-        say(localizer, msg::CLI_KEY_FILE_EXPOSED, &args)?;
-        return Ok(ExitCode::FAILURE);
-    }
-    if failure.hub_unproved() {
-        say(
+    match failure.said(address) {
+        Unconnected::NotPaired => say(localizer, msg::CLI_HUB_STATUS_NOT_PAIRED, &[])?,
+        Unconnected::KeyFileExposed { file, mode } => say(
+            localizer,
+            msg::CLI_KEY_FILE_EXPOSED,
+            &key_file_exposed(file, mode),
+        )?,
+        Unconnected::HubUnproved => say(
             localizer,
             msg::CLI_HUB_STATUS_HUB_UNPROVED,
             &[("address", text(address))],
-        )?;
-        return Ok(ExitCode::FAILURE);
+        )?,
+        Unconnected::Refused(refusal) => say_refused(localizer, &refusal)?,
     }
-    let refusal = failure.refusal(address);
-    to_stderr(&refusal_line(
-        localizer,
-        refusal.code,
-        &refusal.args,
-        refusal.detail.as_deref(),
-    ))?;
     Ok(ExitCode::FAILURE)
 }
 
@@ -1610,7 +1607,9 @@ mod tests {
                 holder: None,
                 signature: domain::fleet::Signature::from_bytes([0; 64]).unwrap(),
             });
-            let refusal = failure.refusal("https://hub.example");
+            let Unconnected::Refused(refusal) = failure.said("https://hub.example") else {
+                panic!("{name} is said by its code");
+            };
             let text = l10n::Localizer::new(&[]).error(
                 refusal.code,
                 &refusal.args,
@@ -1713,7 +1712,9 @@ mod tests {
             pinned: key(7),
             token: key(9),
         });
-        let refusal = failure.refusal("https://hub.example");
+        let Unpaired::Refused(refusal) = failure.said("https://hub.example") else {
+            panic!("a pin on another hub is said by its code");
+        };
         assert_ne!(refusal.code, api::ErrorCode::Unknown);
         assert_eq!(refusal.detail, None);
         let localizer = Localizer::new(&["en-US".parse().expect("a locale")]);

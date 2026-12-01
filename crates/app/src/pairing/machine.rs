@@ -2,11 +2,13 @@
 //! it at the terminal and the machine's web UI takes it over HTTP (§16,
 //! decisions 120 and 121; #1849): the name the machine pairs under, whether
 //! `pair <address>` follows the hub it paired with or pairs with a token,
-//! and each failure to pair or to connect as the error code and arguments a
-//! person reads it with, so both ask and say the same.
+//! and how each failure to pair or to connect is said, in words of its own
+//! or by its error code and arguments, so both ask and say the same.
 
 use api::{ErrorCode, MsgArg};
-use domain::fleet::{Fingerprint, Hostname, HubAddress, MachineZone, RouteRefused, WelcomeRefused};
+use domain::fleet::{
+    Fingerprint, Hostname, HubAddress, KeyFile, MachineZone, RouteRefused, WelcomeRefused,
+};
 use domain::{AgentId, Timestamp};
 
 use super::agent::{AgentPairingError, ChallengeRefused};
@@ -101,19 +103,49 @@ impl Refusal {
     }
 }
 
+/// How a pairing that failed is said.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unpaired {
+    /// A key file other users of this machine can read or change, `mode`
+    /// its permission bits: it was refused, never used (#1137).
+    KeyFileExposed { file: KeyFile, mode: u32 },
+    /// Any other failure, said by its code.
+    Refused(Refusal),
+}
+
+/// How a connection to the hub that failed is said: in words of its own
+/// where the code's advice couldn't be followed, by its code otherwise.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unconnected {
+    /// The machine holds no pin, or no agent key: it never paired.
+    NotPaired,
+    /// A key file other users of this machine can read or change, `mode`
+    /// its permission bits: it was refused, never used (#1137).
+    KeyFileExposed { file: KeyFile, mode: u32 },
+    /// The hub didn't prove the key this machine pinned. Its codes' advice
+    /// to pair again can't be followed while the machine holds that pin.
+    HubUnproved,
+    /// Any other failure, said by its code.
+    Refused(Refusal),
+}
+
 impl PairFailure {
-    /// The error the machine's key files gave, when they stopped the
-    /// pairing.
-    pub const fn key_files(&self) -> Option<&IdentityError> {
+    /// How `pair` says this failure, the token's hub at `address`. Nothing
+    /// names anything of the token but its address (I4).
+    pub fn said(&self, address: &str) -> Unpaired {
         match self {
-            Self::Pairing(AgentPairingError::Identity(error)) => Some(error),
-            _ => None,
+            Self::Pairing(AgentPairingError::Identity(IdentityError::Exposed { file, mode })) => {
+                Unpaired::KeyFileExposed {
+                    file: *file,
+                    mode: *mode,
+                }
+            }
+            _ => Unpaired::Refused(self.refusal(address)),
         }
     }
 
-    /// What `pair` says this failure with, the token's hub at `address`.
-    /// Nothing names anything of the token but its address (I4).
-    pub fn refusal(&self, address: &str) -> Refusal {
+    /// This failure's code and arguments, the token's hub at `address`.
+    fn refusal(&self, address: &str) -> Refusal {
         let at = |code, detail| Refusal {
             code,
             args: vec![("address", text(address))],
@@ -182,39 +214,43 @@ impl PairFailure {
 }
 
 impl ConnectFailure {
-    /// What `hub-status` says this failure with, the hub at `address` the
-    /// first tried. Nothing names anything of the pin but its address.
-    pub fn refusal(&self, address: &str) -> Refusal {
+    /// How `hub-status`, and `pair <address>`, say this failure, the hub at
+    /// `address` the first tried. Nothing names anything of the pin but
+    /// its address.
+    pub fn said(&self, address: &str) -> Unconnected {
+        let refused = |code| Unconnected::Refused(Refusal::of(code));
         match self {
-            Self::Route(route) => PairFailure::Route(*route).refusal(address),
+            Self::NotPaired => Unconnected::NotPaired,
+            Self::Identity(IdentityError::Exposed { file, mode }) => Unconnected::KeyFileExposed {
+                file: *file,
+                mode: *mode,
+            },
+            Self::Challenge(
+                ChallengeRefused::HubKeyMismatch | ChallengeRefused::HubProofInvalid,
+            ) => Unconnected::HubUnproved,
+            Self::Route(route) => Unconnected::Refused(PairFailure::Route(*route).refusal(address)),
             Self::Link(LinkError::Closed {
                 reason: Some(reason),
             }) if wire_code(reason) == Some(ErrorCode::BindingUnavailable) => {
-                Refusal::of(ErrorCode::BindingUnavailable)
+                refused(ErrorCode::BindingUnavailable)
             }
             Self::Link(LinkError::Closed { .. } | LinkError::Unreadable)
             | Self::OutOfTurn
             | Self::Unsigned
             | Self::Welcome(WelcomeRefused::Expiry | WelcomeRefused::Protocols) => {
-                Refusal::of(ErrorCode::HubLinkLost)
+                refused(ErrorCode::HubLinkLost)
             }
-            Self::Link(link) => PairFailure::Link(link.clone()).refusal(address),
-            Self::Challenge(ChallengeRefused::HubKeyMismatch) => {
-                Refusal::of(ErrorCode::HubKeyMismatch)
-            }
-            Self::Challenge(ChallengeRefused::HubProofInvalid) => {
-                Refusal::of(ErrorCode::HubProofInvalid)
+            Self::Link(link) => {
+                Unconnected::Refused(PairFailure::Link(link.clone()).refusal(address))
             }
             Self::Challenge(ChallengeRefused::BindingUnavailable) => {
-                Refusal::of(ErrorCode::BindingUnavailable)
+                refused(ErrorCode::BindingUnavailable)
             }
             Self::Challenge(ChallengeRefused::NoCommonHandshake)
             | Self::Welcome(WelcomeRefused::NoCommonProtocol) => {
-                Refusal::of(ErrorCode::ProtocolOutOfDate)
+                refused(ErrorCode::ProtocolOutOfDate)
             }
-            Self::Welcome(WelcomeRefused::GenerationLower) => {
-                Refusal::of(ErrorCode::GenerationLower)
-            }
+            Self::Welcome(WelcomeRefused::GenerationLower) => refused(ErrorCode::GenerationLower),
             // A hub refuses a proof only as `proof-refused`, a second
             // computer under the ID as `identity-conflict`, and a removed
             // machine as `machine-removed`; any other code, pairing's among
@@ -222,47 +258,20 @@ impl ConnectFailure {
             Self::Refused(refusal) => match api::sync::refusal_code(refusal.code.as_str()) {
                 code @ (ErrorCode::ProofRefused
                 | ErrorCode::IdentityConflict
-                | ErrorCode::MachineRemoved) => Refusal::of(code),
-                _ => Refusal {
+                | ErrorCode::MachineRemoved) => refused(code),
+                _ => Unconnected::Refused(Refusal {
                     code: ErrorCode::HubLinkLost,
                     args: Vec::new(),
                     detail: Some(refusal.code.as_str().to_owned()),
-                },
+                }),
             },
-            Self::NotPaired
-            | Self::PinFull
-            | Self::Identity(_)
-            | Self::Signing(_)
-            | Self::Random(_) => Refusal {
-                code: ErrorCode::Unknown,
-                args: Vec::new(),
-                detail: Some(format!("{self:?}")),
-            },
-        }
-    }
-
-    /// Whether the hub didn't prove the key this machine pinned. Such a
-    /// failure is said in words of its own rather than its code's, whose
-    /// advice to pair again can't be followed while the machine holds that
-    /// pin.
-    pub const fn hub_unproved(&self) -> bool {
-        matches!(
-            self,
-            Self::Challenge(ChallengeRefused::HubKeyMismatch | ChallengeRefused::HubProofInvalid)
-        )
-    }
-
-    /// Whether this machine never paired: it holds no pin, or no agent key.
-    pub const fn not_paired(&self) -> bool {
-        matches!(self, Self::NotPaired)
-    }
-
-    /// The error the machine's key files gave, when they stopped the
-    /// connection, as [`PairFailure::key_files`] tells it.
-    pub const fn key_files(&self) -> Option<&IdentityError> {
-        match self {
-            Self::Identity(error) => Some(error),
-            _ => None,
+            Self::PinFull | Self::Identity(_) | Self::Signing(_) | Self::Random(_) => {
+                Unconnected::Refused(Refusal {
+                    code: ErrorCode::Unknown,
+                    args: Vec::new(),
+                    detail: Some(format!("{self:?}")),
+                })
+            }
         }
     }
 
