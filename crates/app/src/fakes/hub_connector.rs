@@ -789,4 +789,36 @@ mod tests {
         };
         assert_eq!(link.receive().await, Err(LinkError::Unreadable));
     }
+
+    /// Counts the times it was woken.
+    #[derive(Default)]
+    struct Woken(AtomicUsize);
+
+    impl std::task::Wake for Woken {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// A read waits while the hub's answers are held, whatever already
+    /// came, and is woken to take its answer once they are let go.
+    #[tokio::test]
+    async fn a_read_waits_while_answers_are_held_and_is_woken_once_let_go() {
+        let connector = LoopbackHubConnector::to(hub(Arc::new(FakeClock::new(start()))));
+        let mut link = connector.connect(&route()).await.unwrap();
+        assert_eq!(link.send(&connect()).await, Ok(()));
+        connector.hold_answers();
+        let woken = Arc::new(Woken::default());
+        let waker = Waker::from(woken.clone());
+        let mut context = std::task::Context::from_waker(&waker);
+        let mut read = std::pin::pin!(link.receive());
+        assert!(read.as_mut().poll(&mut context).is_pending());
+        assert_eq!(woken.0.load(Ordering::SeqCst), 0);
+        connector.let_answers_go();
+        assert_eq!(woken.0.load(Ordering::SeqCst), 1, "the held read is woken");
+        assert!(matches!(
+            read.as_mut().poll(&mut context),
+            Poll::Ready(Ok(_))
+        ));
+    }
 }
