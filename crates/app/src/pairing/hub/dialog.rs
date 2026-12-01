@@ -12,8 +12,8 @@ use std::net::IpAddr;
 
 use domain::access::step_up::{StepUpConfirmation, StepUpFor};
 use domain::fleet::{
-    AgentRecord, ApprovalRefused, Fingerprint, HubAddress, ListedAgent, PairingToken, PublicKey,
-    RemovalRefused, TokenId, TokenRecord, TokenTls, Tombstone, needs_sign_in,
+    AgentRecord, ApprovalRefused, Fingerprint, HubAddress, Leaving, ListedAgent, PairingToken,
+    PublicKey, RemovalRefused, TokenId, TokenRecord, TokenTls, Tombstone, needs_sign_in,
 };
 use domain::{AgentId, SignedDuration, Timestamp};
 
@@ -135,12 +135,13 @@ impl fmt::Debug for RecoveryAsk {
 }
 
 /// What the page asks for: the agent `agent_id`, under the key `agent_key`
-/// the person saw in its row, rejected while it waits or removed once
-/// approved.
+/// the person saw in its row, rejected while it waits or removed, as
+/// `leaving` says.
 #[derive(Clone, Copy, Debug)]
 pub struct RemovalAsk {
     pub agent_id: AgentId,
     pub agent_key: PublicKey,
+    pub leaving: Leaving,
     /// Whether the request came from beyond loopback.
     pub beyond_loopback: bool,
 }
@@ -219,8 +220,9 @@ impl HubPairing {
         Ok(self.end_recovery().await?)
     }
 
-    /// The agent `ask` names removed, pending (a rejection) or approved:
-    /// only that agent ID with that key, the one the person saw. It only
+    /// The agent `ask` names rejected while it waits, or removed, pending
+    /// or approved: only that agent ID with that key, the one the person
+    /// saw, and a rejection only while the agent still waits. It only
     /// takes authority away, so no step-up is asked, as revoking a token
     /// asks none (decision 120, "Who may make a token, approve or
     /// re-key"); beyond loopback, sign-in must be on.
@@ -231,7 +233,9 @@ impl HubPairing {
         if needs_sign_in(self.access.is_some(), ask.beyond_loopback) {
             return Err(TokenAskRefused::NeedsSignIn);
         }
-        Ok(self.remove_now(ask.agent_id, ask.agent_key).await?)
+        Ok(self
+            .remove_now(ask.agent_id, ask.agent_key, ask.leaving)
+            .await?)
     }
 
     /// The tokens unused now, as the page lists them, with the time they

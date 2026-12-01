@@ -6,10 +6,11 @@ use app::ports::{Added, AgentRegistry, StoreError};
 use async_trait::async_trait;
 use domain::fleet::{
     AgentRecord, AgentStatus, ApprovalRefused, BindingKind, Fingerprint, HostnameKey, KEY_BYTES,
-    MachineCheck, MachineFingerprint, MachineVersion, MachineZone, PENDING_LIFE, PairRefusal,
-    PairRequest, Pairing, PairingView, ProofRefusal, ProofRequest, ProofView, Proved, PublicKey,
-    RemovalRefused, SecondMachine, TokenId, TokenRecord, TokenUse, Tombstone, admits_unused_token,
-    decide_approval, decide_pairing, decide_proof, decide_removal, voids_tokens_for_new_key,
+    Leaving, MachineCheck, MachineFingerprint, MachineVersion, MachineZone, PENDING_LIFE,
+    PairRefusal, PairRequest, Pairing, PairingView, ProofRefusal, ProofRequest, ProofView, Proved,
+    PublicKey, RemovalRefused, SecondMachine, TokenId, TokenRecord, TokenUse, Tombstone,
+    admits_unused_token, decide_approval, decide_pairing, decide_proof, decide_removal,
+    voids_tokens_for_new_key,
 };
 use domain::{AgentId, Timestamp};
 use sqlx::{Connection, SqliteConnection};
@@ -544,6 +545,7 @@ impl AgentRegistry for SqliteStore {
         &self,
         agent_id: AgentId,
         agent_key: PublicKey,
+        leaving: Leaving,
         now: Timestamp,
     ) -> Result<Result<Tombstone, RemovalRefused>, StoreError> {
         let now = to_the_millisecond(now);
@@ -555,7 +557,7 @@ impl AgentRegistry for SqliteStore {
             .map_err(unavailable)?;
         let id = row::agent_id_text(agent_id);
         let record = agent(&mut tx, sql::AGENT, id.clone()).await?;
-        let decided = decide_removal(record.as_ref(), &agent_key, now);
+        let decided = decide_removal(record.as_ref(), &agent_key, leaving, now);
         match &decided {
             Ok(removed) => {
                 sqlx::query(sql::DELETE_AGENT)

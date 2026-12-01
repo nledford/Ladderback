@@ -298,21 +298,39 @@ pub enum RemovalRefused {
     /// No agent is registered under the ID with the key the person saw: it
     /// never paired, was removed or lapsed, or holds another key now.
     Unknown,
+    /// The person rejected an agent that was approved meanwhile, as from
+    /// another tab: a rejection takes only an agent that waits, and an
+    /// approved one leaves only by a removal.
+    Approved,
+}
+
+/// What a person asks of an agent when it leaves the registry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Leaving {
+    /// Rejected while it waits for approval.
+    Rejected,
+    /// Removed, waiting or approved.
+    Removed,
 }
 
 /// The decision a person's removal of the agent under `agent_key` gets at
 /// `now`, given `record`, the agent registered under its ID: the agent,
 /// pending or approved, leaves the registry and its tombstone is kept
-/// (decision 120, "Removing, re-keying and recovering an agent"; rejecting
-/// a waiting agent is the same removal).
+/// (decision 120, "Removing, re-keying and recovering an agent"). A
+/// rejection is the same removal of an agent that still waits: one
+/// approved meanwhile stays.
 pub fn decide_removal(
     record: Option<&AgentRecord>,
     agent_key: &PublicKey,
+    leaving: Leaving,
     now: Timestamp,
 ) -> Result<Tombstone, RemovalRefused> {
     let record = record
         .filter(|record| record.key == *agent_key)
         .ok_or(RemovalRefused::Unknown)?;
+    if leaving == Leaving::Rejected {
+        todo!()
+    }
     Ok(Tombstone {
         agent_id: record.agent_id,
         hostname: record.hostname.clone(),

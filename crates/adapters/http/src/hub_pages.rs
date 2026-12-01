@@ -33,8 +33,8 @@ use domain::access::step_up::StepUpConfirmation;
 use domain::execution::skipped::SkipReason;
 use domain::fleet::{
     AgentRecord, AgentStatus, ApprovalRefused, Fingerprint, HubAddress, HubCommand, HubRoute,
-    HubScheme, ListedAgent, PlansReport, PublicKey, RemovalRefused, ReportedOutcome, RouteRefused,
-    TokenId, TokenTls,
+    HubScheme, Leaving, ListedAgent, PlansReport, PublicKey, RemovalRefused, ReportedOutcome,
+    RouteRefused, TokenId, TokenTls,
 };
 use domain::planning::ScheduledMaintenance;
 use domain::{AgentId, OperationId, PlanId, SignedDuration, Timestamp, Uuid};
@@ -510,6 +510,7 @@ async fn remove(
     let ask = RemovalAsk {
         agent_id,
         agent_key,
+        leaving: Leaving::Removed,
         beyond_loopback: beyond,
     };
     match pairing.remove_asked(ask).await {
@@ -517,6 +518,7 @@ async fn remove(
         Ok(Err(RemovalRefused::Unknown)) => {
             crate::refused(StatusCode::NOT_FOUND, ErrorCode::MachineUnknown)
         }
+        Ok(Err(RemovalRefused::Approved)) => todo!(),
         Err(refused) => ask_refusal(refused),
     }
 }

@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use domain::fleet::{
     Accepts, Ack, AgentEnvelope, AgentRecord, Approval, ApprovalRefused, Binding, BindingKind,
     Challenge, Connect, EpochSeconds, FIRST_SEQUENCE, HANDSHAKES, Holder, Hostname, HostnameKey,
-    HubAddress, HubEnvelope, Ingest, KEY_BYTES, KeyFile, ListedAgent, MESSAGE_LIFE, MachineCheck,
-    MachineVersion, MachineZone, Nonce, Pair, PairAnswer, PairRefusal, PairRequest, Paired,
-    PairingToken, PayloadDigest, Proof, ProofRefusal, ProofRequest, PublicKey, Refused,
+    HubAddress, HubEnvelope, Ingest, KEY_BYTES, KeyFile, Leaving, ListedAgent, MESSAGE_LIFE,
+    MachineCheck, MachineVersion, MachineZone, Nonce, Pair, PairAnswer, PairRefusal, PairRequest,
+    Paired, PairingToken, PayloadDigest, Proof, ProofRefusal, ProofRequest, PublicKey, Refused,
     RemovalRefused, SeedFile, SignedMessage, SigningSeed, TokenId, TokenRecord, TokenTls, TokenUse,
     Tombstone, UNUSED_TOKEN_LIMIT, Welcome, WireName, ack_kind, grants_kind, heartbeat_kind,
     hello_kind, list_agents, plans_kind, progress_kind, release_kind, released_kind, report_kind,
@@ -480,22 +480,23 @@ impl HubPairing {
         Ok(approved)
     }
 
-    /// Removes the agent `agent_id` registered with `agent_key`, now,
-    /// pending (a rejection) or approved, keeps its tombstone, logs the
-    /// removal, closes the agent's live connection, cancels its offline
-    /// alert and tells the browsers (decision 154; §16, decisions 159 and
-    /// 168).
+    /// Removes the agent `agent_id` registered with `agent_key`, now, as
+    /// `leaving` asks: rejected while pending, or removed, pending or
+    /// approved. Keeps its tombstone, logs the removal, closes the agent's
+    /// live connection, cancels its offline alert and tells the browsers
+    /// (decision 154; §16, decisions 159 and 168).
     pub(super) async fn remove_now(
         &self,
         agent_id: AgentId,
         agent_key: PublicKey,
+        leaving: Leaving,
     ) -> Result<Result<Tombstone, RemovalRefused>, HubPairingError> {
         // Held as a watch of the machines is, so a watch reads the machine
         // as approved and due no alert, or as removed.
         let _telling = self.presence.telling.lock().await;
         let removed = self
             .registry
-            .remove(agent_id, agent_key, self.clock.now())
+            .remove(agent_id, agent_key, leaving, self.clock.now())
             .await?;
         if let Ok(tombstone) = &removed {
             log::info!("{}", logged::removed(tombstone));

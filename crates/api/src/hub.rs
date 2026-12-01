@@ -168,10 +168,17 @@ pub fn machine_approval_path(machine_id: &str) -> String {
     format!("{HUB_MACHINES_PATH}/{machine_id}/approval")
 }
 
-/// Where the page rejects the waiting machine `machine_id`, or removes it
-/// once approved: `POST` a [`RemoveAgentDto`], answered `204 No Content`.
+/// Where the page removes the machine `machine_id`, waiting or approved:
+/// `POST` a [`RemoveAgentDto`], answered `204 No Content`.
 pub fn machine_removal_path(machine_id: &str) -> String {
     format!("{HUB_MACHINES_PATH}/{machine_id}/removal")
+}
+
+/// Where the page rejects the machine `machine_id` while it waits for
+/// approval: `POST` a [`RemoveAgentDto`], answered `204 No Content`, or
+/// refused `machine-approved-already` once another tab approved it.
+pub fn machine_rejection_path(machine_id: &str) -> String {
+    todo!("{machine_id}")
 }
 
 /// Where the hub's page runs a plan on the machine `machine_id` (§16,

@@ -3,7 +3,9 @@ Feature: Removing or rejecting a machine on the hub, and a waiting machine lapsi
   approved, on the running hub's page. Either only takes authority away, so
   it needs a signed-in session and no step-up, as revoking a token does. The
   hub names the agent ID under the key it listed, so a machine that paired
-  again with another key in between is left alone. The hub keeps a
+  again with another key in between is left alone, and a rejection takes
+  only a machine that still waits, so one another tab approved in between
+  stays approved. The hub keeps a
   tombstone of the machine: its agent ID, hostname and key. The removed
   machine's next connection is answered, signed, that the hub removed it,
   and a pairing under its agent ID with an ordinary token is refused the
@@ -59,6 +61,15 @@ Feature: Removing or rejecting a machine on the hub, and a waiting machine lapsi
     When the person removes "laptop" on the hub's page with another key
     Then the hub refuses the removal because no such machine is registered
     And the hub lists "laptop" as waiting for approval
+
+  Scenario: A rejection leaves a machine approved in between
+    Given a hub with sign-in off
+    And an agent paired under the hostname "laptop"
+    And the person approved "laptop" on the hub's page
+    When the person rejects "laptop" on the hub's page
+    Then the hub refuses the rejection because the machine is approved
+    And the hub still lists "laptop" as approved
+    And the hub keeps no tombstone of "laptop"
 
   Scenario: A waiting machine nobody approved lapses after 7 days, and its hostname is free
     Given a hub with sign-in off

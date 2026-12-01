@@ -4,9 +4,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use domain::fleet::{
-    AgentRecord, AgentStatus, ApprovalRefused, BindingKind, Fingerprint, HostnameKey, MachineCheck,
-    MachineFingerprint, MachineVersion, MachineZone, PairRefusal, PairRequest, Pairing,
-    PairingView, ProofRefusal, ProofRequest, ProofView, Proved, PublicKey, RemovalRefused,
+    AgentRecord, AgentStatus, ApprovalRefused, BindingKind, Fingerprint, HostnameKey, Leaving,
+    MachineCheck, MachineFingerprint, MachineVersion, MachineZone, PairRefusal, PairRequest,
+    Pairing, PairingView, ProofRefusal, ProofRequest, ProofView, Proved, PublicKey, RemovalRefused,
     SecondMachine, TokenId, TokenRecord, TokenUse, Tombstone, admits_unused_token, decide_approval,
     decide_pairing, decide_proof, decide_removal, voids_tokens_for_new_key,
 };
@@ -419,6 +419,7 @@ impl AgentRegistry for InMemoryAgentRegistry {
         &self,
         agent_id: AgentId,
         agent_key: PublicKey,
+        leaving: Leaving,
         now: Timestamp,
     ) -> Result<Result<Tombstone, RemovalRefused>, StoreError> {
         let now = to_the_millisecond(now);
@@ -426,6 +427,7 @@ impl AgentRegistry for InMemoryAgentRegistry {
         let decided = decide_removal(
             kept.agents.iter().find(|a| a.agent_id == agent_id),
             &agent_key,
+            leaving,
             now,
         );
         if let Ok(tombstone) = &decided {

@@ -316,7 +316,7 @@ async fn removing_a_machine_forgets_its_current_state_and_keeps_its_history_and_
 
     let key = PublicKey::from_bytes(machine_key_bytes(removed)).expect("the machine's key");
     let removal = store
-        .remove(removed, key, at(5))
+        .remove(removed, key, domain::fleet::Leaving::Removed, at(5))
         .await
         .expect("the removal is stored");
     assert!(removal.is_ok(), "the machine is removed: {removal:?}");
