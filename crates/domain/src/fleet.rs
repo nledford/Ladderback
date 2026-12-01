@@ -61,7 +61,7 @@ pub use outbox::{
     ack_kind, admit, check_ack, diverges, fresh_on_hub_time, grants_kind, ingest, release_kind,
     released_kind, report_kind, repos_kind, starts_new_epoch, withheld_kind,
 };
-pub use pin::{HubPin, MAX_PIN_BYTES, PinRefused};
+pub use pin::{FRESH_PAIRING, HubPin, MAX_PIN_BYTES, PinRefused};
 pub use plans::{
     LastRun, LastRunOutcome, MAX_PLANS_REPORTED, MAX_SKIPS_REPORTED, PlansReport, ReportedPlan,
     ReportedProgress, ReportedSkips, plans_ack_kind, plans_kind, progress_kind, progress_shown,

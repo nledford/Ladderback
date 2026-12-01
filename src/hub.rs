@@ -860,6 +860,7 @@ async fn on_the_agent(
         Arc::new(AwsLcSigning),
         Arc::new(OsRandom),
         Arc::<SqliteStore>::clone(&store),
+        Arc::new(SystemClock),
     );
     let address = token.address().as_str().to_owned();
     let asked = hostname.clone();
@@ -1338,6 +1339,7 @@ async fn leave_hub(localizer: &Localizer, data_dir: &Path, yes: bool) -> io::Res
         Arc::new(AwsLcSigning),
         Arc::new(OsRandom),
         Arc::<SqliteStore>::clone(&store),
+        Arc::new(SystemClock),
     )
     .leave()
     .await;

@@ -83,7 +83,13 @@ Once the hub has taken the pairing, `pair` says `Paired. The hub holds this mach
 
 The hub's **Machines** tab lists the machine under **Waiting for approval**, with its hostname, its machine ID (the **Machine ID** column), its key fingerprint and how long it has waited. A name that looks like another machine's, as `lаptop` with a Cyrillic `а` looks like `laptop`, is noted on its row. Press **Approve** on the machine's row: the review shows its key fingerprint in full. Compare it with the one `ladderback pair` printed on that machine, confirm as for a token, and approve it.
 
-The machine moves to **Approved machines**, and shows on the Dashboard at once. It learns that it is approved the next time it tries the hub, at most 5 minutes later, and shows **Online now** from then on. A machine nobody approves within 7 days lapses: the hub drops it and frees its hostname, and the machine pairs again with a new token. **Reject** turns away a machine you don't recognize.
+The machine moves to **Approved machines**, and shows on the Dashboard at once. For the first 15 minutes after it paired, a machine the hub answers with "still waiting" asks again every 5 seconds, so one approved then usually learns of it within seconds. A machine waiting longer asks less often, at most 5 minutes apart. It shows **Online now** once it knows. A machine nobody approves within 7 days lapses: the hub drops it and frees its hostname, and the machine pairs again with a new token. **Reject** turns away a machine you don't recognize.
+
+Approval can take longer to reach a machine:
+- A daemon finds a new pairing within 30 seconds.
+- One that was already retrying when its machine paired again first waits out its current wait, up to 5 minutes.
+- A machine that can't reach the hub at all tries again as after any failed connection, less and less often, even in its first 15 minutes.
+- A machine paired by an earlier version of Ladderback, and upgraded while it waits, asks as that version did, less and less often.
 
 `ladderback hub-status` on the machine checks its link to the hub: it says the hub holds it waiting for approval, or `Connected. The hub approved this machine.` At the hub's terminal, while its Ladderback is stopped, `ladderback pairing-token --pending` lists the machines waiting, and `ladderback pairing-token --approve <hostname>` shows one's machine ID and key fingerprint and asks before it approves it.
 

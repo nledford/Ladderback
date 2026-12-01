@@ -266,6 +266,7 @@ fn set_down(agent: &mut Agent, down: bool) {
 }
 
 #[given("the hub can't be reached")]
+#[when("the hub can't be reached")]
 async fn hub_down(agent: &mut Agent) {
     set_down(agent, true);
 }
@@ -278,11 +279,15 @@ async fn hub_back(agent: &mut Agent) {
 
 #[given("the agent keeps syncing with its hub while it runs")]
 pub(super) async fn keeps_syncing(agent: &mut Agent) {
+    start_syncing(agent, Timestamp::from_second(1_800_000_000).unwrap());
+}
+
+/// Starts the first agent's sync loop, as its daemon does, on a clock of
+/// its own that reads `at`.
+pub(super) fn start_syncing(agent: &mut Agent, at: Timestamp) {
     let machine = agent.pairing.first.take().expect("the first agent");
     let side = first(agent);
-    let clock = Arc::new(FakeClock::new(
-        Timestamp::from_second(1_800_000_000).unwrap(),
-    ));
+    let clock = Arc::new(FakeClock::new(at));
     let sync = SyncWithHub::new(
         machine.connecting(side.connector.clone()),
         side.outbox.clone(),

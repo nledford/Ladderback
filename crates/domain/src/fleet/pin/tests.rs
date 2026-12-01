@@ -389,3 +389,111 @@ fn an_address_that_makes_the_pin_exactly_the_most_bytes_is_kept() {
     assert_eq!(full.give_address(given), Ok(true));
     assert_eq!(full.to_text().len(), MAX_PIN_BYTES);
 }
+
+fn at(text: &str) -> Timestamp {
+    text.parse().unwrap()
+}
+
+/// When a token paired the machine is kept in `hub-pin`, after the
+/// addresses, and read back; a pin kept before it was says none (#1665).
+#[test]
+fn when_a_token_paired_is_written_after_the_addresses_and_read_back() {
+    let mut pin = pin();
+    pin.mark_paired(at("2027-01-15T08:00:00.25Z")).unwrap();
+    assert_eq!(pin.paired_at, Some(at("2027-01-15T08:00:00.25Z")));
+    let written = pin.to_text();
+    assert!(
+        written.ends_with(&text(&[
+            "address = https://hub.example:9898",
+            "paired-at = 2027-01-15T08:00:00.25Z",
+        ])),
+        "{written}"
+    );
+    assert_eq!(HubPin::parse(&written), Ok(pin.clone()));
+    pin.give_address(address("https://hub-new.example:9898"))
+        .unwrap();
+    assert!(
+        pin.to_text().ends_with(&text(&[
+            "given-address = https://hub-new.example:9898",
+            "paired-at = 2027-01-15T08:00:00.25Z",
+        ])),
+        "{}",
+        pin.to_text()
+    );
+    assert_eq!(HubPin::parse(&pin.to_text()), Ok(pin));
+    assert_eq!(
+        HubPin::parse(&self::pin().to_text()).unwrap().paired_at,
+        None
+    );
+}
+
+#[test]
+fn a_paired_at_that_cant_be_read_or_is_given_twice_is_refused() {
+    let good = pin().to_text();
+    assert_eq!(
+        HubPin::parse(&format!("{good}paired-at = yesterday\n")),
+        Err(PinRefused::Unreadable { name: "paired-at" })
+    );
+    assert_eq!(
+        HubPin::parse(&format!(
+            "{good}paired-at = 2027-01-15T08:00:00Z\npaired-at = 2027-01-15T09:00:00Z\n"
+        )),
+        Err(PinRefused::Repeated { name: "paired-at" })
+    );
+}
+
+/// A pin that when it paired would make too long to read again keeps what
+/// it had, so a machine never writes a pin it can't read.
+#[test]
+fn when_it_paired_that_would_make_the_pin_too_long_is_refused() {
+    let mut text = pin().to_text();
+    let mut n = 0;
+    while text.len() + 14 <= MAX_PIN_BYTES {
+        text.push_str(&format!("x{n:07} = 1\n"));
+        n += 1;
+    }
+    let mut full = HubPin::parse(&text).unwrap();
+    assert_eq!(
+        full.mark_paired(at("2027-01-15T08:00:00Z")),
+        Err(PinRefused::TooLong)
+    );
+    assert_eq!(full.paired_at, None);
+    assert_eq!(full.to_text(), text);
+}
+
+/// The pairing is fresh from when it paired for 15 minutes, not after,
+/// and not at a time before it, as on a clock set back; a pin that
+/// doesn't say when it paired is never fresh (#1665).
+#[test]
+fn a_pairing_is_fresh_for_15_minutes_from_when_it_paired() {
+    let paired = at("2027-01-15T08:00:00Z");
+    let mut pin = pin();
+    assert!(!pin.fresh_at(paired));
+    pin.mark_paired(paired).unwrap();
+    assert!(pin.fresh_at(paired));
+    assert!(pin.fresh_at(at("2027-01-15T08:14:59.999999999Z")));
+    assert!(!pin.fresh_at(at("2027-01-15T08:15:00Z")));
+    assert!(!pin.fresh_at(at("2027-01-15T07:59:59.999999999Z")));
+    assert_eq!(FRESH_PAIRING, SignedDuration::from_mins(15));
+}
+
+/// When it paired that brings the pin to exactly [`MAX_PIN_BYTES`] fits.
+#[test]
+fn when_it_paired_that_makes_the_pin_exactly_the_most_bytes_is_kept() {
+    let paired = at("2027-01-15T08:00:00Z");
+    let mut with_paired = pin();
+    with_paired.mark_paired(paired).unwrap();
+    let paired_bytes = with_paired.to_text().len() - pin().to_text().len();
+    let mut text = pin().to_text();
+    let mut n = 0;
+    while MAX_PIN_BYTES - paired_bytes - text.len() > 40 {
+        text.push_str(&format!("x{n:07} = 1\n"));
+        n += 1;
+    }
+    let rest = MAX_PIN_BYTES - paired_bytes - text.len();
+    text.push_str(&format!("y = {}\n", "1".repeat(rest - 5)));
+    let mut full = HubPin::parse(&text).unwrap();
+    assert_eq!(full.mark_paired(paired), Ok(()));
+    assert_eq!(full.paired_at, Some(paired));
+    assert_eq!(full.to_text().len(), MAX_PIN_BYTES);
+}

@@ -10,17 +10,19 @@ use domain::fleet::{
 use domain::maintenance::HeldLeases;
 
 use crate::ports::{
-    Attempt, Identity, IdentityError, LeaseCache, Random, RandomUnavailable, Signing, SigningError,
-    StoreError,
+    Attempt, Clock, Identity, IdentityError, LeaseCache, Random, RandomUnavailable, Signing,
+    SigningError, StoreError,
 };
 
 /// The agent's side of pairing: it checks the hub against the token before
-/// it sends anything of the token, and pins the hub once it is paired.
+/// it sends anything of the token, and pins the hub once it is paired,
+/// with when it paired on `clock`.
 pub struct AgentPairing {
     identity: Arc<dyn Identity>,
     signing: Arc<dyn Signing>,
     random: Arc<dyn Random>,
     leases: Arc<dyn LeaseCache>,
+    clock: Arc<dyn Clock>,
 }
 
 /// What the agent keeps of a pairing between its `Connect` and the hub's
@@ -232,12 +234,14 @@ impl AgentPairing {
         signing: Arc<dyn Signing>,
         random: Arc<dyn Random>,
         leases: Arc<dyn LeaseCache>,
+        clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
             identity,
             signing,
             random,
             leases,
+            clock,
         }
     }
 
@@ -326,8 +330,9 @@ impl AgentPairing {
     }
 
     /// The hub's answer, checked against the token's hub key. A signed
-    /// `Paired` pins the hub, unless the agent pins it already, whose pin
-    /// is kept as it is; a signed refusal is the hub's; anything else is a
+    /// `Paired` pins the hub, with when it paired on the agent's clock,
+    /// unless the agent pins it already, whose pin is kept as it is but for
+    /// when it paired; a signed refusal is the hub's; anything else is a
     /// dropped connection. An agent that pins no hub forgets its leases and
     /// epoch floors before it pins this one: they were another hub's, or
     /// this one's from before the agent lost its pin, whose epochs this
@@ -380,17 +385,22 @@ impl AgentPairing {
         {
             return Err(AgentPairingError::Unsigned);
         }
+        let now = self.clock.now();
         let pin = match self.identity.pin().await? {
-            // Pairing again at another address of the same kind, as
-            // `ladderback pair <address>` does for a machine the hub no
-            // longer knows, keeps that address beside the token's; a pin
-            // with no room for it pairs all the same.
+            // A token paired it again: the pin says so. Pairing again at
+            // another address of the same kind, as `ladderback pair
+            // <address>` does for a machine the hub no longer knows, keeps
+            // that address beside the token's. When it paired goes in after
+            // it, where there is room: the address reaches the hub, and a
+            // pin without when it paired only asks it less often. A pin
+            // with no room for either pairs all the same.
             Some(mut kept) if kept.hub_key == hub_key => {
-                if kept.tls == handshake.token.tls()
+                let given = kept.tls == handshake.token.tls()
                     && kept
                         .give_address(handshake.token.address().clone())
-                        .unwrap_or(false)
-                {
+                        .unwrap_or(false);
+                let marked = kept.mark_paired(now).is_ok();
+                if given || marked {
                     self.identity.write_pin(&kept).await?;
                 }
                 kept
@@ -405,12 +415,14 @@ impl AgentPairing {
                 // Forgotten first: a failure here leaves no pin, so the
                 // floors never stay under the new hub's.
                 self.leases.save(&HeldLeases::default()).await?;
-                let pin = HubPin::new(
+                let mut pin = HubPin::new(
                     hub_key,
                     handshake.token.tls(),
                     paired.recovery_key,
                     handshake.token.address().clone(),
                 );
+                // A new pin has room for it.
+                pin.paired_at = Some(now);
                 self.identity.write_pin(&pin).await?;
                 pin
             }
