@@ -21,9 +21,13 @@ Feature: Maintenance takes its turn under a limit of its own
   point 5).
 
   A restart that waits for the running operations holds the queue: no
-  waiting run starts, and the restart waits only for the ones running. The
-  next start ends each run still queued as failed because the daemon
-  stopped, as it ends any queued maintenance (decision 73).
+  waiting run starts, and the restart waits only for the ones running. A
+  run a person started that is still queued when the daemon stops, and any
+  queued run after a crash or a kill, the next start ends as failed
+  because the daemon stopped, as it ends any queued maintenance (decision
+  73). An orderly stop moves a scheduled run still queued to the skipped
+  runs instead, as cut off by the restart, and takes its row out of the
+  history (decision 184, point 6).
 
   Background:
     Given the repositories "nas" and "laptop" are maintained by this agent
