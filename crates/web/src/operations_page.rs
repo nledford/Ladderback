@@ -23,12 +23,12 @@ use crate::components::ACTIONS;
 use crate::components::button::Content;
 use crate::components::skeleton::rules::Awaited;
 use crate::components::status_badge::rules::BadgeState;
+use crate::components::{AWAITED, first_load, paced};
 use crate::components::{
     Button, ChangeMarks, Column, ColumnsChoice, Cue, MarkAllSeen, Name as TableName, PauseUpdates,
     Progress, Sentences, Sort, SortKey, State, StatusBadge, Table, Toast, ToastTone, Toasts,
     cell_sentence_view, hand_focus_when_gone, refusal_alert, runs_view, say_refusals,
 };
-use crate::components::{first_load, paced};
 use crate::live::{reply, say};
 use crate::operations::{self, Name, Said};
 use crate::pause::{self, Ends, Pausable};
@@ -371,30 +371,34 @@ pub(crate) fn Operations(localizer: Arc<Localizer>) -> impl IntoView {
         <Toast localizer=Arc::clone(&localizer) toasts=toasts then_focus=PAGE_HEADING_ID />
         // Per render: the table's columns own what they say and show. A
         // render is a change of what the page shows, never an update to a row.
-        {move || {
-            match showing.get() {
-                Shown::Loading => first_load(loading.clone(), Awaited::table(5), pace).into_any(),
-                Shown::Unreachable => view! { <p>{unreachable_body.clone()}</p> }.into_any(),
-                Shown::Refused => {
-                    history_refused
-                        .get()
-                        .map(|sentence| refusal_alert(&history_alert_localizer, sentence))
-                        .into_any()
+        <div class=AWAITED>
+            {move || {
+                match showing.get() {
+                    Shown::Loading => {
+                        first_load(loading.clone(), Awaited::table(5), pace).into_any()
+                    }
+                    Shown::Unreachable => view! { <p>{unreachable_body.clone()}</p> }.into_any(),
+                    Shown::Refused => {
+                        history_refused
+                            .get()
+                            .map(|sentence| refusal_alert(&history_alert_localizer, sentence))
+                            .into_any()
+                    }
+                    Shown::Empty => view! { <p>{empty.clone()}</p> }.into_any(),
+                    Shown::Table => {
+                        operations_table(
+                            &table_localizer,
+                            &connection,
+                            page,
+                            canceled,
+                            Answers { refused: error, toasts },
+                            viewer.clone(),
+                            marks,
+                        )
+                    }
                 }
-                Shown::Empty => view! { <p>{empty.clone()}</p> }.into_any(),
-                Shown::Table => {
-                    operations_table(
-                        &table_localizer,
-                        &connection,
-                        page,
-                        canceled,
-                        Answers { refused: error, toasts },
-                        viewer.clone(),
-                        marks,
-                    )
-                }
-            }
-        }}
+            }}
+        </div>
     }
 }
 

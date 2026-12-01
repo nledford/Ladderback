@@ -569,7 +569,16 @@ where
         })
     });
     view! {
-        <div>
+        // The table's own size container, which its width, its row header's
+        // and its caption's are measured against (`cqi`), as wide as the
+        // frame: the outermost box, which stays as the table takes its
+        // loading state's or its empty sentence's place. WebKit lays a size
+        // container out empty in the pass it comes in, so a frame that was
+        // one shortened the page for that pass, and the window's scroll was
+        // lowered with it, taking focus below the table out of view (#1761).
+        // Inside a region a page's first load gives way to (`AWAITED`),
+        // that region is the container instead (`style.css`).
+        <div class="data-table-place">
             {panel}
             {move || {
                 (shown.get() == Shown::Loading).then(|| view! { <Spinner label=loading.clone() /> })
@@ -596,8 +605,8 @@ where
                             cue_shown,
                         };
                         view! {
-                            // The frame is the size container the table's width
-                            // is measured against, and what scrolls. It is the
+                            // The frame is what scrolls, as wide as the size
+                            // container around it (`data-table-place`). It is the
                             // containing block (`relative`) of every box a cell
                             // places absolutely, as the words a cell keeps out
                             // of sight are: such a box escapes the clip of each
@@ -1405,7 +1414,10 @@ fn columns_panel(panel: ColumnsPanel) -> AnyView {
         }
     };
     view! {
-        <div class="@container flex flex-col items-start gap-2 mbe-2" on:keydown=close>
+        // Its list's query (`@md:`) measures the table's size container, as
+        // wide as this box: a container of its own would come empty for a
+        // pass in WebKit as the table does (#1761, `Table`).
+        <div class="flex flex-col items-start gap-2 mbe-2" on:keydown=close>
             <Button
                 id=button_id.clone()
                 content=Content::IconAndText {

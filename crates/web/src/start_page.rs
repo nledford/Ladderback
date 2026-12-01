@@ -17,10 +17,10 @@ use leptos::task::spawn_local;
 
 use crate::components::link::rules::{Destination, LinkPlacement, Matching};
 use crate::components::skeleton::rules::Awaited;
+use crate::components::{AWAITED, first_load, paced};
 use crate::components::{
     Column, Link, Name as TableName, Sentences, State, Table, refusal_alert, say_refusals,
 };
-use crate::components::{first_load, paced};
 use crate::copied_data_folder::CopiedDataFolder;
 use crate::full_disk_access_warning::FullDiskAccessSteps;
 use crate::repositories::{Sentence, repository_notes};
@@ -140,58 +140,60 @@ fn Start(localizer: Arc<Localizer>) -> impl IntoView {
         </PageHeading>
         {notices}
         <p>{body}</p>
-        {move || match phase.get() {
-            Phase::Loading => first_load(loading.clone(), Awaited::table(2), pace).into_any(),
-            Phase::Unreachable => view! { <p>{unreachable_body.clone()}</p> }.into_any(),
-            Phase::Ready => {
-                match (refused.get(), plans.get()) {
-                    (Some(sentence), _) => refusal_alert(&localizer, sentence).into_any(),
-                    (None, Some(plans)) if !plans.is_empty() => {
-                        start_plans_table(&localizer, plans, viewer.clone()).into_any()
-                    }
-                    _ => {
-                        let repositories_link = repositories_link.clone();
-                        let plans_link = plans_link.clone();
-                        let to = Destination::route("/repositories", Matching::Exact);
-                        let to_plans = Destination::route("/plans", Matching::Exact);
-                        let localizer = Arc::clone(&localizer);
-                        let plans_localizer = Arc::clone(&localizer);
-                        view! {
-                            <p>{empty.clone()}</p>
-                            <p>
-                                {to
-                                    .map(|to| {
-                                        view! {
-                                            <Link
-                                                to=to
-                                                localizer=localizer
-                                                placement=LinkPlacement::InText
-                                            >
-                                                {repositories_link}
-                                            </Link>
-                                        }
-                                    })}
-                            </p>
-                            <p>
-                                {to_plans
-                                    .map(|to| {
-                                        view! {
-                                            <Link
-                                                to=to
-                                                localizer=plans_localizer
-                                                placement=LinkPlacement::InText
-                                            >
-                                                {plans_link}
-                                            </Link>
-                                        }
-                                    })}
-                            </p>
+        <div class=AWAITED>
+            {move || match phase.get() {
+                Phase::Loading => first_load(loading.clone(), Awaited::table(2), pace).into_any(),
+                Phase::Unreachable => view! { <p>{unreachable_body.clone()}</p> }.into_any(),
+                Phase::Ready => {
+                    match (refused.get(), plans.get()) {
+                        (Some(sentence), _) => refusal_alert(&localizer, sentence).into_any(),
+                        (None, Some(plans)) if !plans.is_empty() => {
+                            start_plans_table(&localizer, plans, viewer.clone()).into_any()
                         }
-                            .into_any()
+                        _ => {
+                            let repositories_link = repositories_link.clone();
+                            let plans_link = plans_link.clone();
+                            let to = Destination::route("/repositories", Matching::Exact);
+                            let to_plans = Destination::route("/plans", Matching::Exact);
+                            let localizer = Arc::clone(&localizer);
+                            let plans_localizer = Arc::clone(&localizer);
+                            view! {
+                                <p>{empty.clone()}</p>
+                                <p>
+                                    {to
+                                        .map(|to| {
+                                            view! {
+                                                <Link
+                                                    to=to
+                                                    localizer=localizer
+                                                    placement=LinkPlacement::InText
+                                                >
+                                                    {repositories_link}
+                                                </Link>
+                                            }
+                                        })}
+                                </p>
+                                <p>
+                                    {to_plans
+                                        .map(|to| {
+                                            view! {
+                                                <Link
+                                                    to=to
+                                                    localizer=plans_localizer
+                                                    placement=LinkPlacement::InText
+                                                >
+                                                    {plans_link}
+                                                </Link>
+                                            }
+                                        })}
+                                </p>
+                            }
+                                .into_any()
+                        }
                     }
                 }
-            }
-        }}
+            }}
+        </div>
         <p>
             {Destination::route("/operations", Matching::Exact)
                 .map(|to| {

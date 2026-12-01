@@ -856,12 +856,31 @@ td {
 /* The shared table (components §4.5, `components/table.rs`). Each column is
    as wide as its `<col>` says, in rem, never as wide as its content, so a
    cell that changes moves no column (#194), and the table is as wide as its
-   frame (`100cqi`: the frame is its size container) or its columns,
-   whichever is wider. The frame scrolls sideways where the columns are wider
-   than the page: a small screen, or larger text. */
+   frame (`100cqi`: the box around it is its size container, as wide as the
+   frame) or its columns, whichever is wider. The frame scrolls sideways
+   where the columns are wider than the page: a small screen, or larger
+   text. */
 .data-table-frame {
-  container-type: inline-size;
   overflow-x: auto;
+}
+
+/* The size container is a box that stays as the table comes: WebKit lays a
+   size container out empty in the pass it comes in, so the page grows
+   shorter for that pass and the window's scroll is lowered with it, which
+   took focus below a table out of view as the table came (#1761). The
+   table's own outermost box stays as its loading state or its empty
+   sentence gives way to it. A region a page's first load gives way to
+   (`AWAITED`, `components.rs`) stays as its tables come, so it is their
+   container, and a table in it, or in a section in it, adds none: the
+   table's box and the section take no inline room, so the region is as wide
+   as the frame. */
+.data-table-place,
+.awaited {
+  container-type: inline-size;
+}
+
+:is(.awaited, .awaited > section) > .data-table-place {
+  container-type: normal;
 }
 
 /* Borders kept apart with no space between them look as collapsed ones do,

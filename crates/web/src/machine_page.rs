@@ -21,8 +21,8 @@ use leptos_router::hooks::use_params_map;
 use crate::components::alert::rules::AlertTone;
 use crate::components::skeleton::rules::Awaited;
 use crate::components::{
-    Alert, Column, Name, Progress, Sentences, State, StatusBadge, Table, first_load, paced,
-    say_when_shown,
+    AWAITED, Alert, Column, Name, Progress, Sentences, State, StatusBadge, Table, first_load,
+    paced, say_when_shown,
 };
 use crate::dashboard::{
     Fleet, connection_line, no_plans, not_found, outcome_badge, progress_reading,
@@ -170,7 +170,7 @@ fn MachinePage(localizer: Arc<Localizer>) -> impl IntoView {
             {heading}
             {move || is_own.get().then(|| view! { <p>{this_hub.clone()}</p> })}
             {pause}
-            {section}
+            <div class=AWAITED>{section}</div>
         }
         .into_any()
     }

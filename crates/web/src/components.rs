@@ -246,6 +246,16 @@ pub(crate) fn dialog_refusal_alert(
     view! { <div role="alert">{refusal_alert(localizer, sentence)}</div> }
 }
 
+/// The class of the box a page draws a [`first_load`] and the content that
+/// takes its place in, when that content holds tables (§4.5): the tables'
+/// size container, which stays as they come, where a table's own would come
+/// with it. WebKit lays a size container out empty in the pass it comes in,
+/// which shortened the page for that pass and lowered the window's scroll,
+/// taking focus below the region out of view (#1761). A table directly in
+/// the box, or in a section directly in it, measures against it
+/// (`style.css`), so nothing between them may take inline room.
+pub(crate) const AWAITED: &str = "awaited";
+
 /// A region's first load (§4.5, the skeleton's caller): the wait said in
 /// `words`, visible, on a line just before the region and outside it, since
 /// ARIA lets assistive technology leave a busy region unread until it stops
@@ -255,6 +265,9 @@ pub(crate) fn dialog_refusal_alert(
 /// The page draws it where its content will stand and drops it whole when
 /// the content comes, so nothing busy or saying the wait stays, focus stays
 /// where it was, and nothing is announced: the announcer stays the page's.
+///
+/// Where the content holds tables, the page draws the first load and the
+/// content in turn in one box of the class [`AWAITED`], which stays.
 ///
 /// The region is busy from the start, but its words and shape show only as
 /// `pace` says ([`paced`]): until then they keep their room unseen, and a

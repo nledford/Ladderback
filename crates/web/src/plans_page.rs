@@ -19,13 +19,13 @@ use crate::announcer::Politeness;
 use crate::components::ACTIONS;
 use crate::components::button::{self, Appearance, Content};
 use crate::components::skeleton::rules::Awaited;
+use crate::components::{AWAITED, first_load, paced};
 use crate::components::{
     Alert, Button, Checkbox, Column, ColumnsChoice, Confirmation, ErrorSummary, Name, ReviewDialog,
     Sentences, State, SummaryItem, Table, TextField, Toast, ToastTone, Toasts, Working,
     dialog_refusal_alert, focus_element, hand_focus_when_gone, recover_focus, refusal_alert,
     say_refusals, text_field,
 };
-use crate::components::{first_load, paced};
 use crate::live::reply;
 use crate::plans::{
     ADD_ID, DELETE_BODY_ID, FORM_HEADING_ID, Field, Kind, LEAVES_OUT_ID, NEXT_RUN_EVERY,
@@ -314,19 +314,21 @@ pub(crate) fn Plans(localizer: Arc<Localizer>) -> impl IntoView {
         <p>{body}</p>
         // Dismissed, a toast hands focus to the heading just before it.
         <Toast localizer=Arc::clone(&localizer) toasts=toasts then_focus=PAGE_HEADING_ID />
-        {move || match shape.get() {
-            (Phase::Loading, _, _) => {
-                first_load(loading.clone(), Awaited::table(4), pace).into_any()
-            }
-            (Phase::Unreachable, _, _) => view! { <p>{unreachable.clone()}</p> }.into_any(),
-            (Phase::Ready, Some(sentence), _) => {
-                refusal_alert(&refusal_localizer, sentence).into_any()
-            }
-            (Phase::Ready, None, true) => {
-                plans_table(Arc::clone(&table_localizer), list, change, ask_delete).into_any()
-            }
-            (Phase::Ready, None, false) => view! { <p>{none.clone()}</p> }.into_any(),
-        }}
+        <div class=AWAITED>
+            {move || match shape.get() {
+                (Phase::Loading, _, _) => {
+                    first_load(loading.clone(), Awaited::table(4), pace).into_any()
+                }
+                (Phase::Unreachable, _, _) => view! { <p>{unreachable.clone()}</p> }.into_any(),
+                (Phase::Ready, Some(sentence), _) => {
+                    refusal_alert(&refusal_localizer, sentence).into_any()
+                }
+                (Phase::Ready, None, true) => {
+                    plans_table(Arc::clone(&table_localizer), list, change, ask_delete).into_any()
+                }
+                (Phase::Ready, None, false) => view! { <p>{none.clone()}</p> }.into_any(),
+            }}
+        </div>
         <p class=ACTIONS>
             <Button
                 content=Content::IconAndText {

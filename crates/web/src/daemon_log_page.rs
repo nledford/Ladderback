@@ -13,11 +13,11 @@ use leptos::task::spawn_local;
 use crate::components::ACTIONS;
 use crate::components::button::Content;
 use crate::components::skeleton::rules::Awaited;
+use crate::components::{AWAITED, first_load, paced};
 use crate::components::{
     Button, Column, ColumnsChoice, Name, RadioGroup, Sentences, State, Table, Toast, ToastTone,
     Toasts, refusal_alert, say_refusals, write_clipboard,
 };
-use crate::components::{first_load, paced};
 use crate::daemon_log::{LOG_PATH, Levels, bug_report, level_name, shown};
 use crate::repositories::Sentence;
 use crate::routes::{PAGE_HEADING_ID, PageHeading, refused_sentence};
@@ -86,20 +86,24 @@ pub(crate) fn DaemonLog(localizer: Arc<Localizer>) -> impl IntoView {
             }}
         </PageHeading>
         <p>{body}</p>
-        {move || match phase.get() {
-            Phase::Loading => first_load(loading.clone(), Awaited::table(4), pace).into_any(),
-            Phase::Unreachable => view! { <p>{unreachable.clone()}</p> }.into_any(),
-            Phase::Ready => {
-                match refused.get() {
-                    Some(sentence) => refusal_alert(&lines_localizer, sentence).into_any(),
-                    None if lines.with(Vec::is_empty) => view! { <p>{none.clone()}</p> }.into_any(),
-                    None => {
-                        view! { <Lines localizer=Arc::clone(&lines_localizer) lines=lines /> }
-                            .into_any()
+        <div class=AWAITED>
+            {move || match phase.get() {
+                Phase::Loading => first_load(loading.clone(), Awaited::table(4), pace).into_any(),
+                Phase::Unreachable => view! { <p>{unreachable.clone()}</p> }.into_any(),
+                Phase::Ready => {
+                    match refused.get() {
+                        Some(sentence) => refusal_alert(&lines_localizer, sentence).into_any(),
+                        None if lines.with(Vec::is_empty) => {
+                            view! { <p>{none.clone()}</p> }.into_any()
+                        }
+                        None => {
+                            view! { <Lines localizer=Arc::clone(&lines_localizer) lines=lines /> }
+                                .into_any()
+                        }
                     }
                 }
-            }
-        }}
+            }}
+        </div>
     }
 }
 
