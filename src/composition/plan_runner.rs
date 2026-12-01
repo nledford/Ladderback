@@ -103,6 +103,9 @@ pub(super) struct PlanRunner {
     /// names so its hub holds other machines' prunes of their repositories
     /// (§7.3, layer 2; §16, decision 166).
     pub(super) running: Arc<app::running::RunningBackups>,
+    /// The scheduled maintenance runs that wait, shared with the operation
+    /// log, whose orderly stop records them as cut off (decision 184).
+    pub(super) waits: Arc<app::maintenance::ScheduledWaits>,
     /// Where a scheduled run that waited until its next one was due is
     /// recorded as skipped (decision 184, point 6).
     pub(super) schedules: Arc<dyn app::ports::ScheduleStore>,

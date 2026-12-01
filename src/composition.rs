@@ -17,6 +17,7 @@ use api::{ErrorCode, MsgArg, UiEvent, WarningCode};
 use app::announce::failure;
 use domain::execution::locations::LocationsRecord;
 use domain::execution::logged_entry::RestoredTo;
+use domain::execution::skipped::ScheduledRun;
 
 use app::ports::SecretResolver;
 use app::ports::{
@@ -234,6 +235,9 @@ pub(crate) const LOG_CLOSE_BOUND: std::time::Duration =
 pub(crate) struct OperationLog {
     pub(crate) store: Arc<SqliteStore>,
     database: std::path::PathBuf,
+    /// The scheduled maintenance runs that wait, which the orderly stop
+    /// records as skipped, cut off (decision 184, point 6).
+    pub(crate) waits: Arc<app::maintenance::ScheduledWaits>,
 }
 
 impl OperationLog {
@@ -255,6 +259,29 @@ impl OperationLog {
     /// announced. Ends it couldn't write, said in the log, are the next
     /// start's, as after a crash.
     pub(crate) async fn close_at_orderly_stop(&self) {
+        // The runs' tasks are frozen by now: each scheduled run still
+        // waiting was cut off where it stood.
+        for (skipped, unrecorded) in self
+            .waits
+            .cut_off(SystemClock.now(), self.store.as_ref())
+            .await
+        {
+            let ScheduledRun::Maintenance { repository, kind } = &skipped.run else {
+                continue;
+            };
+            match unrecorded {
+                None => log::info!(
+                    "stopping: the scheduled {} of repository {} was cut off while it waited, and recorded as skipped",
+                    kind.as_str(),
+                    repository.as_str()
+                ),
+                Some(error) => log::warn!(
+                    "stopping: the scheduled {} of repository {} was cut off while it waited, and its skip couldn't be recorded: {error}",
+                    kind.as_str(),
+                    repository.as_str()
+                ),
+            }
+        }
         let owing = Owing {
             at: SystemClock.now(),
             id: &new_operation,

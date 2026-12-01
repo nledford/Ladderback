@@ -47,7 +47,8 @@ impl PlanRunner {
         .with_stats(Arc::new(self.stats_reader()))
         .with_machine(Arc::clone(&self.machine))
         .with_queue(Arc::clone(&self.maintenance_queue))
-        .with_running(Arc::clone(&self.running));
+        .with_running(Arc::clone(&self.running))
+        .with_waits(Arc::clone(&self.waits));
         let maintenance = match &self.leases {
             Some(leases) => maintenance.with_leases(Arc::clone(leases)),
             None => maintenance,

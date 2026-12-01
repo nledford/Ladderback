@@ -13,6 +13,9 @@
 use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedRun, next_look, skipped_at};
 use domain::planning::{Maintenance, MaintenanceSchedules, RepositoryConfig};
 
+use std::collections::BTreeMap;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 use super::*;
 use crate::ports::ScheduleStore;
 
@@ -24,7 +27,11 @@ impl RunMaintenance {
     /// configuration, the lease and the hub's hold again when it is taken.
     /// Each try runs with what `admit` gives, kept with the run's place
     /// once it has one, and `admit` gives nothing while a restart holds new
-    /// runs, which ends the wait with [`MaintenanceError::RestartPending`].
+    /// runs: before any wait that ends it with
+    /// [`MaintenanceError::RestartPending`], and after one it skips the run
+    /// as cut off by the restart ([`SkipReason::Restart`]). Until it ends or
+    /// starts, the run is kept in the agent's [`ScheduledWaits`], so a stop
+    /// that cuts it off records it.
     /// Any other refusal ends it with that refusal, as a person's run would
     /// meet it. At each look the run reads the configuration again: once
     /// it no longer schedules the run here, the run ends
@@ -41,8 +48,24 @@ impl RunMaintenance {
         skips: &dyn ScheduleStore,
         mut admit: impl FnMut() -> Option<G> + Send,
     ) -> Result<ScheduledStart<G>, MaintenanceError> {
+        let admitted = admit().ok_or(MaintenanceError::RestartPending)?;
+        self.waits.wait(op, due);
+        let started = self.wait_scheduled(op, due, skips, admitted, admit).await;
+        self.waits.end(op);
+        started
+    }
+
+    /// [`Self::queue_scheduled`] once `due` was first `admitted`, kept as
+    /// waiting meanwhile.
+    async fn wait_scheduled<G: Send>(
+        &self,
+        op: OperationId,
+        due: &DueMaintenance,
+        skips: &dyn ScheduleStore,
+        mut admitted: G,
+        mut admit: impl FnMut() -> Option<G> + Send,
+    ) -> Result<ScheduledStart<G>, MaintenanceError> {
         let alias = &due.repository;
-        let mut admitted = admit().ok_or(MaintenanceError::RestartPending)?;
         let mut waits = self
             .load()
             .await?
@@ -94,7 +117,20 @@ impl RunMaintenance {
                     None => break,
                 }
             }
-            admitted = admit().ok_or(MaintenanceError::RestartPending)?;
+            // A run that waited and finds the daemon waiting to restart was
+            // cut off by the restart, as one its stop finds waiting is.
+            admitted = match admit() {
+                Some(admitted) => admitted,
+                None => {
+                    let now = self.clock.now();
+                    let (skipped, unrecorded) =
+                        Self::skip(due, now, SkipReason::Restart, skips).await;
+                    return Ok(ScheduledStart::Skipped {
+                        skipped,
+                        unrecorded,
+                    });
+                }
+            };
         }
     }
 
@@ -195,11 +231,31 @@ fn with_current_values(job: &mut Job, schedules: &MaintenanceSchedules) {
 }
 
 /// The scheduled runs that wait, which the daemon's stop records as
-/// skipped, cut off (decision 184, point 6).
+/// skipped, cut off (decision 184, point 6): each by its operation, from its
+/// first admission until it starts or ends. A run cut off where it stands
+/// stays here, as nothing ends it; [`cut_off`](Self::cut_off) records it.
 #[derive(Default)]
-pub struct ScheduledWaits;
+pub struct ScheduledWaits {
+    runs: Mutex<BTreeMap<OperationId, DueMaintenance>>,
+}
 
 impl ScheduledWaits {
+    // Each call inserts or removes one entry whole, so a panic elsewhere
+    // can't leave the map half-written.
+    fn runs(&self) -> MutexGuard<'_, BTreeMap<OperationId, DueMaintenance>> {
+        self.runs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Keeps `due`, the run `op`, as waiting.
+    fn wait(&self, op: OperationId, due: &DueMaintenance) {
+        self.runs().insert(op, due.clone());
+    }
+
+    /// Forgets the run `op`: it started, or it ended.
+    fn end(&self, op: OperationId) {
+        self.runs().remove(&op);
+    }
+
     /// Records each run still waiting as skipped at `now`, cut off by the
     /// stop, in `skips`, and tells each with why the store couldn't keep
     /// it, if it couldn't.
@@ -208,7 +264,11 @@ impl ScheduledWaits {
         now: Timestamp,
         skips: &dyn ScheduleStore,
     ) -> Vec<(SkippedRun, Option<StoreError>)> {
-        let _ = (now, skips);
-        todo!()
+        let runs = std::mem::take(&mut *self.runs());
+        let mut cut_off = Vec::with_capacity(runs.len());
+        for due in runs.values() {
+            cut_off.push(RunMaintenance::skip(due, now, SkipReason::Restart, skips).await);
+        }
+        cut_off
     }
 }

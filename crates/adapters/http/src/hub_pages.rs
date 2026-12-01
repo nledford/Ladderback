@@ -369,6 +369,7 @@ fn plans_dto(plans: &PlansReport) -> api::MachinePlansDto {
                         SkipReason::HeldByBackups => api::SkipReasonDto::HeldByBackups,
                         SkipReason::RunGoing => api::SkipReasonDto::RunGoing,
                         SkipReason::OnBattery => api::SkipReasonDto::OnBattery,
+                        SkipReason::Restart => api::SkipReasonDto::Restart,
                     },
                     skipped_at: time_of(skips.skipped_at)?,
                 })

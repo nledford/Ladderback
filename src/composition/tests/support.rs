@@ -198,6 +198,7 @@ pub(super) async fn runner_at_a_gate() -> (
         machine: Arc::default(),
         leases: None,
         running: Arc::default(),
+        waits: Arc::default(),
         left_out: KeyFilesLeftOut::default(),
         database_copy: None,
         writes: Arc::default(),

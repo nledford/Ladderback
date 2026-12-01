@@ -67,6 +67,11 @@ const PINNED: &[(i64, &str, &str)] = &[
         "operations by repository",
         "0e808ac00fe07237cbffc5953d7b214904339c3823bc478042e56e009999bcaced4c5cfc8943b5f5b2cbf0203893bbfe",
     ),
+    (
+        11,
+        "skip reason restart",
+        "09d968cc58512cb39e97145da024d699737814207729be8ed972e69c76cc6c3fcca362102e89b37e9d9d87a445c65142",
+    ),
 ];
 
 /// The migration's file name, as `sqlx::migrate!` reads it: sqlx turns the

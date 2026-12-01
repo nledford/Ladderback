@@ -483,7 +483,7 @@ pub(crate) fn reason_code(reason: SkipReasonDto) -> &'static str {
         SkipReasonDto::HeldByBackups => "held-by-backups",
         SkipReasonDto::RunGoing => "run-going",
         SkipReasonDto::OnBattery => "on-battery",
-        SkipReasonDto::Restart => todo!(),
+        SkipReasonDto::Restart => "restart",
     }
 }
 
