@@ -435,3 +435,67 @@ Then("no link in the banner is the current page", async function (this: BrowserW
 Then("the navigation shows {int} links", async function (this: BrowserWorld, count: number) {
   await expect(this.page.getByRole("banner").getByRole("navigation").getByRole("link")).toHaveCount(count);
 });
+
+// The navigation's first link, its words as drawn and its accessible name
+// alike, once the page has come to show them: a count that follows the
+// hub reads in both (#1894).
+Then("the navigation's first link comes to read {string}", async function (this: BrowserWorld, words: string) {
+  const first = this.page.getByRole("banner").getByRole("navigation").getByRole("link").first();
+  await expect(first).toHaveText(namePattern(words));
+  await expect(first).toHaveAccessibleName(namePattern(words));
+});
+
+// The navigation's first link still reads `words`, its name and its words,
+// with whatever the page was to do since already done: a held count
+// doesn't change once the page has settled.
+Then("the navigation's first link still reads {string}", async function (this: BrowserWorld, words: string) {
+  await this.page.evaluate(() => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    requestAnimationFrame(() => setTimeout(resolve, 0));
+    return promise;
+  });
+  const first = this.page.getByRole("banner").getByRole("navigation").getByRole("link").first();
+  assert.match((await first.textContent())?.trim() ?? "", namePattern(words), "the navigation's first link's words");
+  await expect(first).toHaveAccessibleName(namePattern(words));
+});
+
+// The navigation's first link names the count `count` in its words, in
+// whatever language the page is in, once the page has come to show it.
+Then("the navigation's first link comes to name the count {int}", async function (this: BrowserWorld, count: number) {
+  const first = this.page.getByRole("banner").getByRole("navigation").getByRole("link").first();
+  await expect(first).toHaveText(new RegExp(`(^|\\D)${count}(\\D|$)`));
+});
+
+/** Where each drawn link and button of the banner's navigation starts, by
+ *  its words: its inline start, the window's left in a left-to-right page. */
+async function navigationStarts(world: BrowserWorld): Promise<Map<string, number>> {
+  const navigation = world.page.getByRole("banner").getByRole("navigation");
+  const starts = await navigation.locator("a, button").evaluateAll((parts) =>
+    parts
+      .map((part) => ({ part, box: part.getBoundingClientRect() }))
+      .filter(({ box }) => box.width > 0 && box.height > 0)
+      .map(({ part, box }): [string, number] => [(part.textContent ?? "").trim(), box.left]),
+  );
+  return new Map(starts);
+}
+
+const startsNoted = new WeakMap<BrowserWorld, Map<string, number>>();
+
+When("I note where each link and button of the navigation starts", async function (this: BrowserWorld) {
+  startsNoted.set(this, await navigationStarts(this));
+});
+
+// The current page's bold takes no room of its own (#1896): every link and
+// the Settings button starts where it started on the page noted, current
+// there or here or neither.
+Then("each link and button of the navigation starts where it started", async function (this: BrowserWorld) {
+  const before = startsNoted.get(this);
+  assert.ok(before, "no places were noted");
+  const now = await navigationStarts(this);
+  assert.deepEqual([...now.keys()], [...before.keys()], "the navigation's links and buttons");
+  const moved = [...now]
+    .map(([name, start]) => ({ name, by: start - (before.get(name) ?? start) }))
+    .filter(({ by }) => Math.abs(by) > 0.5)
+    .map(({ name, by }) => `${name}: ${by.toFixed(1)}px`);
+  assert.deepEqual(moved, [], "links and buttons that moved");
+});

@@ -28,6 +28,7 @@ pub(super) fn NavigationBarDemo(localizer: Arc<Localizer>) -> impl IntoView {
             words,
             to,
             also: Vec::new(),
+            counted: None,
         })
     };
     let pages: Vec<NavigationPage> = [

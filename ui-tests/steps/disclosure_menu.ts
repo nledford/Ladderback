@@ -202,11 +202,13 @@ Then(
       const style = getComputedStyle(el);
       return {
         weight: Number(style.fontWeight),
+        stroke: Number.parseFloat(style.webkitTextStrokeWidth) || 0,
         bar: Number.parseFloat(style.borderInlineStartWidth),
         style: style.borderInlineStartStyle,
       };
     });
-    assert.ok(drawn.weight >= 700, `the button "${name}" is drawn at weight ${drawn.weight}, not bold`);
+    // Heavier by a stroke round its letters that takes no room (decision 200).
+    assert.ok(drawn.weight >= 700 || drawn.stroke >= 0.5, `the button "${name}" is drawn at weight ${drawn.weight}, not bold`);
     assert.ok(drawn.bar >= 3 && drawn.style === "solid", `the button "${name}"'s bar is ${drawn.bar}px ${drawn.style}`);
   },
 );
@@ -216,9 +218,13 @@ Then("the button {string} is not marked as the current page's group", async func
   await expect(button).not.toHaveAttribute("aria-current");
   const drawn = await button.evaluate((el) => {
     const style = getComputedStyle(el);
-    return { weight: Number(style.fontWeight), bar: Number.parseFloat(style.borderInlineStartWidth) };
+    return {
+      weight: Number(style.fontWeight),
+      stroke: Number.parseFloat(style.webkitTextStrokeWidth) || 0,
+      bar: Number.parseFloat(style.borderInlineStartWidth),
+    };
   });
-  assert.ok(drawn.weight < 700, `the button "${name}" is drawn bold`);
+  assert.ok(drawn.weight < 700 && drawn.stroke === 0, `the button "${name}" is drawn bold`);
   assert.equal(drawn.bar, 0, `the button "${name}" has a bar`);
 });
 

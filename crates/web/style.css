@@ -242,18 +242,25 @@ a {
 }
 
 /* The group's last rows (Sign out in the header), under its pages' links and
-   a hairline (`.navigation-bar-end`, which draws nothing when it holds
-   nothing): a row as tall as theirs, its icon where their words start. It
-   may be narrower than its longest unbreakable run, as a flex item is not
-   unless told, so with larger text it never pushes the page sideways
-   (1.4.10). The button's own look is `Button`'s; only the size it takes
-   and where its content starts are set here, through the properties it
-   reads. */
+   a hairline (`.navigation-bar-end`): a row as tall as theirs, its icon
+   where their words start. It may be narrower than its longest unbreakable
+   run, as a flex item is not unless told, so with larger text it never
+   pushes the page sideways (1.4.10). The button's own look is `Button`'s;
+   only the size it takes and where its content starts are set here, through
+   the properties it reads. */
 .navigation-bar-end {
   display: block;
   min-inline-size: 0;
   margin-block-start: 0.25rem;
   border-block-start: 1px solid var(--field-edge);
+}
+
+/* Holding nothing (sign-in off, so no Sign out), it draws nothing: no
+   hairline and no room under the group's last link (#1897). Here rather than
+   Tailwind's `empty:hidden`, which the rule above, outside Tailwind's
+   layers, outranks. */
+.navigation-bar-end:empty {
+  display: none;
 }
 
 .navigation-bar-end .button {
@@ -271,11 +278,19 @@ a {
 }
 
 /* The bar's pages' links (`Link`, standing alone), then the group's
-   disclosure menu (`DisclosureMenu`). `Link` draws the current page bold
-   with a bar at its start, which is more than its color (§4.5, A2); here
-   the bar takes 3px of the link's inline padding, so its words stay where
-   they were. The navigation stands at the bar's line's end, and on a line
-   of its own, at that line's end too. */
+   disclosure menu (`DisclosureMenu`). The current page is heavier with a
+   bar at its start, which is more than its color (§4.5, A2); here the bar
+   takes 3px of the link's inline padding, so its words stay where they
+   were. The navigation stands at the bar's line's end, and on a line of
+   its own, at that line's end too.
+
+   The weight is a stroke of the words' own color round their letters, not
+   bold (decision 200, #1896): bold letters are wider, up to 13 % in DejaVu
+   Sans, so the line, aligned to its end, moved every link before the
+   current one from page to page, and reserving each link's bold width
+   would cost a hub's line the room it fits in. The stroke takes no room.
+   It overrides `Link`'s `font-bold`, a utility this unlayered rule
+   outranks. */
 .navigation-bar-nav {
   margin-inline-start: auto;
   min-inline-size: 0;
@@ -298,13 +313,16 @@ a {
 
 .navigation-bar-nav a[aria-current="page"] {
   padding-inline-start: calc(0.25rem - 3px);
+  font-weight: inherit;
+  -webkit-text-stroke: 0.04em currentColor;
 }
 
-/* The disclosure menu's button marks the current page's group bold, as a
-   current link is: the base rule gives every button the font of the text
-   around it (`font: inherit`), which outranks a utility. */
+/* The disclosure menu's button marks the current page's group as a current
+   link of the bar is, heavier by a stroke that takes no room, so the line
+   before it doesn't move (#1896): the base rule gives every button the font
+   of the text around it (`font: inherit`), which outranks a utility. */
 .disclosure-menu-button[aria-current="true"] {
-  font-weight: 700;
+  -webkit-text-stroke: 0.04em currentColor;
 }
 
 /* From 58rem up the group's panel stands over the page under its button,
@@ -339,17 +357,18 @@ a {
    the pages', always shown: no menu in a menu (decision 152).
 
    The panel is a bordered box in the page's own color, the width of the
-   bar, its corners the small radius. Its rows stand in as many columns as
-   its width holds at 10em each (two at 390 px with the browser's own text
-   size, one at 320 px with 200 % text), the group's rows starting a row of
-   their own, each at least 2.75rem tall, a finger's target, with 1rem of
-   inline padding. A row tints to Ledger Gray under the pointer; the current
-   page is told by its weight and a 3px bar at its inline start in the
-   text's own color, a border so it stays under forced colors (which draw it
-   in the system's text color), and is the only row with one, so the rows'
-   words stay aligned. The group's last rows end the panel under a hairline,
-   as tall as the links. The focus ring is drawn inside a row, where the
-   panel's clipping can't cut it.
+   bar, its corners the small radius. Its rows stand in one column, so the
+   eye reads down them in the order Tab reaches them, at any width the panel
+   has (#1895), each at least 2.75rem tall, a finger's target, with 1rem of
+   inline padding: the nine rows of a hub's panel, signed in, take 396 px
+   under a 390 × 844 screen's brand line. A hairline sets the group's rows apart
+   from the pages', signed in or not. A row tints to Ledger Gray under the
+   pointer; the current page is told by its weight and a 3px bar at its
+   inline start in the text's own color, a border so it stays under forced
+   colors (which draw it in the system's text color), and is the only row
+   with one, so the rows' words stay aligned. The group's last rows end the
+   panel under a hairline, as tall as the links. The focus ring is drawn
+   inside a row, where the panel's clipping can't cut it.
 
    The rules stay here rather than as Tailwind utilities: the navigation's
    and the header's base rules live outside Tailwind's layers (#931), where
@@ -398,13 +417,11 @@ a {
   }
 
   .navigation-bar-nav ul {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 10em), 1fr));
-    gap: 0;
+    display: block;
   }
 
   .navigation-bar-group {
-    grid-column: 1 / -1;
+    border-block-start: 1px solid var(--field-edge);
   }
 
   .navigation-bar-nav .disclosure-menu-button {

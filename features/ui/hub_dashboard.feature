@@ -57,6 +57,27 @@ Feature: The hub's dashboard of its machines
     And the page shows no machine named "demo-tablet"
     And the page has no accessibility violations
 
+  # Signing out stops following the hub's machines and forgets them, so the
+  # next session's dashboard says it waits for its own read rather than
+  # showing the last session's cards as current (#1894).
+  Scenario: Signed out and back in on a hub, the dashboard says it waits for the machines before showing their cards
+    Given a hub with sign-in on and the admin password "demo-admin-pass"
+    And the admin is signed in with "demo-admin-pass"
+    When I open the web UI
+    Then the page says "This machine needs no attention."
+    When the hub holds back its answers to the dashboard's readings of the hub's machines
+    And I press Tab until focus is on the button "Settings"
+    And I press Enter
+    And I press Tab until focus is on the button "Sign out"
+    And I press Enter
+    And I press Tab until focus is on the textbox "Admin password"
+    And I type "demo-admin-pass"
+    And I press Enter
+    Then the page says "Loading the machines…"
+    When the hub gives the answers it held back to the dashboard's readings of the hub's machines
+    Then the page says "This machine needs no attention."
+    And the page doesn't show "Loading the machines…"
+
   Scenario: Each card tells its machine's status, last good backup, next run and plans
     Given a hub with sign-in off
     And a machine named "demo-laptop" is approved on the hub
