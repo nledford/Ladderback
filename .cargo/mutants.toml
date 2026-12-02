@@ -534,8 +534,8 @@ exclude_re = [
     # A seed is always 32 bytes, 256 bits, and 256 = 51 * 5 + 1, so after the
     # last byte `count` is always 1: `count > 0` and `count >= 0` both hold.
     # Named by line, so a moved line brings the mutant back to judge.
-    'crates/domain/src/fleet/recovery_kit\.rs:40:32: replace \| with \^ in SeedText::of$',
-    'crates/domain/src/fleet/recovery_kit\.rs:47:18: replace > with >= in SeedText::of$',
+    'crates/domain/src/fleet/recovery_kit\.rs:45:32: replace \| with \^ in SeedText::of$',
+    'crates/domain/src/fleet/recovery_kit\.rs:52:18: replace > with >= in SeedText::of$',
 ]
 # A mutant that makes a test hang is caught, but slowly; fail fast instead.
 timeout_multiplier = 3.0
