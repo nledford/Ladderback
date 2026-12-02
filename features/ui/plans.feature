@@ -348,6 +348,20 @@ Feature: Plans page
     And the polite region keeps reading "The plan demo-home is deleted. Its snapshots stay in the repository."
     And the page has no accessibility violations
 
+  Scenario: After a plan is deleted, focus waits on the page's heading and Tab goes on from it
+    Given two demo plans "demo-home" and "demo-work" with a scratch repository
+    When I open the address "/plans"
+    And I skip to the content
+    And I press Tab until focus is on the button "Delete demo-home"
+    And I press Enter
+    And I press Tab until focus is on the button "Delete the plan"
+    And I press Enter
+    Then the toast reads "The plan demo-home is deleted. Its snapshots stay in the repository." after its icon "Success"
+    And the table "Plans" has no row "demo-home"
+    And focus is on the main heading "Plans"
+    When I press Tab
+    Then focus is on the toast's Dismiss button
+
   Scenario: Deleting a plan says a new plan with its ID would take its snapshots over
     Given a demo plan "demo-home" with a scratch repository
     When I open the address "/plans"
