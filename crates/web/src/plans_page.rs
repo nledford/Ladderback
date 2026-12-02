@@ -260,6 +260,12 @@ pub(crate) fn Plans(localizer: Arc<Localizer>) -> impl IntoView {
                     delete_open.set(false);
                     toasts.show(ToastTone::Success, say(&localizer, deleted(&id)));
                     list.read(&localizer).await;
+                    // Once the list no longer shows the plan, whose row took
+                    // focus with it: a keyed row leaves the page before its
+                    // Delete button's cleanup asks whether it held focus,
+                    // so focus that fell to the page goes to the heading.
+                    gloo_timers::future::sleep(Duration::ZERO).await;
+                    recover_focus(PAGE_HEADING_ID);
                     let on_it = editing
                         .try_with_untracked(|open| {
                             open.as_ref()
