@@ -73,8 +73,9 @@ pub use outbox::{
 pub use own_address::HubOwnAddress;
 pub use pin::{FRESH_PAIRING, HubPin, MAX_PIN_BYTES, PinRefused};
 pub use plans::{
-    LastRun, LastRunOutcome, MAX_PLANS_REPORTED, MAX_SKIPS_REPORTED, PlansReport, ReportedPlan,
-    ReportedProgress, ReportedSkips, plans_ack_kind, plans_kind, progress_kind, progress_shown,
+    LastRun, LastRunOutcome, MAX_PLANS_REPORTED, MAX_SKIPS_REPORTED, OverdueAt, PlansReport,
+    ReportedPlan, ReportedProgress, ReportedSkips, plans_ack_kind, plans_kind, progress_kind,
+    progress_shown,
 };
 pub use presence::{
     DueAlerts, HEARTBEAT_EVERY, OFFLINE_ALERT_AFTER, OfflineAlerts, SILENCE_LIMIT,

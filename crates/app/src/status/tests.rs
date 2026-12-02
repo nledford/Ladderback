@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use domain::execution::{
     FailureReason, Operation, OperationKind, OperationStatus, Target, Trigger, Warning, WarningKind,
 };
+use domain::fleet::{Attention, CoveredMachine, CoveredPlan, coverage};
 use domain::planning::{
     AgentConfig, AgentSettings, CronExpression, Hooks, Maintenance, Plan, RepositoryConfig,
     RepositorySettings, Schedule, ScheduledMaintenance, Source,
@@ -19,7 +20,7 @@ use super::{NextMaintenance, ReadStatus, Status};
 use crate::fakes::{FakeClock, InMemoryConfigStore, InMemoryOperationStore};
 use crate::ports::{
     ConfigStore, HistoryPage, HistoryQuery, OperationDetail, OperationStore, Owing, Recovered,
-    Start, StoreError,
+    ScheduleStore, Start, StoreError,
 };
 
 fn now() -> Timestamp {
@@ -99,6 +100,8 @@ const MORE_THAN_A_PAGE: usize = 205;
 #[derive(Default)]
 struct Log {
     store: Arc<InMemoryOperationStore>,
+    /// The planned runs, with when each plan was first scheduled.
+    schedules: Arc<crate::fakes::InMemoryScheduleStore>,
     made: u64,
 }
 
@@ -164,7 +167,7 @@ impl Log {
         ReadStatus::new(
             Arc::new(store),
             Arc::clone(&self.store) as Arc<dyn OperationStore>,
-            Arc::new(crate::fakes::InMemoryScheduleStore::new()),
+            Arc::clone(&self.schedules) as Arc<dyn ScheduleStore>,
             Arc::new(FakeClock::new(now())),
             TimeZone::UTC,
         )
@@ -304,6 +307,14 @@ async fn a_plan_whose_last_success_is_older_than_the_newest_page_is_not_overdue(
 #[tokio::test]
 async fn a_scheduled_plan_that_never_succeeded_stays_overdue_through_a_long_history() {
     let mut log = Log::default();
+    log.schedules
+        .plan_run(&crate::ports::PlannedRun {
+            plan: PlanId::parse("home").unwrap_or_else(|e| panic!("a plan ID: {e:?}")),
+            at: now() + SignedDuration::from_hours(1),
+            since: now() - SignedDuration::from_hours(72),
+        })
+        .await
+        .unwrap_or_else(|e| panic!("the run is planned: {e:?}"));
     for _ in 0..MORE_THAN_A_PAGE {
         log.failed(Some("home"), None, FailureReason::DeadlinePassed)
             .await;
@@ -311,6 +322,96 @@ async fn a_scheduled_plan_that_never_succeeded_stays_overdue_through_a_long_hist
     let status = log.read(&daily_config()).await;
     assert_eq!(status.plans[0].last_success, None);
     assert!(status.plans[0].overdue);
+}
+
+/// A scheduled plan never backed up whose grace has nothing to count from,
+/// one the scheduler keeps no planned run for yet or whose planned runs
+/// can't be read, still counts and fails closed: its grace has passed, so
+/// the machine needs attention for it rather than looking covered. It is
+/// not called overdue (§3.1), which needs a time to count from.
+#[tokio::test]
+async fn a_scheduled_plan_with_nothing_to_count_from_counts_with_no_grace() {
+    let base = daily_config();
+    let daily = base.plans()[0].clone();
+    let photos = Plan {
+        id: plan_id("photos"),
+        ..daily.clone()
+    };
+    let config = AgentConfig::new(
+        AgentSettings::default(),
+        Hooks::default(),
+        base.repositories().clone(),
+        vec![daily, photos],
+    )
+    .unwrap_or_else(|e| panic!("a valid configuration: {e:?}"));
+    let mut log = Log::default();
+    log.succeeded(OperationKind::Backup, Some("home"), None)
+        .await;
+    log.schedules.fail_planned_runs();
+    let status = log.read(&config).await;
+    let plans: Vec<CoveredPlan> = status
+        .plans
+        .iter()
+        .map(|standing| CoveredPlan {
+            plan: standing.plan.clone(),
+            cadence: standing.cadence,
+            last: None,
+            last_success: standing
+                .last_success
+                .as_ref()
+                .and_then(|success| success.operation.finished_at),
+        })
+        .collect();
+    let verdict = coverage(
+        &CoveredMachine {
+            approved_at: None,
+            online: true,
+            plans: Some(&plans),
+            skips: &[],
+        },
+        now(),
+    );
+    assert_eq!(
+        verdict.attention,
+        Some(Attention::NoBackupYet {
+            plan: plan_id("photos"),
+            scheduled: true,
+        })
+    );
+    assert_eq!(
+        verdict
+            .last_good_backup
+            .map(|last| (last.plan, last.at, last.named)),
+        Some((plan_id("photos"), None, true)),
+        "its last good backup reads none yet"
+    );
+    assert!(
+        status.plans.iter().all(|standing| !standing.overdue),
+        "nothing to count from is not overdue"
+    );
+}
+
+/// Planned runs the store can't read cost only what they tell, as planned
+/// maintenance does: the summary still answers, and a planned run it can't
+/// read makes no plan overdue.
+#[tokio::test]
+async fn the_summary_answers_when_the_planned_runs_cant_be_read() {
+    let log = Log::default();
+    log.schedules
+        .plan_run(&crate::ports::PlannedRun {
+            plan: PlanId::parse("home").unwrap_or_else(|e| panic!("a plan ID: {e:?}")),
+            at: now() + SignedDuration::from_hours(1),
+            since: now() - SignedDuration::from_hours(72),
+        })
+        .await
+        .unwrap_or_else(|e| panic!("the run is planned: {e:?}"));
+    log.schedules.fail_planned_runs();
+    let status = log.read(&daily_config()).await;
+    assert_eq!(status.plans[0].last_success, None);
+    assert!(
+        !status.plans[0].overdue,
+        "read, the run planned 72 hours ago would make it overdue"
+    );
 }
 
 #[tokio::test]

@@ -163,6 +163,7 @@ fn plans_report(count: usize, left_out: u64, skipped: usize) -> domain::fleet::P
             last: None,
             last_success: None,
             next_run: None,
+            overdue: None,
         })
         .collect();
     let skipped = (0..skipped)

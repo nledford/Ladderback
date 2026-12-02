@@ -8,6 +8,7 @@ fn plan(n: usize) -> ReportedPlan {
         last: None,
         last_success: None,
         next_run: Some(EpochSeconds::from_seconds(1_800_000_000)),
+        overdue: None,
     }
 }
 

@@ -1602,10 +1602,7 @@ async fn syncing_plans(
         hostname(1),
         None,
     )
-    .with_plans(ReadPlans::new(
-        status,
-        Arc::new(crate::fakes::InMemoryScheduleStore::new()),
-    ));
+    .with_plans(ReadPlans::new(status));
     (sync, connector, clock)
 }
 
@@ -4164,6 +4161,7 @@ async fn a_run_on_a_machine_offline_names_its_next_run_still_to_come() {
             last: None,
             last_success: None,
             next_run: next_run.and_then(EpochSeconds::from_timestamp),
+            overdue: None,
         }])
     };
     inbox

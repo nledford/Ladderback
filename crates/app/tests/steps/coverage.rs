@@ -2,12 +2,13 @@
 //! is covered, the rule decision 198 sets (#1880). Each plan becomes
 //! overdue when its schedule says, counted from its last good backup or,
 //! before one, from when it was first scheduled, as its machine works it
-//! out; the rule then reads the machine at the instant a step names, in
-//! UTC.
+//! out and tells its hub; the hub reads each plan as told, and the rule
+//! then reads the machine at the instant a step names, in UTC.
 
 use cucumber::{given, then, when};
 use domain::fleet::{
-    Attention, CoveredMachine, CoveredPlan, LastRunOutcome, PlanCadence, coverage,
+    Attention, CoveredMachine, CoveredPlan, EpochSeconds, LastRun, LastRunOutcome, OverdueAt,
+    ReportedPlan, coverage,
 };
 use domain::planning::{CronExpression, Interval, Schedule};
 use domain::{PlanId, SignedDuration, TimeZone, Timestamp};
@@ -28,6 +29,8 @@ struct Plan {
     schedule: Option<(Schedule, Timestamp)>,
     next_run: Option<Timestamp>,
     last: Option<LastRunOutcome>,
+    /// When its last run ended, if a step names it.
+    last_at: Option<Timestamp>,
     last_success: Option<Timestamp>,
 }
 
@@ -44,6 +47,7 @@ fn plan<'a>(agent: &'a mut Agent, name: &str) -> &'a mut Plan {
             schedule: None,
             next_run: None,
             last: None,
+            last_at: None,
             last_success: None,
         });
     }
@@ -94,7 +98,18 @@ fn next_run_only(agent: &mut Agent, name: String, next_run: String) {
 fn backed_up(agent: &mut Agent, name: String, when: String) {
     let plan = plan(agent, &name);
     plan.last = Some(LastRunOutcome::Succeeded);
+    plan.last_at = Some(at(&when));
     plan.last_success = Some(at(&when));
+}
+
+/// A 0.6.0 machine tells a plan's last run but no last good backup.
+#[given(
+    expr = "the machine's plan {string} last ran successfully at {string}, telling no last good backup"
+)]
+fn ran_well(agent: &mut Agent, name: String, when: String) {
+    let plan = plan(agent, &name);
+    plan.last = Some(LastRunOutcome::Succeeded);
+    plan.last_at = Some(at(&when));
 }
 
 #[given(expr = "the machine's plan {string} is running")]
@@ -117,25 +132,36 @@ fn it_is(agent: &mut Agent, now: String) {
     agent.coverage.now = Some(at(&now));
 }
 
-/// The rule's answer for the machine at the scenario's instant.
+/// Each plan as its machine tells its hub: when a scheduled plan becomes
+/// overdue, counted from its last good backup or else from when it was
+/// first scheduled; or, from a machine before decision 198, its next run.
+fn told(plan: &Plan, now: Timestamp) -> ReportedPlan {
+    let seconds = |time| EpochSeconds::from_timestamp(time).expect("a time after 1970");
+    ReportedPlan {
+        plan: plan.id.clone(),
+        last: plan.last.map(|outcome| LastRun {
+            at: seconds(plan.last_at.unwrap_or(now)),
+            outcome,
+        }),
+        last_success: plan.last_success.map(seconds),
+        next_run: plan.next_run.map(seconds),
+        overdue: plan.schedule.as_ref().map(|(schedule, since)| {
+            schedule
+                .overdue_at(&TimeZone::UTC, plan.last_success.unwrap_or(*since))
+                .map_or(OverdueAt::Never, |at| OverdueAt::At(seconds(at)))
+        }),
+    }
+}
+
+/// The rule's answer for the machine at the scenario's instant, reading
+/// each plan as the hub reads what its machine told.
 fn answer(agent: &Agent) -> domain::fleet::Coverage {
     let world = &agent.coverage;
+    let now = world.now.expect("a step names the instant");
     let plans: Option<Vec<CoveredPlan>> = world.plans.as_ref().map(|plans| {
         plans
             .iter()
-            .map(|plan| CoveredPlan {
-                plan: plan.id.clone(),
-                cadence: match (&plan.schedule, plan.next_run) {
-                    (_, Some(next_run)) => PlanCadence::Planned { next_run },
-                    (Some((schedule, since)), None) => PlanCadence::Scheduled {
-                        overdue_at: schedule
-                            .overdue_at(&TimeZone::UTC, plan.last_success.unwrap_or(*since)),
-                    },
-                    (None, None) => PlanCadence::Unscheduled,
-                },
-                last: plan.last,
-                last_success: plan.last_success,
-            })
+            .map(|plan| CoveredPlan::reported(&told(plan, now)))
             .collect()
     });
     coverage(
@@ -145,7 +171,7 @@ fn answer(agent: &Agent) -> domain::fleet::Coverage {
             plans: plans.as_deref(),
             skips: &[],
         },
-        world.now.expect("a step names the instant"),
+        now,
     )
 }
 

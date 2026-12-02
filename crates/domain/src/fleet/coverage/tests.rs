@@ -1,7 +1,7 @@
 use super::*;
 use crate::RepositoryAlias;
 use crate::execution::skipped::SkipReason;
-use crate::fleet::EpochSeconds;
+use crate::fleet::{EpochSeconds, LastRun};
 use crate::planning::ScheduledMaintenance;
 
 fn at(text: &str) -> Timestamp {
@@ -520,4 +520,168 @@ fn an_instant_past_the_last_time_never_comes() {
     let answer = of(&plans, NOW);
     assert_eq!(answer.attention, None);
     assert_eq!(answer.review_at, None);
+}
+
+/// The instant `seconds` after 1970 names.
+fn instant(seconds: u64) -> Timestamp {
+    Timestamp::from_second(i64::try_from(seconds).unwrap()).unwrap()
+}
+
+/// The plan "photos" as its machine told its hub, never run.
+fn reported(overdue: Option<OverdueAt>, next_run: Option<u64>) -> ReportedPlan {
+    ReportedPlan {
+        plan: id("photos"),
+        last: None,
+        last_success: None,
+        next_run: next_run.map(EpochSeconds::from_seconds),
+        overdue,
+    }
+}
+
+#[test]
+fn a_reported_plan_is_scheduled_when_its_machine_tells_when_it_becomes_overdue() {
+    let told = OverdueAt::At(EpochSeconds::from_seconds(1_800_007_200));
+    assert_eq!(
+        PlanCadence::reported(&reported(Some(told), Some(1_800_003_600))),
+        PlanCadence::Scheduled {
+            overdue_at: Some(instant(1_800_007_200))
+        }
+    );
+    // A schedule with no moment left still counts, and is never overdue,
+    // where a plan without one wouldn't count beside a scheduled one.
+    assert_eq!(
+        PlanCadence::reported(&reported(Some(OverdueAt::Never), None)),
+        PlanCadence::Scheduled { overdue_at: None }
+    );
+}
+
+/// A machine before decision 198 tells only a plan's next run, which keeps
+/// decision 175's rule; a plan it tells none of reads as unscheduled.
+#[test]
+fn an_older_machines_plan_is_planned_by_its_next_run_or_else_unscheduled() {
+    assert_eq!(
+        PlanCadence::reported(&reported(None, Some(1_800_003_600))),
+        PlanCadence::Planned {
+            next_run: instant(1_800_003_600)
+        }
+    );
+    assert_eq!(
+        PlanCadence::reported(&reported(None, None)),
+        PlanCadence::Unscheduled
+    );
+}
+
+/// An instant past the last second a timestamp holds, in year 9999, never
+/// comes: such an overdue instant is none, and such a next run is no run.
+#[test]
+fn a_reported_instant_past_the_last_time_never_comes() {
+    let past = u64::try_from(Timestamp::MAX.as_second()).unwrap() + 1;
+    assert_eq!(
+        EpochSeconds::from_seconds(past - 1).timestamp(),
+        Some(instant(past - 1))
+    );
+    assert_eq!(EpochSeconds::from_seconds(past).timestamp(), None);
+    assert_eq!(EpochSeconds::from_seconds(u64::MAX).timestamp(), None);
+    let told = OverdueAt::At(EpochSeconds::from_seconds(past));
+    assert_eq!(
+        PlanCadence::reported(&reported(Some(told), None)),
+        PlanCadence::Scheduled { overdue_at: None }
+    );
+    assert_eq!(
+        PlanCadence::reported(&reported(None, Some(past))),
+        PlanCadence::Unscheduled
+    );
+}
+
+/// A 0.6.0 machine tells no last good backup, so a plan's last run that
+/// succeeded, with warnings or not, stands in for it; a machine that tells
+/// one is read by it, whatever its last run.
+#[test]
+fn a_0_6_0_machines_good_last_run_stands_in_for_its_last_good_backup() {
+    let ran = |outcome| ReportedPlan {
+        last: Some(LastRun {
+            at: EpochSeconds::from_seconds(1_800_000_000),
+            outcome,
+        }),
+        ..reported(None, Some(1_800_003_600))
+    };
+    for outcome in [
+        LastRunOutcome::Succeeded,
+        LastRunOutcome::SucceededWithWarnings,
+    ] {
+        assert_eq!(
+            CoveredPlan::reported(&ran(outcome)),
+            CoveredPlan {
+                plan: id("photos"),
+                cadence: PlanCadence::Planned {
+                    next_run: instant(1_800_003_600)
+                },
+                last: Some(outcome),
+                last_success: Some(instant(1_800_000_000)),
+            },
+            "{outcome:?}"
+        );
+    }
+    for outcome in [
+        LastRunOutcome::Queued,
+        LastRunOutcome::Running,
+        LastRunOutcome::Failed,
+        LastRunOutcome::Canceled,
+    ] {
+        let covered = CoveredPlan::reported(&ran(outcome));
+        assert_eq!(
+            (covered.last, covered.last_success),
+            (Some(outcome), None),
+            "{outcome:?}"
+        );
+    }
+    let told = ReportedPlan {
+        last_success: Some(EpochSeconds::from_seconds(1_799_990_000)),
+        overdue: Some(OverdueAt::Never),
+        ..ran(LastRunOutcome::Succeeded)
+    };
+    assert_eq!(
+        CoveredPlan::reported(&told),
+        CoveredPlan {
+            plan: id("photos"),
+            cadence: PlanCadence::Scheduled { overdue_at: None },
+            last: Some(LastRunOutcome::Succeeded),
+            last_success: Some(instant(1_799_990_000)),
+        }
+    );
+}
+
+/// A machine that tells `overdue` tells its last good backup too, so a
+/// good last run that backed nothing up (an adopt, a forget) never stands
+/// in for one.
+#[test]
+fn a_machine_that_tells_overdue_has_no_backup_yet_without_telling_one() {
+    let plan = ReportedPlan {
+        last: Some(LastRun {
+            at: EpochSeconds::from_seconds(1_800_000_000),
+            outcome: LastRunOutcome::Succeeded,
+        }),
+        ..reported(
+            Some(OverdueAt::At(EpochSeconds::from_seconds(1_800_003_600))),
+            None,
+        )
+    };
+    let covered = CoveredPlan::reported(&plan);
+    assert_eq!(covered.last_success, None);
+    let answer = coverage(
+        &CoveredMachine {
+            approved_at: None,
+            online: true,
+            plans: Some(&[covered]),
+            skips: &[],
+        },
+        instant(1_800_003_600),
+    );
+    assert_eq!(
+        answer.attention,
+        Some(Attention::NoBackupYet {
+            plan: id("photos"),
+            scheduled: true
+        })
+    );
 }

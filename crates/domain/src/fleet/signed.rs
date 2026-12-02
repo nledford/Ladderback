@@ -85,6 +85,12 @@ impl EpochSeconds {
         u64::try_from(time.as_second()).ok().map(Self)
     }
 
+    /// The instant it names, or `None` past the last second a timestamp
+    /// holds, in year 9999.
+    pub fn timestamp(self) -> Option<Timestamp> {
+        Timestamp::from_second(i64::try_from(self.0).ok()?).ok()
+    }
+
     pub const fn from_seconds(seconds: u64) -> Self {
         Self(seconds)
     }

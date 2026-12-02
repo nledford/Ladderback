@@ -2,7 +2,7 @@
 //! snapshot of its plans, which the hub acknowledges, and the progress of an
 //! operation it runs, which it doesn't.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::{UnreadableFrame, written};
 
@@ -35,10 +35,15 @@ pub struct SkippedPayload {
 }
 
 /// One plan of a `PlansSnapshot`: its ID, its last run, when its last
-/// successful backup ended (`ok`, #1693) and its next run, in seconds since
-/// the Unix epoch, each left out when it has none. `ok` is short so a full
-/// snapshot still fits one frame. A field a later release adds is read
-/// past, as a 0.6.0 hub reads past `ok`, which a 0.6.0 machine leaves out.
+/// successful backup ended (`ok`, #1693), its next run, and, for a plan
+/// with a schedule, when it becomes overdue (`overdue`, decision 198), in
+/// seconds since the Unix epoch, each left out when it has none. `overdue`
+/// is `null` for a plan whose schedule has no moment left, so the hub
+/// tells it from a plan without a schedule, and from a machine before
+/// decision 198, which leaves it out. `ok` is short so a full snapshot
+/// still fits one frame. A field a later release adds is read past, as a
+/// 0.6.0 hub reads past `ok` and `overdue`, which a 0.6.0 machine leaves
+/// out.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanPayload {
     pub plan: String,
@@ -48,6 +53,20 @@ pub struct PlanPayload {
     pub last_success: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<u64>,
+    /// Left out (`None`) for a plan without a schedule; `null`
+    /// (`Some(None)`) for one whose schedule has no moment left.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "told"
+    )]
+    pub overdue: Option<Option<u64>>,
+}
+
+/// A field whose `null` is told apart from its absence, which `default`
+/// reads as `None`: present, it is `Some`, `null` or not.
+fn told<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Option<u64>>, D::Error> {
+    Option::deserialize(deserializer).map(Some)
 }
 
 /// A plan's last run: when it last changed, and its outcome by its wire

@@ -98,3 +98,10 @@ Feature: Whether a machine is backed up
     Then the machine needs no attention
     When it is "2027-01-15T12:00:00Z"
     Then the machine needs attention because the plan "photos" is past its run due at "2027-01-15T11:54:00Z"
+
+  Scenario: A 0.6.0 machine's good last run stands in for its last good backup
+    Given the machine's plan "photos" tells only its next run, at "2027-01-16T02:00:00Z"
+    And the machine's plan "photos" last ran successfully at "2027-01-15T02:00:00Z", telling no last good backup
+    When it is "2027-01-15T12:00:00Z"
+    Then the machine needs no attention
+    And the machine's last good backup is at "2027-01-15T02:00:00Z", from the plan "photos" alone

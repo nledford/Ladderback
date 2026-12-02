@@ -7,7 +7,7 @@
 use app::ports::StoreError;
 use domain::execution::skipped::SkipReason;
 use domain::fleet::{
-    EpochSeconds, LastRun, LastRunOutcome, PlansReport, ReportedPlan, ReportedProgress,
+    EpochSeconds, LastRun, LastRunOutcome, OverdueAt, PlansReport, ReportedPlan, ReportedProgress,
     ReportedSkips, WireName,
 };
 use domain::planning::ScheduledMaintenance;
@@ -21,13 +21,13 @@ use crate::{SqliteStore, machine_gone, unavailable};
 
 const FORGET_PLANS: &str = "DELETE FROM sync_plans WHERE machine_id = ?";
 const KEEP_PLAN: &str = "INSERT INTO sync_plans \
-     (machine_id, place, plan_id, last_at, last_outcome, last_success_at, next_run) \
-     VALUES (?, ?, ?, ?, ?, ?, ?)";
+     (machine_id, place, plan_id, last_at, last_outcome, last_success_at, next_run, \
+     overdue_at, never_overdue) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
 const KEEP_SNAPSHOT: &str = "INSERT INTO sync_plan_snapshots (machine_id, left_out) \
      VALUES (?, ?) ON CONFLICT (machine_id) DO UPDATE SET left_out = excluded.left_out";
 const SNAPSHOT: &str = "SELECT left_out FROM sync_plan_snapshots WHERE machine_id = ?";
-const PLANS: &str = "SELECT plan_id, last_at, last_outcome, last_success_at, next_run \
-     FROM sync_plans WHERE machine_id = ? ORDER BY place";
+const PLANS: &str = "SELECT plan_id, last_at, last_outcome, last_success_at, next_run, \
+     overdue_at, never_overdue FROM sync_plans WHERE machine_id = ? ORDER BY place";
 const FORGET_SKIPS: &str = "DELETE FROM sync_skipped_maintenance WHERE machine_id = ?";
 const KEEP_SKIPS: &str = "INSERT INTO sync_skipped_maintenance \
      (machine_id, place, alias, kind, reason, skipped_at) VALUES (?, ?, ?, ?, ?, ?)";
@@ -71,6 +71,11 @@ async fn replace_plans(
             .bind(plan.last.map(|last| last.outcome.wire_name()))
             .bind(plan.last_success.map(|at| number(at.seconds())))
             .bind(plan.next_run.map(|next| number(next.seconds())))
+            .bind(match plan.overdue {
+                Some(OverdueAt::At(at)) => Some(number(at.seconds())),
+                _ => None,
+            })
+            .bind(plan.overdue == Some(OverdueAt::Never))
             .execute(&mut *tx)
             .await?;
     }
@@ -214,11 +219,19 @@ fn plan_of(row: &SqliteRow) -> Result<ReportedPlan, StoreError> {
         (None, None) => None,
         _ => return Err(corrupt("last_at")),
     };
+    let never_overdue: bool = row.try_get("never_overdue").map_err(unavailable)?;
+    let overdue = match (held_if_any(row, "overdue_at")?, never_overdue) {
+        (Some(at), false) => Some(OverdueAt::At(EpochSeconds::from_seconds(at))),
+        (None, true) => Some(OverdueAt::Never),
+        (None, false) => None,
+        (Some(_), true) => return Err(corrupt("never_overdue")),
+    };
     Ok(ReportedPlan {
         plan: PlanId::parse(&plan).map_err(|_| corrupt("plan_id"))?,
         last,
         last_success: held_if_any(row, "last_success_at")?.map(EpochSeconds::from_seconds),
         next_run: held_if_any(row, "next_run")?.map(EpochSeconds::from_seconds),
+        overdue,
     })
 }
 

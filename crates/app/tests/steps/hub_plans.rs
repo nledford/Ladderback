@@ -23,11 +23,11 @@ use cucumber::{given, then, when};
 use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedRun};
 use domain::execution::{Operation, OperationKind, Target, Trigger};
 use domain::fleet::{
-    EpochSeconds, LastRunOutcome, OutboxEpoch, PlansReport, ReportedOutcome, ReportedPlan,
-    ReportedProgress, ReportedSkips,
+    EpochSeconds, LastRunOutcome, OutboxEpoch, PlanCadence, PlansReport, ReportedOutcome,
+    ReportedPlan, ReportedProgress, ReportedSkips,
 };
 use domain::planning::{
-    CronExpression, Maintenance, Schedule, ScheduledMaintenance, ScheduledPrune,
+    CronExpression, Interval, Maintenance, Plan, Schedule, ScheduledMaintenance, ScheduledPrune,
 };
 use domain::{
     OperationId, PlanId, RepositoryAlias, RepositoryId, SignedDuration, TimeZone, Timestamp, Uuid,
@@ -118,7 +118,7 @@ impl Side {
                     agent.hostname.clone(),
                     agent.zone.clone(),
                 )
-                .with_plans(ReadPlans::new(status, self.schedules.clone()))
+                .with_plans(ReadPlans::new(status))
                 .with_progress(self.progress.clone()),
             );
         }
@@ -258,6 +258,52 @@ async fn backed_up(agent: &mut Agent, plan: String) {
         .plan_run(&PlannedRun {
             plan: plan_id(&plan),
             at: now + hour(),
+            since: now - hour(),
+        })
+        .await
+        .expect("the run is planned");
+}
+
+/// The plan runs every hour, never backed up, and the scheduler first
+/// scheduled it `hours` ago.
+#[given(expr = "the plan {string} runs every hour, first scheduled {int} hours ago")]
+async fn runs_hourly(agent: &mut Agent, plan: String, hours: i64) {
+    let side = side(agent);
+    let now = side.clock.now();
+    let config = side.config.load().await.expect("the configuration");
+    let hourly = Schedule::new(Interval::new(hour()).expect("an interval"));
+    let plans = config
+        .plans()
+        .iter()
+        .cloned()
+        .map(|listed| {
+            if listed.id == plan_id(&plan) {
+                Plan {
+                    schedule: Some(hourly.clone()),
+                    ..listed
+                }
+            } else {
+                listed
+            }
+        })
+        .collect();
+    let config = config
+        .replacing(
+            config.agent().clone(),
+            config.hooks().clone(),
+            config.repositories().clone(),
+            plans,
+        )
+        .expect("the configuration holds");
+    side.config
+        .save(&config)
+        .await
+        .expect("the configuration is kept");
+    side.schedules
+        .plan_run(&PlannedRun {
+            plan: plan_id(&plan),
+            at: now + SignedDuration::from_mins(30),
+            since: now - SignedDuration::from_hours(hours),
         })
         .await
         .expect("the run is planned");
@@ -494,6 +540,24 @@ async fn shows_never_ran(agent: &mut Agent, plan: String) {
     );
 }
 
+#[then(expr = "the hub reads the plan {string} as overdue since an hour ago")]
+async fn reads_overdue(agent: &mut Agent, plan: String) {
+    let since = side(agent).clock.now() - hour();
+    let shown = shown_plan(agent, &plan).await;
+    assert_eq!(
+        PlanCadence::reported(&shown),
+        PlanCadence::Scheduled {
+            overdue_at: Some(since)
+        }
+    );
+}
+
+#[then(expr = "the hub reads the plan {string} as unscheduled")]
+async fn reads_unscheduled(agent: &mut Agent, plan: String) {
+    let shown = shown_plan(agent, &plan).await;
+    assert_eq!(PlanCadence::reported(&shown), PlanCadence::Unscheduled);
+}
+
 #[then(expr = "the hub shows the plan {string} running")]
 async fn shows_running(agent: &mut Agent, plan: String) {
     let now = side(agent).clock.now();
@@ -612,4 +676,36 @@ async fn older_hub_reads(agent: &mut Agent, first: String, second: String) {
     let names: Vec<_> = read.plans.iter().map(|plan| plan.plan.as_str()).collect();
     assert_eq!(names, [first.as_str(), second.as_str()]);
     assert_eq!(read.left_out, 0);
+}
+
+/// A plan as a hub before this release reads it, past any other field.
+#[derive(serde::Deserialize)]
+struct PlanBeforeOverdue {
+    plan: String,
+    next: Option<u64>,
+}
+
+#[derive(serde::Deserialize)]
+struct PlansBeforeOverdue {
+    plans: Vec<PlanBeforeOverdue>,
+}
+
+#[then(
+    expr = "a hub before this release reads the agent's plans {string} and {string} past when they become overdue"
+)]
+async fn older_hub_reads_past_overdue(agent: &mut Agent, first: String, second: String) {
+    let now = side(agent).clock.now();
+    let payload = side(agent).last_plans_payload();
+    let text = String::from_utf8(payload.clone()).expect("the payload is text");
+    assert!(
+        text.contains("\"overdue\""),
+        "the snapshot tells when a plan becomes overdue: {text}"
+    );
+    let read: PlansBeforeOverdue =
+        serde_json::from_slice(&payload).expect("an older hub reads the snapshot");
+    let names: Vec<_> = read.plans.iter().map(|plan| plan.plan.as_str()).collect();
+    assert_eq!(names, [first.as_str(), second.as_str()]);
+    let next = EpochSeconds::from_timestamp(now + SignedDuration::from_mins(30))
+        .map(EpochSeconds::seconds);
+    assert_eq!(read.plans.first().and_then(|plan| plan.next), next);
 }

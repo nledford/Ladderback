@@ -76,3 +76,51 @@ fn a_progress_without_a_time_or_a_readable_id_changes_nothing() {
     live.hear(&progress("not-an-id", 30));
     assert_eq!(live.latest().map(|progress| progress.current), Some(10));
 }
+
+/// The plan "photos", never run, with `cadence`.
+fn standing(cadence: PlanCadence) -> PlanStanding {
+    PlanStanding {
+        plan: domain::PlanId::parse("photos").unwrap(),
+        last: None,
+        last_success: None,
+        overdue: false,
+        cadence,
+        next_run: None,
+    }
+}
+
+fn told(overdue_at: Option<Timestamp>) -> Option<OverdueAt> {
+    reported_plan(standing(PlanCadence::Scheduled { overdue_at })).overdue
+}
+
+/// The hub must never flag a plan before its machine would, so an instant
+/// between two seconds is told as the second after it.
+#[test]
+fn an_overdue_instant_is_told_rounded_up_to_the_second() {
+    let at = |millis| Timestamp::from_millisecond(millis).unwrap();
+    assert_eq!(
+        told(Some(at(1_800_000_000_001))),
+        Some(OverdueAt::At(EpochSeconds::from_seconds(1_800_000_001)))
+    );
+    assert_eq!(
+        told(Some(at(1_800_000_000_999))),
+        Some(OverdueAt::At(EpochSeconds::from_seconds(1_800_000_001)))
+    );
+    assert_eq!(
+        told(Some(at(1_800_000_000_000))),
+        Some(OverdueAt::At(EpochSeconds::from_seconds(1_800_000_000)))
+    );
+}
+
+#[test]
+fn an_overdue_instant_before_1970_is_told_as_1970() {
+    assert_eq!(
+        told(Some(Timestamp::from_second(-86_400).unwrap())),
+        Some(OverdueAt::At(EpochSeconds::from_seconds(0)))
+    );
+}
+
+#[test]
+fn a_schedule_with_no_moment_left_is_told_as_never_overdue() {
+    assert_eq!(told(None), Some(OverdueAt::Never));
+}

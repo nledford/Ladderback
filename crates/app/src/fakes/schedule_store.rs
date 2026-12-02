@@ -17,7 +17,8 @@ use crate::ports::{
 /// millisecond.
 #[derive(Default)]
 pub struct InMemoryScheduleStore {
-    kept: Mutex<BTreeMap<PlanId, Timestamp>>,
+    /// Each plan's planned run and when it was first scheduled.
+    kept: Mutex<BTreeMap<PlanId, (Timestamp, Timestamp)>>,
     retries: Mutex<BTreeMap<PlanId, RetryScheduled>>,
     release_check: Mutex<Option<ReleaseCheck>>,
     maintenance: Mutex<BTreeMap<(RepositoryAlias, ScheduledMaintenance), Timestamp>>,
@@ -28,6 +29,9 @@ pub struct InMemoryScheduleStore {
     /// Whether its planned maintenance holds a row it can't read, as one a
     /// newer version wrote.
     unreadable_maintenance: std::sync::atomic::AtomicBool,
+    /// Whether its planned runs can't be read, as a database that fails
+    /// does.
+    unreadable_runs: std::sync::atomic::AtomicBool,
     /// The operation log in the same database, whose queued scheduled runs
     /// a skip at their turn removes: one of its own, unless it shares one.
     operations: std::sync::Arc<InMemoryOperationStore>,
@@ -64,9 +68,15 @@ impl InMemoryScheduleStore {
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
+    /// From now on, fails to read its planned runs.
+    pub fn fail_planned_runs(&self) {
+        self.unreadable_runs
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
     // Each call changes one entry whole, so a panic elsewhere can't leave
     // one half-written.
-    fn kept(&self) -> MutexGuard<'_, BTreeMap<PlanId, Timestamp>> {
+    fn kept(&self) -> MutexGuard<'_, BTreeMap<PlanId, (Timestamp, Timestamp)>> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -124,19 +134,31 @@ fn to_the_millisecond(at: Timestamp) -> Timestamp {
 #[async_trait]
 impl ScheduleStore for InMemoryScheduleStore {
     async fn planned_runs(&self) -> Result<Vec<PlannedRun>, StoreError> {
+        if self
+            .unreadable_runs
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(StoreError::Corrupt {
+                detail: "the planned run of home: column at: not a time".to_owned(),
+            });
+        }
         Ok(self
             .kept()
             .iter()
-            .map(|(plan, at)| PlannedRun {
+            .map(|(plan, (at, since))| PlannedRun {
                 plan: plan.clone(),
                 at: *at,
+                since: *since,
             })
             .collect())
     }
 
     async fn plan_run(&self, run: &PlannedRun) -> Result<(), StoreError> {
+        let at = to_the_millisecond(run.at);
         self.kept()
-            .insert(run.plan.clone(), to_the_millisecond(run.at));
+            .entry(run.plan.clone())
+            .and_modify(|(next, _)| *next = at)
+            .or_insert((at, to_the_millisecond(run.since)));
         Ok(())
     }
 
