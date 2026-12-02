@@ -8,7 +8,9 @@ Feature: The footer
   the main content's does: centered at 60rem in Narrow, across the window in
   Full width, with the same 1rem inline padding, so the version starts where
   the page's text starts, left to right and right to left. On a short page it
-  stands at the foot of the window, not in the middle of it.
+  stands at the foot of the window, not in the middle of it. The version
+  copies as it reads, with no invisible marks around it, and reads left to
+  right on a right-to-left page too.
 
   Scenario: The footer is plain text: Tab never stops in it, and it is no live region
     When I open the "Footer" demo
@@ -46,3 +48,16 @@ Feature: The footer
     When I open the address "/_missing"
     Then the footer stands at the foot of the window, and the page doesn't scroll
     And the footer's version starts where the main content's text starts, in a frame as wide as the main content's
+
+  Scenario: The footer's words copy as they read, with no invisible marks
+    When I open the component gallery asking for the locale "en-US"
+    Then the footer's words, selected and copied, are exactly "Version" and the running version
+
+  Scenario Outline: The running version copies with no invisible marks and reads left to right, in <direction>
+    When I open the component gallery asking for the locale "<locale>"
+    Then the running version in the footer, selected and copied, has no invisible marks and reads left to right
+
+    Examples:
+      | locale | direction     |
+      | en-US  | left to right |
+      | ar-XB  | right to left |

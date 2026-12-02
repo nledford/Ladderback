@@ -10,6 +10,12 @@ use leptos::prelude::*;
 use crate::page_width::PageWidth;
 use crate::routes::text_with;
 
+// The footer as the browser build draws it, run by `just test-wasm`; declared
+// as `main.rs` declares `formatting`, for the same reason.
+#[cfg(test)]
+#[cfg(target_arch = "wasm32")]
+mod tests;
+
 /// The footer (§4.5, decision 142): the build the daemon runs, `version` as
 /// people read it (`0.4.0+3f937cf`), worded "Version 0.4.0+3f937cf", in a
 /// `<footer>`.

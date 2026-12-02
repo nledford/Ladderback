@@ -657,8 +657,8 @@ const SNAPSHOTS: Record<string, string> = {
     - time: ⁨1⁩ day ago
   - listitem: 2026-11-31T08:00:00Z`,
   Footer: `- heading "Footer" [level=2]
-- paragraph: Version ⁨0.4.0⁩
-- paragraph: Version ⁨0.4.0+4444444.dirty⁩`,
+- paragraph: Version 0.4.0
+- paragraph: Version 0.4.0+4444444.dirty`,
   // Three cards in a list, each headed by its hostname's link and its status
   // badge first after the heading: the hub's own, "This hub" outside its
   // link, its Back up menu closed and last; one that needs attention, which
