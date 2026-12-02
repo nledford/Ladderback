@@ -67,8 +67,7 @@ impl Own {
     /// cards: the hub's own, once its read went unanswered, as its verdict
     /// is missing and never reads as covered (decision 200, point 4).
     fn unread(&self) -> usize {
-        let _ = self;
-        todo!("the hub's own unread counts as needing attention (#1881)")
+        usize::from(matches!(self, Self::Unanswered(_)))
     }
 }
 
@@ -127,8 +126,18 @@ impl Fleet {
     /// still waiting for it shows the approved machines without it, and
     /// one that has read it keeps it. A page gone already takes no note.
     pub(crate) fn own_unanswered(self, identity_known: bool) {
-        let _ = (self, identity_known);
-        todo!("which read of the hub's own went unanswered (#1881)")
+        let unread = if identity_known {
+            Unread::Status
+        } else {
+            Unread::Identity
+        };
+        if self
+            .own
+            .try_with_untracked(|own| matches!(own, Own::Waiting | Own::Unanswered(_)))
+            == Some(true)
+        {
+            let _ = self.own.try_set(Own::Unanswered(unread));
+        }
     }
 
     /// What the page says while it shows that the hub's own machine
@@ -653,15 +662,57 @@ fn good(status: &str) -> bool {
 /// say, never reading as covered. Skips name why the last of them was
 /// skipped from the machine's plans.
 fn attention_of(machine: &HubMachineDto) -> Option<Attention> {
-    let _ = machine;
-    todo!("the verdict's attention (#1881)")
+    let Some(coverage) = machine.coverage.as_ref() else {
+        return Some(Attention::Unsaid);
+    };
+    Some(match coverage.attention.as_ref()? {
+        AttentionDto::NotReported => Attention::NotReported,
+        AttentionDto::NoPlans => Attention::NoPlans,
+        AttentionDto::Failed { plan } => Attention::Failed { plan: plan.clone() },
+        AttentionDto::NoBackupYet { plan, scheduled } => Attention::NoBackupYet {
+            plan: plan.clone(),
+            scheduled: *scheduled,
+        },
+        AttentionDto::Overdue {
+            plan,
+            last_success,
+            scheduled,
+        } => Attention::Overdue {
+            plan: plan.clone(),
+            last_success: last_success.clone(),
+            scheduled: *scheduled,
+        },
+        AttentionDto::PastDue { plan, due } => Attention::PastDue {
+            plan: plan.clone(),
+            due: due.clone(),
+        },
+        AttentionDto::Skipped { repository, kind } => Attention::Skipped {
+            repository: repository.clone(),
+            kind: *kind,
+            reason: machine.plans.as_ref().and_then(|plans| {
+                plans
+                    .skipped_in_a_row
+                    .iter()
+                    .find(|skips| skips.repository == *repository && skips.kind == *kind)
+                    .map(|skips| skips.reason)
+            }),
+        },
+        AttentionDto::Unknown => Attention::Unknown,
+    })
 }
 
 /// The last good backup the hub's verdict tells of `machine`, the plan
 /// named when more than one counts; none without a verdict.
 fn last_good_of(machine: &HubMachineDto) -> LastGood {
-    let _ = machine;
-    todo!("the verdict's last good backup (#1881)")
+    machine
+        .coverage
+        .as_ref()
+        .and_then(|coverage| coverage.last_good_backup.as_ref())
+        .map(|last| LastGood {
+            at: last.at.clone(),
+            plan: last.named.then(|| last.plan.clone()),
+        })
+        .unwrap_or_default()
 }
 
 /// The longest the page waits to read again for a verdict (decision 198):
@@ -681,8 +732,10 @@ pub(crate) fn review_in<'a>(
     read_at: Option<&str>,
     reviews: impl IntoIterator<Item = &'a str>,
 ) -> Option<std::time::Duration> {
-    let _ = (read_at, reviews.into_iter().count());
-    todo!("when the verdict can next change (#1881)")
+    let read = millis(read_at?)?;
+    let review = reviews.into_iter().filter_map(millis).min()?;
+    let wait = u64::try_from(review.saturating_sub(read)).unwrap_or(0);
+    Some(std::time::Duration::from_millis(wait).min(REVIEW_AT_MOST))
 }
 
 /// When the hub's answer `read` asks to be read again (`review_in`).
@@ -748,8 +801,21 @@ impl Review {
         gave_up: bool,
         ask_again: std::time::Duration,
     ) -> Timer {
-        let _ = (self, answer, gave_up, ask_again);
-        todo!("what a read landing does to its review timer (#1881)")
+        let set = |wait: std::time::Duration| {
+            Timer::Set(
+                u32::try_from(wait.as_millis())
+                    .unwrap_or(TIMER_AT_MOST_MS)
+                    .min(TIMER_AT_MOST_MS),
+            )
+        };
+        match answer {
+            Some(wait) => {
+                self.owed = false;
+                wait.map_or(Timer::Stop, set)
+            }
+            None if gave_up && self.owed => set(ask_again),
+            None => Timer::Keep,
+        }
     }
 }
 
@@ -828,8 +894,22 @@ pub(crate) enum Telling {
 /// or "{when} for {plan}" when it names its plan, "None yet for {plan}"
 /// while that plan has none, and "None yet" with neither.
 pub(crate) fn last_good_told(last: &LastGood, shown: impl Fn(&str) -> String) -> Telling {
-    let _ = (last, shown);
-    todo!("what a card tells of its last good backup (#1881)")
+    let plan = |plan: &String| ("plan", MsgArg::Text(plan.clone()));
+    match (&last.at, &last.plan) {
+        (None, None) => Telling::Words(Words {
+            id: msg::UI_MACHINE_CARD_NO_BACKUP,
+            args: Vec::new(),
+        }),
+        (Some(at), None) => Telling::Time(at.clone()),
+        (None, Some(named)) => Telling::Words(Words {
+            id: msg::UI_MACHINE_CARD_NO_BACKUP_OF,
+            args: vec![plan(named)],
+        }),
+        (Some(at), Some(named)) => Telling::Words(Words {
+            id: msg::UI_MACHINE_CARD_LAST_BACKUP_OF,
+            args: vec![plan(named), ("when", MsgArg::Text(shown(at)))],
+        }),
+    }
 }
 
 /// What a card says of its machine's version (#1707): as the machine
@@ -861,8 +941,14 @@ fn count(n: usize) -> MsgArg {
 /// of which need it, and the hub's own, unshown but counted as needing
 /// attention while it is `own_unread` (decision 200, point 4).
 pub(crate) fn summary(machines: usize, attention: usize, own_unread: bool) -> Words {
-    let _ = (machines, attention, own_unread);
-    todo!("the sentence above the cards (#1881)")
+    let unread = usize::from(own_unread);
+    Words {
+        id: msg::UI_DASHBOARD_SUMMARY,
+        args: vec![
+            ("count", count(machines + unread)),
+            ("attention", count(attention + unread)),
+        ],
+    }
 }
 
 /// How many of `machines` need attention by the hub's verdict, as their

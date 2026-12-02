@@ -642,8 +642,7 @@ impl Rereads {
     /// have run out and none is owed, so `finish(false)` starts no other.
     /// Asked before `finish`.
     pub(crate) fn gives_up(&self) -> bool {
-        let _ = self;
-        todo!("whether the re-read out is the last (#1881)")
+        self.failed >= REREAD_RETRIES && !self.owed
     }
 }
 
