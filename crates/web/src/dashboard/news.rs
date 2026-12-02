@@ -1,19 +1,55 @@
 //! What the hub's dashboard and a machine's page tell a screen reader of
-//! their machines' changes (#1729, #1881).
+//! their machines' changes (technical design §4.5, "Live updates"; #1729,
+//! #1881; decision 202): a machine that starts needing attention, a plan's
+//! backup that fails or succeeds, and a machine going offline or coming
+//! online, each once, summed into one announcement once the reads settle.
+//! Decided here, on the host; `dashboard_page.rs` says it through the
+//! announcer, and its one timer calls [`News::flush`].
+//!
+//! - **Against what the page last told.** The first read is never told, nor
+//!   a machine the page hadn't shown before, nor a read that changes none of
+//!   these. Progress is never told (decision 83).
+//! - **Once the reads settle:** what the reads hear waits until they have
+//!   added nothing for [`SETTLE_MS`], or [`SETTLE_AT_MOST_MS`] after the
+//!   first change waiting, so a reconnecting fleet is one announcement. A
+//!   machine that went offline and came back meanwhile is not told.
+//! - **While the page is paused** nothing is told and nothing is taken in:
+//!   the resume tells, at once, what changed since the page last told, so
+//!   what waited when the pause came joins it.
+//! - **Summed:** one announcement, assertive when any failure is in it.
+//!   Past [`TOLD_AT_MOST`] changes the rest are counted, so a fleet never
+//!   floods the reader.
 
 use api::HubMachineDto;
+use l10n::msg;
 
-use super::Attention;
+use super::{Attention, attention_link, attention_of, count, ended};
 use crate::announcer::Politeness;
 use crate::wording::Words;
+
+/// The most changes one announcement names; the rest are counted.
+pub(crate) const TOLD_AT_MOST: usize = 3;
+
+/// How long the reads must add nothing before what they heard is told (ms).
+pub(crate) const SETTLE_MS: i64 = 5_000;
+
+/// How long after the first change waiting it is told however the reads
+/// go on (ms), so a steady trickle is told too.
+pub(crate) const SETTLE_AT_MOST_MS: i64 = 15_000;
 
 /// What a change of one machine is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum What {
+    /// The plan's backup failed.
     BackupFailed { plan: String },
+    /// The machine went from needing no attention to needing it, for this
+    /// reason.
     NeedsAttention(Attention),
+    /// The plan's backup succeeded, with warnings or not.
     BackedUp { plan: String, warnings: bool },
+    /// The hub let go of the machine's connection.
     Offline,
+    /// The hub holds the machine's connection again.
     Online,
 }
 
@@ -32,41 +68,361 @@ pub(crate) struct Told {
     pub(crate) sentences: Vec<Words>,
 }
 
-/// The machines as the page last told them.
-#[derive(Debug, Default)]
-pub(crate) struct News;
+/// A plan's last run: its time and its status.
+type Run = (String, String);
 
-impl News {
-    pub(crate) fn heard(
-        &mut self,
-        _machines: &[HubMachineDto],
-        _only: Option<&str>,
-        _paused: bool,
-        _now: i64,
-    ) -> Option<i64> {
-        todo!()
+/// What the page heard of one machine.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Glance {
+    machine: String,
+    hostname: String,
+    online: bool,
+    /// Why it needs attention, none while it doesn't.
+    attention: Option<Attention>,
+    /// Each plan's last run, none before it ran; none at all before the
+    /// machine reported its plans.
+    runs: Option<Vec<(String, Option<Run>)>>,
+}
+
+impl Glance {
+    fn of(machine: &HubMachineDto) -> Self {
+        Self {
+            machine: machine.machine_id.clone(),
+            hostname: machine.hostname.clone(),
+            online: machine.online,
+            attention: attention_of(machine),
+            runs: machine.plans.as_ref().map(|plans| {
+                plans
+                    .plans
+                    .iter()
+                    .map(|plan| {
+                        let run = plan
+                            .last_run
+                            .as_ref()
+                            .map(|run| (run.at.clone(), run.status.clone()));
+                        (plan.plan.clone(), run)
+                    })
+                    .collect()
+            }),
+        }
     }
 
-    pub(crate) fn flush(&mut self, _now: i64, _paused: bool) -> Vec<Change> {
-        todo!()
+    /// The last run of `plan`, when this glance listed the plan.
+    fn run_of(&self, plan: &str) -> Option<Option<&(String, String)>> {
+        let runs = self.runs.as_ref()?;
+        runs.iter()
+            .find(|(listed, _)| listed == plan)
+            .map(|(_, run)| run.as_ref())
     }
 
-    pub(crate) fn resume(
-        &mut self,
-        _machines: &[HubMachineDto],
-        _only: Option<&str>,
-        _now: i64,
-    ) -> Vec<Change> {
-        todo!()
+    /// Whether `machine` has changed in what the page tells since this
+    /// glance: its connection, needing attention, or a backup in `ended`.
+    fn changed(&self, machine: &HubMachineDto, ended: &[Change]) -> bool {
+        !ended.is_empty()
+            || self.online != machine.online
+            || (self.attention.is_none() && attention_of(machine).is_some())
     }
 }
 
+/// What waits to be told: the machines as the page last told them, the
+/// backups that ended since, in the order heard, and when the reads added
+/// to it first and last (ms).
+#[derive(Debug)]
+struct Batch {
+    told: Vec<Glance>,
+    backups: Vec<Change>,
+    first: i64,
+    last: i64,
+}
+
+impl Batch {
+    /// When it is told: [`SETTLE_MS`] after the last read that added to
+    /// it, [`SETTLE_AT_MOST_MS`] after the first at the latest.
+    fn due(&self) -> i64 {
+        self.last
+            .saturating_add(SETTLE_MS)
+            .min(self.first.saturating_add(SETTLE_AT_MOST_MS))
+    }
+}
+
+/// The machines as the page last heard them, and what waits to be told.
+#[derive(Debug)]
+struct Heard {
+    machines: Vec<Glance>,
+    batch: Option<Batch>,
+}
+
+/// What the page heard of its machines and what waits to be told; none
+/// before its first read.
+#[derive(Debug, Default)]
+pub(crate) struct News(Option<Heard>);
+
+impl News {
+    /// Takes in `machines` as the page shows them at `now` (ms), or the
+    /// one `only` names when it names one, `paused` or not, and returns
+    /// when what waits is due, to be told through [`News::flush`]; none
+    /// when nothing waits or the page is paused. The first read and a
+    /// paused page take nothing to tell; a paused page keeps what it last
+    /// heard, for the resume to tell against.
+    pub(crate) fn heard(
+        &mut self,
+        machines: &[HubMachineDto],
+        only: Option<&str>,
+        paused: bool,
+        now: i64,
+    ) -> Option<i64> {
+        let machines = match only {
+            None => machines,
+            Some(id) => machines
+                .iter()
+                .find(|machine| machine.machine_id == id)
+                .map_or(&[][..], std::slice::from_ref),
+        };
+        let glances = || machines.iter().map(Glance::of).collect();
+        let Some(heard) = self.0.as_mut() else {
+            self.0 = Some(Heard {
+                machines: glances(),
+                batch: None,
+            });
+            return None;
+        };
+        if paused {
+            return None;
+        }
+        let mut backups = Vec::new();
+        let mut added = false;
+        for machine in machines {
+            let Some(then) = heard
+                .machines
+                .iter()
+                .find(|glance| glance.machine == machine.machine_id)
+            else {
+                continue;
+            };
+            let ended = backups_of(then, machine);
+            added |= then.changed(machine, &ended);
+            backups.extend(ended);
+        }
+        let before = std::mem::replace(&mut heard.machines, glances());
+        if added {
+            let batch = heard.batch.get_or_insert_with(|| Batch {
+                told: before,
+                backups: Vec::new(),
+                first: now,
+                last: now,
+            });
+            batch.backups.extend(backups);
+            batch.last = now;
+        }
+        heard.batch.as_ref().map(Batch::due)
+    }
+
+    /// What changed since the page last told, once it is due at `now`
+    /// (ms) and the page isn't `paused`; nothing otherwise, and what waits
+    /// keeps waiting.
+    pub(crate) fn flush(&mut self, now: i64, paused: bool) -> Vec<Change> {
+        match self.0.as_mut() {
+            Some(heard)
+                if !paused && heard.batch.as_ref().is_some_and(|batch| batch.due() <= now) =>
+            {
+                heard.told()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Takes in `machines` as [`News::heard`] does, as the page resumes at
+    /// `now` (ms), and returns at once what changed since the page last
+    /// told, what waited when it paused among it.
+    pub(crate) fn resume(
+        &mut self,
+        machines: &[HubMachineDto],
+        only: Option<&str>,
+        now: i64,
+    ) -> Vec<Change> {
+        self.heard(machines, only, false, now);
+        self.0.as_mut().map_or_else(Vec::new, Heard::told)
+    }
+}
+
+impl Heard {
+    /// What changed of each machine the page shows since it last told, in
+    /// their order: each backup that ended, then needing attention and its
+    /// connection, compared with the last told, so a change undone meanwhile
+    /// is none. A machine the page hadn't told of is told nothing. What
+    /// waited is told.
+    fn told(&mut self) -> Vec<Change> {
+        let Some(batch) = self.batch.take() else {
+            return Vec::new();
+        };
+        let mut changes = Vec::new();
+        for now in &self.machines {
+            let Some(then) = batch.told.iter().find(|then| then.machine == now.machine) else {
+                continue;
+            };
+            changes.extend(
+                batch
+                    .backups
+                    .iter()
+                    .filter(|backup| backup.machine == now.machine)
+                    .cloned(),
+            );
+            let attention = now
+                .attention
+                .clone()
+                .filter(|_| then.attention.is_none())
+                .map(What::NeedsAttention);
+            let connection = match (then.online, now.online) {
+                (true, false) => Some(What::Offline),
+                (false, true) => Some(What::Online),
+                _ => None,
+            };
+            changes.extend(attention.into_iter().chain(connection).map(|what| Change {
+                machine: now.machine.clone(),
+                hostname: now.hostname.clone(),
+                what,
+            }));
+        }
+        changes
+    }
+}
+
+/// Each plan of `machine` whose backup ended with a new run since `then`.
+fn backups_of(then: &Glance, machine: &HubMachineDto) -> Vec<Change> {
+    let listed = machine
+        .plans
+        .as_ref()
+        .map_or(&[][..], |plans| plans.plans.as_slice());
+    listed
+        .iter()
+        .filter_map(|plan| {
+            let run = plan.last_run.as_ref()?;
+            let before = then.run_of(&plan.plan)?;
+            if !ended(&run.status)
+                || before.is_some_and(|(at, status)| *at == run.at && *status == run.status)
+            {
+                return None;
+            }
+            let plan_id = plan.plan.clone();
+            let what = match run.status.as_str() {
+                "failed" => What::BackupFailed { plan: plan_id },
+                "succeeded" => What::BackedUp {
+                    plan: plan_id,
+                    warnings: false,
+                },
+                "succeeded-with-warnings" => What::BackedUp {
+                    plan: plan_id,
+                    warnings: true,
+                },
+                _ => return None,
+            };
+            Some(Change {
+                machine: machine.machine_id.clone(),
+                hostname: machine.hostname.clone(),
+                what,
+            })
+        })
+        .collect()
+}
+
+/// Whether `what` is a failure, said assertively: a backup that failed,
+/// or a machine that needs attention because its plan's last run failed.
+fn urgent(what: &What) -> bool {
+    matches!(
+        what,
+        What::BackupFailed { .. } | What::NeedsAttention(Attention::Failed { .. })
+    )
+}
+
+/// The one announcement for `changes`, its times as `shown` writes them;
+/// none when nothing changed. A machine that starts needing attention
+/// because the backup it names failed is told by that failure alone. The
+/// failures come first; past [`TOLD_AT_MOST`] changes the rest are counted,
+/// and changes of more than one machine are counted first, but on the
+/// page's resume (`resumed`), whose own sentence counts them.
 pub(crate) fn told(
-    _changes: &[Change],
-    _resumed: bool,
-    _shown: impl Fn(&str) -> String,
+    changes: &[Change],
+    resumed: bool,
+    shown: impl Fn(&str) -> String,
 ) -> Option<Told> {
-    todo!()
+    let failed = |machine: &str, plan: &str| {
+        changes.iter().any(|change| {
+            change.machine == machine
+                && matches!(&change.what, What::BackupFailed { plan: failed } if failed == plan)
+        })
+    };
+    let mut kept: Vec<&Change> = changes
+        .iter()
+        .filter(|change| match &change.what {
+            What::NeedsAttention(Attention::Failed { plan }) => !failed(&change.machine, plan),
+            _ => true,
+        })
+        .collect();
+    if kept.is_empty() {
+        return None;
+    }
+    kept.sort_by_key(|change| !urgent(&change.what));
+    let politeness = if kept.iter().any(|change| urgent(&change.what)) {
+        Politeness::Assertive
+    } else {
+        Politeness::Polite
+    };
+    let mut machines: Vec<&str> = kept.iter().map(|change| change.machine.as_str()).collect();
+    machines.sort_unstable();
+    machines.dedup();
+    let mut sentences = Vec::new();
+    if !resumed && machines.len() > 1 {
+        sentences.push(Words {
+            id: msg::UI_DASHBOARD_NEWS_MACHINES,
+            args: vec![("count", count(machines.len()))],
+        });
+    }
+    for change in kept.iter().take(TOLD_AT_MOST) {
+        sentences.extend(change_words(change, &shown));
+    }
+    let more = kept.len().saturating_sub(TOLD_AT_MOST);
+    if more > 0 {
+        sentences.push(Words {
+            id: msg::UI_DASHBOARD_NEWS_MORE,
+            args: vec![("count", count(more))],
+        });
+    }
+    Some(Told {
+        politeness,
+        sentences,
+    })
+}
+
+/// The sentences that tell `change`, its times as `shown` writes them. A
+/// reason the page can't name is told by its own sentence alone, which
+/// already says the machine needs attention.
+fn change_words(change: &Change, shown: impl Fn(&str) -> String) -> Vec<Words> {
+    let hostname = ("hostname", api::MsgArg::Text(change.hostname.clone()));
+    let plan_of = |plan: &String| ("plan", api::MsgArg::Text(plan.clone()));
+    let words = |id, args| Words { id, args };
+    match &change.what {
+        What::BackupFailed { plan } => vec![words(
+            msg::UI_DASHBOARD_NEWS_BACKUP_FAILED,
+            vec![hostname, plan_of(plan)],
+        )],
+        What::BackedUp { plan, warnings } => vec![words(
+            if *warnings {
+                msg::UI_DASHBOARD_NEWS_BACKUP_WARNED
+            } else {
+                msg::UI_DASHBOARD_NEWS_BACKUP_SUCCEEDED
+            },
+            vec![hostname, plan_of(plan)],
+        )],
+        What::NeedsAttention(Attention::Unknown) => {
+            vec![attention_link(&change.hostname, &Attention::Unknown, shown)]
+        }
+        What::NeedsAttention(attention) => vec![
+            words(msg::UI_DASHBOARD_NEWS_ATTENTION, vec![hostname]),
+            attention_link(&change.hostname, attention, shown),
+        ],
+        What::Offline => vec![words(msg::UI_DASHBOARD_NEWS_OFFLINE, vec![hostname])],
+        What::Online => vec![words(msg::UI_DASHBOARD_NEWS_ONLINE, vec![hostname])],
+    }
 }
 
 #[cfg(test)]

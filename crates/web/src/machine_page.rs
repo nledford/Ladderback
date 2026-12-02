@@ -26,7 +26,9 @@ use crate::components::{
     paced, say_when_shown, sentence_view,
 };
 use crate::dashboard::{connection_line, no_plans, not_found, outcome_badge, progress_reading};
-use crate::dashboard_page::{pause_control, say_own_unread, shared_fleet, shown_instant};
+use crate::dashboard_page::{
+    pause_control, say_own_unread, shared_fleet, shown_instant, tell_news,
+};
 use crate::operations::details::{Failure, OperationDetails, details};
 use crate::operations_page::badge_of;
 use crate::routes::{NotFound, PAGE_HEADING_ID, PageHeading, machine_title, text_with, time_view};
@@ -63,6 +65,9 @@ fn MachinePage(localizer: Arc<Localizer>) -> impl IntoView {
     let params = use_params_map();
     let id = Memo::new(move |_| params.with(|params| params.get("id").unwrap_or_default()));
     let fleet = shared_fleet(&localizer);
+    // What changes of this machine the page tells, as the dashboard tells
+    // them of all (#1729, #1881).
+    let resumed = tell_news(&localizer, fleet, Some(id));
     let viewer = l10n::viewer_zone();
     let shown = fleet.shown();
     let (state, pace) = paced(
@@ -154,7 +159,7 @@ fn MachinePage(localizer: Arc<Localizer>) -> impl IntoView {
         let this_hub = this_hub.clone();
         let (loading, unreachable) = (loading.clone(), unreachable.clone());
         let own_localizer = Arc::clone(&localizer);
-        let pause = pause_control(&localizer, fleet);
+        let pause = pause_control(&localizer, fleet, resumed);
         let localizer = Arc::clone(&localizer);
         let viewer = viewer.clone();
         let section = move || match (state.get(), found.get()) {
