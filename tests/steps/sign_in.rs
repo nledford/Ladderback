@@ -673,6 +673,21 @@ fn with_cookie(agent: &mut Agent, method: String, path: String) {
     agent.web.request().headers.push(cookie);
 }
 
+#[given(expr = "a {string} request for {string} with a planted session cookie before its real one")]
+fn with_planted_cookie(agent: &mut Agent, method: String, path: String) {
+    web::request_for(agent, method, path);
+    let cookie = agent
+        .sign_in
+        .cookie
+        .as_deref()
+        .expect("the admin signed in");
+    agent
+        .web
+        .request()
+        .headers
+        .push(format!("Cookie: ladderback-session=planted; {cookie}"));
+}
+
 #[given(expr = "a {string} request for {string} with the session cookie and its CSRF token")]
 fn with_cookie_and_csrf(agent: &mut Agent, method: String, path: String) {
     with_cookie(agent, method, path);

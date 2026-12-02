@@ -342,6 +342,19 @@ async fn a_live_sessions_reads_reach_their_route_with_its_cookie_among_others() 
 }
 
 #[tokio::test]
+async fn a_planted_cookie_before_the_session_cookie_does_not_hide_the_session() {
+    let on = on();
+    let (cookie, _) = signed_in(&on).await;
+    let cookies = format!("ladderback-session=planted; {cookie}");
+    assert_let_through(
+        &on,
+        get("/api/v1/plans", &[("cookie", &cookies)]),
+        "the real session follows a planted cookie",
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn a_changed_request_without_its_sessions_csrf_token_is_refused() {
     let on = on();
     let (cookie, csrf) = signed_in(&on).await;

@@ -334,6 +334,13 @@ Feature: Sign-in
       When the request is sent
       Then the request is answered with status 200
 
+    Scenario: A planted cookie before the session cookie doesn't sign the admin out
+      Given the admin has signed in over HTTP with "demo-admin-pass"
+      And a "GET" request for "/api/v1/plans" with a planted session cookie before its real one
+      When the request is sent
+      Then the request is answered with status 200
+
+
     Scenario: With the session cookie, the events stream's handshake is accepted
       Given the admin has signed in over HTTP with "demo-admin-pass"
       And a "GET" request for "/api/v1/events" with the session cookie
