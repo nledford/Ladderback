@@ -135,6 +135,10 @@ enum Command {
         #[arg(long)]
         yes: bool,
     },
+    RecoveryKit {
+        #[arg(long, value_name = "PATH")]
+        out: Option<std::path::PathBuf>,
+    },
     InstallService,
     RemoveService,
     CheckKeyring,
@@ -277,6 +281,8 @@ fn description(path: &str, argument: Option<&str>) -> Option<MessageId> {
         ("hub-status", Some("hostname")) => msg::CLI_HELP_HUB_STATUS_HOSTNAME,
         ("unpair", None) => msg::CLI_HELP_UNPAIR,
         ("unpair", Some("yes")) => msg::CLI_HELP_UNPAIR_YES,
+        ("recovery-kit", None) => msg::CLI_HELP_RECOVERY_KIT,
+        ("recovery-kit", Some("out")) => msg::CLI_HELP_RECOVERY_KIT_OUT,
         ("install-service", None) => msg::CLI_HELP_INSTALL_SERVICE,
         ("remove-service", None) => msg::CLI_HELP_REMOVE_SERVICE,
         ("check-keyring", None) => msg::CLI_HELP_CHECK_KEYRING,
@@ -355,6 +361,7 @@ fn main() -> ExitCode {
         ),
         Command::HubStatus { hostname } => hub::hub_status(hostname),
         Command::Unpair { yes } => hub::unpair(yes),
+        Command::RecoveryKit { out } => hub::recovery_kit(out, plain),
         Command::ImportProfile {
             file,
             repo_name,

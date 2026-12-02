@@ -227,12 +227,10 @@ impl RecoveryKitCommand {
 
     /// The Recovery Kit, shown to `user`, the operating-system user who
     /// ran the command: at any time, sign-in on or off, while the hub
-    /// holds the seed. A hub with no key yet has no kit to show.
+    /// holds the seed. A machine with no hub key isn't a hub and has no
+    /// kit, which is told apart from a hub whose kit was confirmed.
     pub async fn show(&self, user: OsUserName) -> Result<RecoveryKit, KitAskRefused> {
         let identity = |error| KitAskRefused::from(HubPairingError::Identity(error));
-        let Some(made_at) = self.identity.recovery_seed_made().await.map_err(identity)? else {
-            return Err(KitAskRefused::NoSeed);
-        };
         let Some(hub_seed) = self
             .identity
             .seed(SeedFile::HubKey)
@@ -242,6 +240,9 @@ impl RecoveryKitCommand {
             return Err(KitAskRefused::from(HubPairingError::KeyMissing {
                 file: KeyFile::HubKey,
             }));
+        };
+        let Some(made_at) = self.identity.recovery_seed_made().await.map_err(identity)? else {
+            return Err(KitAskRefused::NoSeed);
         };
         let Some(recovery_seed) = self
             .identity
