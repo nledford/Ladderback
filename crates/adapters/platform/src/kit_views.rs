@@ -45,25 +45,15 @@ impl FileKitViews {
     }
 
     /// Runs `change` on the views under the lock, off the async runtime,
-    /// and writes what it leaves when it changed them.
+    /// and writes what it leaves.
     async fn change(
         &self,
         change: impl FnOnce(&mut Vec<Line>) + Send + 'static,
     ) -> Result<(), KitViewsError> {
         let folder = self.folder.clone();
         blocking(move || {
-            fs::create_dir_all(&folder).map_err(|error| unavailable(&error))?;
-            let lock = private()
-                .create(true)
-                .truncate(false)
-                .write(true)
-                .open(folder.join(LOCK_FILE))
-                .map_err(|error| unavailable(&error))?;
-            lock.lock().map_err(|error| unavailable(&error))?;
-            let mut lines = read(&folder)?;
-            change(&mut lines);
-            kept(&mut lines);
-            write(&folder, &lines)
+            let _lock = locked(&folder)?;
+            changed(&folder, change)
         })
         .await
     }
@@ -115,18 +105,82 @@ impl KitViews for FileKitViews {
     }
 
     async fn last(&self) -> Result<Option<KitView>, KitViewsError> {
-        Ok(self.lines().await?.pop().map(|line| line.view))
+        Ok(self
+            .lines()
+            .await?
+            .into_iter()
+            .rev()
+            .find(|line| line.view.act == KitAct::Viewed)
+            .map(|line| line.view))
     }
 
     async fn held(&self) -> Result<Box<dyn HeldKitViews + '_>, KitViewsError> {
-        todo!()
+        let folder = self.folder.clone();
+        let lock = blocking(move || locked(&folder)).await?;
+        Ok(Box::new(Held {
+            folder: self.folder.clone(),
+            _lock: lock,
+        }))
     }
+}
+
+/// The views while this process holds the lock, let go of when dropped,
+/// as closing the file lets go of its lock.
+struct Held {
+    folder: PathBuf,
+    _lock: File,
+}
+
+#[async_trait]
+impl HeldKitViews for Held {
+    async fn record(&mut self, view: KitView) -> Result<(), KitViewsError> {
+        let folder = self.folder.clone();
+        blocking(move || changed(&folder, move |lines| lines.push(Line { told: false, view })))
+            .await
+    }
+
+    async fn untold(&mut self) -> Result<Vec<KitView>, KitViewsError> {
+        let folder = self.folder.clone();
+        blocking(move || read(&folder)).await.map(|lines| {
+            lines
+                .into_iter()
+                .filter(|line| !line.told)
+                .map(|line| line.view)
+                .collect()
+        })
+    }
+}
+
+/// The lock on the views in `folder`, which is made when missing, held
+/// until the file returned is closed. It waits while another holds it.
+fn locked(folder: &Path) -> Result<File, KitViewsError> {
+    fs::create_dir_all(folder).map_err(|error| unavailable(&error))?;
+    let lock = private()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(folder.join(LOCK_FILE))
+        .map_err(|error| unavailable(&error))?;
+    lock.lock().map_err(|error| unavailable(&error))?;
+    Ok(lock)
+}
+
+/// Runs `change` on the views in `folder`, whose lock is held, and writes
+/// what it leaves.
+fn changed(folder: &Path, change: impl FnOnce(&mut Vec<Line>)) -> Result<(), KitViewsError> {
+    let mut lines = read(folder)?;
+    change(&mut lines);
+    kept(&mut lines);
+    write(folder, &lines)
 }
 
 /// Keeps the views not yet told, the newest [`MAX_UNTOLD_KIT_VIEWS`] of
 /// them, and the last view, told or not, which a confirmation never is.
 fn kept(lines: &mut Vec<Line>) {
-    let last = lines.len().saturating_sub(1);
+    let last = lines
+        .iter()
+        .rposition(|line| line.view.act == KitAct::Viewed)
+        .unwrap_or(usize::MAX);
     let mut untold = lines.iter().filter(|line| !line.told).count();
     let mut index = 0;
     lines.retain(|line| {
@@ -197,7 +251,15 @@ fn text(line: &Line) -> String {
         KitViewer::Admin => "admin".to_owned(),
         KitViewer::OsUser(user) => format!("user:{}", user.as_str()),
     };
-    format!("{told} {} {} {peer} {viewer}", view.way.name(), view.at)
+    let act = match view.act {
+        KitAct::Viewed => "",
+        KitAct::Confirmed => " confirmed",
+    };
+    format!(
+        "{told} {} {} {peer} {viewer}{act}",
+        view.way.name(),
+        view.at
+    )
 }
 
 /// The view `line` holds, or `None` when it holds none.
@@ -218,7 +280,11 @@ fn parse(line: &str) -> Option<Line> {
         "admin" => KitViewer::Admin,
         viewer => KitViewer::OsUser(OsUserName::parse(viewer.strip_prefix("user:")?)?),
     };
-    let act = KitAct::Viewed;
+    let act = match words.next() {
+        None => KitAct::Viewed,
+        Some("confirmed") => KitAct::Confirmed,
+        Some(_) => return None,
+    };
     if words.next().is_some() {
         return None;
     }

@@ -15,8 +15,11 @@
 //! hub keeps each session's group for [`KIT_GROUP_ASKED_FOR`](domain::fleet::KIT_GROUP_ASKED_FOR), so the
 //! browser never chooses it; the confirmation takes a step-up of its own,
 //! under the page's rules but the 7 days, and a wrong group counts against
-//! the address's sign-in waits. The right group is recorded, told as
-//! `hub.recovery_kit_confirmed`, and then deletes the seed.
+//! the address's sign-in waits. After [`MAX_WRONG_KIT_GROUPS`](domain::fleet::MAX_WRONG_KIT_GROUPS) wrong groups
+//! only the command confirms the kit until the hub restarts. The right
+//! group is recorded and then deletes the seed, with the views held
+//! throughout; the daemon tells it as `hub.recovery_kit_confirmed` once the
+//! seed file is gone.
 
 use std::fmt;
 use std::net::IpAddr;
@@ -225,22 +228,98 @@ impl HubPairing {
     /// to type back, picked at random and kept for that session for
     /// [`KIT_GROUP_ASKED_FOR`](domain::fleet::KIT_GROUP_ASKED_FOR) in place of the one it was asked before. It
     /// is asked under the page's rules but the 7 days, since it shows no
-    /// seed, and only while the hub holds the seed.
+    /// seed, only while the hub holds the seed, and not once the page
+    /// confirms no more.
     pub async fn kit_group_asked(&self, ask: KitGroupAsk) -> Result<SeedGroup, KitAskRefused> {
-        todo!()
+        let Some(session) = ask.session.filter(|_| self.page_confirms(ask.hybrid)) else {
+            return Err(KitAskRefused::CommandOnly);
+        };
+        if self
+            .identity
+            .recovery_seed_made()
+            .await
+            .map_err(|error| KitAskRefused::from(HubPairingError::Identity(error)))?
+            .is_none()
+        {
+            return Err(KitAskRefused::NoSeed);
+        }
+        let group = SeedGroup::drawn(self.random.draw());
+        self.kit_groups()
+            .asked(session.digest(), group, self.clock.now());
+        Ok(group)
     }
 
     /// The kit confirmed as its page asks with `confirmation`: the group
     /// typed is checked against the one its session was asked for, with
     /// the admin password entered again, and a wrong group counts against
-    /// the address's sign-in waits as a wrong password does. The right one
-    /// is recorded, and then the seed is deleted. What refuses it before
-    /// the step-up counts no password against the waits.
+    /// the address's sign-in waits as a wrong password does, and against
+    /// the page's [`MAX_WRONG_KIT_GROUPS`](domain::fleet::MAX_WRONG_KIT_GROUPS), which no password starts over.
+    /// The right one takes the ask out, so it confirms only if its session
+    /// was asked for that group throughout; it is then recorded, and the
+    /// seed deleted. What refuses it before the step-up counts no password
+    /// against the waits.
     pub async fn recovery_kit_confirmed(
         &self,
         confirmation: KitConfirmation,
     ) -> Result<(), KitConfirmRefused> {
-        todo!()
+        let refused = |refused| Err(KitConfirmRefused::Kit(refused));
+        let (Some(access), Some(session)) = (&self.access, &confirmation.session) else {
+            return refused(KitAskRefused::CommandOnly);
+        };
+        if !self.page_confirms(confirmation.hybrid) {
+            return refused(KitAskRefused::CommandOnly);
+        }
+        let seed = recovery_seed(self.identity.as_ref()).await?;
+        let Some(group) = self.kit_groups().of(&session.digest(), self.clock.now()) else {
+            return Err(KitConfirmRefused::NotAsked);
+        };
+        let Some(password) = confirmation.confirmation else {
+            return refused(KitAskRefused::Asked(TokenAskRefused::StepUpFailed));
+        };
+        let right = confirmation
+            .group
+            .is_some_and(|typed| typed.is_group_of(&SeedText::of(&seed), group));
+        drop(seed);
+        let answered = access
+            .step_up_answered(confirmation.peer, password.as_password(), right)
+            .await
+            .map_err(|refused| {
+                KitConfirmRefused::Kit(KitAskRefused::Asked(match refused {
+                    PasswordRefused::WrongPassword => TokenAskRefused::StepUpFailed,
+                    PasswordRefused::Wait { seconds } => TokenAskRefused::StepUpWait { seconds },
+                    PasswordRefused::Unavailable(text) => TokenAskRefused::StepUpUnavailable(text),
+                }))
+            })?;
+        if answered == Answered::Wrong {
+            self.kit_groups().wrong_group();
+            return Err(KitConfirmRefused::WrongGroup);
+        }
+        // Another ask of the session while the password was checked asked
+        // for another group, which this answer wasn't typed for.
+        if !self
+            .kit_groups()
+            .taken(&session.digest(), group, self.clock.now())
+        {
+            return Err(KitConfirmRefused::NotAsked);
+        }
+        let view = KitView {
+            act: KitAct::Confirmed,
+            way: KitWay::Page,
+            at: self.clock.now(),
+            viewer: KitViewer::Admin,
+            peer: Some(confirmation.peer),
+        };
+        let views = self
+            .kit_views()
+            .map_err(|error| KitConfirmRefused::Kit(error.into()))?;
+        confirmed(self.identity.as_ref(), views, view).await
+    }
+
+    /// Whether the page may confirm the kit on a connection that is
+    /// `hybrid` or not: with sign-in on, and while fewer than
+    /// [`MAX_WRONG_KIT_GROUPS`](domain::fleet::MAX_WRONG_KIT_GROUPS) wrong groups were typed back.
+    fn page_confirms(&self, hybrid: bool) -> bool {
+        self.access.is_some() && hybrid && !self.kit_groups().page_closed()
     }
 
     /// The group each session's confirmation was asked for.
@@ -319,23 +398,39 @@ async fn recovery_seed(identity: &dyn Identity) -> Result<SigningSeed, KitConfir
         .ok_or(KitConfirmRefused::Kit(KitAskRefused::NoSeed))
 }
 
-/// The kit confirmed by `view`: recorded first, so the daemon tells it,
-/// then the seed deleted. A confirmation that can't be recorded deletes
-/// nothing; one recorded whose seed can't be deleted is told, as one that
-/// may have been made.
+/// The kit confirmed by `view`: recorded first, then the seed deleted,
+/// with `views` held throughout, so a confirmation made meanwhile, by the
+/// command or another page, waits and then finds the seed gone and records
+/// nothing. A confirmation that can't be recorded deletes nothing. One
+/// whose seed can't be deleted is refused, and stays untold until the seed
+/// file is gone; a confirmation made again then deletes the seed without
+/// recording itself twice.
 async fn confirmed(
     identity: &dyn Identity,
     views: &dyn KitViews,
     view: KitView,
 ) -> Result<(), KitConfirmRefused> {
-    views
-        .record(view)
+    let kit_views = |error| KitConfirmRefused::from(HubPairingError::KitViews(error));
+    let identity_of = |error| KitConfirmRefused::from(HubPairingError::Identity(error));
+    let mut held = views.held().await.map_err(kit_views)?;
+    if identity
+        .recovery_seed_made()
         .await
-        .map_err(|error| KitConfirmRefused::from(HubPairingError::KitViews(error)))?;
-    identity
-        .forget_recovery_seed()
+        .map_err(identity_of)?
+        .is_none()
+    {
+        return Ok(());
+    }
+    let recorded = held
+        .untold()
         .await
-        .map_err(|error| KitConfirmRefused::from(HubPairingError::Identity(error)))
+        .map_err(kit_views)?
+        .iter()
+        .any(|untold| untold.act == KitAct::Confirmed);
+    if !recorded {
+        held.record(view).await.map_err(kit_views)?;
+    }
+    identity.forget_recovery_seed().await.map_err(identity_of)
 }
 
 /// `ladderback recovery-kit` on the hub's machine: it reads the key files
@@ -368,7 +463,28 @@ impl RecoveryKitCommand {
     /// The group of the seed `--confirm` asks the person to type back,
     /// picked at random: only on a hub, and while it holds the seed.
     pub async fn group_to_ask(&self) -> Result<SeedGroup, KitAskRefused> {
-        todo!()
+        let identity = |error| KitAskRefused::from(HubPairingError::Identity(error));
+        if self
+            .identity
+            .seed(SeedFile::HubKey)
+            .await
+            .map_err(identity)?
+            .is_none()
+        {
+            return Err(KitAskRefused::from(HubPairingError::KeyMissing {
+                file: KeyFile::HubKey,
+            }));
+        }
+        if self
+            .identity
+            .recovery_seed_made()
+            .await
+            .map_err(identity)?
+            .is_none()
+        {
+            return Err(KitAskRefused::NoSeed);
+        }
+        Ok(SeedGroup::drawn(self.random.draw()))
     }
 
     /// The kit confirmed by `user`, the operating-system user who ran the
@@ -380,7 +496,19 @@ impl RecoveryKitCommand {
         group: SeedGroup,
         typed: &TypedGroup,
     ) -> Result<(), KitConfirmRefused> {
-        todo!()
+        let seed = recovery_seed(self.identity.as_ref()).await?;
+        if !typed.is_group_of(&SeedText::of(&seed), group) {
+            return Err(KitConfirmRefused::WrongGroup);
+        }
+        drop(seed);
+        let view = KitView {
+            act: KitAct::Confirmed,
+            way: KitWay::Command,
+            at: self.clock.now(),
+            viewer: KitViewer::OsUser(user),
+            peer: None,
+        };
+        confirmed(self.identity.as_ref(), self.views.as_ref(), view).await
     }
 
     /// The Recovery Kit, shown to `user`, the operating-system user who
@@ -444,12 +572,25 @@ impl HubPairing {
     }
 
     /// Each view not yet told, oldest first: none on a hub that keeps no
-    /// views.
+    /// views. A confirmation is due only once the seed file is gone, so
+    /// one whose seed couldn't be deleted waits for a later watch rather
+    /// than saying the seed was deleted.
     pub(super) async fn kit_views_due(&self) -> Result<Vec<KitView>, HubPairingError> {
         let Some(kept) = &self.kit_views else {
             return Ok(Vec::new());
         };
-        kept.untold().await.map_err(HubPairingError::KitViews)
+        let mut untold = kept.untold().await.map_err(HubPairingError::KitViews)?;
+        if untold.iter().any(|view| view.act == KitAct::Confirmed)
+            && self
+                .identity
+                .recovery_seed_made()
+                .await
+                .map_err(HubPairingError::Identity)?
+                .is_some()
+        {
+            untold.retain(|view| view.act != KitAct::Confirmed);
+        }
+        Ok(untold)
     }
 
     /// Each of `views` was told.

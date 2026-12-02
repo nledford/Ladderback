@@ -502,7 +502,13 @@ impl Access {
         attempt: &Password,
         answer_right: bool,
     ) -> Result<Answered, PasswordRefused> {
-        todo!()
+        let client = Client::of(address);
+        self.check(client, attempt).await?;
+        if !answer_right {
+            return Ok(Answered::Wrong);
+        }
+        self.lock().waits.succeeded(client);
+        Ok(Answered::Right(StepUpConfirmed))
     }
 
     /// The session of `token`, if it is live, used once more by asking,

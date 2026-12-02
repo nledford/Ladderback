@@ -95,6 +95,14 @@ pub(crate) fn routes(routes: Router<AppState>) -> Router<AppState> {
             api::HUB_RECOVERY_KIT_PATH,
             axum::routing::post(recovery_kit),
         )
+        .route(
+            api::HUB_RECOVERY_KIT_GROUP_PATH,
+            axum::routing::post(kit_group),
+        )
+        .route(
+            api::HUB_RECOVERY_KIT_CONFIRMATION_PATH,
+            axum::routing::post(confirm_kit),
+        )
 }
 
 /// The hub's pairing, or none when this daemon doesn't serve as a hub.
@@ -569,7 +577,26 @@ fn kit_ask_refusal(refused: KitAskRefused) -> Response {
 /// confirmation never names which group it checks. It is refused under
 /// the kit's rules, but not after the 7 days, since it shows no seed.
 async fn kit_group(State(state): State<AppState>, request: Request) -> Response {
-    todo!()
+    let Some(pairing) = pairing_of(&state) else {
+        return not_a_hub();
+    };
+    let peer = match peer_of(&request) {
+        Ok(peer) => peer,
+        Err(refused) => return *refused,
+    };
+    let beyond = beyond_loopback(request.headers(), peer);
+    let ask = KitGroupAsk {
+        hybrid: kit_protected(&request, beyond),
+        session: session_of(&request),
+    };
+    match pairing.kit_group_asked(ask).await {
+        Ok(group) => axum::Json(api::KitGroupDto {
+            group: group.number(),
+            groups: u8::try_from(SEED_GROUPS).unwrap_or(u8::MAX),
+        })
+        .into_response(),
+        Err(refused) => kit_ask_refusal(refused),
+    }
 }
 
 /// The kit confirmed by the [`api::ConfirmRecoveryKitDto`]: the group its
@@ -578,7 +605,44 @@ async fn kit_group(State(state): State<AppState>, request: Request) -> Response 
 /// the hub deleted its copy of the seed; a wrong group deletes nothing and
 /// counts against the address's sign-in waits.
 async fn confirm_kit(State(state): State<AppState>, request: Request) -> Response {
-    todo!()
+    let Some(pairing) = pairing_of(&state) else {
+        return not_a_hub();
+    };
+    let peer = match peer_of(&request) {
+        Ok(peer) => peer,
+        Err(refused) => return *refused,
+    };
+    let beyond = beyond_loopback(request.headers(), peer);
+    let hybrid = kit_protected(&request, beyond);
+    let session = session_of(&request);
+    // Bounded by the API's body limit, as a token's ask is.
+    let Ok(body) = axum::body::to_bytes(request.into_body(), usize::MAX).await else {
+        return crate::refused(StatusCode::BAD_REQUEST, ErrorCode::InvalidBody);
+    };
+    let Ok(api::ConfirmRecoveryKitDto {
+        confirmation,
+        group,
+    }) = serde_json::from_slice(&body)
+    else {
+        return crate::refused(StatusCode::BAD_REQUEST, ErrorCode::InvalidBody);
+    };
+    let confirmation = KitConfirmation {
+        peer,
+        hybrid,
+        session,
+        confirmation: StepUpConfirmation::parse(confirmation).ok(),
+        group: TypedGroup::parse(group),
+    };
+    match pairing.recovery_kit_confirmed(confirmation).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(KitConfirmRefused::Kit(refused)) => kit_ask_refusal(refused),
+        Err(KitConfirmRefused::NotAsked) => {
+            crate::refused(StatusCode::CONFLICT, ErrorCode::RecoveryKitGroupLapsed)
+        }
+        Err(KitConfirmRefused::WrongGroup) => {
+            crate::refused(StatusCode::FORBIDDEN, ErrorCode::RecoveryKitGroupWrong)
+        }
+    }
 }
 
 /// What kept the hub from showing or confirming the kit. A damaged file

@@ -24,7 +24,7 @@ pub use template::{MAX_TEMPLATE_BYTES, Template};
 
 use crate::execution::owed::FailureReport;
 use crate::execution::{OperationKind, OperationStatus, Target, WarningKind};
-use crate::fleet::{Hostname, KitView};
+use crate::fleet::{Hostname, KitAct, KitView};
 use crate::planning::{InvalidValue, ValueKind, Violation, is_relative_program};
 use crate::secrets::SecretRef;
 use crate::{OperationId, PlanId, RepositoryAlias};
@@ -144,7 +144,7 @@ impl EventKind {
             Self::HubUnreachable => "hub.unreachable",
             Self::HubReachable => "hub.reachable",
             Self::HubRecoveryKitViewed => "hub.recovery_kit_viewed",
-            Self::HubRecoveryKitConfirmed => todo!(),
+            Self::HubRecoveryKitConfirmed => "hub.recovery_kit_confirmed",
         }
     }
 
@@ -383,7 +383,10 @@ impl Event {
     /// confirmation, at the time it was made.
     pub fn of_kit(view: KitView) -> Self {
         Self {
-            kind: EventKind::HubRecoveryKitViewed,
+            kind: match view.act {
+                KitAct::Viewed => EventKind::HubRecoveryKitViewed,
+                KitAct::Confirmed => EventKind::HubRecoveryKitConfirmed,
+            },
             operation: None,
             plan: None,
             repository: None,

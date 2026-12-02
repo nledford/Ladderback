@@ -68,7 +68,8 @@ impl SeedText {
 
     /// The four characters of `group`.
     pub fn group(&self, group: SeedGroup) -> &str {
-        todo!()
+        let start = usize::from(group.0.saturating_sub(1)) * 4;
+        self.0.get(start..start + 4).unwrap_or_default()
     }
 }
 
@@ -81,13 +82,17 @@ pub struct SeedGroup(u8);
 impl SeedGroup {
     /// The group numbered `number`, or `None` when the seed has none.
     pub fn new(number: u8) -> Option<Self> {
-        todo!()
+        (1..=SEED_GROUPS)
+            .contains(&usize::from(number))
+            .then_some(Self(number))
     }
 
     /// The group `draw` picks: each of the [`SEED_GROUPS`] alike, so the
     /// confirmation never asks for the same one each time.
     pub fn drawn(draw: RandomDraw) -> Self {
-        todo!()
+        let groups = u64::try_from(SEED_GROUPS).unwrap_or(1);
+        let index = u8::try_from(draw.below(groups)).unwrap_or(0);
+        Self(index + 1)
     }
 
     /// Its number, from 1.
@@ -109,14 +114,15 @@ impl TypedGroup {
     /// `text` as a typed group, or `None` when it is longer than
     /// [`MAX_TYPED_GROUP_BYTES`]; either way `text` is wiped when dropped.
     pub fn parse(text: String) -> Option<Self> {
-        todo!()
+        let text = Zeroizing::new(text);
+        (text.len() <= MAX_TYPED_GROUP_BYTES).then_some(Self(text))
     }
 
     /// Whether it is `group` of `seed`: its four characters in any case,
     /// with or without spaces and hyphens, with Crockford's aliases (O for
     /// 0, I and L for 1).
     pub fn is_group_of(&self, seed: &SeedText, group: SeedGroup) -> bool {
-        todo!()
+        typed_symbols(&self.0).eq(seed.group(group).chars())
     }
 }
 
@@ -150,10 +156,12 @@ struct GroupAsk {
 
 /// The groups the kit's confirmation asked each session for, kept by the
 /// hub, so the group a confirmation is checked against is the one the hub
-/// picked, never one the browser names.
+/// picked, never one the browser names; and the wrong groups typed back,
+/// which nothing but a restart forgets.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct KitGroupAsks {
     asks: Vec<GroupAsk>,
+    wrong: u32,
 }
 
 impl KitGroupAsks {
@@ -161,35 +169,46 @@ impl KitGroupAsks {
     /// asked before. What lapsed by `now` is let go, and beyond
     /// [`MAX_KIT_GROUP_ASKS`] the oldest ask goes.
     pub fn asked(&mut self, session: SessionDigest, group: SeedGroup, now: Timestamp) {
-        todo!()
+        self.let_go(now);
+        self.asks.retain(|ask| ask.session != session);
+        let over = (self.asks.len() + 1).saturating_sub(MAX_KIT_GROUP_ASKS);
+        self.asks.drain(..over);
+        self.asks.push(GroupAsk {
+            session,
+            group,
+            lapses_at: now.saturating_add(KIT_GROUP_ASKED_FOR).unwrap_or(now),
+        });
     }
 
     /// The group `session` was asked for, while that ask stands at `now`.
     pub fn of(&mut self, session: &SessionDigest, now: Timestamp) -> Option<SeedGroup> {
-        todo!()
-    }
-
-    /// The kit was confirmed: no group is asked for any more.
-    pub fn confirmed(&mut self) {
-        todo!()
+        self.let_go(now);
+        self.asks
+            .iter()
+            .find(|ask| ask.session == *session)
+            .map(|ask| ask.group)
     }
 
     /// Takes out `session`'s ask when it stands at `now` and asks for
     /// `group`, so a group typed back confirms only the ask it answered:
     /// whether it was taken out.
     pub fn taken(&mut self, session: &SessionDigest, group: SeedGroup, now: Timestamp) -> bool {
-        todo!()
+        self.let_go(now);
+        let before = self.asks.len();
+        self.asks
+            .retain(|ask| ask.session != *session || ask.group != group);
+        self.asks.len() < before
     }
 
     /// A wrong group was typed back with the right password.
     pub fn wrong_group(&mut self) {
-        todo!()
+        self.wrong = self.wrong.saturating_add(1);
     }
 
     /// Whether the page confirms no more: [`MAX_WRONG_KIT_GROUPS`] wrong
     /// groups were typed back.
     pub fn page_closed(&self) -> bool {
-        todo!()
+        self.wrong >= MAX_WRONG_KIT_GROUPS
     }
 
     /// Lets go of every ask that lapsed by `now`.

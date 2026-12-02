@@ -1,7 +1,7 @@
 use std::sync::{Mutex, PoisonError};
 
 use async_trait::async_trait;
-use domain::fleet::{KitView, MAX_UNTOLD_KIT_VIEWS};
+use domain::fleet::{KitAct, KitView, MAX_UNTOLD_KIT_VIEWS};
 
 use crate::ports::{HeldKitViews, KitViews, KitViewsError};
 
@@ -41,7 +41,9 @@ impl InMemoryKitViews {
         kept.untold.push(view.clone());
         let over = kept.untold.len().saturating_sub(MAX_UNTOLD_KIT_VIEWS);
         kept.untold.drain(..over);
-        kept.last = Some(view);
+        if view.act == KitAct::Viewed {
+            kept.last = Some(view);
+        }
         Ok(())
     }
 }
