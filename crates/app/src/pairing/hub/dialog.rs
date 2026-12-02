@@ -10,6 +10,7 @@
 use std::fmt;
 use std::net::IpAddr;
 
+use domain::access::Token;
 use domain::access::step_up::{StepUpConfirmation, StepUpFor};
 use domain::fleet::{
     AgentRecord, ApprovalRefused, Fingerprint, HubAddress, Leaving, ListedAgent, PairingToken,
@@ -38,6 +39,10 @@ pub struct TokenAsk {
     /// `None` when nothing was typed, or more than any password. Never shown
     /// (I4).
     pub confirmation: Option<StepUpConfirmation>,
+    /// The session that asked, with sign-in on: the approval of the machine
+    /// that pairs with the token is that session's too (decision 193).
+    /// Never shown (I4).
+    pub session: Option<Token>,
 }
 
 impl fmt::Debug for TokenAsk {
@@ -98,8 +103,12 @@ pub struct ApprovalAsk {
     pub peer: IpAddr,
     /// Whether the request came from beyond loopback.
     pub beyond_loopback: bool,
-    /// As [`TokenAsk::confirmation`]. Never shown (I4).
+    /// As [`TokenAsk::confirmation`]. Never shown (I4). With none, the
+    /// approval stands on the step-up that made the agent's token, when
+    /// `session` made it (decision 193).
     pub confirmation: Option<StepUpConfirmation>,
+    /// The session that asked, with sign-in on. Never shown (I4).
+    pub session: Option<Token>,
 }
 
 impl fmt::Debug for ApprovalAsk {
@@ -174,12 +183,18 @@ impl HubPairing {
     /// admin password, in the peer's sign-in waits, with sign-in on; with it
     /// off, the hub key's fingerprint, and only on loopback. Beyond loopback with
     /// sign-in off, no confirmation helps, so none is read. Of the token the
-    /// hub keeps only its pairing key's public half.
+    /// hub keeps only its pairing key's public half. The password that made
+    /// it also stands for the approval of the machine that pairs with it, in
+    /// the session that asked, until it lapses (decision 193, answer 1).
     pub async fn make_token_asked(&self, ask: TokenAsk) -> Result<MadeToken, TokenAskRefused> {
         let keys = self
             .stepped_up(ask.beyond_loopback, ask.peer, ask.confirmation)
             .await?;
         let (token, record) = self.mint(&keys, ask.address, ask.tls, ask.life).await?;
+        if let Some(session) = &ask.session {
+            self.sittings()
+                .made(session.digest(), &record, self.clock.now());
+        }
         // Counted once the token is kept, so the time keeping it took is
         // never shown as life it has left.
         let left = self
@@ -197,16 +212,52 @@ impl HubPairing {
     }
 
     /// The agent `ask` names approved, once its step-up is confirmed as a
-    /// token's is: only that agent ID with that key, never another key the
-    /// agent holds now (decision 120, "Pending approval"). Nothing about the
-    /// agent is read before the step-up holds, so a wrong one learns nothing.
+    /// token's is, or, with no confirmation, once the step-up that made the
+    /// agent's token stands for it (`in_same_sitting`): only that
+    /// agent ID with that key, never another key the agent holds now
+    /// (decision 120, "Pending approval"). Nothing about the agent is read
+    /// before the step-up holds, so a wrong one learns nothing.
     pub async fn approve_asked(
         &self,
         ask: ApprovalAsk,
     ) -> Result<Result<AgentRecord, ApprovalRefused>, TokenAskRefused> {
-        self.stepped_up(ask.beyond_loopback, ask.peer, ask.confirmation)
-            .await?;
+        if ask.confirmation.is_some() {
+            self.stepped_up(ask.beyond_loopback, ask.peer, ask.confirmation)
+                .await?;
+        } else {
+            self.in_same_sitting(&ask)?;
+        }
         Ok(self.approve_now(ask.agent_id, ask.agent_key).await?)
+    }
+
+    /// Whether the admin password that made a token in the session `ask`
+    /// names stands for the approval of the agent `ask` names (decision 193,
+    /// answer 1): the session is still live, the agent paired with that
+    /// token under that key, and the token hasn't lapsed; it stands once.
+    /// With sign-in off no session made a token, and nothing stands for an
+    /// approval: it is refused as a step-up that failed, as nothing typed
+    /// is, and beyond loopback as needing sign-in.
+    fn in_same_sitting(&self, ask: &ApprovalAsk) -> Result<(), TokenAskRefused> {
+        if needs_sign_in(self.access.is_some(), ask.beyond_loopback) {
+            return Err(TokenAskRefused::NeedsSignIn);
+        }
+        let (Some(access), Some(session)) = (&self.access, &ask.session) else {
+            return Err(TokenAskRefused::StepUpFailed);
+        };
+        // A session that ended, signed out, idle or under an earlier
+        // password, stands for nothing; looking doesn't keep it.
+        let stands = access.peek(session).is_some()
+            && self.sittings().take(
+                &session.digest(),
+                ask.agent_id,
+                &ask.agent_key,
+                self.clock.now(),
+            );
+        if stands {
+            Ok(())
+        } else {
+            Err(TokenAskRefused::StepUpFailed)
+        }
     }
 
     /// Ends recovery mode once the step-up is confirmed as an approval's

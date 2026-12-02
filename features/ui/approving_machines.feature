@@ -42,6 +42,29 @@ Feature: Approving a waiting machine on the hub's page
     Then the dialog "Approve demo-laptop?" says "That isn't right, so the machine wasn't approved."
     And the table "Waiting for approval" lists "demo-laptop" with the key fingerprint the machine showed
 
+  Scenario: With sign-in on, the review approves nothing with the password left empty, even in the sitting that made the token
+    Given a hub with sign-in on and the admin password "demo-admin-pass"
+    And the admin is signed in with "demo-admin-pass"
+    When I open the address "/settings#machines"
+    And I skip to the content
+    And I press Tab until focus is on the textbox "Admin password"
+    And I type "demo-admin-pass"
+    And I press Tab until focus is on the button "Make a pairing token"
+    And I press Enter
+    Then the dialog "Copy the pairing token" shows the hub key's fingerprint in full
+    When a machine named "demo-laptop" pairs with the token the dialog showed
+    Then the group "demo-laptop, paired with this token" shows the key fingerprint "demo-laptop" showed
+    When I press Escape
+    Then the dialog "Copy the pairing token" is closed
+    And focus is on the button "Make a pairing token"
+    When I press Shift+Tab until focus is on the button "Approve demo-laptop"
+    And I press Enter
+    And I press Tab until focus is on the button "Approve demo-laptop" in the dialog
+    And I press Enter
+    Then the dialog "Approve demo-laptop?" says "That isn't right, so the machine wasn't approved."
+    And focus is on the textbox "Admin password" in the dialog
+    And the table "Waiting for approval" lists "demo-laptop" with the key fingerprint the machine showed
+
   Scenario: A waiting machine whose hostname looks like an approved one's is noted on its row
     Given a hub with sign-in off
     And a machine named "demo-macbook" is approved on the hub

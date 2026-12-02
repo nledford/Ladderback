@@ -8,10 +8,11 @@ use domain::fleet::{
     HubAddress, HubEnvelope, Ingest, KEY_BYTES, KeyFile, Leaving, ListedAgent, MESSAGE_LIFE,
     MachineCheck, MachineVersion, MachineZone, Nonce, Pair, PairAnswer, PairRefusal, PairRequest,
     Paired, PairingToken, PayloadDigest, Proof, ProofRefusal, ProofRequest, PublicKey, Refused,
-    RemovalRefused, SeedFile, SignedMessage, SigningSeed, TokenId, TokenRecord, TokenTls, TokenUse,
-    Tombstone, UNUSED_TOKEN_LIMIT, Welcome, WireName, ack_kind, grants_kind, heartbeat_kind,
-    hello_kind, list_agents, plans_kind, progress_kind, release_kind, released_kind, report_kind,
-    repos_kind, starts_new_epoch, token_life, welcome_kind, withheld_kind,
+    RemovalRefused, SameSittings, SeedFile, SignedMessage, SigningSeed, TokenId, TokenRecord,
+    TokenTls, TokenUse, Tombstone, UNUSED_TOKEN_LIMIT, Welcome, WireName, ack_kind, grants_kind,
+    heartbeat_kind, hello_kind, list_agents, plans_kind, progress_kind, release_kind,
+    released_kind, report_kind, repos_kind, starts_new_epoch, token_life, welcome_kind,
+    withheld_kind,
 };
 use domain::{AgentId, SignedDuration, TimeZoneDatabase, Timestamp};
 
@@ -87,6 +88,10 @@ pub struct HubPairing {
     granting: futures::lock::Mutex<()>,
     /// The approved machines whose sync connection the hub holds.
     presence: presence::Presence,
+    /// The approvals the passwords that made this run's tokens still stand
+    /// for (decision 193, answer 1): kept in memory, so a restart lets them
+    /// go and an approval asks for the step-up again.
+    sittings: Mutex<SameSittings>,
 }
 
 /// The hub's answer to a proved agent's `Hello`.
@@ -256,6 +261,7 @@ impl HubPairing {
             warned_recovering: Mutex::default(),
             granting: futures::lock::Mutex::new(()),
             presence: presence::Presence::default(),
+            sittings: Mutex::default(),
         }
     }
 
@@ -290,6 +296,11 @@ impl HubPairing {
     pub fn with_owners(mut self, owners: Arc<RepositoryOwners>) -> Self {
         self.owners = Some(owners);
         self
+    }
+
+    /// The approvals the passwords that made tokens still stand for.
+    fn sittings(&self) -> std::sync::MutexGuard<'_, SameSittings> {
+        self.sittings.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// A seed no one can guess.
@@ -427,7 +438,11 @@ impl HubPairing {
 
     /// Revokes the unused token `id`, and answers whether there was one.
     pub async fn revoke_token(&self, id: TokenId) -> Result<bool, HubPairingError> {
-        Ok(self.registry.revoke_token(id, self.clock.now()).await?)
+        let revoked = self.registry.revoke_token(id, self.clock.now()).await?;
+        if revoked {
+            self.sittings().revoked(id);
+        }
+        Ok(revoked)
     }
 
     /// The agents waiting for a person's approval, in the registry's order.
@@ -608,6 +623,8 @@ impl HubPairing {
             Ok(pairing) => {
                 log::info!("{}", logged::paired(&request, &pairing));
                 let token = TokenId::of_pairing_key(&request.pairing_key);
+                self.sittings()
+                    .paired(&request.pairing_key, request.agent_id, request.agent_key);
                 if let Some(event) = fleet::waiting(&pairing, token, self.clock.now()) {
                     self.tell(event).await;
                 }

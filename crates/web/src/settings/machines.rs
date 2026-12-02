@@ -331,9 +331,21 @@ pub(crate) fn Machines(
         }
         problem.set(None);
         step_up_error.set(None);
+        let typed = confirmation.get_untracked();
+        // The review always asks for the step-up (decision 193): with
+        // nothing typed, it says so as it says a wrong one, and asks the
+        // hub nothing, so no same-sitting approval is spent here.
+        if typed.is_empty() {
+            step_up_error.set(Some(text(
+                &approve_localizer,
+                msg::UI_MACHINES_STEP_UP_FAILED,
+            )));
+            focus_element(STEP_UP_ID);
+            return;
+        }
         let ask = ApproveAgentDto {
             key: agent.key.clone(),
-            confirmation: confirmation.get_untracked(),
+            confirmation: typed,
         };
         confirmation.set(String::new());
         busy.set(true);

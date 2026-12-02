@@ -1124,6 +1124,7 @@ fn an_ask_shows_in_a_log_without_its_confirmation() {
         peer,
         beyond_loopback: false,
         confirmation: confirmation(),
+        session: None,
     };
     assert_eq!(
         format!("{token:?}"),
@@ -1138,6 +1139,7 @@ fn an_ask_shows_in_a_log_without_its_confirmation() {
         peer,
         beyond_loopback: true,
         confirmation: confirmation(),
+        session: None,
     };
     assert_eq!(
         format!("{approval:?}"),

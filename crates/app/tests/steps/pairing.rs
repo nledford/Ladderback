@@ -341,6 +341,9 @@ pub struct PairingWorld {
     /// The machine pairing from its own page
     /// (`fleet/pairing_from_the_machines_page.feature`).
     page: page::PageWorld,
+    /// The hub's sign-in, when it is on, and the person's sessions
+    /// (`fleet/same_sitting_approval.feature`).
+    sittings: dialog::Sittings,
 }
 
 impl std::fmt::Debug for PairingWorld {

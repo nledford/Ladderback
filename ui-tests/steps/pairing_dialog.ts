@@ -6,6 +6,7 @@
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { once } from "node:events";
 import { cp, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -151,6 +152,20 @@ Given("a hub with sign-in on and the admin password {string}", async function (t
   await cp(fixtureRepo, path.join(scratch, "repo"), { recursive: true });
   await setPassword(scratch, password);
   await startHub(this, scratch);
+});
+
+// The hub stops and starts again on the same address with the same folders:
+// its sessions and its registry are on disk and stay, and what it held only
+// in memory, the step-ups its tokens' approvals stand on included, goes.
+When("the hub starts again", async function (this: BrowserWorld) {
+  const own = this.ownServer;
+  assert.ok(own, "no Given started a hub of the scenario's own");
+  assert.ok(this.baseUrl, "the hub of the scenario's own has no address");
+  const address = new URL(this.baseUrl).host;
+  own.child.kill("SIGTERM");
+  await once(own.child, "exit");
+  const { child } = await startServer(own.scratch, folders(own.scratch), ["--hub", "--listen", address]);
+  this.ownServer = { child, scratch: own.scratch };
 });
 
 // The browser's wall clock a day ahead of the hub's, as a machine whose clock
@@ -475,6 +490,13 @@ Then("the dialog {string} doesn't hold the pairing token it showed", async funct
 });
 
 // The token's field is on the page, and a printout leaves it out.
+// No refusal is shown in the dialog: no shared Alert, and no
+// `role="alert"` either.
+Then("the dialog {string} shows no alert", async function (this: BrowserWorld, name: string) {
+  const shown = this.page.getByRole("dialog", { name: namePattern(name) });
+  await expect(shown.locator(".alert, [role~='alert']")).toHaveCount(0);
+});
+
 Then("the dialog {string} shows no pairing token", async function (this: BrowserWorld, name: string) {
   const shown = this.page
     .getByRole("dialog", { name: namePattern(name) })
@@ -503,3 +525,36 @@ Then("Settings has no tab {string}", async function (this: BrowserWorld, name: s
   await expect(this.page.getByRole("tab", { name: namePattern("Language") })).toBeVisible();
   await expect(this.page.getByRole("tab", { name: namePattern(name) })).toHaveCount(0);
 });
+
+/** Where a button of the pairing dialog stood when noted, per scenario and name. */
+const notedBoxes = new WeakMap<BrowserWorld, Map<string, { x: number; y: number; width: number; height: number }>>();
+
+When("I note where the button {string} is in the dialog", async function (this: BrowserWorld, name: string) {
+  const box = await dialog(this)
+    .getByRole("button", { name: namePattern(name) })
+    .boundingBox();
+  assert.ok(box, `the button "${name}" has no box`);
+  const boxes = notedBoxes.get(this) ?? new Map();
+  boxes.set(name, box);
+  notedBoxes.set(this, boxes);
+});
+
+// A click or double click aimed at the noted button must not land on this
+// one, which may act at once (decision 121).
+Then(
+  "the button {string} in the dialog stands clear of where {string} was",
+  async function (this: BrowserWorld, name: string, was: string) {
+    const before = notedBoxes.get(this)?.get(was);
+    assert.ok(before, `where "${was}" was is not noted`);
+    const box = await dialog(this)
+      .getByRole("button", { name: namePattern(name) })
+      .boundingBox();
+    assert.ok(box, `the button "${name}" has no box`);
+    const apart =
+      box.x >= before.x + before.width ||
+      before.x >= box.x + box.width ||
+      box.y >= before.y + before.height ||
+      before.y >= box.y + box.height;
+    assert.ok(apart, `"${name}" at ${JSON.stringify(box)} overlaps where "${was}" was, ${JSON.stringify(before)}`);
+  },
+);

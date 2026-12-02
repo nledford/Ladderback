@@ -1276,15 +1276,20 @@ async fn an_approval_is_confirmed_as_a_token_is() {
     // The hub key is made while no agent is registered, as on a real hub.
     let fingerprint = daemon.fingerprint().await;
     daemon.registry.hold(waiting.clone());
-    assert_eq!(
-        refusal(
-            daemon
-                .send(approve(REMOTE, &[], &waiting, &fingerprint))
-                .await
-        )
-        .await,
-        (StatusCode::FORBIDDEN, "pairing-needs-sign-in".to_owned())
-    );
+    // Nothing typed, too: no sitting stands beyond loopback with sign-in
+    // off, and the page says to set an admin password.
+    for confirmation in [fingerprint.as_str(), ""] {
+        assert_eq!(
+            refusal(
+                daemon
+                    .send(approve(REMOTE, &[], &waiting, confirmation))
+                    .await
+            )
+            .await,
+            (StatusCode::FORBIDDEN, "pairing-needs-sign-in".to_owned()),
+            "confirmed by {confirmation:?}"
+        );
+    }
     let wrong = if fingerprint == "0000-0000-0000-0000-0000" {
         "1111-1111-1111-1111-1111"
     } else {
@@ -2010,4 +2015,48 @@ async fn the_dashboards_answer_says_when_the_hub_read_it() {
         wire.get("read-at").and_then(serde_json::Value::as_str),
         Some(now().to_string().as_str())
     );
+}
+
+/// Machine `n`, paired with the token whose text is `token`, through the
+/// daemon's hub.
+async fn pair_with(daemon: &Daemon, token: &str, n: u8, hostname: &str) -> AgentRecord {
+    let token = domain::fleet::PairingToken::parse(token).unwrap();
+    let agent_id = AgentId::from_uuid(Uuid::from_bytes([n; 16]));
+    let pairing = app::pairing::AgentPairing::new(
+        Arc::new(InMemoryIdentity::default()),
+        Arc::new(FakeSigning),
+        Arc::new(SeededRandom::new(9_000 + u64::from(n))),
+        Arc::new(app::fakes::InMemoryLeaseCache::default()),
+        clock(),
+    );
+    app::pairing::PairWithHub::new(
+        pairing,
+        Arc::new(app::fakes::LoopbackHubConnector::to(Arc::clone(
+            daemon.pairing.as_ref().unwrap(),
+        ))),
+    )
+    .pair(token, agent_id, Hostname::parse(hostname).unwrap(), None)
+    .await
+    .unwrap();
+    daemon.registry.agent(agent_id).await.unwrap().unwrap()
+}
+
+#[tokio::test]
+async fn the_password_that_made_a_token_approves_its_machine_in_that_session_alone() {
+    let daemon = Daemon::hub(true);
+    let session = daemon.signed_in().await;
+    let made = daemon.send(make(LOOPBACK, &session, &ask(PASSWORD))).await;
+    assert_eq!(made.status(), StatusCode::CREATED);
+    let made: api::PairingTokenDto = serde_json::from_value(json(made).await).unwrap();
+    let waiting = pair_with(&daemon, &made.token, 2, "laptop").await;
+    // Another session has no sitting of its own, and leaves this one be.
+    let other = daemon.signed_in().await;
+    assert_eq!(
+        refusal(daemon.send(approve(LOOPBACK, &other, &waiting, "")).await).await,
+        (StatusCode::FORBIDDEN, "step-up-failed".to_owned())
+    );
+    let approved = daemon.send(approve(REMOTE, &session, &waiting, "")).await;
+    assert_eq!(approved.status(), StatusCode::OK);
+    let kept = daemon.registry.agent(waiting.agent_id).await.unwrap();
+    assert!(kept.is_some_and(|kept| !kept.is_pending()));
 }

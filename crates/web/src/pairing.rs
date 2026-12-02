@@ -5,9 +5,11 @@
 //! the page and what it says of its guess (decision 193), what a token is
 //! asked for, how long it has left on the page's own clock and how its
 //! lapse reads, the life typed, which token the dialog and a cancel are
-//! about, what the section says of a cancel once the dialog is closed, and
-//! when the unused tokens' list is read again. `settings/agents.rs` and
-//! `settings/pairing_tokens.rs` are its glue.
+//! about, what the section says of a cancel once the dialog is closed,
+//! when the unused tokens' list is read again, and whether Approve in the
+//! dialog asks the hub at once and what a refusal of it does (#1665, slice
+//! 6). `settings/agents.rs`, `settings/pairing_tokens.rs` and
+//! `settings/paired_machine.rs` are its glue.
 
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::str::FromStr;
@@ -18,6 +20,7 @@ use api::{
 };
 use l10n::{Localizer, MessageId, msg};
 
+use crate::components::StepUp;
 use crate::routes::{instant, text_with};
 use crate::session::Standing;
 use crate::snapshots::viewer_offset;
@@ -442,6 +445,39 @@ fn said_once_closed(answer: Option<&Posted>) -> Option<MessageId> {
         Some(Posted::Done(_)) => Some(msg::UI_PAIRING_CLOSED_CANCELED),
         Some(Posted::Refused(ErrorCode::PairingTokenUnknown, ..)) => None,
         Some(Posted::Refused(..)) | None => Some(msg::UI_PAIRING_CLOSED_NOT_CANCELED),
+    }
+}
+
+/// Whether Approve in the dialog's machine group asks the hub at once, with
+/// no confirmation (decision 193, answer 1): with sign-in on, where the
+/// token was made with the admin password, which also approves the machine
+/// that paired with it in the same session. With sign-in off, the hub key's
+/// fingerprint is asked for each approval, in place, as before.
+pub(crate) fn approves_at_once(step_up: &StepUp) -> bool {
+    matches!(step_up, StepUp::Password)
+}
+
+/// What the dialog's machine group does with an approval the hub refused
+/// with `code`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ApprovalRefusal {
+    /// The approval asked at once found no step-up standing for it: from
+    /// another session, after the token lapsed, or once spent. The step-up
+    /// is asked for in place, with no error, since nothing typed was wrong.
+    AskStepUp,
+    /// The step-up typed was wrong: said beside it.
+    StepUpWrong,
+    /// Any other refusal, said in the group.
+    Said,
+}
+
+/// What the group does with an approval refused with `code`, asked `at_once`
+/// with no confirmation, or confirmed by the step-up typed.
+pub(crate) fn approval_refusal(at_once: bool, code: ErrorCode) -> ApprovalRefusal {
+    match code {
+        ErrorCode::StepUpFailed if at_once => ApprovalRefusal::AskStepUp,
+        ErrorCode::StepUpFailed => ApprovalRefusal::StepUpWrong,
+        _ => ApprovalRefusal::Said,
     }
 }
 

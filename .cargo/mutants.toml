@@ -194,8 +194,10 @@
 # machines on a hub (§16, decision 121, "Waiting for approval"): it reads the
 # list when the tab is built, when the events stream opens and when a hub's
 # event asks (#569), draws the waiting and the approved machines' tables,
-# says politely that a machine started waiting, opens the review, sends the
-# approval and says its answer. What the tables show while live updates are
+# says politely that a machine started waiting, opens the review, refuses an
+# empty step-up without asking the hub (decision 193; an `@ui` scenario of
+# `features/ui/approving_machines.feature`), sends the approval and says its
+# answer. What the tables show while live updates are
 # paused, what waits and what the resume says are
 # `crates/web/src/machines_list.rs`'s, tested
 # on the host and gated. What the step-up asks and how it is checked, which
@@ -265,7 +267,8 @@
 # 121 and 193, #1665): it keeps the machine's last listing, draws its group,
 # puts the step-up or Reject's question in place, takes Escape back to the
 # choice, moves focus, sends the approval or the rejection and says its
-# answer. Which machine the dialog follows and what it says of it are
+# answer. Which machine the dialog follows, what it says of it, whether
+# Approve asks the hub at once and what a refusal of it does are
 # `pairing.rs`'s, mutated on the host; what the step-up asks and how it is
 # checked, and which key an approval or a rejection names, are the hub's,
 # tested on the host (`crates/adapters/http/src/hub_pages/tests.rs`,
