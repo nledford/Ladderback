@@ -19,3 +19,58 @@ pub fn name() -> Option<String> {
 pub fn name() -> Option<String> {
     std::env::var("USERNAME").ok()
 }
+
+/// Whether the user this process runs as owns `folder`: only the data
+/// folder's owner may show or confirm the hub's Recovery Kit (decision
+/// 121, "The Recovery Kit"). On Unix the folder's owner is compared with
+/// the effective user, never with a name any caller can set.
+#[cfg(unix)]
+pub fn owns(folder: &std::path::Path) -> std::io::Result<bool> {
+    todo!()
+}
+
+/// Whether the user this process runs as owns `folder`. Outside Unix the
+/// data folder lies in the user's own profile, which only its user and the
+/// system's administrators reach.
+#[cfg(not(unix))]
+pub fn owns(_folder: &std::path::Path) -> std::io::Result<bool> {
+    Ok(true)
+}
+
+/// Whether the user numbered `uid` owns `folder`.
+#[cfg(unix)]
+fn owned_by(folder: &std::path::Path, uid: u32) -> std::io::Result<bool> {
+    todo!()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_user_who_made_a_folder_owns_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let me = nix::unistd::geteuid().as_raw();
+        assert!(owned_by(folder.path(), me).unwrap());
+        assert!(owns(folder.path()).unwrap());
+    }
+
+    #[test]
+    fn another_user_doesnt_own_the_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        let other = nix::unistd::geteuid().as_raw().wrapping_add(1);
+        assert!(!owned_by(folder.path(), other).unwrap());
+        // The root folder is root's: it is this process's only when it
+        // runs as root.
+        assert_eq!(
+            owns(std::path::Path::new("/")).unwrap(),
+            nix::unistd::geteuid().is_root()
+        );
+    }
+
+    #[test]
+    fn a_folder_that_isnt_there_is_an_error() {
+        let folder = tempfile::tempdir().unwrap();
+        assert!(owns(&folder.path().join("gone")).is_err());
+    }
+}

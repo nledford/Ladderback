@@ -1140,6 +1140,17 @@ fn the_hubs_dtos_show_what_they_bind_to_and_hide_their_secrets_in_debug() {
     assert_eq!(format!("{end:?}"), "EndRecoveryDto { .. }");
 }
 
+/// The Recovery Kit's confirmation names itself in `Debug` and hides the
+/// password and the group of the seed it carries (I4).
+#[test]
+fn the_kits_confirmation_hides_its_password_and_group_in_debug() {
+    let confirm = ConfirmRecoveryKitDto {
+        confirmation: "canary-admin-password".to_owned(),
+        group: "7K3Q".to_owned(),
+    };
+    assert_eq!(format!("{confirm:?}"), "ConfirmRecoveryKitDto { .. }");
+}
+
 /// The machine's page's token DTOs name themselves in `Debug` and hide the
 /// token and the confirmation they carry (I4).
 #[test]

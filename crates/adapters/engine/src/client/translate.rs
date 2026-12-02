@@ -487,6 +487,9 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 | ErrorCode::KitCommandOnly
                 | ErrorCode::RecoveryKitConfirmed
                 | ErrorCode::RecoveryKitViewsDamaged
+                | ErrorCode::RecoveryKitGroupWrong
+                | ErrorCode::RecoveryKitGroupLapsed
+                | ErrorCode::RecoveryKitNotOwner
                 | ErrorCode::MachineNoAnswer
                 | ErrorCode::CommandExpired
                 | ErrorCode::CommandReplayed

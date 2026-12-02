@@ -756,6 +756,16 @@ cli-recovery-kit-scrollback = This terminal's scrollback, a tmux or screen log a
 # $path (text): the file's path.
 cli-recovery-kit-written = the Recovery Kit is in { $path }, which only you can read. Move it off this computer, then delete it here.
 
+# `ladderback recovery-kit --confirm` reads one group of the recovery seed, the hub's root key, typed without being shown, so it reads it only from a terminal. Its standard input was a pipe or a file, so it read nothing and confirmed nothing.
+cli-recovery-kit-confirm-no-terminal = the Recovery Kit is confirmed only from a terminal, where what is typed isn't shown. Run it in a terminal.
+
+# `ladderback recovery-kit --confirm` asks the person to type one group of four characters of the recovery seed from their copy of the Recovery Kit; what they type isn't shown. A space follows the prompt.
+# $number (number): which of the seed's 13 groups to type, from 1.
+cli-recovery-kit-group-prompt = group { $number } of 13:
+
+# `ladderback recovery-kit --confirm` checked the group typed, recorded the confirmation, and deleted the hub's copy of the recovery seed.
+cli-recovery-kit-confirmed = the Recovery Kit is confirmed, and this { -hub } deleted its copy of the recovery seed. Only your copy of the kit can take the { -hub } back now.
+
 # The { -hub } didn't start because a key file in its data folder holds no key it can use. The file was left as it is, and no new key was made in its place.
 # $file (text): the file's name in the data folder, such as hub-key.
 cli-hub-key-file-damaged = the { -hub } didn't start: its key file { $file } in the data folder holds no key it can use. Restore the file from your backup of the data folder, then start the { -hub } again.
@@ -1020,6 +1030,9 @@ cli-help-recovery-kit = Show this { -hub }'s Recovery Kit, the recovery seed tha
 
 # What `recovery-kit --out` does.
 cli-help-recovery-kit-out = Write the kit to this new file, which only you can read, instead of the terminal
+
+# What `recovery-kit --confirm` does: the person types back one group of the seed, chosen at random, from their copy of the kit, and the hub then deletes its own copy of the seed.
+cli-help-recovery-kit-confirm = Confirm that you kept the kit, by typing back the group of its seed this asks for; the { -hub } then deletes its own copy of the seed
 
 # What `mcp --connect` does. The address is the one used when none follows: keep it a string literal.
 cli-help-mcp-connect = Drive the running daemon at this address through its API; { "http://127.0.0.1:9898" } when no address follows

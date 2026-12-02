@@ -91,6 +91,16 @@ notify-hub-recovery-kit-viewed = { $way ->
        *[command] The { -hub }'s Recovery Kit was shown by { "ladderback recovery-kit" } to the user { $user } at { DATETIME($at) } { DATETIME($at, timeZoneName: "short") }.
     }
 
+# The hub's Recovery Kit was confirmed: the person typed back one group of its recovery seed, and the hub deleted its copy of the seed (technical design §11; decision 120). The seed is never in the message.
+# $way (text): where it was confirmed: page or command.
+# $user (text): who confirmed it: admin, for the signed-in admin, or the name of the operating-system user who ran the command.
+# $peer (text): the address it was confirmed from; none for the command.
+# $at (instant): when it was confirmed, read in UTC; the zone's name follows it.
+notify-hub-recovery-kit-confirmed = { $way ->
+        [page] The { -hub }'s Recovery Kit was confirmed on its page by { $user } from { $peer } at { DATETIME($at) } { DATETIME($at, timeZoneName: "short") }, and the { -hub } deleted its copy of the recovery seed.
+       *[command] The { -hub }'s Recovery Kit was confirmed by { "ladderback recovery-kit --confirm" } as the user { $user } at { DATETIME($at) } { DATETIME($at, timeZoneName: "short") }, and the { -hub } deleted its copy of the recovery seed.
+    }
+
 ### The title of a notification of each event (technical design §11): the
 ### line an ntfy topic shows above the message, on a phone's lock screen too.
 ### A short sentence that names what happened, with nothing of the event's
@@ -143,3 +153,6 @@ notify-title-hub-reachable = Hub reachable again
 
 # The title of a notification that the hub's Recovery Kit was viewed.
 notify-title-hub-recovery-kit-viewed = Recovery Kit viewed
+
+# The title of a notification that the hub's Recovery Kit was confirmed.
+notify-title-hub-recovery-kit-confirmed = Recovery Kit confirmed

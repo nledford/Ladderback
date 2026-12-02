@@ -755,6 +755,19 @@ pub enum ErrorCode {
     /// isn't shown; the person moves it aside (decision 121, "The Recovery
     /// Kit").
     RecoveryKitViewsDamaged,
+    /// The group of the recovery seed typed to confirm the Recovery Kit
+    /// isn't the one asked for. It counts against the address's sign-in
+    /// waits, as a wrong password does (§16, decision 120, "The recovery
+    /// key").
+    RecoveryKitGroupWrong,
+    /// The group the Recovery Kit's confirmation asked for lapsed, or was
+    /// asked of another session, or before the daemon started again: the
+    /// page asks for a group again.
+    RecoveryKitGroupLapsed,
+    /// `ladderback recovery-kit` ran as an operating-system user who
+    /// doesn't own the hub's data folder, so it neither showed nor
+    /// confirmed the kit (decision 121, "The Recovery Kit").
+    RecoveryKitNotOwner,
     /// The machine didn't answer the hub's command in time, or its
     /// connection ended first: whether it acted is unknown.
     MachineNoAnswer,
@@ -1837,6 +1850,9 @@ impl ErrorCode {
             | Self::KitCommandOnly
             | Self::RecoveryKitConfirmed
             | Self::RecoveryKitViewsDamaged
+            | Self::RecoveryKitGroupWrong
+            | Self::RecoveryKitGroupLapsed
+            | Self::RecoveryKitNotOwner
             | Self::MachineNoAnswer
             | Self::CommandExpired
             | Self::CommandReplayed

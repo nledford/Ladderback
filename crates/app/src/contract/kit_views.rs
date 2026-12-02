@@ -1,9 +1,12 @@
 //! The `KitViews` port's contract: views are told oldest first, each once,
 //! by which views were told and not by how many, the last stays after it
-//! is told, and at most [`MAX_UNTOLD_KIT_VIEWS`] wait untold, the newest.
+//! is told, and at most [`MAX_UNTOLD_KIT_VIEWS`] wait untold, the newest. A
+//! confirmation is told as a view is, and is never the last view. Views
+//! held record and read as the views do, and nothing else records or marks
+//! one while they are held.
 
 use domain::Timestamp;
-use domain::fleet::{KitView, KitViewer, KitWay, MAX_UNTOLD_KIT_VIEWS, OsUserName};
+use domain::fleet::{KitAct, KitView, KitViewer, KitWay, MAX_UNTOLD_KIT_VIEWS, OsUserName};
 
 use crate::ports::KitViews;
 
@@ -17,6 +20,7 @@ fn view(second: i64, way: KitWay) -> KitView {
         ),
     };
     KitView {
+        act: KitAct::Viewed,
         way,
         at: Timestamp::from_second(1_800_000_000 + second).unwrap_or(Timestamp::UNIX_EPOCH),
         viewer,
@@ -31,6 +35,8 @@ pub async fn run(views: &dyn KitViews) {
     told_oldest_first(views).await;
     the_newest_untold_are_kept(views).await;
     told_by_the_views_not_by_their_count(views).await;
+    a_confirmation_is_told_and_is_never_the_last_view(views).await;
+    held_views_are_the_holders_alone(views).await;
 }
 
 async fn told_oldest_first(views: &dyn KitViews) {
@@ -91,4 +97,51 @@ async fn told_by_the_views_not_by_their_count(views: &dyn KitViews) {
     assert_eq!(views.told(std::slice::from_ref(&later)).await, Ok(()));
     assert_eq!(views.untold().await, Ok(vec![during.clone()]));
     assert_eq!(views.last().await, Ok(Some(during)));
+}
+
+/// A confirmation waits untold and is told as a view is, and the last view
+/// stays the last, told or not, once the confirmation is told.
+async fn a_confirmation_is_told_and_is_never_the_last_view(views: &dyn KitViews) {
+    let last = views.last().await.ok().flatten();
+    assert!(last.is_some(), "the suite left a last view");
+    let untold = views.untold().await.unwrap_or_default();
+    assert_eq!(views.told(&untold).await, Ok(()));
+    let confirmed = KitView {
+        act: KitAct::Confirmed,
+        ..view(600, KitWay::Command)
+    };
+    assert_eq!(views.record(confirmed.clone()).await, Ok(()));
+    assert_eq!(views.untold().await, Ok(vec![confirmed.clone()]));
+    assert_eq!(views.last().await, Ok(last.clone()));
+    assert_eq!(views.told(std::slice::from_ref(&confirmed)).await, Ok(()));
+    assert_eq!(views.untold().await, Ok(vec![]));
+    assert_eq!(views.last().await, Ok(last));
+}
+
+/// Held views record and read as the views do, and a record made meanwhile
+/// waits until they are let go of.
+async fn held_views_are_the_holders_alone(views: &dyn KitViews) {
+    let untold = views.untold().await.unwrap_or_default();
+    assert_eq!(views.told(&untold).await, Ok(()));
+    let held = views.held().await;
+    assert!(held.is_ok(), "the views can be held");
+    let Ok(mut held) = held else {
+        return;
+    };
+    let confirmed = KitView {
+        act: KitAct::Confirmed,
+        ..view(700, KitWay::Page)
+    };
+    assert_eq!(held.record(confirmed.clone()).await, Ok(()));
+    assert_eq!(held.untold().await, Ok(vec![confirmed.clone()]));
+    let meanwhile = view(701, KitWay::Download);
+    let mut waiting = std::pin::pin!(views.record(meanwhile.clone()));
+    assert!(
+        futures::poll!(waiting.as_mut()).is_pending(),
+        "a record waits while the views are held"
+    );
+    drop(held);
+    assert_eq!(waiting.await, Ok(()));
+    assert_eq!(views.untold().await, Ok(vec![confirmed, meanwhile.clone()]));
+    assert_eq!(views.last().await, Ok(Some(meanwhile)));
 }

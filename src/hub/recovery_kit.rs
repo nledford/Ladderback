@@ -5,7 +5,11 @@
 //! owner can read (`--out`): a redirect would write the root key with the
 //! shell's file mode, and may overwrite a file. Each view is recorded
 //! before the seed is shown, and the daemon tells it as
-//! `hub.recovery_kit_viewed` (§11).
+//! `hub.recovery_kit_viewed` (§11). With `--confirm` it asks for one
+//! group of the seed, picked at random, typed back on the terminal without
+//! being shown; the right group is recorded, told as
+//! `hub.recovery_kit_confirmed`, and the seed file deleted. Either way only
+//! the data folder's owner may run it.
 
 use std::fs::File;
 use std::io::{self, Write as _};
@@ -15,10 +19,11 @@ use std::sync::Arc;
 
 use api::MsgArg;
 use app::pairing::{
-    HubPairingError, KitAskRefused, RecoveryKit, RecoveryKitCommand, TokenAskRefused,
+    HubPairingError, KitAskRefused, KitConfirmRefused, RecoveryKit, RecoveryKitCommand,
+    TokenAskRefused,
 };
 use app::ports::KitViewsError;
-use domain::fleet::{KeyFile, OsUserName};
+use domain::fleet::{KeyFile, MAX_TYPED_GROUP_BYTES, OsUserName, SeedGroup, TypedGroup};
 use l10n::{Localizer, MessageId, msg};
 use platform::identity::FileIdentity;
 use platform::kit_views::FileKitViews;
@@ -27,7 +32,7 @@ use signing_adapter::AwsLcSigning;
 use zeroize::Zeroizing;
 
 use super::{exposed, refused, runtime, written_at};
-use crate::output::to_stdout;
+use crate::output::{to_stderr, to_stdout};
 use crate::{finish, say, text};
 
 /// Where the kit is shown.
@@ -59,14 +64,56 @@ pub(crate) fn kit_output(
     }
 }
 
-/// `ladderback recovery-kit [--out <path>]`. It reads the key files and
-/// records the view in the data folder, never the hub's database, so it
-/// runs whether the daemon runs or not.
-pub(crate) fn recovery_kit(out: Option<PathBuf>, plain: bool) -> ExitCode {
+/// `ladderback recovery-kit [--out <path> | --confirm]`. It reads the key
+/// files and records the view or the confirmation in the data folder, never
+/// the hub's database, so it runs whether the daemon runs or not.
+pub(crate) fn recovery_kit(out: Option<PathBuf>, confirm: bool, plain: bool) -> ExitCode {
     // Core dumps and debugger attach are off before the seed is read
     // (decision 98).
     let localizer = crate::start_protected(plain, None);
-    finish(&localizer, run(&localizer, out))
+    let ran = if confirm {
+        run_confirm(&localizer)
+    } else {
+        run(&localizer, out)
+    };
+    finish(&localizer, ran)
+}
+
+/// What the command runs on: the user who ran it, the data folder it owns,
+/// and the kit's use cases there.
+struct OwnHub {
+    user: OsUserName,
+    command: RecoveryKitCommand,
+    runtime: tokio::runtime::Runtime,
+}
+
+/// The hub's folder, as its owner runs the command, or the status to end
+/// with once said.
+fn own_hub(localizer: &Localizer) -> io::Result<Result<OwnHub, ExitCode>> {
+    let Some(user) = os_user::name().as_deref().and_then(OsUserName::parse) else {
+        say(localizer, msg::CLI_RECOVERY_KIT_NO_USER, &[])?;
+        return Ok(Err(ExitCode::FAILURE));
+    };
+    let Some(data_dir) = dirs::data_dir() else {
+        say(localizer, msg::CLI_NO_DATA_DIR, &[])?;
+        return Ok(Err(ExitCode::FAILURE));
+    };
+    let runtime = match runtime(localizer)? {
+        Ok(runtime) => runtime,
+        Err(code) => return Ok(Err(code)),
+    };
+    let command = RecoveryKitCommand::new(
+        Arc::new(FileIdentity::in_data_dir(&data_dir)),
+        Arc::new(AwsLcSigning),
+        Arc::new(SystemClock),
+        Arc::new(FileKitViews::in_data_dir(&data_dir)),
+        Arc::new(platform::random::OsRandom),
+    );
+    Ok(Ok(OwnHub {
+        user,
+        command,
+        runtime,
+    }))
 }
 
 fn run(localizer: &Localizer, out: Option<PathBuf>) -> io::Result<ExitCode> {
@@ -77,16 +124,12 @@ fn run(localizer: &Localizer, out: Option<PathBuf>) -> io::Result<ExitCode> {
             return Ok(ExitCode::FAILURE);
         }
     };
-    let Some(user) = os_user::name().as_deref().and_then(OsUserName::parse) else {
-        say(localizer, msg::CLI_RECOVERY_KIT_NO_USER, &[])?;
-        return Ok(ExitCode::FAILURE);
-    };
-    let Some(data_dir) = dirs::data_dir() else {
-        say(localizer, msg::CLI_NO_DATA_DIR, &[])?;
-        return Ok(ExitCode::FAILURE);
-    };
-    let runtime = match runtime(localizer)? {
-        Ok(runtime) => runtime,
+    let OwnHub {
+        user,
+        command,
+        runtime,
+    } = match own_hub(localizer)? {
+        Ok(hub) => hub,
         Err(code) => return Ok(code),
     };
     // The file is made before the kit is read, so a path that is taken is
@@ -106,12 +149,6 @@ fn run(localizer: &Localizer, out: Option<PathBuf>) -> io::Result<ExitCode> {
             Err(error) => return refused(localizer, &error.to_string()),
         },
     };
-    let command = RecoveryKitCommand::new(
-        Arc::new(FileIdentity::in_data_dir(&data_dir)),
-        Arc::new(AwsLcSigning),
-        Arc::new(SystemClock),
-        Arc::new(FileKitViews::in_data_dir(&data_dir)),
-    );
     let kit = match runtime.block_on(command.show(user)) {
         Ok(kit) => kit,
         Err(refusal) => {
@@ -140,6 +177,42 @@ fn run(localizer: &Localizer, out: Option<PathBuf>) -> io::Result<ExitCode> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// `ladderback recovery-kit --confirm`: asks for one group of the seed on
+/// the terminal, and confirms the kit when it is typed back.
+fn run_confirm(localizer: &Localizer) -> io::Result<ExitCode> {
+    todo!()
+}
+
+/// Asks for `group` and reads it, which the terminal doesn't show; the line
+/// the person ended with Enter then ends on stderr too. A line too long for
+/// a group, or not UTF-8, is no group: `None`.
+fn typed_group(localizer: &Localizer, group: SeedGroup) -> io::Result<Option<TypedGroup>> {
+    // Echo is off before the prompt is shown, so nothing typed after it is
+    // shown, nor discarded when the terminal's settings change.
+    let mut input = terminal::SecretInput::stdin()?;
+    let number = MsgArg::Count(u64::from(group.number()));
+    to_stderr(&format!(
+        "{} ",
+        localizer.message(msg::CLI_RECOVERY_KIT_GROUP_PROMPT, &[("number", number)])
+    ))?;
+    let line = input.read_line(MAX_TYPED_GROUP_BYTES);
+    drop(input);
+    to_stderr("\n")?;
+    match line {
+        Ok(line) => Ok(TypedGroup::parse(line)),
+        Err(error) if error.kind() == io::ErrorKind::InvalidData => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// The message that says why the kit wasn't confirmed, and its arguments,
+/// or `None` when only the system's words say it.
+pub(crate) fn confirm_refusal_said(
+    refusal: &KitConfirmRefused,
+) -> Option<(MessageId, Vec<(&'static str, MsgArg)>)> {
+    todo!()
 }
 
 /// Writes the kit's text to `file` and onto the disk.

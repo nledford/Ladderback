@@ -1,7 +1,10 @@
 //! The hub's Recovery Kit (§16, decisions 120, "The recovery key", and 121,
 //! "The Recovery Kit"): the recovery seed as a person reads it, 52
 //! characters of Crockford base32 in 13 groups of four, and when the kit
-//! may be shown in a browser: for 7 days after the seed was made.
+//! may be shown in a browser: for 7 days after the seed was made. The
+//! person confirms the kit by typing back one group the hub picks at
+//! random, and a view and a confirmation are each recorded, never with the
+//! seed.
 
 use std::fmt;
 use std::net::IpAddr;
@@ -9,8 +12,10 @@ use std::net::IpAddr;
 use jiff::{SignedDuration, Timestamp};
 use zeroize::Zeroizing;
 
-use super::fingerprint::CROCKFORD;
+use super::fingerprint::{CROCKFORD, typed_symbols};
 use super::keys::SigningSeed;
+use crate::access::SessionDigest;
+use crate::execution::next_run::RandomDraw;
 
 /// How long after the recovery seed was made its kit may be shown in a
 /// browser. After that only `ladderback recovery-kit`, on the hub's
@@ -59,6 +64,137 @@ impl SeedText {
     pub fn groups(&self) -> impl Iterator<Item = &str> {
         // Every character is ASCII, so each group of four is whole.
         (0..SEED_GROUPS).filter_map(|group| self.0.get(group * 4..group * 4 + 4))
+    }
+
+    /// The four characters of `group`.
+    pub fn group(&self, group: SeedGroup) -> &str {
+        todo!()
+    }
+}
+
+/// The number of one of the seed's [`SEED_GROUPS`] groups, from 1: the one
+/// the kit's confirmation asks the person to type back (decision 120, "The
+/// recovery key").
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SeedGroup(u8);
+
+impl SeedGroup {
+    /// The group numbered `number`, or `None` when the seed has none.
+    pub fn new(number: u8) -> Option<Self> {
+        todo!()
+    }
+
+    /// The group `draw` picks: each of the [`SEED_GROUPS`] alike, so the
+    /// confirmation never asks for the same one each time.
+    pub fn drawn(draw: RandomDraw) -> Self {
+        todo!()
+    }
+
+    /// Its number, from 1.
+    pub const fn number(self) -> u8 {
+        self.0
+    }
+}
+
+/// The most bytes a typed group may have: four characters, and room for
+/// the spaces and hyphens a paste brings.
+pub const MAX_TYPED_GROUP_BYTES: usize = 64;
+
+/// A group of the seed as the person typed or pasted it to confirm the kit.
+/// It is part of the root key, so its `Debug` never shows it and it wipes
+/// its text when it is dropped (I4).
+pub struct TypedGroup(Zeroizing<String>);
+
+impl TypedGroup {
+    /// `text` as a typed group, or `None` when it is longer than
+    /// [`MAX_TYPED_GROUP_BYTES`]; either way `text` is wiped when dropped.
+    pub fn parse(text: String) -> Option<Self> {
+        todo!()
+    }
+
+    /// Whether it is `group` of `seed`: its four characters in any case,
+    /// with or without spaces and hyphens, with Crockford's aliases (O for
+    /// 0, I and L for 1).
+    pub fn is_group_of(&self, seed: &SeedText, group: SeedGroup) -> bool {
+        todo!()
+    }
+}
+
+impl fmt::Debug for TypedGroup {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("TypedGroup(***)")
+    }
+}
+
+/// How long the group a confirmation asked for stands: the page asks for
+/// it when it loads, and after this asks again.
+pub const KIT_GROUP_ASKED_FOR: SignedDuration = SignedDuration::from_mins(10);
+
+/// The most sessions whose asked group is kept at once: the oldest goes
+/// first.
+pub const MAX_KIT_GROUP_ASKS: usize = 16;
+
+/// The most wrong groups the kit's page takes, from any session, address
+/// or password: then only `ladderback recovery-kit --confirm` confirms
+/// the kit until the hub restarts, since a right password at sign-in
+/// starts the waits a wrong group counts against over (decision 121).
+pub const MAX_WRONG_KIT_GROUPS: u32 = 5;
+
+/// One session's asked group, until it lapses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct GroupAsk {
+    session: SessionDigest,
+    group: SeedGroup,
+    lapses_at: Timestamp,
+}
+
+/// The groups the kit's confirmation asked each session for, kept by the
+/// hub, so the group a confirmation is checked against is the one the hub
+/// picked, never one the browser names.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KitGroupAsks {
+    asks: Vec<GroupAsk>,
+}
+
+impl KitGroupAsks {
+    /// `session` was asked for `group` at `now`, in place of what it was
+    /// asked before. What lapsed by `now` is let go, and beyond
+    /// [`MAX_KIT_GROUP_ASKS`] the oldest ask goes.
+    pub fn asked(&mut self, session: SessionDigest, group: SeedGroup, now: Timestamp) {
+        todo!()
+    }
+
+    /// The group `session` was asked for, while that ask stands at `now`.
+    pub fn of(&mut self, session: &SessionDigest, now: Timestamp) -> Option<SeedGroup> {
+        todo!()
+    }
+
+    /// The kit was confirmed: no group is asked for any more.
+    pub fn confirmed(&mut self) {
+        todo!()
+    }
+
+    /// Takes out `session`'s ask when it stands at `now` and asks for
+    /// `group`, so a group typed back confirms only the ask it answered:
+    /// whether it was taken out.
+    pub fn taken(&mut self, session: &SessionDigest, group: SeedGroup, now: Timestamp) -> bool {
+        todo!()
+    }
+
+    /// A wrong group was typed back with the right password.
+    pub fn wrong_group(&mut self) {
+        todo!()
+    }
+
+    /// Whether the page confirms no more: [`MAX_WRONG_KIT_GROUPS`] wrong
+    /// groups were typed back.
+    pub fn page_closed(&self) -> bool {
+        todo!()
+    }
+
+    /// Lets go of every ask that lapsed by `now`.
+    fn let_go(&mut self, now: Timestamp) {
+        self.asks.retain(|ask| now < ask.lapses_at);
     }
 }
 
@@ -161,10 +297,21 @@ impl KitViewer {
     }
 }
 
-/// One view of the kit: how, when, by whom, and from which peer address,
-/// none for the command. It holds nothing of the seed (I4).
+/// What was done with the kit: viewed, or confirmed, which deletes the
+/// hub's copy of the seed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum KitAct {
+    Viewed,
+    Confirmed,
+}
+
+/// One view of the kit, or its confirmation: what, how, when, by whom, and
+/// from which peer address, none for the command. A confirmation is made
+/// on the page or by the command, never by a download. It holds nothing of
+/// the seed (I4).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct KitView {
+    pub act: KitAct,
     pub way: KitWay,
     pub at: Timestamp,
     pub viewer: KitViewer,

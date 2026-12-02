@@ -4,18 +4,18 @@
 //! daemon, both record a view, so each change is made under a lock on
 //! [`LOCK_FILE`] and the file is replaced whole by a rename. One line per
 //! view, oldest first: `told` or `untold`, the way, the time, the peer
-//! address or `-`, and `admin` or `user:<name>`. It holds nothing of the
-//! seed.
+//! address or `-`, and `admin` or `user:<name>`; a confirmation of the kit
+//! is a line that ends in `confirmed`. It holds nothing of the seed.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Write as _};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
-use app::ports::{KitViews, KitViewsError};
+use app::ports::{HeldKitViews, KitViews, KitViewsError};
 use async_trait::async_trait;
 use domain::Timestamp;
-use domain::fleet::{KitView, KitViewer, KitWay, MAX_UNTOLD_KIT_VIEWS, OsUserName};
+use domain::fleet::{KitAct, KitView, KitViewer, KitWay, MAX_UNTOLD_KIT_VIEWS, OsUserName};
 use uuid::Uuid;
 
 use crate::agent_id::sync_dir;
@@ -117,10 +117,14 @@ impl KitViews for FileKitViews {
     async fn last(&self) -> Result<Option<KitView>, KitViewsError> {
         Ok(self.lines().await?.pop().map(|line| line.view))
     }
+
+    async fn held(&self) -> Result<Box<dyn HeldKitViews + '_>, KitViewsError> {
+        todo!()
+    }
 }
 
 /// Keeps the views not yet told, the newest [`MAX_UNTOLD_KIT_VIEWS`] of
-/// them, and the last view, told or not.
+/// them, and the last view, told or not, which a confirmation never is.
 fn kept(lines: &mut Vec<Line>) {
     let last = lines.len().saturating_sub(1);
     let mut untold = lines.iter().filter(|line| !line.told).count();
@@ -214,12 +218,14 @@ fn parse(line: &str) -> Option<Line> {
         "admin" => KitViewer::Admin,
         viewer => KitViewer::OsUser(OsUserName::parse(viewer.strip_prefix("user:")?)?),
     };
+    let act = KitAct::Viewed;
     if words.next().is_some() {
         return None;
     }
     Some(Line {
         told,
         view: KitView {
+            act,
             way,
             at,
             viewer,

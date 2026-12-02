@@ -84,6 +84,9 @@ pub struct PairingTerminal {
     kit_file: Option<PathBuf>,
     /// How each `ladderback recovery-kit` the scenario ran was run.
     kit_runs: Vec<recovery_kit::Ran>,
+    /// The hub's recovery seed as the kit shows it and in hex, read before
+    /// a confirmation deletes it.
+    kit_seed: Option<(String, String)>,
 }
 
 /// What a command said, and whether it succeeded.

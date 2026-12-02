@@ -330,6 +330,7 @@ fn each_event_has_a_title_that_says_what_happened() {
             "Hub unreachable",
             "Hub reachable again",
             "Recovery Kit viewed",
+            "Recovery Kit confirmed",
         ]
     );
 }
@@ -499,7 +500,8 @@ fn kit_view(way: domain::fleet::KitWay) -> Event {
             Some(std::net::IpAddr::from([192, 0, 2, 7])),
         ),
     };
-    Event::kit_viewed(KitView {
+    Event::of_kit(KitView {
+        act: domain::fleet::KitAct::Viewed,
         way,
         at: Timestamp::from_second(1_800_000_000).expect("a time"),
         viewer,
@@ -541,4 +543,34 @@ fn a_view_of_the_recovery_kit_says_how_by_whom_and_from_where() {
         webhook_body(&event(EventKind::BackupFailed), "").get("way"),
         None
     );
+}
+
+#[test]
+fn a_confirmation_of_the_recovery_kit_says_where_by_whom_and_that_the_seed_is_gone() {
+    use domain::fleet::{KitAct, KitWay};
+    let localizer = localizer();
+    let confirmed = |way| {
+        let mut event = kit_view(way);
+        event.kind = EventKind::HubRecoveryKitConfirmed;
+        if let Some(view) = event.kit_view.as_mut() {
+            view.act = KitAct::Confirmed;
+        }
+        event
+    };
+    assert_eq!(
+        default_message(&localizer, &confirmed(KitWay::Page)),
+        "The hub's Recovery Kit was confirmed on its page by admin from 192.0.2.7 at Jan 15, 2027, 8:00\u{202f}AM UTC, and the hub deleted its copy of the recovery seed."
+    );
+    assert_eq!(
+        default_message(&localizer, &confirmed(KitWay::Command)),
+        "The hub's Recovery Kit was confirmed by ladderback recovery-kit --confirm as the user nick at Jan 15, 2027, 8:00\u{202f}AM UTC, and the hub deleted its copy of the recovery seed."
+    );
+    assert_eq!(
+        title(&localizer, EventKind::HubRecoveryKitConfirmed),
+        "Recovery Kit confirmed"
+    );
+    let body = webhook_body(&confirmed(KitWay::Command), "");
+    assert_eq!(body["event"], "hub.recovery_kit_confirmed");
+    assert_eq!(body["way"], "command");
+    assert_eq!(body["user"], "nick");
 }

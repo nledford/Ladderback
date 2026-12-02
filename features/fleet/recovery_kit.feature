@@ -8,6 +8,11 @@ Feature: The hub's Recovery Kit
   recovery-kit command, on the hub's own machine, shows it (§16,
   decisions 120, "The recovery key", and 121, "The Recovery Kit").
 
+  The person confirms the kit by typing back one group of the seed, which
+  the hub picks at random and names only by its number. The confirmation
+  takes the admin password again, works after the seven days too, and
+  then deletes the hub's copy of the seed.
+
   Scenario: The hub shows the recovery seed as a kit
     Given a hub with sign-in on that has just made its recovery seed
     When the person opens the recovery kit after confirming with their password
@@ -76,6 +81,60 @@ Feature: The hub's Recovery Kit
     When the person runs the recovery-kit command on a machine that isn't a hub
     Then the command says this machine isn't a hub
 
+  Scenario: The confirmation asks for one group of the seed by its number alone
+    Given a hub with sign-in on that has just made its recovery seed
+    When the person goes to the kit's confirmation
+    Then the hub asks for one of the 13 groups by its number and sends none of the seed
+
+  Scenario: The kit is confirmed with its group typed loosely, and the seed is then deleted
+    Given a hub with sign-in on that has just made its recovery seed
+    And the hub has a rule that sends "hub.recovery_kit_confirmed" to the webhook channel "ops"
+    When the person goes to the kit's confirmation
+    And the person confirms with their password and the group asked for, in small letters with Crockford's aliases and a hyphen
+    And the hub watches its machines
+    Then the hub deletes the seed file
+    And the hub raises hub.recovery_kit_confirmed once, naming the page and holding no seed
+    When the person opens the recovery kit after confirming with their password
+    Then the hub says it no longer holds the seed and can't show it
+
+  Scenario: A group that isn't the one asked for doesn't confirm the kit
+    Given a hub with sign-in on that has just made its recovery seed
+    When the person goes to the kit's confirmation
+    And the person confirms with their password and a group that isn't the one asked for
+    Then the hub refuses the group and the seed file stays
+    And the next confirmation from that address waits, as after a wrong password
+
+  Scenario: The kit's confirmation asks for the password again
+    Given a hub with sign-in on that has just made its recovery seed
+    When the person opens the recovery kit after confirming with their password
+    And the person goes to the kit's confirmation
+    And the person confirms with a wrong password and the group asked for
+    Then the hub refuses the confirmation as a step-up that failed
+    And the seed file stays
+
+  Scenario: The kit is confirmed in a browser after the seven days
+    Given a hub with sign-in on whose recovery seed has been unconfirmed for 8 days
+    When the person goes to the kit's confirmation
+    And the person confirms with their password and the group asked for
+    Then the hub deletes the seed file
+
+  Scenario: The kit isn't confirmed in a browser with sign-in off
+    Given a hub with sign-in off and an unconfirmed recovery seed
+    When the person goes to the kit's confirmation
+    Then the hub refuses the kit as available by the hub's own command only
+
+  Scenario: The hub's command confirms the kit with a group it picks
+    Given a hub with sign-in off whose recovery seed has been unconfirmed for 8 days
+    And the hub has a rule that sends "hub.recovery_kit_confirmed" to the webhook channel "ops"
+    When the person runs the hub's recovery-kit command to confirm and types a group that isn't the one asked for
+    Then the hub refuses the group and the seed file stays
+    When the person runs the hub's recovery-kit command to confirm and types the group asked for
+    And the hub watches its machines
+    Then the hub deletes the seed file
+    And the hub raises hub.recovery_kit_confirmed once, naming the command and holding no seed
+    When the person runs the hub's recovery-kit command
+    Then the hub says it no longer holds the seed and can't show it
+
   @e2e
   Scenario: The hub's recovery-kit command shows the Recovery Kit only where it was asked to, and the seed reaches nothing else
     Given a webhook listening on loopback that the rule "kit" sends "hub.recovery_kit_viewed" to
@@ -88,3 +147,19 @@ Feature: The hub's Recovery Kit
     And the command refuses to replace the file
     And the webhook is told "hub.recovery_kit_viewed" once, naming the way "command"
     And the hub's recovery seed is in none of the hub's log, the webhook's requests, the commands' output, arguments or environment
+
+  @e2e
+  Scenario: The hub's recovery-kit command confirms the Recovery Kit with a random group, and the seed reaches nothing else
+    Given a webhook listening on loopback that the rule "kit" sends "hub.recovery_kit_confirmed" to
+    And the hub's config sends its notifications by that rule
+    And the hub is serving on loopback
+    When the hub's terminal runs the recovery-kit command with --confirm and its input in a pipe
+    Then the command refuses, saying it reads the group only on a terminal, and the seed file stays
+    When the hub's terminal runs the recovery-kit command with --confirm and types a group that isn't the one asked for
+    Then the command refuses the group and the seed file stays
+    When the hub's terminal runs the recovery-kit command with --confirm and types the group asked for
+    Then the command says the kit is confirmed and the seed file is gone
+    And the webhook is told "hub.recovery_kit_confirmed" once, naming the way "command"
+    And the hub's recovery seed is in none of the hub's log, the webhook's requests, the commands' output, arguments or environment
+    When the hub's terminal runs the recovery-kit command with --out and a new file
+    Then the command says the kit was confirmed and the hub no longer holds the seed

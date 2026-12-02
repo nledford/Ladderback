@@ -5,12 +5,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use domain::fleet::{
     Accepts, Ack, AgentEnvelope, AgentRecord, Approval, ApprovalRefused, Binding, BindingKind,
     Challenge, Connect, EpochSeconds, FIRST_SEQUENCE, HANDSHAKES, Holder, Hostname, HostnameKey,
-    HubAddress, HubEnvelope, Ingest, KEY_BYTES, KeyFile, Leaving, ListedAgent, MESSAGE_LIFE,
-    MachineCheck, MachineVersion, MachineZone, Nonce, Pair, PairAnswer, PairRefusal, PairRequest,
-    Paired, PairingToken, PayloadDigest, Proof, ProofRefusal, ProofRequest, PublicKey, Refused,
-    RemovalRefused, SameSittings, SeedFile, SignedMessage, SigningSeed, TokenId, TokenRecord,
-    TokenTls, TokenUse, Tombstone, UNUSED_TOKEN_LIMIT, Welcome, WireName, ack_kind, grants_kind,
-    heartbeat_kind, hello_kind, list_agents, plans_kind, progress_kind, release_kind,
+    HubAddress, HubEnvelope, Ingest, KEY_BYTES, KeyFile, KitGroupAsks, Leaving, ListedAgent,
+    MESSAGE_LIFE, MachineCheck, MachineVersion, MachineZone, Nonce, Pair, PairAnswer, PairRefusal,
+    PairRequest, Paired, PairingToken, PayloadDigest, Proof, ProofRefusal, ProofRequest, PublicKey,
+    Refused, RemovalRefused, SameSittings, SeedFile, SignedMessage, SigningSeed, TokenId,
+    TokenRecord, TokenTls, TokenUse, Tombstone, UNUSED_TOKEN_LIMIT, Welcome, WireName, ack_kind,
+    grants_kind, heartbeat_kind, hello_kind, list_agents, plans_kind, progress_kind, release_kind,
     released_kind, report_kind, repos_kind, starts_new_epoch, token_life, welcome_kind,
     withheld_kind,
 };
@@ -45,7 +45,10 @@ pub use dialog::{
     UnusedTokens,
 };
 pub use fleet::Machine;
-pub use kit::{KitAsk, KitAskRefused, RecoveryKit, RecoveryKitCommand};
+pub use kit::{
+    KitAsk, KitAskRefused, KitConfirmRefused, KitConfirmation, KitGroupAsk, RecoveryKit,
+    RecoveryKitCommand,
+};
 pub use lease_proof::{proven_floors, signed_grants};
 pub use live::{progress_dto, time_of};
 pub use offline::{MACHINES_WATCHED_EVERY, WatchMachines};
@@ -97,6 +100,10 @@ pub struct HubPairing {
     /// Where the views of the Recovery Kit are kept: a hub that keeps none
     /// shows no kit.
     kit_views: Option<Arc<dyn KitViews>>,
+    /// The group of the seed the kit's confirmation asked each session
+    /// for: kept in memory, so a restart lets them go and the page asks
+    /// again.
+    kit_groups: Mutex<KitGroupAsks>,
 }
 
 /// The hub's answer to a proved agent's `Hello`.
@@ -270,6 +277,7 @@ impl HubPairing {
             presence: presence::Presence::default(),
             sittings: Mutex::default(),
             kit_views: None,
+            kit_groups: Mutex::default(),
         }
     }
 

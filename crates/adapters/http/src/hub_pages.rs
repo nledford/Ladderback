@@ -14,6 +14,10 @@
 //! session's only too, and refused beyond loopback while sign-in is off,
 //! but with no step-up (decisions 154 and 193). Listing the unused tokens,
 //! as listing the agents, changes nothing and needs a session alone.
+//!
+//! The Recovery Kit and its confirmation are a session's only too, under
+//! the kit's rules: sign-in on, and a connection that may carry the seed.
+//! Opening the kit and confirming it each take a step-up of their own.
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -22,7 +26,8 @@ use api::ErrorCode;
 use app::hub_commands::CommandAnswer;
 use app::pairing::{
     ApprovalAsk, CommandAsk, CommandAskRefused, HubPairing, HubPairingError, KitAsk, KitAskRefused,
-    Machine, MadeToken, RecoveryAsk, RemovalAsk, TokenAsk, TokenAskRefused, progress_dto, time_of,
+    KitConfirmRefused, KitConfirmation, KitGroupAsk, Machine, MadeToken, RecoveryAsk, RemovalAsk,
+    TokenAsk, TokenAskRefused, progress_dto, time_of,
 };
 use app::ports::KitViewsError;
 use axum::Router;
@@ -35,7 +40,7 @@ use domain::execution::skipped::SkipReason;
 use domain::fleet::{
     AgentRecord, AgentStatus, ApprovalRefused, Fingerprint, HubAddress, HubCommand, HubRoute,
     HubScheme, Leaving, ListedAgent, PlansReport, PublicKey, RemovalRefused, ReportedOutcome,
-    RouteRefused, TokenId, TokenTls,
+    RouteRefused, SEED_GROUPS, TokenId, TokenTls, TypedGroup,
 };
 use domain::planning::ScheduledMaintenance;
 use domain::{AgentId, OperationId, PlanId, SignedDuration, Timestamp, Uuid};
@@ -492,12 +497,8 @@ async fn recovery(State(state): State<AppState>) -> Response {
 }
 
 /// The Recovery Kit for an [`api::OpenRecoveryKitDto`], answered with a
-/// [`api::RecoveryKitDto`] (decisions 120 and 121, "The Recovery Kit"). A
-/// connection over the built-in TLS carries it only when it negotiated the
-/// hybrid key exchange. Without it, a request from beyond loopback, as
-/// through a proxy on this machine, carries it only from a page served
-/// over HTTPS, so the seed never crosses plain HTTP; on loopback it stays
-/// on this machine.
+/// [`api::RecoveryKitDto`] (decisions 120 and 121, "The Recovery Kit"),
+/// only over a connection [`kit_protected`] allows.
 async fn recovery_kit(State(state): State<AppState>, request: Request) -> Response {
     let Some(pairing) = pairing_of(&state) else {
         return not_a_hub();
@@ -507,10 +508,7 @@ async fn recovery_kit(State(state): State<AppState>, request: Request) -> Respon
         Err(refused) => return *refused,
     };
     let beyond = beyond_loopback(request.headers(), peer);
-    let protected = match request.extensions().get::<crate::BuiltInTls>() {
-        Some(tls) => tls.exporter.is_some(),
-        None => !beyond || crate::sign_in::over_https(request.headers()),
-    };
+    let protected = kit_protected(&request, beyond);
     // Bounded by the API's body limit, as a token's ask is.
     let Ok(body) = axum::body::to_bytes(request.into_body(), usize::MAX).await else {
         return crate::refused(StatusCode::BAD_REQUEST, ErrorCode::InvalidBody);
@@ -536,28 +534,64 @@ async fn recovery_kit(State(state): State<AppState>, request: Request) -> Respon
             recovery_number: kit.recovery_number,
         })
         .into_response(),
-        Err(KitAskRefused::CommandOnly) => {
-            crate::refused(StatusCode::FORBIDDEN, ErrorCode::KitCommandOnly)
-        }
-        Err(KitAskRefused::NoSeed) => {
-            crate::refused(StatusCode::GONE, ErrorCode::RecoveryKitConfirmed)
-        }
-        Err(KitAskRefused::Asked(TokenAskRefused::Hub(error))) => kit_refusal(&error),
-        Err(KitAskRefused::Asked(refused)) => ask_refusal(refused),
+        Err(refused) => kit_ask_refusal(refused),
     }
 }
 
-/// What kept the hub from showing the kit. A damaged file of views is the
-/// person's to move aside, so the page says so; the rest is told in the
-/// daemon's log.
+/// Whether `request`, from beyond loopback or not as `beyond` says, came
+/// over a connection the kit may cross: one over the built-in TLS only
+/// when it negotiated the hybrid key exchange. Without it, a request from
+/// beyond loopback, as through a proxy on this machine, only from a page
+/// served over HTTPS, so the seed never crosses plain HTTP; on loopback it
+/// stays on this machine.
+fn kit_protected(request: &Request, beyond: bool) -> bool {
+    match request.extensions().get::<crate::BuiltInTls>() {
+        Some(tls) => tls.exporter.is_some(),
+        None => !beyond || crate::sign_in::over_https(request.headers()),
+    }
+}
+
+/// The answer to a refused kit, or a refused ask of its confirmation.
+fn kit_ask_refusal(refused: KitAskRefused) -> Response {
+    match refused {
+        KitAskRefused::CommandOnly => {
+            crate::refused(StatusCode::FORBIDDEN, ErrorCode::KitCommandOnly)
+        }
+        KitAskRefused::NoSeed => crate::refused(StatusCode::GONE, ErrorCode::RecoveryKitConfirmed),
+        KitAskRefused::Asked(TokenAskRefused::Hub(error)) => kit_refusal(&error),
+        KitAskRefused::Asked(refused) => ask_refusal(refused),
+    }
+}
+
+/// The group of the seed the kit's confirmation asks for, answered with a
+/// [`api::KitGroupDto`] that holds its number alone (decision 120, "The
+/// recovery key"). The hub picks it and keeps it for the session, so the
+/// confirmation never names which group it checks. It is refused under
+/// the kit's rules, but not after the 7 days, since it shows no seed.
+async fn kit_group(State(state): State<AppState>, request: Request) -> Response {
+    todo!()
+}
+
+/// The kit confirmed by the [`api::ConfirmRecoveryKitDto`]: the group its
+/// session was asked for, typed back, with the admin password entered
+/// again, whatever step-up opened the kit. Answered `204 No Content` once
+/// the hub deleted its copy of the seed; a wrong group deletes nothing and
+/// counts against the address's sign-in waits.
+async fn confirm_kit(State(state): State<AppState>, request: Request) -> Response {
+    todo!()
+}
+
+/// What kept the hub from showing or confirming the kit. A damaged file
+/// of views is the person's to move aside, so the page says so; the rest
+/// is told in the daemon's log.
 fn kit_refusal(error: &HubPairingError) -> Response {
     if let HubPairingError::KitViews(KitViewsError::Damaged) = error {
         log::error!(
-            "the hub didn't show the Recovery Kit: the file hub-recovery-kit-views in its data folder holds no views; move it aside"
+            "the hub didn't show or confirm the Recovery Kit: the file hub-recovery-kit-views in its data folder holds no views; move it aside"
         );
         return crate::unavailable(ErrorCode::RecoveryKitViewsDamaged, Vec::new(), None);
     }
-    log::error!("the hub couldn't show the Recovery Kit: {error:?}");
+    log::error!("the hub couldn't show or confirm the Recovery Kit: {error:?}");
     crate::unavailable(ErrorCode::HubUnavailable, Vec::new(), None)
 }
 

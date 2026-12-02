@@ -138,6 +138,8 @@ enum Command {
     RecoveryKit {
         #[arg(long, value_name = "PATH")]
         out: Option<std::path::PathBuf>,
+        #[arg(long)]
+        confirm: bool,
     },
     InstallService,
     RemoveService,
@@ -283,6 +285,7 @@ fn description(path: &str, argument: Option<&str>) -> Option<MessageId> {
         ("unpair", Some("yes")) => msg::CLI_HELP_UNPAIR_YES,
         ("recovery-kit", None) => msg::CLI_HELP_RECOVERY_KIT,
         ("recovery-kit", Some("out")) => msg::CLI_HELP_RECOVERY_KIT_OUT,
+        ("recovery-kit", Some("confirm")) => msg::CLI_HELP_RECOVERY_KIT_CONFIRM,
         ("install-service", None) => msg::CLI_HELP_INSTALL_SERVICE,
         ("remove-service", None) => msg::CLI_HELP_REMOVE_SERVICE,
         ("check-keyring", None) => msg::CLI_HELP_CHECK_KEYRING,
@@ -361,7 +364,7 @@ fn main() -> ExitCode {
         ),
         Command::HubStatus { hostname } => hub::hub_status(hostname),
         Command::Unpair { yes } => hub::unpair(yes),
-        Command::RecoveryKit { out } => hub::recovery_kit(out, plain),
+        Command::RecoveryKit { out, confirm } => hub::recovery_kit(out, confirm, plain),
         Command::ImportProfile {
             file,
             repo_name,
@@ -1517,6 +1520,26 @@ mod tests {
                 "{args:?}"
             );
         }
+    }
+
+    /// `recovery-kit --confirm` writes no kit, so it takes no file to write
+    /// it to.
+    #[test]
+    fn the_recovery_kit_is_confirmed_without_a_file() {
+        assert!(matches!(
+            parsed(&["recovery-kit", "--confirm"]),
+            Ok(Cli {
+                command: Command::RecoveryKit {
+                    confirm: true,
+                    out: None
+                },
+                ..
+            })
+        ));
+        assert_eq!(
+            parsed(&["recovery-kit", "--confirm", "--out", "kit.txt"]).err(),
+            Some(clap::error::ErrorKind::ArgumentConflict)
+        );
     }
 
     /// `pairing-token --forget-computer` takes a machine's hostname and no

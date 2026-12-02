@@ -29,7 +29,7 @@ fn start() -> Timestamp {
 }
 
 /// Views that pass the hub's clock `by` as each is recorded, as a slow
-/// disk would.
+/// disk would, and let other tasks run before each record and hold.
 struct SlowViews {
     kept: crate::fakes::InMemoryKitViews,
     clock: Arc<crate::fakes::FakeClock>,
@@ -40,6 +40,7 @@ struct SlowViews {
 impl KitViews for SlowViews {
     async fn record(&self, view: KitView) -> Result<(), KitViewsError> {
         self.clock.advance(self.by);
+        tokio::task::yield_now().await;
         self.kept.record(view).await
     }
 
@@ -53,6 +54,11 @@ impl KitViews for SlowViews {
 
     async fn last(&self) -> Result<Option<KitView>, KitViewsError> {
         self.kept.last().await
+    }
+
+    async fn held(&self) -> Result<Box<dyn crate::ports::HeldKitViews + '_>, KitViewsError> {
+        tokio::task::yield_now().await;
+        self.kept.held().await
     }
 }
 
@@ -121,6 +127,7 @@ async fn a_view_that_cant_be_recorded_shows_nothing() {
         Arc::new(crate::fakes::FakeSigning),
         clock,
         views.clone(),
+        Arc::new(crate::fakes::SeededRandom::new(1)),
     );
     let user = OsUserName::parse("nick").unwrap();
     assert_eq!(
@@ -166,6 +173,7 @@ async fn the_seven_days_are_read_again_just_before_the_kit_is_shown() {
         Arc::new(crate::fakes::FakeSigning),
         clock.clone(),
         Arc::new(clock_views(clock.clone())),
+        Arc::new(crate::fakes::SeededRandom::new(1)),
     );
     clock.advance(domain::fleet::KIT_IN_BROWSER_FOR);
     assert!(
@@ -173,5 +181,775 @@ async fn the_seven_days_are_read_again_just_before_the_kit_is_shown() {
             .show(OsUserName::parse("nick").unwrap())
             .await
             .is_ok()
+    );
+}
+
+/// Draws given in turn: the last again once they run out.
+struct Draws(std::sync::Mutex<Vec<u64>>);
+
+impl Draws {
+    fn of(draws: &[u64]) -> Arc<Self> {
+        let mut draws = draws.to_vec();
+        draws.reverse();
+        Arc::new(Self(std::sync::Mutex::new(draws)))
+    }
+}
+
+impl Random for Draws {
+    fn draw(&self) -> domain::execution::next_run::RandomDraw {
+        let mut draws = self.0.lock().unwrap();
+        let draw = if draws.len() > 1 {
+            draws.pop().unwrap()
+        } else {
+            draws[0]
+        };
+        domain::execution::next_run::RandomDraw::new(draw)
+    }
+
+    fn token(&self) -> Result<[u8; domain::access::TOKEN_BYTES], crate::ports::RandomUnavailable> {
+        Ok([7; domain::access::TOKEN_BYTES])
+    }
+}
+
+/// The draw that picks group `number`.
+fn draw_of(number: u64) -> u64 {
+    (u64::MAX / 13) * (number - 1) + 13
+}
+
+/// A hub with sign-in on, keeping its views, whose groups come from
+/// `draws`; and its identity, views and clock.
+async fn confirming_hub(
+    draws: Arc<Draws>,
+) -> (
+    HubPairing,
+    Arc<crate::fakes::InMemoryIdentity>,
+    Arc<crate::fakes::InMemoryKitViews>,
+    Arc<crate::fakes::FakeClock>,
+) {
+    confirming_hub_over(
+        draws,
+        Arc::new(crate::fakes::InMemoryAdminPassword::with(PASSWORD)),
+    )
+    .await
+}
+
+/// [`confirming_hub`] whose admin password is checked by `password`.
+async fn confirming_hub_over(
+    draws: Arc<Draws>,
+    password: Arc<dyn crate::ports::AdminPassword>,
+) -> (
+    HubPairing,
+    Arc<crate::fakes::InMemoryIdentity>,
+    Arc<crate::fakes::InMemoryKitViews>,
+    Arc<crate::fakes::FakeClock>,
+) {
+    let clock = Arc::new(crate::fakes::FakeClock::new(start()));
+    let identity = Arc::new(crate::fakes::InMemoryIdentity::default());
+    identity.keeps_at(start());
+    let access = crate::access::Access::new(
+        password,
+        Arc::new(crate::fakes::SeededRandom::new(3)),
+        clock.clone(),
+        Arc::new(crate::fakes::InMemoryApiTokenStore::new()),
+        Arc::new(crate::fakes::InMemorySessionStore::new()),
+    );
+    let views = Arc::new(crate::fakes::InMemoryKitViews::default());
+    let pairing = HubPairing::new(
+        Arc::new(crate::fakes::InMemoryAgentRegistry::new()),
+        identity.clone(),
+        Arc::new(crate::fakes::FakeSigning),
+        draws,
+        clock.clone(),
+        "0.5.0-hub".to_owned(),
+    )
+    .with_access(Arc::new(access))
+    .with_kit_views(views.clone());
+    pairing.keys().await.unwrap();
+    (pairing, identity, views, clock)
+}
+
+fn session(byte: u8) -> Token {
+    Token::from_bytes([byte; domain::access::TOKEN_BYTES])
+}
+
+fn group_ask(byte: u8) -> KitGroupAsk {
+    KitGroupAsk {
+        hybrid: true,
+        session: Some(session(byte)),
+    }
+}
+
+const PEER: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 9));
+
+fn confirmation(byte: u8, password: &str, group: &str) -> KitConfirmation {
+    KitConfirmation {
+        peer: PEER,
+        hybrid: true,
+        session: Some(session(byte)),
+        confirmation: StepUpConfirmation::parse(password.to_owned()).ok(),
+        group: TypedGroup::parse(group.to_owned()),
+    }
+}
+
+/// Group `number` of the seed `identity` holds, as the kit shows it.
+async fn group_of(identity: &crate::fakes::InMemoryIdentity, number: u8) -> String {
+    let seed = identity
+        .seed(SeedFile::RecoverySeed)
+        .await
+        .unwrap()
+        .unwrap();
+    SeedText::of(&seed)
+        .group(SeedGroup::new(number).unwrap())
+        .to_owned()
+}
+
+/// A group other than group `number`, of four Crockford characters.
+async fn not_group_of(identity: &crate::fakes::InMemoryIdentity, number: u8) -> String {
+    let right = group_of(identity, number).await;
+    if right == "ZZZZ" {
+        "0000".to_owned()
+    } else {
+        "ZZZZ".to_owned()
+    }
+}
+
+#[test]
+fn an_ask_or_a_confirmation_never_shows_its_session_password_or_group_in_debug() {
+    let ask = format!("{:?}", group_ask(1));
+    assert!(
+        ask.contains("KitGroupAsk") && ask.contains("hybrid"),
+        "{ask}"
+    );
+    assert!(!ask.contains("Token("), "{ask}");
+    let canary = "canary-admin-pass";
+    let shown = format!("{:?}", confirmation(1, canary, "QX7Z"));
+    assert!(
+        shown.contains("KitConfirmation") && shown.contains("192.0.2.9"),
+        "{shown}"
+    );
+    assert!(
+        !shown.contains(canary) && !shown.contains("QX7Z"),
+        "{shown}"
+    );
+}
+
+/// The group asked for is the hub's draw over all 13, kept per session, and
+/// a new ask of the same session asks for a new one.
+#[tokio::test]
+async fn the_group_asked_for_is_drawn_and_kept_per_session() {
+    let (pairing, ..) = confirming_hub(Draws::of(&[draw_of(7), draw_of(13), draw_of(1)])).await;
+    assert_eq!(
+        pairing
+            .kit_group_asked(group_ask(1))
+            .await
+            .map(SeedGroup::number),
+        Ok(7)
+    );
+    assert_eq!(
+        pairing
+            .kit_group_asked(group_ask(2))
+            .await
+            .map(SeedGroup::number),
+        Ok(13)
+    );
+    assert_eq!(
+        pairing
+            .kit_group_asked(group_ask(1))
+            .await
+            .map(SeedGroup::number),
+        Ok(1)
+    );
+    let now = pairing.clock.now();
+    let mut groups = pairing.kit_groups();
+    assert_eq!(
+        groups.of(&session(1).digest(), now).map(SeedGroup::number),
+        Some(1)
+    );
+    assert_eq!(
+        groups.of(&session(2).digest(), now).map(SeedGroup::number),
+        Some(13)
+    );
+}
+
+/// The group is asked only where the kit's page may be used, and only
+/// while the hub holds the seed; the 7 days don't count, since the ask
+/// shows no seed.
+#[tokio::test]
+async fn a_group_is_asked_with_sign_in_on_a_protected_connection_while_the_seed_stands() {
+    let (pairing, identity, _, clock) = confirming_hub(Draws::of(&[draw_of(4)])).await;
+    let no_session = KitGroupAsk {
+        hybrid: true,
+        session: None,
+    };
+    let classical = KitGroupAsk {
+        hybrid: false,
+        session: Some(session(1)),
+    };
+    for ask in [no_session, classical] {
+        assert_eq!(
+            pairing.kit_group_asked(ask).await,
+            Err(KitAskRefused::CommandOnly)
+        );
+    }
+    clock.advance(domain::fleet::KIT_IN_BROWSER_FOR);
+    assert_eq!(
+        pairing
+            .kit_group_asked(group_ask(1))
+            .await
+            .map(SeedGroup::number),
+        Ok(4)
+    );
+    identity.forget_recovery_seed().await.unwrap();
+    assert_eq!(
+        pairing.kit_group_asked(group_ask(1)).await,
+        Err(KitAskRefused::NoSeed)
+    );
+    let off = HubPairing::new(
+        Arc::new(crate::fakes::InMemoryAgentRegistry::new()),
+        Arc::new(crate::fakes::InMemoryIdentity::default()),
+        Arc::new(crate::fakes::FakeSigning),
+        Draws::of(&[draw_of(4)]),
+        clock.clone(),
+        "0.5.0-hub".to_owned(),
+    );
+    off.keys().await.unwrap();
+    assert_eq!(
+        off.kit_group_asked(group_ask(1)).await,
+        Err(KitAskRefused::CommandOnly)
+    );
+}
+
+/// The right group, with the password, after the 7 days too, records the
+/// confirmation and then deletes the seed; the kit and a new ask then
+/// have no seed.
+#[tokio::test]
+async fn the_right_group_with_the_password_deletes_the_seed() {
+    let (pairing, identity, views, clock) = confirming_hub(Draws::of(&[draw_of(7)])).await;
+    clock.advance(domain::SignedDuration::from_hours(8 * 24));
+    pairing.kit_group_asked(group_ask(1)).await.unwrap();
+    let right = group_of(&identity, 7).await.to_lowercase();
+    assert_eq!(
+        pairing
+            .recovery_kit_confirmed(confirmation(1, PASSWORD, &right))
+            .await,
+        Ok(())
+    );
+    assert!(
+        matches!(identity.seed(SeedFile::RecoverySeed).await, Ok(None)),
+        "the seed file is gone"
+    );
+    assert_eq!(
+        views.untold().await,
+        Ok(vec![KitView {
+            act: KitAct::Confirmed,
+            way: KitWay::Page,
+            at: clock.now(),
+            viewer: KitViewer::Admin,
+            peer: Some(PEER),
+        }])
+    );
+    assert_eq!(views.last().await, Ok(None), "a confirmation is no view");
+    assert_eq!(
+        pairing.kit_group_asked(group_ask(1)).await,
+        Err(KitAskRefused::NoSeed)
+    );
+    assert_eq!(
+        pairing
+            .recovery_kit_confirmed(confirmation(1, PASSWORD, &right))
+            .await,
+        Err(KitConfirmRefused::Kit(KitAskRefused::NoSeed))
+    );
+}
+
+/// The group is the one the hub asked this session for: another group of
+/// the seed, the right group for another session, or one with no ask, or
+/// one whose ask lapsed, confirms nothing.
+#[tokio::test]
+async fn only_the_group_this_session_was_asked_for_confirms_the_kit() {
+    let (pairing, identity, views, clock) =
+        confirming_hub(Draws::of(&[draw_of(7), draw_of(2)])).await;
+    pairing.kit_group_asked(group_ask(1)).await.unwrap();
+    pairing.kit_group_asked(group_ask(2)).await.unwrap();
+    let seventh = group_of(&identity, 7).await;
+    let second = group_of(&identity, 2).await;
+    assert_eq!(
+        pairing
+            .recovery_kit_confirmed(confirmation(3, PASSWORD, &seventh))
+            .await,
+        Err(KitConfirmRefused::NotAsked)
+    );
+    if seventh != second {
+        assert_eq!(
+            pairing
+                .recovery_kit_confirmed(confirmation(2, PASSWORD, &seventh))
+                .await,
+            Err(KitConfirmRefused::WrongGroup)
+        );
+    }
+    clock.advance(domain::fleet::KIT_GROUP_ASKED_FOR);
+    assert_eq!(
+        pairing
+            .recovery_kit_confirmed(confirmation(1, PASSWORD, &seventh))
+            .await,
+        Err(KitConfirmRefused::NotAsked)
+    );
+    assert!(
+        identity
+            .seed(SeedFile::RecoverySeed)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(views.untold().await, Ok(vec![]));
+}
+
+/// A wrong group deletes nothing and counts against the address's sign-in
+/// waits as a wrong password does, never starting them over; a wrong
+/// password confirms nothing, whatever the group.
+#[tokio::test]
+async fn a_wrong_group_deletes_nothing_and_shares_the_sign_in_waits() {
+    let (pairing, identity, views, clock) = confirming_hub(Draws::of(&[draw_of(7)])).await;
+    pairing.kit_group_asked(group_ask(1)).await.unwrap();
+    let right = group_of(&identity, 7).await;
+    let wrong = not_group_of(&identity, 7).await;
+    let step_up = |refused| Err(KitConfirmRefused::Kit(KitAskRefused::Asked(refused)));
+    assert_eq!(
+        pairing
+            .recovery_kit_confirmed(confirmation(1, "not-it", &right))
+            .await,
+        step_up(TokenAskRefused::StepUpFailed)
+    );
+    clock.advance(domain::SignedDuration::from_secs(1));
+    assert_eq!(
+        pairing
+            .recovery_kit_confirmed(confirmation(1, PASSWORD, &wrong))
+            .await,
+        Err(KitConfirmRefused::WrongGroup)
+    );
+    clock.advance(domain::SignedDuration::from_secs(1));
+    assert_eq!(
+        pairing
+            .recovery_kit_confirmed(confirmation(1, PASSWORD, &right))
+            .await,
+        step_up(TokenAskRefused::StepUpWait { seconds: 1 }),
+        "the wrong group made the second failure in a row, a 2-second wait"
+    );
+    let too_long = KitConfirmation {
+        group: None,
+        ..confirmation(1, PASSWORD, "")
+    };
+    clock.advance(domain::SignedDuration::from_secs(1));
+    assert_eq!(
+        pairing.recovery_kit_confirmed(too_long).await,
+        Err(KitConfirmRefused::WrongGroup)
+    );
+    let nothing_typed = KitConfirmation {
+        confirmation: None,
+        ..confirmation(1, PASSWORD, &right)
+    };
+    clock.advance(domain::SignedDuration::from_secs(4));
+    assert_eq!(
+        pairing.recovery_kit_confirmed(nothing_typed).await,
+        step_up(TokenAskRefused::StepUpFailed)
+    );
+    assert!(
+        identity
+            .seed(SeedFile::RecoverySeed)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(views.untold().await, Ok(vec![]));
+    assert_eq!(
+        pairing
+            .recovery_kit_confirmed(confirmation(1, PASSWORD, &right))
+            .await,
+        Ok(())
+    );
+}
+
+/// The page's rules refuse the confirmation before the step-up, so a
+/// wrong password counts nothing against the waits; the 7 days don't.
+#[tokio::test]
+async fn the_confirmation_is_the_commands_alone_without_sign_in_or_the_hybrid() {
+    let (pairing, identity, _, _) = confirming_hub(Draws::of(&[draw_of(7)])).await;
+    pairing.kit_group_asked(group_ask(1)).await.unwrap();
+    let right = group_of(&identity, 7).await;
+    for _ in 0..3 {
+        let classical = KitConfirmation {
+            hybrid: false,
+            ..confirmation(1, "not-it", &right)
+        };
+        assert_eq!(
+            pairing.recovery_kit_confirmed(classical).await,
+            Err(KitConfirmRefused::Kit(KitAskRefused::CommandOnly))
+        );
+        let no_session = KitConfirmation {
+            session: None,
+            ..confirmation(1, "not-it", &right)
+        };
+        assert_eq!(
+            pairing.recovery_kit_confirmed(no_session).await,
+            Err(KitConfirmRefused::Kit(KitAskRefused::CommandOnly))
+        );
+    }
+    assert_eq!(
+        pairing
+            .recovery_kit_confirmed(confirmation(1, PASSWORD, &right))
+            .await,
+        Ok(()),
+        "no wait was counted"
+    );
+}
+
+/// A confirmation that can't be recorded deletes nothing, on the page and
+/// by the command.
+#[tokio::test]
+async fn a_confirmation_that_cant_be_recorded_deletes_nothing() {
+    let (pairing, identity, views, clock) = confirming_hub(Draws::of(&[draw_of(7)])).await;
+    pairing.kit_group_asked(group_ask(1)).await.unwrap();
+    let right = group_of(&identity, 7).await;
+    views.refuse_writes(Some(KitViewsError::Damaged));
+    assert_eq!(
+        pairing
+            .recovery_kit_confirmed(confirmation(1, PASSWORD, &right))
+            .await,
+        Err(KitConfirmRefused::Kit(refused_by_views(
+            KitViewsError::Damaged
+        )))
+    );
+    let command = RecoveryKitCommand::new(
+        identity.clone(),
+        Arc::new(crate::fakes::FakeSigning),
+        clock,
+        views.clone(),
+        Draws::of(&[draw_of(7)]),
+    );
+    let group = command.group_to_ask().await.unwrap();
+    assert_eq!(
+        command
+            .confirm(
+                OsUserName::parse("nick").unwrap(),
+                group,
+                &TypedGroup::parse(right).unwrap()
+            )
+            .await,
+        Err(KitConfirmRefused::Kit(refused_by_views(
+            KitViewsError::Damaged
+        )))
+    );
+    assert!(
+        identity
+            .seed(SeedFile::RecoverySeed)
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
+/// `--confirm` asks for the group the hub draws, deletes the seed on the
+/// right one, recorded as the user's, and changes nothing on a wrong one;
+/// it says when the machine isn't a hub, and when the kit was confirmed.
+#[tokio::test]
+async fn the_command_confirms_the_kit_with_the_group_it_drew() {
+    let (pairing, identity, views, clock) = confirming_hub(Draws::of(&[draw_of(1)])).await;
+    let command = RecoveryKitCommand::new(
+        identity.clone(),
+        Arc::new(crate::fakes::FakeSigning),
+        clock.clone(),
+        views.clone(),
+        Draws::of(&[draw_of(13), draw_of(5)]),
+    );
+    let nick = || OsUserName::parse("nick").unwrap();
+    let thirteenth = command.group_to_ask().await.unwrap();
+    assert_eq!(thirteenth.number(), 13);
+    let wrong = not_group_of(&identity, 13).await;
+    assert_eq!(
+        command
+            .confirm(nick(), thirteenth, &TypedGroup::parse(wrong).unwrap())
+            .await,
+        Err(KitConfirmRefused::WrongGroup)
+    );
+    assert_eq!(views.untold().await, Ok(vec![]));
+    let fifth = command.group_to_ask().await.unwrap();
+    assert_eq!(fifth.number(), 5);
+    let right = format!(" {} ", group_of(&identity, 5).await.to_lowercase());
+    assert_eq!(
+        command
+            .confirm(nick(), fifth, &TypedGroup::parse(right.clone()).unwrap())
+            .await,
+        Ok(())
+    );
+    assert!(
+        matches!(identity.seed(SeedFile::RecoverySeed).await, Ok(None)),
+        "the seed file is gone"
+    );
+    assert_eq!(
+        views.untold().await,
+        Ok(vec![KitView {
+            act: KitAct::Confirmed,
+            way: KitWay::Command,
+            at: clock.now(),
+            viewer: KitViewer::OsUser(nick()),
+            peer: None,
+        }])
+    );
+    assert_eq!(command.group_to_ask().await, Err(KitAskRefused::NoSeed));
+    assert_eq!(
+        command
+            .confirm(nick(), fifth, &TypedGroup::parse(right).unwrap())
+            .await,
+        Err(KitConfirmRefused::Kit(KitAskRefused::NoSeed))
+    );
+    assert_eq!(
+        pairing.recovery_kit_asked(ask()).await.err(),
+        Some(KitAskRefused::NoSeed)
+    );
+    let not_a_hub = RecoveryKitCommand::new(
+        Arc::new(crate::fakes::InMemoryIdentity::default()),
+        Arc::new(crate::fakes::FakeSigning),
+        clock,
+        views,
+        Draws::of(&[draw_of(5)]),
+    );
+    assert_eq!(
+        not_a_hub.group_to_ask().await,
+        Err(KitAskRefused::from(HubPairingError::KeyMissing {
+            file: KeyFile::HubKey,
+        }))
+    );
+}
+
+/// The confirmation a page made with `peer` at `at`.
+fn page_confirmation(at: Timestamp) -> KitView {
+    KitView {
+        act: KitAct::Confirmed,
+        way: KitWay::Page,
+        at,
+        viewer: KitViewer::Admin,
+        peer: Some(PEER),
+    }
+}
+
+/// A right password at sign-in starts the address's waits over but not
+/// the page's count of wrong groups: after 5, the page refuses the right
+/// group, and asks for none, until the hub restarts, while the command
+/// still confirms the kit.
+#[tokio::test]
+async fn five_wrong_groups_leave_the_confirmation_to_the_command() {
+    let (pairing, identity, views, clock) = confirming_hub(Draws::of(&[draw_of(7)])).await;
+    let right = group_of(&identity, 7).await;
+    let wrong = not_group_of(&identity, 7).await;
+    let access = pairing.access.clone().unwrap();
+    let password = StepUpConfirmation::parse(PASSWORD.to_owned()).unwrap();
+    for attempt in 1..=domain::fleet::MAX_WRONG_KIT_GROUPS {
+        pairing.kit_group_asked(group_ask(1)).await.unwrap();
+        assert_eq!(
+            pairing
+                .recovery_kit_confirmed(confirmation(1, PASSWORD, &wrong))
+                .await,
+            Err(KitConfirmRefused::WrongGroup),
+            "{attempt}"
+        );
+        clock.advance(domain::SignedDuration::from_secs(1));
+        access
+            .sign_in(PEER, password.as_password(), false, true)
+            .await
+            .unwrap();
+    }
+    let command_only = Err(KitConfirmRefused::Kit(KitAskRefused::CommandOnly));
+    assert_eq!(
+        pairing
+            .recovery_kit_confirmed(confirmation(1, PASSWORD, &right))
+            .await,
+        command_only
+    );
+    assert_eq!(
+        pairing.kit_group_asked(group_ask(2)).await,
+        Err(KitAskRefused::CommandOnly)
+    );
+    assert!(
+        identity
+            .seed(SeedFile::RecoverySeed)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    let command = RecoveryKitCommand::new(
+        identity.clone(),
+        Arc::new(crate::fakes::FakeSigning),
+        clock,
+        views,
+        Draws::of(&[draw_of(7)]),
+    );
+    let group = command.group_to_ask().await.unwrap();
+    assert_eq!(
+        command
+            .confirm(
+                OsUserName::parse("nick").unwrap(),
+                group,
+                &TypedGroup::parse(right).unwrap()
+            )
+            .await,
+        Ok(())
+    );
+}
+
+/// A confirmation recorded whose seed can't be deleted is refused, and
+/// isn't due to be told while the seed file stands; confirmed again once
+/// the seed can be deleted, it is recorded once and then due.
+#[tokio::test]
+async fn a_confirmation_whose_seed_cant_be_deleted_is_refused_and_told_once_it_is() {
+    let (pairing, identity, views, _) = confirming_hub(Draws::of(&[draw_of(7)])).await;
+    let right = group_of(&identity, 7).await;
+    let refused = crate::ports::IdentityError::Unavailable {
+        file: KeyFile::RecoverySeed,
+        detail: "Operation not permitted".to_owned(),
+    };
+    identity.refuse_forget(Some(refused.clone()));
+    pairing.kit_group_asked(group_ask(1)).await.unwrap();
+    let first_at = pairing.clock.now();
+    assert_eq!(
+        pairing
+            .recovery_kit_confirmed(confirmation(1, PASSWORD, &right))
+            .await,
+        Err(KitConfirmRefused::from(HubPairingError::Identity(refused)))
+    );
+    assert!(
+        identity
+            .seed(SeedFile::RecoverySeed)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(views.untold().await, Ok(vec![page_confirmation(first_at)]));
+    assert_eq!(pairing.kit_views_due().await, Ok(vec![]));
+    identity.refuse_forget(None);
+    pairing.kit_group_asked(group_ask(1)).await.unwrap();
+    assert_eq!(
+        pairing
+            .recovery_kit_confirmed(confirmation(1, PASSWORD, &right))
+            .await,
+        Ok(())
+    );
+    assert!(matches!(
+        identity.seed(SeedFile::RecoverySeed).await,
+        Ok(None)
+    ));
+    assert_eq!(
+        pairing.kit_views_due().await,
+        Ok(vec![page_confirmation(first_at)]),
+        "recorded once, and due now that the seed is gone"
+    );
+}
+
+/// An admin password whose check waits, once `entered` is notified, until
+/// `go` is.
+struct GatedPassword {
+    kept: crate::fakes::InMemoryAdminPassword,
+    entered: tokio::sync::Notify,
+    go: tokio::sync::Notify,
+}
+
+#[async_trait::async_trait]
+impl crate::ports::AdminPassword for GatedPassword {
+    async fn verify(
+        &self,
+        attempt: &domain::access::Password,
+    ) -> Result<bool, crate::ports::AdminPasswordError> {
+        self.entered.notify_one();
+        self.go.notified().await;
+        self.kept.verify(attempt).await
+    }
+
+    async fn set(
+        &self,
+        password: &domain::access::Password,
+    ) -> Result<(), crate::ports::AdminPasswordError> {
+        self.kept.set(password).await
+    }
+
+    fn fingerprint(
+        &self,
+    ) -> Result<domain::access::PasswordFingerprint, crate::ports::AdminPasswordError> {
+        self.kept.fingerprint()
+    }
+}
+
+/// A group typed back answers the ask it was typed for: a new ask of the
+/// session while the password is checked leaves the answer to the old one
+/// confirming nothing, and the page asks again.
+#[tokio::test]
+async fn an_answer_to_an_ask_made_again_while_it_was_checked_confirms_nothing() {
+    let password = Arc::new(GatedPassword {
+        kept: crate::fakes::InMemoryAdminPassword::with(PASSWORD),
+        entered: tokio::sync::Notify::new(),
+        go: tokio::sync::Notify::new(),
+    });
+    let (pairing, identity, views, _) =
+        confirming_hub_over(Draws::of(&[draw_of(7), draw_of(2)]), password.clone()).await;
+    pairing.kit_group_asked(group_ask(1)).await.unwrap();
+    let seventh = group_of(&identity, 7).await;
+    let asked_again = async {
+        // Bounded, so a confirmation that never checks the password fails
+        // the test rather than hanging it.
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            password.entered.notified(),
+        )
+        .await;
+        let again = pairing.kit_group_asked(group_ask(1)).await;
+        password.go.notify_one();
+        again
+    };
+    let (confirmed, again) = tokio::join!(
+        pairing.recovery_kit_confirmed(confirmation(1, PASSWORD, &seventh)),
+        asked_again
+    );
+    assert_eq!(again.map(SeedGroup::number), Ok(2));
+    assert_eq!(confirmed, Err(KitConfirmRefused::NotAsked));
+    assert!(
+        identity
+            .seed(SeedFile::RecoverySeed)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(views.untold().await, Ok(vec![]));
+}
+
+/// Two confirmations at once, by the command and by another, record one
+/// confirmation, which is told once; both say the kit is confirmed.
+#[tokio::test]
+async fn two_confirmations_at_once_record_one() {
+    let (_, identity, _, clock) = confirming_hub(Draws::of(&[draw_of(7)])).await;
+    let views = Arc::new(SlowViews {
+        kept: crate::fakes::InMemoryKitViews::default(),
+        clock: clock.clone(),
+        by: domain::SignedDuration::ZERO,
+    });
+    let command = RecoveryKitCommand::new(
+        identity.clone(),
+        Arc::new(crate::fakes::FakeSigning),
+        clock.clone(),
+        views.clone(),
+        Draws::of(&[draw_of(7)]),
+    );
+    let group = command.group_to_ask().await.unwrap();
+    let typed = TypedGroup::parse(group_of(&identity, 7).await).unwrap();
+    let nick = || OsUserName::parse("nick").unwrap();
+    let (first, second) = tokio::join!(
+        command.confirm(nick(), group, &typed),
+        command.confirm(nick(), group, &typed)
+    );
+    assert_eq!((first, second), (Ok(()), Ok(())));
+    assert!(matches!(
+        identity.seed(SeedFile::RecoverySeed).await,
+        Ok(None)
+    ));
+    assert_eq!(
+        views.untold().await.map(|untold| untold.len()),
+        Ok(1),
+        "one confirmation is recorded"
     );
 }

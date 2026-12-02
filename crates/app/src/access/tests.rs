@@ -275,6 +275,43 @@ fn a_right_step_up_password_starts_the_addresss_waits_over_and_a_wrong_one_count
     );
 }
 
+/// A step-up with an answer counts a wrong answer as a wrong password does,
+/// and only the right password with the right answer starts the address's
+/// waits over.
+#[test]
+fn a_right_password_and_answer_start_the_waits_over_and_a_wrong_answer_counts() {
+    let clock = clock();
+    let access = access(&clock);
+    let answered = |attempt: &str, right: bool| {
+        access
+            .step_up_answered(HOME, &password(attempt), right)
+            .now_or_never()
+            .unwrap()
+    };
+    assert_eq!(
+        answered("not-the-password", true),
+        Err(PasswordRefused::WrongPassword)
+    );
+    clock.advance(SignedDuration::from_secs(1));
+    assert_eq!(answered("demo-admin-pass", false), Ok(Answered::Wrong));
+    assert_eq!(
+        answered("demo-admin-pass", true),
+        Err(PasswordRefused::Wait { seconds: 2 }),
+        "the wrong answer was the second failure in a row"
+    );
+    clock.advance(SignedDuration::from_secs(2));
+    assert_eq!(
+        answered("demo-admin-pass", true),
+        Ok(Answered::Right(StepUpConfirmed))
+    );
+    assert_eq!(access.remembered_addresses(), 0);
+    assert_eq!(
+        answered("not-the-password", true),
+        Err(PasswordRefused::WrongPassword),
+        "no wait is left to refuse it"
+    );
+}
+
 #[test]
 fn signing_out_ends_the_session_it_names() {
     let clock = clock();
