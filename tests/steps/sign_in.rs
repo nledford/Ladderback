@@ -673,9 +673,9 @@ fn with_cookie(agent: &mut Agent, method: String, path: String) {
     agent.web.request().headers.push(cookie);
 }
 
-#[given(expr = "a {string} request for {string} with a planted session cookie before its real one")]
-fn with_planted_cookie(agent: &mut Agent, method: String, path: String) {
-    web::request_for(agent, method, path);
+#[when("the admin reads plans with a planted cookie before their session cookie")]
+fn admin_reads_plans_with_planted_cookie(agent: &mut Agent) {
+    web::request_for(agent, "GET".to_owned(), "/api/v1/plans".to_owned());
     let cookie = agent
         .sign_in
         .cookie
@@ -686,6 +686,7 @@ fn with_planted_cookie(agent: &mut Agent, method: String, path: String) {
         .request()
         .headers
         .push(format!("Cookie: ladderback-session=planted; {cookie}"));
+    web::send(agent);
 }
 
 #[given(expr = "a {string} request for {string} with the session cookie and its CSRF token")]
@@ -709,12 +710,22 @@ fn answered(agent: &mut Agent, status: u16) {
     assert_eq!(response.status, status, "body {:?}", response.body);
 }
 
+#[then("the admin can read plans")]
+fn admin_can_read_plans(agent: &mut Agent) {
+    let response = agent.web.response();
+    assert_eq!(response.status, 200, "body {:?}", response.body);
+}
+
 #[then(expr = "the sign-in sets a session cookie with {string}, {string} and {string}")]
 fn cookie_with(agent: &mut Agent, first: String, second: String, third: String) {
     let response = agent.web.response();
     assert_eq!(response.status, 200, "body {:?}", response.body);
     let cookie = response.header("set-cookie").expect("a Set-Cookie header");
-    assert!(cookie.starts_with("ladderback-session="), "{cookie}");
+    assert!(
+        cookie.starts_with("ladderback-session=")
+            || cookie.starts_with("__Host-ladderback-session="),
+        "{cookie}"
+    );
     let attributes: Vec<&str> = cookie.split(';').map(str::trim).collect();
     for wanted in [first, second, third] {
         assert!(
@@ -722,6 +733,24 @@ fn cookie_with(agent: &mut Agent, first: String, second: String, third: String) 
             "{wanted} missing: {cookie}"
         );
     }
+}
+
+#[then(expr = "the session cookie is named {string}")]
+fn cookie_named(agent: &mut Agent, name: String) {
+    let cookie = agent
+        .web
+        .response()
+        .header("set-cookie")
+        .expect("a Set-Cookie header");
+    assert!(cookie.starts_with(&format!("{name}=")), "{cookie}");
+    let attributes: Vec<&str> = cookie.split(';').map(str::trim).collect();
+    assert!(attributes.contains(&"Path=/"), "{cookie}");
+    assert!(
+        !attributes
+            .iter()
+            .any(|attribute| attribute.starts_with("Domain=")),
+        "{cookie}"
+    );
 }
 
 #[then(expr = "the session cookie is not marked {string}")]
@@ -774,7 +803,11 @@ fn set_cookie_attributes(agent: &Agent) -> Vec<String> {
     let response = agent.web.response();
     assert_eq!(response.status, 200, "body {:?}", response.body);
     let cookie = response.header("set-cookie").expect("a Set-Cookie header");
-    assert!(cookie.starts_with("ladderback-session="), "{cookie}");
+    assert!(
+        cookie.starts_with("ladderback-session=")
+            || cookie.starts_with("__Host-ladderback-session="),
+        "{cookie}"
+    );
     cookie
         .split(';')
         .map(|part| part.trim().to_owned())
