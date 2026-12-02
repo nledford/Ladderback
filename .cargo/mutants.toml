@@ -520,12 +520,12 @@ exclude_re = [
     # other tests of the same run fail: each mutant is caught, only as a
     # timeout (nightly run 46432287009, #1768). Named by line, so a moved
     # line brings the mutant back to judge.
-    'crates/app/src/sync\.rs:994:9: replace SyncWithHub::beat -> Result<\(\), SyncFailure> with Ok\(\(\)\)$',
+    'crates/app/src/sync\.rs:1061:9: replace SyncWithHub::beat -> Result<\(\), SyncFailure> with Ok\(\(\)\)$',
     'crates/app/src/fakes/clock\.rs:38:9: replace State::has_passed -> bool with true$',
     'crates/app/src/fakes/clock\.rs:40:43: replace <= with > in State::has_passed$',
     'crates/app/src/fakes/clock\.rs:145:9: replace FakeClock::wait_for with \(\)$',
     'crates/app/src/fakes/clock\.rs:183:9: replace <impl Clock for FakeClock>::sleep with \(\)$',
-    'crates/app/src/fakes/hub_connector\.rs:639:9: replace LoopLink::deliver_commands with \(\)$',
+    'crates/app/src/fakes/hub_connector\.rs:654:9: replace LoopLink::deliver_commands with \(\)$',
 ]
 # A mutant that makes a test hang is caught, but slowly; fail fast instead.
 timeout_multiplier = 3.0

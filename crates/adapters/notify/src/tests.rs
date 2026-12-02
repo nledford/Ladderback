@@ -326,6 +326,8 @@ fn each_event_has_a_title_that_says_what_happened() {
             "Maintenance paused",
             "Machine offline",
             "Machine back online",
+            "Hub unreachable",
+            "Hub reachable again",
         ]
     );
 }
@@ -447,5 +449,38 @@ fn a_machine_back_online_says_which_machine_and_when() {
     );
     let body = webhook_body(&online, "");
     assert_eq!(body["event"], "machine.online");
+    assert_eq!(body["machine"], "laptop");
+}
+
+#[test]
+fn a_hub_unreachable_says_which_machine_and_since_when_and_posts_the_machine() {
+    let localizer = localizer();
+    let unreachable = Event::hub_unreachable(
+        Hostname::parse("laptop").expect("a hostname"),
+        Timestamp::from_second(1_800_000_000).expect("a time"),
+    );
+    assert_eq!(
+        default_message(&localizer, &unreachable),
+        "The machine laptop hasn't reached its hub since Jan 15, 2027, 8:00\u{202f}AM UTC."
+    );
+    let body = webhook_body(&unreachable, "");
+    assert_eq!(body["event"], "hub.unreachable");
+    assert_eq!(body["machine"], "laptop");
+    assert_eq!(body["time"], "2027-01-15T08:00:00Z");
+}
+
+#[test]
+fn a_hub_reachable_again_says_which_machine_and_when() {
+    let localizer = localizer();
+    let reachable = Event::hub_reachable(
+        Hostname::parse("laptop").expect("a hostname"),
+        Timestamp::from_second(1_800_000_000).expect("a time"),
+    );
+    assert_eq!(
+        default_message(&localizer, &reachable),
+        "The machine laptop reached its hub again at Jan 15, 2027, 8:00\u{202f}AM UTC."
+    );
+    let body = webhook_body(&reachable, "");
+    assert_eq!(body["event"], "hub.reachable");
     assert_eq!(body["machine"], "laptop");
 }

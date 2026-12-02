@@ -1085,6 +1085,10 @@ pub(crate) struct Maintained {
     /// Told what the hub says of the machine at each connection, which the
     /// machine's page shows.
     pub(crate) heard: Arc<app::pairing::HeardFromHub>,
+    /// The machine's own notification rules, told when its hub has been
+    /// unreachable 15 minutes and when it is reachable again (§16,
+    /// decision 199): none when no notification can be sent.
+    pub(crate) notify: Option<Arc<app::notifications::Notify>>,
 }
 
 /// This machine's reports to its hub (§7.2): once it paired, a recorder
@@ -1122,6 +1126,7 @@ pub(crate) async fn reporting(
         pulse,
         paired,
         heard,
+        notify,
     } = maintained;
     let identity = Arc::new(FileIdentity::in_data_dir(&data_dir));
     let mut early = Some(early);
@@ -1190,6 +1195,18 @@ pub(crate) async fn reporting(
     .with_pulse(pulse);
     if let Some(plans) = plans {
         syncing = syncing.with_plans(plans);
+    }
+    if let Some(notify) = notify {
+        let localizer = Localizer::new(&PosixEnv::from_process().preferences());
+        syncing = syncing.with_hub_alerts(
+            notify,
+            Arc::new(move |report| {
+                log::warn!(
+                    "{}",
+                    crate::composition::startup::report_line(&localizer, &report)
+                );
+            }),
+        );
     }
     tokio::join!(recording, syncing.run());
 }
@@ -1562,6 +1579,7 @@ mod tests {
                     pulse.passed();
                     pulse
                 },
+                notify: None,
             },
             Arc::default(),
             None,

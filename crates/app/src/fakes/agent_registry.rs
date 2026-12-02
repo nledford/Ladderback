@@ -66,6 +66,16 @@ impl InMemoryAgentRegistry {
         self.kept().agents.push(agent);
     }
 
+    /// The registry holds the agent `agent_id` pending since `since`, as
+    /// a hub restored from a copy taken before its approval holds it.
+    pub fn hold_pending(&self, agent_id: AgentId, since: Timestamp) {
+        for agent in &mut self.kept().agents {
+            if agent.agent_id == agent_id {
+                agent.status = AgentStatus::Pending { since };
+            }
+        }
+    }
+
     /// Keeping a token takes `by` from now on: `clock`, the hub's, moves on
     /// by that much as each one is kept.
     pub fn takes_to_keep(&self, clock: Arc<FakeClock>, by: SignedDuration) {

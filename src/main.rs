@@ -985,6 +985,9 @@ fn run_daemon(
             })
             .flatten()
             .map(|notices| tokio::spawn(tell_service_manager(Arc::clone(&pulse), notices)));
+        // And its own notification rules, which hear of its hub unreachable
+        // (decision 199).
+        let notify = background.notify();
         let scheduled = tokio::spawn(background.run(random));
         // A paired machine's reports to its hub run beside the scheduler
         // and never hold it up (§7.2).
@@ -1003,6 +1006,7 @@ fn run_daemon(
                     pulse,
                     paired,
                     heard,
+                    notify,
                 },
                 standing,
                 Some(plans),

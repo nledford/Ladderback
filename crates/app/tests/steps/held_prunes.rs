@@ -121,7 +121,7 @@ impl Syncing {
 }
 
 /// This machine's configuration: both repositories, maintained here.
-fn config() -> AgentConfig {
+pub(super) fn config() -> AgentConfig {
     let repositories = REPOSITORIES.map(|(name, path, _)| {
         (
             alias(name),

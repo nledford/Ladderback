@@ -12,6 +12,7 @@ mod greeting;
 mod handshake;
 mod high_impact;
 mod hostname;
+mod hub_contact;
 mod key_files;
 mod keys;
 mod machine;
@@ -48,6 +49,7 @@ pub use handshake::{
 };
 pub use high_impact::needs_sign_in;
 pub use hostname::{Hostname, InvalidHostname, MAX_HOSTNAME_BYTES};
+pub use hub_contact::{HUB_UNREACHABLE_ALERT_AFTER, HubContact};
 pub use key_files::{
     COUNTER_LOCK_FILE, ConnectionCounter, CounterRefused, KeyFile, LEFT_OUT_OF_BACKUPS,
     MAX_TLS_KEY_BYTES, SeedFile, TlsKey, TlsKeyRefused, is_left_out, left_out_globs, one_line,

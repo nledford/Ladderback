@@ -48,8 +48,8 @@ fn sent(agent: &Agent) -> Vec<Notification> {
 }
 
 /// A configuration whose one rule, "machines", sends `events` to the
-/// webhook channel `channel`.
-fn rule(events: &str, channel: &str) -> AgentConfig {
+/// channel `channel`, of `kind`.
+fn rule(events: &str, channel: &str, kind: ChannelKind) -> AgentConfig {
     let kinds: BTreeSet<EventKind> = events
         .split(", ")
         .map(|name| EventKind::parse(name).expect("an event"))
@@ -58,12 +58,7 @@ fn rule(events: &str, channel: &str) -> AgentConfig {
     let notifications = Notifications::new(
         BTreeMap::from([(
             channel.clone(),
-            Channel::new(
-                ChannelKind::Webhook,
-                SecretRef::Env("DEMO_OPS_URL".to_owned()),
-                None,
-            )
-            .unwrap(),
+            Channel::new(kind, SecretRef::Env("DEMO_OPS_URL".to_owned()), None).unwrap(),
         )]),
         BTreeMap::from([(
             RuleName::parse("machines").unwrap(),
@@ -82,24 +77,50 @@ fn rule(events: &str, channel: &str) -> AgentConfig {
     .unwrap()
 }
 
+impl Alerting {
+    /// Rules whose one rule sends `events` to the channel `channel`, of
+    /// `kind`, recording what they send.
+    pub(super) async fn new(events: &str, channel: &str, kind: ChannelKind) -> Self {
+        let secrets = Arc::new(FakeSecrets::new());
+        secrets.set_env("DEMO_OPS_URL", OPS_URL);
+        let config = Arc::new(InMemoryConfigStore::new());
+        config.save(&rule(events, channel, kind)).await.unwrap();
+        let notifier = Arc::new(RecordingNotifier::new());
+        let notify = Arc::new(Notify::new(
+            config.clone(),
+            Arc::new(InMemoryOperationStore::new()),
+            secrets,
+            notifier.clone(),
+        ));
+        Self {
+            config,
+            notify,
+            notifier,
+        }
+    }
+
+    /// What tells the rules.
+    pub(super) fn notify(&self) -> Arc<Notify> {
+        Arc::clone(&self.notify)
+    }
+
+    /// What the rules were sent, in order.
+    pub(super) fn sent(&self) -> Vec<Notification> {
+        self.notifier.delivered()
+    }
+
+    /// The one rule now sends `events` to the webhook channel `channel`.
+    pub(super) async fn send_only(&self, events: &str, channel: &str) {
+        self.config
+            .save(&rule(events, channel, ChannelKind::Webhook))
+            .await
+            .unwrap();
+    }
+}
+
 #[given(regex = r#"^the hub has a rule that sends "([^"]+)" to the webhook channel "([^"]+)"$"#)]
 async fn hub_rule(agent: &mut Agent, events: String, channel: String) {
-    let secrets = Arc::new(FakeSecrets::new());
-    secrets.set_env("DEMO_OPS_URL", OPS_URL);
-    let config = Arc::new(InMemoryConfigStore::new());
-    config.save(&rule(&events, &channel)).await.unwrap();
-    let notifier = Arc::new(RecordingNotifier::new());
-    let notify = Arc::new(Notify::new(
-        config.clone(),
-        Arc::new(InMemoryOperationStore::new()),
-        secrets,
-        notifier.clone(),
-    ));
-    agent.pairing.alerts = Some(Alerting {
-        config,
-        notify,
-        notifier,
-    });
+    agent.pairing.alerts = Some(Alerting::new(&events, &channel, ChannelKind::Webhook).await);
 }
 
 #[given(regex = r#"^the hub's rule for "([^"]+)" is changed to send only "([^"]+)"$"#)]
@@ -107,7 +128,7 @@ async fn hub_rule(agent: &mut Agent, events: String, channel: String) {
 async fn rule_changed(agent: &mut Agent, channel: String, events: String) {
     alerting(agent)
         .config
-        .save(&rule(&events, &channel))
+        .save(&rule(&events, &channel, ChannelKind::Webhook))
         .await
         .unwrap();
 }

@@ -387,6 +387,20 @@ fn default_message(localizer: &Localizer, event: &Event) -> String {
                 ("at", instant(event)),
             ],
         ),
+        EventKind::HubUnreachable => (
+            msg::NOTIFY_HUB_UNREACHABLE,
+            vec![
+                ("machine", MsgArg::Text(machine(event))),
+                ("since", instant(event)),
+            ],
+        ),
+        EventKind::HubReachable => (
+            msg::NOTIFY_HUB_REACHABLE,
+            vec![
+                ("machine", MsgArg::Text(machine(event))),
+                ("at", instant(event)),
+            ],
+        ),
     };
     localizer.message(id, &args).text().to_owned()
 }
@@ -409,6 +423,8 @@ fn title(localizer: &Localizer, kind: EventKind) -> String {
         EventKind::RepoMaintenancePaused => msg::NOTIFY_TITLE_REPO_MAINTENANCE_PAUSED,
         EventKind::MachineOffline => msg::NOTIFY_TITLE_MACHINE_OFFLINE,
         EventKind::MachineOnline => msg::NOTIFY_TITLE_MACHINE_ONLINE,
+        EventKind::HubUnreachable => msg::NOTIFY_TITLE_HUB_UNREACHABLE,
+        EventKind::HubReachable => msg::NOTIFY_TITLE_HUB_REACHABLE,
     };
     localizer.message(id, &[]).text().to_owned()
 }

@@ -38,6 +38,8 @@ mod held_prunes;
 mod hub_commands;
 #[path = "hub_plans.rs"]
 mod hub_plans;
+#[path = "hub_unreachable.rs"]
+mod hub_unreachable;
 #[path = "leaving.rs"]
 mod leaving;
 #[path = "offline_alerts.rs"]
@@ -318,6 +320,9 @@ pub struct PairingWorld {
     /// The hub's notification rules for its offline alerts
     /// (`fleet/offline_alerts.feature`).
     alerts: Option<offline_alerts::Alerting>,
+    /// The first agent's own notification rules, for its alerts of its hub
+    /// unreachable (`fleet/hub_unreachable_alerts.feature`).
+    own_alerts: Option<offline_alerts::Alerting>,
     /// The first agent's scheduler pulse (`fleet/scheduler_pulse.feature`).
     pulse: scheduler_pulse::PulseWorld,
     /// The hub the first agent paired with after its own
@@ -325,6 +330,10 @@ pub struct PairingWorld {
     other_hub: Option<Hub>,
     /// How the first agent's last leaving of its hub ended.
     left: Option<Result<(), AgentPairingError>>,
+    /// How long each listing the first agent's sync runs before its
+    /// sessions takes, when the sync runs them
+    /// (`fleet/hub_unreachable_alerts.feature`).
+    listing_takes: Option<domain::SignedDuration>,
     /// The machines the hub's browsers heard start waiting, by machine ID,
     /// each with the token ID it paired with, as the steps read them
     /// (`fleet/pairing_dialog.feature`).
