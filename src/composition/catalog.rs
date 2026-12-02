@@ -115,11 +115,7 @@ impl Catalog for ConfigCatalog {
                     last: standing.last.as_ref().and_then(summary),
                     last_success: standing.last_success.map(|success| api::LastSuccessDto {
                         operation: success.operation.id.as_uuid().hyphenated().to_string(),
-                        finished_at: success
-                            .operation
-                            .finished_at
-                            .unwrap_or(success.operation.queued_at)
-                            .to_string(),
+                        finished_at: success.ended_at().to_string(),
                         ago_seconds: u64::try_from(success.ago.as_secs()).unwrap_or(0),
                     }),
                     overdue: standing.overdue,
@@ -141,6 +137,8 @@ impl Catalog for ConfigCatalog {
                 .collect(),
             full_disk_access,
             maintained: status.maintained.iter().map(maintained_dto).collect(),
+            coverage: Some(app::status::coverage_dto(&status.coverage)),
+            read_at: Some(status.read_at.to_string()),
         })
     }
 

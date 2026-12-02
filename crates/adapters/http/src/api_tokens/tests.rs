@@ -2112,6 +2112,7 @@ async fn with_sign_in_off_an_ai_agent_reads_a_failures_words_only_once_the_table
 #[test]
 fn the_status_shows_each_operation_in_it_as_the_operation_itself_is_shown() {
     let status = api::StatusDto {
+        read_at: None,
         plans: vec![api::PlanStatusDto {
             plan: api::PlanSummaryDto {
                 id: "home".to_owned(),
@@ -2130,6 +2131,7 @@ fn the_status_shows_each_operation_in_it_as_the_operation_itself_is_shown() {
             operation: failed_on_a_file(),
         }],
         full_disk_access: api::FullDiskAccessStateDto::NotApplicable,
+        coverage: None,
         maintained: Vec::new(),
     };
     let code_only = summary_shown(granting(&[Permission::Backups]), failed_on_a_file());
@@ -2212,10 +2214,12 @@ impl crate::Catalog for FailedOnAFile {
         full_disk_access: api::FullDiskAccessStateDto,
     ) -> Result<api::StatusDto, crate::CatalogError> {
         Ok(api::StatusDto {
+            read_at: None,
             plans: Vec::new(),
             running: vec![failed_on_a_file()],
             unreadable_repositories: Vec::new(),
             full_disk_access,
+            coverage: None,
             maintained: Vec::new(),
         })
     }

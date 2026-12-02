@@ -4,7 +4,9 @@
 //! seconds, and the hub's dashboard
 //! reads them (technical design §7.2). One sync, kept for the scenario,
 //! remembers what it told the hub, as the daemon's does; the agent's clock
-//! is a fake the steps move.
+//! is a fake the steps move. And for `features/fleet/coverage_on_the_hub.feature`:
+//! whether the hub, on its own clock, says the agent is covered (decision
+//! 198).
 
 use std::sync::Arc;
 
@@ -14,7 +16,10 @@ use app::fakes::{
     FakeClock, InMemoryConfigStore, InMemoryOperationStore, InMemoryOutbox, InMemoryScheduleStore,
     LoopbackHubConnector,
 };
-use app::ports::{Clock, ConfigStore, OperationStore, PlannedRun, ScheduleStore};
+use app::ports::{
+    AgentRegistry as _, Clock, ConfigStore, OperationStore, PlannedRun, ReportInbox as _,
+    ScheduleStore,
+};
 use app::status::ReadStatus;
 use app::sync::{LiveProgress, ReadPlans, RecordReports, SyncWithHub, Synced};
 use base64::Engine;
@@ -23,8 +28,8 @@ use cucumber::{given, then, when};
 use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedRun};
 use domain::execution::{Operation, OperationKind, Target, Trigger};
 use domain::fleet::{
-    EpochSeconds, LastRunOutcome, OutboxEpoch, PlanCadence, PlansReport, ReportedOutcome,
-    ReportedPlan, ReportedProgress, ReportedSkips,
+    AgentStatus, Attention, Coverage, EpochSeconds, LastGoodBackup, LastRunOutcome, OutboxEpoch,
+    PlanCadence, PlansReport, ReportedOutcome, ReportedPlan, ReportedProgress, ReportedSkips,
 };
 use domain::planning::{
     CronExpression, Interval, Maintenance, Plan, Schedule, ScheduledMaintenance, ScheduledPrune,
@@ -708,4 +713,176 @@ async fn older_hub_reads_past_overdue(agent: &mut Agent, first: String, second: 
     let next = EpochSeconds::from_timestamp(now + SignedDuration::from_mins(30))
         .map(EpochSeconds::seconds);
     assert_eq!(read.plans.first().and_then(|plan| plan.next), next);
+}
+
+/// What the hub says of the first agent: whether it is covered.
+async fn coverage_shown(agent: &Agent) -> Coverage {
+    shown(agent).await.coverage
+}
+
+/// When the hub reads the plan as becoming overdue, from its snapshot.
+async fn overdue_at(agent: &Agent, plan: &str) -> Timestamp {
+    match PlanCadence::reported(&shown_plan(agent, plan).await) {
+        PlanCadence::Scheduled {
+            overdue_at: Some(at),
+        } => at,
+        other => panic!("the hub reads the plan {plan} as {other:?}"),
+    }
+}
+
+#[then("the hub says the agent needs no attention")]
+async fn says_no_attention(agent: &mut Agent) {
+    assert_eq!(coverage_shown(agent).await.attention, None);
+}
+
+#[then(expr = "the hub says the agent needs attention because the plan {string} has no backup yet")]
+async fn says_no_backup_yet(agent: &mut Agent, plan: String) {
+    assert_eq!(
+        coverage_shown(agent).await.attention,
+        Some(Attention::NoBackupYet {
+            plan: plan_id(&plan),
+            scheduled: true,
+        })
+    );
+}
+
+#[then(
+    expr = "the hub says the agent needs attention because the plan {string} is overdue since its last good backup"
+)]
+async fn says_overdue(agent: &mut Agent, plan: String) {
+    let last_success = shown_plan(agent, &plan)
+        .await
+        .last_success
+        .and_then(EpochSeconds::timestamp)
+        .expect("the hub shows the plan's last good backup");
+    assert_eq!(
+        coverage_shown(agent).await.attention,
+        Some(Attention::Overdue {
+            plan: plan_id(&plan),
+            last_success,
+            scheduled: true,
+        })
+    );
+}
+
+#[then(
+    expr = "the hub says the agent needs attention because the plan {string} is more than 5 minutes past its next run"
+)]
+async fn says_past_due(agent: &mut Agent, plan: String) {
+    let due = shown_plan(agent, &plan)
+        .await
+        .next_run
+        .and_then(EpochSeconds::timestamp)
+        .expect("the hub shows the plan's next run");
+    assert_eq!(
+        coverage_shown(agent).await.attention,
+        Some(Attention::PastDue {
+            plan: plan_id(&plan),
+            due,
+        })
+    );
+}
+
+#[then(
+    "the hub says the agent needs attention because it hasn't reported its plans since it was approved"
+)]
+async fn says_not_reported(agent: &mut Agent) {
+    assert_eq!(
+        coverage_shown(agent).await.attention,
+        Some(Attention::NotReported)
+    );
+}
+
+#[then(expr = "the hub says the agent's last good backup is none yet, for the plan {string} alone")]
+async fn says_no_last_good_backup(agent: &mut Agent, plan: String) {
+    assert_eq!(
+        coverage_shown(agent).await.last_good_backup,
+        Some(LastGoodBackup {
+            plan: plan_id(&plan),
+            at: None,
+            named: false,
+        })
+    );
+}
+
+#[then(
+    expr = "the hub says the agent's last good backup is a minute ago, for the plan {string} alone"
+)]
+async fn says_last_good_backup(agent: &mut Agent, plan: String) {
+    let now = agent.pairing.hub().clock.now();
+    assert_eq!(
+        coverage_shown(agent).await.last_good_backup,
+        Some(LastGoodBackup {
+            plan: plan_id(&plan),
+            at: Some(now - SignedDuration::from_mins(1)),
+            named: false,
+        })
+    );
+}
+
+#[then(expr = "the hub reads the answer again when the plan {string} becomes overdue")]
+async fn reads_again_when_overdue(agent: &mut Agent, plan: String) {
+    let at = overdue_at(agent, &plan).await;
+    assert!(
+        at > agent.pairing.hub().clock.now(),
+        "{at} is still to come"
+    );
+    assert_eq!(coverage_shown(agent).await.review_at, Some(at));
+}
+
+#[then("the hub reads the answer again 15 minutes after the agent's approval")]
+async fn reads_again_after_approval(agent: &mut Agent) {
+    let first = agent.pairing.first().agent_id;
+    let record = agent
+        .pairing
+        .hub()
+        .registry
+        .agent(first)
+        .await
+        .expect("the registry answers")
+        .expect("the hub registered the agent");
+    let AgentStatus::Approved { at } = record.status else {
+        panic!("the agent is {:?}", record.status);
+    };
+    assert_eq!(
+        coverage_shown(agent).await.review_at,
+        Some(at + SignedDuration::from_mins(15))
+    );
+}
+
+#[when(expr = "the hub's clock reaches when the plan {string} becomes overdue")]
+async fn hub_clock_reaches_overdue(agent: &mut Agent, plan: String) {
+    let at = overdue_at(agent, &plan).await;
+    let clock = &agent.pairing.hub().clock;
+    clock.advance(clock.now().duration_until(at));
+}
+
+#[when(regex = r"^(\d+) minutes? pass(?:es)? on the hub's clock$")]
+fn minutes_pass_on_the_hub(agent: &mut Agent, minutes: i64) {
+    agent
+        .pairing
+        .hub()
+        .clock
+        .advance(SignedDuration::from_mins(minutes));
+}
+
+/// The hub keeps the agent's plans as a release before decision 198 sent
+/// them: each with its next run, and no instant it becomes overdue.
+#[given(
+    expr = "the agent's release before decision 198 told the hub its plan {string}, next run in {int} minutes"
+)]
+async fn told_before_decision_198(agent: &mut Agent, plan: String, minutes: i64) {
+    let hub = agent.pairing.hub();
+    let next_run = hub.clock.now() + SignedDuration::from_mins(minutes);
+    let report = PlansReport::of(vec![ReportedPlan {
+        plan: plan_id(&plan),
+        last: None,
+        last_success: None,
+        next_run: EpochSeconds::from_timestamp(next_run),
+        overdue: None,
+    }]);
+    hub.inbox
+        .keep_plans(agent.pairing.first().agent_id, &report)
+        .await
+        .expect("the hub keeps the plans");
 }

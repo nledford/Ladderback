@@ -1215,3 +1215,26 @@ fn a_maintained_repositorys_next_runs_travel_by_kind_and_time() {
     let older: MaintainedRepositoryDto = serde_json::from_str(r#"{"repository":"nas"}"#).unwrap();
     assert!(older.next_runs.is_empty());
 }
+
+/// A reason for attention a later daemon adds reads as one this release
+/// doesn't know, so the rest of its status still reads (decision 198).
+#[test]
+fn a_reason_for_attention_from_a_later_daemon_still_reads() {
+    let status: StatusDto = serde_json::from_value(serde_json::json!({
+        "plans": [],
+        "running": [],
+        "unreadable-repositories": [],
+        "full-disk-access": "not-applicable",
+        "coverage": {
+            "attention": {"reason": "held-by-a-later-rule", "plan": "home"},
+            "last-good-backup": {"plan": "home", "named": false},
+        },
+    }))
+    .unwrap();
+    let coverage = status.coverage.unwrap();
+    assert_eq!(
+        serde_json::to_value(&coverage.attention).unwrap(),
+        serde_json::json!({"reason": "unknown"})
+    );
+    assert_eq!(coverage.last_good_backup.unwrap().plan, "home");
+}

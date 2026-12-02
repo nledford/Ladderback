@@ -450,6 +450,11 @@ pub struct HubMachineDto {
     /// none while it is offline (§16, decision 176).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub accepts: Vec<MachineCommandDto>,
+    /// Whether it is covered, as the hub decides on its own clock
+    /// (decision 198); left out by a hub before decision 198, read as
+    /// none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<crate::CoverageDto>,
 }
 
 /// A machine's version of Ladderback, as it wrote it (`0.6.0`,
@@ -472,11 +477,16 @@ pub enum AgainstHubDto {
     Newer,
 }
 
-/// The hub's approved machines, oldest first.
+/// The hub's approved machines, oldest first, and when it read them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct HubMachinesDto {
     pub machines: Vec<HubMachineDto>,
+    /// When the hub read them, on its clock (RFC 3339): a page counts each
+    /// machine's `review-at` from it, never from its own clock (decision
+    /// 198). Left out by a hub before decision 198, read as none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_at: Option<String>,
 }
 
 /// An approval asked for: the key the person compared (64 hex digits, as

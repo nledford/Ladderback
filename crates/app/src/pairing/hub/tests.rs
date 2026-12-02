@@ -6,10 +6,12 @@ use std::sync::{Arc, Mutex};
 use api::{MachineOutcomeDto, UiEvent};
 use async_trait::async_trait;
 use domain::fleet::{
-    AgentReport, EpochSeconds, Fingerprint, Happening, Hostname, HubAddress, OPERATIONS_SHOWN,
-    OutboxEpoch, Pairing, ReportSeq, ReportedOperation, ReportedOutcome, TokenId, TokenTls,
+    AgentReport, Attention, Coverage, EpochSeconds, Fingerprint, Happening, Hostname, HubAddress,
+    LastGoodBackup, LastRun, LastRunOutcome, OPERATIONS_SHOWN, OutboxEpoch, OverdueAt, Pairing,
+    PlansReport, ReportSeq, ReportedOperation, ReportedOutcome, ReportedPlan, ReportedSkips,
+    TokenId, TokenTls,
 };
-use domain::{AgentId, OperationId, Timestamp, Uuid};
+use domain::{AgentId, OperationId, PlanId, SignedDuration, Timestamp, Uuid};
 
 use crate::fakes::{
     FakeClock, FakeSigning, InMemoryAgentRegistry, InMemoryIdentity, InMemoryReportInbox,
@@ -54,6 +56,7 @@ struct Hub {
     registry: Arc<InMemoryAgentRegistry>,
     inbox: Arc<InMemoryReportInbox>,
     told: Arc<Told>,
+    clock: Arc<FakeClock>,
     pairing: Arc<HubPairing>,
 }
 
@@ -68,12 +71,13 @@ fn hub_drawing(random: Arc<dyn crate::ports::Random>) -> Hub {
     let registry = Arc::new(InMemoryAgentRegistry::new());
     let inbox = Arc::new(InMemoryReportInbox::default());
     let told = Arc::new(Told::default());
+    let clock = Arc::new(FakeClock::new(Timestamp::from_second(NOW).unwrap()));
     let pairing = HubPairing::new(
         registry.clone(),
         Arc::new(InMemoryIdentity::default()),
         Arc::new(FakeSigning),
         random,
-        Arc::new(FakeClock::new(Timestamp::from_second(NOW).unwrap())),
+        clock.clone(),
         "0.5.0-hub".to_owned(),
     )
     .with_inbox(inbox.clone())
@@ -82,6 +86,7 @@ fn hub_drawing(random: Arc<dyn crate::ports::Random>) -> Hub {
         registry,
         inbox,
         told,
+        clock,
         pairing: Arc::new(pairing),
     }
 }
@@ -1150,5 +1155,148 @@ fn an_ask_shows_in_a_log_without_its_confirmation() {
     assert_eq!(
         format!("{recovery:?}"),
         "RecoveryAsk { peer: 127.0.0.1, beyond_loopback: false, .. }"
+    );
+}
+
+/// Whether the hub's dashboard reads the one approved machine as covered.
+async fn machine_coverage(hub: &Hub) -> Coverage {
+    let machines = hub.pairing.machines().await.unwrap();
+    machines.into_iter().next().unwrap().coverage
+}
+
+/// Machine 1, approved, reporting the plan "photos".
+async fn reporting(plan: ReportedPlan) -> Hub {
+    let hub = hub();
+    paired(&hub, 1).await;
+    approve(&hub, 1).await;
+    hub.inbox
+        .keep_plans(agent_id(1), &PlansReport::of(vec![plan]))
+        .await
+        .unwrap();
+    hub
+}
+
+/// `seconds` from the hub's now, on the wire.
+fn wire_at(seconds: i64) -> EpochSeconds {
+    EpochSeconds::from_seconds(u64::try_from(NOW + seconds).unwrap())
+}
+
+fn at(seconds: i64) -> Timestamp {
+    Timestamp::from_second(NOW + seconds).unwrap()
+}
+
+fn photos(outcome: LastRunOutcome, overdue: i64) -> ReportedPlan {
+    ReportedPlan {
+        plan: PlanId::parse("photos").unwrap(),
+        last: Some(LastRun {
+            at: wire_at(-3600),
+            outcome,
+        }),
+        last_success: Some(wire_at(-3600)),
+        next_run: None,
+        overdue: Some(OverdueAt::At(wire_at(overdue))),
+    }
+}
+
+/// A machine approved but not yet reporting its plans is given 15 minutes
+/// from its approval, by the hub's clock, and the dashboard reads it again
+/// then (decision 198, point 3).
+#[tokio::test]
+async fn a_machine_not_yet_reporting_its_plans_is_given_15_minutes_from_its_approval() {
+    let hub = hub();
+    paired(&hub, 1).await;
+    approve(&hub, 1).await;
+    hub.clock.advance(SignedDuration::from_mins(14));
+    assert_eq!(
+        machine_coverage(&hub).await,
+        Coverage {
+            attention: None,
+            last_good_backup: None,
+            review_at: Some(at(15 * 60)),
+        }
+    );
+    hub.clock.advance(SignedDuration::from_mins(1));
+    assert_eq!(
+        machine_coverage(&hub).await.attention,
+        Some(Attention::NotReported)
+    );
+}
+
+/// The hub reads a machine's plans as it last reported them, on its own
+/// clock: covered until the instant its plan becomes overdue, which the
+/// dashboard reads again at, then overdue since its last good backup.
+#[tokio::test]
+async fn a_reported_plan_is_overdue_at_its_instant_by_the_hubs_clock() {
+    let hub = reporting(photos(LastRunOutcome::Succeeded, 60)).await;
+    let last_good_backup = Some(LastGoodBackup {
+        plan: PlanId::parse("photos").unwrap(),
+        at: Some(at(-3600)),
+        named: false,
+    });
+    assert_eq!(
+        machine_coverage(&hub).await,
+        Coverage {
+            attention: None,
+            last_good_backup: last_good_backup.clone(),
+            review_at: Some(at(60)),
+        }
+    );
+    hub.clock.advance(SignedDuration::from_secs(60));
+    assert_eq!(
+        machine_coverage(&hub).await,
+        Coverage {
+            attention: Some(Attention::Overdue {
+                plan: PlanId::parse("photos").unwrap(),
+                last_success: at(-3600),
+                scheduled: true,
+            }),
+            last_good_backup,
+            review_at: None,
+        }
+    );
+}
+
+/// A plan's own run holds its age off only while its machine is online: an
+/// offline machine may never report the run's end (decision 198, point 3).
+#[tokio::test]
+async fn a_plans_own_run_holds_it_off_only_while_its_machine_is_online() {
+    let hub = reporting(photos(LastRunOutcome::Running, -60)).await;
+    let overdue = Some(Attention::Overdue {
+        plan: PlanId::parse("photos").unwrap(),
+        last_success: at(-3600),
+        scheduled: true,
+    });
+    assert_eq!(machine_coverage(&hub).await.attention, overdue);
+    let closed = Arc::new(Mutex::new(0));
+    hub.pairing.went_live(agent_id(1), 1, closer(&closed)).await;
+    assert_eq!(machine_coverage(&hub).await.attention, None);
+}
+
+/// A covered machine whose repository's scheduled runs were skipped three
+/// times in a row, as its report tells, needs attention on the hub for it
+/// (decision 198, point 5).
+#[tokio::test]
+async fn a_machines_reported_skips_make_it_need_attention_on_the_hub() {
+    use domain::execution::skipped::SkipReason;
+    use domain::planning::ScheduledMaintenance;
+
+    let hub = reporting(photos(LastRunOutcome::Succeeded, 60)).await;
+    let skips = ReportedSkips {
+        repository: domain::RepositoryAlias::parse("nas").unwrap(),
+        kind: ScheduledMaintenance::Check,
+        reason: SkipReason::OnBattery,
+        skipped_at: wire_at(-60),
+    };
+    hub.inbox
+        .keep_plans(
+            agent_id(1),
+            &PlansReport::of(vec![photos(LastRunOutcome::Succeeded, 60)])
+                .with_skipped(vec![skips.clone()]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        machine_coverage(&hub).await.attention,
+        Some(Attention::Skipped(skips))
     );
 }

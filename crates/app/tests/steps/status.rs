@@ -16,6 +16,7 @@ use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedInARow, Skippe
 use domain::execution::{
     FailureReason, Operation, OperationKind, OperationStatus, Target, Trigger,
 };
+use domain::fleet::{Attention, LastGoodBackup};
 use domain::planning::{
     AgentConfig, AgentSettings, CronExpression, DataRead, GroupBy, Hooks, Maintenance,
     MaintenanceSchedules, Plan, RepositoryConfig, RepositorySettings, Schedule, ScheduledCheck,
@@ -278,6 +279,60 @@ fn is_unreadable(agent: &mut Agent, repository: String, code: String) {
 #[then(expr = "the repository {string} is not said to be unreadable")]
 fn is_not_unreadable(agent: &mut Agent, repository: String) {
     assert_eq!(unreadable(agent).get(&repository), None);
+}
+
+#[then(expr = "the summary says this machine needs no attention")]
+fn says_no_attention(agent: &mut Agent) {
+    assert_eq!(agent.status.status().coverage.attention, None);
+}
+
+#[then(
+    expr = "the summary says this machine needs attention because the plan {string} has no backup yet"
+)]
+fn says_no_backup_yet(agent: &mut Agent, plan: String) {
+    assert_eq!(
+        agent.status.status().coverage.attention,
+        Some(Attention::NoBackupYet {
+            plan: plan_id(&plan),
+            scheduled: true,
+        })
+    );
+}
+
+#[then(
+    expr = "the summary says this machine's last good backup is none yet, for the plan {string}"
+)]
+fn says_no_last_good_backup(agent: &mut Agent, plan: String) {
+    assert_eq!(
+        agent.status.status().coverage.last_good_backup,
+        Some(LastGoodBackup {
+            plan: plan_id(&plan),
+            at: None,
+            named: true,
+        })
+    );
+}
+
+#[then(
+    regex = r#"^the summary says this machine's last good backup is (\d+) (minutes?|hours?) ago, for the plan "([^"]+)"$"#
+)]
+fn says_last_good_backup(agent: &mut Agent, amount: i64, unit: String, plan: String) {
+    assert_eq!(
+        agent.status.status().coverage.last_good_backup,
+        Some(LastGoodBackup {
+            plan: plan_id(&plan),
+            at: Some(now() - ago(amount, &unit)),
+            named: true,
+        })
+    );
+}
+
+#[then(regex = r"^the summary says to read it again in (\d+) (minutes?|hours?)$")]
+fn says_read_again(agent: &mut Agent, amount: i64, unit: String) {
+    assert_eq!(
+        agent.status.status().coverage.review_at,
+        Some(now() + ago(amount, &unit))
+    );
 }
 
 #[then("no backup is running or waiting")]

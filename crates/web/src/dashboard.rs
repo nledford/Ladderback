@@ -288,9 +288,12 @@ pub(crate) fn progress_words(machine: &HubMachineDto) -> Option<Words> {
 }
 
 /// How many machines read otherwise in `now` than in `held`: each that
-/// came, went or changed counts once.
+/// came, went or changed what its card shows counts once.
 pub(crate) fn changes_since(held: &[HubMachineDto], now: &[HubMachineDto]) -> usize {
-    let went_or_changed = held.iter().filter(|before| !now.contains(before)).count();
+    let went_or_changed = held
+        .iter()
+        .filter(|before| !now.iter().any(|machine| reads_the_same(before, machine)))
+        .count();
     let came = now
         .iter()
         .filter(|machine| {
@@ -300,6 +303,42 @@ pub(crate) fn changes_since(held: &[HubMachineDto], now: &[HubMachineDto]) -> us
         })
         .count();
     went_or_changed + came
+}
+
+/// Whether `a` and `b` read the same on a card: in all but when the
+/// verdict next changes (`review-at`), which a card doesn't show.
+fn reads_the_same(a: &HubMachineDto, b: &HubMachineDto) -> bool {
+    fn shown(
+        coverage: Option<&api::CoverageDto>,
+    ) -> Option<(&Option<api::AttentionDto>, &Option<api::LastGoodBackupDto>)> {
+        coverage.map(|coverage| (&coverage.attention, &coverage.last_good_backup))
+    }
+    let HubMachineDto {
+        machine_id,
+        hostname,
+        last_seen,
+        online,
+        zone,
+        version,
+        reports_dropped,
+        operations,
+        plans,
+        progress,
+        accepts,
+        coverage,
+    } = a;
+    *machine_id == b.machine_id
+        && *hostname == b.hostname
+        && *last_seen == b.last_seen
+        && *online == b.online
+        && *zone == b.zone
+        && *version == b.version
+        && *reports_dropped == b.reports_dropped
+        && *operations == b.operations
+        && *plans == b.plans
+        && *progress == b.progress
+        && *accepts == b.accepts
+        && shown(coverage.as_ref()) == shown(b.coverage.as_ref())
 }
 
 /// What the resume says, with `changed` machines changed meanwhile.
@@ -854,6 +893,7 @@ pub(crate) fn own_machine(
         plans,
         progress,
         accepts: Vec::new(),
+        coverage: status.and_then(|status| status.coverage.clone()),
     })
 }
 

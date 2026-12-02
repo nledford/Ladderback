@@ -918,7 +918,9 @@ async fn the_page_lists_each_agent_with_its_key_its_wait_its_lookalike_and_a_sec
 
 /// The dashboard's route: each approved machine with its latest
 /// operations, newest first, a failure's code, a cancel and the count let
-/// go of; no waiting machine.
+/// go of; no waiting machine; and whether it is covered by the hub's clock:
+/// one approved 10 minutes ago that hasn't reported its plans needs no
+/// attention yet, and is read again 15 minutes after its approval.
 #[tokio::test]
 async fn the_page_shows_each_approved_machine_with_its_latest_operations() {
     let daemon = Daemon::hub(false);
@@ -1012,6 +1014,11 @@ async fn the_page_shows_each_approved_machine_with_its_latest_operations() {
             plans: None,
             progress: None,
             accepts: Vec::new(),
+            coverage: Some(api::CoverageDto {
+                attention: None,
+                last_good_backup: None,
+                review_at: time(1_800_000_300),
+            }),
         }]
     );
 }
@@ -1980,4 +1987,27 @@ async fn a_live_machine_starts_and_cancels_the_backup_the_page_asks_for() {
             serde_json::from_value(json(response).await).unwrap();
         assert_eq!(done.operation, operation);
     }
+}
+
+/// The dashboard's answer says when the hub read it, on the hub's clock,
+/// so a page counts `review-at` from that instant rather than from its
+/// own clock (decision 198).
+#[tokio::test]
+async fn the_dashboards_answer_says_when_the_hub_read_it() {
+    let daemon = Daemon::hub(false);
+    let response = daemon
+        .send(build(
+            Method::GET,
+            api::HUB_DASHBOARD_PATH,
+            LOOPBACK,
+            &[],
+            "",
+        ))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let wire = json(response).await;
+    assert_eq!(
+        wire.get("read-at").and_then(serde_json::Value::as_str),
+        Some(now().to_string().as_str())
+    );
 }

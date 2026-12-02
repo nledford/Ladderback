@@ -270,15 +270,17 @@ async fn agents(State(state): State<AppState>) -> Response {
     }
 }
 
-/// Every approved machine, oldest first, with its latest operations, as a
-/// [`api::HubMachinesDto`]: the page's dashboard shows them.
+/// Every approved machine, oldest first, with its latest operations, and
+/// when the hub read them, as a [`api::HubMachinesDto`]: the page's
+/// dashboard shows them.
 async fn machines(State(state): State<AppState>) -> Response {
     let Some(pairing) = pairing_of(&state) else {
         return not_a_hub();
     };
-    match pairing.machines().await {
-        Ok(machines) => axum::Json(api::HubMachinesDto {
-            machines: machines.iter().map(machine_dto).collect(),
+    match pairing.machines_read().await {
+        Ok(read) => axum::Json(api::HubMachinesDto {
+            machines: read.machines.iter().map(machine_dto).collect(),
+            read_at: Some(read.at.to_string()),
         })
         .into_response(),
         Err(error) => hub_refusal(&error),
@@ -356,6 +358,7 @@ fn machine_dto(machine: &Machine) -> api::HubMachineDto {
                 domain::fleet::CommandKind::CancelOp => api::MachineCommandDto::CancelOp,
             })
             .collect(),
+        coverage: Some(app::status::coverage_dto(&machine.coverage)),
     }
 }
 

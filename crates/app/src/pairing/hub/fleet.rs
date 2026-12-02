@@ -2,15 +2,17 @@
 //! reads of them (technical design §4.3, §7.2; #569, #1440): that a machine
 //! started waiting for approval, was approved, was removed or reported an
 //! operation, and each approved machine with its latest operations, its
-//! plans and the progress of the operation it runs.
+//! plans, the progress of the operation it runs and whether it is covered,
+//! by the hub's clock (decision 198).
 
 use std::cmp::Ordering;
 
 use api::{MachineOutcomeDto, UiEvent};
 use domain::fleet::{
-    Accepts, AgentRecord, AgentReport, Happening, MachineVersion, OPERATIONS_SHOWN, Pairing,
-    PlansReport, REPORTS_READ, ReportedOperation, ReportedProgress, TokenId, Tombstone,
-    latest_operations, progress_shown,
+    Accepts, AgentRecord, AgentReport, AgentStatus, Coverage, CoveredMachine, CoveredPlan,
+    Happening, MachineVersion, OPERATIONS_SHOWN, Pairing, PlansReport, REPORTS_READ,
+    ReportedOperation, ReportedProgress, TokenId, Tombstone, coverage, latest_operations,
+    progress_shown,
 };
 use domain::{AgentId, Timestamp};
 
@@ -23,8 +25,9 @@ use super::{HubPairing, HubPairingError};
 /// how many of its reports the hub let go of past the cap, its latest
 /// operations, newest first, its plans as it last reported them, the
 /// progress of the operation it runs, while its reports say it runs, the
-/// commands it takes from the hub while online (decision 176), and how its
-/// version stands against the hub's own (#1707).
+/// commands it takes from the hub while online (decision 176), how its
+/// version stands against the hub's own (#1707), and whether it is
+/// covered, by the hub's clock (decision 198).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Machine {
     pub record: AgentRecord,
@@ -37,6 +40,15 @@ pub struct Machine {
     /// The machine's version against the hub's, by SemVer precedence:
     /// none before it gave one, or when either doesn't read as SemVer.
     pub against_hub: Option<Ordering>,
+    pub coverage: Coverage,
+}
+
+/// The approved machines, and the instant the hub read them, on its
+/// clock: a page counts their coverage's `review_at` from it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MachinesRead {
+    pub machines: Vec<Machine>,
+    pub at: Timestamp,
 }
 
 impl HubPairing {
@@ -50,7 +62,14 @@ impl HubPairing {
     /// Every approved machine, oldest first, with its latest operations:
     /// none of a hub that takes no reports.
     pub async fn machines(&self) -> Result<Vec<Machine>, HubPairingError> {
+        Ok(self.machines_read().await?.machines)
+    }
+
+    /// [`HubPairing::machines`], with the instant they were read on the
+    /// hub's clock, which each one's coverage is decided at.
+    pub async fn machines_read(&self) -> Result<MachinesRead, HubPairingError> {
         let hub_version = MachineVersion::parse(&self.version).ok();
+        let now = self.clock.now();
         let mut machines = Vec::new();
         for record in self.registry.agents().await? {
             if record.is_pending() {
@@ -77,8 +96,10 @@ impl HubPairing {
                 .as_ref()
                 .zip(hub_version.as_ref())
                 .and_then(|(version, hub)| version.against(hub));
+            let online = self.is_online(record.agent_id);
             machines.push(Machine {
-                online: self.is_online(record.agent_id),
+                coverage: covered(&record, online, plans.as_ref(), now),
+                online,
                 // A machine that didn't say and one that took none alike
                 // show no commands.
                 accepts: self.accepts_of(record.agent_id).unwrap_or_default(),
@@ -90,8 +111,34 @@ impl HubPairing {
                 against_hub,
             });
         }
-        Ok(machines)
+        Ok(MachinesRead { machines, at: now })
     }
+}
+
+/// Whether the machine of `record`, `online` or not, with `plans` as it
+/// last reported them, is covered at `now` (decision 198): one approved but
+/// not yet reporting its plans is given `REPORT_GRACE` from its approval.
+fn covered(
+    record: &AgentRecord,
+    online: bool,
+    plans: Option<&PlansReport>,
+    now: Timestamp,
+) -> Coverage {
+    let approved_at = match record.status {
+        AgentStatus::Approved { at } => Some(at),
+        AgentStatus::Pending { .. } => None,
+    };
+    let covered: Option<Vec<CoveredPlan>> =
+        plans.map(|report| report.plans().iter().map(CoveredPlan::reported).collect());
+    coverage(
+        &CoveredMachine {
+            approved_at,
+            online,
+            plans: covered.as_deref(),
+            skips: plans.map_or(&[], PlansReport::skipped),
+        },
+        now,
+    )
 }
 
 /// What the browsers hear of `pairing`, made with the token `token`: that

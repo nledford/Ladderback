@@ -15,6 +15,7 @@ fn machine(hostname: &str, last_seen: &str) -> HubMachineDto {
         plans: None,
         progress: None,
         accepts: Vec::new(),
+        coverage: None,
     }
 }
 
@@ -155,6 +156,34 @@ fn each_machine_that_came_went_or_changed_is_one_change() {
     assert_eq!(changes_since(&held, &later), 2, "one went");
     later.push(machine("demo-c", AT));
     assert_eq!(changes_since(&held, &later), 3, "one came");
+}
+
+/// A machine whose card reads the same is no change: when its verdict
+/// next changes (`review-at`) isn't on its card, but why it needs
+/// attention is.
+#[test]
+fn a_machine_whose_card_reads_the_same_is_no_change() {
+    let failed = |review_at: Option<&str>| HubMachineDto {
+        coverage: Some(api::CoverageDto {
+            attention: Some(api::AttentionDto::Failed {
+                plan: "photos".to_owned(),
+            }),
+            last_good_backup: None,
+            review_at: review_at.map(str::to_owned),
+        }),
+        ..machine("demo-a", AT)
+    };
+    let held = vec![failed(Some(AT))];
+    assert_eq!(changes_since(&held, &[failed(None)]), 0);
+    let covered = HubMachineDto {
+        coverage: Some(api::CoverageDto {
+            attention: None,
+            last_good_backup: None,
+            review_at: None,
+        }),
+        ..machine("demo-a", AT)
+    };
+    assert_eq!(changes_since(&held, &[covered]), 1);
 }
 
 /// A paused dashboard shows the copy and counts what waits; the resume
@@ -1077,6 +1106,7 @@ fn identity(machine_id: Option<&str>) -> MachineDto {
 #[test]
 fn the_hubs_own_machine_reads_as_a_paired_one_does() {
     let status = StatusDto {
+        read_at: None,
         plans: vec![api::PlanStatusDto {
             plan: api::PlanSummaryDto {
                 id: "documents".to_owned(),
@@ -1092,6 +1122,13 @@ fn the_hubs_own_machine_reads_as_a_paired_one_does() {
         running: Vec::new(),
         unreadable_repositories: Vec::new(),
         full_disk_access: api::FullDiskAccessStateDto::NotApplicable,
+        coverage: Some(api::CoverageDto {
+            attention: Some(api::AttentionDto::Failed {
+                plan: "documents".to_owned(),
+            }),
+            last_good_backup: None,
+            review_at: None,
+        }),
         maintained: Vec::new(),
     };
     let mut operations = OperationsState::from_history(
@@ -1132,6 +1169,7 @@ fn the_hubs_own_machine_reads_as_a_paired_one_does() {
         }),
         "the hub's own build, with no note"
     );
+    assert_eq!(own.coverage, status.coverage, "its status's verdict");
     assert_eq!(own.reports_dropped, 0);
     assert_eq!(
         own.plans,
@@ -1212,10 +1250,12 @@ fn the_hubs_own_plan_tells_its_last_run_and_its_last_success() {
     };
     let read = |plan: api::PlanStatusDto| {
         let status = StatusDto {
+            read_at: None,
             plans: vec![plan],
             running: Vec::new(),
             unreadable_repositories: Vec::new(),
             full_disk_access: api::FullDiskAccessStateDto::NotApplicable,
+            coverage: None,
             maintained: Vec::new(),
         };
         own_machine(
@@ -1264,10 +1304,12 @@ fn the_hubs_own_runs_skipped_in_a_row_read_as_a_paired_machines() {
         next_runs: Vec::new(),
     };
     let status = StatusDto {
+        read_at: None,
         plans: Vec::new(),
         running: Vec::new(),
         unreadable_repositories: Vec::new(),
         full_disk_access: api::FullDiskAccessStateDto::NotApplicable,
+        coverage: None,
         maintained: vec![
             maintained("demo", Vec::new()),
             maintained(

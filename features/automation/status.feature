@@ -2,8 +2,9 @@ Feature: The status summary an AI agent reads
   "Is everything backed up?" is one question. The status summary answers it
   in one reading: for each plan, its last successful backup and how long ago,
   and whether it is overdue for its schedule; and for the agent, the backups
-  running and waiting their turn and the repositories that couldn't be read
-  at their last attempt. It names plans and repositories by their names,
+  running and waiting their turn, the repositories that couldn't be read
+  at their last attempt, and whether the machine is covered, by the rule its
+  hub runs too (decision 198). It names plans and repositories by their names,
   never a secret (I4). Each scenario's plan runs every hour on the
   repository "nas", and the plan "work" runs on the repository "office".
 
@@ -58,3 +59,18 @@ Feature: The status summary an AI agent reads
     When an AI agent reads the status summary
     Then the backup of the plan "home" is running
     And the backup of the plan "work" is waiting
+
+  Scenario: The summary says why this machine needs attention, and its last good backup
+    Given the plan "home" was first scheduled 3 hours ago
+    And the plan "work" last backed up successfully 50 minutes ago
+    When an AI agent reads the status summary
+    Then the summary says this machine needs attention because the plan "home" has no backup yet
+    And the summary says this machine's last good backup is none yet, for the plan "home"
+
+  Scenario: The summary says this machine is covered, and when to read it again
+    Given the plan "home" last backed up successfully 20 minutes ago
+    And the plan "work" last backed up successfully 50 minutes ago
+    When an AI agent reads the status summary
+    Then the summary says this machine needs no attention
+    And the summary says this machine's last good backup is 50 minutes ago, for the plan "work"
+    And the summary says to read it again in 1 hour
