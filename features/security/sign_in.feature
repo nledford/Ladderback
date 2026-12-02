@@ -314,9 +314,10 @@ Feature: Sign-in
       Then the sign-in sets a session cookie with "HttpOnly", "SameSite=Strict" and "Path=/"
       And the session cookie is not marked "Secure"
 
-    Scenario: Signing in from a page served over HTTPS by a proxy marks the cookie Secure
+    Scenario: Signing in from a page served over HTTPS by a proxy uses the host cookie prefix
       When the admin signs in over HTTP with "demo-admin-pass" from the page "https://localhost:{port}"
       Then the sign-in sets a session cookie with "HttpOnly", "SameSite=Strict" and "Secure"
+      And the session cookie is named "__Host-ladderback-session"
 
     Scenario: No cache keeps the answer to a sign-in
       When the admin signs in over HTTP with "demo-admin-pass"
@@ -333,6 +334,12 @@ Feature: Sign-in
       And a "GET" request for "/api/v1/plans" with the session cookie
       When the request is sent
       Then the request is answered with status 200
+
+    Scenario: The admin can read plans when another page plants a cookie
+      Given the admin has signed in over HTTP with "demo-admin-pass"
+      When the admin reads plans with a planted cookie before their session cookie
+      Then the admin can read plans
+
 
     Scenario: With the session cookie, the events stream's handshake is accepted
       Given the admin has signed in over HTTP with "demo-admin-pass"

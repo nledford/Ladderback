@@ -34,6 +34,13 @@ use crate::{Exposure, Running, refused, refused_with};
 /// The session cookie's name.
 pub const COOKIE_NAME: &str = "ladderback-session";
 
+/// The session cookie's name when it is sent over HTTPS.
+const SECURE_COOKIE_NAME: &str = "__Host-ladderback-session";
+
+/// Cookie names tried in priority order, so a host-prefixed session wins
+/// while a browser still carries a legacy cookie.
+const SESSION_COOKIE_NAMES: [&str; 2] = [SECURE_COOKIE_NAME, COOKIE_NAME];
+
 /// The header a changed request carries its session's CSRF token in.
 pub const CSRF_HEADER: HeaderName = HeaderName::from_static("x-csrf-token");
 
@@ -88,16 +95,19 @@ fn reads_only(method: &Method) -> bool {
     method == Method::GET || method == Method::HEAD || method == Method::OPTIONS
 }
 
-/// The session cookie's token, if the request carries one that is a token.
-fn session_token(headers: &HeaderMap) -> Option<Token> {
+/// The request's tokens for one cookie name, in the order their cookies appear.
+fn session_tokens<'a>(
+    headers: &'a HeaderMap,
+    name: &'static str,
+) -> impl Iterator<Item = Token> + 'a {
     headers
         .get_all(COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|cookies| cookies.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(name, _)| *name == COOKIE_NAME)
-        .and_then(|(_, value)| Token::parse(value.trim()))
+        .filter(move |(cookie_name, _)| *cookie_name == name)
+        .filter_map(|(_, value)| Token::parse(value.trim()))
 }
 
 /// Whether a request is one no person caused: the events stream's handshake,
@@ -153,17 +163,24 @@ pub(crate) async fn enforce(
     if path == SESSION_PATH {
         return next.run(request).await;
     }
-    let Some(token) = session_token(request.headers()) else {
+    let mut authenticated = None;
+    'cookie_names: for name in SESSION_COOKIE_NAMES {
+        for token in session_tokens(request.headers(), name) {
+            let session = if on_its_own(&request) {
+                access.peek(&token)
+            } else {
+                access.session(&token).await
+            };
+            if let Some(session) = session {
+                authenticated = Some((token, session));
+                break 'cookie_names;
+            }
+        }
+    }
+    let Some((token, session)) = authenticated else {
         return refused(StatusCode::UNAUTHORIZED, ErrorCode::SignInRequired);
     };
-    let session = if on_its_own(&request) {
-        access.peek(&token)
-    } else {
-        access.session(&token).await
-    };
-    let Some(session) = session else {
-        return refused(StatusCode::UNAUTHORIZED, ErrorCode::SignInRequired);
-    };
+
     // A use that renews the cookie says so on whatever answers it, unless
     // the route sets the cookie itself, as a new admin password forgets it.
     // `Secure` is as the sign-in set it: a same-origin GET has no `Origin`.
@@ -186,16 +203,21 @@ pub(crate) async fn enforce(
     response
 }
 
-/// The session cookie of `token`, lasting `life`. It can't be read by the
-/// page's scripts and is never sent by another site; it is marked `Secure`
-/// when `secure`.
+/// The session cookie of `token`, lasting `life`. Its name is prefixed
+/// `__Host-` when secure, and it is always inaccessible to scripts and
+/// withheld from other sites.
 fn session_cookie(token: &Token, life: CookieLife, secure: bool) -> Option<HeaderValue> {
     let max_age = match life {
         CookieLife::UntilBrowserCloses => String::new(),
         CookieLife::Lasts(lasts) => format!("; Max-Age={}", whole_seconds(lasts)),
     };
     HeaderValue::from_str(&format!(
-        "{COOKIE_NAME}={}; Path=/{max_age}; HttpOnly; SameSite=Strict{}",
+        "{}={}; Path=/{max_age}; HttpOnly; SameSite=Strict{}",
+        if secure {
+            SECURE_COOKIE_NAME
+        } else {
+            COOKIE_NAME
+        },
         token.to_text(),
         if secure { "; Secure" } else { "" }
     ))
@@ -230,13 +252,21 @@ pub(crate) async fn current(
             Some(running),
         );
     }
-    let token = session_token(&headers);
-    let live = match &token {
-        Some(token) if headers.contains_key(&BACKGROUND) => access.peek(token),
-        Some(token) => access.session(token).await,
-        None => None,
-    };
-    let (Some(session), Some(token)) = (live, token) else {
+    let mut live = None;
+    'cookie_names: for name in SESSION_COOKIE_NAMES {
+        for token in session_tokens(&headers, name) {
+            let session = if headers.contains_key(&BACKGROUND) {
+                access.peek(&token)
+            } else {
+                access.session(&token).await
+            };
+            if let Some(session) = session {
+                live = Some((session, token));
+                break 'cookie_names;
+            }
+        }
+    }
+    let Some((session, token)) = live else {
         return answer_signed_out(&access, exposure, running);
     };
     let mut response = answer(
@@ -345,6 +375,9 @@ pub(crate) async fn sign_in(
             if let Some(cookie) = session_cookie(&signed_in.token, signed_in.cookie, secure) {
                 response.headers_mut().insert(SET_COOKIE, cookie);
             }
+            if secure && let Some(cookie) = expired_cookie(COOKIE_NAME, true) {
+                response.headers_mut().append(SET_COOKIE, cookie);
+            }
             response
         }
         Err(SignInRefused::WrongPassword) => {
@@ -380,21 +413,24 @@ pub(crate) async fn sign_out(
         SignIn::On(access) => access,
         SignIn::Off { password, .. } => return answer_off(password.as_ref(), exposure, running),
     };
-    if let Some(token) = session_token(&headers)
-        && let Some(session) = access.peek(&token)
-    {
-        if !csrf_token(&headers).is_some_and(|presented| session.accepts(&presented)) {
-            return refused(StatusCode::FORBIDDEN, ErrorCode::CsrfTokenInvalid);
-        }
-        if let Err(error) = access.sign_out(&token).await {
-            // The session has ended here and the browser forgets its cookie,
-            // but the store still holds it until its next write succeeds,
-            // and a restart before then would bring it back: say so.
-            let mut response = sessions_unavailable(&format!(
-                "a signed-out session could not be forgotten in the database: {error}"
-            ));
-            forget_cookie(&mut response);
-            return response;
+    'cookie_names: for name in SESSION_COOKIE_NAMES {
+        for token in session_tokens(&headers, name) {
+            if let Some(session) = access.peek(&token) {
+                if !csrf_token(&headers).is_some_and(|presented| session.accepts(&presented)) {
+                    return refused(StatusCode::FORBIDDEN, ErrorCode::CsrfTokenInvalid);
+                }
+                if let Err(error) = access.sign_out(&token).await {
+                    // The session has ended here and the browser forgets its cookie,
+                    // but the store still holds it until its next write succeeds,
+                    // and a restart before then would bring it back: say so.
+                    let mut response = sessions_unavailable(&format!(
+                        "a signed-out session could not be forgotten in the database: {error}"
+                    ));
+                    forget_cookie(&mut response);
+                    return response;
+                }
+                break 'cookie_names;
+            }
         }
     }
     let mut response = answer_signed_out(&access, exposure, running);
@@ -441,12 +477,21 @@ pub(crate) fn sessions_unavailable(line: &str) -> Response {
     )
 }
 
-/// Has the browser forget the session cookie.
+/// Has the browser forget both session cookie names.
 fn forget_cookie(response: &mut Response) {
-    let forget = format!("{COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict");
-    if let Ok(value) = HeaderValue::from_str(&forget) {
-        response.headers_mut().insert(SET_COOKIE, value);
+    for (name, secure) in [(COOKIE_NAME, false), (SECURE_COOKIE_NAME, true)] {
+        if let Some(cookie) = expired_cookie(name, secure) {
+            response.headers_mut().append(SET_COOKIE, cookie);
+        }
     }
+}
+
+fn expired_cookie(name: &str, secure: bool) -> Option<HeaderValue> {
+    let expires = format!(
+        "{name}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict{}",
+        if secure { "; Secure" } else { "" }
+    );
+    HeaderValue::from_str(&expires).ok()
 }
 
 /// `POST /api/v1/admin-password`: sets the admin password by the rules

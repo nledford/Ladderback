@@ -342,6 +342,98 @@ async fn a_live_sessions_reads_reach_their_route_with_its_cookie_among_others() 
 }
 
 #[tokio::test]
+async fn a_planted_cookie_before_the_session_cookie_does_not_hide_the_session() {
+    let on = on();
+    let (cookie, _) = signed_in(&on).await;
+    let planted = Token::from_bytes([1; 32]).to_text();
+    let cookies = format!("{COOKIE_NAME}={planted}; {cookie}");
+    assert_let_through(
+        &on,
+        get("/api/v1/plans", &[("cookie", &cookies)]),
+        "the real session follows a planted cookie",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_planted_legacy_cookie_does_not_hide_a_secure_host_cookie() {
+    let on = on();
+    let origin = format!("https://{OWN_HOST}");
+    let response = send(&on, sign_in_request(PASSWORD, &[("origin", &origin)])).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let cookie = set_cookie(&response).split(';').next().unwrap().to_owned();
+    assert!(cookie.starts_with("__Host-ladderback-session="));
+    let planted = Token::from_bytes([2; 32]).to_text();
+    let cookies = format!("{COOKIE_NAME}={planted}; {cookie}");
+    assert_let_through(
+        &on,
+        get("/api/v1/plans", &[("cookie", &cookies)]),
+        "the secure session follows a planted legacy cookie",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_secure_cookie_wins_over_a_live_legacy_cookie() {
+    let on = on();
+    let (legacy, _) = signed_in(&on).await;
+    let origin = format!("https://{OWN_HOST}");
+    let signed_in = send(&on, sign_in_request(PASSWORD, &[("origin", &origin)])).await;
+    assert_eq!(signed_in.status(), StatusCode::OK);
+    let secure = set_cookie(&signed_in).split(';').next().unwrap().to_owned();
+    let csrf = json(signed_in).await["csrf-token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let cookies = format!("{legacy}; {secure}");
+    let current = send(&on, get(SESSION_PATH, &[("cookie", &cookies)])).await;
+    assert_eq!(
+        json(current).await["csrf-token"].as_str(),
+        Some(csrf.as_str())
+    );
+    let changed = send(&on, change_request(&cookies, &csrf, Some(PASSWORD))).await;
+    assert_eq!(changed.status(), StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn sign_out_uses_the_secure_session_when_a_legacy_session_is_also_live() {
+    let on = on();
+    let (legacy, _) = signed_in(&on).await;
+    let origin = format!("https://{OWN_HOST}");
+    let signed_in = send(&on, sign_in_request(PASSWORD, &[("origin", &origin)])).await;
+    assert_eq!(signed_in.status(), StatusCode::OK);
+    let secure = set_cookie(&signed_in).split(';').next().unwrap().to_owned();
+    let csrf = json(signed_in).await["csrf-token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let cookies = format!("{legacy}; {secure}");
+    let response = send(
+        &on,
+        build(
+            Method::DELETE,
+            SESSION_PATH,
+            &[
+                ("cookie", &cookies),
+                ("content-type", "application/json"),
+                ("x-csrf-token", &csrf),
+            ],
+            "",
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        json(send(&on, get(SESSION_PATH, &[("cookie", &secure)])).await).await["sign-in"],
+        "signed-out"
+    );
+    assert_eq!(
+        json(send(&on, get(SESSION_PATH, &[("cookie", &legacy)])).await).await["sign-in"],
+        "signed-in"
+    );
+}
+
+#[tokio::test]
 async fn a_changed_request_without_its_sessions_csrf_token_is_refused() {
     let on = on();
     let (cookie, csrf) = signed_in(&on).await;
@@ -464,11 +556,23 @@ async fn the_cookie_is_secure_only_for_a_page_served_over_https_by_its_own_host(
         let headers: Vec<(&str, &str)> = origin.iter().map(|o| ("origin", o.as_str())).collect();
         let response = send(&on, sign_in_request(PASSWORD, &headers)).await;
         assert_eq!(response.status(), StatusCode::OK, "{origin:?}");
+        let cookie = set_cookie(&response);
+        assert_eq!(cookie.ends_with("; Secure"), secure, "{origin:?}");
         assert_eq!(
-            set_cookie(&response).ends_with("; Secure"),
+            cookie.starts_with("__Host-ladderback-session="),
             secure,
-            "{origin:?}"
+            "{cookie}"
         );
+        if secure {
+            let cookies: Vec<_> = response.headers().get_all(SET_COOKIE).iter().collect();
+            assert_eq!(cookies.len(), 2, "{origin:?}");
+            assert_eq!(
+                cookies[1].to_str().unwrap(),
+                format!("{COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict; Secure")
+            );
+        } else {
+            assert_eq!(response.headers().get_all(SET_COOKIE).iter().count(), 1);
+        }
     }
 }
 
@@ -644,9 +748,15 @@ async fn signing_out_ends_the_session_and_has_the_browser_forget_its_cookie() {
     );
     let response = send(&on, request).await;
     assert_eq!(response.status(), StatusCode::OK);
+    let forgotten: Vec<_> = response.headers().get_all(SET_COOKIE).iter().collect();
+    assert_eq!(forgotten.len(), 2);
     assert_eq!(
-        set_cookie(&response),
+        forgotten[0].to_str().unwrap(),
         format!("{COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict")
+    );
+    assert_eq!(
+        forgotten[1].to_str().unwrap(),
+        "__Host-ladderback-session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict; Secure"
     );
     assert_eq!(
         json(response).await,
@@ -1072,14 +1182,28 @@ fn change_request(cookie: &str, csrf: &str, current: Option<&str>) -> Request {
 }
 
 #[tokio::test]
-async fn a_changed_password_has_the_browser_forget_the_session_s_cookie() {
+async fn a_changed_password_forgets_both_session_cookie_names() {
     let on = on();
-    let (cookie, csrf) = signed_in(&on).await;
+    let origin = format!("https://{OWN_HOST}");
+    let signed_in = send(&on, sign_in_request(PASSWORD, &[("origin", &origin)])).await;
+    assert_eq!(signed_in.status(), StatusCode::OK);
+    let cookie = set_cookie(&signed_in).split(';').next().unwrap().to_owned();
+    assert!(cookie.starts_with("__Host-ladderback-session="));
+    let csrf = json(signed_in).await["csrf-token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let response = send(&on, change_request(&cookie, &csrf, Some(PASSWORD))).await;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let forgotten: Vec<_> = response.headers().get_all(SET_COOKIE).iter().collect();
+    assert_eq!(forgotten.len(), 2);
     assert_eq!(
-        set_cookie(&response),
+        forgotten[0].to_str().unwrap(),
         format!("{COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict")
+    );
+    assert_eq!(
+        forgotten[1].to_str().unwrap(),
+        "__Host-ladderback-session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict; Secure"
     );
     assert_sign_in_required(&on, get("/api/v1/plans", &[("cookie", &cookie)]), "after").await;
     assert_eq!(
