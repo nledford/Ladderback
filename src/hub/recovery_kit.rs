@@ -98,6 +98,16 @@ fn own_hub(localizer: &Localizer) -> io::Result<Result<OwnHub, ExitCode>> {
         say(localizer, msg::CLI_NO_DATA_DIR, &[])?;
         return Ok(Err(ExitCode::FAILURE));
     };
+    match os_user::owns(&data_dir) {
+        Ok(true) => {}
+        Ok(false) => {
+            say(localizer, msg::ERROR_RECOVERY_KIT_NOT_OWNER, &[])?;
+            return Ok(Err(ExitCode::FAILURE));
+        }
+        // No data folder holds no hub key: the use case says so.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return refused(localizer, &error.to_string()).map(Err),
+    }
     let runtime = match runtime(localizer)? {
         Ok(runtime) => runtime,
         Err(code) => return Ok(Err(code)),
@@ -182,7 +192,39 @@ fn run(localizer: &Localizer, out: Option<PathBuf>) -> io::Result<ExitCode> {
 /// `ladderback recovery-kit --confirm`: asks for one group of the seed on
 /// the terminal, and confirms the kit when it is typed back.
 fn run_confirm(localizer: &Localizer) -> io::Result<ExitCode> {
-    todo!()
+    if !terminal::stdin_is_terminal() {
+        say(localizer, msg::CLI_RECOVERY_KIT_CONFIRM_NO_TERMINAL, &[])?;
+        return Ok(ExitCode::FAILURE);
+    }
+    let OwnHub {
+        user,
+        command,
+        runtime,
+    } = match own_hub(localizer)? {
+        Ok(hub) => hub,
+        Err(code) => return Ok(code),
+    };
+    let group = match runtime.block_on(command.group_to_ask()) {
+        Ok(group) => group,
+        Err(refusal) => return kit_refused(localizer, &refusal),
+    };
+    let confirmed = match typed_group(localizer, group)? {
+        Some(typed) => runtime.block_on(command.confirm(user, group, &typed)),
+        None => Err(KitConfirmRefused::WrongGroup),
+    };
+    match confirmed {
+        Ok(()) => {
+            say(localizer, msg::CLI_RECOVERY_KIT_CONFIRMED, &[])?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(refusal) => {
+            let Some((id, args)) = confirm_refusal_said(&refusal) else {
+                return refused(localizer, &format!("{refusal:?}"));
+            };
+            say(localizer, id, &args)?;
+            Ok(ExitCode::FAILURE)
+        }
+    }
 }
 
 /// Asks for `group` and reads it, which the terminal doesn't show; the line
@@ -212,7 +254,11 @@ fn typed_group(localizer: &Localizer, group: SeedGroup) -> io::Result<Option<Typ
 pub(crate) fn confirm_refusal_said(
     refusal: &KitConfirmRefused,
 ) -> Option<(MessageId, Vec<(&'static str, MsgArg)>)> {
-    todo!()
+    match refusal {
+        KitConfirmRefused::WrongGroup => Some((msg::ERROR_RECOVERY_KIT_GROUP_WRONG, Vec::new())),
+        KitConfirmRefused::Kit(refusal) => refusal_said(refusal),
+        KitConfirmRefused::NotAsked => None,
+    }
 }
 
 /// Writes the kit's text to `file` and onto the disk.

@@ -138,7 +138,7 @@ enum Command {
     RecoveryKit {
         #[arg(long, value_name = "PATH")]
         out: Option<std::path::PathBuf>,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "out")]
         confirm: bool,
     },
     InstallService,

@@ -26,7 +26,7 @@ pub fn name() -> Option<String> {
 /// the effective user, never with a name any caller can set.
 #[cfg(unix)]
 pub fn owns(folder: &std::path::Path) -> std::io::Result<bool> {
-    todo!()
+    owned_by(folder, nix::unistd::geteuid().as_raw())
 }
 
 /// Whether the user this process runs as owns `folder`. Outside Unix the
@@ -40,7 +40,8 @@ pub fn owns(_folder: &std::path::Path) -> std::io::Result<bool> {
 /// Whether the user numbered `uid` owns `folder`.
 #[cfg(unix)]
 fn owned_by(folder: &std::path::Path, uid: u32) -> std::io::Result<bool> {
-    todo!()
+    use std::os::unix::fs::MetadataExt as _;
+    Ok(std::fs::metadata(folder)?.uid() == uid)
 }
 
 #[cfg(all(test, unix))]
