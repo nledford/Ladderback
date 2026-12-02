@@ -345,6 +345,49 @@ ui-dashboard-resumed =
        *[other] Live updates are on again. { $count } { -machine(form: "other") } changed while they were paused.
     }
 
+# Said through the screen reader's announcer on the dashboard or a machine's page when a backup of a machine's plan, which the page showed before, failed (#1729). Said assertively.
+# $hostname (string): the machine's name.
+# $plan (string): the plan's ID.
+ui-dashboard-news-backup-failed = The backup of { $plan } on { $hostname } failed.
+
+# Said politely through the screen reader's announcer on the dashboard or a machine's page when a backup of a machine's plan succeeded (#1729).
+# $hostname (string): the machine's name.
+# $plan (string): the plan's ID.
+ui-dashboard-news-backup-succeeded = The backup of { $plan } on { $hostname } succeeded.
+
+# Said politely through the screen reader's announcer on the dashboard or a machine's page when a backup of a machine's plan succeeded with warnings, which the machine's page lists (#1729).
+# $hostname (string): the machine's name.
+# $plan (string): the plan's ID.
+ui-dashboard-news-backup-warned = The backup of { $plan } on { $hostname } succeeded with warnings.
+
+# Said politely through the screen reader's announcer on the dashboard or a machine's page when a machine that needed no attention starts needing it (#1881), assertively when the reason is a failed run. The sentence after it, one of the ui-dashboard-attention-* messages, says why; it is left out before ui-dashboard-attention-unknown-reason, which says the machine needs attention itself.
+# $hostname (string): the machine's name.
+ui-dashboard-news-attention = { $hostname } needs attention.
+
+# Said politely through the screen reader's announcer on the dashboard or a machine's page when the hub let go of a machine's connection (#1729).
+# $hostname (string): the machine's name.
+ui-dashboard-news-offline = { $hostname } went offline.
+
+# Said politely through the screen reader's announcer on the dashboard or a machine's page when the hub holds a machine's connection again (#1729).
+# $hostname (string): the machine's name.
+ui-dashboard-news-online = { $hostname } came online.
+
+# Said through the screen reader's announcer on the dashboard before the sentences that tell what changed, when several machines changed at once (#1729). The ui-dashboard-news-* sentences follow it.
+# $count (number): how many machines changed.
+ui-dashboard-news-machines =
+    { $count ->
+        [one] One { -machine } changed.
+       *[other] { $count } { -machine(form: "other") } changed.
+    }
+
+# Said through the screen reader's announcer after the first three changes told at once, counting the rest, which the page shows (#1729).
+# $count (number): how many more changes there are.
+ui-dashboard-news-more =
+    { $count ->
+        [one] One more change shows on the page.
+       *[other] { $count } more changes show on the page.
+    }
+
 # The sentence above the machines' cards, under the dashboard's heading: how many of the machines the page shows need attention, which the links after it name (decision 175), in one pattern at every count but one machine, which it calls "this machine" (#1882). The form of the whole is chosen by the plural of $count.
 # $count (number): how many machines the page shows, this hub among them.
 # $attention (number): how many of them need attention.
@@ -363,56 +406,56 @@ ui-dashboard-summary =
             }
     }
 
-# A link after ui-dashboard-summary to the page of a machine approved more than 15 minutes ago that hasn't reported its plans (decision 198).
+# A link after ui-dashboard-summary to the page of a machine approved more than 15 minutes ago that hasn't reported its plans (decision 198). Also said on its own through the screen reader's announcer, after ui-dashboard-news-attention.
 # $hostname (string): the machine's name.
 ui-dashboard-attention-not-reported = { $hostname } hasn't reported its plans since it was approved.
 
-# A link after ui-dashboard-summary to the page of a machine that reported no plans, so nothing on it is backed up (decision 198).
+# A link after ui-dashboard-summary to the page of a machine that reported no plans, so nothing on it is backed up (decision 198). Also said on its own through the screen reader's announcer, after ui-dashboard-news-attention.
 # $hostname (string): the machine's name.
 ui-dashboard-attention-no-plans = { $hostname } has no plans.
 
-# A link after ui-dashboard-summary to the page of a machine whose plan, one that runs on a schedule, has never backed up, past the grace a new plan is given (decision 198).
+# A link after ui-dashboard-summary to the page of a machine whose plan, one that runs on a schedule, has never backed up, past the grace a new plan is given (decision 198). Also said on its own through the screen reader's announcer, after ui-dashboard-news-attention.
 # $hostname (string): the machine's name.
 # $plan (string): the plan's ID.
 ui-dashboard-attention-no-backup-yet = { $plan } on { $hostname } has no backup yet.
 
-# A link after ui-dashboard-summary to the page of a machine whose plan has never backed up, when none of the machine's plans runs on a schedule (decision 198).
+# A link after ui-dashboard-summary to the page of a machine whose plan has never backed up, when none of the machine's plans runs on a schedule (decision 198). Also said on its own through the screen reader's announcer, after ui-dashboard-news-attention.
 # $hostname (string): the machine's name.
 # $plan (string): the plan's ID.
 ui-dashboard-attention-no-backup-yet-unscheduled = { $plan } on { $hostname } has no backup yet, and no plan there runs on a schedule.
 
-# A link after ui-dashboard-summary to the page of a machine whose plan is overdue: its last good backup is a whole run of its schedule behind (decision 198).
+# A link after ui-dashboard-summary to the page of a machine whose plan is overdue: its last good backup is a whole run of its schedule behind (decision 198). Also said on its own through the screen reader's announcer, after ui-dashboard-news-attention.
 # $hostname (string): the machine's name.
 # $plan (string): the plan's ID.
 # $when (string): when its last good backup was, as its age, which a ui-time-text-* message writes ("3 days ago").
 ui-dashboard-attention-overdue = { $plan } on { $hostname } is overdue: its last good backup was { $when }.
 
-# A link after ui-dashboard-summary to the page of a machine whose plan last backed up more than 7 days ago, when none of the machine's plans runs on a schedule (decision 198).
+# A link after ui-dashboard-summary to the page of a machine whose plan last backed up more than 7 days ago, when none of the machine's plans runs on a schedule (decision 198). Also said on its own through the screen reader's announcer, after ui-dashboard-news-attention.
 # $hostname (string): the machine's name.
 # $plan (string): the plan's ID.
 # $when (string): when its last good backup was, as its age, which a ui-time-text-* message writes ("8 days ago").
 ui-dashboard-attention-overdue-unscheduled = { $plan } on { $hostname } is overdue: its last good backup was { $when }, and no plan there runs on a schedule.
 
-# A link after ui-dashboard-summary to the page of a machine that needs attention for a reason this page can't name: the hub serves the page, so the page is older than the hub, as a page kept open across the hub's update is. Reloading the page reads the reason.
+# A link after ui-dashboard-summary to the page of a machine that needs attention for a reason this page can't name: the hub serves the page, so the page is older than the hub, as a page kept open across the hub's update is. Reloading the page reads the reason. Also said on its own through the screen reader's announcer when the machine starts needing attention, without ui-dashboard-news-attention before it, so it must say by itself that the machine needs attention.
 # $hostname (string): the machine's name.
 ui-dashboard-attention-unknown-reason = { $hostname } needs attention for a reason this page, older than the { -hub }, can't name. Reload the page to read it.
 
-# A link after ui-dashboard-summary to the page of a machine the hub gave no verdict on, as a hub before decision 198 doesn't, so it never reads as backed up.
+# A link after ui-dashboard-summary to the page of a machine the hub gave no verdict on, as a hub before decision 198 doesn't, so it never reads as backed up. Also said on its own through the screen reader's announcer, after ui-dashboard-news-attention.
 # $hostname (string): the machine's name.
 ui-dashboard-attention-no-verdict = The { -hub } didn't say whether { $hostname } is backed up.
 
-# A link after ui-dashboard-summary to the page of a machine whose plan's last run failed.
+# A link after ui-dashboard-summary to the page of a machine whose plan's last run failed. Also said on its own through the screen reader's announcer, after ui-dashboard-news-attention.
 # $hostname (string): the machine's name.
 # $plan (string): the plan's ID.
 ui-dashboard-attention-failed = The last run of { $plan } on { $hostname } failed.
 
-# A link after ui-dashboard-summary to the page of a machine of a release before decision 198 whose planned run is more than 5 minutes past while it is offline or nothing of it runs.
+# A link after ui-dashboard-summary to the page of a machine of a release before decision 198 whose planned run is more than 5 minutes past while it is offline or nothing of it runs. Also said on its own through the screen reader's announcer, after ui-dashboard-news-attention.
 # $hostname (string): the machine's name.
 # $plan (string): the plan's ID.
 # $due (string): when the run was planned for, as its age, which a ui-time-text-* message writes ("3 hours ago").
 ui-dashboard-attention-due = { $plan } on { $hostname } was due { $due } and hasn't run.
 
-# A link after ui-dashboard-summary to the page of a machine whose repository's scheduled runs of one kind were skipped three times or more in a row, as ui-machine-card-skipped says it.
+# A link after ui-dashboard-summary to the page of a machine whose repository's scheduled runs of one kind were skipped three times or more in a row, as ui-machine-card-skipped says it. Also said on its own through the screen reader's announcer, after ui-dashboard-news-attention.
 # $hostname (string): the machine's name.
 # $repository (string): the repository's alias on the machine.
 # $kind (string): the kind of run: check or prune.
