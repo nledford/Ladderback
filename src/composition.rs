@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use api::{ErrorCode, MsgArg, UiEvent, WarningCode};
-use app::announce::failure;
+use app::announce::{failure, warning_code};
 use domain::execution::locations::LocationsRecord;
 use domain::execution::logged_entry::RestoredTo;
 use domain::execution::skipped::ScheduledRun;
@@ -622,24 +622,6 @@ fn status_text(status: &OperationStatus) -> &'static str {
         OperationStatus::SucceededWithWarnings => "succeeded-with-warnings",
         OperationStatus::Failed { .. } => "failed",
         OperationStatus::Canceled => "cancelled",
-    }
-}
-
-/// A warning's kind, as the wire names it.
-fn warning_code(kind: WarningKind) -> WarningCode {
-    match kind {
-        WarningKind::SourceUnreadable => WarningCode::SourceUnreadable,
-        WarningKind::Hook => WarningCode::HookWarning,
-        WarningKind::MaintenancePartial => WarningCode::MaintenancePartial,
-        WarningKind::CheckWarning => WarningCode::CheckWarning,
-        WarningKind::CheckError => WarningCode::CheckError,
-        WarningKind::OtherHosts => WarningCode::MaintenanceOtherHosts,
-        WarningKind::LocationSkipped => WarningCode::LocationSkipped,
-        WarningKind::SecretFileReadable => WarningCode::SecretFileReadable,
-        WarningKind::SecretFileWritable => WarningCode::SecretFileWritable,
-        WarningKind::FullDiskAccessMissing => WarningCode::FullDiskAccessMissing,
-        WarningKind::DatabaseCopyNotTaken => WarningCode::DatabaseCopyNotTaken,
-        WarningKind::Other => WarningCode::Unknown,
     }
 }
 

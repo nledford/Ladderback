@@ -80,6 +80,7 @@ fn succeeded_at(at: Timestamp) -> UiEvent {
     UiEvent::OperationSucceeded {
         operation: ID.to_owned(),
         finished_at: at.to_string(),
+        warnings: Vec::new(),
     }
 }
 
@@ -90,6 +91,7 @@ fn failed_at(at: Timestamp, code: ErrorCode, args: Vec<MsgArg>) -> UiEvent {
         code,
         args,
         finished_at: at.to_string(),
+        warnings: Vec::new(),
     }
 }
 
@@ -413,6 +415,7 @@ async fn a_run_canceled_before_the_log_has_its_start_announces_only_its_cancel()
         [UiEvent::OperationCanceled {
             operation: id().as_uuid().hyphenated().to_string(),
             finished_at: t(0).to_string(),
+            warnings: Vec::new(),
         }]
     );
 }

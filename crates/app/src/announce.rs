@@ -7,10 +7,10 @@
 //! engine's own start and end are no news: only the run knows when the log
 //! has them.
 
-use api::{ErrorCode, ErrorDto, MsgArg, UiEvent, WarningCode};
+use api::{ErrorCode, ErrorDto, MsgArg, UiEvent, WarningCode, WarningCount};
 use domain::execution::refusal::SettingRefusal;
 use domain::execution::{
-    FailureReason, HookEnd, HookPlace, Operation, OperationStatus, TurnRefusal,
+    FailureReason, HookEnd, HookPlace, Operation, OperationStatus, TurnRefusal, WarningKind,
 };
 use domain::{OperationId, RepositoryId, Timestamp};
 
@@ -54,15 +54,25 @@ pub(crate) async fn announce_start(
 }
 
 /// The news that `operation` ended: a success, a failure or a cancel, with
-/// the time it finished. `None` for an operation that has not ended.
+/// the time it finished and how many warnings of each code it recorded.
+/// `None` for an operation that has not ended.
 pub fn end_of(operation: &Operation) -> Option<UiEvent> {
     let finished_at = operation.finished_at()?.to_string();
     let id = operation.id().as_uuid().hyphenated().to_string();
+    let warnings = operation
+        .warning_counts()
+        .iter()
+        .map(|&(kind, count)| WarningCount {
+            code: warning_code(kind),
+            count,
+        })
+        .collect();
     match operation.status() {
         OperationStatus::Succeeded | OperationStatus::SucceededWithWarnings => {
             Some(UiEvent::OperationSucceeded {
                 operation: id,
                 finished_at,
+                warnings,
             })
         }
         OperationStatus::Failed { reason } => {
@@ -72,13 +82,33 @@ pub fn end_of(operation: &Operation) -> Option<UiEvent> {
                 code: failure.code,
                 args: failure.positional(),
                 finished_at,
+                warnings,
             })
         }
         OperationStatus::Canceled => Some(UiEvent::OperationCanceled {
             operation: id,
             finished_at,
+            warnings,
         }),
         OperationStatus::Queued | OperationStatus::Running => None,
+    }
+}
+
+/// A warning's kind, as the wire names it.
+pub fn warning_code(kind: WarningKind) -> WarningCode {
+    match kind {
+        WarningKind::SourceUnreadable => WarningCode::SourceUnreadable,
+        WarningKind::Hook => WarningCode::HookWarning,
+        WarningKind::MaintenancePartial => WarningCode::MaintenancePartial,
+        WarningKind::CheckWarning => WarningCode::CheckWarning,
+        WarningKind::CheckError => WarningCode::CheckError,
+        WarningKind::OtherHosts => WarningCode::MaintenanceOtherHosts,
+        WarningKind::LocationSkipped => WarningCode::LocationSkipped,
+        WarningKind::SecretFileReadable => WarningCode::SecretFileReadable,
+        WarningKind::SecretFileWritable => WarningCode::SecretFileWritable,
+        WarningKind::FullDiskAccessMissing => WarningCode::FullDiskAccessMissing,
+        WarningKind::DatabaseCopyNotTaken => WarningCode::DatabaseCopyNotTaken,
+        WarningKind::Other => WarningCode::Unknown,
     }
 }
 
@@ -105,6 +135,7 @@ pub fn daemon_stopped(operation: OperationId, at: Timestamp) -> UiEvent {
         code: failure.code,
         args: failure.positional(),
         finished_at: at.to_string(),
+        warnings: Vec::new(),
     }
 }
 
@@ -383,16 +414,21 @@ mod tests {
             Some(UiEvent::OperationSucceeded {
                 operation: ID.to_owned(),
                 finished_at: t(60).to_string(),
+                warnings: Vec::new(),
             })
         );
     }
 
+    /// A success with warnings is announced as a success, with how many
+    /// warnings of each code it recorded (decision 187).
     #[test]
     fn a_success_with_warnings_is_announced_as_a_success() {
         let mut operation = running();
-        operation
-            .record_warning(warning())
-            .expect("a running operation takes a warning");
+        for _ in 0..2 {
+            operation
+                .record_warning(warning())
+                .expect("a running operation takes a warning");
+        }
         operation.succeed(t(60)).expect("a running operation ends");
         assert_eq!(operation.status(), &OperationStatus::SucceededWithWarnings);
         assert_eq!(
@@ -400,8 +436,38 @@ mod tests {
             Some(UiEvent::OperationSucceeded {
                 operation: ID.to_owned(),
                 finished_at: t(60).to_string(),
+                warnings: vec![WarningCount {
+                    code: WarningCode::SourceUnreadable,
+                    count: 2,
+                }],
             })
         );
+    }
+
+    /// Each kind of warning goes on the wire under the code the log keeps
+    /// it by, so a page, a notification and a hub name it alike.
+    #[test]
+    fn each_warning_kind_goes_on_the_wire_under_its_stored_code() {
+        for kind in [
+            WarningKind::SourceUnreadable,
+            WarningKind::Hook,
+            WarningKind::MaintenancePartial,
+            WarningKind::CheckWarning,
+            WarningKind::CheckError,
+            WarningKind::OtherHosts,
+            WarningKind::LocationSkipped,
+            WarningKind::SecretFileReadable,
+            WarningKind::SecretFileWritable,
+            WarningKind::FullDiskAccessMissing,
+            WarningKind::DatabaseCopyNotTaken,
+            WarningKind::Other,
+        ] {
+            assert_eq!(
+                serde_json::to_value(warning_code(kind)).ok(),
+                Some(serde_json::Value::String(kind.code().to_owned())),
+                "{kind:?}"
+            );
+        }
     }
 
     #[test]
@@ -422,6 +488,7 @@ mod tests {
                 code: ErrorCode::OperationFailed,
                 args: vec![MsgArg::Text("repository not found".to_owned())],
                 finished_at: t(60).to_string(),
+                warnings: Vec::new(),
             })
         );
     }
@@ -500,6 +567,7 @@ mod tests {
             Some(UiEvent::OperationCanceled {
                 operation: operation.id().as_uuid().hyphenated().to_string(),
                 finished_at: t(5).to_string(),
+                warnings: Vec::new(),
             })
         );
     }
@@ -1193,6 +1261,7 @@ mod tests {
                 code: ErrorCode::SecretCommandFailed,
                 args: vec![text("password"), text("pass"), text("pass: no such entry")],
                 finished_at: t(60).to_string(),
+                warnings: Vec::new(),
             })
         );
     }

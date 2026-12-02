@@ -113,6 +113,7 @@ impl News {
             UiEvent::OperationSucceeded {
                 operation,
                 finished_at,
+                ..
             } => (operation, Turn::Ended(Outcome::Succeeded), finished_at),
             UiEvent::OperationFailed {
                 operation,

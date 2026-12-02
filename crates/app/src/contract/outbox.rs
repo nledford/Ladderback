@@ -88,6 +88,7 @@ fn report(n: u128, happening: Happening) -> AgentReport {
         op_id: op(n),
         happening,
         at: EpochSeconds::from_seconds(1_800_000_000 + u64::try_from(n).unwrap_or(0)),
+        warnings: domain::fleet::WarningCounts::none(),
     }
 }
 
@@ -351,7 +352,13 @@ async fn a_failure_keeps_its_code(harness: &dyn OutboxHarness) {
     let Some(code) = ok(WireName::parse("repository-unreachable"), "a code") else {
         return;
     };
-    let failed = report(9, Happening::Failed { code });
+    let failed = report(
+        9,
+        Happening::Failed {
+            code,
+            words: domain::fleet::FailureWords::none(),
+        },
+    );
     appended(outbox.as_ref(), &failed).await;
     let held = waiting(outbox.as_ref()).await;
     assert_eq!(held.first().map(|entry| &entry.report), Some(&failed));

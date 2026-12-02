@@ -32,6 +32,7 @@ fn operation(n: u128, outcome: ReportedOutcome) -> ReportedOperation {
         started_at: Some(EpochSeconds::from_seconds(1_800_000_000)),
         ended_at: None,
         outcome,
+        warnings: crate::fleet::WarningCounts::none(),
     }
 }
 
@@ -217,6 +218,7 @@ fn a_canceled_operations_progress_is_not_shown() {
         op_id: progress_of(1).op_id,
         happening,
         at: EpochSeconds::from_seconds(seconds),
+        warnings: crate::fleet::WarningCounts::none(),
     };
     let reports = [
         report(Happening::Started, 100),

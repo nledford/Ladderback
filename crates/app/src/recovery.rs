@@ -364,6 +364,7 @@ mod tests {
             code: ErrorCode::DaemonStopped,
             args: Vec::new(),
             finished_at: at.to_string(),
+            warnings: Vec::new(),
         }
     }
 

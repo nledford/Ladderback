@@ -928,6 +928,7 @@ async fn the_page_shows_each_approved_machine_with_its_latest_operations() {
     daemon.registry.hold(agent(2, "laptop", false, earlier));
     let failed = Happening::Failed {
         code: WireName::parse("repository-unreachable").unwrap(),
+        words: domain::fleet::FailureWords::none(),
     };
     for (seq, n, happening, at) in [
         (1, 1, Happening::Started, 1_799_999_000),
@@ -942,6 +943,7 @@ async fn the_page_shows_each_approved_machine_with_its_latest_operations() {
                 op_id: OperationId::from_uuid(Uuid::from_u128(n)),
                 happening,
                 at: EpochSeconds::from_seconds(at),
+                warnings: domain::fleet::WarningCounts::none(),
             },
         };
         daemon
@@ -979,6 +981,10 @@ async fn the_page_shows_each_approved_machine_with_its_latest_operations() {
                     ended_at: time(1_799_999_300),
                     outcome: api::MachineOutcomeDto::Canceled,
                     code: None,
+                    args: std::collections::BTreeMap::new(),
+                    detail: None,
+                    warnings: Vec::new(),
+                    more_warnings: None,
                 },
                 api::MachineOperationDto {
                     operation: Uuid::from_u128(2).to_string(),
@@ -986,6 +992,10 @@ async fn the_page_shows_each_approved_machine_with_its_latest_operations() {
                     ended_at: time(1_799_999_200),
                     outcome: api::MachineOutcomeDto::Failed,
                     code: Some("repository-unreachable".to_owned()),
+                    args: std::collections::BTreeMap::new(),
+                    detail: None,
+                    warnings: Vec::new(),
+                    more_warnings: None,
                 },
                 api::MachineOperationDto {
                     operation: Uuid::from_u128(1).to_string(),
@@ -993,6 +1003,10 @@ async fn the_page_shows_each_approved_machine_with_its_latest_operations() {
                     ended_at: time(1_799_999_100),
                     outcome: api::MachineOutcomeDto::Succeeded,
                     code: None,
+                    args: std::collections::BTreeMap::new(),
+                    detail: None,
+                    warnings: Vec::new(),
+                    more_warnings: None,
                 },
             ],
             plans: None,

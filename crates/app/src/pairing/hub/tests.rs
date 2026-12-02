@@ -152,6 +152,7 @@ fn entry(seq: u64, n: u128, happening: Happening, at: u64) -> OutboxEntry {
             op_id: op(n),
             happening,
             at: EpochSeconds::from_seconds(at),
+            warnings: domain::fleet::WarningCounts::none(),
         },
     }
 }
@@ -404,7 +405,15 @@ async fn each_report_taken_is_told_once() {
         &[
             entry(1, 0x0a, Happening::Started, 100),
             entry(2, 0x0a, Happening::Succeeded, 160),
-            entry(3, 0x0b, Happening::Failed { code }, 200),
+            entry(
+                3,
+                0x0b,
+                Happening::Failed {
+                    code,
+                    words: domain::fleet::FailureWords::none(),
+                },
+                200,
+            ),
             entry(4, 0x0c, Happening::Canceled, 260),
         ],
     )
@@ -489,12 +498,14 @@ async fn the_dashboard_shows_approved_machines_with_their_latest_operations() {
                 started_at: Some(EpochSeconds::from_seconds(200)),
                 ended_at: None,
                 outcome: ReportedOutcome::Running,
+                warnings: domain::fleet::WarningCounts::none(),
             },
             ReportedOperation {
                 op_id: op(0x0a),
                 started_at: Some(EpochSeconds::from_seconds(100)),
                 ended_at: Some(EpochSeconds::from_seconds(160)),
                 outcome: ReportedOutcome::Succeeded,
+                warnings: domain::fleet::WarningCounts::none(),
             },
         ]
     );

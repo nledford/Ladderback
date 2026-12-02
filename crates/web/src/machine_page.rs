@@ -7,9 +7,10 @@
 //! some out. The hub's own page shows its own plans and operations, read as
 //! the dashboard reads them for its card. The page reads, follows and
 //! pauses as the dashboard does (`dashboard_page.rs`); what it shows is
-//! `dashboard.rs`'s, decided on the host. It is a page not found for a
-//! machine the hub hasn't approved, and on a daemon that isn't a hub. The
-//! `@ui` scenarios of `features/ui/machine_page.feature` run it.
+//! `dashboard.rs`'s, and what an operation says beside how it came out is
+//! `operations/details.rs`'s, both decided on the host. It is a page not
+//! found for a machine the hub hasn't approved, and on a daemon that isn't
+//! a hub. The `@ui` scenarios of `features/ui/machine_page.feature` run it.
 
 use std::sync::Arc;
 
@@ -22,12 +23,13 @@ use crate::components::alert::rules::AlertTone;
 use crate::components::skeleton::rules::Awaited;
 use crate::components::{
     AWAITED, Alert, Column, Name, Progress, Sentences, State, StatusBadge, Table, first_load,
-    paced, say_when_shown,
+    paced, say_when_shown, sentence_view,
 };
 use crate::dashboard::{
     Fleet, connection_line, no_plans, not_found, outcome_badge, progress_reading,
 };
 use crate::dashboard_page::{follow, pause_control, shown_instant};
+use crate::operations::details::{Failure, OperationDetails, details};
 use crate::operations_page::badge_of;
 use crate::routes::{NotFound, PAGE_HEADING_ID, PageHeading, machine_title, text_with, time_view};
 use crate::settings::agents::hub_known;
@@ -435,16 +437,40 @@ fn operation_columns(
             },
         )
     };
-    let code = Column::new(
-        "code",
-        text(localizer, msg::UI_DASHBOARD_CODE),
-        Rem::tenths(120),
-        |row: Signal<MachineOperationDto>| {
-            view! { <bdi>{move || row.with(|row| row.code.clone().unwrap_or_default())}</bdi> }
+    let details = {
+        let localizer = Arc::clone(localizer);
+        Column::new(
+            "details",
+            text(&localizer, msg::UI_DASHBOARD_DETAILS),
+            Rem::tenths(320),
+            move |row: Signal<MachineOperationDto>| {
+                let localizer = Arc::clone(&localizer);
+                (move || {
+                    let OperationDetails { failure, warnings } =
+                        row.with(|row| details(&localizer, row));
+                    let failure = failure.map(|failure| match failure {
+                        Failure::Sentence(sentence) => {
+                            view! { <p>{sentence_view(sentence)}</p> }.into_any()
+                        }
+                        Failure::Code(code) => view! {
+                            <p>
+                                <bdi>{code}</bdi>
+                            </p>
+                        }.into_any(),
+                    });
+                    let warnings = (!warnings.is_empty()).then(|| {
+                        view! { <ul>{warnings.into_iter().map(|warning| view! { <li>{warning}</li> }).collect_view()}</ul> }
+                    });
+                    view! {
+                        {failure}
+                        {warnings}
+                    }
+                })
                 .into_any()
-        },
-    );
-    (started, vec![ended, outcome, code])
+            },
+        )
+    };
+    (started, vec![ended, outcome, details])
 }
 
 /// The columns of a machine's plans: each plan, its row's header, how and

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use api::{ErrorCode, MsgArg, UiEvent};
+use api::{ErrorCode, MsgArg, UiEvent, WarningCode};
 use domain::fleet::{
     AgentReport, EpochSeconds, Happening, MAX_OUTBOX_REPORTS, OutboxEpoch, ReportSeq, WireName,
 };
@@ -52,11 +52,13 @@ fn an_operations_start_and_end_are_reports() {
             op_id: op(),
             happening: Happening::Started,
             at: at(1_800_000_000),
+            warnings: domain::fleet::WarningCounts::none(),
         })
     );
     let succeeded = UiEvent::OperationSucceeded {
         operation: OP.to_owned(),
         finished_at: "2027-01-15T08:00:09.5Z".to_owned(),
+        warnings: Vec::new(),
     };
     assert_eq!(
         RecordReports::report_of(&succeeded),
@@ -64,6 +66,7 @@ fn an_operations_start_and_end_are_reports() {
             op_id: op(),
             happening: Happening::Succeeded,
             at: at(1_800_000_009),
+            warnings: domain::fleet::WarningCounts::none(),
         })
     );
 }
@@ -74,6 +77,7 @@ fn a_cancel_is_an_end_report() {
     let canceled = UiEvent::OperationCanceled {
         operation: OP.to_owned(),
         finished_at: "2027-01-15T08:00:09Z".to_owned(),
+        warnings: Vec::new(),
     };
     let report = RecordReports::report_of(&canceled);
     assert_eq!(
@@ -82,27 +86,188 @@ fn a_cancel_is_an_end_report() {
             op_id: op(),
             happening: Happening::Canceled,
             at: at(1_800_000_009),
+            warnings: domain::fleet::WarningCounts::none(),
         })
     );
     assert!(report.is_some_and(|report| report.kept()));
 }
 
+/// A failure reports its code in the machine's own words: the code's
+/// arguments as typed, and the engine's words as the event carries them,
+/// masked as the operation log holds them (decision 187).
 #[test]
-fn a_failure_reports_its_code_and_none_of_its_arguments() {
+fn a_failure_reports_its_code_in_the_machines_own_words() {
     let failed = UiEvent::OperationFailed {
         operation: OP.to_owned(),
-        code: ErrorCode::Unknown,
-        args: vec![MsgArg::Text("/home/someone/secret-plans.txt".to_owned())],
+        code: ErrorCode::HookFailed,
+        args: vec![
+            MsgArg::Text("plan".to_owned()),
+            MsgArg::Text("2".to_owned()),
+            MsgArg::Text("exit".to_owned()),
+            MsgArg::Text("3".to_owned()),
+            MsgArg::Text("hook said no".to_owned()),
+        ],
         finished_at: "2027-01-15T08:01:00Z".to_owned(),
+        warnings: Vec::new(),
     };
     let report = RecordReports::report_of(&failed).expect("a report");
+    let Happening::Failed { code, words } = &report.happening else {
+        panic!("{report:?}")
+    };
+    assert_eq!(code.as_str(), "hook-failed");
+    let args: std::collections::BTreeMap<String, MsgArg> =
+        serde_json::from_str(words.args.as_deref().expect("its arguments")).unwrap();
+    assert_eq!(args.get("position"), Some(&MsgArg::Text("2".to_owned())));
+    assert_eq!(args.get("exit_code"), Some(&MsgArg::Text("3".to_owned())));
     assert_eq!(
-        report.happening,
-        Happening::Failed {
-            code: WireName::parse(&api::sync::code_name(ErrorCode::Unknown)).unwrap()
-        }
+        words
+            .detail
+            .as_ref()
+            .map(domain::fleet::FailureDetail::as_str),
+        Some("hook said no")
     );
     assert_eq!(report.at, at(1_800_000_060));
+    // A code that takes no arguments, from a program that sent none.
+    let bare = UiEvent::OperationFailed {
+        operation: OP.to_owned(),
+        code: ErrorCode::Unknown,
+        args: Vec::new(),
+        finished_at: "2027-01-15T08:01:00Z".to_owned(),
+        warnings: Vec::new(),
+    };
+    assert_eq!(
+        RecordReports::report_of(&bare).map(|report| report.happening),
+        Some(Happening::Failed {
+            code: WireName::parse("unknown").unwrap(),
+            words: domain::fleet::FailureWords::none(),
+        })
+    );
+}
+
+/// Every end's report counts the warnings its event carries, by code, a
+/// cancel's and a failure's as a success's; a start carries none
+/// (decision 187).
+#[test]
+fn each_ends_report_counts_the_warnings_its_end_carries() {
+    let at = "2027-01-15T08:00:09Z".to_owned();
+    let warnings = || {
+        vec![
+            api::WarningCount {
+                code: WarningCode::HookWarning,
+                count: 2,
+            },
+            api::WarningCount {
+                code: WarningCode::SourceUnreadable,
+                count: 1,
+            },
+        ]
+    };
+    let ends = [
+        UiEvent::OperationSucceeded {
+            operation: OP.to_owned(),
+            finished_at: at.clone(),
+            warnings: warnings(),
+        },
+        UiEvent::OperationCanceled {
+            operation: OP.to_owned(),
+            finished_at: at.clone(),
+            warnings: warnings(),
+        },
+        UiEvent::OperationFailed {
+            operation: OP.to_owned(),
+            code: ErrorCode::OperationFailed,
+            args: Vec::new(),
+            finished_at: at,
+            warnings: warnings(),
+        },
+    ];
+    for end in ends {
+        let report = RecordReports::report_of(&end).expect("an end is a report");
+        let counts: Vec<(&str, u64)> = report
+            .warnings
+            .counts()
+            .iter()
+            .map(|count| (count.code.as_str(), count.count.get()))
+            .collect();
+        assert_eq!(
+            counts,
+            [("hook-warning", 2), ("source-unreadable", 1)],
+            "{end:?}"
+        );
+        assert_eq!(report.warnings.more(), 0);
+    }
+    let warned = UiEvent::OperationWarning {
+        operation: OP.to_owned(),
+        code: WarningCode::HookWarning,
+        args: Vec::new(),
+    };
+    assert_eq!(RecordReports::report_of(&warned), None);
+}
+
+/// A backup's warnings reach its end's report as the operation keeps them,
+/// whether or not a page was told of them: a secret file others can read,
+/// handed with the queued run and met twice more by its job, is one warning
+/// (#386, decision 187).
+#[tokio::test]
+async fn an_ends_report_counts_the_warnings_the_operation_kept() {
+    use domain::execution::{Trigger, Warning, WarningKind};
+    use futures::{FutureExt, StreamExt};
+
+    use crate::execution::RunOperation;
+    use crate::fakes::{FakeClock, InMemoryEventBus, InMemoryOperationStore, SimulatedEngine};
+    use crate::ports::{EventBus, FakeEnd, FakeJob, Job};
+
+    let readable = Warning {
+        kind: WarningKind::SecretFileReadable,
+        item: Some("/home/demo/nas-password".to_owned()),
+        during: "secret".to_owned(),
+        detail: "0644".to_owned(),
+    };
+    let clock = Arc::new(FakeClock::new(
+        domain::Timestamp::from_second(1_800_000_000).unwrap(),
+    ));
+    let bus = Arc::new(InMemoryEventBus::new());
+    let mut heard = bus.subscribe().await;
+    let use_case = RunOperation::new(
+        Arc::new(SimulatedEngine::new(clock.clone())),
+        clock,
+        Arc::new(InMemoryOperationStore::new()),
+    )
+    .with_events(bus);
+    let job = Job::Fake(FakeJob {
+        steps: 0,
+        step_delay: std::time::Duration::ZERO,
+        warnings: vec![readable.clone(), readable.clone()],
+        end: FakeEnd::Succeed,
+        deadline_budget: None,
+    });
+    let queued = use_case
+        .queue(op(), Trigger::Manual, job)
+        .await
+        .with_warnings(vec![readable]);
+    use_case
+        .run_queued(queued, std::future::pending::<()>())
+        .await;
+    let outbox = Arc::new(InMemoryOutbox::new(OutboxEpoch::from_uuid(
+        Uuid::from_u128(8),
+    )));
+    let record = RecordReports::new(outbox.clone());
+    while let Some(Some(event)) = heard.next().now_or_never() {
+        record.record(&event).await.unwrap();
+    }
+    let held = outbox.unacknowledged(None, 10).await.unwrap();
+    let Some(end) = held.last() else {
+        panic!("no report was kept")
+    };
+    let counts: Vec<(&str, u64)> = end
+        .report
+        .warnings
+        .counts()
+        .iter()
+        .map(|count| (count.code.as_str(), count.count.get()))
+        .collect();
+    assert_eq!(end.report.happening, Happening::Succeeded);
+    assert_eq!(counts, [("secret-file-readable", 1)]);
 }
 
 #[test]
@@ -119,16 +284,19 @@ fn progress_warnings_and_unreadable_events_are_no_reports() {
     let other_id = UiEvent::OperationSucceeded {
         operation: "not-an-id".to_owned(),
         finished_at: "2027-01-15T03:00:00Z".to_owned(),
+        warnings: Vec::new(),
     };
     assert_eq!(RecordReports::report_of(&other_id), None);
     let other_time = UiEvent::OperationSucceeded {
         operation: OP.to_owned(),
         finished_at: "yesterday".to_owned(),
+        warnings: Vec::new(),
     };
     assert_eq!(RecordReports::report_of(&other_time), None);
     let before_1970 = UiEvent::OperationSucceeded {
         operation: OP.to_owned(),
         finished_at: "1969-12-31T23:59:59Z".to_owned(),
+        warnings: Vec::new(),
     };
     assert_eq!(RecordReports::report_of(&before_1970), None);
 }
@@ -172,6 +340,7 @@ fn event(happening: &Happening) -> UiEvent {
         _ => UiEvent::OperationSucceeded {
             operation: OP.to_owned(),
             finished_at: at,
+            warnings: Vec::new(),
         },
     }
 }

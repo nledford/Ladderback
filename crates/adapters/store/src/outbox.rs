@@ -3,13 +3,16 @@
 //! ports on the store's own file.
 
 use app::ports::{Appended, Ingested, LatestReports, Outbox, OutboxEntry, ReportInbox, StoreError};
+use std::num::NonZeroU64;
+
 use async_trait::async_trait;
 use domain::fleet::{
-    AgentReport, EpochSeconds, Happening, Ingest, MAX_EPOCHS_HELD, MAX_REPORTS_HELD,
-    OutboxAdmission, OutboxEpoch, OutboxPosition, PlansReport, ReportSeq, ReportedProgress,
-    WireName, admit, diverges, ingest,
+    AgentReport, EpochSeconds, FailureDetail, FailureWords, Happening, Ingest, MAX_EPOCHS_HELD,
+    MAX_REPORTS_HELD, OutboxAdmission, OutboxEpoch, OutboxPosition, PlansReport, ReportSeq,
+    ReportedProgress, WarningCount, WarningCounts, WireName, admit, diverges, ingest,
 };
 use domain::{AgentId, OperationId, Timestamp, Uuid};
+use serde::{Deserialize, Serialize};
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Connection, Row, SqliteConnection};
 
@@ -43,16 +46,18 @@ const NEW_EPOCH: &str = concat!(
 const HELD: &str = "SELECT (SELECT COUNT(*) FROM sync_outbox), \
      (SELECT MIN(seq) FROM sync_outbox WHERE kept = 0)";
 const EVICT: &str = "DELETE FROM sync_outbox WHERE seq = ?";
-const APPEND: &str =
-    "INSERT INTO sync_outbox (seq, op_id, happening, code, at, kept) VALUES (?, ?, ?, ?, ?, ?)";
+const APPEND: &str = "INSERT INTO sync_outbox (seq, op_id, happening, code, args, detail, warnings, more_warnings, \
+     at, kept) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 const GIVEN: &str = "UPDATE sync_outbox_meta SET last_seq = ? WHERE id = 1";
-const WAITING: &str = "SELECT seq, op_id, happening, code, at FROM sync_outbox \
+const WAITING: &str = "SELECT seq, op_id, happening, code, args, detail, warnings, more_warnings, \
+     at FROM sync_outbox \
      WHERE seq > ? ORDER BY seq LIMIT ?";
 const ACKNOWLEDGE: &str = "DELETE FROM sync_outbox WHERE seq <= ?";
 const WATERMARK: &str = "SELECT seq FROM sync_watermarks WHERE machine_id = ? AND epoch = ?";
 /// The report the hub took at a place of an agent's epoch, the last taken
 /// there should the epoch have been forgotten and taken again.
-const AT_PLACE: &str = "SELECT op_id, happening, code, at FROM sync_reports \
+const AT_PLACE: &str = "SELECT op_id, happening, code, args, detail, warnings, more_warnings, at \
+     FROM sync_reports \
      WHERE machine_id = ? AND epoch = ? AND seq = ? ORDER BY id DESC LIMIT 1";
 /// Whether the hub holds an operation's happening, from whichever machine
 /// ID (`sync_reports_once`).
@@ -65,8 +70,9 @@ const RAISE: &str = "INSERT INTO sync_watermarks (machine_id, epoch, seq, ingest
      DO UPDATE SET seq = excluded.seq, ingested_at = excluded.ingested_at";
 /// A report the hub already holds of the operation, from whichever machine
 /// ID, is not taken again (#1513).
-const TAKE: &str = "INSERT INTO sync_reports (machine_id, epoch, seq, op_id, happening, code, at) \
-     VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (op_id, happening) DO NOTHING";
+const TAKE: &str = "INSERT INTO sync_reports (machine_id, epoch, seq, op_id, happening, code, \
+     args, detail, warnings, more_warnings, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+     ON CONFLICT (op_id, happening) DO NOTHING";
 /// The agent's newest epochs by when the hub last took one of each, the
 /// one just taken always among them, however the hub's clock moved.
 const FORGET_EPOCHS: &str = "DELETE FROM sync_watermarks WHERE machine_id = ?1 AND epoch NOT IN \
@@ -78,10 +84,12 @@ const FORGET_OLDEST: &str = "DELETE FROM sync_reports WHERE id IN \
      (SELECT id FROM sync_reports WHERE machine_id = ?1 ORDER BY id LIMIT ?2)";
 const COUNT_DROPS: &str = "UPDATE sync_report_tallies \
      SET held = held - ?2, dropped = dropped + ?2 WHERE machine_id = ?1 RETURNING dropped";
-const REPORTS: &str = "SELECT epoch, seq, op_id, happening, code, at FROM sync_reports \
+const REPORTS: &str = "SELECT epoch, seq, op_id, happening, code, args, detail, warnings, \
+     more_warnings, at FROM sync_reports \
      WHERE machine_id = ? ORDER BY id";
 /// An agent's newest reports, newest first; the caller turns them round.
-const LATEST: &str = "SELECT op_id, happening, code, at FROM sync_reports \
+const LATEST: &str = "SELECT op_id, happening, code, args, detail, warnings, more_warnings, at \
+     FROM sync_reports \
      WHERE machine_id = ? ORDER BY id DESC LIMIT ?";
 const DROPPED: &str = "SELECT dropped FROM sync_report_tallies WHERE machine_id = ?";
 
@@ -134,11 +142,16 @@ impl Outbox for SqliteStore {
             OutboxAdmission::Append | OutboxAdmission::Refuse => None,
         };
         let (happening, code) = happening_text(&report.happening);
+        let words = WordsColumns::of(report);
         sqlx::query(APPEND)
             .bind(place(next))
             .bind(report.op_id.as_uuid().to_string())
             .bind(happening)
             .bind(code)
+            .bind(words.args)
+            .bind(words.detail)
+            .bind(words.warnings)
+            .bind(words.more_warnings)
             .bind(i64::try_from(report.at.seconds()).unwrap_or(i64::MAX))
             .bind(i64::from(report.kept()))
             .execute(&mut *tx)
@@ -279,6 +292,7 @@ impl ReportInbox for SqliteStore {
             .await
             .map_err(unavailable)?;
         let (happening, code) = happening_text(&entry.report.happening);
+        let words = WordsColumns::of(&entry.report);
         let taken = sqlx::query(TAKE)
             .bind(&agent)
             .bind(&epoch)
@@ -286,6 +300,10 @@ impl ReportInbox for SqliteStore {
             .bind(entry.report.op_id.as_uuid().to_string())
             .bind(happening)
             .bind(code)
+            .bind(words.args)
+            .bind(words.detail)
+            .bind(words.warnings)
+            .bind(words.more_warnings)
             .bind(i64::try_from(entry.report.at.seconds()).unwrap_or(i64::MAX))
             .execute(&mut *tx)
             .await
@@ -499,9 +517,78 @@ fn happening_text(happening: &Happening) -> (&'static str, Option<&str>) {
     match happening {
         Happening::Started => ("started", None),
         Happening::Succeeded => ("succeeded", None),
-        Happening::Failed { code } => ("failed", Some(code.as_str())),
+        Happening::Failed { code, .. } => ("failed", Some(code.as_str())),
         Happening::Canceled => ("cancelled", None),
     }
+}
+
+/// One warning code and its count, as the `warnings` column holds them: a
+/// JSON array of these, most frequent first (decision 187).
+#[derive(Serialize, Deserialize)]
+struct WarningColumn {
+    code: String,
+    count: u64,
+}
+
+/// A report's failure words and warnings as the store's columns hold them.
+struct WordsColumns<'a> {
+    args: Option<&'a str>,
+    detail: Option<&'a str>,
+    warnings: Option<String>,
+    more_warnings: i64,
+}
+
+impl<'a> WordsColumns<'a> {
+    fn of(report: &'a AgentReport) -> Self {
+        let (args, detail) = match &report.happening {
+            Happening::Failed { words, .. } => (
+                words.args.as_deref(),
+                words.detail.as_ref().map(FailureDetail::as_str),
+            ),
+            Happening::Started | Happening::Succeeded | Happening::Canceled => (None, None),
+        };
+        let counts = report.warnings.counts();
+        let warnings = (!counts.is_empty())
+            .then(|| {
+                let columns: Vec<WarningColumn> = counts
+                    .iter()
+                    .map(|count| WarningColumn {
+                        code: count.code.as_str().to_owned(),
+                        count: count.count.get(),
+                    })
+                    .collect();
+                serde_json::to_string(&columns).ok()
+            })
+            .flatten();
+        Self {
+            args,
+            detail,
+            warnings,
+            more_warnings: i64::try_from(report.warnings.more()).unwrap_or(i64::MAX),
+        }
+    }
+}
+
+/// The warnings a row's columns hold.
+fn warnings_of(row: &SqliteRow) -> Result<WarningCounts, StoreError> {
+    let warnings: Option<String> = row.try_get("warnings").map_err(unavailable)?;
+    let more: i64 = row.try_get("more_warnings").map_err(unavailable)?;
+    let more = u64::try_from(more).map_err(|_| corrupt("more_warnings"))?;
+    let columns: Vec<WarningColumn> = match warnings {
+        Some(text) => serde_json::from_str(&text).map_err(|_| corrupt("warnings"))?,
+        None => Vec::new(),
+    };
+    let counts = columns
+        .into_iter()
+        .map(|column| {
+            Some(WarningCount {
+                code: WireName::parse(&column.code).ok()?,
+                count: NonZeroU64::new(column.count)?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| corrupt("warnings"))?;
+    WarningCounts::from_parts(counts, more).ok_or_else(|| corrupt("warnings"))
 }
 
 fn corrupt(column: &str) -> StoreError {
@@ -533,9 +620,22 @@ fn report_of(row: &SqliteRow) -> Result<AgentReport, StoreError> {
     let happening = match (happening.as_str(), code) {
         ("started", None) => Happening::Started,
         ("succeeded", None) => Happening::Succeeded,
-        ("failed", Some(code)) => Happening::Failed {
-            code: WireName::parse(&code).map_err(|_| corrupt("code"))?,
-        },
+        ("failed", Some(code)) => {
+            let args: Option<String> = row.try_get("args").map_err(unavailable)?;
+            let detail: Option<String> = row.try_get("detail").map_err(unavailable)?;
+            Happening::Failed {
+                code: WireName::parse(&code).map_err(|_| corrupt("code"))?,
+                words: FailureWords {
+                    args,
+                    detail: match detail {
+                        Some(detail) => {
+                            Some(FailureDetail::cut(&detail).ok_or_else(|| corrupt("detail"))?)
+                        }
+                        None => None,
+                    },
+                },
+            }
+        }
         ("cancelled", None) => Happening::Canceled,
         _ => return Err(corrupt("happening")),
     };
@@ -543,5 +643,6 @@ fn report_of(row: &SqliteRow) -> Result<AgentReport, StoreError> {
         op_id: OperationId::from_uuid(Uuid::try_parse(&op_id).map_err(|_| corrupt("op_id"))?),
         happening,
         at: EpochSeconds::from_seconds(u64::try_from(at).map_err(|_| corrupt("at"))?),
+        warnings: warnings_of(row)?,
     })
 }

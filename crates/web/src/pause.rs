@@ -201,6 +201,7 @@ mod tests {
             state.apply(&UiEvent::OperationSucceeded {
                 operation: id(short),
                 finished_at: "2026-11-09T10:05:00Z".to_owned(),
+                warnings: Vec::new(),
             });
         });
     }

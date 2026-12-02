@@ -1724,6 +1724,7 @@ async fn a_refused_run_is_written_once_as_failed_and_announced() {
                 MsgArg::Text("ladderback/demo".to_owned()),
             ],
             finished_at: t(9).to_string(),
+            warnings: Vec::new(),
         })
     );
 }

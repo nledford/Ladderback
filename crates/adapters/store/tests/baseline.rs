@@ -281,6 +281,7 @@ async fn removing_a_machine_forgets_its_current_state_and_keeps_its_history_and_
                 op_id: id(n),
                 happening: Happening::Started,
                 at: EpochSeconds::from_seconds(1_800_000_000),
+                warnings: domain::fleet::WarningCounts::none(),
             },
         };
         store

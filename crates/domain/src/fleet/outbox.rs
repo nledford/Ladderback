@@ -153,13 +153,159 @@ pub fn starts_new_epoch(taken: Option<ReportSeq>, next: ReportSeq) -> bool {
 pub enum Happening {
     Started,
     Succeeded,
-    /// It failed with this error code, by its wire name: a code, never the
-    /// engine's words, which can name a file (I4 holds of the rest).
+    /// It failed with this error code, by its wire name, and the machine's
+    /// own words for it: the code's arguments as the machine typed them
+    /// and the engine's words, masked on the machine (decision 187).
     Failed {
         code: WireName,
+        words: FailureWords,
     },
     /// It was canceled before it ended on its own.
     Canceled,
+}
+
+/// The most bytes of the engine's own words a failure's report carries
+/// (decision 187, point 1).
+pub const MAX_FAILURE_DETAIL_BYTES: usize = 1024;
+
+/// The most warning codes an end's report names; the warnings of the rest
+/// are counted together (decision 187, point 2).
+pub const MAX_WARNING_CODES: usize = 16;
+
+/// What a failure's report says beside its code (decision 187): the code's
+/// arguments as the machine typed them, in the wire's form (a JSON object,
+/// which the wire checks), and the engine's own words. Both are left out of
+/// a report from a release before decision 187, and of one they didn't fit.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FailureWords {
+    pub args: Option<String>,
+    pub detail: Option<FailureDetail>,
+}
+
+impl FailureWords {
+    /// None: the code alone.
+    pub const fn none() -> Self {
+        Self {
+            args: None,
+            detail: None,
+        }
+    }
+}
+
+/// The engine's own words for a failure, as the machine masked them, at
+/// most [`MAX_FAILURE_DETAIL_BYTES`], never empty.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FailureDetail(String);
+
+impl FailureDetail {
+    /// `text` cut to at most [`MAX_FAILURE_DETAIL_BYTES`] at a character
+    /// boundary; none for an empty text.
+    pub fn cut(text: &str) -> Option<Self> {
+        Self::cut_to(text, MAX_FAILURE_DETAIL_BYTES)
+    }
+
+    /// These words cut to at most `bytes`, at a character boundary; none
+    /// when nothing is left.
+    pub fn shorter(&self, bytes: usize) -> Option<Self> {
+        Self::cut_to(&self.0, bytes.min(MAX_FAILURE_DETAIL_BYTES))
+    }
+
+    fn cut_to(text: &str, bytes: usize) -> Option<Self> {
+        let end = text.floor_char_boundary(text.len().min(bytes));
+        let cut = text.get(..end)?;
+        (!cut.is_empty()).then(|| Self(cut.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// How many warnings of one code an operation had.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WarningCount {
+    pub code: WireName,
+    pub count: NonZeroU64,
+}
+
+/// An operation's warnings as its end's report carries them (decision
+/// 187): at most [`MAX_WARNING_CODES`] codes, each with its count, the
+/// most frequent first, ties by code, and how many warnings of the other
+/// codes there were.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WarningCounts {
+    counts: Vec<WarningCount>,
+    more: u64,
+}
+
+impl WarningCounts {
+    /// No warnings.
+    pub const fn none() -> Self {
+        Self {
+            counts: Vec::new(),
+            more: 0,
+        }
+    }
+
+    /// The warnings `counts` tell, each code with how many warnings of it
+    /// there were (a code named twice counts both): the most frequent
+    /// [`MAX_WARNING_CODES`] codes, ties by code, and the rest counted.
+    pub fn of(counts: impl IntoIterator<Item = (WireName, u64)>) -> Self {
+        let mut summed: Vec<(WireName, u64)> = Vec::new();
+        for (code, count) in counts {
+            match summed.iter_mut().find(|(held, _)| *held == code) {
+                Some((_, held)) => *held = held.saturating_add(count),
+                None => summed.push((code, count)),
+            }
+        }
+        summed.sort_by(|(a, a_count), (b, b_count)| {
+            b_count
+                .cmp(a_count)
+                .then_with(|| a.as_str().cmp(b.as_str()))
+        });
+        let mut counts = Vec::new();
+        let mut more = 0_u64;
+        for (code, count) in summed {
+            match NonZeroU64::new(count) {
+                Some(count) if counts.len() < MAX_WARNING_CODES => {
+                    counts.push(WarningCount { code, count });
+                }
+                _ => more = more.saturating_add(count),
+            }
+        }
+        Self { counts, more }
+    }
+
+    /// The counts a report read holds, as it holds them; none when they
+    /// name more than [`MAX_WARNING_CODES`] codes, or a code twice.
+    pub fn from_parts(counts: Vec<WarningCount>, more: u64) -> Option<Self> {
+        let distinct = counts.iter().enumerate().all(|(place, count)| {
+            counts
+                .iter()
+                .take(place)
+                .all(|other| other.code != count.code)
+        });
+        (counts.len() <= MAX_WARNING_CODES && distinct).then_some(Self { counts, more })
+    }
+
+    /// These counts with the last code left out and its warnings counted
+    /// with the rest, so a report fits its frame; as they are without codes.
+    pub fn without_last(&self) -> Self {
+        let mut shorter = self.clone();
+        if let Some(last) = shorter.counts.pop() {
+            shorter.more = shorter.more.saturating_add(last.count.get());
+        }
+        shorter
+    }
+
+    pub fn counts(&self) -> &[WarningCount] {
+        &self.counts
+    }
+
+    /// How many warnings of codes left out there were.
+    pub const fn more(&self) -> u64 {
+        self.more
+    }
 }
 
 /// One report of the agent's to its hub.
@@ -169,6 +315,9 @@ pub struct AgentReport {
     pub happening: Happening,
     /// When it happened, on the agent's clock.
     pub at: EpochSeconds,
+    /// The operation's warnings, on an end's report; none on a start's,
+    /// and on one from a release before decision 187.
+    pub warnings: WarningCounts,
 }
 
 impl AgentReport {

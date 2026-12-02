@@ -184,12 +184,14 @@ fn contents_shown(permissions: Permissions, event: api::UiEvent) -> api::UiEvent
             operation,
             code,
             finished_at,
+            warnings,
             ..
         } => api::UiEvent::OperationFailed {
             operation,
             code,
             args: Vec::new(),
             finished_at,
+            warnings,
         },
         event => event,
     }

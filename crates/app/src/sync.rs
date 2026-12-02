@@ -15,11 +15,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::future::{Either, select};
 
-use api::UiEvent;
+use api::{ErrorCode, ErrorDto, UiEvent, WarningCode};
 use domain::fleet::{
-    AckRefused, AgentReport, Approval, EpochSeconds, HEARTBEAT_EVERY, Happening, Hostname,
-    MAX_OUTBOX_REPORTS, MachineCheck, MachineZone, PairRefusal, PlansReport, ReportedProgress,
-    SEND_WINDOW, WireName, check_ack,
+    AckRefused, AgentReport, Approval, EpochSeconds, FailureDetail, FailureWords, HEARTBEAT_EVERY,
+    Happening, Hostname, MAX_OUTBOX_REPORTS, MachineCheck, MachineZone, PairRefusal, PlansReport,
+    ReportedProgress, SEND_WINDOW, WarningCounts, WireName, check_ack,
 };
 use domain::maintenance::RepositoryReports;
 use domain::planning::Maintenance;
@@ -62,7 +62,7 @@ pub const POLL: SignedDuration = SignedDuration::from_secs(2);
 pub const GRANTS_EVERY: SignedDuration = SignedDuration::from_mins(15);
 
 /// Puts each report the hub needs into the outbox as the agent's operations
-/// make it.
+/// make it, an end's with the warnings its operation recorded.
 pub struct RecordReports {
     outbox: Arc<dyn Outbox>,
 }
@@ -72,35 +72,42 @@ impl RecordReports {
         Self { outbox }
     }
 
-    /// The report `event` makes: an operation's start or end; none for its
-    /// progress, its warnings or anything else the hub doesn't need, nor
-    /// for an event whose ID or time doesn't read.
+    /// The report `event` makes: an operation's start or end, a failure
+    /// with the machine's own words for it, an end with the warnings it
+    /// counts (decision 187); none for its progress, its warnings or
+    /// anything else the hub doesn't need, nor for an event whose ID or
+    /// time doesn't read.
     pub fn report_of(event: &UiEvent) -> Option<AgentReport> {
-        let (operation, happening, at) = match event {
+        let (operation, happening, at, warnings) = match event {
             UiEvent::OperationStarted {
                 operation,
                 started_at,
                 ..
-            } => (operation, Happening::Started, started_at),
+            } => (operation, Happening::Started, started_at, &[][..]),
             UiEvent::OperationSucceeded {
                 operation,
                 finished_at,
-            } => (operation, Happening::Succeeded, finished_at),
+                warnings,
+            } => (operation, Happening::Succeeded, finished_at, &warnings[..]),
             UiEvent::OperationCanceled {
                 operation,
                 finished_at,
-            } => (operation, Happening::Canceled, finished_at),
+                warnings,
+            } => (operation, Happening::Canceled, finished_at, &warnings[..]),
             UiEvent::OperationFailed {
                 operation,
                 code,
+                args,
                 finished_at,
-                ..
+                warnings,
             } => (
                 operation,
                 Happening::Failed {
                     code: WireName::parse(&api::sync::code_name(*code)).ok()?,
+                    words: failure_words(*code, args),
                 },
                 finished_at,
+                &warnings[..],
             ),
             _ => return None,
         };
@@ -108,6 +115,11 @@ impl RecordReports {
             op_id: OperationId::from_uuid(Uuid::try_parse(operation).ok()?),
             happening,
             at: EpochSeconds::from_timestamp(at.parse::<Timestamp>().ok()?)?,
+            warnings: WarningCounts::of(
+                warnings
+                    .iter()
+                    .filter_map(|warning| Some((warning_name(warning.code)?, warning.count))),
+            ),
         })
     }
 
@@ -119,6 +131,7 @@ impl RecordReports {
         let Some(report) = Self::report_of(event) else {
             return Ok(None);
         };
+        let report = crate::pairing::fitted(report);
         let appended = self.outbox.append(&report).await?;
         let operation = report.op_id.as_uuid();
         match appended {
@@ -1043,6 +1056,25 @@ pub fn backoff(previous: Option<SignedDuration>) -> SignedDuration {
             .checked_mul(2)
             .map_or(LONGEST_BACKOFF, |doubled| doubled.min(LONGEST_BACKOFF))
     })
+}
+
+/// The machine's own words for a failure of `code`, from its event's
+/// arguments: the code's arguments as typed, and the engine's words cut to
+/// at most 1 KiB (decision 187). The event carries the masked words, as the
+/// operation log holds them.
+fn failure_words(code: ErrorCode, args: &[api::MsgArg]) -> FailureWords {
+    let error = ErrorDto::from_positional(code, args);
+    FailureWords {
+        args: (!error.args.is_empty())
+            .then(|| serde_json::to_string(&error.args).ok())
+            .flatten(),
+        detail: error.detail.as_deref().and_then(FailureDetail::cut),
+    }
+}
+
+/// The wire name of a warning's code: the name it serializes to.
+fn warning_name(code: WarningCode) -> Option<WireName> {
+    WireName::parse(serde_json::to_value(code).ok()?.as_str()?).ok()
 }
 
 #[cfg(test)]

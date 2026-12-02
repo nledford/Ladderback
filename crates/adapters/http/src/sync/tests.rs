@@ -707,6 +707,7 @@ fn report(seq: u64) -> app::ports::OutboxEntry {
             op_id: OperationId::from_uuid(Uuid::from_u128(0x0b)),
             happening: Happening::Started,
             at: EpochSeconds::from_seconds(1_800_000_000),
+            warnings: domain::fleet::WarningCounts::none(),
         },
     }
 }

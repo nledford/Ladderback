@@ -15,12 +15,14 @@ fn report(n: u128, happening: Happening, seconds: u64) -> AgentReport {
         op_id: op(n),
         happening,
         at: at(seconds),
+        warnings: WarningCounts::none(),
     }
 }
 
 fn failed(code: &str) -> Happening {
     Happening::Failed {
         code: WireName::parse(code).unwrap(),
+        words: FailureWords::none(),
     }
 }
 
@@ -42,6 +44,7 @@ fn reports_are_read_as_operations_newest_first() {
                 started_at: Some(at(300)),
                 ended_at: None,
                 outcome: ReportedOutcome::Running,
+                warnings: WarningCounts::none(),
             },
             ReportedOperation {
                 op_id: op(2),
@@ -49,13 +52,16 @@ fn reports_are_read_as_operations_newest_first() {
                 ended_at: Some(at(200)),
                 outcome: ReportedOutcome::Failed {
                     code: WireName::parse("repository-unreachable").unwrap(),
+                    words: FailureWords::none(),
                 },
+                warnings: WarningCounts::none(),
             },
             ReportedOperation {
                 op_id: op(1),
                 started_at: Some(at(100)),
                 ended_at: Some(at(160)),
                 outcome: ReportedOutcome::Succeeded,
+                warnings: WarningCounts::none(),
             },
         ]
     );
@@ -77,6 +83,7 @@ fn a_cancel_ends_its_operation() {
             started_at: Some(at(100)),
             ended_at: Some(at(160)),
             outcome: ReportedOutcome::Canceled,
+            warnings: WarningCounts::none(),
         }]
     );
 }
@@ -120,6 +127,7 @@ fn a_start_after_the_end_leaves_the_operation_ended() {
             started_at: Some(at(100)),
             ended_at: Some(at(150)),
             outcome: ReportedOutcome::Succeeded,
+            warnings: WarningCounts::none(),
         })
     );
 }
@@ -181,13 +189,68 @@ fn a_late_start_fills_the_start_in_and_a_second_end_changes_nothing() {
                 started_at: Some(at(160)),
                 ended_at: None,
                 outcome: ReportedOutcome::Running,
+                warnings: WarningCounts::none(),
             },
             ReportedOperation {
                 op_id: op(1),
                 started_at: Some(at(100)),
                 ended_at: Some(at(150)),
                 outcome: ReportedOutcome::Succeeded,
+                warnings: WarningCounts::none(),
             },
         ]
     );
+}
+
+/// An operation reads with its end's failure words and warnings, which a
+/// start heard after the end doesn't take away (decision 187).
+#[test]
+fn an_operation_keeps_its_ends_words_and_warnings() {
+    let words = FailureWords {
+        args: Some(r#"{"phase":{"type":"text","value":"before"}}"#.to_owned()),
+        detail: crate::fleet::FailureDetail::cut("exit 3"),
+    };
+    let warnings = WarningCounts::of([(WireName::parse("hook-warning").unwrap(), 2)]);
+    let end = AgentReport {
+        warnings: warnings.clone(),
+        ..report(
+            1,
+            Happening::Failed {
+                code: WireName::parse("hook-failed").unwrap(),
+                words: words.clone(),
+            },
+            160,
+        )
+    };
+    let reports = [
+        report(1, Happening::Started, 100),
+        end,
+        report(1, Happening::Started, 170),
+    ];
+    let [operation] = latest_operations(&reports, OPERATIONS_SHOWN)
+        .try_into()
+        .unwrap();
+    assert_eq!(
+        operation.outcome,
+        ReportedOutcome::Failed {
+            code: WireName::parse("hook-failed").unwrap(),
+            words,
+        }
+    );
+    assert_eq!(operation.warnings, warnings);
+}
+
+/// An end heard before its start, the operation's first report, keeps its
+/// warnings (decision 187).
+#[test]
+fn an_end_heard_first_keeps_its_warnings() {
+    let warnings = WarningCounts::of([(WireName::parse("hook-warning").unwrap(), 2)]);
+    let end = AgentReport {
+        warnings: warnings.clone(),
+        ..report(1, Happening::Succeeded, 160)
+    };
+    let [operation] = latest_operations(&[end], OPERATIONS_SHOWN)
+        .try_into()
+        .unwrap();
+    assert_eq!(operation.warnings, warnings);
 }
