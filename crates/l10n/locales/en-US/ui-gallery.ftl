@@ -730,6 +730,10 @@ ui-gallery-fingerprint-heading = Fingerprint
 # The name of the demo's fingerprint, the shape of a hub key's.
 ui-gallery-fingerprint-name = Demo { -hub } key fingerprint
 
+# The heading of the gallery's time text demo (§4.5): instants shown as their ages
+# against a fixed clock, one that can't be read as it came.
+ui-gallery-time-text-heading = Time text
+
 # The heading of the gallery's footer demo (§4.5): the running version at
 # the foot of every page.
 ui-gallery-footer-heading = Footer

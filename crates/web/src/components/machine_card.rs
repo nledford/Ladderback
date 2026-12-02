@@ -12,24 +12,31 @@ use leptos::prelude::*;
 use super::card::CardStatus;
 use super::link::rules::Destination;
 use super::status_badge::rules::BadgeState;
-use super::{Card, Progress, TitleLevel};
+use super::{Card, Progress, TimeText, TitleLevel};
 use crate::backend;
 use crate::repositories::{Run, runs};
-use crate::routes::time_view;
 use crate::text;
 
-/// One fact a card tells: its term, and its words, with the instant
-/// (RFC 3339) they write when they are a time, which a `<time>` carries.
-/// Words `written` hold a value as its machine wrote it, such as a version:
-/// the value the catalog isolated stands in a `<bdi>`, and any words the
-/// catalog puts around it are a quiet note, muted (#1707). Words that are
-/// the value alone stand in the `<bdi>` whole.
+/// One fact a card tells: its term, and what it says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CardFact {
     pub term: String,
-    pub words: String,
-    pub time: Option<String>,
-    pub written: bool,
+    pub value: FactValue,
+}
+
+/// What a fact says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FactValue {
+    /// Words the page wrote.
+    Words(String),
+    /// A value as its machine wrote it, such as a version: the value the
+    /// catalog isolated stands in a `<bdi>`, and any words the catalog puts
+    /// around it are a quiet note, muted (#1707). Words that are the value
+    /// alone stand in the `<bdi>` whole.
+    Written(String),
+    /// An instant (RFC 3339), which reads as its age against the card's
+    /// clock, the shared [`TimeText`] (#1882).
+    Time(String),
 }
 
 /// The words of a fact `written` (#1707): each value the catalog isolated
@@ -83,7 +90,8 @@ const FACT: &str = "grid grid-cols-subgrid col-span-full";
 /// - **The facts**, a description list (`facts`) laid out as a ledger, each
 ///   term beside its value in two columns the facts share, or above it
 ///   where the card is narrow (#1787); a value as its machine wrote it in a
-///   `<bdi>` and a note beside it in Muted.
+///   `<bdi>` and a note beside it in Muted; a time as its age against
+///   `now`, the page's clock, which a pause holds (#1882).
 /// - **The menu**, while given: the caller's disclosure menu, the card's one
 ///   action, at its foot and its inline end.
 ///
@@ -112,6 +120,7 @@ pub fn MachineCard(
     #[prop(into)] attention: Signal<Option<String>>,
     #[prop(into)] status: Signal<(BadgeState, String)>,
     #[prop(into)] facts: Signal<Vec<CardFact>>,
+    #[prop(into)] now: Signal<i64>,
     progress_label: String,
     #[prop(into)] progress: Signal<Option<backend::Progress>>,
     #[prop(optional, into)] doing: MaybeProp<String>,
@@ -125,6 +134,7 @@ pub fn MachineCard(
         attention: attention.get(),
     });
     let card_localizer = Arc::clone(&localizer);
+    let fact_localizer = Arc::clone(&localizer);
     let running = Memo::new(move |_| progress.with(Option::is_some));
     let bar = move || {
         running.get().then(|| {
@@ -141,18 +151,24 @@ pub fn MachineCard(
         })
     };
     let list = move || {
+        let localizer = Arc::clone(&fact_localizer);
         facts
             .get()
             .into_iter()
-            .map(|fact| {
+            .map(move |fact| {
                 view! {
                     <div class=FACT>
                         <dt class="text-muted">{fact.term}</dt>
                         <dd class="m-0 [min-inline-size:0]">
-                            {if fact.written {
-                                written_view(fact.words)
-                            } else {
-                                time_view(fact.words, fact.time).into_any()
+                            {match fact.value {
+                                FactValue::Words(words) => words.into_any(),
+                                FactValue::Written(words) => written_view(words),
+                                FactValue::Time(at) => {
+                                    view! {
+                                        <TimeText localizer=Arc::clone(&localizer) at=at now=now />
+                                    }
+                                        .into_any()
+                                }
                             }}
                         </dd>
                     </div>

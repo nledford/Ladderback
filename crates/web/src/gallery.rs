@@ -43,6 +43,7 @@ mod steps;
 mod table;
 mod tabs;
 mod text_field;
+mod time_text;
 mod toast;
 mod tooltip;
 mod tree;
@@ -105,6 +106,9 @@ pub(crate) fn Gallery(localizer: Arc<Localizer>) -> impl IntoView {
         <table::LiveTableDemo localizer=Arc::clone(&localizer) />
         // After the live table's demo: it has no Tab stop, so it lengthens no walk.
         <fingerprint::FingerprintDemo localizer=Arc::clone(&localizer) />
+        // After the fingerprint's demo: no part of a time text is a Tab stop,
+        // so it lengthens no walk.
+        <time_text::TimeTextDemo localizer=Arc::clone(&localizer) />
         // After the fingerprint's demo: no part of a footer is a Tab stop,
         // so it lengthens no walk either.
         <footer::FooterDemo localizer=Arc::clone(&localizer) />

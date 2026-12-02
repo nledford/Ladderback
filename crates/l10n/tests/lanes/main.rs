@@ -6,6 +6,7 @@
 mod catalog;
 mod cli;
 mod codes;
+mod dashboard;
 mod formatting;
 mod icu;
 mod language;

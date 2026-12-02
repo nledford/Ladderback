@@ -436,10 +436,47 @@ pub(crate) struct CardFacts {
     /// isn't the last good backup: the failure beside it.
     pub(crate) last_run: Option<String>,
     pub(crate) next_run: NextRun,
-    /// How many plans it has, those it left out among them; none before it
-    /// reported them.
-    pub(crate) plans: Option<u64>,
+    /// How many plans it has, and how many run on a schedule; none before
+    /// it reported them.
+    pub(crate) plans: Option<PlanCount>,
     pub(crate) attention: Option<Attention>,
+}
+
+/// How many plans a card's machine has, those it left out of its report
+/// among them, and how many of those it reported run on a schedule, having
+/// a next run; one it left out is never counted as scheduled, since the hub
+/// can't know.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PlanCount {
+    pub(crate) count: u64,
+    pub(crate) scheduled: u64,
+}
+
+/// What a card says of its plans (#1882): how many, and when not all of
+/// them run on a schedule, how many do: "2", "2, none scheduled", "2, 1
+/// scheduled".
+pub(crate) fn plan_count_words(PlanCount { count, scheduled }: PlanCount) -> Words {
+    let counted = ("count", MsgArg::Count(count));
+    match scheduled {
+        _ if scheduled >= count => Words {
+            id: msg::UI_MACHINE_CARD_PLAN_COUNT,
+            args: vec![counted],
+        },
+        0 => Words {
+            id: msg::UI_MACHINE_CARD_PLAN_COUNT_NONE_SCHEDULED,
+            args: vec![counted],
+        },
+        _ => Words {
+            id: msg::UI_MACHINE_CARD_PLAN_COUNT_SOME_SCHEDULED,
+            args: vec![counted, ("scheduled", MsgArg::Count(scheduled))],
+        },
+    }
+}
+
+/// How many of `listed` run on a schedule: those with a next run.
+fn scheduled(listed: &[MachinePlanDto]) -> u64 {
+    let scheduled = listed.iter().filter(|plan| plan.next_run.is_some()).count();
+    u64::try_from(scheduled).unwrap_or(u64::MAX)
 }
 
 /// The instant `at` (RFC 3339) in ms since the Unix epoch; none when it
@@ -560,10 +597,11 @@ pub(crate) fn card_facts(machine: &HubMachineDto, now_ms: i64) -> CardFacts {
         last_good: last_good.map(str::to_owned),
         last_run: last_run.map(str::to_owned),
         next_run,
-        plans: machine.plans.as_ref().map(|plans| {
-            u64::try_from(plans.plans.len())
+        plans: machine.plans.as_ref().map(|plans| PlanCount {
+            count: u64::try_from(plans.plans.len())
                 .unwrap_or(u64::MAX)
-                .saturating_add(plans.left_out)
+                .saturating_add(plans.left_out),
+            scheduled: scheduled(listed),
         }),
         attention,
     }

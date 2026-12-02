@@ -53,6 +53,7 @@ Feature: The component gallery
       | Steps             |
       | Live table        |
       | Fingerprint       |
+      | Time text         |
       | Footer            |
       | Machine card      |
       | Card              |

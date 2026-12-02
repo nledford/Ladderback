@@ -641,6 +641,21 @@ const SNAPSHOTS: Record<string, string> = {
     - img "W"
     - img "5"
     - img "N"`,
+  "Time text": `- heading "Time text" [level=2]
+- list:
+  - listitem:
+    - time: ⁨2⁩ days ago
+  - listitem:
+    - time: ⁨3⁩ hours ago
+  - listitem:
+    - time: just now
+  - listitem:
+    - time: in ⁨40⁩ minutes
+  - listitem:
+    - time: in less than a minute
+  - listitem:
+    - time: ⁨1⁩ day ago
+  - listitem: 2026-11-31T08:00:00Z`,
   Footer: `- heading "Footer" [level=2]
 - paragraph: Version ⁨0.4.0⁩
 - paragraph: Version ⁨0.4.0+4444444.dirty⁩`,
@@ -663,10 +678,10 @@ const SNAPSHOTS: Record<string, string> = {
       - paragraph: Online now.
       - term: Last good backup
       - definition:
-        - time: 11/9/26, 9:00:00 AM
+        - time: ⁨23⁩ hours ago
       - term: Next run
       - definition:
-        - time: 11/10/26, 9:00:00 AM
+        - time: in ⁨40⁩ minutes
       - term: Plans
       - definition: "2"
       - term: Version
@@ -681,13 +696,13 @@ const SNAPSHOTS: Record<string, string> = {
       - paragraph:
         - strong: "Needs attention:"
         - text: ⁨The last run of ⁨photos⁩ failed.⁩
-      - paragraph: Last connected ⁨11/8/26, 6:30:00 PM⁩.
+      - paragraph: Last connected ⁨⁨2⁩ days ago⁩.
       - term: Last good backup
       - definition:
-        - time: 11/5/26, 6:00:00 PM
+        - time: ⁨5⁩ days ago
       - term: Last run
       - definition:
-        - time: 11/8/26, 6:00:00 PM
+        - time: ⁨2⁩ days ago
       - term: Next run
       - definition: None planned
       - term: Plans

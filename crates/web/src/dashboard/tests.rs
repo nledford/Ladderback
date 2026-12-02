@@ -384,7 +384,10 @@ fn a_card_tells_the_last_backup_the_next_run_and_the_plans() {
             last_good: Some(at(-20)),
             last_run: None,
             next_run: NextRun::At(at(30)),
-            plans: Some(5),
+            plans: Some(PlanCount {
+                count: 5,
+                scheduled: 2,
+            }),
             attention: None,
         }
     );
@@ -486,7 +489,10 @@ fn a_card_tells_the_last_success_while_each_plan_waits_or_runs_again() {
             last_good: Some(at(-30)),
             last_run: None,
             next_run: NextRun::At(at(60)),
-            plans: Some(3),
+            plans: Some(PlanCount {
+                count: 3,
+                scheduled: 1,
+            }),
             attention: None,
         }
     );
@@ -746,6 +752,42 @@ fn a_backup_of_the_one_running_plan_names_it_and_any_other_run_says_its_step() {
         progress_words(&unlisted),
         None,
         "the run measured isn't listed"
+    );
+}
+
+/// A card says how many plans its machine has, and how many run on a
+/// schedule when not all do (#1882).
+#[test]
+fn a_card_says_how_many_plans_run_on_a_schedule_when_not_all_do() {
+    let words = |count, scheduled| plan_count_words(PlanCount { count, scheduled });
+    let said = |id, args: Vec<(&'static str, MsgArg)>| Words { id, args };
+    assert_eq!(
+        words(2, 2),
+        said(
+            msg::UI_MACHINE_CARD_PLAN_COUNT,
+            vec![("count", MsgArg::Count(2))]
+        )
+    );
+    assert_eq!(
+        words(0, 0),
+        said(
+            msg::UI_MACHINE_CARD_PLAN_COUNT,
+            vec![("count", MsgArg::Count(0))]
+        )
+    );
+    assert_eq!(
+        words(2, 0),
+        said(
+            msg::UI_MACHINE_CARD_PLAN_COUNT_NONE_SCHEDULED,
+            vec![("count", MsgArg::Count(2))]
+        )
+    );
+    assert_eq!(
+        words(2, 1),
+        said(
+            msg::UI_MACHINE_CARD_PLAN_COUNT_SOME_SCHEDULED,
+            vec![("count", MsgArg::Count(2)), ("scheduled", MsgArg::Count(1))]
+        )
     );
 }
 
