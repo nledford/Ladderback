@@ -326,7 +326,7 @@ impl HubPairing {
     /// password, in the peer's sign-in waits, with sign-in on; with it off,
     /// the hub key's fingerprint, and only on loopback. Beyond loopback with
     /// sign-in off, no confirmation helps, so none is read.
-    async fn stepped_up(
+    pub(super) async fn stepped_up(
         &self,
         beyond_loopback: bool,
         peer: IpAddr,

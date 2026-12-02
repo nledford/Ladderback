@@ -9,6 +9,7 @@ use std::net::IpAddr;
 use jiff::{SignedDuration, Timestamp};
 use zeroize::Zeroizing;
 
+use super::fingerprint::CROCKFORD;
 use super::keys::SigningSeed;
 
 /// How long after the recovery seed was made its kit may be shown in a
@@ -31,8 +32,22 @@ impl SeedText {
     /// The text of `seed`: its 256 bits, most significant first, five to a
     /// character, the last character padded with four zero bits.
     pub fn of(seed: &SigningSeed) -> Self {
-        let _ = seed;
-        todo!()
+        let mut text = Zeroizing::new(String::with_capacity(SEED_CHARACTERS));
+        // The bits not yet written, at most 12, in the low end of `held`.
+        let mut held: u16 = 0;
+        let mut count: u32 = 0;
+        for byte in seed.expose() {
+            held = (held << 8) | u16::from(*byte);
+            count += 8;
+            while count >= 5 {
+                count -= 5;
+                text.push(symbol(held >> count));
+            }
+        }
+        if count > 0 {
+            text.push(symbol(held << (5 - count)));
+        }
+        Self(text)
     }
 
     /// The 52 characters, with no hyphen.
@@ -42,9 +57,17 @@ impl SeedText {
 
     /// The 13 groups of four, in order.
     pub fn groups(&self) -> impl Iterator<Item = &str> {
-        let _ = self;
-        std::iter::empty()
+        // Every character is ASCII, so each group of four is whole.
+        (0..SEED_GROUPS).filter_map(|group| self.0.get(group * 4..group * 4 + 4))
     }
+}
+
+/// The Crockford character of the low five bits of `bits`.
+fn symbol(bits: u16) -> char {
+    CROCKFORD
+        .get(usize::from(bits & 0x1f))
+        .copied()
+        .map_or('0', char::from)
 }
 
 impl fmt::Debug for SeedText {
@@ -58,8 +81,7 @@ impl fmt::Debug for SeedText {
 /// seed made after `now`, by a clock that has since gone back, isn't
 /// shown: nothing tells how long it has waited.
 pub fn kit_shown_in_browser(made_at: Timestamp, now: Timestamp) -> bool {
-    let _ = (made_at, now);
-    todo!()
+    made_at <= now && made_at.duration_until(now) < KIT_IN_BROWSER_FOR
 }
 
 /// The most views of the kit kept untold: a hub whose daemon stays stopped
@@ -87,14 +109,16 @@ impl KitWay {
 
     /// The way's name, as an event and the file of views say it.
     pub const fn name(self) -> &'static str {
-        let _ = self;
-        todo!()
+        match self {
+            Self::Page => "page",
+            Self::Download => "download",
+            Self::Command => "command",
+        }
     }
 
     /// The way `text` names.
     pub fn parse(text: &str) -> Option<Self> {
-        let _ = text;
-        todo!()
+        Self::ALL.into_iter().find(|way| way.name() == text)
     }
 }
 
@@ -107,8 +131,10 @@ pub struct OsUserName(String);
 impl OsUserName {
     /// `text` as a user's name, or `None` when it can't be one.
     pub fn parse(text: &str) -> Option<Self> {
-        let _ = text;
-        todo!()
+        let fits = !text.is_empty()
+            && text.len() <= MAX_OS_USER_BYTES
+            && !text.chars().any(|c| c.is_control() || c.is_whitespace());
+        fits.then(|| Self(text.to_owned()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -128,8 +154,10 @@ impl KitViewer {
     /// The name an event gives the viewer: `admin` for the signed-in
     /// admin, and else the operating-system user's name.
     pub fn name(&self) -> &str {
-        let _ = self;
-        todo!()
+        match self {
+            Self::Admin => "admin",
+            Self::OsUser(user) => user.as_str(),
+        }
     }
 }
 

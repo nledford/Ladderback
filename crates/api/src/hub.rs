@@ -568,8 +568,7 @@ pub struct OpenRecoveryKitDto {
 
 impl std::fmt::Debug for OpenRecoveryKitDto {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let _ = (self, f);
-        todo!()
+        f.debug_struct("OpenRecoveryKitDto").finish_non_exhaustive()
     }
 }
 
@@ -589,8 +588,12 @@ pub struct RecoveryKitDto {
 
 impl std::fmt::Debug for RecoveryKitDto {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let _ = (self, f);
-        todo!()
+        f.debug_struct("RecoveryKitDto")
+            .field("recovery_key", &self.recovery_key)
+            .field("hub_key", &self.hub_key)
+            .field("made_at", &self.made_at)
+            .field("recovery_number", &self.recovery_number)
+            .finish_non_exhaustive()
     }
 }
 

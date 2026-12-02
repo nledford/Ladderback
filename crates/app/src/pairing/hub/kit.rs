@@ -16,10 +16,13 @@ use std::sync::Arc;
 
 use domain::Timestamp;
 use domain::access::step_up::StepUpConfirmation;
-use domain::fleet::{Fingerprint, KitView, OsUserName, SeedText};
+use domain::fleet::{
+    Fingerprint, KeyFile, KitView, KitViewer, KitWay, OsUserName, SeedFile, SeedText,
+    kit_shown_in_browser,
+};
 
-use super::{HubPairing, HubPairingError, TokenAskRefused};
-use crate::ports::{Clock, Identity, KitViews, Signing};
+use super::{HubKeys, HubPairing, HubPairingError, TokenAskRefused};
+use crate::ports::{Clock, Identity, KitViews, KitViewsError, Signing};
 
 /// What the kit's page asks for: the kit, confirmed by `confirmation`.
 pub struct KitAsk {
@@ -43,8 +46,12 @@ pub struct KitAsk {
 
 impl fmt::Debug for KitAsk {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let _ = (self, f);
-        todo!()
+        f.debug_struct("KitAsk")
+            .field("peer", &self.peer)
+            .field("beyond_loopback", &self.beyond_loopback)
+            .field("hybrid", &self.hybrid)
+            .field("download", &self.download)
+            .finish_non_exhaustive()
     }
 }
 
@@ -91,9 +98,107 @@ impl HubPairing {
     /// rules that send it to the command are read before the step-up, so
     /// a refused page counts no password against the peer's waits.
     pub async fn recovery_kit_asked(&self, ask: KitAsk) -> Result<RecoveryKit, KitAskRefused> {
-        let _ = (ask, &self.kit_views);
-        todo!()
+        if self.access.is_none() || !ask.hybrid {
+            return Err(KitAskRefused::CommandOnly);
+        }
+        let Some(made_at) = self
+            .identity
+            .recovery_seed_made()
+            .await
+            .map_err(|error| KitAskRefused::from(HubPairingError::Identity(error)))?
+        else {
+            return Err(KitAskRefused::NoSeed);
+        };
+        if !kit_shown_in_browser(made_at, self.clock.now()) {
+            return Err(KitAskRefused::CommandOnly);
+        }
+        let keys = self
+            .stepped_up(ask.beyond_loopback, ask.peer, ask.confirmation)
+            .await
+            .map_err(KitAskRefused::Asked)?;
+        let way = if ask.download {
+            KitWay::Download
+        } else {
+            KitWay::Page
+        };
+        let view = KitView {
+            way,
+            at: self.clock.now(),
+            viewer: KitViewer::Admin,
+            peer: Some(ask.peer),
+        };
+        let views = self.kit_views()?;
+        // The step-up and the files take time: the 7 days are read again
+        // just before the kit is shown, as the command alone shows it after.
+        let in_browser = || kit_shown_in_browser(made_at, self.clock.now());
+        viewed(
+            self.identity.as_ref(),
+            views,
+            &keys_of(&keys),
+            made_at,
+            view,
+            &in_browser,
+        )
+        .await
     }
+
+    /// Where the kit's views are kept: a hub that keeps none shows no kit.
+    fn kit_views(&self) -> Result<&dyn KitViews, HubPairingError> {
+        self.kit_views
+            .as_deref()
+            .ok_or(HubPairingError::KitViews(KitViewsError::NotKept))
+    }
+}
+
+/// The fingerprints a kit shows: the recovery key's, then the hub key's.
+type KitKeys = (Fingerprint, Fingerprint);
+
+fn keys_of(keys: &HubKeys) -> KitKeys {
+    (
+        Fingerprint::of_key(keys.recovery_key()),
+        Fingerprint::of_key(keys.key()),
+    )
+}
+
+/// The kit of the seed `identity` holds, made at `made_at`, with `keys`,
+/// once `view` is recorded in `views`: a view that can't be recorded shows
+/// nothing, and a seed confirmed meanwhile, by the command or another
+/// page, is none to show. `shown` says whether the kit may still be shown
+/// where it was asked for, read last, once the view is recorded: a view
+/// recorded and then refused is told, as one that may have been seen,
+/// rather than a kit shown out of its time.
+async fn viewed(
+    identity: &dyn Identity,
+    views: &dyn KitViews,
+    keys: &KitKeys,
+    made_at: Timestamp,
+    view: KitView,
+    shown: &(dyn Fn() -> bool + Sync),
+) -> Result<RecoveryKit, KitAskRefused> {
+    let Some(seed) = identity
+        .seed(SeedFile::RecoverySeed)
+        .await
+        .map_err(|error| KitAskRefused::from(HubPairingError::Identity(error)))?
+    else {
+        return Err(KitAskRefused::NoSeed);
+    };
+    views
+        .record(view)
+        .await
+        .map_err(|error| KitAskRefused::from(HubPairingError::KitViews(error)))?;
+    if !shown() {
+        return Err(KitAskRefused::CommandOnly);
+    }
+    let (recovery_key, hub_key) = *keys;
+    Ok(RecoveryKit {
+        seed: SeedText::of(&seed),
+        recovery_key,
+        hub_key,
+        made_at,
+        // No recovery is made yet (`hub-recover`, #1468), so every kit is
+        // a hub's first.
+        recovery_number: 0,
+    })
 }
 
 /// `ladderback recovery-kit` on the hub's machine: it reads the key files
@@ -124,21 +229,58 @@ impl RecoveryKitCommand {
     /// ran the command: at any time, sign-in on or off, while the hub
     /// holds the seed. A hub with no key yet has no kit to show.
     pub async fn show(&self, user: OsUserName) -> Result<RecoveryKit, KitAskRefused> {
-        let _ = (
-            user,
-            &self.identity,
-            &self.signing,
-            &self.clock,
-            &self.views,
+        let identity = |error| KitAskRefused::from(HubPairingError::Identity(error));
+        let Some(made_at) = self.identity.recovery_seed_made().await.map_err(identity)? else {
+            return Err(KitAskRefused::NoSeed);
+        };
+        let Some(hub_seed) = self
+            .identity
+            .seed(SeedFile::HubKey)
+            .await
+            .map_err(identity)?
+        else {
+            return Err(KitAskRefused::from(HubPairingError::KeyMissing {
+                file: KeyFile::HubKey,
+            }));
+        };
+        let Some(recovery_seed) = self
+            .identity
+            .seed(SeedFile::RecoverySeed)
+            .await
+            .map_err(identity)?
+        else {
+            return Err(KitAskRefused::NoSeed);
+        };
+        let signing = |error| KitAskRefused::from(HubPairingError::Signing(error));
+        let keys = (
+            Fingerprint::of_key(&self.signing.public_key(&recovery_seed).map_err(signing)?),
+            Fingerprint::of_key(&self.signing.public_key(&hub_seed).map_err(signing)?),
         );
-        todo!()
+        let view = KitView {
+            way: KitWay::Command,
+            at: self.clock.now(),
+            viewer: KitViewer::OsUser(user),
+            peer: None,
+        };
+        viewed(
+            self.identity.as_ref(),
+            self.views.as_ref(),
+            &keys,
+            made_at,
+            view,
+            &|| true,
+        )
+        .await
     }
 }
 
 impl HubPairing {
     /// The last view of the kit, told or not, for Settings.
     pub async fn last_kit_view(&self) -> Result<Option<KitView>, HubPairingError> {
-        todo!()
+        self.kit_views()?
+            .last()
+            .await
+            .map_err(HubPairingError::KitViews)
     }
 }
 

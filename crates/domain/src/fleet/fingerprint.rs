@@ -10,7 +10,7 @@ use sha2::{Digest as _, Sha256};
 use super::keys::{KEY_BYTES, PublicKey, lower_hex};
 
 /// Crockford's base32 alphabet, upper case: no I, L, O or U.
-const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+pub(super) const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 /// The SHA-256 of a key: of an Ed25519 key's 32 bytes, or of a TLS
 /// certificate's public-key encoding (SubjectPublicKeyInfo). It shows as its
