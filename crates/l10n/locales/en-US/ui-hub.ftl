@@ -28,6 +28,9 @@ ui-dashboard-unreachable = The { -hub } didn't answer, so its { -machine(form: "
 # Shown above the approved machines, and on a machine's page, while the hub doesn't answer the page's request for which machine it is itself; the page keeps asking.
 ui-dashboard-own-unanswered = The { -hub } didn't say which { -machine } it is, so this { -hub }'s own { -machine } can't be shown. The page asks again in a few seconds.
 
+# Shown above the approved machines, and on a machine's page, while the hub, which said which machine it is itself, doesn't answer the page's request for that machine's status, which holds whether it is backed up; the page keeps asking, and counts it as needing attention.
+ui-dashboard-own-status-unanswered = The { -hub } didn't answer for its own { -machine }'s status, so that { -machine } can't be shown, and it counts as needing attention. The page asks again in a few seconds.
+
 # Shown in an alert above the cards, where a refusal shows, when the hub didn't answer the Back up menu's request to start a backup.
 ui-dashboard-backup-unanswered = The backup didn't start because the { -hub } couldn't be reached.
 
@@ -360,18 +363,50 @@ ui-dashboard-summary =
             }
     }
 
-# A link after ui-dashboard-summary to the page of a machine that is offline though a planned run of it fell due.
+# A link after ui-dashboard-summary to the page of a machine approved more than 15 minutes ago that hasn't reported its plans (decision 198).
 # $hostname (string): the machine's name.
-# $when (string): when it last connected, as its age, which a ui-time-text-* message writes ("2 days ago").
-# $due (string): when the run was planned for, written the same way.
-ui-dashboard-attention-offline = { $hostname } last connected { $when } and is offline, past a run that was due { $due }.
+ui-dashboard-attention-not-reported = { $hostname } hasn't reported its plans since it was approved.
+
+# A link after ui-dashboard-summary to the page of a machine that reported no plans, so nothing on it is backed up (decision 198).
+# $hostname (string): the machine's name.
+ui-dashboard-attention-no-plans = { $hostname } has no plans.
+
+# A link after ui-dashboard-summary to the page of a machine whose plan, one that runs on a schedule, has never backed up, past the grace a new plan is given (decision 198).
+# $hostname (string): the machine's name.
+# $plan (string): the plan's ID.
+ui-dashboard-attention-no-backup-yet = { $plan } on { $hostname } has no backup yet.
+
+# A link after ui-dashboard-summary to the page of a machine whose plan has never backed up, when none of the machine's plans runs on a schedule (decision 198).
+# $hostname (string): the machine's name.
+# $plan (string): the plan's ID.
+ui-dashboard-attention-no-backup-yet-unscheduled = { $plan } on { $hostname } has no backup yet, and no plan there runs on a schedule.
+
+# A link after ui-dashboard-summary to the page of a machine whose plan is overdue: its last good backup is a whole run of its schedule behind (decision 198).
+# $hostname (string): the machine's name.
+# $plan (string): the plan's ID.
+# $when (string): when its last good backup was, as its age, which a ui-time-text-* message writes ("3 days ago").
+ui-dashboard-attention-overdue = { $plan } on { $hostname } is overdue: its last good backup was { $when }.
+
+# A link after ui-dashboard-summary to the page of a machine whose plan last backed up more than 7 days ago, when none of the machine's plans runs on a schedule (decision 198).
+# $hostname (string): the machine's name.
+# $plan (string): the plan's ID.
+# $when (string): when its last good backup was, as its age, which a ui-time-text-* message writes ("8 days ago").
+ui-dashboard-attention-overdue-unscheduled = { $plan } on { $hostname } is overdue: its last good backup was { $when }, and no plan there runs on a schedule.
+
+# A link after ui-dashboard-summary to the page of a machine that needs attention for a reason this page can't name: the hub serves the page, so the page is older than the hub, as a page kept open across the hub's update is. Reloading the page reads the reason.
+# $hostname (string): the machine's name.
+ui-dashboard-attention-unknown-reason = { $hostname } needs attention for a reason this page, older than the { -hub }, can't name. Reload the page to read it.
+
+# A link after ui-dashboard-summary to the page of a machine the hub gave no verdict on, as a hub before decision 198 doesn't, so it never reads as backed up.
+# $hostname (string): the machine's name.
+ui-dashboard-attention-no-verdict = The { -hub } didn't say whether { $hostname } is backed up.
 
 # A link after ui-dashboard-summary to the page of a machine whose plan's last run failed.
 # $hostname (string): the machine's name.
 # $plan (string): the plan's ID.
 ui-dashboard-attention-failed = The last run of { $plan } on { $hostname } failed.
 
-# A link after ui-dashboard-summary to the page of a machine whose planned run fell due while nothing ran.
+# A link after ui-dashboard-summary to the page of a machine of a release before decision 198 whose planned run is more than 5 minutes past while it is offline or nothing of it runs.
 # $hostname (string): the machine's name.
 # $plan (string): the plan's ID.
 # $due (string): when the run was planned for, as its age, which a ui-time-text-* message writes ("3 hours ago").
@@ -381,18 +416,20 @@ ui-dashboard-attention-due = { $plan } on { $hostname } was due { $due } and has
 # $hostname (string): the machine's name.
 # $repository (string): the repository's alias on the machine.
 # $kind (string): the kind of run: check or prune.
-# $reason (string): why the last of them was skipped: held-by-backups, run-going, on-battery or restart, as for ui-machine-card-skipped.
+# $reason (string): why the last of them was skipped: held-by-backups, run-going, on-battery or restart, as for ui-machine-card-skipped; unsaid when the machine's report doesn't say.
 ui-dashboard-attention-skipped = { $kind ->
         [check] { $reason ->
             [run-going] Scheduled checks of { $repository } on { $hostname } were skipped at least three times in a row, the last time while another of its maintenance runs went on.
             [on-battery] Scheduled checks of { $repository } on { $hostname } were skipped at least three times in a row, the last time while the { -machine } ran on battery.
             [restart] Scheduled checks of { $repository } on { $hostname } were skipped at least three times in a row, the last time when { -brand-name } stopped or restarted while it waited.
+            [unsaid] Scheduled checks of { $repository } on { $hostname } were skipped at least three times in a row.
            *[held-by-backups] Scheduled checks of { $repository } on { $hostname } were skipped at least three times in a row, the last time while backups to it ran.
         }
        *[prune] { $reason ->
             [run-going] Scheduled prunes of { $repository } on { $hostname } were skipped at least three times in a row, the last time while another of its maintenance runs went on.
             [on-battery] Scheduled prunes of { $repository } on { $hostname } were skipped at least three times in a row, the last time while the { -machine } ran on battery.
             [restart] Scheduled prunes of { $repository } on { $hostname } were skipped at least three times in a row, the last time when { -brand-name } stopped or restarted while it waited.
+            [unsaid] Scheduled prunes of { $repository } on { $hostname } were skipped at least three times in a row.
            *[held-by-backups] Scheduled prunes of { $repository } on { $hostname } were skipped at least three times in a row, the last time while backups to it ran.
         }
     }
@@ -403,16 +440,41 @@ ui-dashboard-attention-skipped = { $kind ->
 # Under the name on the hub's own card, and under the heading of its page.
 ui-machine-card-this-hub = This { -hub }
 
-# Why a card needs attention: its machine is offline though a planned run of it fell due.
-# $when (string): when it last connected, as its age, which a ui-time-text-* message writes ("2 days ago").
-# $due (string): when the run was planned for, written the same way.
-ui-machine-card-offline = It last connected { $when } and is offline, past a run that was due { $due }.
+# Why a card needs attention: its machine was approved more than 15 minutes ago and hasn't reported its plans (decision 198).
+ui-machine-card-not-reported = It hasn't reported its plans since it was approved.
+
+# Why a card needs attention: its machine reported no plans, so nothing on it is backed up (decision 198).
+ui-machine-card-no-plans = It has no plans.
+
+# Why a card needs attention: a plan that runs on a schedule has never backed up, past the grace a new plan is given (decision 198).
+# $plan (string): the plan's ID.
+ui-machine-card-no-backup-yet = { $plan } has no backup yet.
+
+# Why a card needs attention: a plan has never backed up, and none of the machine's plans runs on a schedule (decision 198).
+# $plan (string): the plan's ID.
+ui-machine-card-no-backup-yet-unscheduled = { $plan } has no backup yet, and no plan of this { -machine } runs on a schedule.
+
+# Why a card needs attention: a plan is overdue, its last good backup a whole run of its schedule behind (decision 198).
+# $plan (string): the plan's ID.
+# $when (string): when its last good backup was, as its age, which a ui-time-text-* message writes ("3 days ago").
+ui-machine-card-overdue = { $plan } is overdue: its last good backup was { $when }.
+
+# Why a card needs attention: a plan last backed up more than 7 days ago, and none of the machine's plans runs on a schedule (decision 198).
+# $plan (string): the plan's ID.
+# $when (string): when its last good backup was, as its age, which a ui-time-text-* message writes ("8 days ago").
+ui-machine-card-overdue-unscheduled = { $plan } is overdue: its last good backup was { $when }, and no plan of this { -machine } runs on a schedule.
+
+# Why a card needs attention when this page can't name why: the hub serves the page, so the page is older than the hub, as a page kept open across the hub's update is. Reloading the page reads the reason.
+ui-machine-card-unknown-reason = It needs attention for a reason this page, older than the { -hub }, can't name. Reload the page to read it.
+
+# Why a card needs attention when the hub gave no verdict on its machine, as a hub before decision 198 doesn't, so it never reads as backed up.
+ui-machine-card-no-verdict = The { -hub } didn't say whether this { -machine } is backed up.
 
 # Why a card needs attention: a plan's last run failed.
 # $plan (string): the plan's ID.
 ui-machine-card-failed = The last run of { $plan } failed.
 
-# Why a card needs attention: a planned run fell due while nothing ran.
+# Why a card needs attention: its machine runs a release before decision 198, and a planned run is more than 5 minutes past while it is offline or nothing of it runs.
 # $plan (string): the plan's ID.
 # $due (string): when the run was planned for, as its age, which a ui-time-text-* message writes ("3 hours ago").
 ui-machine-card-due = { $plan } was due { $due } and hasn't run.
@@ -420,18 +482,20 @@ ui-machine-card-due = { $plan } was due { $due } and hasn't run.
 # Why a card needs attention: a repository's scheduled runs of one kind were skipped three times or more in a row, with no run of that kind between them (decision 184, point 6). Three is the count that makes a repository need attention.
 # $repository (string): the repository's alias on the machine.
 # $kind (string): the kind of run: check or prune.
-# $reason (string): why the last of them was skipped: held-by-backups (backups to the repository held it), run-going (another maintenance run of the repository went on), on-battery (its schedule asks for AC power, and the machine ran on battery) or restart (the daemon stopped or restarted while it waited).
+# $reason (string): why the last of them was skipped: held-by-backups (backups to the repository held it), run-going (another maintenance run of the repository went on), on-battery (its schedule asks for AC power, and the machine ran on battery), restart (the daemon stopped or restarted while it waited) or unsaid (the machine's report doesn't say).
 ui-machine-card-skipped = { $kind ->
         [check] { $reason ->
             [run-going] Scheduled checks of { $repository } were skipped at least three times in a row, the last time while another of its maintenance runs went on.
             [on-battery] Scheduled checks of { $repository } were skipped at least three times in a row, the last time while the { -machine } ran on battery.
             [restart] Scheduled checks of { $repository } were skipped at least three times in a row, the last time when { -brand-name } stopped or restarted while it waited.
+            [unsaid] Scheduled checks of { $repository } were skipped at least three times in a row.
            *[held-by-backups] Scheduled checks of { $repository } were skipped at least three times in a row, the last time while backups to it ran.
         }
        *[prune] { $reason ->
             [run-going] Scheduled prunes of { $repository } were skipped at least three times in a row, the last time while another of its maintenance runs went on.
             [on-battery] Scheduled prunes of { $repository } were skipped at least three times in a row, the last time while the { -machine } ran on battery.
             [restart] Scheduled prunes of { $repository } were skipped at least three times in a row, the last time when { -brand-name } stopped or restarted while it waited.
+            [unsaid] Scheduled prunes of { $repository } were skipped at least three times in a row.
            *[held-by-backups] Scheduled prunes of { $repository } were skipped at least three times in a row, the last time while backups to it ran.
         }
     }
@@ -444,6 +508,15 @@ ui-machine-card-plans = Plans
 
 # A card's last good backup when none of its plans has backed up yet.
 ui-machine-card-no-backup = None yet
+
+# A card's last good backup when more than one of its plans counts (decision 198, point 7): the plan whose last good backup is the oldest, and when that was.
+# $plan (string): the plan's ID.
+# $when (string): when its last good backup was, as its age, which a ui-time-text-* message writes ("3 days ago").
+ui-machine-card-last-backup-of = { $when } for { $plan }
+
+# A card's last good backup when more than one of its plans counts and this plan has never backed up (decision 198, point 7).
+# $plan (string): the plan's ID.
+ui-machine-card-no-backup-of = None yet for { $plan }
 
 # A card's next run when the earliest of its plans' fell due and hasn't run.
 # $when (string): when it was due, as its age, which a ui-time-text-* message writes ("3 hours ago").

@@ -13,13 +13,15 @@
 //! run.
 //!
 //! The machines are read when the page opens, again each time the events
-//! stream opens, the first time and after a reconnect, and when an event of
-//! the hub's says a machine was approved, came online or went offline,
-//! reported an operation, its plans or its progress. The hub's own machine
-//! is read from the hub itself: who it is (`/api/v1/machine`), its
-//! operations as the operations page follows them, and its plans' status
-//! (`/api/v1/status`), read again as its operations change. A pause holds
-//! what the page shows, not the reads.
+//! stream opens, the first time and after a reconnect, when an event of the
+//! hub's says a machine was approved, came online or went offline, reported
+//! an operation, its plans or its progress, and when the hub's verdict on
+//! whether a machine is covered can next change (decision 198). The hub's
+//! own machine is read from the hub itself: who it is (`/api/v1/machine`),
+//! its operations as the operations page follows them, and its plans'
+//! status (`/api/v1/status`), read again as its operations change and when
+//! its verdict can next change. A pause holds what the page shows, not the
+//! reads.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,7 +30,8 @@ use api::{
     HUB_DASHBOARD_PATH, HubMachineDto, HubMachinesDto, IanaZone, MachineDto, MachineVersionDto,
     MsgArg, StatusDto,
 };
-use l10n::{Localizer, msg};
+use gloo_timers::callback::Timeout;
+use l10n::{Localizer, MessageId, msg};
 use lepticons_data::LucideGlyph;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -48,9 +51,10 @@ use crate::components::{
     TitleLevel, first_load, paced, refusal_alert, say_refusals, say_when_shown,
 };
 use crate::dashboard::{
-    CardFacts, CardStatus, Fleet, NextRun, Own, OwnStory, attention_link, attention_words,
-    card_facts, connection_line, instant, own_machine, plan_count_words, progress_reading,
-    progress_words, reads_again, summary, version_words,
+    CardFacts, CardStatus, Fleet, NextRun, Own, OwnStory, Review, Telling, Timer, attention_link,
+    attention_words, card_facts, connection_line, instant, last_good_told, machines_review,
+    own_machine, plan_count_words, progress_reading, progress_words, reads_again, status_review,
+    summary, version_words,
 };
 use crate::live::reply;
 use crate::operations_page::{StartBackup, badge_of};
@@ -80,8 +84,8 @@ const ASK_AGAIN: Duration = Duration::from_secs(3);
 /// store's 5-second busy timeout behind another, so it has longer than a
 /// read.
 const START_PATIENCE: Duration = Duration::from_secs(15);
-/// How often the cards read the time again, so that a planned run falls
-/// due on them while nothing else changes (decision 175).
+/// How often the cards read the time again, so that their ages and a
+/// planned run falling due read on while nothing else changes.
 const TICK: Duration = Duration::from_secs(60);
 
 /// The route `/dashboard`, the dashboard's old address: on a daemon serving
@@ -124,14 +128,21 @@ fn land(fleet: Fleet, read: Option<HubMachinesDto>) -> bool {
     waiting
 }
 
-/// Reads the machines into `fleet`, paced by `rereads` (`ws::reread_hub`).
-fn read(fleet: Fleet, rereads: StoredValue<Rereads>, visit: &Visit) {
+/// Reads the machines into `fleet`, paced by `reads` (`ws::reread_hub`),
+/// and again when an answer's verdicts can next change (decision 198).
+fn read(fleet: Fleet, reads: Reads, visit: &Visit) {
+    let again = visit.clone();
     ws::reread_hub(
         format!("{}{HUB_DASHBOARD_PATH}", ws::origin()),
-        rereads,
+        reads.rereads,
         visit,
         (READ_PATIENCE, ASK_AGAIN),
-        move |read| land(fleet, read),
+        move |answer: Option<HubMachinesDto>| {
+            reads.landed(answer.as_ref().map(machines_review), &again, move |visit| {
+                read(fleet, reads, visit);
+            });
+            land(fleet, answer)
+        },
     );
 }
 
@@ -158,23 +169,81 @@ pub(crate) fn FollowFleet(fleet: Fleet, localizer: Arc<Localizer>) -> impl IntoV
     follow(fleet, &localizer);
 }
 
+/// How one kind of read is paced (`ws::reread_hub`), whether it owes a
+/// review (`Review`), and its one review timer, which reads again when an
+/// answer's verdicts can next change (decision 198): replaced, so
+/// canceled, as each answer lands, and stopped with the page that made
+/// it, as on signing out. A pause holds what the page shows, not its
+/// reads.
+#[derive(Clone, Copy)]
+struct Reads {
+    rereads: StoredValue<Rereads>,
+    review: StoredValue<Review>,
+    timer: StoredValue<Option<Timeout>, LocalStorage>,
+}
+
+impl Reads {
+    fn new() -> Self {
+        let timer = StoredValue::new_local(None);
+        on_cleanup(move || {
+            let _ = timer.try_set_value(None);
+        });
+        Self {
+            rereads: StoredValue::new(Rereads::default()),
+            review: StoredValue::new(Review::default()),
+            timer,
+        }
+    }
+
+    /// Sets the timer as a read landing asks (`Review::landed`): `answer`
+    /// the wait its answer asks for, `None` with no answer. When it fires,
+    /// it reads again through `again`, as long as the `visit` lasts.
+    fn landed(
+        self,
+        answer: Option<Option<Duration>>,
+        visit: &Visit,
+        again: impl FnOnce(&Visit) + 'static,
+    ) {
+        let gave_up = self.rereads.try_with_value(Rereads::gives_up) == Some(true);
+        let Some(timer) = self
+            .review
+            .try_update_value(|review| review.landed(answer, gave_up, ASK_AGAIN))
+        else {
+            return;
+        };
+        let millis = match timer {
+            Timer::Keep => return,
+            Timer::Stop => None,
+            Timer::Set(millis) => Some(millis),
+        };
+        let (review, visit) = (self.review, visit.clone());
+        let timeout = millis.map(|millis| {
+            Timeout::new(millis, move || {
+                let _ = review.try_update_value(Review::fired);
+                again(&visit);
+            })
+        });
+        let _ = self.timer.try_set_value(timeout);
+    }
+}
+
 /// Reads the machines into `fleet` now, when the events stream opens and
 /// when an event asks for it, and the hub's own machine, as long as the
 /// page shows; the time the cards are read at, every minute.
 fn follow(fleet: Fleet, localizer: &Arc<Localizer>) {
-    let rereads = StoredValue::new(Rereads::default());
+    let reads = Reads::new();
     let (visit, departure) = Visit::begin();
     on_cleanup(move || drop(departure));
     fleet.now.set(ws::now_ms());
-    read(fleet, rereads, &visit);
+    read(fleet, reads, &visit);
     let (opening, hearing) = (visit.clone(), visit.clone());
     ws::listen(
         &ws::origin(),
         &visit,
-        move || read(fleet, rereads, &opening),
+        move || read(fleet, reads, &opening),
         move |event| {
             if reads_again(&event) {
-                read(fleet, rereads, &hearing);
+                read(fleet, reads, &hearing);
             }
         },
     );
@@ -198,7 +267,9 @@ fn follow(fleet: Fleet, localizer: &Arc<Localizer>) {
 /// once, asked again after each read unanswered past its patience, which
 /// `fleet` notes (#1692); its operations, as the operations page follows
 /// them; and its plans' status, read again each time an operation comes,
-/// goes or changes its status.
+/// goes or changes its status, and when its verdict can next change
+/// (decision 198). Its card shows once both who it is and its status are
+/// read, so it never shows without its verdict.
 fn follow_own(fleet: Fleet, localizer: &Arc<Localizer>, visit: &Visit) {
     let base = ws::origin();
     let identity = RwSignal::<Option<MachineDto>>::new(None);
@@ -227,7 +298,7 @@ fn follow_own(fleet: Fleet, localizer: &Arc<Localizer>, visit: &Visit) {
                         let _ = identity.try_set(Some(read));
                         break;
                     }
-                    fleet.own_unanswered();
+                    fleet.own_unanswered(false);
                     gloo_timers::future::sleep(ASK_AGAIN).await;
                 }
             })
@@ -238,28 +309,14 @@ fn follow_own(fleet: Fleet, localizer: &Arc<Localizer>, visit: &Visit) {
     // so each change wakes it: a memo tracked and never read is never
     // computed, so it never hears a change.
     let story = StoredValue::new(OwnStory::default());
-    let rereads = StoredValue::new(Rereads::default());
-    let status_url = format!("{base}/api/v1/status");
+    let reads = Reads::new();
     let reading = visit.clone();
     Effect::new(move |_| {
         let moved = operations
             .with(|operations| story.try_update_value(|story| story.moves_on(operations)));
-        if moved != Some(true) {
-            return;
+        if moved == Some(true) {
+            read_status(fleet, (status, identity), reads, &reading);
         }
-        ws::reread_hub(
-            status_url.clone(),
-            rereads,
-            &reading,
-            (READ_PATIENCE, ASK_AGAIN),
-            move |read: Option<StatusDto>| match read {
-                Some(read) => {
-                    let _ = status.try_set(Some(read));
-                    false
-                }
-                None => status.try_with_untracked(Option::is_none).unwrap_or(false),
-            },
-        );
     });
     // The hub's own build, as the footer shows it, once the session told it
     // (decision 90; #1707).
@@ -271,13 +328,51 @@ fn follow_own(fleet: Fleet, localizer: &Arc<Localizer>, visit: &Visit) {
         let build = told
             .and_then(|told| told.get())
             .map(|told| told.build.display());
-        let own = status.with(|status| {
-            operations.with(|operations| {
-                own_machine(&identity, status.as_ref(), operations, build.as_deref())
-            })
-        });
-        fleet.own.set(Own::Read(own.map(Box::new)));
+        let own =
+            status.with(|status| {
+                let status = status.as_ref()?;
+                Some(operations.with(|operations| {
+                    own_machine(&identity, status, operations, build.as_deref())
+                }))
+            });
+        if let Some(own) = own {
+            fleet.own.set(Own::Read(own.map(Box::new)));
+        }
     });
+}
+
+/// Reads the hub's own status into `status`, paced as `reads` says, and
+/// again when its verdict can next change (decision 198). While none has
+/// answered, a read unanswered past its patience is noted in `fleet`, as
+/// the hub's own card can't show without it, as which read went
+/// unanswered: its status once its `identity` is known.
+fn read_status(
+    fleet: Fleet,
+    (status, identity): (RwSignal<Option<StatusDto>>, RwSignal<Option<MachineDto>>),
+    reads: Reads,
+    visit: &Visit,
+) {
+    let again = visit.clone();
+    ws::reread_hub(
+        format!("{}/api/v1/status", ws::origin()),
+        reads.rereads,
+        visit,
+        (READ_PATIENCE, ASK_AGAIN),
+        move |answer: Option<StatusDto>| {
+            reads.landed(answer.as_ref().map(status_review), &again, move |visit| {
+                read_status(fleet, (status, identity), reads, visit);
+            });
+            if let Some(answer) = answer {
+                let _ = status.try_set(Some(answer));
+                return false;
+            }
+            let waiting = status.try_with_untracked(Option::is_none).unwrap_or(false);
+            if waiting {
+                fleet.own_unanswered(identity.try_with_untracked(Option::is_some) == Some(true));
+            }
+            waiting
+        },
+    );
 }
 
 /// The pause button of a page that shows `fleet`, and its banner while
@@ -325,7 +420,6 @@ pub(crate) fn Dashboard(localizer: Arc<Localizer>) -> impl IntoView {
     let loading = text(&localizer, msg::UI_DASHBOARD_LOADING);
     let unreachable = text(&localizer, msg::UI_DASHBOARD_UNREACHABLE);
     let none = text(&localizer, msg::UI_DASHBOARD_NONE);
-    let own_unanswered = text(&localizer, msg::UI_DASHBOARD_OWN_UNANSWERED);
     let own_unread = fleet.own_unread();
     let shown = fleet.shown();
     let now = fleet.shown_now();
@@ -371,10 +465,7 @@ pub(crate) fn Dashboard(localizer: Arc<Localizer>) -> impl IntoView {
         Signal::derive(move || state.get() == State::Unreachable),
         unreachable.clone(),
     );
-    say_when_shown(
-        Signal::derive(move || state.get() == State::Ready && own_unread.get()),
-        own_unanswered.clone(),
-    );
+    say_own_unread(&localizer, own_unread, move || state.get() == State::Ready);
     let heading = text(&localizer, msg::UI_DASHBOARD_HEADING);
     let intro = text(&localizer, msg::UI_DASHBOARD_INTRO);
     let notices = notices(&localizer);
@@ -391,12 +482,14 @@ pub(crate) fn Dashboard(localizer: Arc<Localizer>) -> impl IntoView {
                 let card_localizer = Arc::clone(&localizer);
                 let card_viewer = viewer.clone();
                 let none = none.clone();
-                let own_unanswered = own_unanswered.clone();
+                let own_localizer = Arc::clone(&localizer);
                 let add_localizer = Arc::clone(&localizer);
                 let alert_localizer = Arc::clone(&localizer);
                 view! {
-                    {summary_view(&localizer, shown, counted, now)}
-                    {move || own_unread.get().then(|| view! { <p>{own_unanswered.clone()}</p> })}
+                    {summary_view(&localizer, shown, counted, own_unread, now)}
+                    {move || {
+                        own_unread.get().map(|id| view! { <p>{text(&own_localizer, id)}</p> })
+                    }}
                     {move || {
                         refused.get().map(|sentence| refusal_alert(&alert_localizer, sentence))
                     }}
@@ -436,6 +529,25 @@ pub(crate) fn Dashboard(localizer: Arc<Localizer>) -> impl IntoView {
     }
 }
 
+/// Says each sentence that stands in for the hub's own machine unread,
+/// once, as it appears while `shows` holds (4.1.3): the one `own_unread`
+/// names.
+pub(crate) fn say_own_unread(
+    localizer: &Localizer,
+    own_unread: Signal<Option<MessageId>>,
+    shows: impl Fn() -> bool + Copy + Send + Sync + 'static,
+) {
+    for id in [
+        msg::UI_DASHBOARD_OWN_UNANSWERED,
+        msg::UI_DASHBOARD_OWN_STATUS_UNANSWERED,
+    ] {
+        say_when_shown(
+            Signal::derive(move || shows() && own_unread.get() == Some(id)),
+            text(localizer, id),
+        );
+    }
+}
+
 /// The link to the Machines tab of Settings, where pairing a machine starts
 /// (decision 193), under the sentence that no machine is approved.
 fn add_machine_link(localizer: &Arc<Localizer>) -> impl IntoView + use<> {
@@ -452,21 +564,24 @@ fn add_machine_link(localizer: &Arc<Localizer>) -> impl IntoView + use<> {
 }
 
 /// The sentence above the cards (decision 175): how many machines show,
-/// and a link to the page of each that needs attention, which says why.
-/// The list is kept by the IDs of the machines shown, which change only as
-/// machines are approved or removed, each item a link while its machine
-/// needs attention; so a change in any machine's attention leaves every
-/// other link, and its focus, in place (WCAG 2.4.3).
+/// and a link to the page of each that needs attention, which says why;
+/// the hub's own counted among them while it is unread. The list is kept
+/// by the IDs of the machines shown, which change only as machines are
+/// approved or removed, each item a link while its machine needs
+/// attention; so a change in any machine's attention leaves every other
+/// link, and its focus, in place (WCAG 2.4.3).
 fn summary_view(
     localizer: &Arc<Localizer>,
     shown: Signal<Vec<HubMachineDto>>,
     counted: Memo<(usize, Vec<Needing>)>,
+    own_unread: Signal<Option<MessageId>>,
     now: Signal<i64>,
 ) -> impl IntoView + use<> {
     let say = Arc::clone(localizer);
     let sentence = move || {
+        let unread = own_unread.with(Option::is_some);
         counted.with(|(count, needing)| {
-            let words = summary(*count, needing.len());
+            let words = summary(*count, needing.len(), unread);
             text_with(&say, words.id, &words.args)
         })
     };
@@ -566,10 +681,10 @@ fn card_fact_list(
     let t = |id| text(localizer, id);
     let fact = |id, value| CardFact { term: t(id), value };
     let time = |raw: &str| FactValue::Time(raw.to_owned());
-    let backup = facts
-        .last_good
-        .as_deref()
-        .map_or_else(|| FactValue::Words(t(msg::UI_MACHINE_CARD_NO_BACKUP)), time);
+    let backup = match last_good_told(&facts.last_good, &shown) {
+        Telling::Time(at) => FactValue::Time(at),
+        Telling::Words(words) => FactValue::Words(text_with(localizer, words.id, &words.args)),
+    };
     let next = match &facts.next_run {
         NextRun::NotPlanned => FactValue::Words(t(msg::UI_DASHBOARD_NOT_PLANNED)),
         NextRun::At(raw) => time(raw),

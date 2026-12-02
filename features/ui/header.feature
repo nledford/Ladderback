@@ -572,7 +572,8 @@ Feature: The header bar
   # the current page on a hub (#1893, decision 197).
   Scenario: On a hub the first link is Machines, current on the dashboard, and the product's name isn't the current page
     Given a viewport of 1280 by 720 pixels
-    And a hub with sign-in off
+    And a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And the plan "demo-home" has been backed up 1 times
     When I open the address "/"
     Then the navigation shows these links, in order:
       | link            |
@@ -596,7 +597,8 @@ Feature: The header bar
   # Machines.
   Scenario: On a hub the link Machines is current on a machine's page, and no link is on the page not found at a machine's address
     Given a viewport of 1280 by 720 pixels
-    And a hub with sign-in off
+    And a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And the plan "demo-home" has been backed up 1 times
     And a machine named "demo-laptop" is approved on the hub
     When I open the page of the machine "demo-laptop"
     Then the link "Machines" is the current page, drawn bold
@@ -637,7 +639,8 @@ Feature: The header bar
   # DejaVu Sans (decision 197, "Known limits").
   Scenario: On a hub the header is one line at 58rem, with Machines first
     Given a viewport of 928 by 720 pixels
-    And a hub with sign-in off
+    And a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And the plan "demo-home" has been backed up 1 times
     When I open the address "/operations"
     Then the navigation shows these links, in order:
       | link            |
@@ -654,7 +657,8 @@ Feature: The header bar
   Scenario: On a hub with the longer words of a pseudolocale, the pages' links and the Settings button still share one line
     Given a viewport of 1280 by 720 pixels
     And the language chosen in this browser is "en-XA"
-    And a hub with sign-in off
+    And a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And the plan "demo-home" has been backed up 1 times
     When I open the address "/operations"
     Then the navigation shows 6 links
     And the pages' links and the banner's one button share the header's last line
@@ -728,10 +732,11 @@ Feature: The header bar
     And I press Enter
     Then the panel of the button "Menu" ends at its row "Log", with nothing drawn under it
 
-  # On a hub the link Machines says how many machines need attention, by the
-  # dashboard's rule (decision 175), in its words and so in its name, on
+  # On a hub the link Machines says how many machines need attention, as the
+  # hub judges them (decision 198), in its words and so in its name, on
   # every page: the one count the header carries, in the text's own color,
-  # never red (#1894). With none it is "Machines" alone.
+  # never red (#1894). With none it is "Machines" alone. The hub has no
+  # plans, so it needs attention too.
   Scenario: On a hub the link Machines says in words how many machines need attention, on every page
     Given a viewport of 1280 by 720 pixels
     And a hub with sign-in off
@@ -740,31 +745,32 @@ Feature: The header bar
       | plan   | last run | last run minutes ago | next run in minutes |
       | photos | failed   | 120                  |                     |
     When I open the address "/operations"
-    Then the navigation's first link comes to read "Machines (1 needs attention)"
+    Then the navigation's first link comes to read "Machines (2 need attention)"
     And each link in the banner is drawn in its tone:
-      | link                         | color              |
-      | Ladderback                   | the text around it |
-      | Machines (1 needs attention) | the text around it |
-      | Operations                   | the text around it |
-      | Plans                        | the text around it |
-      | Snapshots                    | the text around it |
-      | Repositories                 | the text around it |
-      | Pending changes              | the text around it |
+      | link                        | color              |
+      | Ladderback                  | the text around it |
+      | Machines (2 need attention) | the text around it |
+      | Operations                  | the text around it |
+      | Plans                       | the text around it |
+      | Snapshots                   | the text around it |
+      | Repositories                | the text around it |
+      | Pending changes             | the text around it |
     And the page has no accessibility violations
     When I open the address "/"
-    Then the navigation's first link comes to read "Machines (1 needs attention)"
-    And the link "Machines (1 needs attention)" is the current page, drawn bold
+    Then the navigation's first link comes to read "Machines (2 need attention)"
+    And the link "Machines (2 need attention)" is the current page, drawn bold
     When I open the page of the machine "demo-laptop"
-    Then the navigation's first link comes to read "Machines (1 needs attention)"
-    And the link "Machines (1 needs attention)" is the current page, drawn bold
+    Then the navigation's first link comes to read "Machines (2 need attention)"
+    And the link "Machines (2 need attention)" is the current page, drawn bold
 
   # Away from the dashboard and a machine's page, the count is read as a
   # page opens and holds while the reader is on it, so nothing in the header
-  # changes under them and its height holds (2.2.2; decision 200): a planned
-  # run falling due on an offline machine shows once another page opens.
+  # changes under them and its height holds (2.2.2; decision 200): a plan
+  # falling overdue on the hub's clock shows once another page opens. The
+  # page has read the plan overdue before the count is checked, so the
+  # check holds what was read.
   Scenario: On a hub the count on the link Machines holds while the reader is on Operations, and the next page opened reads it again
-    Given the page's clock can be moved on
-    And a viewport of 1280 by 720 pixels
+    Given a viewport of 1280 by 720 pixels
     And a hub with sign-in off
     And a machine named "demo-laptop" is approved on the hub
     And "demo-laptop" reported these plans to the hub, and 0 more it left out:
@@ -772,73 +778,75 @@ Feature: The header bar
       | photos | failed   | 120                  |                     |
     And a machine named "demo-desktop" is approved on the hub
     And "demo-desktop" reported these plans to the hub, and 0 more it left out:
-      | plan      | last run  | last run minutes ago | next run in minutes |
-      | documents | succeeded | 60                   | 1                   |
+      | plan      | last run  | last run minutes ago | last success minutes ago | next run in minutes | overdue in seconds |
+      | documents | succeeded | 60                   | 60                       | 1                   | 8                  |
     When I open the address "/operations"
     Then the navigation shows 6 links
-    And the navigation's first link comes to read "Machines (1 needs attention)"
-    When the page's clock moves on 480 seconds
-    Then the navigation's first link still reads "Machines (1 needs attention)"
+    And the navigation's first link comes to read "Machines (2 need attention)"
+    When the page has read that "demo-desktop" needs attention
+    Then the navigation's first link still reads "Machines (2 need attention)"
     When I press Tab until focus is on the link "Plans"
     And I press Enter
-    Then the navigation's first link comes to read "Machines (2 need attention)"
+    Then the navigation's first link comes to read "Machines (3 need attention)"
 
   # On the dashboard the count follows the machines live, as the cards do.
+  # The hub's own plan has backed up, so it needs no attention.
   Scenario: On the dashboard the count on the link Machines follows the machines live, and shows nothing while none needs attention
-    Given the page's clock can be moved on
-    And a viewport of 1280 by 720 pixels
-    And a hub with sign-in off
+    Given a viewport of 1280 by 720 pixels
+    And a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And the plan "demo-home" has been backed up 1 times
     And a machine named "demo-desktop" is approved on the hub
     And "demo-desktop" reported these plans to the hub, and 0 more it left out:
-      | plan      | last run  | last run minutes ago | next run in minutes |
-      | documents | succeeded | 60                   | 1                   |
+      | plan      | last run  | last run minutes ago | last success minutes ago | next run in minutes | overdue in seconds |
+      | documents | succeeded | 60                   | 60                       | 1                   | 8                  |
     When I open the web UI
     Then the page shows the machine "demo-desktop"
     And the navigation shows 6 links
     And the navigation's first link comes to read "Machines"
-    When the page's clock moves on 480 seconds
-    Then the navigation's first link comes to read "Machines (1 needs attention)"
+    And the navigation's first link comes to read "Machines (1 needs attention)"
 
   # Pause live updates on the dashboard holds what the page shows, the
   # header's count with it (A3): it changes once the reader resumes. The
-  # cards are read before the pause, so it holds what was read.
+  # cards are read before the pause, so it holds what was read; the pause
+  # counting the plan falling overdue as a change waiting shows the page
+  # has read it before the count is checked.
   Scenario: A pause on the dashboard holds the count on the link Machines until it resumes
-    Given the page's clock can be moved on
-    And a viewport of 1280 by 720 pixels
-    And a hub with sign-in off
+    Given a viewport of 1280 by 720 pixels
+    And a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And the plan "demo-home" has been backed up 1 times
     And a machine named "demo-desktop" is approved on the hub
     And "demo-desktop" reported these plans to the hub, and 0 more it left out:
-      | plan      | last run  | last run minutes ago | next run in minutes |
-      | documents | succeeded | 60                   | 1                   |
+      | plan      | last run  | last run minutes ago | last success minutes ago | next run in minutes | overdue in seconds |
+      | documents | succeeded | 60                   | 60                       | 1                   | 8                  |
     When I open the web UI
     Then the page shows the machine "demo-desktop"
     And the navigation's first link comes to read "Machines"
     When I skip to the content
     And I press Tab until focus is on the button "Pause live updates"
     And I press Enter
-    And the page's clock moves on 480 seconds
-    Then the navigation's first link still reads "Machines"
+    Then the button "Pause live updates" is described by "Live updates are paused. One change is waiting."
+    And the navigation's first link still reads "Machines"
     When I press Enter
     Then the navigation's first link comes to read "Machines (1 needs attention)"
 
   # A pause ends with the page that took it (decision 65): a machine's page
   # opened from a paused dashboard is live, and so is the count.
   Scenario: A pause on the dashboard ends with the page, so a machine's page opened from it is live, the count on the link Machines with it
-    Given the page's clock can be moved on
-    And a viewport of 1280 by 720 pixels
-    And a hub with sign-in off
+    Given a viewport of 1280 by 720 pixels
+    And a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And the plan "demo-home" has been backed up 1 times
     And a machine named "demo-desktop" is approved on the hub
     And "demo-desktop" reported these plans to the hub, and 0 more it left out:
-      | plan      | last run  | last run minutes ago | next run in minutes |
-      | documents | succeeded | 60                   | 1                   |
+      | plan      | last run  | last run minutes ago | last success minutes ago | next run in minutes | overdue in seconds |
+      | documents | succeeded | 60                   | 60                       | 1                   | 8                  |
     When I open the web UI
     Then the page shows the machine "demo-desktop"
     When I skip to the content
     And I press Tab until focus is on the button "Pause live updates"
     And I press Enter
     Then the button "Pause live updates" is pressed
-    When the page's clock moves on 480 seconds
-    Then the navigation's first link still reads "Machines"
+    And the button "Pause live updates" is described by "Live updates are paused. One change is waiting."
+    And the navigation's first link still reads "Machines"
     When I press Tab until focus is on the link "demo-desktop"
     And I press Enter
     Then the page's address is the page of the machine "demo-desktop"
@@ -856,7 +864,7 @@ Feature: The header bar
       | plan   | last run | last run minutes ago | next run in minutes |
       | photos | failed   | 120                  |                     |
     When I open the address "/operations"
-    Then the navigation's first link comes to read "Machines (1 needs attention)"
+    Then the navigation's first link comes to read "Machines (2 need attention)"
     And the pages' links and the banner's one button share the header's last line
     And the page doesn't scroll sideways
     And no text is clipped
@@ -872,7 +880,7 @@ Feature: The header bar
       | plan   | last run | last run minutes ago | next run in minutes |
       | photos | failed   | 120                  |                     |
     When I open the address "/operations"
-    Then the navigation's first link comes to name the count 1
+    Then the navigation's first link comes to name the count 2
     And the page doesn't scroll sideways
     And no text is clipped
 
@@ -889,7 +897,7 @@ Feature: The header bar
     When I open the address "/operations"
     And I press Tab until focus is on the button "Menu"
     And I press Enter
-    Then the navigation's first link comes to read "Machines (1 needs attention)"
+    Then the navigation's first link comes to read "Machines (2 need attention)"
     And the page doesn't scroll sideways
     And no text is clipped
     And the page has no accessibility violations

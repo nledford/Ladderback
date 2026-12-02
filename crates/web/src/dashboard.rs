@@ -9,9 +9,10 @@
 //! while it is paused and shows the copy; resuming drops it.
 
 use api::{
-    AgainstHubDto, HubMachineDto, IanaZone, MachineDto, MachineOperationDto, MachineOutcomeDto,
-    MachinePlanDto, MachinePlanRunDto, MachinePlansDto, MachineProgressDto, MachineVersionDto,
-    MsgArg, ScheduledMaintenanceDto, SkipReasonDto, StatusDto, UiEvent,
+    AgainstHubDto, AttentionDto, HubMachineDto, HubMachinesDto, IanaZone, MachineDto,
+    MachineOperationDto, MachineOutcomeDto, MachinePlanDto, MachinePlanRunDto, MachinePlansDto,
+    MachineProgressDto, MachineVersionDto, MsgArg, ScheduledMaintenanceDto, SkipReasonDto,
+    StatusDto, UiEvent,
 };
 use l10n::{MessageId, msg};
 use leptos::prelude::*;
@@ -33,15 +34,23 @@ struct Held {
 
 /// What the page has read of the hub's own machine: nothing yet, its
 /// card's machine, none when the hub didn't say who it is (decision 175),
-/// or nothing, its read gone unanswered past its patience while the page
-/// asks again (#1692). Boxed so that a `Waiting` doesn't take a whole
+/// or nothing, a read of it gone unanswered past its patience while the
+/// page asks again (#1692). Boxed so that a `Waiting` doesn't take a whole
 /// machine's room.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Own {
     #[default]
     Waiting,
     Read(Option<Box<HubMachineDto>>),
-    Unanswered,
+    Unanswered(Unread),
+}
+
+/// Which read of the hub's own machine went unanswered: who it is, or,
+/// once that is known, its status, which holds its verdict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unread {
+    Identity,
+    Status,
 }
 
 impl Own {
@@ -50,8 +59,16 @@ impl Own {
     fn card(&self) -> Option<&HubMachineDto> {
         match self {
             Self::Read(Some(machine)) => Some(machine),
-            Self::Read(None) | Self::Waiting | Self::Unanswered => None,
+            Self::Read(None) | Self::Waiting | Self::Unanswered(_) => None,
         }
+    }
+
+    /// How many machines this counts as needing attention beside the
+    /// cards: the hub's own, once its read went unanswered, as its verdict
+    /// is missing and never reads as covered (decision 200, point 4).
+    fn unread(&self) -> usize {
+        let _ = self;
+        todo!("the hub's own unread counts as needing attention (#1881)")
     }
 }
 
@@ -105,20 +122,27 @@ impl Fleet {
         })
     }
 
-    /// Notes that the read of the hub's own machine went unanswered past its
-    /// patience: a page still waiting for it shows the approved machines
-    /// without it, and one that has read it keeps it. A page gone already
-    /// takes no note.
-    pub(crate) fn own_unanswered(self) {
-        if self.own.try_with_untracked(|own| *own == Own::Waiting) == Some(true) {
-            let _ = self.own.try_set(Own::Unanswered);
-        }
+    /// Notes that a read of the hub's own machine went unanswered past its
+    /// patience: who it is, or its status once `identity_known`. A page
+    /// still waiting for it shows the approved machines without it, and
+    /// one that has read it keeps it. A page gone already takes no note.
+    pub(crate) fn own_unanswered(self, identity_known: bool) {
+        let _ = (self, identity_known);
+        todo!("which read of the hub's own went unanswered (#1881)")
     }
 
-    /// Whether the page shows that the hub's own machine couldn't be read.
-    pub(crate) fn own_unread(self) -> Signal<bool> {
+    /// What the page says while it shows that the hub's own machine
+    /// couldn't be read: that the hub didn't say which machine it is, or
+    /// that its status went unanswered; none while it could be.
+    pub(crate) fn own_unread(self) -> Signal<Option<MessageId>> {
         let own = self.shown_own();
-        Signal::derive(move || own.with(|own| *own == Own::Unanswered))
+        Signal::derive(move || {
+            own.with(|own| match own {
+                Own::Unanswered(Unread::Identity) => Some(msg::UI_DASHBOARD_OWN_UNANSWERED),
+                Own::Unanswered(Unread::Status) => Some(msg::UI_DASHBOARD_OWN_STATUS_UNANSWERED),
+                Own::Waiting | Own::Read(_) => None,
+            })
+        })
     }
 
     /// Holds the machines as they are now; a page already paused keeps the
@@ -167,14 +191,14 @@ impl Fleet {
         let _ = self.now.try_set(0);
     }
 
-    /// How many machines the page shows need attention, at the time the
-    /// cards are read at: held while paused, as the cards are (#1894).
+    /// How many machines the page shows need attention: held while paused,
+    /// as the cards are (#1894), the hub's own among them while its read
+    /// goes unanswered.
     pub(crate) fn attention(self) -> Signal<usize> {
         let shown = self.shown();
-        let now = self.shown_now();
+        let own = self.shown_own();
         Signal::derive(move || {
-            let now = now.get();
-            shown.with(|machines| attention_count(machines, now))
+            shown.with(|machines| attention_count(machines)) + own.with(Own::unread)
         })
     }
 
@@ -204,8 +228,9 @@ impl Fleet {
             let read = self.state.with(|state| *state != State::Loading)
                 && self.own.with(|own| *own != Own::Waiting);
             let count = read.then(|| {
-                let machines = with_own(self.machines.get_untracked(), self.own.get_untracked());
-                attention_count(&machines, self.now.get_untracked())
+                let own = self.own.get_untracked();
+                let unread = own.unread();
+                attention_count(&with_own(self.machines.get_untracked(), own)) + unread
             });
             (path, count)
         });
@@ -479,29 +504,58 @@ pub(crate) fn instant(at: &str, viewer: Option<&IanaZone>, zone: Option<&str>) -
     })
 }
 
-/// How long past its time a planned run may stand before it counts as due:
-/// a machine reads its plans every 60 seconds and sends them when they
-/// change (§7.2), and its clock and the viewer's may be a few minutes apart.
+/// How long past its time a planned run may stand before **Next run** says
+/// it was due: a machine reads its plans every 60 seconds and sends them
+/// when they change (§7.2), and its clock and the viewer's may be a few
+/// minutes apart. Whether the machine needs attention for it is the hub's
+/// verdict (decision 198), not this.
 pub(crate) const DUE_AFTER_MS: i64 = 5 * 60 * 1000;
 
-/// Why a machine needs attention (decision 175): the first of these that
-/// holds.
+/// Why a machine needs attention, as the hub's verdict names it (decision
+/// 198, point 5), the first reason that holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Attention {
-    /// Offline, though a planned run fell due: when it last connected, and
-    /// when the earliest run was planned for.
-    Offline { last_seen: String, due: String },
+    /// It hasn't reported its plans 15 minutes after its approval.
+    NotReported,
+    /// It reported no plans.
+    NoPlans,
     /// The plan's last run failed.
     Failed { plan: String },
-    /// The plan's planned run fell due while nothing ran.
-    Due { plan: String, due: String },
+    /// A counted plan has no good backup and is past its grace; `scheduled`
+    /// is false when none of the machine's plans runs on a schedule.
+    NoBackupYet { plan: String, scheduled: bool },
+    /// A counted plan is overdue, its last good backup `last_success`.
+    Overdue {
+        plan: String,
+        last_success: String,
+        scheduled: bool,
+    },
+    /// A plan of a machine before decision 198 is more than 5 minutes past
+    /// its planned run `due` (decision 175's rule, which it keeps).
+    PastDue { plan: String, due: String },
     /// The repository's scheduled runs of `kind` were skipped in a row
-    /// (decision 184, point 6), the last of them for `reason`.
+    /// (decision 184, point 6), the last of them for `reason`, none when
+    /// the machine's plans don't list the skips.
     Skipped {
         repository: String,
         kind: ScheduledMaintenanceDto,
-        reason: SkipReasonDto,
+        reason: Option<SkipReasonDto>,
     },
+    /// A reason this page can't name: one the hub, of a newer build than
+    /// the page, names.
+    Unknown,
+    /// The hub gave no verdict on the machine, as a hub before decision 198
+    /// doesn't: it never reads as covered.
+    Unsaid,
+}
+
+/// What a card says of its machine's last good backup (decision 198,
+/// point 7): when it was, none while the plan it is told for has none, and
+/// that plan when more than one plan counts.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LastGood {
+    pub(crate) at: Option<String>,
+    pub(crate) plan: Option<String>,
 }
 
 /// What a card's status badge says: an operation runs, how the latest run
@@ -523,15 +577,15 @@ pub(crate) enum NextRun {
     WasDue(String),
 }
 
-/// What a machine's card tells (decision 175), each time in RFC 3339.
+/// What a machine's card tells (decision 175, as decision 198 amends it),
+/// each time in RFC 3339.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CardFacts {
     pub(crate) status: CardStatus,
-    /// When its last good backup ended: the latest of its plans' last
-    /// successes and last runs that succeeded (#1726).
-    pub(crate) last_good: Option<String>,
-    /// When the latest run that ended did, where it didn't succeed and so
-    /// isn't the last good backup: the failure beside it.
+    /// Its last good backup, as the hub's verdict tells it.
+    pub(crate) last_good: LastGood,
+    /// When the latest run that ended did, where it didn't succeed: the
+    /// failure beside the last good backup (#1726).
     pub(crate) last_run: Option<String>,
     pub(crate) next_run: NextRun,
     /// How many plans it has, and how many run on a schedule; none before
@@ -593,38 +647,119 @@ fn good(status: &str) -> bool {
     matches!(status, "succeeded" | "succeeded-with-warnings")
 }
 
-/// The last good backup of a machine with `listed` plans, the latest of
-/// their last successes, each a plan's good last run where it reports none,
-/// as a 0.6.0 machine doesn't; a later run that succeeded, such as an
-/// adopt, backed nothing up. And its `last` run that ended where that
-/// didn't succeed (#1726).
-fn backups<'a>(
-    listed: &'a [MachinePlanDto],
-    last: Option<(&'a str, &'a str)>,
-) -> (Option<&'a str>, Option<&'a str>) {
-    let last_good = listed
-        .iter()
-        .filter_map(|plan| {
-            let run = plan.last_run.as_ref().filter(|run| good(&run.status));
-            plan.last_success
-                .as_deref()
-                .or(run.map(|run| run.at.as_str()))
-        })
-        .max_by_key(|at| millis(at));
-    let last_run = last.filter(|(_, status)| !good(status)).map(|(at, _)| at);
-    (last_good, last_run)
+/// Why `machine` needs attention, as the hub's verdict says (decision 198):
+/// none when it is covered. A machine without a verdict, as from a hub or
+/// a daemon before decision 198, needs attention because the hub didn't
+/// say, never reading as covered. Skips name why the last of them was
+/// skipped from the machine's plans.
+fn attention_of(machine: &HubMachineDto) -> Option<Attention> {
+    let _ = machine;
+    todo!("the verdict's attention (#1881)")
+}
+
+/// The last good backup the hub's verdict tells of `machine`, the plan
+/// named when more than one counts; none without a verdict.
+fn last_good_of(machine: &HubMachineDto) -> LastGood {
+    let _ = machine;
+    todo!("the verdict's last good backup (#1881)")
+}
+
+/// The longest the page waits to read again for a verdict (decision 198):
+/// a day, as a page left open reads at least daily. A review further off,
+/// such as a monthly plan's, reads early and finds its `review-at` again;
+/// and the wait stays within what a browser's timer holds (`setTimeout`
+/// takes at most 2^31 − 1 ms).
+pub(crate) const REVIEW_AT_MOST: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// How long after an answer read at `read_at` the page reads again: at the
+/// earliest of `reviews`, each a verdict's `review-at`, when it can next
+/// change with nothing else changing (decision 198), and never later than
+/// [`REVIEW_AT_MOST`]. Both are the hub's clock, so the browser's never
+/// enters; none when no verdict can change by itself, or the hub didn't
+/// say when it read. A `review-at` that can't be read is passed over.
+pub(crate) fn review_in<'a>(
+    read_at: Option<&str>,
+    reviews: impl IntoIterator<Item = &'a str>,
+) -> Option<std::time::Duration> {
+    let _ = (read_at, reviews.into_iter().count());
+    todo!("when the verdict can next change (#1881)")
+}
+
+/// When the hub's answer `read` asks to be read again (`review_in`).
+pub(crate) fn machines_review(read: &HubMachinesDto) -> Option<std::time::Duration> {
+    review_in(
+        read.read_at.as_deref(),
+        read.machines
+            .iter()
+            .filter_map(|machine| machine.coverage.as_ref()?.review_at.as_deref()),
+    )
+}
+
+/// When the hub's own status `read` asks to be read again (`review_in`).
+pub(crate) fn status_review(read: &StatusDto) -> Option<std::time::Duration> {
+    review_in(
+        read.read_at.as_deref(),
+        read.coverage
+            .as_ref()
+            .and_then(|coverage| coverage.review_at.as_deref()),
+    )
+}
+
+/// The most a browser's timer waits, in ms: `setTimeout` takes a signed
+/// 32-bit delay, and fires at once for a longer one.
+const TIMER_AT_MOST_MS: u32 = 2_147_483_647;
+
+/// What a read landing does to its kind's one review timer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Timer {
+    /// Leave it as it is.
+    Keep,
+    /// Stop it: no verdict can change by itself.
+    Stop,
+    /// Set it, in place of the one it had, to fire in this many ms.
+    Set(u32),
+}
+
+/// Whether one kind of read owes the review its timer fired for (decision
+/// 198): from the timer firing until an answer lands. A review whose read
+/// goes unanswered is tried again, so an old verdict never stands
+/// indefinitely.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Review {
+    owed: bool,
+}
+
+impl Review {
+    /// The timer fired: its read is owed until an answer lands.
+    pub(crate) fn fired(&mut self) {
+        self.owed = true;
+    }
+
+    /// What a read landing does to the timer. An `answer` sets it for when
+    /// the answer asks to be read again (`machines_review`,
+    /// `status_review`), or stops it when it doesn't ask. No answer, once
+    /// the read `gave_up` trying (`Rereads::gives_up`) while a review is
+    /// owed, sets it to try the review again after `ask_again`; otherwise
+    /// it leaves the timer, as a read an event asked for may go unanswered
+    /// with a review still to come.
+    pub(crate) fn landed(
+        &mut self,
+        answer: Option<Option<std::time::Duration>>,
+        gave_up: bool,
+        ask_again: std::time::Duration,
+    ) -> Timer {
+        let _ = (self, answer, gave_up, ask_again);
+        todo!("what a read landing does to its review timer (#1881)")
+    }
 }
 
 /// What the card of `machine` tells at `now_ms`: its status, from its
 /// latest run that ended, a plan's last success standing in for its last
-/// run while that waits or runs (#1693), its last good backup and the run
-/// after it that didn't succeed (#1726), its earliest next run, how
-/// many plans it has, and why it needs attention, the first reason that
-/// holds (decision 175): offline past a planned run, a plan's last run
-/// failed, a planned run past due while nothing runs, or the first of its
-/// repositories whose scheduled runs of one kind were skipped three times
-/// in a row (decision 184, point 6). A run counts as due once it is more
-/// than [`DUE_AFTER_MS`] past.
+/// run while that waits or runs (#1693), the run that ended last where it
+/// didn't succeed (#1726), its earliest next run, how many plans it has,
+/// and, from the hub's verdict (decision 198), its last good backup and
+/// why it needs attention. A run reads as was due once it is more than
+/// [`DUE_AFTER_MS`] past while nothing runs.
 pub(crate) fn card_facts(machine: &HubMachineDto, now_ms: i64) -> CardFacts {
     let listed: &[MachinePlanDto] = machine
         .plans
@@ -642,15 +777,13 @@ pub(crate) fn card_facts(machine: &HubMachineDto, now_ms: i64) -> CardFacts {
             _ => plan.last_success.as_deref().map(|at| (at, "succeeded")),
         })
         .max_by_key(|(at, _)| millis(at));
-    let (last_good, last_run) = backups(listed, last);
     let next = listed
         .iter()
         .filter_map(|plan| {
             let at = plan.next_run.as_deref()?;
-            Some((plan.plan.as_str(), at, millis(at)?))
+            Some((at, millis(at)?))
         })
-        .min_by_key(|(_, _, ms)| *ms);
-    let due = next.filter(|(_, _, ms)| ms.saturating_add(DUE_AFTER_MS) < now_ms);
+        .min_by_key(|(_, ms)| *ms);
     let status = if running {
         CardStatus::Running
     } else {
@@ -658,42 +791,19 @@ pub(crate) fn card_facts(machine: &HubMachineDto, now_ms: i64) -> CardFacts {
             CardStatus::Last(status.to_owned())
         })
     };
-    let next_run = match (next, due) {
-        (None, _) => NextRun::NotPlanned,
-        (Some((_, at, _)), Some(_)) if !running => NextRun::WasDue(at.to_owned()),
-        (Some((_, at, _)), _) => NextRun::At(at.to_owned()),
-    };
-    let failed = listed.iter().find(|plan| {
-        plan.last_run
-            .as_ref()
-            .is_some_and(|run| run.status == "failed")
-    });
-    let attention = match (due, failed) {
-        (Some((_, at, _)), _) if !machine.online => Some(Attention::Offline {
-            last_seen: machine.last_seen.clone(),
-            due: at.to_owned(),
-        }),
-        (_, Some(plan)) => Some(Attention::Failed {
-            plan: plan.plan.clone(),
-        }),
-        (Some((plan, at, _)), None) if !running => Some(Attention::Due {
-            plan: plan.to_owned(),
-            due: at.to_owned(),
-        }),
-        _ => machine
-            .plans
-            .as_ref()
-            .and_then(|plans| plans.skipped_in_a_row.first())
-            .map(|skips| Attention::Skipped {
-                repository: skips.repository.clone(),
-                kind: skips.kind,
-                reason: skips.reason,
-            }),
+    let next_run = match next {
+        None => NextRun::NotPlanned,
+        Some((at, ms)) if !running && ms.saturating_add(DUE_AFTER_MS) < now_ms => {
+            NextRun::WasDue(at.to_owned())
+        }
+        Some((at, _)) => NextRun::At(at.to_owned()),
     };
     CardFacts {
         status,
-        last_good: last_good.map(str::to_owned),
-        last_run: last_run.map(str::to_owned),
+        last_good: last_good_of(machine),
+        last_run: last
+            .filter(|(_, status)| !good(status))
+            .map(|(at, _)| at.to_owned()),
         next_run,
         plans: machine.plans.as_ref().map(|plans| PlanCount {
             count: u64::try_from(plans.plans.len())
@@ -701,8 +811,25 @@ pub(crate) fn card_facts(machine: &HubMachineDto, now_ms: i64) -> CardFacts {
                 .saturating_add(plans.left_out),
             scheduled: scheduled(listed),
         }),
-        attention,
+        attention: attention_of(machine),
     }
+}
+
+/// How a card's **Last good backup** reads (decision 198, point 7): a
+/// time the card writes as its age, or words, its time as `shown` writes
+/// it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Telling {
+    Time(String),
+    Words(Words),
+}
+
+/// What a card tells of `last`, its last good backup: when it was, alone
+/// or "{when} for {plan}" when it names its plan, "None yet for {plan}"
+/// while that plan has none, and "None yet" with neither.
+pub(crate) fn last_good_told(last: &LastGood, shown: impl Fn(&str) -> String) -> Telling {
+    let _ = (last, shown);
+    todo!("what a card tells of its last good backup (#1881)")
 }
 
 /// What a card says of its machine's version (#1707): as the machine
@@ -730,22 +857,21 @@ fn count(n: usize) -> MsgArg {
     MsgArg::Count(u64::try_from(n).unwrap_or(u64::MAX))
 }
 
-/// What the sentence above the cards says of `count` machines, `attention`
-/// of which need it.
-pub(crate) fn summary(machines: usize, attention: usize) -> Words {
-    Words {
-        id: msg::UI_DASHBOARD_SUMMARY,
-        args: vec![("count", count(machines)), ("attention", count(attention))],
-    }
+/// What the sentence above the cards says of `machines` shown, `attention`
+/// of which need it, and the hub's own, unshown but counted as needing
+/// attention while it is `own_unread` (decision 200, point 4).
+pub(crate) fn summary(machines: usize, attention: usize, own_unread: bool) -> Words {
+    let _ = (machines, attention, own_unread);
+    todo!("the sentence above the cards (#1881)")
 }
 
-/// How many of `machines` need attention at `now_ms`, by the cards' own
-/// rule (`card_facts`, decision 175): the count the dashboard's sentence
-/// says and the header's Machines link carries (#1894).
-pub(crate) fn attention_count(machines: &[HubMachineDto], now_ms: i64) -> usize {
+/// How many of `machines` need attention by the hub's verdict, as their
+/// cards read it (`card_facts`, decision 198): the count the dashboard's
+/// sentence says and the header's Machines link carries (#1894).
+pub(crate) fn attention_count(machines: &[HubMachineDto]) -> usize {
     machines
         .iter()
-        .filter(|machine| card_facts(machine, now_ms).attention.is_some())
+        .filter(|machine| attention_of(machine).is_some())
         .count()
 }
 
@@ -788,32 +914,7 @@ fn with_own(mut machines: Vec<HubMachineDto>, own: Own) -> Vec<HubMachineDto> {
 
 /// Why a card needs attention, in words, its times as `shown` writes them.
 pub(crate) fn attention_words(attention: &Attention, shown: impl Fn(&str) -> String) -> Words {
-    let text = |value: &str| MsgArg::Text(value.to_owned());
-    match attention {
-        Attention::Offline { last_seen, due } => Words {
-            id: msg::UI_MACHINE_CARD_OFFLINE,
-            args: vec![
-                ("when", MsgArg::Text(shown(last_seen))),
-                ("due", MsgArg::Text(shown(due))),
-            ],
-        },
-        Attention::Failed { plan } => Words {
-            id: msg::UI_MACHINE_CARD_FAILED,
-            args: vec![("plan", text(plan))],
-        },
-        Attention::Due { plan, due } => Words {
-            id: msg::UI_MACHINE_CARD_DUE,
-            args: vec![("plan", text(plan)), ("due", MsgArg::Text(shown(due)))],
-        },
-        Attention::Skipped {
-            repository,
-            kind,
-            reason,
-        } => Words {
-            id: msg::UI_MACHINE_CARD_SKIPPED,
-            args: skipped_args(repository, *kind, *reason),
-        },
-    }
+    reason_words(attention, None, shown)
 }
 
 /// The words of the link after the sentence to the page of `hostname`,
@@ -823,56 +924,114 @@ pub(crate) fn attention_link(
     attention: &Attention,
     shown: impl Fn(&str) -> String,
 ) -> Words {
-    let name = ("hostname", MsgArg::Text(hostname.to_owned()));
+    reason_words(attention, Some(hostname), shown)
+}
+
+/// Why a machine needs attention, in words: on its card, or in the link
+/// to its page when `hostname` names it, which the link's words name first.
+fn reason_words(
+    attention: &Attention,
+    hostname: Option<&str>,
+    shown: impl Fn(&str) -> String,
+) -> Words {
     let text = |value: &str| MsgArg::Text(value.to_owned());
-    match attention {
-        Attention::Offline { last_seen, due } => Words {
-            id: msg::UI_DASHBOARD_ATTENTION_OFFLINE,
-            args: vec![
-                name,
-                ("when", MsgArg::Text(shown(last_seen))),
-                ("due", MsgArg::Text(shown(due))),
-            ],
-        },
-        Attention::Failed { plan } => Words {
-            id: msg::UI_DASHBOARD_ATTENTION_FAILED,
-            args: vec![name, ("plan", text(plan))],
-        },
-        Attention::Due { plan, due } => Words {
-            id: msg::UI_DASHBOARD_ATTENTION_DUE,
-            args: vec![
-                name,
-                ("plan", text(plan)),
-                ("due", MsgArg::Text(shown(due))),
-            ],
-        },
+    let pick = |card, link| if hostname.is_some() { link } else { card };
+    let (id, args) = match attention {
+        Attention::NotReported => (
+            pick(
+                msg::UI_MACHINE_CARD_NOT_REPORTED,
+                msg::UI_DASHBOARD_ATTENTION_NOT_REPORTED,
+            ),
+            Vec::new(),
+        ),
+        Attention::NoPlans => (
+            pick(
+                msg::UI_MACHINE_CARD_NO_PLANS,
+                msg::UI_DASHBOARD_ATTENTION_NO_PLANS,
+            ),
+            Vec::new(),
+        ),
+        Attention::Failed { plan } => (
+            pick(
+                msg::UI_MACHINE_CARD_FAILED,
+                msg::UI_DASHBOARD_ATTENTION_FAILED,
+            ),
+            vec![("plan", text(plan))],
+        ),
+        Attention::NoBackupYet { plan, scheduled } => (
+            if *scheduled {
+                pick(
+                    msg::UI_MACHINE_CARD_NO_BACKUP_YET,
+                    msg::UI_DASHBOARD_ATTENTION_NO_BACKUP_YET,
+                )
+            } else {
+                pick(
+                    msg::UI_MACHINE_CARD_NO_BACKUP_YET_UNSCHEDULED,
+                    msg::UI_DASHBOARD_ATTENTION_NO_BACKUP_YET_UNSCHEDULED,
+                )
+            },
+            vec![("plan", text(plan))],
+        ),
+        Attention::Overdue {
+            plan,
+            last_success,
+            scheduled,
+        } => (
+            if *scheduled {
+                pick(
+                    msg::UI_MACHINE_CARD_OVERDUE,
+                    msg::UI_DASHBOARD_ATTENTION_OVERDUE,
+                )
+            } else {
+                pick(
+                    msg::UI_MACHINE_CARD_OVERDUE_UNSCHEDULED,
+                    msg::UI_DASHBOARD_ATTENTION_OVERDUE_UNSCHEDULED,
+                )
+            },
+            vec![("plan", text(plan)), ("when", text(&shown(last_success)))],
+        ),
+        Attention::PastDue { plan, due } => (
+            pick(msg::UI_MACHINE_CARD_DUE, msg::UI_DASHBOARD_ATTENTION_DUE),
+            vec![("plan", text(plan)), ("due", text(&shown(due)))],
+        ),
         Attention::Skipped {
             repository,
             kind,
             reason,
-        } => Words {
-            id: msg::UI_DASHBOARD_ATTENTION_SKIPPED,
-            args: [name]
-                .into_iter()
-                .chain(skipped_args(repository, *kind, *reason))
-                .collect(),
-        },
+        } => (
+            pick(
+                msg::UI_MACHINE_CARD_SKIPPED,
+                msg::UI_DASHBOARD_ATTENTION_SKIPPED,
+            ),
+            vec![
+                ("repository", text(repository)),
+                ("kind", text(kind_code(*kind))),
+                ("reason", text(reason.map_or("unsaid", reason_code))),
+            ],
+        ),
+        Attention::Unknown => (
+            pick(
+                msg::UI_MACHINE_CARD_UNKNOWN_REASON,
+                msg::UI_DASHBOARD_ATTENTION_UNKNOWN_REASON,
+            ),
+            Vec::new(),
+        ),
+        Attention::Unsaid => (
+            pick(
+                msg::UI_MACHINE_CARD_NO_VERDICT,
+                msg::UI_DASHBOARD_ATTENTION_NO_VERDICT,
+            ),
+            Vec::new(),
+        ),
+    };
+    Words {
+        id,
+        args: hostname
+            .map(|hostname| ("hostname", text(hostname)))
+            .into_iter()
+            .chain(args)
+            .collect(),
     }
-}
-
-/// The words of a repository's scheduled runs of `kind` skipped in a row,
-/// the last for `reason`, by their codes, which the catalog turns into
-/// words.
-fn skipped_args(
-    repository: &str,
-    kind: ScheduledMaintenanceDto,
-    reason: SkipReasonDto,
-) -> Vec<(&'static str, MsgArg)> {
-    vec![
-        ("repository", MsgArg::Text(repository.to_owned())),
-        ("kind", MsgArg::Text(kind_code(kind).to_owned())),
-        ("reason", MsgArg::Text(reason_code(reason).to_owned())),
-    ]
 }
 
 /// How many of the hub's own operations its card's machine lists, as a
@@ -894,21 +1053,22 @@ fn own_outcome(status: &str) -> Option<MachineOutcomeDto> {
 /// The hub's own machine as a card shows one (decision 175): who
 /// `identity` says it is, online, since the page reads it from the hub
 /// itself; its `version`, the hub's own build as the footer shows it, with
-/// no note, since it is the hub's; its plans from its `status` once read,
-/// each one's last run when it ended, or else started or was queued, and
-/// its last success, as a paired machine reports them, with its
-/// repositories' scheduled runs skipped in a row, in its status's order;
-/// its latest `operations` that started, newest first, and the progress of
-/// the one that runs. None without a machine ID or a hostname.
+/// no note, since it is the hub's; its plans from its `status`, each one's
+/// last run when it ended, or else started or was queued, and its last
+/// success, as a paired machine reports them, with its repositories'
+/// scheduled runs skipped in a row, in its status's order, and whether it
+/// is covered, as the status decides (decision 198); its latest
+/// `operations` that started, newest first, and the progress of the one
+/// that runs. None without a machine ID or a hostname.
 pub(crate) fn own_machine(
     identity: &MachineDto,
-    status: Option<&StatusDto>,
+    status: &StatusDto,
     operations: &OperationsState,
     version: Option<&str>,
 ) -> Option<HubMachineDto> {
     let machine_id = identity.machine_id.clone()?;
     let hostname = identity.hostname.clone()?;
-    let plans = status.map(|status| MachinePlansDto {
+    let plans = Some(MachinePlansDto {
         plans: status
             .plans
             .iter()
@@ -999,7 +1159,7 @@ pub(crate) fn own_machine(
         plans,
         progress,
         accepts: Vec::new(),
-        coverage: status.and_then(|status| status.coverage.clone()),
+        coverage: status.coverage.clone(),
     })
 }
 

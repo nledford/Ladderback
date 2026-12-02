@@ -15,7 +15,40 @@ fn machine(hostname: &str, last_seen: &str) -> HubMachineDto {
         plans: None,
         progress: None,
         accepts: Vec::new(),
+        coverage: Some(covered()),
+    }
+}
+
+/// The hub's verdict on a machine that is covered, with nothing to tell
+/// of its last good backup and nothing to read again for.
+fn covered() -> api::CoverageDto {
+    api::CoverageDto {
+        attention: None,
+        last_good_backup: None,
+        review_at: None,
+    }
+}
+
+/// `machine` as the hub judges it: needing `attention`, or covered.
+fn judged(mut machine: HubMachineDto, attention: Option<api::AttentionDto>) -> HubMachineDto {
+    machine.coverage = Some(api::CoverageDto {
+        attention,
+        ..covered()
+    });
+    machine
+}
+
+/// A status of the hub's own with no plans, nothing maintained and no
+/// verdict.
+fn bare_status() -> StatusDto {
+    StatusDto {
+        read_at: None,
+        plans: Vec::new(),
+        running: Vec::new(),
+        unreadable_repositories: Vec::new(),
+        full_disk_access: api::FullDiskAccessStateDto::NotApplicable,
         coverage: None,
+        maintained: Vec::new(),
     }
 }
 
@@ -392,12 +425,13 @@ fn running(mut machine: HubMachineDto) -> HubMachineDto {
     machine
 }
 
-/// A card tells the status of the latest run that ended, when it ended, the
-/// earliest next run, and how many plans the machine has, those it left
-/// out among them.
+/// A card tells the status of the latest run that ended, the earliest next
+/// run, how many plans the machine has, those it left out among them, and
+/// the last good backup the hub's verdict tells, with its plan when the
+/// verdict names it (decision 198, point 7).
 #[test]
 fn a_card_tells_the_last_backup_the_next_run_and_the_plans() {
-    let laptop = online(with_plans(
+    let mut laptop = online(with_plans(
         machine("demo-laptop", AT),
         vec![
             plan("documents", Some(("succeeded", -60)), Some(30)),
@@ -406,11 +440,22 @@ fn a_card_tells_the_last_backup_the_next_run_and_the_plans() {
         ],
         2,
     ));
+    laptop.coverage = Some(api::CoverageDto {
+        last_good_backup: Some(api::LastGoodBackupDto {
+            plan: "documents".to_owned(),
+            at: Some(at(-60)),
+            named: true,
+        }),
+        ..covered()
+    });
     assert_eq!(
         card_facts(&laptop, AT_MS),
         CardFacts {
             status: CardStatus::Last("succeeded-with-warnings".to_owned()),
-            last_good: Some(at(-20)),
+            last_good: LastGood {
+                at: Some(at(-60)),
+                plan: Some("documents".to_owned()),
+            },
             last_run: None,
             next_run: NextRun::At(at(30)),
             plans: Some(PlanCount {
@@ -420,6 +465,66 @@ fn a_card_tells_the_last_backup_the_next_run_and_the_plans() {
             attention: None,
         }
     );
+}
+
+/// The last good backup is the verdict's, never the newest of the plans'
+/// own: a plan that never backed up reads "None yet" beside a sibling that
+/// backed up yesterday, named; the plan goes unnamed when it is the only
+/// one that counts.
+#[test]
+fn the_last_good_backup_is_the_verdicts_naming_its_plan_when_several_count() {
+    let with_last = |told: &str, at: Option<String>, named: bool| {
+        let mut machine = online(with_plans(
+            machine("demo-laptop", AT),
+            vec![
+                plan_with_success("documents", -1440),
+                plan("photos", None, Some(30)),
+            ],
+            0,
+        ));
+        machine.coverage = Some(api::CoverageDto {
+            last_good_backup: Some(api::LastGoodBackupDto {
+                plan: told.to_owned(),
+                at,
+                named,
+            }),
+            ..covered()
+        });
+        card_facts(&machine, AT_MS).last_good
+    };
+    assert_eq!(
+        with_last("photos", None, true),
+        LastGood {
+            at: None,
+            plan: Some("photos".to_owned()),
+        },
+        "photos never backed up, so documents' yesterday doesn't stand for it"
+    );
+    assert_eq!(
+        with_last("documents", Some(at(-1440)), false),
+        LastGood {
+            at: Some(at(-1440)),
+            plan: None,
+        }
+    );
+    let unjudged = online(with_plans(
+        machine("demo-laptop", AT),
+        vec![plan_with_success("documents", -1440)],
+        0,
+    ));
+    assert_eq!(
+        card_facts(&judged(unjudged, None), AT_MS).last_good,
+        LastGood::default(),
+        "a verdict that tells no last good backup tells none yet"
+    );
+}
+
+/// A plan that last backed up `minutes` from `AT`, its last run then.
+fn plan_with_success(name: &str, minutes: i64) -> MachinePlanDto {
+    MachinePlanDto {
+        last_success: Some(at(minutes)),
+        ..plan(name, Some(("succeeded", minutes)), Some(30))
+    }
 }
 
 /// A machine that runs an operation reads Running, whatever its last run
@@ -434,13 +539,6 @@ fn a_running_machine_reads_running_and_one_that_never_ran_reads_never() {
     )));
     let facts = card_facts(&busy, AT_MS);
     assert_eq!(facts.status, CardStatus::Running);
-    assert_eq!(
-        facts.attention,
-        Some(Attention::Failed {
-            plan: "documents".to_owned()
-        }),
-        "a run going now leaves the failure before it to say"
-    );
     let mut progressing = online(machine("demo-desktop", AT));
     progressing.progress = Some(progress(AT));
     assert_eq!(card_facts(&progressing, AT_MS).status, CardStatus::Running);
@@ -450,7 +548,7 @@ fn a_running_machine_reads_running_and_one_that_never_ran_reads_never() {
         card_facts(&quiet, AT_MS),
         CardFacts {
             status: CardStatus::Never,
-            last_good: None,
+            last_good: LastGood::default(),
             last_run: None,
             next_run: NextRun::NotPlanned,
             plans: None,
@@ -492,10 +590,9 @@ fn a_machine_whose_newer_operation_ended_while_an_older_one_runs_reads_running()
 }
 
 /// While each plan of a paired machine waits or runs again, its card still
-/// tells its last good backup: a plan's last success, as succeeded, where
-/// its last run hasn't ended, the latest of every plan's (#1693). A plan
-/// whose last run ended and didn't succeed tells that run beside its older
-/// last success (#1726).
+/// tells a status: a plan's last success, as succeeded, where its last run
+/// hasn't ended (#1693). A plan whose last run ended and didn't succeed
+/// tells that run beside the last good backup (#1726).
 #[test]
 fn a_card_tells_the_last_success_while_each_plan_waits_or_runs_again() {
     let succeeded = |mut plan: MachinePlanDto, minutes: i64| {
@@ -515,7 +612,7 @@ fn a_card_tells_the_last_success_while_each_plan_waits_or_runs_again() {
         card_facts(&waiting, AT_MS),
         CardFacts {
             status: CardStatus::Last("succeeded".to_owned()),
-            last_good: Some(at(-30)),
+            last_good: LastGood::default(),
             last_run: None,
             next_run: NextRun::At(at(60)),
             plans: Some(PlanCount {
@@ -526,10 +623,7 @@ fn a_card_tells_the_last_success_while_each_plan_waits_or_runs_again() {
         }
     );
     let busy = card_facts(&running(waiting), AT_MS);
-    assert_eq!(
-        (busy.status, busy.last_good, busy.last_run),
-        (CardStatus::Running, Some(at(-30)), None)
-    );
+    assert_eq!((busy.status, busy.last_run), (CardStatus::Running, None));
     let ended = online(with_plans(
         machine("demo-laptop", AT),
         vec![succeeded(
@@ -540,21 +634,17 @@ fn a_card_tells_the_last_success_while_each_plan_waits_or_runs_again() {
     ));
     let facts = card_facts(&ended, AT_MS);
     assert_eq!(
-        (facts.status, facts.last_good, facts.last_run),
-        (
-            CardStatus::Last("cancelled".to_owned()),
-            Some(at(-100)),
-            Some(at(-40))
-        )
+        (facts.status, facts.last_run),
+        (CardStatus::Last("cancelled".to_owned()), Some(at(-40)))
     );
 }
 
 /// A machine whose plan succeeded on Monday and failed on Wednesday tells
-/// Monday as its last good backup and Wednesday's failure beside it, the
-/// latest good backup of any plan; one that never backed up has no last
-/// good backup but still tells its failure (#1726).
+/// Wednesday's failure as its last run, beside the last good backup; a
+/// failure older than the latest run that succeeded isn't the last run
+/// (#1726).
 #[test]
-fn a_card_tells_the_last_good_backup_beside_a_failure_after_it() {
+fn a_card_tells_the_last_run_beside_its_last_good_backup_when_it_failed() {
     const DAY: i64 = 24 * 60;
     let mut documents = plan("documents", Some(("failed", -60)), Some(30));
     documents.last_success = Some(at(-60 - 2 * DAY));
@@ -566,21 +656,9 @@ fn a_card_tells_the_last_good_backup_beside_a_failure_after_it() {
     ));
     let facts = card_facts(&laptop, AT_MS);
     assert_eq!(
-        (facts.status, facts.last_good, facts.last_run),
-        (
-            CardStatus::Last("failed".to_owned()),
-            Some(at(-60 - 2 * DAY)),
-            Some(at(-60))
-        )
+        (facts.status, facts.last_run),
+        (CardStatus::Last("failed".to_owned()), Some(at(-60)))
     );
-
-    let first = online(with_plans(
-        machine("demo-desktop", AT),
-        vec![plan("documents", Some(("failed", -5)), None)],
-        0,
-    ));
-    let facts = card_facts(&first, AT_MS);
-    assert_eq!((facts.last_good, facts.last_run), (None, Some(at(-5))));
 
     let later = online(with_plans(
         machine("demo-desktop", AT),
@@ -590,102 +668,279 @@ fn a_card_tells_the_last_good_backup_beside_a_failure_after_it() {
         ],
         0,
     ));
-    let facts = card_facts(&later, AT_MS);
     assert_eq!(
-        (facts.last_good, facts.last_run),
-        (Some(at(-5)), None),
-        "a failure older than the last good backup isn't the last run"
-    );
-
-    let mut adopted = plan("documents", Some(("succeeded", -5)), None);
-    adopted.last_success = Some(at(-100));
-    let adopted = online(with_plans(machine("demo-laptop", AT), vec![adopted], 0));
-    assert_eq!(
-        card_facts(&adopted, AT_MS).last_good,
-        Some(at(-100)),
-        "a plan's last success, not a later run that succeeded but backed nothing up"
-    );
-}
-
-/// An offline machine whose planned run is more than five minutes past
-/// needs attention for that first; a run five minutes past or less is
-/// still on its way, since a machine reads its plans every minute.
-#[test]
-fn an_offline_machine_past_a_planned_run_needs_attention() {
-    let away = with_plans(
-        machine("demo-laptop", AT),
-        vec![
-            plan("documents", Some(("failed", -1500)), Some(-60)),
-            plan("photos", None, Some(-120)),
-        ],
-        0,
-    );
-    let facts = card_facts(&away, AT_MS);
-    assert_eq!(
-        facts.attention,
-        Some(Attention::Offline {
-            last_seen: AT.to_owned(),
-            due: at(-120),
-        })
-    );
-    assert_eq!(facts.next_run, NextRun::WasDue(at(-120)));
-
-    let just_due = with_plans(
-        machine("demo-laptop", AT),
-        vec![plan("documents", Some(("succeeded", -60)), Some(-5))],
-        0,
-    );
-    let facts = card_facts(&just_due, AT_MS);
-    assert_eq!(facts.attention, None);
-    assert_eq!(facts.next_run, NextRun::At(at(-5)));
-
-    let asleep = with_plans(
-        machine("demo-laptop", AT),
-        vec![plan("documents", Some(("succeeded", -60)), Some(30))],
-        0,
-    );
-    assert_eq!(
-        card_facts(&asleep, AT_MS).attention,
+        card_facts(&later, AT_MS).last_run,
         None,
-        "offline before its schedule is no matter"
+        "a failure older than the run that succeeded isn't the last run"
     );
 }
 
-/// An online machine needs attention for a failed last run, then for a
-/// planned run past due while nothing runs; one running is on its way.
+/// Why a machine needs attention is the hub's verdict, reason by reason
+/// (decision 198, point 5), whatever its plans say beside it: a plan that
+/// failed isn't attention while the verdict says it is covered, and one
+/// planned long past is attention only as the verdict says.
 #[test]
-fn a_failed_run_then_a_run_past_due_needs_attention() {
-    let failed = online(with_plans(
+fn a_card_needs_attention_for_the_reason_the_verdict_names() {
+    let plain = |name: &str| name.to_owned();
+    let failing = online(with_plans(
         machine("demo-laptop", AT),
-        vec![
-            plan("documents", Some(("succeeded", -60)), Some(-30)),
-            plan("photos", Some(("failed", -120)), None),
-        ],
+        vec![plan("photos", Some(("failed", -120)), Some(-600))],
         0,
     ));
     assert_eq!(
-        card_facts(&failed, AT_MS).attention,
-        Some(Attention::Failed {
-            plan: "photos".to_owned()
-        })
+        card_facts(&failing, AT_MS).attention,
+        None,
+        "the verdict says it is covered"
     );
-    let late = online(with_plans(
+    for (verdict, read) in [
+        (api::AttentionDto::NotReported, Attention::NotReported),
+        (api::AttentionDto::NoPlans, Attention::NoPlans),
+        (
+            api::AttentionDto::Failed {
+                plan: plain("photos"),
+            },
+            Attention::Failed {
+                plan: plain("photos"),
+            },
+        ),
+        (
+            api::AttentionDto::NoBackupYet {
+                plan: plain("photos"),
+                scheduled: true,
+            },
+            Attention::NoBackupYet {
+                plan: plain("photos"),
+                scheduled: true,
+            },
+        ),
+        (
+            api::AttentionDto::NoBackupYet {
+                plan: plain("photos"),
+                scheduled: false,
+            },
+            Attention::NoBackupYet {
+                plan: plain("photos"),
+                scheduled: false,
+            },
+        ),
+        (
+            api::AttentionDto::Overdue {
+                plan: plain("documents"),
+                last_success: at(-3000),
+                scheduled: true,
+            },
+            Attention::Overdue {
+                plan: plain("documents"),
+                last_success: at(-3000),
+                scheduled: true,
+            },
+        ),
+        (
+            api::AttentionDto::Overdue {
+                plan: plain("documents"),
+                last_success: at(-12000),
+                scheduled: false,
+            },
+            Attention::Overdue {
+                plan: plain("documents"),
+                last_success: at(-12000),
+                scheduled: false,
+            },
+        ),
+        (
+            api::AttentionDto::PastDue {
+                plan: plain("documents"),
+                due: at(-60),
+            },
+            Attention::PastDue {
+                plan: plain("documents"),
+                due: at(-60),
+            },
+        ),
+        (api::AttentionDto::Unknown, Attention::Unknown),
+    ] {
+        let machine = judged(failing.clone(), Some(verdict.clone()));
+        assert_eq!(
+            card_facts(&machine, AT_MS).attention,
+            Some(read),
+            "{verdict:?}"
+        );
+    }
+}
+
+/// A machine with no verdict, as from a hub or a daemon before decision
+/// 198, keeps none of decision 175's reading: it never reads as covered,
+/// but needs attention because the hub didn't say, and tells no last good
+/// backup, whatever its plans say.
+#[test]
+fn a_machine_with_no_verdict_needs_attention_as_the_hub_didnt_say() {
+    let mut before = online(with_plans(
         machine("demo-laptop", AT),
-        vec![plan("documents", Some(("succeeded", -60)), Some(-30))],
+        vec![plan_with_success("documents", -60)],
         0,
     ));
+    before.coverage = None;
+    let facts = card_facts(&before, AT_MS);
+    assert_eq!(facts.attention, Some(Attention::Unsaid));
+    assert_eq!(facts.last_good, LastGood::default());
+}
+
+/// The page reads the machines again when the earliest verdict can next
+/// change: its `review-at` less the answer's `read-at`, both the hub's
+/// clock, so the browser's never enters; not at all when no verdict can
+/// change by itself or the hub didn't say when it read.
+#[test]
+fn the_page_reads_again_when_the_earliest_verdict_can_change() {
+    let reviewed = |minutes: Option<i64>| {
+        judged(machine("demo-laptop", AT), None)
+            .coverage
+            .map(|coverage| api::CoverageDto {
+                review_at: minutes.map(at),
+                ..coverage
+            })
+    };
+    let read = |read_at: Option<String>, reviews: Vec<Option<i64>>| HubMachinesDto {
+        machines: reviews
+            .into_iter()
+            .map(|minutes| HubMachineDto {
+                coverage: reviewed(minutes),
+                ..machine("demo-laptop", AT)
+            })
+            .collect(),
+        read_at,
+    };
+    let minutes = |n: u64| Some(std::time::Duration::from_secs(n * 60));
     assert_eq!(
-        card_facts(&late, AT_MS).attention,
-        Some(Attention::Due {
-            plan: "documents".to_owned(),
-            due: at(-30),
-        })
+        machines_review(&read(Some(at(-10)), vec![Some(20), None, Some(5)])),
+        minutes(15),
+        "the earliest, counted from when the hub read"
     );
-    assert_eq!(card_facts(&running(late), AT_MS).attention, None);
+    assert_eq!(
+        machines_review(&read(Some(at(-10)), vec![None, None])),
+        None
+    );
+    assert_eq!(machines_review(&read(None, vec![Some(5)])), None);
+    assert_eq!(
+        machines_review(&read(Some("soon".to_owned()), vec![Some(5)])),
+        None
+    );
+    assert_eq!(
+        machines_review(&read(Some(at(10)), vec![Some(5)])),
+        Some(std::time::Duration::ZERO),
+        "a review already past reads again at once"
+    );
+
+    let status = StatusDto {
+        read_at: Some(at(0)),
+        coverage: reviewed(Some(90)),
+        ..bare_status()
+    };
+    assert_eq!(status_review(&status), minutes(90));
+    assert_eq!(status_review(&bare_status()), None);
+}
+
+/// A review further off than a day, as a monthly plan's is, reads again
+/// within a day, which brings a fresh `review-at`: never a wait a
+/// browser's timer can't hold, which would fire at once, again and again
+/// (2^31 ms), or not at all (2^32 ms).
+#[test]
+fn a_review_further_off_than_a_day_reads_again_within_one() {
+    let later = |ms: i64| {
+        jiff::Timestamp::from_millisecond(AT_MS + ms)
+            .unwrap()
+            .to_string()
+    };
+    let day = Some(std::time::Duration::from_secs(24 * 60 * 60));
+    for ms in [1_i64 << 31, 1 << 32, 58 * 24 * 60 * MINUTE_MS] {
+        let review = later(ms);
+        assert_eq!(review_in(Some(AT), [review.as_str()]), day, "{ms} ms off");
+    }
+    let sooner = later(23 * 60 * MINUTE_MS);
+    assert_eq!(
+        review_in(Some(AT), [sooner.as_str()]),
+        Some(std::time::Duration::from_secs(23 * 60 * 60)),
+        "within a day, it waits for the review"
+    );
+}
+
+/// A `review-at` that can't be read is passed over: the earliest of the
+/// others is when the page reads again.
+#[test]
+fn a_review_that_cant_be_read_is_passed_over_among_those_that_can() {
+    let (soon, later) = (at(30), at(90));
+    assert_eq!(
+        review_in(Some(AT), ["soon", later.as_str(), soon.as_str(), ""]),
+        Some(std::time::Duration::from_secs(30 * 60))
+    );
+}
+
+/// Each kind of read keeps one review timer: an answer sets it for when
+/// it asks to be read again, or stops it when it asks for none, and no
+/// answer leaves it while no review is owed, as a read an event asked for
+/// may go unanswered with a review still to come. The wait is always one
+/// a browser's timer holds.
+#[test]
+fn each_answer_sets_the_review_timer_and_no_answer_leaves_it() {
+    let again = std::time::Duration::from_secs(3);
+    let mut review = Review::default();
+    assert_eq!(
+        review.landed(Some(Some(std::time::Duration::from_secs(90))), false, again),
+        Timer::Set(90_000)
+    );
+    assert_eq!(
+        review.landed(Some(None), false, again),
+        Timer::Stop,
+        "no verdict can change by itself"
+    );
+    assert_eq!(review.landed(None, false, again), Timer::Keep);
+    assert_eq!(
+        review.landed(None, true, again),
+        Timer::Keep,
+        "its tries ran out, with no review owed"
+    );
+    assert_eq!(
+        review.landed(
+            Some(Some(std::time::Duration::from_millis(1 << 32))),
+            false,
+            again
+        ),
+        Timer::Set(2_147_483_647),
+        "within what setTimeout holds"
+    );
+}
+
+/// A review whose read goes unanswered is tried again once the read's
+/// tries run out, after the page's few seconds, and again, until an answer
+/// lands: an old verdict never stands with no review to come.
+#[test]
+fn a_review_whose_read_goes_unanswered_is_tried_again_until_an_answer_lands() {
+    let again = std::time::Duration::from_secs(3);
+    let mut review = Review::default();
+    let _ = review.landed(Some(Some(std::time::Duration::from_secs(60))), false, again);
+    review.fired();
+    assert_eq!(
+        review.landed(None, false, again),
+        Timer::Keep,
+        "its read tries again"
+    );
+    assert_eq!(review.landed(None, true, again), Timer::Set(3_000));
+    review.fired();
+    assert_eq!(
+        review.landed(None, true, again),
+        Timer::Set(3_000),
+        "still owed"
+    );
+    assert_eq!(review.landed(Some(None), false, again), Timer::Stop);
+    assert_eq!(
+        review.landed(None, true, again),
+        Timer::Keep,
+        "an answer landed"
+    );
 }
 
 /// A running machine's planned run past due is on its way: its card tells
-/// when it was planned, not that it fell due.
+/// when it was planned, not that it fell due. A run reads as was due only
+/// once it is more than 5 minutes past, not at 5 minutes exactly.
 #[test]
 fn a_running_machines_run_past_due_reads_as_its_next_run() {
     let late = online(with_plans(
@@ -698,6 +953,12 @@ fn a_running_machines_run_past_due_reads_as_its_next_run() {
         card_facts(&running(late), AT_MS).next_run,
         NextRun::At(at(-30))
     );
+    let just = online(with_plans(
+        machine("demo-laptop", AT),
+        vec![plan("documents", Some(("succeeded", -60)), Some(-5))],
+        0,
+    ));
+    assert_eq!(card_facts(&just, AT_MS).next_run, NextRun::At(at(-5)));
 }
 
 /// While a machine backs up the one plan its plans say runs, and the run
@@ -831,8 +1092,53 @@ fn the_sentence_counts_the_machines_and_those_that_need_attention() {
             ("attention", MsgArg::Count(attention)),
         ],
     };
-    assert_eq!(summary(3, 1), said(3, 1));
-    assert_eq!(summary(1, 0), said(1, 0));
+    assert_eq!(summary(3, 1, false), said(3, 1));
+    assert_eq!(summary(1, 0, false), said(1, 0));
+    assert_eq!(
+        summary(1, 0, true),
+        said(2, 1),
+        "the hub's own unread, counted as needing attention"
+    );
+}
+
+/// A card's last good backup reads as its time, "{when} for {plan}" when
+/// the verdict names its plan, "None yet for {plan}" while that plan has
+/// none, and "None yet" with neither (decision 198, point 7).
+#[test]
+fn a_cards_last_good_backup_reads_its_time_naming_its_plan_when_told() {
+    let shown = |raw: &str| format!("<{raw}>");
+    let plan = || ("plan", MsgArg::Text("photos".to_owned()));
+    let told = |at: Option<String>, plan: Option<&str>| {
+        last_good_told(
+            &LastGood {
+                at,
+                plan: plan.map(str::to_owned),
+            },
+            shown,
+        )
+    };
+    assert_eq!(
+        told(None, None),
+        Telling::Words(Words {
+            id: msg::UI_MACHINE_CARD_NO_BACKUP,
+            args: Vec::new(),
+        })
+    );
+    assert_eq!(told(Some(at(-60)), None), Telling::Time(at(-60)));
+    assert_eq!(
+        told(None, Some("photos")),
+        Telling::Words(Words {
+            id: msg::UI_MACHINE_CARD_NO_BACKUP_OF,
+            args: vec![plan()],
+        })
+    );
+    assert_eq!(
+        told(Some(at(-60)), Some("photos")),
+        Telling::Words(Words {
+            id: msg::UI_MACHINE_CARD_LAST_BACKUP_OF,
+            args: vec![plan(), ("when", MsgArg::Text(shown(&at(-60))))],
+        })
+    );
 }
 
 /// Each reason reads in its own sentence, on the card without the hostname
@@ -842,67 +1148,109 @@ fn the_sentence_counts_the_machines_and_those_that_need_attention() {
 fn each_reason_reads_in_its_own_sentence_on_the_card_and_in_the_link() {
     let shown = |raw: &str| format!("<{raw}>");
     let text = |value: &str| MsgArg::Text(value.to_owned());
-    let offline = Attention::Offline {
-        last_seen: AT.to_owned(),
-        due: at(-60),
-    };
-    assert_eq!(
-        attention_words(&offline, shown),
-        Words {
-            id: msg::UI_MACHINE_CARD_OFFLINE,
-            args: vec![("when", text(&shown(AT))), ("due", text(&shown(&at(-60))))],
-        }
-    );
-    assert_eq!(
-        attention_link("demo-laptop", &offline, shown),
-        Words {
-            id: msg::UI_DASHBOARD_ATTENTION_OFFLINE,
-            args: vec![
-                ("hostname", text("demo-laptop")),
-                ("when", text(&shown(AT))),
-                ("due", text(&shown(&at(-60)))),
-            ],
-        }
-    );
-    let failed = Attention::Failed {
-        plan: "photos".to_owned(),
-    };
-    assert_eq!(
-        attention_words(&failed, shown),
-        Words {
-            id: msg::UI_MACHINE_CARD_FAILED,
-            args: vec![("plan", text("photos"))],
-        }
-    );
-    assert_eq!(
-        attention_link("demo-laptop", &failed, shown),
-        Words {
-            id: msg::UI_DASHBOARD_ATTENTION_FAILED,
-            args: vec![("hostname", text("demo-laptop")), ("plan", text("photos"))],
-        }
-    );
-    let due = Attention::Due {
-        plan: "photos".to_owned(),
-        due: at(-30),
-    };
-    assert_eq!(
-        attention_words(&due, shown),
-        Words {
-            id: msg::UI_MACHINE_CARD_DUE,
-            args: vec![("plan", text("photos")), ("due", text(&shown(&at(-30))))],
-        }
-    );
-    assert_eq!(
-        attention_link("demo-laptop", &due, shown),
-        Words {
-            id: msg::UI_DASHBOARD_ATTENTION_DUE,
-            args: vec![
-                ("hostname", text("demo-laptop")),
-                ("plan", text("photos")),
-                ("due", text(&shown(&at(-30)))),
-            ],
-        }
-    );
+    let plan = || ("plan", text("photos"));
+    let cases = [
+        (
+            Attention::NotReported,
+            msg::UI_MACHINE_CARD_NOT_REPORTED,
+            msg::UI_DASHBOARD_ATTENTION_NOT_REPORTED,
+            vec![],
+        ),
+        (
+            Attention::NoPlans,
+            msg::UI_MACHINE_CARD_NO_PLANS,
+            msg::UI_DASHBOARD_ATTENTION_NO_PLANS,
+            vec![],
+        ),
+        (
+            Attention::Failed {
+                plan: "photos".to_owned(),
+            },
+            msg::UI_MACHINE_CARD_FAILED,
+            msg::UI_DASHBOARD_ATTENTION_FAILED,
+            vec![plan()],
+        ),
+        (
+            Attention::NoBackupYet {
+                plan: "photos".to_owned(),
+                scheduled: true,
+            },
+            msg::UI_MACHINE_CARD_NO_BACKUP_YET,
+            msg::UI_DASHBOARD_ATTENTION_NO_BACKUP_YET,
+            vec![plan()],
+        ),
+        (
+            Attention::NoBackupYet {
+                plan: "photos".to_owned(),
+                scheduled: false,
+            },
+            msg::UI_MACHINE_CARD_NO_BACKUP_YET_UNSCHEDULED,
+            msg::UI_DASHBOARD_ATTENTION_NO_BACKUP_YET_UNSCHEDULED,
+            vec![plan()],
+        ),
+        (
+            Attention::Overdue {
+                plan: "photos".to_owned(),
+                last_success: at(-3000),
+                scheduled: true,
+            },
+            msg::UI_MACHINE_CARD_OVERDUE,
+            msg::UI_DASHBOARD_ATTENTION_OVERDUE,
+            vec![plan(), ("when", text(&shown(&at(-3000))))],
+        ),
+        (
+            Attention::Overdue {
+                plan: "photos".to_owned(),
+                last_success: at(-12000),
+                scheduled: false,
+            },
+            msg::UI_MACHINE_CARD_OVERDUE_UNSCHEDULED,
+            msg::UI_DASHBOARD_ATTENTION_OVERDUE_UNSCHEDULED,
+            vec![plan(), ("when", text(&shown(&at(-12000))))],
+        ),
+        (
+            Attention::PastDue {
+                plan: "photos".to_owned(),
+                due: at(-30),
+            },
+            msg::UI_MACHINE_CARD_DUE,
+            msg::UI_DASHBOARD_ATTENTION_DUE,
+            vec![plan(), ("due", text(&shown(&at(-30))))],
+        ),
+        (
+            Attention::Unknown,
+            msg::UI_MACHINE_CARD_UNKNOWN_REASON,
+            msg::UI_DASHBOARD_ATTENTION_UNKNOWN_REASON,
+            vec![],
+        ),
+        (
+            Attention::Unsaid,
+            msg::UI_MACHINE_CARD_NO_VERDICT,
+            msg::UI_DASHBOARD_ATTENTION_NO_VERDICT,
+            vec![],
+        ),
+    ];
+    for (attention, card, link, args) in cases {
+        assert_eq!(
+            attention_words(&attention, shown),
+            Words {
+                id: card,
+                args: args.clone(),
+            },
+            "{attention:?}"
+        );
+        assert_eq!(
+            attention_link("demo-laptop", &attention, shown),
+            Words {
+                id: link,
+                args: [("hostname", text("demo-laptop"))]
+                    .into_iter()
+                    .chain(args)
+                    .collect(),
+            },
+            "{attention:?}"
+        );
+    }
 }
 
 /// A repository's scheduled runs of one kind skipped in a row, as a
@@ -931,14 +1279,18 @@ fn with_skipped(
     machine
 }
 
-/// A repository whose scheduled runs of one kind were skipped in a row
-/// makes its machine need attention, the first such its plans tell,
-/// running or not: the last reason, after an offline machine past its
-/// schedule, a failed run and a run past due (decision 175, point 4;
-/// decision 184, point 6).
+/// A verdict that a repository's scheduled runs were skipped in a row
+/// reads why the last was skipped from the skips the machine's plans list
+/// beside it, by repository and kind (decision 184, point 6); unsaid when
+/// they list none of that repository and kind.
 #[test]
-fn runs_skipped_in_a_row_need_attention_after_every_other_reason() {
-    let skips = || {
+fn runs_skipped_in_a_row_read_why_from_the_skips_beside_the_verdict() {
+    let skipping = with_skipped(
+        online(with_plans(
+            machine("demo-laptop", AT),
+            vec![plan("documents", Some(("succeeded", -60)), Some(30))],
+            0,
+        )),
         vec![
             skipped(
                 "nas",
@@ -950,72 +1302,72 @@ fn runs_skipped_in_a_row_need_attention_after_every_other_reason() {
                 ScheduledMaintenanceDto::Prune,
                 SkipReasonDto::HeldByBackups,
             ),
-        ]
-    };
-    let nas = Some(Attention::Skipped {
-        repository: "nas".to_owned(),
-        kind: ScheduledMaintenanceDto::Check,
-        reason: SkipReasonDto::OnBattery,
-    });
-    let well = online(with_plans(
-        machine("demo-laptop", AT),
-        vec![plan("documents", Some(("succeeded", -60)), Some(30))],
-        0,
-    ));
-    assert_eq!(card_facts(&well, AT_MS).attention, None);
-    let skipping = with_skipped(well, skips());
-    assert_eq!(card_facts(&skipping, AT_MS).attention, nas);
-    assert_eq!(
-        card_facts(&running(skipping.clone()), AT_MS).attention,
-        nas,
-        "a run going on doesn't end the skips"
+            skipped(
+                "nas",
+                ScheduledMaintenanceDto::Prune,
+                SkipReasonDto::Restart,
+            ),
+        ],
     );
-    let asleep = HubMachineDto {
-        online: false,
-        ..skipping
+    let attention = |repository: &str, kind| {
+        card_facts(
+            &judged(
+                skipping.clone(),
+                Some(api::AttentionDto::Skipped {
+                    repository: repository.to_owned(),
+                    kind,
+                }),
+            ),
+            AT_MS,
+        )
+        .attention
+    };
+    let read = |repository: &str, kind, reason| {
+        Some(Attention::Skipped {
+            repository: repository.to_owned(),
+            kind,
+            reason,
+        })
     };
     assert_eq!(
-        card_facts(&asleep, AT_MS).attention,
-        nas,
-        "offline before its schedule"
-    );
-
-    let offline = with_skipped(
-        with_plans(
-            machine("demo-laptop", AT),
-            vec![plan("documents", Some(("succeeded", -1500)), Some(-60))],
-            0,
+        attention("nas", ScheduledMaintenanceDto::Prune),
+        read(
+            "nas",
+            ScheduledMaintenanceDto::Prune,
+            Some(SkipReasonDto::Restart)
         ),
-        skips(),
+        "the skips of that repository and that kind"
     );
-    assert!(matches!(
-        card_facts(&offline, AT_MS).attention,
-        Some(Attention::Offline { .. })
-    ));
-    let failed = with_skipped(
-        online(with_plans(
-            machine("demo-laptop", AT),
-            vec![plan("photos", Some(("failed", -120)), None)],
-            0,
-        )),
-        skips(),
+    assert_eq!(
+        attention("usb", ScheduledMaintenanceDto::Prune),
+        read(
+            "usb",
+            ScheduledMaintenanceDto::Prune,
+            Some(SkipReasonDto::HeldByBackups)
+        )
     );
-    assert!(matches!(
-        card_facts(&failed, AT_MS).attention,
-        Some(Attention::Failed { .. })
-    ));
-    let late = with_skipped(
-        online(with_plans(
-            machine("demo-laptop", AT),
-            vec![plan("documents", Some(("succeeded", -60)), Some(-30))],
-            0,
-        )),
-        skips(),
+    assert_eq!(
+        attention("usb", ScheduledMaintenanceDto::Check),
+        read("usb", ScheduledMaintenanceDto::Check, None),
+        "no skips of that kind listed"
     );
-    assert!(matches!(
-        card_facts(&late, AT_MS).attention,
-        Some(Attention::Due { .. })
-    ));
+    assert_eq!(
+        attention("disk", ScheduledMaintenanceDto::Prune),
+        read("disk", ScheduledMaintenanceDto::Prune, None),
+        "no skips of that repository listed"
+    );
+    let planless = judged(
+        machine("demo-laptop", AT),
+        Some(api::AttentionDto::Skipped {
+            repository: "nas".to_owned(),
+            kind: ScheduledMaintenanceDto::Prune,
+        }),
+    );
+    assert_eq!(
+        card_facts(&planless, AT_MS).attention,
+        read("nas", ScheduledMaintenanceDto::Prune, None),
+        "no plans reported, so no skips listed"
+    );
 }
 
 /// The runs skipped in a row read in their own sentence, naming the
@@ -1031,10 +1383,11 @@ fn runs_skipped_in_a_row_read_in_their_own_sentence_on_the_card_and_in_the_link(
         (ScheduledMaintenanceDto::Prune, "prune"),
     ] {
         for (reason, reason_code) in [
-            (SkipReasonDto::HeldByBackups, "held-by-backups"),
-            (SkipReasonDto::RunGoing, "run-going"),
-            (SkipReasonDto::OnBattery, "on-battery"),
-            (SkipReasonDto::Restart, "restart"),
+            (Some(SkipReasonDto::HeldByBackups), "held-by-backups"),
+            (Some(SkipReasonDto::RunGoing), "run-going"),
+            (Some(SkipReasonDto::OnBattery), "on-battery"),
+            (Some(SkipReasonDto::Restart), "restart"),
+            (None, "unsaid"),
         ] {
             let attention = Attention::Skipped {
                 repository: "nas".to_owned(),
@@ -1151,7 +1504,7 @@ fn the_hubs_own_machine_reads_as_a_paired_one_does() {
     }
     let Some(own) = own_machine(
         &identity(Some("agent-hub")),
-        Some(&status),
+        &status,
         &operations,
         Some("0.6.0+3f937cf"),
     ) else {
@@ -1214,15 +1567,9 @@ fn the_hubs_own_machine_reads_as_a_paired_one_does() {
             .map(|progress| (progress.operation.as_str(), progress.current)),
         Some(("op-r", 512))
     );
-    // Before its status is read, the hub hasn't told its plans; without a
-    // machine ID, it has no card.
+    // Without a machine ID, it has no card.
     assert_eq!(
-        own_machine(&identity(Some("agent-hub")), None, &operations, None)
-            .and_then(|own| own.plans),
-        None
-    );
-    assert_eq!(
-        own_machine(&identity(None), Some(&status), &operations, None),
+        own_machine(&identity(None), &status, &operations, None),
         None
     );
 }
@@ -1260,7 +1607,7 @@ fn the_hubs_own_plan_tells_its_last_run_and_its_last_success() {
         };
         own_machine(
             &identity(Some("agent-hub")),
-            Some(&status),
+            &status,
             &OperationsState::default(),
             None,
         )
@@ -1309,7 +1656,13 @@ fn the_hubs_own_runs_skipped_in_a_row_read_as_a_paired_machines() {
         running: Vec::new(),
         unreadable_repositories: Vec::new(),
         full_disk_access: api::FullDiskAccessStateDto::NotApplicable,
-        coverage: None,
+        coverage: Some(api::CoverageDto {
+            attention: Some(api::AttentionDto::Skipped {
+                repository: "nas".to_owned(),
+                kind: ScheduledMaintenanceDto::Check,
+            }),
+            ..covered()
+        }),
         maintained: vec![
             maintained("demo", Vec::new()),
             maintained(
@@ -1335,7 +1688,7 @@ fn the_hubs_own_runs_skipped_in_a_row_read_as_a_paired_machines() {
     };
     let own = own_machine(
         &identity(Some("agent-hub")),
-        Some(&status),
+        &status,
         &OperationsState::default(),
         None,
     );
@@ -1375,7 +1728,7 @@ fn the_hubs_own_runs_skipped_in_a_row_read_as_a_paired_machines() {
         Some(Some(Attention::Skipped {
             repository: "nas".to_owned(),
             kind: ScheduledMaintenanceDto::Check,
-            reason: SkipReasonDto::RunGoing,
+            reason: Some(SkipReasonDto::RunGoing),
         }))
     );
 }
@@ -1388,7 +1741,12 @@ fn the_hubs_own_canceled_operation_reads_canceled() {
         vec![summary_of("op-1", "documents", "cancelled", -10)],
         None,
     );
-    let own = own_machine(&identity(Some("agent-hub")), None, &operations, None);
+    let own = own_machine(
+        &identity(Some("agent-hub")),
+        &bare_status(),
+        &operations,
+        None,
+    );
     assert_eq!(
         own.map(|own| own.operations),
         Some(vec![MachineOperationDto {
@@ -1570,10 +1928,13 @@ fn an_unanswered_read_of_the_hubs_own_shows_the_approved_machines_until_it_answe
     let fleet = Fleet::new();
     fleet.machines.set(vec![machine("demo-a", AT)]);
     fleet.state.set(State::Ready);
-    assert!(!fleet.own_unread().get_untracked());
-    fleet.own_unanswered();
+    assert_eq!(fleet.own_unread().get_untracked(), None);
+    fleet.own_unanswered(false);
     assert_eq!(fleet.shown_state().get_untracked(), State::Ready);
-    assert!(fleet.own_unread().get_untracked());
+    assert_eq!(
+        fleet.own_unread().get_untracked(),
+        Some(msg::UI_DASHBOARD_OWN_UNANSWERED)
+    );
     assert_eq!(fleet.own_id().get_untracked(), None);
     let names: Vec<String> = fleet
         .shown()
@@ -1585,7 +1946,7 @@ fn an_unanswered_read_of_the_hubs_own_shows_the_approved_machines_until_it_answe
     fleet
         .own
         .set(Own::Read(Some(Box::new(machine("demo-hub", AT)))));
-    assert!(!fleet.own_unread().get_untracked());
+    assert_eq!(fleet.own_unread().get_untracked(), None);
     assert_eq!(fleet.shown().get_untracked().len(), 2);
 }
 
@@ -1598,14 +1959,66 @@ fn an_unanswered_read_keeps_the_hubs_own_once_read() {
     fleet
         .own
         .set(Own::Read(Some(Box::new(machine("demo-hub", AT)))));
-    fleet.own_unanswered();
-    assert!(!fleet.own_unread().get_untracked());
+    fleet.own_unanswered(true);
+    assert_eq!(fleet.own_unread().get_untracked(), None);
     assert_eq!(fleet.shown().get_untracked().len(), 1);
 
     let nameless = Fleet::new();
     nameless.own.set(Own::Read(None));
-    nameless.own_unanswered();
+    nameless.own_unanswered(false);
     assert_eq!(nameless.own.get_untracked(), Own::Read(None));
+}
+
+/// Once the hub said which machine it is, a read of its status unanswered
+/// says that, not that the hub didn't say which machine it is; who it is
+/// unanswered says so whatever came before.
+#[test]
+fn an_unanswered_status_of_the_hubs_own_says_so_once_it_said_which_machine_it_is() {
+    let fleet = Fleet::new();
+    fleet.state.set(State::Ready);
+    fleet.own_unanswered(true);
+    assert_eq!(
+        fleet.own_unread().get_untracked(),
+        Some(msg::UI_DASHBOARD_OWN_STATUS_UNANSWERED)
+    );
+    fleet.own_unanswered(false);
+    assert_eq!(
+        fleet.own_unread().get_untracked(),
+        Some(msg::UI_DASHBOARD_OWN_UNANSWERED)
+    );
+    fleet.own_unanswered(true);
+    assert_eq!(
+        fleet.own_unread().get_untracked(),
+        Some(msg::UI_DASHBOARD_OWN_STATUS_UNANSWERED),
+        "who it is answered since, and its status didn't"
+    );
+}
+
+/// The hub's own machine unread counts as one machine needing attention,
+/// on the dashboard, in its sentence and in the header on every page, as
+/// its verdict is missing (decision 200, point 4); once read and covered,
+/// it no longer does.
+#[test]
+fn the_hubs_own_unread_counts_as_needing_attention() {
+    let fleet = Fleet::new();
+    fleet.machines.set(vec![machine("demo-laptop", AT)]);
+    fleet.state.set(State::Ready);
+    fleet.now.set(AT_MS);
+    let attention = fleet.attention();
+    let live = fleet.header_attention(RwSignal::new("/".to_owned()).into());
+    let elsewhere = fleet.header_attention(RwSignal::new("/operations".to_owned()).into());
+    assert_eq!(attention.get_untracked(), 0);
+    fleet.own_unanswered(true);
+    assert_eq!(attention.get_untracked(), 1);
+    assert_eq!(live.get_untracked(), 1);
+    assert_eq!(elsewhere.get_untracked(), 1);
+    fleet.pause();
+    fleet
+        .own
+        .set(Own::Read(Some(Box::new(machine("demo-hub", AT)))));
+    assert_eq!(attention.get_untracked(), 1, "paused, it holds");
+    let _ = fleet.resume();
+    assert_eq!(attention.get_untracked(), 0, "read, and covered");
 }
 
 /// A paused page shows what it held of the hub's own machine: unread, or
@@ -1614,14 +2027,14 @@ fn an_unanswered_read_keeps_the_hubs_own_once_read() {
 fn a_paused_page_holds_whether_the_hubs_own_was_unread() {
     let fleet = Fleet::new();
     fleet.state.set(State::Ready);
-    fleet.own_unanswered();
+    fleet.own_unanswered(false);
     fleet.pause();
     fleet
         .own
         .set(Own::Read(Some(Box::new(machine("demo-hub", AT)))));
-    assert!(fleet.own_unread().get_untracked());
+    assert!(fleet.own_unread().get_untracked().is_some());
     let _ = fleet.resume();
-    assert!(!fleet.own_unread().get_untracked());
+    assert_eq!(fleet.own_unread().get_untracked(), None);
 }
 
 /// The hub's own read going unanswered, or answering that it names no
@@ -1632,7 +2045,7 @@ fn a_pause_counts_the_hubs_own_by_its_card() {
     let fleet = Fleet::new();
     fleet.state.set(State::Ready);
     fleet.pause();
-    fleet.own_unanswered();
+    fleet.own_unanswered(false);
     assert_eq!(fleet.pending(), 0);
     fleet.own.set(Own::Read(None));
     assert_eq!(fleet.pending(), 0);
@@ -1667,12 +2080,31 @@ fn falls_due(hostname: &str) -> HubMachineDto {
     )
 }
 
-/// A machine whose last run failed: it needs attention at any time.
+/// A machine whose last run failed, as the hub judges it: it needs
+/// attention at any time.
 fn failing(hostname: &str) -> HubMachineDto {
-    with_plans(
-        machine(hostname, AT),
-        vec![plan("photos", Some(("failed", -120)), None)],
-        0,
+    judged(
+        with_plans(
+            machine(hostname, AT),
+            vec![plan("photos", Some(("failed", -120)), None)],
+            0,
+        ),
+        Some(api::AttentionDto::Failed {
+            plan: "photos".to_owned(),
+        }),
+    )
+}
+
+/// `falls_due(hostname)` read again once its plan fell overdue, as the
+/// hub judges it.
+fn fell_due(hostname: &str) -> HubMachineDto {
+    judged(
+        falls_due(hostname),
+        Some(api::AttentionDto::Overdue {
+            plan: "documents".to_owned(),
+            last_success: at(-60),
+            scheduled: true,
+        }),
     )
 }
 
@@ -1687,19 +2119,23 @@ fn read_fleet(machines: Vec<HubMachineDto>) -> Fleet {
     fleet
 }
 
-/// The count is the machines that need attention at the time given, by the
-/// cards' own rule.
+/// The count is the machines the hub's verdict says need attention, as
+/// the cards read it: a run falling due counts once the hub reads it so
+/// (decision 198).
 #[test]
-fn the_count_is_the_machines_that_need_attention_at_the_time() {
-    assert_eq!(attention_count(&[], AT_MS), 0);
-    let machines = [
+fn the_count_is_the_machines_the_hubs_verdict_says_need_attention() {
+    assert_eq!(attention_count(&[]), 0);
+    let mut machines = [
         failing("demo-a"),
         falls_due("demo-b"),
         machine("demo-c", AT),
         failing("demo-d"),
     ];
-    assert_eq!(attention_count(&machines, AT_MS), 2);
-    assert_eq!(attention_count(&machines, AT_MS + 8 * MINUTE_MS), 3);
+    assert_eq!(attention_count(&machines), 2);
+    if let Some(due) = machines.get_mut(1) {
+        *due = fell_due("demo-b");
+    }
+    assert_eq!(attention_count(&machines), 3);
 }
 
 /// The link is "Machines" alone while no machine needs attention, and says
@@ -1724,17 +2160,15 @@ fn the_machines_link_says_how_many_need_attention_only_while_some_do() {
     }
 }
 
-/// A pause holds the count with the cards, the time they are read at with
-/// them; the resume counts the latest.
+/// A pause holds the count with the cards; the resume counts the latest.
 #[test]
 fn a_paused_fleets_count_holds_until_it_resumes() {
     let fleet = read_fleet(vec![falls_due("demo-desktop")]);
     let attention = fleet.attention();
     assert_eq!(attention.get_untracked(), 0);
-    fleet.now.set(AT_MS + 8 * MINUTE_MS);
-    assert_eq!(attention.get_untracked(), 1, "live, it follows the time");
+    fleet.machines.set(vec![fell_due("demo-desktop")]);
+    assert_eq!(attention.get_untracked(), 1, "live, it follows the reads");
     fleet.pause();
-    fleet.now.set(AT_MS + 9 * MINUTE_MS);
     fleet
         .machines
         .update(|machines| machines.push(failing("demo-laptop")));
@@ -1804,7 +2238,7 @@ fn the_headers_count_follows_the_fleet_live_on_the_dashboard_held_by_its_pause()
     let page = RwSignal::new("/".to_owned());
     let count = fleet.header_attention(page.into());
     assert_eq!(count.get_untracked(), 0);
-    fleet.now.set(AT_MS + 8 * MINUTE_MS);
+    fleet.machines.set(vec![fell_due("demo-desktop")]);
     assert_eq!(count.get_untracked(), 1);
     fleet.pause();
     fleet
@@ -1829,7 +2263,7 @@ fn elsewhere_the_headers_count_is_read_as_the_page_opens_and_holds_until_another
     let page = RwSignal::new("/operations".to_owned());
     let count = fleet.header_attention(page.into());
     assert_eq!(count.get_untracked(), 0);
-    fleet.now.set(AT_MS + 8 * MINUTE_MS);
+    fleet.machines.set(vec![fell_due("demo-desktop")]);
     assert_eq!(count.get_untracked(), 0, "a run falling due");
     fleet
         .machines

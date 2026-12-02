@@ -26,7 +26,7 @@ use crate::components::{
     paced, say_when_shown, sentence_view,
 };
 use crate::dashboard::{connection_line, no_plans, not_found, outcome_badge, progress_reading};
-use crate::dashboard_page::{pause_control, shared_fleet, shown_instant};
+use crate::dashboard_page::{pause_control, say_own_unread, shared_fleet, shown_instant};
 use crate::operations::details::{Failure, OperationDetails, details};
 use crate::operations_page::badge_of;
 use crate::routes::{NotFound, PAGE_HEADING_ID, PageHeading, machine_title, text_with, time_view};
@@ -82,8 +82,13 @@ fn MachinePage(localizer: Arc<Localizer>) -> impl IntoView {
         })
     });
     let own_unread = fleet.own_unread();
-    let missing =
-        Memo::new(move |_| not_found(state.get(), found.with(Option::is_some), own_unread.get()));
+    let missing = Memo::new(move |_| {
+        not_found(
+            state.get(),
+            found.with(Option::is_some),
+            own_unread.with(Option::is_some),
+        )
+    });
     let own = fleet.own_id();
     let is_own = Memo::new(move |_| {
         found.with(|found| {
@@ -106,7 +111,6 @@ fn MachinePage(localizer: Arc<Localizer>) -> impl IntoView {
     let this_hub = text(&localizer, msg::UI_MACHINE_PAGE_THIS_HUB);
     let loading = text(&localizer, msg::UI_DASHBOARD_LOADING);
     let unreachable = text(&localizer, msg::UI_DASHBOARD_UNREACHABLE);
-    let own_unanswered = text(&localizer, msg::UI_DASHBOARD_OWN_UNANSWERED);
     // The two sentences that stand in for what the hub didn't answer show
     // with no change of focus, so each is said once as it appears (4.1.3),
     // as the dashboard says them.
@@ -114,12 +118,9 @@ fn MachinePage(localizer: Arc<Localizer>) -> impl IntoView {
         Signal::derive(move || state.get() == State::Unreachable),
         unreachable.clone(),
     );
-    say_when_shown(
-        Signal::derive(move || {
-            state.get() == State::Ready && found.with(Option::is_none) && own_unread.get()
-        }),
-        own_unanswered.clone(),
-    );
+    say_own_unread(&localizer, own_unread, move || {
+        state.get() == State::Ready && found.with(Option::is_none)
+    });
     // Another machine's page is another page, though the router keeps this
     // one mounted when only the ID in the address changes, as going back or
     // forward between two machines' pages does: its heading is built again
@@ -152,7 +153,7 @@ fn MachinePage(localizer: Arc<Localizer>) -> impl IntoView {
         };
         let this_hub = this_hub.clone();
         let (loading, unreachable) = (loading.clone(), unreachable.clone());
-        let own_unanswered = own_unanswered.clone();
+        let own_localizer = Arc::clone(&localizer);
         let pause = pause_control(&localizer, fleet);
         let localizer = Arc::clone(&localizer);
         let viewer = viewer.clone();
@@ -163,7 +164,10 @@ fn MachinePage(localizer: Arc<Localizer>) -> impl IntoView {
                 machine_section(&localizer, shown, agent_id, hostname, viewer.clone()).into_any()
             }
             // Not missing, so the hub's own goes unread, and it may be this.
-            (State::Ready, None) => view! { <p>{own_unanswered.clone()}</p> }.into_any(),
+            (State::Ready, None) => {
+                let words = own_unread.get().map(|id| text(&own_localizer, id));
+                view! { <p>{words}</p> }.into_any()
+            }
         };
         view! {
             {heading}
