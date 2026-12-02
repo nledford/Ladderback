@@ -11,10 +11,16 @@ Feature: The hub's dashboard of its machines
   of Ladderback it runs, with a quiet note when that is older or newer than
   the hub's own, which is never attention (#1707). The badge stands first
   after the card's heading, at one height on every card of a row, and a
-  card whose machine needs attention, offline past a planned run, the last
-  run of a plan failed, a planned run past due, or a repository's scheduled
-  checks or prunes skipped three times or more in a row (decision 184, point 6),
-  says why in words after a mark, right after its badge. A sentence above
+  card whose machine needs attention, as the hub decides it (decision 198):
+  its plans not reported, none, one failed, never backed up, overdue, past
+  due on a release before that decision, or a repository's scheduled
+  checks or prunes skipped three times or more in a row (decision 184,
+  point 6), says why in words after a mark, right after its badge. A
+  reason only a newer release names, or no verdict at all, reads as
+  needing attention, saying so. The last good backup is the verdict's:
+  the oldest of the counted plans', its plan named when more than one
+  counts, and the page reads its machines again when the hub says the
+  verdict can next change. A sentence above
   the cards counts the machines and names, as links, those that need
   attention, in one pattern at every count but one ("1 of 3 machines needs
   attention:"). Each time a card or the sentence tells reads as its age
@@ -59,12 +65,13 @@ Feature: The hub's dashboard of its machines
 
   # Signing out stops following the hub's machines and forgets them, so the
   # next session's dashboard says it waits for its own read rather than
-  # showing the last session's cards as current (#1894).
+  # showing the last session's cards as current (#1894). The hub has no
+  # plans, so it needs attention.
   Scenario: Signed out and back in on a hub, the dashboard says it waits for the machines before showing their cards
     Given a hub with sign-in on and the admin password "demo-admin-pass"
     And the admin is signed in with "demo-admin-pass"
     When I open the web UI
-    Then the page says "This machine needs no attention."
+    Then the page says "This machine needs attention:"
     When the hub holds back its answers to the dashboard's readings of the hub's machines
     And I press Tab until focus is on the button "Settings"
     And I press Enter
@@ -75,7 +82,7 @@ Feature: The hub's dashboard of its machines
     And I press Enter
     Then the page says "Loading the machines…"
     When the hub gives the answers it held back to the dashboard's readings of the hub's machines
-    Then the page says "This machine needs no attention."
+    Then the page says "This machine needs attention:"
     And the page doesn't show "Loading the machines…"
 
   Scenario: Each card tells its machine's status, last good backup, next run and plans
@@ -86,14 +93,14 @@ Feature: The hub's dashboard of its machines
     And "demo-laptop" reported these plans to the hub, and 1 more it left out:
       | plan      | last run  | last run minutes ago | next run in minutes |
       | documents | succeeded | 60                   | 30                  |
-      | music     |           |                      | 90                  |
+      | music     |           |                      |                     |
     And the hub took these reports of "demo-desktop":
       | operation | happening | minutes ago | code |
       | 1         | started   | 5           |      |
     And "demo-desktop" reported operation 1 backing up 512 of 2048 bytes at "2026-11-09T10:01:00Z"
     When I open the web UI
     Then the card "demo-laptop" tells its status "Succeeded"
-    And the card "demo-laptop" tells "Plans": "3, 2 scheduled"
+    And the card "demo-laptop" tells "Plans": "3, 1 scheduled"
     And the card "demo-laptop" tells its "Last good backup" and "Next run" as times
     And the card "demo-laptop" has no attention mark
     And the card "demo-desktop" tells its status "Running"
@@ -219,7 +226,7 @@ Feature: The hub's dashboard of its machines
     And the machine "demo-desktop" last said it runs Ladderback "999.0.0+3f937cf"
     And the machine "demo-tablet" last said it runs Ladderback "nightly"
     When I open the web UI
-    Then the page says "None of 5 machines needs attention."
+    Then the page says "1 of 5 machines needs attention:"
     And the hub's own card tells "Version": the running version
     And the card "demo-laptop" tells "Version": "0.0.1 Older than the hub."
     And the card "demo-desktop" tells "Version": "999.0.0+3f937cf Newer than the hub."
@@ -235,7 +242,10 @@ Feature: The hub's dashboard of its machines
       | demo-phone   |
     And the page has no accessibility violations
 
-  Scenario: The sentence names an offline machine past its schedule, whose card is marked with words
+  # A machine before decision 198 tells no overdue instant, so the hub keeps
+  # decision 175's rule for it: a run more than 5 minutes past while the
+  # machine is offline. The hub itself has no plans, which needs attention too.
+  Scenario: The sentence names a machine of an older release offline past its schedule, whose card is marked with words
     Given a hub with sign-in off
     And a machine named "demo-laptop" is approved on the hub
     And a machine named "demo-desktop" is approved on the hub
@@ -243,9 +253,10 @@ Feature: The hub's dashboard of its machines
       | plan      | last run  | last run minutes ago | next run in minutes |
       | documents | succeeded | 1500                 | -60                 |
     When I open the web UI
-    Then the page says "1 of 3 machines needs attention:"
-    And the page links to the page of the machine "demo-laptop" with words starting "demo-laptop last connected"
-    And the card "demo-laptop" is marked as needing attention, its words starting "It last connected"
+    Then the page says "2 of 3 machines need attention:"
+    And the page links to the page of the machine "demo-laptop" with words starting "documents on demo-laptop was due 1 hour ago"
+    And the card "demo-laptop" is marked as needing attention, its words starting "documents was due 1 hour ago and hasn't run."
+    And the hub's own card is marked as needing attention, its words starting "It has no plans."
     And the card "demo-desktop" has no attention mark
     And the page has no accessibility violations
 
@@ -273,7 +284,7 @@ Feature: The hub's dashboard of its machines
       | documents | succeeded | 60                   | 30                  |
     And "demo-laptop" reported the scheduled prunes of "nas" skipped three times in a row, the last because "held-by-backups"
     When I open the web UI
-    Then the page says "1 of 2 machines needs attention:"
+    Then the page says "2 of 2 machines need attention:"
     And the card "demo-laptop" tells its status "Succeeded"
     And the card "demo-laptop" is marked as needing attention, its words starting "Scheduled prunes of nas were skipped at least three times in a row, the last time while backups to it ran."
     When I skip to the content
@@ -285,6 +296,7 @@ Feature: The hub's dashboard of its machines
 
   Scenario: The hub's own card is marked when its scheduled checks of a repository were skipped three times in a row
     Given a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And the plan "demo-home" has been backed up 1 times
     And the daemon says the scheduled checks of "demo" were skipped three times in a row, the last because "on-battery"
     When I open the web UI
     Then the page says "This machine needs attention:"
@@ -292,29 +304,121 @@ Feature: The hub's dashboard of its machines
     And the page links to the hub's own page with words starting "Scheduled checks of demo on"
     And the page has no accessibility violations
 
-  Scenario: A link in the sentence keeps focus when other machines come to need attention
-    Given the page's clock can be moved on
+  # Decision 198: the hub decides whether a machine is covered, and the
+  # card and the sentence say its reason. A plan scheduled since 2 days ago
+  # that never ran is past its first run of the schedule.
+  Scenario: A card whose scheduled plan never backed up says so, and the sentence's link leads to the machine's page by keyboard
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run | last run minutes ago | next run in minutes | overdue in minutes |
+      | documents |          |                      | 60                  | -1380              |
+    When I open the web UI
+    Then the card "demo-laptop" is marked as needing attention, its words starting "documents has no backup yet."
+    And the card "demo-laptop" tells "Last good backup": "None yet"
+    When I skip to the content
+    And I press Tab until focus is on the link "documents on demo-laptop has no backup yet."
+    And I press Enter
+    Then focus is on the main heading "demo-laptop"
+    And the page has no accessibility violations
+
+  Scenario: A card whose plans run on no schedule says so when the last good backup is more than a week old
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run  | last run minutes ago | last success minutes ago |
+      | documents | succeeded | 11520                | 11520                    |
+    When I open the web UI
+    Then the card "demo-laptop" is marked as needing attention, its words starting "documents is overdue: its last good backup was 8 days ago, and no plan of this machine runs on a schedule."
+    And the page links to the page of the machine "demo-laptop" with words starting "documents on demo-laptop is overdue"
+    And the card "demo-laptop" tells "Last good backup": "8 days ago"
+    And the page has no accessibility violations
+
+  Scenario: At 320 pixels with text at 200 percent a card whose last good backup is too old says so, and nothing scrolls sideways
+    Given a viewport of 320 by 640 pixels
+    And the reader sets the text size to 200 percent
     And a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run  | last run minutes ago | last success minutes ago | next run in minutes | overdue in minutes |
+      | documents | succeeded | 4320                 | 4320                     | 60                  | -2880              |
+    When I open the web UI
+    Then the card "demo-laptop" is marked as needing attention, its words starting "documents is overdue: its last good backup was 3 days ago."
+    And the page links to the page of the machine "demo-laptop" with words starting "documents on demo-laptop is overdue: its last good backup was 3 days ago."
+    And the card "demo-laptop" tells "Last good backup": "3 days ago"
+    And the cards stand in one column, each inside the page
+    And the page doesn't scroll sideways
+    And the page has no accessibility violations
+
+  # documents backed up an hour ago, while photos, scheduled an hour ago,
+  # never ran and isn't overdue yet: the card's last good backup is photos'.
+  Scenario: A card whose plan backed up beside a sibling that never ran tells the sibling's last good backup
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run  | last run minutes ago | last success minutes ago | next run in minutes | overdue in minutes |
+      | documents | succeeded | 60                   | 60                       | 1380                | 2820               |
+      | photos    |           |                      |                          | 1380                | 1380               |
+    When I open the web UI
+    Then the card "demo-laptop" tells "Last good backup": "None yet for photos"
+    And the card "demo-laptop" has no attention mark
+    And the page has no accessibility violations
+
+  # The hub's own plan has backed up, and the paired machine's plan backed
+  # up an hour ago and isn't overdue for a day: the hub's verdict covers
+  # both (decision 198), so the sentence says none needs attention, no card
+  # has a mark, and the header's link is "Machines" alone (decision 200).
+  Scenario: With every machine covered the sentence says none needs attention and no card has a mark
+    Given a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And the plan "demo-home" has been backed up 1 times
+    And a machine named "demo-laptop" is approved on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run  | last run minutes ago | last success minutes ago | next run in minutes | overdue in minutes |
+      | documents | succeeded | 60                   | 60                       | 1380                | 2820               |
+    When I open the web UI
+    Then the page says "None of 2 machines needs attention."
+    And the card "demo-laptop" has no attention mark
+    And the hub's own card has no attention mark
+    And the navigation's first link comes to read "Machines"
+    And the page has no accessibility violations
+
+  # The hub says when its verdict can next change; the page reads its
+  # machines again then, with no event and no reload.
+  Scenario: A card comes to need attention when its plan falls overdue, with no reload
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run  | last run minutes ago | last success minutes ago | next run in minutes | overdue in seconds |
+      | documents | succeeded | 60                   | 60                       | 1                   | 8                  |
+    When I open the web UI
+    Then the card "demo-laptop" has no attention mark
+    When the page carries a mark that a reload would lose
+    Then the card "demo-laptop" is marked as needing attention, its words starting "documents is overdue: its last good backup was 1 hour ago."
+    And the page still carries its mark
+
+  # The two plans fall overdue on the hub's clock while focus rests on a
+  # link; the page reads the machines again then (decision 198).
+  Scenario: A link in the sentence keeps focus when other machines come to need attention
+    Given a hub with sign-in off
     And a machine named "demo-desktop" is approved on the hub
     And a machine named "demo-tablet" is approved on the hub
     And a machine named "demo-laptop" is approved on the hub
     And "demo-desktop" reported these plans to the hub, and 0 more it left out:
-      | plan      | last run  | last run minutes ago | next run in minutes |
-      | documents | succeeded | 60                   | 1                   |
+      | plan      | last run  | last run minutes ago | last success minutes ago | next run in minutes | overdue in seconds |
+      | documents | succeeded | 60                   | 60                       | 1                   | 8                  |
     And "demo-tablet" reported these plans to the hub, and 0 more it left out:
-      | plan   | last run  | last run minutes ago | next run in minutes |
-      | photos | succeeded | 60                   | 1                   |
+      | plan   | last run  | last run minutes ago | last success minutes ago | next run in minutes | overdue in seconds |
+      | photos | succeeded | 60                   | 60                       | 1                   | 8                  |
     And "demo-laptop" reported these plans to the hub, and 0 more it left out:
       | plan   | last run | last run minutes ago | next run in minutes |
       | photos | failed   | 120                  |                     |
     When I open the web UI
-    Then the page says "1 of 4 machines needs attention:"
+    Then the page says "2 of 4 machines need attention:"
     When I skip to the content
     And I press Tab until focus is on the link "The last run of photos on demo-laptop failed."
-    And the page's clock moves on 480 seconds
-    Then the page says "3 of 4 machines need attention:"
-    And the page links to the page of the machine "demo-desktop" with words starting "demo-desktop last connected"
-    And the page links to the page of the machine "demo-tablet" with words starting "demo-tablet last connected"
+    Then the page says "4 of 4 machines need attention:"
+    And the page links to the page of the machine "demo-desktop" with words starting "documents on demo-desktop is overdue"
+    And the page links to the page of the machine "demo-tablet" with words starting "photos on demo-tablet is overdue"
     And focus stays on the link "The last run of photos on demo-laptop failed."
 
   Scenario: A card's hostname is its first stop for Tab and leads to its machine's page by keyboard
@@ -360,7 +464,7 @@ Feature: The hub's dashboard of its machines
       | plan   | last run | last run minutes ago | next run in minutes |
       | photos | failed   | 120                  |                     |
     When I open the web UI
-    Then the hub's own card tells its status "Not run yet" first after its heading, with no attention mark
+    Then the hub's own card tells its status "Not run yet" first after its heading, then the words "Needs attention: It has no plans."
     And the card "demo-laptop" tells its status "Failed" first after its heading, then the words "Needs attention: The last run of photos failed."
     And the hub's own status badge "Not run yet" and the status badge "Failed" of the card "demo-laptop" stand at one height
 
@@ -506,7 +610,8 @@ Feature: The hub's dashboard of its machines
     And the page has no accessibility violations
 
   Scenario: The product name in the banner leads a hub's reader to its machines, by keyboard, where the link Machines is current
-    Given a hub with sign-in off
+    Given a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And the plan "demo-home" has been backed up 1 times
     And a machine named "demo-laptop" is approved on the hub
     When I open the address "/operations"
     And I press Tab until focus is on the link "Ladderback"

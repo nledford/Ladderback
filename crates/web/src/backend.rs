@@ -637,6 +637,13 @@ impl Rereads {
     pub(crate) fn owes(&self) -> bool {
         self.owed
     }
+
+    /// Whether the re-read out, having got no answer, is the last: its tries
+    /// have run out and none is owed, so `finish(false)` starts no other.
+    /// Asked before `finish`.
+    pub(crate) fn gives_up(&self) -> bool {
+        self.failed >= REREAD_RETRIES && !self.owed
+    }
 }
 
 #[cfg(test)]
@@ -1791,6 +1798,20 @@ mod tests {
             Some(Duration::from_secs(1)),
             "its own tries start over"
         );
+    }
+
+    #[test]
+    fn a_reread_gives_up_only_on_its_last_try_with_none_owed() {
+        let mut rereads = Rereads::default();
+        assert!(rereads.ask());
+        for _ in 0..3 {
+            assert!(!rereads.gives_up(), "a try again is to come");
+            assert!(rereads.finish(false).is_some());
+        }
+        assert!(rereads.gives_up(), "the last try");
+        assert!(!rereads.ask(), "an end during the last try");
+        assert!(!rereads.gives_up(), "the end owed reads again");
+        assert_eq!(rereads.finish(false), AT_ONCE);
     }
 
     /// The summary of the run `short`, `status`, queued at `queued_at`.

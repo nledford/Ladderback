@@ -28,7 +28,8 @@ Feature: A page's first load
   # The cards' grid (decision 189): the still shape stands where the cards
   # will, in their columns, so the first card takes the first shape's place.
   Scenario: The hub's dashboard says it waits for its machines just before a busy region in the shape of cards, and the cards take its place
-    Given a hub with sign-in off
+    Given a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And the plan "demo-home" has been backed up 1 times
     And a machine named "demo-laptop" is approved on the hub
     And the daemon holds back its answer to the dashboard's reading of the hub's machines
     When I open the web UI

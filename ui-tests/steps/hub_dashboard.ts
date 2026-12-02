@@ -10,10 +10,11 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { type DataTable, Given, Then, When } from "@cucumber/cucumber";
-import type { Locator } from "playwright";
+import type { BrowserContext, Locator } from "playwright";
 
 import { expect } from "../support/expect.ts";
 import { focusComesTo, ISOLATION, journey, namePattern } from "../support/keyboard.ts";
+import { patienceMs } from "../support/patience.ts";
 import type { BrowserWorld } from "../support/world.ts";
 import { pressUntilFocusIsOn } from "./accessibility.ts";
 import { askHub, listedMachine } from "./approving_machines.ts";
@@ -366,20 +367,26 @@ Then(
 
 // The machine's snapshot of its plans as the hub keeps it (migration
 // 0025): each row in its place, a last run `minutes ago` with its status,
-// a last success `minutes ago` and a next run `in minutes`, each left out
-// when its cell is empty, and how many more plans the machine left out of it.
+// a last success `minutes ago`, a next run `in minutes` and, as a release
+// of decision 198 tells it, when the plan becomes overdue `in minutes`, or
+// `in seconds` for a scenario that waits for it, past when negative
+// (migration 0013), each left out when its cell is
+// empty, and how many more plans the machine left out of it.
 Given(
   "{string} reported these plans to the hub, and {int} more it left out:",
   async function (this: BrowserWorld, hostname: string, leftOut: number, table: DataTable) {
     const agent = (await listedMachine(this, hostname))["machine-id"];
     const now = nowOf(this);
     const database = hubDatabase(this);
+    // A plan falling overdue while the scenario runs: what the page reads
+    // of the machines is kept from its first read, for a step to wait for.
+    if (table.hashes().some((row) => row["overdue in seconds"])) recordMachinesReads(this);
     try {
       const take = database.prepare(
-        "INSERT INTO sync_plans (machine_id, place, plan_id, last_at, last_outcome, last_success_at, next_run) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO sync_plans (machine_id, place, plan_id, last_at, last_outcome, last_success_at, next_run, overdue_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       );
       const minutes = (cell: string | undefined, sign: number) =>
-        cell === undefined || cell === "" ? null : now + sign * Number(cell) * 60;
+        cell === undefined || cell === "" ? null : Math.round(now + sign * Number(cell) * 60);
       table.hashes().forEach((row, place) => {
         take.run(
           agent,
@@ -389,6 +396,7 @@ Given(
           row["last run"] ? row["last run"] : null,
           minutes(row["last success minutes ago"], -1),
           minutes(row["next run in minutes"], 1),
+          row["overdue in seconds"] ? now + Number(row["overdue in seconds"]) : minutes(row["overdue in minutes"], 1),
         );
       });
       database.prepare("INSERT INTO sync_plan_snapshots (machine_id, left_out) VALUES (?, ?)").run(agent, leftOut);
@@ -397,6 +405,52 @@ Given(
     }
   },
 );
+
+/** The body of each answer the page had to its reads of the hub's
+ * machines, from the first, in the order they came. */
+const machinesReads = new WeakMap<BrowserWorld, Promise<unknown>[]>();
+
+/** Keeps each answer to the page's reads of the hub's machines in
+ * `machinesReads`, from the browser context the scenario opens. */
+function recordMachinesReads(world: BrowserWorld): void {
+  if (machinesReads.has(world)) return;
+  const reads: Promise<unknown>[] = [];
+  machinesReads.set(world, reads);
+  const record = (context: BrowserContext) =>
+    context.on("response", (response) => {
+      if (response.ok() && new URL(response.url()).pathname === "/api/v1/hub/dashboard") {
+        reads.push(response.json().catch(() => null));
+      }
+    });
+  world.contextRoutes.push(async (context) => {
+    record(context);
+  });
+  if ((world.context as BrowserContext | undefined) !== undefined) record(world.context);
+}
+
+// Waits until the page has read the hub's machines and the hub's answer
+// says `hostname` needs attention: the read again its plan falling
+// overdue asks for has landed, so a step after it checks what the page
+// did with it, never what it hasn't read yet. The page has drawn it by
+// the next frame.
+When("the page has read that {string} needs attention", async function (this: BrowserWorld, hostname: string) {
+  const reads = machinesReads.get(this);
+  assert.ok(reads, "no plan of this scenario falls overdue in seconds, so its reads aren't kept");
+  type Read = { machines?: Array<{ hostname?: string; coverage?: { attention?: unknown } | null }> } | null;
+  const read = async () => {
+    for (const answer of [...reads]) {
+      const machines = ((await answer) as Read)?.machines ?? [];
+      if (machines.some((machine) => machine.hostname === hostname && machine.coverage?.attention != null)) return true;
+    }
+    return false;
+  };
+  await expect.poll(read, { timeout: patienceMs() }).toBe(true);
+  await this.page.evaluate(() => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    requestAnimationFrame(() => setTimeout(resolve, 0));
+    return promise;
+  });
+});
 
 // The machine's snapshot of its plans as the hub keeps it when the machine
 // reported none (migration 0025): no plan, and none left out.
@@ -574,6 +628,12 @@ Then("the card {string} has no attention mark", async function (this: BrowserWor
   await expect(attentionMark(card)).toHaveCount(0);
 });
 
+Then("the hub's own card has no attention mark", async function (this: BrowserWorld) {
+  const card = await hubsCard(this);
+  await expect(card).toHaveCount(1);
+  await expect(attentionMark(card)).toHaveCount(0);
+});
+
 Then(
   "the card {string} is marked as needing attention, its words starting {string}",
   async function (this: BrowserWorld, hostname: string, words: string) {
@@ -674,9 +734,9 @@ Then("the hub's own card is titled by a link to its page named by its hostname a
 });
 
 Then(
-  "the hub's own card tells its status {string} first after its heading, with no attention mark",
-  async function (this: BrowserWorld, status: string) {
-    await statusComesFirst(await hubsCard(this), status);
+  "the hub's own card tells its status {string} first after its heading, then the words {string}",
+  async function (this: BrowserWorld, status: string, mark: string) {
+    await statusComesFirst(await hubsCard(this), status, mark);
   },
 );
 

@@ -838,11 +838,17 @@ Given(
           const response = await route.fetch();
           const body = (await response.json()) as {
             maintained?: { repository: string; "skipped-in-a-row"?: unknown[] }[];
+            coverage?: { attention?: unknown };
           };
           for (const row of body.maintained ?? []) {
             if (row.repository === alias) {
               row["skipped-in-a-row"] = [{ kind, reason, "skipped-at": "2026-11-28T12:00:00Z" }];
             }
+          }
+          // The verdict names the skips as the daemon would (decision 198):
+          // last of the reasons, so only where nothing else needs attention.
+          if (body.coverage && body.coverage.attention == null) {
+            body.coverage.attention = { reason: "skipped", repository: alias, kind };
           }
           await route.fulfill({ response, json: body });
         },

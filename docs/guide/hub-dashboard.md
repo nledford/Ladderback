@@ -9,10 +9,10 @@ The hub's **Dashboard** is its start page: **Ladderback** at the top of every pa
 A card is headed by the machine's hostname, which leads to the machine's page, and shows:
 
 - How its latest run came out, or **Running**, first.
-- **Needs attention** and why, next, when the machine is offline more than 5 minutes past a planned run, a plan's last run failed, or a planned run is more than 5 minutes past and hasn't run.
+- **Needs attention** and why, next, as the hub decides it. See [When a machine needs attention](#when-a-machine-needs-attention).
 - **Online now**, or **Last connected** and when.
 - The progress of the operation it runs, while it runs one.
-- **Last good backup**: when its last successful backup ended, or **None yet** before any plan has backed up. While a plan waits to run or runs again, the card goes on showing the last backup that succeeded, once the machine runs 0.7.0 or later.
+- **Last good backup**: the oldest of its plans' last good backups, so one plan that backs up never hides another that doesn't. When more than one plan counts, the plan is named, as in **3 days ago for photos**. **None yet** means a plan that counts hasn't backed up.
 - **Last run** and when, too, when the latest run failed or was canceled, so a failure never hides when the machine last backed up.
 - **Next run**, or **Was due** and when, once that run is past and hasn't happened.
 - How many **Plans** it has, those it left out of its report included, and how many of them run on a schedule when not all do: **2, 1 scheduled** or **2, none scheduled**.
@@ -21,6 +21,19 @@ A card is headed by the machine's hostname, which leads to the machine's page, a
 Each time reads as how long ago or how soon it is, in whole minutes, hours or days, such as **2 days ago** or **in 40 minutes**, and moves on as time passes; **Pause live updates** holds it still too.
 
 The cards sit side by side as the window allows, down to one column on a narrow screen.
+
+## When a machine needs attention
+
+The hub decides whether each machine is covered, and the card and the sentence above the cards say why one isn't:
+
+- It hasn't reported its plans 15 minutes after you approved it, or it has no plans.
+- A plan's last run failed.
+- A plan that runs on a schedule has no backup yet, a whole run of its schedule after it was scheduled.
+- A plan is overdue: its last good backup is a whole run of its schedule behind.
+- When none of the machine's plans runs on a schedule, a plan has no backup yet, or its last good backup is more than a week old.
+- A repository's scheduled checks or prunes were skipped three times or more in a row.
+
+When only plans with a schedule count, a plan without one never makes the machine need attention for its age; its last run failing still does. The page reads the machines again when a verdict can next change, and at least once a day, so a plan falling overdue shows without a reload. A reason the page can't name means the page is older than the hub, as one left open across an update is: it reads as needing attention and asks you to reload the page. A machine the hub gave no verdict on needs attention too. So does the hub's own machine while the hub doesn't answer for it.
 
 ## Online and offline
 
@@ -54,4 +67,4 @@ When the hub doesn't answer the page, the Dashboard says **The hub didn't answer
 
 ## Known limits
 
-- **A machine still on 0.6.0 says Last good backup: None yet while its plan runs again, or after its latest run failed** ([#1693](https://github.com/nledford/Ladderback/issues/1693)): 0.6.0 doesn't tell its hub when a plan last backed up, so the hub knows only the plan's latest run. Upgrade the machine to 0.7.0 and its card keeps its last good backup.
+- **A machine on 0.8.0 or earlier needs attention for a plan's schedule only when a run is more than 5 minutes past while it is offline or nothing runs**: it doesn't tell its hub when a plan becomes overdue, so the hub keeps the older rule for it. A machine still on 0.6.0 also doesn't say when a plan last backed up, so its card may say **None yet** while a plan runs again ([#1693](https://github.com/nledford/Ladderback/issues/1693)). Upgrade the machine.
