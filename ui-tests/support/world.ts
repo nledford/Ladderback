@@ -35,6 +35,7 @@ import {
   webkit,
 } from "playwright";
 
+import { stopClockAt } from "./clock.ts";
 import { screenshotFailureEvidence } from "./failure-evidence.ts";
 import { avoidLabeledByCrash } from "./labeledby-crash.ts";
 import { clockStandsStill } from "./keyboard.ts";
@@ -339,8 +340,10 @@ export class BrowserWorld extends World {
     if (this.fakeClock) await this.page.clock.install();
     // Stopped before the page loads, so no timer it sets falls due until a
     // step moves the clock on, however long the browser takes to open it.
+    // Through `stopClockAt`: real time can pass the time given before the
+    // stop lands (#1876).
     if (this.clockStillFromStart) {
-      await this.page.clock.pauseAt(Date.now() + 1);
+      await stopClockAt(this.page, Date.now() + 1);
       clockStandsStill(this.page);
     }
     this.#watch(this.page);
