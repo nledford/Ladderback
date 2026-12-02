@@ -61,6 +61,10 @@ A machine reports at most 16 plans, the first in its `config.toml`'s order, and 
 
 Times read in your browser's time zone, with the machine's own beside them when the two differ. **Pause live updates** holds the Dashboard, or a machine's page, still until you press it again. A bookmark of the hub's `/dashboard` from 0.6.0-rc.1 leads to the start page.
 
+A screen reader hears what changes while the Dashboard is open, once: a machine that comes to need attention, and why; a backup that fails, said first and interrupting, or succeeds; and a machine going offline or coming online. What changes within a few seconds is said together, about 5 seconds after the changes stop and at most 15 seconds after the first, such as **2 machines changed. The backup of documents on demo-desktop failed. demo-laptop went offline.**, naming at most three changes and counting the rest. A machine that goes offline and comes back within those seconds isn't mentioned.
+
+Nothing is said as the page opens. While live updates are paused, nothing is said; when you press the button again, you hear what changed meanwhile. A machine's page says the same of its own machine. A backup's end is heard once the machine next reports its plans, within about a minute.
+
 ## When the hub doesn't answer
 
 When the hub doesn't answer the page, the Dashboard says **The hub didn't answer, so its machines can't be shown. The page asks again in a few seconds.** When it answers but doesn't say which machine it is itself, the Dashboard shows the paired machines without the hub's own card, and says **The hub didn't say which machine it is, so this hub's own machine can't be shown. The page asks again in a few seconds.** The card comes back once the hub answers. A screen reader hears each sentence once when it appears.
