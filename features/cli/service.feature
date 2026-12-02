@@ -92,7 +92,7 @@ Feature: Install the agent as a service
       A stop lets a backup that archives wind down, for up to 35 s, and the
       agent's whole stop takes 65 s at most. The service manager waits longer
       than that before it sends SIGKILL, so it never cuts a stop short
-      (decision 50, #321).
+      (decision 50, #321), a stop the watchdog asked for among them.
 
       When the owner runs "install-service"
       Then the command exits with status 0
@@ -123,6 +123,22 @@ Feature: Install the agent as a service
       Then the command exits with status 1
       And standard error says "home folder"
       And the service manager was asked nothing
+
+  Rule: Under systemd, a hung agent is restarted by a watchdog its scheduler feeds
+    systemd starts the agent and waits for it to say it is ready, which it
+    does at its scheduler's first pass; a start not ready within 15 minutes
+    hung, and is stopped and started again. From then on the agent feeds
+    systemd's watchdog while its scheduler passes; once the scheduler hasn't passed for 5 minutes and 30
+    seconds, the feeding stops, and 90 seconds after the last feed systemd
+    stops the agent, in order, and starts it again
+    (`features/execution/service_watchdog.feature`; §16, decision 201).
+    launchd on macOS has no watchdog: it restarts only an agent that exits.
+
+    Scenario: The service file has systemd wait for the agent to be ready and watch it after
+      When the owner runs "install-service"
+      Then the command exits with status 0
+      And the service manager waits 15 minutes for the agent to say it is ready, on Linux alone
+      And the service manager restarts the service, on Linux alone, once its watchdog goes 90 seconds unfed
 
   Rule: The service manager starts the agent again after any exit it didn't ask for
     Only the manager's own stop keeps the agent stopped: `remove-service`,

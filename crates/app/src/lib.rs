@@ -60,6 +60,7 @@ pub mod stats;
 pub mod status;
 pub mod sync;
 pub mod updates;
+pub mod watchdog;
 pub mod without_token;
 
 #[cfg(feature = "fakes")]

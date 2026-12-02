@@ -34,6 +34,7 @@ pub mod retention;
 pub mod schedule_store;
 pub mod secrets;
 pub mod service;
+pub mod service_notices;
 pub mod session_store;
 pub mod signing;
 pub mod sources;

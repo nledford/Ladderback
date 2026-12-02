@@ -98,6 +98,8 @@ mod schedule_steps;
 mod scheduled_wait_steps;
 #[path = "steps/scheduler.rs"]
 mod scheduler_steps;
+#[path = "steps/service_watchdog.rs"]
+mod service_watchdog_steps;
 #[path = "steps/sign_in.rs"]
 mod sign_in_steps;
 #[path = "steps/stats.rs"]
@@ -132,6 +134,7 @@ struct Agent {
     preview: preview_steps::PreviewWorld,
     schedule: schedule_steps::ScheduleWorld,
     scheduler: scheduler_steps::SchedulerWorld,
+    service_watchdog: service_watchdog_steps::ServiceWatchdogWorld,
     scheduled_wait: scheduled_wait_steps::ScheduledWaitWorld,
     notifications: notifications_steps::NotificationsWorld,
     daily_copy: daily_copy_steps::DailyCopyWorld,
@@ -181,6 +184,7 @@ impl Agent {
             },
             finished: None,
             scheduler: Default::default(),
+            service_watchdog: Default::default(),
             scheduled_wait: Default::default(),
             secrets: Default::default(),
             config: Default::default(),

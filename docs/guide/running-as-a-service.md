@@ -14,7 +14,11 @@ To run it in the background instead, from each login on, run `ladderback install
 
 If the service stops without its service manager asking it to, after a crash or a `kill` from another program, the manager starts it again: systemd after 10 seconds, launchd within 10 seconds. So a `kill` doesn't stop it, nor free its data folder for another `ladderback serve`. To stop it until your next login, run `systemctl --user stop ladderback` on Linux or `launchctl bootout gui/$(id -u)/io.github.nledford.ladderback` on macOS. A service installed by an earlier version stays stopped after another program's `kill`: run `ladderback install-service` again.
 
-Neither manager restarts a service whose scheduler stopped, so that it would start no backup, while the service still runs ([#1919](https://github.com/nledford/Ladderback/issues/1919) adds that on Linux). A machine paired with a hub shows offline there once its scheduler hasn't run for 5 and a half minutes ([The hub's dashboard](hub-dashboard.md#online-and-offline)).
+On Linux, systemd also restarts a service whose scheduler stopped, so that it would start no backup while the service still runs. The service tells systemd it is ready once its scheduler first runs, and then that it is alive every 15 seconds while its scheduler runs. When the scheduler hasn't run for 5 and a half minutes, it stops telling, and 90 seconds later systemd stops it in order and starts it again. Until its scheduler first runs, which can wait a few minutes for the keyring service or the network, `systemctl --user status ladderback` shows it `activating`; one that hasn't run within 15 minutes hung, and systemd restarts it.
+
+launchd on macOS has no such watchdog, so there it keeps running. A service installed by an earlier version has no watchdog: run `ladderback install-service` again. A machine paired with a hub shows offline there once its scheduler hasn't run for 5 and a half minutes ([The hub's dashboard](hub-dashboard.md#online-and-offline)).
+
+If you go back to an older version, run that version's `ladderback install-service` at once: it can't tell this version's service it is ready, so until then systemd restarts it every 15 minutes.
 
 Only one Ladderback at a time can use your data folder. If a `ladderback serve` you started in a terminal is still running when you install the service, `install-service` installs it all the same, and says which process holds the data folder: the service can't start until that process stops, and its manager tries again every 10 seconds. Stop the one in the terminal (Ctrl-C), and the service takes over.
 
@@ -24,7 +28,7 @@ Ladderback reaches cloud repositories, notification services and the update chec
 
 ### Linux
 
-Run `systemctl --user edit ladderback`. It opens an editor on an override file for the service: type the variables between the two comment lines at the top and save, then restart the service.
+Run `systemctl --user edit ladderback`. It opens an editor on an override file for the service: type the variables between the two comment lines at the top and save, then restart the service without waiting for its scheduler's first run.
 
 ```ini
 [Service]
@@ -34,7 +38,7 @@ Environment=NO_PROXY=localhost,127.0.0.1,nas.example.com
 ```
 
 ```sh
-systemctl --user restart ladderback
+systemctl --user restart --no-block ladderback
 ```
 
 systemd keeps the override in `~/.config/systemd/user/ladderback.service.d/override.conf`, and `install-service` leaves it there, so it outlasts updates; `remove-service` leaves it too. `systemctl --user show -p Environment ladderback` lists the variables the service starts with; the running process itself keeps its environment from being read under `/proc`, even by you. `systemctl --user revert ladderback` removes the override; restart the service after that too.

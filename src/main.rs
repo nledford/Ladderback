@@ -598,6 +598,34 @@ fn serve(
     )
 }
 
+/// Tells systemd, at the socket `notices` names, that the daemon is ready
+/// and alive while the scheduler's `pulse` is fresh, and logs a notice it
+/// didn't hear (operations §12; §16, decision 201).
+async fn tell_service_manager(
+    pulse: Arc<app::pulse::Pulse>,
+    notices: platform::service::SystemdNotices,
+) {
+    app::watchdog::TellServiceManager {
+        clock: Arc::new(platform::SystemClock),
+        pulse,
+        notices: Arc::new(notices),
+        reports: Arc::new(log_watchdog_report),
+    }
+    .run()
+    .await;
+}
+
+fn log_watchdog_report(report: app::watchdog::WatchdogReport) {
+    match report {
+        app::watchdog::WatchdogReport::Unheard { notice, detail } => {
+            log::warn!("the service manager didn't hear {notice:?}, telling it again: {detail}")
+        }
+        app::watchdog::WatchdogReport::HeardAgain { notice } => {
+            log::info!("the service manager heard {notice:?} again");
+        }
+    }
+}
+
 /// Starts the daemon and runs it until it is told to stop, and says how it
 /// ended. What it says on stderr before it serves is written through `say`:
 /// a startup line that nobody reads stops it, as anything that prints does.
@@ -945,6 +973,18 @@ fn run_daemon(
         // A paired machine's sync holds no connection to its hub while the
         // scheduler doesn't pass (decision 196).
         let pulse = background.pulse();
+        // Under systemd, the daemon says it is ready at the scheduler's
+        // first pass and feeds the watchdog while it passes; one started by
+        // hand tells a socket it inherited nothing (decision 201).
+        let telling = service_managed
+            .then(|| {
+                platform::service::SystemdNotices::from_environment(
+                    |name| std::env::var_os(name),
+                    std::process::id(),
+                )
+            })
+            .flatten()
+            .map(|notices| tokio::spawn(tell_service_manager(Arc::clone(&pulse), notices)));
         let scheduled = tokio::spawn(background.run(random));
         // A paired machine's reports to its hub run beside the scheduler
         // and never hold it up (§7.2).
@@ -1003,6 +1043,11 @@ fn run_daemon(
         // queue do from now on; a worker it lets go of still gets its SIGTERM
         // and its grace, since the stop was asked for first (decision 92).
         scheduled.abort();
+        // A stop the daemon makes of itself feeds the watchdog no more;
+        // `WatchdogSec` outlasts it (decision 201).
+        if let Some(telling) = &telling {
+            telling.abort();
+        }
         if let Some(reporting) = &reporting {
             reporting.abort();
         }

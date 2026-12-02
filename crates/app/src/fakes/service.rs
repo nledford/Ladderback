@@ -1,14 +1,19 @@
 //! A `ServiceManager` fake: the service file and whether the service runs,
 //! in memory. A real manager's file format is its adapter's, so the fake's
-//! file is the program and `serve`, as a line.
+//! file is the program and `serve`, as a line. And a `ServiceNotices` fake:
+//! the notices the manager heard, in memory.
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
+use domain::SignedDuration;
 use domain::service::ServicePath;
 
-use crate::ports::{Installed, Removed, ServiceError, ServiceManager, ServiceProblem};
+use crate::ports::{
+    Installed, NotHeard, Notice, Removed, ServiceError, ServiceManager, ServiceNotices,
+    ServiceProblem,
+};
 
 /// The service as the fake manager keeps it.
 #[derive(Debug, Default)]
@@ -103,6 +108,65 @@ impl ServiceManager for FakeServiceManager {
         Ok(Removed::Removed {
             file: self.file.clone(),
         })
+    }
+}
+
+/// A service manager that keeps the notices it heard, with the watchdog it
+/// was given; while it is away, it hears none.
+pub struct FakeServiceNotices {
+    watchdog: Option<SignedDuration>,
+    state: Mutex<Notices>,
+}
+
+#[derive(Debug, Default)]
+struct Notices {
+    heard: Vec<Notice>,
+    away: bool,
+}
+
+impl FakeServiceNotices {
+    /// A manager that keeps `watchdog`, or none.
+    pub fn new(watchdog: Option<SignedDuration>) -> Self {
+        Self {
+            watchdog,
+            state: Mutex::new(Notices::default()),
+        }
+    }
+
+    /// The notices heard so far, in order.
+    pub fn heard(&self) -> Vec<Notice> {
+        self.notices().heard.clone()
+    }
+
+    /// The manager can't be reached from now on.
+    pub fn go_away(&self) {
+        self.notices().away = true;
+    }
+
+    /// The manager can be reached again.
+    pub fn come_back(&self) {
+        self.notices().away = false;
+    }
+
+    fn notices(&self) -> MutexGuard<'_, Notices> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl ServiceNotices for FakeServiceNotices {
+    fn tell(&self, notice: Notice) -> Result<(), NotHeard> {
+        let mut notices = self.notices();
+        if notices.away {
+            return Err(NotHeard {
+                detail: "Connection refused".to_owned(),
+            });
+        }
+        notices.heard.push(notice);
+        Ok(())
+    }
+
+    fn watchdog(&self) -> Option<SignedDuration> {
+        self.watchdog
     }
 }
 

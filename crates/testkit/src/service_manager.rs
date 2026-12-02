@@ -6,8 +6,9 @@
 //! runs never reaches the real managers.
 //!
 //! Each knows only the calls Ladderback and `just install-restart` make:
-//! `systemctl --user` with `daemon-reload`, `enable <file>`, `restart
-//! <unit>`, `disable --now <unit>` and `show -p MainPID --value <unit>`;
+//! `systemctl --user` with `daemon-reload`, `enable <file>`, `stop <unit>`,
+//! `start --no-block <unit>`, `disable --now <unit>` and `show -p MainPID
+//! --value <unit>`;
 //! `launchctl` with `print`, `enable`, `bootstrap` and `bootout` in the
 //! `gui/<uid>` domain; `loginctl show-user <uid> -p Linger`. They answer
 //! what the real ones answer to a call that can't succeed: an `enable` of a
@@ -71,10 +72,15 @@ case "$2" in
     [ -f "$3" ] || { echo "Failed to enable unit: Unit file $3 does not exist." >&2; exit 1; }
     : > "$state/enabled-${3##*/}"
     /bin/cp "$3" "$state/loaded-${3##*/}" ;;
-  restart)
-    [ -f "$state/enabled-$3" ] || { echo "Failed to restart $3: Unit $3 not found." >&2; exit 5; }
+  stop)
+    [ -f "$state/enabled-$3" ] || { echo "Failed to stop $3: Unit $3 not loaded." >&2; exit 5; }
     [ ! -f "$state/stop-takes" ] || { read -r took < "$state/stop-takes"; /bin/sleep "$took"; }
-    start "$3" ;;
+    /bin/rm -f "$state/runs-$3" ;;
+  start)
+    [ "$3" = --no-block ] || { echo "only start --no-block is faked" >&2; exit 64; }
+    [ -f "$state/enabled-$4" ] || { echo "Failed to start $4: Unit $4 not found." >&2; exit 5; }
+    [ ! -f "$state/runs-$4" ] || exit 0
+    start "$4" ;;
   disable)
     [ "$3" = --now ] || { echo "only disable --now is faked" >&2; exit 64; }
     [ ! -f "$state/stop-takes" ] || { read -r took < "$state/stop-takes"; /bin/sleep "$took"; }
@@ -368,7 +374,7 @@ impl FakeServiceManagers {
             .expect("the linger check's refusal");
     }
 
-    /// Makes each `systemctl restart` and `disable --now` from now on take
+    /// Makes each `systemctl stop` and `disable --now` from now on take
     /// `took` before it returns, as the real one does while the unit it
     /// stops is still stopping.
     ///

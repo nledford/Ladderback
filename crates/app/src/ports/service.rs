@@ -80,3 +80,43 @@ pub enum ServiceProblem {
     /// systemd's mask. It is left as it is, and the manager asked nothing.
     NotOurs,
 }
+
+/// What the daemon tells the service manager that runs it (operations §12;
+/// §16, decision 201): that it is ready, once its scheduler has passed, and
+/// that it is still alive, which feeds the manager's watchdog. systemd's
+/// notification socket on Linux; launchd has no watchdog and is told
+/// nothing.
+///
+/// Contract (checked by `contract::service_notices`):
+/// - each notice told is heard by the manager, in the order it was told;
+/// - [`watchdog`](Self::watchdog) is how long the manager waits for the
+///   next [`Notice::Alive`] before it restarts the service, `None` when it
+///   keeps no watchdog for this process;
+/// - a manager that can't be reached is a [`NotHeard`] with the platform's
+///   words, and the notice is lost: a later one is tried afresh.
+pub trait ServiceNotices: Send + Sync {
+    /// Tells the manager `notice`. It never waits for the manager: a manager
+    /// that can't take it now hasn't heard it.
+    fn tell(&self, notice: Notice) -> Result<(), NotHeard>;
+
+    /// How long the manager waits for the next [`Notice::Alive`] before it
+    /// restarts the service; `None` when it keeps no watchdog for it.
+    fn watchdog(&self) -> Option<domain::SignedDuration>;
+}
+
+/// What the daemon tells its service manager.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notice {
+    /// The daemon is ready: its scheduler has passed. systemd's `READY=1`,
+    /// which ends the service's start and starts its watchdog.
+    Ready,
+    /// The daemon is alive: its scheduler passes. systemd's `WATCHDOG=1`,
+    /// which feeds its watchdog.
+    Alive,
+}
+
+/// The manager didn't hear a notice; `detail` is the platform's words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotHeard {
+    pub detail: String,
+}

@@ -293,11 +293,78 @@ fn stopped_then_started(agent: &mut Agent) {
         let (out, back) = (position(" bootout "), position(" bootstrap "));
         assert_matches!((out, back), (Some(out), Some(back)) if out < back, "{since:?}");
     } else {
-        // A restart stops a running unit before it starts it.
-        assert!(
-            position(" restart ladderback.service").is_some(),
-            "{since:?}"
+        // The stop is waited for (#542); the start isn't, since a start
+        // lasts until the agent says it is ready (decision 201).
+        let (stop, start) = (
+            position(" stop ladderback.service"),
+            position(" start --no-block ladderback.service"),
         );
+        assert_matches!((stop, start), (Some(stop), Some(start)) if stop < start, "{since:?}");
+    }
+}
+
+/// The value of the unit's `key=` setting.
+fn unit_setting(text: &str, key: &str) -> Option<String> {
+    text.lines()
+        .find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
+        .map(str::to_owned)
+}
+
+// systemd's start of a `Type=notify` unit lasts until the agent says it is
+// ready, at its scheduler's first pass, which can wait minutes for the
+// keyring service, the network or a secret; a start past its limit hung
+// (decision 201). launchd has no readiness.
+#[then(
+    expr = "the service manager waits {int} minutes for the agent to say it is ready, on Linux alone"
+)]
+fn manager_waits_for_ready(agent: &mut Agent, minutes: u64) {
+    let text = service_text(agent);
+    if cfg!(target_os = "linux") {
+        assert_eq!(
+            unit_setting(&text, "Type").as_deref(),
+            Some("notify"),
+            "{text}"
+        );
+        assert_eq!(
+            unit_setting(&text, "NotifyAccess").as_deref(),
+            Some("main"),
+            "{text}"
+        );
+        assert_eq!(
+            unit_setting(&text, "TimeoutStartSec"),
+            Some(format!("{minutes}min")),
+            "{text}"
+        );
+    } else {
+        assert!(!text.contains("Type=notify"), "{text}");
+    }
+}
+
+// systemd stops the agent, in order, and starts it again once it hasn't
+// fed the watchdog for that long; launchd has no watchdog (decision 201).
+#[then(
+    expr = "the service manager restarts the service, on Linux alone, once its watchdog goes {int} seconds unfed"
+)]
+fn manager_restarts_unfed(agent: &mut Agent, seconds: u64) {
+    let text = service_text(agent);
+    if cfg!(target_os = "linux") {
+        assert_eq!(
+            unit_setting(&text, "WatchdogSec"),
+            Some(seconds.to_string()),
+            "{text}"
+        );
+        assert_eq!(
+            unit_setting(&text, "WatchdogSignal").as_deref(),
+            Some("SIGTERM"),
+            "{text}"
+        );
+        assert_eq!(
+            unit_setting(&text, "Restart").as_deref(),
+            Some("always"),
+            "{text}"
+        );
+    } else {
+        assert!(!text.contains("Watchdog"), "{text}");
     }
 }
 
@@ -343,6 +410,16 @@ fn manager_waits_to_kill(agent: &mut Agent, seconds: u64) {
         text.contains(&wanted),
         "the service file lacks {wanted:?}:\n{text}"
     );
+    // A watchdog's stop is limited by `TimeoutAbortSec`, which a user's
+    // `DefaultTimeoutAbortSec=` would set shorter if the unit didn't
+    // (decision 201).
+    if cfg!(target_os = "linux") {
+        assert_eq!(
+            unit_setting(&text, "TimeoutAbortSec"),
+            Some(seconds.to_string()),
+            "{text}"
+        );
+    }
 }
 
 // Any exit the manager didn't ask for is followed by a start (#1035), and

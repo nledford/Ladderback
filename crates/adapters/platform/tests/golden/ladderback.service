@@ -4,14 +4,19 @@ Description=Ladderback, a backup manager for rustic
 Documentation=https://github.com/nledford/Ladderback
 
 [Service]
-Type=exec
+Type=notify
+NotifyAccess=main
 ExecStart=:"/home/demo/.local/bin/ladderback" serve --service-managed
 CacheDirectory=ladderback
 CacheDirectoryMode=0700
 Environment=LADDERBACK_CACHE_DIR=%C/ladderback
 KillMode=mixed
 UMask=0077
+TimeoutStartSec=15min
 TimeoutStopSec=75
+TimeoutAbortSec=75
+WatchdogSec=90
+WatchdogSignal=SIGTERM
 Restart=always
 RestartSec=10
 SuccessExitStatus=75
