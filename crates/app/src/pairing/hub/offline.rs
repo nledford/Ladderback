@@ -3,11 +3,14 @@
 //! rules, once, of each approved machine offline for
 //! [`OFFLINE_ALERT_AFTER`](domain::fleet::OFFLINE_ALERT_AFTER) on its
 //! monotonic clock, with `machine.offline`, and of each that came back
-//! after such an alert, with `machine.online`.
+//! after such an alert, with `machine.online`. It tells each view of the
+//! Recovery Kit recorded since, by the page or by `ladderback
+//! recovery-kit`, with `hub.recovery_kit_viewed` (decision 120, "The
+//! recovery key").
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use domain::fleet::AgentStatus;
+use domain::fleet::{AgentStatus, KitView};
 use domain::notifications::{Event, EventKind};
 use domain::{AgentId, SignedDuration, Timestamp};
 
@@ -26,25 +29,40 @@ pub const MACHINES_WATCHED_EVERY: SignedDuration = SignedDuration::from_secs(30)
 pub struct WatchMachines {
     pairing: Arc<HubPairing>,
     notify: Arc<Notify>,
+    /// The views of the kit this watch has sent but couldn't mark told:
+    /// they aren't sent again while the daemon runs, and are marked told
+    /// at a later watch.
+    sent_views: Mutex<Vec<KitView>>,
 }
 
 impl WatchMachines {
     pub fn new(pairing: Arc<HubPairing>, notify: Arc<Notify>) -> Self {
-        Self { pairing, notify }
+        Self {
+            pairing,
+            notify,
+            sent_views: Mutex::new(Vec::new()),
+        }
     }
 
-    /// Tells each alert now due, the returns first, and returns what
-    /// telling them left to report. An offline alert no rule sent, as
-    /// while none sends `machine.offline` or the configuration can't be
-    /// read, is due again at the next watch.
+    /// Tells each alert now due, the returns first, then each view of the
+    /// kit, and returns what telling them left to report. An offline alert
+    /// no rule sent, as while none sends `machine.offline` or the
+    /// configuration can't be read, is due again at the next watch.
+    /// Machines that can't be read leave the kit's views to tell.
     pub async fn watch(&self) -> Vec<Report> {
-        let due = match self.pairing.alerts_due().await {
-            Ok(due) => due,
+        let mut reports = match self.pairing.alerts_due().await {
+            Ok(due) => self.tell_alerts(due).await,
             Err(error) => {
                 log::warn!("the hub couldn't read its machines to watch them: {error:?}");
-                return Vec::new();
+                Vec::new()
             }
         };
+        reports.extend(self.tell_kit_views().await);
+        reports
+    }
+
+    /// Tells the machines' events `due`.
+    async fn tell_alerts(&self, due: Vec<(AgentId, Event)>) -> Vec<Report> {
         let (agents, events): (Vec<AgentId>, Vec<Event>) = due.into_iter().unzip();
         let (sent, reports) = self.notify.tell_machines(&events).await;
         for ((agent, event), sent) in agents.into_iter().zip(&events).zip(sent) {
@@ -53,6 +71,63 @@ impl WatchMachines {
             }
         }
         reports
+    }
+
+    /// Tells each view of the kit not yet told and not sent already,
+    /// oldest first, and marks them told, whether or not a rule sends
+    /// them: only a configuration that can't be read leaves them due at
+    /// the next watch. Views sent whose marking failed are kept here and
+    /// marked at the next watch, never sent again.
+    async fn tell_kit_views(&self) -> Vec<Report> {
+        let untold = match self.pairing.kit_views_due().await {
+            Ok(untold) => untold,
+            Err(error) => {
+                log::warn!("the hub couldn't read the recovery kit's views: {error:?}");
+                return Vec::new();
+            }
+        };
+        // Taken out while the views are told, and put back after: the
+        // daemon runs one watch at a time.
+        let mut sent = std::mem::take(&mut *self.sent());
+        let mut already = sent.clone();
+        let due: Vec<KitView> = untold
+            .into_iter()
+            .filter(|view| match already.iter().position(|kept| kept == view) {
+                Some(at) => {
+                    already.remove(at);
+                    false
+                }
+                None => true,
+            })
+            .collect();
+        let mut reports = Vec::new();
+        if !due.is_empty() {
+            let events: Vec<Event> = due.iter().cloned().map(Event::kit_viewed).collect();
+            let (_, told) = self.notify.tell_machines(&events).await;
+            let unread = told
+                .iter()
+                .any(|report| matches!(report, Report::ConfigUnavailable(_)));
+            reports = told;
+            if !unread {
+                sent.extend(due);
+            }
+        }
+        if !sent.is_empty() {
+            match self.pairing.kit_views_told(&sent).await {
+                Ok(()) => sent.clear(),
+                Err(error) => {
+                    log::warn!("the hub couldn't mark the recovery kit's views told: {error:?}");
+                }
+            }
+        }
+        *self.sent() = sent;
+        reports
+    }
+
+    fn sent(&self) -> std::sync::MutexGuard<'_, Vec<KitView>> {
+        self.sent_views
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 }
 

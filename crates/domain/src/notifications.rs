@@ -375,8 +375,17 @@ impl Event {
     /// The event of `view` of the hub's Recovery Kit, at the time of the
     /// view.
     pub fn kit_viewed(view: KitView) -> Self {
-        let _ = view;
-        todo!()
+        Self {
+            kind: EventKind::HubRecoveryKitViewed,
+            operation: None,
+            plan: None,
+            repository: None,
+            at: view.at,
+            codes: Vec::new(),
+            attempt: None,
+            machine: None,
+            kit_view: Some(view),
+        }
     }
 
     /// A machine's event: no operation, plan, repository or code.

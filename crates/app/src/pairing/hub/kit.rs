@@ -282,6 +282,23 @@ impl HubPairing {
             .await
             .map_err(HubPairingError::KitViews)
     }
+
+    /// Each view not yet told, oldest first: none on a hub that keeps no
+    /// views.
+    pub(super) async fn kit_views_due(&self) -> Result<Vec<KitView>, HubPairingError> {
+        let Some(kept) = &self.kit_views else {
+            return Ok(Vec::new());
+        };
+        kept.untold().await.map_err(HubPairingError::KitViews)
+    }
+
+    /// Each of `views` was told.
+    pub(super) async fn kit_views_told(&self, views: &[KitView]) -> Result<(), HubPairingError> {
+        self.kit_views()?
+            .told(views)
+            .await
+            .map_err(HubPairingError::KitViews)
+    }
 }
 
 #[cfg(test)]
