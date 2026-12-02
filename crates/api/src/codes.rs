@@ -742,6 +742,19 @@ pub enum ErrorCode {
     MachineCommandsUnsupported,
     /// The machine turned its hub's commands off (`allow-hub-commands`).
     MachineCommandsOff,
+    /// The Recovery Kit's page was refused: sign-in is off, the connection
+    /// didn't negotiate the hybrid key exchange, or 7 days have passed since
+    /// the recovery seed was made. Only `ladderback recovery-kit`, on the
+    /// hub's machine, shows it (§16, decision 120, "The recovery key").
+    KitCommandOnly,
+    /// The Recovery Kit was confirmed: the hub no longer holds the recovery
+    /// seed and can't show it (decision 121, "The Recovery Kit").
+    RecoveryKitConfirmed,
+    /// The file `hub-recovery-kit-views` in the hub's data folder, which
+    /// records each view of the Recovery Kit, holds no views, so the kit
+    /// isn't shown; the person moves it aside (decision 121, "The Recovery
+    /// Kit").
+    RecoveryKitViewsDamaged,
     /// The machine didn't answer the hub's command in time, or its
     /// connection ended first: whether it acted is unknown.
     MachineNoAnswer,
@@ -1821,6 +1834,9 @@ impl ErrorCode {
             | Self::MachineOffline
             | Self::MachineCommandsUnsupported
             | Self::MachineCommandsOff
+            | Self::KitCommandOnly
+            | Self::RecoveryKitConfirmed
+            | Self::RecoveryKitViewsDamaged
             | Self::MachineNoAnswer
             | Self::CommandExpired
             | Self::CommandReplayed

@@ -6,6 +6,8 @@
 
 **Amended 2026-11-22 (#1256):** `ladderback set-password` and `ladderback pair` do the same as they start, before they read the admin password or a pairing token at their prompt, and log the same warning when they can't, as `ladderback check-keyring` does before it reads a secret. The prompt that hides what is typed takes Ctrl-\ (`SIGQUIT`) as it takes Ctrl-C and `SIGTERM`: it puts the terminal's echo back, then ends the process by the signal's default action. That action writes a core dump where the limit allows one, so a command turns its dumps off before it prompts; otherwise the dump would hold what was typed.
 
+**Amended 2026-12-02 (#1467):** `ladderback recovery-kit` does the same as it starts, before it reads the hub's recovery seed, its root key, and logs the same warning when it can't. It holds the seed for as long as it takes to show the kit and record the view.
+
 ## Why
 
 - **A dump is a copy of the secrets on disk.** The daemon holds resolved repository passwords, notification credentials and its sign-in secrets, and a worker the secrets of its job. Many Linux systems keep a dump of any process that crashes (`systemd-coredump` is on by default on several distributions), so a crash in the daemon, in a worker or in a C library either links would write them where no rule of I4 reaches.

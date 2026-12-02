@@ -43,7 +43,7 @@ fn alerting(agent: &Agent) -> &Alerting {
 }
 
 /// What the hub's rules were sent, in order.
-fn sent(agent: &Agent) -> Vec<Notification> {
+pub(super) fn sent(agent: &Agent) -> Vec<Notification> {
     alerting(agent).notifier.delivered()
 }
 

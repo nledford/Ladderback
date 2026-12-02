@@ -46,6 +46,8 @@ mod leaving;
 mod offline_alerts;
 #[path = "pairing_from_the_page.rs"]
 mod page;
+#[path = "recovery_kit.rs"]
+mod recovery_kit;
 #[path = "removed_new_id.rs"]
 mod removed_new_id;
 #[path = "removing.rs"]
@@ -82,6 +84,8 @@ struct Hub {
     events: Arc<app::event_bus::BroadcastEventBus>,
     /// What a browser of the hub heard and the steps haven't read.
     heard: Arc<std::sync::Mutex<futures::stream::BoxStream<'static, api::UiEvent>>>,
+    /// The views of its Recovery Kit.
+    kit_views: Arc<app::fakes::InMemoryKitViews>,
 }
 
 impl Hub {
@@ -108,6 +112,8 @@ impl Hub {
         let clock = Arc::new(FakeClock::new(
             Timestamp::from_second(1_800_000_000).unwrap(),
         ));
+        // The recovery seed is kept at the hub's time, as its file's would be.
+        identity.keeps_at(clock.now());
         let pairing = HubPairing::new(
             registry.clone(),
             identity.clone(),
@@ -127,7 +133,10 @@ impl Hub {
         let heard = Arc::new(std::sync::Mutex::new(
             app::ports::EventBus::subscribe(&*events).await,
         ));
-        let pairing = pairing.with_events(events.clone());
+        let kit_views = Arc::new(app::fakes::InMemoryKitViews::default());
+        let pairing = pairing
+            .with_events(events.clone())
+            .with_kit_views(kit_views.clone());
         let pairing = Arc::new(match access {
             Some(access) => pairing.with_access(access),
             None => pairing,
@@ -142,6 +151,7 @@ impl Hub {
             inbox,
             events,
             heard,
+            kit_views,
         }
     }
 
@@ -181,7 +191,8 @@ impl Hub {
                 "0.5.0-hub".to_owned(),
             )
             .with_inbox(self.inbox.clone())
-            .with_events(self.events.clone()),
+            .with_events(self.events.clone())
+            .with_kit_views(self.kit_views.clone()),
         );
         let keys = pairing.keys().await.expect("the hub's keys");
         Self {
@@ -193,6 +204,7 @@ impl Hub {
             inbox: self.inbox.clone(),
             events: self.events.clone(),
             heard: self.heard.clone(),
+            kit_views: self.kit_views.clone(),
         }
     }
 }
@@ -334,6 +346,9 @@ pub struct PairingWorld {
     /// sessions takes, when the sync runs them
     /// (`fleet/hub_unreachable_alerts.feature`).
     listing_takes: Option<domain::SignedDuration>,
+    /// What the hub answered the last Recovery Kit asked for on its page
+    /// (`fleet/recovery_kit.feature`).
+    kit: Option<Result<app::pairing::RecoveryKit, app::pairing::KitAskRefused>>,
     /// The machines the hub's browsers heard start waiting, by machine ID,
     /// each with the token ID it paired with, as the steps read them
     /// (`fleet/pairing_dialog.feature`).

@@ -56,6 +56,7 @@ fn backup_event(kind: EventKind, plan_id: Option<&str>) -> Event {
         codes: Vec::new(),
         attempt: None,
         machine: None,
+        kit_view: None,
     }
 }
 
@@ -108,6 +109,7 @@ fn each_event_is_named_as_section_11_names_it_and_read_back_by_that_name() {
             "machine.online",
             "hub.unreachable",
             "hub.reachable",
+            "hub.recovery_kit_viewed",
         ]
     );
     for kind in EventKind::ALL {
@@ -408,6 +410,7 @@ fn a_planned_retry_tells_the_failed_backups_plan_and_code_its_attempt_and_when_i
             codes: vec!["operation-failed"],
             attempt: Some(attempt),
             machine: None,
+            kit_view: None,
         }
     );
 }
@@ -919,6 +922,7 @@ fn paused_maintenance_tells_its_repository_and_since_when_and_no_operation_plan_
             codes: Vec::new(),
             attempt: None,
             machine: None,
+            kit_view: None,
         }
     );
     assert_eq!(
@@ -950,6 +954,7 @@ fn a_missed_run_tells_its_plan_and_when_it_was_to_run_and_pings_fail() {
             codes: Vec::new(),
             attempt: None,
             machine: None,
+            kit_view: None,
         }
     );
     assert_eq!(
@@ -979,6 +984,7 @@ fn a_machine_offline_tells_the_machine_and_since_when_and_no_operation_plan_repo
             codes: Vec::new(),
             attempt: None,
             machine: Some(machine),
+            kit_view: None,
         }
     );
     assert_eq!(
@@ -1032,6 +1038,7 @@ fn a_hub_unreachable_tells_the_machine_and_since_when_and_pings_fail() {
             codes: Vec::new(),
             attempt: None,
             machine: Some(machine),
+            kit_view: None,
         }
     );
     assert_eq!(
@@ -1076,4 +1083,35 @@ fn a_template_of_another_event_names_no_machine() {
         template.render(&backup_event(EventKind::BackupFailed, Some("home"))),
         "[]"
     );
+}
+
+#[test]
+fn a_view_of_the_recovery_kit_tells_how_who_and_from_where_and_nothing_else() {
+    use crate::fleet::{KitView, KitViewer, KitWay};
+    let view = KitView {
+        way: KitWay::Download,
+        at: at(),
+        viewer: KitViewer::Admin,
+        peer: Some("192.0.2.7".parse().unwrap()),
+    };
+    let event = Event::kit_viewed(view.clone());
+    assert_eq!(
+        event,
+        Event {
+            kind: EventKind::HubRecoveryKitViewed,
+            operation: None,
+            plan: None,
+            repository: None,
+            at: at(),
+            codes: Vec::new(),
+            attempt: None,
+            machine: None,
+            kit_view: Some(view),
+        }
+    );
+    assert_eq!(
+        EventKind::parse("hub.recovery_kit_viewed"),
+        Ok(EventKind::HubRecoveryKitViewed)
+    );
+    assert_eq!(event.kind.ping(), Ping::Fail);
 }

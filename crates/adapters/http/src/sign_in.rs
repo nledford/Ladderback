@@ -593,7 +593,7 @@ pub(crate) fn wait_refused(seconds: u64) -> Response {
 /// `https://` and its own `Host`. A browser sets both, and the request checks
 /// have already refused an `Origin` of another host; a client that writes
 /// them itself only marks its own cookie.
-fn over_https(headers: &HeaderMap) -> bool {
+pub(crate) fn over_https(headers: &HeaderMap) -> bool {
     let (Some(origin), Some(host)) = (headers.get(ORIGIN), headers.get(HOST)) else {
         return false;
     };

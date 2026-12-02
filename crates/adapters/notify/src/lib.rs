@@ -260,6 +260,14 @@ fn webhook_body(event: &Event, message: &str) -> serde_json::Value {
     if let (Some(machine), Some(fields)) = (&event.machine, body.as_object_mut()) {
         fields.insert("machine".to_owned(), machine.as_str().into());
     }
+    if let (Some(view), Some(fields)) = (&event.kit_view, body.as_object_mut()) {
+        fields.insert("way".to_owned(), view.way.name().into());
+        fields.insert("user".to_owned(), view.viewer.name().into());
+        fields.insert(
+            "peer".to_owned(),
+            view.peer.map(|peer| peer.to_string()).into(),
+        );
+    }
     body
 }
 
@@ -401,6 +409,23 @@ fn default_message(localizer: &Localizer, event: &Event) -> String {
                 ("at", instant(event)),
             ],
         ),
+        EventKind::HubRecoveryKitViewed => {
+            let view = event.kit_view.as_ref();
+            let way = view.map_or("command", |view| view.way.name());
+            let user = view.map_or_else(String::new, |view| view.viewer.name().to_owned());
+            let peer = view
+                .and_then(|view| view.peer)
+                .map_or_else(|| "none".to_owned(), |peer| peer.to_string());
+            (
+                msg::NOTIFY_HUB_RECOVERY_KIT_VIEWED,
+                vec![
+                    ("way", MsgArg::Text(way.to_owned())),
+                    ("user", MsgArg::Text(user)),
+                    ("peer", MsgArg::Text(peer)),
+                    ("at", instant(event)),
+                ],
+            )
+        }
     };
     localizer.message(id, &args).text().to_owned()
 }
@@ -425,6 +450,7 @@ fn title(localizer: &Localizer, kind: EventKind) -> String {
         EventKind::MachineOnline => msg::NOTIFY_TITLE_MACHINE_ONLINE,
         EventKind::HubUnreachable => msg::NOTIFY_TITLE_HUB_UNREACHABLE,
         EventKind::HubReachable => msg::NOTIFY_TITLE_HUB_REACHABLE,
+        EventKind::HubRecoveryKitViewed => msg::NOTIFY_TITLE_HUB_RECOVERY_KIT_VIEWED,
     };
     localizer.message(id, &[]).text().to_owned()
 }

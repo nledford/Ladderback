@@ -158,6 +158,7 @@ fn deliver_in_copy(expect: &str) {
                     codes: vec!["operation-failed"],
                     attempt: None,
                     machine: None,
+                    kit_view: None,
                 },
                 message: Message::Default,
                 locale: None,

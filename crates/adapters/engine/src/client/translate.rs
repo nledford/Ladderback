@@ -484,6 +484,9 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 | ErrorCode::MachineOfflineNextRun
                 | ErrorCode::MachineCommandsUnsupported
                 | ErrorCode::MachineCommandsOff
+                | ErrorCode::KitCommandOnly
+                | ErrorCode::RecoveryKitConfirmed
+                | ErrorCode::RecoveryKitViewsDamaged
                 | ErrorCode::MachineNoAnswer
                 | ErrorCode::CommandExpired
                 | ErrorCode::CommandReplayed

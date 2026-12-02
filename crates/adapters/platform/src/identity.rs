@@ -123,6 +123,24 @@ impl Identity for FileIdentity {
         .await
     }
 
+    /// The seed file's modification time: it is written once, under a
+    /// private name, and linked into place, never rewritten.
+    async fn recovery_seed_made(&self) -> Result<Option<domain::Timestamp>, IdentityError> {
+        let file = KeyFile::RecoverySeed;
+        let path = self.folder.join(file.file_name());
+        blocking(file, move || {
+            let modified = match fs::metadata(&path).and_then(|metadata| metadata.modified()) {
+                Ok(modified) => modified,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+                Err(error) => return Err(unavailable(file, &error)),
+            };
+            domain::Timestamp::try_from(modified)
+                .map(Some)
+                .map_err(|_| IdentityError::Damaged { file })
+        })
+        .await
+    }
+
     /// Writes the new seed beside the old file and renames it over, so the
     /// file holds one key or the other, never part of each.
     async fn renew_agent_key(&self, seed: SigningSeed) -> Result<(), IdentityError> {

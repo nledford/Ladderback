@@ -21,6 +21,7 @@ mod own_address;
 mod pin;
 mod plans;
 mod presence;
+mod recovery_kit;
 mod registry;
 mod reported;
 mod route;
@@ -81,6 +82,10 @@ pub use plans::{
 pub use presence::{
     DueAlerts, HEARTBEAT_EVERY, OFFLINE_ALERT_AFTER, OfflineAlerts, SILENCE_LIMIT,
     heartbeat_ack_kind, heartbeat_kind,
+};
+pub use recovery_kit::{
+    KIT_IN_BROWSER_FOR, KitView, KitViewer, KitWay, MAX_OS_USER_BYTES, MAX_UNTOLD_KIT_VIEWS,
+    OsUserName, SEED_CHARACTERS, SEED_GROUPS, SeedText, kit_shown_in_browser,
 };
 pub use registry::{
     AgentRecord, AgentStatus, ApprovalRefused, HostnameKey, HostnameSkeleton, HubModeOffRefused,

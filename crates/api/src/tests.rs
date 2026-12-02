@@ -1238,3 +1238,31 @@ fn a_reason_for_attention_from_a_later_daemon_still_reads() {
     );
     assert_eq!(coverage.last_good_backup.unwrap().plan, "home");
 }
+
+#[test]
+fn the_recovery_kit_and_its_step_up_never_show_their_secrets_in_debug() {
+    let canary = "CANARY-SEED-7Q2X";
+    let step_up = format!(
+        "{:?}",
+        hub::OpenRecoveryKitDto {
+            confirmation: canary.to_owned(),
+        }
+    );
+    assert!(step_up.contains("OpenRecoveryKitDto"), "{step_up}");
+    assert!(!step_up.contains(canary), "{step_up}");
+    let kit = format!(
+        "{:?}",
+        hub::RecoveryKitDto {
+            seed: vec![canary.to_owned(); 13],
+            recovery_key: "7K3Q-M9XD-2RTV-8HFA-QW5N".to_owned(),
+            hub_key: "8HFA-QW5N-7K3Q-M9XD-2RTV".to_owned(),
+            made_at: "2027-01-15T08:00:00Z".to_owned(),
+            recovery_number: 0,
+        }
+    );
+    assert!(
+        kit.contains("7K3Q-M9XD-2RTV-8HFA-QW5N") && kit.contains("recovery_number"),
+        "{kit}"
+    );
+    assert!(!kit.contains(canary), "{kit}");
+}

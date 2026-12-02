@@ -21,9 +21,10 @@ use std::sync::Arc;
 use api::ErrorCode;
 use app::hub_commands::CommandAnswer;
 use app::pairing::{
-    ApprovalAsk, CommandAsk, CommandAskRefused, HubPairing, HubPairingError, Machine, MadeToken,
-    RecoveryAsk, RemovalAsk, TokenAsk, TokenAskRefused, progress_dto, time_of,
+    ApprovalAsk, CommandAsk, CommandAskRefused, HubPairing, HubPairingError, KitAsk, KitAskRefused,
+    Machine, MadeToken, RecoveryAsk, RemovalAsk, TokenAsk, TokenAskRefused, progress_dto, time_of,
 };
+use app::ports::KitViewsError;
 use axum::Router;
 use axum::extract::{ConnectInfo, Path, Request, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -84,6 +85,10 @@ pub(crate) fn routes(routes: Router<AppState>) -> Router<AppState> {
         .route(
             api::HUB_RECOVERY_CONFIRMATION_PATH,
             axum::routing::post(end_recovery),
+        )
+        .route(
+            api::HUB_RECOVERY_KIT_PATH,
+            axum::routing::post(recovery_kit),
         )
 }
 
@@ -484,6 +489,76 @@ async fn recovery(State(state): State<AppState>) -> Response {
         Ok(recovering) => axum::Json(api::HubRecoveryDto { recovering }).into_response(),
         Err(error) => hub_refusal(&error),
     }
+}
+
+/// The Recovery Kit for an [`api::OpenRecoveryKitDto`], answered with a
+/// [`api::RecoveryKitDto`] (decisions 120 and 121, "The Recovery Kit"). A
+/// connection over the built-in TLS carries it only when it negotiated the
+/// hybrid key exchange. Without it, a request from beyond loopback, as
+/// through a proxy on this machine, carries it only from a page served
+/// over HTTPS, so the seed never crosses plain HTTP; on loopback it stays
+/// on this machine.
+async fn recovery_kit(State(state): State<AppState>, request: Request) -> Response {
+    let Some(pairing) = pairing_of(&state) else {
+        return not_a_hub();
+    };
+    let peer = match peer_of(&request) {
+        Ok(peer) => peer,
+        Err(refused) => return *refused,
+    };
+    let beyond = beyond_loopback(request.headers(), peer);
+    let protected = match request.extensions().get::<crate::BuiltInTls>() {
+        Some(tls) => tls.exporter.is_some(),
+        None => !beyond || crate::sign_in::over_https(request.headers()),
+    };
+    // Bounded by the API's body limit, as a token's ask is.
+    let Ok(body) = axum::body::to_bytes(request.into_body(), usize::MAX).await else {
+        return crate::refused(StatusCode::BAD_REQUEST, ErrorCode::InvalidBody);
+    };
+    let Ok(api::OpenRecoveryKitDto { confirmation }) = serde_json::from_slice(&body) else {
+        return crate::refused(StatusCode::BAD_REQUEST, ErrorCode::InvalidBody);
+    };
+    let ask = KitAsk {
+        peer,
+        beyond_loopback: beyond,
+        hybrid: protected,
+        confirmation: StepUpConfirmation::parse(confirmation).ok(),
+        download: false,
+    };
+    match pairing.recovery_kit_asked(ask).await {
+        // These copies of the seed, and the body serde writes, aren't wiped
+        // when dropped: only `SeedText` is (I4).
+        Ok(kit) => axum::Json(api::RecoveryKitDto {
+            seed: kit.seed.groups().map(str::to_owned).collect(),
+            recovery_key: kit.recovery_key.to_string(),
+            hub_key: kit.hub_key.to_string(),
+            made_at: kit.made_at.to_string(),
+            recovery_number: kit.recovery_number,
+        })
+        .into_response(),
+        Err(KitAskRefused::CommandOnly) => {
+            crate::refused(StatusCode::FORBIDDEN, ErrorCode::KitCommandOnly)
+        }
+        Err(KitAskRefused::NoSeed) => {
+            crate::refused(StatusCode::GONE, ErrorCode::RecoveryKitConfirmed)
+        }
+        Err(KitAskRefused::Asked(TokenAskRefused::Hub(error))) => kit_refusal(&error),
+        Err(KitAskRefused::Asked(refused)) => ask_refusal(refused),
+    }
+}
+
+/// What kept the hub from showing the kit. A damaged file of views is the
+/// person's to move aside, so the page says so; the rest is told in the
+/// daemon's log.
+fn kit_refusal(error: &HubPairingError) -> Response {
+    if let HubPairingError::KitViews(KitViewsError::Damaged) = error {
+        log::error!(
+            "the hub didn't show the Recovery Kit: the file hub-recovery-kit-views in its data folder holds no views; move it aside"
+        );
+        return crate::unavailable(ErrorCode::RecoveryKitViewsDamaged, Vec::new(), None);
+    }
+    log::error!("the hub couldn't show the Recovery Kit: {error:?}");
+    crate::unavailable(ErrorCode::HubUnavailable, Vec::new(), None)
 }
 
 /// Recovery mode ended, once the step-up the [`api::EndRecoveryDto`] holds

@@ -253,6 +253,10 @@ impl crate::ports::Identity for CountingPinWrites {
         self.inner.forget_recovery_seed().await
     }
 
+    async fn recovery_seed_made(&self) -> Result<Option<Timestamp>, crate::ports::IdentityError> {
+        self.inner.recovery_seed_made().await
+    }
+
     async fn renew_agent_key(&self, seed: SigningSeed) -> Result<(), crate::ports::IdentityError> {
         self.inner.renew_agent_key(seed).await
     }

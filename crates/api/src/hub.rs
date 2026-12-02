@@ -551,6 +551,52 @@ impl std::fmt::Debug for EndRecoveryDto {
     }
 }
 
+/// Where the Recovery Kit's page asks for the kit: `POST` with an
+/// [`OpenRecoveryKitDto`], answered with a [`RecoveryKitDto`], or refused
+/// `403` with `kit-command-only` or `step-up-failed`, or `410` with
+/// `recovery-kit-confirmed` (§16, decisions 120 and 121, "The Recovery
+/// Kit"). The address holds no seed, and the answer isn't cached.
+pub const HUB_RECOVERY_KIT_PATH: &str = "/api/v1/hub/recovery-kit";
+
+/// The step-up that opens the Recovery Kit: the admin password, entered
+/// again. Its `Debug` hides it (I4).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct OpenRecoveryKitDto {
+    pub confirmation: String,
+}
+
+impl std::fmt::Debug for OpenRecoveryKitDto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenRecoveryKitDto").finish_non_exhaustive()
+    }
+}
+
+/// The Recovery Kit: the recovery seed in its 13 groups of four, the
+/// recovery key's and the hub key's fingerprints, when the seed was made
+/// (RFC 3339) and the number of the recovery that made it. Its `Debug`
+/// hides the seed (I4).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct RecoveryKitDto {
+    pub seed: Vec<String>,
+    pub recovery_key: String,
+    pub hub_key: String,
+    pub made_at: String,
+    pub recovery_number: u32,
+}
+
+impl std::fmt::Debug for RecoveryKitDto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RecoveryKitDto")
+            .field("recovery_key", &self.recovery_key)
+            .field("hub_key", &self.hub_key)
+            .field("made_at", &self.made_at)
+            .field("recovery_number", &self.recovery_number)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A machine's plans as it last reported them (§7.2): at most
 /// `domain::fleet::MAX_PLANS_REPORTED`, in its configuration's order, and
 /// how many more it has; and its repositories whose scheduled runs of one

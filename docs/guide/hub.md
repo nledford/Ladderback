@@ -44,6 +44,10 @@ The files `hub-key` and `hub-tls-key` in the hub's data folder are what every pa
 
 A hub whose `hub-key` is gone while machines are paired with it makes no new one, and a hub whose `hub-tls-key` is gone serves only its own computer. Either way its log says the file is missing and to restore it from your copy; its own backups go on meanwhile.
 
+### The Recovery Kit
+
+The recovery seed takes the hub back if its key is lost or leaked, so keep it somewhere other than the hub, on paper or an encrypted drive. On the hub's computer, `ladderback recovery-kit` shows it as a Recovery Kit: the seed in 13 groups of four characters, the recovery key's fingerprint, the hub key's fingerprint when the kit was made, when it was made and its recovery number. It shows the kit only on a terminal, and warns that the terminal's scrollback, a `tmux` or `screen` log and a session recording keep it. With `--out <file>`, it writes the kit to a new file only you can read instead, and never replaces a file; move that file off the computer, then delete it. Each time the kit is shown, the hub sends `hub.recovery_kit_viewed` to your notification rules, naming the user who ran the command, never the seed.
+
 ## Pairing a machine
 
 Pairing takes two steps: a pairing token from the hub, given to the machine, at its terminal with `ladderback pair` or in its own web UI; then your approval on the hub, once you have compared the machine's key. Each token pairs one machine, once.

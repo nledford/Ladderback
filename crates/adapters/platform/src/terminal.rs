@@ -19,6 +19,12 @@ pub fn stderr_is_terminal() -> bool {
     io::stderr().is_terminal()
 }
 
+/// Whether standard output is a terminal a person reads, rather than a
+/// pipe or a file.
+pub fn stdout_is_terminal() -> bool {
+    io::stdout().is_terminal()
+}
+
 /// Reads one line of standard input, of at most `max` bytes, without its
 /// line ending. At a terminal, what is typed is not shown. A longer line is
 /// an `InvalidData` error and is never kept whole, and so is a line that is

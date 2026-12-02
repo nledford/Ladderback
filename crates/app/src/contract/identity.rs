@@ -130,6 +130,11 @@ async fn a_seed_once_kept_is_never_replaced(identity: &dyn Identity) {
 async fn each_seed_file_is_its_own(identity: &dyn Identity) {
     let hub = identity.keep_seed(SeedFile::HubKey, seed(3)).await;
     assert_eq!(hub.map(|seed| *seed.expose()), Ok([3; 32]));
+    assert_eq!(
+        identity.recovery_seed_made().await,
+        Ok(None),
+        "keeping another key makes no recovery seed"
+    );
     let recovery = identity.keep_seed(SeedFile::RecoverySeed, seed(4)).await;
     assert_eq!(recovery.map(|seed| *seed.expose()), Ok([4; 32]));
     for (file, byte) in [
@@ -145,9 +150,16 @@ async fn each_seed_file_is_its_own(identity: &dyn Identity) {
     }
 }
 
+/// A kept recovery seed tells when it was kept, and a forgotten one
+/// doesn't, as the Recovery Kit's 7 days in a browser count from it.
 async fn a_forgotten_recovery_seed_is_gone(identity: &dyn Identity) {
+    assert!(
+        matches!(identity.recovery_seed_made().await, Ok(Some(_))),
+        "a kept recovery seed tells when it was made"
+    );
     assert_eq!(identity.forget_recovery_seed().await, Ok(()));
     assert_eq!(exposed(&identity.seed(SeedFile::RecoverySeed).await), None);
+    assert_eq!(identity.recovery_seed_made().await, Ok(None));
     assert_eq!(
         identity.forget_recovery_seed().await,
         Ok(()),
@@ -165,6 +177,10 @@ async fn a_forgotten_recovery_seed_is_gone(identity: &dyn Identity) {
         new.map(|seed| *seed.expose()),
         Ok([5; 32]),
         "a recovery's new seed is kept in its place"
+    );
+    assert!(
+        matches!(identity.recovery_seed_made().await, Ok(Some(_))),
+        "a new recovery seed tells when it was made"
     );
 }
 
