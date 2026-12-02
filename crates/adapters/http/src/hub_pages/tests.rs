@@ -9,7 +9,7 @@ use app::fakes::{
 };
 use app::ownership::RepositoryOwners;
 use app::pairing::{CommandQueue, HubPairing};
-use app::ports::{AgentRegistry as _, OutboxEntry, ReportInbox as _, Signing as _};
+use app::ports::{AgentRegistry as _, KitViews as _, OutboxEntry, ReportInbox as _, Signing as _};
 use axum::body::Body;
 use axum::http::header::{HOST, SET_COOKIE};
 use axum::http::{Method, StatusCode};
@@ -73,6 +73,10 @@ struct Daemon {
     owners: Arc<InMemoryOwnershipRegistry>,
     /// The hub's clock.
     clock: Arc<FakeClock>,
+    /// The hub's key files.
+    identity: Arc<InMemoryIdentity>,
+    /// Where the hub records each view of its Recovery Kit.
+    kit_views: Arc<app::fakes::InMemoryKitViews>,
 }
 
 impl Daemon {
@@ -88,16 +92,22 @@ impl Daemon {
         });
         let registry = Arc::new(InMemoryAgentRegistry::new());
         let hub_clock = clock();
+        let identity = Arc::new(InMemoryIdentity::default());
+        // The recovery seed is kept at the hub's time, as its file's would be.
+        identity.keeps_at(app::ports::Clock::now(&*hub_clock));
         let pairing = HubPairing::new(
             Arc::clone(&registry) as _,
-            Arc::new(InMemoryIdentity::default()),
+            Arc::clone(&identity) as _,
             Arc::new(FakeSigning),
             Arc::new(SeededRandom::new(5)),
             hub_clock.clone(),
             "0.5.0-hub".to_owned(),
         );
         let inbox = Arc::new(InMemoryReportInbox::default());
-        let pairing = pairing.with_inbox(Arc::clone(&inbox) as _);
+        let kit_views = Arc::new(app::fakes::InMemoryKitViews::default());
+        let pairing = pairing
+            .with_inbox(Arc::clone(&inbox) as _)
+            .with_kit_views(Arc::clone(&kit_views) as _);
         let owners = Arc::new(InMemoryOwnershipRegistry::new());
         let pairing = pairing.with_owners(Arc::new(RepositoryOwners::new(
             Arc::clone(&registry) as _,
@@ -117,6 +127,8 @@ impl Daemon {
             inbox,
             owners,
             clock: hub_clock,
+            identity,
+            kit_views,
         }
     }
 
@@ -137,6 +149,8 @@ impl Daemon {
             inbox: Arc::new(InMemoryReportInbox::default()),
             owners: Arc::new(InMemoryOwnershipRegistry::new()),
             clock: clock(),
+            identity: Arc::default(),
+            kit_views: Arc::default(),
         }
     }
 
@@ -2059,4 +2073,229 @@ async fn the_password_that_made_a_token_approves_its_machine_in_that_session_alo
     assert_eq!(approved.status(), StatusCode::OK);
     let kept = daemon.registry.agent(waiting.agent_id).await.unwrap();
     assert!(kept.is_some_and(|kept| !kept.is_pending()));
+}
+
+fn open_kit(peer: IpAddr, headers: &[(&str, String)], confirmation: &str) -> Request {
+    let body = serde_json::json!({ "confirmation": confirmation }).to_string();
+    build(
+        Method::POST,
+        api::HUB_RECOVERY_KIT_PATH,
+        peer,
+        headers,
+        &body,
+    )
+}
+
+/// A signed-in session opens the Recovery Kit with the admin password,
+/// from anywhere, and the answer holds the seed in 13 groups of four and
+/// isn't cached; a wrong password, and an API token with every
+/// permission, open nothing (decisions 120 and 121).
+#[tokio::test]
+async fn a_session_opens_the_recovery_kit_with_the_password_alone() {
+    let daemon = Daemon::hub(true);
+    let keys = daemon.pairing.as_ref().unwrap().keys().await.unwrap();
+    let session = daemon.signed_in().await;
+    let elsewhere = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 11));
+    let mut from_https = session.to_vec();
+    from_https.push(https_origin());
+    let wrong = daemon
+        .send(open_kit(elsewhere, &from_https, "not-it"))
+        .await;
+    assert_eq!(
+        refusal(wrong).await,
+        (StatusCode::FORBIDDEN, "step-up-failed".to_owned())
+    );
+    let opened = daemon.send(open_kit(REMOTE, &from_https, PASSWORD)).await;
+    assert_eq!(opened.status(), StatusCode::OK);
+    assert_eq!(
+        opened.headers().get("cache-control").unwrap(),
+        "no-store",
+        "no cache keeps the seed"
+    );
+    let kit: api::RecoveryKitDto = serde_json::from_value(json(opened).await).unwrap();
+    assert_eq!(kit.seed.len(), 13);
+    assert!(kit.seed.iter().all(|group| group.len() == 4), "{kit:?}");
+    assert_eq!(
+        kit.recovery_key,
+        Fingerprint::of_key(keys.recovery_key()).to_string()
+    );
+    assert_eq!(kit.hub_key, Fingerprint::of_key(keys.key()).to_string());
+    assert_eq!(kit.made_at, "2027-01-15T08:00:00Z");
+    assert_eq!(kit.recovery_number, 0);
+    let created = daemon
+        .access
+        .as_ref()
+        .unwrap()
+        .create_api_token(
+            ApiTokenLabel::new("assistant".to_owned()).unwrap(),
+            TokenPermissions::new(Permission::ALL.iter().fold(Permissions::NONE, |held, row| {
+                held.with(*row, Some(row.level())).unwrap()
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bearer = [("authorization", format!("Bearer {}", created.text.expose()))];
+    assert_eq!(
+        refusal(daemon.send(open_kit(LOOPBACK, &bearer, PASSWORD)).await).await,
+        (StatusCode::FORBIDDEN, "api-token-permission".to_owned())
+    );
+}
+
+/// With sign-in off the kit is refused on loopback too, and over the
+/// built-in TLS a session that didn't negotiate the hybrid key exchange
+/// is refused while one that did opens it: only the command shows it then.
+#[tokio::test]
+async fn the_kit_is_the_commands_alone_with_sign_in_off_or_without_the_hybrid() {
+    let off = Daemon::hub(false);
+    let fingerprint = Fingerprint::of_key(&off.pairing.as_ref().unwrap().hub_key().await.unwrap());
+    let refused = off
+        .send(open_kit(LOOPBACK, &[], &fingerprint.to_string()))
+        .await;
+    assert_eq!(
+        refusal(refused).await,
+        (StatusCode::FORBIDDEN, "kit-command-only".to_owned())
+    );
+    let on = Daemon::hub(true);
+    on.pairing.as_ref().unwrap().keys().await.unwrap();
+    let session = on.signed_in().await;
+    let mut classical = open_kit(LOOPBACK, &session, PASSWORD);
+    classical
+        .extensions_mut()
+        .insert(crate::BuiltInTls { exporter: None });
+    assert_eq!(
+        refusal(on.send(classical).await).await,
+        (StatusCode::FORBIDDEN, "kit-command-only".to_owned())
+    );
+    let hybrid = on
+        .send(over_tls(open_kit(LOOPBACK, &session, PASSWORD)))
+        .await;
+    assert_eq!(hybrid.status(), StatusCode::OK);
+}
+
+/// Once the kit is confirmed the hub has no seed, and says so.
+#[tokio::test]
+async fn a_confirmed_kit_is_gone() {
+    let daemon = Daemon::hub(true);
+    let pairing = daemon.pairing.as_ref().unwrap();
+    pairing.keys().await.unwrap();
+    let session = daemon.signed_in().await;
+    let first = daemon.send(open_kit(LOOPBACK, &session, PASSWORD)).await;
+    assert_eq!(first.status(), StatusCode::OK);
+    app::ports::Identity::forget_recovery_seed(&*daemon.identity)
+        .await
+        .unwrap();
+    assert_eq!(
+        refusal(daemon.send(open_kit(LOOPBACK, &session, PASSWORD)).await).await,
+        (StatusCode::GONE, "recovery-kit-confirmed".to_owned())
+    );
+}
+
+/// The `Origin` of a page served over HTTPS by the host the tests' requests
+/// name.
+fn https_origin() -> (&'static str, String) {
+    ("origin", "https://127.0.0.1:8080".to_owned())
+}
+
+/// Without the built-in TLS, a request from beyond loopback that didn't
+/// come from a page served over HTTPS, as through a proxy on this machine
+/// serving plain HTTP, never carries the seed.
+#[tokio::test]
+async fn the_kit_never_crosses_plain_http_from_beyond_loopback() {
+    let daemon = Daemon::hub(true);
+    daemon.pairing.as_ref().unwrap().keys().await.unwrap();
+    let session = daemon.signed_in().await;
+    assert_eq!(
+        refusal(daemon.send(open_kit(REMOTE, &session, PASSWORD)).await).await,
+        (StatusCode::FORBIDDEN, "kit-command-only".to_owned())
+    );
+    let mut plain = session.to_vec();
+    plain.push(("origin", "http://127.0.0.1:8080".to_owned()));
+    assert_eq!(
+        refusal(daemon.send(open_kit(REMOTE, &plain, PASSWORD)).await).await,
+        (StatusCode::FORBIDDEN, "kit-command-only".to_owned())
+    );
+    let mut proxied = open_kit(LOOPBACK, &session, PASSWORD);
+    proxied
+        .headers_mut()
+        .insert(HOST, "ladder.example".parse().unwrap());
+    assert_eq!(
+        refusal(daemon.send(proxied).await).await,
+        (StatusCode::FORBIDDEN, "kit-command-only".to_owned())
+    );
+    assert_eq!(
+        daemon
+            .send(open_kit(LOOPBACK, &session, PASSWORD))
+            .await
+            .status(),
+        StatusCode::OK,
+        "on loopback the seed stays on this machine"
+    );
+    assert_eq!(
+        daemon.kit_views.untold().await.map(|views| views.len()),
+        Ok(1)
+    );
+}
+
+/// A refused kit is refused before the password is read: a wrong one
+/// counts nothing against the address's sign-in waits.
+#[tokio::test]
+async fn a_wrong_password_on_a_refused_kit_counts_in_no_wait() {
+    let daemon = Daemon::hub(true);
+    daemon.pairing.as_ref().unwrap().keys().await.unwrap();
+    let session = daemon.signed_in().await;
+    let peer = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 21));
+    let mut classical = open_kit(peer, &session, "not-it");
+    classical
+        .extensions_mut()
+        .insert(crate::BuiltInTls { exporter: None });
+    assert_eq!(
+        refusal(daemon.send(classical).await).await,
+        (StatusCode::FORBIDDEN, "kit-command-only".to_owned())
+    );
+    app::ports::Identity::forget_recovery_seed(&*daemon.identity)
+        .await
+        .unwrap();
+    assert_eq!(
+        refusal(
+            daemon
+                .send(over_tls(open_kit(peer, &session, "not-it")))
+                .await
+        )
+        .await,
+        (StatusCode::GONE, "recovery-kit-confirmed".to_owned())
+    );
+    let made = daemon.send(make(peer, &session, &ask(PASSWORD))).await;
+    assert_eq!(made.status(), StatusCode::CREATED, "no wait for {peer}");
+}
+
+/// A file of views that can't be read shows no kit, and the page says to
+/// move it aside.
+#[tokio::test]
+async fn a_damaged_file_of_views_shows_no_kit_and_says_so() {
+    let daemon = Daemon::hub(true);
+    daemon.pairing.as_ref().unwrap().keys().await.unwrap();
+    let session = daemon.signed_in().await;
+    daemon
+        .kit_views
+        .refuse_writes(Some(app::ports::KitViewsError::Damaged));
+    assert_eq!(
+        refusal(daemon.send(open_kit(LOOPBACK, &session, PASSWORD)).await).await,
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "recovery-kit-views-damaged".to_owned()
+        )
+    );
+    daemon
+        .kit_views
+        .refuse_writes(Some(app::ports::KitViewsError::Unavailable {
+            detail: "demo".to_owned(),
+        }));
+    assert_eq!(
+        refusal(daemon.send(open_kit(LOOPBACK, &session, PASSWORD)).await).await,
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "hub-unavailable".to_owned()
+        )
+    );
 }

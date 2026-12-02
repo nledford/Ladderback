@@ -401,6 +401,7 @@ fn default_message(localizer: &Localizer, event: &Event) -> String {
                 ("at", instant(event)),
             ],
         ),
+        EventKind::HubRecoveryKitViewed => todo!(),
     };
     localizer.message(id, &args).text().to_owned()
 }
@@ -425,6 +426,7 @@ fn title(localizer: &Localizer, kind: EventKind) -> String {
         EventKind::MachineOnline => msg::NOTIFY_TITLE_MACHINE_ONLINE,
         EventKind::HubUnreachable => msg::NOTIFY_TITLE_HUB_UNREACHABLE,
         EventKind::HubReachable => msg::NOTIFY_TITLE_HUB_REACHABLE,
+        EventKind::HubRecoveryKitViewed => msg::NOTIFY_TITLE_HUB_RECOVERY_KIT_VIEWED,
     };
     localizer.message(id, &[]).text().to_owned()
 }

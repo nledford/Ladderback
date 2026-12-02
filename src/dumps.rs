@@ -107,6 +107,42 @@ mod tests {
         );
     }
 
+    /// `recovery-kit` has turned off its core dumps, and on Linux its
+    /// dumpable flag, while it holds the seed: here it has read it and
+    /// waits for the lock on the kit's views, which the copy holds.
+    #[cfg(unix)]
+    #[test]
+    fn recovery_kit_refuses_core_dumps_while_it_holds_the_seed() {
+        at_prompt::refused_while_waiting(
+            "dumps::tests::recovery_kit_refuses_core_dumps_while_it_holds_the_seed",
+            || {
+                let data = platform::dirs::data_dir().unwrap();
+                let identity = platform::identity::FileIdentity::in_data_dir(&data);
+                let keep = async {
+                    for (file, byte) in [
+                        (domain::fleet::SeedFile::HubKey, 1),
+                        (domain::fleet::SeedFile::RecoverySeed, 2),
+                    ] {
+                        let seed = domain::fleet::SigningSeed::from_bytes([byte; 32]);
+                        app::ports::Identity::keep_seed(&identity, file, seed)
+                            .await
+                            .unwrap();
+                    }
+                };
+                tokio::runtime::Builder::new_current_thread()
+                    .build()
+                    .unwrap()
+                    .block_on(keep);
+                let lock =
+                    std::fs::File::create(data.join(platform::kit_views::LOCK_FILE)).unwrap();
+                lock.lock().unwrap();
+                // Held until the copy ends.
+                std::mem::forget(lock);
+                crate::hub::recovery_kit(Some(data.join("kit.txt")), false)
+            },
+        );
+    }
+
     /// A command run in a copy of this test binary, with standard input
     /// held open and empty, so that it waits at its prompt for good: the
     /// copy watches its own core-dump limit, and on Linux its dumpable flag,

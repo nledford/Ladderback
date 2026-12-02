@@ -21,6 +21,7 @@ fn event(kind: EventKind) -> Event {
         codes: vec!["operation-failed"],
         attempt: (kind == EventKind::BackupRetrying).then_some(Attempt { number: 2, of: 3 }),
         machine: None,
+        kit_view: None,
     }
 }
 
@@ -328,6 +329,7 @@ fn each_event_has_a_title_that_says_what_happened() {
             "Machine back online",
             "Hub unreachable",
             "Hub reachable again",
+            "Recovery Kit viewed",
         ]
     );
 }
@@ -483,4 +485,60 @@ fn a_hub_reachable_again_says_which_machine_and_when() {
     let body = webhook_body(&reachable, "");
     assert_eq!(body["event"], "hub.reachable");
     assert_eq!(body["machine"], "laptop");
+}
+
+fn kit_view(way: domain::fleet::KitWay) -> Event {
+    use domain::fleet::{KitView, KitViewer, KitWay, OsUserName};
+    let (viewer, peer) = match way {
+        KitWay::Command => (
+            KitViewer::OsUser(OsUserName::parse("nick").expect("a user")),
+            None,
+        ),
+        KitWay::Page | KitWay::Download => (
+            KitViewer::Admin,
+            Some(std::net::IpAddr::from([192, 0, 2, 7])),
+        ),
+    };
+    Event::kit_viewed(KitView {
+        way,
+        at: Timestamp::from_second(1_800_000_000).expect("a time"),
+        viewer,
+        peer,
+    })
+}
+
+#[test]
+fn a_view_of_the_recovery_kit_says_how_by_whom_and_from_where() {
+    use domain::fleet::KitWay;
+    let localizer = localizer();
+    assert_eq!(
+        default_message(&localizer, &kit_view(KitWay::Page)),
+        "The hub's Recovery Kit was shown on its page to admin from 192.0.2.7 at Jan 15, 2027, 8:00\u{202f}AM UTC."
+    );
+    assert_eq!(
+        default_message(&localizer, &kit_view(KitWay::Download)),
+        "The hub's Recovery Kit was downloaded by admin from 192.0.2.7 at Jan 15, 2027, 8:00\u{202f}AM UTC."
+    );
+    assert_eq!(
+        default_message(&localizer, &kit_view(KitWay::Command)),
+        "The hub's Recovery Kit was shown by ladderback recovery-kit to the user nick at Jan 15, 2027, 8:00\u{202f}AM UTC."
+    );
+    assert_eq!(
+        title(&localizer, EventKind::HubRecoveryKitViewed),
+        "Recovery Kit viewed"
+    );
+    let body = webhook_body(&kit_view(KitWay::Download), "");
+    assert_eq!(body["event"], "hub.recovery_kit_viewed");
+    assert_eq!(body["way"], "download");
+    assert_eq!(body["user"], "admin");
+    assert_eq!(body["peer"], "192.0.2.7");
+    assert_eq!(body["time"], "2027-01-15T08:00:00Z");
+    let body = webhook_body(&kit_view(KitWay::Command), "");
+    assert_eq!(body["way"], "command");
+    assert_eq!(body["user"], "nick");
+    assert_eq!(body["peer"], serde_json::Value::Null);
+    assert_eq!(
+        webhook_body(&event(EventKind::BackupFailed), "").get("way"),
+        None
+    );
 }

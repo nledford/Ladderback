@@ -23,13 +23,14 @@ use super::wire::{
 use crate::access::Access;
 use crate::ownership::{Granting, RepositoryOwners};
 use crate::ports::{
-    Added, AgentRegistry, Clock, EventBus, Identity, IdentityError, Random, RandomUnavailable,
-    ReportInbox, Signing, SigningError, StoreError,
+    Added, AgentRegistry, Clock, EventBus, Identity, IdentityError, KitViews, KitViewsError,
+    Random, RandomUnavailable, ReportInbox, Signing, SigningError, StoreError,
 };
 
 mod commands;
 mod dialog;
 mod fleet;
+mod kit;
 mod lease_proof;
 mod live;
 mod logged;
@@ -44,6 +45,7 @@ pub use dialog::{
     UnusedTokens,
 };
 pub use fleet::Machine;
+pub use kit::{KitAsk, KitAskRefused, RecoveryKit, RecoveryKitCommand};
 pub use lease_proof::{proven_floors, signed_grants};
 pub use live::{progress_dto, time_of};
 pub use offline::{MACHINES_WATCHED_EVERY, WatchMachines};
@@ -92,6 +94,9 @@ pub struct HubPairing {
     /// for (decision 193, answer 1): kept in memory, so a restart lets them
     /// go and an approval asks for the step-up again.
     sittings: Mutex<SameSittings>,
+    /// Where the views of the Recovery Kit are kept: a hub that keeps none
+    /// shows no kit.
+    kit_views: Option<Arc<dyn KitViews>>,
 }
 
 /// The hub's answer to a proved agent's `Hello`.
@@ -209,6 +214,8 @@ pub enum HubPairingError {
     Registry(StoreError),
     Signing(SigningError),
     Random(RandomUnavailable),
+    /// The views of the Recovery Kit couldn't be read or written.
+    KitViews(KitViewsError),
 }
 
 impl From<IdentityError> for HubPairingError {
@@ -262,6 +269,7 @@ impl HubPairing {
             granting: futures::lock::Mutex::new(()),
             presence: presence::Presence::default(),
             sittings: Mutex::default(),
+            kit_views: None,
         }
     }
 
@@ -278,6 +286,13 @@ impl HubPairing {
     #[must_use]
     pub fn with_inbox(mut self, inbox: Arc<dyn ReportInbox>) -> Self {
         self.inbox = Some(inbox);
+        self
+    }
+
+    /// This pairing keeping the views of its Recovery Kit in `views`.
+    #[must_use]
+    pub fn with_kit_views(mut self, views: Arc<dyn KitViews>) -> Self {
+        self.kit_views = Some(views);
         self
     }
 

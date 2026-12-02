@@ -2943,6 +2943,12 @@ impl app::ports::Identity for DamagedKeys {
         Err(damaged(domain::fleet::KeyFile::RecoverySeed))
     }
 
+    async fn recovery_seed_made(
+        &self,
+    ) -> Result<Option<domain::Timestamp>, app::ports::IdentityError> {
+        Err(damaged(domain::fleet::KeyFile::RecoverySeed))
+    }
+
     async fn renew_agent_key(
         &self,
         _seed: domain::fleet::SigningSeed,

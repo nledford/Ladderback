@@ -195,6 +195,18 @@ async fn a_before_hook_that_fails(agent: &mut Agent, said: String, on_failure: S
     super::events_steps::save_daemon_config(agent, None).await;
 }
 
+/// The bodies of the requests the scenario's channel was sent so far.
+pub(crate) fn received_bodies(agent: &Agent) -> Vec<String> {
+    agent
+        .notifications
+        .received
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .map(|request| request.body.clone())
+        .collect()
+}
+
 /// The one request the channel was sent, once it has come.
 async fn the_one_request(agent: &Agent) -> Received {
     let deadline = tokio::time::Instant::now() + TOLD_WITHIN;

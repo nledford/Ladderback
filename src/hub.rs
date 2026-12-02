@@ -30,6 +30,7 @@ use futures::StreamExt as _;
 use l10n::{Localizer, MessageId, PosixEnv, msg};
 use platform::data_dir_lock::{DataDirLock, LockError};
 use platform::identity::FileIdentity;
+use platform::kit_views::FileKitViews;
 use platform::random::OsRandom;
 use platform::{SystemClock, dirs, terminal};
 use signing_adapter::AwsLcSigning;
@@ -40,6 +41,10 @@ use crate::composition::{Refused, startup, upgrade};
 use crate::confirm::{Question, confirmed};
 use crate::output::{escaped, refusal_line, to_stderr, to_stdout};
 use crate::{finish, say, text};
+
+mod recovery_kit;
+
+pub(crate) use recovery_kit::recovery_kit;
 
 /// The most bytes a pasted token's line may have: a token is at most a few
 /// hundred characters, and a paste may carry spaces and quotes around it.
@@ -87,6 +92,7 @@ pub(crate) fn hub_pairing(data_dir: &Path, store: Arc<SqliteStore>) -> HubPairin
         Arc::new(SystemClock),
         store,
     )))
+    .with_kit_views(Arc::new(FileKitViews::in_data_dir(data_dir)))
 }
 
 /// Whether hub mode, turned off by config.toml or `--hub=false`, stays on

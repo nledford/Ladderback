@@ -418,6 +418,11 @@ async fn in_memory_identity_meets_the_identity_contract() {
 }
 
 #[tokio::test]
+async fn in_memory_kit_views_meet_the_kit_views_contract() {
+    contract::kit_views::run(&app::fakes::InMemoryKitViews::default()).await;
+}
+
+#[tokio::test]
 async fn simulated_engine_steps_take_time_on_its_clock() {
     let clock = Arc::new(FakeClock::auto_advancing(epoch()));
     let engine = SimulatedEngine::new(clock.clone());

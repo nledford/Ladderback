@@ -718,6 +718,44 @@ cli-hub-command-failed = the command failed: { $detail }
 # The command is typed as it is: keep it a string literal.
 cli-key-file-exposed = the key file { $file } in the data folder was not used, because other users of this machine can read or change it (permissions { $mode }). If you copied or restored it yourself, run { "chmod 600" } on it and try again; if you didn't, someone else may hold this key.
 
+# `ladderback recovery-kit` shows the hub's Recovery Kit, whose seed is the hub's root key, only on a terminal. Its standard output was a pipe or a file, so it showed nothing and wrote nothing.
+# `--out` is typed as it is: keep it a string literal.
+cli-recovery-kit-no-terminal = the Recovery Kit is shown only on a terminal, since a pipe or a redirect could keep the { -hub }'s root key where others can read it. Run it in a terminal, or give { "--out" } and the path of a new file.
+
+# `ladderback recovery-kit` couldn't tell which operating-system user runs it, whom each view of the kit names, so it showed nothing.
+cli-recovery-kit-no-user = the Recovery Kit wasn't shown, because this computer didn't say which user runs the command, and each view of the kit names its user.
+
+# `ladderback recovery-kit --out` was given a path where a file already is. It changed nothing.
+# $path (text): the path given.
+cli-recovery-kit-file-exists = { $path } already exists, and the Recovery Kit never replaces a file. Give the path of a new file.
+
+# `ladderback recovery-kit` ran on a computer that isn't a hub: its data folder holds no hub key.
+cli-recovery-kit-not-a-hub = this computer isn't a { -hub }, so it has no Recovery Kit. Run the command on the { -hub }'s own computer.
+
+# The first line of the Recovery Kit as `ladderback recovery-kit` prints it. The recovery seed follows it, in 13 groups of four characters.
+cli-recovery-kit-title = Recovery Kit of this { -hub }. Keep it somewhere other than this computer: it takes the { -hub } back if its key is lost or leaked.
+
+# A line of the Recovery Kit: the fingerprint of the recovery key, which `ladderback hub-recover` shows from the seed for the person to compare.
+# $fingerprint (text): the fingerprint, such as 7K3Q-M9XD-2RTV-8HFA-QW5N.
+cli-recovery-kit-recovery-key = Recovery key: { $fingerprint }
+
+# A line of the Recovery Kit: the fingerprint of the hub's key when the kit was made. A rotation of the hub key changes it and keeps the seed.
+# $fingerprint (text): the fingerprint, such as 7K3Q-M9XD-2RTV-8HFA-QW5N.
+cli-recovery-kit-hub-key = { -hub } key when the kit was made: { $fingerprint }
+
+# A line of the Recovery Kit: when its seed was made, and the number of the recovery that made it, which `ladderback hub-recover` asks for on an empty data folder.
+# $made (instant): when the seed was made, in the zone this computer is in.
+# $offset (text): that zone's offset from UTC at that time, as -05:00.
+# $number (number): the recovery number, 0 for a hub's first kit.
+cli-recovery-kit-made = Made { DATETIME($made, dateStyle: "long", timeStyle: "short") } ({ $offset }), recovery number { $number }
+
+# Said after `ladderback recovery-kit` printed the kit on the terminal.
+cli-recovery-kit-scrollback = This terminal's scrollback, a tmux or screen log and a recording of the session keep what was printed. Once the kit is stored somewhere other than this computer, clear them.
+
+# Said after `ladderback recovery-kit --out` wrote the kit to a new file that only its owner can read.
+# $path (text): the file's path.
+cli-recovery-kit-written = the Recovery Kit is in { $path }, which only you can read. Move it off this computer, then delete it here.
+
 # The { -hub } didn't start because a key file in its data folder holds no key it can use. The file was left as it is, and no new key was made in its place.
 # $file (text): the file's name in the data folder, such as hub-key.
 cli-hub-key-file-damaged = the { -hub } didn't start: its key file { $file } in the data folder holds no key it can use. Restore the file from your backup of the data folder, then start the { -hub } again.
@@ -976,6 +1014,12 @@ cli-help-unpair = Leave the { -hub } this { -machine } is paired with, while its
 
 # What `unpair --yes` does.
 cli-help-unpair-yes = Leave without asking, as when there is no terminal to ask on
+
+# What `recovery-kit` does. The Recovery Kit holds the hub's recovery seed, its root key.
+cli-help-recovery-kit = Show this { -hub }'s Recovery Kit, the recovery seed that takes the { -hub } back if its key is lost or leaked, on this terminal or in a new file. Each time it is shown, the { -hub } tells your rules
+
+# What `recovery-kit --out` does.
+cli-help-recovery-kit-out = Write the kit to this new file, which only you can read, instead of the terminal
 
 # What `mcp --connect` does. The address is the one used when none follows: keep it a string literal.
 cli-help-mcp-connect = Drive the running daemon at this address through its API; { "http://127.0.0.1:9898" } when no address follows

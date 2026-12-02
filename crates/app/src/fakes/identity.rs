@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
+use domain::Timestamp;
 use domain::fleet::{ConnectionCounter, HubPin, PublicKey, SeedFile, SigningSeed, TlsKey};
 
 use crate::ports::{Attempt, Identity, IdentityError};
@@ -22,6 +23,11 @@ pub struct InMemoryIdentity {
 #[derive(Debug, Default)]
 struct Kept {
     seeds: HashMap<SeedFile, SigningSeed>,
+    /// When the recovery seed was kept, while it is.
+    recovery_made: Option<Timestamp>,
+    /// The time a seed kept from now on is kept at, as a file's time
+    /// would say.
+    now: Option<Timestamp>,
     recovery_key: Option<PublicKey>,
     tls_key: Option<TlsKey>,
     pin: Option<HubPin>,
@@ -54,6 +60,12 @@ impl InMemoryIdentity {
         }
     }
 
+    /// A seed kept from now on is kept at `now`, as its file's time would
+    /// say; before this is called, at the Unix epoch.
+    pub fn keeps_at(&self, now: Timestamp) {
+        self.kept().now = Some(now);
+    }
+
     fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -73,12 +85,25 @@ impl Identity for InMemoryIdentity {
         file: SeedFile,
         seed: SigningSeed,
     ) -> Result<SigningSeed, IdentityError> {
-        Ok(self.kept().seeds.entry(file).or_insert(seed).clone())
+        let mut kept = self.kept();
+        if file == SeedFile::RecoverySeed && !kept.seeds.contains_key(&file) {
+            kept.recovery_made = Some(kept.now.unwrap_or(Timestamp::UNIX_EPOCH));
+        }
+        Ok(kept.seeds.entry(file).or_insert(seed).clone())
     }
 
     async fn forget_recovery_seed(&self) -> Result<(), IdentityError> {
-        self.kept().seeds.remove(&SeedFile::RecoverySeed);
+        let mut kept = self.kept();
+        kept.seeds.remove(&SeedFile::RecoverySeed);
+        kept.recovery_made = None;
         Ok(())
+    }
+
+    async fn recovery_seed_made(&self) -> Result<Option<Timestamp>, IdentityError> {
+        if let Some(error) = &self.unreadable {
+            return Err(error.clone());
+        }
+        Ok(self.kept().recovery_made)
     }
 
     async fn renew_agent_key(&self, seed: SigningSeed) -> Result<(), IdentityError> {

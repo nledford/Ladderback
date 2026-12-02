@@ -123,6 +123,12 @@ impl Identity for FileIdentity {
         .await
     }
 
+    /// The seed file's modification time: it is written once, under a
+    /// private name, and linked into place, never rewritten.
+    async fn recovery_seed_made(&self) -> Result<Option<domain::Timestamp>, IdentityError> {
+        todo!()
+    }
+
     /// Writes the new seed beside the old file and renames it over, so the
     /// file holds one key or the other, never part of each.
     async fn renew_agent_key(&self, seed: SigningSeed) -> Result<(), IdentityError> {

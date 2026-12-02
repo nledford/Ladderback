@@ -12,7 +12,8 @@
 //! `features/fleet/hub_keys_at_start.feature`,
 //! `features/fleet/hub_mode.feature` and
 //! `features/fleet/hub_commands_e2e.feature`, and the `@e2e` scenarios of
-//! `features/fleet/pairing_from_the_machines_page.feature`.
+//! `features/fleet/pairing_from_the_machines_page.feature` and
+//! `features/fleet/recovery_kit.feature`.
 
 use std::io::Write as _;
 use std::net::SocketAddr;
@@ -31,6 +32,7 @@ mod hub_terminal;
 mod leaving;
 mod machine_page;
 mod machine_terminal;
+mod recovery_kit;
 mod staying_connected;
 
 /// What the scenarios keep between steps.
@@ -78,6 +80,10 @@ pub struct PairingTerminal {
     /// The key fingerprint of the hub the machine paired with before it
     /// was lost.
     lost_hub_key: Option<String>,
+    /// The file `ladderback recovery-kit --out` wrote the kit to.
+    kit_file: Option<PathBuf>,
+    /// How each `ladderback recovery-kit` the scenario ran was run.
+    kit_runs: Vec<recovery_kit::Ran>,
 }
 
 /// What a command said, and whether it succeeded.

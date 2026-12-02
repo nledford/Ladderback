@@ -529,6 +529,13 @@ exclude_re = [
     'crates/app/src/fakes/clock\.rs:145:9: replace FakeClock::wait_for with \(\)$',
     'crates/app/src/fakes/clock\.rs:183:9: replace <impl Clock for FakeClock>::sleep with \(\)$',
     'crates/app/src/fakes/hub_connector\.rs:654:9: replace LoopLink::deliver_commands with \(\)$',
+    # `SeedText::of` (decision 120): two equivalent mutants. `held << 8`
+    # leaves its low 8 bits zero, so OR-ing in a byte equals XOR-ing it in.
+    # A seed is always 32 bytes, 256 bits, and 256 = 51 * 5 + 1, so after the
+    # last byte `count` is always 1: `count > 0` and `count >= 0` both hold.
+    # Named by line, so a moved line brings the mutant back to judge.
+    'crates/domain/src/fleet/recovery_kit\.rs:40:32: replace \| with \^ in SeedText::of$',
+    'crates/domain/src/fleet/recovery_kit\.rs:47:18: replace > with >= in SeedText::of$',
 ]
 # A mutant that makes a test hang is caught, but slowly; fail fast instead.
 timeout_multiplier = 3.0

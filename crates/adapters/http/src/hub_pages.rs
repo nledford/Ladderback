@@ -85,6 +85,10 @@ pub(crate) fn routes(routes: Router<AppState>) -> Router<AppState> {
             api::HUB_RECOVERY_CONFIRMATION_PATH,
             axum::routing::post(end_recovery),
         )
+        .route(
+            api::HUB_RECOVERY_KIT_PATH,
+            axum::routing::post(recovery_kit),
+        )
 }
 
 /// The hub's pairing, or none when this daemon doesn't serve as a hub.
@@ -484,6 +488,16 @@ async fn recovery(State(state): State<AppState>) -> Response {
         Ok(recovering) => axum::Json(api::HubRecoveryDto { recovering }).into_response(),
         Err(error) => hub_refusal(&error),
     }
+}
+
+/// The Recovery Kit for an [`api::OpenRecoveryKitDto`], answered with a
+/// [`api::RecoveryKitDto`] (decisions 120 and 121, "The Recovery Kit"). A
+/// connection over the built-in TLS carries it only when it negotiated the
+/// hybrid key exchange; one in plain HTTP, through a proxy or on loopback,
+/// has no session the hub can read.
+async fn recovery_kit(State(state): State<AppState>, request: Request) -> Response {
+    let _ = (state, request);
+    todo!()
 }
 
 /// Recovery mode ended, once the step-up the [`api::EndRecoveryDto`] holds

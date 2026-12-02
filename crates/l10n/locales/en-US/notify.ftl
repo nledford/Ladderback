@@ -80,6 +80,17 @@ notify-hub-unreachable = The { -machine } { $machine } hasn't reached its { -hub
 # $at (instant): when the machine reached its hub again, read in UTC; the zone's name follows it.
 notify-hub-reachable = The { -machine } { $machine } reached its { -hub } again at { DATETIME($at) } { DATETIME($at, timeZoneName: "short") }.
 
+# The hub's Recovery Kit, which holds its recovery seed, was viewed (technical design §11; decision 120). The seed is never in the message.
+# $way (text): how it was viewed: page, download or command.
+# $user (text): who viewed it: admin, for the signed-in admin, or the name of the operating-system user who ran the command.
+# $peer (text): the address it was viewed from; none for the command.
+# $at (instant): when it was viewed, read in UTC; the zone's name follows it.
+notify-hub-recovery-kit-viewed = { $way ->
+        [page] The { -hub }'s Recovery Kit was shown on its page to { $user } from { $peer } at { DATETIME($at) } { DATETIME($at, timeZoneName: "short") }.
+        [download] The { -hub }'s Recovery Kit was downloaded by { $user } from { $peer } at { DATETIME($at) } { DATETIME($at, timeZoneName: "short") }.
+       *[command] The { -hub }'s Recovery Kit was shown by { "ladderback recovery-kit" } to the user { $user } at { DATETIME($at) } { DATETIME($at, timeZoneName: "short") }.
+    }
+
 ### The title of a notification of each event (technical design §11): the
 ### line an ntfy topic shows above the message, on a phone's lock screen too.
 ### A short sentence that names what happened, with nothing of the event's
@@ -129,3 +140,6 @@ notify-title-hub-unreachable = Hub unreachable
 
 # The title of a notification that this machine, which said it couldn't reach its hub, reached it again.
 notify-title-hub-reachable = Hub reachable again
+
+# The title of a notification that the hub's Recovery Kit was viewed.
+notify-title-hub-recovery-kit-viewed = Recovery Kit viewed

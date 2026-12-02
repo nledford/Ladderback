@@ -2,6 +2,7 @@ use std::any::Any;
 use std::fmt;
 
 use async_trait::async_trait;
+use domain::Timestamp;
 use domain::fleet::{ConnectionCounter, HubPin, KeyFile, PublicKey, SeedFile, SigningSeed, TlsKey};
 
 /// The key files of an agent and its hub (§7.1; §16, decision 120, "The hub
@@ -27,6 +28,12 @@ pub trait Identity: Send + Sync {
     /// Deletes the recovery seed, once the person has confirmed the
     /// Recovery Kit. Done when there is none.
     async fn forget_recovery_seed(&self) -> Result<(), IdentityError>;
+
+    /// When the recovery seed was kept in its file, or `None` when there is
+    /// none: the Recovery Kit may be shown in a browser for 7 days from then
+    /// (decision 120, "The recovery key"). The file is never rewritten, so
+    /// only someone who could read the seed itself can change it.
+    async fn recovery_seed_made(&self) -> Result<Option<Timestamp>, IdentityError>;
 
     /// Replaces the agent key's seed with `seed`, kept or not, as one
     /// write: a reader finds the old seed or the new one, never part of

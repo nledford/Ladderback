@@ -24,7 +24,7 @@ pub use template::{MAX_TEMPLATE_BYTES, Template};
 
 use crate::execution::owed::FailureReport;
 use crate::execution::{OperationKind, OperationStatus, Target, WarningKind};
-use crate::fleet::Hostname;
+use crate::fleet::{Hostname, KitView};
 use crate::planning::{InvalidValue, ValueKind, Violation, is_relative_program};
 use crate::secrets::SecretRef;
 use crate::{OperationId, PlanId, RepositoryAlias};
@@ -75,6 +75,10 @@ pub enum EventKind {
     /// A machine that alerted its hub unreachable reached it again: told
     /// once per alert.
     HubReachable,
+    /// The hub's Recovery Kit was viewed: on its page, as a download or by
+    /// `ladderback recovery-kit` (decision 120, "The recovery key"). Told
+    /// once per view, never with the seed.
+    HubRecoveryKitViewed,
 }
 
 /// How an operation ended, as far as a notification tells it.
@@ -96,7 +100,7 @@ pub enum Ping {
 
 impl EventKind {
     /// Every event, in the order rules list them.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::BackupStarted,
         Self::BackupSucceeded,
         Self::BackupWarning,
@@ -112,6 +116,7 @@ impl EventKind {
         Self::MachineOnline,
         Self::HubUnreachable,
         Self::HubReachable,
+        Self::HubRecoveryKitViewed,
     ];
 
     /// The event's name, as a rule, a template and a webhook's body say it:
@@ -133,6 +138,7 @@ impl EventKind {
             Self::MachineOnline => "machine.online",
             Self::HubUnreachable => "hub.unreachable",
             Self::HubReachable => "hub.reachable",
+            Self::HubRecoveryKitViewed => "hub.recovery_kit_viewed",
         }
     }
 
@@ -161,7 +167,8 @@ impl EventKind {
             | Self::RestoreFailed
             | Self::RepoMaintenancePaused
             | Self::MachineOffline
-            | Self::HubUnreachable => Ping::Fail,
+            | Self::HubUnreachable
+            | Self::HubRecoveryKitViewed => Ping::Fail,
         }
     }
 
@@ -214,6 +221,9 @@ pub struct Event {
     pub attempt: Option<Attempt>,
     /// The machine, by its hostname on the hub, of a machine's event.
     pub machine: Option<Hostname>,
+    /// The view of the hub's Recovery Kit a `hub.recovery_kit_viewed`
+    /// tells of.
+    pub kit_view: Option<KitView>,
 }
 
 /// Which of a plan's retries a `backup.retrying` tells of: the `number`th
@@ -317,6 +327,7 @@ impl Event {
             codes: Vec::new(),
             attempt: None,
             machine: None,
+            kit_view: None,
         }
     }
 
@@ -332,6 +343,7 @@ impl Event {
             codes: Vec::new(),
             attempt: None,
             machine: None,
+            kit_view: None,
         }
     }
 
@@ -360,6 +372,13 @@ impl Event {
         Self::of_machine(EventKind::HubReachable, machine, at)
     }
 
+    /// The event of `view` of the hub's Recovery Kit, at the time of the
+    /// view.
+    pub fn kit_viewed(view: KitView) -> Self {
+        let _ = view;
+        todo!()
+    }
+
     /// A machine's event: no operation, plan, repository or code.
     fn of_machine(kind: EventKind, machine: Hostname, at: Timestamp) -> Self {
         Self {
@@ -371,6 +390,7 @@ impl Event {
             codes: Vec::new(),
             attempt: None,
             machine: Some(machine),
+            kit_view: None,
         }
     }
 
@@ -384,6 +404,7 @@ impl Event {
             codes,
             attempt: None,
             machine: None,
+            kit_view: None,
         }
     }
 }

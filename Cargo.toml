@@ -431,6 +431,8 @@ signing-adapter.workspace = true
 tls-adapter.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
 uuid = { workspace = true, features = ["v7"] }
+# `ladderback recovery-kit` wipes the kit's text once it is shown (I4).
+zeroize.workspace = true
 
 [dev-dependencies]
 app = { workspace = true, features = ["fakes"] }
