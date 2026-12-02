@@ -33,5 +33,5 @@ Decision 175 flagged a machine for a failed run or a run a few minutes late, so 
 - Telling `overdue` costs each plan up to 23 bytes, so one 4096-byte frame holds 14 of the longest plans instead of 16 (§7.2), the rest counted in `left_out`; 16 still fit with 40-character IDs.
 - The hub decides from the plans a machine's report carries. A machine with more plans than its frame holds (14 to 16, the rest counted in `left_out`) can look covered on the hub while a plan left out needs attention; the machine's own status still tells it.
 - A machine whose plans have nothing to count from can look uncovered until its scheduler plans them at start: failing closed, a scheduled plan never backed up with no known first-scheduled time needs attention at once.
-- A plan scheduled before migration 0012 counts its grace from the migration, as no earlier time is known.
+- A plan scheduled before migration 0013 counts its grace from the migration, as no earlier time is known.
 - A machine before this decision keeps decision 175's reasons and its 5 minutes, judged on the hub's clock against its planned time, until it is upgraded.

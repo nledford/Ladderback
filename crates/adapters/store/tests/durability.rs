@@ -152,7 +152,7 @@ async fn reopening_does_not_apply_the_migrations_again() {
     let versions: Vec<i64> = first.iter().map(|row| row.0).collect();
     assert_eq!(
         versions,
-        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
         "the baseline, then each after it: {first:?}"
     );
     assert!(
@@ -280,7 +280,7 @@ async fn a_0_6_0_log_holding_operations_takes_the_hub_commands_migration() {
         .into_iter()
         .map(|(version, ..)| version)
         .collect();
-    assert_eq!(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    assert_eq!(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
     let trigger = async |n| {
         store
             .get(id(n))
@@ -406,7 +406,7 @@ async fn a_log_holding_operations_takes_the_owed_trigger_migration_with_every_ro
             .expect("the migrations are read");
     assert_eq!(
         applied,
-        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
         "0006 and each after it are applied"
     );
     assert_eq!(dump(&mut raw, "operations").await, operations);
@@ -531,7 +531,7 @@ async fn a_log_holding_skipped_runs_takes_the_restart_reason_migration_with_ever
     raw.close().await.expect("the direct connection closes");
 }
 
-/// A plan scheduled before migration 0012 is counted from the migration, as
+/// A plan scheduled before migration 0013 is counted from the migration, as
 /// no earlier time is known, never from 1970, which would make a plan never
 /// backed up overdue at once (decision 198, point 3); and a hub's plans a
 /// machine reported before it tell no overdue instant.
@@ -549,7 +549,7 @@ async fn a_plan_scheduled_before_the_overdue_migration_counts_from_the_migration
         migrations: Cow::Owned(
             MIGRATOR
                 .iter()
-                .filter(|migration| migration.version < 12)
+                .filter(|migration| migration.version < 13)
                 .cloned()
                 .collect(),
         ),
@@ -564,7 +564,7 @@ async fn a_plan_scheduled_before_the_overdue_migration_counts_from_the_migration
     before_overdue
         .run(&mut raw)
         .await
-        .expect("the migrations before 0012 are applied");
+        .expect("the migrations before 0013 are applied");
     for statement in [
         "INSERT INTO schedule_state (plan_id, next_run) VALUES ('home', 1800000000000)",
         "INSERT INTO machines (id, pubkey, hostname, hostname_key, status, status_at, counter,
@@ -577,11 +577,11 @@ async fn a_plan_scheduled_before_the_overdue_migration_counts_from_the_migration
         sqlx::query(statement)
             .execute(&mut raw)
             .await
-            .expect("a row from before 0012 is written");
+            .expect("a row from before 0013 is written");
     }
     let before = domain::Timestamp::now().as_millisecond() / 1000 * 1000;
 
-    MIGRATOR.run(&mut raw).await.expect("0012 is applied");
+    MIGRATOR.run(&mut raw).await.expect("0013 is applied");
 
     let since: i64 = sqlx::query("SELECT since FROM schedule_state WHERE plan_id = 'home'")
         .fetch_one(&mut raw)
