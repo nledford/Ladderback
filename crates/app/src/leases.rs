@@ -119,7 +119,7 @@ impl MaintenanceLeases {
     pub async fn take(
         &self,
         grants: &RepoGrants,
-        recovery_number: u64,
+        recovery_number: u32,
         asked_at: Timestamp,
     ) -> Result<Vec<EpochLower>, StoreError> {
         let monotonic = self.clock.monotonic();

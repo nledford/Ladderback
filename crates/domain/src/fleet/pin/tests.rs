@@ -56,7 +56,7 @@ fn a_pin_is_written_as_name_value_lines() {
 fn a_pin_reads_back_what_it_wrote() {
     let mut behind_a_proxy = pin();
     behind_a_proxy.tls = TokenTls::Ca;
-    behind_a_proxy.recovery_number = u64::MAX;
+    behind_a_proxy.recovery_number = u32::MAX;
     behind_a_proxy.generation = 0;
     for pin in [pin(), behind_a_proxy] {
         assert_eq!(HubPin::parse(&pin.to_text()), Ok(pin.clone()));

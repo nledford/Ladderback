@@ -141,13 +141,16 @@ enum Command {
         #[arg(long, conflicts_with = "out")]
         confirm: bool,
     },
+    // Hidden until #1468 slice 2 lets paired machines follow a recovery:
+    // before it, every machine refuses the recovered hub. It still runs.
+    #[command(hide = true)]
     HubRecover {
         #[arg(long, value_name = "PATH")]
         out: Option<std::path::PathBuf>,
         // Anything after the command, taken unread so a recovery seed given
         // there is refused without being shown, as a parse error would
         // show it.
-        #[arg(hide = true)]
+        #[arg(hide = true, num_args = 0.., allow_hyphen_values = true, trailing_var_arg = true)]
         given: Vec<std::ffi::OsString>,
     },
     InstallService,

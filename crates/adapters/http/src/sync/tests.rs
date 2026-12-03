@@ -151,13 +151,16 @@ async fn a_frame_that_isnt_one_closes_protocol_error() {
     assert_eq!(closed_with(&mut socket).await, PROTOCOL_ERROR);
 }
 
-/// A frame over 4 KiB ends the connection before it is read (decision 120,
-/// "Bounds before the proofs").
+/// A frame over the handshake's bound ends the connection before it is read
+/// (decision 120, "Bounds before the proofs").
 #[tokio::test]
-async fn a_frame_over_4_kib_ends_the_connection() {
+async fn a_frame_over_the_handshakes_bound_ends_the_connection() {
     let address = serve(&SyncHub::serving(pairing())).await;
     let mut socket = open(&address).await;
-    let long = format!("{{\"type\":\"connect\",\"pad\":\"{}\"}}", "a".repeat(4096));
+    let long = format!(
+        "{{\"type\":\"connect\",\"pad\":\"{}\"}}",
+        "a".repeat(api::sync::MAX_HANDSHAKE_FRAME_BYTES)
+    );
     let _ = socket.send(Message::text(long)).await;
     match next(&mut socket).await {
         None | Some(Message::Close(_)) => {}
@@ -171,14 +174,14 @@ async fn a_frame_over_4_kib_ends_the_connection() {
 /// proofs").
 #[tokio::test]
 async fn after_the_welcome_a_frame_over_4_kib_ends_the_connection() {
-    use api::sync::MAX_FRAME_BYTES;
+    use api::sync::{MAX_FRAME_BYTES, MAX_HANDSHAKE_FRAME_BYTES};
 
-    // `Connect`, `Proof` and `Hello` at the handshake's bound, 8 KiB, then the
+    // `Connect`, `Proof` and `Hello` at the handshake's bound, then the
     // first heartbeat at `heartbeat` bytes.
     for (heartbeat, answered) in [(MAX_FRAME_BYTES, true), (MAX_FRAME_BYTES + 1, false)] {
         let pad = |range: std::ops::Range<usize>, bytes| Some((range, bytes));
         let (connecting, agent, hostname, _) =
-            approved_agent_padding(Bounds::DECIDED, pad(0..3, 2 * MAX_FRAME_BYTES)).await;
+            approved_agent_padding(Bounds::DECIDED, pad(0..3, MAX_HANDSHAKE_FRAME_BYTES)).await;
         connecting
             .connect_channel(agent, hostname.clone(), None, None)
             .await

@@ -5,7 +5,9 @@
 //!
 //! `/sync/v1` carries the handshake (decision 120, "The handshake") to
 //! [`HubPairing`](app::pairing::HubPairing)'s steps, under its bounds before
-//! the proofs: a frame over [`MAX_FRAME_BYTES`](api::sync::MAX_FRAME_BYTES)
+//! the proofs: a frame over
+//! [`MAX_HANDSHAKE_FRAME_BYTES`](api::sync::MAX_HANDSHAKE_FRAME_BYTES), or
+//! after the `Welcome` over [`MAX_FRAME_BYTES`](api::sync::MAX_FRAME_BYTES),
 //! closes the connection, as does a first frame that
 //! isn't there within 2 s or a handshake not over within 15 s, and at most
 //! 32 connections are unauthenticated at once, the oldest evicted for a
@@ -111,7 +113,7 @@ mod served {
     use std::sync::{Arc, Mutex, PoisonError};
     use std::time::Duration;
 
-    use api::sync::{AgentFrame, MAX_FRAME_BYTES, PATH};
+    use api::sync::{AgentFrame, MAX_FRAME_BYTES, MAX_HANDSHAKE_FRAME_BYTES, PATH};
     use app::pairing::{
         CloseConnection, CommandQueue, HubPairing, HubSession, HubStep, OutgoingCommand,
         PROTOCOL_ERROR,
@@ -272,12 +274,14 @@ mod served {
                     };
                     let exporter = tls.and_then(|Extension(tls)| tls.exporter);
                     upgrade
-                        .max_message_size(MAX_FRAME_BYTES)
-                        .max_frame_size(MAX_FRAME_BYTES)
+                        // The handshake's bound; [`next`] holds each frame
+                        // after the `Welcome` to `MAX_FRAME_BYTES`.
+                        .max_message_size(MAX_HANDSHAKE_FRAME_BYTES)
+                        .max_frame_size(MAX_HANDSHAKE_FRAME_BYTES)
                         // Writes go out at once, and what a peer that doesn't
                         // read leaves queued, its pongs among it, stays bounded.
                         .write_buffer_size(0)
-                        .max_write_buffer_size(2 * MAX_FRAME_BYTES)
+                        .max_write_buffer_size(2 * MAX_HANDSHAKE_FRAME_BYTES)
                         .on_upgrade(move |socket| served.run(socket, exporter, from))
                 },
             ),
@@ -461,7 +465,8 @@ mod served {
                     }
                     Err(_) => return Handshake::Ended(End::Dropped),
                 };
-            let first = tokio::time::timeout_at(first_by, next(socket)).await;
+            let first =
+                tokio::time::timeout_at(first_by, next(socket, MAX_HANDSHAKE_FRAME_BYTES)).await;
             let mut read = first.unwrap_or(Next::Gone);
             loop {
                 if let Some(end) = self.take(socket, &mut session, read).await {
@@ -470,7 +475,7 @@ mod served {
                 if let Some(agent) = session.syncing_agent() {
                     return Handshake::Syncing(agent, Box::new(session));
                 }
-                read = next(socket).await;
+                read = next(socket, MAX_HANDSHAKE_FRAME_BYTES).await;
             }
         }
 
@@ -495,13 +500,13 @@ mod served {
                 let woke = async {
                     match queue.as_mut() {
                         Some(commands) => {
-                            let read = std::pin::pin!(next(socket));
+                            let read = std::pin::pin!(next(socket, MAX_FRAME_BYTES));
                             match futures::future::select(read, commands.next()).await {
                                 Either::Left((read, _)) => Woke::Read(read),
                                 Either::Right((command, _)) => Woke::Command(command),
                             }
                         }
-                        None => Woke::Read(next(socket).await),
+                        None => Woke::Read(next(socket, MAX_FRAME_BYTES).await),
                     }
                 };
                 let woke = match tokio::time::timeout_at(idle_by, woke).await {
@@ -579,9 +584,12 @@ mod served {
         }
     }
 
-    async fn next(socket: &mut WebSocket) -> Next {
+    /// The agent's next frame, past pings; one over `bound` ends the
+    /// connection, as the socket ends one over the handshake's.
+    async fn next(socket: &mut WebSocket, bound: usize) -> Next {
         loop {
             return match socket.recv().await {
+                Some(Ok(Message::Text(text))) if text.len() > bound => Next::Gone,
                 Some(Ok(Message::Text(text))) => match AgentFrame::from_text(text.as_str()) {
                     Ok(frame) => Next::Frame(frame),
                     Err(_) => Next::Unreadable,

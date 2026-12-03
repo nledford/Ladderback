@@ -24,13 +24,17 @@ pub use live::{
 /// The handshake's path.
 pub const PATH: &str = "/sync/v1";
 
-/// The largest frame either side reads before the proofs (decision 120,
-/// "Bounds before the proofs"); a larger one closes the connection.
+/// The largest frame either side reads once the proofs are done (decision
+/// 120, "Bounds before the proofs"); a larger one closes the connection.
 pub const MAX_FRAME_BYTES: usize = 4096;
 
-/// The largest frame of the handshake (decision 120, "Bounds before the
-/// proofs"). A stub: `feat:` sets its value.
-pub const MAX_HANDSHAKE_FRAME_BYTES: usize = MAX_FRAME_BYTES;
+/// The largest frame of the handshake, `Connect`, `Challenge`, `Proof` and
+/// `Pair`, read before the proofs (decision 120, "Bounds before the
+/// proofs"). It holds the largest `Challenge` decision 203 allows, about
+/// 6 KiB with 8 recoveries and 8 handovers at their longest, which
+/// [`MAX_FRAME_BYTES`] doesn't; each side reads one such frame before it
+/// keeps anything for the other.
+pub const MAX_HANDSHAKE_FRAME_BYTES: usize = 8192;
 
 /// What the agent sends.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

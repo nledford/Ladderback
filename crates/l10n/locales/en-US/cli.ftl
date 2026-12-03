@@ -804,6 +804,10 @@ cli-hub-recover-number-exhausted = this { -hub } can't be recovered again: its r
 # This computer's clock reads before 1970, so the recovery's signed statements can't say when they were made. Nothing changed.
 cli-hub-recover-clock = the { -hub } wasn't recovered, because this computer's clock reads before 1970. Set the clock, then run the command again.
 
+# `ladderback hub-recover` kept the recovery, so the hub is recovered, but a key file failed as the new keys were put in place. The hub's next start, or `ladderback recovery-kit`, finishes it. The new Recovery Kit wasn't shown.
+# $detail (text): the system's own words for the failure.
+cli-hub-recover-kept-not-finished = the { -hub } is recovered, but its new keys couldn't all be put in place: { $detail }. The { -hub }'s next start finishes the recovery. Then run { "ladderback recovery-kit" }, which shows the new Recovery Kit; the old kit's seed no longer recovers the { -hub }.
+
 # `ladderback hub-recover` recovered the hub: it has a new hub key and a new recovery seed, shown just before as a new Recovery Kit.
 # $fingerprint (text): the fingerprint of the hub's new key.
 # $number (number): the recovery number, 1 on a hub's first recovery.

@@ -25,6 +25,7 @@ use app::pairing::{
 use app::ports::KitViewsError;
 use domain::fleet::{KeyFile, MAX_TYPED_GROUP_BYTES, OsUserName, SeedGroup, TypedGroup};
 use l10n::{Localizer, MessageId, msg};
+use platform::data_dir_lock::{DataDirLock, LockError};
 use platform::identity::FileIdentity;
 use platform::kit_views::FileKitViews;
 use platform::{SystemClock, dirs, os_user, private_file, terminal};
@@ -83,8 +84,26 @@ pub(crate) fn recovery_kit(out: Option<PathBuf>, confirm: bool, plain: bool) -> 
 /// and the kit's use cases there.
 struct OwnHub {
     user: OsUserName,
+    data_dir: PathBuf,
     command: RecoveryKitCommand,
     runtime: tokio::runtime::Runtime,
+}
+
+/// The data folder's lock while the daemon is stopped, held as the kit's
+/// use case reads the key files: it finishes a recovery cut short first, so
+/// `hub-recover` and the daemon's start can't meanwhile. `None` while the
+/// daemon holds it, which finished any at its start, or with no data
+/// folder, which holds no recovery; `Err` with the system's words when the
+/// lock can't be taken.
+fn while_stopped(data_dir: &Path) -> Result<Option<DataDirLock>, String> {
+    if !data_dir.is_dir() {
+        return Ok(None);
+    }
+    match DataDirLock::acquire(data_dir) {
+        Ok(lock) => Ok(Some(lock)),
+        Err(LockError::InUse { .. }) => Ok(None),
+        Err(LockError::Unavailable { detail }) => Err(detail),
+    }
 }
 
 /// The user who runs the command and the data folder, when the folder is
@@ -140,6 +159,7 @@ fn own_hub(localizer: &Localizer) -> io::Result<Result<OwnHub, ExitCode>> {
     );
     Ok(Ok(OwnHub {
         user,
+        data_dir,
         command,
         runtime,
     }))
@@ -155,6 +175,7 @@ fn run(localizer: &Localizer, out: Option<PathBuf>) -> io::Result<ExitCode> {
     };
     let OwnHub {
         user,
+        data_dir,
         command,
         runtime,
     } = match own_hub(localizer)? {
@@ -178,7 +199,20 @@ fn run(localizer: &Localizer, out: Option<PathBuf>) -> io::Result<ExitCode> {
             Err(error) => return refused(localizer, &error.to_string()),
         },
     };
-    let kit = match runtime.block_on(command.show(user)) {
+    let shown_kit = match while_stopped(&data_dir) {
+        Ok(lock) => {
+            let shown_kit = runtime.block_on(command.show(user));
+            drop(lock);
+            shown_kit
+        }
+        Err(detail) => {
+            if let KitOutput::File(path) = &output {
+                discard(path);
+            }
+            return refused(localizer, &detail);
+        }
+    };
+    let kit = match shown_kit {
         Ok(kit) => kit,
         Err(refusal) => {
             if let KitOutput::File(path) = &output {
@@ -217,18 +251,28 @@ fn run_confirm(localizer: &Localizer) -> io::Result<ExitCode> {
     }
     let OwnHub {
         user,
+        data_dir,
         command,
         runtime,
     } = match own_hub(localizer)? {
         Ok(hub) => hub,
         Err(code) => return Ok(code),
     };
-    let group = match runtime.block_on(command.group_to_ask()) {
+    // The lock is let go while the person types, so the daemon may start
+    // meanwhile.
+    let asked = match while_stopped(&data_dir) {
+        Ok(_lock) => runtime.block_on(command.group_to_ask()),
+        Err(detail) => return refused(localizer, &detail),
+    };
+    let group = match asked {
         Ok(group) => group,
         Err(refusal) => return kit_refused(localizer, &refusal),
     };
     let confirmed = match typed_group(localizer, group)? {
-        Some(typed) => runtime.block_on(command.confirm(user, group, &typed)),
+        Some(typed) => match while_stopped(&data_dir) {
+            Ok(_lock) => runtime.block_on(command.confirm(user, group, &typed)),
+            Err(detail) => return refused(localizer, &detail),
+        },
         None => Err(KitConfirmRefused::WrongGroup),
     };
     match confirmed {

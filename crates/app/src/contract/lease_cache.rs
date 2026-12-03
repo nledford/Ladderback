@@ -78,7 +78,7 @@ fn kept() -> Option<HeldLeases> {
             (repository('a')?, floor(0, 1, 2)),
             (
                 repository('b')?,
-                floor(i64::MAX as u64, i64::MAX as u64, i64::MAX as u64),
+                floor(u32::MAX, i64::MAX as u64, i64::MAX as u64),
             ),
         ],
         [(repository('a')?, proof)],

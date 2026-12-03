@@ -89,7 +89,7 @@ pub trait Identity: Send + Sync {
     /// back once this has answered. A recovery is made at this write.
     async fn write_recoveries(&self, recoveries: &HubRecoveries) -> Result<(), IdentityError>;
 
-    /// Keeps `seed` beside `file`, staged under the name `<file>.new`,
+    /// Keeps `seed` beside `file`, staged under the name `<file>.recovery`,
     /// whole and durable once this has answered, in place of one staged
     /// before. `file` itself is left as it is.
     async fn stage_seed(&self, file: SeedFile, seed: &SigningSeed) -> Result<(), IdentityError>;

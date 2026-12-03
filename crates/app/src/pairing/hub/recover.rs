@@ -14,14 +14,16 @@
 //! seeds are staged beside their files, then the recovery is kept, which
 //! is the moment it is made, then each staged seed takes its file's place
 //! and the recovery key is replaced. A recovery cut short before it was
-//! kept never happened, and one cut short after is finished at the hub's
-//! next start or the next `hub-recover` ([`finish_recovery`]).
+//! kept never happened, and one cut short after is finished before
+//! anything reads the hub's keys: at its next start, by `pairing-token`,
+//! `recovery-kit` or the next `hub-recover` ([`finish_recovery`]).
 
 use std::sync::Arc;
 
+use domain::Timestamp;
 use domain::fleet::{
-    EpochSeconds, Fingerprint, KeyFile, KitAct, KitView, KitViewer, KitWay, OsUserName, Recovery,
-    SeedFile, SeedText, SignedMessage, SigningSeed,
+    EpochSeconds, Fingerprint, KeyFile, KitAct, KitView, KitViewer, KitWay, OsUserName, PublicKey,
+    Recovery, SeedFile, SeedText, SignedMessage, SigningSeed,
 };
 
 use super::HubPairingError;
@@ -30,7 +32,8 @@ use crate::ports::{
     Clock, Identity, IdentityError, KitViews, Random, RandomUnavailable, Signing, SigningError,
 };
 
-/// Why the hub wasn't recovered: nothing changed.
+/// Why `hub-recover` failed: nothing changed, but for
+/// [`KeptNotFinished`](Self::KeptNotFinished).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecoverRefused {
     /// The data folder holds no recovery key to compare the seed with: the
@@ -110,7 +113,7 @@ impl HubRecovery {
     /// The fingerprint of the recovery key `seed` makes: the one its
     /// Recovery Kit shows, for the person to compare.
     pub fn fingerprint(&self, seed: &SigningSeed) -> Result<Fingerprint, RecoverRefused> {
-        todo!()
+        Ok(Fingerprint::of_key(&self.signing.public_key(seed)?))
     }
 
     /// Recovers the hub with `seed`, run by `user`, and answers the new
@@ -122,8 +125,96 @@ impl HubRecovery {
         seed: SigningSeed,
         user: OsUserName,
     ) -> Result<RecoveryKit, RecoverRefused> {
-        todo!()
+        let identity = self.identity.as_ref();
+        finish_recovery(identity, self.signing.as_ref()).await?;
+        let kept = identity
+            .recovery_key()
+            .await?
+            .ok_or(RecoverRefused::NoRecoveryKey)?;
+        let old_recovery_key = self.signing.public_key(&seed)?;
+        if old_recovery_key != kept {
+            return Err(RecoverRefused::WrongSeed {
+                seed: Fingerprint::of_key(&old_recovery_key),
+                kept: Fingerprint::of_key(&kept),
+            });
+        }
+        let recoveries = identity.recoveries().await?;
+        let number = recoveries
+            .next_number()
+            .ok_or(RecoverRefused::NumberExhausted)?;
+        let now = self.clock.now();
+        let made_at = EpochSeconds::from_timestamp(now).ok_or(RecoverRefused::ClockBeforeEpoch)?;
+        let hub_seed = SigningSeed::from_bytes(self.random.token()?);
+        let recovery_seed = SigningSeed::from_bytes(self.random.token()?);
+        let new_hub_key = self.signing.public_key(&hub_seed)?;
+        let new_recovery_key = self.signing.public_key(&recovery_seed)?;
+        let handover = SignedMessage::RecoveryHandover {
+            recovery_key: old_recovery_key,
+            new_hub_key,
+            recovery_number: number,
+            made_at,
+        };
+        let rotation = SignedMessage::RecoveryRotation {
+            old_recovery_key,
+            new_recovery_key,
+            recovery_number: number,
+            made_at,
+        };
+        let recovery = Recovery {
+            number,
+            made_at,
+            old_recovery_key,
+            new_recovery_key,
+            new_hub_key,
+            handover_signature: self.signing.sign(&seed, &handover.to_bytes())?,
+            rotation_signature: self.signing.sign(&seed, &rotation.to_bytes())?,
+        };
+        drop(seed);
+        // The recovery key the hub keeps is the last recovery's new one,
+        // once [`finish_recovery`] has run, so the recovery follows.
+        let kept_recoveries = recoveries
+            .with(recovery)
+            .map_err(|_| IdentityError::Damaged {
+                file: KeyFile::HubRecoveries,
+            })?;
+        self.views
+            .record(KitView {
+                act: KitAct::Viewed,
+                way: KitWay::Command,
+                at: now,
+                viewer: KitViewer::OsUser(user),
+                peer: None,
+            })
+            .await
+            .map_err(HubPairingError::KitViews)?;
+        identity.stage_seed(SeedFile::HubKey, &hub_seed).await?;
+        identity
+            .stage_seed(SeedFile::RecoverySeed, &recovery_seed)
+            .await?;
+        identity.write_recoveries(&kept_recoveries).await?;
+        let made_at = finish_kept(identity, new_recovery_key)
+            .await
+            .map_err(RecoverRefused::KeptNotFinished)?;
+        Ok(RecoveryKit {
+            seed: SeedText::of(&recovery_seed),
+            recovery_key: Fingerprint::of_key(&new_recovery_key),
+            hub_key: Fingerprint::of_key(&new_hub_key),
+            made_at: made_at.unwrap_or(now),
+            recovery_number: number,
+        })
     }
+}
+
+/// Puts the seeds of the recovery just kept in place and its new recovery
+/// key, and answers when its recovery seed was made.
+async fn finish_kept(
+    identity: &dyn Identity,
+    new_recovery_key: PublicKey,
+) -> Result<Option<Timestamp>, HubPairingError> {
+    identity.promote_seed(SeedFile::HubKey).await?;
+    identity.promote_seed(SeedFile::RecoverySeed).await?;
+    identity.replace_recovery_key(new_recovery_key).await?;
+    Ok(identity.recovery_seed_made().await?)
 }
 
 /// Finishes a recovery cut short after it was kept: each seed staged for
@@ -134,8 +225,31 @@ pub(super) async fn finish_recovery(
     identity: &dyn Identity,
     signing: &dyn Signing,
 ) -> Result<(), HubPairingError> {
-        todo!()
+    let recoveries = identity.recoveries().await?;
+    let last = recoveries.last();
+    for (file, made) in [
+        (SeedFile::HubKey, last.map(|recovery| recovery.new_hub_key)),
+        (
+            SeedFile::RecoverySeed,
+            last.map(|recovery| recovery.new_recovery_key),
+        ),
+    ] {
+        let Some(staged) = identity.staged_seed(file).await? else {
+            continue;
+        };
+        if Some(signing.public_key(&staged)?) == made {
+            identity.promote_seed(file).await?;
+        } else {
+            identity.discard_staged_seed(file).await?;
+        }
     }
+    if let Some(last) = last
+        && identity.recovery_key().await? != Some(last.new_recovery_key)
+    {
+        identity.replace_recovery_key(last.new_recovery_key).await?;
+    }
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests;

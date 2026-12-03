@@ -375,6 +375,9 @@ impl HubPairing {
     /// time; once the Recovery Kit is confirmed only the public half is
     /// left, and it is enough.
     pub async fn keys(&self) -> Result<HubKeys, HubPairingError> {
+        // A recovery cut short once it was kept is finished first, so no
+        // key it replaced is read (§16, decision 120).
+        recover::finish_recovery(self.identity.as_ref(), self.signing.as_ref()).await?;
         let seed = match self.identity.seed(SeedFile::HubKey).await? {
             Some(seed) => seed,
             None => self.new_hub_seed().await?,

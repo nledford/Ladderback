@@ -209,42 +209,96 @@ impl Identity for FileIdentity {
     }
 
     async fn recoveries(&self) -> Result<HubRecoveries, IdentityError> {
-        todo!()
+        Ok(self
+            .read(KeyFile::HubRecoveries, HubRecoveries::parse)
+            .await?
+            .unwrap_or_default())
     }
 
     async fn write_recoveries(&self, recoveries: &HubRecoveries) -> Result<(), IdentityError> {
-        todo!()
+        let file = KeyFile::HubRecoveries;
+        let folder = self.folder.clone();
+        let text = recoveries.to_text();
+        blocking(file, move || {
+            replace(&folder, file, text.as_bytes()).map_err(|error| unavailable(file, &error))
+        })
+        .await
     }
 
     /// Writes the seed under a private name and renames it to
-    /// `<file>.new`, so the staged file holds one seed or another, never
+    /// `<file>.recovery`, so the staged file holds one seed or another, never
     /// part of each.
     async fn stage_seed(&self, file: SeedFile, seed: &SigningSeed) -> Result<(), IdentityError> {
-        todo!()
+        let file = file.key_file();
+        let folder = self.folder.clone();
+        let text = line(seed.to_hex());
+        blocking(file, move || {
+            let staged = staged_path(&folder, file);
+            replace_at(&folder, file, &staged, text.as_bytes())
+                .map_err(|error| unavailable(file, &error))
+        })
+        .await
     }
 
     async fn staged_seed(&self, file: SeedFile) -> Result<Option<SigningSeed>, IdentityError> {
-        todo!()
+        let file = file.key_file();
+        let path = staged_path(&self.folder, file);
+        blocking(file, move || read_parsed(&path, file, parse_seed)).await
     }
 
     async fn promote_seed(&self, file: SeedFile) -> Result<(), IdentityError> {
-        todo!()
+        let file = file.key_file();
+        let folder = self.folder.clone();
+        blocking(file, move || {
+            match fs::rename(staged_path(&folder, file), folder.join(file.file_name())) {
+                Ok(()) => sync_dir(&folder),
+                // A rename made whose folder sync then failed is synced again
+                // before it is done.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    if folder.is_dir() {
+                        sync_dir(&folder)
+                    } else {
+                        Ok(())
+                    }
+                }
+                Err(error) => Err(error),
+            }
+            .map_err(|error| unavailable(file, &error))
+        })
+        .await
     }
 
     async fn discard_staged_seed(&self, file: SeedFile) -> Result<(), IdentityError> {
-        todo!()
+        let file = file.key_file();
+        let folder = self.folder.clone();
+        blocking(file, move || {
+            match fs::remove_file(staged_path(&folder, file)) {
+                Ok(()) => sync_dir(&folder),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(error),
+            }
+            .map_err(|error| unavailable(file, &error))
+        })
+        .await
     }
 
     async fn replace_recovery_key(&self, key: PublicKey) -> Result<(), IdentityError> {
-        todo!()
+        let file = KeyFile::RecoveryKey;
+        let folder = self.folder.clone();
+        let text = line(Zeroizing::new(key.to_hex()));
+        blocking(file, move || {
+            replace(&folder, file, text.as_bytes()).map_err(|error| unavailable(file, &error))
+        })
+        .await
     }
 }
 
-/// Where a recovery stages the new seed of `file`: `<file>.new`, a name the
-/// backup exclusion leaves out with the file's own (decision 120, "Crash-safe
-/// order").
+/// Where a recovery stages the new seed of `file`: `<file>.recovery`, a name
+/// the backup exclusion leaves out with the file's own, and never a
+/// rotation's `<file>.new` (decision 120, "Crash-safe order"), so finishing
+/// one never touches the other's.
 fn staged_path(folder: &Path, file: KeyFile) -> PathBuf {
-    folder.join(format!("{}.new", file.file_name()))
+    folder.join(format!("{}.recovery", file.file_name()))
 }
 
 /// Takes the counter file's lock, raises the counter and writes it. The

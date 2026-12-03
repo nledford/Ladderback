@@ -371,6 +371,11 @@ exclude_re = [
     # the next byte, which is under 256. They never share a bit, so `|` and
     # `^` give the same number. Other bits (`&`) are caught.
     'crates/domain/src/planning/proposal\.rs.*: replace \| with \^ in ProposalId::from_bytes$',
+    # A recovery seed typed back is read five bits a character: what is held
+    # is shifted five bits left, whose low five bits are then zero, and joined
+    # with the next character's value, which is under 32. They never share a
+    # bit, so `|` and `^` give the same number. Other bits (`&`) are caught.
+    'crates/domain/src/fleet/recovery_kit\.rs.*: replace \| with \^ in SeedText::read$',
     # `HttpNotifier::in_locale` keeps the localizer of the last agent locale
     # it wrote in (for a message's text and its ntfy title), so the catalogs
     # are read once a locale rather than once a message. A guard of `false`

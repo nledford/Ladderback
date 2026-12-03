@@ -42,6 +42,9 @@ struct Kept {
     /// What putting a staged seed in place fails with, while it does: a
     /// recovery cut short there.
     promote_refused: Option<IdentityError>,
+    /// What reading `hub-recoveries` fails with, while it does, once the
+    /// reads still let through are spent.
+    recoveries_refused: Option<(usize, IdentityError)>,
 }
 
 /// The counter's lock, let go when the attempt that holds it is dropped.
@@ -91,7 +94,7 @@ impl InMemoryIdentity {
     /// Reading the recoveries kept fails with `error` once `after` more
     /// reads have succeeded, or, with `None`, succeeds again.
     pub fn refuse_recoveries(&self, refused: Option<(usize, IdentityError)>) {
-        todo!()
+        self.kept().recoveries_refused = refused;
     }
 
     fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
@@ -187,31 +190,51 @@ impl Identity for InMemoryIdentity {
     }
 
     async fn recoveries(&self) -> Result<HubRecoveries, IdentityError> {
-        todo!()
+        let mut kept = self.kept();
+        match &mut kept.recoveries_refused {
+            Some((0, error)) => return Err(error.clone()),
+            Some((after, _)) => *after -= 1,
+            None => {}
+        }
+        Ok(kept.recoveries.clone())
     }
 
     async fn write_recoveries(&self, recoveries: &HubRecoveries) -> Result<(), IdentityError> {
-        todo!()
+        self.kept().recoveries = recoveries.clone();
+        Ok(())
     }
 
     async fn stage_seed(&self, file: SeedFile, seed: &SigningSeed) -> Result<(), IdentityError> {
-        todo!()
+        self.kept().staged.insert(file, seed.clone());
+        Ok(())
     }
 
     async fn staged_seed(&self, file: SeedFile) -> Result<Option<SigningSeed>, IdentityError> {
-        todo!()
+        Ok(self.kept().staged.get(&file).cloned())
     }
 
     async fn promote_seed(&self, file: SeedFile) -> Result<(), IdentityError> {
-        todo!()
+        let mut kept = self.kept();
+        if let Some(error) = &kept.promote_refused {
+            return Err(error.clone());
+        }
+        if let Some(seed) = kept.staged.remove(&file) {
+            if file == SeedFile::RecoverySeed {
+                kept.recovery_made = Some(kept.now.unwrap_or(Timestamp::UNIX_EPOCH));
+            }
+            kept.seeds.insert(file, seed);
+        }
+        Ok(())
     }
 
     async fn discard_staged_seed(&self, file: SeedFile) -> Result<(), IdentityError> {
-        todo!()
+        self.kept().staged.remove(&file);
+        Ok(())
     }
 
     async fn replace_recovery_key(&self, key: PublicKey) -> Result<(), IdentityError> {
-        todo!()
+        self.kept().recovery_key = Some(key);
+        Ok(())
     }
 }
 

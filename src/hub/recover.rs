@@ -19,8 +19,8 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use api::MsgArg;
-use app::pairing::{HubPairingError, HubRecovery, RecoverRefused, RecoveryKit};
-use domain::fleet::{OsUserName, SEED_CHARACTERS, SeedText, SigningSeed};
+use app::pairing::{HubPairingError, HubRecovery, RecoverRefused};
+use domain::fleet::{SEED_CHARACTERS, SeedText, SigningSeed};
 use l10n::{Localizer, msg};
 use platform::data_dir_lock::{DataDirLock, LockError};
 use platform::identity::FileIdentity;
@@ -48,8 +48,16 @@ const MAX_SEED_LINES: usize = SEED_CHARACTERS + 12;
 /// was given after the command, which is refused unread: a seed there
 /// would be kept by `ps` and the shell's history.
 pub(crate) fn hub_recover(out: Option<PathBuf>, given: bool, plain: bool) -> ExitCode {
-        todo!()
-    }
+    // Core dumps and debugger attach are off before the seed is read
+    // (decision 98).
+    let localizer = crate::start_protected(plain, None);
+    let ran = if given {
+        say(&localizer, msg::CLI_HUB_RECOVER_SEED_GIVEN, &[]).map(|()| ExitCode::FAILURE)
+    } else {
+        run(&localizer, out)
+    };
+    finish(&localizer, ran)
+}
 
 fn run(localizer: &Localizer, out: Option<PathBuf>) -> io::Result<ExitCode> {
     let output = match kit_output(terminal::stdout_is_terminal(), out) {
@@ -88,30 +96,37 @@ fn run(localizer: &Localizer, out: Option<PathBuf>) -> io::Result<ExitCode> {
         Ok(runtime) => runtime,
         Err(code) => return Ok(code),
     };
-    // The file is made before the seed is read, so a path that is taken is
-    // refused before anything is asked for.
+    // A path that is taken is refused before the seed is asked for. The
+    // file is made only once the seed is read, so a command stopped at the
+    // prompt, by Ctrl-C or the end of standard input, leaves none behind,
+    // and before anything changes, so a path taken meanwhile changes
+    // nothing either.
+    if let KitOutput::File(path) = &output
+        && path.symlink_metadata().is_ok()
+    {
+        return file_exists(localizer, path);
+    }
+    let (seed, recovery) = match read(localizer, &data_dir)? {
+        Ok(read) => read,
+        Err(code) => return Ok(code),
+    };
     let file = match &output {
         KitOutput::Terminal => None,
         KitOutput::File(path) => match private_file::create_new(path) {
             Ok(file) => Some(file),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                say(
-                    localizer,
-                    msg::CLI_RECOVERY_KIT_FILE_EXISTS,
-                    &[("path", text(path.display()))],
-                )?;
-                return Ok(ExitCode::FAILURE);
+                return file_exists(localizer, path);
             }
             Err(error) => return refused(localizer, &error.to_string()),
         },
     };
-    let kit = match recover(localizer, &runtime, &data_dir, user) {
-        Ok(Ok(kit)) => kit,
-        recovered => {
+    let kit = match runtime.block_on(recovery.recover(seed, user)) {
+        Ok(kit) => kit,
+        Err(refusal) => {
             if let KitOutput::File(path) = &output {
                 discard(path);
             }
-            return recovered.map(|_| ExitCode::FAILURE);
+            return recover_refused(localizer, &refusal);
         }
     };
     let shown = kit_text(localizer, &kit, &domain::TimeZone::system());
@@ -143,15 +158,23 @@ fn run(localizer: &Localizer, out: Option<PathBuf>) -> io::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// Reads the seed, shows its recovery key's fingerprint and recovers the
-/// hub in `data_dir` with it: the new kit, or the status to end with once
-/// said why it wasn't recovered.
-fn recover(
+/// Says the kit's file `path` is taken, and nothing was changed.
+fn file_exists(localizer: &Localizer, path: &Path) -> io::Result<ExitCode> {
+    say(
+        localizer,
+        msg::CLI_RECOVERY_KIT_FILE_EXISTS,
+        &[("path", text(path.display()))],
+    )?;
+    Ok(ExitCode::FAILURE)
+}
+
+/// Reads the seed and shows its recovery key's fingerprint: the seed and
+/// the recovery of the hub in `data_dir`, or the status to end with once
+/// said why there is none.
+fn read(
     localizer: &Localizer,
-    runtime: &tokio::runtime::Runtime,
     data_dir: &Path,
-    user: OsUserName,
-) -> io::Result<Result<RecoveryKit, ExitCode>> {
+) -> io::Result<Result<(SigningSeed, HubRecovery), ExitCode>> {
     let seed = match read_seed(localizer) {
         Ok(Some(seed)) => seed,
         Ok(None) => {
@@ -175,13 +198,10 @@ fn recover(
         )?,
         Err(refusal) => return recover_refused(localizer, &refusal).map(Err),
     }
-    match runtime.block_on(recovery.recover(seed, user)) {
-        Ok(kit) => Ok(Ok(kit)),
-        Err(refusal) => recover_refused(localizer, &refusal).map(Err),
-    }
+    Ok(Ok((seed, recovery)))
 }
 
-/// Says why the hub wasn't recovered.
+/// Says why the hub wasn't recovered, or wasn't finished.
 fn recover_refused(localizer: &Localizer, refusal: &RecoverRefused) -> io::Result<ExitCode> {
     let (id, args) = match refusal {
         RecoverRefused::NoRecoveryKey => (msg::CLI_HUB_RECOVER_NOT_A_HUB, Vec::new()),
@@ -195,9 +215,11 @@ fn recover_refused(localizer: &Localizer, refusal: &RecoverRefused) -> io::Resul
             Some(args) => (msg::CLI_KEY_FILE_EXPOSED, args),
             None => return refused(localizer, &format!("{error:?}")),
         },
-        RecoverRefused::Hub(error) | RecoverRefused::KeptNotFinished(error) => {
-            return refused(localizer, &format!("{error:?}"));
-        }
+        RecoverRefused::Hub(error) => return refused(localizer, &format!("{error:?}")),
+        RecoverRefused::KeptNotFinished(error) => (
+            msg::CLI_HUB_RECOVER_KEPT_NOT_FINISHED,
+            vec![("detail", text(format!("{error:?}")))],
+        ),
     };
     say(localizer, id, &args)?;
     Ok(ExitCode::FAILURE)
@@ -210,7 +232,10 @@ fn recover_refused(localizer: &Localizer, refusal: &RecoverRefused) -> io::Resul
 fn read_seed(localizer: &Localizer) -> io::Result<Option<SigningSeed>> {
     let at_terminal = terminal::stdin_is_terminal();
     // Echo is off before the prompt is shown, so nothing typed after it is
-    // shown, nor discarded when the terminal's settings change.
+    // shown, nor discarded when the terminal's settings change. Standard
+    // input's own buffer keeps what it read, unwiped, until the process
+    // ends; no safe code reaches it, and core dumps and debugger attach are
+    // off (decision 98).
     let mut input = terminal::SecretInput::stdin()?;
     if at_terminal {
         to_stderr(&format!(
@@ -220,7 +245,11 @@ fn read_seed(localizer: &Localizer) -> io::Result<Option<SigningSeed>> {
                 .into_text()
         ))?;
     }
-    let mut typed = Zeroizing::new(String::with_capacity(MAX_SEED_LINES * MAX_SEED_LINE_BYTES));
+    // Each line and the line ending pushed after it: the text never grows
+    // past this, so it is never moved, leaving a copy behind.
+    let mut typed = Zeroizing::new(String::with_capacity(
+        MAX_SEED_LINES * (MAX_SEED_LINE_BYTES + 1),
+    ));
     for _ in 0..MAX_SEED_LINES {
         let line = match input.read_line(MAX_SEED_LINE_BYTES) {
             Ok(line) => Zeroizing::new(line),

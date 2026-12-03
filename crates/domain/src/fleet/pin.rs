@@ -56,7 +56,7 @@ pub struct HubPin {
     /// The recovery key, which only a rotation it signs itself replaces.
     pub recovery_key: PublicKey,
     /// The highest recovery number followed; 0 before any.
-    pub recovery_number: u64,
+    pub recovery_number: u32,
     /// The hub's generation floor for the pinned key: a lower one is
     /// refused (`generation-lower`).
     pub generation: u64,
@@ -238,7 +238,7 @@ struct Read {
     hub_key: Option<PublicKey>,
     tls: Option<TokenTls>,
     recovery_key: Option<PublicKey>,
-    recovery_number: Option<u64>,
+    recovery_number: Option<u32>,
     generation: Option<u64>,
     address: Option<HubAddress>,
     given_address: Option<HubAddress>,
@@ -325,7 +325,7 @@ fn tls(value: &str) -> Option<TokenTls> {
 }
 
 /// Decimal digits alone, as a `u64`.
-fn number(value: &str) -> Option<u64> {
+fn number<T: std::str::FromStr>(value: &str) -> Option<T> {
     if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }

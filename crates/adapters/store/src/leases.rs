@@ -71,7 +71,8 @@ impl LeaseCache for SqliteStore {
                 Ok((
                     repository,
                     EpochFloor {
-                        recovery_number: number_of(row, "recovery_number")?,
+                        recovery_number: u32::try_from(number_of(row, "recovery_number")?)
+                            .map_err(|_| corrupt("recovery_number"))?,
                         generation: number_of(row, "generation")?,
                         epoch: epoch_of(row)?,
                     },
@@ -128,7 +129,7 @@ impl LeaseCache for SqliteStore {
             let proof = leases.proof(repository);
             sqlx::query(KEEP_FLOOR)
                 .bind(repository.as_str())
-                .bind(column(floor.recovery_number)?)
+                .bind(i64::from(floor.recovery_number))
                 .bind(column(floor.generation)?)
                 .bind(column(floor.epoch.get())?)
                 .bind(proof.map(|proof| proof.expires_at.as_millisecond()))

@@ -45,36 +45,88 @@ impl Recovery {
     /// The `recovery-handover` its old recovery key signs: the hub key is
     /// now `new_hub_key`.
     pub const fn handover(&self) -> SignedMessage<'static> {
-        todo!()
+        SignedMessage::RecoveryHandover {
+            recovery_key: self.old_recovery_key,
+            new_hub_key: self.new_hub_key,
+            recovery_number: self.number,
+            made_at: self.made_at,
+        }
     }
 
     /// The `recovery-rotation` its old recovery key signs: the recovery key
     /// is now `new_recovery_key`.
     pub const fn rotation(&self) -> SignedMessage<'static> {
-        todo!()
+        SignedMessage::RecoveryRotation {
+            old_recovery_key: self.old_recovery_key,
+            new_recovery_key: self.new_recovery_key,
+            recovery_number: self.number,
+            made_at: self.made_at,
+        }
     }
 
     /// Its line in `hub-recoveries`: the number, the time, the three keys
     /// and the two signatures, in hex, separated by one space.
     fn line(&self) -> String {
-        todo!()
+        format!(
+            "{} {} {} {} {} {} {}\n",
+            self.number,
+            self.made_at.seconds(),
+            self.old_recovery_key.to_hex(),
+            self.new_recovery_key.to_hex(),
+            self.new_hub_key.to_hex(),
+            lower_hex(self.handover_signature.as_bytes()),
+            lower_hex(self.rotation_signature.as_bytes()),
+        )
     }
 
     /// The recovery a line of `hub-recoveries` holds, or `None`.
     fn parse_line(line: &str) -> Option<Self> {
-        todo!()
+        let mut fields = line.split(' ');
+        let mut next = || fields.next();
+        let number = u32::try_from(decimal(next()?)?).ok()?;
+        let made_at = EpochSeconds::from_seconds(decimal(next()?)?);
+        let old_recovery_key = PublicKey::from_hex(next()?).ok()?;
+        let new_recovery_key = PublicKey::from_hex(next()?).ok()?;
+        let new_hub_key = PublicKey::from_hex(next()?).ok()?;
+        let handover_signature = signature(next()?)?;
+        let rotation_signature = signature(next()?)?;
+        if next().is_some() {
+            return None;
+        }
+        Some(Self {
+            number,
+            made_at,
+            old_recovery_key,
+            new_recovery_key,
+            new_hub_key,
+            handover_signature,
+            rotation_signature,
+        })
     }
 }
 
-/// A decimal number of at most 20 digits, none of them a sign.
+/// A decimal number, its digits alone: no sign, and none past what a `u64`
+/// holds.
 fn decimal(text: &str) -> Option<u64> {
-        todo!()
+    if !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
     }
+    text.parse().ok()
+}
 
 /// A signature as 128 lower-case hex digits.
 fn signature(text: &str) -> Option<Signature> {
-        todo!()
+    let (first, second) = (text.get(..KEY_BYTES * 2)?, text.get(KEY_BYTES * 2..)?);
+    let mut low = [0; KEY_BYTES];
+    let mut high = [0; KEY_BYTES];
+    if !(decode_hex32(first, &mut low) && decode_hex32(second, &mut high)) {
+        return None;
     }
+    let mut bytes = [0; SIGNATURE_BYTES];
+    bytes.get_mut(..KEY_BYTES)?.copy_from_slice(&low);
+    bytes.get_mut(KEY_BYTES..)?.copy_from_slice(&high);
+    Signature::from_bytes(bytes).ok()
+}
 
 /// Why a recovery can't follow the ones kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,13 +151,14 @@ impl HubRecoveries {
 
     /// The latest recovery, or `None` on a hub never recovered.
     pub fn last(&self) -> Option<&Recovery> {
-        todo!()
+        self.0.last()
     }
 
     /// The number the next recovery takes: one above the last, 1 on a hub
     /// never recovered; `None` past the most a number holds.
     pub fn next_number(&self) -> Option<u32> {
-        todo!()
+        self.last()
+            .map_or(Some(1), |last| last.number.checked_add(1))
     }
 
     /// The recoveries with `recovery` after them, the oldest let go of past
@@ -113,19 +166,50 @@ impl HubRecoveries {
     /// number of a recovery onto an empty data folder comes from the
     /// Recovery Kit (decision 185).
     pub fn with(&self, recovery: Recovery) -> Result<Self, RecoveryRefused> {
-        todo!()
+        if let Some(last) = self.last() {
+            if Some(recovery.number) != last.number.checked_add(1) {
+                return Err(RecoveryRefused::Number);
+            }
+            if recovery.old_recovery_key != last.new_recovery_key {
+                return Err(RecoveryRefused::Chain);
+            }
+        }
+        let skip = (self.0.len() + 1).saturating_sub(MAX_RECOVERIES);
+        let kept = self
+            .0
+            .iter()
+            .skip(skip)
+            .cloned()
+            .chain([recovery])
+            .collect();
+        Ok(Self(kept))
     }
 
     /// The text of `hub-recoveries`: one line each, oldest first.
     pub fn to_text(&self) -> String {
-        todo!()
+        self.0.iter().fold(String::new(), |mut text, recovery| {
+            // Writing to a `String` can't fail.
+            let _ = write!(text, "{}", recovery.line());
+            text
+        })
     }
 
     /// The recoveries `hub-recoveries` holds, or `None` for text that isn't
     /// one: a line that isn't a recovery, more than [`MAX_RECOVERIES`], or
     /// recoveries that don't follow each other.
     pub fn parse(text: &str) -> Option<Self> {
-        todo!()
+        let body = text.strip_suffix('\n').unwrap_or(text);
+        if body.is_empty() {
+            return Some(Self::default());
+        }
+        let mut kept = Self::default();
+        for (count, line) in body.split('\n').enumerate() {
+            if count >= MAX_RECOVERIES {
+                return None;
+            }
+            kept = kept.with(Recovery::parse_line(line)?).ok()?;
+        }
+        Some(kept)
     }
 }
 

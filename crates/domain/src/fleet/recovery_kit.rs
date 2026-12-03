@@ -79,14 +79,35 @@ impl SeedText {
     /// `None` for any other text, and for one whose last character carries
     /// bits past the seed's 256, so each seed is read from one text only.
     pub fn read(text: &str) -> Option<SigningSeed> {
-        todo!()
+        let mut bytes = Zeroizing::new([0_u8; KEY_BYTES]);
+        // The bits not yet written, at most 12, in the low end of `held`.
+        let mut held: u16 = 0;
+        let mut count: u32 = 0;
+        let mut written = 0;
+        let mut characters = 0;
+        for symbol in typed_symbols(text) {
+            let value = CROCKFORD.iter().position(|c| char::from(*c) == symbol)?;
+            characters += 1;
+            if characters > SEED_CHARACTERS {
+                return None;
+            }
+            held = (held << 5) | u16::try_from(value).ok()?;
+            count += 5;
+            if count >= 8 {
+                count -= 8;
+                *bytes.get_mut(written)? = u8::try_from((held >> count) & 0xff).ok()?;
+                written += 1;
+            }
+        }
+        let padding = held & ((1 << count) - 1);
+        (characters == SEED_CHARACTERS && padding == 0).then(|| SigningSeed::from_bytes(*bytes))
     }
 
     /// How many characters of a seed `text` holds, read as [`SeedText::read`]
     /// reads them, separators left out: a seed typed line by line is whole
     /// at [`SEED_CHARACTERS`].
     pub fn characters_in(text: &str) -> usize {
-        todo!()
+        typed_symbols(text).count()
     }
 }
 
