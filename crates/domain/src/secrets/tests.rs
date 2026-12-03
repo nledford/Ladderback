@@ -183,10 +183,7 @@ fn older_go_quotes_bmp_and_supplementary_characters_and_preserves_other_escapes(
     let secret = "CANARY\u{7}\u{1c89}\u{1cc00}";
     let redactor = redactor(&[secret]);
     assert_eq!(redactor.redact(r"old CANARY\a\u1c89\U0001cc00"), "old ***");
-    assert_eq!(
-        redactor.redact(&format!("new CANARY\\a\u{1c89}\u{1cc00}")),
-        "new ***"
-    );
+    assert_eq!(redactor.redact("new CANARY\\a\u{1c89}\u{1cc00}"), "new ***");
     assert_eq!(older_go_quoted("CANARY\u{7}"), None);
 }
 
