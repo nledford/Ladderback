@@ -425,7 +425,9 @@ fn password_is(agent: &mut Agent, password: String) {
     password_from(agent, SecretRef::Inline(SecretValue::new(password)));
 }
 
-#[given("the repository's password contains a backslash, a bell and a character added in Unicode 16")]
+#[given(
+    "the repository's password contains a backslash, a bell and a character added in Unicode 16"
+)]
 fn password_with_new_unicode(agent: &mut Agent) {
     password_from(
         agent,
