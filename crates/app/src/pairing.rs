@@ -24,11 +24,11 @@ pub use connection::{ConnectFailure, ConnectToHub, Connected};
 pub use heard::HeardFromHub;
 pub use hub::{
     AgentsListed, ApprovalAsk, CloseConnection, CommandAsk, CommandAskRefused, CommandQueue,
-    HelloAnswer, HubHandshake, HubKeys, HubPairing, HubPairingError, HubStart, KitAsk,
+    HelloAnswer, HubHandshake, HubKeys, HubPairing, HubPairingError, HubRecovery, HubStart, KitAsk,
     KitAskRefused, KitConfirmRefused, KitConfirmation, KitGroupAsk, MACHINES_WATCHED_EVERY,
-    Machine, MadeToken, MessageRefused, OutgoingCommand, ProofAnswer, RecoveryAsk, RecoveryKit,
-    RecoveryKitCommand, RemovalAsk, TokenAsk, TokenAskRefused, UnusedTokens, WatchMachines,
-    progress_dto, proven_floors, signed_grants, time_of,
+    Machine, MadeToken, MessageRefused, OutgoingCommand, ProofAnswer, RecoverRefused, RecoveryAsk,
+    RecoveryKit, RecoveryKitCommand, RemovalAsk, TokenAsk, TokenAskRefused, UnusedTokens,
+    WatchMachines, progress_dto, proven_floors, signed_grants, time_of,
 };
 pub use machine::{Followed, NotAHostname, Refusal, Unconnected, Unpaired, hostname_or_own};
 pub use page::{PageAsk, PageRefused, PairFromPage, PairingAs, paired_shown};

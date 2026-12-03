@@ -37,7 +37,7 @@ pub struct Pause {
 /// rewound hub"). A grant below it is refused (`epoch-lower`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EpochFloor {
-    pub recovery_number: u64,
+    pub recovery_number: u32,
     pub generation: u64,
     pub epoch: LeaseEpoch,
 }
@@ -275,7 +275,7 @@ impl HeldLeases {
     pub fn take(
         &mut self,
         grants: &RepoGrants,
-        recovery_number: u64,
+        recovery_number: u32,
         asked_at: Timestamp,
     ) -> Vec<EpochLower> {
         let mut refused = Vec::new();

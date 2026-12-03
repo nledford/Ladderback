@@ -21,6 +21,7 @@ mod own_address;
 mod pin;
 mod plans;
 mod presence;
+mod recovery;
 mod recovery_kit;
 mod registry;
 mod reported;
@@ -82,6 +83,9 @@ pub use plans::{
 pub use presence::{
     DueAlerts, HEARTBEAT_EVERY, OFFLINE_ALERT_AFTER, OfflineAlerts, SILENCE_LIMIT,
     heartbeat_ack_kind, heartbeat_kind,
+};
+pub use recovery::{
+    HubRecoveries, MAX_RECOVERIES, MAX_RECOVERIES_BYTES, Recovery, RecoveryRefused,
 };
 pub use recovery_kit::{
     KIT_GROUP_ASKED_FOR, KIT_IN_BROWSER_FOR, KitAct, KitGroupAsks, KitView, KitViewer, KitWay,

@@ -38,6 +38,8 @@ mod held_prunes;
 mod hub_commands;
 #[path = "hub_plans.rs"]
 mod hub_plans;
+#[path = "hub_recovery.rs"]
+mod hub_recovery;
 #[path = "hub_unreachable.rs"]
 mod hub_unreachable;
 #[path = "leaving.rs"]
@@ -354,6 +356,9 @@ pub struct PairingWorld {
     kit_group: Option<Result<domain::fleet::SeedGroup, app::pairing::KitAskRefused>>,
     /// What the hub answered the last confirmation of the kit.
     kit_confirmed: Option<Result<(), app::pairing::KitConfirmRefused>>,
+    /// The hub's recoveries with its recovery seed
+    /// (`fleet/hub_recovery.feature`).
+    recovery: hub_recovery::RecoveryWorld,
     /// The machines the hub's browsers heard start waiting, by machine ID,
     /// each with the token ID it paired with, as the steps read them
     /// (`fleet/pairing_dialog.feature`).

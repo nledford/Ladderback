@@ -32,10 +32,15 @@ pub enum KeyFile {
     ///
     /// [`HubPin`]: super::HubPin
     HubPin,
+    /// The recoveries the hub keeps, public, one line each
+    /// ([`HubRecoveries`]).
+    ///
+    /// [`HubRecoveries`]: super::HubRecoveries
+    HubRecoveries,
 }
 
 impl KeyFile {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::AgentKey,
         Self::HubKey,
         Self::HubTlsKey,
@@ -43,6 +48,7 @@ impl KeyFile {
         Self::RecoverySeed,
         Self::ConnectionCounter,
         Self::HubPin,
+        Self::HubRecoveries,
     ];
 
     /// The file's name in the data folder.
@@ -55,6 +61,7 @@ impl KeyFile {
             Self::RecoverySeed => "hub-recovery-seed",
             Self::ConnectionCounter => "connection-counter",
             Self::HubPin => "hub-pin",
+            Self::HubRecoveries => "hub-recoveries",
         }
     }
 }

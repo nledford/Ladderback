@@ -146,6 +146,48 @@ impl crate::ports::Identity for CountingPinWrites {
     async fn begin_attempt(&self) -> Result<crate::ports::Attempt, crate::ports::IdentityError> {
         self.inner.begin_attempt().await
     }
+    async fn recoveries(
+        &self,
+    ) -> Result<domain::fleet::HubRecoveries, crate::ports::IdentityError> {
+        self.inner.recoveries().await
+    }
+
+    async fn write_recoveries(
+        &self,
+        recoveries: &domain::fleet::HubRecoveries,
+    ) -> Result<(), crate::ports::IdentityError> {
+        self.inner.write_recoveries(recoveries).await
+    }
+
+    async fn stage_seed(
+        &self,
+        file: SeedFile,
+        seed: &SigningSeed,
+    ) -> Result<(), crate::ports::IdentityError> {
+        self.inner.stage_seed(file, seed).await
+    }
+
+    async fn staged_seed(
+        &self,
+        file: SeedFile,
+    ) -> Result<Option<SigningSeed>, crate::ports::IdentityError> {
+        self.inner.staged_seed(file).await
+    }
+
+    async fn promote_seed(&self, file: SeedFile) -> Result<(), crate::ports::IdentityError> {
+        self.inner.promote_seed(file).await
+    }
+
+    async fn discard_staged_seed(&self, file: SeedFile) -> Result<(), crate::ports::IdentityError> {
+        self.inner.discard_staged_seed(file).await
+    }
+
+    async fn replace_recovery_key(
+        &self,
+        key: PublicKey,
+    ) -> Result<(), crate::ports::IdentityError> {
+        self.inner.replace_recovery_key(key).await
+    }
 }
 
 /// A welcome at the generation the pin already holds writes no pin: the

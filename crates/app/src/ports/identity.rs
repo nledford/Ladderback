@@ -3,14 +3,17 @@ use std::fmt;
 
 use async_trait::async_trait;
 use domain::Timestamp;
-use domain::fleet::{ConnectionCounter, HubPin, KeyFile, PublicKey, SeedFile, SigningSeed, TlsKey};
+use domain::fleet::{
+    ConnectionCounter, HubPin, HubRecoveries, KeyFile, PublicKey, SeedFile, SigningSeed, TlsKey,
+};
 
 /// The key files of an agent and its hub (§7.1; §16, decision 120, "The hub
 /// key" and "A copied data folder"): kept in the data folder, never the
 /// database, so `db rebuild` can't change them. A key, once kept, is never
-/// replaced by this port but in two ways, each with an order of its own: the
-/// hub key's rotation, and a new agent key when the machine takes a new
-/// machine ID (decision 154). The seeds come from the `Random` port.
+/// replaced by this port but in three ways, each with an order of its own:
+/// the hub key's rotation, a recovery with the recovery seed, which also
+/// replaces the recovery key, and a new agent key when the machine takes a
+/// new machine ID (decision 154). The seeds come from the `Random` port.
 #[async_trait]
 pub trait Identity: Send + Sync {
     /// The seed `file` holds, or `None` when there is no such file.
@@ -75,6 +78,35 @@ pub trait Identity: Send + Sync {
     /// [`IdentityError::AttemptInFlight`] meanwhile and never sends the
     /// same counter.
     async fn begin_attempt(&self) -> Result<Attempt, IdentityError>;
+
+    /// The recoveries `hub-recoveries` keeps, oldest first: none when there
+    /// is no such file (decision 120, "Rotation, recovery and the handover
+    /// chain").
+    async fn recoveries(&self) -> Result<HubRecoveries, IdentityError>;
+
+    /// Replaces `hub-recoveries` with `recoveries` as one write: a reader
+    /// finds the old list or the new one, and a power loss can't roll it
+    /// back once this has answered. A recovery is made at this write.
+    async fn write_recoveries(&self, recoveries: &HubRecoveries) -> Result<(), IdentityError>;
+
+    /// Keeps `seed` beside `file`, staged under the name `<file>.recovery`,
+    /// whole and durable once this has answered, in place of one staged
+    /// before. `file` itself is left as it is.
+    async fn stage_seed(&self, file: SeedFile, seed: &SigningSeed) -> Result<(), IdentityError>;
+
+    /// The seed staged beside `file`, or `None` when there is none.
+    async fn staged_seed(&self, file: SeedFile) -> Result<Option<SigningSeed>, IdentityError>;
+
+    /// Puts the seed staged beside `file` in its place, as one write, durable
+    /// once this has answered. Done when none is staged.
+    async fn promote_seed(&self, file: SeedFile) -> Result<(), IdentityError>;
+
+    /// Deletes the seed staged beside `file`. Done when there is none.
+    async fn discard_staged_seed(&self, file: SeedFile) -> Result<(), IdentityError>;
+
+    /// Replaces the recovery key's public half with `key`, as one write: a
+    /// recovery's new recovery key.
+    async fn replace_recovery_key(&self, key: PublicKey) -> Result<(), IdentityError>;
 }
 
 /// One connection attempt's counter, and the lock it holds until dropped.

@@ -36,6 +36,7 @@ mod live;
 mod logged;
 mod offline;
 mod presence;
+mod recover;
 #[cfg(test)]
 mod tests;
 
@@ -53,6 +54,7 @@ pub use lease_proof::{proven_floors, signed_grants};
 pub use live::{progress_dto, time_of};
 pub use offline::{MACHINES_WATCHED_EVERY, WatchMachines};
 pub use presence::{CloseConnection, CommandQueue, OutgoingCommand};
+pub use recover::{HubRecovery, RecoverRefused};
 
 /// The hub's side of pairing: its keys, its tokens, and its answers to an
 /// agent's `Connect` and `Pair`.
@@ -373,6 +375,9 @@ impl HubPairing {
     /// time; once the Recovery Kit is confirmed only the public half is
     /// left, and it is enough.
     pub async fn keys(&self) -> Result<HubKeys, HubPairingError> {
+        // A recovery cut short once it was kept is finished first, so no
+        // key it replaced is read (§16, decision 120).
+        recover::finish_recovery(self.identity.as_ref(), self.signing.as_ref()).await?;
         let seed = match self.identity.seed(SeedFile::HubKey).await? {
             Some(seed) => seed,
             None => self.new_hub_seed().await?,

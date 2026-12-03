@@ -141,6 +141,18 @@ enum Command {
         #[arg(long, conflicts_with = "out")]
         confirm: bool,
     },
+    // Hidden until #1468 slice 2 lets paired machines follow a recovery:
+    // before it, every machine refuses the recovered hub. It still runs.
+    #[command(hide = true)]
+    HubRecover {
+        #[arg(long, value_name = "PATH")]
+        out: Option<std::path::PathBuf>,
+        // Anything after the command, taken unread so a recovery seed given
+        // there is refused without being shown, as a parse error would
+        // show it.
+        #[arg(hide = true, num_args = 0.., allow_hyphen_values = true, trailing_var_arg = true)]
+        given: Vec<std::ffi::OsString>,
+    },
     InstallService,
     RemoveService,
     CheckKeyring,
@@ -286,6 +298,8 @@ fn description(path: &str, argument: Option<&str>) -> Option<MessageId> {
         ("recovery-kit", None) => msg::CLI_HELP_RECOVERY_KIT,
         ("recovery-kit", Some("out")) => msg::CLI_HELP_RECOVERY_KIT_OUT,
         ("recovery-kit", Some("confirm")) => msg::CLI_HELP_RECOVERY_KIT_CONFIRM,
+        ("hub-recover", None) => msg::CLI_HELP_HUB_RECOVER,
+        ("hub-recover", Some("out")) => msg::CLI_HELP_HUB_RECOVER_OUT,
         ("install-service", None) => msg::CLI_HELP_INSTALL_SERVICE,
         ("remove-service", None) => msg::CLI_HELP_REMOVE_SERVICE,
         ("check-keyring", None) => msg::CLI_HELP_CHECK_KEYRING,
@@ -365,6 +379,7 @@ fn main() -> ExitCode {
         Command::HubStatus { hostname } => hub::hub_status(hostname),
         Command::Unpair { yes } => hub::unpair(yes),
         Command::RecoveryKit { out, confirm } => hub::recovery_kit(out, confirm, plain),
+        Command::HubRecover { out, given } => hub::hub_recover(out, !given.is_empty(), plain),
         Command::ImportProfile {
             file,
             repo_name,
@@ -1540,6 +1555,36 @@ mod tests {
             parsed(&["recovery-kit", "--confirm", "--out", "kit.txt"]).err(),
             Some(clap::error::ErrorKind::ArgumentConflict)
         );
+    }
+
+    /// `hub-recover` takes what follows it unread, so a recovery seed given
+    /// there is refused by the command without being shown, as a parse
+    /// error would show it, whatever it looks like.
+    #[test]
+    fn hub_recover_takes_what_follows_it_unread() {
+        assert!(matches!(
+            parsed(&["hub-recover", "--out", "kit.txt"]),
+            Ok(Cli {
+                command: Command::HubRecover { out: Some(_), given },
+                ..
+            }) if given.is_empty()
+        ));
+        for args in [
+            ["hub-recover", "ABCD-EFGH"].as_slice(),
+            &["hub-recover", "--seed", "abcd"],
+            &["hub-recover", "--out", "kit.txt", "-ABCD"],
+        ] {
+            assert!(
+                matches!(
+                    parsed(args),
+                    Ok(Cli {
+                        command: Command::HubRecover { ref given, .. },
+                        ..
+                    }) if !given.is_empty()
+                ),
+                "{args:?}"
+            );
+        }
     }
 
     /// `pairing-token --forget-computer` takes a machine's hostname and no

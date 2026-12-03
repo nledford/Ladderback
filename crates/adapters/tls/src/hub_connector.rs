@@ -2,15 +2,16 @@
 //! handshake" and "Crates"): a WebSocket over plain TCP on this computer,
 //! over TLS checked against the operating system's trust store for a
 //! CA-checked address, or over TLS with the pinned certificate, whose
-//! `tls-exporter` value the handshake binds to. Frames over
-//! [`MAX_FRAME_BYTES`] are refused, and a hub that doesn't answer in time is
-//! unreachable.
+//! `tls-exporter` value the handshake binds to. The hub's first frame, its
+//! `Challenge`, is refused over [`MAX_HANDSHAKE_FRAME_BYTES`], every frame
+//! after it over [`MAX_FRAME_BYTES`], and a hub that doesn't answer in time
+//! is unreachable.
 
 use std::io;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use api::sync::{AgentFrame, HubFrame, MAX_FRAME_BYTES, PATH};
+use api::sync::{AgentFrame, HubFrame, MAX_FRAME_BYTES, MAX_HANDSHAKE_FRAME_BYTES, PATH};
 use app::ports::{HubConnector, HubLink, LinkError};
 use async_trait::async_trait;
 use domain::fleet::{Binding, Fingerprint, HubRoute, KEY_BYTES, RouteSession};
@@ -223,15 +224,18 @@ where
         socket,
         exporter,
         within: ANSWER_WITHIN,
+        bound: MAX_HANDSHAKE_FRAME_BYTES,
     }))
 }
 
-/// Writes go out at once, and what a hub that doesn't read leaves queued,
-/// its pings' pongs among it, stays bounded.
+/// No frame is read past the handshake's bound, the link holds each after
+/// the first to [`MAX_FRAME_BYTES`]; writes go out at once, and what a hub
+/// that doesn't read leaves queued, its pings' pongs among it, stays
+/// bounded.
 fn config() -> WebSocketConfig {
     WebSocketConfig::default()
-        .max_message_size(Some(MAX_FRAME_BYTES))
-        .max_frame_size(Some(MAX_FRAME_BYTES))
+        .max_message_size(Some(MAX_HANDSHAKE_FRAME_BYTES))
+        .max_frame_size(Some(MAX_HANDSHAKE_FRAME_BYTES))
         .write_buffer_size(0)
         .max_write_buffer_size(2 * MAX_FRAME_BYTES)
 }
@@ -241,6 +245,30 @@ struct WebSocketLink<S> {
     exporter: Option<[u8; KEY_BYTES]>,
     /// How long the hub may take over one frame.
     within: Duration,
+    /// The most bytes the next frame may have: the handshake's bound for
+    /// the hub's first, its `Challenge`, then [`MAX_FRAME_BYTES`].
+    bound: usize,
+}
+
+impl<S> WebSocketLink<S> {
+    /// The frame `next` carries, or `None` for a control message to pass
+    /// over; a frame past the bound is unreadable, and lowers the bound to
+    /// [`MAX_FRAME_BYTES`] once one is read.
+    fn heard(
+        &mut self,
+        next: Option<Result<Message, WsError>>,
+    ) -> Option<Result<HubFrame, LinkError>> {
+        if let Some(Ok(Message::Text(text))) = &next
+            && text.len() > self.bound
+        {
+            return Some(Err(LinkError::Unreadable));
+        }
+        let heard = heard(next);
+        if heard.is_some() {
+            self.bound = MAX_FRAME_BYTES;
+        }
+        heard
+    }
 }
 
 #[async_trait]
@@ -271,7 +299,7 @@ where
             let next = tokio::time::timeout_at(deadline, self.socket.next())
                 .await
                 .map_err(|_| no_answer())?;
-            if let Some(heard) = heard(next) {
+            if let Some(heard) = self.heard(next) {
                 return heard;
             }
         }
@@ -281,7 +309,8 @@ where
         // `next` is cancel-safe: a listen given up loses no frame. The
         // codec's size caps bound each frame as they bound `receive`'s.
         loop {
-            if let Some(heard) = heard(self.socket.next().await) {
+            let next = self.socket.next().await;
+            if let Some(heard) = self.heard(next) {
                 return heard;
             }
         }
@@ -351,6 +380,7 @@ mod tests {
             socket,
             exporter: None,
             within: Duration::from_millis(200),
+            bound: MAX_HANDSHAKE_FRAME_BYTES,
         };
         let frame = AgentFrame::Connect {
             machine_id: "00000000-0000-0000-0000-000000000001".to_owned(),
@@ -376,6 +406,7 @@ mod tests {
             socket,
             exporter: None,
             within: Duration::from_millis(200),
+            bound: MAX_HANDSHAKE_FRAME_BYTES,
         };
         let received = tokio::time::timeout(Duration::from_secs(2), link.receive()).await;
         assert!(
@@ -383,13 +414,64 @@ mod tests {
             "the read gave no error within its deadline: {received:?}"
         );
     }
+    /// A `Challenge` padded to `bytes`, a field this build doesn't know
+    /// making up the length.
+    fn challenge_of(bytes: usize) -> String {
+        let head = r#"{"type":"challenge","hub_nonce":"n","hub_key":"k","hub_handshakes":1,"hub_proof":"p","pad":""#;
+        format!("{head}{}\"}}", "a".repeat(bytes - head.len() - 2))
+    }
+
+    /// The agent's link to a hub that sends `frames`, in turn.
+    async fn link_hearing(frames: Vec<String>) -> WebSocketLink<tokio::io::DuplexStream> {
+        let (agent, hub) = tokio::io::duplex(64 * 1024);
+        let mut hub = WebSocketStream::from_raw_socket(hub, Role::Server, None).await;
+        for frame in frames {
+            hub.send(Message::text(frame)).await.unwrap();
+        }
+        tokio::spawn(async move {
+            // Kept open, so the agent's reads find what was sent.
+            let _ = hub.next().await;
+        });
+        let socket = WebSocketStream::from_raw_socket(agent, Role::Client, Some(config())).await;
+        WebSocketLink {
+            socket,
+            exporter: None,
+            within: Duration::from_secs(2),
+            bound: MAX_HANDSHAKE_FRAME_BYTES,
+        }
+    }
+
+    /// The hub's `Challenge` is read up to the handshake's bound, and every
+    /// frame after it only up to [`MAX_FRAME_BYTES`] (decision 120, "Bounds
+    /// before the proofs").
+    #[tokio::test]
+    async fn only_the_challenge_may_pass_the_frame_bound() {
+        let mut link = link_hearing(vec![
+            challenge_of(MAX_HANDSHAKE_FRAME_BYTES),
+            challenge_of(MAX_FRAME_BYTES),
+            challenge_of(MAX_FRAME_BYTES + 1),
+        ])
+        .await;
+        assert!(matches!(
+            link.receive().await,
+            Ok(HubFrame::Challenge { .. })
+        ));
+        assert!(matches!(
+            link.listen().await,
+            Ok(HubFrame::Challenge { .. })
+        ));
+        assert!(matches!(link.listen().await, Err(LinkError::Unreadable)));
+        let mut over = link_hearing(vec![challenge_of(MAX_HANDSHAKE_FRAME_BYTES + 1)]).await;
+        assert!(matches!(over.receive().await, Err(LinkError::Unreadable)));
+    }
+
     /// A frame or message past the API's limit is refused, writes go out
     /// at once, and what waits to be written stays within two frames.
     #[test]
     fn the_socket_limits_frames_and_queued_writes() {
         let config = config();
-        assert_eq!(config.max_message_size, Some(MAX_FRAME_BYTES));
-        assert_eq!(config.max_frame_size, Some(MAX_FRAME_BYTES));
+        assert_eq!(config.max_message_size, Some(MAX_HANDSHAKE_FRAME_BYTES));
+        assert_eq!(config.max_frame_size, Some(MAX_HANDSHAKE_FRAME_BYTES));
         assert_eq!(config.write_buffer_size, 0);
         assert_eq!(config.max_write_buffer_size, 2 * MAX_FRAME_BYTES);
     }

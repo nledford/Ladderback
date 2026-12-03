@@ -194,6 +194,44 @@ mod tests {
         async fn begin_attempt(&self) -> Result<Attempt, IdentityError> {
             self.files.begin_attempt().await
         }
+
+        async fn recoveries(&self) -> Result<domain::fleet::HubRecoveries, IdentityError> {
+            self.files.recoveries().await
+        }
+
+        async fn write_recoveries(
+            &self,
+            recoveries: &domain::fleet::HubRecoveries,
+        ) -> Result<(), IdentityError> {
+            self.files.write_recoveries(recoveries).await
+        }
+
+        async fn stage_seed(
+            &self,
+            file: SeedFile,
+            seed: &SigningSeed,
+        ) -> Result<(), IdentityError> {
+            self.files.stage_seed(file, seed).await
+        }
+
+        async fn staged_seed(&self, file: SeedFile) -> Result<Option<SigningSeed>, IdentityError> {
+            self.files.staged_seed(file).await
+        }
+
+        async fn promote_seed(&self, file: SeedFile) -> Result<(), IdentityError> {
+            self.files.promote_seed(file).await
+        }
+
+        async fn discard_staged_seed(&self, file: SeedFile) -> Result<(), IdentityError> {
+            self.files.discard_staged_seed(file).await
+        }
+
+        async fn replace_recovery_key(
+            &self,
+            key: domain::fleet::PublicKey,
+        ) -> Result<(), IdentityError> {
+            self.files.replace_recovery_key(key).await
+        }
     }
 
     /// Two first starts at once serve one key, the one kept first: the

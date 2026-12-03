@@ -3,6 +3,8 @@
 
 use std::io::{self, BufRead, IsTerminal, Read};
 
+use zeroize::Zeroizing;
+
 /// The terminal a person types at.
 #[cfg(unix)]
 type Tty = std::os::fd::OwnedFd;
@@ -86,11 +88,15 @@ fn stdin_tty() -> io::Result<Tty> {
     Err(cannot_hide())
 }
 
+/// The line is a secret: its bytes are read into room made for the most it
+/// may hold, so they are never moved and left behind, and wiped when it is
+/// refused.
 fn read_line_from(input: &mut impl BufRead, max: usize) -> io::Result<String> {
-    let mut line = Vec::new();
     // Room for the line ending, and one byte more to tell a line that is too
     // long from one that fits.
-    let limit = u64::try_from(max).unwrap_or(u64::MAX).saturating_add(3);
+    let room = max.saturating_add(3);
+    let mut line = Zeroizing::new(Vec::with_capacity(room));
+    let limit = u64::try_from(room).unwrap_or(u64::MAX);
     input.take(limit).read_until(b'\n', &mut line)?;
     if line.last() == Some(&b'\n') {
         line.pop();
@@ -104,8 +110,10 @@ fn read_line_from(input: &mut impl BufRead, max: usize) -> io::Result<String> {
             "the line is longer than a password",
         ));
     }
-    String::from_utf8(line)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "the line is not UTF-8"))
+    String::from_utf8(std::mem::take(&mut *line)).map_err(|error| {
+        drop(Zeroizing::new(error.into_bytes()));
+        io::Error::new(io::ErrorKind::InvalidData, "the line is not UTF-8")
+    })
 }
 
 /// The terminal's echo turned off until this is dropped; the line ending a

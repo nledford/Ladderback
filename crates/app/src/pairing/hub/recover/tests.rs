@@ -1,0 +1,251 @@
+use domain::Timestamp;
+use domain::fleet::{HubRecoveries, PublicKey};
+
+use super::*;
+use crate::fakes::{FakeClock, FakeSigning, InMemoryIdentity, InMemoryKitViews, SeededRandom};
+
+fn seed(byte: u8) -> SigningSeed {
+    SigningSeed::from_bytes([byte; 32])
+}
+
+fn key_of(seed: &SigningSeed) -> PublicKey {
+    FakeSigning.public_key(seed).unwrap()
+}
+
+fn user() -> OsUserName {
+    OsUserName::parse("nick").unwrap()
+}
+
+/// A hub whose key files hold the hub key of seed 1 and the recovery key
+/// of seed 2, and the recovery over its key files at `now`.
+async fn hub_at(now: Timestamp) -> (Arc<InMemoryIdentity>, HubRecovery) {
+    let identity = Arc::new(InMemoryIdentity::default());
+    identity.keep_seed(SeedFile::HubKey, seed(1)).await.unwrap();
+    identity.keep_recovery_key(key_of(&seed(2))).await.unwrap();
+    let recovery = HubRecovery::new(
+        identity.clone(),
+        Arc::new(FakeSigning),
+        Arc::new(FakeClock::new(now)),
+        Arc::new(InMemoryKitViews::default()),
+        Arc::new(SeededRandom::new(7)),
+    );
+    (identity, recovery)
+}
+
+async fn hub() -> (Arc<InMemoryIdentity>, HubRecovery) {
+    hub_at(Timestamp::from_second(1_800_000_000).unwrap()).await
+}
+
+async fn hub_seed(identity: &InMemoryIdentity) -> Option<[u8; 32]> {
+    identity
+        .seed(SeedFile::HubKey)
+        .await
+        .unwrap()
+        .map(|seed| *seed.expose())
+}
+
+/// The fingerprint shown for a seed is the one of the recovery key it
+/// makes, as its kit shows it.
+#[tokio::test]
+async fn the_fingerprint_shown_is_the_seeds_recovery_keys() {
+    let (_, recovery) = hub().await;
+    assert_eq!(
+        recovery.fingerprint(&seed(2)),
+        Ok(Fingerprint::of_key(&key_of(&seed(2))))
+    );
+    assert_ne!(
+        recovery.fingerprint(&seed(3)),
+        recovery.fingerprint(&seed(2))
+    );
+}
+
+/// A seed staged by a recovery cut short before it was kept is no
+/// recovery: the hub's next start deletes it and keeps its keys.
+#[tokio::test]
+async fn a_seed_staged_for_no_recovery_kept_is_deleted() {
+    let (identity, _) = hub().await;
+    identity
+        .stage_seed(SeedFile::HubKey, &seed(9))
+        .await
+        .unwrap();
+    identity
+        .stage_seed(SeedFile::RecoverySeed, &seed(10))
+        .await
+        .unwrap();
+    finish_recovery(identity.as_ref(), &FakeSigning)
+        .await
+        .unwrap();
+    assert_eq!(hub_seed(&identity).await, Some([1; 32]));
+    assert!(
+        identity
+            .seed(SeedFile::RecoverySeed)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(identity.recovery_key().await, Ok(Some(key_of(&seed(2)))));
+    for file in [SeedFile::HubKey, SeedFile::RecoverySeed] {
+        assert!(
+            identity.staged_seed(file).await.unwrap().is_none(),
+            "{file:?}"
+        );
+    }
+}
+
+/// A recovery cut short once it was kept is finished by the next
+/// `hub-recover` before it stages its own seeds, so the next recovery
+/// follows it, from the recovery seed it handed over to.
+#[tokio::test]
+async fn a_later_recovery_finishes_one_cut_short_first() {
+    let (identity, recovery) = hub().await;
+    identity.refuse_promote(Some(IdentityError::Damaged {
+        file: KeyFile::HubKey,
+    }));
+    assert_eq!(
+        recovery.recover(seed(2), user()).await.err(),
+        Some(RecoverRefused::KeptNotFinished(HubPairingError::Identity(
+            IdentityError::Damaged {
+                file: KeyFile::HubKey,
+            }
+        )))
+    );
+    identity.refuse_promote(None);
+    let first = identity.recoveries().await.unwrap().last().unwrap().clone();
+    let handed_over = identity
+        .staged_seed(SeedFile::RecoverySeed)
+        .await
+        .unwrap()
+        .unwrap();
+    let kit = recovery.recover(handed_over, user()).await.unwrap();
+    let kept = identity.recoveries().await.unwrap();
+    let numbers: Vec<u32> = kept.as_slice().iter().map(|kept| kept.number).collect();
+    assert_eq!(numbers, [1, 2]);
+    let second = kept.last().unwrap();
+    assert_eq!(second.old_recovery_key, first.new_recovery_key);
+    assert_eq!(kit.recovery_number, 2);
+    assert_eq!(
+        hub_seed(&identity)
+            .await
+            .map(|bytes| key_of(&SigningSeed::from_bytes(bytes))),
+        Some(second.new_hub_key)
+    );
+    assert_eq!(
+        identity.recovery_key().await,
+        Ok(Some(second.new_recovery_key))
+    );
+    for file in [SeedFile::HubKey, SeedFile::RecoverySeed] {
+        assert!(
+            identity.staged_seed(file).await.unwrap().is_none(),
+            "{file:?}"
+        );
+    }
+}
+
+/// A recovery cut short once it was kept is finished by the next one,
+/// which then checks its seed against the recovery key it handed over to.
+#[tokio::test]
+async fn a_recovery_finishes_one_cut_short_before_it_checks_the_seed() {
+    let (identity, recovery) = hub().await;
+    identity.refuse_promote(Some(IdentityError::Damaged {
+        file: KeyFile::HubKey,
+    }));
+    assert!(recovery.recover(seed(2), user()).await.is_err());
+    identity.refuse_promote(None);
+    let first = identity.recoveries().await.unwrap().last().unwrap().clone();
+    let refused = recovery.recover(seed(2), user()).await;
+    assert_eq!(
+        refused.err(),
+        Some(RecoverRefused::WrongSeed {
+            seed: Fingerprint::of_key(&key_of(&seed(2))),
+            kept: Fingerprint::of_key(&first.new_recovery_key),
+        })
+    );
+    assert_eq!(
+        hub_seed(&identity)
+            .await
+            .map(|bytes| key_of(&SigningSeed::from_bytes(bytes))),
+        Some(first.new_hub_key)
+    );
+}
+
+#[tokio::test]
+async fn a_hub_with_no_recovery_key_is_refused() {
+    let identity = Arc::new(InMemoryIdentity::default());
+    let recovery = HubRecovery::new(
+        identity.clone(),
+        Arc::new(FakeSigning),
+        Arc::new(FakeClock::new(
+            Timestamp::from_second(1_800_000_000).unwrap(),
+        )),
+        Arc::new(InMemoryKitViews::default()),
+        Arc::new(SeededRandom::new(7)),
+    );
+    assert_eq!(
+        recovery.recover(seed(2), user()).await.err(),
+        Some(RecoverRefused::NoRecoveryKey)
+    );
+    assert_eq!(identity.recoveries().await, Ok(HubRecoveries::default()));
+}
+
+/// A clock before 1970 makes no statement, and changes nothing.
+#[tokio::test]
+async fn a_clock_before_the_epoch_is_refused() {
+    let (identity, recovery) = hub_at(Timestamp::from_second(-1).unwrap()).await;
+    assert_eq!(
+        recovery.recover(seed(2), user()).await.err(),
+        Some(RecoverRefused::ClockBeforeEpoch)
+    );
+    assert_eq!(hub_seed(&identity).await, Some([1; 32]));
+    assert_eq!(identity.recoveries().await, Ok(HubRecoveries::default()));
+}
+
+/// A hub whose recovery number is at the most it holds can't be recovered
+/// again, and is left as it is.
+#[tokio::test]
+async fn the_last_recovery_number_is_refused() {
+    let (identity, recovery) = hub().await;
+    let signature = domain::fleet::Signature::from_bytes([1; 64]).unwrap();
+    let last = Recovery {
+        number: u32::MAX,
+        made_at: EpochSeconds::from_seconds(1),
+        old_recovery_key: key_of(&seed(4)),
+        new_recovery_key: key_of(&seed(2)),
+        new_hub_key: key_of(&seed(1)),
+        handover_signature: signature,
+        rotation_signature: signature,
+    };
+    let kept = HubRecoveries::default().with(last).unwrap();
+    identity.write_recoveries(&kept).await.unwrap();
+    assert_eq!(
+        recovery.recover(seed(2), user()).await.err(),
+        Some(RecoverRefused::NumberExhausted)
+    );
+    assert_eq!(identity.recoveries().await, Ok(kept));
+    assert_eq!(hub_seed(&identity).await, Some([1; 32]));
+}
+
+/// A view of the new kit that can't be recorded shows no kit, and the
+/// recovery isn't made.
+#[tokio::test]
+async fn a_kit_whose_view_cant_be_recorded_makes_no_recovery() {
+    let identity = Arc::new(InMemoryIdentity::default());
+    identity.keep_seed(SeedFile::HubKey, seed(1)).await.unwrap();
+    identity.keep_recovery_key(key_of(&seed(2))).await.unwrap();
+    let views = Arc::new(InMemoryKitViews::default());
+    views.refuse_writes(Some(crate::ports::KitViewsError::Damaged));
+    let recovery = HubRecovery::new(
+        identity.clone(),
+        Arc::new(FakeSigning),
+        Arc::new(FakeClock::new(
+            Timestamp::from_second(1_800_000_000).unwrap(),
+        )),
+        views,
+        Arc::new(SeededRandom::new(7)),
+    );
+    assert!(matches!(
+        recovery.recover(seed(2), user()).await,
+        Err(RecoverRefused::Hub(HubPairingError::KitViews(_)))
+    ));
+    assert_eq!(identity.recoveries().await, Ok(HubRecoveries::default()));
+    assert_eq!(hub_seed(&identity).await, Some([1; 32]));
+}

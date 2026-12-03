@@ -35,6 +35,7 @@ use domain::fleet::{
     SeedGroup, SeedText, SigningSeed, TypedGroup, kit_shown_in_browser,
 };
 
+use super::recover::finish_recovery;
 use super::{HubKeys, HubPairing, HubPairingError, TokenAskRefused};
 use crate::access::{Answered, PasswordRefused};
 use crate::ports::{Clock, Identity, KitViews, KitViewsError, Random, Signing};
@@ -369,6 +370,14 @@ async fn viewed(
     else {
         return Err(KitAskRefused::NoSeed);
     };
+    // Read before the view is recorded: a `hub-recoveries` that can't be
+    // read shows no kit, and records no view of one.
+    let recovery_number = identity
+        .recoveries()
+        .await
+        .map_err(|error| KitAskRefused::from(HubPairingError::Identity(error)))?
+        .last()
+        .map_or(0, |recovery| recovery.number);
     views
         .record(view)
         .await
@@ -382,9 +391,7 @@ async fn viewed(
         recovery_key,
         hub_key,
         made_at,
-        // No recovery is made yet (`hub-recover`, #1468), so every kit is
-        // a hub's first.
-        recovery_number: 0,
+        recovery_number,
     })
 }
 
@@ -444,6 +451,17 @@ pub struct RecoveryKitCommand {
 }
 
 impl RecoveryKitCommand {
+    /// Finishes a recovery cut short once it was kept, so the kit shown or
+    /// confirmed is the new seed's, never the one the recovery replaced
+    /// ([`finish_recovery`]). The command runs it under the data folder's
+    /// lock when the daemon is stopped; a daemon running finished it at its
+    /// start.
+    async fn finish_recovery(&self) -> Result<(), KitAskRefused> {
+        finish_recovery(self.identity.as_ref(), self.signing.as_ref())
+            .await
+            .map_err(KitAskRefused::from)
+    }
+
     pub fn new(
         identity: Arc<dyn Identity>,
         signing: Arc<dyn Signing>,
@@ -463,6 +481,7 @@ impl RecoveryKitCommand {
     /// The group of the seed `--confirm` asks the person to type back,
     /// picked at random: only on a hub, and while it holds the seed.
     pub async fn group_to_ask(&self) -> Result<SeedGroup, KitAskRefused> {
+        self.finish_recovery().await?;
         let identity = |error| KitAskRefused::from(HubPairingError::Identity(error));
         if self
             .identity
@@ -496,6 +515,9 @@ impl RecoveryKitCommand {
         group: SeedGroup,
         typed: &TypedGroup,
     ) -> Result<(), KitConfirmRefused> {
+        self.finish_recovery()
+            .await
+            .map_err(KitConfirmRefused::Kit)?;
         let seed = recovery_seed(self.identity.as_ref()).await?;
         if !typed.is_group_of(&SeedText::of(&seed), group) {
             return Err(KitConfirmRefused::WrongGroup);
@@ -516,6 +538,7 @@ impl RecoveryKitCommand {
     /// holds the seed. A machine with no hub key isn't a hub and has no
     /// kit, which is told apart from a hub whose kit was confirmed.
     pub async fn show(&self, user: OsUserName) -> Result<RecoveryKit, KitAskRefused> {
+        self.finish_recovery().await?;
         let identity = |error| KitAskRefused::from(HubPairingError::Identity(error));
         let Some(hub_seed) = self
             .identity

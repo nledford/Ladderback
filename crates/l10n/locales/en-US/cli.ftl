@@ -766,6 +766,54 @@ cli-recovery-kit-group-prompt = group { $number } of 13:
 # `ladderback recovery-kit --confirm` checked the group typed, recorded the confirmation, and deleted the hub's copy of the recovery seed.
 cli-recovery-kit-confirmed = the Recovery Kit is confirmed, and this { -hub } deleted its copy of the recovery seed. Only your copy of the kit can take the { -hub } back now.
 
+# `ladderback hub-recover` was given something after the command. The recovery seed, the hub's root key, is never taken as an argument, where `ps` and the shell's history would keep it, so what was given was neither used nor shown, and nothing changed.
+# The commands are typed as they are: keep them string literals.
+cli-hub-recover-seed-given = the recovery seed is never taken on the command line, where the list of running programs and the shell's history keep it, so nothing given there was used and nothing was changed. Run { "ladderback hub-recover" } alone and type the seed at its prompt, or give it from a file: { "ladderback hub-recover < seed.txt" }. If you typed the seed on the command line, delete it from the shell's history.
+
+# `ladderback hub-recover` couldn't tell which operating-system user runs it, whom the view of the new Recovery Kit names, so it read no seed and changed nothing.
+cli-hub-recover-no-user = the { -hub } wasn't recovered, because this computer didn't say which user runs the command, and the view of the new Recovery Kit names its user.
+
+# `ladderback hub-recover` was run by a user who doesn't own the data folder. It read no seed and changed nothing.
+cli-hub-recover-not-owner = the { -hub } wasn't recovered: only the user who owns the { -hub }'s data folder, the user the { -hub } runs as, may recover it. Run the command as that user.
+
+# `ladderback hub-recover` ran on a computer whose data folder holds no recovery key: it isn't a hub, or its data folder is empty. Nothing changed.
+cli-hub-recover-not-a-hub = this computer's data folder holds no { -hub } recovery key, so there is nothing to recover. Run the command on the { -hub }'s own computer, as the user it runs as.
+
+# `ladderback hub-recover` ran while the hub's daemon holds the data folder. The hub's key changes only while no connection is open, so it read no seed and changed nothing.
+# $path (text): the data folder.
+cli-hub-recover-daemon-running = the { -hub } is running on { $path }, so it wasn't recovered: its key changes only while the { -hub } is stopped. Stop the { -hub }, run the command again, then start the { -hub }.
+
+# `ladderback hub-recover` asks for the recovery seed from the Recovery Kit at the terminal; what is typed isn't shown. A space follows the prompt.
+cli-hub-recover-prompt = Recovery seed from the Recovery Kit (not shown as you type):
+
+# What `ladderback hub-recover` read isn't a recovery seed: not 52 characters of the Recovery Kit's alphabet. Nothing changed.
+cli-hub-recover-not-a-seed = that isn't a recovery seed, so nothing was changed. The seed is the 52 letters and digits in 13 groups of four on the Recovery Kit; small letters, spaces and hyphens are fine, and O reads as 0, I and L as 1.
+
+# `ladderback hub-recover` shows the fingerprint of the recovery key the seed it read makes, before it compares it with the hub's own, so the person can compare it with the one on their Recovery Kit.
+# $fingerprint (text): the fingerprint, such as 7K3Q-M9XD-2RTV-8HFA-QW5N.
+cli-hub-recover-seed-key = The seed's recovery key: { $fingerprint }
+
+# The seed `ladderback hub-recover` read makes a recovery key other than the hub's. Nothing changed.
+# $seed (text): the fingerprint of the seed's recovery key.
+# $kept (text): the fingerprint of the hub's recovery key.
+cli-hub-recover-wrong-seed = that seed isn't this { -hub }'s, so nothing was changed: its recovery key is { $seed }, and this { -hub }'s is { $kept }. Check the seed against your Recovery Kit; a kit an earlier recovery replaced no longer recovers the { -hub }.
+
+# The hub was recovered as many times as a recovery number holds. Nothing changed.
+cli-hub-recover-number-exhausted = this { -hub } can't be recovered again: its recovery number is at the most there is. Nothing was changed.
+
+# This computer's clock reads before 1970, so the recovery's signed statements can't say when they were made. Nothing changed.
+cli-hub-recover-clock = the { -hub } wasn't recovered, because this computer's clock reads before 1970. Set the clock, then run the command again.
+
+# `ladderback hub-recover` kept the recovery, so the hub is recovered, but a key file failed as the new keys were put in place. The hub's next start, or `ladderback recovery-kit`, finishes it. The new Recovery Kit wasn't shown.
+# $detail (text): the system's own words for the failure.
+cli-hub-recover-kept-not-finished = the { -hub } is recovered, but its new keys couldn't all be put in place: { $detail }. The { -hub }'s next start finishes the recovery. Then run { "ladderback recovery-kit" }, which shows the new Recovery Kit; the old kit's seed no longer recovers the { -hub }.
+
+# `ladderback hub-recover` recovered the hub: it has a new hub key and a new recovery seed, shown just before as a new Recovery Kit.
+# $fingerprint (text): the fingerprint of the hub's new key.
+# $number (number): the recovery number, 1 on a hub's first recovery.
+# The command is typed as it is: keep it a string literal.
+cli-hub-recover-done = this { -hub } is recovered: its new key is { $fingerprint }, under recovery number { $number }. The new Recovery Kit replaces the old one, whose seed no longer recovers the { -hub }. Keep the new kit somewhere other than this computer, then confirm it with { "ladderback recovery-kit --confirm" }.
+
 # The { -hub } didn't start because a key file in its data folder holds no key it can use. The file was left as it is, and no new key was made in its place.
 # $file (text): the file's name in the data folder, such as hub-key.
 cli-hub-key-file-damaged = the { -hub } didn't start: its key file { $file } in the data folder holds no key it can use. Restore the file from your backup of the data folder, then start the { -hub } again.
@@ -1033,6 +1081,13 @@ cli-help-recovery-kit-out = Write the kit to this new file, which only you can r
 
 # What `recovery-kit --confirm` does: the person types back one group of the seed, chosen at random, from their copy of the kit, and the hub then deletes its own copy of the seed.
 cli-help-recovery-kit-confirm = Confirm that you kept the kit, by typing back the group of its seed this asks for; the { -hub } then deletes its own copy of the seed
+
+# `ladderback hub-recover --help`: what the command does.
+# The commands are typed as they are: keep them string literals.
+cli-help-hub-recover = Recover this { -hub } with the recovery seed from its Recovery Kit, after its key leaked or was lost: the { -hub } gets a new key and a new Recovery Kit. Run it while the { -hub } is stopped. Type the seed at its prompt, or give it from a file, as { "ladderback hub-recover < seed.txt" }; never on the command line, and not with { "echo" }, which leaves it in the shell's history
+
+# `ladderback hub-recover --help`: what `--out` does.
+cli-help-hub-recover-out = Write the new Recovery Kit to this new file, which only you can read, instead of the terminal
 
 # What `mcp --connect` does. The address is the one used when none follows: keep it a string literal.
 cli-help-mcp-connect = Drive the running daemon at this address through its API; { "http://127.0.0.1:9898" } when no address follows

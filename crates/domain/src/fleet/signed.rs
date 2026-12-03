@@ -230,14 +230,14 @@ pub enum SignedMessage<'a> {
     RecoveryHandover {
         recovery_key: PublicKey,
         new_hub_key: PublicKey,
-        recovery_number: u64,
+        recovery_number: u32,
         made_at: EpochSeconds,
     },
     /// A new recovery key, signed by the old one.
     RecoveryRotation {
         old_recovery_key: PublicKey,
         new_recovery_key: PublicKey,
-        recovery_number: u64,
+        recovery_number: u32,
         made_at: EpochSeconds,
     },
     /// One lease the hub granted, signed by the hub key apart from the
@@ -484,7 +484,7 @@ impl SignedMessage<'_> {
             } => w
                 .key(recovery_key)
                 .key(new_hub_key)
-                .number(*recovery_number)
+                .number(u64::from(*recovery_number))
                 .number(made_at.seconds()),
             Self::RecoveryRotation {
                 old_recovery_key,
@@ -494,7 +494,7 @@ impl SignedMessage<'_> {
             } => w
                 .key(old_recovery_key)
                 .key(new_recovery_key)
-                .number(*recovery_number)
+                .number(u64::from(*recovery_number))
                 .number(made_at.seconds()),
             Self::LeaseEntry {
                 hub_key,

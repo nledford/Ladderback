@@ -328,3 +328,44 @@ fn a_plans_overdue_tells_null_from_absent_and_a_moment() {
         assert_eq!(snapshot.map(|read| read.to_bytes()), Ok(json.into_bytes()));
     }
 }
+
+/// The largest `Challenge` decision 203 allows fits one frame (decision 120,
+/// "Bounds before the proofs"). The wire types don't carry the lists yet
+/// (#1468 slice 2), so they are built here as 203 and 120 describe them,
+/// every field at its longest: 8 recoveries, each its number and time at
+/// their most, three keys and two signatures, and 8 handovers, each the
+/// old and the new hub key, its time and a signature.
+#[test]
+fn the_largest_challenge_fits_a_frame() {
+    let key = "k".repeat(43);
+    let signature = "s".repeat(86);
+    let latest = u64::MAX;
+    let mut challenge = serde_json::to_value(HubFrame::Challenge {
+        hub_nonce: key.clone(),
+        hub_key: key.clone(),
+        hub_handshakes: u64::MAX,
+        hub_proof: signature.clone(),
+    })
+    .unwrap();
+    let recovery = serde_json::json!({
+        "number": u32::MAX,
+        "made_at": latest,
+        "old_recovery_key": key,
+        "new_recovery_key": key,
+        "new_hub_key": key,
+        "handover_signature": signature,
+        "rotation_signature": signature,
+    });
+    let handover = serde_json::json!({
+        "old_key": key,
+        "new_key": key,
+        "made_at": latest,
+        "signature": signature,
+    });
+    let object = challenge.as_object_mut().unwrap();
+    object.insert("recoveries".into(), vec![recovery; 8].into());
+    object.insert("handovers".into(), vec![handover; 8].into());
+    let bytes = serde_json::to_string(&challenge).unwrap().len();
+    assert!(bytes <= MAX_HANDSHAKE_FRAME_BYTES, "{bytes} bytes");
+    assert!(bytes > MAX_FRAME_BYTES, "{bytes} bytes");
+}

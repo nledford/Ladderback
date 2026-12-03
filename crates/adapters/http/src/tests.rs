@@ -2995,4 +2995,50 @@ impl app::ports::Identity for DamagedKeys {
     async fn begin_attempt(&self) -> Result<app::ports::Attempt, app::ports::IdentityError> {
         Err(damaged(domain::fleet::KeyFile::ConnectionCounter))
     }
+    async fn recoveries(&self) -> Result<domain::fleet::HubRecoveries, app::ports::IdentityError> {
+        Err(damaged(domain::fleet::KeyFile::HubRecoveries))
+    }
+
+    async fn write_recoveries(
+        &self,
+        _: &domain::fleet::HubRecoveries,
+    ) -> Result<(), app::ports::IdentityError> {
+        Err(damaged(domain::fleet::KeyFile::HubRecoveries))
+    }
+
+    async fn stage_seed(
+        &self,
+        _: domain::fleet::SeedFile,
+        _: &domain::fleet::SigningSeed,
+    ) -> Result<(), app::ports::IdentityError> {
+        Err(damaged(domain::fleet::KeyFile::HubKey))
+    }
+
+    async fn staged_seed(
+        &self,
+        _: domain::fleet::SeedFile,
+    ) -> Result<Option<domain::fleet::SigningSeed>, app::ports::IdentityError> {
+        Err(damaged(domain::fleet::KeyFile::HubKey))
+    }
+
+    async fn promote_seed(
+        &self,
+        _: domain::fleet::SeedFile,
+    ) -> Result<(), app::ports::IdentityError> {
+        Err(damaged(domain::fleet::KeyFile::HubKey))
+    }
+
+    async fn discard_staged_seed(
+        &self,
+        _: domain::fleet::SeedFile,
+    ) -> Result<(), app::ports::IdentityError> {
+        Err(damaged(domain::fleet::KeyFile::HubKey))
+    }
+
+    async fn replace_recovery_key(
+        &self,
+        _: domain::fleet::PublicKey,
+    ) -> Result<(), app::ports::IdentityError> {
+        Err(damaged(domain::fleet::KeyFile::RecoveryKey))
+    }
 }
