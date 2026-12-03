@@ -489,8 +489,10 @@ pub(crate) fn tell_news(
 /// ID, its hostname and why.
 type Needing = (String, String, crate::dashboard::Attention);
 
-/// The dashboard itself, a hub's start page: its heading, the start page's
-/// notices, then the sentence and the machines' cards.
+/// The dashboard itself, a hub's start page: its heading with Pause live
+/// updates in its row, the start page's notices, then the sentence and the
+/// machines' cards; what the page shows is said only while no machine is
+/// approved (#1883).
 #[component]
 pub(crate) fn Dashboard(localizer: Arc<Localizer>) -> impl IntoView {
     let fleet = shared_fleet(&localizer);
@@ -549,29 +551,48 @@ pub(crate) fn Dashboard(localizer: Arc<Localizer>) -> impl IntoView {
     let notices = notices(&localizer);
     let resumed = tell_news(&localizer, fleet, None);
     let pause = pause_control(&localizer, fleet, resumed);
+    // The answer first (DESIGN.md's Overview; #1883): the sentence right
+    // after the notices. Pause stands in the heading's row, at its end, so
+    // nothing live above it moves it; a narrow page wraps it under the
+    // heading, still above every live part.
+    let ready = Memo::new(move |_| state.get() == State::Ready);
+    let summary_localizer = Arc::clone(&localizer);
+    let own_localizer = Arc::clone(&localizer);
+    let alert_localizer = Arc::clone(&localizer);
     view! {
-        <PageHeading>{heading}</PageHeading>
+        <div class=HEADING_ROW>
+            <PageHeading>{heading}</PageHeading>
+            {pause}
+        </div>
         {notices}
-        <p>{intro}</p>
-        {pause}
+        {move || {
+            ready
+                .get()
+                .then(|| {
+                    let own_localizer = Arc::clone(&own_localizer);
+                    let alert_localizer = Arc::clone(&alert_localizer);
+                    view! {
+                        {summary_view(&summary_localizer, shown, counted, own_unread, now)}
+                        {move || {
+                            own_unread
+                                .get()
+                                .map(|id| view! { <p class=MEASURE>{text(&own_localizer, id)}</p> })
+                        }}
+                        {move || {
+                            refused.get().map(|sentence| refusal_alert(&alert_localizer, sentence))
+                        }}
+                    }
+                })
+        }}
         {move || match state.get() {
             State::Loading => first_load(loading.clone(), Awaited::cards(2), pace).into_any(),
-            State::Unreachable => view! { <p>{unreachable.clone()}</p> }.into_any(),
+            State::Unreachable => view! { <p class=MEASURE>{unreachable.clone()}</p> }.into_any(),
             State::Ready => {
                 let card_localizer = Arc::clone(&localizer);
                 let card_viewer = viewer.clone();
-                let none = none.clone();
-                let own_localizer = Arc::clone(&localizer);
+                let (intro, none) = (intro.clone(), none.clone());
                 let add_localizer = Arc::clone(&localizer);
-                let alert_localizer = Arc::clone(&localizer);
                 view! {
-                    {summary_view(&localizer, shown, counted, own_unread, now)}
-                    {move || {
-                        own_unread.get().map(|id| view! { <p>{text(&own_localizer, id)}</p> })
-                    }}
-                    {move || {
-                        refused.get().map(|sentence| refusal_alert(&alert_localizer, sentence))
-                    }}
                     <ul class=CARDS role="list">
                         <For
                             each=move || shown.get()
@@ -591,12 +612,15 @@ pub(crate) fn Dashboard(localizer: Arc<Localizer>) -> impl IntoView {
                             }
                         />
                     </ul>
+                    // What the page shows, said only while it shows the
+                    // hub's own card alone; the guide says it too.
                     {move || {
                         none_approved
                             .get()
                             .then(|| {
                                 view! {
-                                    <p>{none.clone()}</p>
+                                    <p class=MEASURE>{intro.clone()}</p>
+                                    <p class=MEASURE>{none.clone()}</p>
                                     <p>{add_machine_link(&add_localizer)}</p>
                                 }
                             })
@@ -607,6 +631,22 @@ pub(crate) fn Dashboard(localizer: Arc<Localizer>) -> impl IntoView {
         }}
     }
 }
+
+/// The heading's row: the heading, then Pause live updates at the row's
+/// inline end, wrapping under the heading when the row can't hold both.
+const HEADING_ROW: &str = "flex flex-wrap items-center justify-between gap-x-4";
+
+/// The dashboard's measure for its own sentences: 50ch, which this page's
+/// sentences fill with at most 80 characters a line however wide the page
+/// is, in `ch`, so it grows with the reader's text. The selector is doubled
+/// (`[&&]`, specificity 0,2,0) so it wins over Full width's 70ch bound on
+/// every paragraph (`page_width.rs`, 0,1,1) as well as in Narrow; whether
+/// that site-wide bound should be 70ch is #1563's question, not this page's.
+const MEASURE: &str = "[&&]:max-inline-[50ch]";
+
+/// The sentence that says where the machines stand: the label's weight, in
+/// the page's measure ([`MEASURE`]'s; Tailwind finds whole class names only).
+const SUMMARY: &str = "font-semibold [&&]:max-inline-[50ch]";
 
 /// Says each sentence that stands in for the hub's own machine unread,
 /// once, as it appears while `shows` holds (4.1.3): the one `own_unread`
@@ -675,7 +715,9 @@ fn summary_view(
     let any = Memo::new(move |_| counted.with(|(_, needing)| !needing.is_empty()));
     let localizer = Arc::clone(localizer);
     view! {
-        <p>{sentence}</p>
+        // The answer, at the label's weight: a weight, never a size (The
+        // Flat Ledger Rule).
+        <p class=SUMMARY>{sentence}</p>
         {move || {
             let localizer = Arc::clone(&localizer);
             any.get()

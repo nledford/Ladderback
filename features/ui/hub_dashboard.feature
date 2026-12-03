@@ -681,6 +681,7 @@ Feature: The hub's dashboard of its machines
     And the hub fails its first two answers about its machines
     When I open the web UI
     Then the page says "The hub didn't answer, so its machines can't be shown. The page asks again in a few seconds."
+    And the page doesn't show "at a glance"
     And the polite region reads "The hub didn't answer, so its machines can't be shown. The page asks again in a few seconds."
     And the polite region keeps reading "The hub didn't answer, so its machines can't be shown. The page asks again in a few seconds."
     And the page shows the machine "demo-laptop"
@@ -728,6 +729,97 @@ Feature: The hub's dashboard of its machines
     And the page says the data folder came from another computer
     And the region "This data folder came from another computer" comes before the cards
     And the page doesn't show "There are no plans yet"
+    And the page has no accessibility violations
+
+  # The page answers first (DESIGN.md's Overview; #1883): Pause live
+  # updates in the heading's row, where nothing live moves it, then the
+  # notices, then the sentence that says where the machines stand, at the
+  # label's weight in the text's own size, never a hero number (The Flat
+  # Ledger Rule), then the cards. What the page shows and in what order is
+  # said only while no machine is approved, and in the guide.
+  Scenario: Pause live updates comes after the heading, then the sentence first after the notices, at the label's weight, then the cards
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    When I open the web UI
+    Then the page says "1 of 2 machines needs attention:"
+    And the first paragraph after the page's notices says "1 of 2 machines needs attention:"
+    And the sentence "1 of 2 machines needs attention:" stands at the label's weight, in the text's own size
+    And the button "Pause live updates" comes before the sentence "1 of 2 machines needs attention:"
+    And the button "Pause live updates" comes before the cards
+    And the page doesn't show "at a glance"
+    And the page has no accessibility violations
+
+  # Pause live updates stands in the heading's row, so neither the first
+  # read's answer nor a machine that comes to need attention moves it from
+  # under the reader's pointer (#1883).
+  Scenario: Pause live updates stays where it stands from the first load to the cards, and as a machine comes to need attention
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run  | last run minutes ago | last success minutes ago | next run in minutes | overdue in seconds |
+      | documents | succeeded | 60                   | 60                       | 1                   | 8                  |
+    And the hub holds back its answers to the dashboard's first readings of the hub's machines
+    When I open the web UI
+    Then the page says "Loading the machines…"
+    And the page doesn't show "at a glance"
+    When I note where the button "Pause live updates" stands
+    And the hub gives the answers it held back to the dashboard's readings of the hub's machines
+    Then the card "demo-laptop" has no attention mark
+    And the button "Pause live updates" stands where it stood
+    And the card "demo-laptop" is marked as needing attention, its words starting "documents is overdue"
+    And the button "Pause live updates" stands where it stood
+
+  # Narrow, the default page width, is 60rem: about 129 characters a line
+  # at 1440 pixels without a measure of the paragraph's own (#1563); Full
+  # width's own bound on a paragraph, 70ch, about 97 (page_width.rs).
+  Scenario Outline: With no machine approved the page says what it shows after the sentence, in lines of a readable length, in <width>
+    Given a viewport of 1440 by 900 pixels
+    And the page width chosen in this browser is "<width>"
+    And a hub with sign-in off
+    When I open the web UI
+    Then the page says "This machine needs attention:"
+    And the first paragraph after the page's notices says "This machine needs attention:"
+    And the sentence "This machine needs attention:" comes before the paragraph starting "Each machine at a glance"
+    And no line of the paragraph starting "Each machine at a glance" runs past 80 characters
+
+    Examples:
+      | width      |
+      | Narrow     |
+      | Full width |
+
+  Scenario: The sentence that stands in for the hub's own card it couldn't read runs in lines of a readable length
+    Given a viewport of 1440 by 900 pixels
+    And a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And the hub doesn't answer when asked for its own machine's status
+    When I open the web UI
+    Then the page says "The hub didn't answer for its own machine's status, so that machine can't be shown, and it counts as needing attention. The page asks again in a few seconds."
+    And no line of the paragraph starting "The hub didn't answer for its own machine's status" runs past 80 characters
+
+  # The sentence stood at about 500 pixels on a 390 by 844 phone, and the
+  # hub's card, its Back up menu last, below the fold (#1883).
+  Scenario: On a 390 by 844 pixel phone the sentence and the hub's own card, to its Back up menu, stand on the first screen
+    Given a viewport of 390 by 844 pixels
+    And a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And the plan "demo-home" has been backed up 1 times
+    And a machine named "demo-laptop" is approved on the hub
+    When I open the web UI
+    Then the page says "None of 2 machines needs attention."
+    And the sentence "None of 2 machines needs attention." stands on the first screen
+    And the button "Pause live updates" comes before the sentence "None of 2 machines needs attention."
+    And the hub's own Back up button stands on the first screen
+    And the page doesn't scroll sideways
+
+  Scenario: At 320 pixels with text at 200 percent and no machine approved, Pause live updates and the sentence come first and nothing scrolls sideways
+    Given a viewport of 320 by 640 pixels
+    And the reader sets the text size to 200 percent
+    And a hub with sign-in off
+    When I open the web UI
+    Then the page says "This machine needs attention:"
+    And the sentence "This machine needs attention:" comes before the paragraph starting "Each machine at a glance"
+    And the button "Pause live updates" comes before the sentence "This machine needs attention:"
+    And the page doesn't scroll sideways
+    And no text is clipped
     And the page has no accessibility violations
 
   Scenario: The product name in the banner leads a hub's reader to its machines, by keyboard, where the link Machines is current

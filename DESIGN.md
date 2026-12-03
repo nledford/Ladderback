@@ -235,7 +235,7 @@ The badge's own pairs, for the tones that tell no result: Loading (dark blue on 
 
 - **Headings** (`h1` to `h3`, bold, the browser's default sizes): one `h1` per page, `h2` per section. The error summary's `h2` is smaller, 1.125rem.
 - **Body** (400, 1rem, line-height 1.5): sentences, table cells, notes.
-- **Label** (600, 1rem): form labels, a group's legend, the brand, the pressed pause button and form errors.
+- **Label** (600, 1rem): form labels, a group's legend, the brand, the pressed pause button, form errors and the dashboard's summary sentence.
 - **Current and selected** (700): the current page in the navigation, the selected row of a snapshot's tree and the selected tab.
 
 ### Named Rules

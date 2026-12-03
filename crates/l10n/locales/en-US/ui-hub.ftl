@@ -10,7 +10,7 @@ ui-dashboard-heading = Dashboard
 # The dashboard's title, as the browser's tab and history show it: the hub's start page's.
 ui-dashboard-title = Dashboard – { -brand-name }
 
-# What the dashboard shows, under its heading.
+# What the dashboard shows, under the hub's own card while no machine is approved, before ui-dashboard-none.
 ui-dashboard-intro = Each { -machine } at a glance: this { -hub } first, then each approved { -machine }, as it reported to this { -hub }. A { -machine } stays connected to the { -hub } while it runs, so its card shows that it is online now, or when it last connected.
 
 # Shown while the dashboard's first read of the machines is on its way.
