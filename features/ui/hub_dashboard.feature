@@ -799,6 +799,23 @@ Feature: The hub's dashboard of its machines
       | 100  |
       | 200  |
 
+  # At 390 by 844 with the card scrolled to its end, the menu opened wholly
+  # below the window (#1956); a panel at the window's foot opens over its
+  # button (#1930).
+  Scenario: On a 390 by 844 pixel phone, the hub's own Back up button at the window's foot opens its whole menu inside the window
+    Given a viewport of 390 by 844 pixels
+    And a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And a machine named "demo-laptop" is approved on the hub
+    And a machine named "demo-nas" is approved on the hub
+    And a machine named "demo-desktop" is approved on the hub
+    When I open the web UI
+    And I skip to the content
+    And I press Tab until focus is on the hub's own Back up button
+    And the page scrolls until the hub's own Back up button stands at the window's foot
+    And I press Enter
+    Then the whole menu of the hub's own Back up button lies inside the window
+    And focus is on the hub's own Back up button
+
   Scenario: A hub with no plan has no Back up menu on its card
     Given a hub with sign-in off
     When I open the web UI
