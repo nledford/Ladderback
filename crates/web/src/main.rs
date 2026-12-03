@@ -210,13 +210,12 @@ fn text(localizer: &Localizer, id: MessageId) -> String {
 /// The exact build identity shared with the daemon binary built from this
 /// checkout; comparing only its display version misses same-version builds.
 fn page_build() -> api::BuildDto {
-    let commit = env!("LADDERBACK_BUILT_COMMIT");
-    api::BuildDto {
-        version: env!("CARGO_PKG_VERSION").to_owned(),
-        commit: (!commit.is_empty()).then(|| commit.to_owned()),
-        dirty: env!("LADDERBACK_BUILT_DIRTY") == "true",
-        release: env!("LADDERBACK_BUILT_RELEASE") == "true",
-    }
+    session::page_build(
+        env!("CARGO_PKG_VERSION"),
+        env!("LADDERBACK_BUILT_COMMIT"),
+        env!("LADDERBACK_BUILT_DIRTY"),
+        env!("LADDERBACK_BUILT_RELEASE"),
+    )
 }
 
 /// The page of `/_gallery`: the component gallery in a build that has it, and

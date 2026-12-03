@@ -322,6 +322,16 @@ impl Signed {
     }
 }
 
+/// The page's build identity from the values embedded at compilation.
+pub(crate) fn page_build(version: &str, commit: &str, dirty: &str, release: &str) -> BuildDto {
+    BuildDto {
+        version: version.to_owned(),
+        commit: (!commit.is_empty()).then(|| commit.to_owned()),
+        dirty: dirty == "true",
+        release: release == "true",
+    }
+}
+
 /// Whether the daemon's build differs from the one embedded in this page.
 pub(crate) fn build_changed(page: &BuildDto, daemon: &BuildDto) -> bool {
     page != daemon
@@ -502,6 +512,18 @@ pub(crate) fn signed_out_all_the_same(code: ErrorCode) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_page_reads_its_embedded_build_identity() {
+        let unknown = page_build("1.0.0", "", "false", "false");
+        assert_eq!(unknown.commit, None);
+        assert!(!unknown.dirty);
+        assert!(!unknown.release);
+        let release = page_build("1.0.0", "abcdef0", "true", "true");
+        assert_eq!(release.version, "1.0.0");
+        assert_eq!(release.commit.as_deref(), Some("abcdef0"));
+        assert!(release.dirty);
+        assert!(release.release);
+    }
 
     #[test]
     fn a_page_detects_every_part_of_a_different_build_identity() {

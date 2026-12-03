@@ -65,6 +65,7 @@ fn main() {
     for instruction in probe::instructions(&found) {
         println!("{instruction}");
     }
+    let mut watched = false;
     if named.is_none() && found.commit.is_some() {
         let branch = git(&root, &["symbolic-ref", "-q", "HEAD"])
             .map(|branch| probe::line(&branch).to_owned());
@@ -83,23 +84,49 @@ fn main() {
             branch.as_deref(),
             probe::ReleaseTag::of(found.release, tag),
         );
-        let exists = |name: &str| {
-            git(&root, &["rev-parse", "--git-path", name])
-                .is_some_and(|path| root.join(probe::line(&path)).exists())
+        let failed = std::cell::Cell::new(false);
+        let exists = |name: &str| match git(&root, &["rev-parse", "--git-path", name]) {
+            Some(path) => root.join(probe::line(&path)).exists(),
+            None => {
+                failed.set(true);
+                false
+            }
         };
         let chosen = probe::chosen(&groups, exists);
+        watched = !chosen.is_empty() && !failed.get();
         for name in chosen {
             if let Some(path) = git(&root, &["rev-parse", "--git-path", name]) {
                 println!(
                     "cargo:rerun-if-changed={}",
                     root.join(probe::line(&path)).display()
                 );
+            } else {
+                watched = false;
             }
         }
         if let Some(files) = git(&root, &["ls-files", "-z"]) {
             for file in files.split('\0').filter(|file| !file.is_empty()) {
-                println!("cargo:rerun-if-changed={}", root.join(file).display());
+                let path = root.join(file);
+                if path.exists() {
+                    println!("cargo:rerun-if-changed={}", path.display());
+                } else if let Some(parent) = path.ancestors().find(|parent| parent.exists()) {
+                    println!("cargo:rerun-if-changed={}", parent.display());
+                }
             }
+        } else {
+            watched = false;
         }
+    }
+    let probed = probe::Probed {
+        checkout: root.join(".git").exists(),
+        packaged: named.is_some(),
+        answered: found.commit.is_some(),
+        watched,
+    };
+    if let Some(line) = env::var_os("OUT_DIR")
+        .as_deref()
+        .and_then(|out| probe::ask_again(&probed, Path::new(out)))
+    {
+        println!("{line}");
     }
 }

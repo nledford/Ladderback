@@ -384,8 +384,12 @@ Then("the reload action moves below the update message", async function (this: B
   const reload = this.page.getByRole("button", { name: "Reload to use the new version" });
   await expect(reload).toBeVisible();
   const bounds = await reload.boundingBox();
-  assert.ok(bounds, "the reload button has no visible bounds");
-  assert.ok(bounds.x < 90, `the reload button starts at ${bounds.x}px instead of beneath the message`);
+  const message = await this.page
+    .getByRole("main")
+    .getByText("Ladderback was updated. Reload the page to use the new version.", { exact: true })
+    .boundingBox();
+  assert.ok(bounds && message, "the update message or reload button has no visible bounds");
+  assert.ok(bounds.y >= message.y + message.height, "the reload button does not stand below the update message");
 });
 When("the daemon reports the page build again", async function (this: BrowserWorld) {
   const daemon = scripted(this);
@@ -394,6 +398,7 @@ When("the daemon reports the page build again", async function (this: BrowserWor
       response.url().endsWith("/api/v1/session") &&
       response.request().method() === "GET" &&
       response.request().headers()["x-ladderback-background"] === "1",
+    { timeout: patienceMs() },
   );
   daemon.restoreBuild();
   await daemon.dropTheStream();
@@ -412,8 +417,8 @@ When("I activate the update reload button and wait for the page to reload", asyn
   const loads = pageLoads.get(this);
   assert.ok(loads, "this scenario didn't start watching page loads");
   const previous = loads();
-  const loaded = this.page.waitForEvent("load");
-  await this.page.getByRole("button", { name: "Reload to use the new version" }).press("Enter");
+  const loaded = this.page.waitForEvent("load", { timeout: patienceMs() });
+  await this.page.getByRole("button", { name: "Reload to use the new version" }).press("Enter", { timeout: patienceMs() });
   await loaded;
   assert.equal(loads(), previous + 1);
 });
