@@ -52,10 +52,10 @@ use crate::components::{
 };
 use crate::dashboard::news::{Change, News, told};
 use crate::dashboard::{
-    CardFacts, CardStatus, Fleet, NextRun, Own, OwnStory, Review, Telling, Timer, attention_link,
-    attention_words, card_facts, connection_line, instant, last_good_told, machines_review,
-    own_machine, plan_count_words, progress_reading, progress_words, reads_again, status_review,
-    summary, version_words,
+    CardFacts, CardStatus, Fleet, NextRun, Own, OwnDue, OwnStory, Review, Telling, Timer,
+    attention_link, attention_words, card_facts, connection_line, instant, last_good_told,
+    machines_review, next_run, own_machine, plan_count_words, progress_reading, progress_words,
+    reads_again, status_review, summary, version_words,
 };
 use crate::live::{reply, say};
 use crate::operations_page::{StartBackup, badge_of};
@@ -268,9 +268,10 @@ fn follow(fleet: Fleet, localizer: &Arc<Localizer>) {
 /// once, asked again after each read unanswered past its patience, which
 /// `fleet` notes (#1692); its operations, as the operations page follows
 /// them; and its plans' status, read again each time an operation comes,
-/// goes or changes its status, and when its verdict can next change
-/// (decision 198). Its card shows once both who it is and its status are
-/// read, so it never shows without its verdict.
+/// goes or changes its status, when its verdict can next change (decision
+/// 198), and once its card's next run falls past due with no read since
+/// (#1689). Its card shows once both who it is and its status are read, so
+/// it never shows without its verdict.
 fn follow_own(fleet: Fleet, localizer: &Arc<Localizer>, visit: &Visit) {
     let base = ws::origin();
     let identity = RwSignal::<Option<MachineDto>>::new(None);
@@ -317,6 +318,32 @@ fn follow_own(fleet: Fleet, localizer: &Arc<Localizer>, visit: &Visit) {
             .with(|operations| story.try_update_value(|story| story.moves_on(operations)));
         if moved == Some(true) {
             read_status(fleet, (status, identity), reads, &reading);
+        }
+    });
+    // Each read of the status that answers, when it did on the page's
+    // clock: a next run that fell due before it needs no read of its own.
+    let due = StoredValue::new(OwnDue::default());
+    Effect::new(move |_| {
+        if status.with(Option::is_some) {
+            let _ = due.try_update_value(|due| due.answered(ws::now_ms()));
+        }
+    });
+    // At each minute's tick, the card's next run found past due with no
+    // read answered since reads the status again, a few tries for each: a
+    // plan's next run can move on with no operation, as when a scheduled
+    // run is skipped (#1689). Only the tick wakes it, not the machine's
+    // changes, so a read landing never sends another. A read that fails
+    // keeps the status the card shows.
+    let rereading = visit.clone();
+    Effect::new(move |_| {
+        let now = fleet.now.get();
+        let next = fleet
+            .own
+            .with_untracked(|own| own.card().map(|machine| next_run(machine, now)));
+        let falls =
+            next.is_some_and(|next| due.try_update_value(|due| due.falls(&next)) == Some(true));
+        if falls {
+            read_status(fleet, (status, identity), reads, &rereading);
         }
     });
     // The hub's own build, as the footer shows it, once the session told it
