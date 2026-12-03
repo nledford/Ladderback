@@ -66,9 +66,9 @@ pub const MAX_OPTION_VALUE_BYTES: usize = MAX_SECRET_BYTES;
 pub const MAX_OPTIONS: usize = 64;
 
 /// The most bytes of secrets one redactor looks for, each counted once
-/// however many places hold it: a secret gives up to about 80 bytes of
-/// needles per byte of it, which take about 400 bytes of memory, so this
-/// keeps one redactor under about 100 MiB. The secrets of a real repository
+/// however many places hold it: a secret gives up to about 88 bytes of
+/// needles per byte of it, which take about 440 bytes of memory, so this
+/// keeps one redactor under about 110 MiB. The secrets of a real repository
 /// come to a few kilobytes (technical design §10.2).
 pub const MAX_MASKED_BYTES: usize = 256 * 1024;
 
@@ -400,7 +400,7 @@ impl std::fmt::Debug for Redactor {
 impl Redactor {
     /// A redactor for `secrets`, each counted once. When they come to more
     /// than [`MAX_MASKED_BYTES`], none of their forms is built (each about
-    /// 90 times the secret's size): the redactor masks every text whole.
+    /// 88 times the secret's size): the redactor masks every text whole.
     pub fn new<'a>(secrets: impl IntoIterator<Item = &'a SecretValue>) -> Self {
         let mut values: Vec<&str> = secrets
             .into_iter()

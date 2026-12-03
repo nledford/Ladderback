@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Writes the table of characters Go's `unicode.IsPrint` takes, which
-`strconv.Quote` writes as they are, to crates/domain/src/secrets/go_print.rs
-(technical design §10.2).
+`strconv.Quote` writes as they are, to crates/domain/src/secrets/go_print.rs,
+or with `--legacy` the older Go's table (Unicode 15.0.0, Go 1.21 to 1.26) to
+crates/domain/src/secrets/go_print_15.rs (technical design §10.2).
 
 Go prints a letter, mark, number, punctuation or symbol (general categories
 L*, M*, N*, P*, S*) and the space U+0020, by the categories of the Unicode
@@ -84,9 +85,8 @@ def render(version, ranges, legacy=False):
 
 
 def main(args):
-    legacy = bool(args and args[0] == "--legacy")
-    if legacy:
-        args = args[1:]
+    legacy = "--legacy" in args
+    args = [arg for arg in args if arg != "--legacy"]
     if len(args) not in (1, 2):
         sys.exit(__doc__)
     version = args[0]
