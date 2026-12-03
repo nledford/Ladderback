@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 
 use cucumber::{given, then, when};
 
-use super::hub::HUB_KEY_FILES;
+use super::hub::{HUB_KEY_FILES, restartable_address};
 use super::hub_root;
 use crate::request_checks_steps::{Outcome, Request, exchange, start};
 use crate::{Agent, blocking};
@@ -53,11 +53,11 @@ fn write_config(agent: &Agent) {
     .expect("the hub's config.toml");
 }
 
-/// A port nothing listens on just now, on loopback.
+/// A port nothing listens on just now, on loopback, from below the
+/// ephemeral range, so no other scenario's listener takes it before the
+/// hub serves on it.
 fn free_port() -> SocketAddr {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a free port on loopback")
+    restartable_address().parse().expect("a loopback address")
 }
 
 #[given("the hub's config.toml turns hub mode on")]
