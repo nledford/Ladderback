@@ -72,3 +72,34 @@ pub(super) fn DisclosureMenuDemo(localizer: Arc<Localizer>) -> impl IntoView {
         </section>
     }
 }
+
+/// The busy disclosure menu's demo (`#busy-disclosure-menu-demo`): a menu
+/// at work for a row pressed, as the hub card's Back up menu is while a
+/// start is on its way. Its button is unavailable, a spinner in its
+/// chevron's place, and described by the note after it.
+#[component]
+pub(super) fn BusyDisclosureMenuDemo(localizer: Arc<Localizer>) -> impl IntoView {
+    let t = |id| text(&localizer, id);
+    let action = t(msg::UI_GALLERY_DISCLOSURE_MENU_BUSY_ACTION);
+    view! {
+        <section id="busy-disclosure-menu-demo">
+            <DemoHeading text=t(msg::UI_GALLERY_DISCLOSURE_MENU_BUSY_HEADING) />
+            <div class="flex flex-wrap justify-end gap-2">
+                <DisclosureMenu
+                    label=t(msg::UI_GALLERY_DISCLOSURE_MENU_BUSY)
+                    panel_id="demo-busy-pages-menu".to_owned()
+                    current=false
+                    busy=true
+                    described_by=Some("demo-busy-menu-note".to_owned())
+                >
+                    <div class="px-2">
+                        <Button content=Content::Text(action.into()) appearance=Appearance::Ghost />
+                    </div>
+                </DisclosureMenu>
+            </div>
+            <p id="demo-busy-menu-note" class="mt-2">
+                {t(msg::UI_GALLERY_DISCLOSURE_MENU_BUSY_NOTE)}
+            </p>
+        </section>
+    }
+}

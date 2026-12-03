@@ -807,6 +807,21 @@ ui-gallery-disclosure-menu-log = Demo menu link to the log
 # it does nothing.
 ui-gallery-disclosure-menu-after = Demo after the menu
 
+# The heading of the gallery's busy disclosure menu demo (§4.5): a menu at
+# work for a row pressed, as the hub card's Back up menu is while a start is
+# on its way.
+ui-gallery-disclosure-menu-busy-heading = Busy disclosure menu
+
+# The words of the busy demo menu's button.
+ui-gallery-disclosure-menu-busy = Demo busy pages
+
+# The busy demo menu's row: a button, which does nothing in the demo.
+ui-gallery-disclosure-menu-busy-action = Demo busy menu action
+
+# What describes the busy demo menu's button, as a page says what a row's
+# press is doing.
+ui-gallery-disclosure-menu-busy-note = Demo menu at work.
+
 # The heading of the gallery's navigation bar demo (§4.5): a brand, a few
 # pages' links and a group of rows behind a button, one line where they fit
 # and behind a hamburger where they don't, as the header's.

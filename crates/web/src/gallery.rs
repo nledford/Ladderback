@@ -125,6 +125,9 @@ pub(crate) fn Gallery(localizer: Arc<Localizer>) -> impl IntoView {
         <disclosure_menu::DisclosureMenuDemo localizer=Arc::clone(&localizer) />
         // After the disclosure menu's, for the same reason: its scenarios
         // start at its anchor.
+        <disclosure_menu::BusyDisclosureMenuDemo localizer=Arc::clone(&localizer) />
+        // After the disclosure menu's, for the same reason: its scenarios
+        // start at its anchor.
         <navigation_bar::NavigationBarDemo localizer=Arc::clone(&localizer) />
         // Before the tooltip's, so a journey reaches its controls by
         // Shift+Tab from the page's start, past the tooltip's few.

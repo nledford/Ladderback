@@ -7,8 +7,11 @@ use leptos::html;
 use leptos::prelude::*;
 use leptos::wasm_bindgen::JsCast;
 
-use super::Icon;
-use rules::{Choice, FocusMoved};
+use super::{Icon, Spinner};
+use crate::components::button::rules::{takes_press, unavailable};
+use crate::components::spinner::rules::LabelShown;
+use crate::variants::Tone;
+use rules::{Choice, FocusMoved, Trailing};
 
 // When the menu opens and closes and what its button tells, decided on the
 // host; `DisclosureMenu` is its glue.
@@ -45,17 +48,31 @@ pub(crate) mod rules;
 ///   rows in a menu of its own and hide the button, as the header's
 ///   hamburger panel does below 58rem
 ///   (`style.css`), and that menu's Escape is then its own.
+/// - **Busy**, while `busy` holds, as a busy [`super::Button`] is: at work
+///   for a row pressed, as the hub card's Back up menu is while a start is
+///   on its way (#1953). Its button is unavailable (`aria-disabled="true"`,
+///   never `disabled`), still in the Tab order, and a press doesn't show
+///   the panel; a spinner a screen reader skips stands in its chevron's
+///   place, and the button keeps its name.
+/// - **Described**, while `described_by` names the ids of what describes
+///   it (`aria-describedby`), such as what the page says of a row's press.
 ///
 /// What the caller owes WCAG 2.2 AA, since the menu does none of it:
 ///
 /// - **A `label` that names the group of rows** (2.4.6), the same whether
 ///   the panel shows or not.
 /// - **A `panel_id` unique on the page**, which `aria-controls` names.
+/// - **Announcing the end of a busy menu's work (4.1.3)**: the menu is no
+///   live region, so the page says how the work ended through the
+///   announcer, once for each press. The wait itself shows through the
+///   unavailable button, which keeps focus, so it needs no announcement.
 #[component]
 pub fn DisclosureMenu(
     label: String,
     panel_id: String,
     #[prop(into)] current: Signal<bool>,
+    #[prop(optional, into)] busy: Signal<bool>,
+    #[prop(optional, into)] described_by: Signal<Option<String>>,
     children: Children,
 ) -> impl IntoView {
     let open = RwSignal::new(false);
@@ -63,12 +80,17 @@ pub fn DisclosureMenu(
     let root = NodeRef::<html::Div>::new();
     let button = NodeRef::<html::Button>::new();
     let panel = NodeRef::<html::Div>::new();
+    let spinner_label = Signal::stored(label.clone());
 
     // The button pressed: as the panel opens, its width is capped at its
     // room toward the inline start, measured from the button, and it stands
     // under the button; once it is drawn there, its side is chosen from
-    // what it measures, before the frame is painted.
+    // what it measures, before the frame is painted. A busy button takes no
+    // press, as a busy Button doesn't.
     let on_click = move |_| {
+        if !takes_press(false, busy.get_untracked()) {
+            return;
+        }
         let opens = rules::toggled(open.get_untracked());
         if opens {
             if let (Some(button), Some(panel)) = (button.get_untracked(), panel.get_untracked()) {
@@ -185,10 +207,29 @@ pub fn DisclosureMenu(
                 aria-expanded=move || if open.get() { "true" } else { "false" }
                 aria-controls=panel_id.clone()
                 aria-current=move || rules::current(current.get())
+                aria-describedby=move || described_by.get()
+                aria-disabled=move || unavailable(false, busy.get())
                 on:click=on_click
             >
                 {label}
-                <Icon glyph=Signal::derive(move || rules::chevron(open.get())) />
+                {move || match rules::trailing(open.get(), busy.get()) {
+                    Trailing::Chevron(glyph) => view! { <Icon glyph=glyph /> }.into_any(),
+                    Trailing::Spinner => {
+                        // The button keeps its name: the spinner, named by the
+                        // same words, is hidden from a screen reader with all it
+                        // holds.
+                        view! {
+                            <span class="button-spinner inline-flex" aria-hidden="true">
+                                <Spinner
+                                    shown=LabelShown::Hidden
+                                    tone=Tone::Inherit
+                                    label=spinner_label
+                                />
+                            </span>
+                        }
+                            .into_any()
+                    }
+                }}
             </button>
             <div
                 id=panel_id
