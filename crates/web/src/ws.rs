@@ -160,9 +160,8 @@ pub(crate) fn watch_session(
 }
 
 /// The daemon told the page what it runs and the update it found, as it
-/// does once the page may see the pages. A different build shows the reload
-/// notice, the page's build hides it, and an answer without a build changes
-/// neither the notice nor what the header last heard.
+/// does once the page may see the pages. Once a different build is seen, the
+/// notice stays until reload; a matching or absent answer cannot hide it.
 fn told(told: Option<Told>) {
     if let Some(told) = told {
         let (shown, page_build, reload_notice, reload_message) = SESSION.with_borrow(|session| {
@@ -173,15 +172,15 @@ fn told(told: Option<Told>) {
                 session.reload_message.clone(),
             )
         });
-        if let Some(reload_notice) = reload_notice {
-            let updated = page_build
-                .as_ref()
-                .is_some_and(|page_build| crate::session::build_changed(page_build, &told.build));
-            if reload_notice.get_untracked() != updated {
-                reload_notice.try_set(updated);
-                if updated && let Some(message) = reload_message.as_deref() {
-                    crate::live::say(crate::announcer::Politeness::Polite, message);
-                }
+        if page_build
+            .as_ref()
+            .is_some_and(|page_build| crate::session::build_changed(page_build, &told.build))
+            && let Some(reload_notice) = reload_notice
+            && !reload_notice.get_untracked()
+        {
+            reload_notice.try_set(true);
+            if let Some(message) = reload_message.as_deref() {
+                crate::live::say(crate::announcer::Politeness::Polite, message);
             }
         }
         if let Some(shown) = shown {
