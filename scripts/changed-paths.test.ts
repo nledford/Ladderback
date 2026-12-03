@@ -248,11 +248,16 @@ test("what macOS builds differently turns on its Check", () => {
     "Cargo.lock",
     "rust-toolchain.toml",
     ".cargo/config.toml",
-    ".cargo/mutants.toml",
   ]) {
     assert.equal(lanes({ [path]: "x\n" }).lanes.macos, "true", path);
   }
-  for (const path of ["crates/domain/src/lib.rs", "crates/web/style.css", "features/ui/x.feature", "src/composition.rs"]) {
+  for (const path of [
+    "crates/domain/src/lib.rs",
+    "crates/web/style.css",
+    "features/ui/x.feature",
+    "src/composition.rs",
+    ".cargo/mutants.toml",
+  ]) {
     assert.equal(lanes({ [path]: "fn f() {}\n" }).lanes.macos, "false", path);
   }
 });

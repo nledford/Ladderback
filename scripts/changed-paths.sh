@@ -149,6 +149,9 @@ while IFS= read -r -d '' file; do
   # and any Rust file that names an operating system.
   case "$file" in
     crates/adapters/platform/* | crates/adapters/secrets/* | src/service.rs | src/main.rs) macos=true ;;
+    # What cargo-mutants skips, not what Cargo builds: the mutation shards
+    # run on Linux alone, so it changes nothing macOS builds.
+    .cargo/mutants.toml) ;;
     Cargo.toml | */Cargo.toml | Cargo.lock | rust-toolchain.toml | .cargo/*) macos=true ;;
     *.rs) if [[ $macos == false ]] && names_an_os "$file"; then macos=true; fi ;;
   esac
