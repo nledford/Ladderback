@@ -35,7 +35,7 @@ CREATE UNIQUE INDEX one_maintenance_per_repo ON operations(repo_uuid)
 CREATE TABLE op_warnings (op_id TEXT NOT NULL, item TEXT, during TEXT, code TEXT, detail TEXT);
 CREATE INDEX op_warnings_by_op ON op_warnings(op_id);   -- capped at 10,000 rows per op; warning_count keeps the total
 CREATE TABLE op_logs     (op_id TEXT, seq INTEGER, ts INTEGER, level TEXT, line TEXT,
-                          PRIMARY KEY (op_id, seq));      -- redacted; retained N days
+                          PRIMARY KEY (op_id, seq));      -- masked as written; at most 5,000 lines a run, 30 days after it ends, 50 MB in all (decision 204)
 
 CREATE TABLE schedule_state (plan_id TEXT PRIMARY KEY, next_run INTEGER, last_success INTEGER,   -- last_success: not built yet
                              since INTEGER NOT NULL DEFAULT 0);   -- when the plan was first scheduled (decision 198)

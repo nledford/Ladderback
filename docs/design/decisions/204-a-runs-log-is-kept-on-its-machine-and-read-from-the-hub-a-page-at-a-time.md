@@ -1,0 +1,77 @@
+# Decision 204: A run's log is kept on its machine and read from the hub a page at a time
+
+**A machine keeps each operation's own log lines in its store, masked as they are written, and its Operations page reads them a page at a time. The hub reads the same pages while the machine is online, with a signed `Read` that changes nothing and a `ReadResult` that fits one frame. Each kind of read has its own name in `accepts`, so a machine that doesn't know one is never asked. `allow-hub-commands = false` still keeps the hub from reading. This replaces decision 187's `FetchLog`, which sent the last 256 KiB in chunks** (recorded 2026-12-03, #1725).
+
+## Why
+
+- **The machine kept no run's log.** Decision 187 point 5 says the machine answers "as its own store holds it". The store held no such thing: `op_logs` was in §9's schema but never built. The daemon's recent log (`GET /api/v1/log`) numbers its lines since the daemon started and doesn't say which run wrote them. So the machine's own Operations page couldn't show a run's log either, and that gap comes first.
+- **Paging fits the link.** Decision 187 had the hub wait up to 20 seconds for about 90 signed frames of 4 KiB each, and hold all 256 KiB, for every view. A person who finds the error in the last lines needs one frame. Pages a person asks for one at a time keep each answer within one frame, and the hub holds no more than one.
+- **One read, two pages.** The machine's page and the hub ask the same use case for the same page of lines, so the hub can't drift from what the machine shows.
+- **A channel that extends.** The hub shows a run's warnings only as codes and counts. Reading them with their items later is a new kind on the same messages, not a new message.
+
+## Decided
+
+1. **A run's log.** The lines a running operation writes to the daemon log are also kept for that operation in `op_logs`, masked as the daemon log masks them (I4). They are numbered within the run, from 1, with their time and level.
+2. **How long it is kept.** At most 5,000 lines a run: past them, the newest replace the oldest, and the run counts the lines it let go. The machine keeps a run's lines for 30 days after it ends, and at most 50 MB of lines in all, dropping the oldest runs' lines first.
+3. **The machine's page.** An operation's page has a Log section that reads the newest page and then older ones by line number (`before`), as `GET /api/v1/log` pages the daemon log. It says when older lines were let go, and when the run's lines are gone.
+4. **The read on the link.** The hub sends `Read { read_id, kind, op_id, before? }`, signed. The machine answers `ReadResult { read_id, lines, next? }`, or `ReadResult { read_id, code }` when it refuses, signed. One answer fits the 4 KiB frame: the machine puts in as many lines as fit, cuts a line too long for a frame at a character boundary, and says so on that line. The first kind is `op-log`.
+5. **Who is asked.** A machine names each kind it answers in `accepts`, as `read-op-log`. The hub never sends a kind a machine didn't name. A machine that receives one it didn't name refuses it.
+6. **The off switch.** `allow-hub-commands = false` leaves every read out of `accepts`, and the machine refuses a read that still arrives, as decision 187 had it for `FetchLog`.
+7. **On the hub.** A failed or warned run on the machine's page has a Log disclosure. It reads the newest page when opened, and older pages when asked. While the machine is offline, it says the log is on the machine. The hub passes each page on to the page that asked and never stores, logs or announces it. Its answer carries `Cache-Control: no-store`.
+8. **I9.** A read changes nothing on the machine. I9's row says so and names the test that proves it.
+
+## Chosen here, not by the maintainer
+
+The maintainer chose paging, one off switch, and the order of the slices. These details are the safest found; the maintainer may change any of them.
+
+- **Bounds on a read.** The hub has one read in flight per machine; a second page asking meanwhile waits for the first answer. It waits 15 seconds for an answer, as long as for any answer on the link. A `read_id` is a UUID, used once.
+- **The numbers.** 5,000 lines a run, 30 days and 50 MB fit about two months of hourly backups of a few lines each, and a few runs that log a great deal.
+- **Who may read it.** The hub's route takes a signed-in session, as its other machine routes do.
+
+## Consequences
+
+- **The machine's own Operations page shows a run's log,** which it couldn't before.
+- **The store grows by at most 50 MB** of lines, which a person can't change yet.
+- **A hub reads a run's log one frame at a time,** a page of about 15 to 25 lines, more when lines are short.
+- **An offline machine's log can't be read on the hub.** Its own page has it.
+- **A machine from before this decision names no read in `accepts`,** so the hub's page says that machine's release can't send its log.
+
+## Scenarios
+
+```gherkin
+  Scenario: A machine's failed backup shows its own log on the machine
+    Given a backup that failed because its repository couldn't be reached
+    When the person opens that backup on the Operations page
+    Then the backup's last log lines show, newest first
+    And the person can read older lines
+
+  Scenario: The hub reads a paired machine's run log a page at a time
+    Given a paired laptop whose backup failed
+    When the person opens the backup's log on the laptop's page on the hub while the laptop is online
+    Then the last lines of the laptop's log for that backup show
+    And the hub kept none of them
+
+  Scenario: A machine that turned the hub's commands off sends no log
+    Given a paired laptop with the hub's commands turned off
+    When the person opens a backup's log on the laptop's page on the hub
+    Then the page says the laptop doesn't send its logs to the hub
+```
+
+## Slices
+
+1. The run's log on the machine and its page (points 1 to 3), with the store migration.
+2. The read on the link and the hub's page (points 4 to 8), after decision 203's changes to the link have merged.
+
+## Amends
+
+- **Decision 187,** points 5 and 6 and "Bounds on a fetch": `FetchLog` and `LogChunk` are replaced by `Read` and `ReadResult` with the kind `op-log`, read a page at a time; `fetch-log` in `accepts` becomes `read-op-log`.
+- **Decision 176:** `allow-hub-commands = false` leaves every read out of `accepts`.
+- **§7.2** (`multi-machine.md`), **§9** (`data-model.md`, `op_logs`) and **I9** in §0.
+
+## Rejected
+
+- **The last 256 KiB in chunks** (decision 187 as written): about 90 frames and a 20-second wait for every view, held whole on the hub.
+- **The hub forwarding requests to the machine's own HTTP API:** it would reach far more than I9 bounds, past the machine's own sign-in.
+- **Machines sending every run's log to the hub:** a second copy to bound and protect, which decision 187 already rejected.
+- **A link to the machine's own web UI:** a machine's UI listens on loopback by default.
+- **A separate `allow-hub-reads` setting:** a read changes nothing, but a second switch is a setting no one has asked for. One can be added if someone does.

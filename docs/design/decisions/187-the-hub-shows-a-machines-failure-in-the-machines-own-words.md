@@ -2,6 +2,8 @@
 
 **A machine's report of a failed operation carries the failure as the machine's own `ErrorDto`: its code, its typed arguments and the engine's detail, masked as the machine's Operations page has it and cut to at most 1 KiB at a character boundary. Its warnings travel as codes with counts: at most 16 codes, and how many more. The hub renders the failure in the machine's own `l10n` sentence, and each warning code in the catalog's words; a code it doesn't know shows as the code, with a note that the machine runs a newer release. A run's log stays on the machine: while it is online, the hub asks for the last 256 KiB with `FetchLog` and holds the answer only for the page that asked; offline, the page says the log is on the machine** (recorded 2026-11-29, decided by the maintainer's delegation of 2026-11-29; #1725; §7.2, I4).
 
+**Amended by [decision 204](204-a-runs-log-is-kept-on-its-machine-and-read-from-the-hub-a-page-at-a-time.md)** (2026-12-03, #1725): the machine keeps each run's log, and the hub reads it a page at a time with `Read` and `ReadResult` (kind `op-log`, `read-op-log` in `accepts`) in place of `FetchLog` and `LogChunk`.
+
 ## Why
 
 - **The gap.** A failed operation from a paired machine read on the hub as its bare code (`repository-unreachable`), since the report carried nothing more; warnings never reached the hub, which showed only `succeeded-with-warnings`; and `FetchLog` wasn't built. PRODUCT.md promises warnings and errors for every connected computer, and why a backup failed without the terminal.
