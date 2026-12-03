@@ -768,7 +768,7 @@ pub(crate) struct PairAsk {
 pub(crate) fn pair(ask: PairAsk, plain: bool) -> ExitCode {
     // Core dumps and debugger attach are off before the token is read
     // (decision 98): a Ctrl-\ at the prompt dumps nothing.
-    let localizer = crate::start_protected(plain, None);
+    let localizer = crate::start_protected(plain, None, None);
     finish(&localizer, run_pair(&localizer, ask))
 }
 

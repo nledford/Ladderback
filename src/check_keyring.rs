@@ -31,7 +31,7 @@ use crate::{finish, said, say, text};
 /// Reads the keyring entries and says what came of each.
 pub(crate) fn check_keyring(plain: bool) -> ExitCode {
     // Core dumps and debugger attach are off before any secret is read.
-    let localizer = crate::start_protected(plain, None);
+    let localizer = crate::start_protected(plain, None, None);
     finish(&localizer, run(&localizer))
 }
 

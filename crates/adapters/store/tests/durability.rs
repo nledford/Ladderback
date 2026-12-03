@@ -152,7 +152,7 @@ async fn reopening_does_not_apply_the_migrations_again() {
     let versions: Vec<i64> = first.iter().map(|row| row.0).collect();
     assert_eq!(
         versions,
-        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
         "the baseline, then each after it: {first:?}"
     );
     assert!(
@@ -280,7 +280,7 @@ async fn a_0_6_0_log_holding_operations_takes_the_hub_commands_migration() {
         .into_iter()
         .map(|(version, ..)| version)
         .collect();
-    assert_eq!(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    assert_eq!(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
     let trigger = async |n| {
         store
             .get(id(n))
@@ -406,7 +406,7 @@ async fn a_log_holding_operations_takes_the_owed_trigger_migration_with_every_ro
             .expect("the migrations are read");
     assert_eq!(
         applied,
-        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
         "0006 and each after it are applied"
     );
     assert_eq!(dump(&mut raw, "operations").await, operations);

@@ -1425,21 +1425,24 @@ fn say_how_it_ended(ends: &app::retry::RunEndSender, finished: &Finished) {
 /// refused it (§9): a run goes on without a log that refuses its writes, so
 /// these lines are the only sign that the log has stopped taking them. A
 /// refused write is named by the code of its failure and never by the
-/// failure's own words, which nobody has checked for a value (I4).
+/// failure's own words, which nobody has checked for a value (I4). The
+/// lines are the run's own, so its log has them too (decision 204).
 pub(super) fn log_ended(finished: &Finished) {
-    log::info!(
-        "operation {} ended: {:?}",
-        finished.operation.id().as_uuid().hyphenated(),
-        finished.operation.status()
-    );
-    log_recording_errors(finished);
-    if let Some(failed) = &finished.stats_failed {
-        log::warn!(
-            "operation {}: the repository's stats couldn't be read after the check ({}); the check's outcome stands",
+    app::run_log::within(finished.operation.id(), || {
+        log::info!(
+            "operation {} ended: {:?}",
             finished.operation.id().as_uuid().hyphenated(),
-            stats_failure(failed)
+            finished.operation.status()
         );
-    }
+        log_recording_errors(finished);
+        if let Some(failed) = &finished.stats_failed {
+            log::warn!(
+                "operation {}: the repository's stats couldn't be read after the check ({}); the check's outcome stands",
+                finished.operation.id().as_uuid().hyphenated(),
+                stats_failure(failed)
+            );
+        }
+    });
 }
 
 /// Says in the log each write of `finished` the operation log refused, as

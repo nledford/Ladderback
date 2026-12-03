@@ -27,6 +27,7 @@ mod ownership;
 mod proposals;
 mod report;
 mod row;
+mod run_log;
 mod sessions;
 mod sql;
 mod stats;

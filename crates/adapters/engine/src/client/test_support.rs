@@ -117,6 +117,10 @@ static WORKER_LOG: Mutex<Vec<(log::Level, String)>> = Mutex::new(Vec::new());
 /// warns when a `post-create-command` or `post-delete-command` fails.
 static LOCAL_BACKEND_LOG: Mutex<Vec<(log::Level, String)>> = Mutex::new(Vec::new());
 
+/// The run each record for `ladderback::worker` was logged as part of
+/// (`app::run_log::current`), by its text.
+static WORKER_RUNS: Mutex<Vec<(String, Option<domain::OperationId>)>> = Mutex::new(Vec::new());
+
 const LOCAL_BACKEND: &str = "rustic_backend::local";
 
 /// The one logger of the crate's tests: a process has one, and the tests
@@ -133,6 +137,10 @@ impl log::Log for CapturingLogger {
             let log = if record.target() == LOCAL_BACKEND {
                 &LOCAL_BACKEND_LOG
             } else {
+                WORKER_RUNS
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push((record.args().to_string(), app::run_log::current()));
                 &WORKER_LOG
             };
             log.lock()
@@ -176,6 +184,25 @@ pub(super) async fn logged_soon(
             .iter()
             .find(|(logged, text)| *logged == level && wanted(text))
             .map(|(_, text)| text.clone());
+        if found.is_some() {
+            return found;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    None
+}
+
+/// The run the first record for `ladderback::worker` reading `text` was
+/// logged as part of, looked for five seconds: `None` when no such record
+/// came.
+pub(super) async fn run_of_logged_soon(text: &str) -> Option<Option<domain::OperationId>> {
+    for _ in 0..200 {
+        let found = WORKER_RUNS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|(logged, _)| logged == text)
+            .map(|(_, run)| *run);
         if found.is_some() {
             return found;
         }

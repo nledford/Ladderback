@@ -380,7 +380,8 @@ impl RunOperation {
     }
 
     /// Runs the job of an operation [`Self::queue`] recorded, as
-    /// [`Self::run`] does.
+    /// [`Self::run`] does. What its hooks and its job log while they run is
+    /// its run's log (decision 204, [`run_log::running`](crate::run_log::running)).
     pub async fn run_queued(
         &self,
         queued: Queued,
@@ -394,11 +395,15 @@ impl RunOperation {
         for warning in warnings {
             let _ = run.operation.attach_warning(warning);
         }
-        self.run_before_hooks(&mut run).await;
-        if !run.stopped_by_hook {
-            self.drive(&mut run, job, cancel).await;
-        }
-        self.run_ending_hooks(&mut run).await;
+        let operation = run.operation.id();
+        crate::run_log::running(operation, async {
+            self.run_before_hooks(&mut run).await;
+            if !run.stopped_by_hook {
+                self.drive(&mut run, job, cancel).await;
+            }
+            self.run_ending_hooks(&mut run).await;
+        })
+        .await;
         self.record(&mut run).await;
         announce_end(self.events.as_deref(), &run.operation).await;
         Finished {
@@ -1606,6 +1611,123 @@ mod tests {
                 .await;
         let first = seen.first().expect("an ending hook read the log");
         assert_eq!(first.result, None);
+    }
+
+    /// Notes which run the thread is in as the engine starts the job and
+    /// each time its events are read, and as each hook runs.
+    #[derive(Default)]
+    struct NotesTheRun(std::sync::Mutex<Vec<(&'static str, Option<OperationId>)>>);
+
+    impl NotesTheRun {
+        fn note(&self, what: &'static str) {
+            self.0
+                .lock()
+                .unwrap()
+                .push((what, crate::run_log::current()));
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl crate::ports::Engine for Arc<NotesTheRun> {
+        async fn run(
+            &self,
+            _: OperationId,
+            _: crate::ports::Job,
+        ) -> Result<crate::ports::RunningJob, crate::ports::EngineError> {
+            use futures::StreamExt;
+            self.note("engine");
+            let notes = Arc::clone(self);
+            let mut events = vec![
+                EngineEvent::Started {
+                    index_read_at: t(1),
+                    repository: None,
+                },
+                EngineEvent::Succeeded(EngineResult::Fake { steps_completed: 0 }),
+            ]
+            .into_iter();
+            Ok(crate::ports::RunningJob {
+                events: futures::stream::poll_fn(move |_| {
+                    notes.note("events");
+                    std::task::Poll::Ready(events.next())
+                })
+                .boxed(),
+                control: Box::new(Ended),
+            })
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl crate::ports::HookRunner for Arc<NotesTheRun> {
+        async fn run(
+            &self,
+            entry: &HookEntry,
+            _: &crate::ports::HookContext,
+            _: &domain::secrets::Redactor,
+        ) -> crate::ports::HookOutcome {
+            self.note(if entry.command.program() == "before" {
+                "before hook"
+            } else {
+                "after hook"
+            });
+            crate::ports::HookOutcome {
+                status: crate::ports::HookStatus::Succeeded,
+                stdout: crate::ports::HookOutput::default(),
+                stderr: crate::ports::HookOutput::default(),
+            }
+        }
+
+        fn environment_secrets(&self) -> Vec<domain::secrets::SecretValue> {
+            Vec::new()
+        }
+    }
+
+    /// What a run's hooks and its job log is that run's log, and nothing
+    /// after the run is (decision 204, point 1).
+    #[tokio::test]
+    async fn what_a_runs_hooks_and_job_log_belongs_to_its_run() {
+        use crate::ports::{FakeEnd, FakeJob, Job};
+
+        let notes = Arc::new(NotesTheRun::default());
+        let use_case = RunOperation::new(
+            Arc::new(Arc::clone(&notes)),
+            Arc::new(FakeClock::new(t(0))),
+            Arc::new(InMemoryOperationStore::new()),
+        )
+        .with_hooks(
+            Arc::new(Arc::clone(&notes)),
+            HookSetup {
+                agent: Hooks::default(),
+                repository: Hooks::default(),
+                plan: Hooks {
+                    run_before: vec![entry("before")],
+                    run_after: vec![entry("after")],
+                    run_failed: Vec::new(),
+                    run_finally: Vec::new(),
+                },
+                plan_id: PlanId::parse("demo-plan").expect("the demo plan parses"),
+                repository_alias: RepositoryAlias::parse("nas").expect("the demo alias parses"),
+                redactor: Default::default(),
+            },
+        );
+        let id = OperationId::from_uuid(uuid::Uuid::from_u128(7));
+        let job = Job::Fake(FakeJob {
+            steps: 0,
+            step_delay: std::time::Duration::ZERO,
+            warnings: Vec::new(),
+            end: FakeEnd::Succeed,
+            deadline_budget: None,
+        });
+        let finished = use_case
+            .run(id, Trigger::Manual, job, std::future::pending::<()>())
+            .await;
+        assert_eq!(finished.operation.status(), &OperationStatus::Succeeded);
+        let notes = notes.0.lock().unwrap().clone();
+        assert!(notes.len() >= 4, "{notes:?}");
+        assert!(
+            notes.iter().all(|(_, run)| *run == Some(id)),
+            "every note names the run: {notes:?}"
+        );
+        assert_eq!(crate::run_log::current(), None, "and nothing after it");
     }
 
     /// A secret only the run's redactor knows.

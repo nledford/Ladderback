@@ -83,6 +83,8 @@ mod dry_run_allowlist;
 // browser journeys.
 mod backend;
 mod maintenance;
+// An operation's page, `/operations/{id}`, with its run's log (decision 204).
+mod operation_page;
 // What a row of the Operations page says, decided on the host.
 mod operations;
 // The Operations page: its DOM glue, and the decisions not yet moved out of
@@ -192,6 +194,7 @@ use components::link::rules::{Destination, LinkPlacement, LinkTone, Matching};
 use components::{Banner, Button, Footer, Link, NavigationBar, NavigationPage};
 use daemon_log_page::DaemonLog;
 use full_disk_access_warning::{FullDiskAccessBanner, FullDiskAccessFound};
+use operation_page::OperationPage;
 use operations_page::Operations;
 use page_width::PageWidth;
 use plans_page::Plans;
@@ -260,6 +263,7 @@ fn Pages(localizer: Arc<Localizer>) -> impl IntoView {
     let start = Arc::clone(&localizer);
     let gallery = Arc::clone(&localizer);
     let operations = Arc::clone(&localizer);
+    let operation = Arc::clone(&localizer);
     let machine = Arc::clone(&localizer);
     let plans = Arc::clone(&localizer);
     let proposals = Arc::clone(&localizer);
@@ -282,6 +286,10 @@ fn Pages(localizer: Arc<Localizer>) -> impl IntoView {
             <Route
                 path=path!("/operations")
                 view=move || view! { <Operations localizer=Arc::clone(&operations) /> }
+            />
+            <Route
+                path=path!("/operations/:id")
+                view=move || view! { <OperationPage localizer=Arc::clone(&operation) /> }
             />
             <Route
                 path=path!("/plans")

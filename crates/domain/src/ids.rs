@@ -12,6 +12,13 @@ impl OperationId {
         Self(uuid)
     }
 
+    /// The operation `text` names in its hyphenated form, as the API names
+    /// it, if it is an ID at all. The other forms a UUID can be written in
+    /// (simple, braced, URN) are not an operation's ID.
+    pub fn parse(_text: &str) -> Option<Self> {
+        todo!()
+    }
+
     pub const fn as_uuid(&self) -> Uuid {
         self.0
     }
@@ -270,6 +277,25 @@ mod tests {
         let id: SnapshotId = serde_json::from_str(&json).unwrap();
         assert_eq!(serde_json::to_string(&id).unwrap(), json);
         assert!(serde_json::from_str::<SnapshotId>("\"abc\"").is_err());
+    }
+
+    #[test]
+    fn an_operation_id_is_read_from_its_hyphenated_form_and_nothing_else_is_one() {
+        let uuid = Uuid::from_u128(0x0190_1725_0000_7000_8000_0000_0000_0001);
+        assert_eq!(
+            OperationId::parse(&uuid.hyphenated().to_string()),
+            Some(OperationId::from_uuid(uuid))
+        );
+        for value in ["", "operations", "0190-1725", &format!("{uuid}0")] {
+            assert_eq!(OperationId::parse(value), None, "{value:?}");
+        }
+        for value in [
+            uuid.simple().to_string(),
+            uuid.braced().to_string(),
+            uuid.urn().to_string(),
+        ] {
+            assert_eq!(OperationId::parse(&value), None, "{value:?}");
+        }
     }
 
     #[test]

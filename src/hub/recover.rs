@@ -55,7 +55,7 @@ const MAX_SEED_LINES: usize = SEED_CHARACTERS + 12;
 pub(crate) fn hub_recover(out: Option<PathBuf>, yes: bool, given: bool, plain: bool) -> ExitCode {
     // Core dumps and debugger attach are off before the seed is read
     // (decision 98).
-    let localizer = crate::start_protected(plain, None);
+    let localizer = crate::start_protected(plain, None, None);
     let ran = if given {
         say(&localizer, msg::CLI_HUB_RECOVER_SEED_GIVEN, &[]).map(|()| ExitCode::FAILURE)
     } else {

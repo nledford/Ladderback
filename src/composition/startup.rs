@@ -553,11 +553,24 @@ pub(crate) async fn daemon(
     sign_in: SignInDecided,
     random: Arc<dyn Random>,
     service_managed: bool,
-    recent_log: Arc<dyn app::ports::RecentLogStore>,
+    logs: crate::Logs,
 ) -> Result<Daemon, Refused> {
     let mut daemon = daemon_at(dirs::config_dir(), dirs::data_dir(), dirs::cache_dir()).await?;
     // The one the daemon's log feeds, masked as the log is (I4, #618).
-    daemon.state.recent_log = recent_log;
+    daemon.state.recent_log = logs.recent;
+    // Each run's lines, which the daemon's log hands over as it writes
+    // them, kept by a writer of their own, outside any run (decision 204).
+    tokio::spawn(
+        app::run_log::RunLogWriter {
+            queue: logs.runs,
+            store: Arc::<SqliteStore>::clone(&daemon.log.store),
+            clock: Arc::new(SystemClock),
+            refused: Arc::new(|error| {
+                log::warn!("a run's log lines could not be kept: {error:?}");
+            }),
+        }
+        .run(),
+    );
     daemon.state.restart = http_adapter::Restart::new(
         service_managed,
         Arc::new(runs::Work {
@@ -1102,6 +1115,7 @@ async fn state_over(
             updates: notice,
             // An empty one: the daemon's own puts the one its log feeds here.
             recent_log: Arc::new(app::recent_log::RecentLogRing::new()),
+            run_logs: Arc::<SqliteStore>::clone(&log.store),
             without_token,
             full_disk_access: full_disk_access_route,
             machine: machine_route,

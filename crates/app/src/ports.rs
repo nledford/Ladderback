@@ -30,6 +30,7 @@ mod random;
 mod recent_log;
 mod releases;
 mod retention;
+mod run_log;
 mod schedule_store;
 mod secrets;
 mod service;
@@ -93,6 +94,7 @@ pub use random::{Random, RandomUnavailable};
 pub use recent_log::RecentLogStore;
 pub use releases::{RELEASE_TIMEOUT, ReleaseFeed, ReleaseFeedError};
 pub use retention::{Retention, RetentionError};
+pub use run_log::RunLogStore;
 pub use schedule_store::{
     PendingRetry, PlannedMaintenance, PlannedRun, ReleaseCheck, ScheduleStore,
 };

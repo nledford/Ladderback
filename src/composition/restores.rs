@@ -173,26 +173,30 @@ impl http_adapter::Restores for RestoreService {
         let restores = Arc::clone(&self.restores);
         let registry = Arc::clone(&self.registry);
         let config = Arc::clone(&self.config);
-        tokio::spawn(self.runs.until_frozen(async move {
-            let _maintaining = maintaining;
-            let prepared = match restores.start(operation, ask).await {
-                Ok(prepared) => prepared,
-                Err(error) => {
-                    let _ = started.send(Err(refusal(config.as_ref(), &alias, error).await));
-                    return;
-                }
-            };
-            // Parked before the route answers, so a cancel that arrives the
-            // instant it does finds it (§4.2).
-            let cancel = registry.register(operation);
-            let cancel = async move {
-                let _ = cancel.await;
-            };
-            let _ = started.send(Ok(prepared.folder().map(str::to_owned)));
-            let finished = restores.run(prepared, cancel).await;
-            registry.finish(&operation);
-            super::plan_runner::log_ended(&finished);
-        }));
+        tokio::spawn(
+            self.runs
+                .until_frozen(app::run_log::running(operation, async move {
+                    let _maintaining = maintaining;
+                    let prepared = match restores.start(operation, ask).await {
+                        Ok(prepared) => prepared,
+                        Err(error) => {
+                            let _ =
+                                started.send(Err(refusal(config.as_ref(), &alias, error).await));
+                            return;
+                        }
+                    };
+                    // Parked before the route answers, so a cancel that arrives the
+                    // instant it does finds it (§4.2).
+                    let cancel = registry.register(operation);
+                    let cancel = async move {
+                        let _ = cancel.await;
+                    };
+                    let _ = started.send(Ok(prepared.folder().map(str::to_owned)));
+                    let finished = restores.run(prepared, cancel).await;
+                    registry.finish(&operation);
+                    super::plan_runner::log_ended(&finished);
+                })),
+        );
         match wait_for_start.await {
             Ok(answer) => answer.map(|folder| api::RestoreStartedDto {
                 operation: operation.as_uuid().hyphenated().to_string(),

@@ -71,7 +71,7 @@ pub(crate) fn kit_output(
 pub(crate) fn recovery_kit(out: Option<PathBuf>, confirm: bool, plain: bool) -> ExitCode {
     // Core dumps and debugger attach are off before the seed is read
     // (decision 98).
-    let localizer = crate::start_protected(plain, None);
+    let localizer = crate::start_protected(plain, None, None);
     let ran = if confirm {
         run_confirm(&localizer)
     } else {

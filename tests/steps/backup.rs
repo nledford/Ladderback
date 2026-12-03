@@ -680,8 +680,11 @@ async fn parent_is_plain(agent: &mut Agent) {
 pub struct BackupSetup {
     /// The repository's folder; next to a `hot`, its cold half.
     pub repository: Option<PathBuf>,
-    /// A location the job names in place of `repository`'s folder.
+    /// A location the job, and the daemon's configuration, name in place of
+    /// `repository`'s folder.
     pub location: Option<String>,
+    /// The repository's options, written to the daemon's configuration.
+    pub options: std::collections::BTreeMap<String, String>,
     pub hot: Option<PathBuf>,
     pub plan: Option<domain::PlanId>,
     pub source: Option<PathBuf>,

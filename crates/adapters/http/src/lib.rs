@@ -133,6 +133,9 @@ pub struct AppState {
     /// The newest lines of the daemon's own log, which the Log page reads
     /// (#618).
     pub recent_log: Arc<dyn app::ports::RecentLogStore>,
+    /// Each run's own log, which an operation's page reads a page at a time
+    /// (§9 `op_logs`; §16, decision 204).
+    pub run_logs: Arc<dyn app::ports::RunLogStore>,
     /// What AI agents may do without a token, which holds a request
     /// `ladderback mcp` marks when sign-in is off (§10.5).
     pub without_token: Arc<app::without_token::WithoutToken>,
@@ -616,6 +619,10 @@ pub fn router(assets: Arc<dyn AssetSource>, checks: RequestChecks, state: AppSta
         )
         .route("/api/v1/operations/{id}", axum::routing::get(get_operation))
         .route(
+            "/api/v1/operations/{id}/log",
+            axum::routing::get(get_operation_log),
+        )
+        .route(
             "/api/v1/operations/{id}/cancel",
             axum::routing::post(cancel_operation),
         )
@@ -1093,6 +1100,24 @@ async fn get_operation(
             vec![("operation", api::MsgArg::Text(id))],
         ),
     }
+}
+
+/// Query of an operation's log: the page below the line numbered `before`.
+#[derive(Debug, serde::Deserialize)]
+struct RunLogQuery {
+    before: Option<u64>,
+}
+
+/// One page of an operation's own log (§16, decision 204): the newest lines
+/// below `before`, newest first, as the daemon log masked them (I4). An
+/// operation the history doesn't know is refused as `get_operation` refuses
+/// it.
+async fn get_operation_log(
+    State(_state): State<AppState>,
+    axum::extract::Path(_id): axum::extract::Path<String>,
+    _query: Result<axum::extract::Query<RunLogQuery>, axum::extract::rejection::QueryRejection>,
+) -> Response {
+    todo!()
 }
 
 /// Cancels a running operation (§4.2): the empty JSON body the JSON-body

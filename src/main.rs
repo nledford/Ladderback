@@ -438,7 +438,7 @@ impl McpMode {
 
 fn serve_mcp(mode: McpMode, plain: bool) -> ExitCode {
     let recent = recent_log();
-    let localizer = start_protected(plain, Some(Arc::clone(&recent)));
+    let localizer = start_protected(plain, Some(Arc::clone(&recent)), None);
     finish(&localizer, run_mcp(&localizer, mode, recent))
 }
 
@@ -454,13 +454,14 @@ pub(crate) fn recent_log() -> Arc<dyn app::ports::RecentLogStore> {
 /// token read, its core dumps and debugger attach turned off (decision 98),
 /// then its log and the reader's language, and a warning for each
 /// protection it couldn't set. The daemon's log keeps its lines in `recent`
-/// too, when given (#618).
+/// too, when given (#618), and each run's lines in `runs` (decision 204).
 pub(crate) fn start_protected(
     plain: bool,
     recent: Option<Arc<dyn app::ports::RecentLogStore>>,
+    runs: Option<Arc<app::run_log::RunLogQueue>>,
 ) -> Localizer {
     let unprotected = platform::dumps::refuse();
-    logging::install(plain, recent);
+    logging::install(plain, recent, runs);
     let localizer = Localizer::new(&PosixEnv::from_process().preferences());
     for unprotected in &unprotected {
         log::warn!("{}", dumps::daemon_line(&localizer, unprotected));
@@ -610,7 +611,12 @@ fn serve(
     // Before the log, so that it holds the start and every line after it.
     let recent_log: Arc<dyn app::ports::RecentLogStore> =
         Arc::new(app::recent_log::RecentLogRing::new());
-    let localizer = start_protected(plain, Some(Arc::clone(&recent_log)));
+    let runs_log = Arc::new(app::run_log::RunLogQueue::new());
+    let localizer = start_protected(
+        plain,
+        Some(Arc::clone(&recent_log)),
+        Some(Arc::clone(&runs_log)),
+    );
     log::info!("{} starting", *build_info::NAMED);
     finish(
         &localizer,
@@ -619,10 +625,20 @@ fn serve(
             listen,
             allowed_hosts,
             service_managed,
-            recent_log,
+            Logs {
+                recent: recent_log,
+                runs: runs_log,
+            },
             hub,
         ),
     )
+}
+
+/// What the daemon's log keeps besides what it writes: its recent lines
+/// (#618), and the lines each run writes, for its own log (decision 204).
+pub(crate) struct Logs {
+    pub(crate) recent: Arc<dyn app::ports::RecentLogStore>,
+    pub(crate) runs: Arc<app::run_log::RunLogQueue>,
 }
 
 /// Tells systemd, at the socket `notices` names, that the daemon is ready
@@ -664,7 +680,7 @@ fn run_daemon(
     listen: Option<SocketAddr>,
     allowed_hosts: Vec<String>,
     service_managed: bool,
-    recent_log: Arc<dyn app::ports::RecentLogStore>,
+    logs: Logs,
     hub: Option<bool>,
 ) -> io::Result<ExitCode> {
     // Checked here, not by the argument parser, so that the refusal is said
@@ -725,7 +741,7 @@ fn run_daemon(
         sign_in,
         Arc::clone(&random),
         service_managed,
-        recent_log,
+        logs,
     )) {
         Ok(daemon) => daemon,
         Err(refused) => {

@@ -29,7 +29,7 @@ use crate::{finish, said, say, text};
 pub(crate) fn set_password(plain: bool) -> ExitCode {
     // Core dumps and debugger attach are off before the password is read
     // (decision 98): a Ctrl-\ at the prompt dumps nothing.
-    let localizer = crate::start_protected(plain, None);
+    let localizer = crate::start_protected(plain, None, None);
     finish(&localizer, run(&localizer))
 }
 

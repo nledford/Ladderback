@@ -92,6 +92,8 @@ mod recovery_steps;
 mod repositories_steps;
 #[path = "steps/restore.rs"]
 mod restore_steps;
+#[path = "steps/run_log.rs"]
+mod run_log_steps;
 #[path = "steps/schedule.rs"]
 mod schedule_steps;
 #[path = "steps/scheduled_wait.rs"]
@@ -147,6 +149,7 @@ struct Agent {
     updates: updates_steps::UpdatesWorld,
     restore: restore_steps::RestoreWorld,
     recent_log: recent_log_steps::RecentLogWorld,
+    run_log: run_log_steps::RunLogWorld,
     maintainer: maintainer_steps::MaintainerWorld,
     machine: machine_steps::MachineWorld,
     full_disk_access: full_disk_access_steps::FullDiskAccessWorld,
@@ -214,6 +217,7 @@ impl Agent {
             daily_copy: Default::default(),
             data_folder_backup: Default::default(),
             recent_log: Default::default(),
+            run_log: Default::default(),
             maintainer: Default::default(),
             machine: Default::default(),
             full_disk_access: Default::default(),
