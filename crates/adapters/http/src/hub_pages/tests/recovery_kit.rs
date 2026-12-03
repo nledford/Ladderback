@@ -1,0 +1,498 @@
+//! Tests of opening and confirming the Recovery Kit.
+
+use super::*;
+
+fn open_kit(peer: IpAddr, headers: &[(&str, String)], confirmation: &str) -> Request {
+    let body = serde_json::json!({ "confirmation": confirmation }).to_string();
+    build(
+        Method::POST,
+        api::HUB_RECOVERY_KIT_PATH,
+        peer,
+        headers,
+        &body,
+    )
+}
+
+/// A signed-in session opens the Recovery Kit with the admin password,
+/// from anywhere, and the answer holds the seed in 13 groups of four and
+/// isn't cached; a wrong password, and an API token with every
+/// permission, open nothing (decisions 120 and 121).
+#[tokio::test]
+async fn a_session_opens_the_recovery_kit_with_the_password_alone() {
+    let daemon = Daemon::hub(true);
+    let keys = daemon.pairing.as_ref().unwrap().keys().await.unwrap();
+    let session = daemon.signed_in().await;
+    let elsewhere = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 11));
+    let mut from_https = session.to_vec();
+    from_https.push(https_origin());
+    let wrong = daemon
+        .send(open_kit(elsewhere, &from_https, "not-it"))
+        .await;
+    assert_eq!(
+        refusal(wrong).await,
+        (StatusCode::FORBIDDEN, "step-up-failed".to_owned())
+    );
+    let opened = daemon.send(open_kit(REMOTE, &from_https, PASSWORD)).await;
+    assert_eq!(opened.status(), StatusCode::OK);
+    assert_eq!(
+        opened.headers().get("cache-control").unwrap(),
+        "no-store",
+        "no cache keeps the seed"
+    );
+    let kit: api::RecoveryKitDto = serde_json::from_value(json(opened).await).unwrap();
+    assert_eq!(kit.seed.len(), 13);
+    assert!(kit.seed.iter().all(|group| group.len() == 4), "{kit:?}");
+    assert_eq!(
+        kit.recovery_key,
+        Fingerprint::of_key(keys.recovery_key()).to_string()
+    );
+    assert_eq!(kit.hub_key, Fingerprint::of_key(keys.key()).to_string());
+    assert_eq!(kit.made_at, "2027-01-15T08:00:00Z");
+    assert_eq!(kit.recovery_number, 0);
+    let created = daemon
+        .access
+        .as_ref()
+        .unwrap()
+        .create_api_token(
+            ApiTokenLabel::new("assistant".to_owned()).unwrap(),
+            TokenPermissions::new(Permission::ALL.iter().fold(Permissions::NONE, |held, row| {
+                held.with(*row, Some(row.level())).unwrap()
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bearer = [("authorization", format!("Bearer {}", created.text.expose()))];
+    assert_eq!(
+        refusal(daemon.send(open_kit(LOOPBACK, &bearer, PASSWORD)).await).await,
+        (StatusCode::FORBIDDEN, "api-token-permission".to_owned())
+    );
+}
+
+/// With sign-in off the kit is refused on loopback too, and over the
+/// built-in TLS a session that didn't negotiate the hybrid key exchange
+/// is refused while one that did opens it: only the command shows it then.
+#[tokio::test]
+async fn the_kit_is_the_commands_alone_with_sign_in_off_or_without_the_hybrid() {
+    let off = Daemon::hub(false);
+    let fingerprint = Fingerprint::of_key(&off.pairing.as_ref().unwrap().hub_key().await.unwrap());
+    let refused = off
+        .send(open_kit(LOOPBACK, &[], &fingerprint.to_string()))
+        .await;
+    assert_eq!(
+        refusal(refused).await,
+        (StatusCode::FORBIDDEN, "kit-command-only".to_owned())
+    );
+    let on = Daemon::hub(true);
+    on.pairing.as_ref().unwrap().keys().await.unwrap();
+    let session = on.signed_in().await;
+    let mut classical = open_kit(LOOPBACK, &session, PASSWORD);
+    classical
+        .extensions_mut()
+        .insert(crate::BuiltInTls { exporter: None });
+    assert_eq!(
+        refusal(on.send(classical).await).await,
+        (StatusCode::FORBIDDEN, "kit-command-only".to_owned())
+    );
+    let hybrid = on
+        .send(over_tls(open_kit(LOOPBACK, &session, PASSWORD)))
+        .await;
+    assert_eq!(hybrid.status(), StatusCode::OK);
+}
+
+/// Once the kit is confirmed the hub has no seed, and says so.
+#[tokio::test]
+async fn a_confirmed_kit_is_gone() {
+    let daemon = Daemon::hub(true);
+    let pairing = daemon.pairing.as_ref().unwrap();
+    pairing.keys().await.unwrap();
+    let session = daemon.signed_in().await;
+    let first = daemon.send(open_kit(LOOPBACK, &session, PASSWORD)).await;
+    assert_eq!(first.status(), StatusCode::OK);
+    app::ports::Identity::forget_recovery_seed(&*daemon.identity)
+        .await
+        .unwrap();
+    assert_eq!(
+        refusal(daemon.send(open_kit(LOOPBACK, &session, PASSWORD)).await).await,
+        (StatusCode::GONE, "recovery-kit-confirmed".to_owned())
+    );
+}
+
+/// The `Origin` of a page served over HTTPS by the host the tests' requests
+/// name.
+fn https_origin() -> (&'static str, String) {
+    ("origin", "https://127.0.0.1:8080".to_owned())
+}
+
+/// Without the built-in TLS, a request from beyond loopback that didn't
+/// come from a page served over HTTPS, as through a proxy on this machine
+/// serving plain HTTP, never carries the seed.
+#[tokio::test]
+async fn the_kit_never_crosses_plain_http_from_beyond_loopback() {
+    let daemon = Daemon::hub(true);
+    daemon.pairing.as_ref().unwrap().keys().await.unwrap();
+    let session = daemon.signed_in().await;
+    assert_eq!(
+        refusal(daemon.send(open_kit(REMOTE, &session, PASSWORD)).await).await,
+        (StatusCode::FORBIDDEN, "kit-command-only".to_owned())
+    );
+    let mut plain = session.to_vec();
+    plain.push(("origin", "http://127.0.0.1:8080".to_owned()));
+    assert_eq!(
+        refusal(daemon.send(open_kit(REMOTE, &plain, PASSWORD)).await).await,
+        (StatusCode::FORBIDDEN, "kit-command-only".to_owned())
+    );
+    let mut proxied = open_kit(LOOPBACK, &session, PASSWORD);
+    proxied
+        .headers_mut()
+        .insert(HOST, "ladder.example".parse().unwrap());
+    assert_eq!(
+        refusal(daemon.send(proxied).await).await,
+        (StatusCode::FORBIDDEN, "kit-command-only".to_owned())
+    );
+    assert_eq!(
+        daemon
+            .send(open_kit(LOOPBACK, &session, PASSWORD))
+            .await
+            .status(),
+        StatusCode::OK,
+        "on loopback the seed stays on this machine"
+    );
+    assert_eq!(
+        daemon.kit_views.untold().await.map(|views| views.len()),
+        Ok(1)
+    );
+}
+
+/// A refused kit is refused before the password is read: a wrong one
+/// counts nothing against the address's sign-in waits.
+#[tokio::test]
+async fn a_wrong_password_on_a_refused_kit_counts_in_no_wait() {
+    let daemon = Daemon::hub(true);
+    daemon.pairing.as_ref().unwrap().keys().await.unwrap();
+    let session = daemon.signed_in().await;
+    let peer = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 21));
+    let mut classical = open_kit(peer, &session, "not-it");
+    classical
+        .extensions_mut()
+        .insert(crate::BuiltInTls { exporter: None });
+    assert_eq!(
+        refusal(daemon.send(classical).await).await,
+        (StatusCode::FORBIDDEN, "kit-command-only".to_owned())
+    );
+    app::ports::Identity::forget_recovery_seed(&*daemon.identity)
+        .await
+        .unwrap();
+    assert_eq!(
+        refusal(
+            daemon
+                .send(over_tls(open_kit(peer, &session, "not-it")))
+                .await
+        )
+        .await,
+        (StatusCode::GONE, "recovery-kit-confirmed".to_owned())
+    );
+    let made = daemon.send(make(peer, &session, &ask(PASSWORD))).await;
+    assert_eq!(made.status(), StatusCode::CREATED, "no wait for {peer}");
+}
+
+/// A file of views that can't be read shows no kit, and the page says to
+/// move it aside.
+#[tokio::test]
+async fn a_damaged_file_of_views_shows_no_kit_and_says_so() {
+    let daemon = Daemon::hub(true);
+    daemon.pairing.as_ref().unwrap().keys().await.unwrap();
+    let session = daemon.signed_in().await;
+    daemon
+        .kit_views
+        .refuse_writes(Some(app::ports::KitViewsError::Damaged));
+    assert_eq!(
+        refusal(daemon.send(open_kit(LOOPBACK, &session, PASSWORD)).await).await,
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "recovery-kit-views-damaged".to_owned()
+        )
+    );
+    daemon
+        .kit_views
+        .refuse_writes(Some(app::ports::KitViewsError::Unavailable {
+            detail: "demo".to_owned(),
+        }));
+    assert_eq!(
+        refusal(daemon.send(open_kit(LOOPBACK, &session, PASSWORD)).await).await,
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "hub-unavailable".to_owned()
+        )
+    );
+}
+
+/// Asks which group of the seed the kit's confirmation wants.
+fn ask_kit_group(peer: IpAddr, headers: &[(&str, String)]) -> Request {
+    build(
+        Method::POST,
+        api::HUB_RECOVERY_KIT_GROUP_PATH,
+        peer,
+        headers,
+        "",
+    )
+}
+
+fn confirm_kit(
+    peer: IpAddr,
+    headers: &[(&str, String)],
+    confirmation: &str,
+    group: &str,
+) -> Request {
+    let body = serde_json::json!({ "confirmation": confirmation, "group": group }).to_string();
+    build(
+        Method::POST,
+        api::HUB_RECOVERY_KIT_CONFIRMATION_PATH,
+        peer,
+        headers,
+        &body,
+    )
+}
+
+/// The group the daemon asks the session for, by its number.
+async fn asked_group(daemon: &Daemon, peer: IpAddr, headers: &[(&str, String)]) -> u8 {
+    let answer = daemon.send(ask_kit_group(peer, headers)).await;
+    assert_eq!(answer.status(), StatusCode::OK);
+    let wire = json(answer).await;
+    let asked: api::KitGroupDto = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(asked.groups, 13, "{wire}");
+    assert!((1..=13).contains(&asked.group), "{wire}");
+    asked.group
+}
+
+/// Group `number` of the seed the daemon holds, as the kit shows it.
+async fn seed_group(daemon: &Daemon, number: u8) -> String {
+    let seed = app::ports::Identity::seed(&*daemon.identity, SeedFile::RecoverySeed)
+        .await
+        .unwrap()
+        .expect("the seed is kept");
+    domain::fleet::SeedText::of(&seed)
+        .group(domain::fleet::SeedGroup::new(number).unwrap())
+        .to_owned()
+}
+
+/// A group of four Crockford characters that isn't group `number`.
+async fn not_seed_group(daemon: &Daemon, number: u8) -> &'static str {
+    if seed_group(daemon, number).await == "ZZZZ" {
+        "0000"
+    } else {
+        "ZZZZ"
+    }
+}
+
+async fn seed_kept(daemon: &Daemon) -> bool {
+    app::ports::Identity::seed(&*daemon.identity, SeedFile::RecoverySeed)
+        .await
+        .unwrap()
+        .is_some()
+}
+
+/// The ask answers with the group's number alone, and the confirmation
+/// takes the password again: the step-up that opened the kit isn't
+/// reused. The right group, typed loosely, deletes the seed, and the kit
+/// is then gone everywhere.
+#[tokio::test]
+async fn the_kit_is_confirmed_with_its_own_step_up_and_the_group_asked_for() {
+    let daemon = Daemon::hub(true);
+    daemon.pairing.as_ref().unwrap().keys().await.unwrap();
+    let session = daemon.signed_in().await;
+    let opened = daemon.send(open_kit(LOOPBACK, &session, PASSWORD)).await;
+    assert_eq!(opened.status(), StatusCode::OK);
+    let answer = daemon.send(ask_kit_group(LOOPBACK, &session)).await;
+    let text = String::from_utf8(
+        axum::body::to_bytes(answer.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    let asked: api::KitGroupDto = serde_json::from_str(&text).unwrap();
+    let wire: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        wire.as_object().map(|fields| fields.len()),
+        Some(2),
+        "the answer holds the group's number and the count alone: {text}"
+    );
+    let right = seed_group(&daemon, asked.group).await;
+    // Each from an address of its own, whose waits the failure starts.
+    let mut from_https = session.to_vec();
+    from_https.push(https_origin());
+    for (n, password) in [(51, ""), (52, "not-it")] {
+        let peer = IpAddr::V4(Ipv4Addr::new(192, 0, 2, n));
+        assert_eq!(
+            refusal(
+                daemon
+                    .send(confirm_kit(peer, &from_https, password, &right))
+                    .await
+            )
+            .await,
+            (StatusCode::FORBIDDEN, "step-up-failed".to_owned()),
+            "{password:?}"
+        );
+    }
+    assert!(seed_kept(&daemon).await);
+    let (head, tail) = right.split_at_checked(2).unwrap();
+    let loose = format!(" {head}-{tail} ").to_lowercase();
+    let confirmed = daemon
+        .send(confirm_kit(LOOPBACK, &session, PASSWORD, &loose))
+        .await;
+    assert_eq!(confirmed.status(), StatusCode::NO_CONTENT);
+    assert!(!seed_kept(&daemon).await, "the seed file is gone");
+    let told = daemon.kit_views.untold().await.unwrap();
+    assert_eq!(
+        told.last().map(|view| view.act),
+        Some(domain::fleet::KitAct::Confirmed)
+    );
+    for request in [
+        open_kit(LOOPBACK, &session, PASSWORD),
+        ask_kit_group(LOOPBACK, &session),
+        confirm_kit(LOOPBACK, &session, PASSWORD, &right),
+    ] {
+        assert_eq!(
+            refusal(daemon.send(request).await).await,
+            (StatusCode::GONE, "recovery-kit-confirmed".to_owned())
+        );
+    }
+}
+
+/// A wrong group deletes nothing, gets its own code, and makes the next
+/// try from that address wait, as a wrong password does; a group not asked
+/// of this session is refused as lapsed.
+#[tokio::test]
+async fn a_wrong_group_of_the_kit_deletes_nothing_and_shares_the_sign_in_waits() {
+    let daemon = Daemon::hub(true);
+    daemon.pairing.as_ref().unwrap().keys().await.unwrap();
+    let session = daemon.signed_in().await;
+    let other = daemon.signed_in().await;
+    let peer = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 31));
+    let mut headers = session.to_vec();
+    headers.push(https_origin());
+    let number = asked_group(&daemon, peer, &headers).await;
+    let right = seed_group(&daemon, number).await;
+    assert_eq!(
+        refusal(
+            daemon
+                .send(confirm_kit(LOOPBACK, &other, PASSWORD, &right))
+                .await
+        )
+        .await,
+        (StatusCode::CONFLICT, "recovery-kit-group-lapsed".to_owned())
+    );
+    let wrong = not_seed_group(&daemon, number).await;
+    assert_eq!(
+        refusal(
+            daemon
+                .send(confirm_kit(peer, &headers, PASSWORD, wrong))
+                .await
+        )
+        .await,
+        (StatusCode::FORBIDDEN, "recovery-kit-group-wrong".to_owned())
+    );
+    assert!(seed_kept(&daemon).await);
+    let (status, code) = refusal(
+        daemon
+            .send(confirm_kit(peer, &headers, PASSWORD, &right))
+            .await,
+    )
+    .await;
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::TOO_MANY_REQUESTS, "sign-in-wait"),
+        "the wrong group made the address wait"
+    );
+    assert!(seed_kept(&daemon).await);
+    assert_eq!(daemon.kit_views.untold().await, Ok(vec![]));
+    // The wait is the address's: the session's group stands elsewhere.
+    let confirmed = daemon
+        .send(confirm_kit(LOOPBACK, &session, PASSWORD, &right))
+        .await;
+    assert_eq!(confirmed.status(), StatusCode::NO_CONTENT);
+    assert!(!seed_kept(&daemon).await);
+}
+
+/// The confirmation is refused with `kit-command-only` where the kit is:
+/// with sign-in off, over the built-in TLS without the hybrid key
+/// exchange, and in plain HTTP from beyond loopback, before the password
+/// is read, and always to an API token; it works after the 7 days, since
+/// it shows no seed.
+#[tokio::test]
+async fn the_confirmation_is_the_commands_alone_where_the_kit_is() {
+    let off = Daemon::hub(false);
+    let fingerprint = Fingerprint::of_key(&off.pairing.as_ref().unwrap().hub_key().await.unwrap());
+    for request in [
+        ask_kit_group(LOOPBACK, &[]),
+        confirm_kit(LOOPBACK, &[], &fingerprint.to_string(), "0000"),
+    ] {
+        assert_eq!(
+            refusal(off.send(request).await).await,
+            (StatusCode::FORBIDDEN, "kit-command-only".to_owned())
+        );
+    }
+    let daemon = Daemon::hub(true);
+    daemon.pairing.as_ref().unwrap().keys().await.unwrap();
+    let session = daemon.signed_in().await;
+    daemon.clock.advance(domain::fleet::KIT_IN_BROWSER_FOR);
+    let number = asked_group(&daemon, LOOPBACK, &session).await;
+    let right = seed_group(&daemon, number).await;
+    let classical = |request: Request| {
+        let mut request = request;
+        request
+            .extensions_mut()
+            .insert(crate::BuiltInTls { exporter: None });
+        request
+    };
+    let peer = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 41));
+    for request in [
+        classical(ask_kit_group(LOOPBACK, &session)),
+        classical(confirm_kit(peer, &session, "not-it", &right)),
+        ask_kit_group(REMOTE, &session),
+        confirm_kit(peer, &session, "not-it", &right),
+        confirm_kit(peer, &session, "not-it", &right),
+    ] {
+        assert_eq!(
+            refusal(daemon.send(request).await).await,
+            (StatusCode::FORBIDDEN, "kit-command-only".to_owned())
+        );
+    }
+    assert!(seed_kept(&daemon).await);
+    // An API token with every permission neither asks for the group nor
+    // confirms the kit: both are a session's alone.
+    let created = daemon
+        .access
+        .as_ref()
+        .unwrap()
+        .create_api_token(
+            ApiTokenLabel::new("assistant".to_owned()).unwrap(),
+            TokenPermissions::new(Permission::ALL.iter().fold(Permissions::NONE, |held, row| {
+                held.with(*row, Some(row.level())).unwrap()
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bearer = [("authorization", format!("Bearer {}", created.text.expose()))];
+    for request in [
+        ask_kit_group(LOOPBACK, &bearer),
+        confirm_kit(LOOPBACK, &bearer, PASSWORD, "0000"),
+    ] {
+        assert_eq!(
+            refusal(daemon.send(request).await).await,
+            (StatusCode::FORBIDDEN, "api-token-permission".to_owned())
+        );
+    }
+    assert!(seed_kept(&daemon).await);
+    let confirmed = daemon
+        .send(over_tls(confirm_kit(LOOPBACK, &session, PASSWORD, &right)))
+        .await;
+    assert_eq!(
+        confirmed.status(),
+        StatusCode::NO_CONTENT,
+        "after the 7 days, over the hybrid key exchange"
+    );
+    assert!(!seed_kept(&daemon).await);
+}

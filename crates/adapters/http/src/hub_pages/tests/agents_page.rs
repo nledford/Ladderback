@@ -1,0 +1,348 @@
+//! Tests of the page of agents: each machine, its operations, its version and its plans.
+
+use super::*;
+
+#[tokio::test]
+async fn the_page_lists_each_agent_with_its_key_its_wait_its_lookalike_and_a_second_computer() {
+    let daemon = Daemon::hub(false);
+    let earlier = Timestamp::from_second(1_799_999_400).unwrap();
+    let approved = agent(1, "macbook", true, earlier);
+    let waiting = agent(2, "rnacbook", false, earlier);
+    daemon.registry.hold(approved.clone());
+    daemon.registry.hold(waiting.clone());
+    // The hub took one computer under the waiting agent's ID and refused
+    // a second.
+    for computer in ["a", "b"] {
+        let fingerprint = MachineFingerprint::from_hex(&computer.repeat(64)).unwrap();
+        daemon
+            .registry
+            .check_machine(waiting.agent_id, Some(&fingerprint), earlier)
+            .await
+            .unwrap();
+    }
+    let response = daemon
+        .send(build(
+            Method::GET,
+            api::HUB_MACHINES_PATH,
+            LOOPBACK,
+            &[],
+            "",
+        ))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let listed: api::HubAgentsDto = serde_json::from_value(json(response).await).unwrap();
+    let expected = |record: &AgentRecord, status, looks_like| api::HubAgentDto {
+        machine_id: record.agent_id.as_uuid().to_string(),
+        hostname: record.hostname.as_str().to_owned(),
+        key: record.key.to_hex(),
+        fingerprint: Fingerprint::of_key(&record.key).to_string(),
+        status,
+        since: earlier.to_string(),
+        seconds_ago: 600,
+        looks_like,
+        second_machine_at: None,
+    };
+    let mut flagged = expected(
+        &waiting,
+        api::AgentStatusDto::Pending,
+        Some(api::LookalikeDto {
+            machine_id: approved.agent_id.as_uuid().to_string(),
+            hostname: "macbook".to_owned(),
+            last_seen: earlier.to_string(),
+        }),
+    );
+    flagged.second_machine_at = Some(earlier.to_string());
+    assert_eq!(
+        listed.machines,
+        [
+            expected(&approved, api::AgentStatusDto::Approved, None),
+            flagged,
+        ]
+    );
+}
+
+/// The dashboard's route: each approved machine with its latest
+/// operations, newest first, a failure's code, a cancel and the count let
+/// go of; no waiting machine; and whether it is covered by the hub's clock:
+/// one approved 10 minutes ago that hasn't reported its plans needs no
+/// attention yet, and is read again 15 minutes after its approval.
+#[tokio::test]
+async fn the_page_shows_each_approved_machine_with_its_latest_operations() {
+    let daemon = Daemon::hub(false);
+    let earlier = Timestamp::from_second(1_799_999_400).unwrap();
+    let approved = agent(1, "macbook", true, earlier);
+    daemon.registry.hold(approved.clone());
+    daemon.registry.hold(agent(2, "laptop", false, earlier));
+    let failed = Happening::Failed {
+        code: WireName::parse("repository-unreachable").unwrap(),
+        words: domain::fleet::FailureWords::none(),
+    };
+    for (seq, n, happening, at) in [
+        (1, 1, Happening::Started, 1_799_999_000),
+        (2, 1, Happening::Succeeded, 1_799_999_100),
+        (3, 2, failed, 1_799_999_200),
+        (4, 3, Happening::Canceled, 1_799_999_300),
+    ] {
+        let entry = OutboxEntry {
+            epoch: OutboxEpoch::from_uuid(Uuid::from_u128(0xe1)),
+            seq: ReportSeq::new(seq).unwrap(),
+            report: AgentReport {
+                op_id: OperationId::from_uuid(Uuid::from_u128(n)),
+                happening,
+                at: EpochSeconds::from_seconds(at),
+                warnings: domain::fleet::WarningCounts::none(),
+            },
+        };
+        daemon
+            .inbox
+            .ingest(approved.agent_id, &entry, now())
+            .await
+            .unwrap();
+    }
+    let response = daemon
+        .send(build(
+            Method::GET,
+            api::HUB_DASHBOARD_PATH,
+            LOOPBACK,
+            &[],
+            "",
+        ))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let shown: api::HubMachinesDto = serde_json::from_value(json(response).await).unwrap();
+    let time = |second| Some(Timestamp::from_second(second).unwrap().to_string());
+    assert_eq!(
+        shown.machines,
+        [api::HubMachineDto {
+            machine_id: approved.agent_id.as_uuid().to_string(),
+            hostname: "macbook".to_owned(),
+            last_seen: approved.last_seen.to_string(),
+            online: false,
+            zone: None,
+            version: None,
+            reports_dropped: 0,
+            operations: vec![
+                api::MachineOperationDto {
+                    operation: Uuid::from_u128(3).to_string(),
+                    started_at: None,
+                    ended_at: time(1_799_999_300),
+                    outcome: api::MachineOutcomeDto::Canceled,
+                    code: None,
+                    args: std::collections::BTreeMap::new(),
+                    detail: None,
+                    warnings: Vec::new(),
+                    more_warnings: None,
+                },
+                api::MachineOperationDto {
+                    operation: Uuid::from_u128(2).to_string(),
+                    started_at: None,
+                    ended_at: time(1_799_999_200),
+                    outcome: api::MachineOutcomeDto::Failed,
+                    code: Some("repository-unreachable".to_owned()),
+                    args: std::collections::BTreeMap::new(),
+                    detail: None,
+                    warnings: Vec::new(),
+                    more_warnings: None,
+                },
+                api::MachineOperationDto {
+                    operation: Uuid::from_u128(1).to_string(),
+                    started_at: time(1_799_999_000),
+                    ended_at: time(1_799_999_100),
+                    outcome: api::MachineOutcomeDto::Succeeded,
+                    code: None,
+                    args: std::collections::BTreeMap::new(),
+                    detail: None,
+                    warnings: Vec::new(),
+                    more_warnings: None,
+                },
+            ],
+            plans: None,
+            progress: None,
+            accepts: Vec::new(),
+            coverage: Some(api::CoverageDto {
+                attention: None,
+                last_good_backup: None,
+                review_at: time(1_800_000_300),
+            }),
+        }]
+    );
+}
+
+/// The dashboard's route tells each machine's version as it wrote it, and
+/// whether it is older or newer than the hub's own (`0.5.0-hub` here): no
+/// note for the hub's release, whatever its build, nor for a version that
+/// doesn't read as SemVer, and no version before the machine gave one
+/// (#1707).
+#[tokio::test]
+async fn the_page_shows_each_machines_version_and_how_it_stands_against_the_hubs() {
+    let daemon = Daemon::hub(false);
+    let earlier = Timestamp::from_second(1_799_999_400).unwrap();
+    let versions = [
+        Some("0.4.9"),
+        Some("0.5.0-hub+3f937cf"),
+        Some("0.6.0"),
+        Some("nightly"),
+        None,
+    ];
+    for (n, version) in (1..).zip(versions) {
+        daemon.registry.hold(AgentRecord {
+            version: version.map(|text| MachineVersion::parse(text).unwrap()),
+            ..agent(n, &format!("laptop-{n}"), true, earlier)
+        });
+    }
+    let response = daemon
+        .send(build(
+            Method::GET,
+            api::HUB_DASHBOARD_PATH,
+            LOOPBACK,
+            &[],
+            "",
+        ))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let shown: api::HubMachinesDto = serde_json::from_value(json(response).await).unwrap();
+    let told = |version: &str, against_hub| {
+        Some(api::MachineVersionDto {
+            version: version.to_owned(),
+            against_hub,
+        })
+    };
+    assert_eq!(
+        shown
+            .machines
+            .into_iter()
+            .map(|machine| machine.version)
+            .collect::<Vec<_>>(),
+        [
+            told("0.4.9", Some(api::AgainstHubDto::Older)),
+            told("0.5.0-hub+3f937cf", None),
+            told("0.6.0", Some(api::AgainstHubDto::Newer)),
+            told("nightly", None),
+            None,
+        ]
+    );
+}
+
+/// A machine's plans as the dashboard reads them: each with its last run,
+/// when its last successful backup ended, which the card falls back to
+/// while a later run waits or runs (#1693), and its next run.
+#[test]
+fn a_plan_reads_with_its_last_run_its_last_success_and_its_next_run() {
+    let seconds = EpochSeconds::from_seconds;
+    let plan = |name: &str| domain::PlanId::parse(name).unwrap();
+    let report = PlansReport::from_parts(
+        vec![
+            ReportedPlan {
+                plan: plan("home"),
+                last: Some(LastRun {
+                    at: seconds(1_800_000_000),
+                    outcome: LastRunOutcome::Running,
+                }),
+                last_success: Some(seconds(1_799_990_000)),
+                next_run: Some(seconds(1_800_003_600)),
+                overdue: None,
+            },
+            ReportedPlan {
+                plan: plan("photos"),
+                last: None,
+                last_success: None,
+                next_run: None,
+                overdue: None,
+            },
+        ],
+        2,
+    )
+    .unwrap();
+    let time = |second| Timestamp::from_second(second).unwrap().to_string();
+    assert_eq!(
+        plans_dto(&report),
+        api::MachinePlansDto {
+            plans: vec![
+                api::MachinePlanDto {
+                    plan: "home".to_owned(),
+                    last_run: Some(api::MachinePlanRunDto {
+                        at: time(1_800_000_000),
+                        status: "running".to_owned(),
+                    }),
+                    last_success: Some(time(1_799_990_000)),
+                    next_run: Some(time(1_800_003_600)),
+                },
+                api::MachinePlanDto {
+                    plan: "photos".to_owned(),
+                    last_run: None,
+                    last_success: None,
+                    next_run: None,
+                },
+            ],
+            left_out: 2,
+            skipped_in_a_row: Vec::new(),
+        }
+    );
+}
+
+/// A machine's repositories whose scheduled runs were skipped in a row
+/// read with its plans, in its order: each alias, its kind and the reason
+/// the newest was skipped, and when (decision 184, point 6).
+#[test]
+fn a_machines_runs_skipped_in_a_row_read_with_its_plans() {
+    use domain::execution::skipped::SkipReason;
+    use domain::fleet::ReportedSkips;
+    use domain::planning::ScheduledMaintenance;
+
+    let skips = |alias: &str, kind, reason, second| ReportedSkips {
+        repository: domain::RepositoryAlias::parse(alias).unwrap(),
+        kind,
+        reason,
+        skipped_at: EpochSeconds::from_seconds(second),
+    };
+    let report = PlansReport::of(Vec::new()).with_skipped(vec![
+        skips(
+            "nas",
+            ScheduledMaintenance::Check,
+            SkipReason::OnBattery,
+            1_800_000_000,
+        ),
+        skips(
+            "nas",
+            ScheduledMaintenance::Prune,
+            SkipReason::HeldByBackups,
+            1_800_000_060,
+        ),
+        skips(
+            "usb",
+            ScheduledMaintenance::Prune,
+            SkipReason::RunGoing,
+            1_800_000_120,
+        ),
+    ]);
+    let time = |second| Timestamp::from_second(second).unwrap().to_string();
+    let told = |alias: &str, kind, reason, second| api::MachineSkippedInARowDto {
+        repository: alias.to_owned(),
+        kind,
+        reason,
+        skipped_at: time(second),
+    };
+    assert_eq!(
+        plans_dto(&report).skipped_in_a_row,
+        [
+            told(
+                "nas",
+                api::ScheduledMaintenanceDto::Check,
+                api::SkipReasonDto::OnBattery,
+                1_800_000_000
+            ),
+            told(
+                "nas",
+                api::ScheduledMaintenanceDto::Prune,
+                api::SkipReasonDto::HeldByBackups,
+                1_800_000_060
+            ),
+            told(
+                "usb",
+                api::ScheduledMaintenanceDto::Prune,
+                api::SkipReasonDto::RunGoing,
+                1_800_000_120
+            ),
+        ]
+    );
+}
