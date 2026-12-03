@@ -15,6 +15,7 @@
 )]
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use l10n::{Localizer, MessageId, msg};
 use leptos::prelude::*;
@@ -181,8 +182,9 @@ mod wording;
 mod variants;
 
 use components::banner::rules::BannerTone;
+use components::button::{Appearance, Content};
 use components::link::rules::{Destination, LinkPlacement, LinkTone, Matching};
-use components::{Banner, Footer, Link, NavigationBar, NavigationPage};
+use components::{Banner, Button, Footer, Link, NavigationBar, NavigationPage};
 use daemon_log_page::DaemonLog;
 use full_disk_access_warning::{FullDiskAccessBanner, FullDiskAccessFound};
 use operations_page::Operations;
@@ -203,6 +205,18 @@ use start_page::StartRoute;
 /// The text of message `id` in the page's language.
 fn text(localizer: &Localizer, id: MessageId) -> String {
     localizer.message(id, &[]).into_text()
+}
+
+/// The exact build identity shared with the daemon binary built from this
+/// checkout; comparing only its display version misses same-version builds.
+fn page_build() -> api::BuildDto {
+    let commit = env!("LADDERBACK_BUILT_COMMIT");
+    api::BuildDto {
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        commit: (!commit.is_empty()).then(|| commit.to_owned()),
+        dirty: env!("LADDERBACK_BUILT_DIRTY") == "true",
+        release: env!("LADDERBACK_BUILT_RELEASE") == "true",
+    }
 }
 
 /// The page of `/_gallery`: the component gallery in a build that has it, and
@@ -461,7 +475,18 @@ fn App(localizer: Arc<Localizer>) -> impl IntoView {
     // What the agent's Full Disk Access probe found, which the banner reads
     // on each page and the start page's steps check again (decision 115).
     provide_context(FullDiskAccessFound(RwSignal::new(None)));
-    ws::watch_session(warning, ended, told, keep_offered);
+    let reload_notice = RwSignal::new(false);
+    let reload_message = text(&localizer, msg::UI_UPDATED_NOTICE);
+    let reload_label = text(&localizer, msg::UI_UPDATED_RELOAD);
+    ws::watch_session(
+        warning,
+        ended,
+        told,
+        keep_offered,
+        page_build(),
+        reload_notice,
+        reload_message.clone(),
+    );
     // The hub's key, on a daemon serving as a hub, with the standing it was
     // read in: Settings shows its Machines tab once it is read (decision
     // 121).
@@ -484,6 +509,14 @@ fn App(localizer: Arc<Localizer>) -> impl IntoView {
         // The notice first, so the pages it shows on are drawn with it.
         notice.set(SignInOffNotice::of(read.as_ref()));
         standing.set(Standing::of(read.as_ref()));
+    });
+    // Recheck the daemon's build on every page without extending the session.
+    // A reader chooses when to reload; the notice never discards page state.
+    spawn_local(async move {
+        loop {
+            gloo_timers::future::sleep(Duration::from_secs(30)).await;
+            ws::check_build().await;
+        }
     });
     // The page reads the hub's key once for each standing it is in, with
     // sign-in off or in a session, as the hub answers no one else; in any
@@ -568,6 +601,7 @@ fn App(localizer: Arc<Localizer>) -> impl IntoView {
     let full_disk_access = Arc::clone(&localizer);
     let network_banner = Arc::clone(&localizer);
     let footer = Arc::clone(&localizer);
+    let reload_words = Arc::clone(&localizer);
     // The build the daemon runs, as people read it, wherever the header shows
     // the pages; the web UI is built into the daemon, so its build is the
     // page's too. Until the daemon has said which it is, and on the sign-in
@@ -712,6 +746,33 @@ fn App(localizer: Arc<Localizer>) -> impl IntoView {
                     </header>
                 </div>
                 <main id="main" tabindex="-1" node_ref=main class=move || width.get().main_class()>
+                    {move || {
+                        reload_notice
+                            .get()
+                            .then(|| {
+                                let message = reload_message.clone();
+                                let label = reload_label.clone();
+                                view! {
+                                    <Banner
+                                        localizer=Arc::clone(&reload_words)
+                                        tone=BannerTone::Primary
+                                    >
+                                        <div class="flex flex-wrap items-center gap-3">
+                                            <p class="m-0 flex-1">{message}</p>
+                                            <Button
+                                                content=Content::Text(label.into())
+                                                appearance=Appearance::Outlined
+                                                on_press=Callback::new(|_| {
+                                                    if let Some(window) = web_sys::window() {
+                                                        let _ = window.location().reload();
+                                                    }
+                                                })
+                                            />
+                                        </div>
+                                    </Banner>
+                                }
+                            })
+                    }}
                     {move || {
                         (notice.get() == SignInOffNotice::EveryPage)
                             .then(|| {

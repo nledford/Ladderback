@@ -60,3 +60,4 @@ Feature: The running version in the footer
     When the daemon reports the page build again
     Then the update notice remains until reload
     When I activate the update reload button and wait for the page to reload
+    And the page has no accessibility violations

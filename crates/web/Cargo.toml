@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
+build = "build.rs"
 
 [features]
 # The development pseudolocales `en-XA` and `ar-XB`, which a page asks for with

@@ -323,8 +323,8 @@ impl Signed {
 }
 
 /// Whether the daemon's build differs from the one embedded in this page.
-pub(crate) fn build_changed(_page: &BuildDto, _daemon: &BuildDto) -> bool {
-    false
+pub(crate) fn build_changed(page: &BuildDto, daemon: &BuildDto) -> bool {
+    page != daemon
 }
 
 /// What the daemon tells a page that may see the pages of itself, which the

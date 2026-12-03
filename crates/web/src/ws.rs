@@ -113,6 +113,9 @@ struct Session {
     warning: Option<RwSignal<bool>>,
     ended: Option<RwSignal<bool>>,
     told: Option<RwSignal<Option<Told>>>,
+    page_build: Option<api::BuildDto>,
+    reload_notice: Option<RwSignal<bool>>,
+    reload_message: Option<String>,
     keep_offered: Option<RwSignal<bool>>,
     waiting: Vec<oneshot::Sender<bool>>,
     signed_out: bool,
@@ -141,23 +144,49 @@ pub(crate) fn watch_session(
     ended: RwSignal<bool>,
     told: RwSignal<Option<Told>>,
     keep_offered: RwSignal<bool>,
+    page_build: api::BuildDto,
+    reload_notice: RwSignal<bool>,
+    reload_message: String,
 ) {
     SESSION.with_borrow_mut(|session| {
         session.warning = Some(warning);
         session.ended = Some(ended);
         session.told = Some(told);
+        session.page_build = Some(page_build);
+        session.reload_notice = Some(reload_notice);
+        session.reload_message = Some(reload_message);
         session.keep_offered = Some(keep_offered);
     });
 }
 
 /// The daemon told the page what it runs and the update it found, as it
-/// does once the page may see the pages: the header shows them. An answer
-/// that doesn't tell them leaves what the page last heard.
+/// does once the page may see the pages. A different build shows the reload
+/// notice, the page's build hides it, and an answer without a build changes
+/// neither the notice nor what the header last heard.
 fn told(told: Option<Told>) {
-    if let Some(told) = told
-        && let Some(shown) = SESSION.with_borrow(|session| session.told)
-    {
-        shown.try_set(Some(told));
+    if let Some(told) = told {
+        let (shown, page_build, reload_notice, reload_message) = SESSION.with_borrow(|session| {
+            (
+                session.told,
+                session.page_build.clone(),
+                session.reload_notice,
+                session.reload_message.clone(),
+            )
+        });
+        if let Some(reload_notice) = reload_notice {
+            let updated = page_build
+                .as_ref()
+                .is_some_and(|page_build| crate::session::build_changed(page_build, &told.build));
+            if reload_notice.get_untracked() != updated {
+                reload_notice.try_set(updated);
+                if updated && let Some(message) = reload_message.as_deref() {
+                    crate::live::say(crate::announcer::Politeness::Polite, message);
+                }
+            }
+        }
+        if let Some(shown) = shown {
+            shown.try_set(Some(told));
+        }
     }
 }
 
@@ -571,6 +600,15 @@ async fn session_within(signal: Option<&web_sys::AbortSignal>) -> Option<Session
     }
     Some(read)
 }
+/// Checks whether the daemon now serves a different build. This read is
+/// background traffic and must not extend a live session.
+pub(crate) async fn check_build() {
+    let url = format!("{}{SESSION_PATH}", origin());
+    let Some(read) = poll(&url, Duration::from_secs(10)).await else {
+        return;
+    };
+    told(Told::of(&read));
+}
 
 /// Whether the sign-in form offers Keep me signed in, as a page with no
 /// session hears it: `GET /api/v1/session` without the session's cookie.
@@ -723,7 +761,15 @@ pub(crate) fn watch(
                 // beside one still out.
                 let rereads = Rc::new(Cell::new(Rereads::default()));
                 let url = format!("{base}/api/v1/operations");
+                let mut first = true;
                 loop {
+                    if first {
+                        first = false;
+                    } else {
+                        // The build read must never hold up the operations
+                        // connection or its unreachable state.
+                        spawn_local(check_build());
+                    }
                     let asked = if connection.asks_for_the_person() {
                         Asked::ByPerson
                     } else {
