@@ -57,6 +57,9 @@ Feature: The running version in the footer
     Then the page says Ladderback was updated and offers to reload
     And the update notice is a status message
     And the page has no accessibility violations
+    When I view the update notice on a narrow screen
+    Then the reload action moves below the update message
+    And the page has no accessibility violations
     When the daemon reports the page build again
     Then the update notice remains until reload
     When I activate the update reload button and wait for the page to reload

@@ -376,6 +376,17 @@ Then("the update notice is a status message", async function (this: BrowserWorld
   const status = this.page.getByRole("status").filter({ hasText: "Ladderback was updated. Reload the page to use the new version." });
   await expect(status).toHaveAttribute("aria-live", "polite");
 });
+When("I view the update notice on a narrow screen", async function (this: BrowserWorld) {
+  await this.page.setViewportSize({ width: 390, height: 844 });
+});
+
+Then("the reload action moves below the update message", async function (this: BrowserWorld) {
+  const reload = this.page.getByRole("button", { name: "Reload to use the new version" });
+  await expect(reload).toBeVisible();
+  const bounds = await reload.boundingBox();
+  assert.ok(bounds, "the reload button has no visible bounds");
+  assert.ok(bounds.x < 90, `the reload button starts at ${bounds.x}px instead of beneath the message`);
+});
 When("the daemon reports the page build again", async function (this: BrowserWorld) {
   const daemon = scripted(this);
   const response = this.page.waitForResponse(
