@@ -425,6 +425,25 @@ fn password_is(agent: &mut Agent, password: String) {
     password_from(agent, SecretRef::Inline(SecretValue::new(password)));
 }
 
+#[given(
+    "the repository's password contains a backslash, a bell and a character added in Unicode 16"
+)]
+fn password_with_new_unicode(agent: &mut Agent) {
+    password_from(
+        agent,
+        SecretRef::Inline(SecretValue::new("CANARY\\\u{7}\u{1cc00}")),
+    );
+}
+
+#[then("an older rclone's quoted error hides the password")]
+fn older_rclone_error_hides_password(agent: &mut Agent) {
+    let redactor = agent.secrets.resolved().access.redactor();
+    assert_eq!(
+        redactor.redact(r#"rclone: "CANARY\\\a\U0001cc00""#),
+        r#"rclone: "***""#
+    );
+}
+
 #[given(expr = "the repository's password is in the environment variable {string}")]
 fn password_in_variable(agent: &mut Agent, name: String) {
     password_from(agent, SecretRef::Env(name));

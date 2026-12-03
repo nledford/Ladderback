@@ -10,6 +10,13 @@ Feature: Secrets stay out of what is reported
     Given the repository is "/srv/demo/repo"
     And the repository's password is "demo-password"
 
+  Rule: Secrets stay hidden when an older rclone quotes them
+
+    Scenario: A password containing a newer Unicode character is hidden in an older rclone's error
+      Given the repository's password contains a backslash, a bell and a character added in Unicode 16
+      When the repository is resolved
+      Then an older rclone's quoted error hides the password
+
   Rule: What the references gave is listed for the engine to hide
 
     Scenario: A variable's value is listed

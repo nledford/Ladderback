@@ -7,6 +7,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 mod command;
 mod go_print;
+mod go_print_15;
 mod head;
 mod inline;
 mod options;
@@ -65,9 +66,9 @@ pub const MAX_OPTION_VALUE_BYTES: usize = MAX_SECRET_BYTES;
 pub const MAX_OPTIONS: usize = 64;
 
 /// The most bytes of secrets one redactor looks for, each counted once
-/// however many places hold it: a secret gives up to about 80 bytes of
-/// needles per byte of it, which take about 400 bytes of memory, so this
-/// keeps one redactor under about 100 MiB. The secrets of a real repository
+/// however many places hold it: a secret gives up to about 88 bytes of
+/// needles per byte of it, which take about 440 bytes of memory, so this
+/// keeps one redactor under about 110 MiB. The secrets of a real repository
 /// come to a few kilobytes (technical design §10.2).
 pub const MAX_MASKED_BYTES: usize = 256 * 1024;
 
@@ -399,7 +400,7 @@ impl std::fmt::Debug for Redactor {
 impl Redactor {
     /// A redactor for `secrets`, each counted once. When they come to more
     /// than [`MAX_MASKED_BYTES`], none of their forms is built (each about
-    /// 80 times the secret's size): the redactor masks every text whole.
+    /// 88 times the secret's size): the redactor masks every text whole.
     pub fn new<'a>(secrets: impl IntoIterator<Item = &'a SecretValue>) -> Self {
         let mut values: Vec<&str> = secrets
             .into_iter()
@@ -422,7 +423,12 @@ impl Redactor {
                 let raw = partial_needles(value);
                 let escaped: Vec<String> = std::iter::once(value)
                     .chain(raw.iter().map(String::as_str))
-                    .flat_map(|form| debug_escaped(form).into_iter().chain(go_quoted(form)))
+                    .flat_map(|form| {
+                        debug_escaped(form)
+                            .into_iter()
+                            .chain(go_quoted(form))
+                            .chain(older_go_quoted(form))
+                    })
                     .collect();
                 url_needles(value).into_iter().chain(raw).chain(escaped)
             })
@@ -703,6 +709,19 @@ fn debug_escaped(secret: &str) -> Option<String> {
 /// the `Debug` form (a secret whose only escaped characters are `"`, `\`,
 /// tab or a line break), `Redactor::new` drops the duplicate.
 fn go_quoted(secret: &str) -> Option<String> {
+    go_quoted_with(secret, go_prints)
+}
+
+/// Go 1.21–1.26 uses Unicode 15, which escapes characters assigned later.
+/// Avoid building another form when both tables quote this secret alike.
+fn older_go_quoted(secret: &str) -> Option<String> {
+    if !secret.chars().any(|c| go_prints(c) != go_prints_15(c)) {
+        return None;
+    }
+    go_quoted_with(secret, go_prints_15)
+}
+
+fn go_quoted_with(secret: &str, prints: fn(char) -> bool) -> Option<String> {
     use std::fmt::Write;
     let mut quoted = String::with_capacity(secret.len());
     for c in secret.chars() {
@@ -717,7 +736,7 @@ fn go_quoted(secret: &str) -> Option<String> {
             '\r' => quoted.write_str("\\r"),
             '\t' => quoted.write_str("\\t"),
             '\u{b}' => quoted.write_str("\\v"),
-            _ if go_prints(c) => quoted.write_char(c),
+            _ if prints(c) => quoted.write_char(c),
             '\0'..='\u{1f}' | '\u{7f}' => write!(quoted, "\\x{code:02x}"),
             '\u{80}'..='\u{ffff}' => write!(quoted, "\\u{code:04x}"),
             _ => write!(quoted, "\\U{code:08x}"),
@@ -733,12 +752,17 @@ fn go_quoted(secret: &str) -> Option<String> {
 /// from that version's tables, so the answer is Go's whatever Rust
 /// toolchain builds Ladderback (technical design §10.2).
 fn go_prints(c: char) -> bool {
+    in_print_table(c, &go_print::GO_PRINT)
+}
+
+fn go_prints_15(c: char) -> bool {
+    in_print_table(c, &go_print_15::GO_PRINT_15)
+}
+
+fn in_print_table(c: char, table: &[(u32, u32)]) -> bool {
     let code = u32::from(c);
-    // The first range that doesn't end before `c` holds it, if any does.
-    let at = go_print::GO_PRINT.partition_point(|&(_, last)| last < code);
-    go_print::GO_PRINT
-        .get(at)
-        .is_some_and(|&(first, _)| first <= code)
+    let at = table.partition_point(|&(_, last)| last < code);
+    table.get(at).is_some_and(|&(first, _)| first <= code)
 }
 
 /// Every password the userinfo of the URL inside a repository string may
