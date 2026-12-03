@@ -495,3 +495,19 @@ Feature: The hub gives each repository at most one maintenance owner
     When "laptop" claims the repository "photos" and hears the hub's grants
     Then "laptop" may not maintain "photos", because it holds no lease on it
     And "nas" may maintain "photos"
+
+  Scenario: After a recovery of a lost hub key, the holder waits out its lease, then is granted the next epoch
+    Given "laptop" claims the repository "photos" and hears the hub's grants
+    When the person recovers the hub with its recovery seed, its hub key lost
+    And "laptop" claims the repository "photos"
+    Then the claim of "laptop" was refused because it didn't prove it holds the lease
+    And the hub isn't in recovery mode
+    When "laptop" claims the repository "photos" and hears the hub's grants
+    Then "laptop" may not maintain "photos", because it holds no lease on it
+    When "nas" claims the repository "photos"
+    Then the claim of "nas" was refused because "laptop" holds the lease
+    When 7 days pass on the hub
+    And 1 hour passes on the hub
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    Then "laptop" holds the lease on "photos" at epoch 2
+    And "laptop" may maintain "photos"
