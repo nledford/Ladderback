@@ -77,12 +77,19 @@ pub enum AgentFrame {
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum HubFrame {
     /// The hub's answer to every `Connect`. `hub_handshakes` is the set of
-    /// handshakes it speaks, bit n−1 for handshake n.
+    /// handshakes it speaks, bit n−1 for handshake n. `handovers` is the
+    /// hub's rotation handovers, oldest first, at most 8; ordinary rotation
+    /// isn't built, so a hub sends an empty list. `recoveries` is the list
+    /// the hub keeps, oldest first, at most 8 (`MAX_RECOVERIES` in the
+    /// domain): empty on a hub never recovered. Both are always sent (§16,
+    /// decision 203), and a frame without either doesn't read.
     Challenge {
         hub_nonce: String,
         hub_key: String,
         hub_handshakes: u64,
         hub_proof: String,
+        handovers: Vec<HandoverFrame>,
+        recoveries: Vec<RecoveryFrame>,
     },
     /// The pairing was accepted: the hub's recovery key, signed. `hostname`
     /// is the hostname the hub holds the agent under, which may not be the
@@ -120,6 +127,32 @@ pub enum HubFrame {
         payload: String,
         signature: String,
     },
+}
+
+/// One rotation of the hub key (§16, decisions 120, "Rotation, recovery and
+/// the handover chain", and 203): the old and the new hub key, when the hub
+/// made it, and the old key's signature of the `handover`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandoverFrame {
+    pub old_key: String,
+    pub new_key: String,
+    pub made_at: u64,
+    pub signature: String,
+}
+
+/// One recovery of the hub (§16, decisions 120, "Rotation, recovery and the
+/// handover chain", and 203): its number, when the hub made it, the old and
+/// new recovery keys, the new hub key, and the old recovery key's
+/// signatures of its `recovery-handover` and `recovery-rotation`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecoveryFrame {
+    pub number: u32,
+    pub made_at: u64,
+    pub old_recovery_key: String,
+    pub new_recovery_key: String,
+    pub new_hub_key: String,
+    pub handover_signature: String,
+    pub rotation_signature: String,
 }
 
 /// The payload of the agent's `Hello`.

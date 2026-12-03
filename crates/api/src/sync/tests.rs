@@ -78,6 +78,29 @@ fn every_frame_reads_back_as_written() {
             hub_key: "k".into(),
             hub_handshakes: 1,
             hub_proof: "p".into(),
+            handovers: Vec::new(),
+            recoveries: Vec::new(),
+        },
+        HubFrame::Challenge {
+            hub_nonce: "n".into(),
+            hub_key: "k".into(),
+            hub_handshakes: 1,
+            hub_proof: "p".into(),
+            handovers: vec![HandoverFrame {
+                old_key: "o".into(),
+                new_key: "n".into(),
+                made_at: u64::MAX,
+                signature: "s".into(),
+            }],
+            recoveries: vec![RecoveryFrame {
+                number: u32::MAX,
+                made_at: u64::MAX,
+                old_recovery_key: "o".into(),
+                new_recovery_key: "r".into(),
+                new_hub_key: "h".into(),
+                handover_signature: "hs".into(),
+                rotation_signature: "rs".into(),
+            }],
         },
         HubFrame::Paired {
             recovery_key: "r".into(),
@@ -115,13 +138,15 @@ fn every_frame_reads_back_as_written() {
 fn a_field_this_build_does_not_know_is_ignored() {
     assert_eq!(
         HubFrame::from_text(
-            r#"{"type":"challenge","hub_nonce":"n","hub_key":"k","hub_handshakes":3,"hub_proof":"p","handovers":[]}"#
+            r#"{"type":"challenge","hub_nonce":"n","hub_key":"k","hub_handshakes":3,"hub_proof":"p","handovers":[],"recoveries":[],"a_later_field":1}"#
         ),
         Ok(HubFrame::Challenge {
             hub_nonce: "n".into(),
             hub_key: "k".into(),
             hub_handshakes: 3,
             hub_proof: "p".into(),
+            handovers: Vec::new(),
+            recoveries: Vec::new(),
         })
     );
 }
@@ -140,12 +165,40 @@ fn a_frame_that_is_no_message_is_unreadable() {
     ] {
         assert_eq!(AgentFrame::from_text(text), Err(UnreadableFrame), "{text}");
     }
-    assert_eq!(
-        HubFrame::from_text(
-            r#"{"type":"connect","machine_id":"x","machine_nonce":"y","binding_kind":0}"#
+    let recovery = r#""number":1,"made_at":2,"old_recovery_key":"o","new_recovery_key":"r","new_hub_key":"h","handover_signature":"hs","rotation_signature":"rs""#;
+    let handover = r#""old_key":"o","new_key":"n","made_at":2,"signature":"s""#;
+    for text in [
+        r#"{"type":"connect","machine_id":"x","machine_nonce":"y","binding_kind":0}"#.to_owned(),
+        // `handovers` and `recoveries` are required, each always a list
+        // (decision 203).
+        r#"{"type":"challenge","hub_nonce":"n","hub_key":"k","hub_handshakes":1,"hub_proof":"p"}"#
+            .to_owned(),
+        r#"{"type":"challenge","hub_nonce":"n","hub_key":"k","hub_handshakes":1,"hub_proof":"p","handovers":[]}"#
+            .to_owned(),
+        r#"{"type":"challenge","hub_nonce":"n","hub_key":"k","hub_handshakes":1,"hub_proof":"p","recoveries":[]}"#
+            .to_owned(),
+        r#"{"type":"challenge","hub_nonce":"n","hub_key":"k","hub_handshakes":1,"hub_proof":"p","handovers":[],"recoveries":null}"#
+            .to_owned(),
+        r#"{"type":"challenge","hub_nonce":"n","hub_key":"k","hub_handshakes":1,"hub_proof":"p","handovers":null,"recoveries":[]}"#
+            .to_owned(),
+        // A recovery number past what the signed bytes carry.
+        format!(
+            r#"{{"type":"challenge","hub_nonce":"n","hub_key":"k","hub_handshakes":1,"hub_proof":"p","handovers":[],"recoveries":[{}]}}"#,
+            recovery.replace(r#""number":1"#, r#""number":4294967296"#)
         ),
-        Err(UnreadableFrame)
-    );
+        // A recovery missing a field.
+        format!(
+            r#"{{"type":"challenge","hub_nonce":"n","hub_key":"k","hub_handshakes":1,"hub_proof":"p","handovers":[],"recoveries":[{}]}}"#,
+            recovery.replace(r#","new_hub_key":"h""#, "")
+        ),
+        // A handover missing a field.
+        format!(
+            r#"{{"type":"challenge","hub_nonce":"n","hub_key":"k","hub_handshakes":1,"hub_proof":"p","handovers":[{}],"recoveries":[]}}"#,
+            handover.replace(r#","new_key":"n""#, "")
+        ),
+    ] {
+        assert_eq!(HubFrame::from_text(&text), Err(UnreadableFrame), "{text}");
+    }
 }
 
 #[test]
@@ -330,42 +383,43 @@ fn a_plans_overdue_tells_null_from_absent_and_a_moment() {
 }
 
 /// The largest `Challenge` decision 203 allows fits one frame (decision 120,
-/// "Bounds before the proofs"). The wire types don't carry the lists yet
-/// (#1468 slice 2), so they are built here as 203 and 120 describe them,
-/// every field at its longest: 8 recoveries, each its number and time at
-/// their most, three keys and two signatures, and 8 handovers, each the
-/// old and the new hub key, its time and a signature.
+/// "Bounds before the proofs"), every field at its longest: 8 recoveries,
+/// each its number and time at their most, three keys and two signatures,
+/// and 8 handovers, each the old and the new hub key, its time at its most
+/// and a signature.
 #[test]
 fn the_largest_challenge_fits_a_frame() {
     let key = "k".repeat(43);
     let signature = "s".repeat(86);
     let latest = u64::MAX;
-    let mut challenge = serde_json::to_value(HubFrame::Challenge {
+    let challenge = HubFrame::Challenge {
         hub_nonce: key.clone(),
         hub_key: key.clone(),
         hub_handshakes: u64::MAX,
         hub_proof: signature.clone(),
-    })
-    .unwrap();
-    let recovery = serde_json::json!({
-        "number": u32::MAX,
-        "made_at": latest,
-        "old_recovery_key": key,
-        "new_recovery_key": key,
-        "new_hub_key": key,
-        "handover_signature": signature,
-        "rotation_signature": signature,
-    });
-    let handover = serde_json::json!({
-        "old_key": key,
-        "new_key": key,
-        "made_at": latest,
-        "signature": signature,
-    });
-    let object = challenge.as_object_mut().unwrap();
-    object.insert("recoveries".into(), vec![recovery; 8].into());
-    object.insert("handovers".into(), vec![handover; 8].into());
-    let bytes = serde_json::to_string(&challenge).unwrap().len();
+        handovers: vec![
+            HandoverFrame {
+                old_key: key.clone(),
+                new_key: key.clone(),
+                made_at: latest,
+                signature: signature.clone(),
+            };
+            8
+        ],
+        recoveries: vec![
+            RecoveryFrame {
+                number: u32::MAX,
+                made_at: latest,
+                old_recovery_key: key.clone(),
+                new_recovery_key: key.clone(),
+                new_hub_key: key.clone(),
+                handover_signature: signature.clone(),
+                rotation_signature: signature.clone(),
+            };
+            8
+        ],
+    };
+    let bytes = challenge.to_text().len();
     assert!(bytes <= MAX_HANDSHAKE_FRAME_BYTES, "{bytes} bytes");
     assert!(bytes > MAX_FRAME_BYTES, "{bytes} bytes");
 }

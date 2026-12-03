@@ -624,7 +624,7 @@ fn new_address() -> HubAddress {
 }
 
 /// The host and port of each route connected to, in order.
-fn hosts(connector: &LoopbackHubConnector) -> Vec<String> {
+pub(super) fn hosts(connector: &LoopbackHubConnector) -> Vec<String> {
     connector
         .routes()
         .into_iter()
@@ -632,7 +632,7 @@ fn hosts(connector: &LoopbackHubConnector) -> Vec<String> {
         .collect()
 }
 
-fn proofs(connector: &LoopbackHubConnector) -> usize {
+pub(super) fn proofs(connector: &LoopbackHubConnector) -> usize {
     connector
         .sent()
         .iter()
@@ -664,7 +664,8 @@ async fn an_address_the_person_gave_is_kept_once_the_hub_proves_itself_there() {
         .connect(agent_id(1), hostname(1), None)
         .await
         .unwrap();
-    assert_eq!(hosts(&again), ["hub-new.example:9443"]);
+    // Tried first; the token's is tried after it only for a recovery.
+    assert_eq!(hosts(&again), ["hub-new.example:9443", "hub.example:9443"]);
     let back = Arc::new(LoopbackHubConnector::to(hub.pairing.clone()).only_at("hub.example", 9443));
     connecting(identity, back.clone())
         .connect(agent_id(1), hostname(1), None)
@@ -709,9 +710,10 @@ async fn an_address_where_the_pinned_hub_doesnt_prove_itself_is_not_kept() {
 }
 
 /// Once the pinned hub has proved itself at an address, its answer stands:
-/// the agent tries no other address after it.
+/// the agent tries the other addresses only for a recovery to follow, and
+/// proves itself to no other hub (decision 120, "What recovery can't do").
 #[tokio::test]
-async fn once_the_pinned_hub_proves_itself_no_other_address_is_tried() {
+async fn once_the_pinned_hub_proves_itself_its_answer_stands() {
     let hub = hub(1);
     let identity = paired(&hub, 1).await;
     connecting(
@@ -730,7 +732,11 @@ async fn once_the_pinned_hub_proves_itself_no_other_address_is_tried() {
         matches!(failure, Err(ConnectFailure::Refused(_))),
         "{failure:?}"
     );
-    assert_eq!(hosts(&connector), ["hub-new.example:9443"]);
+    assert_eq!(
+        hosts(&connector),
+        ["hub-new.example:9443", "hub.example:9443"]
+    );
+    assert_eq!(proofs(&connector), 1);
 }
 
 /// When no address leads to the pinned hub, the agent says what went wrong

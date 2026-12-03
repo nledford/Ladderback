@@ -8,6 +8,7 @@ use domain::fleet::{
     HubAddress, HubEnvelope, Ingest, KEY_BYTES, KeyFile, KitGroupAsks, Leaving, ListedAgent,
     MESSAGE_LIFE, MachineCheck, MachineVersion, MachineZone, Nonce, Pair, PairAnswer, PairRefusal,
     PairRequest, Paired, PairingToken, PayloadDigest, Proof, ProofRefusal, ProofRequest, PublicKey,
+    HubRecoveries,
     Refused, RemovalRefused, SameSittings, SeedFile, SignedMessage, SigningSeed, TokenId,
     TokenRecord, TokenTls, TokenUse, Tombstone, UNUSED_TOKEN_LIMIT, Welcome, WireName, ack_kind,
     grants_kind, heartbeat_kind, hello_kind, list_agents, plans_kind, progress_kind, release_kind,
@@ -151,12 +152,15 @@ pub enum MessageRefused {
     Diverged,
 }
 
-/// The hub key, with its seed, and the recovery key's public half, read
-/// once at the hub's start.
+/// The hub key, with its seed, the recovery key's public half and the
+/// recoveries the hub keeps, read once at the hub's start.
 pub struct HubKeys {
     seed: SigningSeed,
     key: PublicKey,
     recovery_key: PublicKey,
+    /// Sent in every `Challenge`, so a paired machine follows them
+    /// (decision 203).
+    recoveries: HubRecoveries,
 }
 
 impl HubKeys {
@@ -394,6 +398,7 @@ impl HubPairing {
             seed,
             key,
             recovery_key,
+            recoveries: HubRecoveries::default(),
         })
     }
 
@@ -599,6 +604,7 @@ impl HubPairing {
             hub_key: keys.key,
             hub_handshakes: HANDSHAKES,
             hub_proof: self.signing.sign(&keys.seed, &proof.to_bytes())?,
+            recoveries: Vec::new(),
         };
         Ok((challenge, handshake))
     }

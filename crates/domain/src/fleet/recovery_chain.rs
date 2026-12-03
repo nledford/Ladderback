@@ -1,0 +1,62 @@
+//! A machine's check of the hub's recoveries (§16, decisions 120,
+//! "Rotation, recovery and the handover chain", and 203): the chain runs
+//! from the recovery key the machine pinned, each `recovery-rotation`
+//! signed by the recovery key before it, and the machine follows the
+//! `recovery-handover` of the highest recovery above the number it holds,
+//! signed by that recovery's own recovery key. The check is pure: the
+//! signatures are checked by the caller's `verifies`, so no key or library
+//! reaches the domain.
+
+use super::keys::{PublicKey, Signature};
+use super::recovery::Recovery;
+use super::signed::SignedBytes;
+
+/// What a machine follows of a hub's recoveries: the hub key and the
+/// recovery key the highest recovery above its pin hands over to, under
+/// that recovery's number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Followed {
+    /// The recovery number the machine holds from now on.
+    pub number: u32,
+    /// The hub key every message of the hub is checked against from now on.
+    pub hub_key: PublicKey,
+    /// The recovery key the next recovery must be signed by.
+    pub recovery_key: PublicKey,
+}
+
+/// Why a machine follows none of a hub's recoveries, and keeps its pin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChainRefused {
+    /// A recovery's number is at or below the one before it.
+    Reordered,
+    /// A number is missing: between two recoveries, or between the
+    /// machine's number and the first recovery above it.
+    Gap,
+    /// A statement isn't signed by the recovery key it must be signed by.
+    Signature,
+}
+
+/// What a machine that pins `recovery_key` and holds the recovery number
+/// `number` follows of `recoveries`, the hub's list, oldest first: `None`
+/// when no recovery above its number is left to follow. `verifies` says
+/// whether a signature was made over the bytes by the holder of the key.
+///
+/// The list's numbers must rise by one. A recovery at or below `number` is
+/// passed over, and so is every recovery up to the last that hands over to
+/// the pinned recovery key: a machine paired after a recovery pins the key
+/// that recovery handed over to while its number stays 0 (decision 137).
+/// Each recovery after them must be the next number, its rotation signed by
+/// the recovery key before it, and the last one's handover signed by its
+/// own recovery key.
+pub fn follow_recoveries(
+    recovery_key: PublicKey,
+    number: u32,
+    recoveries: &[Recovery],
+    verifies: impl Fn(&PublicKey, &SignedBytes, &Signature) -> bool,
+) -> Result<Option<Followed>, ChainRefused> {
+    let _ = (recovery_key, number, recoveries, verifies);
+    todo!("#1468 slice 2")
+}
+
+#[cfg(test)]
+mod tests;

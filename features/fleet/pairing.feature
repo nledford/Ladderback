@@ -136,3 +136,42 @@ Feature: Pairing an agent with its hub
     Then the agent stops because the hub can't be reached
     And the agent pins no hub
     And the token is still unused
+
+  Scenario: A hub whose key leaked is recovered with the recovery key
+    Given a hub whose recovery seed the person kept from its kit
+    And an agent paired with a hub
+    When the person recovers the hub with the recovery seed
+    And the agent connects to its hub
+    Then the agent trusts the hub's new key and recovery key, under recovery 1
+    And the old key is no hub key to the agent
+    And the hub shows the new recovery seed as a kit with the recovery number 1
+
+  Scenario: An agent led onto a leaked key follows the recovery
+    Given a hub whose recovery seed the person kept from its kit
+    And an agent paired with a hub
+    And the person gave the agent an address where someone with the hub's leaked key answers
+    When the person recovers the hub with the recovery seed
+    And the agent connects while the leaked key still answers at the address the person gave
+    Then the agent trusts the hub's new key and recovery key, under recovery 1
+    And the agent tried the address the person gave, then the address in its token
+    And the old key is no hub key to the agent
+
+  Scenario: A leaked key can't keep an agent from the real hub for good
+    Given a hub whose recovery seed the person kept from its kit
+    And an agent paired with a hub
+    And someone with the hub's leaked key sent the agent the highest possible generation
+    When the agent connects to its hub
+    Then the agent refuses the hub because its generation went back
+    When the person recovers the hub with the recovery seed
+    And the agent connects to its hub
+    Then the agent trusts the hub's new key and recovery key, under recovery 1
+    And the agent holds the hub's own generation
+
+  Scenario: A recovery handover outranks a floor that a leaked key set
+    Given a hub whose recovery seed the person kept from its kit
+    And an agent paired with a hub
+    And a person approved the agent on the hub
+    And the hub's leaked key granted the agent a repository at the highest generation and epoch
+    When the person recovers the hub with the recovery seed
+    And the agent's sync follows the recovery
+    Then the agent's sync took the recovered hub's lease on the repository, below that floor

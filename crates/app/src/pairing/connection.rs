@@ -21,6 +21,15 @@ use crate::ports::{
 };
 
 /// A paired agent connecting to its hub (§7.1, §7.2; §16, decision 120,
+/// How long a machine probes its other addresses, all of them together,
+/// once one address proved its hub and the connection there is held
+/// (decision 120, "Addresses and the transport statement"). It is well
+/// below the 15 s the hub gives a connection to finish its handshake, so
+/// the held connection can still prove itself after an address that never
+/// answers, and well above a slow local network's round trip, so a hub that
+/// answers isn't passed over. An address it runs out on counts as failed.
+pub const PROBE_WITHIN: SignedDuration = SignedDuration::from_secs(5);
+
 /// "The handshake" and "Signed messages after the handshake"): it checks the
 /// hub against its pin before it proves anything, proves itself with its
 /// agent key and connection counter, says `Hello`, and takes the hub's
@@ -83,6 +92,10 @@ pub enum ConnectFailure {
     /// was.
     PinFull,
     Identity(IdentityError),
+    /// Another connection on this data folder moved the pin to another hub
+    /// key or recovery while this one was opening: it proved nothing and
+    /// ended, and the next connection tries again against the new pin.
+    PinChanged,
     Signing(SigningError),
     Random(RandomUnavailable),
 }

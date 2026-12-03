@@ -5,6 +5,7 @@ mod handshake;
 mod held_connection;
 mod hub_commands;
 mod leases;
+mod recovery;
 mod reports;
 mod stalls;
 mod sync_loop;

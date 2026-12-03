@@ -497,3 +497,83 @@ fn when_it_paired_that_makes_the_pin_exactly_the_most_bytes_is_kept() {
     assert_eq!(full.paired_at, Some(paired));
     assert_eq!(full.to_text().len(), MAX_PIN_BYTES);
 }
+
+const NEW_HUB: &str = "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025";
+
+/// Recovery `number`, handing over to keys of its own.
+fn recovery(number: u32) -> Followed {
+    Followed {
+        number,
+        hub_key: key(NEW_HUB),
+        recovery_key: key(HUB),
+    }
+}
+
+/// Following a recovery takes its keys and number, and starts the
+/// generation floor again, so a floor a leaked key raised is gone; the
+/// addresses, when it paired and the names this build doesn't know stay
+/// (decision 120, "Rotation, recovery and the handover chain").
+#[test]
+fn following_a_recovery_takes_its_keys_and_number_and_starts_the_floor_again() {
+    let mut pin = HubPin::parse(&format!("{}x-later = kept\n", pin().to_text())).unwrap();
+    pin.generation = u64::MAX;
+    pin.give_address(address("https://hub-new.example:9898"))
+        .unwrap();
+    pin.mark_paired(at("2027-01-15T08:00:00Z")).unwrap();
+    let before = pin.clone();
+    assert_eq!(pin.follow(recovery(4)), Ok(()));
+    assert_eq!(
+        pin,
+        HubPin {
+            hub_key: key(NEW_HUB),
+            recovery_key: key(HUB),
+            recovery_number: 4,
+            generation: 1,
+            ..before
+        }
+    );
+    assert!(
+        pin.to_text().ends_with("x-later = kept\n"),
+        "{}",
+        pin.to_text()
+    );
+}
+
+/// The text of a pin with `room` bytes left before [`MAX_PIN_BYTES`].
+fn pin_text_with_room(room: usize) -> String {
+    let mut text = pin().to_text();
+    let mut n = 0;
+    while MAX_PIN_BYTES - room - text.len() > 40 {
+        text.push_str(&format!("x{n:07} = 1\n"));
+        n += 1;
+    }
+    let rest = MAX_PIN_BYTES - room - text.len();
+    text.push_str(&format!("y = {}\n", "1".repeat(rest - 5)));
+    text
+}
+
+/// How many bytes following recovery `number` adds to [`pin`]'s text.
+fn grows_by(number: u32) -> usize {
+    let mut followed = pin();
+    followed.follow(recovery(number)).unwrap();
+    followed.to_text().len() - pin().to_text().len()
+}
+
+/// A recovery whose number would write the pin past the most bytes is
+/// refused, and the pin kept as it was.
+#[test]
+fn a_recovery_that_would_make_the_pin_too_long_is_refused() {
+    let text = pin_text_with_room(grows_by(u32::MAX) - 1);
+    let mut full = HubPin::parse(&text).unwrap();
+    assert_eq!(full.follow(recovery(u32::MAX)), Err(PinRefused::TooLong));
+    assert_eq!(full.to_text(), text);
+}
+
+/// A recovery that brings the pin to exactly [`MAX_PIN_BYTES`] fits.
+#[test]
+fn a_recovery_that_makes_the_pin_exactly_the_most_bytes_is_followed() {
+    let mut full = HubPin::parse(&pin_text_with_room(grows_by(u32::MAX))).unwrap();
+    assert_eq!(full.follow(recovery(u32::MAX)), Ok(()));
+    assert_eq!(full.recovery_number, u32::MAX);
+    assert_eq!(full.to_text().len(), MAX_PIN_BYTES);
+}

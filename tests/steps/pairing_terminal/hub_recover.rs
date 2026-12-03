@@ -530,3 +530,31 @@ async fn given_seed_reaches_nothing(agent: &mut Agent) {
         .expect("a seed given");
     reaches_nothing(agent, &[&given], &[]);
 }
+
+#[then("the machine's hub-pin names the hub's new key and recovery key, under recovery 1")]
+async fn machine_follows(agent: &mut Agent) {
+    let hub = FileIdentity::in_data_dir(&data_dir(agent));
+    let hub_seed = hub
+        .seed(SeedFile::HubKey)
+        .await
+        .expect("the hub key's seed reads")
+        .expect("the hub holds its key");
+    let hub_key = AwsLcSigning
+        .public_key(&hub_seed)
+        .expect("the hub key's public half");
+    let recovery_key = hub
+        .recovery_key()
+        .await
+        .expect("the recovery key reads")
+        .expect("the hub holds its recovery key");
+    let machine =
+        FileIdentity::in_data_dir(&testkit::daemon::data_dir(&super::machine_root(agent)));
+    let pin = machine
+        .pin()
+        .await
+        .expect("hub-pin reads")
+        .expect("the machine is paired");
+    assert_eq!(pin.hub_key, hub_key);
+    assert_eq!(pin.recovery_key, recovery_key);
+    assert_eq!(pin.recovery_number, 1);
+}

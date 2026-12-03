@@ -22,6 +22,7 @@ mod pin;
 mod plans;
 mod presence;
 mod recovery;
+mod recovery_chain;
 mod recovery_kit;
 mod registry;
 mod reported;
@@ -87,6 +88,7 @@ pub use presence::{
 pub use recovery::{
     HubRecoveries, MAX_RECOVERIES, MAX_RECOVERIES_BYTES, Recovery, RecoveryRefused,
 };
+pub use recovery_chain::{ChainRefused, Followed, follow_recoveries};
 pub use recovery_kit::{
     KIT_GROUP_ASKED_FOR, KIT_IN_BROWSER_FOR, KitAct, KitGroupAsks, KitView, KitViewer, KitWay,
     MAX_KIT_GROUP_ASKS, MAX_OS_USER_BYTES, MAX_TYPED_GROUP_BYTES, MAX_UNTOLD_KIT_VIEWS,

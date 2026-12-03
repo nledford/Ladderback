@@ -6,6 +6,7 @@
 
 use super::fingerprint::Fingerprint;
 use super::keys::{PublicKey, decode_hex32};
+use super::recovery_chain::Followed;
 use super::token::{HubAddress, TokenTls};
 use crate::{SignedDuration, Timestamp};
 
@@ -211,6 +212,19 @@ impl HubPin {
             return Err(PinRefused::TooLong);
         }
         Ok(())
+    }
+
+    /// Follows `followed`, the recovery the chain from the pinned recovery
+    /// key reaches (§16, decision 120, "Rotation, recovery and the handover
+    /// chain"): its hub key, recovery key and number take the pinned ones'
+    /// place, and the generation floor starts again at the first
+    /// generation, so a floor a leaked key raised is gone. The token's
+    /// address, the one the person gave and when it paired stay. A pin that
+    /// would be written past [`MAX_PIN_BYTES`] is refused and kept as it
+    /// was.
+    pub fn follow(&mut self, followed: Followed) -> Result<(), PinRefused> {
+        let _ = followed;
+        todo!("#1468 slice 2")
     }
 
     /// Whether the pairing is fresh at `now`: less than [`FRESH_PAIRING`]

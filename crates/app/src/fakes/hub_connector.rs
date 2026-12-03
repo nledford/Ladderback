@@ -28,6 +28,11 @@ pub struct LoopbackHubConnector {
     hub_binds: bool,
     /// The one host and port the hub answers on, when it answers on one.
     only: Option<(String, u16)>,
+    /// Another hub and the host and port it answers on in the hub's place.
+    other: Option<(String, u16, Arc<HubPairing>)>,
+    /// The host and port where something takes the connection and never
+    /// answers.
+    silent: Option<(String, u16)>,
     tap: Arc<Tap>,
 }
 
@@ -129,10 +134,12 @@ impl Tap {
 }
 
 /// One link as the hub's transport holds it (decision 159): its number,
-/// the approved machine it syncs for once it does, whether the hub closed
-/// it, and when on the hub's clock it last heard a frame.
+/// the hub it reached, the approved machine it syncs for once it does,
+/// whether the hub closed it, and when on the hub's clock it last heard a
+/// frame.
 struct Held {
     connection: u64,
+    hub: Arc<HubPairing>,
     live: Mutex<Option<AgentId>>,
     closed: AtomicBool,
     heard: Mutex<SignedDuration>,
@@ -149,11 +156,11 @@ impl Held {
         live
     }
 
-    /// Closes the link from the hub's side and tells the hub it went away,
-    /// once.
-    async fn ended(&self, hub: &HubPairing) {
+    /// Closes the link from the hub's side and tells the hub it reached
+    /// that it went away, once.
+    async fn ended(&self) {
         if let Some(agent) = self.close() {
-            hub.went_away(agent, self.connection).await;
+            self.hub.went_away(agent, self.connection).await;
         }
     }
 }
@@ -169,6 +176,8 @@ impl LoopbackHubConnector {
             hub: Some(hub),
             hub_binds: true,
             only: None,
+            other: None,
+            silent: None,
             tap: Arc::default(),
         }
     }
@@ -179,6 +188,8 @@ impl LoopbackHubConnector {
             hub: None,
             hub_binds: true,
             only: None,
+            other: None,
+            silent: None,
             tap: Arc::default(),
         }
     }
@@ -197,6 +208,24 @@ impl LoopbackHubConnector {
     #[must_use]
     pub fn only_at(mut self, host: &str, port: u16) -> Self {
         self.only = Some((host.to_owned(), port));
+        self
+    }
+
+    /// `hub` answers on `host` and `port` in place of the connector's hub,
+    /// as a copy of the hub's leaked key files does at an address the
+    /// machine was given.
+    #[must_use]
+    pub fn with_hub_at(mut self, host: &str, port: u16, hub: Arc<HubPairing>) -> Self {
+        self.other = Some((host.to_owned(), port, hub));
+        self
+    }
+
+    /// Something on `host` and `port` takes the connection and then never
+    /// answers, as someone holding the address who stalls the machine
+    /// does: a read there waits for as long as it is polled.
+    #[must_use]
+    pub fn silent_at(mut self, host: &str, port: u16) -> Self {
+        self.silent = Some((host.to_owned(), port));
         self
     }
 
@@ -326,11 +355,8 @@ impl LoopbackHubConnector {
     /// The hub dropping every open link, as a network that went away or a
     /// hub that stopped: the agent finds each closed at its next frame.
     pub async fn drop_links(&self) {
-        let Some(hub) = &self.hub else {
-            return;
-        };
         for held in self.held() {
-            held.ended(hub).await;
+            held.ended().await;
         }
     }
 
@@ -343,14 +369,14 @@ impl LoopbackHubConnector {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        let (Some(hub), Some(clock)) = (&self.hub, clock) else {
+        let Some(clock) = clock else {
             return;
         };
         let now = clock.monotonic();
         for held in self.held() {
             let heard = *held.heard.lock().unwrap_or_else(PoisonError::into_inner);
             if now - heard >= SILENCE_LIMIT {
-                held.ended(hub).await;
+                held.ended().await;
             }
         }
     }
@@ -380,12 +406,20 @@ impl HubConnector for LoopbackHubConnector {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(route.clone());
-        let answers = !self.tap.down.load(Ordering::SeqCst)
-            && self
-                .only
-                .as_ref()
-                .is_none_or(|(host, port)| *host == route.host && *port == route.port);
-        let Some(hub) = self.hub.clone().filter(|_| answers) else {
+        let at = |host: &String, port: &u16| *host == route.host && *port == route.port;
+        let up = !self.tap.down.load(Ordering::SeqCst);
+        let silent = self
+            .silent
+            .as_ref()
+            .is_some_and(|(host, port)| at(host, port));
+        let answering = match &self.other {
+            Some((host, port, other)) if at(host, port) => Some(other.clone()),
+            _ => self
+                .hub
+                .clone()
+                .filter(|_| silent || self.only.as_ref().is_none_or(|(host, port)| at(host, port))),
+        };
+        let Some(hub) = answering.filter(|_| up) else {
             return Err(LinkError::Unreachable {
                 detail: "nothing answers on this route".to_owned(),
             });
@@ -395,6 +429,7 @@ impl HubConnector for LoopbackHubConnector {
         let session = hub.session(exporter.filter(|_| self.hub_binds)).await.ok();
         let held = Arc::new(Held {
             connection: NEXT_CONNECTION.fetch_add(1, Ordering::SeqCst),
+            hub: hub.clone(),
             live: Mutex::new(None),
             closed: AtomicBool::new(false),
             heard: Mutex::new(self.tap.heard_now()),
@@ -413,6 +448,7 @@ impl HubConnector for LoopbackHubConnector {
             held,
             reason: None,
             queue: None,
+            silent,
         }))
     }
 }
@@ -430,13 +466,16 @@ struct LoopLink {
     reason: Option<String>,
     /// The hub's commands to the agent once the link went live.
     queue: Option<CommandQueue>,
+    /// Whether the far end took the connection and never answers: a read
+    /// waits for as long as it is polled.
+    silent: bool,
 }
 
 impl LoopLink {
     /// The hub closes the link, `reason` its close reason.
     async fn close(&mut self, reason: Option<&str>) {
         self.reason = reason.map(str::to_owned);
-        self.held.ended(&self.hub).await;
+        self.held.ended().await;
     }
 
     fn closed(&self) -> bool {
@@ -483,7 +522,7 @@ impl Drop for LoopLink {
             return;
         }
         if let Some(agent) = self.held.close() {
-            futures::executor::block_on(self.hub.went_away(agent, self.held.connection));
+            futures::executor::block_on(self.held.hub.went_away(agent, self.held.connection));
         }
     }
 }
@@ -594,6 +633,9 @@ impl HubLink for LoopLink {
     }
 
     async fn receive(&mut self) -> Result<HubFrame, LinkError> {
+        if self.silent {
+            return std::future::pending().await;
+        }
         self.tap.answers_let_go().await;
         if self.inbox.is_empty() {
             self.deliver_commands().await;
@@ -787,20 +829,23 @@ mod tests {
             payload: "A".repeat(MAX_FRAME_BYTES),
             signature: "A".repeat(86),
         };
+        let hub = hub(Arc::new(FakeClock::new(start())));
         let mut link = LoopLink {
-            hub: hub(Arc::new(FakeClock::new(start()))),
+            hub: hub.clone(),
             exporter: None,
             tap: Arc::default(),
             session: None,
             inbox: VecDeque::from([long.to_text()]),
             held: Arc::new(Held {
                 connection: 0,
+                hub,
                 live: Mutex::new(None),
                 closed: AtomicBool::new(false),
                 heard: Mutex::new(SignedDuration::ZERO),
             }),
             reason: None,
             queue: None,
+            silent: false,
         };
         assert_eq!(link.receive().await, Err(LinkError::Unreadable));
     }
