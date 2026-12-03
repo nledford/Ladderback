@@ -3,8 +3,10 @@
 //! show back with it (§7.3; §16, decision 137, "A report counts only with
 //! its proof").
 
-use domain::fleet::{GENERATION, SignedMessage};
-use domain::maintenance::{Grant, Lease, ProvenFloor, RepoGrants, RepositoryReports};
+use domain::fleet::{EpochSeconds, GENERATION, PublicKey, SignedMessage};
+use domain::maintenance::{
+    Grant, LEASE_GRACE, LEASE_LIFE, Lease, ProvenFloor, RepoGrants, RepositoryReports,
+};
 use domain::{AgentId, RepositoryId, Timestamp};
 
 use super::{HubKeys, logged};
@@ -49,46 +51,68 @@ pub fn signed_grants(
     })
 }
 
-/// The floors in `agent`'s `reports` whose proof is a lease entry the hub
-/// key `keys` holds signed for `agent` at the hub's generation. Each other
-/// floor doesn't count, and is logged: a machine's word alone can't hold
-/// the hub in recovery mode. `_now` isn't read yet (stub).
+/// The floors in `agent`'s `reports` whose proof is a lease entry a key of
+/// the hub's chain holds signed for `agent` at the hub's generation: its
+/// current key, or, until [`LEASE_LIFE`] and [`LEASE_GRACE`] past the
+/// recovery that replaced it on the hub's clock at `now`, an earlier key
+/// its kept recoveries link to it, whose floors the recovery outranks
+/// (decision 194). By then each honest lease that key signed was renewed
+/// under the new key or ran out, so a leaked key proves nothing longer.
+/// Each other floor doesn't count, and is logged: a machine's word alone
+/// can't hold the hub in recovery mode.
 pub fn proven_floors(
     signing: &dyn Signing,
     keys: &HubKeys,
     agent: AgentId,
     reports: &RepositoryReports,
-    _now: Timestamp,
+    now: Timestamp,
 ) -> Vec<ProvenFloor> {
+    let trusted = |replaced_at: EpochSeconds| {
+        replaced_at
+            .timestamp()
+            .and_then(|at| at.checked_add(LEASE_LIFE).ok())
+            .and_then(|at| at.checked_add(LEASE_GRACE).ok())
+            .is_some_and(|end| now < end)
+    };
     reports
         .entries()
         .iter()
         .filter_map(|report| {
             let floor = report.floor?;
-            let entry = SignedMessage::LeaseEntry {
-                hub_key: keys.key,
-                agent_id: agent,
-                repository: &report.repository,
-                generation: GENERATION,
-                epoch: floor.epoch.get(),
-                expires_at: entry_expiry(floor.expires_at),
+            let signed_by = |hub_key: &PublicKey| {
+                let entry = SignedMessage::LeaseEntry {
+                    hub_key: *hub_key,
+                    agent_id: agent,
+                    repository: &report.repository,
+                    generation: GENERATION,
+                    epoch: floor.epoch.get(),
+                    expires_at: entry_expiry(floor.expires_at),
+                };
+                signing.verify(hub_key, &entry.to_bytes(), &floor.signature)
             };
-            if signing.verify(&keys.key, &entry.to_bytes(), &floor.signature) {
-                Some(ProvenFloor {
-                    repository: report.repository.clone(),
-                    holder: agent,
-                    epoch: floor.epoch,
-                    expires_at: floor.expires_at,
-                    held: floor.held,
-                    outranked: false,
-                })
+            let outranked = if signed_by(&keys.key) {
+                false
+            } else if keys
+                .recoveries
+                .replaced_hub_keys()
+                .any(|(key, replaced_at)| trusted(replaced_at) && signed_by(key))
+            {
+                true
             } else {
                 log::warn!(
                     "{}",
                     logged::floor_unproven(agent, &report.repository, floor.epoch.get())
                 );
-                None
-            }
+                return None;
+            };
+            Some(ProvenFloor {
+                repository: report.repository.clone(),
+                holder: agent,
+                epoch: floor.epoch,
+                expires_at: floor.expires_at,
+                held: floor.held,
+                outranked,
+            })
         })
         .collect()
 }

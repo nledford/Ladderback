@@ -170,11 +170,15 @@ impl HubRecovery {
             rotation_signature: self.signing.sign(&seed, &rotation.to_bytes())?,
         };
         drop(seed);
+        let old_hub_key = self.replaced_hub_key().await?;
+        // A recovery after another replaced the key that one handed over
+        // to, which the hub knows without reading `hub-key`.
+        let replaced_hub_key_known = old_hub_key.is_some() || recoveries.last().is_some();
         // The recovery key the hub keeps is the last recovery's new one,
         // once [`finish_recovery`] has run, so the recovery follows.
         let kept_recoveries =
             recoveries
-                .with(recovery, None)
+                .with(recovery, old_hub_key)
                 .map_err(|_| IdentityError::Damaged {
                     file: KeyFile::HubRecoveries,
                 })?;
@@ -204,15 +208,30 @@ impl HubRecovery {
                 made_at: made_at.unwrap_or(now),
                 recovery_number: number,
             },
-            // Stub: whether the hub knows the key it replaced isn't worked
-            // out yet.
-            replaced_hub_key_known: true,
+            replaced_hub_key_known,
         })
+    }
+
+    /// The public half of the hub key this recovery replaces, so the
+    /// floors it signed still prove a lease for a while (decision 194);
+    /// `None` when `hub-key` is gone, damaged or exposed, as on a lost or
+    /// leaked key, which is what recovery is for and mustn't stop it. A
+    /// read the operating system refused is refused before anything
+    /// changes, so the person can try again.
+    async fn replaced_hub_key(&self) -> Result<Option<PublicKey>, RecoverRefused> {
+        match self.identity.seed(SeedFile::HubKey).await {
+            Ok(Some(seed)) => Ok(Some(self.signing.public_key(&seed)?)),
+            Ok(None) | Err(IdentityError::Damaged { .. } | IdentityError::Exposed { .. }) => {
+                Ok(None)
+            }
+            Err(error) => Err(error.into()),
+        }
     }
 }
 
 /// A recovery done: its new Recovery Kit, and whether the hub knows the
-/// hub key it replaced.
+/// hub key it replaced. When it doesn't, the floors that key signed prove
+/// nothing, and each holder waits out its lease (#2005).
 #[derive(Debug)]
 pub struct Recovered {
     pub kit: RecoveryKit,

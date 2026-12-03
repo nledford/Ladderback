@@ -5,7 +5,9 @@
 //! the new hub key and a `recovery-rotation` to the new recovery key, both
 //! carrying the recovery number, which rises by one at each recovery. The
 //! hub keeps them, public, in `hub-recoveries`, at most
-//! [`MAX_RECOVERIES`], oldest first, one line each.
+//! [`MAX_RECOVERIES`], oldest first, one line each, with the hub key each
+//! recovery replaced where the hub could read it: the floors that key
+//! signed still prove a lease for a while (decision 194).
 
 use std::fmt::Write as _;
 
@@ -17,8 +19,8 @@ use super::signed::{EpochSeconds, SignedMessage};
 pub const MAX_RECOVERIES: usize = 8;
 
 /// The most bytes `hub-recoveries` may have: [`MAX_RECOVERIES`] lines, each
-/// three keys, two signatures and two numbers in hex and decimal.
-pub const MAX_RECOVERIES_BYTES: usize = MAX_RECOVERIES * 512;
+/// four keys, two signatures and two numbers in hex and decimal.
+pub const MAX_RECOVERIES_BYTES: usize = MAX_RECOVERIES * 640;
 
 /// One recovery: the old recovery key handed the hub to `new_hub_key` and
 /// itself over to `new_recovery_key`, under `number`, at `made_at`.
@@ -64,11 +66,13 @@ impl Recovery {
         }
     }
 
-    /// Its line in `hub-recoveries`: the number, the time, the three keys
-    /// and the two signatures, in hex, separated by one space.
-    fn line(&self, _old_hub_key: Option<&PublicKey>) -> String {
+    /// Its line in `hub-recoveries`: the number, the time, the three keys,
+    /// the two signatures and `old_hub_key` where the hub kept it, in hex,
+    /// separated by one space.
+    fn line(&self, old_hub_key: Option<&PublicKey>) -> String {
+        let old_hub_key = old_hub_key.map_or_else(String::new, |key| format!(" {}", key.to_hex()));
         format!(
-            "{} {} {} {} {} {} {}\n",
+            "{} {} {} {} {} {} {}{old_hub_key}\n",
             self.number,
             self.made_at.seconds(),
             self.old_recovery_key.to_hex(),
@@ -79,8 +83,9 @@ impl Recovery {
         )
     }
 
-    /// The recovery a line of `hub-recoveries` holds, or `None`.
-    fn parse_line(line: &str) -> Option<Self> {
+    /// The recovery a line of `hub-recoveries` holds, with the hub key it
+    /// replaced where the line keeps one, or `None`.
+    fn parse_line(line: &str) -> Option<(Self, Option<PublicKey>)> {
         let mut fields = line.split(' ');
         let mut next = || fields.next();
         let number = u32::try_from(decimal(next()?)?).ok()?;
@@ -90,10 +95,14 @@ impl Recovery {
         let new_hub_key = PublicKey::from_hex(next()?).ok()?;
         let handover_signature = signature(next()?)?;
         let rotation_signature = signature(next()?)?;
+        let old_hub_key = match next() {
+            Some(text) => Some(PublicKey::from_hex(text).ok()?),
+            None => None,
+        };
         if next().is_some() {
             return None;
         }
-        Some(Self {
+        let recovery = Self {
             number,
             made_at,
             old_recovery_key,
@@ -101,7 +110,8 @@ impl Recovery {
             new_hub_key,
             handover_signature,
             rotation_signature,
-        })
+        };
+        Some((recovery, old_hub_key))
     }
 }
 
@@ -133,25 +143,34 @@ fn signature(text: &str) -> Option<Signature> {
 pub enum RecoveryRefused {
     /// Its number isn't one above the last one kept, or 1 with none kept.
     Number,
-    /// Its old recovery key isn't the last one's new recovery key.
+    /// Its old recovery key isn't the last one's new recovery key, or the
+    /// hub key it replaced isn't the last one's new hub key.
     Chain,
 }
 
 /// The recoveries the hub keeps, oldest first: at most [`MAX_RECOVERIES`],
 /// each numbered one above the one before and signed by the recovery key
-/// the one before handed over to.
+/// the one before handed over to, each with the hub key it replaced where
+/// the hub could read it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct HubRecoveries(Vec<Recovery>);
+pub struct HubRecoveries {
+    recoveries: Vec<Recovery>,
+    /// The hub key each recovery replaced, beside it: `None` where its
+    /// `hub-key` was lost or couldn't be read. Kept by the hub alone; a
+    /// machine follows a recovery from its pinned recovery key, never
+    /// from this.
+    old_hub_keys: Vec<Option<PublicKey>>,
+}
 
 impl HubRecoveries {
     /// The recoveries, oldest first.
     pub fn as_slice(&self) -> &[Recovery] {
-        &self.0
+        &self.recoveries
     }
 
     /// The latest recovery, or `None` on a hub never recovered.
     pub fn last(&self) -> Option<&Recovery> {
-        self.0.last()
+        self.recoveries.last()
     }
 
     /// The number the next recovery takes: one above the last, 1 on a hub
@@ -161,46 +180,59 @@ impl HubRecoveries {
             .map_or(Some(1), |last| last.number.checked_add(1))
     }
 
-    /// Each hub key a kept recovery replaced, with when (stub).
+    /// Each hub key a kept recovery replaced, oldest first, with when that
+    /// recovery was made: the first one's where it was kept, then each
+    /// later one's, which the recovery before handed over to. The current
+    /// key, the last one's new key, isn't among them. Floors these keys
+    /// signed still prove a lease for a while (decision 194).
     pub fn replaced_hub_keys(&self) -> impl Iterator<Item = (&PublicKey, EpochSeconds)> {
-        std::iter::empty()
+        std::iter::once(self.old_hub_keys.first().and_then(Option::as_ref))
+            .chain(
+                self.recoveries
+                    .iter()
+                    .map(|recovery| Some(&recovery.new_hub_key)),
+            )
+            .zip(&self.recoveries)
+            .filter_map(|(key, recovery)| key.map(|key| (key, recovery.made_at)))
     }
 
-    /// The recoveries with `recovery` after them, the oldest let go of past
-    /// [`MAX_RECOVERIES`]. The first one kept may start anywhere: the
+    /// The recoveries with `recovery` after them, which replaced the hub
+    /// key `old_hub_key` where the hub could read it, the oldest let go of
+    /// past [`MAX_RECOVERIES`]. The first one kept may start anywhere: the
     /// number of a recovery onto an empty data folder comes from the
-    /// Recovery Kit (decision 185). `_old_hub_key` is not kept yet (stub).
+    /// Recovery Kit (decision 185).
     pub fn with(
         &self,
         recovery: Recovery,
-        _old_hub_key: Option<PublicKey>,
+        old_hub_key: Option<PublicKey>,
     ) -> Result<Self, RecoveryRefused> {
         if let Some(last) = self.last() {
             if Some(recovery.number) != last.number.checked_add(1) {
                 return Err(RecoveryRefused::Number);
             }
-            if recovery.old_recovery_key != last.new_recovery_key {
+            if recovery.old_recovery_key != last.new_recovery_key
+                || old_hub_key.is_some_and(|key| key != last.new_hub_key)
+            {
                 return Err(RecoveryRefused::Chain);
             }
         }
-        let skip = (self.0.len() + 1).saturating_sub(MAX_RECOVERIES);
-        let kept = self
-            .0
-            .iter()
-            .skip(skip)
-            .cloned()
-            .chain([recovery])
-            .collect();
-        Ok(Self(kept))
+        let skip = (self.recoveries.len() + 1).saturating_sub(MAX_RECOVERIES);
+        Ok(Self {
+            recoveries: kept_after(&self.recoveries, skip, recovery),
+            old_hub_keys: kept_after(&self.old_hub_keys, skip, old_hub_key),
+        })
     }
 
     /// The text of `hub-recoveries`: one line each, oldest first.
     pub fn to_text(&self) -> String {
-        self.0.iter().fold(String::new(), |mut text, recovery| {
-            // Writing to a `String` can't fail.
-            let _ = write!(text, "{}", recovery.line(None));
-            text
-        })
+        self.recoveries.iter().zip(&self.old_hub_keys).fold(
+            String::new(),
+            |mut text, (recovery, old_hub_key)| {
+                // Writing to a `String` can't fail.
+                let _ = write!(text, "{}", recovery.line(old_hub_key.as_ref()));
+                text
+            },
+        )
     }
 
     /// The recoveries `hub-recoveries` holds, or `None` for text that isn't
@@ -216,10 +248,16 @@ impl HubRecoveries {
             if count >= MAX_RECOVERIES {
                 return None;
             }
-            kept = kept.with(Recovery::parse_line(line)?, None).ok()?;
+            let (recovery, old_hub_key) = Recovery::parse_line(line)?;
+            kept = kept.with(recovery, old_hub_key).ok()?;
         }
         Some(kept)
     }
+}
+
+/// `all` past its first `skip`, then `last`.
+fn kept_after<T: Clone>(all: &[T], skip: usize, last: T) -> Vec<T> {
+    all.iter().skip(skip).cloned().chain([last]).collect()
 }
 
 #[cfg(test)]

@@ -814,6 +814,9 @@ cli-hub-recover-kept-not-finished = the { -hub } is recovered, but its new keys 
 # The command is typed as it is: keep it a string literal.
 cli-hub-recover-done = this { -hub } is recovered: its new key is { $fingerprint }, under recovery number { $number }. The new Recovery Kit replaces the old one, whose seed no longer recovers the { -hub }. Keep the new kit somewhere other than this computer, then confirm it with { "ladderback recovery-kit --confirm" }.
 
+# Said after cli-hub-recover-done when the hub couldn't read the key it replaced: its key file was gone, damaged, or readable by others, so it wasn't kept. Leases the machines hold then prove nothing to the recovered hub, so each machine stops maintaining until its old lease runs out, at most 7 days and 1 hour later, and is then granted a new one.
+cli-hub-recover-old-key-not-kept = the { -hub }'s old key couldn't be read, so it wasn't kept. The leases your machines hold were signed with it, so they no longer count: each machine stops maintaining its repositories, and is granted its lease again once the old one runs out, within 7 days and 1 hour.
+
 # The { -hub } didn't start because a key file in its data folder holds no key it can use. The file was left as it is, and no new key was made in its place.
 # $file (text): the file's name in the data folder, such as hub-key.
 cli-hub-key-file-damaged = the { -hub } didn't start: its key file { $file } in the data folder holds no key it can use. Restore the file from your backup of the data folder, then start the { -hub } again.
