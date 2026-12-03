@@ -4,6 +4,8 @@
 
 **Amended by [decision 187](187-the-hub-shows-a-machines-failure-in-the-machines-own-words.md)** (2026-11-29, #1725): `allow-hub-commands = false` also leaves `fetch-log` out of `accepts`, and the machine refuses a `FetchLog` that still arrives, so the hub reads no run's log from it.
 
+**Amended by [decision 204](204-a-runs-log-is-kept-on-its-machine-and-read-from-the-hub-a-page-at-a-time.md)** (2026-12-03, #1725): `allow-hub-commands = false` leaves every read (`read-op-log`) out of `accepts`.
+
 ## Why
 
 The dashboard's Back up menu (#1461) needs the hub to start a backup on a machine, and §7.2 reserved `RunPlan` and `CancelOp` for it from the first protocol: signed, with a command ID, the time requested and a 15-minute expiry, never run twice. This decision builds them and says who may ask, what a hostile hub can do with them, and what an older machine does.
