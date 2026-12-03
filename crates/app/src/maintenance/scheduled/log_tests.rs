@@ -228,6 +228,16 @@ async fn at_once<T>(started: impl Future<Output = T>) -> T {
         .expect("nothing holds the run, so it doesn't wait")
 }
 
+/// What `started` answers on an auto-advancing clock, which moves on to
+/// each sleep's end at once, or a failed test rather than a wait that never
+/// ends: the clock gives way to the runtime now and then, so the bound can
+/// fire.
+async fn on_its_clock<T>(started: impl Future<Output = T>) -> T {
+    tokio::time::timeout(std::time::Duration::from_secs(5), started)
+        .await
+        .expect("the clock moves on to the run's next look at once")
+}
+
 /// What `app::maintenance` logged since the log was last read.
 fn logged() -> Vec<String> {
     crate::test_log::logged_by("app::maintenance")
@@ -396,15 +406,14 @@ async fn a_run_whose_schedule_is_gone_at_its_turn_is_logged() {
     drop(other);
     crate::test_log::capture_the_log();
 
-    let ended = use_case
-        .run_scheduled(
-            scheduled_operation(),
-            queued,
-            &due,
-            machine.skips.as_ref(),
-            std::future::pending(),
-        )
-        .await;
+    let ended = at_once(use_case.run_scheduled(
+        scheduled_operation(),
+        queued,
+        &due,
+        machine.skips.as_ref(),
+        std::future::pending(),
+    ))
+    .await;
     assert!(matches!(ended, ScheduledEnd::Unscheduled));
     assert_eq!(logged(), vec![UNSCHEDULED.to_owned()]);
 }
@@ -416,14 +425,13 @@ async fn a_run_its_next_occurrence_finds_held_is_logged_skipped() {
     let _going = machine.run_going("nas", 0xcc);
     crate::test_log::capture_the_log();
 
-    let started = use_case
-        .queue_scheduled(
-            scheduled_operation(),
-            &due(SignedDuration::from_mins(1)),
-            machine.skips.as_ref(),
-            || Some(()),
-        )
-        .await;
+    let started = on_its_clock(use_case.queue_scheduled(
+        scheduled_operation(),
+        &due(SignedDuration::from_mins(1)),
+        machine.skips.as_ref(),
+        || Some(()),
+    ))
+    .await;
     assert!(matches!(started, Ok(ScheduledStart::Skipped { .. })));
     assert_eq!(
         logged(),
@@ -447,15 +455,14 @@ async fn a_run_backups_hold_at_its_turn_is_logged_skipped() {
     drop(other);
     crate::test_log::capture_the_log();
 
-    let ended = use_case
-        .run_scheduled(
-            scheduled_operation(),
-            queued,
-            &due,
-            machine.skips.as_ref(),
-            std::future::pending(),
-        )
-        .await;
+    let ended = at_once(use_case.run_scheduled(
+        scheduled_operation(),
+        queued,
+        &due,
+        machine.skips.as_ref(),
+        std::future::pending(),
+    ))
+    .await;
     assert!(matches!(
         ended,
         ScheduledEnd::Skipped {

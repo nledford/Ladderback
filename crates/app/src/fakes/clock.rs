@@ -1,4 +1,5 @@
 use std::sync::Mutex;
+use std::task::Poll;
 
 use async_trait::async_trait;
 use domain::{SignedDuration, Timestamp};
@@ -31,7 +32,15 @@ struct State {
     now: Timestamp,
     monotonic: SignedDuration,
     sleepers: Vec<(Deadline, oneshot::Sender<()>)>,
+    /// How many sleeps in a row were over at once since one waited or the
+    /// clock last gave way to its runtime.
+    over_at_once: u32,
 }
+
+/// How many sleeps in a row a clock lets be over at once before it gives
+/// way to its runtime, as tokio's timers do once their task has spent its
+/// budget of 128.
+const GIVE_WAY_AFTER: u32 = 128;
 
 impl State {
     fn has_passed(&self, deadline: Deadline) -> bool {
@@ -47,6 +56,17 @@ impl State {
         self.now = self.now.saturating_add(by).unwrap_or(self.now);
         self.monotonic = self.monotonic.saturating_add(by);
         self.wake_due();
+    }
+
+    /// Counts a sleep over at once; whether it spent the budget, so the
+    /// sleep gives way to its runtime before it ends.
+    fn over_at_once(&mut self) -> bool {
+        self.over_at_once += 1;
+        if self.over_at_once < GIVE_WAY_AFTER {
+            return false;
+        }
+        self.over_at_once = 0;
+        true
     }
 
     fn wake_due(&mut self) {
@@ -80,6 +100,7 @@ impl FakeClock {
                 now: start,
                 monotonic: SignedDuration::ZERO,
                 sleepers: Vec::new(),
+                over_at_once: 0,
             }),
         }
     }
@@ -140,29 +161,55 @@ impl FakeClock {
     }
 
     /// Waits until `deadline` passes; in auto-advancing mode, moves both
-    /// clocks on to it at once.
+    /// clocks on to it at once. Every [`GIVE_WAY_AFTER`]th sleep in a row
+    /// that is over at once gives way to its runtime before it ends, as a
+    /// real timer does: a loop whose every sleep on this clock is over at
+    /// once still lets the runtime's other tasks and timers run, so a test's
+    /// own timeout can end it.
     async fn wait_for(&self, deadline: Deadline) {
-        let woken = {
+        let (woken, gives_way) = {
             let mut state = self.lock();
             if state.has_passed(deadline) {
-                return;
-            }
-            if self.auto_advance {
+                (None, state.over_at_once())
+            } else if self.auto_advance {
                 let by = match deadline {
                     Deadline::Wall(at) => at.duration_since(state.now),
                     Deadline::Monotonic(at) => at.saturating_sub(state.monotonic),
                 };
                 state.advance(by);
-                return;
+                (None, state.over_at_once())
+            } else {
+                state.over_at_once = 0;
+                let (wake, woken) = oneshot::channel();
+                state.sleepers.push((deadline, wake));
+                (Some(woken), false)
             }
-            let (wake, woken) = oneshot::channel();
-            state.sleepers.push((deadline, wake));
-            woken
         };
+        if gives_way {
+            give_way().await;
+        }
         // The sender lives in `state` until the deadline passes, so this only
         // errors if the clock itself is dropped; then nobody can advance it.
-        let _ = woken.await;
+        if let Some(woken) = woken {
+            let _ = woken.await;
+        }
     }
+}
+
+/// Returns `Pending` once, waking its task at once: the runtime runs its
+/// other tasks and timers before this one goes on. `app` has no runtime of
+/// its own, so this doesn't use one's.
+async fn give_way() {
+    let mut gave_way = false;
+    futures::future::poll_fn(|context| {
+        if gave_way {
+            return Poll::Ready(());
+        }
+        gave_way = true;
+        context.waker().wake_by_ref();
+        Poll::Pending
+    })
+    .await;
 }
 
 #[async_trait]
