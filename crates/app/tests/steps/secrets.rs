@@ -437,8 +437,7 @@ fn password_with_new_unicode(agent: &mut Agent) {
 
 #[then("an older rclone's quoted error hides the password")]
 fn older_rclone_error_hides_password(agent: &mut Agent) {
-    let password = &agent.secrets.resolved().access.password;
-    let redactor = Redactor::new([password]);
+    let redactor = agent.secrets.resolved().access.redactor();
     assert_eq!(
         redactor.redact(r#"rclone: "CANARY\\\a\U0001cc00""#),
         r#"rclone: "***""#

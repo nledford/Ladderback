@@ -178,25 +178,36 @@ fn an_older_go_quote_hides_a_secret_with_a_new_unicode_character() {
     );
 }
 
+/// The backslash beside the bell keeps TOML's reading of the text from
+/// masking it, so only the older form's own needle can.
 #[test]
 fn older_go_quotes_bmp_and_supplementary_characters_and_preserves_other_escapes() {
-    let secret = "CANARY\u{7}\u{1c89}\u{1cc00}";
+    let secret = "CANARY\\\u{7}\u{1c89}\u{1cc00}";
     let redactor = redactor(&[secret]);
-    assert_eq!(redactor.redact(r"old CANARY\a\u1c89\U0001cc00"), "old ***");
-    assert_eq!(redactor.redact("new CANARY\\a\u{1c89}\u{1cc00}"), "new ***");
+    assert_eq!(
+        redactor.redact(r#"old "CANARY\\\a\u1c89\U0001cc00""#),
+        r#"old "***""#
+    );
+    assert_eq!(
+        redactor.redact("new \"CANARY\\\\\\a\u{1c89}\u{1cc00}\""),
+        "new \"***\""
+    );
     assert_eq!(older_go_quoted("CANARY\u{7}"), None);
 }
 
 #[test]
 fn older_go_quotes_the_trimmed_and_line_forms_of_a_secret() {
-    let secret = "  CANARY\u{7}\u{1cc00}-first\nCANARY\u{7}\u{1c89}-second\n";
+    let secret = "  CANARY\\\u{7}\u{1cc00}-first\nCANARY\\\u{7}\u{1c89}-second\n";
     let redactor = redactor(&[secret]);
     for quoted in [
-        r"CANARY\a\U0001cc00-first\nCANARY\a\u1c89-second",
-        r"CANARY\a\U0001cc00-first",
-        r"CANARY\a\u1c89-second",
+        r"CANARY\\\a\U0001cc00-first\nCANARY\\\a\u1c89-second",
+        r"CANARY\\\a\U0001cc00-first",
+        r"CANARY\\\a\u1c89-second",
     ] {
-        assert_eq!(redactor.redact(quoted), "***");
+        assert_eq!(
+            redactor.redact(&format!(r#"rclone: "{quoted}" failed"#)),
+            r#"rclone: "***" failed"#
+        );
     }
 }
 
@@ -1977,7 +1988,7 @@ fn formed<T>(work: impl FnOnce() -> T) -> (T, usize) {
 }
 
 /// Up to the cap, a redactor masks each secret; past it, it builds no
-/// form of any (each about 80 times its size) and masks every text
+/// form of any (each about 88 times its size) and masks every text
 /// whole: more than a secret, never less (I4).
 #[test]
 fn a_redactor_builds_no_forms_of_secrets_past_the_cap() {
