@@ -1,0 +1,57 @@
+# Mirrors `main` and the release tags to the backup copy on Tangled
+# (decision 205). GitHub stays the primary repository: issues, pull requests,
+# CI and releases live here, and the mirror only receives.
+#
+# The push never forces and never deletes: a `main` that moved on Tangled
+# without coming from here, or a tag that points elsewhere there, fails the job
+# rather than being overwritten, so the mirror can't lose history to a push.
+#
+# The key is an SSH key on the maintainer's own Tangled account, which has no
+# per-repository deploy keys; it is stored as the `TANGLED_MIRROR_KEY` secret.
+# A push to `main` or a tag is from someone with write access, so no fork's code
+# ever runs beside it; the workflow has no `pull_request` trigger.
+name: Mirror
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions: {}
+
+# One push at a time, never canceled: a newer run waits and then pushes a main
+# that includes the older one's, so the mirror only moves forward.
+concurrency:
+  group: mirror-tangled
+  cancel-in-progress: false
+
+jobs:
+  tangled:
+    name: Mirror to Tangled
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      # Every branch and tag, so `origin/main` and the `v*` tags exist whatever
+      # ref started the run.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # tangled.org's host key is pinned here, never learned on first use; it
+      # matches the key the maintainer's own pushes accepted. If Tangled
+      # rotates it, the job fails until this line is updated.
+      - env:
+          KEY: ${{ secrets.TANGLED_MIRROR_KEY }}
+          HOST_KEY: "tangled.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII2UShEm/FFPmYZUizaPnIqOJuynoCQpcLhl5PPHd02n"
+          REMOTE: "git@tangled.org:nateledford.com/ladderback"
+        run: |
+          if [ -z "$KEY" ]; then echo "the TANGLED_MIRROR_KEY secret is not set" >&2; exit 1; fi
+          dir="$RUNNER_TEMP/mirror-ssh"
+          trap 'rm -rf "$dir"' EXIT
+          (umask 077 && mkdir -p "$dir" && printf '%s\n' "$KEY" > "$dir/key" && printf '%s\n' "$HOST_KEY" > "$dir/known_hosts")
+          export GIT_SSH_COMMAND="ssh -i $dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$dir/known_hosts -o StrictHostKeyChecking=yes"
+          git push "$REMOTE" "refs/remotes/origin/main:refs/heads/main" "refs/tags/v*:refs/tags/v*"
