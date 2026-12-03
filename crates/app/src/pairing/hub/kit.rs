@@ -175,6 +175,43 @@ impl From<HubPairingError> for KitConfirmRefused {
     }
 }
 
+/// How the kit stands for the page that asks, which shows the kit, its
+/// confirmation, Settings' line and the banner from it. Nothing of the
+/// seed (I4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KitState {
+    /// Where the kit may be shown now.
+    pub shown: KitShown,
+    /// The page may confirm the kit now, as
+    /// [`HubPairing::recovery_kit_confirmed`] would.
+    pub confirms: bool,
+    /// The kit's last view, told or not: none before the first, and none
+    /// when the file of views is damaged.
+    pub last_view: Option<KitView>,
+    /// The file of views is damaged, so the last view is unknown: the
+    /// person moves it aside, and until then the page shows no kit. The
+    /// kit still waits, as the seed says, not the views.
+    pub views_damaged: bool,
+}
+
+/// Where the kit may be shown now, read in the order that decides it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KitShown {
+    /// The hub no longer holds the seed: the kit was confirmed, and
+    /// nothing waits.
+    Confirmed,
+    /// Only by the command: sign-in is off.
+    SignInOff,
+    /// Only by the command: the page's connection may not carry the seed.
+    Connection,
+    /// Only by the command: the seed was made 7 days ago or more, or after
+    /// the hub's clock.
+    Lapsed,
+    /// On the page, as [`HubPairing::recovery_kit_asked`] shows it once its
+    /// step-up holds.
+    Here,
+}
+
 impl HubPairing {
     /// The Recovery Kit, as the kit's page asks for it with `ask`. The
     /// rules that send it to the command are read before the step-up, so
@@ -335,6 +372,14 @@ impl HubPairing {
         self.kit_views
             .as_deref()
             .ok_or(HubPairingError::KitViews(KitViewsError::NotKept))
+    }
+
+    /// How the kit stands for a page on a connection that is `hybrid` or
+    /// not, by the rules that show and confirm it, so the page says what
+    /// only the command does before it asks for a password.
+    pub async fn recovery_kit_state(&self, hybrid: bool) -> Result<KitState, HubPairingError> {
+        let _ = hybrid;
+        todo!("how the kit stands")
     }
 }
 

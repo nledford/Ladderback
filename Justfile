@@ -697,8 +697,9 @@ screenshot *args: build _ui-deps
 # `scripts/ui-shards.ts` gives it, split by their times in
 # `ui-tests/timings.json` (`just ui-timings`). The rest
 # go to cucumber-js. Before the scenarios, `node --test` runs the tests of the
-# UI test tooling that need a browser (`ui-tests/support/*.browser.test.ts`) in
-# the same engine; a failure there stops the recipe, and so does a pattern that
+# UI test tooling (`ui-tests/support/*.test.ts`), those that need a browser
+# (`*.browser.test.ts`) in the same engine; a failure there stops the recipe,
+# and so does a pattern that
 # matches no file (`failglob`), which `node --test` would read as its own glob
 # and pass with no test run. `just lint` runs only `scripts/*.test.ts`, so it
 # starts no browser. The run writes `ui-tests/reports/`: the JUnit report, and
@@ -720,7 +721,7 @@ test-ui *args: web-test _ui-deps
 [group('test')]
 [positional-arguments]
 test-ui-built *args: _ui-deps
-    shopt -s failglob && cd ui-tests && rm -rf reports && case "${1:-}" in chromium | firefox | webkit) export LADDERBACK_UI_BROWSER="$1"; shift ;; esac && node --test support/*.browser.test.ts && node_modules/.bin/cucumber-js --config cucumber.ts "$@"
+    shopt -s failglob && cd ui-tests && rm -rf reports && case "${1:-}" in chromium | firefox | webkit) export LADDERBACK_UI_BROWSER="$1"; shift ;; esac && node --test support/*.test.ts && node_modules/.bin/cucumber-js --config cucumber.ts "$@"
 
 # Refreshes ui-tests/timings.json, the times CI's UI shards are split by
 # (scripts/ui-shards.ts), from the JUnit reports a CI run's UI shards uploaded

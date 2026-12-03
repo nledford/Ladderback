@@ -39,8 +39,8 @@ use domain::access::step_up::StepUpConfirmation;
 use domain::execution::skipped::SkipReason;
 use domain::fleet::{
     AgentRecord, AgentStatus, ApprovalRefused, Fingerprint, HubAddress, HubCommand, HubRoute,
-    HubScheme, Leaving, ListedAgent, PlansReport, PublicKey, RemovalRefused, ReportedOutcome,
-    RouteRefused, SEED_GROUPS, TokenId, TokenTls, TypedGroup,
+    HubScheme, KitView, Leaving, ListedAgent, PlansReport, PublicKey, RemovalRefused,
+    ReportedOutcome, RouteRefused, SEED_GROUPS, TokenId, TokenTls, TypedGroup,
 };
 use domain::planning::ScheduledMaintenance;
 use domain::{AgentId, OperationId, PlanId, SignedDuration, Timestamp, Uuid};
@@ -93,7 +93,7 @@ pub(crate) fn routes(routes: Router<AppState>) -> Router<AppState> {
         )
         .route(
             api::HUB_RECOVERY_KIT_PATH,
-            axum::routing::post(recovery_kit),
+            axum::routing::get(kit_state).post(recovery_kit),
         )
         .route(
             api::HUB_RECOVERY_KIT_GROUP_PATH,
@@ -546,6 +546,14 @@ async fn recovery_kit(State(state): State<AppState>, request: Request) -> Respon
     }
 }
 
+/// How the kit stands for the page that asks, answered with a
+/// [`api::RecoveryKitStateDto`] that holds none of the seed (I4): whether
+/// the page may show and confirm it over this connection, and its last view.
+async fn kit_state(State(state): State<AppState>, request: Request) -> Response {
+    let _ = (state, request);
+    todo!("how the kit stands")
+}
+
 /// Whether `request`, from beyond loopback or not as `beyond` says, came
 /// over a connection the kit may cross: one over the built-in TLS only
 /// when it negotiated the hybrid key exchange. Without it, a request from
@@ -657,6 +665,13 @@ fn kit_refusal(error: &HubPairingError) -> Response {
     }
     log::error!("the hub couldn't show or confirm the Recovery Kit: {error:?}");
     crate::unavailable(ErrorCode::HubUnavailable, Vec::new(), None)
+}
+
+/// A view of the kit as Settings reads it: how, when, by which
+/// operating-system user for the command, and from which address.
+fn kit_view_dto(view: &KitView) -> api::KitViewDto {
+    let _ = view;
+    todo!("a view of the kit")
 }
 
 /// Recovery mode ended, once the step-up the [`api::EndRecoveryDto`] holds

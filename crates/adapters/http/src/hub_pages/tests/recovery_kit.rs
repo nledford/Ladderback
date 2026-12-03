@@ -21,10 +21,8 @@ fn open_kit(peer: IpAddr, headers: &[(&str, String)], confirmation: &str) -> Req
 async fn a_session_opens_the_recovery_kit_with_the_password_alone() {
     let daemon = Daemon::hub(true);
     let keys = daemon.pairing.as_ref().unwrap().keys().await.unwrap();
-    let session = daemon.signed_in().await;
+    let from_https = signed_in_over_https(&daemon).await;
     let elsewhere = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 11));
-    let mut from_https = session.to_vec();
-    from_https.push(https_origin());
     let wrong = daemon
         .send(open_kit(elsewhere, &from_https, "not-it"))
         .await;
@@ -122,6 +120,67 @@ async fn a_confirmed_kit_is_gone() {
 /// name.
 fn https_origin() -> (&'static str, String) {
     ("origin", "https://127.0.0.1:8080".to_owned())
+}
+
+/// A session signed in from a page served over HTTPS, as through a proxy
+/// that serves HTTPS, and that page's `Origin`, which a browser sends on
+/// each of its requests but a same-origin GET.
+async fn signed_in_over_https(daemon: &Daemon) -> Vec<(&'static str, String)> {
+    let mut headers = daemon.signed_in_with(&[https_origin()]).await.to_vec();
+    headers.push(https_origin());
+    headers
+}
+
+/// Behind a proxy that serves HTTPS, the page's GET of how the kit stands
+/// carries no `Origin`, as no same-origin GET does: the hub judges the
+/// connection by the session's sign-in, from a page served over HTTPS, so
+/// the state offers the kit and its confirmation, and the kit opens. A
+/// session signed in over plain HTTP is offered neither and opens nothing,
+/// whatever `Origin` its asks carry, so the state and the asks agree.
+#[tokio::test]
+async fn behind_an_https_proxy_the_kit_is_judged_by_the_sessions_sign_in() {
+    let daemon = Daemon::hub(true);
+    daemon.pairing.as_ref().unwrap().keys().await.unwrap();
+    let secure = signed_in_over_https(&daemon).await;
+    let read = |headers: &[(&str, String)]| {
+        let no_origin: Vec<_> = headers
+            .iter()
+            .filter(|(name, _)| *name != "origin")
+            .cloned()
+            .collect();
+        build(
+            Method::GET,
+            api::HUB_RECOVERY_KIT_PATH,
+            REMOTE,
+            &no_origin,
+            "",
+        )
+    };
+    let state: api::RecoveryKitStateDto =
+        serde_json::from_value(json(daemon.send(read(&secure)).await).await).unwrap();
+    assert_eq!(
+        (state.shown, state.confirms),
+        (api::KitShownDto::Here, true)
+    );
+    assert_eq!(
+        daemon
+            .send(open_kit(REMOTE, &secure, PASSWORD))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let mut plain = daemon.signed_in().await.to_vec();
+    plain.push(https_origin());
+    let state: api::RecoveryKitStateDto =
+        serde_json::from_value(json(daemon.send(read(&plain)).await).await).unwrap();
+    assert_eq!(
+        (state.shown, state.confirms),
+        (api::KitShownDto::Connection, false)
+    );
+    assert_eq!(
+        refusal(daemon.send(open_kit(REMOTE, &plain, PASSWORD)).await).await,
+        (StatusCode::FORBIDDEN, "kit-command-only".to_owned())
+    );
 }
 
 /// Without the built-in TLS, a request from beyond loopback that didn't
@@ -300,7 +359,7 @@ async fn seed_kept(daemon: &Daemon) -> bool {
 async fn the_kit_is_confirmed_with_its_own_step_up_and_the_group_asked_for() {
     let daemon = Daemon::hub(true);
     daemon.pairing.as_ref().unwrap().keys().await.unwrap();
-    let session = daemon.signed_in().await;
+    let session = signed_in_over_https(&daemon).await;
     let opened = daemon.send(open_kit(LOOPBACK, &session, PASSWORD)).await;
     assert_eq!(opened.status(), StatusCode::OK);
     let answer = daemon.send(ask_kit_group(LOOPBACK, &session)).await;
@@ -320,8 +379,7 @@ async fn the_kit_is_confirmed_with_its_own_step_up_and_the_group_asked_for() {
     );
     let right = seed_group(&daemon, asked.group).await;
     // Each from an address of its own, whose waits the failure starts.
-    let mut from_https = session.to_vec();
-    from_https.push(https_origin());
+    let from_https = session.clone();
     for (n, password) in [(51, ""), (52, "not-it")] {
         let peer = IpAddr::V4(Ipv4Addr::new(192, 0, 2, n));
         assert_eq!(
@@ -367,11 +425,10 @@ async fn the_kit_is_confirmed_with_its_own_step_up_and_the_group_asked_for() {
 async fn a_wrong_group_of_the_kit_deletes_nothing_and_shares_the_sign_in_waits() {
     let daemon = Daemon::hub(true);
     daemon.pairing.as_ref().unwrap().keys().await.unwrap();
-    let session = daemon.signed_in().await;
+    let session = signed_in_over_https(&daemon).await;
     let other = daemon.signed_in().await;
     let peer = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 31));
-    let mut headers = session.to_vec();
-    headers.push(https_origin());
+    let headers = session.clone();
     let number = asked_group(&daemon, peer, &headers).await;
     let right = seed_group(&daemon, number).await;
     assert_eq!(
@@ -495,4 +552,131 @@ async fn the_confirmation_is_the_commands_alone_where_the_kit_is() {
         "after the 7 days, over the hybrid key exchange"
     );
     assert!(!seed_kept(&daemon).await);
+}
+
+/// How the kit stands is read with no step-up and isn't cached: it says
+/// the kit waits, whether this page may show and confirm it, and names its
+/// last view, from where; it holds none of the seed. A page from beyond
+/// loopback over plain HTTP may do neither, and with sign-in off only the
+/// command does.
+#[tokio::test]
+async fn how_the_kit_stands_is_read_with_its_last_view_and_none_of_the_seed() {
+    let daemon = Daemon::hub(true);
+    daemon.pairing.as_ref().unwrap().keys().await.unwrap();
+    let session = daemon.signed_in().await;
+    let read = |peer, headers: &[(&str, String)]| {
+        build(Method::GET, api::HUB_RECOVERY_KIT_PATH, peer, headers, "")
+    };
+    let before = daemon.send(read(LOOPBACK, &session)).await;
+    assert_eq!(before.status(), StatusCode::OK);
+    assert_eq!(before.headers().get("cache-control").unwrap(), "no-store");
+    let state: api::RecoveryKitStateDto = serde_json::from_value(json(before).await).unwrap();
+    assert_eq!(
+        state,
+        api::RecoveryKitStateDto {
+            shown: api::KitShownDto::Here,
+            confirms: true,
+            last_view: None,
+            views_damaged: false,
+        }
+    );
+    let from_https = signed_in_over_https(&daemon).await;
+    let opened = daemon.send(open_kit(REMOTE, &from_https, PASSWORD)).await;
+    assert_eq!(opened.status(), StatusCode::OK);
+    let kit: api::RecoveryKitDto = serde_json::from_value(json(opened).await).unwrap();
+    let after = daemon.send(read(REMOTE, &from_https)).await;
+    let text = String::from_utf8(
+        after
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    for group in &kit.seed {
+        assert!(!text.contains(group.as_str()), "{text}");
+    }
+    let state: api::RecoveryKitStateDto = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        state.last_view,
+        Some(api::KitViewDto {
+            way: api::KitWayDto::Page,
+            at: app::ports::Clock::now(daemon.clock.as_ref()).to_string(),
+            user: None,
+            peer: Some(REMOTE.to_string()),
+        })
+    );
+    assert!(
+        state.shown == api::KitShownDto::Here && state.confirms,
+        "{state:?}"
+    );
+    let plain = daemon.send(read(REMOTE, &session)).await;
+    let state: api::RecoveryKitStateDto = serde_json::from_value(json(plain).await).unwrap();
+    assert_eq!(
+        (state.shown, state.confirms),
+        (api::KitShownDto::Connection, false)
+    );
+    let off = Daemon::hub(false);
+    off.pairing.as_ref().unwrap().keys().await.unwrap();
+    let state: api::RecoveryKitStateDto =
+        serde_json::from_value(json(off.send(read(LOOPBACK, &[])).await).await).unwrap();
+    assert_eq!(
+        state,
+        api::RecoveryKitStateDto {
+            shown: api::KitShownDto::SignInOff,
+            confirms: false,
+            last_view: None,
+            views_damaged: false,
+        }
+    );
+    daemon.clock.advance(domain::fleet::KIT_IN_BROWSER_FOR);
+    let lapsed: api::RecoveryKitStateDto =
+        serde_json::from_value(json(daemon.send(read(LOOPBACK, &session)).await).await).unwrap();
+    assert_eq!(
+        (lapsed.shown, lapsed.confirms),
+        (api::KitShownDto::Lapsed, true)
+    );
+    app::ports::Identity::forget_recovery_seed(&*daemon.identity)
+        .await
+        .unwrap();
+    let confirmed: api::RecoveryKitStateDto =
+        serde_json::from_value(json(daemon.send(read(LOOPBACK, &session)).await).await).unwrap();
+    assert_eq!(
+        (confirmed.shown, confirmed.confirms),
+        (api::KitShownDto::Confirmed, false)
+    );
+}
+
+/// The command's view names its operating-system user and no address.
+#[test]
+fn the_commands_view_names_its_user_and_no_address() {
+    let at = domain::Timestamp::from_second(1_800_000_000).unwrap();
+    let view = domain::fleet::KitView {
+        act: domain::fleet::KitAct::Viewed,
+        way: domain::fleet::KitWay::Command,
+        at,
+        viewer: domain::fleet::KitViewer::OsUser(domain::fleet::OsUserName::parse("nick").unwrap()),
+        peer: None,
+    };
+    assert_eq!(
+        super::super::kit_view_dto(&view),
+        api::KitViewDto {
+            way: api::KitWayDto::Command,
+            at: "2027-01-15T08:00:00Z".to_owned(),
+            user: Some("nick".to_owned()),
+            peer: None,
+        }
+    );
+    let download = domain::fleet::KitView {
+        way: domain::fleet::KitWay::Download,
+        viewer: domain::fleet::KitViewer::Admin,
+        peer: Some(REMOTE),
+        ..view
+    };
+    assert_eq!(
+        super::super::kit_view_dto(&download).way,
+        api::KitWayDto::Download
+    );
 }

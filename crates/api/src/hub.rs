@@ -555,7 +555,9 @@ impl std::fmt::Debug for EndRecoveryDto {
 /// [`OpenRecoveryKitDto`], answered with a [`RecoveryKitDto`], or refused
 /// `403` with `kit-command-only` or `step-up-failed`, or `410` with
 /// `recovery-kit-confirmed` (§16, decisions 120 and 121, "The Recovery
-/// Kit"). The address holds no seed, and the answer isn't cached.
+/// Kit"). `GET` answers how the kit stands for the page that asks, with a
+/// [`RecoveryKitStateDto`]. The address holds no seed, and no answer is
+/// cached.
 pub const HUB_RECOVERY_KIT_PATH: &str = "/api/v1/hub/recovery-kit";
 
 /// The step-up that opens the Recovery Kit: the admin password, entered
@@ -635,6 +637,60 @@ impl std::fmt::Debug for RecoveryKitDto {
             .field("recovery_number", &self.recovery_number)
             .finish_non_exhaustive()
     }
+}
+
+/// How the Recovery Kit stands, for the page that asks: where it may be
+/// shown, which says too whether the hub still holds the seed, so the kit
+/// waits to be confirmed; whether this page may confirm it now; and the
+/// kit's last view, none before the first, or that its views can't be read
+/// because their file is damaged. It holds none of the seed (I4).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct RecoveryKitStateDto {
+    pub shown: KitShownDto,
+    pub confirms: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_view: Option<KitViewDto>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub views_damaged: bool,
+}
+
+/// Where the Recovery Kit may be shown now: on this page once its step-up
+/// holds (`here`), or only by `ladderback recovery-kit` on the hub's
+/// computer, since sign-in is off, the connection may not carry the seed,
+/// or the 7 days are over (`lapsed`); or nowhere, since the kit was
+/// confirmed and the hub no longer holds the seed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum KitShownDto {
+    Here,
+    SignInOff,
+    Connection,
+    Lapsed,
+    Confirmed,
+}
+
+/// One view of the Recovery Kit: how, when (RFC 3339), by which
+/// operating-system user for the command (none for the signed-in admin)
+/// and from which address (none for the command).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct KitViewDto {
+    pub way: KitWayDto,
+    pub at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer: Option<String>,
+}
+
+/// How the Recovery Kit was viewed, as `hub.recovery_kit_viewed` names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum KitWayDto {
+    Page,
+    Download,
+    Command,
 }
 
 /// A machine's plans as it last reported them (§7.2): at most

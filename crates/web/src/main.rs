@@ -130,6 +130,9 @@ mod proposals_page;
 // What the restart section of Settings offers, says and waits for, decided
 // on the host; `settings.rs` is its glue.
 mod restart;
+// The Recovery Kit's pages, the banner while it waits and its section of
+// Settings, decided on the host; `recovery_kit_page.rs` is their glue.
+mod recovery_kit;
 // What restoring an entry of a snapshot sends, waits for and says, decided
 // on the host; `snapshot_page.rs` is its glue.
 mod restore;

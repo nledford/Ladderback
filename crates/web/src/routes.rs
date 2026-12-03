@@ -458,6 +458,22 @@ mod tests {
         );
     }
 
+    /// The Recovery Kit's two pages are titled on a hub, and are pages not
+    /// found anywhere else.
+    #[test]
+    fn a_hubs_recovery_kit_pages_are_titled_on_a_hub_only() {
+        assert_eq!(title_on_a_hub("/recovery-kit"), "Recovery Kit – Ladderback");
+        assert_eq!(
+            title_on_a_hub("/recovery-kit/confirm"),
+            "Confirm the Recovery Kit – Ladderback"
+        );
+        assert_eq!(title_of("/recovery-kit"), "Page not found – Ladderback");
+        assert_eq!(
+            title_of("/recovery-kit/confirm"),
+            "Page not found – Ladderback"
+        );
+    }
+
     #[test]
     fn a_daemon_that_isnt_a_hub_titles_its_start_page_with_the_product_name() {
         assert_eq!(title(&Localizer::new(&[]), "/", Some(false)), "Ladderback");

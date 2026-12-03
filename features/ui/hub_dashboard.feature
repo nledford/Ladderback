@@ -949,12 +949,15 @@ Feature: The hub's dashboard of its machines
     And no line of the paragraph starting "The hub didn't answer for its own machine's status" runs past 80 characters
 
   # The sentence stood at about 500 pixels on a 390 by 844 phone, and the
-  # hub's card, its Back up menu last, below the fold (#1883).
+  # hub's card, its Back up menu last, below the fold (#1883). The promise is
+  # for a hub past its one-time setup: while its Recovery Kit waits, the kit's
+  # banner may push the card below the fold (#1467).
   Scenario: On a 390 by 844 pixel phone the sentence and the hub's own card, to its Back up menu, stand on the first screen
     Given a viewport of 390 by 844 pixels
     And a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
     And the plan "demo-home" has been backed up 1 times
     And a machine named "demo-laptop" is approved on the hub
+    And the hub's Recovery Kit has been confirmed
     When I open the web UI
     Then the page says "None of 2 machines needs attention."
     And the sentence "None of 2 machines needs attention." stands on the first screen
