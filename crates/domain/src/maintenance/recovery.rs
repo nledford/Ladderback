@@ -28,8 +28,8 @@ pub struct ReportedFloor {
     pub held: bool,
 }
 
-/// A floor whose proof the hub checked: its own signature over a lease it
-/// granted `holder` on `repository`.
+/// A floor whose proof the hub checked: a signature by a key of its own
+/// chain over a lease it granted `holder` on `repository`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProvenFloor {
     pub repository: RepositoryId,
@@ -37,6 +37,11 @@ pub struct ProvenFloor {
     pub epoch: LeaseEpoch,
     pub expires_at: Timestamp,
     pub held: bool,
+    /// Signed by a hub key a recovery has since replaced. The hub's
+    /// recovery outranks it, a leaked key's included, so it proves the
+    /// lease its holder still holds but never puts the hub in recovery
+    /// mode (decisions 137 and 194).
+    pub outranked: bool,
 }
 
 /// The epoch of the lease on `repository` that one agent's `proven` floors
@@ -78,11 +83,11 @@ impl HubRecovery {
 
     /// Hears `floor`, proved for the repository `ownership` records: kept
     /// when it lies above the hub's counter, or while the hub is already in
-    /// recovery mode, unless a higher floor is kept for the repository.
-    /// Its holder's newer report at the same epoch replaces its own. Whether
-    /// anything changed.
+    /// recovery mode, unless a higher floor is kept for the repository or
+    /// a recovery outranks it. Its holder's newer report at the same epoch
+    /// replaces its own. Whether anything changed.
     pub fn hear(&mut self, ownership: &RepositoryOwnership, floor: &ProvenFloor) -> bool {
-        if !self.is_on() && !ownership.is_behind(floor) {
+        if floor.outranked || (!self.is_on() && !ownership.is_behind(floor)) {
             return false;
         }
         let stands = self.floors.get(&floor.repository).is_some_and(|kept| {

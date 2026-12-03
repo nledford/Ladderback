@@ -129,15 +129,18 @@ async fn a_recovery_stages_its_seeds_beside_their_files() {
     let key = PublicKey::from_hex(KEY).unwrap();
     let signature = domain::fleet::Signature::from_bytes([1; 64]).unwrap();
     let recoveries = domain::fleet::HubRecoveries::default()
-        .with(domain::fleet::Recovery {
-            number: 1,
-            made_at: domain::fleet::EpochSeconds::from_seconds(5),
-            old_recovery_key: key,
-            new_recovery_key: key,
-            new_hub_key: key,
-            handover_signature: signature,
-            rotation_signature: signature,
-        })
+        .with(
+            domain::fleet::Recovery {
+                number: 1,
+                made_at: domain::fleet::EpochSeconds::from_seconds(5),
+                old_recovery_key: key,
+                new_recovery_key: key,
+                new_hub_key: key,
+                handover_signature: signature,
+                rotation_signature: signature,
+            },
+            Some(key),
+        )
         .unwrap();
     identity.write_recoveries(&recoveries).await.unwrap();
     assert_eq!(

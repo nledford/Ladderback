@@ -44,8 +44,18 @@ Feature: The hub gives each repository at most one maintenance owner
   the machine that holds one keeps maintaining until it runs out, until a
   person confirms on the hub that the old hub is stopped or gone. The hub
   then counts from the highest epoch proved, and gives each lease still
-  held back to its holder. An epoch without the hub key's signature
-  doesn't count.
+  held back to its holder. An epoch without the signature of a key of the
+  hub's own chain doesn't count.
+
+  A hub recovered with its recovery seed signs with a new key, and still
+  takes a grant its key before the recovery signed as proof, for 7 days
+  and an hour after the recovery, so each holder keeps renewing its lease
+  (decision 194); after that, such a grant proves nothing, as a leaked
+  key's shouldn't. Its recovery outranks such a grant, a leaked key's
+  included: one reported above its count puts it in no recovery mode. A
+  grant any other key signed proves nothing, as before. A hub whose key
+  was lost at its first recovery doesn't know the key it replaced, so its
+  holders prove nothing and wait out their leases.
 
   A machine also tells the hub, with each repository it reports, whether
   the repository holds a snapshot another machine's agent made in the last
@@ -423,3 +433,81 @@ Feature: The hub gives each repository at most one maintenance owner
     When 1 hour passes on the hub
     And "nas" claims the repository "photos"
     Then "nas" holds the lease on "photos" at epoch 2, for 7 days from now
+
+  Scenario: A holder's lease renews after the hub is recovered
+    Given "laptop" claims the repository "photos" and hears the hub's grants
+    When the person recovers the hub with its recovery seed
+    And 3 days pass on the hub
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    And 5 days pass on the hub
+    Then the hub isn't in recovery mode
+    And "laptop" holds the lease on "photos" at epoch 1
+    And "laptop" may maintain "photos"
+
+  Scenario: After a recovery, a grant signed by a key outside the hub's chain proves nothing
+    Given "laptop" claims the repository "photos" and hears the hub's grants
+    When the person recovers the hub with its recovery seed
+    And 3 days pass on the hub
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    And 5 days pass on the hub
+    Then "laptop" holds the lease on "photos" at epoch 1
+    When "laptop" hears a grant of "photos" at epoch 1 signed by another hub's key
+    And "laptop" claims the repository "photos"
+    Then the hub isn't in recovery mode
+    And the claim of "laptop" was refused because it didn't prove it holds the lease
+
+  Scenario: A recovery outranks a grant that the leaked key made above the hub's count
+    Given "laptop" claims the repository "photos" and hears the hub's grants
+    When the person recovers the hub with its recovery seed
+    And 3 days pass on the hub
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    Then "laptop" holds the lease on "photos" at epoch 1
+    And "laptop" may maintain "photos"
+    When "laptop" hears a grant of "photos" at epoch 9 signed by the key the recovery replaced
+    And "laptop" claims the repository "photos"
+    Then the hub isn't in recovery mode
+    And the claim of "laptop" was refused because it didn't prove it holds the lease
+    When "laptop" claims the repository "photos" and hears the hub's grants
+    Then "laptop" may not maintain "photos", because it holds no lease on it
+    When "nas" claims the repository "photos"
+    Then the claim of "nas" was refused because "laptop" holds the lease
+    When 7 days pass on the hub
+    And 1 hour passes on the hub
+    And "nas" claims the repository "photos"
+    Then "nas" holds the lease on "photos" at epoch 2, for 7 days from now
+
+  Scenario: Once a recovery is a lease's life and an hour old, a grant the key it replaced signed proves nothing
+    Given "laptop" claims the repository "photos" and hears the hub's grants
+    When the person recovers the hub with its recovery seed
+    And 3 days pass on the hub
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    And 5 days pass on the hub
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    Then "laptop" holds the lease on "photos" at epoch 1
+    When the hub's database is backed up
+    And "laptop" stops using "photos" and the hub acknowledges its release
+    And "nas" claims the repository "photos" and hears the hub's grants
+    Then "nas" holds the lease on "photos" at epoch 2
+    When "laptop" hears a grant of "photos" at epoch 1 signed by the key the recovery replaced
+    And the hub is restored from that backup and starts
+    And "laptop" claims the repository "photos"
+    Then the claim of "laptop" was refused because it didn't prove it holds the lease
+    When "laptop" claims the repository "photos" and hears the hub's grants
+    Then "laptop" may not maintain "photos", because it holds no lease on it
+    And "nas" may maintain "photos"
+
+  Scenario: After a recovery of a lost hub key, the holder waits out its lease, then is granted the next epoch
+    Given "laptop" claims the repository "photos" and hears the hub's grants
+    When the person recovers the hub with its recovery seed, its hub key lost
+    And "laptop" claims the repository "photos"
+    Then the claim of "laptop" was refused because it didn't prove it holds the lease
+    And the hub isn't in recovery mode
+    When "laptop" claims the repository "photos" and hears the hub's grants
+    Then "laptop" may not maintain "photos", because it holds no lease on it
+    When "nas" claims the repository "photos"
+    Then the claim of "nas" was refused because "laptop" holds the lease
+    When 7 days pass on the hub
+    And 1 hour passes on the hub
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    Then "laptop" holds the lease on "photos" at epoch 2
+    And "laptop" may maintain "photos"

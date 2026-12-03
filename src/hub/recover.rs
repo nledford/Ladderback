@@ -120,8 +120,8 @@ fn run(localizer: &Localizer, out: Option<PathBuf>) -> io::Result<ExitCode> {
             Err(error) => return refused(localizer, &error.to_string()),
         },
     };
-    let kit = match runtime.block_on(recovery.recover(seed, user)) {
-        Ok(kit) => kit,
+    let (kit, replaced_hub_key_known) = match runtime.block_on(recovery.recover(seed, user)) {
+        Ok(recovered) => (recovered.kit, recovered.replaced_hub_key_known),
         Err(refusal) => {
             if let KitOutput::File(path) = &output {
                 discard(path);
@@ -155,6 +155,9 @@ fn run(localizer: &Localizer, out: Option<PathBuf>) -> io::Result<ExitCode> {
             ("number", MsgArg::Count(u64::from(kit.recovery_number))),
         ],
     )?;
+    if !replaced_hub_key_known {
+        say(localizer, msg::CLI_HUB_RECOVER_OLD_KEY_NOT_KEPT, &[])?;
+    }
     Ok(ExitCode::SUCCESS)
 }
 

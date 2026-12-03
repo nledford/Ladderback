@@ -28,11 +28,13 @@ fn recovery(number: u32, from: usize) -> Recovery {
     }
 }
 
-/// `count` recoveries numbered from 1, each from the one before.
+/// `count` recoveries numbered from 1, each from the one before, each with
+/// the hub key it replaced: the one the recovery before handed over to.
 fn chain(count: u32) -> HubRecoveries {
     (1..=count).fold(HubRecoveries::default(), |kept, number| {
         let from = usize::try_from(number - 1).unwrap();
-        kept.with(recovery(number, from)).unwrap()
+        kept.with(recovery(number, from), Some(key(from + 1)))
+            .unwrap()
     })
 }
 
@@ -41,6 +43,29 @@ fn chain(count: u32) -> HubRecoveries {
 #[test]
 fn the_file_text_is_one_fixed_line_a_recovery() {
     let kept = chain(1);
+    let line = format!(
+        "1 1700000001 {} {} {} {} {} {}\n",
+        KEYS.first().unwrap(),
+        KEYS.get(1).unwrap(),
+        KEYS.get(2).unwrap(),
+        "01".repeat(64),
+        "02".repeat(64),
+        KEYS.get(1).unwrap(),
+    );
+    assert_eq!(kept.to_text(), line);
+    assert_eq!(HubRecoveries::parse(&line), Some(kept));
+    assert_eq!(
+        HubRecoveries::parse(line.trim_end()).map(|kept| kept.as_slice().len()),
+        Some(1),
+        "the last line break may be missing"
+    );
+}
+
+/// A recovery whose `hub-key` the hub couldn't read keeps no replaced key:
+/// its line ends at the second signature.
+#[test]
+fn a_recovery_with_no_replaced_key_ends_at_its_signatures() {
+    let kept = HubRecoveries::default().with(recovery(1, 0), None).unwrap();
     let line = format!(
         "1 1700000001 {} {} {} {} {}\n",
         KEYS.first().unwrap(),
@@ -51,11 +76,70 @@ fn the_file_text_is_one_fixed_line_a_recovery() {
     );
     assert_eq!(kept.to_text(), line);
     assert_eq!(HubRecoveries::parse(&line), Some(kept));
+    assert_ne!(HubRecoveries::parse(&line), Some(chain(1)));
+}
+
+/// The hub keys the kept recoveries replaced, oldest first, each with when
+/// its recovery was made: the first one's where it was kept, then each
+/// key a recovery handed over to and a later one replaced, its own field
+/// or not. The current key isn't one, and a hub never recovered has none.
+#[test]
+fn the_replaced_hub_keys_are_each_recoverys_with_its_time() {
+    let at = |number: u64| EpochSeconds::from_seconds(1_700_000_000 + number);
+    let replaced = |kept: &HubRecoveries| -> Vec<_> {
+        kept.replaced_hub_keys()
+            .map(|(key, made_at)| (*key, made_at))
+            .collect()
+    };
+    assert_eq!(replaced(&HubRecoveries::default()), []);
+    assert_eq!(replaced(&chain(2)), [(key(1), at(1)), (key(2), at(2))]);
+    let first_unread = HubRecoveries::default()
+        .with(recovery(1, 0), None)
+        .and_then(|kept| kept.with(recovery(2, 1), Some(key(2))))
+        .unwrap();
+    assert_eq!(replaced(&first_unread), [(key(2), at(2))]);
+    let second_unread = HubRecoveries::default()
+        .with(recovery(1, 0), Some(key(1)))
+        .and_then(|kept| kept.with(recovery(2, 1), None))
+        .unwrap();
+    assert_eq!(replaced(&second_unread), [(key(1), at(1)), (key(2), at(2))]);
+}
+
+/// Past eight recoveries, the oldest goes with the key it replaced.
+#[test]
+fn the_oldest_recovery_goes_with_its_replaced_key() {
+    let more = chain(MAX_RECOVERIES as u32)
+        .with(recovery(9, 8), Some(key(9)))
+        .unwrap();
+    let first: Vec<_> = more
+        .replaced_hub_keys()
+        .take(2)
+        .map(|(key, _)| *key)
+        .collect();
+    assert_eq!(first, [key(2), key(3)], "recovery 2's replaced key leads");
+    assert_eq!(more.replaced_hub_keys().count(), MAX_RECOVERIES);
+}
+
+/// A recovery after the first one kept replaced the key the one before
+/// handed over to: a line whose replaced key is any other is refused, and
+/// so is the file that holds it.
+#[test]
+fn a_replaced_key_follows_the_last_recoverys_new_one() {
+    let kept = chain(1);
     assert_eq!(
-        HubRecoveries::parse(line.trim_end()).map(|kept| kept.as_slice().len()),
-        Some(1),
-        "the last line break may be missing"
+        kept.with(recovery(2, 1), Some(key(1))),
+        Err(RecoveryRefused::Chain)
     );
+    let followed = kept.with(recovery(2, 1), Some(key(2))).unwrap();
+    assert_eq!(
+        HubRecoveries::parse(&followed.to_text()),
+        Some(followed.clone())
+    );
+    let text = followed.to_text();
+    let (first, second) = text.trim_end().split_once('\n').unwrap();
+    let (head, _) = second.rsplit_once(' ').unwrap();
+    let damaged = format!("{first}\n{head} {}\n", KEYS.get(1).unwrap());
+    assert_eq!(HubRecoveries::parse(&damaged), None);
 }
 
 #[test]
@@ -72,7 +156,7 @@ fn the_next_number_is_one_above_the_last() {
     assert_eq!(chain(1).next_number(), Some(2));
     assert_eq!(chain(3).next_number(), Some(4));
     let at_most = HubRecoveries::default()
-        .with(recovery(u32::MAX, 0))
+        .with(recovery(u32::MAX, 0), None)
         .unwrap();
     assert_eq!(at_most.next_number(), None);
 }
@@ -83,21 +167,21 @@ fn the_next_number_is_one_above_the_last() {
 fn a_recovery_follows_the_last() {
     let kept = chain(2);
     assert_eq!(
-        kept.with(recovery(4, 2)),
+        kept.with(recovery(4, 2), None),
         Err(RecoveryRefused::Number),
         "a number skipped"
     );
     assert_eq!(
-        kept.with(recovery(2, 1)),
+        kept.with(recovery(2, 1), None),
         Err(RecoveryRefused::Number),
         "a number again"
     );
     assert_eq!(
-        kept.with(recovery(3, 0)),
+        kept.with(recovery(3, 0), None),
         Err(RecoveryRefused::Chain),
         "signed by a recovery key handed over before"
     );
-    let next = kept.with(recovery(3, 2)).unwrap();
+    let next = kept.with(recovery(3, 2), None).unwrap();
     assert_eq!(next.last(), Some(&recovery(3, 2)));
     assert_eq!(next.as_slice().len(), 3);
 }
@@ -106,7 +190,7 @@ fn a_recovery_follows_the_last() {
 /// folder takes the Recovery Kit's (decision 185).
 #[test]
 fn the_first_recovery_may_start_at_any_number() {
-    let kept = HubRecoveries::default().with(recovery(3, 0)).unwrap();
+    let kept = HubRecoveries::default().with(recovery(3, 0), None).unwrap();
     assert_eq!(kept.next_number(), Some(4));
 }
 
@@ -114,7 +198,7 @@ fn the_first_recovery_may_start_at_any_number() {
 fn at_most_eight_are_kept_and_the_oldest_goes_first() {
     let full = chain(MAX_RECOVERIES as u32);
     assert_eq!(full.as_slice().len(), MAX_RECOVERIES);
-    let more = full.with(recovery(9, 8)).unwrap();
+    let more = full.with(recovery(9, 8), None).unwrap();
     let numbers: Vec<u32> = more.as_slice().iter().map(|kept| kept.number).collect();
     assert_eq!(numbers, (2..=9).collect::<Vec<_>>());
 }
@@ -124,7 +208,7 @@ fn at_most_eight_are_kept_and_the_oldest_goes_first() {
 #[test]
 fn nine_chained_recoveries_are_refused_not_cut_to_eight() {
     let nine: String = (1..=9_u32)
-        .map(|number| recovery(number, usize::try_from(number - 1).unwrap()).line())
+        .map(|number| recovery(number, usize::try_from(number - 1).unwrap()).line(None))
         .collect();
     assert_eq!(nine.lines().count(), 9);
     assert_eq!(HubRecoveries::parse(&nine), None);
@@ -141,7 +225,7 @@ fn the_most_recoveries_fit_their_file_bound() {
             made_at: EpochSeconds::from_seconds(u64::MAX),
             ..recovery(number, index)
         };
-        kept.with(recovery).unwrap()
+        kept.with(recovery, Some(key(index + 1))).unwrap()
     });
     let text = kept.to_text();
     assert!(text.len() <= MAX_RECOVERIES_BYTES, "{}", text.len());
@@ -169,7 +253,14 @@ fn text_that_isnt_a_chain_of_recoveries_is_refused() {
         first.replacen(&"01".repeat(64), &"01".repeat(63), 1),
         format!("{first}\r"),
         format!("{first}\n\n"),
-        first.rsplit_once(' ').unwrap().0.to_owned(),
+        first.rsplitn(3, ' ').nth(2).unwrap().to_owned(),
+        format!("{first} "),
+        format!(
+            "{} {}",
+            first.rsplit_once(' ').unwrap().0,
+            KEYS.get(1).unwrap().get(..63).unwrap()
+        ),
+        format!("{} 1", first.rsplit_once(' ').unwrap().0),
     ] {
         assert_eq!(HubRecoveries::parse(&damaged), None, "{damaged:?}");
     }

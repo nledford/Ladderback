@@ -14,6 +14,7 @@ async fn into_recovery(daemon: &Daemon) {
         epoch: LeaseEpoch::new(5).unwrap(),
         expires_at: now(),
         held: true,
+        outranked: false,
     };
     daemon
         .owners

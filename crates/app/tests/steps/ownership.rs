@@ -21,14 +21,15 @@ use std::sync::Arc;
 
 use app::fakes::{
     FakeClock, FakeSecrets, FakeSigning, InMemoryAgentRegistry, InMemoryConfigStore,
-    InMemoryDriveFlush, InMemoryIdentity, InMemoryLeaseCache, InMemoryOperationStore,
-    InMemoryOwnershipRegistry, ListingEngine, RecordingNotifier, SeededRandom,
+    InMemoryDriveFlush, InMemoryIdentity, InMemoryKitViews, InMemoryLeaseCache,
+    InMemoryOperationStore, InMemoryOwnershipRegistry, ListingEngine, RecordingNotifier,
+    SeededRandom,
 };
 use app::leases::{MaintenanceLeases, WatchPauses};
 use app::notifications::Notify;
 use app::others_snapshots::{ListingsDue, NoteListings, OthersSnapshots};
 use app::ownership::{Granting, Reported, RepositoryOwners};
-use app::pairing::{AgentPairing, HubKeys, HubPairing, proven_floors, signed_grants};
+use app::pairing::{AgentPairing, HubKeys, HubPairing, HubRecovery, proven_floors, signed_grants};
 use app::ports::{
     ClaimDecision, Clock, ConfigStore, Engine, EngineEvent, Identity, Job, OwnershipRegistry,
     RepositoryAccess, SnapshotSummary,
@@ -38,8 +39,8 @@ use app::snapshots::ListSnapshots;
 use cucumber::{given, then, when};
 use domain::execution::plan_tags::{MACHINE_TAG_PREFIX, PLAN_TAG_PREFIX};
 use domain::fleet::{
-    AgentRecord, AgentStatus, Fingerprint, GENERATION, Hostname, HubAddress, HubPin, PublicKey,
-    SeedFile, TokenTls,
+    AgentRecord, AgentStatus, Fingerprint, GENERATION, Hostname, HubAddress, HubPin, OsUserName,
+    PublicKey, SeedFile, TokenTls,
 };
 use domain::maintenance::{
     ClaimOutcome, ClaimRefused, EpochLower, Lease, LeaseEpoch, NoLease, ProvenFloor,
@@ -94,6 +95,10 @@ pub(super) struct OwnershipWorld {
     hubs_made: u64,
     /// The keys the hub signs its grants with, once it has signed one.
     keys: Option<HubKeys>,
+    /// The key files those keys are read from.
+    key_files: Option<Arc<InMemoryIdentity>>,
+    /// The keys the hub signed with before its last recovery.
+    replaced_keys: Option<HubKeys>,
     /// Each machine's configuration and notification rules, for a machine
     /// that watches its maintenance.
     watchers: BTreeMap<String, Watcher>,
@@ -106,10 +111,23 @@ struct Watcher {
     notifier: Arc<RecordingNotifier>,
 }
 
-/// A hub a machine pairs with: its pairing use case and its keys.
+/// A hub a machine pairs with: its pairing use case, its keys and the key
+/// files they are read from.
 struct PairingHub {
     pairing: HubPairing,
     keys: HubKeys,
+    identity: Arc<InMemoryIdentity>,
+}
+
+/// Whose keys sign a grant a step makes.
+#[derive(Clone, Copy)]
+enum SignedBy {
+    /// The hub's own, now.
+    TheHub,
+    /// Another hub's, which no machine paired with.
+    AnotherHub,
+    /// The hub key the hub's last recovery replaced, as a leak keeps it.
+    TheReplacedKey,
 }
 
 /// The binding both sides of an in-process pairing agree on.
@@ -159,6 +177,8 @@ impl Default for OwnershipWorld {
             paired_with: None,
             hubs_made: 0,
             keys: None,
+            key_files: None,
+            replaced_keys: None,
             watchers: BTreeMap::new(),
         }
     }
@@ -305,6 +325,7 @@ impl OwnershipWorld {
                     epoch: lease.epoch,
                     expires_at: lease.expires_at,
                     held: now < lease.expires_at,
+                    outranked: false,
                 })
             })
             .collect()
@@ -482,7 +503,9 @@ impl OwnershipWorld {
     /// The keys the hub signs its grants with.
     async fn keys(&mut self) -> &HubKeys {
         if self.keys.is_none() {
-            self.keys = Some(self.make_hub().await.keys);
+            let hub = self.make_hub().await;
+            self.key_files = Some(hub.identity);
+            self.keys = Some(hub.keys);
         }
         self.keys.as_ref().unwrap()
     }
@@ -491,7 +514,7 @@ impl OwnershipWorld {
     fn proven(&self, agent: AgentId, reports: &RepositoryReports) -> Vec<ProvenFloor> {
         self.keys
             .as_ref()
-            .map(|keys| proven_floors(&FakeSigning, keys, agent, reports))
+            .map(|keys| proven_floors(&FakeSigning, keys, agent, reports, self.clock.now()))
             .unwrap_or_default()
     }
 
@@ -520,13 +543,13 @@ impl OwnershipWorld {
 
     /// The hub's grant to `machine` of `repository` at `number`, signed now
     /// for 7 days, as a hub rewound to any epoch would sign it: with the
-    /// hub's keys, or with another hub's.
+    /// keys `by` names.
     async fn grant_at(
         &mut self,
         machine: &str,
         repository: &str,
         number: u64,
-        another_hub: bool,
+        by: SignedBy,
     ) -> RepoGrants {
         let agent = self.machine(machine);
         let repository = self.repository(repository);
@@ -539,11 +562,16 @@ impl OwnershipWorld {
                 .unwrap(),
         };
         let other;
-        let keys = if another_hub {
-            other = self.make_hub().await.keys;
-            &other
-        } else {
-            self.keys().await
+        let keys = match by {
+            SignedBy::TheHub => self.keys().await,
+            SignedBy::AnotherHub => {
+                other = self.make_hub().await.keys;
+                &other
+            }
+            SignedBy::TheReplacedKey => self
+                .replaced_keys
+                .as_ref()
+                .expect("a key the hub's recovery replaced"),
         };
         signed_grants(
             &FakeSigning,
@@ -559,16 +587,58 @@ impl OwnershipWorld {
     /// A hub with keys of its own that no machine has paired with yet.
     async fn make_hub(&mut self) -> PairingHub {
         self.hubs_made += 1;
+        let identity = Arc::new(InMemoryIdentity::default());
         let pairing = HubPairing::new(
             Arc::new(InMemoryAgentRegistry::new()),
-            Arc::new(InMemoryIdentity::default()),
+            identity.clone(),
             Arc::new(FakeSigning),
             Arc::new(SeededRandom::new(self.hubs_made * 1_000)),
             self.clock.clone(),
             "0.5.0-hub".to_owned(),
         );
         let keys = pairing.keys().await.expect("the hub's keys");
-        PairingHub { pairing, keys }
+        PairingHub {
+            pairing,
+            keys,
+            identity,
+        }
+    }
+
+    /// The person recovers the hub with its recovery seed, its `hub-key`
+    /// lost first when `lost`: from now on the hub signs with the keys the
+    /// recovery made, and the keys it replaced are kept apart, as a leak
+    /// would keep them.
+    async fn recover_hub(&mut self, lost: bool) {
+        self.keys().await;
+        let identity = self.key_files.clone().expect("the hub's key files");
+        if lost {
+            identity.lose_seed(SeedFile::HubKey);
+        }
+        let seed = identity
+            .seed(SeedFile::RecoverySeed)
+            .await
+            .unwrap()
+            .expect("the hub's recovery seed");
+        HubRecovery::new(
+            identity.clone(),
+            Arc::new(FakeSigning),
+            self.clock.clone(),
+            Arc::new(InMemoryKitViews::default()),
+            Arc::new(SeededRandom::new(77)),
+        )
+        .recover(seed, OsUserName::parse("nick").unwrap())
+        .await
+        .expect("the hub is recovered");
+        let pairing = HubPairing::new(
+            Arc::new(InMemoryAgentRegistry::new()),
+            identity,
+            Arc::new(FakeSigning),
+            Arc::new(SeededRandom::new(78)),
+            self.clock.clone(),
+            "0.5.0-hub".to_owned(),
+        );
+        let keys = pairing.keys().await.expect("the recovered hub's keys");
+        self.replaced_keys = self.keys.replace(keys);
     }
 
     /// `machine` pairs with `hub` from a token the hub made, as the person
@@ -968,6 +1038,7 @@ async fn reported_without_claim(world: &mut Agent, machine: String, repository: 
 }
 
 #[given("the hub's database is backed up")]
+#[when("the hub's database is backed up")]
 fn database_backed_up(world: &mut Agent) {
     world.ownership.backup = Some(world.ownership.owners.backup());
 }
@@ -1240,7 +1311,7 @@ async fn hears_every_hour(world: &mut Agent, machine: String, repository: String
 async fn heard_a_grant(world: &mut Agent, machine: String, repository: String, number: u64) {
     let grants = world
         .ownership
-        .grant_at(&machine, &repository, number, false)
+        .grant_at(&machine, &repository, number, SignedBy::TheHub)
         .await;
     world.ownership.take(&machine, &grants).await;
     assert_eq!(world.ownership.holder(&machine).await.refused, vec![]);
@@ -1257,17 +1328,73 @@ async fn heard_another_hubs_grant(
     world.ownership.keys().await;
     let grants = world
         .ownership
-        .grant_at(&machine, &repository, number, true)
+        .grant_at(&machine, &repository, number, SignedBy::AnotherHub)
         .await;
     world.ownership.take(&machine, &grants).await;
     assert_eq!(world.ownership.holder(&machine).await.refused, vec![]);
+}
+
+#[when("the person recovers the hub with its recovery seed")]
+async fn recovers_the_hub(world: &mut Agent) {
+    world.ownership.recover_hub(false).await;
+}
+
+#[when("the person recovers the hub with its recovery seed, its hub key lost")]
+async fn recovers_the_hub_key_lost(world: &mut Agent) {
+    world.ownership.recover_hub(true).await;
+}
+
+/// `machine` takes a grant of `repository` at `number` signed `by`, and
+/// refuses none of it.
+async fn hears_a_grant(
+    world: &mut Agent,
+    machine: &str,
+    repository: &str,
+    number: u64,
+    by: SignedBy,
+) {
+    let grants = world
+        .ownership
+        .grant_at(machine, repository, number, by)
+        .await;
+    world.ownership.take(machine, &grants).await;
+    assert_eq!(world.ownership.holder(machine).await.refused, vec![]);
+}
+
+#[when(
+    expr = "{string} hears a grant of {string} at epoch {int} signed by the key the recovery replaced"
+)]
+async fn hears_the_replaced_keys_grant(
+    world: &mut Agent,
+    machine: String,
+    repository: String,
+    number: u64,
+) {
+    hears_a_grant(
+        world,
+        &machine,
+        &repository,
+        number,
+        SignedBy::TheReplacedKey,
+    )
+    .await;
+}
+
+#[when(expr = "{string} hears a grant of {string} at epoch {int} signed by another hub's key")]
+async fn hears_another_hubs_grant(
+    world: &mut Agent,
+    machine: String,
+    repository: String,
+    number: u64,
+) {
+    hears_a_grant(world, &machine, &repository, number, SignedBy::AnotherHub).await;
 }
 
 #[when(expr = "the hub grants {string} the repository {string} at epoch {int}")]
 async fn hub_grants_at(world: &mut Agent, machine: String, repository: String, number: u64) {
     let grants = world
         .ownership
-        .grant_at(&machine, &repository, number, false)
+        .grant_at(&machine, &repository, number, SignedBy::TheHub)
         .await;
     world.ownership.take(&machine, &grants).await;
 }

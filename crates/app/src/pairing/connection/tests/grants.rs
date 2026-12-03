@@ -219,7 +219,13 @@ async fn i1_a_grant_is_kept_with_a_proof_its_hub_takes_back() {
     leasing.sync.sync_once().await.unwrap();
     let reports = reported_photos(&leasing).await;
     let keys = leasing.hub.pairing.keys().await.unwrap();
-    let proven = crate::pairing::proven_floors(&FakeSigning, &keys, agent_id(1), &reports);
+    let proven = crate::pairing::proven_floors(
+        &FakeSigning,
+        &keys,
+        agent_id(1),
+        &reports,
+        leasing.hub.clock.now(),
+    );
     assert_eq!(
         proven
             .iter()
@@ -327,7 +333,13 @@ async fn i1_a_floor_another_hubs_key_signed_is_logged_and_doesnt_count() {
     let reports = reported_photos(&leasing).await;
     let keys = leasing.hub.pairing.keys().await.unwrap();
     assert_eq!(
-        crate::pairing::proven_floors(&FakeSigning, &keys, agent_id(1), &reports),
+        crate::pairing::proven_floors(
+            &FakeSigning,
+            &keys,
+            agent_id(1),
+            &reports,
+            leasing.hub.clock.now()
+        ),
         vec![]
     );
     leasing.sync.sync_once().await.unwrap();
@@ -346,4 +358,220 @@ async fn i1_a_floor_another_hubs_key_signed_is_logged_and_doesnt_count() {
         warned.iter().any(|line| line.starts_with(&unproven)),
         "{warned:?}"
     );
+}
+
+/// The hub's binding lease on `photos`, as its epoch and end.
+async fn binding_of(leasing: &Leasing) -> Option<(u64, Timestamp)> {
+    use crate::ports::OwnershipRegistry as _;
+
+    let held = leasing.owners.ownership(&photos()).await.unwrap();
+    held.binding(leasing.hub.clock.now())
+        .map(|lease| (lease.epoch.get(), lease.expires_at))
+}
+
+/// Moves the machine's clock and the hub's on by `by`.
+fn advance(leasing: &Leasing, by: SignedDuration) {
+    leasing.machine_clock.advance(by);
+    leasing.hub.clock.advance(by);
+}
+
+/// A holder's floor, which the hub's key signed before it was recovered,
+/// proves its lease to the recovered hub: the lease renews at its epoch,
+/// and the floor, which the recovery outranks, puts the hub in no recovery
+/// mode (decision 194, I1).
+#[tokio::test]
+async fn i1_a_holders_lease_renews_after_the_hub_is_recovered() {
+    let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    leasing.sync.sync_once().await.unwrap();
+    let end = kept_end(&leasing.cache).await.unwrap();
+    let (_, granted_until) = binding_of(&leasing).await.unwrap();
+    super::recovery::recover(&leasing.hub).await;
+    let keys = leasing.hub.pairing.keys().await.unwrap();
+    let reports = reported_photos(&leasing).await;
+    let proven = crate::pairing::proven_floors(
+        &FakeSigning,
+        &keys,
+        agent_id(1),
+        &reports,
+        leasing.hub.clock.now(),
+    );
+    assert_eq!(
+        proven
+            .iter()
+            .map(|floor| (floor.epoch.get(), floor.held, floor.outranked))
+            .collect::<Vec<_>>(),
+        [(1, true, true)]
+    );
+    advance(&leasing, SignedDuration::from_secs(60));
+    leasing.sync.sync_once().await.unwrap();
+    assert!(!leasing.hub.pairing.recovering().await.unwrap());
+    let (epoch, until) = binding_of(&leasing).await.unwrap();
+    assert_eq!(epoch, 1);
+    assert!(until > granted_until, "the hub renewed it");
+    assert!(
+        kept_end(&leasing.cache).await.unwrap() > end,
+        "the holder renewed it"
+    );
+}
+
+/// A floor a leaked key set above the hub's counter, shown to the hub
+/// once it is recovered, is outranked by the recovery: the hub stays out
+/// of recovery mode and counts nothing above its own epochs (decision
+/// 137, I1).
+#[tokio::test]
+async fn i1_a_recovery_outranks_a_floor_a_leaked_key_set() {
+    let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    leasing.sync.sync_once().await.unwrap();
+    let leaked = leasing.hub.pairing.keys().await.unwrap();
+    super::recovery::recover(&leasing.hub).await;
+    take_grant_at(&leasing, &leaked, 1000).await;
+    let keys = leasing.hub.pairing.keys().await.unwrap();
+    let reports = reported_photos(&leasing).await;
+    let proven = crate::pairing::proven_floors(
+        &FakeSigning,
+        &keys,
+        agent_id(1),
+        &reports,
+        leasing.hub.clock.now(),
+    );
+    assert_eq!(
+        proven
+            .iter()
+            .map(|floor| (floor.epoch.get(), floor.outranked))
+            .collect::<Vec<_>>(),
+        [(1000, true)]
+    );
+    advance(&leasing, SignedDuration::from_secs(60));
+    leasing.sync.sync_once().await.unwrap();
+    assert!(!leasing.hub.pairing.recovering().await.unwrap());
+    assert_eq!(binding_of(&leasing).await.map(|(epoch, _)| epoch), Some(1));
+}
+
+/// After a recovery, a floor signed by a key outside the hub's chain
+/// proves nothing, as before, where the key the recovery replaced proves
+/// one: the hub stays out of recovery mode though the floor is above its
+/// counter, and renews nothing (decision 194, I1).
+#[tokio::test]
+async fn i1_a_floor_a_key_outside_the_recovered_hubs_chain_signed_proves_nothing() {
+    let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    leasing.sync.sync_once().await.unwrap();
+    let (_, granted_until) = binding_of(&leasing).await.unwrap();
+    super::recovery::recover(&leasing.hub).await;
+    let keys = leasing.hub.pairing.keys().await.unwrap();
+    let proven = |reports| {
+        crate::pairing::proven_floors(
+            &FakeSigning,
+            &keys,
+            agent_id(1),
+            reports,
+            leasing.hub.clock.now(),
+        )
+    };
+    let chained = reported_photos(&leasing).await;
+    assert_eq!(proven(&chained).len(), 1);
+    let other = hub(2).pairing.keys().await.unwrap();
+    take_grant_at(&leasing, &other, 2).await;
+    let outside = reported_photos(&leasing).await;
+    assert_eq!(proven(&outside), vec![]);
+    advance(&leasing, SignedDuration::from_secs(60));
+    leasing.sync.sync_once().await.unwrap();
+    assert!(!leasing.hub.pairing.recovering().await.unwrap());
+    assert_eq!(binding_of(&leasing).await, Some((1, granted_until)));
+}
+
+/// A floor the key a recovery replaced signed proves a lease until a
+/// lease's life and its grace past the recovery, on the hub's clock, and
+/// nothing from then on: by then each honest lease that key signed was
+/// renewed under the new key or ran out, so a leaked key can't hold one
+/// longer (decision 194, I1).
+#[tokio::test]
+async fn i1_a_replaced_keys_floor_proves_nothing_once_its_recovery_is_a_lease_and_grace_old() {
+    use domain::maintenance::{LEASE_GRACE, LEASE_LIFE};
+
+    let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    leasing.sync.sync_once().await.unwrap();
+    super::recovery::recover(&leasing.hub).await;
+    let end = leasing
+        .hub
+        .clock
+        .now()
+        .checked_add(LEASE_LIFE)
+        .and_then(|at| at.checked_add(LEASE_GRACE))
+        .unwrap();
+    let keys = leasing.hub.pairing.keys().await.unwrap();
+    let reports = reported_photos(&leasing).await;
+    let proven = |now| {
+        crate::pairing::proven_floors(&FakeSigning, &keys, agent_id(1), &reports, now)
+            .iter()
+            .map(|floor| (floor.epoch.get(), floor.outranked))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(proven(end - SignedDuration::from_secs(1)), [(1, true)]);
+    assert_eq!(proven(end), []);
+}
+
+/// A recovery whose `hub-key` was lost keeps no replaced key, so the
+/// holder's floor proves nothing: its claim is refused, it lets go of its
+/// lease, and once the hub's lease runs out its next claim is granted at
+/// the next epoch. No second owner meanwhile (decision 194, I1).
+#[tokio::test]
+async fn i1_after_a_recovery_of_a_lost_key_the_holder_waits_out_its_lease() {
+    use domain::maintenance::NoLease;
+
+    let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    leasing.sync.sync_once().await.unwrap();
+    let (_, granted_until) = binding_of(&leasing).await.unwrap();
+    leasing.hub.identity.lose_seed(SeedFile::HubKey);
+    super::recovery::recover(&leasing.hub).await;
+    advance(&leasing, SignedDuration::from_secs(60));
+    leasing.sync.sync_once().await.unwrap();
+    assert!(!leasing.hub.pairing.recovering().await.unwrap());
+    assert_eq!(binding_of(&leasing).await, Some((1, granted_until)));
+    assert_eq!(
+        leasing.leases.permits(Some(&photos())).await,
+        Err(NoLease::NoneHeld)
+    );
+    advance(&leasing, SignedDuration::from_hours(7 * 24 + 2));
+    // The machine listed `photos` again meanwhile, and found no other
+    // agent's snapshots.
+    leasing
+        .others
+        .listed(photos(), agent_id(1), leasing.machine_clock.now(), &[]);
+    leasing.sync.sync_once().await.unwrap();
+    assert_eq!(binding_of(&leasing).await.map(|(epoch, _)| epoch), Some(2));
+    assert!(leasing.leases.permits(Some(&photos())).await.is_ok());
+}
+
+/// A recovered hub still hears a floor its current key signed above its
+/// counter, as a hub rewound again after its recovery would: the recovery
+/// outranks only the keys it replaced, so the floor puts the hub in
+/// recovery mode (decision 194, I1).
+#[tokio::test]
+async fn i1_a_recovered_hub_rewound_again_enters_recovery_mode() {
+    let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    leasing.sync.sync_once().await.unwrap();
+    super::recovery::recover(&leasing.hub).await;
+    advance(&leasing, SignedDuration::from_secs(60));
+    leasing.sync.sync_once().await.unwrap();
+    assert!(!leasing.hub.pairing.recovering().await.unwrap());
+    let keys = leasing.hub.pairing.keys().await.unwrap();
+    take_grant_at(&leasing, &keys, 5).await;
+    let reports = reported_photos(&leasing).await;
+    let proven = crate::pairing::proven_floors(
+        &FakeSigning,
+        &keys,
+        agent_id(1),
+        &reports,
+        leasing.hub.clock.now(),
+    );
+    assert_eq!(
+        proven
+            .iter()
+            .map(|floor| (floor.epoch.get(), floor.outranked))
+            .collect::<Vec<_>>(),
+        [(5, false)]
+    );
+    advance(&leasing, SignedDuration::from_secs(60));
+    leasing.sync.sync_once().await.unwrap();
+    assert!(leasing.hub.pairing.recovering().await.unwrap());
 }

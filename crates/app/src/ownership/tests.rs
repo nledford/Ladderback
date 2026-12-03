@@ -167,6 +167,7 @@ fn proof(holder: AgentId, repository: &RepositoryId, lease: Lease) -> ProvenFloo
         epoch: lease.epoch,
         expires_at: lease.expires_at,
         held: true,
+        outranked: false,
     }
 }
 

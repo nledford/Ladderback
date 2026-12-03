@@ -409,10 +409,10 @@ async fn recoveries_are_replaced_whole(identity: &dyn Identity) {
         handover_signature: signature,
         rotation_signature: signature,
     };
-    let one = HubRecoveries::default().with(recovery(1, first, second));
+    let one = HubRecoveries::default().with(recovery(1, first, second), Some(second));
     let two = one
         .clone()
-        .and_then(|one| one.with(recovery(2, second, first)));
+        .and_then(|one| one.with(recovery(2, second, first), None));
     assert!(
         one.is_ok() && two.is_ok(),
         "two recoveries that follow each other: {one:?}, {two:?}"
