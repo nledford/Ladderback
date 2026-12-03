@@ -178,6 +178,31 @@ fn an_older_go_quote_hides_a_secret_with_a_new_unicode_character() {
     );
 }
 
+#[test]
+fn older_go_quotes_bmp_and_supplementary_characters_and_preserves_other_escapes() {
+    let secret = "CANARY\u{7}\u{1c89}\u{1cc00}";
+    let redactor = redactor(&[secret]);
+    assert_eq!(redactor.redact(r"old CANARY\a\u1c89\U0001cc00"), "old ***");
+    assert_eq!(
+        redactor.redact(&format!("new CANARY\\a\u{1c89}\u{1cc00}")),
+        "new ***"
+    );
+    assert_eq!(older_go_quoted("CANARY\u{7}"), None);
+}
+
+#[test]
+fn older_go_quotes_the_trimmed_and_line_forms_of_a_secret() {
+    let secret = "  CANARY\u{7}\u{1cc00}-first\nCANARY\u{7}\u{1c89}-second\n";
+    let redactor = redactor(&[secret]);
+    for quoted in [
+        r"CANARY\a\U0001cc00-first\nCANARY\a\u1c89-second",
+        r"CANARY\a\U0001cc00-first",
+        r"CANARY\a\u1c89-second",
+    ] {
+        assert_eq!(redactor.redact(quoted), "***");
+    }
+}
+
 /// A secret in a TOML file (`config.toml`, a rustic profile) is written
 /// in a basic string with TOML's escapes: `\b`, `\t`, `\n`, `\f`, `\r`,
 /// `\e`, `\"` and `\\`, any character as `\xHH`, `\uHHHH` or
@@ -532,6 +557,23 @@ fn every_character_is_quoted_as_go_quotes_it() {
         }
     }
     assert_eq!((escaped, hash), (952_453, 0x7b11_61e7_95fe_c298));
+}
+
+/// Go 1.26.0's own count and fingerprint across all Unicode scalar values.
+#[test]
+fn every_character_is_quoted_as_older_go_quotes_it() {
+    let mut escaped = 0_u32;
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for c in (0..=u32::from(char::MAX)).filter_map(char::from_u32) {
+        let text = c.to_string();
+        let form = go_quoted_with(&text, go_prints_15)
+            .inspect(|_| escaped += 1)
+            .unwrap_or(text);
+        for byte in form.bytes().chain(*b"\n") {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    assert_eq!((escaped, hash), (963_068, 0xdcda_a075_a136_b516));
 }
 
 #[test]

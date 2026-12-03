@@ -281,7 +281,7 @@ A secret is also masked as Rust's `Debug` prints it between its quotes (`"` and 
 
 The same three forms are masked as Go's `strconv.Quote` writes them between the quotes, because `rclone`, written in Go, quotes what it can't serve as `%q` does (`Failed to create file system for "…"`), and the worker and the daemon log what it writes (#331). Go agrees with `Debug` on `"`, `\`, tab and the line breaks, but writes another control character as `\x01` or `\a`, a format character (a zero-width space), a separator other than the space and a private-use or unassigned character as `\u200b` or `\U000e0001`, and leaves a combining character as it is.
 
-Which characters Go prints (`unicode.IsPrint`: letters, marks, numbers, punctuation, symbols and the space) comes from the Unicode version its `unicode` package was generated from (`unicode.Version`): Unicode 17 for Go 1.27, which rclone 1.76 is built with. `domain` carries them as a table of ranges, `GO_PRINT` (`crates/domain/src/secrets/go_print.rs`), generated from that version's `UnicodeData.txt` by `scripts/gen-go-print-table.py`, so the answer is Go's whatever Rust toolchain builds Ladderback (decision 77).
+Which characters Go prints (`unicode.IsPrint`: letters, marks, numbers, punctuation, symbols and the space) comes from the Unicode version its `unicode` package was generated from (`unicode.Version`). `domain` carries tables for Unicode 17 (Go 1.27) and Unicode 15 (Go 1.21–1.26), generated from each version's `UnicodeData.txt` by `scripts/gen-go-print-table.py`. Where the versions quote a secret differently, both forms are masked, including its trimmed and line forms (decision 77, #408).
 
 The redactor asked Rust's `Debug` before, whose escapes change with the toolchain: Rust 1.100 escapes every combining mark, and a secret holding one was no longer masked as Go quotes it (#406). Compared over every character, this is Go 1.27's `strconv.Quote` exactly, and a test holds it there: it compares the count of characters Go escapes and a hash of every character's quoted form with Go 1.27.3's own.
 
@@ -291,7 +291,7 @@ When rclone moves to a Go on a newer Unicode version:
 2. Quote every character with that Go.
 3. Pin its count and hash in the test (`every_character_is_quoted_as_go_quotes_it`).
 
-Where an `rclone` was built with a Go on another Unicode version, a character assigned in one version and not the other is printed by one and escaped by the other, and a secret holding one is not masked in that line, as before: that is a residual risk, of the worker's log as much as the daemon's. An rclone built with Go 1.21 to 1.26 (Unicode 15), such as a release before 1.76, escapes the 10,615 characters Unicode 16 and 17 added that the table prints, and one built with an older Go more.
+An rclone built with a Go older than 1.21 may quote a character differently from both tables; a secret containing one may not be masked in that line.
 
 Go's `%#q` writes a secret as it is between backquotes where it can, which its raw form masks, and as `%q` does where it can't; `%+q` (every character that isn't ASCII escaped) is not masked.
 

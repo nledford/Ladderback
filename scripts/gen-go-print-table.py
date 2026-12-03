@@ -8,7 +8,7 @@ L*, M*, N*, P*, S*) and the space U+0020, by the categories of the Unicode
 version its `unicode` package was generated from (`unicode.Version`). Run this
 with that version whenever the Go that rclone is built with moves to a new one.
 
-Usage: python3 scripts/gen-go-print-table.py <unicode-version> [UnicodeData.txt]
+Usage: python3 scripts/gen-go-print-table.py [--legacy] <unicode-version> [UnicodeData.txt]
 
 Without a file it downloads UnicodeData.txt for that version from unicode.org.
 """
@@ -18,6 +18,7 @@ import urllib.request
 from pathlib import Path
 
 OUTPUT = Path(__file__).resolve().parent.parent / "crates/domain/src/secrets/go_print.rs"
+LEGACY_OUTPUT = OUTPUT.with_name("go_print_15.rs")
 PRINTED_CATEGORIES = ("L", "M", "N", "P", "S")
 SPACE = 0x20
 
@@ -62,8 +63,10 @@ def printed_ranges(lines):
     return ranges
 
 
-def render(version, ranges):
+def render(version, ranges, legacy=False):
     rows = "".join(f"    (0x{first:04x}, 0x{last:04x}),\n" for first, last in ranges)
+    flag = "--legacy " if legacy else ""
+    name = "GO_PRINT_15" if legacy else "GO_PRINT"
     return (
         "//! The characters Go's `strconv.Quote` writes as they are (`\"` and `\\`\n"
         "//! aside): those `unicode.IsPrint` takes, the letters, marks, numbers,\n"
@@ -71,25 +74,30 @@ def render(version, ranges):
         "//!\n"
         f"//! Generated from Unicode {version}'s character database,\n"
         f"//! <{source_url(version)}>, by\n"
-        f"//! `python3 scripts/gen-go-print-table.py {version}`. Don't edit it by hand.\n"
+        f"//! `python3 scripts/gen-go-print-table.py {flag}{version}`. Don't edit it by hand.\n"
         "\n"
         "/// The inclusive ranges of the code points Go prints, sorted and merged.\n"
-        f"pub(super) const GO_PRINT: [(u32, u32); {len(ranges)}] = [\n"
+        f"pub(super) const {name}: [(u32, u32); {len(ranges)}] = [\n"
         f"{rows}"
         "];\n"
     )
 
 
 def main(args):
+    legacy = bool(args and args[0] == "--legacy")
+    if legacy:
+        args = args[1:]
     if len(args) not in (1, 2):
         sys.exit(__doc__)
     version = args[0]
+    if legacy and version != "15.0.0":
+        sys.exit("the older Go table must use Unicode 15.0.0")
     if len(args) == 2:
         text = Path(args[1]).read_text(encoding="utf-8")
     else:
         with urllib.request.urlopen(source_url(version)) as response:
             text = response.read().decode("utf-8")
-    OUTPUT.write_text(render(version, printed_ranges(text.splitlines())), encoding="utf-8")
+    (LEGACY_OUTPUT if legacy else OUTPUT).write_text(render(version, printed_ranges(text.splitlines()), legacy), encoding="utf-8")
 
 
 if __name__ == "__main__":
