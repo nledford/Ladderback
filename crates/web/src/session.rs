@@ -322,6 +322,11 @@ impl Signed {
     }
 }
 
+/// Whether the daemon's build differs from the one embedded in this page.
+pub(crate) fn build_changed(_page: &BuildDto, _daemon: &BuildDto) -> bool {
+    false
+}
+
 /// What the daemon tells a page that may see the pages of itself, which the
 /// header shows: the build it runs (decision 90) and the update its release
 /// check found, when there is one (decision 107).
@@ -497,6 +502,36 @@ pub(crate) fn signed_out_all_the_same(code: ErrorCode) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_detects_every_part_of_a_different_build_identity() {
+        let page = BuildDto {
+            version: "0.7.0".to_owned(),
+            commit: Some("abcdef0123456789".to_owned()),
+            dirty: false,
+            release: true,
+        };
+        assert!(!build_changed(&page, &page));
+        let changed = [
+            BuildDto {
+                version: "0.8.0".to_owned(),
+                ..page.clone()
+            },
+            BuildDto {
+                commit: Some("123456789abcdef0".to_owned()),
+                ..page.clone()
+            },
+            BuildDto {
+                dirty: true,
+                ..page.clone()
+            },
+            BuildDto {
+                release: false,
+                ..page.clone()
+            },
+        ];
+        assert!(changed.iter().all(|daemon| build_changed(&page, daemon)));
+    }
 
     fn session(sign_in: SignInStateDto, csrf: Option<&str>) -> SessionDto {
         SessionDto {

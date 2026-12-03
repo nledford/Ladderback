@@ -93,6 +93,8 @@ export class ScriptedDaemon {
    *  answers it; refuses it, as a daemon that can't read its store does
    *  (`refuseReads`); or gives it no answer, as one that has gone (`goAway`). */
   #reads: "answered" | "refused" | "unanswered" = "answered";
+  /** The replacement build returned to background session reads. */
+  #build: { version: string; commit: string; dirty: boolean; release: boolean } | null = null;
   /** Tells the steps waiting on what the page did of each thing it does. */
   #changed = new Signal();
   /** The daemon start this daemon numbers its events in, and the number of
@@ -283,6 +285,12 @@ export class ScriptedDaemon {
     // A sign-in that the real daemon accepts gives the history back to
     // this script.
     await context.route("**/api/v1/session", async (route) => {
+      const build = this.#build;
+      if (route.request().method() === "GET" && build !== null) {
+        const response = await route.fetch();
+        const body = (await response.json()) as Record<string, unknown>;
+        return route.fulfill({ response, json: { ...body, ...build } });
+      }
       if (route.request().method() !== "POST" || !this.#sessionsEnded) return route.fallback();
       const response = await route.fetch();
       if (response.ok()) this.#sessionsEnded = false;
@@ -420,6 +428,20 @@ export class ScriptedDaemon {
    *  them, until the page signs in again. */
   endSessions(): void {
     this.#sessionsEnded = true;
+  }
+
+  /** The daemon now reports a different build in its session answer. */
+  updateBuild(): void {
+    this.#build = {
+      version: "99.0.0",
+      commit: "0123456789abcdef0123456789abcdef01234567",
+      dirty: false,
+      release: false,
+    };
+  }
+  /** The daemon reports the build this page was compiled from again. */
+  restoreBuild(): void {
+    this.#build = null;
   }
 
   /** The daemon can't read its store: it refuses each reading of the
