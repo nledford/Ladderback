@@ -37,10 +37,19 @@ Feature: The hub's dashboard of its machines
   which machine it is, the approved machines show without its own card,
   with a sentence saying so, until it answers (#1692). Both that sentence and
   the one that says the hub didn't answer are said politely through the
-  announcer once each time they appear (WCAG 4.1.3). The scenarios here show
+  announcer once each time they appear (WCAG 4.1.3). What changes of the
+  machines once the page has shown them is said through the announcer too,
+  once (#1729, #1881; decision 202): a machine that comes to need attention,
+  and why, politely; a plan's backup that fails, assertively, and one that
+  succeeds, politely; a machine going offline or coming online, politely.
+  What the page's reads show is said in one announcement once they have
+  added nothing for 5 seconds of the page's clock, assertive when a backup
+  failed. Nothing is said as the page opens, or while it is paused: the
+  resume says what changed meanwhile, once. The scenarios here show
   machines that paired from their terminals and hold no connection; the hub
   showing a connected machine online is in
-  `features/fleet/staying_connected.feature`. The page follows the hub's
+  `features/fleet/staying_connected.feature`, and a scenario that needs one
+  online has the hub's answers say so. The page follows the hub's
   events, and "Pause live updates" holds it still until it is pressed again
   (A3; §16, decision 65). It is the hub's start page, after the start page's
   notices, so the product name in the banner leads to it, and the Machines
@@ -395,6 +404,118 @@ Feature: The hub's dashboard of its machines
     When the page carries a mark that a reload would lose
     Then the card "demo-laptop" is marked as needing attention, its words starting "documents is overdue: its last good backup was 1 hour ago."
     And the page still carries its mark
+
+  # What changed of the machines is said through the announcer, once, as
+  # the page's reads settle (#1729, #1881; decision 202). Each scenario
+  # waits for the page's first read before the hub hears anything, and for
+  # the read that shows the change before moving the page's clock on.
+  Scenario: A machine that comes to need attention is said once, politely, with why
+    Given the page's clock can be moved on
+    And a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run  | last run minutes ago | last success minutes ago | next run in minutes | overdue in seconds |
+      | documents | succeeded | 60                   | 60                       | 1                   | 8                  |
+    When I open the web UI
+    Then the card "demo-laptop" has no attention mark
+    And the card "demo-laptop" is marked as needing attention, its words starting "documents is overdue"
+    When the page's clock moves on 5 seconds
+    Then the polite region reads "demo-laptop needs attention. documents on demo-laptop is overdue: its last good backup was 1 hour ago."
+    And the polite region keeps reading "demo-laptop needs attention. documents on demo-laptop is overdue: its last good backup was 1 hour ago."
+    And the assertive region is empty
+
+  Scenario: A machine's backup that fails is said once, assertively
+    Given the page's clock can be moved on
+    And a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And "demo-laptop" is online on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run  | last run minutes ago | last success minutes ago | next run in minutes |
+      | documents | succeeded | 60                   | 60                       | 30                  |
+    When I open the web UI
+    Then the card "demo-laptop" has no attention mark
+    When the hub hears that the backup of "documents" on "demo-laptop" failed
+    Then the card "demo-laptop" tells its status "Failed"
+    When the page's clock moves on 5 seconds
+    Then the assertive region reads "The backup of documents on demo-laptop failed."
+    And the assertive region keeps reading "The backup of documents on demo-laptop failed."
+    And the polite region is empty
+
+  Scenario: A machine's backup that succeeds is said once, politely
+    Given the page's clock can be moved on
+    And a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And "demo-laptop" is online on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run | last run minutes ago | last success minutes ago | next run in minutes |
+      | documents | failed   | 30                   | 60                       | 30                  |
+    When I open the web UI
+    Then the card "demo-laptop" tells its status "Failed"
+    When the hub hears that the backup of "documents" on "demo-laptop" succeeded
+    Then the card "demo-laptop" tells its status "Succeeded"
+    When the page's clock moves on 5 seconds
+    Then the polite region reads "The backup of documents on demo-laptop succeeded."
+    And the polite region keeps reading "The backup of documents on demo-laptop succeeded."
+    And the assertive region is empty
+
+  Scenario: A machine going offline is said once, politely
+    Given the page's clock can be moved on
+    And a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And "demo-laptop" is online on the hub
+    When I open the web UI
+    Then the card "demo-laptop" says "Online now" once in words
+    When the hub hears that "demo-laptop" went offline
+    Then the card "demo-laptop" no longer says "Online now"
+    When the page's clock moves on 5 seconds
+    Then the polite region reads "demo-laptop went offline."
+    And the polite region keeps reading "demo-laptop went offline."
+    And the assertive region is empty
+
+  Scenario: Two machines changing at once are said in one announcement, assertively when a backup failed
+    Given the page's clock can be moved on
+    And a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And a machine named "demo-desktop" is approved on the hub
+    And "demo-laptop" is online on the hub
+    And "demo-desktop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run  | last run minutes ago | last success minutes ago | next run in minutes |
+      | documents | succeeded | 60                   | 60                       | 30                  |
+    When I open the web UI
+    Then the card "demo-laptop" says "Online now" once in words
+    When the hub hears at once:
+      | machine      | news                       |
+      | demo-laptop  | went offline               |
+      | demo-desktop | backup of documents failed |
+    Then the card "demo-laptop" no longer says "Online now"
+    And the card "demo-desktop" tells its status "Failed"
+    When the page's clock moves on 5 seconds
+    Then the assertive region reads "2 machines changed. The backup of documents on demo-desktop failed. demo-laptop went offline."
+    And the assertive region keeps reading "2 machines changed. The backup of documents on demo-desktop failed. demo-laptop went offline."
+    And the polite region is empty
+
+  Scenario: Nothing is said as the dashboard opens or while it is paused, and the resume says what changed once, by keyboard
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And "demo-laptop" is online on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run | last run minutes ago | next run in minutes |
+      | documents | failed   | 60                   | 30                  |
+    When I open the web UI
+    Then the card "demo-laptop" is marked as needing attention, its words starting "The last run of documents failed."
+    And the live regions stay silent
+    When I skip to the content
+    And I press Tab until focus is on the button "Pause live updates"
+    And I press Enter
+    Then the polite region reads "Live updates are paused."
+    When the hub hears that "demo-laptop" went offline
+    Then the button "Pause live updates" is described by "Live updates are paused. One change is waiting."
+    And the polite region keeps reading "Live updates are paused."
+    When I press Enter
+    Then the polite region reads "Live updates are on again. One machine changed while they were paused. demo-laptop went offline."
+    And the polite region keeps reading "Live updates are on again. One machine changed while they were paused. demo-laptop went offline."
+    And focus stays on the button "Pause live updates"
+    And the page has no accessibility violations
 
   # The two plans fall overdue on the hub's clock while focus rests on a
   # link; the page reads the machines again then (decision 198).

@@ -50,13 +50,14 @@ use crate::components::{
     Button, CardFact, DisclosureMenu, FactValue, Link, MachineCard, PauseUpdates, State,
     TitleLevel, first_load, paced, refusal_alert, say_refusals, say_when_shown,
 };
+use crate::dashboard::news::{Change, News, told};
 use crate::dashboard::{
     CardFacts, CardStatus, Fleet, NextRun, Own, OwnStory, Review, Telling, Timer, attention_link,
     attention_words, card_facts, connection_line, instant, last_good_told, machines_review,
     own_machine, plan_count_words, progress_reading, progress_words, reads_again, status_review,
     summary, version_words,
 };
-use crate::live::reply;
+use crate::live::{reply, say};
 use crate::operations_page::{StartBackup, badge_of};
 use crate::pause;
 use crate::repositories::Sentence;
@@ -376,8 +377,14 @@ fn read_status(
 }
 
 /// The pause button of a page that shows `fleet`, and its banner while
-/// paused (A3; §16, decision 65).
-pub(crate) fn pause_control(localizer: &Arc<Localizer>, fleet: Fleet) -> impl IntoView + use<> {
+/// paused (A3; §16, decision 65). The resume runs `resumed` once the page
+/// shows its live machines again and before the announcer resumes, so what
+/// it tells waits for the resume's sentence and follows it.
+pub(crate) fn pause_control(
+    localizer: &Arc<Localizer>,
+    fleet: Fleet,
+    resumed: Callback<()>,
+) -> impl IntoView + use<> {
     // The fleet outlives the page, the header counting it, so the pause
     // ends with the page that took it (decision 65).
     on_cleanup(move || fleet.release());
@@ -389,6 +396,7 @@ pub(crate) fn pause_control(localizer: &Arc<Localizer>, fleet: Fleet) -> impl In
     let resume_localizer = Arc::clone(localizer);
     let on_resume = Callback::new(move |()| {
         let words = fleet.resume();
+        resumed.run(());
         text_with(&resume_localizer, words.id, &words.args)
     });
     view! {
@@ -405,6 +413,76 @@ pub(crate) fn pause_control(localizer: &Arc<Localizer>, fleet: Fleet) -> impl In
             on_resume=on_resume
         />
     }
+}
+
+/// Tells the screen reader what changed of the machines `fleet` shows, or
+/// of the one machine `only` names, as `news` decides (#1729, #1881;
+/// decision 202): once the reads settle, on the page's own clock, which
+/// [`ws::now_ms`] reads as `TimeText` does, through one timer; nothing
+/// while paused. Returns what the page's resume runs (`pause_control`),
+/// which tells at once what changed since the page last told. Called once,
+/// where the page is built; it stops with the page.
+pub(crate) fn tell_news(
+    localizer: &Arc<Localizer>,
+    fleet: Fleet,
+    only: Option<Memo<String>>,
+) -> Callback<()> {
+    let news = StoredValue::new(News::default());
+    let timer = StoredValue::new_local(None::<Timeout>);
+    on_cleanup(move || {
+        let _ = timer.try_set_value(None);
+    });
+    let shown = fleet.shown();
+    let now = fleet.shown_now();
+    let localizer = Arc::clone(localizer);
+    let tell = move |changes: Option<Vec<Change>>, resumed: bool| {
+        let at = now.get_untracked();
+        let Some(told) = told(&changes.unwrap_or_default(), resumed, |raw| {
+            age_text(&localizer, raw, at)
+        }) else {
+            return;
+        };
+        let said = told
+            .sentences
+            .iter()
+            .map(|words| text_with(&localizer, words.id, &words.args))
+            .collect::<Vec<_>>()
+            .join(" ");
+        say(told.politeness, &said);
+    };
+    let (flushed, resumed) = (tell.clone(), tell);
+    let flush = move || {
+        let paused = fleet.paused();
+        flushed(
+            news.try_update_value(|news| news.flush(ws::now_ms(), paused)),
+            false,
+        );
+    };
+    Effect::new(move |_| {
+        let paused = fleet.paused();
+        let only = only.map(|only| only.get());
+        let due = shown
+            .with(|machines| {
+                news.try_update_value(|news| {
+                    news.heard(machines, only.as_deref(), paused, ws::now_ms())
+                })
+            })
+            .flatten();
+        let Some(due) = due else {
+            return;
+        };
+        let wait = u32::try_from(due.saturating_sub(ws::now_ms()).max(0)).unwrap_or(u32::MAX);
+        let flush = flush.clone();
+        let _ = timer.try_set_value(Some(Timeout::new(wait, flush)));
+    });
+    Callback::new(move |()| {
+        let _ = timer.try_set_value(None);
+        let only = only.map(|only| only.get_untracked());
+        let changes = shown.with_untracked(|machines| {
+            news.try_update_value(|news| news.resume(machines, only.as_deref(), ws::now_ms()))
+        });
+        resumed(changes, true);
+    })
 }
 
 /// One machine that needs attention, as the sentence's link names it: its
@@ -469,7 +547,8 @@ pub(crate) fn Dashboard(localizer: Arc<Localizer>) -> impl IntoView {
     let heading = text(&localizer, msg::UI_DASHBOARD_HEADING);
     let intro = text(&localizer, msg::UI_DASHBOARD_INTRO);
     let notices = notices(&localizer);
-    let pause = pause_control(&localizer, fleet);
+    let resumed = tell_news(&localizer, fleet, None);
+    let pause = pause_control(&localizer, fleet, resumed);
     view! {
         <PageHeading>{heading}</PageHeading>
         {notices}

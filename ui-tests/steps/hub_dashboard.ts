@@ -10,7 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { type DataTable, Given, Then, When } from "@cucumber/cucumber";
-import type { BrowserContext, Locator } from "playwright";
+import type { BrowserContext, Locator, WebSocketRoute } from "playwright";
 
 import { expect } from "../support/expect.ts";
 import { focusComesTo, ISOLATION, journey, namePattern } from "../support/keyboard.ts";
@@ -622,6 +622,13 @@ Then("the card {string} says {string} once in words", async function (this: Brow
   await saysOnce(machineCard(this, hostname), word);
 });
 
+// Waited on: a read that lands after the step begins takes the words away.
+Then("the card {string} no longer says {string}", async function (this: BrowserWorld, hostname: string, words: string) {
+  const card = machineCard(this, hostname);
+  await expect(card).toHaveCount(1);
+  await expect(card.getByText(namePattern(words))).toHaveCount(0);
+});
+
 Then("the card {string} has no attention mark", async function (this: BrowserWorld, hostname: string) {
   const card = machineCard(this, hostname);
   await expect(card).toHaveCount(1);
@@ -842,4 +849,124 @@ When("the hub gives the answers it held back to the dashboard's readings of the 
   const answer = answerReadings.get(this);
   assert.ok(answer, "no step held back the dashboard's readings of the hub's machines");
   answer();
+});
+
+/** What a scenario's hub says of its machines' connections, by hostname,
+ *  and the page's events streams, each relayed to the hub, once a Given has
+ *  set one machine online. */
+type Relay = { online: Map<string, boolean>; streams: Set<WebSocketRoute>; told: number };
+const relays = new WeakMap<BrowserWorld, Relay>();
+
+/** The scenario's relay, set up the first time it is asked for, before the
+ *  page opens: the page's events streams reach the hub through it, so a step
+ *  can tell the page what the hub heard, and the hub's answers about its
+ *  machines say each machine online or not as the scenario has it. Whether
+ *  a machine is online is what the hub holds in memory while the machine
+ *  holds its connection, which a scenario's machines, paired from their
+ *  terminals, never hold; `features/fleet/staying_connected.feature` runs
+ *  the hub's side of it. */
+function relay(world: BrowserWorld): Relay {
+  const known = relays.get(world);
+  if (known !== undefined) return known;
+  const made: Relay = { online: new Map(), streams: new Set(), told: 0 };
+  relays.set(world, made);
+  world.contextRoutes.push(async (context) => {
+    await context.route("**/api/v1/hub/dashboard", async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const response = await route.fetch();
+      const json = (await response.json()) as { machines?: Array<{ hostname: string; online?: boolean }> };
+      for (const machine of json.machines ?? []) {
+        const online = made.online.get(machine.hostname);
+        if (online !== undefined) machine.online = online;
+      }
+      await route.fulfill({ response, json });
+    });
+    await context.routeWebSocket(
+      (url) => url.pathname === "/api/v1/events",
+      (stream) => {
+        const hub = stream.connectToServer();
+        made.streams.add(stream);
+        stream.onClose((code, reason) => {
+          made.streams.delete(stream);
+          void hub.close({ code, reason });
+        });
+      },
+    );
+  });
+  return made;
+}
+
+Given("{string} is online on the hub", function (this: BrowserWorld, hostname: string) {
+  relay(this).online.set(hostname, true);
+});
+
+/** One thing the hub hears of a machine, as a scenario words it: "went
+ *  offline", "came online", or "backup of <plan> failed" or "succeeded". */
+type Heard = { hostname: string; news: string };
+
+/** The hub hears each of `heard` at once, as one machine's report and
+ *  another's connection closing land between two of the page's reads: it
+ *  holds what each says (its database, or its memory of connections), and
+ *  then tells the page, over each of its events streams, that a machine
+ *  changed, which reads the machines again. The events are numbered in an
+ *  epoch of the scenario's own, which no read of the page resumes from. */
+async function hear(world: BrowserWorld, heard: Heard[]): Promise<void> {
+  const { online, streams } = relay(world);
+  const at = Math.floor(Date.now() / 1000);
+  const told: Array<Record<string, unknown>> = [];
+  for (const { hostname, news } of heard) {
+    const machine = (await listedMachine(world, hostname))["machine-id"];
+    const backup = /^backup of (.+) (failed|succeeded)$/.exec(news);
+    if (news === "went offline" || news === "came online") {
+      online.set(hostname, news === "came online");
+      told.push({
+        type: news === "came online" ? "machine-online" : "machine-offline",
+        machine,
+        at: new Date(at * 1000).toISOString(),
+      });
+    } else if (backup !== null) {
+      const [, plan, outcome] = backup;
+      const database = hubDatabase(world);
+      try {
+        const changed = database
+          .prepare(
+            "UPDATE sync_plans SET last_at = ?, last_outcome = ?, last_success_at = CASE WHEN ? THEN ? ELSE last_success_at END WHERE machine_id = ? AND plan_id = ?",
+          )
+          .run(at, outcome ?? "", outcome === "succeeded" ? 1 : 0, at, machine, plan ?? "");
+        assert.equal(changed.changes, 1, `"${hostname}" reported no plan "${plan}" to the hub`);
+      } finally {
+        database.close();
+      }
+      told.push({ type: "machine-plans", machine });
+    } else {
+      assert.fail(`the hub can't hear that "${hostname}" ${news}`);
+    }
+  }
+  await expect.poll(() => streams.size, { timeout: patienceMs() }).toBeGreaterThan(0);
+  const state = relay(world);
+  for (const event of told) {
+    state.told += 1;
+    const frame = JSON.stringify({ ...event, epoch: "scenario", seq: state.told });
+    for (const stream of streams) stream.send(frame);
+  }
+}
+
+When("the hub hears that {string} went offline", async function (this: BrowserWorld, hostname: string) {
+  await hear(this, [{ hostname, news: "went offline" }]);
+});
+
+When(
+  "the hub hears that the backup of {string} on {string} {word}",
+  async function (this: BrowserWorld, plan: string, hostname: string, outcome: string) {
+    await hear(this, [{ hostname, news: `backup of ${plan} ${outcome}` }]);
+  },
+);
+
+// Each row a machine and what the hub heard of it, all heard before the
+// page reads the machines again.
+When("the hub hears at once:", async function (this: BrowserWorld, table: DataTable) {
+  await hear(
+    this,
+    table.hashes().map((row) => ({ hostname: row.machine ?? "", news: row.news ?? "" })),
+  );
 });

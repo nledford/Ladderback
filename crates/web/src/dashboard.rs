@@ -1285,5 +1285,7 @@ impl OwnStory {
     }
 }
 
+pub(crate) mod news;
+
 #[cfg(test)]
 mod tests;

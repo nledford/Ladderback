@@ -25,7 +25,9 @@ Feature: A machine's page on the hub
   said politely through the announcer once each time they appear, as the
   dashboard says them (WCAG 4.1.3). Going back or forward from one
   machine's page to another's is a route change like any other: focus
-  moves to the heading of the page it lands on (§4.5, #1701).
+  moves to the heading of the page it lands on (§4.5, #1701). What changed
+  of its machine is said through the announcer once, as the dashboard says
+  it of all its machines (#1729, #1881; decision 202).
 
   Scenario: A machine's page shows its latest operations, a failure in the machine's own words, its warnings and the reports let go of
     Given a hub with sign-in off
@@ -145,6 +147,27 @@ Feature: A machine's page on the hub
     And the hub's own table of plans lists "demo-home" with its last run "Succeeded"
     And the hub's own table of latest operations lists one, "Succeeded"
     And the page has no accessibility violations
+
+  Scenario: A machine's page says what changed of its machine alone
+    Given the page's clock can be moved on
+    And a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And a machine named "demo-desktop" is approved on the hub
+    And "demo-laptop" is online on the hub
+    And "demo-desktop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run  | last run minutes ago | last success minutes ago | next run in minutes |
+      | documents | succeeded | 60                   | 60                       | 30                  |
+    When I open the page of the machine "demo-laptop"
+    Then the page says "Online now."
+    When the hub hears at once:
+      | machine      | news                       |
+      | demo-laptop  | went offline               |
+      | demo-desktop | backup of documents failed |
+    Then the page no longer says "Online now."
+    When the page's clock moves on 5 seconds
+    Then the polite region reads "demo-laptop went offline."
+    And the polite region keeps reading "demo-laptop went offline."
+    And the assertive region is empty
 
   Scenario: A machine's page is a page not found for a machine the hub hasn't approved
     Given a hub with sign-in off
