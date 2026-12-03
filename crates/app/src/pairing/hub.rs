@@ -5,14 +5,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use domain::fleet::{
     Accepts, Ack, AgentEnvelope, AgentRecord, Approval, ApprovalRefused, Binding, BindingKind,
     Challenge, Connect, EpochSeconds, FIRST_SEQUENCE, HANDSHAKES, Holder, Hostname, HostnameKey,
-    HubAddress, HubEnvelope, Ingest, KEY_BYTES, KeyFile, KitGroupAsks, Leaving, ListedAgent,
-    MESSAGE_LIFE, MachineCheck, MachineVersion, MachineZone, Nonce, Pair, PairAnswer, PairRefusal,
-    PairRequest, Paired, PairingToken, PayloadDigest, Proof, ProofRefusal, ProofRequest, PublicKey,
-    Refused, RemovalRefused, SameSittings, SeedFile, SignedMessage, SigningSeed, TokenId,
-    TokenRecord, TokenTls, TokenUse, Tombstone, UNUSED_TOKEN_LIMIT, Welcome, WireName, ack_kind,
-    grants_kind, heartbeat_kind, hello_kind, list_agents, plans_kind, progress_kind, release_kind,
-    released_kind, report_kind, repos_kind, starts_new_epoch, token_life, welcome_kind,
-    withheld_kind,
+    HubAddress, HubEnvelope, HubRecoveries, Ingest, KEY_BYTES, KeyFile, KitGroupAsks, Leaving,
+    ListedAgent, MESSAGE_LIFE, MachineCheck, MachineVersion, MachineZone, Nonce, Pair, PairAnswer,
+    PairRefusal, PairRequest, Paired, PairingToken, PayloadDigest, Proof, ProofRefusal,
+    ProofRequest, PublicKey, Refused, RemovalRefused, SameSittings, SeedFile, SignedMessage,
+    SigningSeed, TokenId, TokenRecord, TokenTls, TokenUse, Tombstone, UNUSED_TOKEN_LIMIT, Welcome,
+    WireName, ack_kind, grants_kind, heartbeat_kind, hello_kind, list_agents, plans_kind,
+    progress_kind, release_kind, released_kind, report_kind, repos_kind, starts_new_epoch,
+    token_life, welcome_kind, withheld_kind,
 };
 use domain::{AgentId, SignedDuration, TimeZoneDatabase, Timestamp};
 
@@ -151,12 +151,15 @@ pub enum MessageRefused {
     Diverged,
 }
 
-/// The hub key, with its seed, and the recovery key's public half, read
-/// once at the hub's start.
+/// The hub key, with its seed, the recovery key's public half and the
+/// recoveries the hub keeps, read once at the hub's start.
 pub struct HubKeys {
     seed: SigningSeed,
     key: PublicKey,
     recovery_key: PublicKey,
+    /// Sent in every `Challenge`, so a paired machine follows them
+    /// (decision 203).
+    recoveries: HubRecoveries,
 }
 
 impl HubKeys {
@@ -390,10 +393,12 @@ impl HubPairing {
                 self.identity.keep_recovery_key(public).await?
             }
         };
+        let recoveries = self.identity.recoveries().await?;
         Ok(HubKeys {
             seed,
             key,
             recovery_key,
+            recoveries,
         })
     }
 
@@ -599,6 +604,7 @@ impl HubPairing {
             hub_key: keys.key,
             hub_handshakes: HANDSHAKES,
             hub_proof: self.signing.sign(&keys.seed, &proof.to_bytes())?,
+            recoveries: keys.recoveries.as_slice().to_vec(),
         };
         Ok((challenge, handshake))
     }

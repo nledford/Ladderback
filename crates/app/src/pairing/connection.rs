@@ -2,12 +2,13 @@ use std::sync::Arc;
 
 use domain::fleet::{
     Accepts, AgentEnvelope, Approval, Binding, BindingKind, Challenge, Connect, EpochSeconds,
-    FIRST_SEQUENCE, Hello, Hostname, HubAddress, HubEnvelope, HubPin, HubRoute, MachineFingerprint,
-    MachineIdentifier, MachineZone, Nonce, OutboxPosition, PROTOCOLS, PairAnswer, PayloadDigest,
-    Proof, PublicKey, Refused, RouteRefused, SeedFile, SignedMessage, SigningSeed, WelcomeRefused,
-    hello_kind, welcome_kind,
+    FIRST_SEQUENCE, Followed, Hello, Hostname, HubAddress, HubEnvelope, HubPin, HubRoute,
+    MachineFingerprint, MachineIdentifier, MachineZone, Nonce, OutboxPosition, PROTOCOLS,
+    PairAnswer, PayloadDigest, Proof, PublicKey, Refused, RouteRefused, SeedFile, SignedMessage,
+    SigningSeed, WelcomeRefused, follow_recoveries, hello_kind, welcome_kind,
 };
 use domain::{AgentId, SignedDuration};
+use futures::future::{self, Either};
 
 use super::agent::{ChallengeRefused, check_challenge, refusal_holds};
 use super::channel::{AgentChannel, Bound};
@@ -19,6 +20,15 @@ use crate::ports::{
     Clock, HubConnector, HubLink, Identity, IdentityError, LinkError, Random, RandomUnavailable,
     Signing, SigningError,
 };
+
+/// How long a machine probes its other addresses, all of them together,
+/// once one address proved its hub and the connection there is held
+/// (decision 120, "Addresses and the transport statement"). It is well
+/// below the 15 s the hub gives a connection to finish its handshake, so
+/// the held connection can still prove itself after an address that never
+/// answers, and well above a slow local network's round trip, so a hub that
+/// answers isn't passed over. An address it runs out on counts as failed.
+pub const PROBE_WITHIN: SignedDuration = SignedDuration::from_secs(5);
 
 /// A paired agent connecting to its hub (§7.1, §7.2; §16, decision 120,
 /// "The handshake" and "Signed messages after the handshake"): it checks the
@@ -78,10 +88,14 @@ pub enum ConnectFailure {
     Refused(Refused),
     /// The hub's `Welcome` doesn't hold, and the agent acts on none of it.
     Welcome(WelcomeRefused),
-    /// The pin has no room for the address the person gave: written with
-    /// it, it would be past the most a pin may hold, and it is kept as it
-    /// was.
+    /// The pin has no room for the address the person gave or the
+    /// recovery followed: written with it, it would be past the most a pin
+    /// may hold, and it is kept as it was. The agent proved nothing.
     PinFull,
+    /// Another connection on this data folder moved the pin to another hub
+    /// key or recovery while this one was opening: it proved nothing and
+    /// ended, and the next connection tries again against the new pin.
+    PinChanged,
     Identity(IdentityError),
     Signing(SigningError),
     Random(RandomUnavailable),
@@ -118,6 +132,9 @@ struct Opened {
     connect: Connect,
     challenge: Challenge,
     binding: Binding,
+    /// The recovery the chain from the pinned recovery key reaches, whose
+    /// hub key proved the challenge; kept only once the `Welcome` holds.
+    followed: Option<Followed>,
 }
 
 /// What the agent's `Hello` says of the machine: its hostname, its machine
@@ -156,12 +173,17 @@ impl ConnectToHub {
 
     /// Connects this machine, as `agent_id` under `hostname` in the machine
     /// zone `zone`, to the hub it pinned at pairing, and says where the hub
-    /// holds it. It tries the address the person gave, then the token's
-    /// (decision 120, "Addresses and the transport statement"), and moves
-    /// on only while no hub has proved the pinned key: once one has, its
-    /// answer stands. When none does, the failure is the first address's.
-    /// `Hello` carries the zone, so a machine that moved tells its hub at
-    /// its next connection.
+    /// holds it. It probes the address the person gave, then the token's
+    /// (decision 120, "Addresses and the transport statement"), and proves
+    /// itself only to the one whose hub follows the pinned recovery key to
+    /// the highest recovery, the first on a tie; when none follows one, to
+    /// the first that proved the pinned key. So someone with a leaked hub
+    /// key, who answers first or with a shorter chain, can't keep the
+    /// machine from the recovered hub ("What recovery can't do"). Once one
+    /// address proved its hub, the rest share `PROBE_WITHIN`, and the
+    /// connection to it is held meanwhile. When no hub proves itself, the
+    /// failure is the first address's. `Hello` carries the zone, so a
+    /// machine that moved tells its hub at its next connection.
     pub async fn connect(
         &self,
         agent_id: AgentId,
@@ -199,34 +221,53 @@ impl ConnectToHub {
         accepts: Option<Accepts>,
     ) -> Result<(Connected, AgentChannel), ConnectFailure> {
         let (pin, seed) = self.paired().await?;
-        let addresses: Vec<HubAddress> = pin.addresses().cloned().collect();
         let mut first = None;
-        for address in &addresses {
-            match self.open(&pin, address, agent_id).await {
+        let mut chosen: Option<Opened> = None;
+        let mut deadline = None;
+        for address in pin.addresses() {
+            let opening = std::pin::pin!(self.open(&pin, address, agent_id));
+            let opened = match deadline.as_mut() {
+                None => opening.await,
+                Some(deadline) => match future::select(opening, deadline).await {
+                    Either::Left((opened, _)) => opened,
+                    // The probing ran out: this address and any after it
+                    // count as failed.
+                    Either::Right(_) => break,
+                },
+            };
+            match opened {
                 Ok(opened) => {
-                    return self
-                        .prove(
-                            pin,
-                            &seed,
-                            opened,
-                            agent_id,
-                            Introduction {
-                                hostname,
-                                zone,
-                                outbox,
-                                accepts,
-                            },
-                            false,
-                        )
-                        .await;
+                    if chosen
+                        .as_ref()
+                        .is_none_or(|chosen| reached(&opened) > reached(chosen))
+                    {
+                        chosen = Some(opened);
+                    }
+                    deadline.get_or_insert_with(|| self.clock.sleep(PROBE_WITHIN));
                 }
                 Err(failure) => {
                     first.get_or_insert(failure);
                 }
             }
         }
-        // A pin always has its token's address, so `first` is set here.
-        Err(first.unwrap_or(ConnectFailure::NotPaired))
+        let Some(opened) = chosen else {
+            // A pin always has its token's address, so `first` is set here.
+            return Err(first.unwrap_or(ConnectFailure::NotPaired));
+        };
+        self.prove(
+            &pin,
+            &seed,
+            opened,
+            agent_id,
+            Introduction {
+                hostname,
+                zone,
+                outbox,
+                accepts,
+            },
+            None,
+        )
+        .await
     }
 
     /// Connects this machine to its hub at `address`, the one the person
@@ -240,13 +281,10 @@ impl ConnectToHub {
         zone: Option<MachineZone>,
         address: HubAddress,
     ) -> Result<Connected, ConnectFailure> {
-        let (mut pin, seed) = self.paired().await?;
+        let (pin, seed) = self.paired().await?;
         let opened = self.open(&pin, &address, agent_id).await?;
-        let changed = pin
-            .give_address(address)
-            .map_err(|_| ConnectFailure::PinFull)?;
         self.prove(
-            pin,
+            &pin,
             &seed,
             opened,
             agent_id,
@@ -256,7 +294,7 @@ impl ConnectToHub {
                 outbox: None,
                 accepts: None,
             },
-            changed,
+            Some(address),
         )
         .await
         .map(|(connected, _)| connected)
@@ -275,7 +313,11 @@ impl ConnectToHub {
 
     /// Opens a connection at `address` and checks the hub's `Challenge`
     /// against the pin: until it holds, no hub there proved the pinned key,
-    /// and the agent has sent nothing it couldn't send to anyone.
+    /// or the hub key the hub's recoveries hand over to from the pinned
+    /// recovery key, and the agent has sent nothing it couldn't send to
+    /// anyone. Recoveries that don't follow from the pinned recovery key
+    /// are passed over, and the pinned hub key must prove the challenge
+    /// (§16, decision 203).
     async fn open(
         &self,
         pin: &HubPin,
@@ -293,9 +335,17 @@ impl ConnectToHub {
         let HubMessage::Challenge(challenge) = read(link.receive().await?)? else {
             return Err(ConnectFailure::OutOfTurn);
         };
+        let followed = follow_recoveries(
+            pin.recovery_key,
+            pin.recovery_number,
+            &challenge.recoveries,
+            |key, bytes, signature| self.signing.verify(key, bytes, signature),
+        )
+        .ok()
+        .flatten();
         let binding = check_challenge(
             self.signing.as_ref(),
-            pin.hub_key,
+            followed.map_or(pin.hub_key, |followed| followed.hub_key),
             &connect,
             &challenge,
             link.exporter(),
@@ -306,31 +356,37 @@ impl ConnectToHub {
             connect,
             challenge,
             binding,
+            followed,
         })
     }
 
-    /// Proves the agent on a connection whose hub proved the pinned key,
-    /// says `Hello`, and takes the hub's signed `Welcome`. `changed` says
-    /// the pin changed before the connection, so it is written once the
-    /// `Welcome` holds.
+    /// Proves the agent on a connection whose hub proved `checked`, the pin
+    /// it was opened against, or the recovery it follows from it, says
+    /// `Hello`, and takes the hub's signed `Welcome`. `given` is the
+    /// address the person gave this connection, kept once the `Welcome`
+    /// holds, as a followed recovery is.
     async fn prove(
         &self,
-        pin: HubPin,
+        checked: &HubPin,
         seed: &SigningSeed,
         opened: Opened,
         agent_id: AgentId,
         introduction: Introduction,
-        changed: bool,
+        given: Option<HubAddress>,
     ) -> Result<(Connected, AgentChannel), ConnectFailure> {
         let Opened {
             mut link,
             connect,
             challenge,
             binding,
+            followed,
         } = opened;
         let agent_key = self.signing.public_key(seed)?;
-        // The counter is held until the hub has answered the proof.
+        // The counter is held until the hub has answered the proof, and the
+        // pin written after it: one attempt at a time, in every process on
+        // this data folder, reads and writes the pin.
         let attempt = self.identity.begin_attempt().await?;
+        let (pin, changed) = self.moved_on(checked, followed, given).await?;
         let counter = attempt.counter().get();
         let proved = SignedMessage::AgentProof {
             hub_key: pin.hub_key,
@@ -389,7 +445,6 @@ impl ConnectToHub {
             Ok(frame) => read(frame)?,
             Err(error) => return Err(sent.err().unwrap_or(error).into()),
         };
-        drop(attempt);
         let welcome = match answer {
             HubMessage::Signed(envelope) => envelope,
             HubMessage::Answer(PairAnswer::Refused(refused)) => {
@@ -434,6 +489,7 @@ impl ConnectToHub {
         let (connected, welcomed_at) = self
             .take_welcome(pin, agent_key, &welcome, waited, changed)
             .await?;
+        drop(attempt);
         let bound = Bound {
             hub_key: connected.pin.hub_key,
             agent_id,
@@ -453,10 +509,45 @@ impl ConnectToHub {
         Ok((connected, channel))
     }
 
+    /// The pin this connection writes once its `Welcome` holds, and whether
+    /// it changed: the pin on disk, read again while the attempt is held,
+    /// with only this connection's own changes, the recovery it `followed`
+    /// and the address the person `given`. Another process may have
+    /// written the pin since `checked` was read; when it moved to another
+    /// hub key or recovery, this connection proved a hub it no longer pins,
+    /// and it ends for the next to try again.
+    async fn moved_on(
+        &self,
+        checked: &HubPin,
+        followed: Option<Followed>,
+        given: Option<HubAddress>,
+    ) -> Result<(HubPin, bool), ConnectFailure> {
+        let mut pin = self
+            .identity
+            .pin()
+            .await?
+            .filter(|held| {
+                held.hub_key == checked.hub_key && held.recovery_number == checked.recovery_number
+            })
+            .ok_or(ConnectFailure::PinChanged)?;
+        let mut changed = false;
+        if let Some(followed) = followed {
+            pin.follow(followed).map_err(|_| ConnectFailure::PinFull)?;
+            changed = true;
+        }
+        if let Some(address) = given {
+            changed |= pin
+                .give_address(address)
+                .map_err(|_| ConnectFailure::PinFull)?;
+        }
+        Ok((pin, changed))
+    }
+
     /// The agent's pin and approval after the hub's signed `welcome`,
     /// which reached it `waited` after it sent `Hello` and which it acts on
-    /// only once the welcome holds, with when the hub signed it. The pin is
-    /// written when its generation rises or it `changed` before the
+    /// only once the welcome holds, with when the hub signed it. The
+    /// welcome is checked against `pin`'s generation floor, and the pin is
+    /// written when the hub's generation raises it or it `changed` on this
     /// connection.
     async fn take_welcome(
         &self,
@@ -489,6 +580,12 @@ impl ConnectToHub {
             read.signed_at,
         ))
     }
+}
+
+/// The number of the recovery an opened connection's hub follows to, none
+/// when it proved the pinned key: the higher is chosen.
+fn reached(opened: &Opened) -> Option<u32> {
+    opened.followed.map(|followed| followed.number)
 }
 
 fn read(frame: api::sync::HubFrame) -> Result<HubMessage, ConnectFailure> {

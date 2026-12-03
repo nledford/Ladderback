@@ -6,6 +6,7 @@
 use super::greeting::Approval;
 use super::hostname::Hostname;
 use super::keys::{KEY_BYTES, PublicKey, Signature};
+use super::recovery::Recovery;
 use super::signed::{Binding, EpochSeconds, Handshakes, Nonce, WireName};
 use super::token::TokenTls;
 use super::zone::MachineZone;
@@ -76,13 +77,19 @@ pub struct Connect {
 }
 
 /// The hub's answer to every `Connect`: its fresh nonce, its key, the
-/// handshakes it speaks and its proof over them (`hub-proof`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// handshakes it speaks and its proof over them (`hub-proof`), and the
+/// recoveries it keeps, oldest first, which a machine checks from its
+/// pinned recovery key, since `hub-proof` doesn't sign them (§16,
+/// decision 203).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Challenge {
     pub hub_nonce: Nonce,
     pub hub_key: PublicKey,
     pub hub_handshakes: Handshakes,
     pub hub_proof: Signature,
+    /// At most [`MAX_RECOVERIES`](super::recovery::MAX_RECOVERIES); none on
+    /// a hub never recovered.
+    pub recoveries: Vec<Recovery>,
 }
 
 /// The agent's pairing, in place of `Proof`: the token's pairing key, which

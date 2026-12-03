@@ -45,6 +45,15 @@ fn challenge() -> Challenge {
         hub_key: key(0x66),
         hub_handshakes: Handshakes::from_bits(1),
         hub_proof: signature(0x77),
+        recoveries: vec![domain::fleet::Recovery {
+            number: u32::MAX,
+            made_at: EpochSeconds::from_seconds(u64::MAX),
+            old_recovery_key: key(0x11),
+            new_recovery_key: key(0x12),
+            new_hub_key: key(0x13),
+            handover_signature: signature(0x14),
+            rotation_signature: signature(0x15),
+        }],
     }
 }
 
@@ -85,6 +94,119 @@ fn each_message_reads_back_from_its_frame() {
     ] {
         let read = HubFrame::from_text(&frame.to_text()).unwrap();
         assert_eq!(hub_message(&read), Ok(message));
+    }
+}
+
+/// A `Challenge` carries as many recoveries as the hub keeps, 8 at most,
+/// each key and signature read as strictly as the challenge's own; a list
+/// past 8, or one recovery that doesn't read, refuses the whole frame
+/// (decision 203).
+#[test]
+fn a_challenges_recoveries_are_read_strictly() {
+    let with = |recoveries: Vec<domain::fleet::Recovery>| Challenge {
+        recoveries,
+        ..challenge()
+    };
+    let one = challenge().recoveries[0].clone();
+    let eight = with(vec![one.clone(); MAX_RECOVERIES]);
+    assert_eq!(
+        hub_message(&challenge_frame(&eight)),
+        Ok(HubMessage::Challenge(eight.clone()))
+    );
+    let none = with(Vec::new());
+    assert_eq!(
+        hub_message(&challenge_frame(&none)),
+        Ok(HubMessage::Challenge(none))
+    );
+    let nine = challenge_frame(&with(vec![one; MAX_RECOVERIES + 1]));
+    assert_eq!(hub_message(&nine), Err(WireRefused));
+    let HubFrame::Challenge { recoveries, .. } = challenge_frame(&eight) else {
+        panic!("a challenge's frame");
+    };
+    let good = recoveries[0].clone();
+    let small_order = encoded(&domain::fleet::SMALL_ORDER_KEYS[0]);
+    let padded = format!("{}=", good.new_hub_key);
+    let malleated = encoded(&[0xff; SIGNATURE_BYTES]);
+    let spoiled: [fn(&mut RecoveryFrame, &str, &str, &str); 5] = [
+        |frame, small_order, _, _| frame.old_recovery_key = small_order.to_owned(),
+        |frame, _, padded, _| frame.new_hub_key = padded.to_owned(),
+        |frame, _, _, _| frame.new_recovery_key = String::new(),
+        |frame, _, _, malleated| frame.handover_signature = malleated.to_owned(),
+        |frame, _, _, malleated| frame.rotation_signature = malleated.to_owned(),
+    ];
+    for spoil in spoiled {
+        let mut bad = good.clone();
+        spoil(&mut bad, &small_order, &padded, &malleated);
+        let frame = HubFrame::Challenge {
+            hub_nonce: encoded(&[0x55; KEY_BYTES]),
+            hub_key: encoded(key(0x66).as_bytes()),
+            hub_handshakes: 1,
+            hub_proof: encoded(signature(0x77).as_bytes()),
+            handovers: Vec::new(),
+            recoveries: vec![good.clone(), bad.clone()],
+        };
+        assert_eq!(hub_message(&frame), Err(WireRefused), "{bad:?}");
+    }
+}
+
+/// A hub sends no handover until ordinary rotation is built, and a
+/// `Challenge`'s handovers are read as strictly as its recoveries: 8 at
+/// most, each key and signature read strictly, or the whole frame is
+/// refused (decision 203).
+#[test]
+fn a_challenges_handovers_are_read_strictly() {
+    let HubFrame::Challenge {
+        hub_nonce,
+        hub_key,
+        hub_handshakes,
+        hub_proof,
+        handovers,
+        recoveries,
+    } = challenge_frame(&challenge())
+    else {
+        panic!("a challenge's frame");
+    };
+    assert_eq!(handovers, Vec::new());
+    let with = |handovers: Vec<HandoverFrame>| HubFrame::Challenge {
+        hub_nonce: hub_nonce.clone(),
+        hub_key: hub_key.clone(),
+        hub_handshakes,
+        hub_proof: hub_proof.clone(),
+        handovers,
+        recoveries: recoveries.clone(),
+    };
+    let good = HandoverFrame {
+        old_key: encoded(key(0x21).as_bytes()),
+        new_key: encoded(key(0x22).as_bytes()),
+        made_at: u64::MAX,
+        signature: encoded(signature(0x23).as_bytes()),
+    };
+    assert_eq!(
+        hub_message(&with(vec![good.clone(); 8])),
+        Ok(HubMessage::Challenge(challenge()))
+    );
+    assert_eq!(hub_message(&with(vec![good.clone(); 9])), Err(WireRefused));
+    let small_order = encoded(&domain::fleet::SMALL_ORDER_KEYS[0]);
+    let malleated = encoded(&[0xff; SIGNATURE_BYTES]);
+    for bad in [
+        HandoverFrame {
+            old_key: small_order.clone(),
+            ..good.clone()
+        },
+        HandoverFrame {
+            new_key: format!("{}=", good.new_key),
+            ..good.clone()
+        },
+        HandoverFrame {
+            signature: malleated,
+            ..good.clone()
+        },
+    ] {
+        assert_eq!(
+            hub_message(&with(vec![good.clone(), bad.clone()])),
+            Err(WireRefused),
+            "{bad:?}"
+        );
     }
 }
 
@@ -327,6 +449,8 @@ fn a_refusal_with_a_field_out_of_shape_is_refused() {
             hub_key: String::new(),
             hub_handshakes: 1,
             hub_proof: signature,
+            handovers: Vec::new(),
+            recoveries: Vec::new(),
         },
     ] {
         assert_eq!(hub_message(&frame), Err(WireRefused), "{frame:?}");

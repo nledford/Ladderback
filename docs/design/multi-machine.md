@@ -135,6 +135,16 @@ Before 1.0 a hub and its machines upgrade together: a release that changes the h
 
 **The recovery chain and the machine's key** ([decision 203](decisions/203-handshake-1-carries-the-recovery-chain-and-the-machine-key.md)). Handshake 1's `Challenge` carries `recoveries`, the hub's kept `recovery-handover` and `recovery-rotation` statements, at most 8 and an empty list when there are none, and its `Proof` carries `machine_key`, the machine's public key, which the machine proof signs. Both are required. A hub checks a registered machine's proof against the key it registered and ignores `machine_key`; it uses `machine_key` only for a machine its registry doesn't know, during a recovery's intake. No handshake 2 is built, and `hub_handshakes` lists only 1. Upgrade the hub first, then its machines: neither side reads the other's messages across this change.
 
+**A machine follows the chain** ([decision 120](decisions/120-agent-hub-connection-security.md), "Rotation, recovery and the handover chain"). It checks `recoveries` from the recovery key it pins and the recovery number it holds:
+
+- Each `recovery-rotation` above that number is signed by the recovery key before it, the numbers rise by one, and the `recovery-handover` of the highest recovery is signed by that recovery's own recovery key.
+- A recovery at or below its number, or up to the one that handed over to the recovery key it pinned, is passed over.
+- A gap, a reordered list or a bad signature follows nothing, and `Challenge` must then prove the pinned hub key.
+- Otherwise the hub proof, the machine proof and `Welcome` are checked against the hub key the highest recovery hands over to. Once `Welcome` holds, `hub-pin` keeps that hub key, the new recovery key and the recovery number, its generation floor starts again at 1, and its addresses stay.
+- It probes each of its addresses, the one the person gave and then the token's, and proves itself only to the one whose hub follows to the highest recovery, the first on a tie, and otherwise to the first that proved the pinned key, so a leaked key answering at one address, or sending a shorter chain, can't keep it from the recovered hub at the other. Once one address proved its hub, the connection to it is held while the rest are probed, all within 5 s, well inside the hub's 15 s handshake limit; an address that doesn't answer by then counts as failed. `ladderback pair <address>` follows the chain at the address given.
+- The pin is read again once the connection counter's attempt is held, which lasts until the pin is written. When another connection moved it to another hub key or recovery meanwhile, this one proves nothing and ends, and the next sync tries again; otherwise only this connection's own changes are added to the pin as read, and `Welcome` is checked against its generation floor.
+- The recovery number outranks the generation and epoch in each epoch floor (decision 137), so a floor a leaked key set gives way to the recovered hub's grants. A recovered hub still checks a reported floor's proof against its current key alone (decision 194, slice 3 of #1468).
+
 The browser never talks to agents directly. When looking at a remote machine, the hub UI calls hub APIs, and the hub forwards requests like "run now" or "fetch log" over the agent's socket.
 
 ### 7.3 Repository maintenance: exactly one owner

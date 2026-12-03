@@ -30,6 +30,7 @@ Feature: The command line's help
         | pair --help            |
         | hub-status --help      |
         | unpair --help          |
+        | hub-recover --help     |
         | recovery-kit --help    |
         | install-service --help |
         | remove-service --help  |

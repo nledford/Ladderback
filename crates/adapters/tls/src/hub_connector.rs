@@ -417,7 +417,7 @@ mod tests {
     /// A `Challenge` padded to `bytes`, a field this build doesn't know
     /// making up the length.
     fn challenge_of(bytes: usize) -> String {
-        let head = r#"{"type":"challenge","hub_nonce":"n","hub_key":"k","hub_handshakes":1,"hub_proof":"p","pad":""#;
+        let head = r#"{"type":"challenge","hub_nonce":"n","hub_key":"k","hub_handshakes":1,"hub_proof":"p","handovers":[],"recoveries":[],"pad":""#;
         format!("{head}{}\"}}", "a".repeat(bytes - head.len() - 2))
     }
 

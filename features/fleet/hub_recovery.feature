@@ -112,3 +112,22 @@ Feature: Recovering the hub with its recovery seed
     And the hub's terminal runs the hub-recover command with the seed as an argument
     Then the command refuses, saying how to give the seed, and shows no part of it
     And the hub's keys are as they were, and its data folder keeps no recovery
+
+  @e2e
+  Scenario: A paired machine keeps syncing with its hub after hub-recover and a restart
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    And the hub's recovery seed is kept from its kit
+    And a machine named "e2e-laptop" paired with the token from its terminal
+    And the hub has stopped
+    And the person approved "e2e-laptop" at the hub's terminal
+    When the hub serves again on the same address
+    And the machine's daemon starts
+    Then the hub soon shows "e2e-laptop" online
+    When the hub stops
+    And the hub's terminal runs the hub-recover command with --out and a new file, the seed on standard input in groups
+    And the hub serves again on the same address
+    Then the hub soon shows "e2e-laptop" online
+    And the machine's hub-pin names the hub's new key and recovery key, under recovery 1
+    When the hub restarts on the same address
+    Then the hub soon shows "e2e-laptop" online

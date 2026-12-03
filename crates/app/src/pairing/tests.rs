@@ -827,12 +827,12 @@ async fn a_bad_challenge_gets_nothing_of_the_token() {
         .unwrap();
     let forged = Challenge {
         hub_proof: Signature::from_bytes([0; 64]).unwrap(),
-        ..good
+        ..good.clone()
     };
-    let another_session = good;
+    let another_session = good.clone();
     let none_spoken = Challenge {
         hub_handshakes: Handshakes::from_bits(0b10),
-        ..good
+        ..good.clone()
     };
     for (challenge, exporter, expected) in [
         (forged, Some(EXPORTER), AgentPairingError::HubProofInvalid),
@@ -887,6 +887,7 @@ async fn a_hub_that_speaks_no_common_handshake_is_named() {
         hub_key: *keys.key(),
         hub_handshakes: handshakes,
         hub_proof: FakeSigning.sign(&hub_seed, &proof.to_bytes()).unwrap(),
+        recoveries: Vec::new(),
     };
     assert_eq!(
         agent

@@ -9,18 +9,19 @@ use std::num::NonZeroU64;
 
 use api::MsgArg;
 use api::sync::{
-    AckPayload, AgentApproval, AgentFrame, FloorPayload, GrantPayload, GrantsPayload, HelloPayload,
-    HolderFrame, HubFrame, MAX_FRAME_BYTES, OutboxPayload, ReleasePayload, ReleasedPayload,
-    RepoPayload, ReportPayload, ReposPayload, WarningCountPayload, WelcomePayload, WithheldPayload,
+    AckPayload, AgentApproval, AgentFrame, FloorPayload, GrantPayload, GrantsPayload,
+    HandoverFrame, HelloPayload, HolderFrame, HubFrame, MAX_FRAME_BYTES, OutboxPayload,
+    RecoveryFrame, ReleasePayload, ReleasedPayload, RepoPayload, ReportPayload, ReposPayload,
+    WarningCountPayload, WelcomePayload, WithheldPayload,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use domain::fleet::{
     Accepts, Ack, AgentEnvelope, AgentReport, Approval, BindingKind, Challenge, Connect,
     EpochSeconds, FailureDetail, FailureWords, Handshakes, Happening, Hello, Holder, Hostname,
-    HubEnvelope, KEY_BYTES, MachineFingerprint, MachineZone, Nonce, OutboxEpoch, OutboxPosition,
-    Pair, PairAnswer, Paired, Proof, Protocols, PublicKey, Refused, ReportSeq, SIGNATURE_BYTES,
-    Signature, WarningCount, WarningCounts, Welcome, WireName,
+    HubEnvelope, KEY_BYTES, MAX_RECOVERIES, MachineFingerprint, MachineZone, Nonce, OutboxEpoch,
+    OutboxPosition, Pair, PairAnswer, Paired, Proof, Protocols, PublicKey, Recovery, Refused,
+    ReportSeq, SIGNATURE_BYTES, Signature, WarningCount, WarningCounts, Welcome, WireName,
 };
 use domain::maintenance::{
     Grant, LeaseEpoch, RepoGrants, ReportedFloor, RepositoryReport, RepositoryReports,
@@ -92,7 +93,69 @@ pub fn challenge_frame(challenge: &Challenge) -> HubFrame {
         hub_key: encoded(challenge.hub_key.as_bytes()),
         hub_handshakes: challenge.hub_handshakes.bits(),
         hub_proof: encoded(challenge.hub_proof.as_bytes()),
+        // Ordinary rotation isn't built, so a hub has no handover to send.
+        handovers: Vec::new(),
+        recoveries: recovery_frames(&challenge.recoveries),
     }
+}
+
+/// Each recovery's frame, oldest first.
+fn recovery_frames(recoveries: &[Recovery]) -> Vec<RecoveryFrame> {
+    recoveries
+        .iter()
+        .map(|recovery| RecoveryFrame {
+            number: recovery.number,
+            made_at: recovery.made_at.seconds(),
+            old_recovery_key: encoded(recovery.old_recovery_key.as_bytes()),
+            new_recovery_key: encoded(recovery.new_recovery_key.as_bytes()),
+            new_hub_key: encoded(recovery.new_hub_key.as_bytes()),
+            handover_signature: encoded(recovery.handover_signature.as_bytes()),
+            rotation_signature: encoded(recovery.rotation_signature.as_bytes()),
+        })
+        .collect()
+}
+
+/// The most handovers a `Challenge` may carry (§16, decision 120,
+/// "Rotation, recovery and the handover chain").
+const MAX_HANDOVERS: usize = 8;
+
+/// Whether a `Challenge`'s handovers read: at most [`MAX_HANDOVERS`], each
+/// key and signature read strictly (decision 203). This build follows no
+/// ordinary rotation, so it keeps none of them.
+fn handovers_read(frames: &[HandoverFrame]) -> Result<(), WireRefused> {
+    if frames.len() > MAX_HANDOVERS {
+        return Err(WireRefused);
+    }
+    for frame in frames {
+        key(&frame.old_key)?;
+        key(&frame.new_key)?;
+        signature(&frame.signature)?;
+    }
+    Ok(())
+}
+
+/// The recoveries a `Challenge`'s frames hold: at most
+/// [`MAX_RECOVERIES`], each key and signature read strictly. A list past
+/// that refuses the frame; whether the recoveries follow each other is the
+/// machine's check (`domain::fleet::follow_recoveries`).
+fn recoveries_of(frames: &[RecoveryFrame]) -> Result<Vec<Recovery>, WireRefused> {
+    if frames.len() > MAX_RECOVERIES {
+        return Err(WireRefused);
+    }
+    frames
+        .iter()
+        .map(|frame| {
+            Ok(Recovery {
+                number: frame.number,
+                made_at: EpochSeconds::from_seconds(frame.made_at),
+                old_recovery_key: key(&frame.old_recovery_key)?,
+                new_recovery_key: key(&frame.new_recovery_key)?,
+                new_hub_key: key(&frame.new_hub_key)?,
+                handover_signature: signature(&frame.handover_signature)?,
+                rotation_signature: signature(&frame.rotation_signature)?,
+            })
+        })
+        .collect()
 }
 
 pub fn answer_frame(answer: &PairAnswer) -> HubFrame {
@@ -712,12 +775,18 @@ pub fn hub_message(frame: &HubFrame) -> Result<HubMessage, WireRefused> {
             hub_key,
             hub_handshakes,
             hub_proof,
-        } => Ok(HubMessage::Challenge(Challenge {
-            hub_nonce: Nonce::from_bytes(decoded(hub_nonce)?),
-            hub_key: key(hub_key)?,
-            hub_handshakes: Handshakes::from_bits(*hub_handshakes),
-            hub_proof: signature(hub_proof)?,
-        })),
+            handovers,
+            recoveries,
+        } => {
+            handovers_read(handovers)?;
+            Ok(HubMessage::Challenge(Challenge {
+                hub_nonce: Nonce::from_bytes(decoded(hub_nonce)?),
+                hub_key: key(hub_key)?,
+                hub_handshakes: Handshakes::from_bits(*hub_handshakes),
+                hub_proof: signature(hub_proof)?,
+                recoveries: recoveries_of(recoveries)?,
+            }))
+        }
         HubFrame::Paired {
             recovery_key,
             signature: signed,

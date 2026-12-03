@@ -248,6 +248,7 @@ impl ConnectFailure {
             }
             Self::Link(LinkError::Closed { .. } | LinkError::Unreadable)
             | Self::OutOfTurn
+            | Self::PinChanged
             | Self::Unsigned
             | Self::Welcome(WelcomeRefused::Expiry | WelcomeRefused::Protocols) => {
                 refused(ErrorCode::HubLinkLost)

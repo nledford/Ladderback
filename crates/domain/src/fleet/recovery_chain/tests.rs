@@ -1,0 +1,308 @@
+use proptest::prelude::*;
+
+use super::*;
+use crate::fleet::keys::{KEY_BYTES, SIGNATURE_BYTES};
+use crate::fleet::signed::EpochSeconds;
+
+/// A key no other index makes.
+fn key(index: u8) -> PublicKey {
+    let mut bytes = [index.wrapping_add(2); KEY_BYTES];
+    bytes[KEY_BYTES - 1] &= 0x3f;
+    PublicKey::from_bytes(bytes).unwrap()
+}
+
+/// A stand-in for Ed25519: the signer's key, then a hash of the bytes, so
+/// a signature verifies only under its key and over its bytes.
+fn sign(key: &PublicKey, bytes: &SignedBytes) -> Signature {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in bytes.as_bytes() {
+        hash = (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3);
+    }
+    let mut signature = [0; SIGNATURE_BYTES];
+    signature[..KEY_BYTES].copy_from_slice(key.as_bytes());
+    signature[KEY_BYTES..KEY_BYTES + 8].copy_from_slice(&hash.to_le_bytes());
+    Signature::from_bytes(signature).unwrap()
+}
+
+/// A signature no key here makes.
+fn blank() -> Signature {
+    Signature::from_bytes([0; SIGNATURE_BYTES]).unwrap()
+}
+
+fn verifies(key: &PublicKey, bytes: &SignedBytes, signature: &Signature) -> bool {
+    sign(key, bytes) == *signature
+}
+
+/// The recovery key the recovery numbered `number` hands over to; the one
+/// before the first is `recovery_key(0)`.
+fn recovery_key(number: u32) -> PublicKey {
+    key(u8::try_from(number % 100).unwrap())
+}
+
+fn hub_key(number: u32) -> PublicKey {
+    key(100 + u8::try_from(number % 100).unwrap())
+}
+
+/// The recovery numbered `number`, from the recovery key of the one before
+/// to its own, both statements signed by the key before.
+fn recovery(number: u32) -> Recovery {
+    let old = recovery_key(number - 1);
+    let mut recovery = Recovery {
+        number,
+        made_at: EpochSeconds::from_seconds(1_700_000_000 + u64::from(number)),
+        old_recovery_key: old,
+        new_recovery_key: recovery_key(number),
+        new_hub_key: hub_key(number),
+        handover_signature: blank(),
+        rotation_signature: blank(),
+    };
+    recovery.handover_signature = sign(&old, &recovery.handover().to_bytes());
+    recovery.rotation_signature = sign(&old, &recovery.rotation().to_bytes());
+    recovery
+}
+
+fn chain(numbers: std::ops::RangeInclusive<u32>) -> Vec<Recovery> {
+    numbers.map(recovery).collect()
+}
+
+fn followed(number: u32) -> Option<Followed> {
+    Some(Followed {
+        number,
+        hub_key: hub_key(number),
+        recovery_key: recovery_key(number),
+    })
+}
+
+/// What a machine that followed recovery `number`, or paired before any,
+/// follows of `recoveries`.
+fn follow(number: u32, recoveries: &[Recovery]) -> Result<Option<Followed>, ChainRefused> {
+    follow_recoveries(recovery_key(number), number, recoveries, verifies)
+}
+
+#[test]
+fn a_hub_never_recovered_leaves_the_pin_as_it_is() {
+    assert_eq!(follow(0, &[]), Ok(None));
+}
+
+#[test]
+fn a_machine_follows_the_highest_recovery_above_its_number() {
+    assert_eq!(follow(0, &chain(1..=1)), Ok(followed(1)));
+    assert_eq!(follow(0, &chain(1..=3)), Ok(followed(3)));
+    assert_eq!(follow(2, &chain(1..=5)), Ok(followed(5)));
+}
+
+#[test]
+fn recoveries_at_or_below_the_machines_number_are_passed_over() {
+    assert_eq!(follow(3, &chain(1..=3)), Ok(None));
+    // Their signatures aren't checked: the machine followed them already.
+    let mut recoveries = chain(1..=4);
+    for passed in &mut recoveries[..3] {
+        passed.rotation_signature = blank();
+        passed.handover_signature = blank();
+    }
+    assert_eq!(follow(3, &recoveries), Ok(followed(4)));
+}
+
+#[test]
+fn a_machine_paired_after_a_recovery_follows_from_the_key_it_pinned() {
+    // Paired after recovery 2, it pins recovery 2's key, its number still 0.
+    let pinned = recovery_key(2);
+    let follows = |recoveries: &[Recovery]| follow_recoveries(pinned, 0, recoveries, verifies);
+    assert_eq!(follows(&chain(1..=2)), Ok(None));
+    assert_eq!(follows(&chain(1..=4)), Ok(followed(4)));
+    assert_eq!(follows(&chain(2..=3)), Ok(followed(3)));
+}
+
+#[test]
+fn a_machine_paired_after_recoveries_the_hub_no_longer_keeps_follows_from_its_key() {
+    // Paired after recovery 1, its number still 0, while recoveries 2 to 9
+    // pushed recovery 1 out of the 8 the hub keeps.
+    assert_eq!(
+        follow_recoveries(recovery_key(1), 0, &chain(2..=9), verifies),
+        Ok(followed(9))
+    );
+    // The first rotation must still be signed by the key it pinned.
+    assert_eq!(
+        follow_recoveries(recovery_key(1), 0, &chain(3..=9), verifies),
+        Err(ChainRefused::Signature)
+    );
+}
+
+#[test]
+fn a_number_missing_after_the_machines_is_a_gap() {
+    assert_eq!(follow(1, &chain(3..=3)), Err(ChainRefused::Gap));
+    assert_eq!(follow(2, &chain(4..=6)), Err(ChainRefused::Gap));
+}
+
+#[test]
+fn recoveries_at_or_below_the_machines_number_are_passed_over_by_number_alone() {
+    // A hub restored from a copy older than the machine's recovery 5: none
+    // of its recoveries hands over to the key the machine pins.
+    assert_eq!(
+        follow_recoveries(recovery_key(5), 5, &chain(1..=4), verifies),
+        Ok(None)
+    );
+}
+
+#[test]
+fn a_number_missing_between_two_recoveries_is_a_gap() {
+    let recoveries = [recovery(1), recovery(3)];
+    assert_eq!(follow(0, &recoveries), Err(ChainRefused::Gap));
+    // Below the machine's number too: the list isn't the hub's.
+    assert_eq!(
+        follow(5, &[recovery(1), recovery(3)]),
+        Err(ChainRefused::Gap)
+    );
+}
+
+#[test]
+fn a_list_out_of_order_is_refused() {
+    assert_eq!(
+        follow(0, &[recovery(2), recovery(1)]),
+        Err(ChainRefused::Reordered)
+    );
+    assert_eq!(
+        follow(0, &[recovery(1), recovery(1)]),
+        Err(ChainRefused::Reordered)
+    );
+    assert_eq!(
+        follow(9, &[recovery(2), recovery(1)]),
+        Err(ChainRefused::Reordered)
+    );
+}
+
+#[test]
+fn a_rotation_not_signed_by_the_key_before_is_refused() {
+    let mut recoveries = chain(1..=3);
+    recoveries[1].rotation_signature = sign(&key(99), &recoveries[1].rotation().to_bytes());
+    assert_eq!(follow(0, &recoveries), Err(ChainRefused::Signature));
+    // Nor by the handover's signature in its place.
+    let mut recoveries = chain(1..=3);
+    recoveries[1].rotation_signature = recoveries[1].handover_signature;
+    assert_eq!(follow(0, &recoveries), Err(ChainRefused::Signature));
+}
+
+#[test]
+fn a_chain_that_doesnt_start_at_the_pinned_key_is_refused() {
+    // Recovery 1 from another key, signed by it: the pin's key never
+    // signed it.
+    let mut first = recovery(1);
+    first.old_recovery_key = key(99);
+    first.rotation_signature = sign(&key(99), &first.rotation().to_bytes());
+    first.handover_signature = sign(&key(99), &first.handover().to_bytes());
+    assert_eq!(follow(0, &[first]), Err(ChainRefused::Signature));
+}
+
+#[test]
+fn a_link_naming_another_key_before_is_refused_even_signed_by_the_right_one() {
+    let mut recoveries = chain(1..=2);
+    let second = &mut recoveries[1];
+    second.old_recovery_key = key(99);
+    second.rotation_signature = sign(&recovery_key(1), &second.rotation().to_bytes());
+    second.handover_signature = sign(&recovery_key(1), &second.handover().to_bytes());
+    assert_eq!(follow(0, &recoveries), Err(ChainRefused::Signature));
+}
+
+#[test]
+fn the_highest_recoverys_handover_must_be_signed_by_its_recovery_key() {
+    let mut recoveries = chain(1..=2);
+    recoveries[1].handover_signature = sign(&recovery_key(0), &recoveries[1].handover().to_bytes());
+    assert_eq!(follow(0, &recoveries), Err(ChainRefused::Signature));
+    let mut recoveries = chain(1..=2);
+    recoveries[1].handover_signature = recoveries[1].rotation_signature;
+    assert_eq!(follow(0, &recoveries), Err(ChainRefused::Signature));
+}
+
+#[test]
+fn only_the_highest_recoverys_handover_is_followed() {
+    // An earlier handover is superseded, so it isn't checked.
+    let mut recoveries = chain(1..=2);
+    recoveries[0].handover_signature = blank();
+    assert_eq!(follow(0, &recoveries), Ok(followed(2)));
+}
+
+#[test]
+fn a_number_changed_after_signing_is_refused() {
+    let mut recoveries = chain(1..=1);
+    let signed_for_five = Recovery {
+        number: 5,
+        ..recoveries[0].clone()
+    };
+    recoveries[0].rotation_signature =
+        sign(&recovery_key(0), &signed_for_five.rotation().to_bytes());
+    assert_eq!(follow(0, &recoveries), Err(ChainRefused::Signature));
+}
+
+#[test]
+fn a_hub_key_changed_after_signing_is_refused() {
+    let mut recoveries = chain(1..=1);
+    recoveries[0].new_hub_key = key(99);
+    assert_eq!(follow(0, &recoveries), Err(ChainRefused::Signature));
+}
+
+#[test]
+fn a_machine_at_the_highest_number_follows_nothing() {
+    let mut last = recovery(1);
+    last.number = u32::MAX;
+    assert_eq!(
+        follow_recoveries(recovery_key(1), u32::MAX, &[last], verifies),
+        Ok(None)
+    );
+}
+
+proptest! {
+    /// From any point of a chain, a machine follows its last recovery, or
+    /// nothing when it holds that one already: by its number, or, paired
+    /// after that recovery, by the recovery key it pinned under number 0.
+    #[test]
+    fn a_machine_follows_a_chain_from_any_point(
+        first in 1_u32..50,
+        length in 1_u32..=8,
+        at in 0_u32..10,
+        paired_after in any::<bool>(),
+    ) {
+        let last = first + length - 1;
+        let number = (first - 1 + at).min(last);
+        let recoveries = chain(first..=last);
+        let expected = if number < last { followed(last) } else { None };
+        let pinned_number = if paired_after { 0 } else { number };
+        prop_assert_eq!(
+            follow_recoveries(recovery_key(number), pinned_number, &recoveries, verifies),
+            Ok(expected)
+        );
+    }
+
+    /// Any signature the machine checks, made by another key, refuses the
+    /// whole chain.
+    #[test]
+    fn any_bad_signature_above_the_machines_number_refuses_the_chain(
+        length in 1_u32..=8,
+        at in 0_u32..8,
+        handover in any::<bool>(),
+    ) {
+        let mut recoveries = chain(1..=length);
+        if handover {
+            // Only the last handover is checked.
+            let last = recoveries.last_mut().unwrap();
+            last.handover_signature = sign(&key(99), &last.handover().to_bytes());
+        } else {
+            let forged = &mut recoveries[usize::try_from(at % length).unwrap()];
+            forged.rotation_signature = sign(&key(99), &forged.rotation().to_bytes());
+        }
+        prop_assert_eq!(follow(0, &recoveries), Err(ChainRefused::Signature));
+    }
+
+    /// Two recoveries swapped refuse the chain, wherever the machine
+    /// stands.
+    #[test]
+    fn a_swapped_pair_refuses_the_chain(
+        length in 2_u32..=8,
+        at in 0_u32..7,
+        number in 0_u32..10,
+    ) {
+        let mut recoveries = chain(1..=length);
+        let index = usize::try_from(at % (length - 1)).unwrap();
+        recoveries.swap(index, index + 1);
+        prop_assert_eq!(follow(number, &recoveries), Err(ChainRefused::Reordered));
+    }
+}

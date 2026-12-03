@@ -48,6 +48,8 @@ mod leaving;
 mod offline_alerts;
 #[path = "pairing_from_the_page.rs"]
 mod page;
+#[path = "recovery_followed.rs"]
+mod recovery_followed;
 #[path = "recovery_kit.rs"]
 mod recovery_kit;
 #[path = "removed_new_id.rs"]
@@ -174,6 +176,26 @@ impl Hub {
             .await;
         assert_ne!(restarted.keys.key(), self.keys.key());
         restarted
+    }
+
+    /// A copy of this hub's key files as they are now, served on its
+    /// registry: what someone with its leaked key holds, which a recovery
+    /// of this hub leaves as it is.
+    async fn copied(&self) -> Self {
+        let identity = Arc::new(InMemoryIdentity::default());
+        let seed = self.identity.seed(SeedFile::HubKey).await.unwrap();
+        identity
+            .keep_seed(SeedFile::HubKey, seed.expect("the hub's key"))
+            .await
+            .unwrap();
+        let recovery_key = self.identity.recovery_key().await.unwrap();
+        identity
+            .keep_recovery_key(recovery_key.expect("the hub's recovery key"))
+            .await
+            .unwrap();
+        let copy = self.restarted_on(identity).await;
+        assert_eq!(copy.keys.key(), self.keys.key());
+        copy
     }
 
     /// This hub's daemon started again: on its registry, its key files and
@@ -359,6 +381,9 @@ pub struct PairingWorld {
     /// The hub's recoveries with its recovery seed
     /// (`fleet/hub_recovery.feature`).
     recovery: hub_recovery::RecoveryWorld,
+    /// The first agent following the hub's recovery
+    /// (`fleet/pairing.feature`).
+    followed: recovery_followed::FollowedWorld,
     /// The machines the hub's browsers heard start waiting, by machine ID,
     /// each with the token ID it paired with, as the steps read them
     /// (`fleet/pairing_dialog.feature`).
@@ -530,11 +555,16 @@ impl PairingWorld {
 
     /// The connector to `hub`, which answers only where the world says.
     fn connector_to(&self, hub: &Hub) -> Arc<LoopbackHubConnector> {
+        Arc::new(self.connector(hub))
+    }
+
+    /// [`Self::connector_to`], unshared, for a test to shape further.
+    fn connector(&self, hub: &Hub) -> LoopbackHubConnector {
         let connector = LoopbackHubConnector::to(hub.pairing.clone()).watching(hub.clock.clone());
-        Arc::new(match self.only_at {
+        match self.only_at {
             Some((host, port)) => connector.only_at(host, port),
             None => connector,
-        })
+        }
     }
 
     /// `machine` connects to its hub; `answering` is the hub that answers
@@ -1353,7 +1383,11 @@ async fn keeps_token_address(agent: &mut Agent) {
 
 #[then("the agent tried the hub's new address first")]
 fn tried_new_first(agent: &mut Agent) {
-    assert_eq!(agent.pairing.tried(), ["hub-new.example:9443"]);
+    // The token's address after it only for a recovery to follow.
+    assert_eq!(
+        agent.pairing.tried().first().map(String::as_str),
+        Some("hub-new.example:9443")
+    );
 }
 
 #[then("the agent tried the hub's new address, then the address in its token")]

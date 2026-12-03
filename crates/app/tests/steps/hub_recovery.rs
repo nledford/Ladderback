@@ -106,7 +106,7 @@ impl PairingWorld {
     }
 
     /// The recovery numbered `number` the hub keeps.
-    async fn kept_recovery(&self, number: u32) -> Recovery {
+    pub(super) async fn kept_recovery(&self, number: u32) -> Recovery {
         self.recoveries()
             .await
             .as_slice()
