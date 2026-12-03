@@ -2,6 +2,8 @@
 
 **Handshake 1 (`/sync/v1`) is frozen: no field, label or message is added to it in place. Handshake 2, at `/sync/v2` with its labels starting `ladderback-sync-v2 `, is handshake 1 with one change: `Proof` also carries the machine's public key, which the machine proof already signs. A hub that speaks it lists 2 in `hub_handshakes`. A machine uses it only when it follows a recovery handover from a hub whose signed list names 2, or when `/sync/v1` answers 404, and speaks handshake 1 otherwise; a 404 on `/sync/v2` is judged against the signed list, as decision 120 has it. A release speaks handshakes 1 and 2, and dropping handshake 1 follows decision 88's rules** (recorded 2026-11-29, with the maintainer's approval to revise #1769; #1469, part of #1466; §7.2).
 
+**Superseded by decision 203** (2026-12-03, #1468): handshake 2 is never built. Before 1.0 handshake 1 changes in place: its `Challenge` carries the hub's recoveries and its `Proof` the machine's key, both required ([decision 203](203-handshake-1-carries-the-recovery-chain-and-the-machine-key.md)). The rest of this record is kept as it was decided.
+
 ## Why
 
 - **The need.** After a recovery onto an empty disk, the hub holds machines it doesn't know as pending ([decision 185](185-a-hub-recovered-onto-an-empty-disk-takes-its-machines-back-pending.md)). It checks a proof against the key it registered, and for such a machine it has none, so the machine has to send its key.

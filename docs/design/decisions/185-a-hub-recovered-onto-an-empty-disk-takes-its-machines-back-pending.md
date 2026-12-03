@@ -14,7 +14,7 @@
 
 1. **The fingerprint, matched by the person.** On an empty data folder, `hub-recover` reads the seed as decision 120 has it, shows the fingerprint of the recovery key it derives, and asks the person to confirm it is the one on their kit before it changes anything. An answer other than yes changes nothing. It asks, as on any recovery, whether the old hub is stopped or gone, and records this machine's identifier (decision 137).
 2. **The number from the kit.** The kit prints the recovery number of the recovery that made it, 0 on a hub's first kit. On an empty data folder `hub-recover` asks for it, and signs the recovery handover and the `recovery-rotation` to the new recovery key with that number plus one. Anywhere else the number still comes from `hub-recoveries`.
-3. **Machines come back pending.** A machine that follows the recovery handover and whose ID the registry doesn't hold sends its key on handshake 2 ([decision 188](188-handshake-2-adds-a-machines-key-to-its-proof.md)) and is held pending under its own machine ID and key, rather than refused `proof-refused`. Nothing it reports is acted on until a person approves it.
+3. **Machines come back pending.** A machine that follows the recovery handover and whose ID the registry doesn't hold sends its key in handshake 1's `Proof` ([decision 203](203-handshake-1-carries-the-recovery-chain-and-the-machine-key.md), which supersedes decision 188) and is held pending under its own machine ID and key, rather than refused `proof-refused`. Nothing it reports is acted on until a person approves it.
 4. **One list, one step-up.** The hub's page lists the waiting machines, each with its hostname, machine ID and key fingerprint, which the machine shows too, and approves those the person selects in one action with one fresh step-up (decision 120, "Who may make a token, approve or re-key"). Each approval is recorded and announced as a single one is.
 5. **No grant for 7 days and an hour.** After the recovery the hub grants no lease, moves no owner and runs no maintenance of its own for 7 days and an hour on its monotonic clock, whatever its registry holds, approved machines included. Machines keep backing up, and keep the leases they hold until those expire.
 
@@ -37,7 +37,7 @@ The maintainer's decision is silent on these. Each is the safest option found; t
 - **A machine that missed the last recovery can't follow this one.** The chain of `recovery-rotation`s was in `hub-recoveries`, lost with the disk, so a machine whose pinned recovery key is older than the kit's pairs again with a token.
 - **A mistyped number below the kit's** makes every machine refuse the handover as a key it doesn't trust (`hub-key-mismatch`), and nothing is granted. The person moves the new data folder aside and recovers again from the same kit. A number above the kit's costs nothing: machines follow any higher one.
 - **Built-in TLS needs [decision 186](186-a-machine-follows-its-hub-to-a-new-tls-key-never-to-a-new-address.md).** The rebuilt hub has a new TLS key, so a machine pinned to the old one reaches it only through that decision's retry; a hub at a new address is given to each machine. Behind a proxy nothing more is needed.
-- **A hub or machine of a release before the one that builds decision 188** can't take a machine back this way: a machine the recovered hub doesn't know pairs with a token, as today.
+- **A hub or machine of a release before the one that builds decision 203** can't connect to one that builds it ([decision 203](203-handshake-1-carries-the-recovery-chain-and-the-machine-key.md), "Upgrading"); both are upgraded, the hub first.
 - **The list can't vouch for a machine.** The registry is gone, so nothing tells a stranger that connects during the week from the real machines, and it can copy a real one's hostname or, from its snapshots' tags, its machine ID. The flag on a shared name or ID tells the person to compare a fingerprint with the machine. In the default deployment ([decision 182](182-the-default-deployment-is-a-home-network.md)) only a device on the person's own network can do this, and one that fills the intake's 20 places delays the real machines until the person rejects it.
 
 ## Scenario
@@ -60,7 +60,7 @@ The maintainer's decision is silent on these. Each is the safest option found; t
 - **Decision 121,** "The Recovery Kit": the kit prints its recovery number.
 - **Decision 137,** "Why": the window after a recovery onto an empty data folder lasts 7 days and an hour, whatever the registry holds.
 - **Decision 178:** that window doesn't end when the approved machines have reported.
-- **§7.2:** a machine the registry doesn't know, following that recovery, sends its key on handshake 2 and is held pending, not refused.
+- **§7.2:** a machine the registry doesn't know, following that recovery, sends its key in handshake 1's `Proof` and is held pending, not refused.
 
 ## Rejected
 

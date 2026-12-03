@@ -55,4 +55,4 @@ The maintainer's decision is silent on these. Each is the safest option found; t
 
 - **Deriving the TLS key from the recovery seed:** `hub-recover` would recreate the same fingerprint, but a leaked TLS key could then never be replaced without re-pairing, and the TLS key would hang on the root key.
 - **Documentation only:** every machine pairs again whenever a TLS key is lost.
-- **A signed statement of the certificate key in `Challenge`,** as first recorded here: the exporter binding already proves the certificate key, and the statement would change handshake 1 in place, which is frozen ([decision 188](188-handshake-2-adds-a-machines-key-to-its-proof.md)).
+- **A signed statement of the certificate key in `Challenge`,** as first recorded here: the exporter binding already proves the certificate key, and the statement would change handshake 1 in place, which decision 188 froze; [decision 203](203-handshake-1-carries-the-recovery-chain-and-the-machine-key.md) lets handshake 1 change in place before 1.0, and the statement stays rejected for the first reason.
