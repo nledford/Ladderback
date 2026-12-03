@@ -207,17 +207,6 @@ fn text(localizer: &Localizer, id: MessageId) -> String {
     localizer.message(id, &[]).into_text()
 }
 
-/// The exact build identity shared with the daemon binary built from this
-/// checkout; comparing only its display version misses same-version builds.
-fn page_build() -> api::BuildDto {
-    session::page_build(
-        env!("CARGO_PKG_VERSION"),
-        env!("LADDERBACK_BUILT_COMMIT"),
-        env!("LADDERBACK_BUILT_DIRTY"),
-        env!("LADDERBACK_BUILT_RELEASE"),
-    )
-}
-
 /// The page of `/_gallery`: the component gallery in a build that has it, and
 /// a path nothing serves in one that doesn't.
 fn gallery_page(localizer: Arc<Localizer>) -> AnyView {
@@ -477,15 +466,8 @@ fn App(localizer: Arc<Localizer>) -> impl IntoView {
     let reload_notice = RwSignal::new(false);
     let reload_message = text(&localizer, msg::UI_UPDATED_NOTICE);
     let reload_label = text(&localizer, msg::UI_UPDATED_RELOAD);
-    ws::watch_session(
-        warning,
-        ended,
-        told,
-        keep_offered,
-        page_build(),
-        reload_notice,
-        reload_message.clone(),
-    );
+    ws::watch_session(warning, ended, told, keep_offered);
+    ws::watch_artifact(reload_notice, reload_message.clone());
     // The hub's key, on a daemon serving as a hub, with the standing it was
     // read in: Settings shows its Machines tab once it is read (decision
     // 121).
@@ -509,12 +491,12 @@ fn App(localizer: Arc<Localizer>) -> impl IntoView {
         notice.set(SignInOffNotice::of(read.as_ref()));
         standing.set(Standing::of(read.as_ref()));
     });
-    // Recheck the daemon's build on every page without extending the session.
-    // A reader chooses when to reload; the notice never discards page state.
+    // Check the served UI without extending the session or discarding state.
     spawn_local(async move {
         loop {
             gloo_timers::future::sleep(Duration::from_secs(30)).await;
-            ws::check_build().await;
+            spawn_local(ws::refresh_told());
+            spawn_local(ws::check_artifact());
         }
     });
     // The page reads the hub's key once for each standing it is in, with

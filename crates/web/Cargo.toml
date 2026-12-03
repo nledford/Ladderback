@@ -7,7 +7,6 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-build = "build.rs"
 
 [features]
 # The development pseudolocales `en-XA` and `ar-XB`, which a page asks for with
@@ -49,7 +48,7 @@ lepticons-data.workspace = true
 l10n = { workspace = true, features = ["browser-intl"] }
 leptos.workspace = true
 leptos_router.workspace = true
-web-sys.workspace = true
+web-sys = { workspace = true, features = ["DomParser", "SupportedType"] }
 
 # A host test that needs a formatter skips, visibly, in a build without one.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

@@ -350,6 +350,20 @@ Then("the page does not yet offer an update reload", async function (this: Brows
   await expect(this.page.getByRole("button", { name: "Reload to use the new version" })).toHaveCount(0);
 });
 
+When("the daemon restarts with the same UI", async function (this: BrowserWorld) {
+  const response = this.page.waitForResponse((answer) => answer.url().endsWith("/index.html") && answer.request().method() === "GET", {
+    timeout: patienceMs(),
+  });
+  scripted(this).restarts();
+  await scripted(this).dropTheStream();
+  await response;
+});
+
+Then("the page does not offer an update reload after the check", async function (this: BrowserWorld) {
+  await sleep(STILL_MS);
+  await expect(this.page.getByRole("button", { name: "Reload to use the new version" })).toHaveCount(0);
+});
+
 When("the daemon is updated while the page stays open", async function (this: BrowserWorld) {
   let loads = 0;
   this.page.on("load", () => {
@@ -393,16 +407,9 @@ Then("the reload action moves below the update message", async function (this: B
 });
 When("the daemon reports the page build again", async function (this: BrowserWorld) {
   const daemon = scripted(this);
-  const response = this.page.waitForResponse(
-    (response) =>
-      response.url().endsWith("/api/v1/session") &&
-      response.request().method() === "GET" &&
-      response.request().headers()["x-ladderback-background"] === "1",
-    { timeout: patienceMs() },
-  );
   daemon.restoreBuild();
   await daemon.dropTheStream();
-  await response;
+  await daemon.untilReadSinceTheOpening();
 });
 
 Then("the update notice remains until reload", async function (this: BrowserWorld) {

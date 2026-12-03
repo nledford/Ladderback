@@ -64,3 +64,9 @@ Feature: The running version in the footer
     Then the update notice remains until reload
     When I activate the update reload button and wait for the page to reload
     And the page has no accessibility violations
+
+  Scenario: Restarting the daemon without changing its UI does not offer reload
+    Given the daemon can report an updated build
+    When I open the address "/operations"
+    And the daemon restarts with the same UI
+    Then the page does not offer an update reload after the check

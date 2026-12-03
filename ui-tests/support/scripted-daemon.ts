@@ -93,8 +93,8 @@ export class ScriptedDaemon {
    *  answers it; refuses it, as a daemon that can't read its store does
    *  (`refuseReads`); or gives it no answer, as one that has gone (`goAway`). */
   #reads: "answered" | "refused" | "unanswered" = "answered";
-  /** The replacement build returned to background session reads. */
-  #build: { version: string; commit: string; dirty: boolean; release: boolean } | null = null;
+  /** Whether the daemon serves a different UI artifact on the next check. */
+  #updatedUi = false;
   /** Tells the steps waiting on what the page did of each thing it does. */
   #changed = new Signal();
   /** The daemon start this daemon numbers its events in, and the number of
@@ -282,15 +282,17 @@ export class ScriptedDaemon {
       if (open !== null && open === this.#stream) this.#readsSinceTheOpening += 1;
       this.#changed.notify();
     });
+    await context.route("**/index.html", async (route) => {
+      if (!this.#updatedUi) return route.fallback();
+      const response = await route.fetch();
+      const html = await response.text();
+      const updated = html.replace(/(<meta name="ladderback-ui-artifact" content=")[0-9a-f]{64}(")/, `$1${"f".repeat(64)}$2`);
+      if (updated === html) throw new Error("the UI artifact identity was not found in the page");
+      await route.fulfill({ response, body: updated });
+    });
     // A sign-in that the real daemon accepts gives the history back to
     // this script.
     await context.route("**/api/v1/session", async (route) => {
-      const build = this.#build;
-      if (route.request().method() === "GET" && build !== null) {
-        const response = await route.fetch();
-        const body = (await response.json()) as Record<string, unknown>;
-        return route.fulfill({ response, json: { ...body, ...build } });
-      }
       if (route.request().method() !== "POST" || !this.#sessionsEnded) return route.fallback();
       const response = await route.fetch();
       if (response.ok()) this.#sessionsEnded = false;
@@ -430,18 +432,13 @@ export class ScriptedDaemon {
     this.#sessionsEnded = true;
   }
 
-  /** The daemon now reports a different build in its session answer. */
+  /** The daemon now serves another UI artifact. */
   updateBuild(): void {
-    this.#build = {
-      version: "99.0.0",
-      commit: "0123456789abcdef0123456789abcdef01234567",
-      dirty: false,
-      release: false,
-    };
+    this.#updatedUi = true;
   }
-  /** The daemon reports the build this page was compiled from again. */
+  /** The daemon serves the original UI artifact again. */
   restoreBuild(): void {
-    this.#build = null;
+    this.#updatedUi = false;
   }
 
   /** The daemon can't read its store: it refuses each reading of the

@@ -322,19 +322,24 @@ impl Signed {
     }
 }
 
-/// The page's build identity from the values embedded at compilation.
-pub(crate) fn page_build(version: &str, commit: &str, dirty: &str, release: &str) -> BuildDto {
-    BuildDto {
-        version: version.to_owned(),
-        commit: (!commit.is_empty()).then(|| commit.to_owned()),
-        dirty: dirty == "true",
-        release: release == "true",
-    }
+/// A UI artifact identity is a SHA-256 digest in lowercase hexadecimal.
+pub(crate) fn artifact_id(value: &str) -> Option<&str> {
+    (value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
+    .then_some(value)
 }
 
-/// Whether the daemon's build differs from the one embedded in this page.
-pub(crate) fn build_changed(page: &BuildDto, daemon: &BuildDto) -> bool {
-    page != daemon
+/// Missing or malformed identities cannot establish a change.
+pub(crate) fn artifact_changed(original: Option<&str>, current: Option<&str>) -> bool {
+    match (
+        original.and_then(artifact_id),
+        current.and_then(artifact_id),
+    ) {
+        (Some(original), Some(current)) => original != current,
+        _ => false,
+    }
 }
 
 /// What the daemon tells a page that may see the pages of itself, which the
@@ -513,46 +518,31 @@ pub(crate) fn signed_out_all_the_same(code: ErrorCode) -> bool {
 mod tests {
     use super::*;
     #[test]
-    fn a_page_reads_its_embedded_build_identity() {
-        let unknown = page_build("1.0.0", "", "false", "false");
-        assert_eq!(unknown.commit, None);
-        assert!(!unknown.dirty);
-        assert!(!unknown.release);
-        let release = page_build("1.0.0", "abcdef0", "true", "true");
-        assert_eq!(release.version, "1.0.0");
-        assert_eq!(release.commit.as_deref(), Some("abcdef0"));
-        assert!(release.dirty);
-        assert!(release.release);
+    fn artifact_identity_requires_exactly_lowercase_sha256_hex() {
+        let valid = "0123456789abcdef".repeat(4);
+        assert_eq!(artifact_id(&valid), Some(valid.as_str()));
+        for invalid in [
+            String::new(),
+            "a".repeat(63),
+            "a".repeat(65),
+            "A".repeat(64),
+            "g".repeat(64),
+            "é".repeat(32),
+        ] {
+            assert_eq!(artifact_id(&invalid), None);
+        }
     }
 
     #[test]
     fn a_page_detects_every_part_of_a_different_build_identity() {
-        let page = BuildDto {
-            version: "0.7.0".to_owned(),
-            commit: Some("abcdef0123456789".to_owned()),
-            dirty: false,
-            release: true,
-        };
-        assert!(!build_changed(&page, &page));
-        let changed = [
-            BuildDto {
-                version: "0.8.0".to_owned(),
-                ..page.clone()
-            },
-            BuildDto {
-                commit: Some("123456789abcdef0".to_owned()),
-                ..page.clone()
-            },
-            BuildDto {
-                dirty: true,
-                ..page.clone()
-            },
-            BuildDto {
-                release: false,
-                ..page.clone()
-            },
-        ];
-        assert!(changed.iter().all(|daemon| build_changed(&page, daemon)));
+        let original = "a".repeat(64);
+        let changed = "b".repeat(64);
+        assert!(!artifact_changed(Some(&original), Some(&original)));
+        assert!(artifact_changed(Some(&original), Some(&changed)));
+        assert!(!artifact_changed(None, Some(&changed)));
+        assert!(!artifact_changed(Some(&original), None));
+        assert!(!artifact_changed(Some("old"), Some(&changed)));
+        assert!(!artifact_changed(Some(&original), Some("invalid")));
     }
 
     fn session(sign_in: SignInStateDto, csrf: Option<&str>) -> SessionDto {

@@ -113,9 +113,6 @@ struct Session {
     warning: Option<RwSignal<bool>>,
     ended: Option<RwSignal<bool>>,
     told: Option<RwSignal<Option<Told>>>,
-    page_build: Option<api::BuildDto>,
-    reload_notice: Option<RwSignal<bool>>,
-    reload_message: Option<String>,
     keep_offered: Option<RwSignal<bool>>,
     waiting: Vec<oneshot::Sender<bool>>,
     signed_out: bool,
@@ -124,6 +121,7 @@ struct Session {
 
 thread_local! {
     static SESSION: RefCell<Session> = RefCell::new(Session::default());
+    static ARTIFACT: RefCell<Option<ArtifactWatch>> = const { RefCell::new(None) };
 }
 
 /// The page's clock, in milliseconds since the epoch. It is the wall clock,
@@ -144,49 +142,55 @@ pub(crate) fn watch_session(
     ended: RwSignal<bool>,
     told: RwSignal<Option<Told>>,
     keep_offered: RwSignal<bool>,
-    page_build: api::BuildDto,
-    reload_notice: RwSignal<bool>,
-    reload_message: String,
 ) {
     SESSION.with_borrow_mut(|session| {
         session.warning = Some(warning);
         session.ended = Some(ended);
         session.told = Some(told);
-        session.page_build = Some(page_build);
-        session.reload_notice = Some(reload_notice);
-        session.reload_message = Some(reload_message);
         session.keep_offered = Some(keep_offered);
     });
 }
 
-/// The daemon told the page what it runs and the update it found, as it
-/// does once the page may see the pages. Once a different build is seen, the
-/// notice stays until reload; a matching or absent answer cannot hide it.
+/// The daemon's build and release information remains the footer's source.
 fn told(told: Option<Told>) {
-    if let Some(told) = told {
-        let (shown, page_build, reload_notice, reload_message) = SESSION.with_borrow(|session| {
-            (
-                session.told,
-                session.page_build.clone(),
-                session.reload_notice,
-                session.reload_message.clone(),
-            )
-        });
-        if page_build
-            .as_ref()
-            .is_some_and(|page_build| crate::session::build_changed(page_build, &told.build))
-            && let Some(reload_notice) = reload_notice
-            && !reload_notice.get_untracked()
-        {
-            reload_notice.try_set(true);
-            if let Some(message) = reload_message.as_deref() {
-                crate::live::say(crate::announcer::Politeness::Polite, message);
-            }
-        }
-        if let Some(shown) = shown {
-            shown.try_set(Some(told));
-        }
+    if let Some(told) = told
+        && let Some(shown) = SESSION.with_borrow(|session| session.told)
+    {
+        shown.try_set(Some(told));
     }
+}
+
+struct ArtifactWatch {
+    original: Option<String>,
+    notice: RwSignal<bool>,
+    message: String,
+}
+
+/// Read the marker from the document's head, rejecting ambiguous documents.
+fn document_artifact(document: &web_sys::Document) -> Option<String> {
+    let selector = "head meta[name=\"ladderback-ui-artifact\"]";
+    if document.query_selector_all(selector).ok()?.length() != 1 {
+        return None;
+    }
+    let value = document
+        .query_selector(selector)
+        .ok()??
+        .get_attribute("content")?;
+    crate::session::artifact_id(&value).map(str::to_owned)
+}
+
+/// Capture the original document's identity once, before any later checks.
+pub(crate) fn watch_artifact(notice: RwSignal<bool>, message: String) {
+    let original = web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document_artifact(&document));
+    ARTIFACT.with_borrow_mut(|watch| {
+        *watch = Some(ArtifactWatch {
+            original,
+            notice,
+            message,
+        });
+    });
 }
 
 /// The daemon said where the page stands: a signed-out answer says whether
@@ -599,14 +603,60 @@ async fn session_within(signal: Option<&web_sys::AbortSignal>) -> Option<Session
     }
     Some(read)
 }
-/// Checks whether the daemon now serves a different build. This read is
-/// background traffic and must not extend a live session.
-pub(crate) async fn check_build() {
+/// Refresh the footer's daemon and update information as background traffic.
+pub(crate) async fn refresh_told() {
     let url = format!("{}{SESSION_PATH}", origin());
-    let Some(read) = poll(&url, Duration::from_secs(10)).await else {
+    if let Some(read) = poll(&url, Duration::from_secs(10)).await {
+        told(Told::of(&read));
+    }
+}
+
+/// Read the shipped entry page without credentials or a cached response.
+pub(crate) async fn check_artifact() {
+    let needed = ARTIFACT.with_borrow(|watch| {
+        watch
+            .as_ref()
+            .is_some_and(|watch| watch.original.is_some() && !watch.notice.get_untracked())
+    });
+    if !needed {
+        return;
+    }
+    let Some(deadline) = Deadline::new(Some(Duration::from_secs(10))) else {
         return;
     };
-    told(Told::of(&read));
+    let response = Request::get("/index.html")
+        .credentials(web_sys::RequestCredentials::Omit)
+        .header("Cache-Control", "no-cache")
+        .abort_signal(deadline.signal().as_ref())
+        .send()
+        .await;
+    let Ok(response) = response else { return };
+    if response.status() != 200 {
+        return;
+    }
+    let Ok(html) = response.text().await else {
+        return;
+    };
+    if deadline.passed() {
+        return;
+    }
+    let current = web_sys::DomParser::new()
+        .ok()
+        .and_then(|parser| {
+            parser
+                .parse_from_string(&html, web_sys::SupportedType::TextHtml)
+                .ok()
+        })
+        .and_then(|document| document_artifact(&document));
+    ARTIFACT.with_borrow(|watch| {
+        if let Some(watch) = watch
+            && !watch.notice.get_untracked()
+            && crate::session::artifact_changed(watch.original.as_deref(), current.as_deref())
+        {
+            watch.notice.try_set(true);
+            crate::live::say(crate::announcer::Politeness::Polite, &watch.message);
+        }
+    });
 }
 
 /// Whether the sign-in form offers Keep me signed in, as a page with no
@@ -760,15 +810,7 @@ pub(crate) fn watch(
                 // beside one still out.
                 let rereads = Rc::new(Cell::new(Rereads::default()));
                 let url = format!("{base}/api/v1/operations");
-                let mut first = true;
                 loop {
-                    if first {
-                        first = false;
-                    } else {
-                        // The build read must never hold up the operations
-                        // connection or its unreachable state.
-                        spawn_local(check_build());
-                    }
                     let asked = if connection.asks_for_the_person() {
                         Asked::ByPerson
                     } else {
@@ -887,7 +929,13 @@ async fn opened_stream(url: &str) -> Option<WebSocket> {
     let mut socket = WebSocket::open(url).ok()?;
     // Ready once the socket has opened or failed: gloo wakes it on either.
     let _ = poll_fn(|cx| Pin::new(&mut socket).poll_ready(cx)).await;
-    matches!(socket.state(), State::Open).then_some(socket)
+    if matches!(socket.state(), State::Open) {
+        spawn_local(check_artifact());
+        spawn_local(refresh_told());
+        Some(socket)
+    } else {
+        None
+    }
 }
 
 /// Reads `url` into a hub page through `land` (#569), as `backend::Rereads`
