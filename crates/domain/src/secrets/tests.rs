@@ -168,6 +168,16 @@ fn a_secret_is_replaced_as_go_quotes_it() {
     }
 }
 
+#[test]
+fn an_older_go_quote_hides_a_secret_with_a_new_unicode_character() {
+    let secret = "CANARY\\\u{7}\u{1cc00}";
+    let quoted = r"CANARY\\\a\U0001cc00";
+    assert_eq!(
+        redactor(&[secret]).redact(&format!(r#"rclone: "{quoted}""#)),
+        r#"rclone: "***""#
+    );
+}
+
 /// A secret in a TOML file (`config.toml`, a rustic profile) is written
 /// in a basic string with TOML's escapes: `\b`, `\t`, `\n`, `\f`, `\r`,
 /// `\e`, `\"` and `\\`, any character as `\xHH`, `\uHHHH` or
