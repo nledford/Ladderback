@@ -89,10 +89,7 @@ pub(crate) fn Operations(localizer: Arc<Localizer>) -> impl IntoView {
     let unreachable_body = text(&localizer, msg::UI_UNREACHABLE_BODY);
     let start_localizer = Arc::clone(&localizer);
     let empty = text(&localizer, msg::UI_NO_OPERATIONS);
-    let (started_text, still_waiting) = (
-        text(&localizer, msg::UI_BACKUP_STARTED),
-        text(&localizer, msg::UI_STILL_WAITING),
-    );
+    let still_waiting = text(&localizer, msg::UI_STILL_WAITING);
     let (pause_label, paused_said) = (
         text(&localizer, msg::UI_LIVE_PAUSE),
         text(&localizer, msg::UI_LIVE_PAUSED),
@@ -280,7 +277,11 @@ pub(crate) fn Operations(localizer: Arc<Localizer>) -> impl IntoView {
                         plans
                             .into_iter()
                             .map(|plan| {
-                                let started = started_text.clone();
+                                let started = text_with(
+                                    &start_localizer,
+                                    msg::UI_BACKUP_STARTED,
+                                    &[("plan", MsgArg::Text(plan.id.clone()))],
+                                );
                                 let still_waiting = still_waiting.clone();
                                 let url = format!("{}/api/v1/operations", start_base);
                                 let ops = start_ops;

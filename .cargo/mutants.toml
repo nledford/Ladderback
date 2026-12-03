@@ -476,7 +476,7 @@ exclude_re = [
     # answer" (`features/ui/repositories.feature`), and the start page's and
     # the AI agents tab's in `features/ui/first_load.feature`. Named by line,
     # so a moved line brings the mutant back to judge.
-    'crates/web/src/operations_page\.rs:211:75: replace == with != in Operations$',
+    'crates/web/src/operations_page\.rs:208:75: replace == with != in Operations$',
     'crates/web/src/repositories_page\.rs:325:68: replace == with != in Repositories$',
     'crates/web/src/start_page\.rs:130:67: replace == with != in Start$',
     'crates/web/src/settings/ai_agents\.rs:162:67: replace == with != in AiAgentsSection$',

@@ -31,9 +31,6 @@ ui-dashboard-own-unanswered = The { -hub } didn't say which { -machine } it is, 
 # Shown above the approved machines, and on a machine's page, while the hub, which said which machine it is itself, doesn't answer the page's request for that machine's status, which holds whether it is backed up; the page keeps asking, and counts it as needing attention.
 ui-dashboard-own-status-unanswered = The { -hub } didn't answer for its own { -machine }'s status, so that { -machine } can't be shown, and it counts as needing attention. The page asks again in a few seconds.
 
-# Shown in an alert above the cards, where a refusal shows, when the hub didn't answer the Back up menu's request to start a backup.
-ui-dashboard-backup-unanswered = The backup didn't start because the { -hub } couldn't be reached.
-
 # Shown beside the Back up button of the hub's own card while its request to start a plan's backup is on its way (#1953).
 # $plan (text): the plan's ID, as config.toml names it. It is shown as it came.
 ui-dashboard-backup-starting = Starting backup of { $plan }…
