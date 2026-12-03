@@ -50,6 +50,16 @@ The recovery seed takes the hub back if its key is lost or leaked, so keep it so
 
 Once the kit is stored away from the hub, confirm it: in a terminal on the hub's computer, run `ladderback recovery-kit --confirm`. It names one of the seed's 13 groups, chosen at random, and you type that group from your copy of the kit, in any case and with or without spaces; what you type isn't shown. A wrong group changes nothing. The right one makes the hub send `hub.recovery_kit_confirmed` to your notification rules and delete its own copy of the seed, so from then on only your copy can take the hub back, and `ladderback recovery-kit` says the kit was confirmed. Both commands work only for the user who owns the hub's data folder, the user the hub runs as.
 
+### Recovering the hub
+
+If the hub key leaks or is lost, recover the hub with the recovery seed from its Recovery Kit. Stop the hub's Ladderback first; the command refuses while it runs. Then, in a terminal on the hub's computer, as the user who owns its data folder, run `ladderback hub-recover`. It asks for the seed at a prompt that doesn't show what you type, or reads it from standard input, as `ladderback hub-recover < seed.txt`; it never takes the seed on the command line. Before it changes anything, it checks that the seed makes the recovery key the hub keeps, and a seed that doesn't changes nothing.
+
+The hub then gets a new hub key and a new recovery seed, and shows the new seed as a new Recovery Kit with the next recovery number, on the terminal or, with `--out <file>`, in a new file only you can read. Store that kit and confirm it as above: the old seed recovers the hub no more. Start the hub again.
+
+Each paired machine follows the recovery the next time it connects: it checks that the recovery key it pinned when it paired signed the hub's new key, then trusts the new key and the new recovery key in place of the old ones, and keeps the hub's addresses it knew. Nothing needs doing on the machines, which must run the same release as the hub. The hub keeps its last 8 recoveries: a machine that missed more than that can't follow, and must leave the hub and pair again ([Leaving a hub](#leaving-a-hub)).
+
+A machine stays with the old key until it reaches the recovered hub, so someone holding the leaked key can still answer it until then. It tries every address it knows, the one you gave it and its token's, so a leaked key answering at one of them doesn't keep it from the recovered hub at the other. If the recovered hub answers at neither, give the machine an address where it does with `ladderback pair <address>`: the machine follows the recovery there and keeps that address.
+
 ## Pairing a machine
 
 Pairing takes two steps: a pairing token from the hub, given to the machine, at its terminal with `ladderback pair` or in its own web UI; then your approval on the hub, once you have compared the machine's key. Each token pairs one machine, once.
@@ -158,6 +168,7 @@ rustic rewrites each snapshot it retags, so each gets a new ID. The history of o
 
 ## Known limits
 
-- **Losing the hub's machine.** Machines keep backing up, and within 7 days their leases run out, after which they maintain nothing ([Maintenance with a hub](hub-maintenance.md)). There is no way yet to recover the hub ([#1466](https://github.com/nledford/Ladderback/issues/1466)): pair its machines with a new one once each has left the old one ([Leaving a hub](#leaving-a-hub)). Keep your copy of the hub's key files ([Keeping the hub's keys](#keeping-the-hubs-keys)).
+- **Losing the hub's machine.** Machines keep backing up, and within 7 days their leases run out, after which they maintain nothing ([Maintenance with a hub](hub-maintenance.md)). `ladderback hub-recover` replaces a leaked or lost hub key ([Recovering the hub](#recovering-the-hub)), but it runs in the hub's own data folder: there is no way yet to move a hub to a new machine ([#1466](https://github.com/nledford/Ladderback/issues/1466)). Pair its machines with a new hub once each has left the old one ([Leaving a hub](#leaving-a-hub)). Keep your copy of the hub's key files ([Keeping the hub's keys](#keeping-the-hubs-keys)).
 - **A removed machine doesn't leave its hub by itself.** It keeps its hub's key and maintains nothing once its leases run out, until you run `ladderback unpair` on it, or take a new machine ID and pair it again ([Leaving a hub](#leaving-a-hub)).
 - **Pairing tokens at the hub's terminal.** `--list` and `--revoke` work only while the hub's Ladderback is stopped. While it runs, use **Unused pairing tokens** on the Machines tab.
+- **An address that doesn't answer slows each sync.** A machine with two addresses, the one you gave it and its token's, tries both on every connection. When its token's address takes the connection but never answers, each sync waits up to 5 seconds for it; when the address you gave does, up to 15 seconds before it tries the token's. Give the machine an address that answers with `ladderback pair <address>`.
