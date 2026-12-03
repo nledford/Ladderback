@@ -758,7 +758,7 @@ fn App(localizer: Arc<Localizer>) -> impl IntoView {
                                         tone=BannerTone::Primary
                                     >
                                         <div class="flex flex-wrap items-center gap-3">
-                                            <p class="m-0 flex-1">{message}</p>
+                                            <p class="m-0 flex-1 basis-auto">{message}</p>
                                             <Button
                                                 content=Content::Text(label.into())
                                                 appearance=Appearance::Outlined
