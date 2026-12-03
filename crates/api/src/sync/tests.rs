@@ -296,3 +296,35 @@ fn a_paired_status_this_build_doesnt_know_reads_as_none() {
         Err(UnreadableFrame)
     );
 }
+
+/// A plan's `overdue` reads three ways (decision 198): left out, it is
+/// `None`, a plan without a schedule or a machine before decision 198;
+/// `null`, it is `Some(None)`, a schedule with no moment left; a moment, it
+/// is that moment. Each writes back as it read.
+#[test]
+fn a_plans_overdue_tells_null_from_absent_and_a_moment() {
+    for (overdue, expected) in [
+        ("", None),
+        (r#","overdue":null"#, Some(None)),
+        (r#","overdue":1800000000"#, Some(Some(1_800_000_000))),
+    ] {
+        let json = format!(r#"{{"plans":[{{"plan":"p"{overdue}}}],"left_out":0}}"#);
+        let snapshot = PlansPayload::from_bytes(json.as_bytes());
+        let plan = PlanPayload {
+            plan: "p".to_owned(),
+            last: None,
+            last_success: None,
+            next: None,
+            overdue: expected,
+        };
+        assert_eq!(
+            snapshot,
+            Ok(PlansPayload {
+                plans: vec![plan],
+                left_out: 0,
+                skipped: Vec::new(),
+            })
+        );
+        assert_eq!(snapshot.map(|read| read.to_bytes()), Ok(json.into_bytes()));
+    }
+}

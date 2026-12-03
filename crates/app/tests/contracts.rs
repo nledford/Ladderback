@@ -1230,6 +1230,47 @@ async fn an_auto_advancing_fake_clock_jumps_to_a_monotonic_sleepers_time() {
     assert_eq!(clock.monotonic(), SignedDuration::from_mins(5));
 }
 
+/// A fake clock gives way to its runtime on every 128th sleep in a row that
+/// is over at once, as tokio's timers do once their task's budget is spent:
+/// that sleep is pending once, then over. So a loop whose every sleep is
+/// over at once still lets its runtime run a test's timeout. A sleep that
+/// waits starts the count again.
+#[tokio::test]
+async fn a_fake_clock_gives_way_once_in_128_sleeps_over_at_once() {
+    use futures::FutureExt;
+    let clock = FakeClock::new(epoch());
+    let over_at_once = |sleeps: usize| {
+        for sleep in 1..=sleeps {
+            assert!(
+                clock.sleep_until(epoch()).now_or_never().is_some(),
+                "sleep {sleep} in a row is over at once"
+            );
+        }
+    };
+    let gives_way = || {
+        let mut sleeping = clock.sleep_until(epoch());
+        assert!(
+            (&mut sleeping).now_or_never().is_none(),
+            "the 128th sleep gives way"
+        );
+        assert!(sleeping.now_or_never().is_some(), "then it is over");
+    };
+    over_at_once(127);
+    gives_way();
+    over_at_once(127);
+    gives_way();
+
+    over_at_once(100);
+    assert!(
+        clock
+            .sleep(SignedDuration::from_secs(1))
+            .now_or_never()
+            .is_none()
+    );
+    over_at_once(127);
+    gives_way();
+}
+
 #[tokio::test]
 async fn in_memory_admin_password_meets_the_admin_password_contract() {
     contract::admin_password::run(&app::fakes::InMemoryAdminPassword::default()).await;
