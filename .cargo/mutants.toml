@@ -208,7 +208,8 @@
 # catalog's. The `@ui` scenarios of `features/ui/approving_machines.feature`
 # run the glue in Chromium, Firefox and WebKit.
 #
-# `crates/web/src/dashboard_page.rs` is the DOM glue of the hub's dashboard
+# `crates/web/src/dashboard_page.rs` and its modules (`dashboard_page/`) are
+# the DOM glue of the hub's dashboard
 # (§4.3, #569): it reads the machines when the page opens, when the events
 # stream opens and when an event asks, and draws each machine's card and,
 # while no machine but the hub is approved, the link "Add a machine"
@@ -312,6 +313,7 @@ exclude_globs = [
     "crates/web/src/settings/dry_run_allowlist.rs",
     "crates/web/src/settings/machines.rs",
     "crates/web/src/dashboard_page.rs",
+    "crates/web/src/dashboard_page/*.rs",
     "crates/web/src/machine_page.rs",
     "crates/web/src/settings/agents.rs",
     "crates/web/src/settings/pairing_tokens.rs",
