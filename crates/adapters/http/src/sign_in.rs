@@ -77,11 +77,15 @@ pub enum SignIn {
 }
 
 /// A request that reached its route with a live session: the events stream
-/// keeps it, to end once the session does.
+/// keeps it, to end once the session does. `secure` is whether the session
+/// was signed in from a page served over HTTPS, so its cookie is `Secure`
+/// and a browser sends it over HTTPS alone: what a route asks of the page's
+/// connection is read from it, since a same-origin GET has no `Origin`.
 #[derive(Clone)]
 pub(crate) struct SessionOf {
     pub(crate) access: Arc<Access>,
     pub(crate) token: Token,
+    pub(crate) secure: bool,
 }
 
 /// Whether `path` is the API's, `/api/v1` itself and paths no route serves
@@ -192,7 +196,12 @@ pub(crate) async fn enforce(
     {
         refused(StatusCode::FORBIDDEN, ErrorCode::CsrfTokenInvalid)
     } else {
-        request.extensions_mut().insert(SessionOf { access, token });
+        let secure = session.secure();
+        request.extensions_mut().insert(SessionOf {
+            access,
+            token,
+            secure,
+        });
         next.run(request).await
     };
     if let Some(cookie) = renewed
