@@ -56,9 +56,12 @@ Then("the text direction is {string}", async function (this: BrowserWorld, direc
 // text written in the code, not drawn from the catalog (§8.4). A language's
 // name written in itself, marked with its catalog's tag (`lang`, WCAG 3.1.2),
 // as Settings offers it, is that catalog's and not the page's, and is not
-// inspected; any other text marked with a `lang` is. `data` is a selector for
-// what the page shows besides its words, which the catalog did not write and
-// so leaves as it is; without it nothing else is exempt.
+// inspected; any other text marked with a `lang` is. A message's value set
+// apart in a `<bdi translate="no">`, as the footer's version is (#1889), is
+// data the catalog placed and did not write, so it is not inspected either;
+// the words around it are. `data` is a selector for what the page shows
+// besides its words, which the catalog did not write and so leaves as it
+// is; without it nothing else is exempt.
 async function untransformed(page: Page, data?: string): Promise<{ inspected: number; plain: string[] }> {
   return page.evaluate(
     ({ data, ownNames }) => {
@@ -73,6 +76,7 @@ async function untransformed(page: Page, data?: string): Promise<{ inspected: nu
         const marked = parent.closest("[lang]");
         const lang = marked && marked !== root ? marked.getAttribute("lang") : null;
         if (lang !== null && lang !== root.lang && ownNames[lang] === text) continue;
+        if (parent.closest('bdi[translate="no"]')) continue;
         if (data && parent.closest(data)) continue;
         inspected += 1;
         if (/^\p{ASCII}*$/u.test(text)) plain.push(text);

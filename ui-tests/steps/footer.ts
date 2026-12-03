@@ -248,6 +248,75 @@ Then(
   },
 );
 
+// What selecting the footer's version paragraph and copying it gives: the
+// selection's text, invisible marks and all, which a clipboard receives
+// (#1889). The paragraph is found by its number, which a pseudolocale leaves
+// as it is.
+async function copiedVersion(world: BrowserWorld): Promise<string> {
+  const paragraph = footer(world)
+    .getByRole("paragraph")
+    .filter({ hasText: /\d+\.\d+\.\d+/ });
+  await expect(paragraph).toBeVisible();
+  return paragraph.evaluate((shown) => {
+    const selection = window.getSelection();
+    if (selection === null) return "";
+    selection.selectAllChildren(shown);
+    const copied = selection.toString();
+    selection.removeAllRanges();
+    return copied;
+  });
+}
+
+const INVISIBLE_MARKS = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
+
+Then(
+  "the footer's words, selected and copied, are exactly {string} and the running version",
+  async function (this: BrowserWorld, words: string) {
+    assert.equal(await copiedVersion(this), `${words} ${await runningBuild()}`);
+  },
+);
+
+// The version reads left to right whatever the page's direction: its first
+// character stands left of its last. Its characters are found in the
+// paragraph's text, whatever element holds them.
+Then(
+  "the running version in the footer, selected and copied, has no invisible marks and reads left to right",
+  async function (this: BrowserWorld) {
+    const build = await runningBuild();
+    const copied = await copiedVersion(this);
+    assert.ok(copied.includes(build), `the footer's copied words ${JSON.stringify(copied)} hold no ${build}`);
+    assert.doesNotMatch(copied, INVISIBLE_MARKS, `the footer's copied words: ${JSON.stringify(copied)}`);
+    const paragraph = footer(this)
+      .getByRole("paragraph")
+      .filter({ hasText: /\d+\.\d+\.\d+/ });
+    const order = await paragraph.evaluate((shown, version) => {
+      const characters: { node: Text; at: number }[] = [];
+      const walker = document.createTreeWalker(shown, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+        const text = node as Text;
+        for (let at = 0; at < text.data.length; at++) characters.push({ node: text, at });
+      }
+      const whole = characters.map(({ node, at }) => node.data[at]).join("");
+      const start = whole.indexOf(version);
+      const first = characters[start];
+      const last = characters[start + version.length - 1];
+      if (start < 0 || first === undefined || last === undefined) return undefined;
+      const box = ({ node, at }: { node: Text; at: number }) => {
+        const range = document.createRange();
+        range.setStart(node, at);
+        range.setEnd(node, at + 1);
+        return range.getBoundingClientRect();
+      };
+      return { first: box(first).left, last: box(last).left };
+    }, build);
+    assert.ok(order, `the footer shows no ${build}`);
+    assert.ok(
+      order.first < order.last,
+      `${build} reads right to left: its first character at ${order.first}px, its last at ${order.last}px`,
+    );
+  },
+);
+
 // A page shorter than the window leaves no gap under its footer: the footer's
 // foot is the window's, and the page is no taller than the window.
 Then("the footer stands at the foot of the window, and the page doesn't scroll", async function (this: BrowserWorld) {
