@@ -18,7 +18,7 @@ import { patienceMs } from "../support/patience.ts";
 import type { BrowserWorld } from "../support/world.ts";
 import { pressUntilFocusIsOn } from "./accessibility.ts";
 import { askHub, listedMachine } from "./approving_machines.ts";
-import { menuLiesInsideWindow } from "./disclosure_menu.ts";
+import { menuLiesInsideWindow, menuOf } from "./disclosure_menu.ts";
 import {
   attentionMark,
   badgesAtOneHeight,
@@ -31,9 +31,13 @@ import {
 } from "./card.ts";
 import { cardIn, factOf, saysOnce, standInOneColumn, standSideBySide } from "./machine_card.ts";
 import { runningBuild } from "./start_page.ts";
+import { pointer } from "../support/pointer.ts";
 
 /** The outbox epoch every report of a scenario's machine is under. */
 const EPOCH = "018f0000-0000-7000-8000-0000000000e1";
+
+// Layout rounds to fractions of a pixel; anything within this is one place.
+const ROUNDING_PX = 1;
 
 /** Opens the hub's database, which its daemon has open too (WAL). */
 function hubDatabase(world: BrowserWorld): DatabaseSync {
@@ -1127,5 +1131,344 @@ When("the hub hears at once:", async function (this: BrowserWorld, table: DataTa
   await hear(
     this,
     table.hashes().map((row) => ({ hostname: row.machine ?? "", news: row.news ?? "" })),
+  );
+});
+
+// The hub queues the page's request to start a backup, as far as the page
+// can tell: it answers it at once, as it does once the operation log holds
+// the backup queued, but runs nothing, so the card never shows a run of
+// the plan and what it says of the start stays (#1953).
+Given("the hub accepts a request to start a backup but runs nothing", function (this: BrowserWorld) {
+  this.contextRoutes.push(async (context) => {
+    await context.route("**/api/v1/operations", async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.fallback();
+        return;
+      }
+      await route.fulfill({ status: 202, contentType: "application/json", body: "{}" }).catch(() => {});
+    });
+  });
+});
+
+// As above, after holding the request for `seconds`, so the page waits on
+// the hub's answer meanwhile (#1953).
+Given(
+  "the hub holds a request to start a backup for {int} seconds, then accepts it but runs nothing",
+  function (this: BrowserWorld, seconds: number) {
+    this.contextRoutes.push(async (context) => {
+      await context.route("**/api/v1/operations", async (route) => {
+        if (route.request().method() !== "POST") {
+          await route.fallback();
+          return;
+        }
+        await sleep(seconds * 1000);
+        await route.fulfill({ status: 202, contentType: "application/json", body: "{}" }).catch(() => {});
+      });
+    });
+  },
+);
+
+/** What queues the start the hub holds, per scenario, once a step lets it
+ *  go: it resolves once the hub holds the backup queued. */
+const heldStarts = new WeakMap<BrowserWorld, () => Promise<void>>();
+
+/** Sends the page's start `body` on to the hub, which queues it. */
+async function queueOnHub(world: BrowserWorld, body: unknown): Promise<void> {
+  const answer = await askHub(world, "/api/v1/operations", body);
+  assert.ok(answer.status < 300, `the hub refused the start sent on: ${answer.status} ${answer.text}`);
+}
+
+// The hub holds the page's request to start a backup, past the page's
+// patience, until a step lets it go, then queues it all the same, as a hub
+// that answers late does (decision 175's known limits; #1954): the request
+// goes on to the hub, which runs the backup, whatever became of the page's
+// wait. Held by a step, not a time, so the steps between see the page's
+// wait end however long they take.
+Given("the hub holds a request to start a backup until a step lets it go, then queues it all the same", function (this: BrowserWorld) {
+  const world = this;
+  this.contextRoutes.push(async (context) => {
+    await context.route("**/api/v1/operations", async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.fallback();
+        return;
+      }
+      const body: unknown = route.request().postDataJSON();
+      const { promise: queued, resolve } = Promise.withResolvers<void>();
+      heldStarts.set(world, async () => {
+        await queueOnHub(world, body);
+        resolve();
+      });
+      await queued;
+      await route.abort().catch(() => {});
+    });
+  });
+});
+
+// The hub answers the page's request to start a backup at once, as one
+// that holds it queued does, but queues it only once a step lets it go, so
+// the steps between see what the card says of the start before the plan's
+// run shows (#1953).
+Given("the hub accepts a request to start a backup at once, but queues it only once a step lets it go", function (this: BrowserWorld) {
+  const world = this;
+  this.contextRoutes.push(async (context) => {
+    await context.route("**/api/v1/operations", async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.fallback();
+        return;
+      }
+      const body: unknown = route.request().postDataJSON();
+      heldStarts.set(world, () => queueOnHub(world, body));
+      await route.fulfill({ status: 202, contentType: "application/json", body: "{}" }).catch(() => {});
+    });
+  });
+});
+
+When("the hub queues the held start", async function (this: BrowserWorld) {
+  const queue = heldStarts.get(this);
+  assert.ok(queue, "the hub holds no start: the page sent none, or a step queued it already");
+  heldStarts.delete(this);
+  await queue();
+});
+
+// The hub plans the next run of its own plan `plan` `first` minutes from
+// when the scenario starts, and, once the page's clock has passed it, as
+// when that run was skipped, `then` minutes after it (#1689): each read of
+// the hub's status says the next run as it stands on the page's clock
+// then, and only a read tells the page it moved on.
+Given(
+  "the hub plans the next run of its plan {string} in {int} minutes, and once that has passed, {int} minutes after it",
+  function (this: BrowserWorld, plan: string, first: number, then: number) {
+    const world = this;
+    const firstAt = Date.now() + first * 60_000;
+    const thenAt = firstAt + then * 60_000;
+    this.contextRoutes.push(async (context) => {
+      await context.route(
+        (url) => url.pathname === "/api/v1/status",
+        async (route) => {
+          if (route.request().method() !== "GET") return route.fallback();
+          const response = await route.fetch();
+          const body = (await response.json()) as { plans?: { id: string; "next-run"?: string | null }[] };
+          const now = await world.page.evaluate(() => Date.now());
+          const next = new Date(now < firstAt ? firstAt : thenAt).toISOString();
+          const planned = body.plans?.find((listed) => listed.id === plan);
+          assert.ok(planned, `the hub's status lists no plan "${plan}"`);
+          planned["next-run"] = next;
+          await route.fulfill({ response, json: body });
+        },
+      );
+    });
+  },
+);
+
+Then("the hub's own card tells {string}: {string}", async function (this: BrowserWorld, term: string, value: string) {
+  await expect(await factOf(await hubsCard(this), term)).toHaveText(namePattern(value));
+});
+
+// The hub refuses the page's request to start a backup, as one does while
+// a backup of the plan already waits for its turn (409).
+Given("the hub refuses a request to start a backup of {string}, one already waiting", function (this: BrowserWorld, plan: string) {
+  const refusal = { code: "plan-run-waiting", args: { plan: { type: "text", value: plan } } };
+  this.contextRoutes.push(async (context) => {
+    await context.route("**/api/v1/operations", async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.fallback();
+        return;
+      }
+      await route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify(refusal) }).catch(() => {});
+    });
+  });
+});
+
+/** The hub's own Back up button, named by its hostname. */
+async function backUpButton(world: BrowserWorld): Promise<Locator> {
+  return (await hubsCard(world)).getByRole("button", { name: namePattern(await backUpName(world)) });
+}
+
+const ISOLATION_MARKS = /[\u2066-\u2069]/g;
+
+/** The paragraphs of the hub's own card a screen reader is given as
+ *  `words`, read from the accessibility tree: the room the line beside the
+ *  Back up button keeps for longer lines is hidden from it, so it never
+ *  counts. A paragraph gone meanwhile says nothing. */
+async function cardLinesSaying(world: BrowserWorld, words: string): Promise<Locator[]> {
+  const saying: Locator[] = [];
+  for (const paragraph of await (await hubsCard(world)).getByRole("paragraph").all()) {
+    const snapshot = await paragraph.ariaSnapshot({ timeout: 1_000 }).catch(() => "");
+    const said = snapshot
+      .trim()
+      .replace(ISOLATION_MARKS, "")
+      .replace(/^- paragraph:\s*/, "")
+      .replace(/^"(.*)"$/, "$1");
+    if (said === words) saying.push(paragraph);
+  }
+  return saying;
+}
+
+// The line beside the Back up button (#1953), as a screen reader is given
+// it, and as a reader sees it: before the button on its row, or, where the
+// row has no room for it, on a line of its own just above the button.
+Then("the hub's own card says {string} beside its Back up button", async function (this: BrowserWorld, words: string) {
+  await expect.poll(async () => (await cardLinesSaying(this, words)).length).toBe(1);
+  const [line] = await cardLinesSaying(this, words);
+  assert.ok(line, `the hub's own card no longer says "${words}"`);
+  const [lineBox, buttonBox] = [await line.boundingBox(), await (await backUpButton(this)).boundingBox()];
+  assert.ok(lineBox && buttonBox, `"${words}" or the hub's own Back up button isn't shown`);
+  const lineEnd = lineBox.y + lineBox.height;
+  const onItsRow = lineBox.y < buttonBox.y + buttonBox.height && buttonBox.y < lineEnd;
+  const before = lineBox.x + lineBox.width <= buttonBox.x + ROUNDING_PX;
+  const justAbove = lineEnd <= buttonBox.y + ROUNDING_PX && buttonBox.y - lineEnd <= buttonBox.height;
+  assert.ok(
+    (onItsRow && before) || justAbove,
+    `"${words}" stands at ${JSON.stringify(lineBox)}, not beside the hub's own Back up button at ${JSON.stringify(buttonBox)}`,
+  );
+});
+
+Then("the hub's own card no longer says {string}", async function (this: BrowserWorld, words: string) {
+  await expect.poll(async () => (await cardLinesSaying(this, words)).length).toBe(0);
+});
+
+/** Where the hub's own Back up button stood, per scenario, on the page. */
+const backUpStood = new WeakMap<BrowserWorld, { x: number; y: number }>();
+
+async function backUpAt(world: BrowserWorld): Promise<{ x: number; y: number }> {
+  return (await backUpButton(world)).evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return { x: box.left + window.scrollX, y: box.top + window.scrollY };
+  });
+}
+
+When("I note where the hub's own Back up button stands", async function (this: BrowserWorld) {
+  backUpStood.set(this, await backUpAt(this));
+});
+
+// Nothing the card says of a start moves the button (#1953): its line
+// keeps its room before it shows.
+Then("the hub's own Back up button stands where it stood", async function (this: BrowserWorld) {
+  const stood = backUpStood.get(this);
+  assert.ok(stood, "no step noted where the button stood");
+  const now = await backUpAt(this);
+  assert.ok(
+    Math.abs(now.x - stood.x) <= ROUNDING_PX && Math.abs(now.y - stood.y) <= ROUNDING_PX,
+    `the button moved from ${JSON.stringify(stood)} to ${JSON.stringify(now)}`,
+  );
+});
+
+// Busy as a busy button is (§4.5): unavailable, still named by its words,
+// a spinner a screen reader skips where its chevron was. The spinner and
+// the chevron are hidden from the accessibility tree, so no role finds
+// them: their classes do, to tell which one the button shows.
+Then(
+  "the hub's own Back up button is busy, a spinner a screen reader skips in its chevron's place",
+  async function (this: BrowserWorld) {
+    const button = await backUpButton(this);
+    await expect(button).toHaveAttribute("aria-disabled", "true");
+    await expect(button).not.toHaveAttribute("disabled");
+    await expect(button).toHaveAccessibleName(namePattern(await backUpName(this)));
+    await expect(button.locator(".spinner-graphic")).toHaveCount(1);
+    await expect(button.locator(".icon")).toHaveCount(0);
+    await expect(button.getByRole("img")).toHaveCount(0);
+  },
+);
+
+// As above: the spinner and the chevron have no role to find them by.
+Then("the hub's own Back up button is not busy, its chevron back in its place", async function (this: BrowserWorld) {
+  const button = await backUpButton(this);
+  await expect(button).not.toHaveAttribute("aria-disabled");
+  await expect(button.locator(".spinner-graphic")).toHaveCount(0);
+  await expect(button.locator(".icon")).toHaveCount(1);
+});
+
+// The alert of a start (#1954): in the hub's own card, below its facts and
+// above its Back up button, which it describes as the alert reads: the
+// word its icon is named by for its tone ("Warning"), then its words. An
+// alert is no live region and has no role (the page says it through the
+// announcer), so its class finds it, as `alert.ts`'s steps do.
+Then(
+  "the hub's own card shows a(n) {word} alert {string} between its facts and its Back up button",
+  async function (this: BrowserWorld, tone: string, words: string) {
+    const card = await hubsCard(this);
+    const alert = card.locator(".alert").filter({ hasText: namePattern(words) });
+    await expect(alert).toHaveCount(1);
+    await expect(alert).toBeVisible();
+    const button = await backUpButton(this);
+    const iconName = `${tone.charAt(0).toUpperCase()}${tone.slice(1)}`;
+    const described = [...words].map((ch) => ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(ISOLATION);
+    await expect(button).toHaveAccessibleDescription(new RegExp(`^${iconName} ${ISOLATION}${described}${ISOLATION}$`));
+    const factsEnd = await card
+      .getByRole("definition")
+      .evaluateAll((facts) => Math.max(...facts.map((fact) => fact.getBoundingClientRect().bottom)));
+    const [alertBox, buttonBox] = [await alert.boundingBox(), await button.boundingBox()];
+    assert.ok(alertBox && buttonBox, "the alert or the hub's own Back up button isn't shown");
+    assert.ok(
+      alertBox.y >= factsEnd - ROUNDING_PX,
+      `the alert at ${alertBox.y}px isn't below the card's facts, which end at ${factsEnd}px`,
+    );
+    assert.ok(
+      alertBox.y + alertBox.height <= buttonBox.y + ROUNDING_PX,
+      `the alert, ending at ${alertBox.y + alertBox.height}px, isn't above the Back up button at ${buttonBox.y}px`,
+    );
+  },
+);
+
+// The card's alert has no role to find it by (see above), so its class does.
+Then("the hub's own card shows no alert, and its Back up button no description", async function (this: BrowserWorld) {
+  await expect((await hubsCard(this)).locator(".alert")).toHaveCount(0);
+  await expect(await backUpButton(this)).toHaveAccessibleDescription("");
+});
+
+// Nothing of a start shows above the cards (#1954): every alert in the
+// page's main content is in a card. Found by its class, as above.
+Then("no alert stands above the cards", async function (this: BrowserWorld) {
+  const main = this.page.getByRole("main");
+  await expect(main.locator(".alert")).toHaveCount(await cards(this).locator(".alert").count());
+});
+
+// A pointer's press, for the Back up menu's journey by pointer (#1953):
+// the same rows the keyboard's journey reaches.
+When("I press the pointer on the hub's own Back up button", async function (this: BrowserWorld) {
+  await pointer(this.page).holdOn(await backUpButton(this));
+  await pointer(this.page).letGo();
+});
+
+When("I press the pointer on the button {string}", async function (this: BrowserWorld, name: string) {
+  await pointer(this.page).holdOn(this.page.getByRole("button", { name: namePattern(name) }));
+  await pointer(this.page).letGo();
+});
+
+// The page scrolls itself until the hub's own Back up button's foot is the
+// window's, as a reader's scrolling to the card's end leaves it (#1956).
+// Focus stays where it was.
+When("the page scrolls until the hub's own Back up button stands at the window's foot", async function (this: BrowserWorld) {
+  const room = await (await backUpButton(this)).evaluate(async (el) => {
+    el.scrollIntoView({ block: "end", behavior: "instant" });
+    for (let frames = 0; frames < 2; frames += 1) await new Promise(requestAnimationFrame);
+    return document.documentElement.clientHeight - el.getBoundingClientRect().bottom;
+  });
+  assert.ok(Math.abs(room) <= ROUNDING_PX, `the hub's own Back up button ends ${Math.round(room)}px above the window's foot`);
+});
+
+// The whole open panel in the window, on both axes, so the reader sees
+// every row of it without scrolling (#1956). The panel has no role, so it
+// is the one the button's `aria-controls` names, as `menuOf` finds it.
+Then("the whole menu of the hub's own Back up button lies inside the window", async function (this: BrowserWorld) {
+  const panel = await menuOf(this.page, await backUpName(this));
+  await expect(panel).toBeVisible();
+  // The panel opens under its button and takes its side a frame later, so
+  // its box is read until it settles there.
+  const read = () =>
+    panel.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const { clientWidth, clientHeight } = document.documentElement;
+      return [-box.left, box.right - clientWidth, -box.top, box.bottom - clientHeight];
+    });
+  await expect
+    .poll(async () => (await read()).every((by) => by <= ROUNDING_PX))
+    .toBe(true)
+    .catch(() => {});
+  const past = await read();
+  const [left, right, top, bottom] = past.map(Math.round);
+  assert.ok(
+    past.every((by) => by <= ROUNDING_PX),
+    `the menu lies ${left}px past the window's left edge, ${right}px past its right, ${top}px above its top and ${bottom}px below its foot`,
   );
 });

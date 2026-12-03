@@ -760,6 +760,12 @@ const SNAPSHOTS: Record<string, string> = {
 - button "Demo other pages"
 - button "Demo pages"
 - button "Demo after the menu"`,
+  // Busy, the menu's button says it is unavailable and keeps its name; its
+  // spinner is hidden from a screen reader, and the note describing it
+  // follows.
+  "Busy disclosure menu": `- heading "Busy disclosure menu" [level=2]
+- button "Demo busy pages" [disabled]
+- paragraph: Demo menu at work.`,
   // From 58rem, as the gallery opens, the bar is one line: the brand, then
   // its navigation, the group's button closed at its end. The hamburger
   // isn't drawn there, so a screen reader doesn't find it either.

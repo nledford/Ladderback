@@ -190,7 +190,7 @@ Feature: A row whose status changes stays marked until it is seen
     And I skip to the content
     And I press Tab until focus is on the button "Start backup of demo-home"
     And I press Enter
-    And the polite region comes to contain "Backup started."
+    And the polite region comes to contain "Backup of demo-home started."
     And the table "Operations" has 3 rows
     And the page's clock stands still until a step moves it on
     And the page's clock moves on until the page stops waiting for the run's end

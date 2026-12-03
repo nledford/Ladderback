@@ -56,7 +56,7 @@ pub(crate) enum Unread {
 impl Own {
     /// The card the hub's own machine shows, if any: a pause counts a
     /// change of it, not of a read that changes no card.
-    fn card(&self) -> Option<&HubMachineDto> {
+    pub(crate) fn card(&self) -> Option<&HubMachineDto> {
         match self {
             Self::Read(Some(machine)) => Some(machine),
             Self::Read(None) | Self::Waiting | Self::Unanswered(_) => None,
@@ -827,15 +827,8 @@ impl Review {
 /// why it needs attention. A run reads as was due once it is more than
 /// [`DUE_AFTER_MS`] past while nothing runs.
 pub(crate) fn card_facts(machine: &HubMachineDto, now_ms: i64) -> CardFacts {
-    let listed: &[MachinePlanDto] = machine
-        .plans
-        .as_ref()
-        .map_or(&[], |plans| plans.plans.as_slice());
-    let running = machine.progress.is_some()
-        || machine
-            .operations
-            .iter()
-            .any(|operation| operation.outcome == MachineOutcomeDto::Running);
+    let listed = listed(machine);
+    let running = runs(machine);
     let last = listed
         .iter()
         .filter_map(|plan| match plan.last_run.as_ref() {
@@ -843,13 +836,6 @@ pub(crate) fn card_facts(machine: &HubMachineDto, now_ms: i64) -> CardFacts {
             _ => plan.last_success.as_deref().map(|at| (at, "succeeded")),
         })
         .max_by_key(|(at, _)| millis(at));
-    let next = listed
-        .iter()
-        .filter_map(|plan| {
-            let at = plan.next_run.as_deref()?;
-            Some((at, millis(at)?))
-        })
-        .min_by_key(|(_, ms)| *ms);
     let status = if running {
         CardStatus::Running
     } else {
@@ -857,20 +843,13 @@ pub(crate) fn card_facts(machine: &HubMachineDto, now_ms: i64) -> CardFacts {
             CardStatus::Last(status.to_owned())
         })
     };
-    let next_run = match next {
-        None => NextRun::NotPlanned,
-        Some((at, ms)) if !running && ms.saturating_add(DUE_AFTER_MS) < now_ms => {
-            NextRun::WasDue(at.to_owned())
-        }
-        Some((at, _)) => NextRun::At(at.to_owned()),
-    };
     CardFacts {
         status,
         last_good: last_good_of(machine),
         last_run: last
             .filter(|(_, status)| !good(status))
             .map(|(at, _)| at.to_owned()),
-        next_run,
+        next_run: next_of(listed, running, now_ms),
         plans: machine.plans.as_ref().map(|plans| PlanCount {
             count: u64::try_from(plans.plans.len())
                 .unwrap_or(u64::MAX)
@@ -878,6 +857,49 @@ pub(crate) fn card_facts(machine: &HubMachineDto, now_ms: i64) -> CardFacts {
             scheduled: scheduled(listed),
         }),
         attention: attention_of(machine),
+    }
+}
+
+/// The plans `machine` reported; none before it reported them.
+fn listed(machine: &HubMachineDto) -> &[MachinePlanDto] {
+    machine
+        .plans
+        .as_ref()
+        .map_or(&[], |plans| plans.plans.as_slice())
+}
+
+/// Whether `machine` runs something: an operation's progress, or an
+/// operation running.
+fn runs(machine: &HubMachineDto) -> bool {
+    machine.progress.is_some()
+        || machine
+            .operations
+            .iter()
+            .any(|operation| operation.outcome == MachineOutcomeDto::Running)
+}
+
+/// When the card of `machine` says it runs next at `now_ms`, as
+/// [`card_facts`] tells it, computed alone (#1689).
+pub(crate) fn next_run(machine: &HubMachineDto, now_ms: i64) -> NextRun {
+    next_of(listed(machine), runs(machine), now_ms)
+}
+
+/// The earliest next run of the plans `listed`, past due once it is more
+/// than [`DUE_AFTER_MS`] past while nothing is `running`.
+fn next_of(listed: &[MachinePlanDto], running: bool, now_ms: i64) -> NextRun {
+    let next = listed
+        .iter()
+        .filter_map(|plan| {
+            let at = plan.next_run.as_deref()?;
+            Some((at, millis(at)?))
+        })
+        .min_by_key(|(_, ms)| *ms);
+    match next {
+        None => NextRun::NotPlanned,
+        Some((at, ms)) if !running && ms.saturating_add(DUE_AFTER_MS) < now_ms => {
+            NextRun::WasDue(at.to_owned())
+        }
+        Some((at, _)) => NextRun::At(at.to_owned()),
     }
 }
 
@@ -1285,6 +1307,58 @@ impl OwnStory {
     }
 }
 
+/// How many times the page reads the hub's own status again for one next
+/// run found past due while no read answers (#1689): a hub that never
+/// answers gets these tries, one a tick, and no more.
+const DUE_TRIES: u32 = 3;
+
+/// When the page should read the hub's own status again because its
+/// card's next run fell past due (#1689): a plan's next run can move on
+/// with no operation coming or changing its status, as when a scheduled
+/// run is skipped, which [`OwnStory`] would never read again for. A read
+/// that answered after the run fell past due already brought what the hub
+/// says of it, so only one that didn't, or none, is followed by another.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct OwnDue {
+    /// When a read of the status last answered, on the page's clock (ms
+    /// since the Unix epoch).
+    answered: Option<i64>,
+    /// The next run past due last read again for, and how many times.
+    tried: Option<(String, u32)>,
+}
+
+impl OwnDue {
+    /// A read of the hub's own status answered at `now_ms`.
+    pub(crate) fn answered(&mut self, now_ms: i64) {
+        self.answered = Some(now_ms);
+    }
+
+    /// Whether to read the status again for `next`, the hub's own card's
+    /// next run as it reads at a tick: once it is past due and no read has
+    /// answered since it fell due, at most [`DUE_TRIES`] times for it.
+    pub(crate) fn falls(&mut self, next: &NextRun) -> bool {
+        let NextRun::WasDue(at) = next else {
+            return false;
+        };
+        let read_since = self.answered.is_some_and(|answered| {
+            millis(at).is_some_and(|due| answered > due.saturating_add(DUE_AFTER_MS))
+        });
+        if read_since {
+            return false;
+        }
+        let tries = match &self.tried {
+            Some((tried, tries)) if tried == at => *tries,
+            _ => 0,
+        };
+        if tries >= DUE_TRIES {
+            return false;
+        }
+        self.tried = Some((at.clone(), tries.saturating_add(1)));
+        true
+    }
+}
+
+pub(crate) mod back_up;
 pub(crate) mod news;
 
 #[cfg(test)]

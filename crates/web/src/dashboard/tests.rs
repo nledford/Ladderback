@@ -2324,3 +2324,60 @@ fn a_reset_fleet_counts_again_on_the_same_page_once_its_first_read_lands() {
     fleet.state.set(State::Ready);
     assert_eq!(count.get_untracked(), 2);
 }
+
+/// The hub's own status is read again at a tick that finds its card's
+/// next run past due (#1689): a plan's next run can move on with no
+/// operation, and the read brings it. Not before it falls due, nor for a
+/// card with none planned. While no read answers after it fell due, the
+/// next tick tries again, a few times and no more for that run, so a hub
+/// that never answers isn't read forever; a later run past due gets its
+/// own tries.
+#[test]
+fn a_next_run_past_due_reads_the_hubs_status_again_until_a_read_answers() {
+    let mut due = OwnDue::default();
+    assert!(!due.falls(&NextRun::NotPlanned));
+    assert!(!due.falls(&NextRun::At(at(0))));
+    for tick in 1..=3 {
+        assert!(due.falls(&NextRun::WasDue(at(0))), "try {tick}");
+    }
+    assert!(!due.falls(&NextRun::WasDue(at(0))), "its tries ran out");
+    assert!(due.falls(&NextRun::WasDue(at(60))), "the next one past due");
+    due.answered(AT_MS + 65 * MINUTE_MS);
+    assert!(
+        due.falls(&NextRun::WasDue(at(60))),
+        "answered as it fell due, not after"
+    );
+    due.answered(AT_MS + 65 * MINUTE_MS + 1);
+    assert!(
+        !due.falls(&NextRun::WasDue(at(60))),
+        "a read answered since it fell due"
+    );
+}
+
+/// A read that answered once the next run had fallen due brought what the
+/// hub says of it, as the opening page's first read does: no tick reads
+/// again for it. One that answered before it fell due didn't.
+#[test]
+fn a_read_answered_after_the_next_run_fell_due_is_not_followed_by_another() {
+    let mut due = OwnDue::default();
+    due.answered(AT_MS + 10 * MINUTE_MS);
+    assert!(!due.falls(&NextRun::WasDue(at(0))), "the opening read");
+    assert!(due.falls(&NextRun::WasDue(at(30))), "fell due since");
+}
+
+/// The next run alone reads as the card tells it: was due once past due,
+/// at its time while the machine runs, and none with no plan.
+#[test]
+fn the_next_run_alone_reads_as_the_card_tells_it() {
+    let late = online(with_plans(
+        machine("demo-laptop", AT),
+        vec![plan("documents", Some(("succeeded", -60)), Some(-30))],
+        0,
+    ));
+    assert_eq!(next_run(&late, AT_MS), NextRun::WasDue(at(-30)));
+    assert_eq!(next_run(&running(late), AT_MS), NextRun::At(at(-30)));
+    assert_eq!(
+        next_run(&online(machine("demo-laptop", AT)), AT_MS),
+        NextRun::NotPlanned
+    );
+}

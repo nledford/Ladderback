@@ -496,8 +496,9 @@ ui-status-failed = Failed
 # A status label: the operation was canceled.
 ui-status-canceled = Canceled
 
-# Announced politely when a backup has been asked for.
-ui-backup-started = Backup started.
+# Announced politely when a backup has been asked for, and shown beside the Back up button of the hub's own card once the hub answered (#1953).
+# $plan (text): the plan's ID, as config.toml names it. It is shown as it came.
+ui-backup-started = Backup of { $plan } started.
 
 # An instant, as the page's locale writes it.
 ui-instant = { DATETIME($when, dateStyle: "short", timeStyle: "medium") }

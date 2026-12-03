@@ -31,8 +31,21 @@ ui-dashboard-own-unanswered = The { -hub } didn't say which { -machine } it is, 
 # Shown above the approved machines, and on a machine's page, while the hub, which said which machine it is itself, doesn't answer the page's request for that machine's status, which holds whether it is backed up; the page keeps asking, and counts it as needing attention.
 ui-dashboard-own-status-unanswered = The { -hub } didn't answer for its own { -machine }'s status, so that { -machine } can't be shown, and it counts as needing attention. The page asks again in a few seconds.
 
-# Shown in an alert above the cards, where a refusal shows, when the hub didn't answer the Back up menu's request to start a backup.
-ui-dashboard-backup-unanswered = The backup didn't start because the { -hub } couldn't be reached.
+# Shown beside the Back up button of the hub's own card while its request to start a plan's backup is on its way (#1953).
+# $plan (text): the plan's ID, as config.toml names it. It is shown as it came.
+ui-dashboard-backup-starting = Starting backup of { $plan }…
+
+# Shown in a warning in the hub's own card, above its Back up button, and said assertively, when the hub didn't answer the Back up menu's request to start a backup within its patience: the hub may have queued it all the same, so it isn't said as not started (#1954).
+# $plan (text): the plan's ID, as config.toml names it. It is shown as it came.
+# $seconds (count): how many seconds the page waited for the hub's answer.
+ui-dashboard-backup-unconfirmed = { $seconds ->
+    [one] The { -hub } didn't confirm the backup of { $plan } within 1 second. It may still start: if this card doesn't show it running soon, start it again.
+   *[other] The { -hub } didn't confirm the backup of { $plan } within { $seconds } seconds. It may still start: if this card doesn't show it running soon, start it again.
+  }
+
+# Shown in an error in the hub's own card, above its Back up button, and said assertively, before the refusal's own sentence, when the hub refused the Back up menu's request to start a backup (#1954).
+# $plan (text): the plan's ID, as config.toml names it. It is shown as it came.
+ui-dashboard-backup-refused = The backup of { $plan } didn't start.
 
 # When the machine last connected to the hub.
 # $when (string): the time: on the dashboard its age, as a ui-time-text-* message writes it ("2 days ago"); on a machine's page as ui-instant or ui-dashboard-time-elsewhere writes it.

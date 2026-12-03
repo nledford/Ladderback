@@ -47,15 +47,16 @@ use crate::components::skeleton::rules::Awaited;
 use crate::components::status_badge::rules::BadgeState;
 use crate::components::time_text::age_text;
 use crate::components::{
-    Button, CardFact, DisclosureMenu, FactValue, Link, MachineCard, PauseUpdates, State,
-    TitleLevel, first_load, paced, refusal_alert, say_refusals, say_when_shown,
+    Alert, Button, CardFact, DisclosureMenu, FactValue, Link, MachineCard, PauseUpdates, State,
+    TitleLevel, first_load, paced, say_when_shown, sentence_view,
 };
+use crate::dashboard::back_up::{Standing, Start, lines_of};
 use crate::dashboard::news::{Change, News, told};
 use crate::dashboard::{
-    CardFacts, CardStatus, Fleet, NextRun, Own, OwnStory, Review, Telling, Timer, attention_link,
-    attention_words, card_facts, connection_line, instant, last_good_told, machines_review,
-    own_machine, plan_count_words, progress_reading, progress_words, reads_again, status_review,
-    summary, version_words,
+    CardFacts, CardStatus, Fleet, NextRun, Own, OwnDue, OwnStory, Review, Telling, Timer,
+    attention_link, attention_words, card_facts, connection_line, instant, last_good_told,
+    machines_review, next_run, own_machine, plan_count_words, progress_reading, progress_words,
+    reads_again, status_review, summary, version_words,
 };
 use crate::live::{reply, say};
 use crate::operations_page::{StartBackup, badge_of};
@@ -80,10 +81,10 @@ const READ_PATIENCE: Duration = Duration::from_secs(5);
 /// unanswered while none had answered: the "few seconds" it says.
 const ASK_AGAIN: Duration = Duration::from_secs(3);
 /// How long the hub may take to answer a Back up menu's start before the
-/// page says the backup didn't start (#1690). The hub answers once the
-/// operation log holds the backup queued, a write that may wait up to the
-/// store's 5-second busy timeout behind another, so it has longer than a
-/// read.
+/// card says the hub didn't confirm it (#1690, #1954). The hub answers once
+/// the operation log holds the backup queued, a write that may wait up to
+/// the store's 5-second busy timeout behind another, so it has longer than
+/// a read.
 const START_PATIENCE: Duration = Duration::from_secs(15);
 /// How often the cards read the time again, so that their ages and a
 /// planned run falling due read on while nothing else changes.
@@ -268,9 +269,10 @@ fn follow(fleet: Fleet, localizer: &Arc<Localizer>) {
 /// once, asked again after each read unanswered past its patience, which
 /// `fleet` notes (#1692); its operations, as the operations page follows
 /// them; and its plans' status, read again each time an operation comes,
-/// goes or changes its status, and when its verdict can next change
-/// (decision 198). Its card shows once both who it is and its status are
-/// read, so it never shows without its verdict.
+/// goes or changes its status, when its verdict can next change (decision
+/// 198), and once its card's next run falls past due with no read since
+/// (#1689). Its card shows once both who it is and its status are read, so
+/// it never shows without its verdict.
 fn follow_own(fleet: Fleet, localizer: &Arc<Localizer>, visit: &Visit) {
     let base = ws::origin();
     let identity = RwSignal::<Option<MachineDto>>::new(None);
@@ -317,6 +319,32 @@ fn follow_own(fleet: Fleet, localizer: &Arc<Localizer>, visit: &Visit) {
             .with(|operations| story.try_update_value(|story| story.moves_on(operations)));
         if moved == Some(true) {
             read_status(fleet, (status, identity), reads, &reading);
+        }
+    });
+    // Each read of the status that answers, when it did on the page's
+    // clock: a next run that fell due before it needs no read of its own.
+    let due = StoredValue::new(OwnDue::default());
+    Effect::new(move |_| {
+        if status.with(Option::is_some) {
+            let _ = due.try_update_value(|due| due.answered(ws::now_ms()));
+        }
+    });
+    // At each minute's tick, the card's next run found past due with no
+    // read answered since reads the status again, a few tries for each: a
+    // plan's next run can move on with no operation, as when a scheduled
+    // run is skipped (#1689). Only the tick wakes it, not the machine's
+    // changes, so a read landing never sends another. A read that fails
+    // keeps the status the card shows.
+    let rereading = visit.clone();
+    Effect::new(move |_| {
+        let now = fleet.now.get();
+        let next = fleet
+            .own
+            .with_untracked(|own| own.card().map(|machine| next_run(machine, now)));
+        let falls =
+            next.is_some_and(|next| due.try_update_value(|due| due.falls(&next)) == Some(true));
+        if falls {
+            read_status(fleet, (status, identity), reads, &rereading);
         }
     });
     // The hub's own build, as the footer shows it, once the session told it
@@ -532,9 +560,6 @@ pub(crate) fn Dashboard(localizer: Arc<Localizer>) -> impl IntoView {
                 .all(|machine| Some(&machine.machine_id) == own.as_ref())
         })
     });
-    // A start the hub refused, said and shown above the cards.
-    let refused = RwSignal::<Option<Sentence>>::new(None);
-    say_refusals(refused);
     let (state, pace) = paced(
         move || fleet.shown_state().get(),
         |state| *state == State::Loading,
@@ -558,7 +583,6 @@ pub(crate) fn Dashboard(localizer: Arc<Localizer>) -> impl IntoView {
     let ready = Memo::new(move |_| state.get() == State::Ready);
     let summary_localizer = Arc::clone(&localizer);
     let own_localizer = Arc::clone(&localizer);
-    let alert_localizer = Arc::clone(&localizer);
     view! {
         <div class=HEADING_ROW>
             <PageHeading>{heading}</PageHeading>
@@ -570,16 +594,12 @@ pub(crate) fn Dashboard(localizer: Arc<Localizer>) -> impl IntoView {
                 .get()
                 .then(|| {
                     let own_localizer = Arc::clone(&own_localizer);
-                    let alert_localizer = Arc::clone(&alert_localizer);
                     view! {
                         {summary_view(&summary_localizer, shown, counted, own_unread, now)}
                         {move || {
                             own_unread
                                 .get()
                                 .map(|id| view! { <p class=MEASURE>{text(&own_localizer, id)}</p> })
-                        }}
-                        {move || {
-                            refused.get().map(|sentence| refusal_alert(&alert_localizer, sentence))
                         }}
                     }
                 })
@@ -600,13 +620,7 @@ pub(crate) fn Dashboard(localizer: Arc<Localizer>) -> impl IntoView {
                             children=move |machine: HubMachineDto| {
                                 view! {
                                     <li class=CARD_ITEM>
-                                        {card(
-                                            &card_localizer,
-                                            fleet,
-                                            machine,
-                                            card_viewer.clone(),
-                                            refused,
-                                        )}
+                                        {card(&card_localizer, fleet, machine, card_viewer.clone())}
                                     </li>
                                 }
                             }
@@ -855,7 +869,6 @@ fn card(
     fleet: Fleet,
     first: HubMachineDto,
     viewer: Option<IanaZone>,
-    refused: RwSignal<Option<Sentence>>,
 ) -> impl IntoView + use<> {
     let HubMachineDto {
         machine_id: agent_id,
@@ -866,7 +879,7 @@ fn card(
     let shown = fleet.shown();
     let now = fleet.shown_now();
     let page = format!("/machines/{agent_id}");
-    let menu_id = format!("backup-menu-{agent_id}");
+    let agent_id_for_menu = agent_id.clone();
     let heading_id = format!("dashboard-machine-{agent_id}");
     let machine = Signal::derive(move || {
         shown.with(|machines| {
@@ -967,12 +980,20 @@ fn card(
             })
         });
         let any = Memo::new(move |_| plans.with(|plans: &Vec<String>| !plans.is_empty()));
+        let start = follow_start(machine);
         let localizer = Arc::clone(localizer);
         let hostname = hostname.clone();
         ViewFnOnce::from(move || {
             move || {
-                any.get()
-                    .then(|| back_up_menu(&localizer, &hostname, menu_id.clone(), plans, refused))
+                any.get().then(|| {
+                    back_up_menu(
+                        &localizer,
+                        &hostname,
+                        &agent_id_for_menu,
+                        plans,
+                        (start, fleet),
+                    )
+                })
             }
         })
     });
@@ -998,27 +1019,142 @@ fn card(
     }
 }
 
+/// The latest start from the hub's own Back up menu (#1953, #1954), as the
+/// card of `machine` says it: the alert it comes to show said assertively,
+/// once as it comes (4.1.3), since the alert is no live region; and gone
+/// once the card shows that plan's run, as `Start::goes` decides.
+fn follow_start(machine: Signal<Option<HubMachineDto>>) -> RwSignal<Option<Start>> {
+    let start = RwSignal::<Option<Start>>::new(None);
+    Effect::new(move |_| {
+        let goes = machine.with(|machine| {
+            machine.as_ref().is_some_and(|machine| {
+                start.with(|start| start.as_ref().is_some_and(|start| start.goes(machine)))
+            })
+        });
+        if goes {
+            start.set(None);
+        }
+    });
+    start
+}
+
+/// The line beside the Back up button: the line a start shows, in the room
+/// of the longest line any plan's start can show, each held in the same
+/// place, unseen and unheard, so the line moves nothing as it comes,
+/// changes and goes (#1953). Beside the button where the row has room for
+/// 10rem of it, else on a line of its own above the button.
+const START_LINE: &str = "grid flex-[1_1_10rem] min-inline-0 m-0 text-start \
+     [&>*]:[grid-area:1/1]";
+
+/// The alert a start shows in the card (#1954): on a line of its own across
+/// the actions' row, above the line and the button.
+const START_ALERT: &str = "basis-full min-inline-0";
+
 /// The hub's own Back up menu (decision 175), named by its `hostname`: a
 /// disclosure menu whose rows start a backup of each of its `plans`, as the
-/// operations page's buttons do, through the same request. The start is
-/// said politely; a refusal is said and shown in `refused`, and so is a
-/// start the hub didn't answer within `START_PATIENCE` (#1690). A row's press
-/// closes the menu and returns focus to its button, as the disclosure menu
-/// does for any row's button.
+/// operations page's buttons do, through the same request, with what the
+/// card says of the latest start (`start`, on the hub's own card) before
+/// it in the card's actions (#1953, #1954): an alert across the row while
+/// the hub didn't confirm the start within `START_PATIENCE` or refused it,
+/// which describes the button and is said assertively; then, beside the
+/// button, the line that says the plan's backup is starting, then started,
+/// which is said politely once the hub answered. The button is busy while
+/// a start is on its way. A row's press closes the menu and returns focus to
+/// its button, as the disclosure menu does for any row's button.
 fn back_up_menu(
     localizer: &Arc<Localizer>,
     hostname: &str,
-    panel_id: String,
+    agent_id: &str,
     plans: Memo<Vec<String>>,
-    refused: RwSignal<Option<Sentence>>,
+    (start, fleet): (RwSignal<Option<Start>>, Fleet),
 ) -> impl IntoView + use<> {
     let label = text_with(
         localizer,
         msg::UI_MACHINE_CARD_BACK_UP,
         &[("hostname", MsgArg::Text(hostname.to_owned()))],
     );
-    let started = text(localizer, msg::UI_BACKUP_STARTED);
-    let unanswered = text(localizer, msg::UI_DASHBOARD_BACKUP_UNANSWERED);
+    let panel_id = format!("backup-menu-{agent_id}");
+    let alert_id = format!("backup-alert-{agent_id}");
+    let presses = StoredValue::new(0_u64);
+    let busy =
+        Memo::new(move |_| start.with(|start| start.as_ref().is_some_and(Start::on_its_way)));
+    let alert = Memo::new(move |_| {
+        start.with(|start| {
+            start
+                .as_ref()
+                .and_then(|start| start.alert(START_PATIENCE.as_secs()))
+        })
+    });
+    let alert_said = {
+        let localizer = Arc::clone(localizer);
+        Memo::new(move |_| {
+            alert.with(|alert| {
+                alert.as_ref().map(|alert| {
+                    let words = text_with(&localizer, alert.words.id, &alert.words.args);
+                    match &alert.refusal {
+                        Some(refusal) => format!("{words} {}", refusal.plain()),
+                        None => words,
+                    }
+                })
+            })
+        })
+    };
+    Effect::new(move |_| {
+        if let Some(said) = alert_said.get() {
+            reply(Politeness::Assertive, &said);
+        }
+    });
+    let described_by = {
+        let alert_id = alert_id.clone();
+        Signal::derive(move || alert.with(Option::is_some).then(|| alert_id.clone()))
+    };
+    let alert_view = {
+        let localizer = Arc::clone(localizer);
+        move || {
+            alert.get().map(|alert| {
+                let words = text_with(&localizer, alert.words.id, &alert.words.args);
+                let refusal = alert.refusal.map(|refusal| {
+                    view! {
+                        " "
+                        {sentence_view(refusal)}
+                    }
+                });
+                view! {
+                    <div id=alert_id.clone() class=START_ALERT>
+                        <Alert localizer=Arc::clone(&localizer) tone=alert.tone>
+                            {words}
+                            {refusal}
+                        </Alert>
+                    </div>
+                }
+            })
+        }
+    };
+    let line_view = {
+        let room_localizer = Arc::clone(localizer);
+        let localizer = Arc::clone(localizer);
+        let room = move || {
+            plans
+                .get()
+                .iter()
+                .flat_map(|plan| lines_of(plan))
+                .map(|words| {
+                    let words = text_with(&room_localizer, words.id, &words.args);
+                    view! {
+                        <span class="invisible" aria-hidden="true">
+                            {words}
+                        </span>
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        let shown = move || {
+            start
+                .with(|start| start.as_ref().and_then(Start::line))
+                .map(|words| text_with(&localizer, words.id, &words.args))
+        };
+        view! { <p class=START_LINE>{room} <span>{shown}</span></p> }
+    };
     let localizer = Arc::clone(localizer);
     let rows = move || {
         plans
@@ -1030,35 +1166,41 @@ fn back_up_menu(
                     msg::UI_START_PLAN,
                     &[("plan", MsgArg::Text(plan.clone()))],
                 );
-                let starting = RwSignal::new(false);
-                let started = started.clone();
-                let unanswered = unanswered.clone();
+                let started = text_with(
+                    &localizer,
+                    msg::UI_BACKUP_STARTED,
+                    &[("plan", MsgArg::Text(plan.clone()))],
+                );
                 let localizer = Arc::clone(&localizer);
                 let on_press = Callback::new(move |()| {
                     let request = StartBackup { plan: plan.clone() };
                     let url = format!("{}/api/v1/operations", ws::origin());
                     let started = started.clone();
-                    let unanswered = unanswered.clone();
                     let localizer = Arc::clone(&localizer);
-                    refused.set(None);
-                    starting.set(true);
+                    let press = presses
+                        .try_update_value(|presses| {
+                            *presses = presses.saturating_add(1);
+                            *presses
+                        })
+                        .unwrap_or_default();
+                    // The run it tells apart is the live machine's, not the
+                    // one a pause holds the card at.
+                    let pressed = fleet
+                        .own
+                        .with_untracked(|own| Start::pressed(press, &plan, own.card()));
+                    start.set(Some(pressed));
                     spawn_local(async move {
-                        let answer = ws::post_within(&url, &request, START_PATIENCE).await;
-                        let _ = starting.try_set(false);
-                        match answer {
-                            Some(Posted::Done(_)) => reply(Politeness::Polite, &started),
-                            Some(Posted::Refused(code, args, detail)) => {
-                                let _ = refused.try_set(Some(refused_sentence(
-                                    &localizer,
-                                    code,
-                                    &args,
-                                    detail.as_deref(),
-                                )));
+                        let standing = match ws::post_within(&url, &request, START_PATIENCE).await {
+                            Some(Posted::Done(_)) => {
+                                reply(Politeness::Polite, &started);
+                                Standing::Started
                             }
-                            None => {
-                                let _ = refused.try_set(Some(Sentence::new(&unanswered, None)));
-                            }
-                        }
+                            Some(Posted::Refused(code, args, detail)) => Standing::Refused(
+                                refused_sentence(&localizer, code, &args, detail.as_deref()),
+                            ),
+                            None => Standing::Unconfirmed,
+                        };
+                        let _ = start.try_update(|start| Start::answered(start, press, standing));
                     });
                 });
                 view! {
@@ -1069,7 +1211,6 @@ fn back_up_menu(
                                 label: words.into(),
                             }
                             appearance=Appearance::Ghost
-                            busy=starting
                             on_press=on_press
                         />
                     </li>
@@ -1078,7 +1219,15 @@ fn back_up_menu(
             .collect::<Vec<_>>()
     };
     view! {
-        <DisclosureMenu label=label panel_id=panel_id current=false>
+        {alert_view}
+        {line_view}
+        <DisclosureMenu
+            label=label
+            panel_id=panel_id
+            current=false
+            busy=busy
+            described_by=described_by
+        >
             <ul>{rows}</ul>
         </DisclosureMenu>
     }

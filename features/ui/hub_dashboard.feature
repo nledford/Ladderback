@@ -30,10 +30,16 @@ Feature: The hub's dashboard of its machines
   first stop for Tab,
   where its latest operations and plans are
   (features/ui/machine_page.feature), and the hub's own card ends with a
-  Back up menu that starts a backup of one of its plans, and says when the hub
-  didn't answer that the backup didn't start: one patience covers the start,
-  and, when the hub refuses its token, the read of a fresh one and the start
-  sent again (#1718). While the hub doesn't say
+  Back up menu that starts a backup of one of its plans. Beside the menu's
+  button, in room kept for it, a line says the plan's backup is starting,
+  the button busy meanwhile, then that it started, which is said politely
+  too, until the card shows the plan's run or the next press (#1953). In the
+  card, above the button and describing it, an alert says, assertively, a
+  start the hub refused, naming the plan, or one it didn't answer as not
+  confirmed, never as not started, since the hub may have queued it all the
+  same: one patience covers the start, and, when the hub refuses its token,
+  the read of a fresh one and the start sent again (#1718); the alert goes
+  when the card shows the plan's run (#1954). While the hub doesn't say
   which machine it is, the approved machines show without its own card,
   with a sentence saying so, until it answers (#1692). Both that sentence and
   the one that says the hub didn't answer are said politely through the
@@ -589,6 +595,18 @@ Feature: The hub's dashboard of its machines
     And the card "demo-laptop" tells its status "Failed" first after its heading, then the words "Needs attention: The last run of photos failed."
     And the hub's own status badge "Not run yet" and the status badge "Failed" of the card "demo-laptop" stand at one height
 
+  # A plan's next run can move on with no operation, as when a scheduled
+  # run is skipped, so no operation's change reads the hub's status again:
+  # the minute's tick that finds the run past due does (#1689).
+  Scenario: The hub's own card reads the hub's status again once its next run falls past due, and shows the run moved on
+    Given the page's clock can be moved on
+    And a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And the hub plans the next run of its plan "demo-home" in 2 minutes, and once that has passed, 46 minutes after it
+    When I open the web UI
+    Then the hub's own card tells "Next run": "in 2 minutes"
+    When the page's clock moves on 480 seconds
+    Then the hub's own card tells "Next run": "in 40 minutes"
+
   Scenario: The hub's own Back up menu starts a backup of the plan chosen, by keyboard, and closes back to its button
     Given a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
     When I open the web UI
@@ -599,11 +617,98 @@ Feature: The hub's dashboard of its machines
     And I press Enter
     Then the hub's own Back up button is collapsed
     And focus is on the hub's own Back up button
-    And the polite region reads "Backup started."
+    And the polite region reads "Backup of demo-home started."
     And the hub's own card tells its status "Succeeded"
     And the page has no accessibility violations
 
-  Scenario: The hub's own Back up menu says the backup didn't start when the hub doesn't answer
+  # The line beside the button says it, as the polite region does, once
+  # (#1953); a run of the plan the card shows would take its place, so the
+  # hub here runs none.
+  Scenario: The hub's own card says beside its Back up button that the plan chosen by keyboard started backing up, and the button doesn't move
+    Given a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And the hub accepts a request to start a backup but runs nothing
+    When I open the web UI
+    And I skip to the content
+    And I press Tab until focus is on the hub's own Back up button
+    And I note where the hub's own Back up button stands
+    And I press Enter
+    And I press Tab until focus is on the button "Start backup of demo-home"
+    And I press Enter
+    Then the hub's own card says "Backup of demo-home started." beside its Back up button
+    And the polite region reads "Backup of demo-home started."
+    And the polite region keeps reading "Backup of demo-home started."
+    And the hub's own Back up button stands where it stood
+    And the hub's own Back up button is not busy, its chevron back in its place
+    And focus is on the hub's own Back up button
+    And the page has no accessibility violations
+
+  Scenario: The hub's own card says beside its Back up button that the plan chosen by pointer started backing up
+    Given a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And the hub accepts a request to start a backup but runs nothing
+    When I open the web UI
+    And I press the pointer on the hub's own Back up button
+    And I press the pointer on the button "Start backup of demo-home"
+    Then the hub's own card says "Backup of demo-home started." beside its Back up button
+    And the polite region reads "Backup of demo-home started."
+    And the polite region keeps reading "Backup of demo-home started."
+
+  # The line goes once the card shows the plan's run, as the alert does
+  # (#1953): the hub queues the start only once the line was seen.
+  Scenario: The line beside the hub's own Back up button that a plan's backup started goes once the plan's run shows on the card
+    Given a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And the hub accepts a request to start a backup at once, but queues it only once a step lets it go
+    When I open the web UI
+    And I skip to the content
+    And I press Tab until focus is on the hub's own Back up button
+    And I press Enter
+    And I press Tab until focus is on the button "Start backup of demo-home"
+    And I press Enter
+    Then the hub's own card says "Backup of demo-home started." beside its Back up button
+    When the hub queues the held start
+    Then the hub's own card tells its status "Succeeded"
+    And the hub's own card no longer says "Backup of demo-home started."
+
+  Scenario: While the hub holds its answer to a start, the hub's own card says the plan's backup is starting and its Back up button is busy
+    Given a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And the hub holds a request to start a backup for 4 seconds, then accepts it but runs nothing
+    When I open the web UI
+    And I skip to the content
+    And I press Tab until focus is on the hub's own Back up button
+    And I note where the hub's own Back up button stands
+    And I press Enter
+    And I press Tab until focus is on the button "Start backup of demo-home"
+    And I press Enter
+    Then the hub's own card says "Starting backup of demo-home…" beside its Back up button
+    And the hub's own Back up button is busy, a spinner a screen reader skips in its chevron's place
+    And focus is on the hub's own Back up button
+    And the hub's own Back up button stands where it stood
+    When I press Enter
+    Then the hub's own Back up button is collapsed
+    And the hub's own card says "Backup of demo-home started." beside its Back up button
+    And the hub's own Back up button is not busy, its chevron back in its place
+    And the hub's own Back up button stands where it stood
+    And the polite region reads "Backup of demo-home started."
+
+  Scenario: At 320 pixels with text at 200 percent the line beside the hub's own Back up button moves nothing, and nothing scrolls sideways
+    Given a viewport of 320 by 640 pixels
+    And the reader sets the text size to 200 percent
+    And a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And the hub accepts a request to start a backup but runs nothing
+    When I open the web UI
+    And I skip to the content
+    And I press Tab until focus is on the hub's own Back up button
+    And I note where the hub's own Back up button stands
+    And I press Enter
+    And I press Tab until focus is on the button "Start backup of demo-home"
+    And I press Enter
+    Then the hub's own card says "Backup of demo-home started." beside its Back up button
+    And the hub's own Back up button stands where it stood
+    And the page doesn't scroll sideways
+    And no text is clipped
+
+  # A start the hub may have queued all the same is said as not confirmed,
+  # never as not started, in the card whose button started it (#1954).
+  Scenario: The hub's own card says a start the hub doesn't answer wasn't confirmed, naming the plan, and nothing above the cards says so
     Given a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
     And the hub doesn't answer a request to start a backup
     When I open the web UI
@@ -612,13 +717,43 @@ Feature: The hub's dashboard of its machines
     And I press Enter
     And I press Tab until focus is on the button "Start backup of demo-home"
     And I press Enter
-    Then the page shows an error alert containing "The backup didn't start because the hub couldn't be reached."
+    Then the hub's own card shows a warning alert "The hub didn't confirm the backup of demo-home within 15 seconds. It may still start: if this card doesn't show it running soon, start it again." between its facts and its Back up button
+    And the assertive region reads "The hub didn't confirm the backup of demo-home within 15 seconds. It may still start: if this card doesn't show it running soon, start it again."
+    And no alert stands above the cards
     And focus is on the hub's own Back up button
     When I press Enter
     Then the button "Start backup of demo-home" can be pressed again
     And the page has no accessibility violations
 
-  Scenario: The hub's own Back up menu says the backup didn't start when the hub refuses its token and then doesn't answer the read of a fresh one
+  Scenario: The hub's own card's sentence that a start wasn't confirmed goes once the plan's run shows on the card
+    Given a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And the hub holds a request to start a backup until a step lets it go, then queues it all the same
+    When I open the web UI
+    And I skip to the content
+    And I press Tab until focus is on the hub's own Back up button
+    And I press Enter
+    And I press Tab until focus is on the button "Start backup of demo-home"
+    And I press Enter
+    Then the hub's own card shows a warning alert "The hub didn't confirm the backup of demo-home within 15 seconds. It may still start: if this card doesn't show it running soon, start it again." between its facts and its Back up button
+    When the hub queues the held start
+    Then the hub's own card tells its status "Succeeded"
+    And the hub's own card shows no alert, and its Back up button no description
+
+  Scenario: The hub's own card says a start the hub refused, naming the plan, with the hub's own reason
+    Given a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And the hub refuses a request to start a backup of "demo-home", one already waiting
+    When I open the web UI
+    And I skip to the content
+    And I press Tab until focus is on the hub's own Back up button
+    And I press Enter
+    And I press Tab until focus is on the button "Start backup of demo-home"
+    And I press Enter
+    Then the hub's own card shows an error alert "The backup of demo-home didn't start. A backup of plan demo-home is already waiting for its turn, so no other was started. It will back up the files as they are when it starts." between its facts and its Back up button
+    And the assertive region reads "The backup of demo-home didn't start. A backup of plan demo-home is already waiting for its turn, so no other was started. It will back up the files as they are when it starts."
+    And no alert stands above the cards
+    And the page has no accessibility violations
+
+  Scenario: The hub's own card says a start wasn't confirmed when the hub refuses its token and then doesn't answer the read of a fresh one
     Given a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
     And the hub refuses the token of a request to start a backup after 10 seconds, then doesn't answer the page's read of its session
     When I open the web UI
@@ -627,7 +762,7 @@ Feature: The hub's dashboard of its machines
     And I press Enter
     And I press Tab until focus is on the button "Start backup of demo-home"
     And I press Enter
-    Then the page shows an error alert containing "The backup didn't start because the hub couldn't be reached."
+    Then the hub's own card shows a warning alert "The hub didn't confirm the backup of demo-home within 15 seconds. It may still start: if this card doesn't show it running soon, start it again." between its facts and its Back up button
     And the page said so within 19 seconds of the hub getting the start
     And focus is on the hub's own Back up button
     When I press Enter
@@ -642,7 +777,7 @@ Feature: The hub's dashboard of its machines
     And I press Enter
     And I press Tab until focus is on the button "Start backup of demo-home"
     And I press Enter
-    Then the page shows an error alert containing "The backup didn't start because the hub couldn't be reached."
+    Then the hub's own card shows a warning alert "The hub didn't confirm the backup of demo-home within 15 seconds. It may still start: if this card doesn't show it running soon, start it again." between its facts and its Back up button
     And the page said so within 19 seconds of the hub getting the start
     And focus is on the hub's own Back up button
     When I press Enter
@@ -663,6 +798,23 @@ Feature: The hub's dashboard of its machines
       | size |
       | 100  |
       | 200  |
+
+  # At 390 by 844 with the card scrolled to its end, the menu opened wholly
+  # below the window (#1956); a panel at the window's foot opens over its
+  # button (#1930).
+  Scenario: On a 390 by 844 pixel phone, the hub's own Back up button at the window's foot opens its whole menu inside the window
+    Given a viewport of 390 by 844 pixels
+    And a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And a machine named "demo-laptop" is approved on the hub
+    And a machine named "demo-nas" is approved on the hub
+    And a machine named "demo-desktop" is approved on the hub
+    When I open the web UI
+    And I skip to the content
+    And I press Tab until focus is on the hub's own Back up button
+    And the page scrolls until the hub's own Back up button stands at the window's foot
+    And I press Enter
+    Then the whole menu of the hub's own Back up button lies inside the window
+    And focus is on the hub's own Back up button
 
   Scenario: A hub with no plan has no Back up menu on its card
     Given a hub with sign-in off

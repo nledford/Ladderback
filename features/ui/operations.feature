@@ -426,7 +426,7 @@ Feature: Each row of the Operations page names its operation and says what it di
     And I skip to the content
     And I press Tab until focus is on the button "Start backup of demo-home"
     And I press Enter
-    And the polite region comes to contain "Backup started."
+    And the polite region comes to contain "Backup of demo-home started."
     And the page's clock moves on until the page stops waiting for the run's end
     Then the toast reads "Still waiting for Ladderback to say how the run ended." after its icon "Information"
     And the toast is no live region, nor holds one
@@ -448,7 +448,7 @@ Feature: Each row of the Operations page names its operation and says what it di
     And I skip to the content
     And I press Tab until focus is on the button "Start backup of demo-home"
     And I press Enter
-    And the polite region comes to contain "Backup started."
+    And the polite region comes to contain "Backup of demo-home started."
     And the table "Operations" has 2 rows
     And I note where the first row's button of the table "Operations" lies
     And the page's clock stands still until a step moves it on
@@ -482,7 +482,7 @@ Feature: Each row of the Operations page names its operation and says what it di
     And I skip to the content
     And I press Tab until focus is on the button "Start backup of demo-home"
     And I press Enter
-    And the polite region comes to contain "Backup started."
+    And the polite region comes to contain "Backup of demo-home started."
     And the table "Operations" has 2 rows
     And the page's clock stands still until a step moves it on
     And the page's clock moves on until the page stops waiting for the run's end
@@ -510,7 +510,7 @@ Feature: Each row of the Operations page names its operation and says what it di
     And I skip to the content
     And I press Tab until focus is on the button "Start backup of demo-home"
     And I press Enter
-    And the polite region comes to contain "Backup started."
+    And the polite region comes to contain "Backup of demo-home started."
     And the daemon's events stream drops
     And I press Shift+Tab until focus is on the link "Repositories"
     And I press Enter

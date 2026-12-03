@@ -43,7 +43,7 @@ A machine whose scheduler stops, so it would start no backup, lets go of its con
 
 ## Backing up from the hub's own card
 
-**Back up** and the hub's name, on the hub's own card, starts a backup of the plan you choose. When the hub doesn't answer within 15 seconds, the card says **The backup didn't start because the hub couldn't be reached.**, and the button can be pressed again. A paired machine's card has no such button yet ([The hub's commands](hub-commands.md#known-limits)).
+**Back up** and the hub's name, on the hub's own card, starts a backup of the plan you choose. While the hub is asked, a line beside the button says **Starting backup of** the plan, and the button takes no press. Once the hub answers, the line says the plan's backup **started**. When the hub doesn't confirm the start within 15 seconds, a warning in the card says so instead: the backup may still start, so if the card doesn't show it running soon, start it again. When the hub refuses the start, the card says the plan's backup didn't start, then the hub's reason. The line, the warning and the refusal each stay until the card shows a run of that plan since your press, or until you start another backup. A paired machine's card has no such button yet ([The hub's commands](hub-commands.md#known-limits)).
 
 ## A machine's page
 

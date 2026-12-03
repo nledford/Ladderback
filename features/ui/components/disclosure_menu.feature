@@ -11,7 +11,26 @@ Feature: The disclosure menu
   when a row's link is chosen, when focus moves out of it and when the
   pointer presses outside it. Focus is never kept in it. The panel is as
   wide as its longest row, up to a cap, and opens over its button where it
-  runs past the window's foot and fits over the button.
+  runs past the window's foot and fits over the button. While a row's press
+  is at work, the menu is busy: its button says it is unavailable, keeps its
+  place in the Tab order and its name, shows a spinner where its chevron
+  was, looks unavailable under the pointer, and a press doesn't show the
+  panel.
+
+  Scenario: A busy menu's button is unavailable, a spinner in its chevron's place, and a press doesn't show its panel
+    When I open the "Busy disclosure menu" demo
+    And I press Tab until focus is on the button "Demo busy pages"
+    Then the button "Demo busy pages" says it is unavailable, and is not disabled
+    And the button "Demo busy pages" is busy, a spinner a screen reader skips in its chevron's place
+    And the button "Demo busy pages" is described by "Demo menu at work."
+    When I rest the pointer on the button "Demo busy pages"
+    Then the button "Demo busy pages" looks unavailable under the pointer: no underline, and a cursor that says it takes no press
+    And the "Busy disclosure menu" demo has no accessibility violations
+    When I press Enter
+    Then the button "Demo busy pages" is collapsed
+    And focus is on the button "Demo busy pages"
+    When I press Space
+    Then the button "Demo busy pages" is collapsed
 
   Scenario: Enter on the button shows the panel's rows, Tab reaches each in order, and Escape hides them and returns focus to the button
     When I open the "Disclosure menu" demo
