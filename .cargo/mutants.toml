@@ -202,7 +202,7 @@
 # `crates/web/src/machines_list.rs`'s, tested
 # on the host and gated. What the step-up asks and how it is checked, which
 # agent a key approves and each refusal's code are the hub's, tested on the
-# host (`crates/adapters/http/src/hub_pages/tests.rs`, `crates/app/src/pairing/`
+# host (`crates/adapters/http/src/hub_pages/tests/`, `crates/app/src/pairing/`
 # and the acceptance scenarios of
 # `features/fleet/approving_on_the_hubs_page.feature`); its words are the
 # catalog's. The `@ui` scenarios of `features/ui/approving_machines.feature`
@@ -217,7 +217,7 @@
 # reads and how a time reads beside the viewer's are
 # `crates/web/src/dashboard.rs`'s, tested on the host and gated; the
 # machines and their operations are the hub's (`crates/app/src/pairing/hub/`,
-# `crates/adapters/http/src/hub_pages/tests.rs`). The `@ui` scenarios of
+# `crates/adapters/http/src/hub_pages/tests/`). The `@ui` scenarios of
 # `features/ui/hub_dashboard.feature` run the glue in Chromium and WebKit,
 # and those of `features/ui/adding_a_machine.feature` follow its link.
 #
@@ -271,7 +271,7 @@
 # Approve asks the hub at once and what a refusal of it does are
 # `pairing.rs`'s, mutated on the host; what the step-up asks and how it is
 # checked, and which key an approval or a rejection names, are the hub's,
-# tested on the host (`crates/adapters/http/src/hub_pages/tests.rs`,
+# tested on the host (`crates/adapters/http/src/hub_pages/tests/`,
 # `crates/app/src/pairing/`). The `@ui` scenarios of
 # `features/ui/pairing_dialog_follows_its_token.feature` run the glue in
 # Chromium.
