@@ -388,6 +388,10 @@ fn title_in(localizer: &Localizer, path: &str, gallery: bool, hub: bool) -> Stri
         msg::UI_SETTINGS_TITLE
     } else if path == "/dashboard" && hub {
         msg::UI_DASHBOARD_TITLE
+    } else if hub && path == crate::recovery_kit::KIT_PATH {
+        msg::UI_RECOVERY_KIT_TITLE
+    } else if hub && path == crate::recovery_kit::CONFIRM_PATH {
+        msg::UI_RECOVERY_KIT_CONFIRM_TITLE
     } else if hub && is_machine_page(path) {
         msg::UI_MACHINE_PAGE_TITLE
     } else if is_snapshot_page(path) {

@@ -486,6 +486,12 @@ pub(crate) async fn poll<T: DeserializeOwned>(url: &str, patience: Duration) -> 
     read_as(url, Asked::OnItsOwn, Some(patience)).await
 }
 
+/// Reads `url` as typed JSON, as the page's own read like [`poll`], but
+/// tells a refusal from a daemon that did not answer, as [`get`] does.
+pub(crate) async fn poll_got<T: DeserializeOwned>(url: &str, patience: Duration) -> Option<Got<T>> {
+    got_as(url, Asked::OnItsOwn, Some(patience)).await
+}
+
 /// Whether the daemon answers, within `patience`: the page's own read of the
 /// session route, whose answer counts signed in or not, as from a daemon
 /// just started with sign-in newly on, but only as Ladderback's own

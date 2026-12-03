@@ -288,6 +288,21 @@
 # `crates/adapters/http/src/machine_pairing/tests.rs`. The `@ui` scenarios of
 # `features/ui/pairing_from_the_machines_page.feature` run the glue in
 # Chromium.
+#
+# `crates/web/src/recovery_kit_page.rs` is the DOM glue of the hub's Recovery
+# Kit (§16, decision 121): it reads how the kit stands, sends the password
+# that opens the kit and the group and password that confirm it, draws the
+# kit's sheet, its confirmation, the banner while the kit waits and its
+# section in Settings, and moves focus. Its decisions are `recovery_kit.rs`'s,
+# mutated on the host: what each page shows from the state, the seed's groups
+# it draws, the kit's date, which field a refusal belongs to (`field_errors`),
+# whether the confirmation shows the form, the command alone or that it is
+# confirmed (`confirm_page`), when it asks for a group (`asks_group`), when a
+# confirmation marks the kit confirmed (`confirmed`), which read of the state
+# stands (`ReadOrder`, `KitRead::answered`), where the banner shows and what it
+# says (`banner_words`) and what Settings says. The hub's answers are tested in
+# `crates/adapters/http/src/hub_pages/tests/recovery_kit.rs`. The `@ui`
+# scenarios of `features/ui/recovery_kit.feature` run the glue in Chromium.
 exclude_globs = [
     "crates/app/src/contract/**",
     "crates/l10n/src/browser.rs",
@@ -319,6 +334,7 @@ exclude_globs = [
     "crates/web/src/settings/pairing_tokens.rs",
     "crates/web/src/settings/paired_machine.rs",
     "crates/web/src/settings/pair_with_hub.rs",
+    "crates/web/src/recovery_kit_page.rs",
 ]
 # Mutants that no test can tell from the real code, or that no host can run:
 exclude_re = [
@@ -468,7 +484,7 @@ exclude_re = [
     # Machines tab, which every `@ui` scenario of
     # `features/ui/approving_machines.feature` opens in Chromium. Named by
     # line, so a moved line brings the mutant back to judge.
-    'crates/web/src/main\.rs:516:46: replace == with != in App$',
+    'crates/web/src/main\.rs:542:50: replace == with != in App$',
     # Each page's `paced` takes which shown value is its first load: DOM
     # glue. A test of `!=` hides the page's "Loading…" while it waits, which
     # the `@ui` scenarios check: the operations page's "A page still waiting

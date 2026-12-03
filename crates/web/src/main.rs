@@ -133,6 +133,8 @@ mod restart;
 // The Recovery Kit's pages, the banner while it waits and its section of
 // Settings, decided on the host; `recovery_kit_page.rs` is their glue.
 mod recovery_kit;
+// The Recovery Kit's DOM glue; `recovery_kit.rs` decides for it.
+mod recovery_kit_page;
 // What restoring an entry of a snapshot sends, waits for and says, decided
 // on the host; `snapshot_page.rs` is its glue.
 mod restore;
@@ -194,6 +196,7 @@ use operations_page::Operations;
 use page_width::PageWidth;
 use plans_page::Plans;
 use proposals_page::Proposals;
+use recovery_kit_page::{ConfirmRoute, KitBanner, KitRoute, KitStanding};
 use repositories_page::Repositories;
 use routes::{NotFound, NotFoundShown};
 use session::{SignInOffNotice, Standing, Title};
@@ -266,6 +269,8 @@ fn Pages(localizer: Arc<Localizer>) -> impl IntoView {
     let log = Arc::clone(&localizer);
     let settings = Arc::clone(&localizer);
     let dashboard = Arc::clone(&localizer);
+    let kit = Arc::clone(&localizer);
+    let kit_confirm = Arc::clone(&localizer);
     view! {
         <Arrival localizer=localizer />
         <Routes fallback=move || view! { <NotFound localizer=Arc::clone(&not_found) /> }>
@@ -308,6 +313,14 @@ fn Pages(localizer: Arc<Localizer>) -> impl IntoView {
             />
             <Route path=path!("/dashboard") view=move || dashboard_page(Arc::clone(&dashboard)) />
             <Route path=path!("/machines/:id") view=move || machine_page(Arc::clone(&machine)) />
+            <Route
+                path=path!("/recovery-kit")
+                view=move || view! { <KitRoute localizer=Arc::clone(&kit) /> }
+            />
+            <Route
+                path=path!("/recovery-kit/confirm")
+                view=move || view! { <ConfirmRoute localizer=Arc::clone(&kit_confirm) /> }
+            />
         </Routes>
     }
 }
@@ -444,6 +457,7 @@ fn App(localizer: Arc<Localizer>) -> impl IntoView {
     let notice = RwSignal::new(SignInOffNotice::None);
     let warning = RwSignal::new(false);
     let ended = RwSignal::new(false);
+    provide_context(sign_in::EndedSession(ended));
     // Only a change shows or takes away the dialog that asks to sign in
     // again: a request refused while it is open leaves it as it is.
     let asking = Memo::new(move |_| ended.get());
@@ -476,6 +490,12 @@ fn App(localizer: Arc<Localizer>) -> impl IntoView {
     // 121).
     let hub = RwSignal::new(None::<(Standing, Option<api::HubDto>)>);
     provide_context(settings::agents::HubKey(hub));
+    // How the hub's Recovery Kit stands, read with its key: the banner,
+    // Settings and the kit's pages show it (decision 121). It holds none of
+    // the seed (I4).
+    let kit = KitStanding::new();
+    provide_context(kit);
+    let kit_reader = Arc::clone(&localizer);
     let on_a_hub = settings::agents::hub_known();
     // The hub's machines, which its dashboard, each machine's page and the
     // header's Machines link show, followed on a hub while the pages show
@@ -514,13 +534,26 @@ fn App(localizer: Arc<Localizer>) -> impl IntoView {
             reads.set_value(read);
             match now {
                 Standing::Asking => {}
-                Standing::Off | Standing::SignedIn => spawn_local(async move {
-                    let key = settings::agents::read_hub().await;
-                    if reads.try_get_value() == Some(read) {
-                        hub.try_set(Some((now, key)));
-                    }
-                }),
-                Standing::SignedOut | Standing::Unread => hub.set(Some((now, None))),
+                Standing::Off | Standing::SignedIn => {
+                    let sent = kit.fresh_read();
+                    let localizer = Arc::clone(&kit_reader);
+                    spawn_local(async move {
+                        let key = settings::agents::read_hub().await;
+                        if reads.try_get_value() == Some(read) {
+                            let serves = key.is_some();
+                            hub.try_set(Some((now, key)));
+                            if serves {
+                                kit.read_for(sent, &localizer).await;
+                            } else {
+                                kit.forget();
+                            }
+                        }
+                    });
+                }
+                Standing::SignedOut | Standing::Unread => {
+                    hub.set(Some((now, None)));
+                    kit.forget();
+                }
             }
         });
     }
@@ -583,6 +616,7 @@ fn App(localizer: Arc<Localizer>) -> impl IntoView {
     let main = NodeRef::<leptos::html::Main>::new();
     let on_the_network = text(&localizer, msg::UI_SIGN_IN_OFF_NETWORK);
     let full_disk_access = Arc::clone(&localizer);
+    let kit_banner = Arc::clone(&localizer);
     let network_banner = Arc::clone(&localizer);
     let footer = Arc::clone(&localizer);
     let reload_words = Arc::clone(&localizer);
@@ -778,6 +812,8 @@ fn App(localizer: Arc<Localizer>) -> impl IntoView {
                     // On every page while the agent found the grant missing,
                     // after the network's notice: neither can be dismissed.
                     <FullDiskAccessBanner localizer=full_disk_access shown=shown />
+                    // While the hub's Recovery Kit waits, on every page but its own.
+                    <KitBanner localizer=kit_banner />
                     {move || {
                         (shown.get() == Standing::SignedIn)
                             .then(|| {
