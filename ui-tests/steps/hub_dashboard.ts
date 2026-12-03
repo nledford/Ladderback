@@ -203,6 +203,19 @@ Given("the hub doesn't answer when asked which machine it is", function (this: B
   });
 });
 
+// The hub never answers the page's reads of its own machine's status (`GET
+// /api/v1/status`): each is held, never fulfilled, as from a daemon that
+// hangs.
+Given("the hub doesn't answer when asked for its own machine's status", function (this: BrowserWorld) {
+  this.contextRoutes.push(async (context) => {
+    await context.route("**/api/v1/status", async (route) => {
+      if (route.request().method() !== "GET") {
+        await route.fallback();
+      }
+    });
+  });
+});
+
 When("the hub answers when asked which machine it is", function (this: BrowserWorld) {
   const answer = answerIdentity.get(this);
   assert.ok(answer, "no Given held the hub's answers about which machine it is");
@@ -349,6 +362,137 @@ Then("the region {string} comes before the cards", async function (this: Browser
     await first.elementHandle(),
   );
   assert.ok(before, `the region "${name}" doesn't come before the cards`);
+});
+
+/** Whether `earlier` comes before `later` in the page's order, as a screen
+ * reader and the keyboard walk it. */
+async function comesBefore(earlier: Locator, later: Locator, what: string): Promise<void> {
+  await expect(earlier).toHaveCount(1);
+  await expect(later.first()).toBeVisible();
+  const before = await earlier.evaluate(
+    (first, next) => next !== null && (first.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+    await later.first().elementHandle(),
+  );
+  assert.ok(before, `${what} are out of order`);
+}
+
+/** The sentence of the page that reads `words`, whole. */
+function sentence(world: BrowserWorld, words: string): Locator {
+  return world.page
+    .getByRole("main")
+    .getByRole("paragraph")
+    .filter({ hasText: namePattern(words) });
+}
+
+/** The paragraph of the page whose words start with `words`. */
+function paragraphStarting(world: BrowserWorld, words: string): Locator {
+  const starting = new RegExp(namePattern(words).source.replace(/\$$/, ""));
+  return world.page.getByRole("main").getByRole("paragraph").filter({ hasText: starting });
+}
+
+// The page's notices are banners (`.banner`) and regions (start_page.rs),
+// so its first paragraph after them is the first one outside a notice, a
+// banner and a card.
+Then("the first paragraph after the page's notices says {string}", async function (this: BrowserWorld, words: string) {
+  await expect(sentence(this, words)).toHaveCount(1);
+  const paragraphs = await this.page.getByRole("main").getByRole("paragraph").all();
+  const outside = [];
+  for (const paragraph of paragraphs) {
+    const inNotice = await paragraph.evaluate(
+      (el) => el.closest(".banner, section, aside, article, [role=region], [role=alert], [role=status], [role=note]") !== null,
+    );
+    if (!inNotice) outside.push(paragraph);
+  }
+  const first = outside[0];
+  assert.ok(first, "the page has no paragraph outside its notices");
+  await expect(first).toHaveText(namePattern(words));
+});
+
+// The Label weight (DESIGN.md, Typography): a change of weight alone, in the
+// size of the text around it, never a hero number (The Flat Ledger Rule).
+Then("the sentence {string} stands at the label's weight, in the text's own size", async function (this: BrowserWorld, words: string) {
+  const drawn = await sentence(this, words).evaluate((el) => {
+    const main = el.closest("main");
+    return {
+      weight: Number(getComputedStyle(el).fontWeight),
+      size: getComputedStyle(el).fontSize,
+      text: main ? getComputedStyle(main).fontSize : "",
+    };
+  });
+  assert.equal(drawn.weight, 600, `the sentence "${words}" is drawn at weight ${drawn.weight}`);
+  assert.equal(drawn.size, drawn.text, `the sentence "${words}" is drawn at ${drawn.size}, the text at ${drawn.text}`);
+});
+
+Then("the button {string} comes before the sentence {string}", async function (this: BrowserWorld, name: string, words: string) {
+  const button = this.page.getByRole("main").getByRole("button", { name: namePattern(name) });
+  await comesBefore(button, sentence(this, words), `the button "${name}" and the sentence "${words}"`);
+});
+
+Then(
+  "the sentence {string} comes before the paragraph starting {string}",
+  async function (this: BrowserWorld, words: string, start: string) {
+    await comesBefore(sentence(this, words), paragraphStarting(this, start), `the sentence "${words}" and the paragraph "${start}…"`);
+  },
+);
+
+Then("the button {string} comes before the cards", async function (this: BrowserWorld, name: string) {
+  const button = this.page.getByRole("main").getByRole("button", { name: namePattern(name) });
+  await comesBefore(button, cards(this), `the button "${name}" and the cards`);
+});
+
+// Each character's box tells the line it stands on: a box that starts below
+// the last one's middle starts a new line. A space the line wraps at draws
+// no box and counts on no line.
+Then(
+  "no line of the paragraph starting {string} runs past {int} characters",
+  async function (this: BrowserWorld, start: string, most: number) {
+    const paragraph = paragraphStarting(this, start);
+    await expect(paragraph).toHaveCount(1);
+    const lines = await paragraph.evaluate((el) => {
+      const counted: number[] = [];
+      let lastMiddle = Number.NEGATIVE_INFINITY;
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+        const length = node.textContent?.length ?? 0;
+        for (let at = 0; at < length; at += 1) {
+          range.setStart(node, at);
+          range.setEnd(node, at + 1);
+          const box = [...range.getClientRects()].find((rect) => rect.width > 0);
+          if (box === undefined) continue;
+          if (box.top > lastMiddle) counted.push(0);
+          lastMiddle = box.top + box.height / 2;
+          counted[counted.length - 1] = (counted.at(-1) ?? 0) + 1;
+        }
+      }
+      return counted;
+    });
+    const longest = Math.max(...lines);
+    assert.ok(longest <= most, `a line of the paragraph "${start}…" runs ${longest} characters: ${JSON.stringify(lines)}`);
+  },
+);
+
+/** That all of `part` stands within the window's height with the page at
+ * its top, wherever the page is scrolled now. */
+async function onFirstScreen(part: Locator, what: string): Promise<void> {
+  await expect(part).toBeVisible();
+  const drawn = await part.evaluate((el) => ({
+    bottom: el.getBoundingClientRect().bottom + window.scrollY,
+    height: window.innerHeight,
+  }));
+  assert.ok(
+    drawn.bottom <= drawn.height + 0.5,
+    `with the page at its top ${what} ends at ${Math.round(drawn.bottom)}px, past the window's ${drawn.height}px`,
+  );
+}
+
+Then("the sentence {string} stands on the first screen", async function (this: BrowserWorld, words: string) {
+  await onFirstScreen(sentence(this, words), `the sentence "${words}"`);
+});
+
+Then("the hub's own Back up button stands on the first screen", async function (this: BrowserWorld) {
+  const name = await backUpName(this);
+  await onFirstScreen((await hubsCard(this)).getByRole("button", { name: namePattern(name) }), `the button "${name}"`);
 });
 
 // On the machine's page, named by its hostname: the viewer's time, then the
@@ -842,6 +986,21 @@ When("the hub holds back its answers to the dashboard's readings of the hub's ma
       await through;
     }
     await route.fallback();
+  });
+});
+
+// As the step above, from the page's first reading on: the hold is set
+// before the page opens.
+Given("the hub holds back its answers to the dashboard's first readings of the hub's machines", function (this: BrowserWorld) {
+  const { promise: through, resolve } = Promise.withResolvers<void>();
+  answerReadings.set(this, resolve);
+  this.contextRoutes.push(async (context) => {
+    await context.route("**/api/v1/hub/dashboard", async (route) => {
+      if (route.request().method() === "GET") {
+        await through;
+      }
+      await route.fallback();
+    });
   });
 });
 
