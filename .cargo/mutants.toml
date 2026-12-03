@@ -515,7 +515,8 @@ exclude_re = [
     # every time it looks without ever handing it over (`deliver_commands`).
     # The loop then turns forever without once giving way to its runtime,
     # synchronous code that never ends: the held-connection tests of
-    # `pairing::connection::tests` (`a_held_connection_answers_the_hubs_command`,
+    # `pairing::connection::tests::{held_connection, hub_commands}`
+    # (`a_held_connection_answers_the_hubs_command`,
     # `a_held_connection_answers_and_beats_while_the_hubs_backup_starts`,
     # `the_hub_hears_the_backup_a_live_machine_started_for_it`,
     # `a_waiting_listen_hears_a_command_the_hub_sends_after_it_began`) hang
