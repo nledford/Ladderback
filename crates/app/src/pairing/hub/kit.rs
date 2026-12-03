@@ -382,8 +382,6 @@ async fn viewed(
         recovery_key,
         hub_key,
         made_at,
-        // No recovery is made yet (`hub-recover`, #1468), so every kit is
-        // a hub's first.
         recovery_number: 0,
     })
 }

@@ -13,7 +13,7 @@ use jiff::{SignedDuration, Timestamp};
 use zeroize::Zeroizing;
 
 use super::fingerprint::{CROCKFORD, typed_symbols};
-use super::keys::SigningSeed;
+use super::keys::{KEY_BYTES, SigningSeed};
 use crate::access::SessionDigest;
 use crate::execution::next_run::RandomDraw;
 
@@ -70,6 +70,23 @@ impl SeedText {
     pub fn group(&self, group: SeedGroup) -> &str {
         let start = usize::from(group.0.saturating_sub(1)) * 4;
         self.0.get(start..start + 4).unwrap_or_default()
+    }
+
+    /// The seed the person typed back from a kit: its 52 characters in any
+    /// case, with or without hyphens, spaces and line breaks, with
+    /// Crockford's aliases (O for 0, I and L for 1), as `hub-recover` reads
+    /// it (decision 120, "Rotation, recovery and the handover chain").
+    /// `None` for any other text, and for one whose last character carries
+    /// bits past the seed's 256, so each seed is read from one text only.
+    pub fn read(text: &str) -> Option<SigningSeed> {
+        todo!()
+    }
+
+    /// How many characters of a seed `text` holds, read as [`SeedText::read`]
+    /// reads them, separators left out: a seed typed line by line is whole
+    /// at [`SEED_CHARACTERS`].
+    pub fn characters_in(text: &str) -> usize {
+        todo!()
     }
 }
 

@@ -5,8 +5,8 @@
 //! damaged file, a second process.
 
 use domain::fleet::{
-    ConnectionCounter, Fingerprint, HubAddress, HubPin, PublicKey, SeedFile, SigningSeed, TlsKey,
-    TokenTls,
+    ConnectionCounter, EpochSeconds, Fingerprint, HubAddress, HubPin, HubRecoveries, PublicKey,
+    Recovery, SeedFile, Signature, SigningSeed, TlsKey, TokenTls,
 };
 
 use crate::ports::{Identity, IdentityError};
@@ -24,6 +24,9 @@ pub async fn run(fresh: &dyn Identity) {
     each_attempt_takes_the_next_counter(fresh).await;
     one_attempt_holds_the_counter_at_a_time(fresh).await;
     a_new_agent_key_replaces_the_kept_one(fresh).await;
+    a_staged_seed_waits_beside_its_file(fresh).await;
+    a_recovery_replaces_the_recovery_key(fresh).await;
+    recoveries_are_replaced_whole(fresh).await;
 }
 
 fn seed(byte: u8) -> SigningSeed {
@@ -285,4 +288,140 @@ async fn one_attempt_holds_the_counter_at_a_time(identity: &dyn Identity) {
         Ok(ConnectionCounter::new(5)),
         "the refused attempt took no counter"
     );
+}
+
+/// A recovery's new seeds wait beside their files, changing nothing, until
+/// each is put in its place; a staged seed may be staged again or deleted.
+async fn a_staged_seed_waits_beside_its_file(identity: &dyn Identity) {
+    let hub = exposed(&identity.seed(SeedFile::HubKey).await);
+    let recovery = exposed(&identity.seed(SeedFile::RecoverySeed).await);
+    let agent = exposed(&identity.seed(SeedFile::AgentKey).await);
+    assert_eq!(exposed(&identity.staged_seed(SeedFile::HubKey).await), None);
+    assert_eq!(
+        identity.promote_seed(SeedFile::HubKey).await,
+        Ok(()),
+        "putting none in place is done"
+    );
+    assert_eq!(exposed(&identity.seed(SeedFile::HubKey).await), hub);
+    for byte in [8, 9] {
+        assert_eq!(
+            identity.stage_seed(SeedFile::HubKey, &seed(byte)).await,
+            Ok(())
+        );
+        assert_eq!(
+            exposed(&identity.staged_seed(SeedFile::HubKey).await),
+            Some([byte; 32]),
+            "the seed staged last is the one staged"
+        );
+    }
+    assert_eq!(
+        exposed(&identity.seed(SeedFile::HubKey).await),
+        hub,
+        "a staged seed leaves its file as it is"
+    );
+    each_staged_seed_is_its_own(identity, recovery).await;
+    a_staged_seed_takes_its_files_place(identity).await;
+    assert_eq!(exposed(&identity.seed(SeedFile::AgentKey).await), agent);
+}
+
+/// A seed staged beside one file leaves another's as it is, and is
+/// deleted alone.
+async fn each_staged_seed_is_its_own(identity: &dyn Identity, recovery: Option<[u8; 32]>) {
+    assert_eq!(
+        identity.stage_seed(SeedFile::RecoverySeed, &seed(10)).await,
+        Ok(())
+    );
+    assert_eq!(
+        exposed(&identity.staged_seed(SeedFile::HubKey).await),
+        Some([9; 32]),
+        "each file's staged seed is its own"
+    );
+    assert_eq!(
+        identity.discard_staged_seed(SeedFile::RecoverySeed).await,
+        Ok(())
+    );
+    assert_eq!(
+        exposed(&identity.staged_seed(SeedFile::RecoverySeed).await),
+        None
+    );
+    assert_eq!(
+        identity.discard_staged_seed(SeedFile::RecoverySeed).await,
+        Ok(()),
+        "deleting none is done"
+    );
+    assert_eq!(
+        exposed(&identity.seed(SeedFile::RecoverySeed).await),
+        recovery
+    );
+}
+
+/// A staged seed takes its file's place, and a recovery seed's file is
+/// made again, telling when.
+async fn a_staged_seed_takes_its_files_place(identity: &dyn Identity) {
+    assert_eq!(identity.promote_seed(SeedFile::HubKey).await, Ok(()));
+    assert_eq!(
+        exposed(&identity.seed(SeedFile::HubKey).await),
+        Some([9; 32]),
+        "the staged seed is put in place"
+    );
+    assert_eq!(exposed(&identity.staged_seed(SeedFile::HubKey).await), None);
+    assert_eq!(identity.forget_recovery_seed().await, Ok(()));
+    assert_eq!(
+        identity.stage_seed(SeedFile::RecoverySeed, &seed(11)).await,
+        Ok(())
+    );
+    assert_eq!(identity.recovery_seed_made().await, Ok(None));
+    assert_eq!(identity.promote_seed(SeedFile::RecoverySeed).await, Ok(()));
+    assert_eq!(
+        exposed(&identity.seed(SeedFile::RecoverySeed).await),
+        Some([11; 32]),
+        "a confirmed seed's file is made again by a recovery"
+    );
+    assert!(
+        matches!(identity.recovery_seed_made().await, Ok(Some(_))),
+        "the new recovery seed tells when it was made"
+    );
+}
+
+/// A recovery replaces the recovery key, which nothing else does.
+async fn a_recovery_replaces_the_recovery_key(identity: &dyn Identity) {
+    let Some((first, second)) = keys() else {
+        return;
+    };
+    for key in [first, second] {
+        assert_eq!(identity.replace_recovery_key(key).await, Ok(()));
+        assert_eq!(identity.recovery_key().await, Ok(Some(key)));
+    }
+}
+
+/// The recoveries are none at first, and each write replaces them whole.
+async fn recoveries_are_replaced_whole(identity: &dyn Identity) {
+    let (Some((first, second)), Ok(signature)) = (keys(), Signature::from_bytes([1; 64])) else {
+        return;
+    };
+    assert_eq!(identity.recoveries().await, Ok(HubRecoveries::default()));
+    let recovery = |number, old, new| Recovery {
+        number,
+        made_at: EpochSeconds::from_seconds(1_700_000_000),
+        old_recovery_key: old,
+        new_recovery_key: new,
+        new_hub_key: first,
+        handover_signature: signature,
+        rotation_signature: signature,
+    };
+    let one = HubRecoveries::default().with(recovery(1, first, second));
+    let two = one
+        .clone()
+        .and_then(|one| one.with(recovery(2, second, first)));
+    assert!(
+        one.is_ok() && two.is_ok(),
+        "two recoveries that follow each other: {one:?}, {two:?}"
+    );
+    let (Ok(one), Ok(two)) = (one, two) else {
+        return;
+    };
+    for kept in [&one, &two, &one] {
+        assert_eq!(identity.write_recoveries(kept).await, Ok(()));
+        assert_eq!(identity.recoveries().await.as_ref(), Ok(kept));
+    }
 }

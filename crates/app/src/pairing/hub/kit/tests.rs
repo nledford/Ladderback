@@ -953,3 +953,179 @@ async fn two_confirmations_at_once_record_one() {
         "one confirmation is recorded"
     );
 }
+
+/// A hub whose recovery 1 was kept and then cut short before its seeds took
+/// their files' places: the key files, the recovery kept, the recovery seed
+/// it replaced, and the kit's command over them.
+async fn recovered_but_not_finished() -> (
+    Arc<crate::fakes::InMemoryIdentity>,
+    domain::fleet::Recovery,
+    SigningSeed,
+    RecoveryKitCommand,
+) {
+    let clock = Arc::new(crate::fakes::FakeClock::new(start()));
+    let identity = Arc::new(crate::fakes::InMemoryIdentity::default());
+    identity.keeps_at(start());
+    let views = Arc::new(crate::fakes::InMemoryKitViews::default());
+    let old = SigningSeed::from_bytes([2; 32]);
+    identity
+        .keep_seed(SeedFile::HubKey, SigningSeed::from_bytes([1; 32]))
+        .await
+        .unwrap();
+    identity
+        .keep_seed(SeedFile::RecoverySeed, old.clone())
+        .await
+        .unwrap();
+    identity
+        .keep_recovery_key(crate::fakes::FakeSigning.public_key(&old).unwrap())
+        .await
+        .unwrap();
+    identity.refuse_promote(Some(crate::ports::IdentityError::Damaged {
+        file: KeyFile::HubKey,
+    }));
+    let recovered = crate::pairing::HubRecovery::new(
+        identity.clone(),
+        Arc::new(crate::fakes::FakeSigning),
+        clock.clone(),
+        views.clone(),
+        Arc::new(crate::fakes::SeededRandom::new(5)),
+    )
+    .recover(old.clone(), OsUserName::parse("nick").unwrap())
+    .await;
+    assert!(
+        matches!(
+            recovered,
+            Err(crate::pairing::RecoverRefused::KeptNotFinished(_))
+        ),
+        "{recovered:?}"
+    );
+    identity.refuse_promote(None);
+    let recovery = identity.recoveries().await.unwrap().last().unwrap().clone();
+    let command = RecoveryKitCommand::new(
+        identity.clone(),
+        Arc::new(crate::fakes::FakeSigning),
+        clock,
+        views,
+        Arc::new(crate::fakes::SeededRandom::new(1)),
+    );
+    (identity, recovery, old, command)
+}
+
+/// The recovery seed `identity` holds makes `key`, and none is staged.
+async fn holds_recovery_seed_of(
+    identity: &crate::fakes::InMemoryIdentity,
+    key: &domain::fleet::PublicKey,
+) {
+    let seed = identity
+        .seed(SeedFile::RecoverySeed)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        crate::fakes::FakeSigning.public_key(&seed).as_ref(),
+        Ok(key)
+    );
+    assert!(matches!(
+        identity.staged_seed(SeedFile::RecoverySeed).await,
+        Ok(None)
+    ));
+}
+
+/// The command shows the kit of a recovery cut short once it was kept, never
+/// the seed it replaced under its number.
+#[tokio::test]
+async fn the_kit_shown_after_a_recovery_cut_short_is_the_new_seeds() {
+    let (identity, recovery, _, command) = recovered_but_not_finished().await;
+    let kit = command
+        .show(OsUserName::parse("nick").unwrap())
+        .await
+        .unwrap();
+    assert_eq!(kit.recovery_number, 1);
+    assert_eq!(
+        kit.recovery_key,
+        Fingerprint::of_key(&recovery.new_recovery_key)
+    );
+    assert_eq!(kit.hub_key, Fingerprint::of_key(&recovery.new_hub_key));
+    holds_recovery_seed_of(&identity, &recovery.new_recovery_key).await;
+}
+
+/// The group `--confirm` asks for is the new seed's: asking finishes a
+/// recovery cut short first.
+#[tokio::test]
+async fn the_group_asked_after_a_recovery_cut_short_is_the_new_seeds() {
+    let (identity, recovery, _, command) = recovered_but_not_finished().await;
+    command.group_to_ask().await.unwrap();
+    holds_recovery_seed_of(&identity, &recovery.new_recovery_key).await;
+}
+
+/// A group of the seed a recovery replaced doesn't confirm the kit, even
+/// when the recovery was cut short once it was kept, and deletes nothing.
+#[tokio::test]
+async fn the_old_seeds_group_confirms_nothing_after_a_recovery_cut_short() {
+    let (identity, recovery, old, command) = recovered_but_not_finished().await;
+    let group = SeedGroup::new(1).unwrap();
+    let typed = TypedGroup::parse(SeedText::of(&old).group(group).to_owned()).unwrap();
+    assert_eq!(
+        command
+            .confirm(OsUserName::parse("nick").unwrap(), group, &typed)
+            .await,
+        Err(KitConfirmRefused::WrongGroup)
+    );
+    holds_recovery_seed_of(&identity, &recovery.new_recovery_key).await;
+}
+
+/// The keys a pairing token is signed with are the ones a recovery cut short
+/// once it was kept handed over to.
+#[tokio::test]
+async fn the_keys_after_a_recovery_cut_short_are_the_new_ones() {
+    let (identity, recovery, _, _) = recovered_but_not_finished().await;
+    let pairing = HubPairing::new(
+        Arc::new(crate::fakes::InMemoryAgentRegistry::new()),
+        identity,
+        Arc::new(crate::fakes::FakeSigning),
+        Arc::new(crate::fakes::SeededRandom::new(1)),
+        Arc::new(crate::fakes::FakeClock::new(start())),
+        "0.5.0-hub".to_owned(),
+    );
+    let keys = pairing.keys().await.unwrap();
+    assert_eq!(*keys.key(), recovery.new_hub_key);
+    assert_eq!(*keys.recovery_key(), recovery.new_recovery_key);
+}
+
+/// A `hub-recoveries` that can't be read shows no kit on the page and
+/// records no view of one.
+#[tokio::test]
+async fn damaged_recoveries_record_no_view() {
+    let views = Arc::new(crate::fakes::InMemoryKitViews::default());
+    let clock = Arc::new(crate::fakes::FakeClock::new(start()));
+    let identity = Arc::new(crate::fakes::InMemoryIdentity::default());
+    identity.keeps_at(start());
+    let access = crate::access::Access::new(
+        Arc::new(crate::fakes::InMemoryAdminPassword::with(PASSWORD)),
+        Arc::new(crate::fakes::SeededRandom::new(3)),
+        clock.clone(),
+        Arc::new(crate::fakes::InMemoryApiTokenStore::new()),
+        Arc::new(crate::fakes::InMemorySessionStore::new()),
+    );
+    let pairing = HubPairing::new(
+        Arc::new(crate::fakes::InMemoryAgentRegistry::new()),
+        identity.clone(),
+        Arc::new(crate::fakes::FakeSigning),
+        Arc::new(crate::fakes::SeededRandom::new(1)),
+        clock,
+        "0.5.0-hub".to_owned(),
+    )
+    .with_access(Arc::new(access))
+    .with_kit_views(views.clone());
+    pairing.keys().await.unwrap();
+    let damaged = crate::ports::IdentityError::Damaged {
+        file: KeyFile::HubRecoveries,
+    };
+    // The step-up reads the hub's keys, which reads it once whole.
+    identity.refuse_recoveries(Some((1, damaged.clone())));
+    assert_eq!(
+        pairing.recovery_kit_asked(ask()).await.err(),
+        Some(KitAskRefused::from(HubPairingError::Identity(damaged)))
+    );
+    assert_eq!(views.last().await, Ok(None));
+}

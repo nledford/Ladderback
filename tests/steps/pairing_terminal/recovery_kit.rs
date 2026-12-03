@@ -20,10 +20,10 @@ const TOLD_WITHIN: Duration = Duration::from_secs(45);
 /// A command line and the environment it ran with, as text.
 #[derive(Debug, Default)]
 pub(super) struct Ran {
-    args: Vec<String>,
-    env: Vec<String>,
+    pub(super) args: Vec<String>,
+    pub(super) env: Vec<String>,
     /// What it wrote to standard output and standard error.
-    said: String,
+    pub(super) said: String,
 }
 
 #[given("the hub's config sends its notifications by that rule")]
@@ -95,7 +95,7 @@ async fn recovery_kit_reading(agent: &mut Agent, args: Vec<String>, stdin: fn() 
 }
 
 /// How `command` is run: its arguments, and the environment it runs with.
-fn ran_of(command: &Command) -> Ran {
+pub(super) fn ran_of(command: &Command) -> Ran {
     Ran {
         args: command
             .get_args()
@@ -119,7 +119,7 @@ fn ran_of(command: &Command) -> Ran {
 /// The hub's recovery seed as the kit shows it, and in hex: read from its
 /// data folder the first time, and kept, so it is known once a
 /// confirmation deletes it.
-async fn the_seed(agent: &mut Agent) -> (String, String) {
+pub(super) async fn the_seed(agent: &mut Agent) -> (String, String) {
     if let Some(seed) = &agent.pairing_terminal.kit_seed {
         return seed.clone();
     }

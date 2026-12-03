@@ -18,8 +18,8 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use domain::fleet::{
-    COUNTER_LOCK_FILE, ConnectionCounter, HubPin, KeyFile, MAX_PIN_BYTES, MAX_TLS_KEY_BYTES,
-    PublicKey, SeedFile, SigningSeed, TlsKey, one_line,
+    COUNTER_LOCK_FILE, ConnectionCounter, HubPin, HubRecoveries, KeyFile, MAX_PIN_BYTES,
+    MAX_RECOVERIES_BYTES, MAX_TLS_KEY_BYTES, PublicKey, SeedFile, SigningSeed, TlsKey, one_line,
 };
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -207,6 +207,44 @@ impl Identity for FileIdentity {
         // file's free, never an `AttemptInFlight` of its own.
         Ok(Attempt::new(counter, Box::new((lock, in_process))))
     }
+
+    async fn recoveries(&self) -> Result<HubRecoveries, IdentityError> {
+        todo!()
+    }
+
+    async fn write_recoveries(&self, recoveries: &HubRecoveries) -> Result<(), IdentityError> {
+        todo!()
+    }
+
+    /// Writes the seed under a private name and renames it to
+    /// `<file>.new`, so the staged file holds one seed or another, never
+    /// part of each.
+    async fn stage_seed(&self, file: SeedFile, seed: &SigningSeed) -> Result<(), IdentityError> {
+        todo!()
+    }
+
+    async fn staged_seed(&self, file: SeedFile) -> Result<Option<SigningSeed>, IdentityError> {
+        todo!()
+    }
+
+    async fn promote_seed(&self, file: SeedFile) -> Result<(), IdentityError> {
+        todo!()
+    }
+
+    async fn discard_staged_seed(&self, file: SeedFile) -> Result<(), IdentityError> {
+        todo!()
+    }
+
+    async fn replace_recovery_key(&self, key: PublicKey) -> Result<(), IdentityError> {
+        todo!()
+    }
+}
+
+/// Where a recovery stages the new seed of `file`: `<file>.new`, a name the
+/// backup exclusion leaves out with the file's own (decision 120, "Crash-safe
+/// order").
+fn staged_path(folder: &Path, file: KeyFile) -> PathBuf {
+    folder.join(format!("{}.new", file.file_name()))
 }
 
 /// Takes the counter file's lock, raises the counter and writes it. The
@@ -291,6 +329,7 @@ const fn cap(file: KeyFile) -> usize {
     match file {
         KeyFile::HubTlsKey => MAX_PEM_BYTES,
         KeyFile::HubPin => MAX_PIN_BYTES,
+        KeyFile::HubRecoveries => MAX_RECOVERIES_BYTES,
         KeyFile::AgentKey
         | KeyFile::HubKey
         | KeyFile::RecoveryKey
@@ -375,8 +414,14 @@ fn create(folder: &Path, file: KeyFile, bytes: &[u8]) -> io::Result<()> {
 
 /// Replaces `file` with `bytes` whole.
 fn replace(folder: &Path, file: KeyFile, bytes: &[u8]) -> io::Result<()> {
+    replace_at(folder, file, &folder.join(file.file_name()), bytes)
+}
+
+/// Replaces the file at `path`, `file` or a name staged beside it, with
+/// `bytes` whole.
+fn replace_at(folder: &Path, file: KeyFile, path: &Path, bytes: &[u8]) -> io::Result<()> {
     let staged = stage(folder, file, bytes)?;
-    if let Err(error) = fs::rename(&staged, folder.join(file.file_name())) {
+    if let Err(error) = fs::rename(&staged, path) {
         let _ = fs::remove_file(&staged);
         return Err(error);
     }

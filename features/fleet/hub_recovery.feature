@@ -1,0 +1,114 @@
+Feature: Recovering the hub with its recovery seed
+  The recovery seed is the hub's root key. When the hub key leaks or is
+  lost, the person runs the hub's hub-recover command on the hub's own
+  machine with the seed from the Recovery Kit. The command reads the seed
+  only at a prompt that doesn't show it, or on standard input, never as an
+  argument, and compares the key it makes with the recovery key the hub
+  keeps before it changes anything. The old recovery key then signs a
+  recovery handover to a new hub key and a recovery rotation to a new
+  recovery key, under a recovery number one above the last; the hub keeps
+  both, and shows the new seed as a new Recovery Kit. The old seed is
+  forgotten (§16, decisions 120, "Rotation, recovery and the handover
+  chain", and 137, "Recovery is the move when the old hub is gone").
+
+  Scenario: A hub is recovered with its recovery seed
+    Given a hub whose recovery seed the person kept from its kit
+    When the person recovers the hub with the recovery seed
+    Then the hub has a new hub key and a new recovery key
+    And the hub keeps recovery 1: a recovery handover to its new hub key and a recovery rotation to its new recovery key, both signed by the old recovery key
+    And the hub shows the new recovery seed as a kit with the recovery number 1
+    And the hub's recovery-kit command shows the same kit
+    And the new kit's view is recorded as the command's
+
+  Scenario: A recovery seed typed from paper is read
+    Given a hub whose recovery seed the person kept from its kit
+    When the person recovers the hub with the recovery seed typed in small letters, with spaces, line breaks and Crockford's aliases
+    Then the hub has a new hub key and a new recovery key
+
+  Scenario: A recovery seed that isn't the hub's changes nothing
+    Given a hub whose recovery seed the person kept from its kit
+    When the person recovers the hub with a recovery seed that isn't the hub's
+    Then the hub refuses the seed, naming its fingerprint and the fingerprint of the hub's recovery key
+    And the hub's keys, recovery seed and recoveries are as they were
+
+  Scenario: A second recovery follows from the first
+    Given a hub that was recovered once
+    When the person recovers the hub with the recovery seed of its new kit
+    Then the hub keeps recovery 2, signed by the recovery key recovery 1 handed over to
+    And the hub shows the new recovery seed as a kit with the recovery number 2
+
+  Scenario: The recovery seed a recovery replaced no longer recovers the hub
+    Given a hub that was recovered once
+    When the person recovers the hub with the recovery seed it had before
+    Then the hub refuses the seed, naming its fingerprint and the fingerprint of the hub's recovery key
+    And the hub's keys, recovery seed and recoveries are as they were
+
+  Scenario: A recovery cut short once it was kept is finished at the hub's next start
+    Given a hub whose recovery seed the person kept from its kit
+    And the hub's key files can't be put in place
+    When the person recovers the hub with the recovery seed
+    Then the hub says it was recovered and its next start finishes the recovery, and it keeps recovery 1
+    When the hub starts again with its key files working
+    Then the hub's keys are the ones recovery 1 handed over to
+
+  Scenario: A recovery cut short once it was kept is finished before its kit is shown
+    Given a hub whose recovery seed the person kept from its kit
+    And the hub's key files can't be put in place
+    When the person recovers the hub with the recovery seed
+    And the hub's key files work again, while the hub is stopped
+    Then the hub's recovery-kit command shows the kit of recovery 1
+    And the hub's recovery-kit command refuses a group of the kit the person kept before
+
+  @e2e
+  Scenario: The hub's hub-recover command reads the seed on standard input, and the seed reaches nothing else
+    Given a webhook listening on loopback that the rule "kit" sends "hub.recovery_kit_viewed" to
+    And the hub's config sends its notifications by that rule
+    And the hub is serving on loopback
+    And the hub's recovery seed is kept from its kit
+    When the hub stops
+    And the hub's terminal runs the hub-recover command with --out and a new file, the seed on standard input in groups
+    Then the command shows the fingerprint of the seed's recovery key
+    And the file holds the hub's new recovery seed in 13 groups of four, with the recovery number 1
+    And the hub's data folder keeps recovery 1
+    When the hub serves again on the same address
+    Then the webhook is told "hub.recovery_kit_viewed" once, naming the way "command"
+    And neither recovery seed nor the new hub key's seed, as hex or as the kit's text, is in the hub's logs, the webhook's requests, the command's output, arguments or environment, or any file the hub or the command wrote but the new kit's and each new seed's own, and no staged key file is left
+
+  @e2e
+  Scenario: The hub's hub-recover command is refused while the hub runs
+    Given the hub is serving on loopback
+    And the hub's recovery seed is kept from its kit
+    When the hub's terminal runs the hub-recover command with --out and a new file, the seed on standard input in groups
+    Then the command refuses, saying the hub must be stopped first
+    And the hub's keys are as they were, and its data folder keeps no recovery
+
+  @e2e
+  Scenario: The hub's hub-recover command refuses a seed that isn't the hub's, and changes nothing
+    Given the hub is serving on loopback
+    And the hub's recovery seed is kept from its kit
+    When the hub stops
+    And the hub's terminal runs the hub-recover command with a recovery seed that isn't the hub's in small letters on standard input
+    Then the command refuses, naming the seed's fingerprint and the hub's recovery key's
+    And the hub's keys are as they were, and its data folder keeps no recovery
+    And the seed given is in none of the command's output, arguments or environment, nor any file the hub or the command wrote
+
+  @e2e
+  Scenario: The hub's hub-recover command stopped while it waits for the seed leaves no file
+    Given the hub is serving on loopback
+    And the hub's recovery seed is kept from its kit
+    When the hub stops
+    And the hub's terminal runs the hub-recover command with --out and a new file, and Ctrl-C stops it while it waits for the seed
+    Then the command made no file
+    And the hub's keys are as they were, and its data folder keeps no recovery
+    When the hub's terminal runs the hub-recover command with --out and a new file, and standard input empty
+    Then the command made no file
+    And the hub's keys are as they were, and its data folder keeps no recovery
+
+  @e2e
+  Scenario: The hub's hub-recover command refuses a seed given on the command line without showing it
+    Given the hub is serving on loopback
+    And the hub's recovery seed is kept from its kit
+    When the hub stops
+    And the hub's terminal runs the hub-recover command with the seed as an argument
+    Then the command refuses, saying how to give the seed, and shows no part of it
+    And the hub's keys are as they were, and its data folder keeps no recovery

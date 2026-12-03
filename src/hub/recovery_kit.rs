@@ -87,11 +87,16 @@ struct OwnHub {
     runtime: tokio::runtime::Runtime,
 }
 
-/// The hub's folder, as its owner runs the command, or the status to end
-/// with once said.
-fn own_hub(localizer: &Localizer) -> io::Result<Result<OwnHub, ExitCode>> {
+/// The user who runs the command and the data folder, when the folder is
+/// that user's or isn't there; otherwise the status to end with, once
+/// `no_user` or `not_owner` said why.
+pub(super) fn owner(
+    localizer: &Localizer,
+    no_user: MessageId,
+    not_owner: MessageId,
+) -> io::Result<Result<(OsUserName, PathBuf), ExitCode>> {
     let Some(user) = os_user::name().as_deref().and_then(OsUserName::parse) else {
-        say(localizer, msg::CLI_RECOVERY_KIT_NO_USER, &[])?;
+        say(localizer, no_user, &[])?;
         return Ok(Err(ExitCode::FAILURE));
     };
     let Some(data_dir) = dirs::data_dir() else {
@@ -101,13 +106,27 @@ fn own_hub(localizer: &Localizer) -> io::Result<Result<OwnHub, ExitCode>> {
     match os_user::owns(&data_dir) {
         Ok(true) => {}
         Ok(false) => {
-            say(localizer, msg::ERROR_RECOVERY_KIT_NOT_OWNER, &[])?;
+            say(localizer, not_owner, &[])?;
             return Ok(Err(ExitCode::FAILURE));
         }
         // No data folder holds no hub key: the use case says so.
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return refused(localizer, &error.to_string()).map(Err),
     }
+    Ok(Ok((user, data_dir)))
+}
+
+/// The hub's folder, as its owner runs the command, or the status to end
+/// with once said.
+fn own_hub(localizer: &Localizer) -> io::Result<Result<OwnHub, ExitCode>> {
+    let (user, data_dir) = match owner(
+        localizer,
+        msg::CLI_RECOVERY_KIT_NO_USER,
+        msg::ERROR_RECOVERY_KIT_NOT_OWNER,
+    )? {
+        Ok(owner) => owner,
+        Err(code) => return Ok(Err(code)),
+    };
     let runtime = match runtime(localizer)? {
         Ok(runtime) => runtime,
         Err(code) => return Ok(Err(code)),
@@ -262,14 +281,14 @@ pub(crate) fn confirm_refusal_said(
 }
 
 /// Writes the kit's text to `file` and onto the disk.
-fn write_kit(mut file: File, shown: &str) -> io::Result<()> {
+pub(super) fn write_kit(mut file: File, shown: &str) -> io::Result<()> {
     file.write_all(shown.as_bytes())?;
     file.sync_all()
 }
 
 /// Deletes the file made for a kit that wasn't written whole. A file that
 /// can't be deleted holds no more of the seed than was written to it.
-fn discard(path: &Path) {
+pub(super) fn discard(path: &Path) {
     let _ = std::fs::remove_file(path);
 }
 

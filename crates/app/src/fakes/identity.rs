@@ -4,7 +4,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use domain::Timestamp;
-use domain::fleet::{ConnectionCounter, HubPin, PublicKey, SeedFile, SigningSeed, TlsKey};
+use domain::fleet::{
+    ConnectionCounter, HubPin, HubRecoveries, PublicKey, SeedFile, SigningSeed, TlsKey,
+};
 
 use crate::ports::{Attempt, Identity, IdentityError};
 
@@ -34,6 +36,12 @@ struct Kept {
     counter: ConnectionCounter,
     /// What deleting the recovery seed fails with, while it does.
     forget_refused: Option<IdentityError>,
+    /// The seeds staged beside their files.
+    staged: HashMap<SeedFile, SigningSeed>,
+    recoveries: HubRecoveries,
+    /// What putting a staged seed in place fails with, while it does: a
+    /// recovery cut short there.
+    promote_refused: Option<IdentityError>,
 }
 
 /// The counter's lock, let go when the attempt that holds it is dropped.
@@ -72,6 +80,18 @@ impl InMemoryIdentity {
     /// with `None`, succeeds again.
     pub fn refuse_forget(&self, error: Option<IdentityError>) {
         self.kept().forget_refused = error;
+    }
+
+    /// Putting a staged seed in place fails with `error` from now on, or,
+    /// with `None`, succeeds again.
+    pub fn refuse_promote(&self, error: Option<IdentityError>) {
+        self.kept().promote_refused = error;
+    }
+
+    /// Reading the recoveries kept fails with `error` once `after` more
+    /// reads have succeeded, or, with `None`, succeeds again.
+    pub fn refuse_recoveries(&self, refused: Option<(usize, IdentityError)>) {
+        todo!()
     }
 
     fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
@@ -164,6 +184,34 @@ impl Identity for InMemoryIdentity {
         let counter = kept.counter.next().ok_or(IdentityError::CounterExhausted)?;
         kept.counter = counter;
         Ok(Attempt::new(counter, Box::new(held)))
+    }
+
+    async fn recoveries(&self) -> Result<HubRecoveries, IdentityError> {
+        todo!()
+    }
+
+    async fn write_recoveries(&self, recoveries: &HubRecoveries) -> Result<(), IdentityError> {
+        todo!()
+    }
+
+    async fn stage_seed(&self, file: SeedFile, seed: &SigningSeed) -> Result<(), IdentityError> {
+        todo!()
+    }
+
+    async fn staged_seed(&self, file: SeedFile) -> Result<Option<SigningSeed>, IdentityError> {
+        todo!()
+    }
+
+    async fn promote_seed(&self, file: SeedFile) -> Result<(), IdentityError> {
+        todo!()
+    }
+
+    async fn discard_staged_seed(&self, file: SeedFile) -> Result<(), IdentityError> {
+        todo!()
+    }
+
+    async fn replace_recovery_key(&self, key: PublicKey) -> Result<(), IdentityError> {
+        todo!()
     }
 }
 

@@ -165,6 +165,40 @@ async fn a_frame_over_4_kib_ends_the_connection() {
     }
 }
 
+/// The handshake's frames are read up to the handshake's bound, and every
+/// frame after the `Welcome` only up to [`api::sync::MAX_FRAME_BYTES`]: one
+/// a byte over it ends the connection (decision 120, "Bounds before the
+/// proofs").
+#[tokio::test]
+async fn after_the_welcome_a_frame_over_4_kib_ends_the_connection() {
+    use api::sync::MAX_FRAME_BYTES;
+
+    // `Connect`, `Proof` and `Hello` at the handshake's bound, 8 KiB, then the
+    // first heartbeat at `heartbeat` bytes.
+    for (heartbeat, answered) in [(MAX_FRAME_BYTES, true), (MAX_FRAME_BYTES + 1, false)] {
+        let pad = |range: std::ops::Range<usize>, bytes| Some((range, bytes));
+        let (connecting, agent, hostname, _) =
+            approved_agent_padding(Bounds::DECIDED, pad(0..3, 2 * MAX_FRAME_BYTES)).await;
+        connecting
+            .connect_channel(agent, hostname.clone(), None, None)
+            .await
+            .unwrap();
+        let (connecting, agent, hostname, _) =
+            approved_agent_padding(Bounds::DECIDED, pad(3..4, heartbeat)).await;
+        let (_, mut channel) = connecting
+            .connect_channel(agent, hostname, None, None)
+            .await
+            .unwrap();
+        let _ = channel.send_heartbeat(Some(&[])).await;
+        let acked = tokio::time::timeout(PATIENCE, channel.receive_heartbeat_ack()).await;
+        assert_eq!(
+            matches!(acked, Ok(Ok(_))),
+            answered,
+            "{heartbeat}: {acked:?}"
+        );
+    }
+}
+
 /// Key files that are slow to read, as a data folder on a stalled disk is.
 struct SlowIdentity {
     files: InMemoryIdentity,
@@ -228,6 +262,40 @@ impl Identity for SlowIdentity {
 
     async fn begin_attempt(&self) -> Result<Attempt, IdentityError> {
         self.files.begin_attempt().await
+    }
+
+    async fn recoveries(&self) -> Result<domain::fleet::HubRecoveries, IdentityError> {
+        self.files.recoveries().await
+    }
+
+    async fn write_recoveries(
+        &self,
+        recoveries: &domain::fleet::HubRecoveries,
+    ) -> Result<(), IdentityError> {
+        self.files.write_recoveries(recoveries).await
+    }
+
+    async fn stage_seed(&self, file: SeedFile, seed: &SigningSeed) -> Result<(), IdentityError> {
+        self.files.stage_seed(file, seed).await
+    }
+
+    async fn staged_seed(&self, file: SeedFile) -> Result<Option<SigningSeed>, IdentityError> {
+        self.files.staged_seed(file).await
+    }
+
+    async fn promote_seed(&self, file: SeedFile) -> Result<(), IdentityError> {
+        self.files.promote_seed(file).await
+    }
+
+    async fn discard_staged_seed(&self, file: SeedFile) -> Result<(), IdentityError> {
+        self.files.discard_staged_seed(file).await
+    }
+
+    async fn replace_recovery_key(
+        &self,
+        key: domain::fleet::PublicKey,
+    ) -> Result<(), IdentityError> {
+        self.files.replace_recovery_key(key).await
     }
 }
 
@@ -589,10 +657,25 @@ async fn a_route_beside_the_sync_routes_under_sync_is_never_reached() {
 }
 
 /// An agent's link over a plain WebSocket to `address`, whatever the route,
-/// as one with no TLS of the hub's own carries its frames.
-struct Plain(String);
+/// as one with no TLS of the hub's own carries its frames. With `pad`, each
+/// frame the link sends whose place is in its range, counted from 0, is
+/// padded to its length by a field the hub ignores.
+struct Plain {
+    address: String,
+    pad: Option<(std::ops::Range<usize>, usize)>,
+}
 
-struct PlainLink(Socket);
+impl Plain {
+    fn to(address: String) -> Self {
+        Self { address, pad: None }
+    }
+}
+
+struct PlainLink {
+    socket: Socket,
+    pad: Option<(std::ops::Range<usize>, usize)>,
+    sent: usize,
+}
 
 #[async_trait]
 impl app::ports::HubConnector for Plain {
@@ -600,8 +683,20 @@ impl app::ports::HubConnector for Plain {
         &self,
         _route: &domain::fleet::HubRoute,
     ) -> Result<Box<dyn app::ports::HubLink>, app::ports::LinkError> {
-        Ok(Box::new(PlainLink(open(&self.0).await)))
+        Ok(Box::new(PlainLink {
+            socket: open(&self.address).await,
+            pad: self.pad.clone(),
+            sent: 0,
+        }))
     }
+}
+
+/// `text`, a JSON object, padded to `bytes` by a field no reader knows.
+fn padded(text: &str, bytes: usize) -> String {
+    let open = text.strip_suffix('}').unwrap();
+    let field = r#","pad":""#;
+    let fill = bytes - open.len() - field.len() - 2;
+    format!("{open}{field}{}\"}}", "a".repeat(fill))
 }
 
 #[async_trait]
@@ -611,15 +706,22 @@ impl app::ports::HubLink for PlainLink {
     }
 
     async fn send(&mut self, frame: &AgentFrame) -> Result<(), app::ports::LinkError> {
-        self.0
-            .send(Message::text(frame.to_text()))
+        let mut text = frame.to_text();
+        if let Some((places, bytes)) = &self.pad
+            && places.contains(&self.sent)
+        {
+            text = padded(&text, *bytes);
+        }
+        self.sent += 1;
+        self.socket
+            .send(Message::text(text))
             .await
             .map_err(|_| app::ports::LinkError::Closed { reason: None })
     }
 
     async fn receive(&mut self) -> Result<HubFrame, app::ports::LinkError> {
         loop {
-            return match self.0.next().await {
+            return match self.socket.next().await {
                 Some(Ok(Message::Text(text))) => HubFrame::from_text(text.as_str())
                     .map_err(|_| app::ports::LinkError::Unreadable),
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
@@ -634,6 +736,19 @@ impl app::ports::HubLink for PlainLink {
 /// the hub's pairing.
 async fn approved_agent(
     bounds: Bounds,
+) -> (
+    app::pairing::ConnectToHub,
+    domain::AgentId,
+    domain::fleet::Hostname,
+    Arc<HubPairing>,
+) {
+    approved_agent_padding(bounds, None).await
+}
+
+/// [`approved_agent`], whose connections pad the frames `pad` names.
+async fn approved_agent_padding(
+    bounds: Bounds,
+    pad: Option<(std::ops::Range<usize>, usize)>,
 ) -> (
     app::pairing::ConnectToHub,
     domain::AgentId,
@@ -669,7 +784,7 @@ async fn approved_agent(
     let agent = AgentId::from_uuid(Uuid::from_u128(1));
     let hostname = Hostname::parse("laptop").unwrap();
     let identity = Arc::new(InMemoryIdentity::default());
-    let connector = Arc::new(Plain(address));
+    let connector = Arc::new(Plain::to(address.clone()));
     let machine = AgentPairing::new(
         identity.clone(),
         Arc::new(FakeSigning),
@@ -692,7 +807,7 @@ async fn approved_agent(
         Arc::new(FakeClock::new(
             Timestamp::from_second(1_800_000_030).unwrap(),
         )),
-        connector,
+        Arc::new(Plain { address, pad }),
         "0.0.0-agent".to_owned(),
         None,
     );

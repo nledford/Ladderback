@@ -28,6 +28,7 @@ mod hub;
 mod hub_commands;
 mod hub_mode;
 mod hub_page;
+mod hub_recover;
 mod hub_terminal;
 mod leaving;
 mod machine_page;
@@ -87,6 +88,13 @@ pub struct PairingTerminal {
     /// The hub's recovery seed as the kit shows it and in hex, read before
     /// a confirmation deletes it.
     kit_seed: Option<(String, String)>,
+    /// The hub's key files before `ladderback hub-recover` ran.
+    keys_before: Option<hub_recover::Keys>,
+    /// A recovery seed that isn't the hub's, as the kit shows it and in hex.
+    given_seed: Option<(String, String)>,
+    /// The recovery seed `ladderback hub-recover` made, as the kit shows it
+    /// and in hex.
+    new_seed: Option<(String, String)>,
 }
 
 /// What a command said, and whether it succeeded.

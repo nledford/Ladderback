@@ -264,3 +264,103 @@ fn at_most_16_asks_are_kept_the_oldest_going_first() {
         assert_eq!(asks.of(&session(byte), at(0)), Some(group(2)), "{byte}");
     }
 }
+
+fn seed_bytes(seed: Option<SigningSeed>) -> Option<[u8; 32]> {
+    seed.map(|seed| *seed.expose())
+}
+
+/// A seed reads back from the text its kit shows, every bit of it.
+#[test]
+fn a_seed_reads_back_from_its_kit() {
+    for bytes in [
+        [0; 32],
+        [0xff; 32],
+        core::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_mul(37)),
+    ] {
+        let shown = SeedText::of(&SigningSeed::from_bytes(bytes));
+        assert_eq!(seed_bytes(SeedText::read(shown.expose())), Some(bytes));
+        let grouped: Vec<&str> = shown.groups().collect();
+        assert_eq!(
+            seed_bytes(SeedText::read(&grouped.join("-"))),
+            Some(bytes),
+            "in groups joined by hyphens"
+        );
+    }
+}
+
+/// A seed typed from paper under stress is read: small letters, spaces,
+/// line breaks, and Crockford's aliases.
+#[test]
+fn a_seed_is_read_typed_loosely() {
+    let bytes: [u8; 32] =
+        core::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_mul(37).wrapping_add(1));
+    let shown = SeedText::of(&SigningSeed::from_bytes(bytes));
+    let loose: String = shown
+        .expose()
+        .chars()
+        .enumerate()
+        .flat_map(|(at, c)| {
+            let c = match c {
+                '0' => 'o',
+                '1' if at % 2 == 0 => 'i',
+                '1' => 'L',
+                c => c.to_ascii_lowercase(),
+            };
+            let gap = match at % 8 {
+                3 => Some(' '),
+                7 => Some('\n'),
+                _ => None,
+            };
+            [Some(c), gap].into_iter().flatten()
+        })
+        .collect();
+    assert_eq!(seed_bytes(SeedText::read(&loose)), Some(bytes));
+    assert_eq!(
+        seed_bytes(SeedText::read(&format!("\r\n {}\r\n", shown.expose()))),
+        Some(bytes),
+        "with a line break of either kind around it"
+    );
+}
+
+/// Text of another length, with a character outside Crockford's alphabet, or
+/// whose last character carries bits past the seed's 256 is no seed.
+#[test]
+fn other_text_is_no_seed() {
+    let shown = SeedText::of(&SigningSeed::from_bytes([0xff; 32]));
+    let text = shown.expose();
+    assert!(SeedText::read(text).is_some());
+    assert!(SeedText::read("").is_none());
+    assert!(
+        SeedText::read(text.get(..51).unwrap()).is_none(),
+        "51 characters"
+    );
+    assert!(
+        SeedText::read(&format!("{text}0")).is_none(),
+        "53 characters"
+    );
+    assert!(
+        SeedText::read(&format!("{}G", "0".repeat(51))).is_some(),
+        "the last bit set, its padding zero"
+    );
+    for last in ['H', '1', 'Z'] {
+        assert!(
+            SeedText::read(&format!("{}{last}", "0".repeat(51))).is_none(),
+            "padding bits set by {last}"
+        );
+    }
+    for other in ['U', '_', '+', 'é'] {
+        assert!(
+            SeedText::read(&format!("{other}{}", text.get(1..).unwrap())).is_none(),
+            "{other} is no Crockford character"
+        );
+    }
+}
+
+#[test]
+fn the_characters_typed_leave_separators_out() {
+    assert_eq!(SeedText::characters_in(""), 0);
+    assert_eq!(SeedText::characters_in("ab-c d\r\n1"), 5);
+    let shown = SeedText::of(&SigningSeed::from_bytes([7; 32]));
+    let grouped: Vec<&str> = shown.groups().collect();
+    assert_eq!(SeedText::characters_in(&grouped.join("-")), SEED_CHARACTERS);
+}

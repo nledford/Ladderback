@@ -14,6 +14,7 @@ fn each_key_file_has_its_name() {
             "hub-recovery-seed",
             "connection-counter",
             "hub-pin",
+            "hub-recoveries",
         ]
     );
     assert_eq!(KeyFile::HubPin.to_string(), "hub-pin");
@@ -66,7 +67,7 @@ fn the_names_the_globs_leave_out() {
         b"hub-key",
         b"hub-key.0123.tmp",
         b"HUB-TLS-KEY",
-        b"hub-recovery-seed.new",
+        b"hub-recovery-seed.recovery",
         b"Machine-Key",
         b"machine-key\xff",
         b"hub-tls-key",

@@ -28,6 +28,10 @@ pub const PATH: &str = "/sync/v1";
 /// "Bounds before the proofs"); a larger one closes the connection.
 pub const MAX_FRAME_BYTES: usize = 4096;
 
+/// The largest frame of the handshake (decision 120, "Bounds before the
+/// proofs"). A stub: `feat:` sets its value.
+pub const MAX_HANDSHAKE_FRAME_BYTES: usize = MAX_FRAME_BYTES;
+
 /// What the agent sends.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]

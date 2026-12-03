@@ -36,6 +36,7 @@ mod live;
 mod logged;
 mod offline;
 mod presence;
+mod recover;
 #[cfg(test)]
 mod tests;
 
@@ -53,6 +54,7 @@ pub use lease_proof::{proven_floors, signed_grants};
 pub use live::{progress_dto, time_of};
 pub use offline::{MACHINES_WATCHED_EVERY, WatchMachines};
 pub use presence::{CloseConnection, CommandQueue, OutgoingCommand};
+pub use recover::{HubRecovery, RecoverRefused};
 
 /// The hub's side of pairing: its keys, its tokens, and its answers to an
 /// agent's `Connect` and `Pair`.

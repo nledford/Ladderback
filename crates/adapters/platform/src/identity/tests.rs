@@ -91,6 +91,113 @@ async fn each_file_holds_its_text() {
     assert_eq!(read(KeyFile::ConnectionCounter), "1\n");
 }
 
+/// A recovery stages each new seed as `<file>.recovery`, a name the backup
+/// exclusion leaves out with the file's own, and puts it in place by a
+/// rename; `hub-recoveries` holds the recoveries' own text.
+#[tokio::test]
+async fn a_recovery_stages_its_seeds_beside_their_files() {
+    let (data, identity) = identity();
+    identity
+        .keep_seed(SeedFile::HubKey, SigningSeed::from_bytes([0xab; 32]))
+        .await
+        .unwrap();
+    identity
+        .stage_seed(SeedFile::HubKey, &SigningSeed::from_bytes([0xcd; 32]))
+        .await
+        .unwrap();
+    let staged = data.path().join("hub-key.recovery");
+    assert_eq!(
+        fs::read_to_string(&staged).unwrap(),
+        format!("{}\n", "cd".repeat(32))
+    );
+    assert!(domain::fleet::is_left_out(b"hub-key.recovery"));
+    assert!(domain::fleet::is_left_out(b"hub-recovery-seed.recovery"));
+    identity.promote_seed(SeedFile::HubKey).await.unwrap();
+    assert!(!staged.exists());
+    assert_eq!(
+        fs::read_to_string(path(&data, KeyFile::HubKey)).unwrap(),
+        format!("{}\n", "cd".repeat(32))
+    );
+    identity
+        .replace_recovery_key(PublicKey::from_hex(KEY).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(path(&data, KeyFile::RecoveryKey)).unwrap(),
+        format!("{KEY}\n")
+    );
+    let key = PublicKey::from_hex(KEY).unwrap();
+    let signature = domain::fleet::Signature::from_bytes([1; 64]).unwrap();
+    let recoveries = domain::fleet::HubRecoveries::default()
+        .with(domain::fleet::Recovery {
+            number: 1,
+            made_at: domain::fleet::EpochSeconds::from_seconds(5),
+            old_recovery_key: key,
+            new_recovery_key: key,
+            new_hub_key: key,
+            handover_signature: signature,
+            rotation_signature: signature,
+        })
+        .unwrap();
+    identity.write_recoveries(&recoveries).await.unwrap();
+    assert_eq!(
+        fs::read_to_string(path(&data, KeyFile::HubRecoveries)).unwrap(),
+        recoveries.to_text()
+    );
+}
+
+/// A rotation's staged `hub-key.new` is never a recovery's: it isn't read as
+/// the staged seed, and neither putting a recovery's seed in place nor
+/// deleting it touches the rotation's (decision 120, "Crash-safe order").
+#[tokio::test]
+async fn a_rotations_staged_key_is_never_a_recoverys() {
+    let (data, identity) = identity();
+    let rotation = data.path().join("hub-key.new");
+    fs::write(&rotation, format!("{}\n", "ef".repeat(32))).unwrap();
+    assert!(matches!(
+        identity.staged_seed(SeedFile::HubKey).await,
+        Ok(None)
+    ));
+    identity
+        .discard_staged_seed(SeedFile::HubKey)
+        .await
+        .unwrap();
+    identity.promote_seed(SeedFile::HubKey).await.unwrap();
+    assert_eq!(
+        fs::read_to_string(&rotation).unwrap(),
+        format!("{}\n", "ef".repeat(32))
+    );
+    assert!(!path(&data, KeyFile::HubKey).exists());
+}
+
+/// Putting in place a seed already put there, or none, is done, in a data
+/// folder that is there and in one that isn't.
+#[tokio::test]
+async fn promoting_with_nothing_staged_is_done() {
+    let (data, identity) = identity();
+    assert_eq!(identity.promote_seed(SeedFile::RecoverySeed).await, Ok(()));
+    let gone = FileIdentity::in_data_dir(&data.path().join("gone"));
+    assert_eq!(gone.promote_seed(SeedFile::RecoverySeed).await, Ok(()));
+}
+
+/// A `hub-recoveries` that isn't a chain of recoveries is damaged, and left
+/// as it is.
+#[tokio::test]
+async fn damaged_recoveries_are_an_error() {
+    let (data, identity) = identity();
+    write(&data, KeyFile::HubRecoveries, "1 2 3\n");
+    assert_eq!(
+        identity.recoveries().await,
+        Err(IdentityError::Damaged {
+            file: KeyFile::HubRecoveries
+        })
+    );
+    assert_eq!(
+        fs::read_to_string(path(&data, KeyFile::HubRecoveries)).unwrap(),
+        "1 2 3\n"
+    );
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn every_file_is_its_owners_alone() {
@@ -103,6 +210,26 @@ async fn every_file_is_its_owners_alone() {
             .await
             .unwrap();
     }
+    identity
+        .stage_seed(SeedFile::HubKey, &SigningSeed::from_bytes(CANARY_SEED))
+        .await
+        .unwrap();
+    identity.promote_seed(SeedFile::HubKey).await.unwrap();
+    identity
+        .stage_seed(
+            SeedFile::RecoverySeed,
+            &SigningSeed::from_bytes(CANARY_SEED),
+        )
+        .await
+        .unwrap();
+    identity
+        .discard_staged_seed(SeedFile::RecoverySeed)
+        .await
+        .unwrap();
+    identity
+        .write_recoveries(&domain::fleet::HubRecoveries::default())
+        .await
+        .unwrap();
     identity
         .keep_recovery_key(PublicKey::from_hex(KEY).unwrap())
         .await
