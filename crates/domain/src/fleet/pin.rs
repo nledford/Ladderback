@@ -223,8 +223,22 @@ impl HubPin {
     /// would be written past [`MAX_PIN_BYTES`] is refused and kept as it
     /// was.
     pub fn follow(&mut self, followed: Followed) -> Result<(), PinRefused> {
-        let _ = followed;
-        todo!("#1468 slice 2")
+        self.replace_with(Self {
+            hub_key: followed.hub_key,
+            recovery_key: followed.recovery_key,
+            recovery_number: followed.number,
+            generation: 1,
+            ..self.clone()
+        })
+    }
+
+    /// Becomes `pin`, unless its text is past [`MAX_PIN_BYTES`].
+    fn replace_with(&mut self, pin: Self) -> Result<(), PinRefused> {
+        if pin.to_text().len() > MAX_PIN_BYTES {
+            return Err(PinRefused::TooLong);
+        }
+        *self = pin;
+        Ok(())
     }
 
     /// Whether the pairing is fresh at `now`: less than [`FRESH_PAIRING`]

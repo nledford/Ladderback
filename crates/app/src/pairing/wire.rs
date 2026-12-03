@@ -101,9 +101,37 @@ pub fn challenge_frame(challenge: &Challenge) -> HubFrame {
 
 /// Each recovery's frame, oldest first.
 fn recovery_frames(recoveries: &[Recovery]) -> Vec<RecoveryFrame> {
-    // #1468 slice 2: not sent yet.
-    let _ = recoveries;
-    Vec::new()
+    recoveries
+        .iter()
+        .map(|recovery| RecoveryFrame {
+            number: recovery.number,
+            made_at: recovery.made_at.seconds(),
+            old_recovery_key: encoded(recovery.old_recovery_key.as_bytes()),
+            new_recovery_key: encoded(recovery.new_recovery_key.as_bytes()),
+            new_hub_key: encoded(recovery.new_hub_key.as_bytes()),
+            handover_signature: encoded(recovery.handover_signature.as_bytes()),
+            rotation_signature: encoded(recovery.rotation_signature.as_bytes()),
+        })
+        .collect()
+}
+
+/// The most handovers a `Challenge` may carry (§16, decision 120,
+/// "Rotation, recovery and the handover chain").
+const MAX_HANDOVERS: usize = 8;
+
+/// Whether a `Challenge`'s handovers read: at most [`MAX_HANDOVERS`], each
+/// key and signature read strictly (decision 203). This build follows no
+/// ordinary rotation, so it keeps none of them.
+fn handovers_read(frames: &[HandoverFrame]) -> Result<(), WireRefused> {
+    if frames.len() > MAX_HANDOVERS {
+        return Err(WireRefused);
+    }
+    for frame in frames {
+        key(&frame.old_key)?;
+        key(&frame.new_key)?;
+        signature(&frame.signature)?;
+    }
+    Ok(())
 }
 
 /// The recoveries a `Challenge`'s frames hold: at most
@@ -111,9 +139,23 @@ fn recovery_frames(recoveries: &[Recovery]) -> Vec<RecoveryFrame> {
 /// that refuses the frame; whether the recoveries follow each other is the
 /// machine's check (`domain::fleet::follow_recoveries`).
 fn recoveries_of(frames: &[RecoveryFrame]) -> Result<Vec<Recovery>, WireRefused> {
-    // #1468 slice 2: not read yet.
-    let _ = (frames, MAX_RECOVERIES);
-    Ok(Vec::new())
+    if frames.len() > MAX_RECOVERIES {
+        return Err(WireRefused);
+    }
+    frames
+        .iter()
+        .map(|frame| {
+            Ok(Recovery {
+                number: frame.number,
+                made_at: EpochSeconds::from_seconds(frame.made_at),
+                old_recovery_key: key(&frame.old_recovery_key)?,
+                new_recovery_key: key(&frame.new_recovery_key)?,
+                new_hub_key: key(&frame.new_hub_key)?,
+                handover_signature: signature(&frame.handover_signature)?,
+                rotation_signature: signature(&frame.rotation_signature)?,
+            })
+        })
+        .collect()
 }
 
 pub fn answer_frame(answer: &PairAnswer) -> HubFrame {
@@ -723,15 +765,6 @@ pub fn agent_message(frame: &AgentFrame) -> Result<AgentMessage, WireRefused> {
             signature: signature(signed)?,
         })),
     }
-}
-
-/// Whether a `Challenge`'s handovers read: at most 8, each key and
-/// signature read strictly (decision 203). This build follows no ordinary
-/// rotation, so it keeps none of them.
-fn handovers_read(frames: &[HandoverFrame]) -> Result<(), WireRefused> {
-    // #1468 slice 2: not read yet.
-    let _ = frames;
-    Ok(())
 }
 
 /// The message a hub's frame holds.

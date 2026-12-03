@@ -3,7 +3,7 @@
 //! from its pinned recovery key in `Challenge`, kept only once `Welcome`
 //! holds.
 
-use domain::fleet::{BindingKind, Connect, HubPin, HubRecoveries, OsUserName, Recovery};
+use domain::fleet::{BindingKind, Connect, HubPin, HubRecoveries, OsUserName, Recovery, Signature};
 
 use super::*;
 use crate::fakes::InMemoryKitViews;
@@ -159,6 +159,39 @@ async fn the_old_key_is_no_hub_key_once_followed() {
         Err(ConnectFailure::Challenge(ChallengeRefused::HubKeyMismatch))
     );
     assert_eq!(pin_of(&identity).await, followed);
+}
+
+/// A recovery the machine's pinned recovery key didn't sign moves nothing:
+/// someone with the leaked hub key who sends one is still answered under
+/// the key the machine pins, and the pin stays as it was.
+#[tokio::test]
+async fn a_recovery_the_pinned_recovery_key_didnt_sign_moves_nothing() {
+    let hub = hub(1);
+    let identity = paired(&hub, 1).await;
+    let before = pin_of(&identity).await;
+    let attacker = SigningSeed::from_bytes([0x66; KEY_BYTES]);
+    let mut forged = Recovery {
+        number: 1,
+        made_at: EpochSeconds::from_seconds(1_800_000_000),
+        old_recovery_key: before.recovery_key,
+        new_recovery_key: agent_key(&attacker),
+        new_hub_key: agent_key(&attacker),
+        handover_signature: Signature::from_bytes([0; 64]).unwrap(),
+        rotation_signature: Signature::from_bytes([0; 64]).unwrap(),
+    };
+    forged.handover_signature = FakeSigning
+        .sign(&attacker, &forged.handover().to_bytes())
+        .unwrap();
+    forged.rotation_signature = FakeSigning
+        .sign(&attacker, &forged.rotation().to_bytes())
+        .unwrap();
+    hub.identity
+        .write_recoveries(&HubRecoveries::default().with(forged).unwrap())
+        .await
+        .unwrap();
+    let connected = connect(&identity, &hub).await.unwrap();
+    assert_eq!(connected.pin.hub_key, before.hub_key);
+    assert_eq!(pin_of(&identity).await, before);
 }
 
 /// A machine paired after a recovery pins the recovery key it handed over

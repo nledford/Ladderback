@@ -47,15 +47,71 @@ pub enum ChainRefused {
 /// that recovery handed over to while its number stays 0 (decision 137).
 /// Each recovery after them must be the next number, its rotation signed by
 /// the recovery key before it, and the last one's handover signed by its
-/// own recovery key.
+/// own recovery key. A machine at 0 that passes over none may start above
+/// recovery 1: it paired after recoveries the hub no longer keeps, and the
+/// first rotation, signed by its pinned key, proves where it stands.
 pub fn follow_recoveries(
     recovery_key: PublicKey,
     number: u32,
     recoveries: &[Recovery],
     verifies: impl Fn(&PublicKey, &SignedBytes, &Signature) -> bool,
 ) -> Result<Option<Followed>, ChainRefused> {
-    let _ = (recovery_key, number, recoveries, verifies);
-    todo!("#1468 slice 2")
+    if recoveries
+        .windows(2)
+        .any(|pair| matches!(pair, [before, after] if after.number <= before.number))
+    {
+        return Err(ChainRefused::Reordered);
+    }
+    if recoveries.windows(2).any(|pair| {
+        matches!(pair, [before, after] if before.number.checked_add(1) != Some(after.number))
+    }) {
+        return Err(ChainRefused::Gap);
+    }
+    // Passed over: every recovery up to the last the machine holds already,
+    // by its number or by the recovery key it pinned.
+    let passed = recoveries
+        .iter()
+        .rposition(|recovery| {
+            recovery.number <= number || recovery.new_recovery_key == recovery_key
+        })
+        .map_or(0, |at| at + 1);
+    let (passed, to_follow) = recoveries.split_at(passed);
+    let Some(last) = to_follow.last() else {
+        return Ok(None);
+    };
+    // Past a recovery passed over the list runs on by one; with none passed
+    // over, it must start right above the machine's number.
+    if passed.is_empty()
+        && number != 0
+        && to_follow.first().map(|first| first.number) != number.checked_add(1)
+    {
+        return Err(ChainRefused::Gap);
+    }
+    let mut key = recovery_key;
+    for recovery in to_follow {
+        if recovery.old_recovery_key != key
+            || !verifies(
+                &key,
+                &recovery.rotation().to_bytes(),
+                &recovery.rotation_signature,
+            )
+        {
+            return Err(ChainRefused::Signature);
+        }
+        key = recovery.new_recovery_key;
+    }
+    if !verifies(
+        &last.old_recovery_key,
+        &last.handover().to_bytes(),
+        &last.handover_signature,
+    ) {
+        return Err(ChainRefused::Signature);
+    }
+    Ok(Some(Followed {
+        number: last.number,
+        hub_key: last.new_hub_key,
+        recovery_key: last.new_recovery_key,
+    }))
 }
 
 #[cfg(test)]
