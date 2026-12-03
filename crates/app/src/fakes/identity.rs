@@ -45,6 +45,8 @@ struct Kept {
     /// What reading `hub-recoveries` fails with, while it does, once the
     /// reads still let through are spent.
     recoveries_refused: Option<(usize, IdentityError)>,
+    /// What reading one seed fails with, while it does.
+    seed_refused: Option<(SeedFile, IdentityError)>,
 }
 
 /// The counter's lock, let go when the attempt that holds it is dropped.
@@ -97,6 +99,17 @@ impl InMemoryIdentity {
         self.kept().recoveries_refused = refused;
     }
 
+    /// Reading the seed of `file` fails with `error` from now on, or, with
+    /// `None`, succeeds again.
+    pub fn refuse_seed(&self, file: SeedFile, error: Option<IdentityError>) {
+        self.kept().seed_refused = error.map(|error| (file, error));
+    }
+
+    /// The seed of `file` is gone, as a lost key's file is.
+    pub fn lose_seed(&self, file: SeedFile) {
+        self.kept().seeds.remove(&file);
+    }
+
     fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -108,7 +121,13 @@ impl Identity for InMemoryIdentity {
         if let Some(error) = &self.unreadable {
             return Err(error.clone());
         }
-        Ok(self.kept().seeds.get(&file).cloned())
+        let kept = self.kept();
+        if let Some((refused, error)) = &kept.seed_refused
+            && *refused == file
+        {
+            return Err(error.clone());
+        }
+        Ok(kept.seeds.get(&file).cloned())
     }
 
     async fn keep_seed(

@@ -59,6 +59,107 @@ async fn the_fingerprint_shown_is_the_seeds_recovery_keys() {
     );
 }
 
+/// The hub keys the recoveries `identity` keeps replaced, oldest first.
+async fn replaced_keys(identity: &InMemoryIdentity) -> Vec<PublicKey> {
+    let kept = identity.recoveries().await.unwrap();
+    kept.replaced_hub_keys().map(|(key, _)| *key).collect()
+}
+
+/// A recovery keeps the public half of the hub key it replaces beside it,
+/// so the floors that key signed still prove a lease (decision 194).
+#[tokio::test]
+async fn a_recovery_keeps_the_hub_key_it_replaces() {
+    let (identity, recovery) = hub().await;
+    let recovered = recovery.recover(seed(2), user()).await.unwrap();
+    assert!(recovered.replaced_hub_key_known);
+    assert_eq!(replaced_keys(&identity).await, [key_of(&seed(1))]);
+}
+
+/// A recovery whose `hub-key` is gone, as a lost key's is, still recovers
+/// the hub, keeps no replaced key and says so: the floors it signed prove
+/// nothing.
+#[tokio::test]
+async fn a_recovery_of_a_lost_hub_key_keeps_no_replaced_key() {
+    let (identity, recovery) = hub().await;
+    identity.lose_seed(SeedFile::HubKey);
+    let recovered = recovery.recover(seed(2), user()).await.unwrap();
+    assert_eq!(recovered.kit.recovery_number, 1);
+    assert!(!recovered.replaced_hub_key_known);
+    assert_eq!(replaced_keys(&identity).await, []);
+}
+
+/// A later recovery of a lost `hub-key` replaced the key the recovery
+/// before handed over to, which the hub knows: its floors still prove.
+#[tokio::test]
+async fn a_later_recovery_of_a_lost_hub_key_knows_the_key_it_replaced() {
+    let (identity, recovery) = hub().await;
+    let first = recovery.recover(seed(2), user()).await.unwrap();
+    let handed_over = identity
+        .seed(SeedFile::RecoverySeed)
+        .await
+        .unwrap()
+        .unwrap();
+    let first_new = identity
+        .recoveries()
+        .await
+        .unwrap()
+        .last()
+        .unwrap()
+        .new_hub_key;
+    identity.lose_seed(SeedFile::HubKey);
+    let second = recovery.recover(handed_over, user()).await.unwrap();
+    assert!(first.replaced_hub_key_known);
+    assert!(second.replaced_hub_key_known);
+    assert_eq!(
+        replaced_keys(&identity).await,
+        [key_of(&seed(1)), first_new]
+    );
+}
+
+/// A `hub-key` that is damaged, or that others can read, is a key the
+/// recovery is for: the hub is recovered without it, and says so.
+#[tokio::test]
+async fn a_recovery_of_a_damaged_or_exposed_hub_key_goes_ahead_without_it() {
+    for error in [
+        IdentityError::Damaged {
+            file: KeyFile::HubKey,
+        },
+        IdentityError::Exposed {
+            file: KeyFile::HubKey,
+            mode: 0o644,
+        },
+    ] {
+        let (identity, recovery) = hub().await;
+        identity.refuse_seed(SeedFile::HubKey, Some(error.clone()));
+        let recovered = recovery.recover(seed(2), user()).await.unwrap();
+        assert_eq!(recovered.kit.recovery_number, 1, "{error:?}");
+        assert!(!recovered.replaced_hub_key_known, "{error:?}");
+        assert_eq!(replaced_keys(&identity).await, [], "{error:?}");
+    }
+}
+
+/// A `hub-key` the operating system wouldn't read is refused before
+/// anything changes: the person can run the recovery again, and then it
+/// keeps the key.
+#[tokio::test]
+async fn a_hub_key_that_cant_be_read_now_refuses_the_recovery_and_changes_nothing() {
+    let (identity, recovery) = hub().await;
+    let unavailable = IdentityError::Unavailable {
+        file: KeyFile::HubKey,
+        detail: "busy".to_owned(),
+    };
+    identity.refuse_seed(SeedFile::HubKey, Some(unavailable.clone()));
+    assert_eq!(
+        recovery.recover(seed(2), user()).await.err(),
+        Some(RecoverRefused::Hub(HubPairingError::Identity(unavailable)))
+    );
+    identity.refuse_seed(SeedFile::HubKey, None);
+    assert_eq!(identity.recoveries().await, Ok(HubRecoveries::default()));
+    assert_eq!(hub_seed(&identity).await, Some([1; 32]));
+    assert!(recovery.recover(seed(2), user()).await.is_ok());
+    assert_eq!(replaced_keys(&identity).await, [key_of(&seed(1))]);
+}
+
 /// A seed staged by a recovery cut short before it was kept is no
 /// recovery: the hub's next start deletes it and keeps its keys.
 #[tokio::test]
@@ -116,7 +217,7 @@ async fn a_later_recovery_finishes_one_cut_short_first() {
         .await
         .unwrap()
         .unwrap();
-    let kit = recovery.recover(handed_over, user()).await.unwrap();
+    let kit = recovery.recover(handed_over, user()).await.unwrap().kit;
     let kept = identity.recoveries().await.unwrap();
     let numbers: Vec<u32> = kept.as_slice().iter().map(|kept| kept.number).collect();
     assert_eq!(numbers, [1, 2]);
@@ -214,7 +315,7 @@ async fn the_last_recovery_number_is_refused() {
         handover_signature: signature,
         rotation_signature: signature,
     };
-    let kept = HubRecoveries::default().with(last).unwrap();
+    let kept = HubRecoveries::default().with(last, None).unwrap();
     identity.write_recoveries(&kept).await.unwrap();
     assert_eq!(
         recovery.recover(seed(2), user()).await.err(),

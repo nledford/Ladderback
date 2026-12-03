@@ -92,7 +92,12 @@ impl PairingWorld {
         let seed = SeedText::read(text).expect("text the command reads as a seed");
         let command = self.recovery_command();
         let user = OsUserName::parse(USER).expect("a user");
-        self.recovery.recovered = Some(command.recover(seed, user).await);
+        self.recovery.recovered = Some(
+            command
+                .recover(seed, user)
+                .await
+                .map(|recovered| recovered.kit),
+        );
     }
 
     /// The seed the person holds, as its kit shows it.

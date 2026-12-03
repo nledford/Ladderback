@@ -66,7 +66,7 @@ impl Recovery {
 
     /// Its line in `hub-recoveries`: the number, the time, the three keys
     /// and the two signatures, in hex, separated by one space.
-    fn line(&self) -> String {
+    fn line(&self, _old_hub_key: Option<&PublicKey>) -> String {
         format!(
             "{} {} {} {} {} {} {}\n",
             self.number,
@@ -161,11 +161,20 @@ impl HubRecoveries {
             .map_or(Some(1), |last| last.number.checked_add(1))
     }
 
+    /// Each hub key a kept recovery replaced, with when (stub).
+    pub fn replaced_hub_keys(&self) -> impl Iterator<Item = (&PublicKey, EpochSeconds)> {
+        std::iter::empty()
+    }
+
     /// The recoveries with `recovery` after them, the oldest let go of past
     /// [`MAX_RECOVERIES`]. The first one kept may start anywhere: the
     /// number of a recovery onto an empty data folder comes from the
-    /// Recovery Kit (decision 185).
-    pub fn with(&self, recovery: Recovery) -> Result<Self, RecoveryRefused> {
+    /// Recovery Kit (decision 185). `_old_hub_key` is not kept yet (stub).
+    pub fn with(
+        &self,
+        recovery: Recovery,
+        _old_hub_key: Option<PublicKey>,
+    ) -> Result<Self, RecoveryRefused> {
         if let Some(last) = self.last() {
             if Some(recovery.number) != last.number.checked_add(1) {
                 return Err(RecoveryRefused::Number);
@@ -189,7 +198,7 @@ impl HubRecoveries {
     pub fn to_text(&self) -> String {
         self.0.iter().fold(String::new(), |mut text, recovery| {
             // Writing to a `String` can't fail.
-            let _ = write!(text, "{}", recovery.line());
+            let _ = write!(text, "{}", recovery.line(None));
             text
         })
     }
@@ -207,7 +216,7 @@ impl HubRecoveries {
             if count >= MAX_RECOVERIES {
                 return None;
             }
-            kept = kept.with(Recovery::parse_line(line)?).ok()?;
+            kept = kept.with(Recovery::parse_line(line)?, None).ok()?;
         }
         Some(kept)
     }

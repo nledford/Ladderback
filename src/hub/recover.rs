@@ -121,7 +121,7 @@ fn run(localizer: &Localizer, out: Option<PathBuf>) -> io::Result<ExitCode> {
         },
     };
     let kit = match runtime.block_on(recovery.recover(seed, user)) {
-        Ok(kit) => kit,
+        Ok(recovered) => recovered.kit,
         Err(refusal) => {
             if let KitOutput::File(path) = &output {
                 discard(path);

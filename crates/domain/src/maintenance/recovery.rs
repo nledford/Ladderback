@@ -37,6 +37,8 @@ pub struct ProvenFloor {
     pub epoch: LeaseEpoch,
     pub expires_at: Timestamp,
     pub held: bool,
+    /// Signed by a hub key a recovery has since replaced (stub: never set).
+    pub outranked: bool,
 }
 
 /// The epoch of the lease on `repository` that one agent's `proven` floors

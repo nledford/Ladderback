@@ -124,7 +124,7 @@ impl HubRecovery {
         &self,
         seed: SigningSeed,
         user: OsUserName,
-    ) -> Result<RecoveryKit, RecoverRefused> {
+    ) -> Result<Recovered, RecoverRefused> {
         let identity = self.identity.as_ref();
         finish_recovery(identity, self.signing.as_ref()).await?;
         let kept = identity
@@ -172,11 +172,12 @@ impl HubRecovery {
         drop(seed);
         // The recovery key the hub keeps is the last recovery's new one,
         // once [`finish_recovery`] has run, so the recovery follows.
-        let kept_recoveries = recoveries
-            .with(recovery)
-            .map_err(|_| IdentityError::Damaged {
-                file: KeyFile::HubRecoveries,
-            })?;
+        let kept_recoveries =
+            recoveries
+                .with(recovery, None)
+                .map_err(|_| IdentityError::Damaged {
+                    file: KeyFile::HubRecoveries,
+                })?;
         self.views
             .record(KitView {
                 act: KitAct::Viewed,
@@ -195,14 +196,27 @@ impl HubRecovery {
         let made_at = finish_kept(identity, new_recovery_key)
             .await
             .map_err(RecoverRefused::KeptNotFinished)?;
-        Ok(RecoveryKit {
-            seed: SeedText::of(&recovery_seed),
-            recovery_key: Fingerprint::of_key(&new_recovery_key),
-            hub_key: Fingerprint::of_key(&new_hub_key),
-            made_at: made_at.unwrap_or(now),
-            recovery_number: number,
+        Ok(Recovered {
+            kit: RecoveryKit {
+                seed: SeedText::of(&recovery_seed),
+                recovery_key: Fingerprint::of_key(&new_recovery_key),
+                hub_key: Fingerprint::of_key(&new_hub_key),
+                made_at: made_at.unwrap_or(now),
+                recovery_number: number,
+            },
+            // Stub: whether the hub knows the key it replaced isn't worked
+            // out yet.
+            replaced_hub_key_known: true,
         })
     }
+}
+
+/// A recovery done: its new Recovery Kit, and whether the hub knows the
+/// hub key it replaced.
+#[derive(Debug)]
+pub struct Recovered {
+    pub kit: RecoveryKit,
+    pub replaced_hub_key_known: bool,
 }
 
 /// Puts the seeds of the recovery just kept in place and its new recovery

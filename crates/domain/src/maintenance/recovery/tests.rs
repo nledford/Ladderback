@@ -35,7 +35,25 @@ fn floor(holder: u128, number: u64, held: bool) -> ProvenFloor {
         epoch: epoch(number),
         expires_at: at(600),
         held,
+        outranked: false,
     }
+}
+
+/// A floor a key the hub's recovery replaced signed, a leaked key's
+/// included, never puts the recovered hub in recovery mode, nor is kept
+/// while it is in it: the recovery outranks it (decision 137).
+#[test]
+fn a_floor_a_recovery_outranks_is_never_heard() {
+    let outranked = ProvenFloor {
+        outranked: true,
+        ..floor(1, 1_000, true)
+    };
+    let mut recovery = HubRecovery::default();
+    assert!(!recovery.hear(&counted(Some(2)), &outranked));
+    assert!(!recovery.is_on());
+    recovery.hear(&counted(Some(2)), &floor(2, 3, true));
+    assert!(!recovery.hear(&counted(Some(2)), &outranked));
+    assert_eq!(recovery.floors().collect::<Vec<_>>(), [&floor(2, 3, true)]);
 }
 
 #[test]

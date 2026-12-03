@@ -139,6 +139,7 @@ async fn report_in(
                 epoch: lease.epoch,
                 expires_at: lease.expires_at,
                 held: true,
+                outranked: false,
             });
         }
     }
@@ -577,6 +578,7 @@ fn proven(holder: AgentId, digit: char, number: u64, held: bool) -> Option<Prove
         epoch: epoch(number)?,
         expires_at: after(at(0)?, LEASE_LIFE)?,
         held,
+        outranked: false,
     })
 }
 

@@ -309,6 +309,7 @@ async fn recovery(conn: &mut SqliteConnection) -> Result<HubRecovery, StoreError
                 epoch: epoch_of(row, "epoch")?,
                 expires_at: time_of(row, "expires_at")?,
                 held: row.try_get("held").map_err(unavailable)?,
+                outranked: false,
             })
         })
         .collect::<Result<Vec<_>, StoreError>>()?;

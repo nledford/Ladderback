@@ -54,7 +54,7 @@ pub use lease_proof::{proven_floors, signed_grants};
 pub use live::{progress_dto, time_of};
 pub use offline::{MACHINES_WATCHED_EVERY, WatchMachines};
 pub use presence::{CloseConnection, CommandQueue, OutgoingCommand};
-pub use recover::{HubRecovery, RecoverRefused};
+pub use recover::{HubRecovery, RecoverRefused, Recovered};
 
 /// The hub's side of pairing: its keys, its tokens, and its answers to an
 /// agent's `Connect` and `Pair`.
@@ -1090,7 +1090,13 @@ impl HubPairing {
         let Ok(reports) = read_repos(payload) else {
             return Ok(Err(MessageRefused::Unexpected));
         };
-        let proven = proven_floors(self.signing.as_ref(), keys, agent, &reports);
+        let proven = proven_floors(
+            self.signing.as_ref(),
+            keys,
+            agent,
+            &reports,
+            self.clock.now(),
+        );
         match owners.grant(agent, &reports, &proven).await? {
             Granting::Leases {
                 generation,

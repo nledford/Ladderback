@@ -12,7 +12,7 @@ use crate::pairing::{HubKeys, HubRecovery};
 /// Recovers `hub` with the recovery seed it keeps, as `ladderback
 /// hub-recover` does while it is stopped; each recovery makes keys of its
 /// own.
-async fn recover(hub: &Hub) {
+pub(super) async fn recover(hub: &Hub) {
     let seed = hub
         .identity
         .seed(SeedFile::RecoverySeed)
@@ -186,7 +186,7 @@ async fn a_recovery_the_pinned_recovery_key_didnt_sign_moves_nothing() {
         .sign(&attacker, &forged.rotation().to_bytes())
         .unwrap();
     hub.identity
-        .write_recoveries(&HubRecoveries::default().with(forged).unwrap())
+        .write_recoveries(&HubRecoveries::default().with(forged, None).unwrap())
         .await
         .unwrap();
     let connected = connect(&identity, &hub).await.unwrap();

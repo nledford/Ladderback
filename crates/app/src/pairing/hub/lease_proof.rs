@@ -52,12 +52,13 @@ pub fn signed_grants(
 /// The floors in `agent`'s `reports` whose proof is a lease entry the hub
 /// key `keys` holds signed for `agent` at the hub's generation. Each other
 /// floor doesn't count, and is logged: a machine's word alone can't hold
-/// the hub in recovery mode.
+/// the hub in recovery mode. `_now` isn't read yet (stub).
 pub fn proven_floors(
     signing: &dyn Signing,
     keys: &HubKeys,
     agent: AgentId,
     reports: &RepositoryReports,
+    _now: Timestamp,
 ) -> Vec<ProvenFloor> {
     reports
         .entries()
@@ -79,6 +80,7 @@ pub fn proven_floors(
                     epoch: floor.epoch,
                     expires_at: floor.expires_at,
                     held: floor.held,
+                    outranked: false,
                 })
             } else {
                 log::warn!(
