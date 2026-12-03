@@ -42,6 +42,8 @@ Open the **Operations** page and press **Start backup of documents**. The page l
 
 The Operations page is the history: every backup, restore and maintenance run, newest first. A backup that fails says why here.
 
+Each operation's name is a link to its own page. Its **Log** section lists the lines the run wrote to Ladderback's log, newest first, with its secrets masked; **Show older lines** reads further back. Ladderback keeps a run's lines on the computer that ran it: the newest 5,000 lines of each run, for 30 days after the run ends, and at most 50 MB for all runs together, letting the oldest runs' lines go first. The 50 MB counts each line's text and a small fixed amount for storing it, so even empty lines count. The page says when a run's oldest lines were let go, when all of them are gone, and how many lines were lost while the log was too busy to keep them.
+
 ## 4. Check the next scheduled run
 
 The start page, behind the **Ladderback** link at the top, and the **Plans** page list each plan with its **Next run**: with `0 * * * *`, the next full hour. Ladderback backs up at that time without you, as long as it is running. A run the computer slept through runs once it wakes.
