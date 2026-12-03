@@ -363,7 +363,7 @@ A new migration, `migrations/NNNN_<slug>.sql` (data-model.md, "The operation log
 
 ### 13.8 Pull requests and merging
 
-`AGENTS.md` carries the short form of the rules every pull request follows. This section is the full text for stacking, titles, hotfixes, break-glass, the required check names, what a docs-only or guide-only pull request runs, what a pull request runs until `1.0.0`, the `Check` jobs' test step limit, CI's pinned Node and runner images, the `release` label, the jobs on the real service managers, the docs site's workflow, and the Firefox and WebKit journeys.
+`AGENTS.md` carries the short form of the rules every pull request follows. This section is the full text for stacking, titles, hotfixes, break-glass, the required check names, what a docs-only or guide-only pull request runs, what a pull request runs until `1.0.0`, the `Check` jobs' test step limit, CI's pinned Node and runner images, the `release` label, the jobs on the real service managers, the docs site's workflow, the Firefox and WebKit journeys, and screenshots in pull requests.
 
 **Stacking.** A pull request may stack on another that is still open when it builds on that work (a component that needs another component, the next slice of a feature) and waiting for the merge would hold it up. Pieces that can land independently still go off `main` separately.
 
@@ -469,6 +469,12 @@ Renaming one of those jobs blocks every merge, so don't, unless the maintainer u
 
 - **When a pull request runs them.** Until `1.0.0`, the `changes` job's `ui` output is true for `crates/web/` (its components, `style.css`, `index.html`, the Tailwind input), `ui-tests/` (the steps, the support code, the package files that pin Playwright), a change to CI itself (which covers `.github/actions/browser/`, `.github/actions/npm-ci/`, `scripts/install-browser.sh` and `scripts/web-packages.sh`), and a pull request labeled `browsers`, which counts from the next push or re-run, as `no-behavior-change` does. Every other path leaves it false, `crates/l10n/`, the page-serving files of `crates/adapters/http`, `features/ui/` and `rust-toolchain.toml` included, which ran them before decision 180. A failure of the `changes` job leaves the output empty, so the jobs run.
 - **What a skipped pull request shows.** The matrix can't expand when its job's condition is false, so the checks list has one skipped `UI journeys (${{ matrix.name }} ${{ matrix.shard }}/3, axe-core, keyboard)` and no result per engine or shard. Neither is a required check.
+
+**Screenshots in pull requests.** A pull request that changes what the web UI shows includes before and after screenshots, so a reviewer sees the change without building it.
+
+- **Taking them.** Run `just screenshot <path> [name]` (`--hub` serves as a hub, `--demo` on the demo history) on the branch for "after", and for "before" in a worktree of `origin/main`, `git worktree add --detach <dir> origin/main`, with that worktree's own `CARGO_TARGET_DIR`. Each run writes the page at 1280 and 390 px wide, light and dark, into `screenshots/` under the target directory. The `Justfile`'s comment says how it keeps a binary from showing another checkout's UI.
+- **Publishing them.** Add them in one new folder on the `pr-assets` branch, as its README says, and link them by raw URL in a before and after table in the description.
+- **Checking them first.** Before publishing, look at each image for a real name, path, host name or key: screenshots show only neutral demo data (§13.9).
 
 ### 13.9 Dependencies, license and fixtures
 

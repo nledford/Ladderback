@@ -535,46 +535,150 @@ try *args: build
     scratch="$target/try"
     if [ "${1:-}" = --demo ]; then
         shift
-        scratch="$target/try-demo"
-        mkdir -p "$scratch/config" "$scratch/data"
-        # The configuration names its folders by absolute paths, in TOML
-        # literal strings, which can't hold a `'`.
-        scratch="$(cd "$scratch" && pwd)"
-        case "$scratch" in
-            *"'"*) echo "try: --demo can't write a configuration for $scratch, whose path holds a '" >&2; exit 1 ;;
-        esac
-        if [ ! -e "$scratch/repo/config" ]; then
-            if [ -e "$scratch/repo" ]; then
-                echo "try: $scratch/repo holds no repository; delete $scratch to start over" >&2
-                exit 1
-            fi
-            rm -rf "$scratch/repo.partial" "$scratch/sources"
-            # The ID the daemon would choose, chosen first, so the history is
-            # this machine's own; an ID kept from an earlier run stays.
-            if [ ! -s "$scratch/data/machine-id" ]; then
-                echo 0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b > "$scratch/data/machine-id"
-            fi
-            echo "try: building the demo history; it takes about a minute" >&2
-            plans="$(cargo run --quiet --manifest-path "{{ root }}/Cargo.toml" --package engine --features history-fixture --example history-fixture -- \
-                "{{ root }}/tests/fixtures/history/rich.toml" "$scratch/repo.partial" "$scratch/sources" "$(cat "$scratch/data/machine-id")")"
-            # The canary the builder sets, in a file: a password written in
-            # config.toml would show the daemon's warning on every page. The
-            # machine's host name is the one the declaration's snapshots carry.
-            printf %s demo-password > "$scratch/password"
-            {
-                printf "schema = 1\n\n[agent]\nhostname = \"demo-host\"\n\n[repositories.demo]\nrepository = '%s'\npassword-file = '%s'\nmaintenance = \"local\"\n" "$scratch/repo" "$scratch/password"
-                while IFS=$'\t' read -r plan folder; do
-                    printf "\n[[plans]]\nid = \"%s\"\nrepository = \"demo\"\nsources = ['%s']\n\n[plans.retention]\nkeep-daily = 14\nkeep-weekly = 8\nkeep-monthly = 6\n" "$plan" "$folder"
-                done <<< "$plans"
-            } > "$scratch/config/config.toml"
-            mv "$scratch/repo.partial" "$scratch/repo"
-        fi
+        scratch="$('{{ just_executable() }}' --justfile '{{ justfile() }}' _demo-history)"
     fi
     mkdir -p "$scratch/config" "$scratch/data" "$scratch/home"
     if [ $# -eq 0 ]; then set -- serve --listen 127.0.0.1:0; fi
     echo "try: scratch folders in $scratch" >&2
     HOME="$scratch/home" LADDERBACK_CONFIG_DIR="$scratch/config" LADDERBACK_DATA_DIR="$scratch/data" LADDERBACK_CACHE_DIR="$scratch/cache" LADDERBACK_RELEASES_URL="http://127.0.0.1:9/" \
         exec "$target/debug/ladderback" "$@"
+
+# Makes `try-demo` under the target directory hold the demo history `try
+# --demo` describes, building it when it is missing, and prints the folder's
+# absolute path. `try --demo` runs on it, and `screenshot --demo` copies its
+# configuration and machine ID.
+[no-cd]
+[private]
+_demo-history:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    target="${CARGO_TARGET_DIR:-{{ root }}/target}"
+    scratch="$target/try-demo"
+    mkdir -p "$scratch/config" "$scratch/data"
+    # The configuration names its folders by absolute paths, in TOML
+    # literal strings, which can't hold a `'`.
+    scratch="$(cd "$scratch" && pwd)"
+    case "$scratch" in
+        *"'"*) echo "try: --demo can't write a configuration for $scratch, whose path holds a '" >&2; exit 1 ;;
+    esac
+    if [ ! -e "$scratch/repo/config" ]; then
+        if [ -e "$scratch/repo" ]; then
+            echo "try: $scratch/repo holds no repository; delete $scratch to start over" >&2
+            exit 1
+        fi
+        rm -rf "$scratch/repo.partial" "$scratch/sources"
+        # The ID the daemon would choose, chosen first, so the history is
+        # this machine's own; an ID kept from an earlier run stays.
+        if [ ! -s "$scratch/data/machine-id" ]; then
+            echo 0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b > "$scratch/data/machine-id"
+        fi
+        echo "try: building the demo history; it takes about a minute" >&2
+        plans="$(cargo run --quiet --manifest-path "{{ root }}/Cargo.toml" --package engine --features history-fixture --example history-fixture -- \
+            "{{ root }}/tests/fixtures/history/rich.toml" "$scratch/repo.partial" "$scratch/sources" "$(cat "$scratch/data/machine-id")")"
+        # The canary the builder sets, in a file: a password written in
+        # config.toml would show the daemon's warning on every page. The
+        # machine's host name is the one the declaration's snapshots carry.
+        printf %s demo-password > "$scratch/password"
+        {
+            printf "schema = 1\n\n[agent]\nhostname = \"demo-host\"\n\n[repositories.demo]\nrepository = '%s'\npassword-file = '%s'\nmaintenance = \"local\"\n" "$scratch/repo" "$scratch/password"
+            while IFS=$'\t' read -r plan folder; do
+                printf "\n[[plans]]\nid = \"%s\"\nrepository = \"demo\"\nsources = ['%s']\n\n[plans.retention]\nkeep-daily = 14\nkeep-weekly = 8\nkeep-monthly = 6\n" "$plan" "$folder"
+            done <<< "$plans"
+        } > "$scratch/config/config.toml"
+        mv "$scratch/repo.partial" "$scratch/repo"
+    fi
+    printf '%s\n' "$scratch"
+
+# Screenshots one page of the web UI for a pull request's before and after
+# images (development.md §13.8): `just screenshot /settings` or `just
+# screenshot --hub / dashboard`. It starts the binary as `try` does, on
+# scratch folders under the target directory, `screenshot`, emptied on each
+# run: a free port, scratch HOME, configuration and data, and a release check
+# that asks an address nothing answers at. `--hub` serves as a hub; `--demo`
+# copies `try --demo`'s configuration and machine ID, so the daemon reads its
+# demo history, built first when it is missing. Once the daemon answers,
+# `ui-tests/scripts/screenshot.ts` writes `<name>-1280-light.png`,
+# `-1280-dark.png`, `-390-light.png` and `-390-dark.png` into `screenshots/`
+# under the target directory, and the recipe stops the daemon however it
+# ends. The name defaults to the path's words joined by `-` (`home` for `/`).
+# The script shows `demo-hub` where the page holds this machine's host name
+# (#1980). Before it starts the daemon, it checks that the binary reads this
+# checkout's web UI: a debug binary reads `crates/web/dist` by the path the
+# `http` crate was compiled at, and a build cache can restore that crate from
+# another checkout, whose UI it then shows (on 2026-12-03 an "after" binary
+# read a "before" worktree's UI). It fails, naming the folder the binary
+# reads, if not.
+#
+# For the "before" images, run the same recipe on `origin/main` in a worktree
+# of its own, `git worktree add --detach <dir> origin/main`, with that
+# worktree's own `CARGO_TARGET_DIR`: two worktrees that shared one target
+# folder left one binary in place for both, so "before" and "after" showed the
+# same build.
+[doc("Screenshot one page of a scratch daemon at 1280 and 390 px, light and dark, into the target dir's screenshots/ (--hub: as a hub; --demo: on a demo history).")]
+[group('dev')]
+[positional-arguments]
+screenshot *args: build _ui-deps
+    #!/usr/bin/env bash
+    set -euo pipefail
+    usage="usage: just screenshot [--hub] [--demo] <path> [name]"
+    serve=(serve --listen 127.0.0.1:0)
+    demo=false
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --hub) serve+=(--hub) ;;
+            --demo) demo=true ;;
+            -*) echo "screenshot: unknown option $1; $usage" >&2; exit 2 ;;
+            *) break ;;
+        esac
+        shift
+    done
+    if [ $# -lt 1 ] || [ $# -gt 2 ]; then echo "$usage" >&2; exit 2; fi
+    path="$1"
+    name="${2:-}"
+    if [ -z "$name" ]; then
+        name="$(printf %s "$path" | tr -cs 'A-Za-z0-9' - | sed 's/^-*//; s/-*$//')"
+        name="${name:-home}"
+    fi
+    target="${CARGO_TARGET_DIR:-{{ root }}/target}"
+    target="$(cd "$target" && pwd)"
+    scratch="$target/screenshot"
+    rm -rf "$scratch"
+    mkdir -p "$scratch/config" "$scratch/data" "$scratch/home"
+    if [ "$demo" = true ]; then
+        demo_dir="$('{{ just_executable() }}' _demo-history)"
+        cp "$demo_dir/config/config.toml" "$scratch/config/"
+        cp "$demo_dir/data/machine-id" "$scratch/data/"
+    fi
+    ui="{{ root }}/crates/adapters/http/../../web/dist"
+    if ! strings "$target/debug/ladderback" | grep -F "$ui" > /dev/null; then
+        read_ui="$(strings "$target/debug/ladderback" | grep -o '/[^[:space:]]*/crates/adapters/http/\.\./\.\./web/dist' | head -n 1 || true)"
+        echo "screenshot: $target/debug/ladderback reads the web UI in ${read_ui:-an unknown folder}, not $ui; rebuild it in this checkout (cargo clean -p http-adapter)" >&2
+        exit 1
+    fi
+    log="$scratch/daemon.log"
+    HOME="$scratch/home" LADDERBACK_CONFIG_DIR="$scratch/config" LADDERBACK_DATA_DIR="$scratch/data" LADDERBACK_CACHE_DIR="$scratch/cache" LADDERBACK_RELEASES_URL="http://127.0.0.1:9/" \
+        "$target/debug/ladderback" "${serve[@]}" 2> "$log" &
+    daemon=$!
+    trap 'kill "$daemon" 2> /dev/null || true; wait "$daemon" 2> /dev/null || true' EXIT
+    # The daemon logs its address once it listens; it is ready when that
+    # address answers.
+    base=""
+    for _ in $(seq 300); do
+        if ! kill -0 "$daemon" 2> /dev/null; then
+            echo "screenshot: the daemon ended before it answered; its log:" >&2
+            cat "$log" >&2
+            exit 1
+        fi
+        base="$(grep -o 'listening on http://[^[:space:]]*' "$log" | head -n 1 | sed 's/^listening on //' || true)"
+        if [ -n "$base" ] && curl -fs -o /dev/null "$base/"; then break; fi
+        base=""
+        sleep 0.1
+    done
+    if [ -z "$base" ]; then
+        echo "screenshot: the daemon didn't answer within 30 seconds; its log is $log" >&2
+        exit 1
+    fi
+    node "{{ root }}/ui-tests/scripts/screenshot.ts" "$base" "$path" "$target/screenshots" "$name"
 
 # Calls the cucumber-js that `_ui-deps` installs by its path: `npx` (even
 # `npm exec --no`) runs an unrelated registry package of that name, or a cached
