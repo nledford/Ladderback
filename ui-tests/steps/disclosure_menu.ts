@@ -21,8 +21,9 @@ function buttonNamed(page: Page, name: string): Locator {
   return page.getByRole("button", { name: namePattern(name), exact: false });
 }
 
-/** The panel the button `name` controls, by its `aria-controls`. */
-async function menuOf(page: Page, name: string): Promise<Locator> {
+/** The panel the button `name` controls, by its `aria-controls`: it has no
+ *  role to find it by. */
+export async function menuOf(page: Page, name: string): Promise<Locator> {
   const button = buttonNamed(page, name);
   await expect(button).toHaveCount(1);
   const controls = await button.getAttribute("aria-controls");
@@ -235,3 +236,32 @@ When("I press the pointer on the main heading", async function (this: BrowserWor
   await pointer(this.page).holdOn(heading);
   await pointer(this.page).letGo();
 });
+
+// Busy as a busy button is (§4.5): still named by its words, a spinner a
+// screen reader skips where its chevron was. The spinner and the chevron
+// are hidden from the accessibility tree, so no role finds them: their
+// classes do, to tell which one the button shows.
+Then(
+  "the button {string} is busy, a spinner a screen reader skips in its chevron's place",
+  async function (this: BrowserWorld, name: string) {
+    const button = buttonNamed(this.page, name);
+    await expect(button).toHaveCount(1);
+    await expect(button).toHaveAttribute("aria-disabled", "true");
+    await expect(button).toHaveAccessibleName(namePattern(name));
+    await expect(button.locator(".spinner-graphic")).toHaveCount(1);
+    await expect(button.locator(".icon")).toHaveCount(0);
+    await expect(button.getByRole("img")).toHaveCount(0);
+  },
+);
+
+// Under the pointer, a busy menu's button looks as a busy button does: not
+// underlined, as an idle one is there, and with the cursor that says it
+// takes no press, not the hand of one that does.
+Then(
+  "the button {string} looks unavailable under the pointer: no underline, and a cursor that says it takes no press",
+  async function (this: BrowserWorld, name: string) {
+    const button = buttonNamed(this.page, name);
+    await expect(button).toHaveCSS("cursor", "not-allowed");
+    await expect(button).toHaveCSS("text-decoration-line", "none");
+  },
+);

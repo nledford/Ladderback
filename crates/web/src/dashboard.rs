@@ -881,6 +881,12 @@ pub(crate) fn card_facts(machine: &HubMachineDto, now_ms: i64) -> CardFacts {
     }
 }
 
+/// When the card of `machine` says it runs next at `now_ms`, as
+/// [`card_facts`] tells it, computed alone (#1689).
+pub(crate) fn next_run(_machine: &HubMachineDto, _now_ms: i64) -> NextRun {
+    todo!("#1689")
+}
+
 /// How a card's **Last good backup** reads (decision 198, point 7): a
 /// time the card writes as its age, or words, its time as `shown` writes
 /// it.
@@ -1285,6 +1291,36 @@ impl OwnStory {
     }
 }
 
+/// When the page should read the hub's own status again because its
+/// card's next run fell past due (#1689): a plan's next run can move on
+/// with no operation coming or changing its status, as when a scheduled
+/// run is skipped, which [`OwnStory`] would never read again for. A read
+/// that answered after the run fell past due already brought what the hub
+/// says of it, so only one that didn't, or none, is followed by another.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct OwnDue {
+    /// When a read of the status last answered, on the page's clock (ms
+    /// since the Unix epoch).
+    answered: Option<i64>,
+    /// The next run past due last read again for, and how many times.
+    tried: Option<(String, u32)>,
+}
+
+impl OwnDue {
+    /// A read of the hub's own status answered at `now_ms`.
+    pub(crate) fn answered(&mut self, _now_ms: i64) {
+        todo!("#1689")
+    }
+
+    /// Whether to read the status again for `next`, the hub's own card's
+    /// next run as it reads at a tick: once it is past due and no read has
+    /// answered since it fell due, a few times at most for it.
+    pub(crate) fn falls(&mut self, _next: &NextRun) -> bool {
+        todo!("#1689")
+    }
+}
+
+pub(crate) mod back_up;
 pub(crate) mod news;
 
 #[cfg(test)]

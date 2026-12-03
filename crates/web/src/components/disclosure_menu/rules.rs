@@ -26,6 +26,21 @@ pub(crate) fn toggled(open: bool) -> bool {
     !open
 }
 
+/// What follows the button's words: its chevron, or, while the menu is
+/// busy, a spinner in its place, as a busy button's spinner takes its
+/// icon's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Trailing {
+    Chevron(LucideGlyph),
+    Spinner,
+}
+
+/// What follows the button's words, given whether the panel shows and
+/// whether the menu is busy: the spinner while it is, else the chevron.
+pub(crate) fn trailing(_open: bool, _busy: bool) -> Trailing {
+    todo!("#1953")
+}
+
 /// The chevron after the button's words: down while the panel is hidden,
 /// up while it shows, as a table's Columns button's.
 pub(crate) fn chevron(open: bool) -> LucideGlyph {
@@ -211,6 +226,22 @@ mod tests {
     fn the_button_shows_what_was_hidden_and_hides_what_was_shown() {
         assert!(toggled(false));
         assert!(!toggled(true));
+    }
+
+    /// A busy menu's spinner takes its chevron's place, open or not; an
+    /// idle one shows its chevron.
+    #[test]
+    fn a_busy_menus_spinner_takes_its_chevrons_place() {
+        assert_eq!(trailing(false, true), Trailing::Spinner);
+        assert_eq!(trailing(true, true), Trailing::Spinner);
+        assert_eq!(
+            trailing(false, false),
+            Trailing::Chevron(LucideGlyph::ChevronDown)
+        );
+        assert_eq!(
+            trailing(true, false),
+            Trailing::Chevron(LucideGlyph::ChevronUp)
+        );
     }
 
     #[test]

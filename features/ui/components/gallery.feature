@@ -58,6 +58,7 @@ Feature: The component gallery
       | Machine card      |
       | Card              |
       | Disclosure menu   |
+      | Busy disclosure menu |
       | Navigation bar    |
       | Table             |
       | Tooltip           |

@@ -156,7 +156,7 @@ Feature: Accessibility of the app shell
     And I press Tab until focus is on the button "Start backup of demo-home"
     And I press Enter
     Then the table "Operations" has a row "demo-home" that shows "Running"
-    And the polite region comes to contain "Backup started."
+    And the polite region comes to contain "Backup of demo-home started."
     And the table "Operations" has a row "demo-home" that shows "Succeeded"
     And the polite region comes to contain "Backup finished."
     And the page has no accessibility violations
