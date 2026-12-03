@@ -67,6 +67,12 @@ When("I press Tab until focus is on the toast's Dismiss button", async function 
   await pressUntilFocused(this.page, "Tab", dismiss, "the toast's Dismiss button");
 });
 
+// The first stop after the page's heading while a toast shows.
+Then("focus is on the toast's Dismiss button", async function (this: BrowserWorld) {
+  const dismiss = (await toast(this.page)).getByRole("button", { name: "Dismiss", exact: true });
+  await journey(this.page).assertFocused(dismiss, "the toast's Dismiss button");
+});
+
 Then("the {string} demo shows no toast", async function (this: BrowserWorld, component: string) {
   await expect(demoSection(this.page, component).locator(".toast")).toHaveCount(0);
 });
