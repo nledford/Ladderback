@@ -2,8 +2,9 @@
 //! and moving, the hub keys its first start makes, what its log says, and
 //! what its store holds once it stops.
 
-use std::net::SocketAddr;
+use std::net::{SocketAddr, TcpListener};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU16, Ordering};
 
 use app::ports::AgentRegistry as _;
 use cucumber::{given, then, when};
@@ -20,10 +21,37 @@ use crate::{Agent, blocking};
 
 #[given("the hub is serving on loopback")]
 async fn hub_serving(agent: &mut Agent) {
-    let (child, address, log) = serve_hub(agent, hub_root(agent), "127.0.0.1:0").await;
+    let listen = restartable_address();
+    let (child, address, log) = serve_hub(agent, hub_root(agent), &listen).await;
     agent.pairing_terminal.hub = Some(child);
     agent.pairing_terminal.address = Some(address);
     agent.pairing_terminal.hub_log = Some(log);
+}
+
+/// The first and the last port [`restartable_address`] hands out: below
+/// the ephemeral ranges Linux (32768 and up) and macOS (49152 and up) pick
+/// a `127.0.0.1:0` listener's port and an outgoing connection's from.
+const RESTARTABLE_PORTS: (u16, u16) = (20_000, 32_000);
+
+/// A loopback address for a hub that may stop and serve again on it. A
+/// port from `0` is free for the OS to hand to any other scenario's
+/// listener, or to a connection, the moment the hub stops, so serving
+/// again on it failed with "Address already in use" now and then (run
+/// 46994248216). One counter, starting where this process's ID points, gives each
+/// hub of the run a port of its own from below the ephemeral range, and
+/// skips one something else holds.
+pub(super) fn restartable_address() -> String {
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    let (first, last) = RESTARTABLE_PORTS;
+    let span = last - first;
+    let start = u16::try_from(std::process::id() % u32::from(span)).expect("below the span");
+    for _ in 0..span {
+        let port = first + (start + NEXT.fetch_add(1, Ordering::Relaxed) % span) % span;
+        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return format!("127.0.0.1:{port}");
+        }
+    }
+    panic!("no free loopback port from {first} to {last}");
 }
 
 #[given("another hub is serving on loopback")]
