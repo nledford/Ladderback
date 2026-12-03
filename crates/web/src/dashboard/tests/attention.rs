@@ -1,0 +1,387 @@
+//! Why a machine needs attention: on its card, in the sentence and its links.
+
+use super::*;
+
+/// Why a machine needs attention is the hub's verdict, reason by reason
+/// (decision 198, point 5), whatever its plans say beside it: a plan that
+/// failed isn't attention while the verdict says it is covered, and one
+/// planned long past is attention only as the verdict says.
+#[test]
+fn a_card_needs_attention_for_the_reason_the_verdict_names() {
+    let plain = |name: &str| name.to_owned();
+    let failing = online(with_plans(
+        machine("demo-laptop", AT),
+        vec![plan("photos", Some(("failed", -120)), Some(-600))],
+        0,
+    ));
+    assert_eq!(
+        card_facts(&failing, AT_MS).attention,
+        None,
+        "the verdict says it is covered"
+    );
+    for (verdict, read) in [
+        (api::AttentionDto::NotReported, Attention::NotReported),
+        (api::AttentionDto::NoPlans, Attention::NoPlans),
+        (
+            api::AttentionDto::Failed {
+                plan: plain("photos"),
+            },
+            Attention::Failed {
+                plan: plain("photos"),
+            },
+        ),
+        (
+            api::AttentionDto::NoBackupYet {
+                plan: plain("photos"),
+                scheduled: true,
+            },
+            Attention::NoBackupYet {
+                plan: plain("photos"),
+                scheduled: true,
+            },
+        ),
+        (
+            api::AttentionDto::NoBackupYet {
+                plan: plain("photos"),
+                scheduled: false,
+            },
+            Attention::NoBackupYet {
+                plan: plain("photos"),
+                scheduled: false,
+            },
+        ),
+        (
+            api::AttentionDto::Overdue {
+                plan: plain("documents"),
+                last_success: at(-3000),
+                scheduled: true,
+            },
+            Attention::Overdue {
+                plan: plain("documents"),
+                last_success: at(-3000),
+                scheduled: true,
+            },
+        ),
+        (
+            api::AttentionDto::Overdue {
+                plan: plain("documents"),
+                last_success: at(-12000),
+                scheduled: false,
+            },
+            Attention::Overdue {
+                plan: plain("documents"),
+                last_success: at(-12000),
+                scheduled: false,
+            },
+        ),
+        (
+            api::AttentionDto::PastDue {
+                plan: plain("documents"),
+                due: at(-60),
+            },
+            Attention::PastDue {
+                plan: plain("documents"),
+                due: at(-60),
+            },
+        ),
+        (api::AttentionDto::Unknown, Attention::Unknown),
+    ] {
+        let machine = judged(failing.clone(), Some(verdict.clone()));
+        assert_eq!(
+            card_facts(&machine, AT_MS).attention,
+            Some(read),
+            "{verdict:?}"
+        );
+    }
+}
+
+/// A machine with no verdict, as from a hub or a daemon before decision
+/// 198, keeps none of decision 175's reading: it never reads as covered,
+/// but needs attention because the hub didn't say, and tells no last good
+/// backup, whatever its plans say.
+#[test]
+fn a_machine_with_no_verdict_needs_attention_as_the_hub_didnt_say() {
+    let mut before = online(with_plans(
+        machine("demo-laptop", AT),
+        vec![plan_with_success("documents", -60)],
+        0,
+    ));
+    before.coverage = None;
+    let facts = card_facts(&before, AT_MS);
+    assert_eq!(facts.attention, Some(Attention::Unsaid));
+    assert_eq!(facts.last_good, LastGood::default());
+}
+
+/// The sentence counts the machines and those that need attention, whose
+/// links follow it.
+#[test]
+fn the_sentence_counts_the_machines_and_those_that_need_attention() {
+    let said = |count: u64, attention: u64| Words {
+        id: msg::UI_DASHBOARD_SUMMARY,
+        args: vec![
+            ("count", MsgArg::Count(count)),
+            ("attention", MsgArg::Count(attention)),
+        ],
+    };
+    assert_eq!(summary(3, 1, false), said(3, 1));
+    assert_eq!(summary(1, 0, false), said(1, 0));
+    assert_eq!(
+        summary(1, 0, true),
+        said(2, 1),
+        "the hub's own unread, counted as needing attention"
+    );
+}
+
+/// Each reason reads in its own sentence, on the card without the hostname
+/// its heading gives, and in the link after the sentence with it, its times
+/// as the page writes them.
+#[test]
+fn each_reason_reads_in_its_own_sentence_on_the_card_and_in_the_link() {
+    let shown = |raw: &str| format!("<{raw}>");
+    let text = |value: &str| MsgArg::Text(value.to_owned());
+    let plan = || ("plan", text("photos"));
+    let cases = [
+        (
+            Attention::NotReported,
+            msg::UI_MACHINE_CARD_NOT_REPORTED,
+            msg::UI_DASHBOARD_ATTENTION_NOT_REPORTED,
+            vec![],
+        ),
+        (
+            Attention::NoPlans,
+            msg::UI_MACHINE_CARD_NO_PLANS,
+            msg::UI_DASHBOARD_ATTENTION_NO_PLANS,
+            vec![],
+        ),
+        (
+            Attention::Failed {
+                plan: "photos".to_owned(),
+            },
+            msg::UI_MACHINE_CARD_FAILED,
+            msg::UI_DASHBOARD_ATTENTION_FAILED,
+            vec![plan()],
+        ),
+        (
+            Attention::NoBackupYet {
+                plan: "photos".to_owned(),
+                scheduled: true,
+            },
+            msg::UI_MACHINE_CARD_NO_BACKUP_YET,
+            msg::UI_DASHBOARD_ATTENTION_NO_BACKUP_YET,
+            vec![plan()],
+        ),
+        (
+            Attention::NoBackupYet {
+                plan: "photos".to_owned(),
+                scheduled: false,
+            },
+            msg::UI_MACHINE_CARD_NO_BACKUP_YET_UNSCHEDULED,
+            msg::UI_DASHBOARD_ATTENTION_NO_BACKUP_YET_UNSCHEDULED,
+            vec![plan()],
+        ),
+        (
+            Attention::Overdue {
+                plan: "photos".to_owned(),
+                last_success: at(-3000),
+                scheduled: true,
+            },
+            msg::UI_MACHINE_CARD_OVERDUE,
+            msg::UI_DASHBOARD_ATTENTION_OVERDUE,
+            vec![plan(), ("when", text(&shown(&at(-3000))))],
+        ),
+        (
+            Attention::Overdue {
+                plan: "photos".to_owned(),
+                last_success: at(-12000),
+                scheduled: false,
+            },
+            msg::UI_MACHINE_CARD_OVERDUE_UNSCHEDULED,
+            msg::UI_DASHBOARD_ATTENTION_OVERDUE_UNSCHEDULED,
+            vec![plan(), ("when", text(&shown(&at(-12000))))],
+        ),
+        (
+            Attention::PastDue {
+                plan: "photos".to_owned(),
+                due: at(-30),
+            },
+            msg::UI_MACHINE_CARD_DUE,
+            msg::UI_DASHBOARD_ATTENTION_DUE,
+            vec![plan(), ("due", text(&shown(&at(-30))))],
+        ),
+        (
+            Attention::Unknown,
+            msg::UI_MACHINE_CARD_UNKNOWN_REASON,
+            msg::UI_DASHBOARD_ATTENTION_UNKNOWN_REASON,
+            vec![],
+        ),
+        (
+            Attention::Unsaid,
+            msg::UI_MACHINE_CARD_NO_VERDICT,
+            msg::UI_DASHBOARD_ATTENTION_NO_VERDICT,
+            vec![],
+        ),
+    ];
+    for (attention, card, link, args) in cases {
+        assert_eq!(
+            attention_words(&attention, shown),
+            Words {
+                id: card,
+                args: args.clone(),
+            },
+            "{attention:?}"
+        );
+        assert_eq!(
+            attention_link("demo-laptop", &attention, shown),
+            Words {
+                id: link,
+                args: [("hostname", text("demo-laptop"))]
+                    .into_iter()
+                    .chain(args)
+                    .collect(),
+            },
+            "{attention:?}"
+        );
+    }
+}
+
+/// A verdict that a repository's scheduled runs were skipped in a row
+/// reads why the last was skipped from the skips the machine's plans list
+/// beside it, by repository and kind (decision 184, point 6); unsaid when
+/// they list none of that repository and kind.
+#[test]
+fn runs_skipped_in_a_row_read_why_from_the_skips_beside_the_verdict() {
+    let skipping = with_skipped(
+        online(with_plans(
+            machine("demo-laptop", AT),
+            vec![plan("documents", Some(("succeeded", -60)), Some(30))],
+            0,
+        )),
+        vec![
+            skipped(
+                "nas",
+                ScheduledMaintenanceDto::Check,
+                SkipReasonDto::OnBattery,
+            ),
+            skipped(
+                "usb",
+                ScheduledMaintenanceDto::Prune,
+                SkipReasonDto::HeldByBackups,
+            ),
+            skipped(
+                "nas",
+                ScheduledMaintenanceDto::Prune,
+                SkipReasonDto::Restart,
+            ),
+        ],
+    );
+    let attention = |repository: &str, kind| {
+        card_facts(
+            &judged(
+                skipping.clone(),
+                Some(api::AttentionDto::Skipped {
+                    repository: repository.to_owned(),
+                    kind,
+                }),
+            ),
+            AT_MS,
+        )
+        .attention
+    };
+    let read = |repository: &str, kind, reason| {
+        Some(Attention::Skipped {
+            repository: repository.to_owned(),
+            kind,
+            reason,
+        })
+    };
+    assert_eq!(
+        attention("nas", ScheduledMaintenanceDto::Prune),
+        read(
+            "nas",
+            ScheduledMaintenanceDto::Prune,
+            Some(SkipReasonDto::Restart)
+        ),
+        "the skips of that repository and that kind"
+    );
+    assert_eq!(
+        attention("usb", ScheduledMaintenanceDto::Prune),
+        read(
+            "usb",
+            ScheduledMaintenanceDto::Prune,
+            Some(SkipReasonDto::HeldByBackups)
+        )
+    );
+    assert_eq!(
+        attention("usb", ScheduledMaintenanceDto::Check),
+        read("usb", ScheduledMaintenanceDto::Check, None),
+        "no skips of that kind listed"
+    );
+    assert_eq!(
+        attention("disk", ScheduledMaintenanceDto::Prune),
+        read("disk", ScheduledMaintenanceDto::Prune, None),
+        "no skips of that repository listed"
+    );
+    let planless = judged(
+        machine("demo-laptop", AT),
+        Some(api::AttentionDto::Skipped {
+            repository: "nas".to_owned(),
+            kind: ScheduledMaintenanceDto::Prune,
+        }),
+    );
+    assert_eq!(
+        card_facts(&planless, AT_MS).attention,
+        read("nas", ScheduledMaintenanceDto::Prune, None),
+        "no plans reported, so no skips listed"
+    );
+}
+
+/// The runs skipped in a row read in their own sentence, naming the
+/// repository, the kind of run and why the last was skipped by their
+/// codes, which the catalog turns into words; the link names the machine
+/// too.
+#[test]
+fn runs_skipped_in_a_row_read_in_their_own_sentence_on_the_card_and_in_the_link() {
+    let shown = |raw: &str| format!("<{raw}>");
+    let text = |value: &str| MsgArg::Text(value.to_owned());
+    for (kind, kind_code) in [
+        (ScheduledMaintenanceDto::Check, "check"),
+        (ScheduledMaintenanceDto::Prune, "prune"),
+    ] {
+        for (reason, reason_code) in [
+            (Some(SkipReasonDto::HeldByBackups), "held-by-backups"),
+            (Some(SkipReasonDto::RunGoing), "run-going"),
+            (Some(SkipReasonDto::OnBattery), "on-battery"),
+            (Some(SkipReasonDto::Restart), "restart"),
+            (None, "unsaid"),
+        ] {
+            let attention = Attention::Skipped {
+                repository: "nas".to_owned(),
+                kind,
+                reason,
+            };
+            assert_eq!(
+                attention_words(&attention, shown),
+                Words {
+                    id: msg::UI_MACHINE_CARD_SKIPPED,
+                    args: vec![
+                        ("repository", text("nas")),
+                        ("kind", text(kind_code)),
+                        ("reason", text(reason_code)),
+                    ],
+                }
+            );
+            assert_eq!(
+                attention_link("demo-laptop", &attention, shown),
+                Words {
+                    id: msg::UI_DASHBOARD_ATTENTION_SKIPPED,
+                    args: vec![
+                        ("hostname", text("demo-laptop")),
+                        ("repository", text("nas")),
+                        ("kind", text(kind_code)),
+                        ("reason", text(reason_code)),
+                    ],
+                }
+            );
+        }
+    }
+}
