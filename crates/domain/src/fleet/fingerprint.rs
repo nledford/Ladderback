@@ -12,6 +12,19 @@ use super::keys::{KEY_BYTES, PublicKey, lower_hex};
 /// Crockford's base32 alphabet, upper case: no I, L, O or U.
 pub(super) const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
+/// The Crockford characters a person typed or pasted as `text`: hyphens
+/// and whitespace dropped, letters in upper case, and Crockford's aliases
+/// read as what they stand for (O for 0, I and L for 1).
+pub(super) fn typed_symbols(text: &str) -> impl Iterator<Item = char> + '_ {
+    text.chars()
+        .filter(|c| *c != '-' && !c.is_whitespace())
+        .map(|c| match c.to_ascii_uppercase() {
+            'O' => '0',
+            'I' | 'L' => '1',
+            c => c,
+        })
+}
+
 /// The SHA-256 of a key: of an Ed25519 key's 32 bytes, or of a TLS
 /// certificate's public-key encoding (SubjectPublicKeyInfo). It shows as its
 /// first 100 bits, 20 characters of Crockford base32 in five groups of four
@@ -51,14 +64,7 @@ impl Fingerprint {
     /// its 20 characters in any case, with or without hyphens and
     /// whitespace, with Crockford's aliases (O for 0, I and L for 1).
     pub fn is_typed_as(&self, text: &str) -> bool {
-        text.chars()
-            .filter(|c| *c != '-' && !c.is_whitespace())
-            .map(|c| match c.to_ascii_uppercase() {
-                'O' => '0',
-                'I' | 'L' => '1',
-                c => c,
-            })
-            .eq(self.symbols())
+        typed_symbols(text).eq(self.symbols())
     }
 
     /// The first 100 bits as 20 Crockford base32 characters.

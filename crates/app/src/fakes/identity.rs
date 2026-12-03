@@ -32,6 +32,8 @@ struct Kept {
     tls_key: Option<TlsKey>,
     pin: Option<HubPin>,
     counter: ConnectionCounter,
+    /// What deleting the recovery seed fails with, while it does.
+    forget_refused: Option<IdentityError>,
 }
 
 /// The counter's lock, let go when the attempt that holds it is dropped.
@@ -66,6 +68,12 @@ impl InMemoryIdentity {
         self.kept().now = Some(now);
     }
 
+    /// Deleting the recovery seed fails with `error` from now on, or,
+    /// with `None`, succeeds again.
+    pub fn refuse_forget(&self, error: Option<IdentityError>) {
+        self.kept().forget_refused = error;
+    }
+
     fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -94,6 +102,9 @@ impl Identity for InMemoryIdentity {
 
     async fn forget_recovery_seed(&self) -> Result<(), IdentityError> {
         let mut kept = self.kept();
+        if let Some(error) = &kept.forget_refused {
+            return Err(error.clone());
+        }
         kept.seeds.remove(&SeedFile::RecoverySeed);
         kept.recovery_made = None;
         Ok(())

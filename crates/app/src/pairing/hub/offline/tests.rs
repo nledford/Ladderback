@@ -93,6 +93,7 @@ fn unreadable() -> crate::ports::ConfigError {
 /// The view of the kit each watched hub had.
 fn page_view() -> domain::fleet::KitView {
     domain::fleet::KitView {
+        act: domain::fleet::KitAct::Viewed,
         way: domain::fleet::KitWay::Page,
         at: Timestamp::from_second(1_800_000_000).unwrap(),
         viewer: domain::fleet::KitViewer::Admin,

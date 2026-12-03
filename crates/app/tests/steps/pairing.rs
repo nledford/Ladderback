@@ -349,6 +349,11 @@ pub struct PairingWorld {
     /// What the hub answered the last Recovery Kit asked for on its page
     /// (`fleet/recovery_kit.feature`).
     kit: Option<Result<app::pairing::RecoveryKit, app::pairing::KitAskRefused>>,
+    /// The group of the seed the kit's confirmation asked for, by its
+    /// page or the command, or why it asked for none.
+    kit_group: Option<Result<domain::fleet::SeedGroup, app::pairing::KitAskRefused>>,
+    /// What the hub answered the last confirmation of the kit.
+    kit_confirmed: Option<Result<(), app::pairing::KitConfirmRefused>>,
     /// The machines the hub's browsers heard start waiting, by machine ID,
     /// each with the token ID it paired with, as the steps read them
     /// (`fleet/pairing_dialog.feature`).

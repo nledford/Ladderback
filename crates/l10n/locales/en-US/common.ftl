@@ -776,16 +776,31 @@ error-machine-commands-off = That { -machine } has turned off commands from the 
 # The Recovery Kit holds the hub's recovery seed, its root key. The web page
 # shows it only with sign-in on, over a connection that used the hybrid key
 # exchange, and for 7 days after the seed was made; otherwise only the
-# command, run on the hub's own machine, shows it.
-error-kit-command-only = This page can't show the Recovery Kit now. On the { -hub }'s own computer, run { "ladderback recovery-kit" } to show it.
+# command, run on the hub's own machine, shows it. The kit is confirmed on
+# the page under the same rules but the 7 days; otherwise only by the
+# command with `--confirm`.
+error-kit-command-only = This page can't show or confirm the Recovery Kit now. On the { -hub }'s own computer, run { "ladderback recovery-kit" } to show it, or { "ladderback recovery-kit --confirm" } to confirm it.
 
 # The person confirmed the Recovery Kit, so the hub deleted its copy of the
 # recovery seed.
 error-recovery-kit-confirmed = The Recovery Kit was confirmed, so this { -hub } no longer holds its recovery seed and can't show it.
 
-# The hub keeps a record of each view of the Recovery Kit in a file in its data folder, and shows the kit only once the view is recorded. That file holds something else, so the kit wasn't shown. A new file is started once it is moved.
+# The hub keeps a record of each view of the Recovery Kit, and of its confirmation, in a file in its data folder, and shows or confirms the kit only once that is recorded. That file holds something else, so the kit wasn't shown or confirmed. A new file is started once it is moved.
 # `hub-recovery-kit-views` is the file's name: keep it a string literal.
-error-recovery-kit-views-damaged = The Recovery Kit wasn't shown: the file { "hub-recovery-kit-views" } in the { -hub }'s data folder, where each view of the kit is recorded, can't be read. Move it aside, for instance by renaming it, and try again.
+error-recovery-kit-views-damaged = The Recovery Kit wasn't shown or confirmed: the file { "hub-recovery-kit-views" } in the { -hub }'s data folder, where each view of the kit is recorded, can't be read. Move it aside, for instance by renaming it, and try again.
+
+# The person typed one group of four characters from the Recovery Kit's
+# recovery seed to confirm they kept it, and it isn't the group the hub
+# asked for. Like a wrong password, it makes the next try wait a little.
+error-recovery-kit-group-wrong = That isn't the group the { -hub } asked for. Check it against your copy of the Recovery Kit and try again.
+
+# The hub asked the page for one group of the recovery seed some minutes
+# ago, or before it restarted, and no longer holds that ask. The page asks
+# for a new group.
+error-recovery-kit-group-lapsed = The { -hub } no longer waits for that group. Ask for a new one and type it from your copy of the Recovery Kit.
+
+# `ladderback recovery-kit` shows or confirms the hub's Recovery Kit, whose seed is the hub's root key, only for the operating-system user who owns the hub's data folder. Another user ran it, so it did nothing.
+error-recovery-kit-not-owner = The Recovery Kit wasn't shown or confirmed: only the user who owns the { -hub }'s data folder, the user the { -hub } runs as, may do that. Run the command as that user.
 
 # The machine didn't answer the hub's command in time, or its connection
 # ended first, so whether it acted isn't known.

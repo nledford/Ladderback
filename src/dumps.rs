@@ -138,7 +138,7 @@ mod tests {
                 lock.lock().unwrap();
                 // Held until the copy ends.
                 std::mem::forget(lock);
-                crate::hub::recovery_kit(Some(data.join("kit.txt")), false)
+                crate::hub::recovery_kit(Some(data.join("kit.txt")), false, false)
             },
         );
     }

@@ -24,6 +24,13 @@ impl RandomDraw {
     pub const fn new(value: u64) -> Self {
         Self(value)
     }
+
+    /// A number in `0..count`, as this draw's share of every `u64`: each
+    /// alike, to within one in 2^64 / `count`. `count` is at least 1.
+    pub(crate) fn below(self, count: u64) -> u64 {
+        let scaled = (u128::from(self.0) * u128::from(count)) >> 64;
+        u64::try_from(scaled).unwrap_or(0)
+    }
 }
 
 /// When a plan runs next, and what starts that run: its schedule, or a

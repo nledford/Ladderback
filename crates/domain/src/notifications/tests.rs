@@ -110,6 +110,7 @@ fn each_event_is_named_as_section_11_names_it_and_read_back_by_that_name() {
             "hub.unreachable",
             "hub.reachable",
             "hub.recovery_kit_viewed",
+            "hub.recovery_kit_confirmed",
         ]
     );
     for kind in EventKind::ALL {
@@ -1087,14 +1088,15 @@ fn a_template_of_another_event_names_no_machine() {
 
 #[test]
 fn a_view_of_the_recovery_kit_tells_how_who_and_from_where_and_nothing_else() {
-    use crate::fleet::{KitView, KitViewer, KitWay};
+    use crate::fleet::{KitAct, KitView, KitViewer, KitWay};
     let view = KitView {
+        act: KitAct::Viewed,
         way: KitWay::Download,
         at: at(),
         viewer: KitViewer::Admin,
         peer: Some("192.0.2.7".parse().unwrap()),
     };
-    let event = Event::kit_viewed(view.clone());
+    let event = Event::of_kit(view.clone());
     assert_eq!(
         event,
         Event {
@@ -1114,4 +1116,25 @@ fn a_view_of_the_recovery_kit_tells_how_who_and_from_where_and_nothing_else() {
         Ok(EventKind::HubRecoveryKitViewed)
     );
     assert_eq!(event.kind.ping(), Ping::Fail);
+}
+
+#[test]
+fn a_confirmation_of_the_recovery_kit_is_its_own_event_and_pings_success() {
+    use crate::fleet::{KitAct, KitView, KitViewer, KitWay, OsUserName};
+    let view = KitView {
+        act: KitAct::Confirmed,
+        way: KitWay::Command,
+        at: at(),
+        viewer: KitViewer::OsUser(OsUserName::parse("nick").unwrap()),
+        peer: None,
+    };
+    let event = Event::of_kit(view.clone());
+    assert_eq!(event.kind, EventKind::HubRecoveryKitConfirmed);
+    assert_eq!(event.kit_view, Some(view));
+    assert_eq!(event.at, at());
+    assert_eq!(
+        EventKind::parse("hub.recovery_kit_confirmed"),
+        Ok(EventKind::HubRecoveryKitConfirmed)
+    );
+    assert_eq!(event.kind.ping(), Ping::Success);
 }

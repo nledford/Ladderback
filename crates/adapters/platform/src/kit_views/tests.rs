@@ -2,6 +2,7 @@ use super::*;
 
 fn view(way: KitWay) -> KitView {
     KitView {
+        act: KitAct::Viewed,
         way,
         at: Timestamp::from_second(1_800_000_000).unwrap(),
         viewer: KitViewer::OsUser(OsUserName::parse("admin").unwrap()),
@@ -41,6 +42,7 @@ async fn a_file_that_holds_no_views_is_damaged_and_left_as_it_is() {
     let path = data.path().join(VIEWS_FILE);
     for text in [
         "untold page 2027-01-15T08:00:00Z - admin extra\n",
+        "untold page 2027-01-15T08:00:00Z - admin confirmed again\n",
         "seen page 2027-01-15T08:00:00Z - admin\n",
         "untold page yesterday - admin\n",
         "untold page 2027-01-15T08:00:00Z 300.1.1.1 admin\n",
@@ -67,6 +69,7 @@ async fn the_file_holds_one_line_per_view_and_is_its_owners_alone() {
     let views = FileKitViews::in_data_dir(data.path());
     views
         .record(KitView {
+            act: KitAct::Viewed,
             way: KitWay::Page,
             at: Timestamp::from_second(1_800_000_000).unwrap(),
             viewer: KitViewer::Admin,
@@ -92,4 +95,32 @@ async fn the_file_holds_one_line_per_view_and_is_its_owners_alone() {
             assert_eq!(mode, 0o600, "{}", path.display());
         }
     }
+}
+
+/// A confirmation is a line of its own that ends in `confirmed`, read back
+/// as one, and the view before it stays the last once it is told.
+#[tokio::test]
+async fn a_confirmation_is_a_line_that_ends_in_confirmed() {
+    let data = tempfile::tempdir().unwrap();
+    let views = FileKitViews::in_data_dir(data.path());
+    let confirmed = KitView {
+        act: KitAct::Confirmed,
+        ..view(KitWay::Command)
+    };
+    views.record(view(KitWay::Page)).await.unwrap();
+    views.record(confirmed.clone()).await.unwrap();
+    views.told(&[view(KitWay::Page)]).await.unwrap();
+    let path = data.path().join(VIEWS_FILE);
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "told page 2027-01-15T08:00:00Z 2001:db8::7 user:admin\n\
+         untold command 2027-01-15T08:00:00Z 2001:db8::7 user:admin confirmed\n"
+    );
+    assert_eq!(views.untold().await, Ok(vec![confirmed.clone()]));
+    views.told(&[confirmed]).await.unwrap();
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "told page 2027-01-15T08:00:00Z 2001:db8::7 user:admin\n"
+    );
+    assert_eq!(views.last().await, Ok(Some(view(KitWay::Page))));
 }

@@ -572,6 +572,46 @@ impl std::fmt::Debug for OpenRecoveryKitDto {
     }
 }
 
+/// Where the Recovery Kit's confirmation asks which group of the seed to
+/// type back: `POST` with no body, answered with a [`KitGroupDto`], or
+/// refused `403` with `kit-command-only` or `410` with
+/// `recovery-kit-confirmed` (§16, decision 120, "The recovery key"). Each
+/// ask picks a new group at random, which the hub keeps for the session
+/// for 10 minutes.
+pub const HUB_RECOVERY_KIT_GROUP_PATH: &str = "/api/v1/hub/recovery-kit/group";
+
+/// The group of the seed the confirmation asks for, by its number alone,
+/// from 1 to `groups`: never any of the seed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct KitGroupDto {
+    pub group: u8,
+    pub groups: u8,
+}
+
+/// Where the Recovery Kit is confirmed: `POST` with a
+/// [`ConfirmRecoveryKitDto`], answered `204 No Content` once the hub has
+/// deleted its copy of the seed, or refused `403` with `kit-command-only`,
+/// `step-up-failed` or `recovery-kit-group-wrong`, `409` with
+/// `recovery-kit-group-lapsed`, or `410` with `recovery-kit-confirmed`.
+pub const HUB_RECOVERY_KIT_CONFIRMATION_PATH: &str = "/api/v1/hub/recovery-kit/confirmation";
+
+/// The Recovery Kit's confirmation: the admin password, entered again, and
+/// the group the hub asked for, as typed. Its `Debug` hides both (I4).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct ConfirmRecoveryKitDto {
+    pub confirmation: String,
+    pub group: String,
+}
+
+impl std::fmt::Debug for ConfirmRecoveryKitDto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConfirmRecoveryKitDto")
+            .finish_non_exhaustive()
+    }
+}
+
 /// The Recovery Kit: the recovery seed in its 13 groups of four, the
 /// recovery key's and the hub key's fingerprints, when the seed was made
 /// (RFC 3339) and the number of the recovery that made it. Its `Debug`

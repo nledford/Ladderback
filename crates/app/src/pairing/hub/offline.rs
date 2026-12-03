@@ -5,8 +5,8 @@
 //! monotonic clock, with `machine.offline`, and of each that came back
 //! after such an alert, with `machine.online`. It tells each view of the
 //! Recovery Kit recorded since, by the page or by `ladderback
-//! recovery-kit`, with `hub.recovery_kit_viewed` (decision 120, "The
-//! recovery key").
+//! recovery-kit`, with `hub.recovery_kit_viewed`, and its confirmation with
+//! `hub.recovery_kit_confirmed` (decision 120, "The recovery key").
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -102,7 +102,7 @@ impl WatchMachines {
             .collect();
         let mut reports = Vec::new();
         if !due.is_empty() {
-            let events: Vec<Event> = due.iter().cloned().map(Event::kit_viewed).collect();
+            let events: Vec<Event> = due.iter().cloned().map(Event::of_kit).collect();
             let (_, told) = self.notify.tell_machines(&events).await;
             let unread = told
                 .iter()

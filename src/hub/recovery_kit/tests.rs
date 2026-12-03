@@ -99,3 +99,26 @@ fn each_refusal_says_why_by_its_own_message() {
         "{text}"
     );
 }
+
+/// A wrong group, and a kit confirmed already or on a damaged views file,
+/// each say why the confirmation was refused; what only the system's words
+/// say is told as a failed command.
+#[test]
+fn each_refused_confirmation_says_why_by_its_own_message() {
+    let said = |refusal: KitConfirmRefused| confirm_refusal_said(&refusal).map(|(id, _)| id);
+    assert_eq!(
+        said(KitConfirmRefused::WrongGroup),
+        Some(msg::ERROR_RECOVERY_KIT_GROUP_WRONG)
+    );
+    assert_eq!(
+        said(KitConfirmRefused::Kit(KitAskRefused::NoSeed)),
+        Some(msg::ERROR_RECOVERY_KIT_CONFIRMED)
+    );
+    assert_eq!(
+        said(KitConfirmRefused::Kit(KitAskRefused::Asked(
+            TokenAskRefused::Hub(HubPairingError::KitViews(KitViewsError::Damaged))
+        ))),
+        Some(msg::ERROR_RECOVERY_KIT_VIEWS_DAMAGED)
+    );
+    assert_eq!(said(KitConfirmRefused::NotAsked), None);
+}

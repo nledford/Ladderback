@@ -229,6 +229,14 @@ pub enum RestoreFailed {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StepUpConfirmed;
 
+/// A step-up whose password was right, and what came with it: right too,
+/// or wrong, which counted as a failed sign-in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answered {
+    Right(StepUpConfirmed),
+    Wrong,
+}
+
 /// Why a password entered as the admin password was refused, however it was
 /// asked for: at a sign-in, a step-up (§10.4) or a change of password.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -480,6 +488,27 @@ impl Access {
         self.check(client, attempt).await?;
         self.lock().waits.succeeded(client);
         Ok(StepUpConfirmed)
+    }
+
+    /// Checks `attempt` as [`Self::step_up`] does, for an action that also
+    /// asks for something only the person should have, which was
+    /// `answer_right` or not. Only both right confirm it and start the
+    /// address's waits over; a wrong answer with the right password counts
+    /// as a failed sign-in, as a wrong password does (§16, decision 120,
+    /// "The recovery key": the Recovery Kit's confirmation).
+    pub async fn step_up_answered(
+        &self,
+        address: IpAddr,
+        attempt: &Password,
+        answer_right: bool,
+    ) -> Result<Answered, PasswordRefused> {
+        let client = Client::of(address);
+        self.check(client, attempt).await?;
+        if !answer_right {
+            return Ok(Answered::Wrong);
+        }
+        self.lock().waits.succeeded(client);
+        Ok(Answered::Right(StepUpConfirmed))
     }
 
     /// The session of `token`, if it is live, used once more by asking,

@@ -24,7 +24,7 @@ pub use template::{MAX_TEMPLATE_BYTES, Template};
 
 use crate::execution::owed::FailureReport;
 use crate::execution::{OperationKind, OperationStatus, Target, WarningKind};
-use crate::fleet::{Hostname, KitView};
+use crate::fleet::{Hostname, KitAct, KitView};
 use crate::planning::{InvalidValue, ValueKind, Violation, is_relative_program};
 use crate::secrets::SecretRef;
 use crate::{OperationId, PlanId, RepositoryAlias};
@@ -79,6 +79,10 @@ pub enum EventKind {
     /// `ladderback recovery-kit` (decision 120, "The recovery key"). Told
     /// once per view, never with the seed.
     HubRecoveryKitViewed,
+    /// The hub's Recovery Kit was confirmed, on its page or by `ladderback
+    /// recovery-kit --confirm`, and the hub deleted its copy of the seed
+    /// (decision 120, "The recovery key"). Told once, never with the seed.
+    HubRecoveryKitConfirmed,
 }
 
 /// How an operation ended, as far as a notification tells it.
@@ -100,7 +104,7 @@ pub enum Ping {
 
 impl EventKind {
     /// Every event, in the order rules list them.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::BackupStarted,
         Self::BackupSucceeded,
         Self::BackupWarning,
@@ -117,6 +121,7 @@ impl EventKind {
         Self::HubUnreachable,
         Self::HubReachable,
         Self::HubRecoveryKitViewed,
+        Self::HubRecoveryKitConfirmed,
     ];
 
     /// The event's name, as a rule, a template and a webhook's body say it:
@@ -139,6 +144,7 @@ impl EventKind {
             Self::HubUnreachable => "hub.unreachable",
             Self::HubReachable => "hub.reachable",
             Self::HubRecoveryKitViewed => "hub.recovery_kit_viewed",
+            Self::HubRecoveryKitConfirmed => "hub.recovery_kit_confirmed",
         }
     }
 
@@ -157,7 +163,8 @@ impl EventKind {
             Self::BackupSucceeded
             | Self::BackupWarning
             | Self::MachineOnline
-            | Self::HubReachable => Ping::Success,
+            | Self::HubReachable
+            | Self::HubRecoveryKitConfirmed => Ping::Success,
             Self::BackupMissed
             | Self::BackupFailed
             | Self::BackupRetrying
@@ -222,7 +229,7 @@ pub struct Event {
     /// The machine, by its hostname on the hub, of a machine's event.
     pub machine: Option<Hostname>,
     /// The view of the hub's Recovery Kit a `hub.recovery_kit_viewed`
-    /// tells of.
+    /// tells of, or the confirmation a `hub.recovery_kit_confirmed` does.
     pub kit_view: Option<KitView>,
 }
 
@@ -372,11 +379,14 @@ impl Event {
         Self::of_machine(EventKind::HubReachable, machine, at)
     }
 
-    /// The event of `view` of the hub's Recovery Kit, at the time of the
-    /// view.
-    pub fn kit_viewed(view: KitView) -> Self {
+    /// The event of `view` of the hub's Recovery Kit, or of its
+    /// confirmation, at the time it was made.
+    pub fn of_kit(view: KitView) -> Self {
         Self {
-            kind: EventKind::HubRecoveryKitViewed,
+            kind: match view.act {
+                KitAct::Viewed => EventKind::HubRecoveryKitViewed,
+                KitAct::Confirmed => EventKind::HubRecoveryKitConfirmed,
+            },
             operation: None,
             plan: None,
             repository: None,

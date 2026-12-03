@@ -409,7 +409,7 @@ fn default_message(localizer: &Localizer, event: &Event) -> String {
                 ("at", instant(event)),
             ],
         ),
-        EventKind::HubRecoveryKitViewed => {
+        EventKind::HubRecoveryKitViewed | EventKind::HubRecoveryKitConfirmed => {
             let view = event.kit_view.as_ref();
             let way = view.map_or("command", |view| view.way.name());
             let user = view.map_or_else(String::new, |view| view.viewer.name().to_owned());
@@ -417,7 +417,11 @@ fn default_message(localizer: &Localizer, event: &Event) -> String {
                 .and_then(|view| view.peer)
                 .map_or_else(|| "none".to_owned(), |peer| peer.to_string());
             (
-                msg::NOTIFY_HUB_RECOVERY_KIT_VIEWED,
+                if event.kind == EventKind::HubRecoveryKitConfirmed {
+                    msg::NOTIFY_HUB_RECOVERY_KIT_CONFIRMED
+                } else {
+                    msg::NOTIFY_HUB_RECOVERY_KIT_VIEWED
+                },
                 vec![
                     ("way", MsgArg::Text(way.to_owned())),
                     ("user", MsgArg::Text(user)),
@@ -451,6 +455,7 @@ fn title(localizer: &Localizer, kind: EventKind) -> String {
         EventKind::HubUnreachable => msg::NOTIFY_TITLE_HUB_UNREACHABLE,
         EventKind::HubReachable => msg::NOTIFY_TITLE_HUB_REACHABLE,
         EventKind::HubRecoveryKitViewed => msg::NOTIFY_TITLE_HUB_RECOVERY_KIT_VIEWED,
+        EventKind::HubRecoveryKitConfirmed => msg::NOTIFY_TITLE_HUB_RECOVERY_KIT_CONFIRMED,
     };
     localizer.message(id, &[]).text().to_owned()
 }
