@@ -37,7 +37,7 @@ When only plans with a schedule count, a plan without one never makes the machin
 
 ## Online and offline
 
-A running machine holds one connection to its hub and sends something on it at least every 30 seconds. The hub closes a connection that sent nothing for 90 seconds, so a machine that sleeps, shuts down or loses the network shows when it last connected within 90 seconds. After the hub restarts, each machine shows when it last connected until it connects again.
+A machine stays connected to the hub the whole time Ladderback runs on it, which is how its card can say **Online now**, or else when it last connected. It holds one connection to its hub and sends something on it at least every 30 seconds. The hub closes a connection that sent nothing for 90 seconds, so a machine that sleeps, shuts down or loses the network shows when it last connected within 90 seconds. After the hub restarts, each machine shows when it last connected until it connects again.
 
 A machine whose scheduler stops, so it would start no backup, lets go of its connection once its scheduler hasn't run for 5 and a half minutes, and shows offline, so the hub's `machine.offline` alert covers it too. It connects again as soon as its scheduler runs again. A machine that has just started connects once its scheduler has run, which can take minutes when it starts with backups left from before or waits for its keyring.
 
