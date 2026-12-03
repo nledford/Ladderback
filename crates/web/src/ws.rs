@@ -121,6 +121,7 @@ struct Session {
 
 thread_local! {
     static SESSION: RefCell<Session> = RefCell::new(Session::default());
+    static ARTIFACT: RefCell<Option<ArtifactWatch>> = const { RefCell::new(None) };
 }
 
 /// The page's clock, in milliseconds since the epoch. It is the wall clock,
@@ -150,15 +151,46 @@ pub(crate) fn watch_session(
     });
 }
 
-/// The daemon told the page what it runs and the update it found, as it
-/// does once the page may see the pages: the header shows them. An answer
-/// that doesn't tell them leaves what the page last heard.
+/// The daemon's build and release information remains the footer's source.
 fn told(told: Option<Told>) {
     if let Some(told) = told
         && let Some(shown) = SESSION.with_borrow(|session| session.told)
     {
         shown.try_set(Some(told));
     }
+}
+
+struct ArtifactWatch {
+    original: Option<String>,
+    notice: RwSignal<bool>,
+    message: String,
+}
+
+/// Read the marker from the document's head, rejecting ambiguous documents.
+fn document_artifact(document: &web_sys::Document) -> Option<String> {
+    let selector = "head meta[name=\"ladderback-ui-artifact\"]";
+    if document.query_selector_all(selector).ok()?.length() != 1 {
+        return None;
+    }
+    let value = document
+        .query_selector(selector)
+        .ok()??
+        .get_attribute("content")?;
+    crate::session::artifact_id(&value).map(str::to_owned)
+}
+
+/// Capture the original document's identity once, before any later checks.
+pub(crate) fn watch_artifact(notice: RwSignal<bool>, message: String) {
+    let original = web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document_artifact(&document));
+    ARTIFACT.with_borrow_mut(|watch| {
+        *watch = Some(ArtifactWatch {
+            original,
+            notice,
+            message,
+        });
+    });
 }
 
 /// The daemon said where the page stands: a signed-out answer says whether
@@ -571,6 +603,61 @@ async fn session_within(signal: Option<&web_sys::AbortSignal>) -> Option<Session
     }
     Some(read)
 }
+/// Refresh the footer's daemon and update information as background traffic.
+pub(crate) async fn refresh_told() {
+    let url = format!("{}{SESSION_PATH}", origin());
+    if let Some(read) = poll(&url, Duration::from_secs(10)).await {
+        told(Told::of(&read));
+    }
+}
+
+/// Read the shipped entry page without credentials or a cached response.
+pub(crate) async fn check_artifact() {
+    let needed = ARTIFACT.with_borrow(|watch| {
+        watch
+            .as_ref()
+            .is_some_and(|watch| watch.original.is_some() && !watch.notice.get_untracked())
+    });
+    if !needed {
+        return;
+    }
+    let Some(deadline) = Deadline::new(Some(Duration::from_secs(10))) else {
+        return;
+    };
+    let response = Request::get("/index.html")
+        .credentials(web_sys::RequestCredentials::Omit)
+        .header("Cache-Control", "no-cache")
+        .abort_signal(deadline.signal().as_ref())
+        .send()
+        .await;
+    let Ok(response) = response else { return };
+    if response.status() != 200 {
+        return;
+    }
+    let Ok(html) = response.text().await else {
+        return;
+    };
+    if deadline.passed() {
+        return;
+    }
+    let current = web_sys::DomParser::new()
+        .ok()
+        .and_then(|parser| {
+            parser
+                .parse_from_string(&html, web_sys::SupportedType::TextHtml)
+                .ok()
+        })
+        .and_then(|document| document_artifact(&document));
+    ARTIFACT.with_borrow(|watch| {
+        if let Some(watch) = watch
+            && !watch.notice.get_untracked()
+            && crate::session::artifact_changed(watch.original.as_deref(), current.as_deref())
+        {
+            watch.notice.try_set(true);
+            crate::live::say(crate::announcer::Politeness::Polite, &watch.message);
+        }
+    });
+}
 
 /// Whether the sign-in form offers Keep me signed in, as a page with no
 /// session hears it: `GET /api/v1/session` without the session's cookie.
@@ -842,7 +929,13 @@ async fn opened_stream(url: &str) -> Option<WebSocket> {
     let mut socket = WebSocket::open(url).ok()?;
     // Ready once the socket has opened or failed: gloo wakes it on either.
     let _ = poll_fn(|cx| Pin::new(&mut socket).poll_ready(cx)).await;
-    matches!(socket.state(), State::Open).then_some(socket)
+    if matches!(socket.state(), State::Open) {
+        spawn_local(check_artifact());
+        spawn_local(refresh_told());
+        Some(socket)
+    } else {
+        None
+    }
 }
 
 /// Reads `url` into a hub page through `land` (#569), as `backend::Rereads`

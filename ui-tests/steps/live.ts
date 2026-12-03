@@ -341,6 +341,94 @@ function scripted(world: BrowserWorld): ScriptedDaemon {
   assert.ok(world.scriptedDaemon, "this scenario's daemon is not scripted: a Given must say so");
   return world.scriptedDaemon;
 }
+const pageLoads = new WeakMap<BrowserWorld, () => number>();
+
+Given("the daemon can report an updated build", function (this: BrowserWorld) {
+  this.scriptedDaemon = new ScriptedDaemon();
+});
+Then("the page does not yet offer an update reload", async function (this: BrowserWorld) {
+  await expect(this.page.getByRole("button", { name: "Reload to use the new version" })).toHaveCount(0);
+});
+
+When("the daemon restarts with the same UI", async function (this: BrowserWorld) {
+  const response = this.page.waitForResponse((answer) => answer.url().endsWith("/index.html") && answer.request().method() === "GET", {
+    timeout: patienceMs(),
+  });
+  scripted(this).restarts();
+  await scripted(this).dropTheStream();
+  await response;
+});
+
+Then("the page does not offer an update reload after the check", async function (this: BrowserWorld) {
+  await sleep(STILL_MS);
+  await expect(this.page.getByRole("button", { name: "Reload to use the new version" })).toHaveCount(0);
+});
+
+When("the daemon is updated while the page stays open", async function (this: BrowserWorld) {
+  let loads = 0;
+  this.page.on("load", () => {
+    loads += 1;
+  });
+  pageLoads.set(this, () => loads);
+  const daemon = scripted(this);
+  daemon.updateBuild();
+  await daemon.dropTheStream();
+});
+
+Then("the page says Ladderback was updated and offers to reload", async function (this: BrowserWorld) {
+  const status = this.page.getByRole("status").filter({ hasText: "Ladderback was updated. Reload the page to use the new version." });
+  await expect(status).toContainText("Ladderback was updated. Reload the page to use the new version.");
+  const reload = this.page.getByRole("button", { name: "Reload to use the new version" });
+  await expect(reload).toHaveCount(1);
+  await expect(reload).toBeVisible();
+  const loads = pageLoads.get(this);
+  assert.ok(loads, "this scenario didn't start watching page loads");
+  assert.equal(loads(), 0, "the page reloaded without the reader choosing to");
+});
+
+Then("the update notice is a status message", async function (this: BrowserWorld) {
+  const status = this.page.getByRole("status").filter({ hasText: "Ladderback was updated. Reload the page to use the new version." });
+  await expect(status).toHaveAttribute("aria-live", "polite");
+});
+When("I view the update notice on a narrow screen", async function (this: BrowserWorld) {
+  await this.page.setViewportSize({ width: 390, height: 844 });
+});
+
+Then("the reload action moves below the update message", async function (this: BrowserWorld) {
+  const reload = this.page.getByRole("button", { name: "Reload to use the new version" });
+  await expect(reload).toBeVisible();
+  const bounds = await reload.boundingBox();
+  const message = await this.page
+    .getByRole("main")
+    .getByText("Ladderback was updated. Reload the page to use the new version.", { exact: true })
+    .boundingBox();
+  assert.ok(bounds && message, "the update message or reload button has no visible bounds");
+  assert.ok(bounds.y >= message.y + message.height, "the reload button does not stand below the update message");
+});
+When("the daemon reports the page build again", async function (this: BrowserWorld) {
+  const daemon = scripted(this);
+  daemon.restoreBuild();
+  await daemon.dropTheStream();
+  await daemon.untilReadSinceTheOpening();
+});
+
+Then("the update notice remains until reload", async function (this: BrowserWorld) {
+  const reload = this.page.getByRole("button", { name: "Reload to use the new version" });
+  await expect(reload).toBeVisible();
+  const loads = pageLoads.get(this);
+  assert.ok(loads, "this scenario didn't start watching page loads");
+  assert.equal(loads(), 0, "the page reloaded without the reader choosing to");
+});
+
+When("I activate the update reload button and wait for the page to reload", async function (this: BrowserWorld) {
+  const loads = pageLoads.get(this);
+  assert.ok(loads, "this scenario didn't start watching page loads");
+  const previous = loads();
+  const loaded = this.page.waitForEvent("load", { timeout: patienceMs() });
+  await this.page.getByRole("button", { name: "Reload to use the new version" }).press("Enter", { timeout: patienceMs() });
+  await loaded;
+  assert.equal(loads(), previous + 1);
+});
 
 Given("the daemon reports a queued backup of {string}", function (this: BrowserWorld, plan: string) {
   const daemon = new ScriptedDaemon();

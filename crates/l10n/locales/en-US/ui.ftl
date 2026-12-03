@@ -17,6 +17,14 @@ ui-version = Version { $version }
 # is the release's number, such as 0.4.0.
 ui-update-available = Version { $version } is available
 
+# The page's status notice when the daemon now serves a different build than
+# the one embedded in this page. It stays visible until the reader chooses to
+# reload, which may discard what they are typing.
+ui-updated-notice = { -brand-name } was updated. Reload the page to use the new version.
+
+# The button in the update notice, which deliberately reloads the page.
+ui-updated-reload = Reload to use the new version
+
 # The start page's title, as the browser's tab and history show it.
 ui-start-title = { -brand-name }
 

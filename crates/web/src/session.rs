@@ -322,6 +322,26 @@ impl Signed {
     }
 }
 
+/// A UI artifact identity is a SHA-256 digest in lowercase hexadecimal.
+pub(crate) fn artifact_id(value: &str) -> Option<&str> {
+    (value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
+    .then_some(value)
+}
+
+/// Missing or malformed identities cannot establish a change.
+pub(crate) fn artifact_changed(original: Option<&str>, current: Option<&str>) -> bool {
+    match (
+        original.and_then(artifact_id),
+        current.and_then(artifact_id),
+    ) {
+        (Some(original), Some(current)) => original != current,
+        _ => false,
+    }
+}
+
 /// What the daemon tells a page that may see the pages of itself, which the
 /// header shows: the build it runs (decision 90) and the update its release
 /// check found, when there is one (decision 107).
@@ -497,6 +517,33 @@ pub(crate) fn signed_out_all_the_same(code: ErrorCode) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn artifact_identity_requires_exactly_lowercase_sha256_hex() {
+        let valid = "0123456789abcdef".repeat(4);
+        assert_eq!(artifact_id(&valid), Some(valid.as_str()));
+        for invalid in [
+            String::new(),
+            "a".repeat(63),
+            "a".repeat(65),
+            "A".repeat(64),
+            "g".repeat(64),
+            "é".repeat(32),
+        ] {
+            assert_eq!(artifact_id(&invalid), None);
+        }
+    }
+
+    #[test]
+    fn a_page_detects_every_part_of_a_different_build_identity() {
+        let original = "a".repeat(64);
+        let changed = "b".repeat(64);
+        assert!(!artifact_changed(Some(&original), Some(&original)));
+        assert!(artifact_changed(Some(&original), Some(&changed)));
+        assert!(!artifact_changed(None, Some(&changed)));
+        assert!(!artifact_changed(Some(&original), None));
+        assert!(!artifact_changed(Some("old"), Some(&changed)));
+        assert!(!artifact_changed(Some(&original), Some("invalid")));
+    }
 
     fn session(sign_in: SignInStateDto, csrf: Option<&str>) -> SessionDto {
         SessionDto {
