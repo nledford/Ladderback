@@ -101,7 +101,7 @@ runs:
     - id: mbx
       if: steps.keys.outcome == 'success'
       continue-on-error: true
-      uses: jdx/mr-boxington-action@88acf2bb50552c7c508cbac13e5f8c576b95b1de # v1.7.3
+      uses: jdx/mr-boxington-action@b3ef673bd77c5426927fe8836c6185cdae04c2dd # v1.7.4
       with:
         github-cache-mode: target
         cache-generation: ${{ steps.keys.outputs.generation }}
@@ -118,6 +118,6 @@ runs:
           *) echo "::warning title=Rust build cache::mbx's cache key '$PRIMARY' doesn't start with '$OWN', so mbx's key layout has changed: the restore keys in .github/actions/setup-rust/action.yml and ci.yml's cache-prune families no longer match it." ;;
         esac
     - if: inputs.tools != ''
-      uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
+      uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
       with:
         tool: ${{ inputs.tools }}
