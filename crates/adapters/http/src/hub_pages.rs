@@ -17,7 +17,8 @@
 //!
 //! The Recovery Kit and its confirmation are a session's only too, under
 //! the kit's rules: sign-in on, and a connection that may carry the seed.
-//! Opening the kit and confirming it each take a step-up of their own.
+//! Opening the kit and confirming it each take a step-up of their own; the
+//! kit's Download is covered by the step-up that opened it, for a while.
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -26,8 +27,8 @@ use api::ErrorCode;
 use app::hub_commands::CommandAnswer;
 use app::pairing::{
     ApprovalAsk, CommandAsk, CommandAskRefused, HubPairing, HubPairingError, KitAsk, KitAskRefused,
-    KitConfirmRefused, KitConfirmation, KitGroupAsk, KitShown, Machine, MadeToken, RecoveryAsk,
-    RemovalAsk, TokenAsk, TokenAskRefused, progress_dto, time_of,
+    KitConfirmRefused, KitConfirmation, KitDownload, KitGroupAsk, KitShown, Machine, MadeToken,
+    RecoveryAsk, RemovalAsk, TokenAsk, TokenAskRefused, progress_dto, time_of,
 };
 use app::ports::KitViewsError;
 use axum::Router;
@@ -94,6 +95,10 @@ pub(crate) fn routes(routes: Router<AppState>) -> Router<AppState> {
         .route(
             api::HUB_RECOVERY_KIT_PATH,
             axum::routing::get(kit_state).post(recovery_kit),
+        )
+        .route(
+            api::HUB_RECOVERY_KIT_DOWNLOAD_PATH,
+            axum::routing::post(kit_download),
         )
         .route(
             api::HUB_RECOVERY_KIT_GROUP_PATH,
@@ -522,6 +527,7 @@ async fn recovery_kit(State(state): State<AppState>, request: Request) -> Respon
     };
     let beyond = beyond_loopback(request.headers(), peer);
     let protected = kit_protected(&request, beyond);
+    let session = session_of(&request);
     // Bounded by the API's body limit, as a token's ask is.
     let Ok(body) = axum::body::to_bytes(request.into_body(), usize::MAX).await else {
         return crate::refused(StatusCode::BAD_REQUEST, ErrorCode::InvalidBody);
@@ -534,7 +540,7 @@ async fn recovery_kit(State(state): State<AppState>, request: Request) -> Respon
         beyond_loopback: beyond,
         hybrid: protected,
         confirmation: StepUpConfirmation::parse(confirmation).ok(),
-        download: false,
+        session,
     };
     match pairing.recovery_kit_asked(ask).await {
         // These copies of the seed, and the body serde writes, aren't wiped
@@ -614,6 +620,34 @@ fn kit_ask_refusal(refused: KitAskRefused) -> Response {
         KitAskRefused::NoSeed => crate::refused(StatusCode::GONE, ErrorCode::RecoveryKitConfirmed),
         KitAskRefused::Asked(TokenAskRefused::Hub(error)) => kit_refusal(&error),
         KitAskRefused::Asked(refused) => ask_refusal(refused),
+        KitAskRefused::NotOpened => {
+            crate::refused(StatusCode::FORBIDDEN, ErrorCode::RecoveryKitNotOpen)
+        }
+    }
+}
+
+/// The kit's Download, recorded as a view of the kit and answered `204 No
+/// Content`, with none of the seed: the page then makes the file from the
+/// kit it shows (decision 121, "The Recovery Kit"). No file is sent, so
+/// the answer has no `Content-Disposition`. It asks for no password: the
+/// step-up that opened the kit covers it in that session, for a while.
+async fn kit_download(State(state): State<AppState>, request: Request) -> Response {
+    let Some(pairing) = pairing_of(&state) else {
+        return not_a_hub();
+    };
+    let peer = match peer_of(&request) {
+        Ok(peer) => peer,
+        Err(refused) => return *refused,
+    };
+    let beyond = beyond_loopback(request.headers(), peer);
+    let ask = KitDownload {
+        peer,
+        hybrid: kit_protected(&request, beyond),
+        session: session_of(&request),
+    };
+    match pairing.recovery_kit_downloaded(ask).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(refused) => kit_ask_refusal(refused),
     }
 }
 

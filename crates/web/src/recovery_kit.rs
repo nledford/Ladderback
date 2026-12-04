@@ -83,6 +83,9 @@ pub(crate) enum KitRefusal {
     Reread,
     /// The kit was confirmed meanwhile.
     Confirmed,
+    /// The kit's Download came past the 10 minutes its password covers:
+    /// the kit goes, the password is asked for again and the refusal said.
+    Reopen,
     /// Any other refusal, said on the page.
     Said,
 }
@@ -110,6 +113,30 @@ pub(crate) fn confirm_refusal(code: ErrorCode) -> KitRefusal {
         ErrorCode::RecoveryKitConfirmed => KitRefusal::Confirmed,
         _ => KitRefusal::Said,
     }
+}
+
+/// What the kit's page does with its Download refused with `code`: past
+/// the 10 minutes its password covers, the kit goes and the password is
+/// asked for again, with the refusal said.
+pub(crate) fn download_refusal(code: ErrorCode) -> KitRefusal {
+    todo!("{code:?}")
+}
+
+/// What the kit's page does once the hub recorded its Download.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DownloadRecorded {
+    /// The page still holds the kit: it saves the file.
+    Save,
+    /// The kit went while the hub recorded the Download, as the session
+    /// ended or the kit was dropped: there is no sheet left to save from
+    /// or to say anything under.
+    Gone,
+}
+
+/// What the kit's page does once the hub recorded its Download, as it
+/// `holds_kit` and its session `ended` or not.
+pub(crate) fn download_recorded(holds_kit: bool, ended: bool) -> DownloadRecorded {
+    todo!("{holds_kit} {ended}")
 }
 
 /// How the kit stands as the page knows it: not read yet, or on a daemon

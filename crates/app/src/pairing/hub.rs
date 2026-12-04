@@ -47,8 +47,8 @@ pub use dialog::{
 };
 pub use fleet::Machine;
 pub use kit::{
-    KitAsk, KitAskRefused, KitConfirmRefused, KitConfirmation, KitGroupAsk, KitShown, KitState,
-    RecoveryKit, RecoveryKitCommand,
+    KitAsk, KitAskRefused, KitConfirmRefused, KitConfirmation, KitDownload, KitGroupAsk, KitShown,
+    KitState, RecoveryKit, RecoveryKitCommand,
 };
 pub use lease_proof::{proven_floors, signed_grants};
 pub use live::{progress_dto, time_of};

@@ -265,6 +265,42 @@ fn at_most_16_asks_are_kept_the_oldest_going_first() {
     }
 }
 
+/// The step-up that opened the kit covers its session's Download for 10
+/// minutes, to the second, and that session's alone; opening it again
+/// starts the 10 minutes over.
+#[test]
+fn an_opening_covers_its_sessions_download_for_ten_minutes() {
+    let mut openings = KitOpenings::default();
+    let lasts = KIT_OPENED_FOR.as_secs();
+    assert_eq!(lasts, 10 * 60);
+    assert!(!openings.covers(&session(1), at(0)), "never opened");
+    openings.opened(session(1), at(0));
+    openings.opened(session(2), at(60));
+    assert!(openings.covers(&session(1), at(0)));
+    assert!(openings.covers(&session(1), at(lasts - 1)), "just inside");
+    assert!(!openings.covers(&session(3), at(1)), "another session");
+    assert!(!openings.covers(&session(1), at(lasts)), "just past");
+    assert!(openings.covers(&session(2), at(lasts)));
+    openings.opened(session(2), at(lasts));
+    assert!(openings.covers(&session(2), at(2 * lasts - 1)));
+    assert!(!openings.covers(&session(2), at(2 * lasts)));
+}
+
+/// No more than 16 sessions' openings are kept: the oldest goes first, and
+/// a session that opened the kit again counts once.
+#[test]
+fn at_most_16_openings_are_kept_the_oldest_going_first() {
+    let mut openings = KitOpenings::default();
+    for byte in 0..=16_u8 {
+        openings.opened(session(byte), at(0));
+        openings.opened(session(byte), at(1));
+    }
+    assert!(!openings.covers(&session(0), at(1)));
+    for byte in 1..=16_u8 {
+        assert!(openings.covers(&session(byte), at(1)), "{byte}");
+    }
+}
+
 fn seed_bytes(seed: Option<SigningSeed>) -> Option<[u8; 32]> {
     seed.map(|seed| *seed.expose())
 }

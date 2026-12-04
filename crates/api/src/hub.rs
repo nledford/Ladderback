@@ -578,6 +578,16 @@ impl std::fmt::Debug for OpenRecoveryKitDto {
     }
 }
 
+/// Where the Recovery Kit's page asks for its Download: `POST` with no
+/// body, answered `204 No Content` once the hub recorded the Download as a
+/// view of the kit, after which the page makes the file from the kit it
+/// shows; or refused `403` with `kit-command-only` or
+/// `recovery-kit-not-open`, or `410` with `recovery-kit-confirmed` (§16,
+/// decision 121, "The Recovery Kit"). It asks for no password: the step-up
+/// that opened the kit covers it for 10 minutes, in that session alone.
+/// The answer holds none of the seed.
+pub const HUB_RECOVERY_KIT_DOWNLOAD_PATH: &str = "/api/v1/hub/recovery-kit/download";
+
 /// Where the Recovery Kit's confirmation asks which group of the seed to
 /// type back: `POST` with no body, answered with a [`KitGroupDto`], or
 /// refused `403` with `kit-command-only` or `410` with

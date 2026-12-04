@@ -48,7 +48,11 @@ lepticons-data.workspace = true
 l10n = { workspace = true, features = ["browser-intl"] }
 leptos.workspace = true
 leptos_router.workspace = true
-web-sys = { workspace = true, features = ["DomParser", "SupportedType"] }
+# The Recovery Kit's QR code of the seed, drawn as SVG from its module matrix
+# (decision 121, "The Recovery Kit").
+qrcode.workspace = true
+# `Blob`, `Url` and an anchor save the Recovery Kit's file in the browser.
+web-sys = { workspace = true, features = ["Blob", "BlobPropertyBag", "DomParser", "HtmlAnchorElement", "SupportedType", "Url"] }
 
 # A host test that needs a formatter skips, visibly, in a build without one.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

@@ -207,6 +207,7 @@ code_messages!(ERRORS, error_message, ErrorCode {
     RecoveryKitGroupWrong => msg::ERROR_RECOVERY_KIT_GROUP_WRONG,
     RecoveryKitGroupLapsed => msg::ERROR_RECOVERY_KIT_GROUP_LAPSED,
     RecoveryKitNotOwner => msg::ERROR_RECOVERY_KIT_NOT_OWNER,
+    RecoveryKitNotOpen => msg::ERROR_RECOVERY_KIT_NOT_OPEN,
     MachineNoAnswer => msg::ERROR_MACHINE_NO_ANSWER,
     CommandExpired => msg::ERROR_COMMAND_EXPIRED,
     CommandReplayed => msg::ERROR_COMMAND_REPLAYED,

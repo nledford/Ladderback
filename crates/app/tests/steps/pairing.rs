@@ -378,6 +378,8 @@ pub struct PairingWorld {
     kit_group: Option<Result<domain::fleet::SeedGroup, app::pairing::KitAskRefused>>,
     /// What the hub answered the last confirmation of the kit.
     kit_confirmed: Option<Result<(), app::pairing::KitConfirmRefused>>,
+    /// What the hub answered the last ask for the kit's Download.
+    kit_download: Option<Result<(), app::pairing::KitAskRefused>>,
     /// The hub's recoveries with its recovery seed
     /// (`fleet/hub_recovery.feature`).
     recovery: hub_recovery::RecoveryWorld,

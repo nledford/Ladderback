@@ -493,6 +493,7 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 | ErrorCode::RecoveryKitGroupWrong
                 | ErrorCode::RecoveryKitGroupLapsed
                 | ErrorCode::RecoveryKitNotOwner
+                | ErrorCode::RecoveryKitNotOpen
                 | ErrorCode::MachineNoAnswer
                 | ErrorCode::CommandExpired
                 | ErrorCode::CommandReplayed

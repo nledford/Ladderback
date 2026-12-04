@@ -11,8 +11,8 @@ use app::fakes::{
     InMemoryAdminPassword, InMemoryApiTokenStore, InMemorySessionStore, SeededRandom,
 };
 use app::pairing::{
-    KitAsk, KitAskRefused, KitConfirmRefused, KitConfirmation, KitGroupAsk, RecoveryKit,
-    RecoveryKitCommand, TokenAskRefused,
+    KitAsk, KitAskRefused, KitConfirmRefused, KitConfirmation, KitDownload, KitGroupAsk,
+    RecoveryKit, RecoveryKitCommand, TokenAskRefused,
 };
 use app::ports::{Clock, Identity, KitViews as _};
 use cucumber::{given, then, when};
@@ -41,17 +41,33 @@ impl PairingWorld {
         }
     }
 
-    /// Asks for the kit as its page does, on loopback, or as its Download
-    /// does when `download`.
-    async fn ask_for_kit(&mut self, hybrid: bool, confirmation: &str, download: bool) {
+    /// Asks for the kit as its page does, on loopback, in the person's
+    /// session.
+    async fn ask_for_kit(&mut self, hybrid: bool, confirmation: &str) {
         let ask = KitAsk {
             peer: IpAddr::V4(Ipv4Addr::LOCALHOST),
             beyond_loopback: false,
             hybrid,
             confirmation: StepUpConfirmation::parse(confirmation.to_owned()).ok(),
-            download,
+            session: Some(page_session()),
         };
         self.kit = Some(self.hub().pairing.recovery_kit_asked(ask).await);
+    }
+
+    /// Asks for the kit's Download as its page does once its step-up opened
+    /// the kit, on loopback, in the person's session.
+    async fn download_kit(&self) -> Result<(), KitAskRefused> {
+        self.download_kit_in(page_session()).await
+    }
+
+    /// Asks for the kit's Download as the page of `session` does.
+    async fn download_kit_in(&self, session: Token) -> Result<(), KitAskRefused> {
+        let ask = KitDownload {
+            peer: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            hybrid: true,
+            session: Some(session),
+        };
+        self.hub().pairing.recovery_kit_downloaded(ask).await
     }
 
     /// Shows the kit as `ladderback recovery-kit`, run by `nick`, does.
@@ -209,15 +225,12 @@ async fn confirmed(agent: &mut Agent) {
 
 #[when("the person opens the recovery kit after confirming with their password")]
 async fn opens_with_password(agent: &mut Agent) {
-    agent.pairing.ask_for_kit(true, PASSWORD, false).await;
+    agent.pairing.ask_for_kit(true, PASSWORD).await;
 }
 
 #[when("the person opens the recovery kit after confirming with a wrong password")]
 async fn opens_with_wrong_password(agent: &mut Agent) {
-    agent
-        .pairing
-        .ask_for_kit(true, "not-the-password", false)
-        .await;
+    agent.pairing.ask_for_kit(true, "not-the-password").await;
 }
 
 #[when(
@@ -226,14 +239,14 @@ async fn opens_with_wrong_password(agent: &mut Agent) {
 async fn asks_with_fingerprint(agent: &mut Agent) {
     let world = &mut agent.pairing;
     let fingerprint = Fingerprint::of_key(world.hub().keys.key()).to_string();
-    world.ask_for_kit(true, &fingerprint, false).await;
+    world.ask_for_kit(true, &fingerprint).await;
 }
 
 #[when(
     "a signed-in browser that offers only X25519 asks for the recovery kit with the admin password"
 )]
 async fn asks_without_hybrid(agent: &mut Agent) {
-    agent.pairing.ask_for_kit(false, PASSWORD, false).await;
+    agent.pairing.ask_for_kit(false, PASSWORD).await;
 }
 
 #[then("the kit shows the seed in 13 groups of four")]
@@ -300,10 +313,9 @@ async fn no_seed(agent: &mut Agent) {
 #[when("the person opens the kit's page, downloads it and runs the hub's recovery-kit command")]
 async fn views_three_ways(agent: &mut Agent) {
     let world = &mut agent.pairing;
-    world.ask_for_kit(true, PASSWORD, false).await;
+    world.ask_for_kit(true, PASSWORD).await;
     world.shown_kit();
-    world.ask_for_kit(true, PASSWORD, true).await;
-    world.shown_kit();
+    assert_eq!(world.download_kit().await, Ok(()));
     world.show_kit_by_command().await;
     world.shown_kit();
 }
@@ -324,6 +336,56 @@ fn view_by(way: KitWay, at: domain::Timestamp) -> KitView {
         viewer,
         peer,
     }
+}
+
+#[when("the person downloads the kit 9 minutes and 59 seconds later")]
+async fn downloads_just_inside(agent: &mut Agent) {
+    let world = &mut agent.pairing;
+    world.shown_kit();
+    world
+        .hub()
+        .clock
+        .advance(SignedDuration::from_secs(9 * 60 + 59));
+    world.kit_download = Some(world.download_kit().await);
+}
+
+#[when("the person downloads the kit 10 minutes after opening it")]
+async fn downloads_just_past(agent: &mut Agent) {
+    let world = &mut agent.pairing;
+    world.hub().clock.advance(SignedDuration::from_secs(1));
+    world.kit_download = Some(world.download_kit().await);
+}
+
+#[when("another session of the admin downloads the kit")]
+async fn another_session_downloads(agent: &mut Agent) {
+    let world = &mut agent.pairing;
+    world.shown_kit();
+    let another = Token::from_bytes([5; domain::access::TOKEN_BYTES]);
+    world.kit_download = Some(world.download_kit_in(another).await);
+}
+
+#[then("the hub records the download as a view of the kit")]
+async fn download_recorded(agent: &mut Agent) {
+    let world = &agent.pairing;
+    assert_eq!(world.kit_download, Some(Ok(())));
+    let hub = world.hub();
+    let last = hub.kit_views.last().await.unwrap();
+    assert_eq!(last, Some(view_by(KitWay::Download, hub.clock.now())));
+}
+
+#[then("the hub refuses the download until the kit is opened again with the password")]
+async fn download_refused(agent: &mut Agent) {
+    let world = &mut agent.pairing;
+    assert_eq!(world.kit_download, Some(Err(KitAskRefused::NotOpened)));
+    let views = world.hub().kit_views.untold().await.unwrap().len();
+    world.ask_for_kit(true, PASSWORD).await;
+    world.shown_kit();
+    assert_eq!(world.download_kit().await, Ok(()));
+    assert_eq!(
+        world.hub().kit_views.untold().await.unwrap().len(),
+        views + 2,
+        "the page's view and the Download's"
+    );
 }
 
 #[then("the hub raises hub.recovery_kit_viewed three times naming each way and holding no seed")]

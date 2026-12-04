@@ -55,9 +55,9 @@ pub struct KitAsk {
     /// The admin password; `None` when nothing was typed, or more than any
     /// password. Never shown (I4).
     pub confirmation: Option<StepUpConfirmation>,
-    /// Whether the kit is asked for as the file its Download gives, rather
-    /// than for its page.
-    pub download: bool,
+    /// The session that asked, with sign-in on: its step-up opens the
+    /// kit's Download too. Never shown (I4).
+    pub session: Option<Token>,
 }
 
 impl fmt::Debug for KitAsk {
@@ -66,7 +66,6 @@ impl fmt::Debug for KitAsk {
             .field("peer", &self.peer)
             .field("beyond_loopback", &self.beyond_loopback)
             .field("hybrid", &self.hybrid)
-            .field("download", &self.download)
             .finish_non_exhaustive()
     }
 }
@@ -101,6 +100,30 @@ pub enum KitAskRefused {
     NoSeed,
     /// The step-up was refused, or the hub couldn't read its keys.
     Asked(TokenAskRefused),
+    /// The Download was asked for by a session whose step-up didn't open
+    /// the kit's page in the last [`KIT_OPENED_FOR`](domain::fleet::KIT_OPENED_FOR).
+    NotOpened,
+}
+
+/// What the kit's page asks its Download with, once its step-up opened
+/// the kit.
+pub struct KitDownload {
+    /// The connection's address.
+    pub peer: IpAddr,
+    /// Whether the connection is one the kit's page may use (see
+    /// [`KitAsk::hybrid`]).
+    pub hybrid: bool,
+    /// The session that asked, with sign-in on. Never shown (I4).
+    pub session: Option<Token>,
+}
+
+impl fmt::Debug for KitDownload {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("KitDownload")
+            .field("peer", &self.peer)
+            .field("hybrid", &self.hybrid)
+            .finish_non_exhaustive()
+    }
 }
 
 impl From<HubPairingError> for KitAskRefused {
@@ -235,14 +258,9 @@ impl HubPairing {
             .stepped_up(ask.beyond_loopback, ask.peer, ask.confirmation)
             .await
             .map_err(KitAskRefused::Asked)?;
-        let way = if ask.download {
-            KitWay::Download
-        } else {
-            KitWay::Page
-        };
         let view = KitView {
             act: KitAct::Viewed,
-            way,
+            way: KitWay::Page,
             at: self.clock.now(),
             viewer: KitViewer::Admin,
             peer: Some(ask.peer),
@@ -260,6 +278,17 @@ impl HubPairing {
             &in_browser,
         )
         .await
+    }
+
+    /// The kit's Download, as the kit's page asks for it with `ask` once
+    /// its step-up opened the kit: under the page's rules and its 7 days,
+    /// and only while that step-up covers the session that asked
+    /// ([`KIT_OPENED_FOR`](domain::fleet::KIT_OPENED_FOR)), so it asks for no
+    /// password of its own. The view is recorded before the page makes the
+    /// file, from the kit it holds: a view that can't be recorded makes no
+    /// file.
+    pub async fn recovery_kit_downloaded(&self, ask: KitDownload) -> Result<(), KitAskRefused> {
+        todo!("{ask:?}")
     }
 
     /// The group of the seed the kit's confirmation asks `ask`'s session

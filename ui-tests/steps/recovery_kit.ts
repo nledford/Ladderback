@@ -14,6 +14,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { After, Before, Given, Then, When } from "@cucumber/cucumber";
 import type { BrowserContext } from "playwright";
@@ -597,4 +598,223 @@ Then("every visible text but the characters of the seed and the fingerprints is 
   const { inspected, plain } = await untransformed(this.page, '[role="group"] [role="img"], bdi[translate="no"]');
   assert.ok(inspected > 0, "the page shows no text to check");
   assert.deepEqual(plain, [], "visible text that the pseudolocale did not transform");
+});
+
+// The kit's Download (decision 121, "The Recovery Kit"): the page makes the
+// file once the hub has recorded the Download, and saves it from memory.
+
+/** Where the kit's page asks the hub to record its Download. */
+const DOWNLOAD_PATH = "/api/v1/hub/recovery-kit/download";
+
+/** Each scenario's console messages, from every page of its context. */
+const consoles = new WeakMap<BrowserWorld, string[]>();
+
+/** The downloaded kit's HTML, per scenario. */
+const files = new WeakMap<BrowserWorld, string>();
+
+/** What the page did with object URLs: each made and each revoked, kept by
+ *  a script that runs before the page's own. */
+interface ObjectUrls {
+  made: string[];
+  revoked: string[];
+}
+
+Before(function (this: BrowserWorld, { pickle }) {
+  if (!pickle.uri.endsWith(FEATURE)) return;
+  const kept: string[] = [];
+  consoles.set(this, kept);
+  this.contextRoutes.push(async (context: BrowserContext) => {
+    context.on("console", (message) => kept.push(message.text()));
+    await context.addInitScript(() => {
+      const urls = { made: [] as string[], revoked: [] as string[] };
+      Object.defineProperty(window, "__kitObjectUrls", { value: urls });
+      const make = URL.createObjectURL.bind(URL);
+      const revoke = URL.revokeObjectURL.bind(URL);
+      URL.createObjectURL = (object: Blob | MediaSource) => {
+        const url = make(object);
+        urls.made.push(url);
+        return url;
+      };
+      URL.revokeObjectURL = (url: string) => {
+        urls.revoked.push(url);
+        revoke(url);
+      };
+    });
+  });
+});
+
+/** Today's date in the page's own time zone, as `2026-11-18`. */
+async function pageToday(world: BrowserWorld): Promise<string> {
+  return world.page.evaluate(() => {
+    const now = new Date();
+    const two = (value: number) => String(value).padStart(2, "0");
+    return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+  });
+}
+
+Then(
+  "the browser saves the kit as {string} with today's date and {string}",
+  async function (this: BrowserWorld, start: string, end: string) {
+    await expect.poll(() => this.downloads.length, { timeout: patienceMs() }).toBeGreaterThan(0);
+    assert.equal(this.downloads.length, 1, "the browser saved more than one file");
+    const download = this.downloads[0];
+    assert.ok(download);
+    assert.equal(download.suggestedFilename(), `${start}${await pageToday(this)}${end}`);
+    const saved = await download.path();
+    files.set(this, await readFile(saved, "utf8"));
+  },
+);
+
+/** The downloaded kit, which a step before this one saved. */
+function kitFile(world: BrowserWorld): string {
+  const file = files.get(world);
+  assert.ok(file !== undefined, "no step saved the kit's file");
+  return file;
+}
+
+Then(
+  "the file holds the hub's recovery seed in 13 groups and as a QR code, with no script and no external reference",
+  async function (this: BrowserWorld) {
+    const file = kitFile(this);
+    const seed = await seedText(this);
+    const hex = (await keyFile(this, "hub-recovery-seed")).toString("hex");
+    // Its text, as the file reads once opened: the groups and their hyphens.
+    assert.ok(holdsSeed(file.replace(/<[^>]*>/g, ""), seed, hex), "the file holds no seed");
+    const groups = await seedGroups(this);
+    // Each group a group of its own, spoken a character at a time as on the
+    // page: one image per character, named by that character alone.
+    const list = /<ol class="seed"[^>]*>(.*?)<\/ol>/s.exec(file)?.[1] ?? "";
+    const shown = [...list.matchAll(/<li>(.*?)<\/li>/g)].map((match) => {
+      const characters = [...(match[1] ?? "").matchAll(/<span role="img" aria-label="([0-9A-Z])">\1<\/span>/g)];
+      return characters.map((character) => character[1]).join("");
+    });
+    assert.deepEqual(shown, groups, "the file's groups, spoken a character at a time");
+    assert.match(file, /<svg [^>]*role="img"[^>]*>.*<path fill="#000" d="M4 4h7v1h-7z/s, "the file has no QR code");
+    assert.match(
+      file,
+      /<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">/,
+    );
+    for (const banned of [/<script/i, /\ssrc=/i, /\shref=/i, /@import/i, /url\(/i, /<link/i, /\son[a-z]+=/i]) {
+      assert.ok(!banned.test(file), `the file holds ${banned}`);
+    }
+  },
+);
+
+Then("neither the file's title nor any name in it holds any of the hub's recovery seed", async function (this: BrowserWorld) {
+  const file = kitFile(this);
+  const seed = await seedText(this);
+  const hex = (await keyFile(this, "hub-recovery-seed")).toString("hex");
+  const groups = await seedGroups(this);
+  const title = /<title>([^<]*)<\/title>/.exec(file)?.[1];
+  assert.ok(title !== undefined, "the file has no title");
+  const names = [...file.matchAll(/(?:aria-label|alt|title)="([^"]*)"/g)].map((match) => match[1] ?? "");
+  assert.ok(names.length > 0, "the file names nothing");
+  for (const text of [title, ...names]) {
+    assert.ok(!holdsSeed(text, seed, hex), `a name in the file holds the seed: ${text}`);
+    for (const group of groups) assert.ok(!text.includes(group), `a name in the file holds the group ${group}: ${text}`);
+  }
+});
+
+Then("the page kept no object URL of the file and no link to it", async function (this: BrowserWorld) {
+  const { urls, links } = await this.page.evaluate(() => ({
+    urls: (window as unknown as { __kitObjectUrls: ObjectUrls }).__kitObjectUrls,
+    links: document.querySelectorAll("a[download], a[href^='blob:']").length,
+  }));
+  assert.deepEqual([...urls.revoked].sort(), [...urls.made].sort(), "an object URL the page made is left unrevoked");
+  assert.equal(links, 0, "the page kept a link to the file");
+});
+
+Then(
+  "the webhook is told {string} naming the way {string}",
+  stepLimit(TOLD_WITHIN_MS + 5_000),
+  async function (this: BrowserWorld, event: string, way: string) {
+    const webhook = webhooks.get(this);
+    assert.ok(webhook, "no Given started a webhook");
+    const told = () =>
+      webhook.bodies
+        .map((body) => JSON.parse(body) as { event?: string; way?: string })
+        .filter((body) => body.event === event && body.way === way).length;
+    await expect.poll(told, { timeout: TOLD_WITHIN_MS, message: `the webhook wasn't told of a ${way}` }).toBe(1);
+  },
+);
+
+Then("the page's console holds none of the hub's recovery seed", async function (this: BrowserWorld) {
+  const seed = await seedText(this);
+  const hex = (await keyFile(this, "hub-recovery-seed")).toString("hex");
+  const said = (consoles.get(this) ?? []).join("\n");
+  assert.ok(!holdsSeed(said, seed, hex), "the console holds the seed");
+});
+
+Then(
+  "the kit shows the image {string}, whose name holds none of the hub's recovery seed",
+  async function (this: BrowserWorld, name: string) {
+    const image = this.page.getByRole("img", { name: namePattern(name) });
+    await expect(image).toBeVisible({ timeout: patienceMs() });
+    assert.equal(await image.evaluate((element) => element.localName), "svg");
+    const label = (await image.getAttribute("aria-label")) ?? "";
+    const seed = await seedText(this);
+    const hex = (await keyFile(this, "hub-recovery-seed")).toString("hex");
+    assert.ok(!holdsSeed(label, seed, hex), `the QR code's name holds the seed: ${label}`);
+    for (const group of await seedGroups(this)) assert.ok(!label.includes(group), `the QR code's name holds ${group}`);
+  },
+);
+
+Then("the printout holds the QR code of the hub's recovery seed", async function (this: BrowserWorld) {
+  await expect(
+    this.page.getByRole("img", { name: namePattern("QR code of the recovery seed above, for a phone's camera") }),
+  ).toBeVisible();
+});
+
+/** Each scenario's Downloads the page asked the hub for, and how many of
+ *  them the hub answered. */
+const downloadAsks = new WeakMap<BrowserWorld, { asked: number; answered: number }>();
+
+/** How long the hub takes to record a Download pressed twice. */
+const RECORDING_MS = 1_000;
+
+When("I press Enter twice while the hub records the Download", async function (this: BrowserWorld) {
+  const asks = { asked: 0, answered: 0 };
+  downloadAsks.set(this, asks);
+  await this.page.route(`**${DOWNLOAD_PATH}`, async (route) => {
+    asks.asked += 1;
+    await sleep(RECORDING_MS);
+    await route.continue();
+    asks.answered += 1;
+  });
+  await this.page.keyboard.press("Enter");
+  await this.page.keyboard.press("Enter");
+});
+
+Then("the page asked the hub for the Download once", async function (this: BrowserWorld) {
+  const asks = downloadAsks.get(this);
+  assert.ok(asks, "no step pressed the Download");
+  await expect.poll(() => asks.answered, { timeout: patienceMs() + RECORDING_MS }).toBeGreaterThan(0);
+  assert.equal(asks.asked, 1, "the page asked for the Download more than once");
+});
+
+When("the hub refuses the kit's Download as past the 10 minutes its password covers", async function (this: BrowserWorld) {
+  await refuseDownload(this, "recovery-kit-not-open", 403);
+});
+
+When(
+  "the hub refuses the kit's Download with {string} and the status {int}",
+  async function (this: BrowserWorld, code: string, status: number) {
+    await refuseDownload(this, code, status);
+  },
+);
+
+/** Has the hub refuse the page's Download with `code` and `status`. */
+async function refuseDownload(world: BrowserWorld, code: string, status: number): Promise<void> {
+  await world.page.route(`**${DOWNLOAD_PATH}`, async (route) => {
+    await route.fulfill({ status, json: { code }, headers: { "cache-control": "no-store" } });
+  });
+}
+
+Then("the browser saved no file", async function (this: BrowserWorld) {
+  assert.equal(this.downloads.length, 0, "the browser saved a file");
+});
+
+Then("the page asks for the admin password again", async function (this: BrowserWorld) {
+  await expect(this.page.getByRole("textbox", { name: namePattern("Admin password") })).toBeVisible({ timeout: patienceMs() });
+  await expect(this.page.getByRole("list", { name: namePattern("Recovery seed") })).toHaveCount(0);
 });
