@@ -1129,3 +1129,158 @@ async fn damaged_recoveries_record_no_view() {
     );
     assert_eq!(views.last().await, Ok(None));
 }
+
+/// How the kit stands for its page: it waits while the hub holds the seed;
+/// the page shows it only with sign-in on, over a connection that may carry
+/// it, until its seventh day ends, and confirms it after that too, until
+/// the page has taken its wrong groups; the last view is named. Once the
+/// seed is gone, nothing waits and the page offers neither.
+#[tokio::test]
+async fn the_kits_state_says_what_its_page_may_do() {
+    let views = Arc::new(crate::fakes::InMemoryKitViews::default());
+    let (pairing, clock) = hub(domain::SignedDuration::ZERO, Some(views.clone())).await;
+    let state = |shown, confirms, last_view| KitState {
+        shown,
+        confirms,
+        last_view,
+        views_damaged: false,
+    };
+    assert_eq!(
+        pairing.recovery_kit_state(true).await,
+        Ok(state(KitShown::Here, true, None))
+    );
+    assert_eq!(
+        pairing.recovery_kit_state(false).await,
+        Ok(state(KitShown::Connection, false, None))
+    );
+    pairing.recovery_kit_asked(ask()).await.unwrap();
+    let viewed = KitView {
+        act: KitAct::Viewed,
+        way: KitWay::Page,
+        at: clock.now(),
+        viewer: KitViewer::Admin,
+        peer: Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+    };
+    clock.advance(domain::fleet::KIT_IN_BROWSER_FOR - domain::SignedDuration::from_secs(1));
+    assert_eq!(
+        pairing.recovery_kit_state(true).await,
+        Ok(state(KitShown::Here, true, Some(viewed.clone())))
+    );
+    clock.advance(domain::SignedDuration::from_secs(1));
+    assert_eq!(
+        pairing.recovery_kit_state(true).await,
+        Ok(state(KitShown::Lapsed, true, Some(viewed.clone())))
+    );
+    for _ in 0..domain::fleet::MAX_WRONG_KIT_GROUPS {
+        pairing.kit_groups().wrong_group();
+    }
+    assert_eq!(
+        pairing.recovery_kit_state(true).await,
+        Ok(state(KitShown::Lapsed, false, Some(viewed.clone())))
+    );
+    pairing.identity.forget_recovery_seed().await.unwrap();
+    assert_eq!(
+        pairing.recovery_kit_state(true).await,
+        Ok(state(KitShown::Confirmed, false, Some(viewed)))
+    );
+}
+
+/// With sign-in off the kit waits, and only the command shows or confirms
+/// it; a seed whose time is after the hub's clock isn't shown in a browser.
+#[tokio::test]
+async fn with_sign_in_off_or_a_seed_from_the_future_the_page_shows_no_kit() {
+    let clock = Arc::new(crate::fakes::FakeClock::new(start()));
+    let identity = Arc::new(crate::fakes::InMemoryIdentity::default());
+    identity.keeps_at(start());
+    let off = HubPairing::new(
+        Arc::new(crate::fakes::InMemoryAgentRegistry::new()),
+        identity,
+        Arc::new(crate::fakes::FakeSigning),
+        Arc::new(crate::fakes::SeededRandom::new(1)),
+        clock.clone(),
+        "0.5.0-hub".to_owned(),
+    )
+    .with_kit_views(Arc::new(crate::fakes::InMemoryKitViews::default()));
+    off.keys().await.unwrap();
+    assert_eq!(
+        off.recovery_kit_state(true).await,
+        Ok(KitState {
+            shown: KitShown::SignInOff,
+            confirms: false,
+            last_view: None,
+            views_damaged: false,
+        })
+    );
+    let (on, clock) = hub(domain::SignedDuration::ZERO, None).await;
+    clock.set_back(domain::SignedDuration::from_secs(1));
+    assert_eq!(
+        on.recovery_kit_state(true).await,
+        Ok(KitState {
+            shown: KitShown::Lapsed,
+            confirms: true,
+            last_view: None,
+            views_damaged: false,
+        })
+    );
+}
+
+/// Views that can't be read, as a damaged file or a refusing disk leaves
+/// them.
+struct UnreadViews(KitViewsError);
+
+#[async_trait::async_trait]
+impl KitViews for UnreadViews {
+    async fn record(&self, _view: KitView) -> Result<(), KitViewsError> {
+        Err(self.0.clone())
+    }
+
+    async fn untold(&self) -> Result<Vec<KitView>, KitViewsError> {
+        Err(self.0.clone())
+    }
+
+    async fn told(&self, _views: &[KitView]) -> Result<(), KitViewsError> {
+        Err(self.0.clone())
+    }
+
+    async fn last(&self) -> Result<Option<KitView>, KitViewsError> {
+        Err(self.0.clone())
+    }
+
+    async fn held(&self) -> Result<Box<dyn crate::ports::HeldKitViews + '_>, KitViewsError> {
+        Err(self.0.clone())
+    }
+}
+
+/// A damaged file of views hides neither that the kit waits nor what the
+/// page may do: the state says the views can't be read, so the page says
+/// to move the file aside. A disk that refuses the read fails the state,
+/// and the page reads it again.
+#[tokio::test]
+async fn a_damaged_file_of_views_still_says_how_the_kit_stands() {
+    let (damaged, _) = hub(
+        domain::SignedDuration::ZERO,
+        Some(Arc::new(UnreadViews(KitViewsError::Damaged))),
+    )
+    .await;
+    assert_eq!(
+        damaged.recovery_kit_state(true).await,
+        Ok(KitState {
+            shown: KitShown::Here,
+            confirms: true,
+            last_view: None,
+            views_damaged: true,
+        })
+    );
+    let refused = KitViewsError::Unavailable {
+        detail: "Input/output error".to_owned(),
+    };
+    let (unavailable, _) = hub(
+        domain::SignedDuration::ZERO,
+        Some(Arc::new(UnreadViews(refused.clone()))),
+    )
+    .await;
+    assert_eq!(
+        unavailable.recovery_kit_state(true).await,
+        Err(HubPairingError::KitViews(refused))
+    );
+}

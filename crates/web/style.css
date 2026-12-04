@@ -1038,3 +1038,15 @@ td .placeable {
 .tab[aria-selected="true"] {
   font-weight: 700;
 }
+
+/* The Recovery Kit prints as a sheet (§4.5, "Print"; decision 121): while
+   the page shows the kit, every element that is neither the sheet, inside
+   it, nor holds it is left out of the printout — the header, the footer,
+   the skip link, the banners and the announcer — since the kit's page
+   draws none of them and so can't mark them. Inside the sheet, what isn't
+   the kit is `print:hidden`. */
+@media print {
+  body:has(.kit-sheet) *:not(.kit-sheet, .kit-sheet *, :has(.kit-sheet)) {
+    display: none !important;
+  }
+}

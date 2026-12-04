@@ -26,8 +26,8 @@ use api::ErrorCode;
 use app::hub_commands::CommandAnswer;
 use app::pairing::{
     ApprovalAsk, CommandAsk, CommandAskRefused, HubPairing, HubPairingError, KitAsk, KitAskRefused,
-    KitConfirmRefused, KitConfirmation, KitGroupAsk, Machine, MadeToken, RecoveryAsk, RemovalAsk,
-    TokenAsk, TokenAskRefused, progress_dto, time_of,
+    KitConfirmRefused, KitConfirmation, KitGroupAsk, KitShown, Machine, MadeToken, RecoveryAsk,
+    RemovalAsk, TokenAsk, TokenAskRefused, progress_dto, time_of,
 };
 use app::ports::KitViewsError;
 use axum::Router;
@@ -39,8 +39,8 @@ use domain::access::step_up::StepUpConfirmation;
 use domain::execution::skipped::SkipReason;
 use domain::fleet::{
     AgentRecord, AgentStatus, ApprovalRefused, Fingerprint, HubAddress, HubCommand, HubRoute,
-    HubScheme, Leaving, ListedAgent, PlansReport, PublicKey, RemovalRefused, ReportedOutcome,
-    RouteRefused, SEED_GROUPS, TokenId, TokenTls, TypedGroup,
+    HubScheme, KitView, KitViewer, KitWay, Leaving, ListedAgent, PlansReport, PublicKey,
+    RemovalRefused, ReportedOutcome, RouteRefused, SEED_GROUPS, TokenId, TokenTls, TypedGroup,
 };
 use domain::planning::ScheduledMaintenance;
 use domain::{AgentId, OperationId, PlanId, SignedDuration, Timestamp, Uuid};
@@ -93,7 +93,7 @@ pub(crate) fn routes(routes: Router<AppState>) -> Router<AppState> {
         )
         .route(
             api::HUB_RECOVERY_KIT_PATH,
-            axum::routing::post(recovery_kit),
+            axum::routing::get(kit_state).post(recovery_kit),
         )
         .route(
             api::HUB_RECOVERY_KIT_GROUP_PATH,
@@ -546,17 +546,58 @@ async fn recovery_kit(State(state): State<AppState>, request: Request) -> Respon
     }
 }
 
+/// How the kit stands for the page that asks, answered with a
+/// [`api::RecoveryKitStateDto`] that holds none of the seed (I4): whether
+/// the page may show and confirm it over this connection, and its last view.
+async fn kit_state(State(state): State<AppState>, request: Request) -> Response {
+    let Some(pairing) = pairing_of(&state) else {
+        return not_a_hub();
+    };
+    let peer = match peer_of(&request) {
+        Ok(peer) => peer,
+        Err(refused) => return *refused,
+    };
+    let beyond = beyond_loopback(request.headers(), peer);
+    match pairing
+        .recovery_kit_state(kit_protected(&request, beyond))
+        .await
+    {
+        Ok(kit) => axum::Json(api::RecoveryKitStateDto {
+            shown: match kit.shown {
+                KitShown::Here => api::KitShownDto::Here,
+                KitShown::SignInOff => api::KitShownDto::SignInOff,
+                KitShown::Connection => api::KitShownDto::Connection,
+                KitShown::Lapsed => api::KitShownDto::Lapsed,
+                KitShown::Confirmed => api::KitShownDto::Confirmed,
+            },
+            confirms: kit.confirms,
+            last_view: kit.last_view.as_ref().map(kit_view_dto),
+            views_damaged: kit.views_damaged,
+        })
+        .into_response(),
+        Err(error) => kit_refusal(&error),
+    }
+}
+
 /// Whether `request`, from beyond loopback or not as `beyond` says, came
 /// over a connection the kit may cross: one over the built-in TLS only
 /// when it negotiated the hybrid key exchange. Without it, a request from
 /// beyond loopback, as through a proxy on this machine, only from a page
 /// served over HTTPS, so the seed never crosses plain HTTP; on loopback it
-/// stays on this machine.
+/// stays on this machine. A session's request is judged by its session,
+/// signed in from a page served over HTTPS or not, whose `Secure` cookie a
+/// browser sends over HTTPS alone: the state's GET carries no `Origin`, so
+/// the kit's reads and asks are judged alike. Without a session, only with
+/// sign-in off, by the request's `Origin`.
 fn kit_protected(request: &Request, beyond: bool) -> bool {
-    match request.extensions().get::<crate::BuiltInTls>() {
-        Some(tls) => tls.exporter.is_some(),
-        None => !beyond || crate::sign_in::over_https(request.headers()),
+    if let Some(tls) = request.extensions().get::<crate::BuiltInTls>() {
+        return tls.exporter.is_some();
     }
+    !beyond
+        || match request.extensions().get::<crate::sign_in::SessionOf>() {
+            Some(session) => session.secure,
+            None => crate::sign_in::over_https(request.headers()),
+        }
 }
 
 /// The answer to a refused kit, or a refused ask of its confirmation.
@@ -657,6 +698,24 @@ fn kit_refusal(error: &HubPairingError) -> Response {
     }
     log::error!("the hub couldn't show or confirm the Recovery Kit: {error:?}");
     crate::unavailable(ErrorCode::HubUnavailable, Vec::new(), None)
+}
+
+/// A view of the kit as Settings reads it: how, when, by which
+/// operating-system user for the command, and from which address.
+fn kit_view_dto(view: &KitView) -> api::KitViewDto {
+    api::KitViewDto {
+        way: match view.way {
+            KitWay::Page => api::KitWayDto::Page,
+            KitWay::Download => api::KitWayDto::Download,
+            KitWay::Command => api::KitWayDto::Command,
+        },
+        at: view.at.to_string(),
+        user: match &view.viewer {
+            KitViewer::Admin => None,
+            KitViewer::OsUser(user) => Some(user.as_str().to_owned()),
+        },
+        peer: view.peer.map(|peer| peer.to_string()),
+    }
 }
 
 /// Recovery mode ended, once the step-up the [`api::EndRecoveryDto`] holds

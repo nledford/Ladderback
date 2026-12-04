@@ -62,6 +62,7 @@ use crate::machines_list::{
 use crate::pairing::unused::UnusedTokens;
 use crate::pairing::{Paired, paired};
 use crate::pause;
+use crate::recovery_kit_page::KitSection;
 use crate::repositories::Sentence;
 use crate::routes::{refused_sentence, text_with};
 use crate::text;
@@ -466,6 +467,7 @@ pub(crate) fn Machines(
     let link_localizer = Arc::clone(&localizer);
     let dashboard_link = t(msg::UI_MACHINES_DASHBOARD_LINK);
     let recovery = recovery_notice(&localizer, step_up.clone());
+    let kit_localizer = Arc::clone(&localizer);
     // One warning for each machine the hub refused a second computer for,
     // in the tables' order, as the rows the tables show (paused or not).
     // Drawn again only when they change, so a read that changes none keeps
@@ -490,6 +492,7 @@ pub(crate) fn Machines(
     };
     view! {
         {recovery}
+        <KitSection localizer=kit_localizer />
         <PauseUpdates
             label=pause_label
             paused_said=paused_said

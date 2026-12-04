@@ -62,7 +62,7 @@ Then("the text direction is {string}", async function (this: BrowserWorld, direc
 // the words around it are. `data` is a selector for what the page shows
 // besides its words, which the catalog did not write and so leaves as it
 // is; without it nothing else is exempt.
-async function untransformed(page: Page, data?: string): Promise<{ inspected: number; plain: string[] }> {
+export async function untransformed(page: Page, data?: string): Promise<{ inspected: number; plain: string[] }> {
   return page.evaluate(
     ({ data, ownNames }) => {
       const plain: string[] = [];

@@ -388,6 +388,10 @@ fn title_in(localizer: &Localizer, path: &str, gallery: bool, hub: bool) -> Stri
         msg::UI_SETTINGS_TITLE
     } else if path == "/dashboard" && hub {
         msg::UI_DASHBOARD_TITLE
+    } else if hub && path == crate::recovery_kit::KIT_PATH {
+        msg::UI_RECOVERY_KIT_TITLE
+    } else if hub && path == crate::recovery_kit::CONFIRM_PATH {
+        msg::UI_RECOVERY_KIT_CONFIRM_TITLE
     } else if hub && is_machine_page(path) {
         msg::UI_MACHINE_PAGE_TITLE
     } else if is_snapshot_page(path) {
@@ -455,6 +459,22 @@ mod tests {
         assert_eq!(
             machine_title(&localizer, Some("demo-laptop")).replace(['\u{2068}', '\u{2069}'], ""),
             "demo-laptop – Ladderback"
+        );
+    }
+
+    /// The Recovery Kit's two pages are titled on a hub, and are pages not
+    /// found anywhere else.
+    #[test]
+    fn a_hubs_recovery_kit_pages_are_titled_on_a_hub_only() {
+        assert_eq!(title_on_a_hub("/recovery-kit"), "Recovery Kit – Ladderback");
+        assert_eq!(
+            title_on_a_hub("/recovery-kit/confirm"),
+            "Confirm the Recovery Kit – Ladderback"
+        );
+        assert_eq!(title_of("/recovery-kit"), "Page not found – Ladderback");
+        assert_eq!(
+            title_of("/recovery-kit/confirm"),
+            "Page not found – Ladderback"
         );
     }
 

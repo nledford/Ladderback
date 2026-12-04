@@ -198,9 +198,21 @@ impl Daemon {
 
     /// A session's `Cookie` header and its CSRF token.
     async fn signed_in(&self) -> [(&'static str, String); 2] {
+        self.signed_in_with(&[]).await
+    }
+
+    /// A session's `Cookie` header and its CSRF token, signed in with
+    /// `headers` on the sign-in's request.
+    async fn signed_in_with(&self, headers: &[(&str, String)]) -> [(&'static str, String); 2] {
         let body = serde_json::json!({ "password": PASSWORD }).to_string();
         let response = self
-            .send(build(Method::POST, "/api/v1/session", LOOPBACK, &[], &body))
+            .send(build(
+                Method::POST,
+                "/api/v1/session",
+                LOOPBACK,
+                headers,
+                &body,
+            ))
             .await;
         assert_eq!(response.status(), StatusCode::OK);
         let cookie = response.headers()[SET_COOKIE].to_str().unwrap().to_owned();

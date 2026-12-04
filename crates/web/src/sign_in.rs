@@ -229,6 +229,13 @@ pub(crate) struct PasswordChanged(pub(crate) RwSignal<bool>);
 #[derive(Clone, Copy)]
 pub(crate) struct KeepOffered(pub(crate) RwSignal<bool>);
 
+/// Whether the page's session has ended, which opens the dialog that asks
+/// to sign in again over the page: what a page holds only for a session,
+/// as the Recovery Kit's seed, goes as it turns `true`, before anyone can
+/// close the dialog. `App` provides it.
+#[derive(Clone, Copy)]
+pub(crate) struct EndedSession(pub(crate) RwSignal<bool>);
+
 /// The sign-in page, shown in place of the page asked for while sign-in is
 /// on and the page has no session. Once signed in, the page asked for is
 /// shown, at the address it was asked at. Shown because the admin password
