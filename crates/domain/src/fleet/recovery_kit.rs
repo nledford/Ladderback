@@ -274,13 +274,24 @@ impl KitOpenings {
     /// `session`'s step-up opened the kit at `now`, in place of the
     /// opening it had before.
     pub fn opened(&mut self, session: SessionDigest, now: Timestamp) {
-        todo!("{:?} {session:?} {now}", self.openings)
+        self.let_go(now);
+        self.openings.retain(|(opened, _)| *opened != session);
+        let over = (self.openings.len() + 1).saturating_sub(MAX_KIT_GROUP_ASKS);
+        self.openings.drain(..over);
+        let lapses_at = now.saturating_add(KIT_OPENED_FOR).unwrap_or(now);
+        self.openings.push((session, lapses_at));
     }
 
     /// Whether `session`'s step-up still covers the kit's Download at
     /// `now`: for [`KIT_OPENED_FOR`] from when it opened the kit.
     pub fn covers(&mut self, session: &SessionDigest, now: Timestamp) -> bool {
-        todo!("{session:?} {now}")
+        self.let_go(now);
+        self.openings.iter().any(|(opened, _)| opened == session)
+    }
+
+    /// Lets go of every opening that lapsed by `now`.
+    fn let_go(&mut self, now: Timestamp) {
+        self.openings.retain(|(_, lapses_at)| now < *lapses_at);
     }
 }
 

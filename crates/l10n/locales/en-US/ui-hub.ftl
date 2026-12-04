@@ -683,6 +683,15 @@ ui-recovery-kit-seed = Recovery seed
 # $groups (number): how many groups the seed has, 13.
 ui-recovery-kit-group = Group { $number } of { $groups }
 
+# The text alternative of the QR code of the seed on the kit, which a phone's camera reads. It never holds the seed: the groups above it do.
+ui-recovery-kit-qr = QR code of the recovery seed above, for a phone's camera
+
+# The button under the kit that saves it as one HTML file, which prints as the kit. It isn't printed.
+ui-recovery-kit-download = Download the Recovery Kit
+
+# Said under the kit when the hub recorded its Download but the browser didn't save the file.
+ui-recovery-kit-download-not-saved = The browser didn't save the Recovery Kit's file. Download it again.
+
 # A line of the kit: the fingerprint of the recovery key, which `ladderback hub-recover` shows from the seed for the person to compare.
 ui-recovery-kit-recovery-key = Recovery key fingerprint
 

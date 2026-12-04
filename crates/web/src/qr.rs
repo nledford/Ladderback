@@ -36,7 +36,25 @@ pub(crate) struct Qr {
 impl Qr {
     /// The code of `text`, at level L; none when `text` doesn't fit a code.
     pub(crate) fn of(text: &str) -> Option<Self> {
-        todo!("{text}")
+        let code = QrCode::with_error_correction_level(text, EcLevel::L).ok()?;
+        let modules = code.width();
+        let colors = code.to_colors();
+        let mut path = String::new();
+        for (y, row) in colors.chunks(modules).enumerate() {
+            let mut x = 0;
+            for run in row.chunk_by(|a, b| a == b) {
+                if run.first() == Some(&Color::Dark) {
+                    let length = run.len();
+                    path.push_str(&format!(
+                        "M{} {}h{length}v1h-{length}z",
+                        x + QUIET_ZONE,
+                        y + QUIET_ZONE
+                    ));
+                }
+                x += run.len();
+            }
+        }
+        Some(Self { modules, path })
     }
 
     /// The code of the seed's `groups` joined by hyphens, as the kit

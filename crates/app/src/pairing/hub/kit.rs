@@ -31,8 +31,8 @@ use std::sync::PoisonError;
 use domain::access::Token;
 use domain::access::step_up::StepUpConfirmation;
 use domain::fleet::{
-    Fingerprint, KeyFile, KitAct, KitGroupAsks, KitView, KitViewer, KitWay, OsUserName, SeedFile,
-    SeedGroup, SeedText, SigningSeed, TypedGroup, kit_shown_in_browser,
+    Fingerprint, KeyFile, KitAct, KitGroupAsks, KitOpenings, KitView, KitViewer, KitWay,
+    OsUserName, SeedFile, SeedGroup, SeedText, SigningSeed, TypedGroup, kit_shown_in_browser,
 };
 
 use super::recover::finish_recovery;
@@ -269,7 +269,7 @@ impl HubPairing {
         // The step-up and the files take time: the 7 days are read again
         // just before the kit is shown, as the command alone shows it after.
         let in_browser = || kit_shown_in_browser(made_at, self.clock.now());
-        viewed(
+        let kit = viewed(
             self.identity.as_ref(),
             views,
             &keys_of(&keys),
@@ -277,7 +277,12 @@ impl HubPairing {
             view,
             &in_browser,
         )
-        .await
+        .await?;
+        if let Some(session) = &ask.session {
+            self.kit_openings()
+                .opened(session.digest(), self.clock.now());
+        }
+        Ok(kit)
     }
 
     /// The kit's Download, as the kit's page asks for it with `ask` once
@@ -288,7 +293,52 @@ impl HubPairing {
     /// file, from the kit it holds: a view that can't be recorded makes no
     /// file.
     pub async fn recovery_kit_downloaded(&self, ask: KitDownload) -> Result<(), KitAskRefused> {
-        todo!("{ask:?}")
+        if self.access.is_none() || !ask.hybrid {
+            return Err(KitAskRefused::CommandOnly);
+        }
+        let Some(made_at) = self
+            .identity
+            .recovery_seed_made()
+            .await
+            .map_err(|error| KitAskRefused::from(HubPairingError::Identity(error)))?
+        else {
+            return Err(KitAskRefused::NoSeed);
+        };
+        if !kit_shown_in_browser(made_at, self.clock.now()) {
+            return Err(KitAskRefused::CommandOnly);
+        }
+        if !self.download_opened(ask.session.as_ref()) {
+            return Err(KitAskRefused::NotOpened);
+        }
+        let view = KitView {
+            act: KitAct::Viewed,
+            way: KitWay::Download,
+            at: self.clock.now(),
+            viewer: KitViewer::Admin,
+            peer: Some(ask.peer),
+        };
+        self.kit_views()?
+            .record(view)
+            .await
+            .map_err(|error| KitAskRefused::from(HubPairingError::KitViews(error)))?;
+        // Recording takes time: the 7 days and the opening are read again
+        // once it holds, so a view recorded and then refused is told rather
+        // than a file made out of their time.
+        if !kit_shown_in_browser(made_at, self.clock.now()) {
+            return Err(KitAskRefused::CommandOnly);
+        }
+        if !self.download_opened(ask.session.as_ref()) {
+            return Err(KitAskRefused::NotOpened);
+        }
+        Ok(())
+    }
+
+    /// Whether `session`'s step-up covers it now.
+    fn download_opened(&self, session: Option<&Token>) -> bool {
+        session.is_some_and(|session| {
+            self.kit_openings()
+                .covers(&session.digest(), self.clock.now())
+        })
     }
 
     /// The group of the seed the kit's confirmation asks `ask`'s session
@@ -392,6 +442,13 @@ impl HubPairing {
     /// The group each session's confirmation was asked for.
     fn kit_groups(&self) -> std::sync::MutexGuard<'_, KitGroupAsks> {
         self.kit_groups
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The sessions whose step-up opened the kit's page.
+    fn kit_openings(&self) -> std::sync::MutexGuard<'_, KitOpenings> {
+        self.kit_openings
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }

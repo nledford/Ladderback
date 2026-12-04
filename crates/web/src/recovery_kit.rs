@@ -119,7 +119,12 @@ pub(crate) fn confirm_refusal(code: ErrorCode) -> KitRefusal {
 /// the 10 minutes its password covers, the kit goes and the password is
 /// asked for again, with the refusal said.
 pub(crate) fn download_refusal(code: ErrorCode) -> KitRefusal {
-    todo!("{code:?}")
+    match code {
+        ErrorCode::RecoveryKitNotOpen => KitRefusal::Reopen,
+        ErrorCode::KitCommandOnly => KitRefusal::Reread,
+        ErrorCode::RecoveryKitConfirmed => KitRefusal::Confirmed,
+        _ => KitRefusal::Said,
+    }
 }
 
 /// What the kit's page does once the hub recorded its Download.
@@ -136,7 +141,11 @@ pub(crate) enum DownloadRecorded {
 /// What the kit's page does once the hub recorded its Download, as it
 /// `holds_kit` and its session `ended` or not.
 pub(crate) fn download_recorded(holds_kit: bool, ended: bool) -> DownloadRecorded {
-    todo!("{holds_kit} {ended}")
+    if holds_kit && !ended {
+        DownloadRecorded::Save
+    } else {
+        DownloadRecorded::Gone
+    }
 }
 
 /// How the kit stands as the page knows it: not read yet, or on a daemon
