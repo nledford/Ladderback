@@ -519,3 +519,63 @@ ui-unreachable-body = The daemon that serves this page is not answering. It come
 
 # What a live page says while its first answer is still on its way.
 ui-loading = Loading…
+
+## An operation's page, `/operations/{id}` (§16, decision 204, point 3): what
+## the operation is, how it stands, and the lines its run wrote to the
+## daemon log.
+
+# The heading of an operation's page before the page has read the operation.
+ui-operation-page-heading = Operation
+
+# An operation's page's title before the page has read the operation.
+ui-operation-page-title = Operation – { -brand-name }
+
+# An operation's page's title, as the browser's tab and history show it.
+# $name (string): the operation's name, as its row on the operations page names it.
+ui-operation-page-named-title = { $name } – { -brand-name }
+
+# The link from an operation's page back to the operations page.
+ui-operation-page-back = Back to the operations
+
+# What an operation's page says of when the operation was queued.
+# $when (string): the instant, as `ui-instant` writes it.
+ui-operation-page-queued = Queued { $when }
+
+# The heading of the section of an operation's page that lists its run's lines.
+ui-operation-log-heading = Log
+
+# What the Log section says above the lines.
+ui-operation-log-body = The lines this run wrote to { -brand-name }'s log, newest first, with any secret masked as the log masks it. A run keeps its newest 5,000 lines, for 30 days after it ends.
+
+# Shown in the Log section when the run wrote no line.
+ui-operation-log-none = This run wrote no line to the log.
+
+# Shown in the Log section when some of the run's oldest lines were let go.
+# $count (number): how many lines were let go.
+ui-operation-log-let-go =
+    { $count ->
+        [one] The run's oldest line was let go, to keep within the limit of 5,000 lines a run.
+       *[other] The run's { $count } oldest lines were let go, to keep within the limit of 5,000 lines a run.
+    }
+
+# Shown in the Log section when the run wrote lines that were lost while the log was too busy to keep them. They are not the run's oldest: they came while the log was behind, and are not numbered.
+# $count (number): how many lines were lost.
+ui-operation-log-lost =
+    { $count ->
+        [one] One more line the run wrote was lost while the log was too busy to keep it.
+       *[other] { $count } more lines the run wrote were lost while the log was too busy to keep them.
+    }
+
+# Shown in the Log section when every line of the run was let go: 30 days after the run ended, or to keep the logs of all runs within 50 MB, the oldest runs first.
+ui-operation-log-gone = This run's lines are gone: a run's lines are kept for 30 days after it ends, and the oldest runs' lines go first when the logs of all runs pass 50 MB.
+
+# The button under the lines that reads the next, older lines.
+ui-operation-log-older = Show older lines
+
+# Said politely once "Show older lines" has added the older lines under those shown.
+# $count (number): how many lines it added.
+ui-operation-log-older-shown =
+    { $count ->
+        [one] One older line shown.
+       *[other] { $count } older lines shown.
+    }

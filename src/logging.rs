@@ -344,6 +344,39 @@ mod tests {
         );
     }
 
+    /// Behind `Masked`, as the daemon installs it, a resolved secret a run's
+    /// line quotes is masked before the line is queued for the run (I4).
+    #[test]
+    fn a_secret_a_runs_line_quotes_is_masked_in_the_line_queued_for_the_run() {
+        let (logger, _pipe) = piped(None);
+        let runs = Arc::new(app::run_log::RunLogQueue::new());
+        let logger = engine::Masked::new(logger.keeping_runs(Arc::clone(&runs)));
+        let secret = "CANARY-run-log-queued-secret";
+        let _open = engine::Masking::of(domain::secrets::Redactor::new(&[
+            domain::secrets::SecretValue::new(secret),
+        ]));
+        let operation = domain::OperationId::from_uuid(domain::Uuid::from_u128(0x1725_0004));
+        app::run_log::within(operation, || {
+            logger.log(
+                &Record::builder()
+                    .level(Level::Warn)
+                    .target("ladderback::worker")
+                    .args(format_args!("serving secret_access_key={secret}"))
+                    .build(),
+            );
+        });
+        let taken = runs.take();
+        let [run] = taken.as_slice() else {
+            panic!("one run's lines, not {taken:?}");
+        };
+        let said: Vec<&str> = run
+            .lines
+            .iter()
+            .map(domain::daemon_log::LogLine::message)
+            .collect();
+        assert_eq!(said, ["serving secret_access_key=***"]);
+    }
+
     #[test]
     fn by_default_errors_warnings_and_infos_are_logged_and_debug_and_trace_are_not() {
         for target in ["ladderback", "ladderback::worker"] {

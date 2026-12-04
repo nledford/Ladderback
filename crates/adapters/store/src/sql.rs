@@ -391,6 +391,79 @@ pub(crate) const LATEST_STATS: &str = select_stats!(" ORDER BY taken_at DESC, id
 /// Parameter: the alias.
 pub(crate) const STATS_HISTORY: &str = select_stats!(" ORDER BY taken_at, id");
 
+/// Whether the operation log holds an operation. Parameter: its ID.
+pub(crate) const OPERATION_HELD: &str = "SELECT 1 FROM operations WHERE id = ?";
+
+/// Starts a run's log, unless it has one. Parameter: the operation's ID.
+pub(crate) const START_RUN_LOG: &str = concat!(
+    "INSERT INTO op_log_runs (op_id, written, let_go, lost, bytes) VALUES (?, 0, 0, 0, 0) ",
+    "ON CONFLICT(op_id) DO NOTHING"
+);
+
+/// A run's counts. Parameter: the operation's ID.
+pub(crate) const RUN_LOG_COUNTS: &str =
+    "SELECT written, let_go, lost, bytes FROM op_log_runs WHERE op_id = ?";
+
+/// Sets a run's counts. Parameters: `written`, `let_go`, `lost`, `bytes`,
+/// the ID.
+pub(crate) const SET_RUN_LOG_COUNTS: &str = concat!(
+    "UPDATE op_log_runs SET written = ?, let_go = ?, lost = ?, bytes = ? ",
+    "WHERE op_id = ?"
+);
+
+/// Keeps one line of a run. Parameters: the ID, `seq`, `ts`, `level`,
+/// `source`, `line`.
+pub(crate) const INSERT_RUN_LOG_LINE: &str = concat!(
+    "INSERT INTO op_logs (op_id, seq, ts, level, source, line) ",
+    "VALUES (?, ?, ?, ?, ?, ?)"
+);
+
+/// Lets go of a run's lines numbered below one, by the primary key, and
+/// answers each one's text in bytes. Parameters: the ID, the oldest number
+/// kept.
+pub(crate) const LET_GO_OLDEST_LINES: &str = concat!(
+    "DELETE FROM op_logs WHERE op_id = ? AND seq < ? ",
+    "RETURNING length(CAST(source AS BLOB)) + length(CAST(line AS BLOB))"
+);
+
+/// The runs that keep lines whose operation ended before a moment: it
+/// finished then, or, ended with no finish time (by recovery), its newest
+/// line kept was written then, or it started then if it keeps none
+/// (`domain::run_log::ended`). A queued or running operation hasn't ended.
+/// Parameter: the moment, in Unix milliseconds.
+pub(crate) const EXPIRED_RUN_LOGS: &str = concat!(
+    "SELECT r.op_id FROM op_log_runs r JOIN operations o ON o.id = r.op_id ",
+    "WHERE r.let_go < r.written AND o.status NOT IN ('queued', 'running') AND COALESCE(",
+    "o.finished_at, ",
+    "(SELECT l.ts FROM op_logs l WHERE l.op_id = r.op_id ORDER BY l.seq DESC LIMIT 1), ",
+    "o.started_at) < ?"
+);
+
+/// The bytes every run's kept lines take.
+pub(crate) const RUN_LOG_BYTES: &str =
+    "SELECT COALESCE(SUM(bytes), 0) FROM op_log_runs WHERE let_go < written";
+
+/// The oldest run that keeps lines, and their bytes.
+pub(crate) const OLDEST_HELD_RUN_LOG: &str = concat!(
+    "SELECT op_id, bytes FROM op_log_runs WHERE let_go < written ",
+    "ORDER BY op_id LIMIT 1"
+);
+
+/// Lets go of every line of a run. Parameter: the ID.
+pub(crate) const LET_GO_RUN_LOG_LINES: &str = "DELETE FROM op_logs WHERE op_id = ?";
+
+/// Counts every line of a run as let go. Parameter: the ID.
+pub(crate) const RUN_LOG_ALL_LET_GO: &str =
+    "UPDATE op_log_runs SET let_go = written, bytes = 0 WHERE op_id = ?";
+
+/// A page of a run's kept lines below a number, newest first, one past the
+/// page so the reader knows whether more are left. Parameters: the ID, the
+/// number, the most lines.
+pub(crate) const RUN_LOG_PAGE: &str = concat!(
+    "SELECT seq, ts, level, source, line FROM op_logs WHERE op_id = ? AND seq < ? ",
+    "ORDER BY seq DESC LIMIT ?"
+);
+
 /// The last release check; no row before the first.
 pub(crate) const RELEASE_CHECK: &str =
     "SELECT checked_at, update_version FROM release_check WHERE id = 1";

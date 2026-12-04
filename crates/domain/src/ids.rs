@@ -15,8 +15,11 @@ impl OperationId {
     /// The operation `text` names in its hyphenated form, as the API names
     /// it, if it is an ID at all. The other forms a UUID can be written in
     /// (simple, braced, URN) are not an operation's ID.
-    pub fn parse(_text: &str) -> Option<Self> {
-        todo!()
+    pub fn parse(text: &str) -> Option<Self> {
+        if text.len() != uuid::fmt::Hyphenated::LENGTH {
+            return None;
+        }
+        Uuid::try_parse(text).ok().map(Self)
     }
 
     pub const fn as_uuid(&self) -> Uuid {

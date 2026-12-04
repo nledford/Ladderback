@@ -8,6 +8,8 @@
 use api::IanaZone;
 use l10n::Localizer;
 
+use crate::routes::instant;
+
 /// What the Log section says of the run's lines, beside those it shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LogNote {
@@ -27,16 +29,27 @@ pub(crate) enum LogNote {
 /// What the section says of a run that numbered `written` lines, let go of
 /// `let_go` of them and lost `lost` more: nothing when it keeps every line
 /// it wrote.
-pub(crate) fn notes(_written: u64, _let_go: u64, _lost: u64) -> Vec<LogNote> {
-    todo!()
+pub(crate) fn notes(written: u64, let_go: u64, lost: u64) -> Vec<LogNote> {
+    let mut notes = Vec::new();
+    if written > 0 && let_go >= written {
+        notes.push(LogNote::Gone);
+    } else if let_go > 0 {
+        notes.push(LogNote::LetGo(let_go));
+    }
+    if lost > 0 {
+        notes.push(LogNote::Lost(lost));
+    } else if written == 0 {
+        notes.push(LogNote::NoLines);
+    }
+    notes
 }
 
 /// When a line of the run's log was written, its `at` as the daemon gave
 /// it, written as the page's locale writes an instant in the viewer's
 /// `zone`, as the operation's queued time is: the wire's own text stays
 /// the `datetime` of the line's `<time>`.
-pub(crate) fn written_at(_localizer: &Localizer, _at: &str, _zone: Option<&IanaZone>) -> String {
-    todo!()
+pub(crate) fn written_at(localizer: &Localizer, at: &str, zone: Option<&IanaZone>) -> String {
+    instant(localizer, at, zone)
 }
 
 #[cfg(test)]

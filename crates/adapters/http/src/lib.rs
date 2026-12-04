@@ -1113,11 +1113,31 @@ struct RunLogQuery {
 /// operation the history doesn't know is refused as `get_operation` refuses
 /// it.
 async fn get_operation_log(
-    State(_state): State<AppState>,
-    axum::extract::Path(_id): axum::extract::Path<String>,
-    _query: Result<axum::extract::Query<RunLogQuery>, axum::extract::rejection::QueryRejection>,
+    State(state): State<AppState>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    query: Result<axum::extract::Query<RunLogQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Response {
-    todo!()
+    let Ok(axum::extract::Query(RunLogQuery { before })) = query else {
+        return refused(StatusCode::BAD_REQUEST, api::ErrorCode::InvalidCursor);
+    };
+    let known = match domain::OperationId::parse(&id) {
+        Some(operation) if state.operations.operation(id.clone()).await.is_ok() => Some(operation),
+        _ => None,
+    };
+    let Some(operation) = known else {
+        return refused_with(
+            StatusCode::NOT_FOUND,
+            api::ErrorCode::OperationUnknown,
+            vec![("operation", api::MsgArg::Text(id))],
+        );
+    };
+    match state.run_logs.page(operation, before).await {
+        Ok(page) => (StatusCode::OK, axum::Json(app::run_log::answer(&page))).into_response(),
+        Err(error) => {
+            log::error!("could not read operation {id}'s log: {error:?}");
+            unavailable(api::ErrorCode::Unknown, Vec::new(), None)
+        }
+    }
 }
 
 /// Cancels a running operation (§4.2): the empty JSON body the JSON-body

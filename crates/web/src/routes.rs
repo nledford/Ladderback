@@ -355,8 +355,10 @@ pub(crate) fn machine_page_id(path: &str) -> Option<&str> {
 /// Whether `path` is an operation's page: `/operations/{id}`, the ID not
 /// empty, with or without the slash the router lets it end in (§16,
 /// decision 204, point 3).
-fn is_operation_page(_path: &str) -> bool {
-    false
+fn is_operation_page(path: &str) -> bool {
+    path.strip_prefix("/operations/")
+        .map(|id| id.strip_suffix('/').unwrap_or(id))
+        .is_some_and(|id| !id.is_empty() && !id.contains('/'))
 }
 
 /// A machine's page's title: its hostname once the page has read it, and

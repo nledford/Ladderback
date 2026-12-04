@@ -15,8 +15,8 @@ pub(crate) struct FirstRead {
 
 impl FirstRead {
     /// A read sent once the events stream had opened `openings` times.
-    pub(crate) fn sent(_openings: u64) -> Self {
-        todo!()
+    pub(crate) fn sent(openings: u64) -> Self {
+        Self { openings }
     }
 
     /// Whether the read, which reached no daemon, is sent again at once, the
@@ -24,8 +24,8 @@ impl FirstRead {
     /// while the read was out, since the daemon answered that opening; never
     /// when it did not, so a daemon that stays away is not asked in a loop,
     /// and the stream's next opening asks again.
-    pub(crate) fn again(self, _openings: u64) -> bool {
-        todo!()
+    pub(crate) fn again(self, openings: u64) -> bool {
+        self.openings != openings
     }
 }
 

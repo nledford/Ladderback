@@ -232,6 +232,22 @@
 # `features/ui/machine_page.feature` run the glue in Chromium, Firefox and
 # WebKit.
 #
+# `crates/web/src/operation_page.rs` is the DOM glue of an operation's page
+# (§4.4; §16, decision 204, point 3): it reads the operation and its run's
+# log a page at a time, sets the page's title, draws its heading, its badge,
+# its Log table and its Show older lines button, and moves focus to the Log
+# heading when that button goes while it has focus. What it shows is
+# decided on the host and gated: the operation's name by
+# `crates/web/src/operations.rs`, its badge by
+# `crates/web/src/operations_page.rs`, which note the Log section shows and
+# the words of each line's time by `crates/web/src/operations/run_log.rs`,
+# whether a first read that reached no daemon is sent again at once by
+# `crates/web/src/operations/first_read.rs`, and that the route leaves its
+# title to the page by `crates/web/src/routes.rs`; the daemon's paging and
+# caps are `domain`'s and the store's. The `@ui` scenarios of
+# `features/ui/operation_page.feature` run the glue in Chromium, Firefox and
+# WebKit.
+#
 # The wasm32-only test modules of `web` (`formatting.rs`, `time_zones.rs`) are
 # not listed: they are declared `#[cfg(test)]`, which cargo-mutants skips (see
 # `main.rs`), and their tests run in `just test-wasm`.
@@ -330,6 +346,7 @@ exclude_globs = [
     "crates/web/src/dashboard_page.rs",
     "crates/web/src/dashboard_page/*.rs",
     "crates/web/src/machine_page.rs",
+    "crates/web/src/operation_page.rs",
     "crates/web/src/settings/agents.rs",
     "crates/web/src/settings/pairing_tokens.rs",
     "crates/web/src/settings/paired_machine.rs",
@@ -484,7 +501,7 @@ exclude_re = [
     # Machines tab, which every `@ui` scenario of
     # `features/ui/approving_machines.feature` opens in Chromium. Named by
     # line, so a moved line brings the mutant back to judge.
-    'crates/web/src/main\.rs:542:50: replace == with != in App$',
+    'crates/web/src/main\.rs:550:50: replace == with != in App$',
     # Each page's `paced` takes which shown value is its first load: DOM
     # glue. A test of `!=` hides the page's "Loading…" while it waits, which
     # the `@ui` scenarios check: the operations page's "A page still waiting
@@ -494,7 +511,7 @@ exclude_re = [
     # answer" (`features/ui/repositories.feature`), and the start page's and
     # the AI agents tab's in `features/ui/first_load.feature`. Named by line,
     # so a moved line brings the mutant back to judge.
-    'crates/web/src/operations_page\.rs:208:75: replace == with != in Operations$',
+    'crates/web/src/operations_page\.rs:209:75: replace == with != in Operations$',
     'crates/web/src/repositories_page\.rs:325:68: replace == with != in Repositories$',
     'crates/web/src/start_page\.rs:130:67: replace == with != in Start$',
     'crates/web/src/settings/ai_agents\.rs:162:67: replace == with != in AiAgentsSection$',

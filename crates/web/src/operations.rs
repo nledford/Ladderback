@@ -13,6 +13,7 @@ use l10n::{Localizer, MessageId, msg};
 
 use crate::announcer::Politeness;
 use crate::components::link::rules::{Destination, Matching};
+use crate::components::tree::rules::encoded;
 use crate::repositories::Sentence;
 use crate::wording::Words;
 
@@ -366,8 +367,11 @@ fn text(value: &str) -> MsgArg {
 /// ID percent-encoded, or `None` for an ID the link's rules refuse even so
 /// (empty, `.` or `..`), and the row shows its name as text. The daemon's
 /// IDs are UUIDs; the page doesn't trust the wire to keep to that.
-pub(crate) fn page_link(_id: &str) -> Option<Destination> {
-    todo!()
+pub(crate) fn page_link(id: &str) -> Option<Destination> {
+    if id.is_empty() {
+        return None;
+    }
+    Destination::route(&format!("/operations/{}", encoded(id)), Matching::Exact)
 }
 
 #[cfg(test)]

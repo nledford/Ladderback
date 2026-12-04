@@ -3,7 +3,7 @@
 //! runs, kept for that operation on its machine, masked as the daemon log
 //! masks them (I4), numbered within the run from 1, and read a page at a
 //! time, newest first, as the recent log is read
-//! ([`daemon_log::read`](crate::daemon_log::read)).
+//! ([`daemon_log::read`]).
 //!
 //! How much is kept is bounded three ways: [`MAX_LINES`] a run, the newest
 //! replacing the oldest, with a count of the lines let go; [`KEPT_FOR`]
@@ -15,7 +15,7 @@
 use jiff::{SignedDuration, Timestamp};
 
 use crate::OperationId;
-use crate::daemon_log::LogLine;
+use crate::daemon_log::{self, LogFilter, LogLine, ReadCut};
 
 /// The most lines a run keeps: past them, the newest replace the oldest.
 pub const MAX_LINES: u64 = 5_000;
@@ -38,14 +38,14 @@ pub const LINE_ROW_BYTES: u64 = 128;
 
 /// The bytes a kept line counts for against [`MAX_BYTES`]: its text, the
 /// source's and the message's bytes, and [`LINE_ROW_BYTES`].
-pub fn line_bytes(_line: &LogLine) -> u64 {
-    todo!()
+pub fn line_bytes(line: &LogLine) -> u64 {
+    row_bytes(u64::try_from(line.weight()).unwrap_or(u64::MAX))
 }
 
 /// The bytes a kept line whose text is `text` bytes counts for against
 /// [`MAX_BYTES`], as [`line_bytes`] counts them.
-pub fn row_bytes(_text: u64) -> u64 {
-    todo!()
+pub fn row_bytes(text: u64) -> u64 {
+    text.saturating_add(LINE_ROW_BYTES)
 }
 
 /// The most lines one page of a run's log holds.
@@ -88,7 +88,7 @@ impl RunLogPage {
     /// Whether every line the run numbered was let go: it numbered some,
     /// and the log keeps none of them.
     pub fn gone(&self) -> bool {
-        todo!()
+        self.written > 0 && self.let_go >= self.written
     }
 }
 
@@ -98,17 +98,28 @@ impl RunLogPage {
 /// ([`daemon_log::READ_MAX_BYTES`]), the number to read the next page below
 /// when more are left, and the run's `counts`.
 pub fn page<'a>(
-    _newest_first: impl IntoIterator<Item = &'a LogLine>,
-    _before: Option<u64>,
-    _counts: RunCounts,
+    newest_first: impl IntoIterator<Item = &'a LogLine>,
+    before: Option<u64>,
+    counts: RunCounts,
 ) -> RunLogPage {
-    todo!()
+    let read = daemon_log::read(newest_first, &LogFilter::default(), before, PAGE_LINES);
+    let next = match read.cut {
+        Some(ReadCut::Lines | ReadCut::Bytes) => read.lines.last().map(|line| line.number()),
+        None => None,
+    };
+    RunLogPage {
+        lines: read.lines.into_iter().cloned().collect(),
+        next,
+        let_go: counts.let_go,
+        lost: counts.lost,
+        written: counts.written,
+    }
 }
 
 /// The number of the oldest line a run that has written `written` lines
 /// keeps under [`MAX_LINES`]: every line numbered below it is let go.
-pub fn oldest_kept(_written: u64) -> u64 {
-    todo!()
+pub fn oldest_kept(written: u64) -> u64 {
+    written.saturating_sub(MAX_LINES).saturating_add(1)
 }
 
 /// When a run's [`KEPT_FOR`] begins: when it ended (`finished_at`); for a
@@ -117,18 +128,22 @@ pub fn oldest_kept(_written: u64) -> u64 {
 /// started (`started_at`) if it keeps none. A run still queued or running
 /// (`finished` false) has no end yet.
 pub fn ended(
-    _finished: bool,
-    _finished_at: Option<Timestamp>,
-    _newest: Option<Timestamp>,
-    _started_at: Option<Timestamp>,
+    finished: bool,
+    finished_at: Option<Timestamp>,
+    newest: Option<Timestamp>,
+    started_at: Option<Timestamp>,
 ) -> Option<Timestamp> {
-    todo!()
+    if finished {
+        finished_at.or(newest).or(started_at)
+    } else {
+        None
+    }
 }
 
 /// Whether the lines of a run that ended at `ended` are let go at `now`:
 /// more than [`KEPT_FOR`] has passed since.
-pub fn expired(_ended: Timestamp, _now: Timestamp) -> bool {
-    todo!()
+pub fn expired(ended: Timestamp, now: Timestamp) -> bool {
+    now.duration_since(ended) > KEPT_FOR
 }
 
 #[cfg(test)]

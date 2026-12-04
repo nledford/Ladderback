@@ -121,14 +121,15 @@ impl<L: Log> Log for Masked<L> {
 
 /// An open running: while it is held, every record [`Masked`] logs is
 /// masked with its redactor. Hold it from before the open starts anything
-/// until its backends are dropped.
-pub(crate) struct Masking {
+/// until its backends are dropped. Public so the daemon's logger can be
+/// tested behind [`Masked`] as the daemon installs it.
+pub struct Masking {
     redactor: Arc<Redactor>,
 }
 
 impl Masking {
     /// Masks every record with `redactor` from now on, until this is dropped.
-    pub(crate) fn of(redactor: Redactor) -> Self {
+    pub fn of(redactor: Redactor) -> Self {
         let redactor = Arc::new(redactor);
         OPEN.lock()
             .unwrap_or_else(PoisonError::into_inner)
