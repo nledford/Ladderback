@@ -989,6 +989,7 @@ async fn recovered_but_not_finished() -> (
         clock.clone(),
         views.clone(),
         Arc::new(crate::fakes::SeededRandom::new(5)),
+        Arc::new(crate::fakes::FakeThisMachine::new(Some("hub")).with_recorded("hub")),
     )
     .recover(old.clone(), OsUserName::parse("nick").unwrap())
     .await;

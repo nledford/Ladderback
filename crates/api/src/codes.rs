@@ -480,6 +480,17 @@ pub enum ErrorCode {
     /// not copied from another computer, or that took one already, so
     /// nothing changed.
     MachineNotCopied,
+    /// A new machine ID was asked for on a hub whose data folder records
+    /// another computer: only `ladderback hub-recover`, the recovery
+    /// handover, records this computer there (decision 137), so nothing
+    /// changed.
+    HubTakesNoNewId,
+    /// A hub didn't start: this computer's machine identifier, or the one
+    /// its data folder records, couldn't be read, so a copy of the hub on
+    /// another computer couldn't be told (decision 137). On Linux in a
+    /// container, the machine's own `/etc/machine-id` mounted read-only
+    /// gives it one. The system's words are its detail.
+    HubMachineIdentifierUnreadable,
     /// The repository did not answer a read in time, so its history, or a
     /// preview of a maintenance run, could not be shown.
     RepositoryReadTimedOut,
@@ -730,6 +741,11 @@ pub enum ErrorCode {
     /// The machine asked to be approved or rejected is approved already: a
     /// rejection takes only a machine that still waits (decision 154).
     MachineApprovedAlready,
+    /// Recovery mode wasn't ended by a confirmation: the hub runs on
+    /// another computer than its data folder records, where only
+    /// `ladderback hub-recover`, the recovery handover, ends it (decision
+    /// 137).
+    RecoveryNeedsHandover,
     /// The hub couldn't read or keep its key or its tokens.
     HubUnavailable,
     /// The machine isn't connected to the hub, so the hub sent it nothing
@@ -1682,6 +1698,8 @@ impl ErrorCode {
             | Self::MaintenanceLeaseLapsed
             | Self::MaintenanceDeletionUnanswered
             | Self::MachineNotCopied
+            | Self::HubTakesNoNewId
+            | Self::HubMachineIdentifierUnreadable
             | Self::RepositoryReadTimedOut
             | Self::ProfileCommandsUnconfirmed => &[],
             Self::AdoptionAmbiguous => &[ArgSpec {
@@ -1843,6 +1861,7 @@ impl ErrorCode {
             | Self::PairingTokenUnknown
             | Self::MachineUnknown
             | Self::MachineApprovedAlready
+            | Self::RecoveryNeedsHandover
             | Self::HubUnavailable
             | Self::MachineOffline
             | Self::MachineCommandsUnsupported

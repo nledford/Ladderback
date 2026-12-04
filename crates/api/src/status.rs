@@ -35,6 +35,8 @@ pub enum FullDiskAccessStateDto {
 /// hub's dashboard shows on its own card: the machine ID it runs under, its
 /// hostname when it is one a hub takes, and its IANA time zone when it has
 /// one. A daemon that never checked, as a test's, tells none of them.
+/// `hub` when a copied data folder is a hub's, which takes no new ID: only
+/// `ladderback hub-recover` records this computer (decision 137).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct MachineDto {
@@ -45,6 +47,8 @@ pub struct MachineDto {
     pub hostname: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zone: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hub: bool,
 }
 
 /// Where this machine stands: `copied` when its data folder came from

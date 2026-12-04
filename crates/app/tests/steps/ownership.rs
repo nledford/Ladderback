@@ -20,27 +20,28 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use app::fakes::{
-    FakeClock, FakeSecrets, FakeSigning, InMemoryAgentRegistry, InMemoryConfigStore,
-    InMemoryDriveFlush, InMemoryIdentity, InMemoryKitViews, InMemoryLeaseCache,
-    InMemoryOperationStore, InMemoryOwnershipRegistry, ListingEngine, RecordingNotifier,
-    SeededRandom,
+    FakeClock, FakeSecrets, FakeSigning, FakeThisMachine, InMemoryAgentRegistry,
+    InMemoryConfigStore, InMemoryDriveFlush, InMemoryIdentity, InMemoryKitViews,
+    InMemoryLeaseCache, InMemoryOperationStore, InMemoryOwnershipRegistry, ListingEngine,
+    RecordingNotifier, SeededRandom,
 };
 use app::leases::{MaintenanceLeases, WatchPauses};
+use app::machine::Standing;
 use app::notifications::Notify;
 use app::others_snapshots::{ListingsDue, NoteListings, OthersSnapshots};
-use app::ownership::{Granting, Reported, RepositoryOwners};
+use app::ownership::{Granting, RecoveryEnd, Reported, RepositoryOwners};
 use app::pairing::{AgentPairing, HubKeys, HubPairing, HubRecovery, proven_floors, signed_grants};
 use app::ports::{
-    ClaimDecision, Clock, ConfigStore, Engine, EngineEvent, Identity, Job, OwnershipRegistry,
-    RepositoryAccess, SnapshotSummary,
+    ClaimDecision, Clock, ConfigStore, Engine, EngineEvent, Identity, Job, MachineError,
+    OwnershipRegistry, RepositoryAccess, SnapshotSummary,
 };
 use app::secrets::ResolveRepository;
 use app::snapshots::ListSnapshots;
 use cucumber::{given, then, when};
 use domain::execution::plan_tags::{MACHINE_TAG_PREFIX, PLAN_TAG_PREFIX};
 use domain::fleet::{
-    AgentRecord, AgentStatus, Fingerprint, GENERATION, Hostname, HubAddress, HubPin, OsUserName,
-    PublicKey, SeedFile, TokenTls,
+    AgentRecord, AgentStatus, Fingerprint, GENERATION, Hostname, HubAddress, HubPin,
+    MachineIdentifier, OsUserName, PublicKey, SeedFile, TokenTls,
 };
 use domain::maintenance::{
     ClaimOutcome, ClaimRefused, EpochLower, Lease, LeaseEpoch, NoLease, ProvenFloor,
@@ -102,6 +103,12 @@ pub(super) struct OwnershipWorld {
     /// Each machine's configuration and notification rules, for a machine
     /// that watches its maintenance.
     watchers: BTreeMap<String, Watcher>,
+    /// The computer the hub runs on: its identifier, and the one its data
+    /// folder records.
+    computer: Arc<FakeThisMachine>,
+    /// Why the hub's last start was refused, which leaves the hub before
+    /// it as it was.
+    start_refused: Option<MachineError>,
 }
 
 /// A machine's configuration, the rules that read it, and what they sent.
@@ -158,8 +165,12 @@ impl Default for OwnershipWorld {
         ));
         let agents = Arc::new(InMemoryAgentRegistry::new());
         let owners = Arc::new(InMemoryOwnershipRegistry::new());
+        let computer = Arc::new(FakeThisMachine::new(Some("hub")).with_recorded("hub"));
         Self {
-            hub: started(&agents, &owners, &clock),
+            hub: started(&agents, &owners, &clock, computer.as_ref())
+                .expect("the hub's computer reads its identifier"),
+            computer,
+            start_refused: None,
             clock,
             agents,
             owners,
@@ -189,29 +200,47 @@ impl OwnershipWorld {
         self.hub.clone()
     }
 
-    /// The hub starts again over `owners`.
+    /// The hub starts again over `owners`, or is refused, as a hub whose
+    /// machine identifier can't be read is (decision 137).
     fn start_hub(&mut self, owners: Arc<InMemoryOwnershipRegistry>) {
         self.owners = owners;
-        self.hub = started(&self.agents, &self.owners, &self.clock);
+        match started(
+            &self.agents,
+            &self.owners,
+            &self.clock,
+            self.computer.as_ref(),
+        ) {
+            Ok(hub) => {
+                self.hub = hub;
+                self.start_refused = None;
+            }
+            Err(error) => self.start_refused = Some(error),
+        }
     }
 }
 
 /// The hub's use case at its start, over `agents` and `owners`, with its
-/// start window opened, as the hub's start opens it.
+/// start window opened, as the hub's start opens it, and in recovery mode
+/// when the check at start finds `computer` isn't the one its data folder
+/// records; refused when that check can't read either identifier
+/// (decision 137).
 fn started(
     agents: &Arc<InMemoryAgentRegistry>,
     owners: &Arc<InMemoryOwnershipRegistry>,
     clock: &Arc<FakeClock>,
-) -> Arc<RepositoryOwners> {
+    computer: &FakeThisMachine,
+) -> Result<Arc<RepositoryOwners>, MachineError> {
+    let standing = app::machine::check_at_start(computer).hub_standing()?;
     let hub = RepositoryOwners::new(
         agents.clone(),
         owners.clone(),
         clock.clone(),
         Arc::new(InMemoryDriveFlush::default()),
-    );
+    )
+    .on_another_machine(standing == Standing::Copied);
     // The in-memory registries answer at once.
     futures::executor::block_on(hub.open()).expect("the registries answer");
-    Arc::new(hub)
+    Ok(Arc::new(hub))
 }
 
 impl OwnershipWorld {
@@ -607,7 +636,8 @@ impl OwnershipWorld {
     /// The person recovers the hub with its recovery seed, its `hub-key`
     /// lost first when `lost`: from now on the hub signs with the keys the
     /// recovery made, and the keys it replaced are kept apart, as a leak
-    /// would keep them.
+    /// would keep them. On another computer than its data folder records,
+    /// the person has said the old hub is stopped or gone.
     async fn recover_hub(&mut self, lost: bool) {
         self.keys().await;
         let identity = self.key_files.clone().expect("the hub's key files");
@@ -625,7 +655,9 @@ impl OwnershipWorld {
             self.clock.clone(),
             Arc::new(InMemoryKitViews::default()),
             Arc::new(SeededRandom::new(77)),
+            self.computer.clone(),
         )
+        .old_hub_gone()
         .recover(seed, OsUserName::parse("nick").unwrap())
         .await
         .expect("the hub is recovered");
@@ -1183,7 +1215,73 @@ async fn not_in_recovery(world: &mut Agent) {
 
 #[when("a person confirms on the hub that the old hub is stopped or gone")]
 async fn confirms_old_hub_gone(world: &mut Agent) {
-    assert!(world.ownership.use_case().end_recovery().await.unwrap());
+    assert_eq!(
+        world.ownership.use_case().end_recovery().await.unwrap(),
+        RecoveryEnd::Ended
+    );
+}
+
+/// On another computer than its data folder records, the confirmation is
+/// refused and changes nothing: only the recovery handover ends recovery
+/// mode there (decision 137).
+#[then("a person's confirmation on the hub that the old hub is stopped or gone doesn't end it")]
+async fn confirmation_refused(world: &mut Agent) {
+    assert_eq!(
+        world.ownership.use_case().end_recovery().await.unwrap(),
+        RecoveryEnd::NeedsHandover
+    );
+    assert!(world.ownership.use_case().recovering().await.unwrap());
+    assert!(
+        world.ownership.use_case().needs_handover(),
+        "the page is told only the recovery handover ends it"
+    );
+}
+
+#[given(
+    "the hub's data folder is copied with its key files to a computer with another machine identifier"
+)]
+fn copied_to_another_computer(world: &mut Agent) {
+    // The in-memory key files go with it; the data folder still records
+    // the computer it was copied from.
+    world.ownership.computer =
+        Arc::new(FakeThisMachine::new(Some("new-computer")).with_recorded("hub"));
+}
+
+#[given("the hub's computer gives no machine identifier, as a container without its own does")]
+fn computer_gives_none(world: &mut Agent) {
+    world.ownership.computer = Arc::new(FakeThisMachine::new(None).with_recorded("hub"));
+}
+
+#[given("the hub's data folder records a machine identifier that can't be read")]
+fn record_unreadable(world: &mut Agent) {
+    let computer = FakeThisMachine::new(Some("hub")).with_recorded("hub");
+    computer.refuse_recorded(Some(MachineError {
+        detail: "machine-identifier holds no machine identifier".to_owned(),
+    }));
+    world.ownership.computer = Arc::new(computer);
+}
+
+#[then("the hub doesn't start, as its machine identifier can't be read")]
+fn start_refused_unread(world: &mut Agent) {
+    assert!(
+        world.ownership.start_refused.is_some(),
+        "the hub started, unable to tell a copy of itself"
+    );
+}
+
+#[when("the hub starts")]
+fn hub_starts(world: &mut Agent) {
+    let owners = world.ownership.owners.clone();
+    world.ownership.start_hub(owners);
+}
+
+#[then("the hub's data folder records this computer's machine identifier")]
+fn records_this_computer(world: &mut Agent) {
+    let recorded = app::ports::ThisMachine::recorded(world.ownership.computer.as_ref()).unwrap();
+    assert_eq!(
+        recorded.as_ref().map(MachineIdentifier::as_str),
+        Some("new-computer")
+    );
 }
 
 #[then(expr = "the claim of {string} was refused because the hub has just started")]

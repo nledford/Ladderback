@@ -493,13 +493,18 @@ async fn approve(
 }
 
 /// Whether the hub is in recovery mode, as a [`api::HubRecoveryDto`]: the
-/// Machines tab shows its notice while it is (decision 137).
+/// Machines tab shows its notice while it is, and, when only the recovery
+/// handover ends it, says so and offers no confirmation (decision 137).
 async fn recovery(State(state): State<AppState>) -> Response {
     let Some(pairing) = pairing_of(&state) else {
         return not_a_hub();
     };
     match pairing.recovering().await {
-        Ok(recovering) => axum::Json(api::HubRecoveryDto { recovering }).into_response(),
+        Ok(recovering) => axum::Json(api::HubRecoveryDto {
+            recovering,
+            needs_handover: pairing.needs_handover(),
+        })
+        .into_response(),
         Err(error) => hub_refusal(&error),
     }
 }
@@ -743,6 +748,11 @@ async fn end_recovery(State(state): State<AppState>, request: Request) -> Respon
         confirmation: StepUpConfirmation::parse(confirmation).ok(),
     };
     match pairing.end_recovery_asked(ask).await {
+        // On another machine than its data folder records, only the
+        // recovery handover ends recovery mode (decision 137).
+        Ok(app::ownership::RecoveryEnd::NeedsHandover) => {
+            crate::refused(StatusCode::CONFLICT, ErrorCode::RecoveryNeedsHandover)
+        }
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
         Err(refused) => ask_refusal(refused),
     }

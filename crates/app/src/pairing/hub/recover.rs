@@ -22,14 +22,15 @@ use std::sync::Arc;
 
 use domain::Timestamp;
 use domain::fleet::{
-    EpochSeconds, Fingerprint, KeyFile, KitAct, KitView, KitViewer, KitWay, OsUserName, PublicKey,
-    Recovery, SeedFile, SeedText, SignedMessage, SigningSeed,
+    EpochSeconds, Fingerprint, KeyFile, KitAct, KitView, KitViewer, KitWay, MachineIdentifier,
+    OsUserName, PublicKey, Recovery, SeedFile, SeedText, SignedMessage, SigningSeed,
 };
 
 use super::HubPairingError;
 use super::kit::RecoveryKit;
 use crate::ports::{
-    Clock, Identity, IdentityError, KitViews, Random, RandomUnavailable, Signing, SigningError,
+    Clock, Identity, IdentityError, KitViews, MachineError, Random, RandomUnavailable, Signing,
+    SigningError, ThisMachine,
 };
 
 /// Why `hub-recover` failed: nothing changed, but for
@@ -50,12 +51,24 @@ pub enum RecoverRefused {
     NumberExhausted,
     /// The hub's clock reads before 1970, which no statement can carry.
     ClockBeforeEpoch,
+    /// This machine's identifier, or the one the data folder records,
+    /// couldn't be read, so nothing changed: the recovery records this
+    /// machine's, so the hub's next start on it isn't in recovery mode, and
+    /// asks first whether the old hub is gone when the record is another
+    /// machine's (decision 137).
+    MachineUnread(MachineError),
+    /// The data folder records another machine than this one, and nobody
+    /// said the old hub is stopped or gone ([`HubRecovery::old_hub_gone`]),
+    /// so nothing changed: two hubs with one data folder would both grant
+    /// (decision 137).
+    OldHubNotGone,
     /// The key files, the kit's views, the signing or the randomness
     /// failed.
     Hub(HubPairingError),
     /// The recovery was kept, so the hub is recovered, but its files
     /// failed while they were put in place: the hub's next start finishes
-    /// it, and `ladderback recovery-kit` then shows the new kit.
+    /// it, and `ladderback recovery-kit` then shows the new kit. This
+    /// machine's identifier isn't recorded.
     KeptNotFinished(HubPairingError),
 }
 
@@ -83,14 +96,19 @@ impl From<RandomUnavailable> for RecoverRefused {
     }
 }
 
-/// The recovery, on the key files of the hub's data folder alone: it
-/// opens no database, and runs only while the daemon is stopped.
+/// The recovery, on the key files of the hub's data folder and the machine
+/// identifier it records alone: it opens no database, and runs only while
+/// the daemon is stopped.
 pub struct HubRecovery {
     identity: Arc<dyn Identity>,
     signing: Arc<dyn Signing>,
     clock: Arc<dyn Clock>,
     views: Arc<dyn KitViews>,
     random: Arc<dyn Random>,
+    machine: Arc<dyn ThisMachine>,
+    /// Whether the person said the old hub is stopped or gone, which a
+    /// recovery on another machine than the data folder records needs.
+    old_hub_gone: bool,
 }
 
 impl HubRecovery {
@@ -100,6 +118,7 @@ impl HubRecovery {
         clock: Arc<dyn Clock>,
         views: Arc<dyn KitViews>,
         random: Arc<dyn Random>,
+        machine: Arc<dyn ThisMachine>,
     ) -> Self {
         Self {
             identity,
@@ -107,7 +126,30 @@ impl HubRecovery {
             clock,
             views,
             random,
+            machine,
+            old_hub_gone: false,
         }
+    }
+
+    /// The recovery, once the person said the old hub is stopped or gone:
+    /// on another machine than the data folder records, it goes ahead only
+    /// then (decision 137).
+    #[must_use]
+    pub fn old_hub_gone(self) -> Self {
+        Self {
+            old_hub_gone: true,
+            ..self
+        }
+    }
+
+    /// Whether this machine is another than the one the data folder
+    /// records, as a hub copied from another machine runs: the person is
+    /// then asked whether the old hub is stopped or gone before the seed is
+    /// read. Refused when this machine's identifier, or the one recorded,
+    /// can't be read, so no seed is read and nothing changes (decision 137).
+    pub fn elsewhere(&self) -> Result<bool, RecoverRefused> {
+        let (here, recorded) = self.machine_check()?;
+        Ok(recorded.is_some_and(|recorded| recorded != here))
     }
 
     /// The fingerprint of the recovery key `seed` makes: the one its
@@ -119,12 +161,22 @@ impl HubRecovery {
     /// Recovers the hub with `seed`, run by `user`, and answers the new
     /// Recovery Kit, whose view is recorded before anything changes, as
     /// `ladderback recovery-kit` records one. A seed that isn't the hub's
-    /// recovery seed changes nothing.
+    /// recovery seed changes nothing. This machine's identifier and the
+    /// one recorded are read before anything changes; on another machine
+    /// than the record's, nothing changes unless the person said the old
+    /// hub is gone. This machine's is recorded only once the recovery is
+    /// kept and its files are in place, so a recovery cut short leaves a
+    /// hub copied from another machine in recovery mode, never one that
+    /// records this machine with no recovery handover (decision 137).
     pub async fn recover(
         &self,
         seed: SigningSeed,
         user: OsUserName,
     ) -> Result<Recovered, RecoverRefused> {
+        let (here, recorded) = self.machine_check()?;
+        if recorded.as_ref().is_some_and(|recorded| *recorded != here) && !self.old_hub_gone {
+            return Err(RecoverRefused::OldHubNotGone);
+        }
         let identity = self.identity.as_ref();
         finish_recovery(identity, self.signing.as_ref()).await?;
         let kept = identity
@@ -209,7 +261,40 @@ impl HubRecovery {
                 recovery_number: number,
             },
             replaced_hub_key_known,
+            machine: self.record(&here, recorded.as_ref()),
         })
+    }
+
+    /// The identifier the operating system gives this machine, and the
+    /// one the data folder records, if any.
+    fn machine_check(
+        &self,
+    ) -> Result<(MachineIdentifier, Option<MachineIdentifier>), RecoverRefused> {
+        let here = self
+            .machine
+            .identifier()
+            .map_err(RecoverRefused::MachineUnread)?;
+        let recorded = self
+            .machine
+            .recorded()
+            .map_err(RecoverRefused::MachineUnread)?;
+        Ok((here, recorded))
+    }
+
+    /// Records `here` as this hub's machine, once its recovery is done,
+    /// where the data folder recorded `recorded` before it began.
+    fn record(
+        &self,
+        here: &MachineIdentifier,
+        recorded: Option<&MachineIdentifier>,
+    ) -> MachineRecorded {
+        if recorded == Some(here) {
+            return MachineRecorded::Already;
+        }
+        match self.machine.record(here) {
+            Ok(()) => MachineRecorded::Recorded,
+            Err(error) => MachineRecorded::Failed(error),
+        }
     }
 
     /// The public half of the hub key this recovery replaces, so the
@@ -229,13 +314,30 @@ impl HubRecovery {
     }
 }
 
-/// A recovery done: its new Recovery Kit, and whether the hub knows the
-/// hub key it replaced. When it doesn't, the floors that key signed prove
-/// nothing, and each holder waits out its lease (#2005).
+/// A recovery done: its new Recovery Kit, whether the hub knows the hub
+/// key it replaced, and whether it recorded this machine's identifier.
+/// When it doesn't know the key, the floors that key signed prove nothing,
+/// and each holder waits out its lease (#2005).
 #[derive(Debug)]
 pub struct Recovered {
     pub kit: RecoveryKit,
     pub replaced_hub_key_known: bool,
+    pub machine: MachineRecorded,
+}
+
+/// What became of this machine's identifier once the recovery was done
+/// (decision 137).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MachineRecorded {
+    /// The data folder already recorded it: the hub was on this machine.
+    Already,
+    /// The data folder recorded another machine's, or none, and records
+    /// this one's now: a hub copied from another machine is no longer in
+    /// recovery mode from its next start.
+    Recorded,
+    /// It couldn't be recorded: the hub's next start, when the data folder
+    /// records another machine's, is still in recovery mode.
+    Failed(MachineError),
 }
 
 /// Puts the seeds of the recovery just kept in place and its new recovery

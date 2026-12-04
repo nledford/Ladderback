@@ -12,6 +12,10 @@ pub struct FakeThisMachine {
     recorded: Mutex<Option<MachineIdentifier>>,
     /// The machine ID the last renewal gave, and how many there were.
     renewed: Mutex<(Option<AgentId>, u128)>,
+    /// The error the next records give, while set.
+    refuse_record: Mutex<Option<MachineError>>,
+    /// The error the next reads of the record give, while set.
+    refuse_recorded: Mutex<Option<MachineError>>,
 }
 
 impl FakeThisMachine {
@@ -22,7 +26,26 @@ impl FakeThisMachine {
             identifier: identifier.map(parsed),
             recorded: Mutex::new(None),
             renewed: Mutex::new((None, 0)),
+            refuse_record: Mutex::new(None),
+            refuse_recorded: Mutex::new(None),
         }
+    }
+
+    /// Makes every record fail with `error`, or none when `None`.
+    pub fn refuse_record(&self, error: Option<MachineError>) {
+        *self
+            .refuse_record
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = error;
+    }
+
+    /// Makes every read of the record fail with `error`, as a damaged
+    /// record does, or none when `None`.
+    pub fn refuse_recorded(&self, error: Option<MachineError>) {
+        *self
+            .refuse_recorded
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = error;
     }
 
     /// Records `identifier` beside the machine ID, as a data folder made on
@@ -50,6 +73,14 @@ impl ThisMachine for FakeThisMachine {
     }
 
     fn recorded(&self) -> Result<Option<MachineIdentifier>, MachineError> {
+        if let Some(error) = self
+            .refuse_recorded
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        {
+            return Err(error);
+        }
         Ok(self
             .recorded
             .lock()
@@ -58,6 +89,14 @@ impl ThisMachine for FakeThisMachine {
     }
 
     fn record(&self, identifier: &MachineIdentifier) -> Result<(), MachineError> {
+        if let Some(error) = self
+            .refuse_record
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        {
+            return Err(error);
+        }
         *self.recorded.lock().unwrap_or_else(PoisonError::into_inner) = Some(identifier.clone());
         Ok(())
     }

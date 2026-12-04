@@ -1131,7 +1131,8 @@ fn maintenance_leases(
 
 /// Where this machine stands, from the check at start of whether its data
 /// folder was copied from another computer (§7.1, §16 decision 144), each
-/// finding said in the log. A check that can't tell refuses nothing.
+/// finding said in the log. A check that can't tell refuses nothing here;
+/// a hub's start refuses it, once hub mode is decided (decision 137).
 fn machine_checked(machine: &dyn app::ports::ThisMachine) -> app::machine::Standing {
     use app::machine::Found;
     let found = app::machine::check_at_start(machine);
@@ -1144,8 +1145,10 @@ fn machine_checked(machine: &dyn app::ports::ThisMachine) -> app::machine::Stand
             "this computer's machine identifier couldn't be recorded beside the machine ID, so a copy of this data folder on another computer can't be told yet; the next start tries again: {}",
             error.detail
         ),
+        // What the copy does next, a new machine ID or `hub-recover`, is
+        // said once hub mode is decided (decision 137).
         Found::Copied => log::warn!(
-            "this data folder was copied from another computer: backups run as usual, and forget, prune and adoption are stopped so this computer can't remove the other's snapshots; if this is a new computer, take a new machine ID on the start page"
+            "this data folder was copied from another computer: backups run as usual, and forget, prune and adoption are stopped so this computer can't remove the other's snapshots"
         ),
         Found::Unread(error) => log::warn!(
             "this computer's machine identifier couldn't be read, so a copy of this data folder from another computer can't be told, and maintenance runs as usual: {}",

@@ -752,6 +752,12 @@ error-machine-unknown = No { -machine } is registered under that ID with that ke
 # already: another page approved it first.
 error-machine-approved-already = That { -machine } is approved already.
 
+# A confirmation that the old hub is stopped or gone didn't end recovery
+# mode: the hub runs on another computer than its data folder records, where
+# only the recovery handover, `ladderback hub-recover` with the recovery
+# seed, ends it. The command is typed as it is: keep it a string literal.
+error-recovery-needs-handover = This { -hub } runs on another computer than its data folder was last used on, so a confirmation doesn't end recovery mode here. Stop the { -hub }, run { "ladderback hub-recover" } with the seed from your Recovery Kit, then start the { -hub } again.
+
 # The hub couldn't read or keep its key or its tokens.
 error-hub-unavailable = The { -hub } couldn't read or keep its key or its pairing tokens. Its log says why.
 
@@ -892,6 +898,22 @@ error-maintenance-data-folder-copied = This computer's data folder came from ano
 # another computer, nor did the hub refuse this computer as a second one or
 # remove it, or a new ID was taken for it already, so nothing changed.
 error-machine-not-copied = No new machine ID was taken: this computer's data folder wasn't copied from another computer and its { -hub } didn't refuse or remove it, or it took a new ID already. Nothing changed.
+
+# A new machine ID was asked for on a hub whose data folder was copied from
+# another computer. Only the recovery handover, `ladderback hub-recover`,
+# records this computer as the hub's, so nothing changed. The command is
+# typed as it is: keep it a string literal.
+error-hub-takes-no-new-id = No new machine ID was taken: this computer is a { -hub }, whose data folder was last used on another computer. Stop the { -hub }, run { "ladderback hub-recover" } with the seed from your Recovery Kit, then start the { -hub } again. Nothing changed.
+
+# A hub didn't start: this computer's machine identifier, or the one its data
+# folder records, couldn't be read, so it couldn't tell whether it is a copy
+# of the hub on another computer, which would grant leases beside the
+# original. In a Linux container, mounting the host's own machine
+# identifier file read-only gives it one. The path and the mount option are
+# typed as they are: keep them string literals. $detail is the operating
+# system's own words.
+error-hub-machine-identifier-unreadable = The { -hub } didn't start: it couldn't read this computer's machine identifier, so it couldn't tell whether it was copied from another computer. In a container, mount the computer's own { "/etc/machine-id" } into it read-only ({ "/etc/machine-id:/etc/machine-id:ro" }), then start the { -hub } again.
+    .with-detail = The { -hub } didn't start: it couldn't read this computer's machine identifier ({ $detail }), so it couldn't tell whether it was copied from another computer. In a container, mount the computer's own { "/etc/machine-id" } into it read-only ({ "/etc/machine-id:/etc/machine-id:ro" }), then start the { -hub } again.
 
 # The repository did not answer a read in time, so there was nothing to show
 # or to review.

@@ -21,7 +21,7 @@ use super::wire::{
     released_payload, welcome_payload, withheld_payload,
 };
 use crate::access::Access;
-use crate::ownership::{Granting, RepositoryOwners};
+use crate::ownership::{Granting, RecoveryEnd, RepositoryOwners};
 use crate::ports::{
     Added, AgentRegistry, Clock, EventBus, Identity, IdentityError, KitViews, KitViewsError,
     Random, RandomUnavailable, ReportInbox, Signing, SigningError, StoreError,
@@ -54,7 +54,7 @@ pub use lease_proof::{proven_floors, signed_grants};
 pub use live::{progress_dto, time_of};
 pub use offline::{MACHINES_WATCHED_EVERY, WatchMachines};
 pub use presence::{CloseConnection, CommandQueue, OutgoingCommand};
-pub use recover::{HubRecovery, RecoverRefused, Recovered};
+pub use recover::{HubRecovery, MachineRecorded, RecoverRefused, Recovered};
 
 /// The hub's side of pairing: its keys, its tokens, and its answers to an
 /// agent's `Connect` and `Pair`.
@@ -1130,13 +1130,23 @@ impl HubPairing {
         }
     }
 
-    /// Ends recovery mode, once a person's step-up holds.
-    async fn end_recovery(&self) -> Result<bool, HubPairingError> {
+    /// Whether only the recovery handover, `hub-recover`, ends the hub's
+    /// recovery mode, as on another machine than its data folder records
+    /// (decision 137); a hub that keeps no owners never needs it.
+    pub fn needs_handover(&self) -> bool {
+        self.owners
+            .as_ref()
+            .is_some_and(|owners| owners.needs_handover())
+    }
+
+    /// Ends recovery mode, once a person's step-up holds; a hub that keeps
+    /// no owners was never in it.
+    async fn end_recovery(&self) -> Result<RecoveryEnd, HubPairingError> {
         let Some(owners) = &self.owners else {
-            return Ok(false);
+            return Ok(RecoveryEnd::NotRecovering);
         };
         let ended = owners.end_recovery().await?;
-        if ended {
+        if ended == RecoveryEnd::Ended {
             *self
                 .warned_recovering
                 .lock()

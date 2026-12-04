@@ -19,12 +19,14 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use api::MsgArg;
-use app::pairing::{HubPairingError, HubRecovery, RecoverRefused};
+use app::pairing::{HubPairingError, HubRecovery, MachineRecorded, RecoverRefused};
+use app::ports::MachineError;
 use domain::fleet::{SEED_CHARACTERS, SeedText, SigningSeed};
-use l10n::{Localizer, msg};
+use l10n::{Localizer, MessageId, msg};
 use platform::data_dir_lock::{DataDirLock, LockError};
 use platform::identity::FileIdentity;
 use platform::kit_views::FileKitViews;
+use platform::this_machine::SystemMachine;
 use platform::{SystemClock, private_file, terminal};
 use signing_adapter::AwsLcSigning;
 use zeroize::Zeroizing;
@@ -33,6 +35,7 @@ use super::recovery_kit::{
     KitOutput, KitOutputRefused, discard, kit_output, kit_text, owner, write_kit,
 };
 use super::{exposed, refused, runtime};
+use crate::confirm::{Question, confirmed};
 use crate::output::{to_stderr, to_stdout};
 use crate::{finish, say, text};
 
@@ -44,22 +47,24 @@ const MAX_SEED_LINE_BYTES: usize = 256;
 /// lines around them.
 const MAX_SEED_LINES: usize = SEED_CHARACTERS + 12;
 
-/// `ladderback hub-recover [--out <path>]`. `given` says whether anything
-/// was given after the command, which is refused unread: a seed there
-/// would be kept by `ps` and the shell's history.
-pub(crate) fn hub_recover(out: Option<PathBuf>, given: bool, plain: bool) -> ExitCode {
+/// `ladderback hub-recover [--out <path>] [--yes]`. `given` says whether
+/// anything was given after the command, which is refused unread: a seed
+/// there would be kept by `ps` and the shell's history. `yes` answers
+/// that the old hub is stopped or gone, which the command asks on another
+/// machine than the data folder records (decision 137).
+pub(crate) fn hub_recover(out: Option<PathBuf>, yes: bool, given: bool, plain: bool) -> ExitCode {
     // Core dumps and debugger attach are off before the seed is read
     // (decision 98).
     let localizer = crate::start_protected(plain, None);
     let ran = if given {
         say(&localizer, msg::CLI_HUB_RECOVER_SEED_GIVEN, &[]).map(|()| ExitCode::FAILURE)
     } else {
-        run(&localizer, out)
+        run(&localizer, out, yes)
     };
     finish(&localizer, ran)
 }
 
-fn run(localizer: &Localizer, out: Option<PathBuf>) -> io::Result<ExitCode> {
+fn run(localizer: &Localizer, out: Option<PathBuf>, yes: bool) -> io::Result<ExitCode> {
     let output = match kit_output(terminal::stdout_is_terminal(), out) {
         Ok(output) => output,
         Err(KitOutputRefused::NotATerminal) => {
@@ -106,8 +111,27 @@ fn run(localizer: &Localizer, out: Option<PathBuf>) -> io::Result<ExitCode> {
     {
         return file_exists(localizer, path);
     }
-    let (seed, recovery) = match read(localizer, &data_dir)? {
-        Ok(read) => read,
+    // On another machine than the data folder records, the hub is in
+    // recovery mode, and the recovery ends it only once the person says the
+    // old hub is stopped or gone: asked before the seed is read, so a "no"
+    // reads no seed and changes nothing. An identifier, this machine's or
+    // the one recorded, that can't be read refuses before the seed too
+    // (decision 137).
+    let recovery = recovery(&data_dir);
+    let elsewhere = match recovery.elsewhere() {
+        Ok(elsewhere) => elsewhere,
+        Err(refusal) => return recover_refused(localizer, &refusal, false),
+    };
+    let recovery = if elsewhere {
+        if !confirmed(localizer, &OLD_HUB_GONE, terminal::stdin_is_terminal(), yes)? {
+            return Ok(ExitCode::FAILURE);
+        }
+        recovery.old_hub_gone()
+    } else {
+        recovery
+    };
+    let seed = match read(localizer, &recovery)? {
+        Ok(seed) => seed,
         Err(code) => return Ok(code),
     };
     let file = match &output {
@@ -120,15 +144,16 @@ fn run(localizer: &Localizer, out: Option<PathBuf>) -> io::Result<ExitCode> {
             Err(error) => return refused(localizer, &error.to_string()),
         },
     };
-    let (kit, replaced_hub_key_known) = match runtime.block_on(recovery.recover(seed, user)) {
-        Ok(recovered) => (recovered.kit, recovered.replaced_hub_key_known),
+    let recovered = match runtime.block_on(recovery.recover(seed, user)) {
+        Ok(recovered) => recovered,
         Err(refusal) => {
             if let KitOutput::File(path) = &output {
                 discard(path);
             }
-            return recover_refused(localizer, &refusal);
+            return recover_refused(localizer, &refusal, elsewhere);
         }
     };
+    let kit = recovered.kit;
     let shown = kit_text(localizer, &kit, &domain::TimeZone::system());
     match (output, file) {
         (KitOutput::File(path), Some(file)) => {
@@ -155,10 +180,26 @@ fn run(localizer: &Localizer, out: Option<PathBuf>) -> io::Result<ExitCode> {
             ("number", MsgArg::Count(u64::from(kit.recovery_number))),
         ],
     )?;
-    if !replaced_hub_key_known {
+    if !recovered.replaced_hub_key_known {
         say(localizer, msg::CLI_HUB_RECOVER_OLD_KEY_NOT_KEPT, &[])?;
     }
-    Ok(ExitCode::SUCCESS)
+    // An identifier that couldn't be recorded leaves the hub in recovery
+    // mode at its next start: the command failed at what it was run for.
+    match recovered.machine {
+        MachineRecorded::Already => Ok(ExitCode::SUCCESS),
+        MachineRecorded::Recorded => {
+            say(localizer, msg::CLI_HUB_RECOVER_MACHINE_RECORDED, &[])?;
+            Ok(ExitCode::SUCCESS)
+        }
+        MachineRecorded::Failed(error) => {
+            say(
+                localizer,
+                msg::CLI_HUB_RECOVER_MACHINE_NOT_RECORDED,
+                &[("detail", text(error.detail))],
+            )?;
+            Ok(ExitCode::FAILURE)
+        }
+    }
 }
 
 /// Says the kit's file `path` is taken, and nothing was changed.
@@ -171,13 +212,25 @@ fn file_exists(localizer: &Localizer, path: &Path) -> io::Result<ExitCode> {
     Ok(ExitCode::FAILURE)
 }
 
-/// Reads the seed and shows its recovery key's fingerprint: the seed and
-/// the recovery of the hub in `data_dir`, or the status to end with once
-/// said why there is none.
+/// The recovery of the hub in `data_dir`, on this machine.
+fn recovery(data_dir: &Path) -> HubRecovery {
+    HubRecovery::new(
+        Arc::new(FileIdentity::in_data_dir(data_dir)),
+        Arc::new(AwsLcSigning),
+        Arc::new(SystemClock),
+        Arc::new(FileKitViews::in_data_dir(data_dir)),
+        Arc::new(platform::random::OsRandom),
+        Arc::new(SystemMachine::in_data_dir(data_dir)),
+    )
+}
+
+/// Reads the seed and shows its recovery key's fingerprint, as `recovery`
+/// makes it: the seed, or the status to end with once said why there is
+/// none.
 fn read(
     localizer: &Localizer,
-    data_dir: &Path,
-) -> io::Result<Result<(SigningSeed, HubRecovery), ExitCode>> {
+    recovery: &HubRecovery,
+) -> io::Result<Result<SigningSeed, ExitCode>> {
     let seed = match read_seed(localizer) {
         Ok(Some(seed)) => seed,
         Ok(None) => {
@@ -186,26 +239,24 @@ fn read(
         }
         Err(error) => return refused(localizer, &error.to_string()).map(Err),
     };
-    let recovery = HubRecovery::new(
-        Arc::new(FileIdentity::in_data_dir(data_dir)),
-        Arc::new(AwsLcSigning),
-        Arc::new(SystemClock),
-        Arc::new(FileKitViews::in_data_dir(data_dir)),
-        Arc::new(platform::random::OsRandom),
-    );
     match recovery.fingerprint(&seed) {
         Ok(fingerprint) => say(
             localizer,
             msg::CLI_HUB_RECOVER_SEED_KEY,
             &[("fingerprint", text(fingerprint))],
         )?,
-        Err(refusal) => return recover_refused(localizer, &refusal).map(Err),
+        Err(refusal) => return recover_refused(localizer, &refusal, false).map(Err),
     }
-    Ok(Ok((seed, recovery)))
+    Ok(Ok(seed))
 }
 
-/// Says why the hub wasn't recovered, or wasn't finished.
-fn recover_refused(localizer: &Localizer, refusal: &RecoverRefused) -> io::Result<ExitCode> {
+/// Says why the hub wasn't recovered, or wasn't finished, on another
+/// machine than the data folder records when `elsewhere`.
+fn recover_refused(
+    localizer: &Localizer,
+    refusal: &RecoverRefused,
+    elsewhere: bool,
+) -> io::Result<ExitCode> {
     let (id, args) = match refusal {
         RecoverRefused::NoRecoveryKey => (msg::CLI_HUB_RECOVER_NOT_A_HUB, Vec::new()),
         RecoverRefused::WrongSeed { seed, kept } => (
@@ -214,19 +265,53 @@ fn recover_refused(localizer: &Localizer, refusal: &RecoverRefused) -> io::Resul
         ),
         RecoverRefused::NumberExhausted => (msg::CLI_HUB_RECOVER_NUMBER_EXHAUSTED, Vec::new()),
         RecoverRefused::ClockBeforeEpoch => (msg::CLI_HUB_RECOVER_CLOCK, Vec::new()),
+        RecoverRefused::MachineUnread(error) => return machine_unread(localizer, error),
+        // The question was answered before the seed was read, so this
+        // is said only if the record changed meanwhile: nothing changed.
+        RecoverRefused::OldHubNotGone => (msg::CLI_HUB_RECOVER_OLD_HUB_GONE_DECLINED, Vec::new()),
         RecoverRefused::Hub(HubPairingError::Identity(error)) => match exposed(error) {
             Some(args) => (msg::CLI_KEY_FILE_EXPOSED, args),
             None => return refused(localizer, &format!("{error:?}")),
         },
         RecoverRefused::Hub(error) => return refused(localizer, &format!("{error:?}")),
         RecoverRefused::KeptNotFinished(error) => (
-            msg::CLI_HUB_RECOVER_KEPT_NOT_FINISHED,
+            kept_not_finished(elsewhere),
             vec![("detail", text(format!("{error:?}")))],
         ),
     };
     say(localizer, id, &args)?;
     Ok(ExitCode::FAILURE)
 }
+
+/// What a recovery kept but not finished says. On another machine than the
+/// data folder records, this machine isn't recorded, so finishing it
+/// leaves the hub in recovery mode: the person runs `hub-recover` again
+/// with the new kit's seed, which records it (decision 137).
+fn kept_not_finished(elsewhere: bool) -> MessageId {
+    if elsewhere {
+        msg::CLI_HUB_RECOVER_KEPT_NOT_FINISHED_ELSEWHERE
+    } else {
+        msg::CLI_HUB_RECOVER_KEPT_NOT_FINISHED
+    }
+}
+
+/// Says this machine's identifier couldn't be read, so nothing changed.
+fn machine_unread(localizer: &Localizer, error: &MachineError) -> io::Result<ExitCode> {
+    say(
+        localizer,
+        msg::CLI_HUB_RECOVER_MACHINE_UNREAD,
+        &[("detail", text(&error.detail))],
+    )?;
+    Ok(ExitCode::FAILURE)
+}
+
+/// What `hub-recover` asks on another machine than the data folder
+/// records, before it reads the seed (decision 137).
+const OLD_HUB_GONE: Question = Question {
+    ask: msg::CLI_HUB_RECOVER_OLD_HUB_GONE_CONFIRM,
+    declined: msg::CLI_HUB_RECOVER_OLD_HUB_GONE_DECLINED,
+    no_terminal: msg::CLI_HUB_RECOVER_OLD_HUB_GONE_NO_TERMINAL,
+};
 
 /// The seed, read at a prompt that doesn't show it or from standard input,
 /// a line at a time until its 52 characters are in, an empty line ends it,
@@ -275,4 +360,27 @@ fn read_seed(localizer: &Localizer) -> io::Result<Option<SigningSeed>> {
         to_stderr("\n")?;
     }
     Ok(SeedText::read(&typed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A recovery kept but not finished on another machine than the data
+    /// folder records tells the person to run `hub-recover` again with the
+    /// new kit's seed, which ends recovery mode there; on its own machine,
+    /// the hub's next start ends it (decision 137).
+    #[test]
+    fn a_recovery_cut_short_on_another_machine_says_to_run_it_again() {
+        let localizer = Localizer::new(&[]);
+        let elsewhere = localizer
+            .message(kept_not_finished(true), &[("detail", text("disk full"))])
+            .into_text();
+        assert!(elsewhere.contains("ladderback recovery-kit"), "{elsewhere}");
+        assert!(elsewhere.contains("ladderback hub-recover"), "{elsewhere}");
+        let here = localizer
+            .message(kept_not_finished(false), &[("detail", text("disk full"))])
+            .into_text();
+        assert!(!here.contains("ladderback hub-recover"), "{here}");
+    }
 }

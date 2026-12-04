@@ -77,8 +77,14 @@ pub(crate) enum TokenAsk {
 }
 
 /// The hub's pairing over `store` and the key files in `data_dir`, taking
-/// its approved agents' reports into `store` (§7.2).
-pub(crate) fn hub_pairing(data_dir: &Path, store: Arc<SqliteStore>) -> HubPairing {
+/// its approved agents' reports into `store` (§7.2). `standing` is where
+/// the machine stands: a hub on another computer than its data folder
+/// records is in recovery mode until the recovery handover (decision 137).
+pub(crate) fn hub_pairing(
+    data_dir: &Path,
+    store: Arc<SqliteStore>,
+    standing: app::machine::Standing,
+) -> HubPairing {
     HubPairing::new(
         store.clone(),
         Arc::new(FileIdentity::in_data_dir(data_dir)),
@@ -88,12 +94,15 @@ pub(crate) fn hub_pairing(data_dir: &Path, store: Arc<SqliteStore>) -> HubPairin
         crate::build_info::SHOWN.as_str().to_owned(),
     )
     .with_inbox(Arc::<SqliteStore>::clone(&store))
-    .with_owners(Arc::new(RepositoryOwners::new(
-        Arc::<SqliteStore>::clone(&store),
-        Arc::<SqliteStore>::clone(&store),
-        Arc::new(SystemClock),
-        store,
-    )))
+    .with_owners(Arc::new(
+        RepositoryOwners::new(
+            Arc::<SqliteStore>::clone(&store),
+            Arc::<SqliteStore>::clone(&store),
+            Arc::new(SystemClock),
+            store,
+        )
+        .on_another_machine(standing == app::machine::Standing::Copied),
+    ))
     .with_kit_views(Arc::new(FileKitViews::in_data_dir(data_dir)))
 }
 
@@ -310,7 +319,8 @@ async fn on_the_hub(localizer: &Localizer, data_dir: &Path, ask: TokenAsk) -> io
         Ok(store) => Arc::new(store),
         Err(error) => return log_refused(localizer, &database, &error),
     };
-    let pairing = hub_pairing(data_dir, Arc::clone(&store));
+    // The command reports no machine's leases, so it reads no standing.
+    let pairing = hub_pairing(data_dir, Arc::clone(&store), app::machine::Standing::Same);
     // The zone this computer is in, which the person reads times in.
     let zone = domain::TimeZone::system();
     let said = match ask {

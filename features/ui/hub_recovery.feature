@@ -22,3 +22,11 @@ Feature: Ending hub recovery mode from the Machines page
     Then the dialog "End recovery mode?" is closed
     And the page says "Recovery mode ended. This hub grants leases again."
     And the page has no accessibility violations
+
+  Scenario: On another computer, the page names hub-recover and asks for no confirmation
+    Given a hub with sign-in off
+    And the hub is in recovery mode on another computer than its data folder records
+    When I open the address "/settings#machines"
+    Then the page says "This hub's data folder was made on another computer. Until the old hub is known to be stopped or gone, this hub grants and renews no lease, so two copies of the hub can't give one repository to two machines. This page can't end recovery mode here: if the old hub is stopped or gone, stop this hub's daemon and run ladderback hub-recover at this computer's terminal with the seed of your Recovery Kit."
+    And the page offers no button "End recovery mode"
+    And the page has no accessibility violations

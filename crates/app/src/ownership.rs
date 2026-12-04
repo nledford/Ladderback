@@ -49,6 +49,21 @@ pub enum Granting {
     NotApproved,
 }
 
+/// What a person's confirmation that the old hub is stopped or gone came
+/// to (decision 137).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecoveryEnd {
+    /// The hub was in recovery mode, and no longer is.
+    Ended,
+    /// The hub wasn't in recovery mode.
+    NotRecovering,
+    /// The hub started on another machine than the one its data folder
+    /// records, so the confirmation changed nothing: only the recovery
+    /// handover, which `hub-recover` signs with the recovery seed, ends
+    /// its recovery mode.
+    NeedsHandover,
+}
+
 /// The hub's side of repository ownership. Made once at the hub's start,
 /// which opens its start window.
 pub struct RepositoryOwners {
@@ -62,6 +77,10 @@ pub struct RepositoryOwners {
     /// The start window, once [`open`](Self::open) or the first report
     /// since the start read it.
     window: Mutex<Option<StartWindow>>,
+    /// Whether the hub started on another machine than the one its data
+    /// folder records: in recovery mode until the recovery handover
+    /// records this machine's identifier, at a later start (decision 137).
+    elsewhere: bool,
 }
 
 impl RepositoryOwners {
@@ -78,7 +97,18 @@ impl RepositoryOwners {
             clock,
             drive,
             window: Mutex::new(None),
+            elsewhere: false,
         }
+    }
+
+    /// The hub as it started on another machine than the one its data
+    /// folder records, when `elsewhere`, as the check of the machine
+    /// identifier at its start found (decision 137): in recovery mode for
+    /// as long as it runs, whatever its floors, and a person's
+    /// confirmation doesn't end it.
+    #[must_use]
+    pub fn on_another_machine(self, elsewhere: bool) -> Self {
+        Self { elsewhere, ..self }
     }
 
     /// Reads the start window now, at the hub's start, so it waits for
@@ -155,17 +185,34 @@ impl RepositoryOwners {
         })
     }
 
-    /// Whether the hub is in recovery mode (decision 137).
+    /// Whether the hub is in recovery mode (decision 137): it started on
+    /// another machine, or a machine proved a floor above its count.
     pub async fn recovering(&self) -> Result<bool, StoreError> {
-        Ok(self.owners.recovery().await?.is_on())
+        Ok(self.elsewhere || self.owners.recovery().await?.is_on())
+    }
+
+    /// Whether only the recovery handover, `hub-recover`, ends recovery
+    /// mode: the hub started on another machine than its data folder
+    /// records, where a person's confirmation changes nothing (decision
+    /// 137).
+    pub fn needs_handover(&self) -> bool {
+        self.elsewhere
     }
 
     /// Ends recovery mode, at a person's confirmation that the old hub is
     /// stopped or gone: each counter rises to the floor proved for it, and
-    /// a lease still held at it is its holder's again. Whether the hub was
-    /// in recovery mode.
-    pub async fn end_recovery(&self) -> Result<bool, StoreError> {
-        self.owners.end_recovery().await
+    /// a lease still held at it is its holder's again. On another machine
+    /// the confirmation changes nothing: only the recovery handover, which
+    /// `hub-recover` signs, ends recovery mode there (decision 137).
+    pub async fn end_recovery(&self) -> Result<RecoveryEnd, StoreError> {
+        if self.elsewhere {
+            return Ok(RecoveryEnd::NeedsHandover);
+        }
+        Ok(if self.owners.end_recovery().await? {
+            RecoveryEnd::Ended
+        } else {
+            RecoveryEnd::NotRecovering
+        })
     }
 
     /// What the hub decided of `reports` at `now`, when `agent` is approved.
@@ -181,7 +228,7 @@ impl RepositoryOwners {
                 let window = self.window(agent).await?;
                 let decided = self
                     .owners
-                    .report(agent, reports, proven, now, &window)
+                    .report(agent, reports, proven, now, &window, self.elsewhere)
                     .await?;
                 self.heard(agent);
                 Ok(Some(decided))

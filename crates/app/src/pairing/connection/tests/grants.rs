@@ -310,14 +310,19 @@ async fn i1_recovery_mode_is_warned_of_once_and_a_confirmation_ends_it_once() {
     };
     assert_eq!(
         leasing.hub.pairing.end_recovery_asked(ask()).await,
-        Ok(true)
+        Ok(crate::ownership::RecoveryEnd::Ended)
     );
     assert!(!leasing.hub.pairing.recovering().await.unwrap());
+    assert_eq!(warned("recovery mode ended"), 1, "the end is said");
     assert_eq!(
         leasing.hub.pairing.end_recovery_asked(ask()).await,
-        Ok(false)
+        Ok(crate::ownership::RecoveryEnd::NotRecovering)
     );
-    assert_eq!(warned("recovery mode ended"), 1);
+    assert_eq!(
+        warned("recovery mode ended"),
+        0,
+        "a second confirmation says nothing"
+    );
 }
 
 /// A floor whose proof another hub's key signed doesn't count: the hub

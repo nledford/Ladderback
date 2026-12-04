@@ -55,6 +55,7 @@ impl OwnershipRegistry for SqliteStore {
         proven: &[ProvenFloor],
         now: Timestamp,
         window: &StartWindow,
+        elsewhere: bool,
     ) -> Result<Vec<ClaimDecision>, StoreError> {
         let now = Timestamp::from_millisecond(now.as_millisecond()).unwrap_or(now);
         let agent_text = agent_id_text(agent);
@@ -65,7 +66,10 @@ impl OwnershipRegistry for SqliteStore {
             .await
             .map_err(unavailable)?;
         let mut recovery = recovery(&mut tx).await?;
-        for floor in proven {
+        // Elsewhere, every repository is decided as in recovery mode, and
+        // no floor is kept for it (decision 137).
+        let heard = if elsewhere { &[][..] } else { proven };
+        for floor in heard {
             let ownership = owner(&mut tx, &floor.repository).await?;
             if recovery.hear(&ownership, floor) {
                 keep_floor(&mut tx, floor).await?;
@@ -101,7 +105,7 @@ impl OwnershipRegistry for SqliteStore {
             for row in &others {
                 others_report |= report_counts(time_of(row, "reported_at")?, now);
             }
-            let outcome = if recovery.is_on() {
+            let outcome = if elsewhere || recovery.is_on() {
                 recovery.decide(entry.request)
             } else {
                 let before = owner(&mut tx, &entry.repository).await?;

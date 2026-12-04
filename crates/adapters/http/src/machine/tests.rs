@@ -206,6 +206,41 @@ async fn a_copy_reads_copied_and_takes_one_new_id() {
     assert_eq!(machine.renewed_id(), taken);
 }
 
+/// A copy whose daemon serves as a hub reads as a hub's, so the page offers
+/// no new ID, and a new ID asked for anyway is refused with `409`: only
+/// `ladderback hub-recover` records this computer (decision 137).
+#[tokio::test]
+async fn a_hub_copied_from_another_computer_reads_as_a_hub_and_takes_no_new_id() {
+    let machine =
+        Arc::new(FakeThisMachine::new(Some("this-computer")).with_recorded("other-computer"));
+    let standing = Arc::new(MachineStanding::new(
+        check_at_start(machine.as_ref()).standing(),
+    ));
+    standing.serve_as_hub();
+    let take = TakeNewId::new(
+        Arc::clone(&machine) as Arc<dyn app::ports::ThisMachine>,
+        standing,
+        Arc::<InMemoryConfigStore>::default(),
+        Arc::<InMemoryOperationStore>::default(),
+        Arc::default(),
+    );
+    let route = MachineRoute::new(Arc::new(take));
+
+    let (status, body) = send(&route, request(Method::GET, MACHINE_PATH)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        serde_json::json!({ "standing": "copied", "hub": true })
+    );
+
+    let (status, body) = send(&route, request(Method::POST, NEW_ID_PATH)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "hub-takes-no-new-id");
+    assert_eq!(machine.renewed_id(), None);
+    let (_, body) = send(&route, request(Method::GET, MACHINE_PATH)).await;
+    assert_eq!(body["standing"], "copied");
+}
+
 /// A machine its hub refused, signed, as a second computer: its data folder
 /// recorded this computer's identifier, so only the refusal tells it.
 #[tokio::test]
