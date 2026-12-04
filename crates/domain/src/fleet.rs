@@ -90,10 +90,10 @@ pub use recovery::{
 };
 pub use recovery_chain::{ChainRefused, Followed, follow_recoveries};
 pub use recovery_kit::{
-    KIT_GROUP_ASKED_FOR, KIT_IN_BROWSER_FOR, KitAct, KitGroupAsks, KitView, KitViewer, KitWay,
-    MAX_KIT_GROUP_ASKS, MAX_OS_USER_BYTES, MAX_TYPED_GROUP_BYTES, MAX_UNTOLD_KIT_VIEWS,
-    MAX_WRONG_KIT_GROUPS, OsUserName, SEED_CHARACTERS, SEED_GROUPS, SeedGroup, SeedText,
-    TypedGroup, kit_shown_in_browser,
+    KIT_GROUP_ASKED_FOR, KIT_IN_BROWSER_FOR, KIT_OPENED_FOR, KitAct, KitGroupAsks, KitOpenings,
+    KitView, KitViewer, KitWay, MAX_KIT_GROUP_ASKS, MAX_OS_USER_BYTES, MAX_TYPED_GROUP_BYTES,
+    MAX_UNTOLD_KIT_VIEWS, MAX_WRONG_KIT_GROUPS, OsUserName, SEED_CHARACTERS, SEED_GROUPS,
+    SeedGroup, SeedText, TypedGroup, kit_shown_in_browser,
 };
 pub use registry::{
     AgentRecord, AgentStatus, ApprovalRefused, HostnameKey, HostnameSkeleton, HubModeOffRefused,

@@ -286,6 +286,84 @@ async fn a_damaged_file_of_views_shows_no_kit_and_says_so() {
     );
 }
 
+/// Asks for the kit's Download, which takes no body.
+fn download_kit(peer: IpAddr, headers: &[(&str, String)]) -> Request {
+    build(
+        Method::POST,
+        api::HUB_RECOVERY_KIT_DOWNLOAD_PATH,
+        peer,
+        headers,
+        "",
+    )
+}
+
+/// The kit's Download asks for no password of its own: the session whose
+/// step-up opened the kit gets it, recorded as a view, and the answer is
+/// `204` with no body, `no-store`, and none of the seed in any header. No
+/// file is sent, so there is no `Content-Disposition`: the page makes the
+/// file from the kit it shows. A session that didn't open the kit, and a
+/// hub with sign-in off, get no Download (decisions 120 and 121).
+#[tokio::test]
+async fn the_kits_download_is_recorded_and_answered_with_none_of_the_seed() {
+    let daemon = Daemon::hub(true);
+    daemon.pairing.as_ref().unwrap().keys().await.unwrap();
+    let session = daemon.signed_in().await;
+    assert_eq!(
+        refusal(daemon.send(download_kit(LOOPBACK, &session)).await).await,
+        (StatusCode::FORBIDDEN, "recovery-kit-not-open".to_owned()),
+        "not opened yet"
+    );
+    let opened = daemon.send(open_kit(LOOPBACK, &session, PASSWORD)).await;
+    assert_eq!(opened.status(), StatusCode::OK);
+    let kit: api::RecoveryKitDto = serde_json::from_value(json(opened).await).unwrap();
+    let downloaded = daemon.send(download_kit(LOOPBACK, &session)).await;
+    assert_eq!(downloaded.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        downloaded.headers().get("cache-control").unwrap(),
+        "no-store"
+    );
+    assert!(downloaded.headers().get("content-disposition").is_none());
+    let whole = kit.seed.concat();
+    for (name, value) in downloaded.headers() {
+        let value = String::from_utf8_lossy(value.as_bytes()).to_uppercase();
+        let bare: String = value.chars().filter(char::is_ascii_alphanumeric).collect();
+        assert!(!bare.contains(&whole), "{name} holds the seed");
+        for group in &kit.seed {
+            assert!(!value.contains(group.as_str()), "{name} holds a group");
+        }
+    }
+    let body = axum::body::to_bytes(downloaded.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(body.is_empty(), "{body:?}");
+    let state = daemon
+        .send(build(
+            Method::GET,
+            api::HUB_RECOVERY_KIT_PATH,
+            LOOPBACK,
+            &session,
+            "",
+        ))
+        .await;
+    let state: api::RecoveryKitStateDto = serde_json::from_value(json(state).await).unwrap();
+    assert_eq!(
+        state.last_view.map(|view| view.way),
+        Some(api::KitWayDto::Download)
+    );
+    let another = daemon.signed_in().await;
+    assert_eq!(
+        refusal(daemon.send(download_kit(LOOPBACK, &another)).await).await,
+        (StatusCode::FORBIDDEN, "recovery-kit-not-open".to_owned()),
+        "another session"
+    );
+    let off = Daemon::hub(false);
+    off.pairing.as_ref().unwrap().keys().await.unwrap();
+    assert_eq!(
+        refusal(off.send(download_kit(LOOPBACK, &[])).await).await,
+        (StatusCode::FORBIDDEN, "kit-command-only".to_owned())
+    );
+}
+
 /// Asks which group of the seed the kit's confirmation wants.
 fn ask_kit_group(peer: IpAddr, headers: &[(&str, String)]) -> Request {
     build(

@@ -91,6 +91,39 @@ fn a_refused_kit_is_the_password_fields_or_the_pages() {
     );
 }
 
+/// A Download refused as past its 10 minutes drops the kit and asks for the
+/// password again; the page's other refusals stand as they do for the kit.
+#[test]
+fn a_refused_download_reopens_the_kit_or_is_said() {
+    assert_eq!(
+        download_refusal(ErrorCode::RecoveryKitNotOpen),
+        KitRefusal::Reopen
+    );
+    assert_eq!(
+        download_refusal(ErrorCode::KitCommandOnly),
+        KitRefusal::Reread
+    );
+    assert_eq!(
+        download_refusal(ErrorCode::RecoveryKitConfirmed),
+        KitRefusal::Confirmed
+    );
+    assert_eq!(
+        download_refusal(ErrorCode::RecoveryKitViewsDamaged),
+        KitRefusal::Said
+    );
+    assert_eq!(download_refusal(ErrorCode::StepUpFailed), KitRefusal::Said);
+}
+
+/// A Download the hub recorded is saved only while the page holds the kit
+/// and its session goes on; otherwise the sheet is gone and nothing is said.
+#[test]
+fn a_recorded_download_is_saved_only_from_a_kit_still_held() {
+    assert_eq!(download_recorded(true, false), DownloadRecorded::Save);
+    assert_eq!(download_recorded(false, false), DownloadRecorded::Gone);
+    assert_eq!(download_recorded(true, true), DownloadRecorded::Gone);
+    assert_eq!(download_recorded(false, true), DownloadRecorded::Gone);
+}
+
 /// A wrong group is the group's field's error and a wrong password the
 /// password's; a lapsed group asks for a new one.
 #[test]

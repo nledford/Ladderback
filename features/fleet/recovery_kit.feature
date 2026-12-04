@@ -58,6 +58,20 @@ Feature: The hub's Recovery Kit
     Then the hub raises hub.recovery_kit_viewed three times naming each way and holding no seed
     And Settings shows the command's view as the kit's last
 
+  Scenario: The password that opened the kit covers its download for ten minutes
+    Given a hub with sign-in on that has just made its recovery seed
+    When the person opens the recovery kit after confirming with their password
+    And the person downloads the kit 9 minutes and 59 seconds later
+    Then the hub records the download as a view of the kit
+    When the person downloads the kit 10 minutes after opening it
+    Then the hub refuses the download until the kit is opened again with the password
+
+  Scenario: The kit's download isn't given to a session that didn't open the kit
+    Given a hub with sign-in on that has just made its recovery seed
+    When the person opens the recovery kit after confirming with their password
+    And another session of the admin downloads the kit
+    Then the hub refuses the download until the kit is opened again with the password
+
   Scenario: A kit that wasn't shown raises no event
     Given a hub with sign-in on that has just made its recovery seed
     And the hub has a rule that sends "hub.recovery_kit_viewed" to the webhook channel "ops"

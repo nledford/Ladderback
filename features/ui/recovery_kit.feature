@@ -75,6 +75,7 @@ Feature: The Recovery Kit on the hub's pages
     When I open the Recovery Kit with the password "demo-admin-pass"
     And the page is printed
     Then the printout holds the hub's recovery seed and the warning of where a kit can leak
+    And the printout holds the QR code of the hub's recovery seed
     And the printout holds no navigation, banner, button or link
     And the page has no accessibility violations
 
@@ -171,6 +172,62 @@ Feature: The Recovery Kit on the hub's pages
     When I open the Recovery Kit with the password "demo-admin-pass"
     Then the webhook is told "hub.recovery_kit_viewed" once, naming the way "page"
     And the hub's recovery seed is in none of the hub's log, the webhook's requests, the page's address, title or storage, or any answer the hub sent the page but the kit's
+
+  Scenario: The kit downloads by keyboard as one file that prints as the kit, once the hub has recorded the Download
+    Given a webhook listening on loopback that the rule "kit" sends "hub.recovery_kit_viewed" to
+    And a hub with sign-in on and the admin password "demo-admin-pass" whose config sends its notifications by that rule
+    And the admin is signed in with "demo-admin-pass"
+    When I open the Recovery Kit with the password "demo-admin-pass"
+    Then focus is on the heading "Recovery Kit"
+    When I press Tab until focus is on the button "Download the Recovery Kit"
+    And I press Enter twice while the hub records the Download
+    Then the page asked the hub for the Download once
+    And the browser saves the kit as "ladderback-recovery-kit-" with today's date and ".html"
+    And the file holds the hub's recovery seed in 13 groups and as a QR code, with no script and no external reference
+    And neither the file's title nor any name in it holds any of the hub's recovery seed
+    And the page kept no object URL of the file and no link to it
+    And the webhook is told "hub.recovery_kit_viewed" naming the way "download"
+    And the hub's recovery seed is in none of the hub's log, the webhook's requests, the page's address, title or storage, or any answer the hub sent the page but the kit's
+    And the page's console holds none of the hub's recovery seed
+
+  Scenario: The kit's QR code has a name that holds none of the seed
+    Given a hub with sign-in on and the admin password "demo-admin-pass"
+    And the admin is signed in with "demo-admin-pass"
+    When I open the Recovery Kit with the password "demo-admin-pass"
+    Then the kit shows the image "QR code of the recovery seed above, for a phone's camera", whose name holds none of the hub's recovery seed
+    And the page has no accessibility violations
+
+  Scenario: A Download the hub doesn't record makes no file, and asks for the password again
+    Given a hub with sign-in on and the admin password "demo-admin-pass"
+    And the admin is signed in with "demo-admin-pass"
+    When I open the Recovery Kit with the password "demo-admin-pass"
+    And the hub refuses the kit's Download as past the 10 minutes its password covers
+    Then focus is on the heading "Recovery Kit"
+    When I press Tab until focus is on the button "Download the Recovery Kit"
+    And I press Enter
+    Then the page says "The Recovery Kit wasn't downloaded. Open it again with your password to download it."
+    And focus is on the heading "Recovery Kit"
+    And the browser saved no file
+    And the page kept no object URL of the file and no link to it
+    And the page asks for the admin password again
+    And no group of the hub's recovery seed is left in the page's document
+
+  Scenario Outline: A Download the hub refuses as <refusal> makes no file and keeps focus on the page
+    Given a hub with sign-in on and the admin password "demo-admin-pass"
+    And the admin is signed in with "demo-admin-pass"
+    When I open the Recovery Kit with the password "demo-admin-pass"
+    And the hub refuses the kit's Download with "<code>" and the status <status>
+    Then focus is on the heading "Recovery Kit"
+    When I press Tab until focus is on the button "Download the Recovery Kit"
+    And I press Enter
+    Then focus is on the heading "Recovery Kit"
+    And the browser saved no file
+    And no group of the hub's recovery seed is left in the page's document
+
+    Examples:
+      | refusal                   | code                   | status |
+      | shown only by the command | kit-command-only       | 403    |
+      | confirmed                 | recovery-kit-confirmed | 410    |
 
   Scenario Outline: The kit's pages are in the page's language
     Given a hub with sign-in on and the admin password "demo-admin-pass"

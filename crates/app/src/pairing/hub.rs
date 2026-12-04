@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use domain::fleet::{
     Accepts, Ack, AgentEnvelope, AgentRecord, Approval, ApprovalRefused, Binding, BindingKind,
     Challenge, Connect, EpochSeconds, FIRST_SEQUENCE, HANDSHAKES, Holder, Hostname, HostnameKey,
-    HubAddress, HubEnvelope, HubRecoveries, Ingest, KEY_BYTES, KeyFile, KitGroupAsks, Leaving,
-    ListedAgent, MESSAGE_LIFE, MachineCheck, MachineVersion, MachineZone, Nonce, Pair, PairAnswer,
-    PairRefusal, PairRequest, Paired, PairingToken, PayloadDigest, Proof, ProofRefusal,
+    HubAddress, HubEnvelope, HubRecoveries, Ingest, KEY_BYTES, KeyFile, KitGroupAsks, KitOpenings,
+    Leaving, ListedAgent, MESSAGE_LIFE, MachineCheck, MachineVersion, MachineZone, Nonce, Pair,
+    PairAnswer, PairRefusal, PairRequest, Paired, PairingToken, PayloadDigest, Proof, ProofRefusal,
     ProofRequest, PublicKey, Refused, RemovalRefused, SameSittings, SeedFile, SignedMessage,
     SigningSeed, TokenId, TokenRecord, TokenTls, TokenUse, Tombstone, UNUSED_TOKEN_LIMIT, Welcome,
     WireName, ack_kind, grants_kind, heartbeat_kind, hello_kind, list_agents, plans_kind,
@@ -47,8 +47,8 @@ pub use dialog::{
 };
 pub use fleet::Machine;
 pub use kit::{
-    KitAsk, KitAskRefused, KitConfirmRefused, KitConfirmation, KitGroupAsk, KitShown, KitState,
-    RecoveryKit, RecoveryKitCommand,
+    KitAsk, KitAskRefused, KitConfirmRefused, KitConfirmation, KitDownload, KitGroupAsk, KitShown,
+    KitState, RecoveryKit, RecoveryKitCommand,
 };
 pub use lease_proof::{proven_floors, signed_grants};
 pub use live::{progress_dto, time_of};
@@ -106,6 +106,10 @@ pub struct HubPairing {
     /// for: kept in memory, so a restart lets them go and the page asks
     /// again.
     kit_groups: Mutex<KitGroupAsks>,
+    /// The sessions whose step-up opened the kit's page, which covers its
+    /// Download for a while: kept in memory, so a restart lets them go and
+    /// the page asks for the password again.
+    kit_openings: Mutex<KitOpenings>,
 }
 
 /// The hub's answer to a proved agent's `Hello`.
@@ -283,6 +287,7 @@ impl HubPairing {
             sittings: Mutex::default(),
             kit_views: None,
             kit_groups: Mutex::default(),
+            kit_openings: Mutex::default(),
         }
     }
 

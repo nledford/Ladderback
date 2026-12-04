@@ -1050,3 +1050,14 @@ td .placeable {
     display: none !important;
   }
 }
+
+/* The Recovery Kit's QR code of the seed (decision 121, "The QR code"): its
+   black on white is data, so no high-contrast mode repaints it, and it
+   shrinks to fit a narrow screen. `qr.rs`'s QR_STYLE is the same rule, for
+   the kit's file. */
+.kit-qr {
+  forced-color-adjust: none;
+  max-inline-size: 100%;
+  block-size: auto;
+  background: #fff;
+}

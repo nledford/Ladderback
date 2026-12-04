@@ -206,6 +206,7 @@ async fn a_daemon_not_serving_as_a_hub_answers_its_routes_as_unknown() {
         (Method::GET, api::HUB_RECOVERY_PATH.to_owned()),
         (Method::POST, api::HUB_RECOVERY_CONFIRMATION_PATH.to_owned()),
         (Method::POST, api::HUB_RECOVERY_KIT_GROUP_PATH.to_owned()),
+        (Method::POST, api::HUB_RECOVERY_KIT_DOWNLOAD_PATH.to_owned()),
         (
             Method::POST,
             api::HUB_RECOVERY_KIT_CONFIRMATION_PATH.to_owned(),

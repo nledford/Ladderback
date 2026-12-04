@@ -17,13 +17,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use api::{
-    ConfirmRecoveryKitDto, HUB_RECOVERY_KIT_CONFIRMATION_PATH, HUB_RECOVERY_KIT_GROUP_PATH,
-    HUB_RECOVERY_KIT_PATH, KitGroupDto, MsgArg, OpenRecoveryKitDto, RecoveryKitDto,
-    RecoveryKitStateDto,
+    ConfirmRecoveryKitDto, HUB_RECOVERY_KIT_CONFIRMATION_PATH, HUB_RECOVERY_KIT_DOWNLOAD_PATH,
+    HUB_RECOVERY_KIT_GROUP_PATH, HUB_RECOVERY_KIT_PATH, KitGroupDto, MsgArg, OpenRecoveryKitDto,
+    RecoveryKitDto, RecoveryKitStateDto,
 };
 use l10n::{Localizer, msg};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use leptos::wasm_bindgen::{JsCast, JsValue};
 use leptos_router::hooks::use_location;
 
 use crate::announcer::Politeness;
@@ -38,11 +39,14 @@ use crate::components::{
     point_at_refusal, refusal_alert, say_refusals, show_answer,
 };
 use crate::live::reply;
+use crate::qr::Qr;
 use crate::recovery_kit::{
-    CONFIRM_PATH, ConfirmPage, GROUPS, KitPage, KitRead, KitRefusal, ReadOrder, asks_group,
-    banner_shown, banner_words, confirm_page, confirm_refusal, confirmed, field_errors, kit_page,
-    last_view_words, made_on, open_refusal, seed_groups, status_words,
+    CONFIRM_PATH, ConfirmPage, DownloadRecorded, GROUPS, KitPage, KitRead, KitRefusal, ReadOrder,
+    asks_group, banner_shown, banner_words, confirm_page, confirm_refusal, confirmed,
+    download_recorded, download_refusal, field_errors, kit_page, last_view_words, made_on,
+    open_refusal, seed_groups, status_words,
 };
+use crate::recovery_kit_file::{KitFile, file_name, kit_file};
 use crate::repositories::Sentence;
 use crate::routes::{NotFound, PAGE_HEADING_ID, PageHeading, refused_sentence, text_with};
 use crate::settings::agents::hub_known;
@@ -360,11 +364,88 @@ fn KitPageShown(localizer: Arc<Localizer>) -> impl IntoView {
     let confirms =
         Signal::derive(move || page.get().is_some_and(|page| page.is_ok_and(|(_, on)| on)));
     let shows_kit = move || kit.with(Option::is_some);
+    let downloading = RwSignal::new(false);
+    let download_localizer = Arc::clone(&localizer);
+    let download = Callback::new(move |()| {
+        problem.set(None);
+        downloading.set(true);
+        let localizer = Arc::clone(&download_localizer);
+        spawn_local(async move {
+            let url = format!("{}{HUB_RECOVERY_KIT_DOWNLOAD_PATH}", ws::origin());
+            let answer = ws::post(&url, &()).await;
+            if downloading.try_set(false).is_some() {
+                // The page was left while the hub recorded the Download.
+                return;
+            }
+            let (code, args, detail) = match answer {
+                // The hub recorded the Download: only now is the file made.
+                Some(Posted::Done(_)) => {
+                    let holds_kit = kit.with_untracked(Option::is_some);
+                    let ended = ended.is_some_and(|ended| ended.get_untracked());
+                    if download_recorded(holds_kit, ended) == DownloadRecorded::Gone {
+                        return;
+                    }
+                    let saved = kit.with_untracked(|read| {
+                        read.as_ref()
+                            .and_then(|read| file_of(&localizer, read))
+                            .is_some_and(|(name, html)| save_file(&name, &html))
+                    });
+                    if !saved {
+                        problem.set(Some(Sentence::new(
+                            &text(&localizer, msg::UI_RECOVERY_KIT_DOWNLOAD_NOT_SAVED),
+                            None,
+                        )));
+                    }
+                    // Settings names this Download as the last view.
+                    standing.reread(&localizer);
+                    return;
+                }
+                Some(Posted::Refused(code, args, detail)) => (code, args, detail),
+                None => {
+                    problem.set(Some(unanswered(&localizer)));
+                    return;
+                }
+            };
+            match download_refusal(code) {
+                KitRefusal::Reopen => {
+                    kit.set(None);
+                    problem.set(Some(refused_sentence(
+                        &localizer,
+                        code,
+                        &args,
+                        detail.as_deref(),
+                    )));
+                    focus_element(PAGE_HEADING_ID);
+                }
+                KitRefusal::Reread => {
+                    kit.set(None);
+                    standing.reread(&localizer);
+                    focus_element(PAGE_HEADING_ID);
+                }
+                KitRefusal::Confirmed => {
+                    kit.set(None);
+                    standing.confirm();
+                    focus_element(PAGE_HEADING_ID);
+                }
+                _ => problem.set(Some(refused_sentence(
+                    &localizer,
+                    code,
+                    &args,
+                    detail.as_deref(),
+                ))),
+            }
+        });
+    });
+    let actions = SheetActions {
+        download,
+        downloading,
+        problem,
+    };
     let body_localizer = Arc::clone(&localizer);
     let body = move || {
         let localizer = &body_localizer;
         if let Some(read) = kit.get() {
-            return sheet(localizer, &read, confirms).into_any();
+            return sheet(localizer, &read, confirms, actions).into_any();
         }
         let (shown, confirms) = match page.get() {
             None => return ().into_any(),
@@ -461,33 +542,140 @@ fn fact(term: String, value: AnyView) -> impl IntoView {
     }
 }
 
-/// The kit's sheet: where a copy leaks, the seed a group at a time, the
-/// fingerprints, the hub's address, the day it was made, the recovery
-/// number and the three steps; then, not printed, the way to its
-/// confirmation when the page `confirms`.
+/// What the kit's sheet offers beside the kit, none of it printed: its
+/// Download, busy while the hub records it, and what went wrong.
+#[derive(Clone, Copy)]
+struct SheetActions {
+    download: Callback<()>,
+    downloading: RwSignal<bool>,
+    problem: RwSignal<Option<Sentence>>,
+}
+
+/// The day `kit` was made, in the viewer's offset, as `2026-11-18`.
+fn made_on_text(kit: &RecoveryKitDto) -> String {
+    kit.made_at
+        .parse::<jiff::Timestamp>()
+        .ok()
+        .and_then(|at| made_on(&kit.made_at, snapshots::viewer_offset(at)))
+        .unwrap_or_else(|| kit.made_at.clone())
+}
+
+/// The name of the seed's group at `place`, counted from 0, as "Group 1 of
+/// 13".
+fn group_name(localizer: &Localizer, place: usize) -> String {
+    text_with(
+        localizer,
+        msg::UI_RECOVERY_KIT_GROUP,
+        &[
+            (
+                "number",
+                MsgArg::Count(u64::try_from(place).unwrap_or(0) + 1),
+            ),
+            (
+                "groups",
+                MsgArg::Count(u64::try_from(GROUPS).unwrap_or(u64::MAX)),
+            ),
+        ],
+    )
+}
+
+/// The Download of `kit` in the page's language: its file's name and its
+/// HTML; none for a seed the page wouldn't show.
+fn file_of(localizer: &Localizer, kit: &RecoveryKitDto) -> Option<(String, String)> {
+    let made_on = made_on_text(kit);
+    let fingerprints = [
+        (msg::UI_RECOVERY_KIT_RECOVERY_KEY, kit.recovery_key.clone()),
+        (msg::UI_RECOVERY_KIT_HUB_KEY, kit.hub_key.clone()),
+    ]
+    .map(|(term, value)| (text(localizer, term), value));
+    let facts = [
+        (msg::UI_RECOVERY_KIT_ADDRESS, ws::origin()),
+        (msg::UI_RECOVERY_KIT_MADE_ON, made_on.clone()),
+        (msg::UI_RECOVERY_KIT_NUMBER, kit.recovery_number.to_string()),
+    ]
+    .map(|(term, value)| (text(localizer, term), value));
+    let group_names: Vec<String> = (0..kit.seed.len())
+        .map(|place| group_name(localizer, place))
+        .collect();
+    let steps = [
+        msg::UI_RECOVERY_KIT_STEP_RECOVER,
+        msg::UI_RECOVERY_KIT_STEP_COMPARE,
+        msg::UI_RECOVERY_KIT_STEP_NEW_KIT,
+    ]
+    .map(|step| text(localizer, step));
+    let html = kit_file(&KitFile {
+        lang: &localizer.language().to_string(),
+        dir: localizer.direction().as_str(),
+        title: &text(localizer, msg::UI_RECOVERY_KIT_TITLE),
+        heading: &text(localizer, msg::UI_RECOVERY_KIT_HEADING),
+        warning: &text(localizer, msg::UI_RECOVERY_KIT_WARNING),
+        seed_heading: &text(localizer, msg::UI_RECOVERY_KIT_SEED),
+        groups: &kit.seed,
+        group_names: &group_names,
+        qr_label: &text(localizer, msg::UI_RECOVERY_KIT_QR),
+        fingerprints: &fingerprints,
+        facts: &facts,
+        steps_heading: &text(localizer, msg::UI_RECOVERY_KIT_STEPS),
+        steps: &steps,
+    })?;
+    Some((file_name(&made_on), html))
+}
+
+/// Saves `html` as the file `name` from memory, and keeps nothing of it:
+/// the object URL is revoked and the anchor removed in the task that
+/// clicked it, and the Blob goes with them. Whether the browser was asked
+/// to save it.
+fn save_file(name: &str, html: &str) -> bool {
+    let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+        return false;
+    };
+    let options = web_sys::BlobPropertyBag::new();
+    options.set_type("text/html;charset=utf-8");
+    let parts = js_sys::Array::of1(&JsValue::from_str(html));
+    let Ok(blob) = web_sys::Blob::new_with_str_sequence_and_options(&parts, &options) else {
+        return false;
+    };
+    let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob) else {
+        return false;
+    };
+    let anchor = document
+        .create_element("a")
+        .ok()
+        .and_then(|element| element.dyn_into::<web_sys::HtmlAnchorElement>().ok());
+    let saved = anchor.is_some_and(|anchor| {
+        anchor.set_href(&url);
+        anchor.set_download(name);
+        let added = document
+            .body()
+            .is_some_and(|body| body.append_child(&anchor).is_ok());
+        if added {
+            anchor.click();
+        }
+        anchor.remove();
+        added
+    });
+    let _ = web_sys::Url::revoke_object_url(&url);
+    saved
+}
+
+/// The kit's sheet: where a copy leaks, the seed a group at a time and as
+/// a QR code, the fingerprints, the hub's address, the day it was made,
+/// the recovery number and the three steps; then, not printed, its
+/// Download and the way to its confirmation when the page `confirms`.
 fn sheet(
     localizer: &Arc<Localizer>,
     kit: &RecoveryKitDto,
     confirms: Signal<bool>,
+    actions: SheetActions,
 ) -> impl IntoView + use<> {
     let groups = seed_groups(&kit.seed).unwrap_or_default();
-    let count = u64::try_from(GROUPS).unwrap_or(u64::MAX);
     let last = groups.len().saturating_sub(1);
+    let qr = Qr::of_seed(groups).map(|qr| qr.svg(&text(localizer, msg::UI_RECOVERY_KIT_QR)));
     let seed = groups
         .iter()
         .enumerate()
         .map(|(place, group)| {
-            let name = text_with(
-                localizer,
-                msg::UI_RECOVERY_KIT_GROUP,
-                &[
-                    (
-                        "number",
-                        MsgArg::Count(u64::try_from(place).unwrap_or(0) + 1),
-                    ),
-                    ("groups", MsgArg::Count(count)),
-                ],
-            );
+            let name = group_name(localizer, place);
             view! {
                 <li class="inline-flex">
                     <Fingerprint value=group.clone() name=name />
@@ -496,16 +684,17 @@ fn sheet(
             }
         })
         .collect_view();
-    let made_on = kit
-        .made_at
-        .parse::<jiff::Timestamp>()
-        .ok()
-        .and_then(|at| made_on(&kit.made_at, snapshots::viewer_offset(at)))
-        .unwrap_or_else(|| kit.made_at.clone());
+    let made_on = made_on_text(kit);
     let data = |value: String| view! { <bdi translate="no">{value}</bdi> }.into_any();
     let recovery_key = text(localizer, msg::UI_RECOVERY_KIT_RECOVERY_KEY);
     let hub_key = text(localizer, msg::UI_RECOVERY_KIT_HUB_KEY);
     let confirm_localizer = Arc::clone(localizer);
+    let problem_localizer = Arc::clone(localizer);
+    let SheetActions {
+        download,
+        downloading,
+        problem,
+    } = actions;
     view! {
         <p class="font-bold">{text(localizer, msg::UI_RECOVERY_KIT_WARNING)}</p>
         <h2 id=SEED_HEADING_ID>{text(localizer, msg::UI_RECOVERY_KIT_SEED)}</h2>
@@ -516,6 +705,7 @@ fn sheet(
         >
             {seed}
         </ol>
+        {qr.map(|svg| view! { <figure class="my-4" inner_html=svg></figure> })}
         <dl>
             {fact(
                 recovery_key.clone(),
@@ -538,6 +728,16 @@ fn sheet(
             <li>{text(localizer, msg::UI_RECOVERY_KIT_STEP_COMPARE)}</li>
             <li>{text(localizer, msg::UI_RECOVERY_KIT_STEP_NEW_KIT)}</li>
         </ol>
+        <div class="print:hidden">
+            {move || { problem.get().map(|sentence| refusal_alert(&problem_localizer, sentence)) }}
+            <p class=ACTIONS>
+                <Button
+                    content=Content::Text(text(localizer, msg::UI_RECOVERY_KIT_DOWNLOAD).into())
+                    on_press=download
+                    busy=downloading
+                />
+            </p>
+        </div>
         {move || confirms.get().then(|| confirm_link(&confirm_localizer))}
     }
 }

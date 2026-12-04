@@ -137,6 +137,10 @@ mod restart;
 mod recovery_kit;
 // The Recovery Kit's DOM glue; `recovery_kit.rs` decides for it.
 mod recovery_kit_page;
+// The Recovery Kit's QR code of the seed, as SVG.
+mod qr;
+// The Recovery Kit's Download, one HTML file, built on the host.
+mod recovery_kit_file;
 // What restoring an entry of a snapshot sends, waits for and says, decided
 // on the host; `snapshot_page.rs` is its glue.
 mod restore;

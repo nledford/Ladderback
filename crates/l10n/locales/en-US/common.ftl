@@ -808,6 +808,12 @@ error-recovery-kit-group-lapsed = The { -hub } no longer waits for that group. A
 # `ladderback recovery-kit` shows or confirms the hub's Recovery Kit, whose seed is the hub's root key, only for the operating-system user who owns the hub's data folder. Another user ran it, so it did nothing.
 error-recovery-kit-not-owner = The Recovery Kit wasn't shown or confirmed: only the user who owns the { -hub }'s data folder, the user the { -hub } runs as, may do that. Run the command as that user.
 
+# The hub keeps no opening of the Recovery Kit's page for this session: the
+# admin password opened it more than 10 minutes ago, in another session,
+# before the hub restarted, or more sessions opened it since. So the hub
+# made no Download. The page then asks for the password again.
+error-recovery-kit-not-open = The Recovery Kit wasn't downloaded. Open it again with your password to download it.
+
 # The machine didn't answer the hub's command in time, or its connection
 # ended first, so whether it acted isn't known.
 error-machine-no-answer = That { -machine } didn't answer in time, so whether it acted isn't known. Its page on the { -hub } shows what it runs once it reports.

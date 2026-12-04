@@ -255,6 +255,46 @@ impl KitGroupAsks {
     }
 }
 
+/// How long the step-up that opened the kit's page covers its Download
+/// (decision 120, "The recovery key"): after this the page asks for the
+/// password again.
+pub const KIT_OPENED_FOR: SignedDuration = SignedDuration::from_mins(10);
+
+/// The sessions whose step-up opened the kit's page, kept by the hub, so
+/// the kit's Download needs no second step-up while the first one holds.
+/// At most [`MAX_KIT_GROUP_ASKS`] sessions are kept, the oldest opening
+/// going first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KitOpenings {
+    /// Each session's opening, oldest first, with when it lapses.
+    openings: Vec<(SessionDigest, Timestamp)>,
+}
+
+impl KitOpenings {
+    /// `session`'s step-up opened the kit at `now`, in place of the
+    /// opening it had before.
+    pub fn opened(&mut self, session: SessionDigest, now: Timestamp) {
+        self.let_go(now);
+        self.openings.retain(|(opened, _)| *opened != session);
+        let over = (self.openings.len() + 1).saturating_sub(MAX_KIT_GROUP_ASKS);
+        self.openings.drain(..over);
+        let lapses_at = now.saturating_add(KIT_OPENED_FOR).unwrap_or(now);
+        self.openings.push((session, lapses_at));
+    }
+
+    /// Whether `session`'s step-up still covers the kit's Download at
+    /// `now`: for [`KIT_OPENED_FOR`] from when it opened the kit.
+    pub fn covers(&mut self, session: &SessionDigest, now: Timestamp) -> bool {
+        self.let_go(now);
+        self.openings.iter().any(|(opened, _)| opened == session)
+    }
+
+    /// Lets go of every opening that lapsed by `now`.
+    fn let_go(&mut self, now: Timestamp) {
+        self.openings.retain(|(_, lapses_at)| now < *lapses_at);
+    }
+}
+
 /// The Crockford character of the low five bits of `bits`.
 fn symbol(bits: u16) -> char {
     CROCKFORD

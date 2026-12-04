@@ -11,14 +11,26 @@ fn an_ask_for_the_kit_never_shows_its_password_in_debug() {
         beyond_loopback: false,
         hybrid: true,
         confirmation: StepUpConfirmation::parse(canary.to_owned()).ok(),
-        download: true,
+        session: Some(Token::from_bytes([7; domain::access::TOKEN_BYTES])),
     };
     let shown = format!("{ask:?}");
     assert!(
-        shown.contains("KitAsk") && shown.contains("127.0.0.1") && shown.contains("download"),
+        shown.contains("KitAsk") && shown.contains("127.0.0.1") && shown.contains("hybrid"),
         "{shown}"
     );
     assert!(!shown.contains(canary), "{shown}");
+    assert!(!shown.contains("session"), "{shown}");
+    let download = KitDownload {
+        peer: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        hybrid: true,
+        session: Some(Token::from_bytes([7; domain::access::TOKEN_BYTES])),
+    };
+    let shown = format!("{download:?}");
+    assert!(
+        shown.contains("KitDownload") && shown.contains("127.0.0.1") && shown.contains("hybrid"),
+        "{shown}"
+    );
+    assert!(!shown.contains("session"), "{shown}");
 }
 
 const PASSWORD: &str = "demo-admin-pass";
@@ -102,7 +114,7 @@ fn ask() -> KitAsk {
         beyond_loopback: false,
         hybrid: true,
         confirmation: StepUpConfirmation::parse(PASSWORD.to_owned()).ok(),
-        download: false,
+        session: Some(session(1)),
     }
 }
 
@@ -182,6 +194,199 @@ async fn the_seven_days_are_read_again_just_before_the_kit_is_shown() {
             .await
             .is_ok()
     );
+}
+
+/// The kit's Download asked for by `byte`'s session, on a protected
+/// connection.
+fn download(byte: u8) -> KitDownload {
+    KitDownload {
+        peer: PEER,
+        hybrid: true,
+        session: Some(session(byte)),
+    }
+}
+
+/// The step-up that opened the kit's page covers its Download for 10
+/// minutes, for the session it opened the kit for alone, and each
+/// Download is recorded as a view of its own, by the admin from its
+/// address. A step-up that failed opens nothing.
+#[tokio::test]
+async fn the_kits_step_up_covers_its_download_for_ten_minutes() {
+    let views = Arc::new(crate::fakes::InMemoryKitViews::default());
+    let (pairing, clock) = hub(domain::SignedDuration::ZERO, Some(views.clone())).await;
+    assert_eq!(
+        pairing.recovery_kit_downloaded(download(1)).await,
+        Err(KitAskRefused::NotOpened),
+        "not opened yet"
+    );
+    pairing.recovery_kit_asked(ask()).await.unwrap();
+    let opened = clock.now();
+    assert_eq!(pairing.recovery_kit_downloaded(download(1)).await, Ok(()));
+    assert_eq!(
+        views.last().await,
+        Ok(Some(KitView {
+            act: KitAct::Viewed,
+            way: KitWay::Download,
+            at: opened,
+            viewer: KitViewer::Admin,
+            peer: Some(PEER),
+        }))
+    );
+    assert_eq!(
+        pairing.recovery_kit_downloaded(download(2)).await,
+        Err(KitAskRefused::NotOpened),
+        "another session"
+    );
+    let no_session = KitDownload {
+        session: None,
+        ..download(1)
+    };
+    assert_eq!(
+        pairing.recovery_kit_downloaded(no_session).await,
+        Err(KitAskRefused::NotOpened)
+    );
+    clock.advance(domain::fleet::KIT_OPENED_FOR - domain::SignedDuration::from_secs(1));
+    assert_eq!(
+        pairing.recovery_kit_downloaded(download(1)).await,
+        Ok(()),
+        "just inside"
+    );
+    clock.advance(domain::SignedDuration::from_secs(1));
+    assert_eq!(
+        pairing.recovery_kit_downloaded(download(1)).await,
+        Err(KitAskRefused::NotOpened),
+        "just past"
+    );
+    let wrong = KitAsk {
+        confirmation: StepUpConfirmation::parse("not-it".to_owned()).ok(),
+        session: Some(session(3)),
+        ..ask()
+    };
+    assert!(pairing.recovery_kit_asked(wrong).await.is_err());
+    assert_eq!(
+        pairing.recovery_kit_downloaded(download(3)).await,
+        Err(KitAskRefused::NotOpened),
+        "a step-up that failed"
+    );
+    let untold = views.untold().await.unwrap();
+    let ways: Vec<KitWay> = untold.iter().map(|view| view.way).collect();
+    assert_eq!(
+        ways,
+        [KitWay::Page, KitWay::Download, KitWay::Download],
+        "the page's view, then one per Download"
+    );
+}
+
+/// The Download is refused as the page is: without the hybrid exchange,
+/// after the 7 days, even inside the 10 minutes, and once the kit was
+/// confirmed; and a Download whose view can't be recorded is refused.
+#[tokio::test]
+async fn the_download_keeps_the_kits_rules() {
+    let views = Arc::new(crate::fakes::InMemoryKitViews::default());
+    let last_minute = domain::fleet::KIT_IN_BROWSER_FOR - domain::SignedDuration::from_mins(1);
+    let (pairing, clock) = hub(last_minute, Some(views.clone())).await;
+    pairing.recovery_kit_asked(ask()).await.unwrap();
+    let classical = KitDownload {
+        hybrid: false,
+        ..download(1)
+    };
+    assert_eq!(
+        pairing.recovery_kit_downloaded(classical).await,
+        Err(KitAskRefused::CommandOnly)
+    );
+    views.refuse_writes(Some(KitViewsError::Damaged));
+    assert_eq!(
+        pairing.recovery_kit_downloaded(download(1)).await,
+        Err(refused_by_views(KitViewsError::Damaged))
+    );
+    views.refuse_writes(None);
+    assert_eq!(views.untold().await.map(|untold| untold.len()), Ok(1));
+    clock.advance(domain::SignedDuration::from_mins(1));
+    assert_eq!(
+        pairing.recovery_kit_downloaded(download(1)).await,
+        Err(KitAskRefused::CommandOnly),
+        "the 7 days are over"
+    );
+    assert_eq!(
+        views.untold().await.map(|untold| untold.len()),
+        Ok(1),
+        "a Download after the 7 days records no view"
+    );
+    let (pairing, identity, _, _) = confirming_hub(Draws::of(&[draw_of(7)])).await;
+    pairing.recovery_kit_asked(ask()).await.unwrap();
+    identity.forget_recovery_seed().await.unwrap();
+    assert_eq!(
+        pairing.recovery_kit_downloaded(download(1)).await,
+        Err(KitAskRefused::NoSeed)
+    );
+}
+
+/// With sign-in off only the command shows the kit, its Download included.
+#[tokio::test]
+async fn with_sign_in_off_the_download_is_the_commands() {
+    let clock = Arc::new(crate::fakes::FakeClock::new(start()));
+    let identity = Arc::new(crate::fakes::InMemoryIdentity::default());
+    identity.keeps_at(start());
+    let off = HubPairing::new(
+        Arc::new(crate::fakes::InMemoryAgentRegistry::new()),
+        identity,
+        Arc::new(crate::fakes::FakeSigning),
+        Arc::new(crate::fakes::SeededRandom::new(1)),
+        clock,
+        "0.5.0-hub".to_owned(),
+    )
+    .with_kit_views(Arc::new(crate::fakes::InMemoryKitViews::default()));
+    off.keys().await.unwrap();
+    assert_eq!(
+        off.recovery_kit_downloaded(download(1)).await,
+        Err(KitAskRefused::CommandOnly)
+    );
+}
+
+/// [`hub`] `since` its seed was made, keeping its views in [`SlowViews`]
+/// that take 2 seconds each, its kit opened by [`ask`].
+async fn slow_opened_hub(
+    since: domain::SignedDuration,
+) -> (HubPairing, Arc<SlowViews>, Arc<crate::fakes::FakeClock>) {
+    let (pairing, clock) = hub(since, None).await;
+    let views = Arc::new(SlowViews {
+        kept: crate::fakes::InMemoryKitViews::default(),
+        clock: clock.clone(),
+        by: domain::SignedDuration::from_secs(2),
+    });
+    let pairing = pairing.with_kit_views(views.clone());
+    pairing.recovery_kit_asked(ask()).await.unwrap();
+    (pairing, views, clock)
+}
+
+/// The 7 days are read again once the Download's view is recorded: a
+/// Download asked for in their last second, whose view took longer, makes
+/// no file, and its view is told.
+#[tokio::test]
+async fn the_seven_days_are_read_again_just_before_the_download() {
+    let five_seconds_left =
+        domain::fleet::KIT_IN_BROWSER_FOR - domain::SignedDuration::from_secs(5);
+    let (pairing, views, clock) = slow_opened_hub(five_seconds_left).await;
+    clock.advance(domain::SignedDuration::from_secs(2));
+    assert_eq!(
+        pairing.recovery_kit_downloaded(download(1)).await,
+        Err(KitAskRefused::CommandOnly)
+    );
+    assert_eq!(views.untold().await.map(|untold| untold.len()), Ok(2));
+}
+
+/// The opening is read again once the Download's view is recorded: a
+/// Download asked for in the opening's last second, whose view took
+/// longer, makes no file, and its view is told.
+#[tokio::test]
+async fn the_opening_is_read_again_just_before_the_download() {
+    let (pairing, views, clock) = slow_opened_hub(domain::SignedDuration::ZERO).await;
+    clock.advance(domain::fleet::KIT_OPENED_FOR - domain::SignedDuration::from_secs(1));
+    assert_eq!(
+        pairing.recovery_kit_downloaded(download(1)).await,
+        Err(KitAskRefused::NotOpened)
+    );
+    assert_eq!(views.untold().await.map(|untold| untold.len()), Ok(2));
 }
 
 /// Draws given in turn: the last again once they run out.

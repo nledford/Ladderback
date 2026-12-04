@@ -784,6 +784,10 @@ pub enum ErrorCode {
     /// doesn't own the hub's data folder, so it neither showed nor
     /// confirmed the kit (decision 121, "The Recovery Kit").
     RecoveryKitNotOwner,
+    /// The Recovery Kit's Download was asked for by a session whose step-up
+    /// didn't open the kit's page in the last 10 minutes: the page asks for
+    /// the admin password again (§16, decision 120, "The recovery key").
+    RecoveryKitNotOpen,
     /// The machine didn't answer the hub's command in time, or its
     /// connection ended first: whether it acted is unknown.
     MachineNoAnswer,
@@ -1872,6 +1876,7 @@ impl ErrorCode {
             | Self::RecoveryKitGroupWrong
             | Self::RecoveryKitGroupLapsed
             | Self::RecoveryKitNotOwner
+            | Self::RecoveryKitNotOpen
             | Self::MachineNoAnswer
             | Self::CommandExpired
             | Self::CommandReplayed
