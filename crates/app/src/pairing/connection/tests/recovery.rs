@@ -341,12 +341,20 @@ async fn a_connection_that_started_before_a_recovery_was_followed_ends() {
             )
             .await
     });
-    while slow.routes().is_empty() {
-        tokio::task::yield_now().await;
-    }
-    connect(&identity, &hub).await.unwrap();
-    slow.let_answers_go();
-    assert_eq!(given.await.unwrap(), Err(ConnectFailure::PinChanged));
+    // A bound turns a connection that never reaches the hub, or answers
+    // never let go, into a failure rather than a hang; and a connection
+    // that ended without reaching it ends the wait at once.
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while slow.routes().is_empty() && !given.is_finished() {
+            tokio::task::yield_now().await;
+        }
+        connect(&identity, &hub).await.unwrap();
+        slow.let_answers_go();
+        given.await.unwrap()
+    })
+    .await
+    .expect("the connection ends once the held answers are let go");
+    assert_eq!(ended, Err(ConnectFailure::PinChanged));
     assert_eq!(super::handshake::proofs(&slow), 0);
     assert_eq!(pin_of(&identity).await, followed(&before, &keys, 1));
 }
