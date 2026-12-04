@@ -10,11 +10,13 @@
 //! record is masked with that repository's secrets (`engine::Masked`, I4).
 //! The daemon keeps each line it writes in its recent log too (#618), as
 //! masked as the line it writes, since the recent log is fed from inside
-//! the masking.
+//! the masking; and a line written while an operation runs, in that run's
+//! own log (§9 `op_logs`; §16, decision 204), the same line, as masked.
 
 use std::sync::Arc;
 
 use app::ports::RecentLogStore;
+use app::run_log::RunLogQueue;
 use domain::Timestamp;
 use domain::daemon_log::{LogLevel, LogLine};
 use env_logger::{Builder, Logger, Target, WriteStyle};
@@ -25,14 +27,23 @@ use log::{Level, LevelFilter, Log, Metadata, Record};
 const DEFAULT_LEVEL: LevelFilter = LevelFilter::Info;
 
 /// Makes the daemon log to stderr, once, in the style [`write_style`] gives
-/// for `plain`, and keep each line it writes in `recent` when given. Where a
-/// logger is set already, this one or another, that one stays, and nothing
-/// is changed or reported.
-pub(crate) fn install(plain: bool, recent: Option<Arc<dyn RecentLogStore>>) {
+/// for `plain`, and keep each line it writes in `recent` when given, and
+/// each line a run writes in `runs` when given. Where a logger is set
+/// already, this one or another, that one stays, and nothing is changed or
+/// reported.
+pub(crate) fn install(
+    plain: bool,
+    recent: Option<Arc<dyn RecentLogStore>>,
+    runs: Option<Arc<RunLogQueue>>,
+) {
     let rust_log = std::env::var("RUST_LOG").ok();
     let logger = logger(rust_log.as_deref(), Target::Stderr, write_style(plain));
-    set(match recent {
+    let logger = match recent {
         Some(recent) => logger.recording(recent),
+        None => logger,
+    };
+    set(match runs {
+        Some(runs) => logger.keeping_runs(runs),
         None => logger,
     });
 }
@@ -61,10 +72,13 @@ const MCP_SDK_MOST: Level = Level::Warn;
 /// than adding a directive: env_logger lets the directive for the longest
 /// matching name decide, so one for a module of the SDK
 /// (`rmcp::service=debug`) would outrank one for the whole SDK. Each line it
-/// writes it keeps in the recent log it records into, when it has one.
+/// writes it keeps in the recent log it records into, when it has one, and,
+/// when the line is written while an operation runs
+/// ([`app::run_log::current`]), in the queue of the runs' logs it has.
 pub(crate) struct DaemonLog {
     log: Logger,
     recent: Option<Arc<dyn RecentLogStore>>,
+    runs: Option<Arc<RunLogQueue>>,
 }
 
 impl DaemonLog {
@@ -77,6 +91,14 @@ impl DaemonLog {
     pub(crate) fn recording(self, recent: Arc<dyn RecentLogStore>) -> Self {
         Self {
             recent: Some(recent),
+            ..self
+        }
+    }
+
+    /// This logger, handing each line a run writes to `runs` too.
+    pub(crate) fn keeping_runs(self, runs: Arc<RunLogQueue>) -> Self {
+        Self {
+            runs: Some(runs),
             ..self
         }
     }
@@ -113,13 +135,21 @@ impl Log for DaemonLog {
             return;
         }
         self.log.log(record);
+        let run = self.runs.as_ref().zip(app::run_log::current());
+        if self.recent.is_none() && run.is_none() {
+            return;
+        }
+        let line = LogLine::new(
+            Timestamp::now(),
+            log_level(record.level()),
+            record.target(),
+            *record.args(),
+        );
+        if let Some((runs, operation)) = run {
+            runs.record(operation, line.clone());
+        }
         if let Some(recent) = &self.recent {
-            recent.record(LogLine::new(
-                Timestamp::now(),
-                log_level(record.level()),
-                record.target(),
-                *record.args(),
-            ));
+            recent.record(line);
         }
     }
 
@@ -149,6 +179,7 @@ pub(crate) fn logger(rust_log: Option<&str>, target: Target, style: WriteStyle) 
             .format_timestamp_millis()
             .build(),
         recent: None,
+        runs: None,
     }
 }
 
@@ -268,6 +299,83 @@ mod tests {
     }
 
     const NORMAL: [Level; 3] = [Level::Error, Level::Warn, Level::Info];
+
+    /// A line written while a run is polled is handed to the runs' queue as
+    /// that run's, the very line the recent log keeps, so it is masked as
+    /// that one is (I4); a line written outside any run, and one the log
+    /// drops, is no run's (decision 204).
+    #[test]
+    fn a_line_a_run_writes_is_kept_for_that_run_as_the_recent_log_keeps_it() {
+        let (logger, _pipe) = piped(None);
+        let recent = Arc::new(RecentLogRing::new());
+        let runs = Arc::new(app::run_log::RunLogQueue::new());
+        let logger = logger
+            .recording(Arc::clone(&recent) as Arc<dyn RecentLogStore>)
+            .keeping_runs(Arc::clone(&runs));
+        let operation = domain::OperationId::from_uuid(domain::Uuid::from_u128(0x1725));
+        log_to(&logger, Level::Info, "ladderback", "before the run");
+        app::run_log::within(operation, || {
+            log_to(&logger, Level::Warn, "ladderback::worker", "the run's line");
+            log_to(&logger, Level::Debug, "ladderback", "a line the log drops");
+        });
+        log_to(&logger, Level::Info, "ladderback", "after the run");
+        let taken = runs.take();
+        let kept = recent.newest_first();
+        let run_line = kept
+            .iter()
+            .find(|line| line.message() == "the run's line")
+            .expect("the recent log keeps the run's line");
+        let as_kept = |line: &domain::daemon_log::LogLine| {
+            (
+                line.at(),
+                line.level(),
+                line.source().to_owned(),
+                line.message().to_owned(),
+            )
+        };
+        let [run] = taken.as_slice() else {
+            panic!("one run's lines, not {taken:?}");
+        };
+        assert_eq!((run.operation, run.lost), (operation, 0));
+        assert_eq!(
+            run.lines.iter().map(as_kept).collect::<Vec<_>>(),
+            [as_kept(run_line)],
+            "the run keeps the line the recent log keeps, numbered in the run"
+        );
+    }
+
+    /// Behind `Masked`, as the daemon installs it, a resolved secret a run's
+    /// line quotes is masked before the line is queued for the run (I4).
+    #[test]
+    fn a_secret_a_runs_line_quotes_is_masked_in_the_line_queued_for_the_run() {
+        let (logger, _pipe) = piped(None);
+        let runs = Arc::new(app::run_log::RunLogQueue::new());
+        let logger = engine::Masked::new(logger.keeping_runs(Arc::clone(&runs)));
+        let secret = "CANARY-run-log-queued-secret";
+        let _open = engine::Masking::of(domain::secrets::Redactor::new(&[
+            domain::secrets::SecretValue::new(secret),
+        ]));
+        let operation = domain::OperationId::from_uuid(domain::Uuid::from_u128(0x1725_0004));
+        app::run_log::within(operation, || {
+            logger.log(
+                &Record::builder()
+                    .level(Level::Warn)
+                    .target("ladderback::worker")
+                    .args(format_args!("serving secret_access_key={secret}"))
+                    .build(),
+            );
+        });
+        let taken = runs.take();
+        let [run] = taken.as_slice() else {
+            panic!("one run's lines, not {taken:?}");
+        };
+        let said: Vec<&str> = run
+            .lines
+            .iter()
+            .map(domain::daemon_log::LogLine::message)
+            .collect();
+        assert_eq!(said, ["serving secret_access_key=***"]);
+    }
 
     #[test]
     fn by_default_errors_warnings_and_infos_are_logged_and_debug_and_trace_are_not() {

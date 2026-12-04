@@ -315,8 +315,10 @@ pub(crate) fn NotFound(localizer: Arc<Localizer>) -> impl IntoView {
 /// `/_gallery` in a build without the gallery. On a daemon serving as a hub
 /// (`hub`, `None` until the page knows), the start page is the dashboard,
 /// titled so, and `/dashboard` is its old address; elsewhere `/dashboard` is
-/// no page (§16, decision 173).
-pub(crate) fn title(localizer: &Localizer, path: &str, hub: Option<bool>) -> String {
+/// no page (§16, decision 173). None for an operation's page, which titles
+/// itself as it reads the operation (`operation_page`): one writer, so no
+/// title given here can land after the page's own.
+pub(crate) fn title(localizer: &Localizer, path: &str, hub: Option<bool>) -> Option<String> {
     title_in(
         localizer,
         path,
@@ -350,6 +352,15 @@ pub(crate) fn machine_page_id(path: &str) -> Option<&str> {
         .filter(|id| !id.is_empty() && !id.contains('/'))
 }
 
+/// Whether `path` is an operation's page: `/operations/{id}`, the ID not
+/// empty, with or without the slash the router lets it end in (§16,
+/// decision 204, point 3).
+fn is_operation_page(path: &str) -> bool {
+    path.strip_prefix("/operations/")
+        .map(|id| id.strip_suffix('/').unwrap_or(id))
+        .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+}
+
 /// A machine's page's title: its hostname once the page has read it, and
 /// the generic one until then (WCAG 2.4.2).
 pub(crate) fn machine_title(localizer: &Localizer, hostname: Option<&str>) -> String {
@@ -365,7 +376,10 @@ pub(crate) fn machine_title(localizer: &Localizer, hostname: Option<&str>) -> St
 
 /// [`title`] for a build that has the gallery or not, so that both are tested
 /// whichever one the tests are built as.
-fn title_in(localizer: &Localizer, path: &str, gallery: bool, hub: bool) -> String {
+fn title_in(localizer: &Localizer, path: &str, gallery: bool, hub: bool) -> Option<String> {
+    if is_operation_page(path) {
+        return None;
+    }
     let page = if path == "/" && hub {
         msg::UI_DASHBOARD_TITLE
     } else if path == "/" {
@@ -399,7 +413,7 @@ fn title_in(localizer: &Localizer, path: &str, gallery: bool, hub: bool) -> Stri
     } else {
         msg::UI_NOT_FOUND_TITLE
     };
-    text(localizer, page)
+    Some(text(localizer, page))
 }
 
 #[cfg(test)]
@@ -408,12 +422,12 @@ mod tests {
 
     /// The title of `path` before the page knows whether the daemon is a hub.
     fn title_of(path: &str) -> String {
-        title(&Localizer::new(&[]), path, None)
+        title(&Localizer::new(&[]), path, None).expect("the route titles the page")
     }
 
     /// The title of `path` on a daemon serving as a hub.
     fn title_on_a_hub(path: &str) -> String {
-        title(&Localizer::new(&[]), path, Some(true))
+        title(&Localizer::new(&[]), path, Some(true)).expect("the route titles the page")
     }
 
     /// The location is no page while any page not found shows, whatever its
@@ -480,7 +494,10 @@ mod tests {
 
     #[test]
     fn a_daemon_that_isnt_a_hub_titles_its_start_page_with_the_product_name() {
-        assert_eq!(title(&Localizer::new(&[]), "/", Some(false)), "Ladderback");
+        assert_eq!(
+            title(&Localizer::new(&[]), "/", Some(false)).as_deref(),
+            Some("Ladderback")
+        );
     }
 
     #[test]
@@ -508,6 +525,29 @@ mod tests {
         assert_eq!(title_of("/log"), "Log – Ladderback");
     }
 
+    /// An operation's page titles itself as it reads the operation, so the
+    /// route gives it no title, whether or not the page knows the daemon is a
+    /// hub: the hub's answer, coming after the page's own title, would
+    /// replace it. With no ID, or more after it, it is a page not found.
+    #[test]
+    fn an_operations_page_titles_itself() {
+        let path = "/operations/018f0000-0000-7000-8000-000000000001";
+        for path in [path, &format!("{path}/")] {
+            for hub in [None, Some(false), Some(true)] {
+                assert_eq!(
+                    title(&Localizer::new(&[]), path, hub),
+                    None,
+                    "{path} {hub:?}"
+                );
+            }
+        }
+        assert_eq!(title_of("/operations/"), "Page not found – Ladderback");
+        assert_eq!(
+            title_of("/operations/018f0000-0000-7000-8000-000000000001/log"),
+            "Page not found – Ladderback"
+        );
+    }
+
     #[test]
     fn the_hubs_dashboard_is_titled_with_the_product_name() {
         assert_eq!(title_on_a_hub("/dashboard"), "Dashboard – Ladderback");
@@ -516,7 +556,7 @@ mod tests {
     #[test]
     fn the_dashboards_address_is_page_not_found_on_a_daemon_that_isnt_a_hub() {
         let known = title(&Localizer::new(&[]), "/dashboard", Some(false));
-        assert_eq!(known, "Page not found – Ladderback");
+        assert_eq!(known.as_deref(), Some("Page not found – Ladderback"));
         assert_eq!(title_of("/dashboard"), "Page not found – Ladderback");
     }
 
@@ -546,8 +586,8 @@ mod tests {
     fn the_gallery_has_its_title_only_in_a_build_that_has_it() {
         let with = title_in(&Localizer::new(&[]), "/_gallery", true, false);
         let without = title_in(&Localizer::new(&[]), "/_gallery", false, false);
-        assert_eq!(with, "Component gallery – Ladderback");
-        assert_eq!(without, "Page not found – Ladderback");
+        assert_eq!(with.as_deref(), Some("Component gallery – Ladderback"));
+        assert_eq!(without.as_deref(), Some("Page not found – Ladderback"));
     }
 
     #[test]
@@ -564,8 +604,8 @@ mod tests {
     fn a_trailing_slash_names_the_same_page() {
         let localizer = Localizer::new(&[]);
         assert_eq!(
-            title_in(&localizer, "/_gallery/", true, false),
-            "Component gallery – Ladderback"
+            title_in(&localizer, "/_gallery/", true, false).as_deref(),
+            Some("Component gallery – Ladderback")
         );
         assert_eq!(title_of("/no/such/page/"), "Page not found – Ladderback");
     }

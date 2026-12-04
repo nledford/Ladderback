@@ -305,6 +305,41 @@ async fn in_memory_stats_store_meets_the_stats_store_contract() {
     contract::stats_store::run(&InMemoryStats::default()).await;
 }
 
+/// The in-memory run log: a new one, beside a new operation log, for each
+/// `empty`, and the same one again for `reopened`, as the real store's file
+/// outlives its handle.
+#[derive(Default)]
+struct InMemoryRunLogs(Mutex<Option<Arc<app::fakes::InMemoryRunLog>>>);
+
+#[async_trait]
+impl contract::run_log::RunLogHarness for InMemoryRunLogs {
+    async fn empty(&self) -> Arc<dyn app::ports::RunLogStore> {
+        let store = Arc::new(app::fakes::InMemoryRunLog::with_operations(Arc::new(
+            InMemoryOperationStore::new(),
+        )));
+        *self.0.lock().unwrap() = Some(Arc::clone(&store));
+        store
+    }
+
+    async fn reopened(&self) -> Arc<dyn app::ports::RunLogStore> {
+        self.0.lock().unwrap().clone().expect("a store was opened")
+    }
+
+    async fn operations(&self) -> Arc<dyn app::ports::OperationStore> {
+        self.0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .expect("a store was opened")
+            .operations()
+    }
+}
+
+#[tokio::test]
+async fn in_memory_run_log_meets_the_run_log_contract() {
+    contract::run_log::run(&InMemoryRunLogs::default()).await;
+}
+
 /// The in-memory daily copy: a new one for each `empty`, and the same one
 /// again for `reopened`, as the real copy's file outlives its handle.
 #[derive(Default)]

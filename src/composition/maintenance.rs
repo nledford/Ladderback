@@ -159,40 +159,45 @@ pub(super) async fn start(
     // the operation failed; a run it freezes is ended by the stop (decision
     // 92), and one it freezes while it waits for its turn stays queued for
     // the next start to end (decision 73).
-    tokio::spawn(runner.runs.until_frozen(async move {
-        let queued = use_case.queue(assessment).await;
-        drop(maintaining);
-        let run = match queued {
-            Ok(Queued::Turn(turn)) => match use_case.start_turn(turn).await {
-                Ok(prepared) => Run::Now(Box::new(prepared)),
-                Err(refused) => {
-                    let _ = started.send(Err(refusal(config.as_ref(), &alias, refused).await));
-                    return;
-                }
-            },
-            Ok(Queued::Waiting(waiting)) => Run::Waiting(Box::new(waiting)),
-            Err(refused) => {
-                let _ = started.send(Err(refusal(config.as_ref(), &alias, refused).await));
-                return;
-            }
-        };
-        // The cancel switch is parked before the route answers, not lazily
-        // when the run first polls it, so a cancel that arrives the instant
-        // the route answers finds it (§4.2), a run waiting for its turn too.
-        let cancel = registry.register(operation);
-        let cancel = async move {
-            let _ = cancel.await;
-        };
-        // Whether it waits as the route answers; the page reads it from then
-        // on, so a turn that comes meanwhile is told at its first read.
-        let _ = started.send(Ok(matches!(run, Run::Waiting(_))));
-        let finished = match run {
-            Run::Now(prepared) => use_case.execute(*prepared, cancel).await,
-            Run::Waiting(waiting) => use_case.run_waiting(*waiting, cancel).await,
-        };
-        registry.finish(&operation);
-        super::plan_runner::log_ended(&finished);
-    }));
+    tokio::spawn(
+        runner
+            .runs
+            .until_frozen(app::run_log::running(operation, async move {
+                let queued = use_case.queue(assessment).await;
+                drop(maintaining);
+                let run = match queued {
+                    Ok(Queued::Turn(turn)) => match use_case.start_turn(turn).await {
+                        Ok(prepared) => Run::Now(Box::new(prepared)),
+                        Err(refused) => {
+                            let _ =
+                                started.send(Err(refusal(config.as_ref(), &alias, refused).await));
+                            return;
+                        }
+                    },
+                    Ok(Queued::Waiting(waiting)) => Run::Waiting(Box::new(waiting)),
+                    Err(refused) => {
+                        let _ = started.send(Err(refusal(config.as_ref(), &alias, refused).await));
+                        return;
+                    }
+                };
+                // The cancel switch is parked before the route answers, not lazily
+                // when the run first polls it, so a cancel that arrives the instant
+                // the route answers finds it (§4.2), a run waiting for its turn too.
+                let cancel = registry.register(operation);
+                let cancel = async move {
+                    let _ = cancel.await;
+                };
+                // Whether it waits as the route answers; the page reads it from then
+                // on, so a turn that comes meanwhile is told at its first read.
+                let _ = started.send(Ok(matches!(run, Run::Waiting(_))));
+                let finished = match run {
+                    Run::Now(prepared) => use_case.execute(*prepared, cancel).await,
+                    Run::Waiting(waiting) => use_case.run_waiting(*waiting, cancel).await,
+                };
+                registry.finish(&operation);
+                super::plan_runner::log_ended(&finished);
+            })),
+    );
     // A task that ended without answering has not started anything the route
     // could name.
     match wait_for_start.await {
@@ -223,7 +228,7 @@ pub(super) fn start_scheduled(runner: &PlanRunner, due: DueMaintenance) {
     let runs = runner.runs.clone();
     let operation = new_operation();
     use_case.keep_scheduled(operation, &due);
-    tokio::spawn(runner.runs.until_frozen(async move {
+    tokio::spawn(runner.runs.until_frozen(app::run_log::running(operation, async move {
         let (alias, kind) = (&due.repository, due.kind);
         let started = use_case
             .queue_scheduled(operation, &due, schedules.as_ref(), || runs.maintaining())
@@ -293,7 +298,7 @@ pub(super) fn start_scheduled(runner: &PlanRunner, due: DueMaintenance) {
                 alias.as_str()
             ),
         }
-    }));
+    })));
 }
 
 /// Says in the daemon's log why `alias`'s scheduled run of `kind` didn't

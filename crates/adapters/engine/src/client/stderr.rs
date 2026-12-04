@@ -155,6 +155,37 @@ mod tests {
         );
     }
 
+    /// The reader is a task of its own: it carries the mark of the run that
+    /// started the worker, so what the worker writes to stderr is in that
+    /// run's own log (decision 204).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn what_a_worker_writes_to_stderr_belongs_to_the_run_that_started_it() {
+        capture_the_worker_log();
+        let script = format!(
+            "cat >/dev/null; echo 'stderr marker of a run' >&2; echo '{}'",
+            result_line()
+        );
+        let engine = WorkerEngine::new("sh", ["-c", script.as_str()]);
+        let op = OperationId::from_uuid(Uuid::from_u128(0x1725));
+        let events = app::run_log::running(op, async {
+            engine
+                .run(op, fake_job())
+                .await
+                .unwrap()
+                .events
+                .collect::<Vec<_>>()
+                .await
+        })
+        .await;
+        assert_matches!(events.as_slice(), [EngineEvent::Succeeded(_)], "{events:?}");
+        assert_eq!(
+            run_of_logged_soon("stderr marker of a run").await,
+            Some(Some(op)),
+            "the worker's stderr line is not in its run's log"
+        );
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn a_stderr_line_over_the_cap_is_cut_and_the_lines_after_it_still_arrive() {

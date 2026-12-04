@@ -152,7 +152,10 @@ impl Engine for WorkerEngine {
             stdout: Arc::new(Mutex::new(stdout)),
             stopped: Arc::clone(&stopped),
         };
-        tokio::spawn(supervise(
+        // Tasks of their own lose the run's mark: they carry it, so what the
+        // worker says on stderr, and what its supervisor says of it, is in
+        // the run's own log too (decision 204).
+        tokio::spawn(app::run_log::carried(supervise(
             child,
             command_rx,
             exited_tx,
@@ -163,12 +166,12 @@ impl Engine for WorkerEngine {
                 stopped: Arc::clone(&daemon_stopped),
             },
             slot,
-        ));
-        tokio::spawn(forward_stderr(
+        )));
+        tokio::spawn(app::run_log::carried(forward_stderr(
             BufReader::new(stderr),
             exited.clone(),
             redactor.clone(),
-        ));
+        )));
         let reading = Reading {
             stdout: BufReader::new(ForEvents(pipe.clone())),
             line: Vec::new(),

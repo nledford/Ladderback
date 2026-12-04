@@ -69,7 +69,7 @@ This section decides who may use the web UI and the API, what every request is c
     - **Previews** (preview) opens the maintenance preview and a profile's preview from its text (decision 95).
     - **Configuration** (propose) opens `GET` and `HEAD` of the proposals and of one proposal, making a proposal, withdrawing one and the dry run (decision 89). A token sees and withdraws only the proposals it made, and another token's is `proposal-unknown`, as one never made is; nothing a token does approves a proposal or changes the configuration.
     - **Snapshot contents** (read) opens a page of a snapshot's folder and a snapshot search (decision 132): the names inside a snapshot. A program without it, a token or an AI agent without one, gets an operation's warnings without the file they name: one operation's detail leaves the warning's `item` out and its `detail` empty, and the events stream sends its `args` empty. It gets a failure as its code alone, without the arguments or the engine's words, either of which can name a file: one operation's detail, the history and the status summary leave the failure's `args` and `detail` out, and the restore's `entry` too, and the events stream sends an `operation-failed` event's `args` empty.
-    - **Daemon log** (read) opens the recent log (`GET /api/v1/log`, its lines masked as the daemon log's are, decision 111).
+    - **Daemon log** (read) opens the recent log (`GET /api/v1/log`, its lines masked as the daemon log's are, decision 111) and a run's own log (`GET /api/v1/operations/{id}/log`, its lines masked as the same, decision 204).
     - **Repository check** (run) opens no route yet.
     - Any token reads its own permissions (`GET /api/v1/permissions`).
 

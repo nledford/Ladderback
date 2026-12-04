@@ -303,6 +303,7 @@ fn the_permission_table_names_each_route_a_token_may_use_and_no_other() {
         // The daemon's log and the names in a snapshot each need their own.
         (Method::GET, "/api/v1/log", Some(DaemonLog)),
         (Method::HEAD, "/api/v1/log", Some(DaemonLog)),
+        (Method::GET, "/api/v1/operations/x/log", Some(DaemonLog)),
         (Method::DELETE, "/api/v1/log", None),
         (Method::GET, "/api/v1/operations", Some(Backups)),
         (Method::HEAD, "/api/v1/operations", Some(Backups)),

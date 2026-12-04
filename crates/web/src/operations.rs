@@ -5,11 +5,15 @@
 //! the host; `operations_page.rs` renders it.
 
 pub(crate) mod details;
+pub(crate) mod first_read;
+pub(crate) mod run_log;
 
 use api::{ErrorDto, MsgArg, OperationResultDto, OperationSummaryDto, RestoredToDto};
 use l10n::{Localizer, MessageId, msg};
 
 use crate::announcer::Politeness;
+use crate::components::link::rules::{Destination, Matching};
+use crate::components::tree::rules::encoded;
 use crate::repositories::Sentence;
 use crate::wording::Words;
 
@@ -357,6 +361,17 @@ fn fact(id: MessageId, name: &'static str, value: MsgArg) -> Words {
 
 fn text(value: &str) -> MsgArg {
     MsgArg::Text(value.to_owned())
+}
+
+/// Where an operation's row links to: its page, `/operations/{id}` with the
+/// ID percent-encoded, or `None` for an ID the link's rules refuse even so
+/// (empty, `.` or `..`), and the row shows its name as text. The daemon's
+/// IDs are UUIDs; the page doesn't trust the wire to keep to that.
+pub(crate) fn page_link(id: &str) -> Option<Destination> {
+    if id.is_empty() {
+        return None;
+    }
+    Destination::route(&format!("/operations/{}", encoded(id)), Matching::Exact)
 }
 
 #[cfg(test)]
@@ -1038,6 +1053,24 @@ mod tests {
             let mut run = restore_of(restored_to);
             status.clone_into(&mut run.status);
             assert_eq!(english(&end(&run).1), english_end, "{status}");
+        }
+    }
+
+    #[test]
+    fn an_operation_links_to_its_page_unless_its_id_is_no_path() {
+        assert_eq!(
+            page_link("018f0000-0000-7000-8000-000000000001"),
+            Destination::route(
+                "/operations/018f0000-0000-7000-8000-000000000001",
+                Matching::Exact
+            )
+        );
+        assert_eq!(
+            page_link("a b/c"),
+            Destination::route("/operations/a%20b%2Fc", Matching::Exact)
+        );
+        for refused in ["", ".", ".."] {
+            assert_eq!(page_link(refused), None, "{refused:?}");
         }
     }
 }

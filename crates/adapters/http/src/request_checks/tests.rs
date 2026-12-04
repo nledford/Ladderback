@@ -64,6 +64,7 @@ pub(crate) fn test_state() -> AppState {
         restart: crate::Restart::default(),
         updates: Arc::default(),
         recent_log: Arc::new(app::recent_log::RecentLogRing::new()),
+        run_logs: Arc::new(app::fakes::InMemoryRunLog::with_operations(Arc::default())),
         without_token: without_token_over(Arc::new(app::fakes::InMemoryConfigStore::new())),
         full_disk_access: crate::FullDiskAccessRoute::default(),
         machine: crate::MachineRoute::default(),

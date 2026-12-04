@@ -254,6 +254,7 @@ pub(crate) fn required_permission(method: &Method, path: &str) -> Needs {
     let permission = match segments.as_slice() {
         ["permissions"] if reads => return Needs::AnyToken,
         ["log"] if reads => Permission::DaemonLog,
+        ["operations", _, "log"] if reads => Permission::DaemonLog,
         // A search names what a folder's page names (decision 132).
         ["repositories", _, "snapshots", _, "folder"] | ["repositories", _, "find"] if reads => {
             Permission::SnapshotContents

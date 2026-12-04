@@ -26,6 +26,7 @@ pub mod planning;
 #[cfg(test)]
 mod properties;
 pub mod restore;
+pub mod run_log;
 pub mod secrets;
 pub mod service;
 pub mod snapshot;

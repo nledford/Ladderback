@@ -19,7 +19,7 @@ Each permission is No access or the one thing it allows:
 | Previews | Ask what forgetting or pruning snapshots, checking a repository, adopting snapshots into another plan or importing a profile would do, without doing it |
 | Configuration | Propose changes to plans, which you approve on the Pending changes page, and try a plan in a dry run |
 | Snapshot contents | See the names of the files and folders inside snapshots, and those a warning or a failure names |
-| Daemon log | Read Ladderback's log, which can name your files and folders |
+| Daemon log | Read Ladderback's log, and each operation's own log, which can name your files and folders |
 | Repository check | Nothing yet: it keeps a token you make today from starting the repository checks a later version adds |
 
 A new token starts with Backups, Backup runs, Previews and Configuration. Snapshot contents and Daemon log stay off until you choose them: they show the names of your files, which a program, or the model behind an AI agent, then reads. No permission restores, downloads, deletes snapshots or approves a change: those stay yours, in the web UI.

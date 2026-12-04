@@ -44,7 +44,49 @@ export interface Warning {
   args?: Record<string, { type: string; value: unknown }>;
 }
 
+/** A line of a run's log as the daemon's wire has it (decision 204). */
+export interface RunLogLine {
+  at: string;
+  level: string;
+  source: string;
+  message: string;
+}
+
+/** What a run's log holds: its lines kept, oldest first, numbered from
+ *  `letGo + 1`; how many older lines it let go; and how many more it lost
+ *  while the log was busy, which were never numbered. */
+interface RunLog {
+  lines: RunLogLine[];
+  letGo: number;
+  lost: number;
+}
+
+/** A read of an operation's page: of the operation, or of its run's log. */
+export type OperationRead = "operation" | "log";
+
+/** A read of an operation's page held back: what answers it, as the daemon
+ *  is then, and what leaves it with no answer. */
+interface HeldRead {
+  answer: () => Promise<void>;
+  leave: () => Promise<void>;
+}
+
 export class ScriptedDaemon {
+  /** Each run's log, by its operation's ID (`logRun`), and how many lines a
+   *  page of it holds. */
+  #runLogs = new Map<string, RunLog>();
+  #runLogPage = 100;
+  /** Whether each read of a run's log is refused (503), and whether the
+   *  next one is, once. */
+  #runLogsRefused = false;
+  #runLogRefusedOnce = false;
+  /** The reads of an operation's page whose next request gets no answer,
+   *  once. */
+  #unansweredOnce = new Set<OperationRead>();
+  /** The reads of an operation's page whose next request is held back,
+   *  once, and those held. */
+  #heldOnce = new Set<OperationRead>();
+  #heldReads = new Map<OperationRead, HeldRead>();
   /** The history the page reads: the operations as the daemon's wire has
    *  them, newest first. */
   #operations: Operation[] = [];
@@ -66,6 +108,10 @@ export class ScriptedDaemon {
   /** The readings of the history the page asked for, and was answered,
    *  since its events stream last opened. */
   #readsSinceTheOpening = 0;
+  /** The page's readings of its session since its events stream last
+   *  opened: it reads it after each opening (`ws::refresh_told`), once it
+   *  has acted on the opening. */
+  #sessionReadsSinceTheOpening = 0;
   /** The events streams the page has open, as this daemon sees them. */
   #open = new Set<WebSocketRoute>();
   /** How many events streams the page has opened, and how many times it has
@@ -245,8 +291,151 @@ export class ScriptedDaemon {
     this.#repositoryWarnings.set(alias, [...(this.#repositoryWarnings.get(alias) ?? []), warning]);
   }
 
+  /** The ID of the newest operation of `plan` in the history. */
+  operationOf(plan: string): string {
+    return this.#backupOf(plan).id;
+  }
+
+  /** Keeps `lines`, oldest first, as the log of the newest run of `plan`,
+   *  `letGo` older lines let go before them. */
+  logRun(plan: string, lines: RunLogLine[], letGo = 0): void {
+    this.#runLogs.set(this.#backupOf(plan).id, { lines, letGo, lost: 0 });
+  }
+
+  /** The run log of the newest run of `plan`, empty until `logRun`. */
+  #runLogOf(plan: string): RunLog {
+    return this.#runLogs.get(this.#backupOf(plan).id) ?? { lines: [], letGo: 0, lost: 0 };
+  }
+
+  /** Says the newest run of `plan` let go of its `count` oldest lines,
+   *  before the lines its log keeps. */
+  letGoOfRunLines(plan: string, count: number): void {
+    this.#runLogs.set(this.#backupOf(plan).id, { ...this.#runLogOf(plan), letGo: count });
+  }
+
+  /** Says the newest run of `plan` lost `count` more lines while the log was
+   *  busy: they are counted, never numbered. */
+  loseRunLines(plan: string, count: number): void {
+    this.#runLogs.set(this.#backupOf(plan).id, { ...this.#runLogOf(plan), lost: count });
+  }
+
+  /** Answers a run's log `lines` lines a page. */
+  pageRunLogs(lines: number): void {
+    this.#runLogPage = lines;
+  }
+
+  /** The daemon can't read its runs' logs: it refuses each read of one from
+   *  now on, as the route does (503 `unknown`). */
+  refuseRunLogs(): void {
+    this.#runLogsRefused = true;
+  }
+
+  /** The daemon can't read its runs' logs for the next read of one: it
+   *  refuses it, as `refuseRunLogs` does, and answers the ones after it. */
+  refuseTheNextRunLogRead(): void {
+    this.#runLogRefusedOnce = true;
+  }
+
+  /** The next request of `read` gets no answer, as if the daemon were gone;
+   *  the ones after it are answered. */
+  leaveUnansweredOnce(read: OperationRead): void {
+    this.#unansweredOnce.add(read);
+  }
+
+  /** Holds back the next request of `read`, until `answerTheHeldReadOf` or
+   *  `leaveTheHeldReadOfUnanswered`; the ones after it are answered. */
+  holdTheNextReadOf(read: OperationRead): void {
+    this.#heldOnce.add(read);
+  }
+
+  /** Holds `route`, a request of `read`, with what answers it. */
+  #hold(read: OperationRead, route: Route, answer: () => Promise<void>): void {
+    this.#heldReads.set(read, { answer, leave: () => route.abort("connectionrefused") });
+    this.#changed.notify();
+  }
+
+  /** Waits until the page has sent the request of `read` held back. */
+  async untilTheReadOfIsHeld(read: OperationRead): Promise<void> {
+    await this.#changed.until(
+      () => this.#heldReads.has(read),
+      () => `the page never sent the read of its ${read} held back`,
+    );
+  }
+
+  /** The request of `read` held back, once the page has sent it. */
+  async #heldReadOf(read: OperationRead): Promise<HeldRead> {
+    await this.untilTheReadOfIsHeld(read);
+    const held = this.#heldReads.get(read);
+    if (held === undefined) throw new Error(`no read of the ${read} is held back`);
+    this.#heldReads.delete(read);
+    return held;
+  }
+
+  /** Answers the request of `read` held back, as the daemon is now. */
+  async answerTheHeldReadOf(read: OperationRead): Promise<void> {
+    await (await this.#heldReadOf(read)).answer();
+  }
+
+  /** Gives the request of `read` held back no answer, as if the daemon had
+   *  gone while it was out. */
+  async leaveTheHeldReadOfUnanswered(read: OperationRead): Promise<void> {
+    await (await this.#heldReadOf(read)).leave();
+  }
+
+  /** The page of `id`'s log below the line numbered `before`, newest first,
+   *  as the daemon answers it. */
+  #runLogPageOf(id: string, before: number | null): Record<string, unknown> {
+    const log = this.#runLogs.get(id) ?? { lines: [], letGo: 0, lost: 0 };
+    const numbered = log.lines.map((line, kept) => ({ ...line, number: log.letGo + kept + 1 }));
+    const below = numbered.filter((line) => before === null || line.number < before).reverse();
+    const page = below.slice(0, this.#runLogPage);
+    const oldest = page.at(-1);
+    const next = below.length > page.length && oldest !== undefined ? oldest.number : null;
+    return {
+      lines: page,
+      ...(next === null ? {} : { next }),
+      "let-go": log.letGo,
+      lost: log.lost,
+      written: log.letGo + log.lines.length,
+    };
+  }
+
+  /** Answers `route`, a read of a run's log, as the daemon is now. */
+  async #answerRunLog(route: Route): Promise<void> {
+    const refusedOnce = this.#runLogRefusedOnce;
+    this.#runLogRefusedOnce = false;
+    if (this.#runLogsRefused || refusedOnce) {
+      return route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ code: "unknown" }) });
+    }
+    const url = new URL(route.request().url());
+    const id = decodeURIComponent(url.pathname.split("/").at(-2) ?? "");
+    if (!this.#operations.some((operation) => operation.id === id)) return this.#unknown(route, id);
+    const before = url.searchParams.get("before");
+    await route.fulfill({ json: this.#runLogPageOf(id, before === null ? null : Number(before)) });
+  }
+
+  /** Answers `route`, a read of an operation, as the daemon is now. */
+  async #answerOperation(route: Route): Promise<void> {
+    const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-1) ?? "");
+    const operation = this.#operations.find((operation) => operation.id === id);
+    if (operation === undefined) return this.#unknown(route, id);
+    await route.fulfill({ json: { operation: structuredClone(operation), warnings: [] } });
+  }
+
   /** Answers a context's reads of the daemon with this script. */
   async install(context: BrowserContext): Promise<void> {
+    await context.route(/\/api\/v1\/operations\/[^/?]+\/log(\?.*)?$/, async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      if (this.#unansweredOnce.delete("log")) return route.abort("connectionrefused");
+      if (this.#heldOnce.delete("log")) return this.#hold("log", route, () => this.#answerRunLog(route));
+      return this.#answerRunLog(route);
+    });
+    await context.route(/\/api\/v1\/operations\/[^/?]+$/, async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      if (this.#unansweredOnce.delete("operation")) return route.abort("connectionrefused");
+      if (this.#heldOnce.delete("operation")) return this.#hold("operation", route, () => this.#answerOperation(route));
+      return this.#answerOperation(route);
+    });
     await context.route("**/api/v1/operations/*/cancel", async (route) => {
       if (route.request().method() !== "POST" || !this.#acceptsCancels) return route.fallback();
       const operation = new URL(route.request().url()).pathname.split("/").at(-2) ?? "";
@@ -293,6 +482,10 @@ export class ScriptedDaemon {
     // A sign-in that the real daemon accepts gives the history back to
     // this script.
     await context.route("**/api/v1/session", async (route) => {
+      if (route.request().method() === "GET") {
+        this.#sessionReadsSinceTheOpening += 1;
+        this.#changed.notify();
+      }
       if (route.request().method() !== "POST" || !this.#sessionsEnded) return route.fallback();
       const response = await route.fetch();
       if (response.ok()) this.#sessionsEnded = false;
@@ -341,6 +534,7 @@ export class ScriptedDaemon {
         }
         this.#stream = stream;
         this.#readsSinceTheOpening = 0;
+        this.#sessionReadsSinceTheOpening = 0;
         this.#open.add(stream);
         this.#streamsOpened += 1;
         this.#resume(stream);
@@ -393,6 +587,16 @@ export class ScriptedDaemon {
 
   /** Queues a backup of the plan the start names and answers with it, as the
    *  daemon answers a start. */
+  /** Refuses a read of the operation `id`, which the history doesn't know,
+   *  as the daemon does. */
+  async #unknown(route: Route, id: string): Promise<void> {
+    await route.fulfill({
+      status: 404,
+      contentType: "application/json",
+      body: JSON.stringify({ code: "operation-unknown", args: { operation: { type: "text", value: id } } }),
+    });
+  }
+
   async #start(route: Route): Promise<void> {
     const { plan } = route.request().postDataJSON() as { plan: string };
     this.addBackup(plan, "queued", { queuedAt: "2026-11-09T10:00:10Z" });
@@ -480,6 +684,16 @@ export class ScriptedDaemon {
     await this.#changed.until(
       () => this.#open.size === count,
       () => `the page has ${this.#open.size} events streams open, not ${count}`,
+    );
+  }
+
+  /** Waits until the page has acted on its events stream's opening: it reads
+   *  its session after each one (`ws::refresh_told`), once it has told its
+   *  parts that the stream opened. */
+  async untilTheOpeningIsSeen(): Promise<void> {
+    await this.#changed.until(
+      () => this.#stream !== null && this.#sessionReadsSinceTheOpening > 0,
+      () => "the page never acted on its events stream's opening",
     );
   }
 

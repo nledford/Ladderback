@@ -360,9 +360,34 @@ pub struct LogLineDto {
     /// (`ladderback::scheduler`).
     pub source: String,
     pub message: String,
-    /// The line's number since the daemon started, from 1: a newer line has
-    /// a larger one, and `read_log`'s `before` takes it.
+    /// The line's number, from 1: in the recent log since the daemon
+    /// started, in a run's log within the run. A newer line has a larger one,
+    /// and `read_log`'s and a run's log's `before` take it.
     pub number: u64,
+}
+
+/// One page of a run's log (§16, decision 204, point 3), as
+/// `GET /api/v1/operations/{id}/log` answers it: the lines the operation
+/// wrote to the daemon log while it ran, masked as the daemon log masks them
+/// (I4), newest first, each numbered within the run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub struct OperationLogDto {
+    pub lines: Vec<LogLineDto>,
+    /// The `before` that reads the next, older page; absent on the last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<u64>,
+    /// How many of the run's numbered lines were let go: the oldest past
+    /// 5,000 a run, and every line of a run past 30 days after it ended or
+    /// the oldest runs' past 50 MB in all.
+    pub let_go: u64,
+    /// How many more lines the run wrote that were lost while the log was
+    /// busy: never numbered, never kept.
+    pub lost: u64,
+    /// How many lines the run numbered, kept or let go: the newest line's
+    /// number.
+    pub written: u64,
 }
 
 /// How much a line of the daemon log matters, most severe first, so that

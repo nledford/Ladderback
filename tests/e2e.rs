@@ -40,6 +40,8 @@ mod events_steps;
 
 #[path = "steps/operations.rs"]
 mod operations_steps;
+#[path = "steps/run_log.rs"]
+mod run_log_steps;
 #[path = "steps/secrets.rs"]
 mod secrets_steps;
 

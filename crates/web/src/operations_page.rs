@@ -21,13 +21,14 @@ use crate::announcer::Politeness;
 use crate::backend::{OperationRow, OperationsState, ended};
 use crate::components::ACTIONS;
 use crate::components::button::Content;
+use crate::components::link::rules::LinkPlacement;
 use crate::components::skeleton::rules::Awaited;
 use crate::components::status_badge::rules::BadgeState;
 use crate::components::{AWAITED, first_load, paced};
 use crate::components::{
-    Button, ChangeMarks, Column, ColumnsChoice, Cue, MarkAllSeen, Name as TableName, PauseUpdates,
-    Progress, Sentences, Sort, SortKey, State, StatusBadge, Table, Toast, ToastTone, Toasts,
-    cell_sentence_view, hand_focus_when_gone, refusal_alert, runs_view, say_refusals,
+    Button, ChangeMarks, Column, ColumnsChoice, Cue, Link, MarkAllSeen, Name as TableName,
+    PauseUpdates, Progress, Sentences, Sort, SortKey, State, StatusBadge, Table, Toast, ToastTone,
+    Toasts, cell_sentence_view, hand_focus_when_gone, refusal_alert, runs_view, say_refusals,
 };
 use crate::live::{reply, say};
 use crate::operations::{self, Name, Said};
@@ -443,12 +444,29 @@ fn operations_table(
         Rem::tenths(80),
         move |row: Signal<OperationRow>| {
             // What an operation is and where it ran do not change, so its
-            // name is worded once.
-            row.with_untracked(|row| match operations::name(&row.summary) {
-                Name::Plan(plan) => plan,
-                Name::Words(words) => text_with(&name_localizer, words.id, &words.args),
-            })
-            .into_any()
+            // name is worded once. It links to the operation's own page
+            // (decision 204, point 3), a link Tab reaches; the row itself
+            // takes no press.
+            let (name, id) = row.with_untracked(|row| {
+                let name = match operations::name(&row.summary) {
+                    Name::Plan(plan) => plan,
+                    Name::Words(words) => text_with(&name_localizer, words.id, &words.args),
+                };
+                (name, row.summary.id.clone())
+            });
+            match operations::page_link(&id) {
+                Some(to) => view! {
+                    <Link
+                        to=to
+                        localizer=Arc::clone(&name_localizer)
+                        placement=LinkPlacement::Alone
+                    >
+                        {name}
+                    </Link>
+                }
+                .into_any(),
+                None => name.into_any(),
+            }
         },
     );
     let status_localizer = Arc::clone(localizer);

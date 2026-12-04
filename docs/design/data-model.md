@@ -34,7 +34,12 @@ CREATE UNIQUE INDEX one_maintenance_per_repo ON operations(repo_uuid)
 
 CREATE TABLE op_warnings (op_id TEXT NOT NULL, item TEXT, during TEXT, code TEXT, detail TEXT);
 CREATE INDEX op_warnings_by_op ON op_warnings(op_id);   -- capped at 10,000 rows per op; warning_count keeps the total
-CREATE TABLE op_logs     (op_id TEXT, seq INTEGER, ts INTEGER, level TEXT, line TEXT,
+CREATE TABLE op_log_runs (op_id TEXT PRIMARY KEY NOT NULL REFERENCES operations (id) ON DELETE CASCADE,
+                          written INTEGER NOT NULL, let_go INTEGER NOT NULL, lost INTEGER NOT NULL, bytes INTEGER NOT NULL);
+                          -- one row per run that wrote a line: the lines it numbered, how many of them were let go, how many more were lost while the log was busy, the bytes it keeps
+CREATE INDEX op_log_runs_held ON op_log_runs (op_id) WHERE let_go < written;   -- the runs that keep lines, oldest first
+CREATE TABLE op_logs     (op_id TEXT NOT NULL REFERENCES op_log_runs (op_id) ON DELETE CASCADE,
+                          seq INTEGER NOT NULL, ts INTEGER NOT NULL, level TEXT NOT NULL, source TEXT NOT NULL, line TEXT NOT NULL,
                           PRIMARY KEY (op_id, seq));      -- masked as written; at most 5,000 lines a run, 30 days after it ends, 50 MB in all (decision 204)
 
 CREATE TABLE schedule_state (plan_id TEXT PRIMARY KEY, next_run INTEGER, last_success INTEGER,   -- last_success: not built yet
@@ -156,6 +161,15 @@ A copy that fails is `OpenError::BaselineCopy`, whose `CopyFailure` cause says w
 `0012_report_failure_words.sql` adds to `sync_outbox` and the hub's `sync_reports` what a paired machine's end report says beside its code ([decision 187](decisions/187-the-hub-shows-a-machines-failure-in-the-machines-own-words.md)): `args`, the failure's arguments as the machine typed them, as a JSON object; `detail`, the engine's own words, masked on the machine and at most 1 KiB; `warnings`, the operation's warnings as a JSON array of codes with their counts, at most 16, most frequent first; and `more_warnings`, how many warnings of other codes there were, 0 by default. Each is NULL, and 0, for a report of a release before it.
 
 `0013_plan_overdue.sql` adds `schedule_state.since`, when each plan was first scheduled, in Unix milliseconds as `next_run` is: the scheduler writes it with a plan's first planned run and keeps it until the plan is unplanned, and a plan never backed up becomes overdue a whole run of its schedule after it ([decision 198](decisions/198-a-machine-needs-attention-when-it-isnt-covered.md), point 3). A plan scheduled before the migration counts from the migration, never from 1970, which would make it overdue at once. It also adds the hub's `sync_plans.overdue_at`, when a plan a machine reported becomes overdue, in seconds since the Unix epoch, NULL when the machine told none, and `sync_plans.never_overdue`, 1 for a plan whose schedule has no moment left (its `overdue` told as `null`, §7.2) and 0 otherwise.
+
+`0014_run_logs.sql` adds each run's own log on its machine ([decision 204](decisions/204-a-runs-log-is-kept-on-its-machine-and-read-from-the-hub-a-page-at-a-time.md), points 1 and 2):
+
+- `op_logs`, one row per line a running operation wrote to the daemon log, masked as the daemon log masked it (I4), numbered within the run from 1 (`seq`), with when it was written (`ts`, Unix milliseconds), its level, the part that wrote it (`source`) and the line itself, each cut as the recent log cuts it (4 KiB of message);
+- `op_log_runs`, one row per run that wrote a line: `written`, the number of its newest line; `let_go`, how many of its oldest lines were let go; `lost`, how many more lines it wrote while the daemon's queue of lines was full, which were never kept nor numbered; and `bytes`, what the lines it keeps count for against the 50 MB: each line's source and message bytes and a fixed 128 bytes for its row (`LINE_ROW_BYTES`), so a run of empty or short lines counts too.
+
+A run keeps its lines numbered from `let_go + 1` to `written`, in the order it wrote them: only lines that reach the store are numbered, so a line lost to a full queue leaves no gap and raises `lost` instead. Past 5,000 lines the newest replace the oldest; 30 days after the run ends all its lines go; and while the kept lines pass 50 MB in all, the oldest runs' lines go first. A run ends when it finishes, or, for one a crash left without `finished_at` and that recovery since ended, at its newest line, or at its start when it kept none.
+
+Each of those caps raises `let_go`, so the page can say how many were let go, and that all of them are gone once `let_go = written`; it says `lost` apart, as lines lost while the log was busy, not as the oldest. The daemon writes the lines in batches, off the path of the run that wrote them, and applies the caps in the transaction of each batch, as it starts, and after an hour with no line.
 
 **The hub's tables ship in every build,** as the hub does from the MVP's release; a release before it held them empty (§16, decision 122).
 

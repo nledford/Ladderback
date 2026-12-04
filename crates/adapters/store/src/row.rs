@@ -17,6 +17,7 @@ use domain::access::api_token::{
 };
 use domain::access::permissions::{Level, Permission, Permissions};
 use domain::access::{KeptSession, PasswordFingerprint, SessionDigest, SessionLength, SessionTag};
+use domain::daemon_log::{LogLevel, LogLine};
 use domain::execution::locations::LocationsRecord;
 use domain::execution::logged_entry::{LoggedEntry, RestoredTo};
 use domain::execution::retry::RetryScheduled;
@@ -27,6 +28,7 @@ use domain::planning::{
     ConfigRevision, ProposalId, ProposalStatus, Proposer, Rationale, RejectReason,
     ScheduledMaintenance,
 };
+use domain::run_log::RunCounts;
 use domain::updates::Version;
 use domain::{OperationId, PlanId, RepositoryAlias, RepositoryId, SnapshotId, Timestamp, Uuid};
 use sqlx::Row;
@@ -490,6 +492,50 @@ fn figure(reader: &Reader<'_>, column: &str) -> Result<u64, StoreError> {
         .integer(column)?
         .ok_or_else(|| reader.corrupt(column, "is NULL"))?;
     u64::try_from(value).map_err(|_| reader.corrupt(column, format!("{value} is below 0")))
+}
+
+/// A run's counts in its log, and the bytes its kept lines count for.
+pub(crate) struct RunLogCounts {
+    pub(crate) counts: RunCounts,
+    pub(crate) bytes: u64,
+}
+
+/// A run's counts, from `op_log_runs`.
+pub(crate) fn run_log_counts(row: &SqliteRow) -> Result<RunLogCounts, StoreError> {
+    let reader = Reader {
+        row,
+        scope: "a run's log".to_owned(),
+    };
+    Ok(RunLogCounts {
+        counts: RunCounts {
+            written: figure(&reader, "written")?,
+            let_go: figure(&reader, "let_go")?,
+            lost: figure(&reader, "lost")?,
+        },
+        bytes: figure(&reader, "bytes")?,
+    })
+}
+
+/// One kept line of a run's log, from `op_logs`, numbered as kept.
+pub(crate) fn run_log_line(row: &SqliteRow) -> Result<LogLine, StoreError> {
+    let mut reader = Reader {
+        row,
+        scope: "a run's log line".to_owned(),
+    };
+    let number = figure(&reader, "seq")?;
+    reader.scope = format!("line {number} of a run's log");
+    let level = match reader.required_text("level")?.as_str() {
+        "error" => LogLevel::Error,
+        "warn" => LogLevel::Warn,
+        "info" => LogLevel::Info,
+        "debug" => LogLevel::Debug,
+        "trace" => LogLevel::Trace,
+        other => return Err(reader.corrupt("level", format!("{} is not a level", shown(other)))),
+    };
+    let at = reader.required_time("ts")?;
+    let source = reader.required_text("source")?;
+    let message = reader.required_text("line")?;
+    Ok(LogLine::new(at, level, &source, format_args!("{message}")).numbered(number))
 }
 
 /// A column that holds 1 for yes and 0 for no; anything else is corrupt.

@@ -12,7 +12,7 @@
 ## Decided
 
 1. **A run's log.** The lines a running operation writes to the daemon log are also kept for that operation in `op_logs`, masked as the daemon log masks them (I4). They are numbered within the run, from 1, with their time and level.
-2. **How long it is kept.** At most 5,000 lines a run: past them, the newest replace the oldest, and the run counts the lines it let go. The machine keeps a run's lines for 30 days after it ends, and at most 50 MB of lines in all, dropping the oldest runs' lines first.
+2. **How long it is kept.** At most 5,000 lines a run: past them, the newest replace the oldest, and the run counts the lines it let go. The machine keeps a run's lines for 30 days after it ends, and at most 50 MB of lines in all, dropping the oldest runs' lines first. Each kept line counts for its source's and message's bytes and a fixed 128 bytes for its row, so empty or short lines can't grow the store past 50 MB. A run a crash left unfinished ends, for this count, at its newest line, or at its start when it kept none. Lines lost while the daemon's queue of lines was full are counted apart and never numbered.
 3. **The machine's page.** An operation's page has a Log section that reads the newest page and then older ones by line number (`before`), as `GET /api/v1/log` pages the daemon log. It says when older lines were let go, and when the run's lines are gone.
 4. **The read on the link.** The hub sends `Read { read_id, kind, op_id, before? }`, signed. The machine answers `ReadResult { read_id, lines, next? }`, or `ReadResult { read_id, code }` when it refuses, signed. One answer fits the 4 KiB frame: the machine puts in as many lines as fit, cuts a line too long for a frame at a character boundary, and says so on that line. The first kind is `op-log`.
 5. **Who is asked.** A machine names each kind it answers in `accepts`, as `read-op-log`. The hub never sends a kind a machine didn't name. A machine that receives one it didn't name refuses it.
@@ -31,7 +31,8 @@ The maintainer chose paging, one off switch, and the order of the slices. These 
 ## Consequences
 
 - **The machine's own Operations page shows a run's log,** which it couldn't before.
-- **The store grows by at most 50 MB** of lines, which a person can't change yet.
+- **The store grows by at most 50 MB** of lines, each counted with its row, which a person can't change yet.
+- **The machine's route for a run's log takes the Daemon log permission,** as `GET /api/v1/log` does, so a token with only that permission can tell whether an operation ID exists.
 - **A hub reads a run's log one frame at a time,** a page of about 15 to 25 lines, more when lines are short.
 - **An offline machine's log can't be read on the hub.** Its own page has it.
 - **A machine from before this decision names no read in `accepts`,** so the hub's page says that machine's release can't send its log.

@@ -582,8 +582,47 @@ pub(crate) async fn serve_with_plan(agent: &mut Agent, plan: &str) {
     }
 }
 
-/// Writes the daemon's config.toml: the scenario's scratch repository as
-/// `demo` and its plan over the scenario's source folder, with the agent's
+/// The stand-in for rclone a scenario's location starts: it says what it was
+/// asked to serve, the location's connection string rustic appends, on
+/// stderr, then says it serves at an address nothing listens on, and lives
+/// until rustic kills it as it drops the backend.
+///
+/// It stays alive while rustic reads its lines: rustic_backend 0.8.0 checks
+/// whether rclone has exited before each read of its stderr, and gives up
+/// without reading what is left once it has. A stand-in that wrote its line
+/// and exited at once, as this one did, could exit before rustic's first
+/// check, on Linux, where `sh` starts in well under a millisecond, and the
+/// line was never logged (found by CI on Linux, #2016).
+const RCLONE_SAYS_WHAT_IT_SERVES: &str = "sh -c 'echo \"rclone was asked to serve $1\" >&2; \
+     echo \"Serving restic REST API on http://127.0.0.1:1/\" >&2; exec sleep 3600' sh";
+
+/// The daemon serving a plan whose repository is an `rclone:` location with
+/// `secret` in its connection string, as S3's secret key, which the stand-in
+/// for rclone quotes as it stops: a run of the plan writes a line holding
+/// the repository's secret (I4).
+#[given(
+    expr = "Ladderback is serving on loopback with the plan {string}, its repository an rclone location whose connection string holds the secret {string}"
+)]
+async fn serving_with_plan_on_rclone(agent: &mut Agent, plan: String, secret: String) {
+    agent.backup.location = Some(format!(
+        "rclone::s3,access_key_id=demo-key-id,secret_access_key={secret}:demo-bucket/repo"
+    ));
+    // Nothing listens at the address the stand-in serves on: the run fails
+    // at its first request, which isn't tried again.
+    agent.backup.options = [
+        (
+            "rclone-command".to_owned(),
+            RCLONE_SAYS_WHAT_IT_SERVES.to_owned(),
+        ),
+        ("retry".to_owned(), "off".to_owned()),
+    ]
+    .into();
+    serve_with_plan(agent, &plan).await;
+}
+
+/// Writes the daemon's config.toml: the scenario's scratch repository (or the
+/// location the scenario named, with its options) as `demo` and its plan over
+/// the scenario's source folder, with the agent's
 /// hooks, hostname and locale, the repository's password, and the plan's host,
 /// source filter and hooks the scenario set, keeping the last `keep_last`
 /// snapshots when given, and everything otherwise. Every step that changes
@@ -634,14 +673,17 @@ pub(crate) async fn save_daemon_config_in(agent: &Agent, dir: &Path, keep_last: 
                 // connected, once the scenario has made it known.
                 id: agent.backup.id.clone(),
                 settings: domain::planning::RepositorySettings {
-                    repository: repository.to_str().expect("a UTF-8 path").to_owned(),
+                    repository: match &agent.backup.location {
+                        Some(location) => location.clone(),
+                        None => repository.to_str().expect("a UTF-8 path").to_owned(),
+                    },
                     repo_hot: None,
                     password: agent.backup.password.clone().unwrap_or_else(|| {
                         domain::secrets::SecretRef::Inline(domain::secrets::SecretValue::new(
                             super::backup_steps::PASSWORD,
                         ))
                     }),
-                    options: Default::default(),
+                    options: agent.backup.options.clone(),
                     options_hot: Default::default(),
                     options_cold: Default::default(),
                 },

@@ -63,7 +63,7 @@ enum Calls {
 /// it reads the script or its calls, and keeps its log as the server does.
 pub(crate) fn call(args: CallArgs, plain: bool) -> ExitCode {
     let recent = crate::recent_log();
-    let localizer = crate::start_protected(plain, Some(Arc::clone(&recent)));
+    let localizer = crate::start_protected(plain, Some(Arc::clone(&recent)), None);
     crate::finish(&localizer, run(&localizer, args, recent))
 }
 

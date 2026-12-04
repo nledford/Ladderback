@@ -157,7 +157,7 @@ pub(crate) fn declare(localizer: &Localizer) {
         let _ = root.set_attribute("dir", localizer.direction().as_str());
     }
     let path = window.location().pathname().unwrap_or_default();
-    document.set_title(&routes::title(localizer, &path, None));
+    title_as_routed(&document, localizer, &path, None);
 }
 
 /// The page shows the page at `path`, on a daemon serving as a hub or not
@@ -166,7 +166,7 @@ pub(crate) fn declare(localizer: &Localizer) {
 /// [`focus_on_arrival`].
 pub(crate) fn retitle(localizer: &Localizer, path: &str, hub: Option<bool>) {
     if let Some(document) = web_sys::window().and_then(|window| window.document()) {
-        document.set_title(&routes::title(localizer, path, hub));
+        title_as_routed(&document, localizer, path, hub);
     }
 }
 
@@ -188,8 +188,21 @@ pub(crate) fn retitle_as(localizer: &Localizer, title: Title) {
         }
         Title::Address => {
             let path = window.location().pathname().unwrap_or_default();
-            document.set_title(&routes::title(localizer, &path, None));
+            title_as_routed(&document, localizer, &path, None);
         }
+    }
+}
+
+/// Titles the page as its route at `path` does, but for a page that titles
+/// itself (`routes::title`), which this leaves alone.
+fn title_as_routed(
+    document: &web_sys::Document,
+    localizer: &Localizer,
+    path: &str,
+    hub: Option<bool>,
+) {
+    if let Some(title) = routes::title(localizer, path, hub) {
+        document.set_title(&title);
     }
 }
 

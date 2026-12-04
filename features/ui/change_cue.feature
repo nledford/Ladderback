@@ -31,7 +31,10 @@ Feature: A row whose status changes stays marked until it is seen
     And the row "demo-docs" of the table "Operations" is marked as changed, its "Status" in bold and an edge at its start
     And the row "demo-home" of the table "Operations" is not lit
     And the row "demo-home" of the table "Operations" is not marked
-    When I press Shift+Tab until focus is on the button "Sort by started"
+    # Tab reaches the column headers before the rows: going back through a
+    # row's link would see its mark, as focus entering the row does.
+    When I skip to the content
+    And I press Tab until focus is on the button "Sort by started"
     And I press Enter
     Then the polite region comes to contain "Sorted by started"
     And the row "demo-docs" of the table "Operations" is lit once in the cue's fill, settling into its mark over 600 ms

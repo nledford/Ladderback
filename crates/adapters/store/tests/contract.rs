@@ -133,6 +133,31 @@ impl contract::stats_store::StatsHarness for SqliteFiles {
     }
 }
 
+#[async_trait]
+impl contract::run_log::RunLogHarness for SqliteFiles {
+    async fn empty(&self) -> Arc<dyn app::ports::RunLogStore> {
+        Arc::new(self.new_store().await)
+    }
+
+    async fn reopened(&self) -> Arc<dyn app::ports::RunLogStore> {
+        Arc::new(self.last_store().await)
+    }
+
+    async fn operations(&self) -> Arc<dyn app::ports::OperationStore> {
+        Arc::new(self.last_store().await)
+    }
+}
+
+#[tokio::test]
+async fn sqlite_store_meets_the_run_log_contract() {
+    within(
+        120,
+        "the run log contract suite",
+        contract::run_log::run(&SqliteFiles::default()),
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn sqlite_store_meets_the_schedule_store_contract() {
     within(

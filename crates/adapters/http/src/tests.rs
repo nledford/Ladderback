@@ -519,6 +519,7 @@ fn state() -> AppState {
         restart: Restart::default(),
         updates: Arc::default(),
         recent_log: Arc::new(app::recent_log::RecentLogRing::new()),
+        run_logs: Arc::new(app::fakes::InMemoryRunLog::with_operations(Arc::default())),
         without_token: crate::request_checks::tests::without_token_over(Arc::new(
             app::fakes::InMemoryConfigStore::new(),
         )),
@@ -568,6 +569,7 @@ async fn serving() -> (std::net::SocketAddr, Arc<app::fakes::InMemoryEventBus>) 
         restart: Restart::default(),
         updates: Arc::default(),
         recent_log: Arc::new(app::recent_log::RecentLogRing::new()),
+        run_logs: Arc::new(app::fakes::InMemoryRunLog::with_operations(Arc::default())),
         without_token: crate::request_checks::tests::without_token_over(Arc::new(
             app::fakes::InMemoryConfigStore::new(),
         )),
@@ -1524,6 +1526,56 @@ async fn an_unknown_operation_is_refused_by_detail_and_cancel() {
     .await;
     assert_eq!(cancel.status(), StatusCode::NOT_FOUND);
     assert_eq!(body(cancel).await, refusal);
+}
+
+#[tokio::test]
+async fn an_operations_log_refuses_a_before_that_is_not_a_line_number() {
+    let known = "018f0000-0000-7000-8000-000000000001";
+    for before in ["-1", "abc", ""] {
+        let response = get(&format!("/api/v1/operations/{known}/log?before={before}")).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{before:?}");
+        assert_eq!(
+            body(response).await,
+            r#"{"code":"invalid-cursor"}"#,
+            "{before:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_operations_log_refuses_an_unknown_or_malformed_operation() {
+    for id in ["018f0000-0000-7000-8000-00000000dead", "not-an-operation"] {
+        let response = get(&format!("/api/v1/operations/{id}/log")).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{id}");
+        assert_eq!(
+            body(response).await,
+            format!(
+                r#"{{"code":"operation-unknown","args":{{"operation":{{"type":"text","value":"{id}"}}}}}}"#
+            )
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_operations_log_that_cannot_be_read_is_unavailable() {
+    let run_logs = app::fakes::InMemoryRunLog::with_operations(Arc::default());
+    run_logs.fail();
+    let state = AppState {
+        run_logs: Arc::new(run_logs),
+        ..state()
+    };
+    let response = router(ui(), RequestChecks::default(), state)
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/operations/018f0000-0000-7000-8000-000000000001/log")
+                .header(header::HOST, "localhost:9898")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body(response).await, r#"{"code":"unknown"}"#);
 }
 
 #[tokio::test]
@@ -2499,6 +2551,7 @@ async fn send_counted(method: Method, path: &str, body: String) -> (Response, us
         restart: Restart::default(),
         updates: Arc::default(),
         recent_log: Arc::new(app::recent_log::RecentLogRing::new()),
+        run_logs: Arc::new(app::fakes::InMemoryRunLog::with_operations(Arc::default())),
         without_token: crate::request_checks::tests::without_token_over(Arc::new(
             app::fakes::InMemoryConfigStore::new(),
         )),
