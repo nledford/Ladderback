@@ -271,12 +271,11 @@ Feature: Accessibility of the app shell
     And focus stays on the button "Pause live updates"
 
   Scenario: Focus moves to the Operations heading when the last row leaves
-    Given the daemon reports a running check of "demo"
+    Given the daemon reports a queued check of "demo"
     When I open the address "/operations"
-    And the table "Operations" has a row "Check of demo" that shows "Running"
-    And the daemon reports that the check of "demo" is checking trees, 2 of 10 done
+    And the table "Operations" has a row "Check of demo" that shows "Queued"
     And I skip to the content
-    And I press Tab until focus is on the progressbar "Check progress of demo"
+    And I press Tab until focus is on the button "Cancel the check of demo"
     And the check of "demo" leaves the operation history
     Then the page shows the paragraph "No operations yet."
     And focus is on the heading "Operations"
@@ -285,11 +284,29 @@ Feature: Accessibility of the app shell
     Given the daemon reports a running backup of "demo-home"
     When I open the address "/operations"
     And the table "Operations" has a row "demo-home" that shows "Running"
+    And the daemon reports that the backup of "demo-home" is backing up, 2 GiB of 20 GiB done
     And I skip to the content
-    And I press Tab until focus is on the button "Cancel demo-home"
+    And I press Tab until focus is on the progressbar "Backup progress of demo-home"
     And the daemon goes away
     Then the page shows the heading "Cannot reach Ladderback"
     And focus is on the heading "Cannot reach Ladderback"
+
+  Scenario: Focus stays in the Operations row when its Cancel button leaves as the row moves
+    Given the daemon reports queued backups of "demo-home" and "demo-photos"
+    And the daemon holds back the opening of the page's events stream
+    When I open the address "/operations"
+    And the table "Operations" has a row "demo-photos" that shows "Queued"
+    And I skip to the content
+    And I press Tab until focus is on the button "Sort by started"
+    And I press Enter
+    And I press Tab until focus is on the button "Cancel demo-home"
+    And the backup of "demo-home" starts before the page's events stream is open
+    And the daemon reports that the backup of "demo-home" has been canceled
+    And the daemon opens the events stream it held back
+    Then the table "Operations" has a row "demo-home" that shows "Canceled"
+    And the table "Operations" has a row "demo-photos" that shows "Queued"
+    And the table "Operations" shows its "Started" column newest first
+    And focus is on the row header "demo-home"
 
   Scenario: The operations table sorts oldest first on the second press of its sort button
     Given the daemon reports two finished backups of "demo-home"

@@ -642,7 +642,7 @@ where
             .get_untracked()
             .and_then(|element| focused_within(element.as_ref()))
         {
-            hand_focus_after_update(focused, Some(then_focus));
+            hand_focus_after_update(focused, None, Some(then_focus));
         }
     });
 }
@@ -657,10 +657,14 @@ pub(crate) fn focused_within(container: &web_sys::Node) -> Option<web_sys::HtmlE
     }
 }
 
-/// Gives focus back after a DOM update moves the focused element, or hands
-/// it to `then_focus` if the element went away altogether. Try after the
-/// update, and at the next frame should the DOM change come later.
-pub(crate) fn hand_focus_after_update(focused: web_sys::HtmlElement, then_focus: Option<&str>) {
+/// Gives focus back after a DOM update moves the focused element. If it
+/// went away, prefer its surviving row header, then `then_focus`. Only try
+/// again at the next frame if the update has not displaced focus yet.
+pub(crate) fn hand_focus_after_update(
+    focused: web_sys::HtmlElement,
+    row_header: Option<web_sys::HtmlElement>,
+    then_focus: Option<&str>,
+) {
     let Some(document) = focused.owner_document() else {
         return;
     };
@@ -670,21 +674,29 @@ pub(crate) fn hand_focus_after_update(focused: web_sys::HtmlElement, then_focus:
         .and_then(|id| document.get_element_by_id(id))
         .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok());
     let restore = move || {
-        if focus_fell_to_page(&document) {
-            let target = if focused.is_connected() {
-                Some(&focused)
-            } else {
-                fallback.as_ref().filter(|target| target.is_connected())
-            };
-            if let Some(target) = target {
-                let _ = target.focus();
-            }
+        if !focus_fell_to_page(&document) {
+            return holds_focus(&focused)
+                || row_header
+                    .as_ref()
+                    .is_some_and(|header| holds_focus(header));
         }
+        let target = std::iter::once(&focused)
+            .chain(row_header.as_ref())
+            .chain(fallback.as_ref())
+            .find(|target| target.is_connected());
+        if let Some(target) = target {
+            let _ = target.focus();
+        }
+        false
     };
-    let again = restore.clone();
-    leptos::task::spawn_local(async move { restore() });
-    if let Some(window) = web_sys::window() {
-        let frame = Closure::once_into_js(again);
-        let _ = window.request_animation_frame(frame.unchecked_ref());
-    }
+    leptos::task::spawn_local(async move {
+        if restore()
+            && let Some(window) = web_sys::window()
+        {
+            let frame = Closure::once_into_js(move || {
+                restore();
+            });
+            let _ = window.request_animation_frame(frame.unchecked_ref());
+        }
+    });
 }

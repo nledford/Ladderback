@@ -510,10 +510,23 @@ where
     let body = NodeRef::<leptos::html::Tbody>::new();
     Effect::new(move |_| {
         let next = order.get();
-        let focused = focused_in(body);
+        let focus = focused_in(body).map(|focused| {
+            let header = row_focus_fallback.and_then(|_| {
+                // A control can disappear in the same update that moves its
+                // row. Restore its header if the keyed move blurred it too.
+                focused
+                    .closest("tr")
+                    .ok()??
+                    .query_selector("th[scope=row][tabindex]")
+                    .ok()??
+                    .dyn_into()
+                    .ok()
+            });
+            (focused, header)
+        });
         placed.set(next);
-        if let Some(focused) = focused {
-            hand_focus_after_update(focused, row_focus_fallback);
+        if let Some((focused, header)) = focus {
+            hand_focus_after_update(focused, header, row_focus_fallback);
         }
     });
     // A column that moves takes its cells with it, as a row does, so a
@@ -524,7 +537,7 @@ where
         let focused = focused_in(body);
         placed_columns.set(next);
         if let Some(focused) = focused {
-            hand_focus_after_update(focused, None);
+            hand_focus_after_update(focused, None, None);
         }
     });
     let Sentences {

@@ -436,6 +436,13 @@ Given("the daemon reports a queued backup of {string}", function (this: BrowserW
   this.scriptedDaemon = daemon;
 });
 
+Given("the daemon reports queued backups of {string} and {string}", function (this: BrowserWorld, first: string, second: string) {
+  const daemon = new ScriptedDaemon();
+  daemon.addBackup(first, "queued", { queuedAt: "2026-11-09T10:00:00Z" });
+  daemon.addBackup(second, "queued", { queuedAt: "2026-11-09T10:00:01Z" });
+  this.scriptedDaemon = daemon;
+});
+
 Given("the daemon reports a running backup of {string}", function (this: BrowserWorld, plan: string) {
   const daemon = new ScriptedDaemon();
   daemon.addBackup(plan, "running", { queuedAt: "2026-11-09T10:00:00Z", startedAt: "2026-11-09T10:00:01Z" });
@@ -445,6 +452,12 @@ Given("the daemon reports a running backup of {string}", function (this: Browser
 Given("the daemon reports a running check of {string}", function (this: BrowserWorld, repository: string) {
   const daemon = new ScriptedDaemon();
   daemon.addCheck(repository, "2026-11-09T10:00:01Z", "2026-11-09T10:00:01Z");
+  this.scriptedDaemon = daemon;
+});
+
+Given("the daemon reports a queued check of {string}", function (this: BrowserWorld, repository: string) {
+  const daemon = new ScriptedDaemon();
+  daemon.addCheck(repository, "2026-11-09T10:00:01Z");
   this.scriptedDaemon = daemon;
 });
 
