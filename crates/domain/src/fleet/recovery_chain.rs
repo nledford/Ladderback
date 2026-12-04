@@ -29,10 +29,15 @@ pub struct Followed {
 pub enum ChainRefused {
     /// A recovery's number is at or below the one before it.
     Reordered,
-    /// A number is missing: between two recoveries, or between the
-    /// machine's number and the first recovery above it.
+    /// A number is missing between two recoveries of the list.
     Gap,
     /// A statement isn't signed by the recovery key it must be signed by.
+    ///
+    /// This includes a fork: a recovery whose rotation verifies under the
+    /// recovery key the machine followed *from*, but whose new recovery key
+    /// isn't the one it pinned, at any number. That is signed evidence of a
+    /// second recovery from one Recovery Kit, not a forged signature; slice
+    /// 5f (#2023) splits it into its own refusal.
     Signature,
 }
 
@@ -45,11 +50,13 @@ pub enum ChainRefused {
 /// passed over, and so is every recovery up to the last that hands over to
 /// the pinned recovery key: a machine paired after a recovery pins the key
 /// that recovery handed over to while its number stays 0 (decision 137).
-/// Each recovery after them must be the next number, its rotation signed by
-/// the recovery key before it, and the last one's handover signed by its
-/// own recovery key. A machine at 0 that passes over none may start above
-/// recovery 1: it paired after recoveries the hub no longer keeps, and the
-/// first rotation, signed by its pinned key, proves where it stands.
+/// The first recovery after them may be any number above the machine's:
+/// its rotation, signed by the pinned key, proves where the machine stands,
+/// whether it paired after recoveries the hub no longer keeps, or the hub
+/// was rebuilt from its Recovery Kit under a number typed above the kit's
+/// (decisions 120 and 185). Each recovery's rotation must be signed by the
+/// recovery key before it, and the last one's handover by its own
+/// recovery key.
 pub fn follow_recoveries(
     recovery_key: PublicKey,
     number: u32,
@@ -75,18 +82,10 @@ pub fn follow_recoveries(
             recovery.number <= number || recovery.new_recovery_key == recovery_key
         })
         .map_or(0, |at| at + 1);
-    let (passed, to_follow) = recoveries.split_at(passed);
+    let (_, to_follow) = recoveries.split_at(passed);
     let Some(last) = to_follow.last() else {
         return Ok(None);
     };
-    // Past a recovery passed over the list runs on by one; with none passed
-    // over, it must start right above the machine's number.
-    if passed.is_empty()
-        && number != 0
-        && to_follow.first().map(|first| first.number) != number.checked_add(1)
-    {
-        return Err(ChainRefused::Gap);
-    }
     let mut key = recovery_key;
     for recovery in to_follow {
         if recovery.old_recovery_key != key

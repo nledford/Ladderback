@@ -400,6 +400,7 @@ impl ConnectToHub {
         let agent_proof = self.signing.sign(seed, &proved.to_bytes())?;
         link.send(&proof_frame(&Proof {
             counter,
+            agent_key,
             agent_proof,
         }))
         .await?;

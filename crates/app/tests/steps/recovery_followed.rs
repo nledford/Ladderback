@@ -210,15 +210,15 @@ async fn sync_follows(agent: &mut Agent) {
     world.followed.sync = Some(running);
 }
 
-#[then("the agent trusts the hub's new key and recovery key, under recovery 1")]
-async fn trusts_new_key(agent: &mut Agent) {
+#[then(expr = "the agent trusts the hub's new key and recovery key, under recovery {int}")]
+async fn trusts_new_key(agent: &mut Agent, number: u32) {
     let world = &agent.pairing;
     world.connected();
-    let recovery = world.kept_recovery(1).await;
+    let recovery = world.kept_recovery(number).await;
     let pin = world.first_pin().await;
     assert_eq!(pin.hub_key, recovery.new_hub_key);
     assert_eq!(pin.recovery_key, recovery.new_recovery_key);
-    assert_eq!(pin.recovery_number, 1);
+    assert_eq!(pin.recovery_number, number);
     assert_eq!(world.connected().pin, pin);
 }
 

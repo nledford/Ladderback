@@ -108,10 +108,14 @@ pub struct Pair {
 }
 
 /// The agent's proof, once the hub's `Challenge` has proved the hub: its
-/// connection counter and the `machine-proof` message signed by its agent key.
+/// connection counter, its agent key, and the `machine-proof` message
+/// signed by that key. A hub that registered the agent checks the proof
+/// against the key it registered and ignores `agent_key`, which only a
+/// recovery's intake uses (§16, decision 203).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Proof {
     pub counter: u64,
+    pub agent_key: PublicKey,
     pub agent_proof: Signature,
 }
 

@@ -488,6 +488,7 @@ fn hello() -> Hello {
 fn the_proof_and_the_envelopes_read_back_from_their_frames() {
     let proof = Proof {
         counter: u64::MAX,
+        agent_key: key(0x22),
         agent_proof: signature(0x55),
     };
     assert_eq!(
@@ -522,6 +523,21 @@ fn the_proof_and_the_envelopes_read_back_from_their_frames() {
         hub_message(&hub_envelope_frame(&answered)),
         Ok(HubMessage::Signed(answered))
     );
+}
+
+/// `Proof` on the wire, byte for byte: its counter, the machine's key and
+/// the machine proof, each as unpadded base64url (§16, decision 203).
+#[test]
+fn a_proof_frame_carries_the_machines_key_as_its_fixed_text() {
+    let proof = Proof {
+        counter: 7,
+        agent_key: key(0x22),
+        agent_proof: signature(0x55),
+    };
+    let text = r#"{"type":"proof","counter":7,"machine_key":"IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI","machine_proof":"VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}"#;
+    assert_eq!(proof_frame(&proof).to_text(), text);
+    let read = AgentFrame::from_text(text).unwrap();
+    assert_eq!(agent_message(&read), Ok(AgentMessage::Proof(proof)));
 }
 
 #[test]
@@ -731,7 +747,20 @@ fn an_envelope_or_proof_out_of_shape_is_refused() {
     for frame in [
         AgentFrame::Proof {
             counter: 1,
+            machine_key: encoded(key(0x22).as_bytes()),
             machine_proof: "short".to_owned(),
+        },
+        // A machine key out of shape, or one of the small-order points
+        // no key may be (decision 120).
+        AgentFrame::Proof {
+            counter: 1,
+            machine_key: "short".to_owned(),
+            machine_proof: signature.clone(),
+        },
+        AgentFrame::Proof {
+            counter: 1,
+            machine_key: encoded(&[0; KEY_BYTES]),
+            machine_proof: signature.clone(),
         },
         AgentFrame::Signed {
             kind: "Hello".to_owned(),

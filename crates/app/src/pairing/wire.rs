@@ -183,6 +183,7 @@ pub fn answer_frame(answer: &PairAnswer) -> HubFrame {
 pub fn proof_frame(proof: &Proof) -> AgentFrame {
     AgentFrame::Proof {
         counter: proof.counter,
+        machine_key: encoded(proof.agent_key.as_bytes()),
         machine_proof: encoded(proof.agent_proof.as_bytes()),
     }
 }
@@ -748,9 +749,11 @@ pub fn agent_message(frame: &AgentFrame) -> Result<AgentMessage, WireRefused> {
         })),
         AgentFrame::Proof {
             counter,
+            machine_key: agent_key,
             machine_proof: agent_proof,
         } => Ok(AgentMessage::Proof(Proof {
             counter: *counter,
+            agent_key: key(agent_key)?,
             agent_proof: signature(agent_proof)?,
         })),
         AgentFrame::Signed {
