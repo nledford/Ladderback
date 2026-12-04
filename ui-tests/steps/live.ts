@@ -444,7 +444,14 @@ Given("the daemon reports a running backup of {string}", function (this: Browser
 
 Given("the daemon reports a running check of {string}", function (this: BrowserWorld, repository: string) {
   const daemon = new ScriptedDaemon();
-  daemon.addRunningCheck(repository, "2026-11-09T10:00:01Z");
+  daemon.addCheck(repository, "2026-11-09T10:00:01Z", "2026-11-09T10:00:01Z");
+  this.scriptedDaemon = daemon;
+});
+
+Given("the daemon reports queued checks of {string} and {string}", function (this: BrowserWorld, first: string, second: string) {
+  const daemon = new ScriptedDaemon();
+  daemon.addCheck(first, "2026-11-09T10:00:01Z");
+  daemon.addCheck(second, "2026-11-09T10:00:02Z");
   this.scriptedDaemon = daemon;
 });
 
@@ -743,6 +750,10 @@ When("the daemon reports that the backup of {string} has failed", async function
 
 When("the daemon reports that the backup of {string} has been canceled", function (this: BrowserWorld, plan: string) {
   scripted(this).isCanceled(plan, "2026-11-09T10:05:00Z");
+});
+
+When("the check of {string} leaves the operation history", async function (this: BrowserWorld, repository: string) {
+  await scripted(this).removeCheck(repository);
 });
 
 When("the daemon holds back its answer to the next reading of the history", function (this: BrowserWorld) {

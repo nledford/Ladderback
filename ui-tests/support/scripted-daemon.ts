@@ -191,15 +191,14 @@ export class ScriptedDaemon {
     });
   }
 
-  /** Adds a check of the repository `repository` (its alias on this
-   *  agent) to the history, running since `startedAt`. */
-  addRunningCheck(repository: string, startedAt: string): void {
+  /** Adds a check of `repository` to the history, queued or already running. */
+  addCheck(repository: string, queuedAt: string, startedAt: string | null = null): void {
     this.#operations.unshift({
       id: `018f0000-0000-7000-8000-${String(this.#operations.length + 1).padStart(12, "0")}`,
       plan: "",
       kind: "check",
-      status: "running",
-      "queued-at": startedAt,
+      status: startedAt === null ? "queued" : "running",
+      "queued-at": queuedAt,
       "started-at": startedAt,
       "finished-at": null,
       "warning-codes": [],
@@ -889,6 +888,13 @@ export class ScriptedDaemon {
       current,
       total,
     });
+  }
+
+  /** The daemon drops a check from its history and tells the page it left. */
+  async removeCheck(repository: string): Promise<void> {
+    const check = this.#checkOf(repository);
+    this.#operations = this.#operations.filter((operation) => operation !== check);
+    await this.#tell({ type: "operation-removed", operation: check.id });
   }
 
   /** The backup of `plan` succeeds: its log has the end and what the backup
