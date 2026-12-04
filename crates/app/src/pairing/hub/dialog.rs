@@ -20,6 +20,7 @@ use domain::{AgentId, SignedDuration, Timestamp};
 
 use super::{HubKeys, HubPairing, HubPairingError};
 use crate::access::{StepUpRefused, confirm_step_up};
+use crate::ownership::RecoveryEnd;
 
 /// What the page asks for: a token for `address`, of `tls`'s kind, living
 /// `life` or 15 minutes, confirmed by `confirmation`.
@@ -262,10 +263,14 @@ impl HubPairing {
 
     /// Ends recovery mode once the step-up is confirmed as an approval's
     /// is: a person says the old hub is stopped or gone, and the hub may
-    /// grant again above the floors its machines proved (decision 137).
-    /// Whether the hub was in recovery mode; a hub that keeps no owners
-    /// never is.
-    pub async fn end_recovery_asked(&self, ask: RecoveryAsk) -> Result<bool, TokenAskRefused> {
+    /// grant again above the floors its machines proved (decision 137). On
+    /// another machine than the one its data folder records, only the
+    /// recovery handover ends it, so the confirmation changes nothing
+    /// there.
+    pub async fn end_recovery_asked(
+        &self,
+        ask: RecoveryAsk,
+    ) -> Result<RecoveryEnd, TokenAskRefused> {
         self.stepped_up(ask.beyond_loopback, ask.peer, ask.confirmation)
             .await?;
         Ok(self.end_recovery().await?)

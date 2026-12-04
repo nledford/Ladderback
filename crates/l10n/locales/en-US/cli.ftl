@@ -808,6 +808,11 @@ cli-hub-recover-clock = the { -hub } wasn't recovered, because this computer's c
 # $detail (text): the system's own words for the failure.
 cli-hub-recover-kept-not-finished = the { -hub } is recovered, but its new keys couldn't all be put in place: { $detail }. The { -hub }'s next start finishes the recovery. Then run { "ladderback recovery-kit" }, which shows the new Recovery Kit; the old kit's seed no longer recovers the { -hub }.
 
+# As cli-hub-recover-kept-not-finished, on another computer than the hub's data folder records: finishing the recovery doesn't record this computer, so the hub stays in recovery mode until `hub-recover` runs again with the new kit's seed.
+# $detail (text): the system's own words for the failure.
+# The commands are typed as they are: keep them string literals.
+cli-hub-recover-kept-not-finished-elsewhere = the { -hub } is recovered, but its new keys couldn't all be put in place: { $detail }. This computer isn't recorded as the { -hub }'s own yet, so the { -hub } stays in recovery mode. Fix the cause, run { "ladderback recovery-kit" }, which finishes the recovery and shows the new Recovery Kit, then run { "ladderback hub-recover" } again with that kit's seed. The old kit's seed no longer recovers the { -hub }.
+
 # `ladderback hub-recover` recovered the hub: it has a new hub key and a new recovery seed, shown just before as a new Recovery Kit.
 # $fingerprint (text): the fingerprint of the hub's new key.
 # $number (number): the recovery number, 1 on a hub's first recovery.
@@ -816,6 +821,28 @@ cli-hub-recover-done = this { -hub } is recovered: its new key is { $fingerprint
 
 # Said after cli-hub-recover-done when the hub couldn't read the key it replaced: its key file was gone, damaged, or readable by others, so it wasn't kept. Leases the machines hold then prove nothing to the recovered hub, so each machine stops maintaining until its old lease runs out, at most 7 days and 1 hour later, and is then granted a new one.
 cli-hub-recover-old-key-not-kept = the { -hub }'s old key couldn't be read, so it wasn't kept. The leases your machines hold were signed with it, so they no longer count: each machine stops maintaining its repositories, and is granted its lease again once the old one runs out, within 7 days and 1 hour.
+
+# Said after cli-hub-recover-done when the hub's data folder recorded another computer's identifier: the recovery recorded this computer's, so the hub copied here isn't in recovery mode from its next start.
+cli-hub-recover-machine-recorded = This computer is now recorded as the { -hub }'s own, so the { -hub } leaves recovery mode when it next starts.
+
+# Said after cli-hub-recover-done when this computer's identifier couldn't be recorded: the hub is recovered, but it starts in recovery mode again, as on another computer. Only another recovery, with the new kit's seed, records it.
+# $detail (text): the system's own words for the failure.
+# The commands are typed as they are: keep them string literals.
+cli-hub-recover-machine-not-recorded = the { -hub } is recovered, but this computer couldn't be recorded as its own: { $detail }. The { -hub } starts in recovery mode again, granting no leases. Fix the cause, then run { "ladderback hub-recover" } again with the seed of the new Recovery Kit shown above, which { "ladderback recovery-kit" } shows again too.
+
+# `ladderback hub-recover` couldn't read the identifier the operating system gives this computer, which the recovery records as the hub's, or the identifier the hub's data folder records, which tells whether the old hub ran on another computer. It read no seed and changed nothing.
+# $detail (text): the system's own words for the failure.
+cli-hub-recover-machine-unread = the { -hub } wasn't recovered, because this computer's identifier, or the one the { -hub }'s data folder records, couldn't be read: { $detail }. Nothing was changed.
+
+# `ladderback hub-recover` runs on another computer than the one the hub's data folder records, so the hub is in recovery mode. Only the recovery ends it, and only once the person says the old hub is stopped or gone: two hubs with one data folder would each grant leases. Asked before the seed is read. Ends with the answers, typed as they are.
+cli-hub-recover-old-hub-gone-confirm = This { -hub }'s data folder was last used on another computer, so the { -hub } is in recovery mode and grants no leases. Recover it here only if the { -hub } on that computer is stopped or gone for good: two { -hub }s with one data folder would both grant leases. Is the old { -hub } stopped or gone? { "[y/N]" }
+
+# The person answered anything but `y` to cli-hub-recover-old-hub-gone-confirm. No seed was read.
+cli-hub-recover-old-hub-gone-declined = Not recovered: no seed was read, nothing changed, and the { -hub } stays in recovery mode. Stop the old { -hub } first, then run the command again.
+
+# Standard input isn't a terminal and `--yes` wasn't given, so `ladderback hub-recover` couldn't ask whether the old hub is stopped or gone. No seed was read.
+# The command is typed as it is: keep it a string literal.
+cli-hub-recover-old-hub-gone-no-terminal = No terminal to ask on whether the old { -hub } is stopped or gone, so no seed was read, nothing changed, and the { -hub } stays in recovery mode. If it is, run { "ladderback hub-recover --yes" }.
 
 # The { -hub } didn't start because a key file in its data folder holds no key it can use. The file was left as it is, and no new key was made in its place.
 # $file (text): the file's name in the data folder, such as hub-key.
@@ -1091,6 +1118,9 @@ cli-help-hub-recover = Recover this { -hub } with the recovery seed from its Rec
 
 # `ladderback hub-recover --help`: what `--out` does.
 cli-help-hub-recover-out = Write the new Recovery Kit to this new file, which only you can read, instead of the terminal
+
+# `ladderback hub-recover --help`: what `--yes` does. Asked only on another computer than the one the hub's data folder records.
+cli-help-hub-recover-yes = Answer that the old { -hub } is stopped or gone without asking, as when there is no terminal to ask on
 
 # What `mcp --connect` does. The address is the one used when none follows: keep it a string literal.
 cli-help-mcp-connect = Drive the running daemon at this address through its API; { "http://127.0.0.1:9898" } when no address follows

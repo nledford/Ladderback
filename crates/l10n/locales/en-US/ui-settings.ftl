@@ -820,6 +820,9 @@ ui-machines-recovery-heading = Recovery mode
 # The warning under that heading: a machine showed the hub a lease the hub signed but no longer counts, as when the hub's data folder was restored from an older backup.
 ui-machines-recovery-notice = A { -machine } showed this { -hub } a newer lease than it counts, as after a restore from an older backup. Until you confirm the { -hub } that granted it is stopped or gone, this { -hub } grants and renews no lease, so two copies of the { -hub } can't give one repository to two { -machine(form: "other") }.
 
+# The warning under that heading instead, when the hub runs on another computer than the one its data folder was made on: no confirmation on this page ends recovery mode there, only the recovery handover at this computer's terminal (decision 137). `ladderback hub-recover` is typed as it is: keep it a string literal.
+ui-machines-recovery-handover-notice = This { -hub }'s data folder was made on another computer. Until the old { -hub } is known to be stopped or gone, this { -hub } grants and renews no lease, so two copies of the { -hub } can't give one repository to two { -machine(form: "other") }. This page can't end recovery mode here: if the old { -hub } is stopped or gone, stop this { -hub }'s daemon and run { "ladderback hub-recover" } at this computer's terminal with the seed of your Recovery Kit.
+
 # The button that opens the review of ending recovery mode, and the review's button that ends it.
 ui-machines-end-recovery = End recovery mode
 

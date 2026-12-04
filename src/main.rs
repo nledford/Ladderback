@@ -144,6 +144,8 @@ enum Command {
     HubRecover {
         #[arg(long, value_name = "PATH")]
         out: Option<std::path::PathBuf>,
+        #[arg(long)]
+        yes: bool,
         // Anything after the command, taken unread so a recovery seed given
         // there is refused without being shown, as a parse error would
         // show it.
@@ -297,6 +299,7 @@ fn description(path: &str, argument: Option<&str>) -> Option<MessageId> {
         ("recovery-kit", Some("confirm")) => msg::CLI_HELP_RECOVERY_KIT_CONFIRM,
         ("hub-recover", None) => msg::CLI_HELP_HUB_RECOVER,
         ("hub-recover", Some("out")) => msg::CLI_HELP_HUB_RECOVER_OUT,
+        ("hub-recover", Some("yes")) => msg::CLI_HELP_HUB_RECOVER_YES,
         ("install-service", None) => msg::CLI_HELP_INSTALL_SERVICE,
         ("remove-service", None) => msg::CLI_HELP_REMOVE_SERVICE,
         ("check-keyring", None) => msg::CLI_HELP_CHECK_KEYRING,
@@ -376,7 +379,9 @@ fn main() -> ExitCode {
         Command::HubStatus { hostname } => hub::hub_status(hostname),
         Command::Unpair { yes } => hub::unpair(yes),
         Command::RecoveryKit { out, confirm } => hub::recovery_kit(out, confirm, plain),
-        Command::HubRecover { out, given } => hub::hub_recover(out, !given.is_empty(), plain),
+        Command::HubRecover { out, yes, given } => {
+            hub::hub_recover(out, yes, !given.is_empty(), plain)
+        }
         Command::ImportProfile {
             file,
             repo_name,
@@ -812,6 +817,14 @@ fn run_daemon(
     // What the hub says of the machine, which its page's pairing and its
     // reports tell and its page shows.
     let heard = Arc::new(app::pairing::HeardFromHub::default());
+    // The start's own line names no way out for a copied data folder: a
+    // machine that isn't a hub takes a new machine ID, and a hub doesn't
+    // (decision 137; said below).
+    if !hub && background.standing().get() == app::machine::Standing::Copied {
+        log::warn!(
+            "if this is a new computer, take a new machine ID on the start page, so this computer maintains its repositories again under its own"
+        );
+    }
     // A machine that isn't a hub pairs with one from its own page too
     // (decision 193); a hub pairs with none.
     if !hub && let Some(data_dir) = platform::dirs::data_dir() {
@@ -829,9 +842,40 @@ fn run_daemon(
         );
     }
     if hub && let Some(data_dir) = platform::dirs::data_dir() {
-        // It tells the page's browsers of its machines as they pair, are
-        // approved and report (#569).
-        let pairing = hub::hub_pairing(&data_dir, Arc::clone(&operation_log.store))
+        // On another computer than its data folder records, the hub is in
+        // recovery mode, which only `hub-recover` ends, and takes no new
+        // machine ID. A hub that can't read its machine identifier, or the
+        // one its data folder records, can't tell a copy of itself, which
+        // would grant under its key beside the original, so it doesn't
+        // start (decision 137); the check is read again for the system's
+        // words.
+        let standing = background.standing();
+        standing.serve_as_hub();
+        let at_start = match app::machine::check_at_start(
+            &platform::this_machine::SystemMachine::in_data_dir(&data_dir),
+        )
+        .hub_standing()
+        {
+            Ok(at_start) => at_start,
+            Err(error) => {
+                return stop(output::to_stderr(&output::refusal_line(
+                    localizer,
+                    api::ErrorCode::HubMachineIdentifierUnreadable,
+                    &[],
+                    Some(&error.detail),
+                )));
+            }
+        };
+        // The start's own line names no way out: a copy that isn't a hub
+        // takes a new machine ID, and a hub doesn't (decision 137).
+        if at_start == app::machine::Standing::Copied {
+            log::warn!(
+                "this hub's data folder was copied from another computer, so it is in recovery mode: it grants and renews no lease, and only the recovery handover ends it. Stop the hub, run `ladderback hub-recover` with the seed from its Recovery Kit once the old hub is stopped or gone, then start the hub again"
+            );
+        }
+        let pairing = hub::hub_pairing(&data_dir, Arc::clone(&operation_log.store), at_start)
+            // It tells the page's browsers of its machines as they pair, are
+            // approved and report (#569).
             .with_events(Arc::clone(&state.events));
         // The hub's keys are made now, on its first start, and read after
         // that, so a key file it can't read stops the start here rather than
@@ -1560,9 +1604,9 @@ mod tests {
     #[test]
     fn hub_recover_takes_what_follows_it_unread() {
         assert!(matches!(
-            parsed(&["hub-recover", "--out", "kit.txt"]),
+            parsed(&["hub-recover", "--out", "kit.txt", "--yes"]),
             Ok(Cli {
-                command: Command::HubRecover { out: Some(_), given },
+                command: Command::HubRecover { out: Some(_), yes: true, given },
                 ..
             }) if given.is_empty()
         ));

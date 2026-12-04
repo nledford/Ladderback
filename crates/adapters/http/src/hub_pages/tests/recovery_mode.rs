@@ -24,6 +24,7 @@ async fn into_recovery(daemon: &Daemon) {
             &[floor],
             now(),
             &StartWindow::new([], []),
+            false,
         )
         .await
         .unwrap();
@@ -41,10 +42,14 @@ fn end_recovery(peer: IpAddr, headers: &[(&str, String)], confirmation: &str) ->
 
 /// Whether the hub answers it is in recovery mode.
 async fn recovering(daemon: &Daemon) -> bool {
+    read(daemon).await.recovering
+}
+
+/// What the hub answers of its recovery mode.
+async fn read(daemon: &Daemon) -> api::HubRecoveryDto {
     let response = daemon.send(read_recovery(LOOPBACK, &[])).await;
     assert_eq!(response.status(), StatusCode::OK);
-    let read: api::HubRecoveryDto = serde_json::from_value(json(response).await).unwrap();
-    read.recovering
+    serde_json::from_value(json(response).await).unwrap()
 }
 
 /// The page reads whether the hub is in recovery mode, and a person ends
@@ -56,7 +61,14 @@ async fn on_loopback_the_fingerprint_ends_recovery_mode_the_page_reads() {
     let fingerprint = daemon.fingerprint().await;
     assert!(!recovering(&daemon).await);
     into_recovery(&daemon).await;
-    assert!(recovering(&daemon).await);
+    assert_eq!(
+        read(&daemon).await,
+        api::HubRecoveryDto {
+            recovering: true,
+            needs_handover: false
+        },
+        "on its own machine, a confirmation ends it"
+    );
     let ended = daemon.send(end_recovery(LOOPBACK, &[], &fingerprint)).await;
     assert_eq!(ended.status(), StatusCode::NO_CONTENT);
     assert!(!recovering(&daemon).await);
@@ -150,4 +162,27 @@ async fn with_sign_in_on_only_a_session_reads_or_ends_recovery_mode() {
     let read = daemon.send(read_recovery(REMOTE, &session)).await;
     let read: api::HubRecoveryDto = serde_json::from_value(json(read).await).unwrap();
     assert!(!read.recovering);
+}
+
+/// On another machine than the one its data folder records, the hub is in
+/// recovery mode from its start, and a confirmation that holds is refused
+/// `409` with `recovery-needs-handover`: only `hub-recover` ends it there
+/// (decision 137).
+#[tokio::test]
+async fn on_another_machine_a_confirmation_is_refused_and_recovery_mode_stays() {
+    let daemon = Daemon::hub_on(false, true);
+    let fingerprint = daemon.fingerprint().await;
+    assert_eq!(
+        read(&daemon).await,
+        api::HubRecoveryDto {
+            recovering: true,
+            needs_handover: true
+        },
+        "the page says only the recovery handover ends it"
+    );
+    assert_eq!(
+        refusal(daemon.send(end_recovery(LOOPBACK, &[], &fingerprint)).await).await,
+        (StatusCode::CONFLICT, "recovery-needs-handover".to_owned())
+    );
+    assert!(recovering(&daemon).await);
 }

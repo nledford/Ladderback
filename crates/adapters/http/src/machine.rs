@@ -83,7 +83,9 @@ impl MachineRoute {
 }
 
 /// Where the machine of `route` stands, and who it is, as the routes answer.
-fn answer(route: &MachineRoute) -> Response {
+/// A copied data folder tells whether it is a hub's, which takes no new ID
+/// (decision 137).
+async fn answer(route: &MachineRoute) -> Response {
     let standing = match route.standing() {
         Standing::Same => MachineStandingDto::Same,
         Standing::Copied => MachineStandingDto::Copied,
@@ -91,6 +93,18 @@ fn answer(route: &MachineRoute) -> Response {
         Standing::RefusedByHub => MachineStandingDto::RefusedByHub,
         Standing::RemovedByHub => MachineStandingDto::RemovedByHub,
         Standing::Unread => MachineStandingDto::Unread,
+    };
+    let hub = match (&route.take, standing) {
+        (Some(take), MachineStandingDto::Copied) => match take.is_hub().await {
+            Ok(hub) => hub,
+            // The page then offers a new ID, whose request reads the key
+            // files again and is refused if they still can't be read.
+            Err(error) => {
+                log::warn!("couldn't tell whether this data folder is a hub's: {error:?}");
+                false
+            }
+        },
+        _ => false,
     };
     let identity = route.identity.as_deref();
     let dto = MachineDto {
@@ -100,13 +114,14 @@ fn answer(route: &MachineRoute) -> Response {
             .and_then(|identity| identity.hostname.as_ref())
             .map(|hostname| hostname.as_str().to_owned()),
         zone: identity.and_then(|identity| identity.zone.clone()),
+        hub,
     };
     (StatusCode::OK, Json(dto)).into_response()
 }
 
 /// `GET /api/v1/machine`: where this machine stands, and who it is.
 pub(crate) async fn read(State(state): State<AppState>) -> Response {
-    answer(&state.machine)
+    answer(&state.machine).await
 }
 
 /// `POST /api/v1/machine/new-id`: takes a new machine ID for a copied data
@@ -123,9 +138,12 @@ pub(crate) async fn take_new_id(State(state): State<AppState>) -> Response {
                 "took the new machine ID {} for this computer, as its data folder was copied from another computer or its hub refused it as a second computer or removed it, and turned off its maintenance of every repository: restart Ladderback to start using it",
                 id.as_uuid()
             );
-            answer(&state.machine)
+            answer(&state.machine).await
         }
         Err(NewIdError::NotCopied) => refused(StatusCode::CONFLICT, ErrorCode::MachineNotCopied),
+        // On a hub copied from another computer, only `hub-recover` records
+        // this one (decision 137).
+        Err(NewIdError::Hub) => refused(StatusCode::CONFLICT, ErrorCode::HubTakesNoNewId),
         // The configuration's refusal, `503` with its `config-*` code, as
         // every route that changes the configuration answers it.
         Err(NewIdError::Config(error)) => config_unusable(error, |code, args, detail| {

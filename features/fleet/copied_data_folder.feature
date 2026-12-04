@@ -70,6 +70,33 @@ Feature: A copied data folder keeps backing up and stops maintaining
     And the machine's agent key is unchanged
     And the repository's maintenance is now "local"
 
+  Scenario: A hub copied from another computer takes no new machine ID
+    A new ID would record this computer and end the hub's recovery mode at
+    its next start with no recovery handover; only `ladderback hub-recover`
+    records this computer on a hub (decision 137).
+    Given the data folder was copied from another computer
+    When the agent starts on this computer as a hub
+    And the person takes a new machine ID
+    Then taking a new machine ID is refused, as only the hub's recovery records this computer
+    And the machine ID is unchanged
+    And the machine's agent key is unchanged
+    And the data folder still records the other computer's machine identifier
+    And the repository's maintenance is now "local"
+
+  Scenario: A hub's data folder copied from another computer takes no new machine ID while hub mode is off
+    A hub with no machine paired may start with hub mode off, but its data
+    folder is still a hub's: a new ID would record this computer, and the
+    hub's next start would grant under its old key with no recovery
+    handover (decision 137).
+    Given the data folder of a hub with no machine paired was copied from another computer
+    When the agent starts on this computer
+    And the person takes a new machine ID
+    Then taking a new machine ID is refused, as only the hub's recovery records this computer
+    And the machine ID is unchanged
+    And the machine's agent key is unchanged
+    And the data folder still records the other computer's machine identifier
+    And the repository's maintenance is now "local"
+
   Scenario: An unchanged machine sees nothing new
     Given the data folder was made on this computer
     When the agent starts on this computer

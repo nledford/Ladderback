@@ -26,6 +26,7 @@ impl OwnershipRegistry for FailingReport {
         proven: &[ProvenFloor],
         now: domain::Timestamp,
         window: &StartWindow,
+        elsewhere: bool,
     ) -> Result<Vec<ClaimDecision>, StoreError> {
         if self.fail.swap(false, Ordering::SeqCst) {
             return Err(StoreError::Unavailable {
@@ -33,7 +34,7 @@ impl OwnershipRegistry for FailingReport {
             });
         }
         self.registry
-            .report(agent, reports, proven, now, window)
+            .report(agent, reports, proven, now, window, elsewhere)
             .await
     }
 
@@ -110,6 +111,7 @@ async fn a_report_that_wasnt_stored_doesnt_end_the_start_window() {
             &[],
             clock.now(),
             &StartWindow::default(),
+            false,
         )
         .await
         .unwrap();
@@ -279,4 +281,63 @@ async fn a_new_grant_is_flushed_before_it_is_given_to_be_signed_and_a_renewal_is
     );
     assert_eq!(renewed.len(), 1);
     assert_eq!(drive.flushed(), 1, "a renewal");
+}
+
+/// I1: a hub that started on another machine than the one its data folder
+/// records is in recovery mode from its start: it grants and renews
+/// nothing, keeps no lease for the claim, and a person's confirmation
+/// doesn't end it; only the recovery handover does (decision 137).
+#[tokio::test]
+async fn i1_a_hub_started_on_another_machine_grants_nothing_and_a_confirmation_doesnt_end_it() {
+    let clock = clock();
+    let agents = Arc::new(InMemoryAgentRegistry::new());
+    let registry = Arc::new(InMemoryOwnershipRegistry::new());
+    let hub = RepositoryOwners::new(
+        agents.clone(),
+        registry.clone(),
+        clock.clone(),
+        Arc::new(InMemoryDriveFlush::default()),
+    )
+    .on_another_machine(true);
+    hub.open().await.unwrap();
+    let laptop = machine(&agents, 1, clock.now());
+
+    assert!(hub.recovering().await.unwrap(), "in recovery mode at once");
+    assert_eq!(
+        hub.grant(laptop, &reports(Maintenance::Local), &[])
+            .await
+            .unwrap(),
+        Granting::Withheld
+    );
+    assert_eq!(
+        registry.ownership(&photos()).await.unwrap().lease,
+        None,
+        "no lease is kept for the claim"
+    );
+    assert_eq!(
+        hub.end_recovery().await.unwrap(),
+        RecoveryEnd::NeedsHandover
+    );
+    assert!(hub.recovering().await.unwrap(), "recovery mode stays on");
+    assert!(hub.needs_handover(), "only the recovery handover ends it");
+}
+
+/// On its own machine, a confirmation ends recovery mode, and says when
+/// there was none to end.
+#[tokio::test]
+async fn on_its_own_machine_a_confirmation_ends_recovery_mode() {
+    let clock = clock();
+    let hub = RepositoryOwners::new(
+        Arc::new(InMemoryAgentRegistry::new()),
+        Arc::new(InMemoryOwnershipRegistry::new()),
+        clock.clone(),
+        Arc::new(InMemoryDriveFlush::default()),
+    )
+    .on_another_machine(false);
+    assert!(!hub.recovering().await.unwrap());
+    assert!(!hub.needs_handover());
+    assert_eq!(
+        hub.end_recovery().await.unwrap(),
+        RecoveryEnd::NotRecovering
+    );
 }

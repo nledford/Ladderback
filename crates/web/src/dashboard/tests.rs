@@ -199,6 +199,7 @@ fn identity(machine_id: Option<&str>) -> MachineDto {
         machine_id: machine_id.map(str::to_owned),
         hostname: Some("demo-hub".to_owned()),
         zone: Some("Europe/Berlin".to_owned()),
+        hub: false,
     }
 }
 

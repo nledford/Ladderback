@@ -13,7 +13,7 @@ use app::maintenance::MaintenanceError;
 use app::ports::{ConfigStore, Identity as _, OperationStore, Start, ThisMachine};
 use cucumber::{given, then, when};
 use domain::execution::{Operation, OperationKind, Target, Trigger};
-use domain::fleet::{MachineIdentifier, SeedFile, SigningSeed};
+use domain::fleet::{MachineIdentifier, PublicKey, SeedFile, SigningSeed};
 use domain::{AgentId, OperationId, RepositoryAlias, Timestamp, Uuid};
 
 use super::Agent;
@@ -115,6 +115,19 @@ fn copied(agent: &mut Agent) {
     set_up(agent, Some(THIS_COMPUTER), Some(OTHER_COMPUTER));
 }
 
+/// A hub's data folder holds its recovery key, which every hub makes at
+/// its first start; with no machine paired, its hub mode may be off.
+#[given("the data folder of a hub with no machine paired was copied from another computer")]
+async fn copied_hub(agent: &mut Agent) {
+    set_up(agent, Some(THIS_COMPUTER), Some(OTHER_COMPUTER));
+    agent
+        .machine
+        .unpaired
+        .keep_recovery_key(PublicKey::from_bytes([0x52; 32]).expect("a key"))
+        .await
+        .unwrap();
+}
+
 #[given("the data folder was made on this computer")]
 fn made_here(agent: &mut Agent) {
     set_up(agent, Some(THIS_COMPUTER), Some(THIS_COMPUTER));
@@ -154,6 +167,14 @@ fn starts(agent: &mut Agent) {
 #[when("the agent starts on this computer again")]
 fn starts_again(agent: &mut Agent) {
     agent.machine.start();
+}
+
+/// The agent starts, then serves as a hub, as `serve --hub` decides once
+/// the machine's check at start is done.
+#[when("the agent starts on this computer as a hub")]
+fn starts_as_hub(agent: &mut Agent) {
+    agent.machine.start();
+    agent.machine.standing().serve_as_hub();
 }
 
 #[given("a check of the repository is running here")]
@@ -304,6 +325,21 @@ fn records_this_computer(agent: &mut Agent) {
         agent.machine.machine().recorded(),
         Ok(Some(
             MachineIdentifier::parse(THIS_COMPUTER).expect("an identifier")
+        ))
+    );
+}
+
+#[then("taking a new machine ID is refused, as only the hub's recovery records this computer")]
+fn new_id_refused_on_hub(agent: &mut Agent) {
+    assert_eq!(agent.machine.taken, Some(Err(NewIdError::Hub)));
+}
+
+#[then("the data folder still records the other computer's machine identifier")]
+fn records_other_computer(agent: &mut Agent) {
+    assert_eq!(
+        agent.machine.machine().recorded(),
+        Ok(Some(
+            MachineIdentifier::parse(OTHER_COMPUTER).expect("an identifier")
         ))
     );
 }

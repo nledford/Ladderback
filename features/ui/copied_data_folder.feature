@@ -16,12 +16,23 @@ Feature: A copied data folder, or a machine its hub refused or removed, is told 
   machine ID with which to pair again; its review says the snapshots under
   the old ID stay there and that the hub's owner approves it again.
   Everything works by keyboard alone. An unchanged machine is told nothing.
+  A hub's data folder copied from another computer takes no new ID: its
+  notice names `ladderback hub-recover`, the recovery handover, and offers
+  no button (decision 137).
 
   Scenario: A copied data folder is told, with a way to take a new ID
     Given the agent found its data folder was copied from another computer
     When I open the web UI
     Then the page says the data folder came from another computer
     And the page offers the button "This is a new computer: take a new ID"
+    And the page has no accessibility violations
+
+  Scenario: A hub's copied data folder is pointed to hub-recover, with no new ID offered
+    Given the hub found its data folder was copied from another computer
+    When I open the web UI
+    Then the page says the hub's data folder came from another computer, and to run hub-recover
+    And the page offers no button "This is a new computer: take a new ID"
+    And the agent was never asked to take a new machine ID
     And the page has no accessibility violations
 
   Scenario: Taking a new ID, by keyboard, asks first and then asks for a restart

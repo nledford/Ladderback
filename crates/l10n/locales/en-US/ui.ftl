@@ -127,6 +127,9 @@ ui-copied-data-folder-heading = This data folder came from another computer
 # What the notice says under its heading while the data folder is a copy. Forget, prune and adoption are the maintenance a copy doesn't run.
 ui-copied-data-folder-body = { -brand-name } found that this computer isn't the one its data folder was made on: the folder was restored from a backup, or copied with a disk or a virtual machine. Backups run as usual. Forget, prune and adoption are stopped, so this computer can't remove the other computer's snapshots as if they were its own.
 
+# What the notice says under its heading instead, while the copied data folder is a hub's: a hub takes no new machine ID, and only the recovery handover, run at this computer's terminal with the Recovery Kit's seed, records this computer (decision 137). `ladderback hub-recover` is typed as it is: keep it a string literal.
+ui-copied-hub-body = { -brand-name } found that this computer isn't the one this { -hub }'s data folder was made on: the folder was restored from a backup, or copied with a disk or a virtual machine. Until the old { -hub } is known to be stopped or gone, this { -hub } is in recovery mode and grants and renews no lease, so two copies of the { -hub } can't give one repository to two { -machine(form: "other") }. If the old { -hub } is stopped or gone, stop this { -hub }'s daemon and run { "ladderback hub-recover" } at this computer's terminal with the seed of your Recovery Kit.
+
 # The heading of the start page's notice, shown when the hub this computer paired with refused it, signed, as a second computer under its machine ID: the hub took another computer as this machine first. This computer may be the original, so the notice never says it is a copy. It names the notice's region.
 ui-refused-machine-heading = Your { -hub } took another computer as this one
 

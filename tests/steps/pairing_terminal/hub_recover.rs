@@ -7,12 +7,14 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use app::ports::{Identity as _, Signing as _};
+use app::ports::{Identity as _, Signing as _, ThisMachine as _};
 use cucumber::{given, then, when};
-use domain::fleet::{Fingerprint, SeedFile, SeedText, SigningSeed};
+use domain::fleet::{Fingerprint, MachineIdentifier, SeedFile, SeedText, SigningSeed};
 use platform::identity::FileIdentity;
+use platform::this_machine::{MACHINE_IDENTIFIER_FILE, SystemMachine};
 use signing_adapter::AwsLcSigning;
 
+use super::hub_page::page_asks;
 use super::recovery_kit::{Ran, ran_of, the_seed};
 use super::{Said, hub_root};
 use crate::{Agent, LADDERBACK, blocking};
@@ -557,4 +559,132 @@ async fn machine_follows(agent: &mut Agent) {
     assert_eq!(pin.hub_key, hub_key);
     assert_eq!(pin.recovery_key, recovery_key);
     assert_eq!(pin.recovery_number, 1);
+}
+
+/// Another computer's machine identifier, as a copy of the hub's data
+/// folder brings with it: never this computer's.
+const OTHER_COMPUTER: &str = "5A5A5A5A-0000-4000-8000-0000000A5A5A";
+
+/// The machine identifier the hub's data folder records, if any.
+fn recorded_identifier(agent: &Agent) -> Option<MachineIdentifier> {
+    SystemMachine::in_data_dir(&data_dir(agent))
+        .recorded()
+        .expect("the recorded machine identifier reads")
+}
+
+#[given("the hub's data folder records another computer's machine identifier, as a copy's does")]
+fn records_another_computer(agent: &mut Agent) {
+    assert!(agent.pairing_terminal.hub.is_none(), "the hub is stopped");
+    let here = SystemMachine::in_data_dir(&data_dir(agent))
+        .identifier()
+        .expect("this computer's identifier reads");
+    assert_ne!(here.as_str(), OTHER_COMPUTER);
+    std::fs::write(
+        data_dir(agent).join(MACHINE_IDENTIFIER_FILE),
+        format!("{OTHER_COMPUTER}\n"),
+    )
+    .expect("the identifier file is written");
+}
+
+async fn recovering(agent: &Agent) -> bool {
+    let (status, body) = page_asks(agent, "GET", api::HUB_RECOVERY_PATH, String::new()).await;
+    assert_eq!(status, 200, "{body}");
+    serde_json::from_str::<api::HubRecoveryDto>(&body)
+        .unwrap_or_else(|error| panic!("{error}: {body}"))
+        .recovering
+}
+
+#[then("the hub's page says the hub is in recovery mode")]
+async fn page_says_recovering(agent: &mut Agent) {
+    assert!(recovering(agent).await, "the hub isn't in recovery mode");
+}
+
+#[then("the hub's page says the hub isn't in recovery mode")]
+async fn page_says_not_recovering(agent: &mut Agent) {
+    assert!(!recovering(agent).await, "the hub is in recovery mode");
+}
+
+#[when(
+    "the hub's terminal runs the hub-recover command with --yes, --out and a new file, the seed on standard input in groups"
+)]
+async fn recovers_with_yes(agent: &mut Agent) {
+    let (seed, _) = the_seed(agent).await;
+    let mut args = vec!["--yes".to_owned()];
+    args.extend(out_args(agent));
+    hub_recover(agent, args, Input::Text(format!("{seed}\n"))).await;
+}
+
+#[then(
+    "the command refuses, saying there is no terminal to ask whether the old hub is stopped or gone"
+)]
+async fn refused_without_a_terminal(agent: &mut Agent) {
+    let said = said(agent);
+    assert!(
+        !said.success
+            && said
+                .stderr
+                .contains("No terminal to ask on whether the old"),
+        "{said:?}"
+    );
+}
+
+#[then("the command says this computer is now recorded as the hub's own")]
+async fn says_recorded(agent: &mut Agent) {
+    let said = said(agent);
+    assert!(
+        said.success && said.stderr.contains("This computer is now recorded"),
+        "{said:?}"
+    );
+}
+
+#[then("the hub's data folder records this computer's machine identifier")]
+async fn records_this_computer(agent: &mut Agent) {
+    let here = SystemMachine::in_data_dir(&data_dir(agent))
+        .identifier()
+        .expect("this computer's identifier reads");
+    assert_eq!(recorded_identifier(agent), Some(here));
+}
+
+#[then("the hub's data folder still records the other computer's machine identifier")]
+async fn still_records_the_other(agent: &mut Agent) {
+    assert_eq!(
+        recorded_identifier(agent)
+            .as_ref()
+            .map(MachineIdentifier::as_str),
+        Some(OTHER_COMPUTER)
+    );
+}
+
+/// What a damaged identifier file holds: no identifier, so reading it fails.
+const NO_IDENTIFIER: &str = " \n";
+
+#[given(
+    "the hub's data folder records a machine identifier that can't be read, as a damaged file does"
+)]
+fn records_an_unreadable_identifier(agent: &mut Agent) {
+    assert!(agent.pairing_terminal.hub.is_none(), "the hub is stopped");
+    std::fs::write(data_dir(agent).join(MACHINE_IDENTIFIER_FILE), NO_IDENTIFIER)
+        .expect("the identifier file is written");
+}
+
+#[then("the hub doesn't start, and says to mount the computer's machine identifier read-only")]
+fn refused_unreadable_identifier(agent: &mut Agent) {
+    let said = agent
+        .pairing_terminal
+        .refused_start
+        .as_deref()
+        .expect("a hub that didn't start");
+    for expected in [
+        "didn't start",
+        "couldn't read this computer's machine identifier",
+        "/etc/machine-id:/etc/machine-id:ro",
+    ] {
+        assert!(said.contains(expected), "{expected}: {said}");
+    }
+    // Nothing was recorded over the damaged file.
+    assert_eq!(
+        std::fs::read_to_string(data_dir(agent).join(MACHINE_IDENTIFIER_FILE))
+            .expect("the identifier file"),
+        NO_IDENTIFIER
+    );
 }

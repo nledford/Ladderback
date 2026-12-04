@@ -49,6 +49,8 @@ pub async fn run(harness: &dyn OwnershipRegistryHarness) {
     a_floor_above_the_counter_starts_recovery_mode(harness).await;
     a_floor_at_the_counter_changes_nothing(harness).await;
     ending_recovery_mode_raises_the_counter_to_the_floor(harness).await;
+    i1_a_hub_on_another_machine_grants_and_renews_nothing(harness).await;
+    a_hub_on_another_machine_keeps_no_floor_it_hears(harness).await;
 }
 
 /// The value of `result`, after a failed assertion if it is an error.
@@ -113,15 +115,25 @@ async fn report(
     entries: &[Option<RepositoryReport>],
     now: Option<Timestamp>,
 ) -> Option<Vec<ClaimDecision>> {
-    report_in(registry, &StartWindow::default(), agent, entries, now).await
+    report_in(
+        registry,
+        &StartWindow::default(),
+        false,
+        agent,
+        entries,
+        now,
+    )
+    .await
 }
 
 /// What `registry` decided of `agent`'s report of `entries` at `now`, in
-/// `window`. The agent proves each lease the registry holds for it, as a
-/// machine that heard every grant does (decision 194).
+/// `window`, by a hub on another machine than its data folder's when
+/// `elsewhere`. The agent proves each lease the registry holds for it, as
+/// a machine that heard every grant does (decision 194).
 async fn report_in(
     registry: &dyn OwnershipRegistry,
     window: &StartWindow,
+    elsewhere: bool,
     agent: AgentId,
     entries: &[Option<RepositoryReport>],
     now: Option<Timestamp>,
@@ -144,7 +156,9 @@ async fn report_in(
         }
     }
     ok(
-        registry.report(agent, &reports, &proven, now, window).await,
+        registry
+            .report(agent, &reports, &proven, now, window, elsewhere)
+            .await,
         "a report",
     )
 }
@@ -360,7 +374,7 @@ async fn a_holder_that_proves_nothing_isnt_renewed(harness: &dyn OwnershipRegist
     };
     let decided = ok(
         registry
-            .report(agent(1), &reports, &[], now, &StartWindow::default())
+            .report(agent(1), &reports, &[], now, &StartWindow::default(), false)
             .await,
         "a report",
     );
@@ -537,6 +551,7 @@ async fn the_start_window_grants_no_new_owner(harness: &dyn OwnershipRegistryHar
             let decided = report_in(
                 registry.as_ref(),
                 &window,
+                false,
                 agent,
                 &[entry(digit, Maintenance::Local)],
                 now,
@@ -600,7 +615,14 @@ async fn report_proving(
     };
     ok(
         registry
-            .report(agent, &reports, &floors, now, &StartWindow::default())
+            .report(
+                agent,
+                &reports,
+                &floors,
+                now,
+                &StartWindow::default(),
+                false,
+            )
             .await,
         "a report",
     )
@@ -711,5 +733,103 @@ async fn ending_recovery_mode_raises_the_counter_to_the_floor(
     assert_eq!(
         ok(registry.end_recovery().await, "a second end"),
         Some(false)
+    );
+}
+
+/// I1: a hub that started on another machine than its data folder's
+/// (decision 137) grants and renews no lease, whatever its floors, and
+/// keeps no floor for it; its next start on its own machine grants again.
+async fn i1_a_hub_on_another_machine_grants_and_renews_nothing(
+    harness: &dyn OwnershipRegistryHarness,
+) {
+    let registry = harness.empty().await;
+    claim(registry.as_ref(), agent(1), 'a', at(0)).await;
+    let elsewhere = |agent, digit, now| {
+        let registry = registry.clone();
+        async move {
+            let decided = report_in(
+                registry.as_ref(),
+                &StartWindow::default(),
+                true,
+                agent,
+                &[entry(digit, Maintenance::Local)],
+                now,
+            )
+            .await?;
+            decided.into_iter().next().map(|decision| decision.outcome)
+        }
+    };
+    assert_eq!(
+        elsewhere(agent(1), 'a', at(10)).await,
+        Some(ClaimOutcome::Refused(ClaimRefused::Recovering)),
+        "the holder isn't renewed"
+    );
+    assert_eq!(
+        ownership(registry.as_ref(), 'a')
+            .await
+            .and_then(|o| o.lease),
+        lease(agent(1), 1, at(0)),
+        "the lease runs out as granted"
+    );
+    assert_eq!(
+        elsewhere(agent(2), 'b', at(10)).await,
+        Some(ClaimOutcome::Refused(ClaimRefused::Recovering)),
+        "nobody is granted anything"
+    );
+    assert_eq!(
+        ownership(registry.as_ref(), 'b').await,
+        repository('b').map(RepositoryOwnership::new),
+        "no epoch was given"
+    );
+    assert_eq!(floors(registry.as_ref()).await, Some(vec![]));
+    assert_eq!(
+        claim(registry.as_ref(), agent(2), 'b', at(20)).await,
+        lease(agent(2), 1, at(20)).map(ClaimOutcome::Granted),
+        "on its own machine the hub grants again"
+    );
+}
+
+/// A hub on another machine than its data folder's keeps no floor it
+/// hears, even one above its counter, which would otherwise start recovery
+/// mode: once `hub-recover` ends recovery mode there and the hub starts on
+/// its own machine, no stale floor keeps it in recovery mode (decision
+/// 137).
+async fn a_hub_on_another_machine_keeps_no_floor_it_hears(harness: &dyn OwnershipRegistryHarness) {
+    let registry = harness.empty().await;
+    let (Some(reports), Some(floor), Some(now)) = (
+        reports(&[entry('a', Maintenance::Local)]),
+        proven(agent(1), 'a', 3, true),
+        at(10),
+    ) else {
+        return;
+    };
+    let decided = ok(
+        registry
+            .report(
+                agent(1),
+                &reports,
+                &[floor],
+                now,
+                &StartWindow::default(),
+                true,
+            )
+            .await,
+        "a report",
+    );
+    assert_eq!(
+        decided.map(|d| d.into_iter().map(|d| d.outcome).collect::<Vec<_>>()),
+        Some(vec![ClaimOutcome::Refused(ClaimRefused::Recovering)])
+    );
+    assert_eq!(
+        floors(registry.as_ref()).await,
+        Some(vec![]),
+        "the floor above the counter isn't kept"
+    );
+    let reopened = harness.reopened().await;
+    assert_eq!(floors(reopened.as_ref()).await, Some(vec![]));
+    assert_eq!(
+        claim(reopened.as_ref(), agent(2), 'b', at(20)).await,
+        lease(agent(2), 1, at(20)).map(ClaimOutcome::Granted),
+        "on its own machine the hub isn't in recovery mode"
     );
 }

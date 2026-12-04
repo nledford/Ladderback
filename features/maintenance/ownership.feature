@@ -57,6 +57,12 @@ Feature: The hub gives each repository at most one maintenance owner
   was lost at its first recovery doesn't know the key it replaced, so its
   holders prove nothing and wait out their leases.
 
+  A hub that starts on another computer than the one its data folder
+  records, as a copy of it does, is in recovery mode whatever its machines
+  report, and a person's confirmation doesn't end it there: only the
+  recovery with the seed does, which records this computer's identifier,
+  so the hub's next start on it grants again (decision 137).
+
   A machine also tells the hub, with each repository it reports, whether
   the repository holds a snapshot another machine's agent made in the last
   30 days, as the machine's last listing of it showed, judged on the
@@ -511,3 +517,47 @@ Feature: The hub gives each repository at most one maintenance owner
     And "laptop" claims the repository "photos" and hears the hub's grants
     Then "laptop" holds the lease on "photos" at epoch 2
     And "laptop" may maintain "photos"
+
+  Scenario: A hub copied to another machine needs the recovery handover
+    Given "laptop" claims the repository "photos" and hears the hub's grants
+    And the hub's data folder is copied with its key files to a computer with another machine identifier
+    When the hub starts
+    Then the hub is in recovery mode
+    And a person's confirmation on the hub that the old hub is stopped or gone doesn't end it
+    When the person recovers the hub with its recovery seed
+    Then the hub's data folder records this computer's machine identifier
+    When the hub starts
+    Then the hub isn't in recovery mode
+    When the hub restarts
+    Then the hub isn't in recovery mode
+
+  Scenario: A hub on another machine grants and renews no lease until it is recovered
+    Given "laptop" claims the repository "photos" and hears the hub's grants
+    And the hub's data folder is copied with its key files to a computer with another machine identifier
+    When the hub starts
+    And 7 days pass on the hub
+    And 1 hour passes on the hub
+    And "nas" claims the repository "photos"
+    Then the claim of "nas" was refused because the hub is in recovery mode
+    And nobody holds the lease on "photos"
+
+  Scenario: On another machine, a person's confirmation leaves recovery mode on
+    Given the hub's data folder is copied with its key files to a computer with another machine identifier
+    When the hub starts
+    Then a person's confirmation on the hub that the old hub is stopped or gone doesn't end it
+    When the hub restarts
+    Then the hub is in recovery mode
+
+  # A hub that can't read its machine identifier, or the one its data folder
+  # records, couldn't tell a copy of itself on another computer, which would
+  # grant under its key beside the original, so it doesn't start; a machine
+  # that isn't a hub runs on as usual (decision 137).
+  Scenario: A hub that can't read its machine identifier doesn't start
+    Given the hub's computer gives no machine identifier, as a container without its own does
+    When the hub starts
+    Then the hub doesn't start, as its machine identifier can't be read
+
+  Scenario: A hub that can't read the machine identifier its data folder records doesn't start
+    Given the hub's data folder records a machine identifier that can't be read
+    When the hub starts
+    Then the hub doesn't start, as its machine identifier can't be read

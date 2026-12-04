@@ -112,3 +112,68 @@ fn taking_a_new_id_reads_where_the_machine_stands_now() {
     standing.hub_refused();
     assert_eq!(take.standing(), Standing::RefusedByHub);
 }
+
+/// A hub copied from another computer takes no new machine ID: that would
+/// record this computer and end its recovery mode at the next start, which
+/// only the recovery handover may (decision 137). Nothing changes.
+#[tokio::test]
+async fn a_hub_on_another_computer_takes_no_new_id() {
+    use crate::fakes::{FakeThisMachine, InMemoryConfigStore, InMemoryOperationStore};
+
+    let machine = Arc::new(FakeThisMachine::new(Some("this-computer")).with_recorded("that-one"));
+    let standing = Arc::new(MachineStanding::new(Standing::Copied));
+    let take = TakeNewId::new(
+        Arc::clone(&machine) as Arc<dyn crate::ports::ThisMachine>,
+        Arc::clone(&standing),
+        Arc::new(InMemoryConfigStore::default()),
+        Arc::new(InMemoryOperationStore::default()),
+        Arc::default(),
+    );
+    standing.serve_as_hub();
+    assert_eq!(take.take().await, Err(NewIdError::Hub));
+    assert_eq!(machine.renewed_id(), None);
+    assert_eq!(take.standing(), Standing::Copied);
+}
+
+/// A hub's data folder takes no new machine ID while its hub mode is off,
+/// as it may be with no machine paired: the folder holds the hub's
+/// recovery key, and its next start as a hub would record this computer
+/// with no recovery handover (decision 137). A machine's folder, which
+/// holds none, takes one.
+#[tokio::test]
+async fn a_hubs_data_folder_takes_no_new_id_while_hub_mode_is_off() {
+    use crate::fakes::{
+        FakeThisMachine, InMemoryConfigStore, InMemoryIdentity, InMemoryOperationStore,
+        SeededRandom,
+    };
+    use crate::ports::Identity as _;
+
+    for hub in [true, false] {
+        let machine =
+            Arc::new(FakeThisMachine::new(Some("this-computer")).with_recorded("that-one"));
+        let identity = Arc::new(InMemoryIdentity::default());
+        if hub {
+            identity
+                .keep_recovery_key(domain::fleet::PublicKey::from_bytes([0x52; 32]).unwrap())
+                .await
+                .unwrap();
+        }
+        let take = TakeNewId::new(
+            Arc::clone(&machine) as Arc<dyn crate::ports::ThisMachine>,
+            Arc::new(MachineStanding::new(Standing::Copied)),
+            Arc::new(InMemoryConfigStore::default()),
+            Arc::new(InMemoryOperationStore::default()),
+            Arc::default(),
+        )
+        .with_agent_key(identity, Arc::new(SeededRandom::new(1468)));
+        assert_eq!(take.is_hub().await, Ok(hub));
+        let taken = take.take().await;
+        if hub {
+            assert_eq!(taken, Err(NewIdError::Hub));
+            assert_eq!(machine.renewed_id(), None);
+            assert_eq!(take.standing(), Standing::Copied);
+        } else {
+            assert!(taken.is_ok(), "{taken:?}");
+        }
+    }
+}

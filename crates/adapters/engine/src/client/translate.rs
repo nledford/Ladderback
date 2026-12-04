@@ -423,6 +423,8 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 | ErrorCode::MaintenanceSelectionChanged
                 | ErrorCode::MaintenanceDataFolderCopied
                 | ErrorCode::MachineNotCopied
+                | ErrorCode::HubTakesNoNewId
+                | ErrorCode::HubMachineIdentifierUnreadable
                 | ErrorCode::RepositoryReadTimedOut
                 | ErrorCode::OperationUnknown
                 | ErrorCode::OperationNotRunning
@@ -479,6 +481,7 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 | ErrorCode::PairingTokenUnknown
                 | ErrorCode::MachineUnknown
                 | ErrorCode::MachineApprovedAlready
+                | ErrorCode::RecoveryNeedsHandover
                 | ErrorCode::HubUnavailable
                 | ErrorCode::MachineOffline
                 | ErrorCode::MachineOfflineNextRun

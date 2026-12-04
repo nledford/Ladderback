@@ -415,6 +415,42 @@ async fn a_start_that_cant_read_the_registry_fails() {
     );
 }
 
+/// The page is told only the recovery handover ends recovery mode on a hub
+/// that started on another machine than its data folder records, and
+/// never on its own machine nor on a hub that keeps no owners (decision
+/// 137).
+#[test]
+fn only_a_hub_on_another_machine_needs_the_recovery_handover() {
+    let registry = Arc::new(InMemoryAgentRegistry::new());
+    let clock = Arc::new(FakeClock::new(
+        Timestamp::from_second(1_800_000_000).unwrap(),
+    ));
+    let pairing = || {
+        HubPairing::new(
+            registry.clone(),
+            Arc::new(InMemoryIdentity::default()),
+            Arc::new(FakeSigning),
+            Arc::new(SeededRandom::new(1)),
+            clock.clone(),
+            "0.0.0-test".to_owned(),
+        )
+    };
+    assert!(!pairing().needs_handover(), "a hub that keeps no owners");
+    for elsewhere in [true, false] {
+        let owners = crate::ownership::RepositoryOwners::new(
+            registry.clone(),
+            Arc::new(crate::fakes::InMemoryOwnershipRegistry::new()),
+            clock.clone(),
+            Arc::new(crate::fakes::InMemoryDriveFlush::default()),
+        )
+        .on_another_machine(elsewhere);
+        assert_eq!(
+            pairing().with_owners(Arc::new(owners)).needs_handover(),
+            elsewhere
+        );
+    }
+}
+
 /// A hub whose key files are gone while agents are registered makes no new
 /// key, which would lock every agent out, and voids no token.
 #[tokio::test]

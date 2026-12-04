@@ -70,6 +70,7 @@ impl PairingWorld {
             hub.clock.clone(),
             hub.kit_views.clone(),
             Arc::new(SeededRandom::new(100 + self.recovery.made)),
+            Arc::new(app::fakes::FakeThisMachine::new(Some("hub")).with_recorded("hub")),
         )
     }
 

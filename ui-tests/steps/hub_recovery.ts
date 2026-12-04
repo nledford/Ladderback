@@ -25,5 +25,23 @@ Given("the hub is in recovery mode", async function (this: BrowserWorld) {
   }
   const answer = await askHub(this, "/api/v1/hub/recovery");
   assert.equal(answer.status, 200, `the hub's recovery state could not be read: ${answer.text}`);
-  assert.deepEqual(JSON.parse(answer.text), { recovering: true });
+  assert.deepEqual(JSON.parse(answer.text), { recovering: true, "needs-handover": false });
+});
+
+/**
+ * The hub answers it is in recovery mode because it runs on another computer
+ * than its data folder records, where only `ladderback hub-recover` ends it
+ * (decision 137). The answer is scripted: a real hub would need another
+ * computer's identifier recorded in its data folder.
+ */
+Given("the hub is in recovery mode on another computer than its data folder records", function (this: BrowserWorld) {
+  this.contextRoutes.push(async (context) => {
+    await context.route("**/api/v1/hub/recovery", async (route) => {
+      if (route.request().method() === "GET") {
+        await route.fulfill({ json: { recovering: true, "needs-handover": true } });
+      } else {
+        await route.fallback();
+      }
+    });
+  });
 });

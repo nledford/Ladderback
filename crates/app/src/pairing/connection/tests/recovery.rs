@@ -33,6 +33,7 @@ pub(super) async fn recover(hub: &Hub) {
         hub.clock.clone(),
         Arc::new(InMemoryKitViews::default()),
         Arc::new(SeededRandom::new(55 + u64::from(last))),
+        Arc::new(crate::fakes::FakeThisMachine::new(Some("hub")).with_recorded("hub")),
     )
     .recover(seed, OsUserName::parse("nick").unwrap())
     .await

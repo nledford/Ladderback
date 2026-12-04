@@ -12,6 +12,7 @@
 //! recorded its own computer's, so only its hub's signed refusal tells it,
 //! and the person may take a new machine ID on it too.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use domain::fleet::{IdentifierMatch, KeyFile, SigningSeed};
@@ -109,13 +110,25 @@ impl Standing {
 }
 
 /// The standing every part of a running daemon reads: set once at start,
-/// by [`TakeNewId`], and by the sync with its hub.
+/// by [`TakeNewId`], and by the sync with its hub; and whether the daemon
+/// serves as a hub, set once hub mode is decided.
 #[derive(Debug, Default)]
-pub struct MachineStanding(Mutex<Standing>);
+pub struct MachineStanding(Mutex<Standing>, AtomicBool);
 
 impl MachineStanding {
     pub fn new(standing: Standing) -> Self {
-        Self(Mutex::new(standing))
+        Self(Mutex::new(standing), AtomicBool::new(false))
+    }
+
+    /// The daemon serves as a hub: on another machine than its data
+    /// folder records, only the recovery handover ends its recovery mode,
+    /// so it takes no new machine ID (decision 137).
+    pub fn serve_as_hub(&self) {
+        todo!("decision 137: a hub takes no new machine ID, {}", self.is_hub())
+    }
+
+    fn is_hub(&self) -> bool {
+        self.1.load(Ordering::Relaxed)
     }
 
     pub fn get(&self) -> Standing {
@@ -182,6 +195,17 @@ impl Found {
             Self::Unread(_) => Standing::Unread,
         }
     }
+
+    /// Where a hub stands after the check: as [`standing`](Self::standing)
+    /// says, but a hub whose identifier, or the one its data folder
+    /// records, couldn't be read doesn't start, with the system's words
+    /// (decision 137, `hub-machine-identifier-unreadable`): it couldn't
+    /// tell a copy of itself on another computer, which would grant under
+    /// its key beside the original. A machine that isn't a hub runs on as
+    /// usual.
+    pub fn hub_standing(&self) -> Result<Standing, MachineError> {
+        todo!("decision 137: a hub that can't read its identifier, {self:?}")
+    }
 }
 
 /// Compares the identifier recorded beside the machine ID with this
@@ -214,6 +238,13 @@ pub enum NewIdError {
     /// second computer nor removed it, or a new ID was taken already: the
     /// ID stays.
     NotCopied,
+    /// The data folder is a hub's: the daemon serves as a hub, or the
+    /// folder holds a hub's recovery key, as one whose hub mode is off with
+    /// no machine paired does. On another machine than it records, only
+    /// `hub-recover`, the recovery handover, ends the hub's recovery mode,
+    /// which a new ID recording this computer would end without one at
+    /// its next start as a hub (decision 137). Nothing changed.
+    Hub,
     /// The configuration couldn't be read or written: nothing changed.
     Config(ConfigError),
     /// A maintenance operation, `running`, runs here on a repository this
@@ -228,9 +259,10 @@ pub enum NewIdError {
     /// the ID stays, or a new one was written without this computer's
     /// identifier beside it, which the next start finds a copy still.
     Machine(MachineError),
-    /// The new agent key couldn't be drawn, and nothing changed; or it
-    /// couldn't be written, once maintenance was given up: the machine ID
-    /// and the agent key stay as they were.
+    /// The new agent key couldn't be drawn, or the key files couldn't be
+    /// read to tell whether the data folder is a hub's, and nothing
+    /// changed; or the key couldn't be written, once maintenance was given
+    /// up: the machine ID and the agent key stay as they were.
     AgentKey(IdentityError),
 }
 
@@ -287,6 +319,19 @@ impl TakeNewId {
         self.standing.get()
     }
 
+    /// Whether the data folder is a hub's, where only `hub-recover` records
+    /// this computer (decision 137): the daemon serves as a hub, or the
+    /// folder holds a hub's recovery key, which every hub makes at its
+    /// first start and keeps while hub mode is off. Without the key files,
+    /// as in a build that doesn't pair, only serving as a hub tells.
+    pub async fn is_hub(&self) -> Result<bool, IdentityError> {
+        todo!(
+            "decision 137: a hub's data folder, {:?} {}",
+            self.standing,
+            self.agent_key.is_some()
+        )
+    }
+
     /// Takes the new ID, answering it. Under the configuration's write lock,
     /// so two requests can't both take one and no change of who maintains a
     /// repository runs between the two writes. A maintenance operation still
@@ -300,6 +345,9 @@ impl TakeNewId {
         let _writing = self.writes.lock().await;
         if !self.standing.get().offers_new_id() {
             return Err(NewIdError::NotCopied);
+        }
+        if self.is_hub().await.map_err(NewIdError::AgentKey)? {
+            return Err(NewIdError::Hub);
         }
         // Read before anything is written: a computer whose identifier can't
         // be read now keeps its ID and its maintenance as they are.

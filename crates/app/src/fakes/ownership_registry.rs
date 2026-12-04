@@ -55,6 +55,7 @@ impl OwnershipRegistry for InMemoryOwnershipRegistry {
         proven: &[ProvenFloor],
         now: Timestamp,
         window: &StartWindow,
+        elsewhere: bool,
     ) -> Result<Vec<ClaimDecision>, StoreError> {
         let mut kept = self.kept();
         let Kept {
@@ -62,7 +63,10 @@ impl OwnershipRegistry for InMemoryOwnershipRegistry {
             reports: taken,
             recovery,
         } = &mut *kept;
-        for floor in proven {
+        // Elsewhere, every repository is decided as in recovery mode, and
+        // no floor is kept for it.
+        let heard = if elsewhere { todo!("decision 137") } else { proven };
+        for floor in heard {
             let ownership = owners
                 .get(&floor.repository)
                 .cloned()
@@ -74,7 +78,7 @@ impl OwnershipRegistry for InMemoryOwnershipRegistry {
             .entries()
             .iter()
             .map(|entry| {
-                if recovery.is_on() {
+                if elsewhere || recovery.is_on() {
                     return ClaimDecision {
                         repository: entry.repository.clone(),
                         outcome: recovery.decide(entry.request),

@@ -131,3 +131,57 @@ Feature: Recovering the hub with its recovery seed
     And the machine's hub-pin names the hub's new key and recovery key, under recovery 1
     When the hub restarts on the same address
     Then the hub soon shows "e2e-laptop" online
+
+  # A hub whose data folder was last used on another computer is in
+  # recovery mode, and hub-recover ends it only once the person says the
+  # old hub is stopped or gone: asked at its terminal, or said ahead with
+  # --yes (decision 137, "How it ends depends on the machine").
+
+  @e2e
+  Scenario: The hub's hub-recover command, told the old hub is gone, ends recovery mode on another computer
+    Given the hub is serving on loopback
+    And the hub's recovery seed is kept from its kit
+    And the hub has stopped
+    And the hub's data folder records another computer's machine identifier, as a copy's does
+    When the hub serves again on the same address
+    Then the hub's page says the hub is in recovery mode
+    When the hub stops
+    And the hub's terminal runs the hub-recover command with --yes, --out and a new file, the seed on standard input in groups
+    Then the command says this computer is now recorded as the hub's own
+    And the file holds the hub's new recovery seed in 13 groups of four, with the recovery number 1
+    And the hub's data folder records this computer's machine identifier
+    And the hub's data folder keeps recovery 1
+    And neither recovery seed nor the new hub key's seed, as hex or as the kit's text, is in the hub's logs, the webhook's requests, the command's output, arguments or environment, or any file the hub or the command wrote but the new kit's and each new seed's own, and no staged key file is left
+    When the hub serves again on the same address
+    Then the hub's page says the hub isn't in recovery mode
+    When the hub restarts on the same address
+    Then the hub's page says the hub isn't in recovery mode
+
+  # Answering "n" at the terminal needs a pseudo-terminal; with no terminal
+  # and no --yes the command refuses the same way, before it reads a seed,
+  # and stands for the person declining here.
+  @e2e
+  Scenario: The hub's hub-recover command on another computer, not told the old hub is gone, changes nothing
+    Given the hub is serving on loopback
+    And the hub's recovery seed is kept from its kit
+    And the hub has stopped
+    And the hub's data folder records another computer's machine identifier, as a copy's does
+    When the hub's terminal runs the hub-recover command with --out and a new file, the seed on standard input in groups
+    Then the command refuses, saying there is no terminal to ask whether the old hub is stopped or gone
+    And the command made no file
+    And the hub's keys are as they were, and its data folder keeps no recovery
+    And the hub's data folder still records the other computer's machine identifier
+    When the hub serves again on the same address
+    Then the hub's page says the hub is in recovery mode
+
+  # A hub that can't read the machine identifier its data folder records
+  # couldn't tell a copy of itself on another computer, so the real binary
+  # refuses its start before it serves, naming the fix for a container
+  # (decision 137, `hub-machine-identifier-unreadable`).
+  @e2e
+  Scenario: A hub whose recorded machine identifier can't be read doesn't start
+    Given the hub is serving on loopback
+    And the hub has stopped
+    And the hub's data folder records a machine identifier that can't be read, as a damaged file does
+    When the hub starts
+    Then the hub doesn't start, and says to mount the computer's machine identifier read-only

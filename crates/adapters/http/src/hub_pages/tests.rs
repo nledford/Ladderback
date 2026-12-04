@@ -88,6 +88,12 @@ struct Daemon {
 
 impl Daemon {
     fn hub(sign_in: bool) -> Self {
+        Self::hub_on(sign_in, false)
+    }
+
+    /// A hub that started on another machine than the one its data folder
+    /// records when `elsewhere` (decision 137).
+    fn hub_on(sign_in: bool, elsewhere: bool) -> Self {
         let access = sign_in.then(|| {
             Arc::new(Access::new(
                 Arc::new(InMemoryAdminPassword::with(PASSWORD)),
@@ -116,12 +122,15 @@ impl Daemon {
             .with_inbox(Arc::clone(&inbox) as _)
             .with_kit_views(Arc::clone(&kit_views) as _);
         let owners = Arc::new(InMemoryOwnershipRegistry::new());
-        let pairing = pairing.with_owners(Arc::new(RepositoryOwners::new(
-            Arc::clone(&registry) as _,
-            Arc::clone(&owners) as _,
-            clock(),
-            Arc::new(app::fakes::InMemoryDriveFlush::default()),
-        )));
+        let pairing = pairing.with_owners(Arc::new(
+            RepositoryOwners::new(
+                Arc::clone(&registry) as _,
+                Arc::clone(&owners) as _,
+                clock(),
+                Arc::new(app::fakes::InMemoryDriveFlush::default()),
+            )
+            .on_another_machine(elsewhere),
+        ));
         let pairing = match &access {
             Some(access) => pairing.with_access(Arc::clone(access)),
             None => pairing,

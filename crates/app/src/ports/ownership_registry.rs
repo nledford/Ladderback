@@ -35,6 +35,9 @@ pub trait OwnershipRegistry: Send + Sync {
     /// lies above what the hub counts, the hub is in recovery mode, and
     /// every repository is decided with [`HubRecovery::decide`] instead,
     /// changing no ownership, until [`end_recovery`](Self::end_recovery).
+    /// So is every repository while `elsewhere`, the hub having started on
+    /// another machine than the one its data folder records, whatever its
+    /// floors: only the recovery handover ends that (decision 137).
     ///
     /// Of an agent removed since the hub read it, it keeps nothing and
     /// decides nothing: an empty list, no ownership changed.
@@ -45,6 +48,7 @@ pub trait OwnershipRegistry: Send + Sync {
         proven: &[ProvenFloor],
         now: Timestamp,
         window: &StartWindow,
+        elsewhere: bool,
     ) -> Result<Vec<ClaimDecision>, StoreError>;
 
     /// The floors that hold the hub in recovery mode: none outside it.

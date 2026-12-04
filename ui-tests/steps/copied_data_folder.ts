@@ -28,9 +28,11 @@ const TAKEN = "New machine ID taken";
 
 type Standing = "same" | "copied" | "refused-by-hub" | "removed-by-hub" | "new-id-taken" | "unread";
 
-// What the scripted answers say, and what the page asked of them.
+// What the scripted answers say, and what the page asked of them: `hub` when
+// the copied data folder is a hub's, which takes no new ID (decision 137).
 interface Scripted {
   standing: Standing;
+  hub: boolean;
   taken: number;
   read: Promise<void>;
   wasRead: () => void;
@@ -45,17 +47,21 @@ function answers(world: BrowserWorld): Scripted {
   const known = scripted.get(world);
   if (known) return known;
   const { promise: read, resolve: wasRead } = Promise.withResolvers<void>();
-  const fresh: Scripted = { standing: "same", taken: 0, read, wasRead };
+  const fresh: Scripted = { standing: "same", hub: false, taken: 0, read, wasRead };
   scripted.set(world, fresh);
   world.contextRoutes.push(async (context) => {
     await context.route("**/api/v1/machine**", async (route) => {
       const request = route.request();
       const path = new URL(request.url()).pathname;
       if (request.method() === "GET" && path === "/api/v1/machine") {
-        await route.fulfill({ json: { standing: fresh.standing } });
+        await route.fulfill({ json: fresh.hub ? { standing: fresh.standing, hub: true } : { standing: fresh.standing } });
         fresh.wasRead();
       } else if (request.method() === "POST" && path === "/api/v1/machine/new-id") {
         fresh.taken += 1;
+        if (fresh.hub) {
+          await route.fulfill({ status: 409, json: { code: "hub-takes-no-new-id" } });
+          return;
+        }
         fresh.standing = "new-id-taken";
         await route.fulfill({ json: { standing: fresh.standing } });
       } else {
@@ -74,6 +80,12 @@ Given("the agent found its data folder was copied from another computer", functi
   answers(this).standing = "copied";
 });
 
+Given("the hub found its data folder was copied from another computer", function (this: BrowserWorld) {
+  const scripted = answers(this);
+  scripted.standing = "copied";
+  scripted.hub = true;
+});
+
 Given("the agent's hub refused it, signed, as a second computer", function (this: BrowserWorld) {
   answers(this).standing = "refused-by-hub";
 });
@@ -89,6 +101,15 @@ Given("the agent found its data folder on the computer it was made on", function
 Then("the page says the data folder came from another computer", async function (this: BrowserWorld) {
   await notice(this).waitFor({ state: "visible", timeout: patienceMs() });
   await expect(notice(this)).toContainText("Backups run as usual");
+});
+
+// A hub takes no new ID: the notice names the recovery handover instead
+// (decision 137).
+Then("the page says the hub's data folder came from another computer, and to run hub-recover", async function (this: BrowserWorld) {
+  await notice(this).waitFor({ state: "visible", timeout: patienceMs() });
+  await expect(notice(this)).toContainText("recovery mode");
+  await expect(notice(this)).toContainText("ladderback hub-recover");
+  await expect(notice(this).getByRole("button")).toHaveCount(0);
 });
 
 Then("the page says the hub took another computer as this one", async function (this: BrowserWorld) {

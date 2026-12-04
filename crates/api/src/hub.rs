@@ -530,11 +530,15 @@ pub const HUB_RECOVERY_CONFIRMATION_PATH: &str = "/api/v1/hub/recovery/confirmat
 
 /// Whether the hub is in recovery mode: a machine proved a lease above
 /// what the hub counts, so it grants and renews no lease until a person
-/// confirms the old hub is stopped or gone.
+/// confirms the old hub is stopped or gone. `needs-handover` when the hub
+/// runs on another computer than its data folder records: then no
+/// confirmation ends it, only `ladderback hub-recover` (decision 137).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct HubRecoveryDto {
     pub recovering: bool,
+    #[serde(default)]
+    pub needs_handover: bool,
 }
 
 /// The end of recovery mode asked for, with the step-up confirmation, as

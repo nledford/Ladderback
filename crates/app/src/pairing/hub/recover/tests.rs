@@ -2,7 +2,9 @@ use domain::Timestamp;
 use domain::fleet::{HubRecoveries, PublicKey};
 
 use super::*;
-use crate::fakes::{FakeClock, FakeSigning, InMemoryIdentity, InMemoryKitViews, SeededRandom};
+use crate::fakes::{
+    FakeClock, FakeSigning, FakeThisMachine, InMemoryIdentity, InMemoryKitViews, SeededRandom,
+};
 
 fn seed(byte: u8) -> SigningSeed {
     SigningSeed::from_bytes([byte; 32])
@@ -17,8 +19,11 @@ fn user() -> OsUserName {
 }
 
 /// A hub whose key files hold the hub key of seed 1 and the recovery key
-/// of seed 2, and the recovery over its key files at `now`.
-async fn hub_at(now: Timestamp) -> (Arc<InMemoryIdentity>, HubRecovery) {
+/// of seed 2, and the recovery over its key files at `now`, on `machine`.
+async fn hub_on(
+    now: Timestamp,
+    machine: Arc<FakeThisMachine>,
+) -> (Arc<InMemoryIdentity>, HubRecovery) {
     let identity = Arc::new(InMemoryIdentity::default());
     identity.keep_seed(SeedFile::HubKey, seed(1)).await.unwrap();
     identity.keep_recovery_key(key_of(&seed(2))).await.unwrap();
@@ -28,12 +33,228 @@ async fn hub_at(now: Timestamp) -> (Arc<InMemoryIdentity>, HubRecovery) {
         Arc::new(FakeClock::new(now)),
         Arc::new(InMemoryKitViews::default()),
         Arc::new(SeededRandom::new(7)),
+        machine,
     );
     (identity, recovery)
 }
 
+/// As [`hub_on`], on the machine its data folder records.
+async fn hub_at(now: Timestamp) -> (Arc<InMemoryIdentity>, HubRecovery) {
+    hub_on(now, Arc::new(here().with_recorded("here"))).await
+}
+
+fn here() -> FakeThisMachine {
+    FakeThisMachine::new(Some("here"))
+}
+
+fn the_time() -> Timestamp {
+    Timestamp::from_second(1_800_000_000).unwrap()
+}
+
 async fn hub() -> (Arc<InMemoryIdentity>, HubRecovery) {
-    hub_at(Timestamp::from_second(1_800_000_000).unwrap()).await
+    hub_at(the_time()).await
+}
+
+/// The identifier `machine`'s data folder records.
+fn recorded(machine: &FakeThisMachine) -> Option<String> {
+    machine
+        .recorded()
+        .unwrap()
+        .map(|identifier| identifier.as_str().to_owned())
+}
+
+/// On a machine its data folder doesn't record, as a hub copied from
+/// another machine runs, the recovery records this machine's identifier
+/// once it is done, so the hub's next start isn't in recovery mode
+/// (decision 137).
+#[tokio::test]
+async fn a_recovery_on_another_machine_records_this_machines_identifier() {
+    let machine = Arc::new(here().with_recorded("there"));
+    let (_, recovery) = hub_on(the_time(), machine.clone()).await;
+    let recovered = recovery
+        .old_hub_gone()
+        .recover(seed(2), user())
+        .await
+        .unwrap();
+    assert_eq!(recovered.machine, MachineRecorded::Recorded);
+    assert_eq!(recorded(&machine).as_deref(), Some("here"));
+}
+
+/// On the machine its data folder records, the recovery says so.
+#[tokio::test]
+async fn a_recovery_on_its_own_machine_records_nothing_new() {
+    let machine = Arc::new(here().with_recorded("here"));
+    let (_, recovery) = hub_on(the_time(), machine.clone()).await;
+    let recovered = recovery.recover(seed(2), user()).await.unwrap();
+    assert_eq!(recovered.machine, MachineRecorded::Already);
+    assert_eq!(recorded(&machine).as_deref(), Some("here"));
+}
+
+/// The recovery tells whether this machine is another than its data
+/// folder records, which `hub-recover` asks about before it reads the
+/// seed; a data folder that records none is no other's (decision 137).
+#[tokio::test]
+async fn the_recovery_tells_whether_it_runs_on_another_machine() {
+    for (recorded, elsewhere) in [(Some("there"), true), (Some("here"), false), (None, false)] {
+        let machine = match recorded {
+            Some(recorded) => here().with_recorded(recorded),
+            None => here(),
+        };
+        let (_, recovery) = hub_on(the_time(), Arc::new(machine)).await;
+        assert_eq!(recovery.elsewhere(), Ok(elsewhere), "{recorded:?}");
+    }
+}
+
+/// On another machine than its data folder records, the recovery changes
+/// nothing until the person said the old hub is stopped or gone: two hubs
+/// with one data folder would both grant (decision 137).
+#[tokio::test]
+async fn on_another_machine_nothing_changes_until_the_old_hub_is_said_gone() {
+    let machine = Arc::new(here().with_recorded("there"));
+    let (identity, recovery) = hub_on(the_time(), machine.clone()).await;
+    assert_eq!(
+        recovery.recover(seed(2), user()).await.err(),
+        Some(RecoverRefused::OldHubNotGone)
+    );
+    assert_eq!(hub_seed(&identity).await, Some([1; 32]));
+    assert!(identity.recoveries().await.unwrap().last().is_none());
+    assert_eq!(recorded(&machine).as_deref(), Some("there"));
+}
+
+/// A recorded identifier that can't be read refuses the recovery as an
+/// unread identifier does: the question can't be told, so no seed is read
+/// and nothing is recorded (decision 137).
+#[tokio::test]
+async fn a_recorded_identifier_that_cant_be_read_is_refused_before_anything_changes() {
+    let machine = Arc::new(here().with_recorded("there"));
+    let refused = MachineError {
+        detail: "machine-identifier holds no machine identifier".to_owned(),
+    };
+    machine.refuse_recorded(Some(refused.clone()));
+    let (identity, recovery) = hub_on(the_time(), machine.clone()).await;
+    assert_eq!(
+        recovery.elsewhere(),
+        Err(RecoverRefused::MachineUnread(refused.clone()))
+    );
+    assert_eq!(
+        recovery.old_hub_gone().recover(seed(2), user()).await.err(),
+        Some(RecoverRefused::MachineUnread(refused))
+    );
+    assert_eq!(hub_seed(&identity).await, Some([1; 32]));
+    assert!(identity.recoveries().await.unwrap().last().is_none());
+    machine.refuse_recorded(None);
+    assert_eq!(recorded(&machine).as_deref(), Some("there"));
+}
+
+/// A machine whose identifier can't be read is refused before anything
+/// changes: the recovery couldn't end its recovery mode (decision 137).
+#[tokio::test]
+async fn a_machine_whose_identifier_cant_be_read_is_refused_before_anything_changes() {
+    let machine = Arc::new(FakeThisMachine::new(None).with_recorded("there"));
+    let (identity, recovery) = hub_on(the_time(), machine.clone()).await;
+    assert!(matches!(
+        recovery.elsewhere(),
+        Err(RecoverRefused::MachineUnread(_))
+    ));
+    assert!(matches!(
+        recovery.old_hub_gone().recover(seed(2), user()).await,
+        Err(RecoverRefused::MachineUnread(_))
+    ));
+    assert_eq!(hub_seed(&identity).await, Some([1; 32]));
+    assert!(identity.recoveries().await.unwrap().last().is_none());
+    assert_eq!(recorded(&machine).as_deref(), Some("there"));
+}
+
+/// A recovery cut short once it was kept, before its files were in
+/// place, records no identifier: the hub copied from another machine
+/// stays in recovery mode, never one that records this machine without a
+/// recovery handover in place (decision 137).
+#[tokio::test]
+async fn a_recovery_cut_short_records_no_identifier() {
+    let machine = Arc::new(here().with_recorded("there"));
+    let (identity, recovery) = hub_on(the_time(), machine.clone()).await;
+    identity.refuse_promote(Some(IdentityError::Damaged {
+        file: KeyFile::HubKey,
+    }));
+    assert!(matches!(
+        recovery.old_hub_gone().recover(seed(2), user()).await,
+        Err(RecoverRefused::KeptNotFinished(_))
+    ));
+    assert_eq!(recorded(&machine).as_deref(), Some("there"));
+}
+
+/// An identifier that can't be recorded once the recovery is done leaves
+/// the recovery done, and says so.
+#[tokio::test]
+async fn an_identifier_that_cant_be_recorded_is_said_once_the_recovery_is_done() {
+    let machine = Arc::new(here().with_recorded("there"));
+    let refused = MachineError {
+        detail: "the disk is full".to_owned(),
+    };
+    machine.refuse_record(Some(refused.clone()));
+    let (identity, recovery) = hub_on(the_time(), machine.clone()).await;
+    let recovered = recovery
+        .old_hub_gone()
+        .recover(seed(2), user())
+        .await
+        .unwrap();
+    assert_eq!(recovered.machine, MachineRecorded::Failed(refused));
+    assert_eq!(recovered.kit.recovery_number, 1);
+    assert!(identity.recoveries().await.unwrap().last().is_some());
+    assert_eq!(recorded(&machine).as_deref(), Some("there"));
+}
+
+/// After an identifier that couldn't be recorded, a second recovery on the
+/// same machine, with the seed of the kit the first one made, records it:
+/// the way out `hub-recover` names, so the hub's next start isn't in
+/// recovery mode (decision 137, as amended).
+#[tokio::test]
+async fn a_second_recovery_with_the_new_seed_records_the_identifier_the_first_couldnt() {
+    let machine = Arc::new(here().with_recorded("there"));
+    machine.refuse_record(Some(MachineError {
+        detail: "the disk is full".to_owned(),
+    }));
+    let (identity, recovery) = hub_on(the_time(), machine.clone()).await;
+    let recovery = recovery.old_hub_gone();
+    let first = recovery.recover(seed(2), user()).await.unwrap();
+    assert!(matches!(first.machine, MachineRecorded::Failed(_)));
+    machine.refuse_record(None);
+    let new_seed = identity
+        .seed(SeedFile::RecoverySeed)
+        .await
+        .unwrap()
+        .unwrap();
+    let second = recovery.recover(new_seed, user()).await.unwrap();
+    assert_eq!(second.machine, MachineRecorded::Recorded);
+    assert_eq!(second.kit.recovery_number, 2);
+    assert_eq!(recorded(&machine).as_deref(), Some("here"));
+}
+
+/// After a recovery cut short on another machine, a second recovery with
+/// the seed it handed over to finishes the first and records the
+/// identifier, as `cli-hub-recover-kept-not-finished-elsewhere` says.
+#[tokio::test]
+async fn a_second_recovery_after_one_cut_short_on_another_machine_records_the_identifier() {
+    let machine = Arc::new(here().with_recorded("there"));
+    let (identity, recovery) = hub_on(the_time(), machine.clone()).await;
+    let recovery = recovery.old_hub_gone();
+    identity.refuse_promote(Some(IdentityError::Damaged {
+        file: KeyFile::HubKey,
+    }));
+    assert!(matches!(
+        recovery.recover(seed(2), user()).await,
+        Err(RecoverRefused::KeptNotFinished(_))
+    ));
+    identity.refuse_promote(None);
+    assert_eq!(recorded(&machine).as_deref(), Some("there"));
+    let handed_over = identity
+        .staged_seed(SeedFile::RecoverySeed)
+        .await
+        .unwrap()
+        .unwrap();
+    let second = recovery.recover(handed_over, user()).await.unwrap();
+    assert_eq!(second.machine, MachineRecorded::Recorded);
+    assert_eq!(recorded(&machine).as_deref(), Some("here"));
 }
 
 async fn hub_seed(identity: &InMemoryIdentity) -> Option<[u8; 32]> {
@@ -280,6 +501,7 @@ async fn a_hub_with_no_recovery_key_is_refused() {
         )),
         Arc::new(InMemoryKitViews::default()),
         Arc::new(SeededRandom::new(7)),
+        Arc::new(here().with_recorded("here")),
     );
     assert_eq!(
         recovery.recover(seed(2), user()).await.err(),
@@ -342,6 +564,7 @@ async fn a_kit_whose_view_cant_be_recorded_makes_no_recovery() {
         )),
         views,
         Arc::new(SeededRandom::new(7)),
+        Arc::new(here().with_recorded("here")),
     );
     assert!(matches!(
         recovery.recover(seed(2), user()).await,

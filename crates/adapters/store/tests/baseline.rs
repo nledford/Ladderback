@@ -298,7 +298,14 @@ async fn removing_a_machine_forgets_its_current_state_and_keeps_its_history_and_
         floor: None,
     }]);
     let decided = store
-        .report(removed, &reports, &[], at(0), &StartWindow::default())
+        .report(
+            removed,
+            &reports,
+            &[],
+            at(0),
+            &StartWindow::default(),
+            false,
+        )
         .await
         .expect("the report is decided");
     assert_matches!(
@@ -307,7 +314,7 @@ async fn removing_a_machine_forgets_its_current_state_and_keeps_its_history_and_
     );
     // The other machine uses the repository too, and waits for the lease.
     store
-        .report(kept, &reports, &[], at(0), &StartWindow::default())
+        .report(kept, &reports, &[], at(0), &StartWindow::default(), false)
         .await
         .expect("the other machine's report is decided");
     let lease_before = store
@@ -344,7 +351,14 @@ async fn removing_a_machine_forgets_its_current_state_and_keeps_its_history_and_
         .await
         .expect("progress of a removed machine is no store failure");
     let late = store
-        .report(removed, &reports, &[], at(6), &StartWindow::default())
+        .report(
+            removed,
+            &reports,
+            &[],
+            at(6),
+            &StartWindow::default(),
+            false,
+        )
         .await
         .expect("a report of a removed machine is no store failure");
     assert!(
