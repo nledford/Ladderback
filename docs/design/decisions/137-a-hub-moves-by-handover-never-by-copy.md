@@ -6,6 +6,15 @@
 
 **Amended by [decision 185](185-a-hub-recovered-onto-an-empty-disk-takes-its-machines-back-pending.md)** (2026-11-29, #1469): after a recovery onto an empty data folder, the hub grants no lease, moves no owner and runs no maintenance of its own for 7 days and an hour, whatever its registry holds, since every machine that held a lease from the dead hub is unknown to it; the hold survives a restart. That recovery handover carries the number the Recovery Kit prints, plus one.
 
+**Amended 2026-12-03 (#1468):** how recovery mode ends on a different machine, as built.
+
+- A hub whose machine identifier, or the one its data folder records, can't be read refuses to start with `hub-machine-identifier-unreadable`, as this decision says. A machine that isn't a hub runs on as before: only forget, prune and adoption stop.
+- While the hub's data folder records another computer's machine identifier, the hub keeps no floor it hears and grants and renews no lease.
+- The page's confirmation is refused there with `recovery-needs-handover` (409) and leaves recovery mode on; the Machines tab says why and offers no confirmation. A new machine ID is refused on a hub's data folder with `hub-takes-no-new-id` (409), whether or not the daemon serves as a hub, since a new ID would record this machine's identifier and end recovery mode without the handover; the start page offers none and names `hub-recover`.
+- `ladderback hub-recover` asks whether the old hub is stopped or gone before it reads the seed: at its terminal, or ahead with `--yes`, without which a command with no terminal refuses. A "no", or that refusal, reads no seed, writes no file and leaves recovery mode on. A recorded identifier that can't be read refuses before the seed too, so nothing is recorded without the answer.
+- This machine's identifier is recorded only after the recovery handover is kept and finished (`finish_kept`), so a recovery cut short leaves recovery mode on, never an identifier recorded without a handover.
+- An identifier that can't be recorded, or a recovery cut short on another machine, leaves recovery mode on, and `hub-recover` exits non-zero saying to run it again with the seed of the new Recovery Kit. **Cost:** each try is a whole recovery handover, a new recovery number every machine follows, of the eight kept. No plain rerun records the identifier alone, because a copy of the new data folder, holding the new key, could use one to leave recovery mode beside the hub it was copied from, sharing its key; a new recovery makes a fresh key, so the copy's key is no longer the one machines follow.
+
 ## Why
 
 - **The generation floor alone misses a same-generation restore.** Decision 120 reserves the hub's generation, and nothing raises it before a move. A hub restored from a backup keeps its generation but has older epochs, so it passes the floor and can grant a lease a machine already holds at a higher epoch: two maintenance owners, which I1 forbids.
