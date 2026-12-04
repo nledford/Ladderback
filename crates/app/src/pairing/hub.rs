@@ -723,7 +723,9 @@ impl HubPairing {
     /// `machine-removed` when a person removed the agent and the proof holds
     /// under the key its tombstone keeps (decision 154); one signed
     /// `proof-refused` for every other cause (decision 120, "The
-    /// handshake").
+    /// handshake"). The key the proof names is ignored: the registered key
+    /// alone decides, and a proof that holds under it is taken whatever
+    /// key it names (decision 203, item 4).
     pub async fn prove(
         &self,
         keys: &HubKeys,

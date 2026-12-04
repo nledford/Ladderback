@@ -183,17 +183,9 @@ pub fn answer_frame(answer: &PairAnswer) -> HubFrame {
 pub fn proof_frame(proof: &Proof) -> AgentFrame {
     AgentFrame::Proof {
         counter: proof.counter,
+        machine_key: encoded(proof.agent_key.as_bytes()),
         machine_proof: encoded(proof.agent_proof.as_bytes()),
-        machine_key: machine_key_text(proof),
     }
-}
-
-fn machine_key_text(_proof: &Proof) -> String {
-    todo!("#1468: the machine key on Proof")
-}
-
-fn machine_key_read(_text: &str) -> Result<PublicKey, WireRefused> {
-    todo!("#1468: the machine key read from Proof")
 }
 
 pub fn agent_envelope_frame(envelope: &AgentEnvelope) -> AgentFrame {
@@ -761,8 +753,8 @@ pub fn agent_message(frame: &AgentFrame) -> Result<AgentMessage, WireRefused> {
             machine_proof: agent_proof,
         } => Ok(AgentMessage::Proof(Proof {
             counter: *counter,
+            agent_key: key(agent_key)?,
             agent_proof: signature(agent_proof)?,
-            agent_key: machine_key_read(agent_key)?,
         })),
         AgentFrame::Signed {
             kind,
