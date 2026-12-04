@@ -425,7 +425,12 @@ fn RunLog(localizer: Arc<Localizer>, id: String, opened: RwSignal<u64>) -> impl 
             read_page.run(Some(before));
         }
     });
-    let table = lines_table(&table_localizer, lines);
+    let table = lines_table(
+        &table_localizer,
+        lines,
+        TableName::Heading(LOG_HEADING_ID.to_owned()),
+        ColumnsChoice::new("operation-log", Arc::clone(&table_localizer)),
+    );
     view! {
         <h2 id=LOG_HEADING_ID tabindex="-1">
             {heading_words}
@@ -470,10 +475,14 @@ fn RunLog(localizer: Arc<Localizer>, id: String, opened: RwSignal<u64>) -> impl 
 }
 
 /// The table of the run's lines shown, newest first: when each was written,
-/// its level, its source and its message.
-fn lines_table(
+/// its level, its source and its message; named `name`, with the Columns
+/// panel `columns_choice`. A machine's page on the hub shows its runs'
+/// lines in it too (`machine_page/run_log.rs`).
+pub(crate) fn lines_table(
     localizer: &Arc<Localizer>,
     lines: RwSignal<Vec<LogLineDto>>,
+    name: TableName,
+    columns_choice: ColumnsChoice,
 ) -> impl IntoView + use<> {
     // The table is hidden while it has no line, and the notes say why: its
     // own empty sentence would sit hidden in the page, saying the run wrote
@@ -543,8 +552,8 @@ fn lines_table(
     ];
     view! {
         <Table
-            name=TableName::Heading(LOG_HEADING_ID.to_owned())
-            columns_choice=ColumnsChoice::new("operation-log", Arc::clone(localizer))
+            name=name
+            columns_choice=columns_choice
             row_header=row_header
             columns=columns
             rows=Signal::derive(move || lines.get())

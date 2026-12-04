@@ -36,6 +36,7 @@ mod live;
 mod logged;
 mod offline;
 mod presence;
+mod reads;
 mod recover;
 #[cfg(test)]
 mod tests;
@@ -54,6 +55,7 @@ pub use lease_proof::{proven_floors, signed_grants};
 pub use live::{progress_dto, time_of};
 pub use offline::{MACHINES_WATCHED_EVERY, WatchMachines};
 pub use presence::{CloseConnection, CommandQueue, OutgoingCommand};
+pub use reads::{ReadAsk, ReadAskRefused};
 pub use recover::{HubRecovery, MachineRecorded, RecoverRefused, Recovered};
 
 /// The hub's side of pairing: its keys, its tokens, and its answers to an
@@ -98,6 +100,8 @@ pub struct HubPairing {
     granting: futures::lock::Mutex<()>,
     /// The approved machines whose sync connection the hub holds.
     presence: presence::Presence,
+    /// The reads sent to machines and waited on (decision 204).
+    reads: reads::Reads,
     /// The approvals the passwords that made this run's tokens still stand
     /// for (decision 193, answer 1): kept in memory, so a restart lets them
     /// go and an approval asks for the step-up again.
@@ -288,6 +292,7 @@ impl HubPairing {
             warned_held: Mutex::default(),
             granting: futures::lock::Mutex::new(()),
             presence: presence::Presence::default(),
+            reads: reads::Reads::default(),
             sittings: Mutex::default(),
             kit_views: None,
             kit_groups: Mutex::default(),
@@ -993,6 +998,8 @@ impl HubPairing {
             self.take_heartbeat(syncing.agent_id, &message.payload)
         } else if message.kind == domain::fleet::command_result_kind() {
             self.take_command_result(syncing.agent_id, &message.payload)
+        } else if message.kind == domain::fleet::read_result_kind() {
+            self.take_read_result(syncing.agent_id, &message.payload)
         } else {
             return Ok(Ok(None));
         };

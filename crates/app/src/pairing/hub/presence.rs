@@ -275,23 +275,26 @@ impl HubPairing {
             .remove(&agent);
     }
 
-    /// Lets go of the answers awaited of `agent`: their askers hear none.
+    /// Lets go of the answers awaited of `agent`, to its commands and its
+    /// reads: their askers hear none.
     fn forget_commands(&self, agent: AgentId) {
         self.presence
             .awaited
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|_, awaited| awaited.agent != agent);
+        self.reads.forget(agent, None);
     }
 
     /// Lets go of the answers awaited of `agent` on its connection
-    /// `connection`: their askers hear none.
+    /// `connection`, to its commands and its reads: their askers hear none.
     fn forget_commands_on(&self, agent: AgentId, connection: u64) {
         self.presence
             .awaited
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|_, awaited| (awaited.agent, awaited.connection) != (agent, connection));
+        self.reads.forget(agent, Some(connection));
     }
 
     /// Closes the machine `agent`'s live connection, if the hub holds one,
@@ -308,6 +311,7 @@ impl HubPairing {
             .remove(&agent);
         self.forget_running(agent);
         self.forget_commands(agent);
+        self.reads.removed(agent);
         self.presence
             .sent
             .lock()

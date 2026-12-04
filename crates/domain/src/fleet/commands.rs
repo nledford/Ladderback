@@ -8,7 +8,7 @@
 
 use std::collections::BTreeSet;
 
-use super::{EpochSeconds, WireName};
+use super::{EpochSeconds, ReadKind, WireName};
 use crate::access::SessionTag;
 use crate::{OperationId, PlanId, SignedDuration, Timestamp, Uuid};
 
@@ -94,47 +94,80 @@ impl CommandKind {
 
 /// The commands a machine takes from its hub, as its `Hello` names them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Accepts(BTreeSet<CommandKind>);
+pub struct Accepts {
+    commands: BTreeSet<CommandKind>,
+    /// The kinds of read it answers (decision 204, point 5), each named
+    /// `read-<kind>` in `accepts`.
+    reads: BTreeSet<ReadKind>,
+}
 
 /// An `accepts` with more than [`MAX_ACCEPTS`] names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TooManyAccepted;
 
 impl Accepts {
-    /// None: a machine that turned its hub's commands off.
+    /// None: a machine that turned its hub's commands off, which leaves
+    /// every read out too (decision 204, point 6).
     pub fn none() -> Self {
         Self::default()
     }
 
-    /// Every command this build takes.
+    /// Every command and every read this build takes.
     pub fn all() -> Self {
-        Self(CommandKind::ALL.into_iter().collect())
+        Self {
+            commands: CommandKind::ALL.into_iter().collect(),
+            reads: ReadKind::ALL.into_iter().collect(),
+        }
+    }
+
+    /// Every command this build takes, and no read: a machine that keeps
+    /// no run's log to read.
+    pub fn commands_only() -> Self {
+        todo!()
     }
 
     /// Whether the machine takes `kind`.
     pub fn takes(&self, kind: CommandKind) -> bool {
-        self.0.contains(&kind)
+        self.commands.contains(&kind)
+    }
+
+    /// Whether the machine answers reads of `kind`.
+    pub fn reads(&self, kind: ReadKind) -> bool {
+        todo!()
+    }
+
+    /// Whether it takes nothing at all, as a machine that turned its hub's
+    /// commands off.
+    pub fn is_empty(&self) -> bool {
+        todo!()
     }
 
     /// The commands it takes, in a fixed order.
     pub fn kinds(&self) -> impl Iterator<Item = CommandKind> + '_ {
-        self.0.iter().copied()
+        self.commands.iter().copied()
     }
 
-    /// The commands `names` stand for: a name this build doesn't know, as
-    /// one a newer machine takes, is passed over, and more than
+    /// Its names in a `Hello`'s `accepts`: the commands, then the reads,
+    /// each in a fixed order.
+    pub fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.kinds().map(CommandKind::wire_name)
+    }
+
+    /// The commands and reads `names` stand for: a name this build doesn't
+    /// know, as one a newer machine takes, is passed over, and more than
     /// [`MAX_ACCEPTS`] names are refused.
     pub fn from_names<'a>(
         names: impl IntoIterator<Item = &'a str>,
     ) -> Result<Self, TooManyAccepted> {
-        let mut kinds = BTreeSet::new();
+        let mut accepts = Self::none();
         for (count, name) in names.into_iter().enumerate() {
             if count >= MAX_ACCEPTS {
                 return Err(TooManyAccepted);
             }
-            kinds.extend(CommandKind::from_wire_name(name));
+            accepts.commands.extend(CommandKind::from_wire_name(name));
+            accepts.reads.extend(ReadKind::from_accepts_name(name));
         }
-        Ok(Self(kinds))
+        Ok(accepts)
     }
 }
 

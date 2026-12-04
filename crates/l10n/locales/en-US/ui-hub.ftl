@@ -82,6 +82,15 @@ ui-dashboard-ended = Ended
 ui-dashboard-outcome = Result
 ui-dashboard-details = Details
 
+# The button on a failed or warned run of a machine's page on the hub that shows the run's log, and the panel's name.
+ui-machine-run-log = Log
+
+# What the panel of a run's log on the hub says above the lines.
+ui-machine-run-log-body = The lines this run wrote to the { -machine }'s log, newest first, read from the { -machine } while it's connected, with any secret masked. The { -hub } keeps none of them.
+
+# The button under a run's log on the hub that reads it again, after the machine didn't answer in time or was busy.
+ui-machine-run-log-again = Try again
+
 # How many warnings of one kind an operation of a paired machine had, as the hub shows them on the machine's page (decision 187): one message for each warning code, which takes only the count.
 # $count (number): how many warnings of that kind.
 ui-machine-warnings-source-unreadable = { $count ->

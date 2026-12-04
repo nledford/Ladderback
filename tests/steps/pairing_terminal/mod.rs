@@ -28,6 +28,7 @@ mod hub;
 mod hub_commands;
 mod hub_mode;
 mod hub_page;
+mod hub_reads;
 mod hub_recover;
 mod hub_terminal;
 mod leaving;

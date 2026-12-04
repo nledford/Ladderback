@@ -697,6 +697,9 @@ pub struct BackupSetup {
     pub plan_host: Option<domain::planning::Hostname>,
     /// The agent's hostname, written to the daemon's configuration.
     pub agent_hostname: Option<domain::planning::Hostname>,
+    /// Whether the agent takes its hub's commands, written to the daemon's
+    /// configuration.
+    pub hub_commands: domain::planning::HubCommands,
     /// The plan's source filter, written to the daemon's configuration.
     pub filter: domain::planning::SourceFilter,
     /// The plan's own hooks, written to the daemon's configuration.

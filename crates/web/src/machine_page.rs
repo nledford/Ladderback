@@ -30,11 +30,16 @@ use crate::dashboard_page::{
     pause_control, say_own_unread, shared_fleet, shown_instant, tell_news,
 };
 use crate::operations::details::{Failure, OperationDetails, details};
+use crate::operations::hub_log::has_log;
 use crate::operations_page::badge_of;
 use crate::routes::{NotFound, PAGE_HEADING_ID, PageHeading, machine_title, text_with, time_view};
 use crate::settings::agents::hub_known;
 use crate::text;
 use crate::variants::Rem;
+
+mod run_log;
+
+use run_log::HubRunLog;
 
 /// The route `/machines/:id`: on a daemon serving as a hub, the page of the
 /// machine the address names; on one that isn't, what any path nothing
@@ -196,6 +201,7 @@ fn machine_section(
     hostname: String,
     viewer: Option<IanaZone>,
 ) -> impl IntoView + use<> {
+    let log_machine = agent_id.clone();
     let machine = Signal::derive(move || {
         shown.with(|machines| {
             machines
@@ -256,7 +262,7 @@ fn machine_section(
                 .unwrap_or_default()
         })
     });
-    let (row_header, columns) = operation_columns(localizer, viewer.clone(), zone);
+    let (row_header, columns) = operation_columns(localizer, viewer.clone(), zone, log_machine);
     let t = |id| text(localizer, id);
     let sentences = Sentences {
         loading: t(msg::UI_DASHBOARD_LOADING),
@@ -389,11 +395,14 @@ fn plans_view(
 }
 
 /// The columns of a machine's operations: when each started, its row's
-/// header, when it ended, how it came out and the error code it failed with.
+/// header, when it ended, how it came out and the error code it failed
+/// with, and a Log disclosure on a run that failed or warned, read from
+/// the machine `machine`.
 fn operation_columns(
     localizer: &Arc<Localizer>,
     viewer: Option<IanaZone>,
     zone: Signal<Option<String>>,
+    machine: String,
 ) -> (
     Column<MachineOperationDto>,
     Vec<Column<MachineOperationDto>>,
@@ -450,8 +459,21 @@ fn operation_columns(
             text(&localizer, msg::UI_DASHBOARD_DETAILS),
             Rem::tenths(320),
             move |row: Signal<MachineOperationDto>| {
+                // Built again only when the run comes to have a log or to
+                // have none, so an open disclosure stays open as the row is
+                // read again.
+                let logged = Memo::new(move |_| row.with(has_log));
+                let log = {
+                    let (localizer, machine) = (Arc::clone(&localizer), machine.clone());
+                    move || {
+                        logged.get().then(|| {
+                            let operation = row.with_untracked(|row| row.operation.clone());
+                            view! { <HubRunLog localizer=Arc::clone(&localizer) machine=machine.clone() operation=operation /> }
+                        })
+                    }
+                };
                 let localizer = Arc::clone(&localizer);
-                (move || {
+                let shown = move || {
                     let OperationDetails { failure, warnings } =
                         row.with(|row| details(&localizer, row));
                     let failure = failure.map(|failure| match failure {
@@ -462,7 +484,8 @@ fn operation_columns(
                             <p>
                                 <bdi>{code}</bdi>
                             </p>
-                        }.into_any(),
+                        }
+                        .into_any(),
                     });
                     let warnings = (!warnings.is_empty()).then(|| {
                         view! { <ul>{warnings.into_iter().map(|warning| view! { <li>{warning}</li> }).collect_view()}</ul> }
@@ -471,7 +494,11 @@ fn operation_columns(
                         {failure}
                         {warnings}
                     }
-                })
+                };
+                view! {
+                    {shown}
+                    {log}
+                }
                 .into_any()
             },
         )

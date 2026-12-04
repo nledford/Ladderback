@@ -1029,10 +1029,11 @@ async fn a_command_the_hub_sends_doesnt_keep_a_silent_connection() {
             })
             .await
     });
-    tokio::time::timeout(PATIENCE, channel.listen_command())
+    let heard = tokio::time::timeout(PATIENCE, channel.listen())
         .await
         .unwrap()
         .unwrap();
+    assert!(matches!(heard, app::hub_commands::Heard::Command(_)));
     // 80 seconds after the heartbeat, 20 after the command, then 90: the
     // margin before 90 leaves room for the real time the steps above take.
     tokio::time::pause();

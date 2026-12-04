@@ -1104,8 +1104,8 @@ async fn get_operation(
 
 /// Query of an operation's log: the page below the line numbered `before`.
 #[derive(Debug, serde::Deserialize)]
-struct RunLogQuery {
-    before: Option<u64>,
+pub(crate) struct RunLogQuery {
+    pub(crate) before: Option<u64>,
 }
 
 /// One page of an operation's own log (§16, decision 204): the newest lines

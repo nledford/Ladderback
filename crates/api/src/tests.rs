@@ -1071,6 +1071,10 @@ fn a_machines_runs_and_cancels_have_their_paths() {
         machine_cancel_path(id, "0194f3a2-0000-7000-8000-000000000001"),
         "/api/v1/hub/machines/0194f3a2-6b1c-7d2e-8f30-415263748596/operations/0194f3a2-0000-7000-8000-000000000001/cancel"
     );
+    assert_eq!(
+        machine_operation_log_path(id, "0194f3a2-0000-7000-8000-000000000001"),
+        "/api/v1/hub/machines/0194f3a2-6b1c-7d2e-8f30-415263748596/operations/0194f3a2-0000-7000-8000-000000000001/log"
+    );
 }
 
 /// The hub's page reads and changes its machines under `machines`, and its

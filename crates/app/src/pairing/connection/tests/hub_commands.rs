@@ -100,6 +100,168 @@ async fn the_hub_hears_the_backup_a_live_machine_started_for_it() {
     );
 }
 
+/// The hub's read of a live machine goes out on its connection, and the
+/// machine's answer comes back on it to the person who asked (decision
+/// 204, points 4 and 7): here, a refusal of an operation it never ran.
+#[tokio::test]
+async fn the_hub_hears_the_machines_answer_to_its_read() {
+    use crate::pairing::{ReadAsk, ReadAskRefused};
+    use domain::fleet::{Accepts, HubRead};
+
+    let hub = keeping_reports(1);
+    let identity = approved(&hub).await;
+    let connecting = connecting(
+        identity,
+        Arc::new(LoopbackHubConnector::to(hub.pairing.clone())),
+    );
+    let (_, mut channel) = connecting
+        .connect_accepting(agent_id(1), hostname(1), None, None, Some(Accepts::all()))
+        .await
+        .unwrap();
+    // The hub holds the connection live once it takes a signed message.
+    channel.send_heartbeat(None).await.unwrap();
+    channel.receive_heartbeat_ack().await.unwrap();
+    assert!(hub.pairing.is_online(agent_id(1)));
+    let run_log = Arc::new(crate::fakes::InMemoryRunLog::default());
+    let answers = crate::hub_commands::AnswerHubCommands::new(
+        Arc::new(crate::fakes::InMemoryConfigStore::new()),
+        Arc::new(crate::fakes::InMemoryCommandLedger::default()),
+        Arc::new(StartsOne),
+        Arc::new(FakeClock::new(hub.clock.now())),
+    )
+    .with_reads(crate::hub_commands::HubReads {
+        operations: run_log.operations(),
+        run_logs: run_log,
+    });
+    let ask = ReadAsk {
+        agent: agent_id(1),
+        read: HubRead::OpLog {
+            op: domain::OperationId::from_uuid(Uuid::from_u128(0x0f)),
+            before: None,
+        },
+        beyond_loopback: false,
+    };
+    // The hub's clock stands still: an answer that never comes fails here
+    // rather than leave the asker waiting forever.
+    let (told, answered) = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        futures::future::join(
+            hub.pairing.read_asked(ask),
+            answers.answer_next(&mut channel),
+        ),
+    )
+    .await
+    .expect("the hub heard the machine's answer to its read within 5 seconds");
+    answered.unwrap();
+    assert_eq!(
+        told,
+        Err(ReadAskRefused::Refused(api::ErrorCode::OperationUnknown))
+    );
+}
+
+/// A live machine's connection to `hub`, taking every command and read,
+/// that the hub holds live.
+async fn live_reader(hub: &Hub) -> crate::pairing::AgentChannel {
+    use domain::fleet::Accepts;
+
+    let identity = approved(hub).await;
+    let (_, mut channel) = connecting(
+        identity,
+        Arc::new(LoopbackHubConnector::to(hub.pairing.clone())),
+    )
+    .connect_accepting(agent_id(1), hostname(1), None, None, Some(Accepts::all()))
+    .await
+    .unwrap();
+    channel.send_heartbeat(None).await.unwrap();
+    channel.receive_heartbeat_ack().await.unwrap();
+    assert!(hub.pairing.is_online(agent_id(1)));
+    channel
+}
+
+/// The hub's read of the newest page of the run `0x0f` on the machine.
+fn read_of_0f() -> crate::pairing::ReadAsk {
+    crate::pairing::ReadAsk {
+        agent: agent_id(1),
+        read: domain::fleet::HubRead::OpLog {
+            op: domain::OperationId::from_uuid(Uuid::from_u128(0x0f)),
+            before: None,
+        },
+        beyond_loopback: false,
+    }
+}
+
+/// A machine that has no answer to the hub's read, as when its operation
+/// log can't be read, sends none and keeps its connection: the asker
+/// waits on (decision 204, point 5).
+#[tokio::test]
+async fn a_machine_with_no_answer_to_a_read_sends_none_and_keeps_its_connection() {
+    let hub = keeping_reports(1);
+    let mut channel = live_reader(&hub).await;
+    let run_log = Arc::new(crate::fakes::InMemoryRunLog::default());
+    run_log.operations().fails_to_get();
+    let answers = crate::hub_commands::AnswerHubCommands::new(
+        Arc::new(crate::fakes::InMemoryConfigStore::new()),
+        Arc::new(crate::fakes::InMemoryCommandLedger::default()),
+        Arc::new(StartsOne),
+        Arc::new(FakeClock::new(hub.clock.now())),
+    )
+    .with_reads(crate::hub_commands::HubReads {
+        operations: run_log.operations(),
+        run_logs: run_log,
+    });
+    let mut asked = std::pin::pin!(hub.pairing.read_asked(read_of_0f()));
+    assert!(futures::poll!(asked.as_mut()).is_pending());
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        answers.answer_next(&mut channel),
+    )
+    .await
+    .expect("the machine heard the read within 5 seconds")
+    .unwrap();
+    assert!(
+        futures::poll!(asked.as_mut()).is_pending(),
+        "the machine sent an answer it didn't have"
+    );
+    channel.send_report(&one_report()).await.unwrap();
+    channel.receive_ack().await.unwrap();
+}
+
+/// An answer the hub can't make out, here one with neither lines nor a
+/// code, is heard as no answer by the person who asked, and the
+/// connection still carries the machine's reports after it (decision
+/// 204, point 5).
+#[tokio::test]
+async fn an_answer_the_hub_cant_make_out_leaves_the_connection_open() {
+    use crate::hub_commands::Heard;
+    use crate::pairing::ReadAskRefused;
+
+    let hub = keeping_reports(1);
+    let mut channel = live_reader(&hub).await;
+    let mut asked = std::pin::pin!(hub.pairing.read_asked(read_of_0f()));
+    assert!(futures::poll!(asked.as_mut()).is_pending());
+    let heard = tokio::time::timeout(std::time::Duration::from_secs(5), channel.listen())
+        .await
+        .expect("the machine heard the read within 5 seconds")
+        .unwrap();
+    let Heard::Read(read) = heard else {
+        panic!("the machine heard {heard:?}, not the read");
+    };
+    let read_id = read.id.as_uuid().hyphenated().to_string();
+    channel
+        .send_as_is(
+            domain::fleet::read_result_kind(),
+            format!(r#"{{"read_id":"{read_id}"}}"#).into_bytes(),
+        )
+        .await
+        .unwrap();
+    let told = tokio::time::timeout(std::time::Duration::from_secs(5), asked)
+        .await
+        .expect("the asker heard within 5 seconds");
+    assert_eq!(told, Err(ReadAskRefused::NoAnswer));
+    channel.send_report(&one_report()).await.unwrap();
+    channel.receive_ack().await.unwrap();
+}
+
 /// A command no live machine takes is refused at once, and nothing is kept
 /// to send later (decision 176).
 #[tokio::test]

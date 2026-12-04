@@ -10,6 +10,11 @@
 //! [`HUB_RUNS_PER_HOUR`](domain::fleet::HUB_RUNS_PER_HOUR) in an hour. Each
 //! command is answered with what the
 //! machine did, or the code of why it did nothing.
+//!
+//! The hub's reads (§16, decision 204, points 4 to 6) are answered here
+//! too, under the same switch: a page of a run's log from the
+//! [`RunLogStore`], which changes nothing on the machine (I9). A read is
+//! neither remembered nor counted, since it acts on nothing.
 
 use std::sync::Arc;
 
@@ -17,14 +22,15 @@ use api::ErrorCode;
 use async_trait::async_trait;
 use domain::access::SessionTag;
 use domain::fleet::{
-    Accepts, COMMANDS_REMEMBERED_FOR, CommandRequest, EpochSeconds, HubCommand, HubRun,
-    command_fresh, hub_run_admitted,
+    Accepts, COMMANDS_REMEMBERED_FOR, CommandRequest, EpochSeconds, HubCommand, HubRead, HubRun,
+    ReadRequest, command_fresh, hub_run_admitted,
 };
 use domain::planning::HubCommands;
+use domain::run_log::RunLogPage;
 use domain::{OperationId, PlanId, SignedDuration, Timestamp};
 
 use crate::pairing::{AgentChannel, ChannelError};
-use crate::ports::{Clock, CommandLedger, ConfigStore, Remembered};
+use crate::ports::{Clock, CommandLedger, ConfigStore, OperationStore, Remembered, RunLogStore};
 
 /// What starts and cancels the backups the hub asks for: the composition
 /// root's plan runner, the same use case as Back up now. Not a port: it is
@@ -104,12 +110,37 @@ pub enum CommandAnswer {
     },
 }
 
+/// What the machine heard from its hub that it answers: a command, or a
+/// read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Heard {
+    Command(ReceivedCommand),
+    Read(ReadRequest),
+}
+
+/// The machine's answer to a read: the page it read, or the code of why
+/// it read nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReadAnswer {
+    Page(RunLogPage),
+    Refused(ErrorCode),
+}
+
+/// Where the machine reads what its hub asks to read: its operation log,
+/// which says whether an operation is one it ran, and each run's log.
+pub struct HubReads {
+    pub operations: Arc<dyn OperationStore>,
+    pub run_logs: Arc<dyn RunLogStore>,
+}
+
 /// The machine's side of its hub's commands.
 pub struct AnswerHubCommands {
     config: Arc<dyn ConfigStore>,
     ledger: Arc<dyn CommandLedger>,
     runs: Arc<dyn HubRuns>,
     clock: Arc<dyn Clock>,
+    /// Where reads are answered from; none on a machine that answers none.
+    reads: Option<HubReads>,
 }
 
 impl AnswerHubCommands {
@@ -124,17 +155,39 @@ impl AnswerHubCommands {
             ledger,
             runs,
             clock,
+            reads: None,
         }
     }
 
-    /// The commands the machine's `Hello` says it takes: every one, unless
-    /// its configuration turns its hub's commands off or can't be read.
+    /// Answers the hub's reads from `reads` too, and names them in its
+    /// `Hello`.
+    #[must_use]
+    pub fn with_reads(mut self, reads: HubReads) -> Self {
+        self.reads = Some(reads);
+        self
+    }
+
+    /// What the machine's `Hello` says it takes: every command and every
+    /// read it answers, unless its configuration turns its hub's commands
+    /// off or can't be read, which leaves every read out too (decision 204,
+    /// point 6).
     pub async fn accepts(&self) -> Accepts {
-        if self.allowed().await {
+        if !self.allowed().await {
+            Accepts::none()
+        } else if self.reads.is_some() {
             Accepts::all()
         } else {
-            Accepts::none()
+            Accepts::commands_only()
         }
+    }
+
+    /// The answer to the hub's `read`, which changes nothing on the
+    /// machine (I9); none when its store can't be read: the hub then says
+    /// it had no answer. Refused when the machine turned its hub's commands
+    /// off, for a kind it didn't name in `accepts`, and for an operation
+    /// it never ran.
+    pub async fn answer_read(&self, read: &ReadRequest) -> Option<ReadAnswer> {
+        todo!()
     }
 
     /// The answer to `command`; none when the machine can't tell whether it
@@ -180,22 +233,51 @@ impl AnswerHubCommands {
         }
     }
 
-    /// Answers each command `channel` holds, then waits for the hub's next
-    /// and answers it.
+    /// Answers each command and read `channel` holds, then waits for the
+    /// hub's next and answers it.
     pub async fn answer_next(&self, channel: &mut AgentChannel) -> Result<(), ChannelError> {
         self.answer_held(channel).await?;
-        let command = channel.listen_command().await?;
-        self.reply(channel, &command).await
+        let heard = channel.listen().await?;
+        self.answer_heard(channel, &heard).await
     }
 
     /// Answers each command `channel` took while the agent waited for
-    /// another message, and each it dropped to make room.
+    /// another message, and each it dropped to make room; then each read
+    /// it took.
     pub async fn answer_held(&self, channel: &mut AgentChannel) -> Result<(), ChannelError> {
         channel.answer_dropped().await?;
         while let Some(command) = channel.buffered_command() {
             self.reply(channel, &command).await?;
         }
+        while let Some(read) = channel.buffered_read() {
+            self.reply_read(channel, &read).await?;
+        }
         Ok(())
+    }
+
+    /// Answers `heard`, a command or a read, on `channel`.
+    pub async fn answer_heard(
+        &self,
+        channel: &mut AgentChannel,
+        heard: &Heard,
+    ) -> Result<(), ChannelError> {
+        match heard {
+            Heard::Command(command) => self.reply(channel, command).await,
+            Heard::Read(read) => self.reply_read(channel, read).await,
+        }
+    }
+
+    /// Answers the hub's `read` on `channel`, when the machine has an
+    /// answer.
+    async fn reply_read(
+        &self,
+        channel: &mut AgentChannel,
+        read: &ReadRequest,
+    ) -> Result<(), ChannelError> {
+        match self.answer_read(read).await {
+            Some(answer) => channel.send_read_result(read.id, &answer).await,
+            None => Ok(()),
+        }
     }
 
     /// Answers `command` on `channel`, when the machine has an answer,

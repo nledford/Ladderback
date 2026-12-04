@@ -819,6 +819,27 @@ pub enum ErrorCode {
     /// The machine couldn't cancel the backup `operation` for its hub, or
     /// answered the cancel with something no cancel is answered with.
     MachineCancelRefused,
+    /// The machine isn't connected to the hub, so the hub can't read its
+    /// run's log, which the machine keeps (§16, decision 204, point 7).
+    RunLogOnMachine,
+    /// The machine runs a release that doesn't send its runs' logs to the
+    /// hub: its `accepts` doesn't name `read-op-log` (decision 204,
+    /// point 5).
+    RunLogUnsupported,
+    /// The machine turned its hub's commands off (`allow-hub-commands`),
+    /// which keeps the hub from reading its runs' logs too (decision 204,
+    /// point 6).
+    RunLogNotSent,
+    /// The machine didn't answer the hub's read of a run's log within 15
+    /// seconds, or its connection ended first.
+    RunLogNoAnswer,
+    /// The machine was sent a read of a kind it didn't name in its
+    /// `accepts`, and read nothing (decision 204, point 5).
+    ReadKindNotAccepted,
+    /// The machine held as many of its hub's reads unanswered as it takes,
+    /// and refused one more at once rather than drop one unanswered
+    /// (decision 204, "Chosen here").
+    ReadBusy,
     #[serde(other)]
     Unknown,
 }
@@ -1925,6 +1946,12 @@ impl ErrorCode {
                 kind: ArgKind::Text,
                 optional: false,
             }],
+            Self::RunLogOnMachine
+            | Self::RunLogUnsupported
+            | Self::RunLogNotSent
+            | Self::RunLogNoAnswer
+            | Self::ReadKindNotAccepted
+            | Self::ReadBusy => &[],
         }
     }
 }

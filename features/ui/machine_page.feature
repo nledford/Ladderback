@@ -8,7 +8,11 @@ Feature: A machine's page on the hub
   came out, why a failure failed in the machine's own words, as its own
   Operations page says it, and its warnings in the catalog's words with
   their counts, a code the hub doesn't know shown as the code with a note
-  that the machine runs a newer release (decision 187)), with a warning when the hub
+  that the machine runs a newer release (decision 187)), and a Log on a
+  failed or warned run that shows the run's log in a section below the
+  table, one run at a time, so the table never widens with it: read from
+  the machine a page at a time, with what the run's own page says of its
+  lines, or why it can't (decision 204), with a warning when the hub
   let go of its oldest reports. It shows the machine's plans as it last
   reported them (how and when each last ran, and when it runs next), a
   warning when it has more than it reports, and the progress of the
@@ -50,6 +54,155 @@ Feature: A machine's page on the hub
       | Succeeded | 3 items couldn't be read and were left out                                                                                                                                                               |
     And the page says "The hub let go of 3 of this machine's oldest reports to keep within its limit, so older operations may be missing."
     And the page has no accessibility violations
+
+  Scenario: A failed run's Log says its log is on the machine while the machine is offline, and the keyboard opens it and goes back to the run
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And the hub took these reports of "demo-laptop":
+      | operation | happening | minutes ago | code        | arguments                                       | warnings |
+      | 1         | started   | 90          |             |                                                 |          |
+      | 1         | succeeded | 80          |             |                                                 |          |
+      | 2         | started   | 30          |             |                                                 |          |
+      | 2         | failed    | 25          | hook-failed | level=plan, position=2, ended=exit, exit_code=3 |          |
+    When I open the page of the machine "demo-laptop"
+    And I skip to the content
+    And I press Tab until focus is on the button "Log"
+    Then the button "Log" is collapsed
+    When I press Enter
+    Then the button "Log" is expanded
+    And focus is on the heading of the run's log
+    And the page says "This run's log is on the machine, which isn't connected to the hub. Read it here once the machine connects again, or on the machine's own Operations page."
+    And the page has no accessibility violations
+    When I press Tab until focus is on the button "Back to the run"
+    And I press Enter
+    Then focus is on the button "Log"
+    And the button "Log" is collapsed
+    And the page shows no log of a run
+
+  Scenario: A failed run's Log shows its lines, Show older lines keeps focus while older pages remain, and focus goes to the log's heading when the last page takes it away
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And the hub took these reports of "demo-laptop":
+      | operation | happening | minutes ago | code        | arguments                                       | warnings |
+      | 2         | started   | 30          |             |                                                 |          |
+      | 2         | failed    | 25          | hook-failed | level=plan, position=2, ended=exit, exit_code=3 |          |
+    And the machine answers the hub's reads of a run's log 1 lines a page
+    When I open the page of the machine "demo-laptop"
+    And I skip to the content
+    And I press Tab until focus is on the button "Log"
+    And I press Enter
+    Then the log of the run lists, from the top, the messages:
+      | operation demo-home ended: failed |
+    When I press Tab until focus is on the button "Show older lines"
+    And I press Enter
+    Then the log of the run lists, from the top, the messages:
+      | operation demo-home ended: failed |
+      | demo-home: a file changed         |
+    And focus is on the button "Show older lines"
+    When I press Enter
+    Then the log of the run lists, from the top, the messages:
+      | operation demo-home ended: failed |
+      | demo-home: a file changed         |
+      | operation demo-home started       |
+    And focus is on the heading of the run's log
+    And the page offers no button "Show older lines"
+    And the page has no accessibility violations
+
+  Scenario: Try again after the machine didn't answer in time shows the run's lines, and focus goes to the log's heading
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And the hub took these reports of "demo-laptop":
+      | operation | happening | minutes ago | code        | arguments                                       | warnings |
+      | 2         | started   | 30          |             |                                                 |          |
+      | 2         | failed    | 25          | hook-failed | level=plan, position=2, ended=exit, exit_code=3 |          |
+    And the machine gives no answer to the hub's first read of a run's log
+    When I open the page of the machine "demo-laptop"
+    And I skip to the content
+    And I press Tab until focus is on the button "Log"
+    And I press Enter
+    Then the page says "That machine didn't send the log in time. Try again, or read it on the machine's own Operations page."
+    When I press Tab until focus is on the button "Try again"
+    And I press Enter
+    Then the log of the run lists, from the top, the messages:
+      | operation demo-home ended: failed |
+      | demo-home: a file changed         |
+      | operation demo-home started       |
+    And focus is on the heading of the run's log
+    And the page offers no button "Try again"
+    And the page has no accessibility violations
+
+  Scenario: A failed run's Log says so when every line of the run is gone, as the operation's page does
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And the hub took these reports of "demo-laptop":
+      | operation | happening | minutes ago | code        | arguments                                       | warnings |
+      | 2         | started   | 30          |             |                                                 |          |
+      | 2         | failed    | 25          | hook-failed | level=plan, position=2, ended=exit, exit_code=3 |          |
+    And every line of the machine's run is gone
+    When I open the page of the machine "demo-laptop"
+    And I skip to the content
+    And I press Tab until focus is on the button "Log"
+    And I press Enter
+    Then the page says "This run's lines are gone: a run's lines are kept for 30 days after it ends, and the oldest runs' lines go first when the logs of all runs pass 50 MB."
+    And the page has no accessibility violations
+
+  Scenario: Another run's Log shows its log in place of the first, and the Log pressed again closes it
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And the hub took these reports of "demo-laptop":
+      | operation | happening | minutes ago | code        | arguments                                       | warnings |
+      | 1         | started   | 90          |             |                                                 |          |
+      | 1         | failed    | 80          | hook-failed | level=plan, position=1, ended=exit, exit_code=2 |          |
+      | 2         | started   | 30          |             |                                                 |          |
+      | 2         | failed    | 25          | hook-failed | level=plan, position=2, ended=exit, exit_code=3 |          |
+    And the machine answers the hub's reads of a run's log 10 lines a page
+    When I open the page of the machine "demo-laptop"
+    And I skip to the content
+    And I press Tab until focus is on the first button "Log"
+    And I press Enter
+    Then focus is on the heading of the run's log
+    And the log of the run lists, from the top, the messages:
+      | operation demo-home ended: failed |
+      | demo-home: a file changed         |
+      | operation demo-home started       |
+    When I press Shift+Tab until focus is on the second button "Log"
+    And I press Enter
+    Then focus is on the heading of the run's log
+    And the page shows one log of a run
+    And the second button "Log" is expanded
+    And the first button "Log" is collapsed
+    When I press Shift+Tab until focus is on the second button "Log"
+    And I press Enter
+    Then the page shows no log of a run
+    And the second button "Log" is collapsed
+
+  Scenario Outline: At <width> pixels an open Log leaves the operations' table as wide as it was, and its lines' messages in view
+    Given a viewport of <width> by 800 pixels
+    And a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And the hub took these reports of "demo-laptop":
+      | operation | happening | minutes ago | code        | arguments                                       | warnings |
+      | 2         | started   | 30          |             |                                                 |          |
+      | 2         | failed    | 25          | hook-failed | level=plan, position=2, ended=exit, exit_code=3 |          |
+    And the machine answers the hub's reads of a run's log 10 lines a page
+    When I open the page of the machine "demo-laptop"
+    And I note how wide the table "Latest operations of demo-laptop" is
+    And I skip to the content
+    And I press Tab until focus is on the button "Log"
+    And I press Enter
+    Then the log of the run lists, from the top, the messages:
+      | operation demo-home ended: failed |
+      | demo-home: a file changed         |
+      | operation demo-home started       |
+    And the table "Latest operations of demo-laptop" is no wider than it was
+    And the table "Latest operations of demo-laptop" is no wider than the page's content
+    And the column "Message" of the run's log comes into the window without the page scrolling sideways
+    And the page has no accessibility violations
+
+    Examples:
+      | width |
+      | 390   |
+      | 1280  |
 
   Scenario: A machine's failure the hub doesn't know shows as its code, with a note that the machine runs a newer release
     Given a hub with sign-in off
