@@ -1078,20 +1078,23 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           SHARDS: ${{ needs.mutants-shard.result }}
 
-  # Every mutant of the gated crates, nightly, split round-robin over 32
+  # Every mutant of the gated crates, nightly, split round-robin over 48
   # runners. One runner had 8,551 mutants to test and ran out of its
-  # 180 minutes every night. A shard running two at a time tests a mutant in
-  # 14 to 22 seconds (development.md §13.1; 6 to 29 s in pull requests'
-  # shards, by crate), so a 32nd of the 8,910 there were on 2026-11-22, about
-  # 279, takes 65 to 102 minutes, and 135 at the slowest rate seen, after a
-  # baseline of about 4. At most 12 run at once, so the nightly leaves
-  # runners for the pull requests and pushes of the morning it runs into.
+  # 180 minutes every night. Over 32 runners, a 32nd of the 12,062 there
+  # were on 2026-12-04, about 377, took a median of 140 minutes on
+  # 2026-12-03, about 22 seconds a mutant two at a time, and seven shards
+  # outran the step's 165 minutes the next night (run 47266304859). A 48th,
+  # about 251, takes about 95 minutes at that rate. The mutants grow with
+  # the code: when shards near the limit again, add shards rather than
+  # raise it, which would only hide the growth. At most 12 run at once, so
+  # the nightly leaves runners for the pull requests and pushes of the
+  # morning it runs into.
   # The step's own limit is under the job's, so running out of time fails
   # the step rather than canceling the job, which `mutants-nightly-report`
   # would not report. `--caught --unviable` print every outcome as it comes,
   # so a shard that runs out of time shows how far it got.
   mutants-nightly:
-    name: Mutation testing (full, shard ${{ matrix.shard }} of 32)
+    name: Mutation testing (full, shard ${{ matrix.shard }} of 48)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-26.04
     timeout-minutes: 180
@@ -1101,7 +1104,7 @@ jobs:
       fail-fast: false
       max-parallel: 12
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1115,7 +1118,7 @@ jobs:
       - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
         with:
           tool: cargo-mutants@${{ steps.cargo-mutants.outputs.version }}
-      - run: just mutants-all --jobs 2 --shard "$SHARD/32" --sharding round-robin --caught --unviable
+      - run: just mutants-all --jobs 2 --shard "$SHARD/48" --sharding round-robin --caught --unviable
         timeout-minutes: 165
         env:
           SHARD: ${{ matrix.shard }}
@@ -1127,8 +1130,8 @@ jobs:
           retention-days: 14
 
   # A failed nightly mutation shard opens an issue, or comments on the open
-  # one: a scheduled run notifies no one. One job for all 32 shards, so
-  # their failures make one report, not 32 racing to open the issue. A
+  # one: a scheduled run notifies no one. One job for all 48 shards, so
+  # their failures make one report, not 48 racing to open the issue. A
   # cancel isn't reported; a shard that ran out of time failed its step
   # (above). Its name matches no required check.
   mutants-nightly-report:
@@ -1143,7 +1146,7 @@ jobs:
       - uses: $/.github/actions/report-nightly-failure
         with:
           title: Nightly mutation run failed
-          body: "The full mutation run (`just mutants-all`, in 32 shards) failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. Each failed shard's `mutants.out-nightly-shard-N` artifact lists its missed mutants and timeouts; a shard that ran out of time ends with its step's timeout."
+          body: "The full mutation run (`just mutants-all`, in 48 shards) failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. Each failed shard's `mutants.out-nightly-shard-N` artifact lists its missed mutants and timeouts; a shard that ran out of time ends with its step's timeout."
 
   # Deletes the Actions cache entries a push to main superseded, once the jobs
   # that save them are done: mbx saves in its post step, after a job's last
