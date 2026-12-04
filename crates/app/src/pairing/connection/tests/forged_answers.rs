@@ -259,14 +259,38 @@ async fn the_hub_welcomes_only_a_proved_agents_first_hello() {
     .to_bytes();
     let wrong = domain::fleet::Proof {
         counter: 40,
+        agent_key: agent_key(&agent_seed),
         agent_proof: FakeSigning
             .sign(&SigningSeed::from_bytes([5; KEY_BYTES]), &proof_bytes)
             .unwrap(),
     };
     let refused = hub.pairing.prove(&keys, &handshake, &wrong).await.unwrap();
     assert!(matches!(refused, ProofAnswer::Refused(_)), "{refused:?}");
+    // A proof made with another key, naming that key, under the registered
+    // ID: the registered key alone decides (decision 203, item 4).
+    let other_seed = SigningSeed::from_bytes([5; KEY_BYTES]);
+    let other_bytes = SignedMessage::AgentProof {
+        hub_key: *keys.key(),
+        agent_id: agent_id(1),
+        agent_key: agent_key(&other_seed),
+        agent_nonce,
+        hub_nonce: challenge.hub_nonce,
+        binding,
+        counter: 40,
+    }
+    .to_bytes();
+    let other = domain::fleet::Proof {
+        counter: 40,
+        agent_key: agent_key(&other_seed),
+        agent_proof: FakeSigning.sign(&other_seed, &other_bytes).unwrap(),
+    };
+    let refused = hub.pairing.prove(&keys, &handshake, &other).await.unwrap();
+    assert!(matches!(refused, ProofAnswer::Refused(_)), "{refused:?}");
+    // The registered key's proof naming another key is taken: the key it
+    // names is neither checked nor kept.
     let proof = domain::fleet::Proof {
         counter: 40,
+        agent_key: agent_key(&other_seed),
         agent_proof: FakeSigning.sign(&agent_seed, &proof_bytes).unwrap(),
     };
     let ProofAnswer::Proved(agent) = hub.pairing.prove(&keys, &handshake, &proof).await.unwrap()
@@ -274,6 +298,7 @@ async fn the_hub_welcomes_only_a_proved_agents_first_hello() {
         panic!("the proof was refused");
     };
     assert_eq!(agent.counter, 40);
+    assert_eq!(agent.key, agent_key(&agent_seed));
     let hello = |seq: u64, kind: WireName, seed: &SigningSeed| {
         let payload = crate::pairing::wire::hello_payload(&domain::fleet::Hello {
             agent_version: "0.5.0-agent".to_owned(),

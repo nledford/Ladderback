@@ -59,9 +59,16 @@ pub enum AgentFrame {
         pairing_signature: String,
         machine_signature: String,
     },
-    /// A paired agent's proof: its connection counter and `machine-proof`
-    /// signed with its agent key.
-    Proof { counter: u64, machine_proof: String },
+    /// A paired agent's proof: its connection counter, its public key, and
+    /// `machine-proof` signed with that key. `machine_key` is required on
+    /// every `Proof`; a hub that registered the agent checks the proof
+    /// against the key it registered and ignores this one (§16, decision
+    /// 203).
+    Proof {
+        counter: u64,
+        machine_key: String,
+        machine_proof: String,
+    },
     /// A signed message after the proofs (decision 120, "Signed messages
     /// after the handshake"): `payload` is the message's JSON bytes.
     Signed {

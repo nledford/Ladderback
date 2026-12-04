@@ -36,7 +36,12 @@ async fn a_paired_agent_is_welcomed_pending_and_its_counter_kept() {
         .map(
             |text| match agent_message(&AgentFrame::from_text(text).unwrap()) {
                 Ok(AgentMessage::Connect(_)) => "connect",
-                Ok(AgentMessage::Proof(_)) => "proof",
+                Ok(AgentMessage::Proof(proof)) => {
+                    // The machine names its own key, not the hub's
+                    // (decision 203, item 2).
+                    assert_eq!(proof.agent_key, agent_key(&seed));
+                    "proof"
+                }
                 Ok(AgentMessage::Signed(envelope)) if envelope.kind == hello_kind() => "hello",
                 other => panic!("{other:?}"),
             },

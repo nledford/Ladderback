@@ -109,6 +109,7 @@ async fn a_refused_proof_reaches_an_agent_that_sent_its_hello_after_it() {
     };
     let proof = AgentFrame::Proof {
         counter: 1,
+        machine_key: "I".repeat(43),
         machine_proof: "A".repeat(86),
     };
     let hello = AgentFrame::Signed {

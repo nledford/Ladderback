@@ -175,3 +175,17 @@ Feature: Pairing an agent with its hub
     When the person recovers the hub with the recovery seed
     And the agent's sync follows the recovery
     Then the agent's sync took the recovered hub's lease on the repository, below that floor
+
+  # A hub rebuilt from its Recovery Kit on an empty data folder takes its
+  # recovery number from the kit, as the person types it (decision 185). A
+  # number typed above the kit's is still followed: an agent follows a recovery
+  # any number above its own, so long as the recovery key it pins signed the
+  # first one it follows (decisions 120 and 203).
+
+  Scenario: An agent follows a recovery numbered above the next one, signed by the recovery key it pins
+    Given a hub whose recovery seed the person kept from its kit
+    And an agent paired with a hub
+    And the hub was recovered once, and the agent followed it
+    When the hub is recovered from its latest kit with the recovery number typed as 3
+    And the agent connects to its hub
+    Then the agent trusts the hub's new key and recovery key, under recovery 4

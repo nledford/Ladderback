@@ -16,13 +16,16 @@ use app::fakes::{
 use app::ownership::RepositoryOwners;
 use app::pairing::{
     AgentPairing, AgentPairingError, ChallengeRefused, ConnectFailure, ConnectToHub, Connected,
-    HubKeys, HubPairing, PairFailure, PairWithHub, PairedHub,
+    HubKeys, HubPairing, PairFailure, PairWithHub, PairedHub, ProofAnswer,
 };
 use app::ports::{AgentRegistry, Clock, Identity, LinkError, Signing};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use cucumber::{given, then, when};
 use domain::fleet::{
-    AgentStatus, Approval, Fingerprint, Hostname, HubAddress, ListedAgent, MachineIdentifier,
-    MachineZone, PairingToken, RouteRefused, SeedFile, SigningSeed, TokenId, TokenTls,
+    AgentStatus, Approval, Binding, BindingKind, Connect, Fingerprint, Hostname, HubAddress,
+    KEY_BYTES, ListedAgent, MachineIdentifier, MachineZone, Nonce, PairingToken, Proof,
+    RouteRefused, SeedFile, SignedMessage, SigningSeed, TokenId, TokenTls,
 };
 use domain::{AgentId, Offset, SignedDuration, TimeZone, TimeZoneDatabase, Timestamp, Uuid};
 
@@ -396,6 +399,9 @@ pub struct PairingWorld {
     /// The hub's sign-in, when it is on, and the person's sessions
     /// (`fleet/same_sitting_approval.feature`).
     sittings: dialog::Sittings,
+    /// The hub's answer to a proof the agent made with its registered key,
+    /// naming another key (`fleet/connecting.feature`).
+    proved: Option<ProofAnswer>,
 }
 
 impl std::fmt::Debug for PairingWorld {
@@ -1231,6 +1237,92 @@ async fn impostor_connects(agent: &mut Agent) {
     .with_pin_of(&first)
     .await;
     world.connect(&machine, None).await;
+}
+
+#[when("the agent proves itself with its registered key, naming another key")]
+async fn proves_naming_another_key(agent: &mut Agent) {
+    let world = &mut agent.pairing;
+    let answer = {
+        let hub = world.hub();
+        let first = world.first();
+        let seed = first
+            .identity
+            .seed(SeedFile::AgentKey)
+            .await
+            .unwrap()
+            .expect("the agent's key");
+        let agent_nonce = Nonce::from_bytes([3; KEY_BYTES]);
+        let connect = Connect {
+            agent_id: first.agent_id,
+            agent_nonce,
+            binding_kind: BindingKind::TlsExporter,
+        };
+        let (challenge, handshake) = hub
+            .pairing
+            .challenge(&hub.keys, &connect, Some(EXPORTER))
+            .expect("the hub's challenge");
+        let signed = SignedMessage::AgentProof {
+            hub_key: *hub.keys.key(),
+            agent_id: first.agent_id,
+            agent_key: FakeSigning.public_key(&seed).unwrap(),
+            agent_nonce,
+            hub_nonce: challenge.hub_nonce,
+            binding: Binding::TlsExporter(EXPORTER),
+            counter: 1 << 40,
+        };
+        let other = SigningSeed::from_bytes([5; KEY_BYTES]);
+        let proof = Proof {
+            counter: 1 << 40,
+            agent_key: FakeSigning.public_key(&other).unwrap(),
+            agent_proof: FakeSigning.sign(&seed, &signed.to_bytes()).unwrap(),
+        };
+        hub.pairing
+            .prove(&hub.keys, &handshake, &proof)
+            .await
+            .expect("the hub's answer")
+    };
+    world.proved = Some(answer);
+}
+
+#[then("the hub takes the proof under the agent's registered key")]
+async fn proof_taken_under_registered_key(agent: &mut Agent) {
+    let world = &agent.pairing;
+    let seed = world
+        .first()
+        .identity
+        .seed(SeedFile::AgentKey)
+        .await
+        .unwrap()
+        .expect("the agent's key");
+    let Some(ProofAnswer::Proved(record)) = world.proved.as_ref() else {
+        panic!("the proof wasn't taken: {:?}", world.proved);
+    };
+    assert_eq!(record.key, FakeSigning.public_key(&seed).unwrap());
+    assert_eq!(record.counter, 1 << 40);
+}
+
+#[then("the agent's proof named its registered key")]
+async fn proof_named_registered_key(agent: &mut Agent) {
+    let world = &agent.pairing;
+    world.connected();
+    let seed = world
+        .first()
+        .identity
+        .seed(SeedFile::AgentKey)
+        .await
+        .unwrap()
+        .expect("the agent's key");
+    let registered = URL_SAFE_NO_PAD.encode(FakeSigning.public_key(&seed).unwrap().as_bytes());
+    let connector = world.connector.as_ref().expect("a connector");
+    let named: Vec<_> = connector
+        .sent()
+        .iter()
+        .filter_map(|text| match AgentFrame::from_text(text) {
+            Ok(AgentFrame::Proof { machine_key, .. }) => Some(machine_key),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(named, [registered]);
 }
 
 #[then("the hub accepts the agent's proof")]

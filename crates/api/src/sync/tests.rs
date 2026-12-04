@@ -22,7 +22,7 @@ fn the_handshake_names_the_machine_on_the_wire() {
     for text in [
         r#"{"type":"connect","machine_id":"x","machine_nonce":"y","binding_kind":0}"#,
         r#"{"type":"pair","pairing_key":"pk","machine_key":"mk","counter":1,"hostname":"nas","pairing_signature":"ps","machine_signature":"ms"}"#,
-        r#"{"type":"proof","counter":1,"machine_proof":"p"}"#,
+        r#"{"type":"proof","counter":1,"machine_key":"mk","machine_proof":"p"}"#,
     ] {
         let frame = AgentFrame::from_text(text).unwrap();
         assert_eq!(frame.to_text(), text);
@@ -35,7 +35,10 @@ fn the_handshake_names_the_machine_on_the_wire() {
     assert_eq!(read.to_bytes(), welcome.to_vec());
     for text in [
         r#"{"type":"connect","agent_id":"x","agent_nonce":"y","binding_kind":0}"#,
-        r#"{"type":"proof","counter":1,"agent_proof":"p"}"#,
+        r#"{"type":"proof","counter":1,"machine_key":"mk","agent_proof":"p"}"#,
+        // `machine_key` is required on every `Proof` (decision 203).
+        r#"{"type":"proof","counter":1,"machine_proof":"p"}"#,
+        r#"{"type":"proof","counter":1,"machine_key":null,"machine_proof":"p"}"#,
     ] {
         assert_eq!(AgentFrame::from_text(text), Err(UnreadableFrame), "{text}");
     }
@@ -60,15 +63,22 @@ fn the_refusals_name_the_machine_on_the_wire() {
 
 #[test]
 fn every_frame_reads_back_as_written() {
-    let agent = [AgentFrame::Pair {
-        pairing_key: "pk".into(),
-        machine_key: "ak".into(),
-        counter: u64::MAX,
-        hostname: "Nick's NAS \u{e9}".into(),
-        zone: Some("America/Chicago".into()),
-        pairing_signature: "ps".into(),
-        machine_signature: "as".into(),
-    }];
+    let agent = [
+        AgentFrame::Pair {
+            pairing_key: "pk".into(),
+            machine_key: "ak".into(),
+            counter: u64::MAX,
+            hostname: "Nick's NAS \u{e9}".into(),
+            zone: Some("America/Chicago".into()),
+            pairing_signature: "ps".into(),
+            machine_signature: "as".into(),
+        },
+        AgentFrame::Proof {
+            counter: u64::MAX,
+            machine_key: "mk".into(),
+            machine_proof: "p".into(),
+        },
+    ];
     for frame in agent {
         assert_eq!(AgentFrame::from_text(&frame.to_text()), Ok(frame));
     }

@@ -65,6 +65,25 @@ fn chain(numbers: std::ops::RangeInclusive<u32>) -> Vec<Recovery> {
     numbers.map(recovery).collect()
 }
 
+/// The recovery numbered `number`, from the recovery key `old` to its own,
+/// both statements signed by `signer`: as a hub rebuilt from a Recovery Kit
+/// on an empty data folder signs it, under the number typed from the kit
+/// plus one (decision 185).
+fn recovery_signed(number: u32, old: PublicKey, signer: PublicKey) -> Recovery {
+    let mut recovery = Recovery {
+        old_recovery_key: old,
+        ..recovery(number)
+    };
+    recovery.handover_signature = sign(&signer, &recovery.handover().to_bytes());
+    recovery.rotation_signature = sign(&signer, &recovery.rotation().to_bytes());
+    recovery
+}
+
+/// The recovery numbered `number`, signed by the recovery key `old`.
+fn recovery_from(number: u32, old: PublicKey) -> Recovery {
+    recovery_signed(number, old, old)
+}
+
 fn followed(number: u32) -> Option<Followed> {
     Some(Followed {
         number,
@@ -129,9 +148,38 @@ fn a_machine_paired_after_recoveries_the_hub_no_longer_keeps_follows_from_its_ke
 }
 
 #[test]
-fn a_number_missing_after_the_machines_is_a_gap() {
-    assert_eq!(follow(1, &chain(3..=3)), Err(ChainRefused::Gap));
-    assert_eq!(follow(2, &chain(4..=6)), Err(ChainRefused::Gap));
+fn a_machine_follows_a_recovery_numbered_above_the_next_from_the_key_it_pins() {
+    // A kit's number typed too high: recovery 5 signed by recovery 2's key
+    // costs a machine at 2 nothing (decisions 120 and 185).
+    assert_eq!(
+        follow(2, &[recovery_from(5, recovery_key(2))]),
+        Ok(followed(5))
+    );
+    // The chain on from it is followed as any other.
+    let recoveries = [recovery_from(5, recovery_key(2)), recovery(6), recovery(7)];
+    assert_eq!(follow(2, &recoveries), Ok(followed(7)));
+    // A number missing inside the list is still a gap.
+    let recoveries = [recovery_from(5, recovery_key(2)), recovery(7)];
+    assert_eq!(follow(2, &recoveries), Err(ChainRefused::Gap));
+}
+
+#[test]
+fn a_first_recovery_above_the_next_that_the_pinned_key_didnt_sign_is_refused() {
+    // Signed by the key of the recovery the machine hasn't seen: the
+    // number alone proves nothing (I1).
+    assert_eq!(follow(1, &chain(3..=3)), Err(ChainRefused::Signature));
+    assert_eq!(follow(2, &chain(4..=6)), Err(ChainRefused::Signature));
+    // Naming the pinned key as the one before, but signed by another.
+    assert_eq!(
+        follow(2, &[recovery_signed(5, recovery_key(2), key(99))]),
+        Err(ChainRefused::Signature)
+    );
+    // Signed by a key the machine followed from before its pin: the old
+    // kit's seed, used again after the machine followed a recovery.
+    assert_eq!(
+        follow(2, &[recovery_from(5, recovery_key(1))]),
+        Err(ChainRefused::Signature)
+    );
 }
 
 #[test]
@@ -270,6 +318,31 @@ proptest! {
             follow_recoveries(recovery_key(number), pinned_number, &recoveries, verifies),
             Ok(expected)
         );
+    }
+
+    /// A machine follows a first recovery any distance above its number,
+    /// signed by the recovery key it pins, and the chain on from it; the
+    /// same list signed from any other key follows nothing.
+    #[test]
+    fn a_machine_follows_a_chain_that_starts_any_distance_above_its_number(
+        number in 0_u32..50,
+        above in 1_u32..40,
+        length in 1_u32..=8,
+        by_pinned in any::<bool>(),
+    ) {
+        let first = number + above;
+        let last = first + length - 1;
+        let signer = if by_pinned { recovery_key(number) } else { key(99) };
+        let recoveries: Vec<Recovery> =
+            std::iter::once(recovery_signed(first, recovery_key(number), signer))
+                .chain((first + 1..=last).map(recovery))
+                .collect();
+        let expected = if by_pinned {
+            Ok(followed(last))
+        } else {
+            Err(ChainRefused::Signature)
+        };
+        prop_assert_eq!(follow(number, &recoveries), expected);
     }
 
     /// Any signature the machine checks, made by another key, refuses the

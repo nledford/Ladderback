@@ -40,3 +40,11 @@ Feature: A paired agent connecting to its hub
     When a machine with another key connects under the agent's ID
     Then the hub refuses the machine's proof
     And the hub still holds the agent's key
+
+  Scenario: A registered machine's proof that names another key is judged by its registered key alone
+    Given an agent paired with a hub
+    When the agent connects to its hub
+    Then the agent's proof named its registered key
+    When the agent proves itself with its registered key, naming another key
+    Then the hub takes the proof under the agent's registered key
+    And the hub still holds the agent's key

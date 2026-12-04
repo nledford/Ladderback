@@ -12,8 +12,8 @@ use app::pairing::{
 use app::ports::{Clock as _, Identity, IdentityError, KitViews as _, Signing as _};
 use cucumber::{given, then, when};
 use domain::fleet::{
-    Fingerprint, HubRecoveries, KeyFile, KitAct, KitViewer, KitWay, OsUserName, PublicKey,
-    Recovery, SeedFile, SeedText, SigningSeed, TypedGroup,
+    EpochSeconds, Fingerprint, HubRecoveries, KeyFile, KitAct, KitViewer, KitWay, OsUserName,
+    PublicKey, Recovery, SeedFile, SeedText, SignedMessage, SigningSeed, TypedGroup,
 };
 
 use super::{Agent, PairingWorld};
@@ -140,6 +140,80 @@ async fn kept_from_kit(agent: &mut Agent) {
     let world = &mut agent.pairing;
     world.ensure_hub().await;
     world.keep_seed_from_kit().await;
+}
+
+#[given("the hub was recovered once, and the agent followed it")]
+async fn recovered_once_and_followed(agent: &mut Agent) {
+    let world = &mut agent.pairing;
+    let text = world.held_text();
+    world.recover_with(&text).await;
+    world.recovered_kit();
+    world.keep_seed_from_kit().await;
+    let machine = world.first().clone();
+    world.connect(&machine, None).await;
+    world.connected();
+    let pin = machine.identity.pin().await.unwrap().expect("a pin");
+    assert_eq!(pin.recovery_number, 1);
+}
+
+/// The hub recovered with the seed of its latest kit under the number the
+/// person typed plus one, as `hub-recover` signs a recovery on an empty
+/// data folder from the number on the kit (decision 185): its earlier
+/// recoveries aren't kept, and the new one is the first. Its registry is
+/// kept, so the machine is still known to it.
+#[when(expr = "the hub is recovered from its latest kit with the recovery number typed as {int}")]
+async fn recovered_with_typed_number(agent: &mut Agent, typed: u32) {
+    let world = &mut agent.pairing;
+    let held = world
+        .recovery
+        .seed
+        .as_ref()
+        .expect("a seed kept from a kit");
+    let seed = SigningSeed::from_bytes(*held.expose());
+    let hub_seed = SigningSeed::from_bytes([0x41; 32]);
+    let recovery_seed = SigningSeed::from_bytes([0x42; 32]);
+    let old_recovery_key = FakeSigning.public_key(&seed).unwrap();
+    let new_hub_key = FakeSigning.public_key(&hub_seed).unwrap();
+    let new_recovery_key = FakeSigning.public_key(&recovery_seed).unwrap();
+    let number = typed + 1;
+    let hub = world.hub();
+    let made_at = EpochSeconds::from_timestamp(hub.clock.now()).expect("a time after 1970");
+    let handover = SignedMessage::RecoveryHandover {
+        recovery_key: old_recovery_key,
+        new_hub_key,
+        recovery_number: number,
+        made_at,
+    };
+    let rotation = SignedMessage::RecoveryRotation {
+        old_recovery_key,
+        new_recovery_key,
+        recovery_number: number,
+        made_at,
+    };
+    let recovery = Recovery {
+        number,
+        made_at,
+        old_recovery_key,
+        new_recovery_key,
+        new_hub_key,
+        handover_signature: FakeSigning.sign(&seed, &handover.to_bytes()).unwrap(),
+        rotation_signature: FakeSigning.sign(&seed, &rotation.to_bytes()).unwrap(),
+    };
+    let identity = &hub.identity;
+    identity
+        .stage_seed(SeedFile::HubKey, &hub_seed)
+        .await
+        .unwrap();
+    identity
+        .stage_seed(SeedFile::RecoverySeed, &recovery_seed)
+        .await
+        .unwrap();
+    let kept = HubRecoveries::default()
+        .with(recovery, None)
+        .expect("a first recovery may take any number");
+    identity.write_recoveries(&kept).await.unwrap();
+    // The hub's next start puts the staged seeds in place.
+    world.hub = Some(world.hub().restarted().await);
 }
 
 #[given("a hub that was recovered once")]
