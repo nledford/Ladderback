@@ -573,13 +573,16 @@ pub(crate) fn recover_focus(id: &str) {
     let Some(document) = web_sys::window().and_then(|window| window.document()) else {
         return;
     };
-    let body: Option<web_sys::Node> = document.body().map(Into::into);
-    let lost = document
-        .active_element()
-        .is_none_or(|active| active.is_same_node(body.as_ref()));
-    if lost {
+    if focus_fell_to_page(&document) {
         focus_element(id);
     }
+}
+
+fn focus_fell_to_page(document: &web_sys::Document) -> bool {
+    let body: Option<web_sys::Node> = document.body().map(Into::into);
+    document
+        .active_element()
+        .is_none_or(|active| active.is_same_node(body.as_ref()))
 }
 
 /// Whether `element` holds focus now.
@@ -596,8 +599,8 @@ pub(crate) fn holds_focus(element: &web_sys::Element) -> bool {
 /// its Cancel button do when the run ends, so focus does not fall to the page
 /// (WCAG 2.4.3; §16, decision 83). It is a cleanup of the reactive view being
 /// built, which runs before that view takes the element off the page, so it
-/// still knows whether the element holds focus. A keyed list that removes a
-/// whole item takes it off first, and the row's header with it.
+/// still knows whether the element holds focus. For a whole subtree or a
+/// keyed list, capture focus before the DOM changes and recover it afterward.
 pub(crate) fn hand_focus_when_gone<E>(node: NodeRef<E>, then_focus: String)
 where
     E: leptos::html::ElementType,
@@ -625,4 +628,63 @@ pub(crate) fn hand_focus_when_gone_to<E>(
             focus_element(&id);
         }
     });
+}
+
+/// As [`hand_focus_when_gone`], for focus anywhere in a subtree. Defer the
+/// handoff until after unmount so a route change cannot focus its old heading.
+pub(crate) fn hand_focus_when_gone_within<E>(node: NodeRef<E>, then_focus: &'static str)
+where
+    E: leptos::html::ElementType,
+    E::Output: JsCast + Clone + AsRef<web_sys::Node> + 'static,
+{
+    on_cleanup(move || {
+        if let Some(focused) = node
+            .get_untracked()
+            .and_then(|element| focused_within(element.as_ref()))
+        {
+            hand_focus_after_update(focused, Some(then_focus));
+        }
+    });
+}
+
+/// The focused HTML element in `container`, including the container itself.
+pub(crate) fn focused_within(container: &web_sys::Node) -> Option<web_sys::HtmlElement> {
+    let active = container.owner_document()?.active_element()?;
+    if container.contains(Some(&active)) {
+        active.dyn_into().ok()
+    } else {
+        None
+    }
+}
+
+/// Gives focus back after a DOM update moves the focused element, or hands
+/// it to `then_focus` if the element went away altogether. Try after the
+/// update, and at the next frame should the DOM change come later.
+pub(crate) fn hand_focus_after_update(focused: web_sys::HtmlElement, then_focus: Option<&str>) {
+    let Some(document) = focused.owner_document() else {
+        return;
+    };
+    // Resolve the ID before the update, not afterward: another route can
+    // reuse the same ID, but must manage its own focus.
+    let fallback = then_focus
+        .and_then(|id| document.get_element_by_id(id))
+        .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok());
+    let restore = move || {
+        if focus_fell_to_page(&document) {
+            let target = if focused.is_connected() {
+                Some(&focused)
+            } else {
+                fallback.as_ref().filter(|target| target.is_connected())
+            };
+            if let Some(target) = target {
+                let _ = target.focus();
+            }
+        }
+    };
+    let again = restore.clone();
+    leptos::task::spawn_local(async move { restore() });
+    if let Some(window) = web_sys::window() {
+        let frame = Closure::once_into_js(again);
+        let _ = window.request_animation_frame(frame.unchecked_ref());
+    }
 }
