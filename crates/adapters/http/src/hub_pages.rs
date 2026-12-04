@@ -982,17 +982,15 @@ async fn cancel_operation(
 async fn operation_log(
     State(state): State<AppState>,
     Path((id, operation)): Path<(String, String)>,
-    query: Result<
-        axum::extract::Query<crate::RunLogQuery>,
-        axum::extract::rejection::QueryRejection,
-    >,
+    axum::extract::Query(query): axum::extract::Query<Vec<(String, String)>>,
     request: Request,
 ) -> Response {
     let Some(pairing) = pairing_of(&state) else {
         return not_a_hub();
     };
-    let Ok(axum::extract::Query(crate::RunLogQuery { before })) = query else {
-        return crate::refused(StatusCode::BAD_REQUEST, ErrorCode::InvalidCursor);
+    let before = match crate::run_log_before(query) {
+        Ok(before) => before,
+        Err(refused) => return *refused,
     };
     let peer = match peer_of(&request) {
         Ok(peer) => peer,
@@ -1042,12 +1040,15 @@ fn read_refused(refused: ReadAskRefused, operation: &str) -> Response {
             code,
             vec![("operation", api::MsgArg::Text(operation.to_owned()))],
         ),
+        // The machine's own busy answer is the hub's: too many reads.
+        ReadAskRefused::Busy | ReadAskRefused::Refused(ErrorCode::ReadBusy) => {
+            crate::refused(StatusCode::TOO_MANY_REQUESTS, code)
+        }
         ReadAskRefused::OnMachine
         | ReadAskRefused::Unsupported
         | ReadAskRefused::NotSent
         | ReadAskRefused::Refused(_) => crate::refused(StatusCode::CONFLICT, code),
         ReadAskRefused::NoAnswer => crate::refused(StatusCode::GATEWAY_TIMEOUT, code),
-        ReadAskRefused::Busy => todo!(),
         ReadAskRefused::Unavailable => crate::unavailable(code, Vec::new(), None),
     }
 }

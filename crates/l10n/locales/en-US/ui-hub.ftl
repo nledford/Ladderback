@@ -91,6 +91,20 @@ ui-machine-run-log-body = The lines this run wrote to the { -machine }'s log, ne
 # The button under a run's log on the hub that reads it again, after the machine didn't answer in time or was busy.
 ui-machine-run-log-again = Try again
 
+# The heading of the section below a machine's operations that shows one run's log, which also names the table of its lines: when the run ended, as the machine's page shows its times.
+# $when (string): when the run ended.
+ui-machine-run-log-heading-ended = Log of the run that ended { $when }
+
+# As ui-machine-run-log-heading-ended, for a run whose end the machine didn't report: when it started.
+# $when (string): when the run started.
+ui-machine-run-log-heading-started = Log of the run that started { $when }
+
+# As ui-machine-run-log-heading-ended, for a run the machine reported no time of.
+ui-machine-run-log-heading-unknown = Log of a run at an unknown time
+
+# The button in the section of a run's log that closes it and takes focus back to the run's Log button in the table of operations.
+ui-machine-run-log-back = Back to the run
+
 # How many warnings of one kind an operation of a paired machine had, as the hub shows them on the machine's page (decision 187): one message for each warning code, which takes only the count.
 # $count (number): how many warnings of that kind.
 ui-machine-warnings-source-unreadable = { $count ->

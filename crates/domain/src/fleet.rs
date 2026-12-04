@@ -88,7 +88,8 @@ pub use presence::{
     heartbeat_ack_kind, heartbeat_kind,
 };
 pub use reads::{
-    HubRead, READ_ANSWER_WITHIN, ReadId, ReadKind, ReadRequest, read_kind, read_result_kind,
+    HubRead, READ_ANSWER_WITHIN, READ_STORES_WITHIN, ReadId, ReadKind, ReadRequest, read_kind,
+    read_result_kind,
 };
 pub use recovery::{
     HubRecoveries, MAX_RECOVERIES, MAX_RECOVERIES_BYTES, Recovery, RecoveryRefused,

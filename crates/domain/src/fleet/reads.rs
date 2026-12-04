@@ -13,6 +13,17 @@ use crate::{OperationId, SignedDuration, Uuid};
 /// any answer on the link (decision 204, "Bounds on a read").
 pub const READ_ANSWER_WITHIN: SignedDuration = SignedDuration::from_secs(15);
 
+/// How long a machine reads its stores for one of the hub's reads before
+/// it gives up and answers nothing, so a store that stalls holds back its
+/// heartbeats no longer: even with [`MAX_COMMANDS_IN_FLIGHT`] reads held,
+/// a heartbeat is late by at most 40 s, which keeps the connection inside
+/// [`SILENCE_LIMIT`]. The hub, which waits [`READ_ANSWER_WITHIN`], then says
+/// the machine didn't answer (decision 204, "Bounds on a read").
+///
+/// [`MAX_COMMANDS_IN_FLIGHT`]: super::MAX_COMMANDS_IN_FLIGHT
+/// [`SILENCE_LIMIT`]: super::SILENCE_LIMIT
+pub const READ_STORES_WITHIN: SignedDuration = SignedDuration::from_secs(5);
+
 /// The kind of the hub's read.
 pub fn read_kind() -> WireName {
     WireName::known("Read")
@@ -36,24 +47,30 @@ impl ReadKind {
 
     /// Its name in a `Read`'s `kind`.
     pub const fn wire_name(self) -> &'static str {
-        todo!()
+        match self {
+            Self::OpLog => "op-log",
+        }
     }
 
     /// Its name in a `Hello`'s `accepts`.
     pub const fn accepts_name(self) -> &'static str {
-        todo!()
+        match self {
+            Self::OpLog => "read-op-log",
+        }
     }
 
     /// The kind a `Read`'s `kind` names; none for one this build doesn't
     /// know.
     pub fn from_wire_name(name: &str) -> Option<Self> {
-        todo!()
+        Self::ALL.into_iter().find(|kind| kind.wire_name() == name)
     }
 
     /// The kind a name in `accepts` stands for; none for one that isn't a
     /// read's this build knows.
     pub fn from_accepts_name(name: &str) -> Option<Self> {
-        todo!()
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.accepts_name() == name)
     }
 }
 
@@ -68,7 +85,7 @@ impl ReadId {
 
     /// The random UUID of `random`, bytes from the hub's `Random` port.
     pub fn random(random: [u8; 16]) -> Self {
-        todo!()
+        Self(uuid::Builder::from_random_bytes(random).into_uuid())
     }
 
     pub const fn as_uuid(&self) -> Uuid {
@@ -89,7 +106,9 @@ pub enum HubRead {
 
 impl HubRead {
     pub const fn kind(&self) -> ReadKind {
-        todo!()
+        match self {
+            Self::OpLog { .. } => ReadKind::OpLog,
+        }
     }
 }
 

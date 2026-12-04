@@ -1102,10 +1102,25 @@ async fn get_operation(
     }
 }
 
-/// Query of an operation's log: the page below the line numbered `before`.
-#[derive(Debug, serde::Deserialize)]
-pub(crate) struct RunLogQuery {
-    pub(crate) before: Option<u64>,
+/// The line number an operation's log query names in `before`, whose page
+/// is the one below it: none without one, and a cursor that isn't one line
+/// number, or a second `before`, refused as an invalid cursor naming the
+/// first.
+pub(crate) fn run_log_before(query: Vec<(String, String)>) -> Result<Option<u64>, Box<Response>> {
+    let mut cursors = query
+        .into_iter()
+        .filter_map(|(name, cursor)| (name == "before").then_some(cursor));
+    let Some(cursor) = cursors.next() else {
+        return Ok(None);
+    };
+    match (cursor.parse::<u64>(), cursors.next()) {
+        (Ok(before), None) => Ok(Some(before)),
+        _ => Err(Box::new(refused_with(
+            StatusCode::BAD_REQUEST,
+            api::ErrorCode::InvalidCursor,
+            vec![("cursor", api::MsgArg::Text(cursor))],
+        ))),
+    }
 }
 
 /// One page of an operation's own log (§16, decision 204): the newest lines
@@ -1115,10 +1130,11 @@ pub(crate) struct RunLogQuery {
 async fn get_operation_log(
     State(state): State<AppState>,
     axum::extract::Path(id): axum::extract::Path<String>,
-    query: Result<axum::extract::Query<RunLogQuery>, axum::extract::rejection::QueryRejection>,
+    axum::extract::Query(query): axum::extract::Query<Vec<(String, String)>>,
 ) -> Response {
-    let Ok(axum::extract::Query(RunLogQuery { before })) = query else {
-        return refused(StatusCode::BAD_REQUEST, api::ErrorCode::InvalidCursor);
+    let before = match run_log_before(query) {
+        Ok(before) => before,
+        Err(refused) => return *refused,
     };
     let known = match domain::OperationId::parse(&id) {
         Some(operation) if state.operations.operation(id.clone()).await.is_ok() => Some(operation),

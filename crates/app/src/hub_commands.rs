@@ -23,11 +23,12 @@ use async_trait::async_trait;
 use domain::access::SessionTag;
 use domain::fleet::{
     Accepts, COMMANDS_REMEMBERED_FOR, CommandRequest, EpochSeconds, HubCommand, HubRead, HubRun,
-    ReadRequest, command_fresh, hub_run_admitted,
+    READ_STORES_WITHIN, ReadRequest, command_fresh, hub_run_admitted,
 };
 use domain::planning::HubCommands;
 use domain::run_log::RunLogPage;
 use domain::{OperationId, PlanId, SignedDuration, Timestamp};
+use futures::future::{Either, select};
 
 use crate::pairing::{AgentChannel, ChannelError};
 use crate::ports::{Clock, CommandLedger, ConfigStore, OperationStore, Remembered, RunLogStore};
@@ -182,12 +183,49 @@ impl AnswerHubCommands {
     }
 
     /// The answer to the hub's `read`, which changes nothing on the
-    /// machine (I9); none when its store can't be read: the hub then says
-    /// it had no answer. Refused when the machine turned its hub's commands
-    /// off, for a kind it didn't name in `accepts`, and for an operation
-    /// it never ran.
+    /// machine (I9); none when its stores can't be read, or don't answer
+    /// within [`READ_STORES_WITHIN`]: the hub then says it had no answer,
+    /// and a stalled store holds back the machine's heartbeats no longer.
+    /// Refused when the machine turned its hub's commands off, for a kind
+    /// it didn't name in `accepts`, and for an operation it never ran.
     pub async fn answer_read(&self, read: &ReadRequest) -> Option<ReadAnswer> {
-        todo!()
+        let reading = std::pin::pin!(self.read(read));
+        let given_up = std::pin::pin!(self.clock.sleep(READ_STORES_WITHIN));
+        match select(reading, given_up).await {
+            Either::Left((answer, _)) => answer,
+            Either::Right(((), _)) => {
+                log::error!(
+                    "the hub's read of a run's log got no answer from the machine's stores within {READ_STORES_WITHIN:#}"
+                );
+                None
+            }
+        }
+    }
+
+    /// [`Self::answer_read`], however long the stores take.
+    async fn read(&self, read: &ReadRequest) -> Option<ReadAnswer> {
+        if !self.allowed().await {
+            return Some(ReadAnswer::Refused(ErrorCode::RunLogNotSent));
+        }
+        let (Some(reads), Some(asked)) = (&self.reads, &read.read) else {
+            return Some(ReadAnswer::Refused(ErrorCode::ReadKindNotAccepted));
+        };
+        let HubRead::OpLog { op, before } = asked;
+        match reads.operations.get(*op).await {
+            Ok(Some(_)) => {}
+            Ok(None) => return Some(ReadAnswer::Refused(ErrorCode::OperationUnknown)),
+            Err(error) => {
+                log::error!("the hub's read of a run's log couldn't find its operation: {error}");
+                return None;
+            }
+        }
+        reads
+            .run_logs
+            .page(*op, *before)
+            .await
+            .inspect_err(|error| log::error!("the hub's read of a run's log failed: {error}"))
+            .ok()
+            .map(ReadAnswer::Page)
     }
 
     /// The answer to `command`; none when the machine can't tell whether it

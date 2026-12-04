@@ -311,7 +311,6 @@ impl HubPairing {
             .remove(&agent);
         self.forget_running(agent);
         self.forget_commands(agent);
-        self.reads.removed(agent);
         self.presence
             .sent
             .lock()

@@ -846,7 +846,7 @@ error-machine-cancel-refused = The { -machine } couldn't cancel backup { $operat
 error-run-log-on-machine = This run's log is on the { -machine }, which isn't connected to the { -hub }. Read it here once the { -machine } connects again, or on the { -machine }'s own Operations page.
 
 # The machine runs a release that doesn't send its runs' logs to the hub.
-error-run-log-unsupported = That { -machine } runs a release that can't send its logs to the { -hub }. Update Ladderback on it, or read the log on the { -machine }'s own Operations page.
+error-run-log-unsupported = That { -machine } runs a release that can't send its logs to the { -hub }. Update { -brand-name } on it, or read the log on the { -machine }'s own Operations page.
 
 # The machine turned its hub's commands off, which also keeps the hub from
 # reading its runs' logs.
@@ -858,7 +858,7 @@ error-run-log-no-answer = That { -machine } didn't send the log in time. Try aga
 
 # The hub asked the machine for something the machine doesn't send it, so
 # the machine sent nothing.
-error-read-kind-not-accepted = That { -machine } doesn't send this to the { -hub }. Update Ladderback on both, or read it on the { -machine }'s own page.
+error-read-kind-not-accepted = That { -machine } doesn't send this to the { -hub }. Update { -brand-name } on both, or read it on the { -machine }'s own page.
 
 # The machine was already holding as many of the hub's reads as it takes,
 # so it refused this one at once.

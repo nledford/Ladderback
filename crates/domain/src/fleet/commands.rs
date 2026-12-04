@@ -123,7 +123,10 @@ impl Accepts {
     /// Every command this build takes, and no read: a machine that keeps
     /// no run's log to read.
     pub fn commands_only() -> Self {
-        todo!()
+        Self {
+            commands: CommandKind::ALL.into_iter().collect(),
+            reads: BTreeSet::new(),
+        }
     }
 
     /// Whether the machine takes `kind`.
@@ -133,13 +136,13 @@ impl Accepts {
 
     /// Whether the machine answers reads of `kind`.
     pub fn reads(&self, kind: ReadKind) -> bool {
-        todo!()
+        self.reads.contains(&kind)
     }
 
     /// Whether it takes nothing at all, as a machine that turned its hub's
     /// commands off.
     pub fn is_empty(&self) -> bool {
-        todo!()
+        self.commands.is_empty() && self.reads.is_empty()
     }
 
     /// The commands it takes, in a fixed order.
@@ -150,7 +153,9 @@ impl Accepts {
     /// Its names in a `Hello`'s `accepts`: the commands, then the reads,
     /// each in a fixed order.
     pub fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
-        self.kinds().map(CommandKind::wire_name)
+        self.kinds()
+            .map(CommandKind::wire_name)
+            .chain(self.reads.iter().map(|kind| kind.accepts_name()))
     }
 
     /// The commands and reads `names` stand for: a name this build doesn't

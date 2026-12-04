@@ -254,22 +254,6 @@ impl AgentChannel {
         }
     }
 
-    /// The next command the hub sent that the agent hasn't answered: one
-    /// it took while it waited for another message, or else the hub's
-    /// next, whenever it comes. Cancel-safe: a listen given up loses no
-    /// command. A signed message of a kind this build doesn't take is
-    /// counted and passed over.
-    pub async fn listen_command(&mut self) -> Result<ReceivedCommand, ChannelError> {
-        loop {
-            if let Some(command) = self.commands.pop_front() {
-                return Ok(command);
-            }
-            let frame = self.link.listen().await?;
-            // A message that isn't a command, unasked, is passed over.
-            let _ = self.take(&frame)?;
-        }
-    }
-
     /// The next command the hub sent while the agent waited for another
     /// message, which it hasn't answered; none when there is none.
     pub fn buffered_command(&mut self) -> Option<ReceivedCommand> {
@@ -278,10 +262,21 @@ impl AgentChannel {
 
     /// The next command or read the hub sent that the agent hasn't
     /// answered, commands first: one it took while it waited for another
-    /// message, or else the hub's next, whenever it comes. Cancel-safe, as
-    /// [`Self::listen_command`] is.
+    /// message, or else the hub's next, whenever it comes. Cancel-safe: a
+    /// listen given up loses nothing it heard. A signed message of a kind
+    /// this build doesn't take is counted and passed over.
     pub async fn listen(&mut self) -> Result<Heard, ChannelError> {
-        todo!()
+        loop {
+            if let Some(command) = self.commands.pop_front() {
+                return Ok(Heard::Command(command));
+            }
+            if let Some(read) = self.reads.pop_front() {
+                return Ok(Heard::Read(read));
+            }
+            let frame = self.link.listen().await?;
+            // A message that is neither, unasked, is passed over.
+            let _ = self.take(&frame)?;
+        }
     }
 
     /// The next read the hub sent while the agent waited for another

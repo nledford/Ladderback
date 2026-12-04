@@ -6,7 +6,10 @@
 //! its latest operations and one of its plans, with a warning when it left
 //! some out. The hub's own page shows its own plans and operations, read as
 //! the dashboard reads them for its card. The page reads, follows and
-//! pauses as the dashboard does (`dashboard_page.rs`); what it shows is
+//! pauses as the dashboard does (`dashboard_page.rs`); a run's Log opens
+//! its log in a section below the operations' table
+//! (`machine_page/run_log.rs`), one run at a time, so the table never
+//! widens with it; what it shows is
 //! `dashboard.rs`'s, and what an operation says beside how it came out is
 //! `operations/details.rs`'s, both decided on the host. It is a page not
 //! found for a machine the hub hasn't approved, and on a daemon that isn't
@@ -20,17 +23,20 @@ use leptos::prelude::*;
 use leptos_router::hooks::use_params_map;
 
 use crate::components::alert::rules::AlertTone;
+use crate::components::button::Content;
 use crate::components::skeleton::rules::Awaited;
 use crate::components::{
-    AWAITED, Alert, Column, Name, Progress, Sentences, State, StatusBadge, Table, first_load,
-    paced, say_when_shown, sentence_view,
+    ACTIONS, AWAITED, Alert, Button, Column, Name, Progress, Sentences, State, StatusBadge, Table,
+    first_load, focus_element, paced, say_when_shown, sentence_view,
 };
 use crate::dashboard::{connection_line, no_plans, not_found, outcome_badge, progress_reading};
 use crate::dashboard_page::{
     pause_control, say_own_unread, shared_fleet, shown_instant, tell_news,
 };
 use crate::operations::details::{Failure, OperationDetails, details};
-use crate::operations::hub_log::has_log;
+use crate::operations::hub_log::{
+    LOG_SECTION_ID, OPERATIONS_HEADING_ID, OpenLog, back_to, button_id, expanded, has_log, press,
+};
 use crate::operations_page::badge_of;
 use crate::routes::{NotFound, PAGE_HEADING_ID, PageHeading, machine_title, text_with, time_view};
 use crate::settings::agents::hub_known;
@@ -262,7 +268,35 @@ fn machine_section(
                 .unwrap_or_default()
         })
     });
-    let (row_header, columns) = operation_columns(localizer, viewer.clone(), zone, log_machine);
+    // The run whose log shows below the table, keyed by its operation's
+    // ID: it stays as the table is read again, and after the run leaves it.
+    let open = RwSignal::new(None::<OpenLog>);
+    let (row_header, columns) = operation_columns(localizer, viewer.clone(), zone, open);
+    let log_section = {
+        let localizer = Arc::clone(localizer);
+        let viewer = viewer.clone();
+        move || {
+            open.get().map(|shown| {
+                let operation = shown.operation.clone();
+                // Focus goes back first, while the section still holds it.
+                let back = Callback::new(move |()| {
+                    let target = operations.with_untracked(|rows| back_to(&operation, rows));
+                    focus_element(&target);
+                    open.set(None);
+                });
+                view! {
+                    <HubRunLog
+                        localizer=Arc::clone(&localizer)
+                        machine=log_machine.clone()
+                        open=shown
+                        viewer=viewer.clone()
+                        zone=zone.get_untracked()
+                        back=back
+                    />
+                }
+            })
+        }
+    };
     let t = |id| text(localizer, id);
     let sentences = Sentences {
         loading: t(msg::UI_DASHBOARD_LOADING),
@@ -302,8 +336,11 @@ fn machine_section(
         <p>{last_connected}</p>
         {dropped}
         {progress}
+        <h2 id=OPERATIONS_HEADING_ID tabindex="-1">
+            {caption}
+        </h2>
         <Table
-            name=Name::Caption(caption)
+            name=Name::Heading(OPERATIONS_HEADING_ID.to_owned())
             row_header=row_header
             columns=columns
             rows=operations
@@ -311,6 +348,7 @@ fn machine_section(
             state=State::Ready
             sentences=sentences
         />
+        <div id=LOG_SECTION_ID>{log_section}</div>
         {plans_section}
     }
 }
@@ -396,13 +434,13 @@ fn plans_view(
 
 /// The columns of a machine's operations: when each started, its row's
 /// header, when it ended, how it came out and the error code it failed
-/// with, and a Log disclosure on a run that failed or warned, read from
-/// the machine `machine`.
+/// with, and a Log button on a run that failed or warned, which shows its
+/// log below the table in place of the one `open` shows.
 fn operation_columns(
     localizer: &Arc<Localizer>,
     viewer: Option<IanaZone>,
     zone: Signal<Option<String>>,
-    machine: String,
+    open: RwSignal<Option<OpenLog>>,
 ) -> (
     Column<MachineOperationDto>,
     Vec<Column<MachineOperationDto>>,
@@ -460,17 +498,12 @@ fn operation_columns(
             Rem::tenths(320),
             move |row: Signal<MachineOperationDto>| {
                 // Built again only when the run comes to have a log or to
-                // have none, so an open disclosure stays open as the row is
+                // have none, so focus stays on its button as the row is
                 // read again.
                 let logged = Memo::new(move |_| row.with(has_log));
                 let log = {
-                    let (localizer, machine) = (Arc::clone(&localizer), machine.clone());
-                    move || {
-                        logged.get().then(|| {
-                            let operation = row.with_untracked(|row| row.operation.clone());
-                            view! { <HubRunLog localizer=Arc::clone(&localizer) machine=machine.clone() operation=operation /> }
-                        })
-                    }
+                    let label = text(&localizer, msg::UI_MACHINE_RUN_LOG);
+                    move || logged.get().then(|| log_button(label.clone(), row, open))
                 };
                 let localizer = Arc::clone(&localizer);
                 let shown = move || {
@@ -504,6 +537,33 @@ fn operation_columns(
         )
     };
     (started, vec![ended, outcome, details])
+}
+
+/// The Log button of the run `row`: it shows the run's log below the table,
+/// in place of the one `open` shows, or closes it when it shows this run's.
+fn log_button(
+    label: String,
+    row: Signal<MachineOperationDto>,
+    open: RwSignal<Option<OpenLog>>,
+) -> impl IntoView {
+    let operation = row.with_untracked(|row| row.operation.clone());
+    let id = button_id(&operation);
+    let shows = Signal::derive(move || open.with(|open| expanded(open.as_ref(), &operation)));
+    let toggle = Callback::new(move |()| {
+        let pressed = row.get_untracked();
+        open.update(|open| *open = press(open.as_ref(), &pressed));
+    });
+    view! {
+        <p class=ACTIONS>
+            <Button
+                content=Content::Text(label.into())
+                id=id
+                expanded=shows
+                controls=LOG_SECTION_ID.to_owned()
+                on_press=toggle
+            />
+        </p>
+    }
 }
 
 /// The columns of a machine's plans: each plan, its row's header, how and

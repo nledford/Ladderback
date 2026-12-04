@@ -18,14 +18,34 @@ use crate::recent_log::line_dto;
 
 /// The kind and the bytes of the hub's read `id` of `read`, which it signs.
 pub fn read_payload(id: ReadId, read: &HubRead) -> (WireName, Vec<u8>) {
-    todo!()
+    let payload = match read {
+        HubRead::OpLog { op, before } => ReadPayload {
+            read_id: id.as_uuid().hyphenated().to_string(),
+            kind: ReadKind::OpLog.wire_name().to_owned(),
+            op_id: op.as_uuid().hyphenated().to_string(),
+            before: *before,
+        },
+    };
+    (read_kind(), payload.to_bytes())
 }
 
 /// The read a signed message of `kind` holding `bytes` asks for; none when
 /// `kind` isn't a read's. A read of a kind this build doesn't know is read
 /// with no [`HubRead`], so the machine refuses it by its ID.
 pub fn read_read(kind: &WireName, bytes: &[u8]) -> Result<Option<ReadRequest>, WireRefused> {
-    todo!()
+    if *kind != read_kind() {
+        return Ok(None);
+    }
+    let payload = ReadPayload::from_bytes(bytes).map_err(|_| WireRefused)?;
+    let id = ReadId::from_uuid(uuid(&payload.read_id)?);
+    let read = match ReadKind::from_wire_name(&payload.kind) {
+        Some(ReadKind::OpLog) => Some(HubRead::OpLog {
+            op: OperationId::from_uuid(uuid(&payload.op_id)?),
+            before: payload.before,
+        }),
+        None => None,
+    };
+    Ok(Some(ReadRequest { id, read }))
 }
 
 /// The bytes of the machine's `answer` to the read `id`, which it signs:
@@ -34,11 +54,24 @@ pub fn read_read(kind: &WireName, bytes: &[u8]) -> Result<Option<ReadRequest>, W
 /// boundary when even it alone doesn't, and the `before` that reads on
 /// from the oldest line it holds when more are left.
 pub fn read_result_payload(id: ReadId, answer: &ReadAnswer) -> Vec<u8> {
-    todo!()
+    let read_id = id.as_uuid().hyphenated().to_string();
+    match answer {
+        ReadAnswer::Page(page) => fitted(read_id, page),
+        ReadAnswer::Refused(code) => ReadResultPayload {
+            read_id,
+            lines: None,
+            next: None,
+            let_go: None,
+            lost: None,
+            written: None,
+            code: Some(api::sync::code_name(*code)),
+        }
+        .to_bytes(),
+    }
 }
 
 /// The bytes of a `ReadResult` of `read_id` holding as many of `page`'s
-/// lines as fit one frame.
+/// lines as fit one frame, and the run's counts.
 fn fitted(read_id: String, page: &RunLogPage) -> Vec<u8> {
     // The bytes of the answer with no line, room kept for the largest
     // `next`, and a frame's bytes beyond its payload's.
@@ -46,9 +79,9 @@ fn fitted(read_id: String, page: &RunLogPage) -> Vec<u8> {
         read_id,
         lines: Some(Vec::new()),
         next: Some(u64::MAX),
-        let_go: None,
-        lost: None,
-        written: None,
+        let_go: Some(page.let_go),
+        lost: Some(page.lost),
+        written: Some(page.written),
         code: None,
     };
     let room = payload_room().saturating_sub(empty.to_bytes().len());
@@ -154,8 +187,9 @@ fn level_name(level: LogLevelDto) -> &'static str {
 }
 
 /// A page of a run's log the hub read from a machine: its lines, newest
-/// first, as the hub passes them on and never keeps (I4), and the `before`
-/// that reads the older ones, when there are any.
+/// first, as the hub passes them on and never keeps (I4), the `before`
+/// that reads the older ones, when there are any, and the run's counts, as
+/// the machine's own page shows them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReadPage {
     pub lines: Vec<LogLineDto>,
@@ -169,12 +203,44 @@ pub struct ReadPage {
 /// say: a page, or the code it refused with. A refusal's code is one a
 /// machine refuses a read with; any other is read as
 /// [`ErrorCode::ReadKindNotAccepted`], so a machine can't have the hub say
-/// what it doesn't mean. A line of a level this build doesn't know refuses
-/// the answer.
+/// what it doesn't mean. An answer the hub can't read, as one with a line
+/// of a level this build doesn't know, or with both lines and a code, is
+/// read as [`ErrorCode::RunLogNoAnswer`], a code no machine sends: the
+/// read is answered and the connection kept. So is one whose read's ID is
+/// readable but whose body has another shape, as `"lines": "bad"`. A
+/// payload that isn't JSON, or has no readable read's ID, is refused.
 pub fn read_read_result(
     bytes: &[u8],
 ) -> Result<(ReadId, Result<ReadPage, ErrorCode>), WireRefused> {
-    todo!()
+    let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| WireRefused)?;
+    let read_id = value
+        .get("read_id")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(WireRefused)?;
+    let id = ReadId::from_uuid(uuid(read_id)?);
+    let Ok(payload) = serde_json::from_value::<ReadResultPayload>(value) else {
+        return Ok((id, Err(ErrorCode::RunLogNoAnswer)));
+    };
+    let answer = match (payload.lines, payload.code) {
+        (Some(lines), None) => lines
+            .into_iter()
+            .map(line_of)
+            .collect::<Option<_>>()
+            .map(|lines| ReadPage {
+                lines,
+                next: payload.next,
+                let_go: payload.let_go.unwrap_or(0),
+                lost: payload.lost.unwrap_or(0),
+                written: payload.written.unwrap_or(0),
+            })
+            .ok_or(ErrorCode::RunLogNoAnswer),
+        (None, Some(name)) => Err(serde_json::from_value(serde_json::Value::String(name))
+            .ok()
+            .filter(|code| READ_REFUSALS.contains(code))
+            .unwrap_or(ErrorCode::ReadKindNotAccepted)),
+        _ => Err(ErrorCode::RunLogNoAnswer),
+    };
+    Ok((id, answer))
 }
 
 /// The codes a machine refuses the hub's read with.
@@ -185,10 +251,9 @@ pub(crate) const READ_REFUSALS: [ErrorCode; 4] = [
     ErrorCode::ReadBusy,
 ];
 
-fn line_of(line: ReadLinePayload) -> Result<LogLineDto, WireRefused> {
-    let level =
-        serde_json::from_value(serde_json::Value::String(line.level)).map_err(|_| WireRefused)?;
-    Ok(LogLineDto {
+fn line_of(line: ReadLinePayload) -> Option<LogLineDto> {
+    let level = serde_json::from_value(serde_json::Value::String(line.level)).ok()?;
+    Some(LogLineDto {
         at: line.at,
         level,
         source: line.source,
