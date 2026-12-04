@@ -270,7 +270,15 @@ impl HubRecovery {
     fn machine_check(
         &self,
     ) -> Result<(MachineIdentifier, Option<MachineIdentifier>), RecoverRefused> {
-        todo!("decision 137: read this machine's identifier, {:p}", self.machine)
+        let here = self
+            .machine
+            .identifier()
+            .map_err(RecoverRefused::MachineUnread)?;
+        let recorded = self
+            .machine
+            .recorded()
+            .map_err(RecoverRefused::MachineUnread)?;
+        Ok((here, recorded))
     }
 
     /// Records `here` as this hub's machine, once its recovery is done,
@@ -280,7 +288,13 @@ impl HubRecovery {
         here: &MachineIdentifier,
         recorded: Option<&MachineIdentifier>,
     ) -> MachineRecorded {
-        todo!("decision 137: record {here:?} over {recorded:?}, {:p}", self.machine)
+        if recorded == Some(here) {
+            return MachineRecorded::Already;
+        }
+        match self.machine.record(here) {
+            Ok(()) => MachineRecorded::Recorded,
+            Err(error) => MachineRecorded::Failed(error),
+        }
     }
 
     /// The public half of the hub key this recovery replaces, so the

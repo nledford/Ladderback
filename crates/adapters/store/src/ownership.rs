@@ -68,7 +68,7 @@ impl OwnershipRegistry for SqliteStore {
         let mut recovery = recovery(&mut tx).await?;
         // Elsewhere, every repository is decided as in recovery mode, and
         // no floor is kept for it (decision 137).
-        let heard = if elsewhere { todo!("decision 137") } else { proven };
+        let heard = if elsewhere { &[][..] } else { proven };
         for floor in heard {
             let ownership = owner(&mut tx, &floor.repository).await?;
             if recovery.hear(&ownership, floor) {

@@ -108,7 +108,7 @@ impl RepositoryOwners {
     /// confirmation doesn't end it.
     #[must_use]
     pub fn on_another_machine(self, elsewhere: bool) -> Self {
-        todo!("decision 137: a hub on another machine, {elsewhere}")
+        Self { elsewhere, ..self }
     }
 
     /// Reads the start window now, at the hub's start, so it waits for
@@ -196,7 +196,7 @@ impl RepositoryOwners {
     /// records, where a person's confirmation changes nothing (decision
     /// 137).
     pub fn needs_handover(&self) -> bool {
-        todo!("decision 137: only the handover ends it, {}", self.elsewhere)
+        self.elsewhere
     }
 
     /// Ends recovery mode, at a person's confirmation that the old hub is

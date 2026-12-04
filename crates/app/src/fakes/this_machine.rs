@@ -42,7 +42,10 @@ impl FakeThisMachine {
     /// Makes every read of the record fail with `error`, as a damaged
     /// record does, or none when `None`.
     pub fn refuse_recorded(&self, error: Option<MachineError>) {
-        todo!("a record that can't be read, {error:?}")
+        *self
+            .refuse_recorded
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = error;
     }
 
     /// Records `identifier` beside the machine ID, as a data folder made on

@@ -31,7 +31,9 @@
 //! a restore from an older backup, so it grants and renews none. Its button
 //! opens a review that asks for the step-up, as an approval does, and ends
 //! recovery mode once the person confirms the old hub is stopped or gone
-//! (decision 137).
+//! (decision 137). On another computer than its data folder records, the
+//! warning says so and names `ladderback hub-recover`, the only way out
+//! there, with no button.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -596,12 +598,15 @@ pub(crate) fn Machines(
 
 /// The recovery-mode notice, while the hub is in recovery mode, and the
 /// review that ends it with the step-up (decision 137). Read once, when the
-/// tab is built.
+/// tab is built. On another computer than its data folder records, only
+/// `ladderback hub-recover` ends it: the notice says so, with no button.
 fn recovery_notice(localizer: &Arc<Localizer>, step_up: StepUp) -> impl IntoView + use<> {
     let recovering = RwSignal::new(false);
+    let handover = RwSignal::new(false);
     spawn_local(async move {
         let url = format!("{}{HUB_RECOVERY_PATH}", ws::origin());
         if let Some(read) = ws::poll::<HubRecoveryDto>(&url, READ_PATIENCE).await {
+            let _ = handover.try_set(read.needs_handover);
             let _ = recovering.try_set(read.recovering);
         }
     });
@@ -676,6 +681,7 @@ fn recovery_notice(localizer: &Arc<Localizer>, step_up: StepUp) -> impl IntoView
     let button_label = StoredValue::new(t(msg::UI_MACHINES_END_RECOVERY));
     let heading = StoredValue::new(t(msg::UI_MACHINES_RECOVERY_HEADING));
     let notice = StoredValue::new(t(msg::UI_MACHINES_RECOVERY_NOTICE));
+    let handover_notice = StoredValue::new(t(msg::UI_MACHINES_RECOVERY_HANDOVER_NOTICE));
     let alert_localizer = Arc::clone(localizer);
     let field_localizer = Arc::clone(localizer);
     let problem_localizer = Arc::clone(localizer);
@@ -691,13 +697,22 @@ fn recovery_notice(localizer: &Arc<Localizer>, step_up: StepUp) -> impl IntoView
                                 {heading.get_value()}
                             </h3>
                             <Alert localizer=Arc::clone(&alert_localizer) tone=AlertTone::Warning>
-                                {notice.get_value()}
+                                {if handover.get() {
+                                    handover_notice.get_value()
+                                } else {
+                                    notice.get_value()
+                                }}
                             </Alert>
-                            <Button
-                                id=RECOVERY_BUTTON_ID
-                                content=Content::Text(button_label.get_value().into())
-                                on_press=choose
-                            />
+                            {(!handover.get())
+                                .then(|| {
+                                    view! {
+                                        <Button
+                                            id=RECOVERY_BUTTON_ID
+                                            content=Content::Text(button_label.get_value().into())
+                                            on_press=choose
+                                        />
+                                    }
+                                })}
                         </section>
                     }
                 })

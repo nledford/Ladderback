@@ -65,7 +65,7 @@ impl OwnershipRegistry for InMemoryOwnershipRegistry {
         } = &mut *kept;
         // Elsewhere, every repository is decided as in recovery mode, and
         // no floor is kept for it.
-        let heard = if elsewhere { todo!("decision 137") } else { proven };
+        let heard = if elsewhere { &[][..] } else { proven };
         for floor in heard {
             let ownership = owners
                 .get(&floor.repository)

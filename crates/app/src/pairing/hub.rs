@@ -1134,7 +1134,9 @@ impl HubPairing {
     /// recovery mode, as on another machine than its data folder records
     /// (decision 137); a hub that keeps no owners never needs it.
     pub fn needs_handover(&self) -> bool {
-        todo!("decision 137: only the handover ends it, {}", self.owners.is_some())
+        self.owners
+            .as_ref()
+            .is_some_and(|owners| owners.needs_handover())
     }
 
     /// Ends recovery mode, once a person's step-up holds; a hub that keeps

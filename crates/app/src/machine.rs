@@ -124,7 +124,7 @@ impl MachineStanding {
     /// folder records, only the recovery handover ends its recovery mode,
     /// so it takes no new machine ID (decision 137).
     pub fn serve_as_hub(&self) {
-        todo!("decision 137: a hub takes no new machine ID, {}", self.is_hub())
+        self.1.store(true, Ordering::Relaxed);
     }
 
     fn is_hub(&self) -> bool {
@@ -204,7 +204,10 @@ impl Found {
     /// its key beside the original. A machine that isn't a hub runs on as
     /// usual.
     pub fn hub_standing(&self) -> Result<Standing, MachineError> {
-        todo!("decision 137: a hub that can't read its identifier, {self:?}")
+        match self {
+            Self::Unread(error) => Err(error.clone()),
+            found => Ok(found.standing()),
+        }
     }
 }
 
@@ -325,11 +328,13 @@ impl TakeNewId {
     /// first start and keeps while hub mode is off. Without the key files,
     /// as in a build that doesn't pair, only serving as a hub tells.
     pub async fn is_hub(&self) -> Result<bool, IdentityError> {
-        todo!(
-            "decision 137: a hub's data folder, {:?} {}",
-            self.standing,
-            self.agent_key.is_some()
-        )
+        if self.standing.is_hub() {
+            return Ok(true);
+        }
+        match &self.agent_key {
+            Some((identity, _)) => Ok(identity.recovery_key().await?.is_some()),
+            None => Ok(false),
+        }
     }
 
     /// Takes the new ID, answering it. Under the configuration's write lock,

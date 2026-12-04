@@ -288,7 +288,11 @@ fn recover_refused(
 /// leaves the hub in recovery mode: the person runs `hub-recover` again
 /// with the new kit's seed, which records it (decision 137).
 fn kept_not_finished(elsewhere: bool) -> MessageId {
-    todo!("decision 137: the way out after a recovery cut short, {elsewhere}")
+    if elsewhere {
+        msg::CLI_HUB_RECOVER_KEPT_NOT_FINISHED_ELSEWHERE
+    } else {
+        msg::CLI_HUB_RECOVER_KEPT_NOT_FINISHED
+    }
 }
 
 /// Says this machine's identifier couldn't be read, so nothing changed.
