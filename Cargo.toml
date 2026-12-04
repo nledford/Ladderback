@@ -185,8 +185,8 @@ proc-macro2 = "1.0.107"
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 # The Recovery Kit's QR code of the seed, in the web UI's WebAssembly (decision
 # 121, "Crates"; approved 2026-12-03). Pure Rust, MIT or Apache-2.0. No
-# defaults: no `image`, `svg` or `pic`; the page draws its own SVG from the
-# module matrix.
+# defaults: no `std`, `image`, `svg`, `pic` or `eps`; the page draws its own
+# SVG from the module matrix.
 qrcode = { version = "0.15.0", default-features = false }
 # The notifications adapter's HTTP client (technical design §8.2, §11), and
 # the type of the errors of rustic's REST backend, which `engine` reads the
