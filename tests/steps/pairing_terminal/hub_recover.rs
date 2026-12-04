@@ -164,6 +164,13 @@ async fn hub_recover(agent: &mut Agent, args: Vec<String>, input: Input) {
 /// environment is `None`: the command protects itself before it reads the
 /// seed (decision 98), and the kernel then refuses its `environ` to anyone
 /// but root, which this checks.
+///
+/// A command that refuses before it reads a seed (no terminal to ask) can
+/// end just after it takes the lock, so the system may show only what's
+/// left of it (`[ladderback] <defunct>` on Linux). What the system showed
+/// counts only if the command was still running after it was read: it
+/// isn't reaped until `try_wait` here, so one that ended before shows as
+/// ended then.
 fn waiting(
     child: &mut std::process::Child,
     lock: &Path,
@@ -192,20 +199,25 @@ fn waiting(
         String::from_utf8_lossy(&output.stdout).into_owned()
     };
     let args = shown(&["-o", "command="]);
+    #[cfg(target_os = "linux")]
+    let env = std::fs::read(format!("/proc/{pid}/environ"));
+    #[cfg(not(target_os = "linux"))]
+    let env = shown(&["-E", "-o", "command="]);
+    if child.try_wait().expect("the command's status").is_some() {
+        return None;
+    }
     assert!(args.contains("hub-recover"), "ps shows the command: {args}");
     #[cfg(target_os = "linux")]
     {
-        let read = std::fs::read(format!("/proc/{pid}/environ"));
         assert!(
-            read.as_ref()
+            env.as_ref()
                 .is_err_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied),
-            "the command protects itself, so the system shows no one its environment: {read:?}"
+            "the command protects itself, so the system shows no one its environment: {env:?}"
         );
         Some((vec![args], None))
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let env = shown(&["-E", "-o", "command="]);
         assert!(
             env.contains("LC_ALL=C"),
             "the system shows the command's environment: {env}"
