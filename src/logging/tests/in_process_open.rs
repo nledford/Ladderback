@@ -116,9 +116,9 @@ fn listing(folder: &Path) -> String {
 /// `filter` (`RUST_LOG`): the stand-in for `rclone` says what it was asked
 /// to serve, as rclone does when it fails to (`Failed to create file system
 /// for ":s3,…"`), then that it serves the scratch repository, the open goes
-/// on to the end, and once the engine has stopped the server, the stand-in says
-/// it again while the engine drops the backends. Every record of it reaches the
-/// daemon's own logger,
+/// on to the end, and once the engine has stopped the server, a program that
+/// left the server's process group says it again while the engine drops the
+/// backends. Every record of it reaches the daemon's own logger,
 /// whose text this returns once the open succeeded, with the text of the
 /// recent log the logger kept, a line to each line.
 async fn open_logged(filter: Option<&str>, credential: &str) -> (String, String) {
@@ -135,19 +135,28 @@ async fn open_logged(filter: Option<&str>, credential: &str) -> (String, String)
     )
     .recording(recent.clone()));
     // The engine appends what follows `rclone:` as the last argument, as rustic
-    // does; `exec` makes the shell the server the engine stops when it is done. A child of it
-    // holds rclone's stderr, and once the server is stopped (the write end
-    // of the FIFO, which only the server holds, closes) says what was asked
-    // of it again: the engine logs that while it drops the server, waiting for
-    // the thread that reads the stderr (I4 holds until the open is gone).
+    // does; `exec` makes the shell the server the engine stops when it is done.
+    // A program of a process group of its own, which the engine's kill of the
+    // server's group (decision 206) doesn't reach, holds rclone's stderr, and
+    // once the server is stopped (the write end of the FIFO, which only the
+    // server holds, closes) says what was asked of it again: the engine logs
+    // that while it drops the server, waiting for the thread that reads the
+    // stderr (I4 holds until the open is gone).
     let fifo = scratch.path().join("stopped");
+    let late = scratch.path().join("late.sh");
+    std::fs::write(
+        &late,
+        "cat \"$1\" >/dev/null; echo \"rclone was stopped serving $2\" >&2\n",
+    )
+    .unwrap();
     let stand_in = format!(
         "sh -c 'mkfifo \"{fifo}\"; \
-         (cat \"{fifo}\" >/dev/null; echo \"rclone was stopped serving $1\" >&2) & \
+         perl -e \"setpgrp(0, 0); exec @ARGV\" sh \"{late}\" \"{fifo}\" \"$1\" & \
          echo \"rclone was asked to serve $1\" >&2; \
          echo \"Serving restic REST API on http://{address}/\" >&2; \
          exec sleep 600 3>\"{fifo}\"' sh",
-        fifo = fifo.display()
+        fifo = fifo.display(),
+        late = late.display()
     );
     let access = RepositoryAccess {
         repository: format!(

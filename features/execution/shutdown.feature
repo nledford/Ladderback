@@ -103,6 +103,45 @@ Feature: Stopping the daemon
     And the daemon's log says "stopping (SIGTERM)"
     And the daemon's log says how long it took to stop, and how long it waited for each step
 
+  # A retention read starts its own rclone, in a process group of its own
+  # (decision 206). One mid-start when the daemon stops is killed with its
+  # whole group, a wrapper's children included, rather than left behind.
+  @e2e
+  Scenario: A daemon told to stop kills the rclone a forget preview is starting, and the children it started
+    Given Ladderback is serving on loopback with the plan "home", its repository behind a wrapped rclone that never says where it serves to the daemon
+    And the repository holds the declared history "small": 3 snapshots of the plan "home"
+    And the daemon's plan keeps the last 1 snapshot
+    When the owner has begun previewing forgetting
+    And the wrapped rclone's child is running
+    And the daemon is told to stop
+    Then the daemon has exited with status 0
+    And no stand-in for rclone is left running
+    And the daemon's log says the open requests ended without being given up on
+
+  # A local MCP session evaluates retention in its own process too; told to
+  # stop by a signal, it kills that rclone's group before it ends.
+  @e2e
+  Scenario: A headless MCP session told to stop kills the rclone a forget preview is starting, and the children it started
+    Given Ladderback is serving on loopback with the plan "home", its repository behind a wrapped rclone that never says where it serves to the daemon
+    And the repository holds the declared history "small": 3 snapshots of the plan "home"
+    And the daemon's plan keeps the last 1 snapshot
+    And the daemon is stopped, and an MCP server runs headless on its folders
+    When the MCP client has begun previewing a forget of the repository "demo"
+    And the wrapped rclone's child is running
+    And the MCP server is told to stop by SIGTERM
+    Then no stand-in for rclone is left running
+
+  @e2e
+  Scenario: A headless MCP session its client closes kills the rclone a forget preview is starting, and the children it started
+    Given Ladderback is serving on loopback with the plan "home", its repository behind a wrapped rclone that never says where it serves to the daemon
+    And the repository holds the declared history "small": 3 snapshots of the plan "home"
+    And the daemon's plan keeps the last 1 snapshot
+    And the daemon is stopped, and an MCP server runs headless on its folders
+    When the MCP client has begun previewing a forget of the repository "demo"
+    And the wrapped rclone's child is running
+    And the MCP client closes the session
+    Then no stand-in for rclone is left running
+
   # The signal is sent the moment the line is read, before the daemon has
   # answered anything, and the start is repeated: a signal that lands before
   # the daemon listens for it kills it, so the scenario looks for that

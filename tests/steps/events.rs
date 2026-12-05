@@ -204,15 +204,7 @@ impl Events {
     pub(crate) async fn stop_letting_go(agent: &mut Agent, let_go: Option<PathBuf>) {
         let daemon = agent.events.daemon.take().expect("Ladderback is serving");
         let (status, took, log) = blocking(move || {
-            // `kill` sends it without a crate of its own for that, as
-            // `tests/logging.rs` does.
-            let mut kill = Command::new("kill");
-            kill.arg("-TERM").arg(daemon.child.id().to_string());
-            let sent = spawn_gate::hold(|| kill.spawn())
-                .expect("kill runs")
-                .wait()
-                .expect("kill ran");
-            assert!(sent.success(), "the daemon is sent SIGTERM: {sent}");
+            send(daemon.child.id(), "TERM");
             exited(daemon, let_go)
         })
         .await;
@@ -470,6 +462,18 @@ fn spawn_daemon(
             (None, Outcome::Exited(status, log))
         }
     }
+}
+
+/// Sends `SIG<signal>` to the process `pid`, through `kill`, without a crate
+/// of its own for that, as `tests/logging.rs` does.
+pub(crate) fn send(pid: u32, signal: &str) {
+    let mut kill = Command::new("kill");
+    kill.arg(format!("-{signal}")).arg(pid.to_string());
+    let sent = spawn_gate::hold(|| kill.spawn())
+        .expect("kill runs")
+        .wait()
+        .expect("kill ran");
+    assert!(sent.success(), "the process is sent SIG{signal}: {sent}");
 }
 
 /// Waits for a daemon just sent SIGTERM to exit, and once its log says it is

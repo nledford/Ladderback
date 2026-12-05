@@ -550,11 +550,23 @@ impl Session {
                 .map(|(server, held)| (server, Some(held))),
         };
         match started {
-            Ok((server, held)) => Ok(Ok(Self {
-                runtime,
-                server,
-                held,
-            })),
+            Ok((server, held)) => {
+                // Retention's rclone leads a process group of its own, which
+                // a terminal's Ctrl-C no longer reaches: stopped first
+                // (decision 206).
+                if held.is_some()
+                    && let Err(error) =
+                        platform::stop_signals::watch(engine::stop_retention_commands)
+                {
+                    Self::stop(runtime, held);
+                    return Err(error);
+                }
+                Ok(Ok(Self {
+                    runtime,
+                    server,
+                    held,
+                }))
+            }
             Err(refused) => {
                 say(localizer, refused.message, &refused.args)?;
                 Ok(Err(ExitCode::FAILURE))
@@ -590,6 +602,12 @@ impl Session {
     /// `daemon-shut-down` and the log closed (decision 92).
     fn stop(runtime: tokio::runtime::Runtime, held: Option<composition::mcp_server::Held>) {
         if let Some(held) = &held {
+            // Here, not left to the drop of the read that started it: a
+            // retention evaluation still running holds its rclone, and the
+            // runtime's workers drop that only after `shutdown_background`,
+            // racing the process's exit, which then leaves the rclone's
+            // process group running (decision 206).
+            engine::stop_retention_commands();
             runtime.block_on(held.stop());
         }
         // A read of stdin can't be canceled: the runtime isn't waited for.
@@ -1160,6 +1178,7 @@ fn run_daemon(
             watching.abort();
         }
         let workers_stopped = workers.stop();
+        engine::stop_retention_commands();
         runs.freeze();
         log::info!("stopping ({})", cause.said());
         let mut stop = Stopping::new(shutdown::LIMIT);
@@ -1709,5 +1728,97 @@ mod tests {
             parsed(&["pairing-token", "--forget-computer", ""]).err(),
             Some(clap::error::ErrorKind::InvalidValue)
         );
+    }
+
+    /// A session's own stop, not the drop of the evaluation that started
+    /// it, kills the rclone a retention evaluation is starting: that drop
+    /// races the process's exit (decision 206). Run in a copy of the test
+    /// binary, since the stop seals the process's rclone registry, with the
+    /// evaluation on a runtime the session doesn't own, so nothing drops it.
+    #[cfg(unix)]
+    #[test]
+    fn a_session_s_stop_kills_the_rclone_an_evaluation_is_starting() {
+        use app::ports::{RepositoryAccess, Retention};
+        use domain::planning::RetentionPolicy;
+        use domain::secrets::SecretValue;
+        use std::time::{Duration, Instant};
+
+        const COPY: &str = "LADDERBACK_TEST_SESSION_STOP";
+        const NAME: &str = "tests::a_session_s_stop_kills_the_rclone_an_evaluation_is_starting";
+        let alive = |pid: &str| {
+            let mut probe = std::process::Command::new("kill");
+            let _ = probe.args(["-0", pid]).stderr(std::process::Stdio::null());
+            spawn_gate::hold(|| probe.status()).unwrap().success()
+        };
+        let Some(scratch) = std::env::var_os(COPY) else {
+            let scratch = tempfile::tempdir().unwrap();
+            let mut copy = std::process::Command::new(std::env::current_exe().unwrap());
+            let _ = testkit::daemon::isolate(&mut copy, scratch.path())
+                .args(["--exact", "--nocapture", NAME])
+                .env(COPY, scratch.path());
+            let output = spawn_gate::hold(|| copy.output()).unwrap();
+            assert!(output.status.success(), "{output:?}");
+            assert!(
+                String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+                "the copy didn't run the test: {output:?}"
+            );
+            return;
+        };
+        let child = std::path::Path::new(&scratch).join("child");
+        let session = Session::start(
+            &Localizer::new(&[]),
+            &McpMode::Headless,
+            Arc::new(app::recent_log::RecentLogRing::new()),
+        )
+        .unwrap()
+        .unwrap();
+        // The wrapper's child never says where it serves, and only a kill of
+        // its group stops it before the start's deadline, minutes away.
+        let stand_in = format!(
+            "sh -c 'sleep 600 & echo $! > \"$1\"; wait' sh '{}'",
+            child.display()
+        );
+        let access = RepositoryAccess {
+            repository: "rclone:demo-remote:repo".to_owned(),
+            repo_hot: None,
+            password: SecretValue::new("CANARY-retention-password"),
+            id: None,
+            entry: None,
+            options: [("rclone-command".to_owned(), stand_in)].into(),
+            options_hot: Default::default(),
+            options_cold: Default::default(),
+            secrets: Vec::new(),
+        };
+        let evaluating = tokio::runtime::Runtime::new().unwrap();
+        let _evaluation = evaluating.spawn(async move {
+            engine::RusticRetention
+                .removes(&access, &RetentionPolicy::default(), &[])
+                .await
+        });
+        let since = Instant::now();
+        let pid = loop {
+            let pid = std::fs::read_to_string(&child).unwrap_or_default();
+            if pid.ends_with('\n') {
+                break pid.trim().to_owned();
+            }
+            assert!(
+                since.elapsed() < Duration::from_secs(10),
+                "the wrapper's child never started"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(alive(&pid), "the wrapper's child runs");
+
+        session.end();
+        let since = Instant::now();
+        while alive(&pid) {
+            assert!(
+                since.elapsed() < Duration::from_secs(5),
+                "the wrapper's child outlived the session's stop"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // Only now: dropping it would stop the child too.
+        drop(evaluating);
     }
 }

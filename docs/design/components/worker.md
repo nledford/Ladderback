@@ -176,4 +176,6 @@ The worker keeps its own lines under the cap: it cuts each text field (log messa
 
   An `rclone` that has said where it serves but never answers is bounded by the read instead. When the use case's read timeout ends, or the read is dropped, the evaluation's `rclone version` and servers are killed, which closes their direct REST connections, and the evaluation stops waiting. Each REST request also has the repository's own `timeout`, up to 8 minutes, or 2 minutes when it sets none, with no retries, for a connection that stopping the server can't close; a request that runs out of it fails the read as timed out (`repository-read-timed-out`; decision 58, #346).
 
+  On Unix, each of those two kinds of daemon-started `rclone` leads its own process group. The daemon kills the group before reaping its direct child, so a wrapper that does not use `exec` cannot leave rclone serving after the start deadline, after the read is dropped, or after the evaluation ends ([decision 206](../decisions/206-rclone-stops-with-its-process-group.md)).
+
   Async code waits for the gate on tokio's blocking pool (`spawn_gate::hold_blocking`), so a start whose `exec` stalls never holds up the runtime's threads.

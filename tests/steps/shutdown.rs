@@ -165,3 +165,16 @@ fn log_says_gave_up_on_requests(agent: &mut Agent) {
         "the line doesn't say it gave up on the open requests: {line}"
     );
 }
+
+/// The open requests ended within their bound: none held the stop up.
+#[then("the daemon's log says the open requests ended without being given up on")]
+fn log_says_requests_ended(agent: &mut Agent) {
+    let log = agent.events.stopped_log();
+    let line = stopped_line(log);
+    assert!(
+        !line
+            .split(", ")
+            .any(|step| step.contains("open requests") && step.contains("gave up")),
+        "the line says it gave up on the open requests: {line}"
+    );
+}

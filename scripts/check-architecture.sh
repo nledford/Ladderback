@@ -379,6 +379,34 @@ else
   status=1
 fi
 
+# Unsafe code (development.md §13.5, rule 6): the workspace forbids it, every
+# crate takes the workspace's lints, and no source names `unsafe_code` (an
+# `allow` or `expect` of it, in any form) or has an `unsafe` block,
+# function, impl, trait or extern block.
+unsafe_ok=1
+if ! grep -qx 'unsafe_code = "forbid"' Cargo.toml; then
+  echo 'error: the root Cargo.toml no longer forbids unsafe_code in [workspace.lints.rust]' >&2
+  unsafe_ok=0
+fi
+while IFS= read -r manifest; do
+  lints=$(awk '/^\[lints\]/{on=1; next} /^\[/{on=0} on && NF' "$manifest")
+  if [[ $lints != 'workspace = true' ]] || grep -qE '^\[lints\.' "$manifest"; then
+    echo "error: $manifest doesn't take the workspace's lints alone ([lints] with workspace = true)" >&2
+    unsafe_ok=0
+  fi
+done < <(git ls-files '*Cargo.toml')
+unsafe_in=$(git grep -nE '(^|[^[:alnum:]_-])unsafe(_code|[[:space:]]*\{|[[:space:]]+(fn|impl|trait|extern)([^[:alnum:]_]|$))' -- '*.rs' || true)
+if [[ -n $unsafe_in ]]; then
+  echo 'error: unsafe code, or a lint let through for it, in:' >&2
+  echo "$unsafe_in" >&2
+  unsafe_ok=0
+fi
+if ((unsafe_ok)); then
+  echo "ok: unsafe code is forbidden everywhere, and every crate takes the workspace's lints"
+else
+  status=1
+fi
+
 cargo build --quiet --package domain --target wasm32-unknown-unknown
 echo "ok: domain builds for wasm32-unknown-unknown"
 
