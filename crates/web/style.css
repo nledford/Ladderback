@@ -996,10 +996,13 @@ td :is(ul, ol) {
 }
 
 /* A placeable in a cell's text, such as a path, an address or a snapshot's
-   ID, moves to the next line whole when the line it starts on has no room
-   for it, rather than breaking where that line runs out ("home-" /
-   "laptop.password"), and breaks inside only when it is wider than the cell,
-   then after a separator first (`<wbr>`, #430, #482). */
+   ID, with the punctuation that closes on it (`runs_view`, #512), moves to
+   the next line whole when the line it starts on has no room for it, rather
+   than breaking where that line runs out ("home-" / "laptop.password") or
+   leaving its comma to start a line, and breaks inside only when it is wider
+   than the cell, then after a separator first (`<wbr>`, #430, #482). Its
+   value is a `<bdi>`; its `dir` is the words' around it, so the punctuation
+   after the value follows the sentence, not the value. */
 td .placeable {
   display: inline-block;
   max-inline-size: 100%;

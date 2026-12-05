@@ -729,7 +729,29 @@ pub(crate) enum CellRun<'a> {
 /// [`runs`], each placeable taking the [`TRAILING_PUNCTUATION`] that starts
 /// the words after it.
 pub(crate) fn cell_runs(text: &str) -> Vec<CellRun<'_>> {
-    todo!("{text}")
+    let mut found = Vec::new();
+    for run in runs(text) {
+        match run {
+            Run::Placeable(value) => found.push(CellRun::Placeable {
+                value,
+                trailing: "",
+            }),
+            Run::Words(words) => {
+                let words = match found.last_mut() {
+                    Some(CellRun::Placeable { trailing, .. }) => {
+                        let rest = words.trim_start_matches(TRAILING_PUNCTUATION);
+                        *trailing = words.strip_suffix(rest).unwrap_or_default();
+                        rest
+                    }
+                    _ => words,
+                };
+                if !words.is_empty() {
+                    found.push(CellRun::Words(words));
+                }
+            }
+        }
+    }
+    found
 }
 
 /// Which way a text runs, for an element's `dir`.
@@ -742,7 +764,10 @@ pub(crate) enum Direction {
 impl Direction {
     /// The value of `dir` that says it.
     pub(crate) fn attribute(self) -> &'static str {
-        todo!()
+        match self {
+            Self::LeftToRight => "ltr",
+            Self::RightToLeft => "rtl",
+        }
     }
 }
 
@@ -752,7 +777,32 @@ impl Direction {
 /// sentence) never turns the sentence. `None` when no word has a letter
 /// with a direction, so the cell's direction holds.
 pub(crate) fn prose_direction(runs: &[CellRun<'_>]) -> Option<Direction> {
-    todo!("{runs:?}")
+    runs.iter()
+        .filter_map(|run| match run {
+            CellRun::Words(words) => Some(*words),
+            CellRun::Placeable { .. } => None,
+        })
+        .flat_map(str::chars)
+        .find_map(direction_of)
+}
+
+/// The direction a character sets, as Unicode's bidirectional classes L, R
+/// and AL do, for the letters of the scripts a catalog is written in: the
+/// marks that say a direction, a letter of a right-to-left script (Hebrew,
+/// Arabic, Syriac, Thaana, N'Ko and their presentation forms), or another
+/// letter. A digit, a space or punctuation sets none.
+fn direction_of(char: char) -> Option<Direction> {
+    match char {
+        '\u{200E}' => Some(Direction::LeftToRight),
+        '\u{200F}' => Some(Direction::RightToLeft),
+        _ if !char.is_alphabetic() => None,
+        '\u{0590}'..='\u{08FF}'
+        | '\u{FB1D}'..='\u{FDFF}'
+        | '\u{FE70}'..='\u{FEFF}'
+        | '\u{10800}'..='\u{10FFF}'
+        | '\u{1E800}'..='\u{1EFFF}' => Some(Direction::RightToLeft),
+        _ => Some(Direction::LeftToRight),
+    }
 }
 
 /// `address` in the parts a reader splits it into (#482): each ends after a
@@ -2109,8 +2159,14 @@ mod cell_runs {
                 "\u{2068}/גיבוי/סיסמה\u{2069}, which the repository’s \u{2068}password\u{2069} refers to.",
                 Some(Direction::LeftToRight),
             ),
-            ("12, ؟ \u{2068}/a\u{2069} גיבוי abc", Some(Direction::RightToLeft)),
-            ("\u{200F}12 \u{2068}/a\u{2069}", Some(Direction::RightToLeft)),
+            (
+                "12, ؟ \u{2068}/a\u{2069} גיבוי abc",
+                Some(Direction::RightToLeft),
+            ),
+            (
+                "\u{200F}12 \u{2068}/a\u{2069}",
+                Some(Direction::RightToLeft),
+            ),
             ("\u{200E}גיבוי", Some(Direction::LeftToRight)),
             ("كلمة", Some(Direction::RightToLeft)),
             ("été", Some(Direction::LeftToRight)),

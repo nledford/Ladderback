@@ -19,7 +19,7 @@ use leptos::wasm_bindgen::{JsCast, JsValue};
 use crate::announcer::Politeness;
 use crate::focus::{FocusWrap, focus_wrap};
 use crate::live::{reply, say};
-use crate::repositories::{Run, Sentence, address_parts, runs};
+use crate::repositories::{CellRun, Sentence, address_parts, cell_runs, prose_direction};
 use alert::rules::AlertTone;
 use skeleton::CardSkeleton;
 use skeleton::rules::{Awaited, Layout, Load, NOT_YET, Reveal, Timer};
@@ -505,17 +505,27 @@ pub(crate) fn cell_sentence_view(sentence: Sentence) -> impl IntoView {
 }
 
 /// A catalog's text in a table's cell, each placeable in it (a name, a path,
-/// an address) a `placeable` of its own: the cell moves one whole to the next
-/// line rather than breaking it where a line runs out, and breaks one longer
-/// than a line only after a separator in it (#430, #482).
+/// an address) a `placeable` of its own with the punctuation that closes on
+/// it ([`cell_runs`]): the cell moves the two whole to the next line rather
+/// than breaking the value where a line runs out, or leaving the comma to
+/// start a line, and breaks one longer than a line only after a separator in
+/// it (#430, #482, #512). The value is a `<bdi>`, which runs its own way;
+/// the punctuation after it follows the words' direction
+/// ([`prose_direction`]), never the value's, and the cell's when the words
+/// have none. No character is added, so a copy reads as the catalog wrote it.
 pub(crate) fn runs_view(text: &str) -> impl IntoView + use<> {
-    runs(text)
-        .into_iter()
+    let runs = cell_runs(text);
+    let dir = prose_direction(&runs).map(|direction| direction.attribute());
+    runs.into_iter()
         .map(|run| match run {
-            Run::Words(words) => words.to_owned().into_any(),
-            Run::Placeable(placeable) => {
-                view! { <span class="placeable">{address_view(placeable)}</span> }.into_any()
+            CellRun::Words(words) => words.to_owned().into_any(),
+            CellRun::Placeable { value, trailing } => view! {
+                <span class="placeable" dir=dir>
+                    <bdi>{address_view(value)}</bdi>
+                    {trailing.to_owned()}
+                </span>
             }
+            .into_any(),
         })
         .collect_view()
 }

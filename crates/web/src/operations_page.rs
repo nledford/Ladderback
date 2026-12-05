@@ -442,7 +442,10 @@ fn operations_table(
     let operation = Column::new(
         "operation",
         text(localizer, msg::UI_COLUMN_OPERATION),
-        Rem::tenths(80),
+        // A plan's name such as "demo-home" (6.3 rem in DejaVu Sans, Linux's
+        // default, with its text 5% wider) on one line, beside its 1 rem of
+        // padding.
+        Rem::tenths(75),
         move |row: Signal<OperationRow>| {
             // What an operation is and where it ran do not change, so its
             // name is worded once. It links to the operation's own page
@@ -475,7 +478,9 @@ fn operations_table(
     let status = Column::new(
         "status",
         text(localizer, msg::UI_COLUMN_STATUS),
-        Rem::tenths(95),
+        // A badge's icon and "Succeeded" on one line: 9 rem with its text
+        // 5% wider in DejaVu Sans, its padding and the cell's.
+        Rem::tenths(90),
         move |row: Signal<OperationRow>| status_view(&status_localizer, status_zone.clone(), row),
     )
     .cued(Cue::new(
@@ -515,10 +520,11 @@ fn operations_table(
     let result = Column::new(
         "result",
         text(localizer, msg::UI_COLUMN_RESULT),
-        // The rest of the page's 58 rem: room for a long path such as
-        // "/srv/backups/home-laptop.password" (18.1 rem in DejaVu Sans,
-        // Linux's default) on one line, beside its 1 rem of padding.
-        Rem::tenths(195),
+        // The rest of the page's 58 rem: room for a long path and the comma
+        // that a cell keeps with it, such as "/srv/backups/home-laptop.password,"
+        // (18.5 rem in DejaVu Sans, Linux's default, and 19.4 rem with its
+        // text 5% wider) on one line, beside its 1 rem of padding.
+        Rem::tenths(205),
         move |row: Signal<OperationRow>| result_view(&result_localizer, row),
     );
     let cancel_localizer = Arc::clone(localizer);
