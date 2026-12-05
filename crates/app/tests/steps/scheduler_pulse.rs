@@ -6,16 +6,22 @@
 //! scheduler that hung.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use app::fakes::FakeClock;
 use app::ports::Clock as _;
 use app::pulse::Pulse;
 use cucumber::{given, then, when};
 use domain::SignedDuration;
+use tokio::sync::Notify;
 
 use super::Agent;
 use super::staying_connected::online;
 use super::sync_replay::{WAKES, first};
+
+/// How long a step waits, at most, for the scheduler's task, which goes on
+/// on another of the runtime's threads, to pass.
+const IN_TIME: Duration = Duration::from_secs(5);
 
 /// The first agent's scheduler pulse, when a scenario gives it one.
 #[derive(Default)]
@@ -29,6 +35,8 @@ pub(super) struct PulseWorld {
     clock: Option<Arc<FakeClock>>,
     /// The scheduler marking the pulse, while it passes.
     scheduler: Option<tokio::task::JoinHandle<()>>,
+    /// Told each time the scheduler passed.
+    passed: Arc<Notify>,
 }
 
 impl Drop for PulseWorld {
@@ -60,9 +68,11 @@ impl PulseWorld {
             self.passing = Some(true);
             return;
         };
+        let passed = Arc::clone(&self.passed);
         self.scheduler = Some(tokio::spawn(async move {
             loop {
                 pulse.passed();
+                passed.notify_one();
                 clock.sleep(SignedDuration::from_secs(30)).await;
             }
         }));
@@ -71,7 +81,9 @@ impl PulseWorld {
 
 /// Once the sync started, the scheduler's first pass lands before the
 /// step ends, as the scheduler's loop passes before the agent's clock
-/// moves on.
+/// moves on. The scheduler's task runs on another of the runtime's
+/// threads, so the step waits until the pulse is fresh, on real time: the
+/// runtime's time isn't paused, and the agent's clock doesn't move here.
 #[given("the agent's scheduler passes every 30 seconds")]
 #[when("the agent's scheduler passes every 30 seconds")]
 async fn scheduler_passes(agent: &mut Agent) {
@@ -79,13 +91,16 @@ async fn scheduler_passes(agent: &mut Agent) {
     let Some(pulse) = agent.pairing.pulse.pulse.clone() else {
         return;
     };
-    for _ in 0..WAKES {
-        if !pulse.stale() {
-            return;
+    let passed = Arc::clone(&agent.pairing.pulse.passed);
+    // `notify_one` keeps a pass that lands before the step waits.
+    let fresh = async {
+        while pulse.stale() {
+            passed.notified().await;
         }
-        tokio::task::yield_now().await;
+    };
+    if tokio::time::timeout(IN_TIME, fresh).await.is_err() {
+        panic!("the scheduler never passed");
     }
-    panic!("the scheduler never passed");
 }
 
 #[given("the agent's scheduler hasn't passed yet")]

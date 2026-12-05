@@ -562,15 +562,20 @@ async fn restores_and_cancels(
     agent.restore.finished = Some(running.await.expect("the restore ran"));
 }
 
-/// Waits until the engine sleeps on `clock`, so the next `advance` wakes it.
+/// Waits until the engine, whose run goes on on another of the runtime's
+/// threads, sleeps on `clock`, so the next `advance` wakes it.
 async fn until_sleeping(clock: &FakeClock) {
-    for _ in 0..100_000 {
-        if clock.sleepers() > 0 {
-            return;
+    let asleep = async {
+        while clock.sleepers() == 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
         }
-        tokio::task::yield_now().await;
+    };
+    if tokio::time::timeout(Duration::from_secs(5), asleep)
+        .await
+        .is_err()
+    {
+        panic!("the engine never slept on the clock");
     }
-    panic!("the engine never slept on the clock");
 }
 
 #[then(expr = "the engine restores {string} into the new folder {string}")]
