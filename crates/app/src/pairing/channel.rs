@@ -5,10 +5,11 @@ use api::ErrorCode;
 use api::sync::HubFrame;
 use domain::fleet::{
     Ack, AgentEnvelope, Binding, CommandId, EpochSeconds, FIRST_SEQUENCE, HubEnvelope,
-    MAX_COMMANDS_IN_FLIGHT, Nonce, PayloadDigest, PlansReport, PublicKey, ReportedProgress,
-    SignedMessage, SigningSeed, WireName, ack_kind, command_result_kind, fresh_on_hub_time,
-    grants_kind, heartbeat_ack_kind, heartbeat_kind, plans_ack_kind, plans_kind, progress_kind,
-    release_kind, released_kind, report_kind, repos_kind, withheld_kind,
+    MAX_COMMANDS_IN_FLIGHT, Nonce, PayloadDigest, PlansReport, PublicKey, ReadId, ReadRequest,
+    ReportedProgress, SignedMessage, SigningSeed, WireName, ack_kind, command_result_kind,
+    fresh_on_hub_time, grants_kind, heartbeat_ack_kind, heartbeat_kind, plans_ack_kind, plans_kind,
+    progress_kind, read_result_kind, release_kind, released_kind, report_kind, repos_kind,
+    withheld_kind,
 };
 use domain::maintenance::{LeaseEpoch, RepoGrants, RepositoryReports, RunningBackup};
 use domain::{AgentId, RepositoryId, SignedDuration};
@@ -16,9 +17,10 @@ use domain::{AgentId, RepositoryId, SignedDuration};
 use super::wire::{
     HubMessage, agent_envelope_frame, command_result_payload, heartbeat_payload, hub_message,
     plans_payload, progress_payload, read_ack, read_command, read_grants, read_heartbeat_ack,
-    read_plans_ack, read_released, read_withheld, release_payload, report_payload, repos_payload,
+    read_plans_ack, read_read, read_released, read_result_payload, read_withheld, release_payload,
+    report_payload, repos_payload,
 };
-use crate::hub_commands::{CommandAnswer, ReceivedCommand};
+use crate::hub_commands::{CommandAnswer, Heard, ReadAnswer, ReceivedCommand};
 use crate::ports::{Clock, HubLink, LinkError, OutboxEntry, Signing, SigningError};
 
 /// Why a connection after the handshake went on no further. None carries a
@@ -78,6 +80,14 @@ pub struct AgentChannel {
     /// The commands dropped unacted to make room for a newer one, which
     /// the agent answers expired, at most [`MAX_COMMANDS_IN_FLIGHT`].
     dropped: VecDeque<CommandId>,
+    /// The hub's reads taken while the agent waited for another message,
+    /// which it hasn't answered, at most [`MAX_COMMANDS_IN_FLIGHT`].
+    reads: VecDeque<ReadRequest>,
+    /// The reads that came while [`MAX_COMMANDS_IN_FLIGHT`] were held,
+    /// which the agent refuses with [`ErrorCode::ReadBusy`] rather than
+    /// drop unanswered, at most [`MAX_COMMANDS_IN_FLIGHT`]: the hub sends
+    /// one read at a time, so only a hub that misbehaves sends more.
+    busy: VecDeque<ReadId>,
 }
 
 /// What every signed message on one connection is bound to.
@@ -125,6 +135,8 @@ impl AgentChannel {
             hello_sent,
             commands: VecDeque::new(),
             dropped: VecDeque::new(),
+            reads: VecDeque::new(),
+            busy: VecDeque::new(),
         }
     }
 
@@ -242,31 +254,53 @@ impl AgentChannel {
         }
     }
 
-    /// The next command the hub sent that the agent hasn't answered: one
-    /// it took while it waited for another message, or else the hub's
-    /// next, whenever it comes. Cancel-safe: a listen given up loses no
-    /// command. A signed message of a kind this build doesn't take is
-    /// counted and passed over.
-    pub async fn listen_command(&mut self) -> Result<ReceivedCommand, ChannelError> {
-        loop {
-            if let Some(command) = self.commands.pop_front() {
-                return Ok(command);
-            }
-            let frame = self.link.listen().await?;
-            // A message that isn't a command, unasked, is passed over.
-            let _ = self.take(&frame)?;
-        }
-    }
-
     /// The next command the hub sent while the agent waited for another
     /// message, which it hasn't answered; none when there is none.
     pub fn buffered_command(&mut self) -> Option<ReceivedCommand> {
         self.commands.pop_front()
     }
 
+    /// The next command or read the hub sent that the agent hasn't
+    /// answered, commands first: one it took while it waited for another
+    /// message, or else the hub's next, whenever it comes. Cancel-safe: a
+    /// listen given up loses nothing it heard. A signed message of a kind
+    /// this build doesn't take is counted and passed over.
+    pub async fn listen(&mut self) -> Result<Heard, ChannelError> {
+        loop {
+            if let Some(command) = self.commands.pop_front() {
+                return Ok(Heard::Command(command));
+            }
+            if let Some(read) = self.reads.pop_front() {
+                return Ok(Heard::Read(read));
+            }
+            let frame = self.link.listen().await?;
+            // A message that is neither, unasked, is passed over.
+            let _ = self.take(&frame)?;
+        }
+    }
+
+    /// The next read the hub sent while the agent waited for another
+    /// message, which it hasn't answered; none when there is none.
+    pub fn buffered_read(&mut self) -> Option<ReadRequest> {
+        self.reads.pop_front()
+    }
+
+    /// Sends `answer` to the hub's read `id` (`ReadResult`), within one
+    /// frame, signed with the next sequence number.
+    pub async fn send_read_result(
+        &mut self,
+        id: ReadId,
+        answer: &ReadAnswer,
+    ) -> Result<(), ChannelError> {
+        self.send(read_result_kind(), read_result_payload(id, answer))
+            .await
+    }
+
     /// Answers each command the agent dropped unacted to make room for a
     /// newer one: it came too long before the agent could act on it, so
-    /// its answer is [`ErrorCode::CommandExpired`].
+    /// its answer is [`ErrorCode::CommandExpired`]. Then refuses each read
+    /// that came while the agent held as many as it takes, with
+    /// [`ErrorCode::ReadBusy`].
     pub async fn answer_dropped(&mut self) -> Result<(), ChannelError> {
         while let Some(id) = self.dropped.pop_front() {
             let expired = CommandAnswer::Refused {
@@ -274,6 +308,10 @@ impl AgentChannel {
                 retry_at: None,
             };
             self.send_command_result(id, &expired).await?;
+        }
+        while let Some(id) = self.busy.pop_front() {
+            self.send_read_result(id, &ReadAnswer::Refused(ErrorCode::ReadBusy))
+                .await?;
         }
         Ok(())
     }
@@ -287,6 +325,17 @@ impl AgentChannel {
     ) -> Result<(), ChannelError> {
         self.send(command_result_kind(), command_result_payload(id, answer))
             .await
+    }
+
+    /// Sends `payload` as a message of `kind`, signed as any other: for a
+    /// test of what the hub does with a message the agent wouldn't write.
+    #[cfg(test)]
+    pub(crate) async fn send_as_is(
+        &mut self,
+        kind: WireName,
+        payload: Vec<u8>,
+    ) -> Result<(), ChannelError> {
+        self.send(kind, payload).await
     }
 
     /// Sends a message of `kind` holding `payload`, signed with the next
@@ -330,10 +379,11 @@ impl AgentChannel {
     }
 
     /// The signed message `frame` holds, once it holds; none when it is a
-    /// command, which is kept to be answered, with the hub's time it came
-    /// at. One that finds [`MAX_COMMANDS_IN_FLIGHT`] held unanswered makes
-    /// room by dropping the oldest, which the hub has stopped waiting for:
-    /// it waits on no more at once.
+    /// command or a read, which is kept to be answered, a command with the
+    /// hub's time it came at. A command that finds
+    /// [`MAX_COMMANDS_IN_FLIGHT`] held unanswered makes room by dropping
+    /// the oldest, which the hub has stopped waiting for: it waits on no
+    /// more at once. A read that finds as many is kept to be refused.
     fn take(&mut self, frame: &HubFrame) -> Result<Option<HubEnvelope>, ChannelError> {
         let since = self.clock.monotonic().saturating_sub(self.hello_sent);
         let Ok(HubMessage::Signed(envelope)) = hub_message(frame) else {
@@ -361,6 +411,20 @@ impl AgentChannel {
         self.next_received = self.next_received.saturating_add(1);
         if !fresh_on_hub_time(self.welcomed_at, since, envelope.expires_at) {
             return Err(ChannelError::Expired);
+        }
+        if let Some(read) =
+            read_read(&envelope.kind, &envelope.payload).map_err(|_| ChannelError::OutOfTurn)?
+        {
+            if self.reads.len() < MAX_COMMANDS_IN_FLIGHT {
+                self.reads.push_back(read);
+            } else {
+                if self.busy.len() >= MAX_COMMANDS_IN_FLIGHT {
+                    // Older still: the hub has stopped waiting for it.
+                    self.busy.pop_front();
+                }
+                self.busy.push_back(read.id);
+            }
+            return Ok(None);
         }
         let request =
             read_command(&envelope.kind, &envelope.payload).map_err(|_| ChannelError::OutOfTurn)?;

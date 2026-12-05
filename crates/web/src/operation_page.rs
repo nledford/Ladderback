@@ -389,8 +389,6 @@ fn RunLog(localizer: Arc<Localizer>, id: String, opened: RwSignal<u64>) -> impl 
     let body = text(&localizer, msg::UI_OPERATION_LOG_BODY);
     let loading = text(&localizer, msg::UI_LOADING);
     let unreachable = text(&localizer, msg::UI_UNREACHABLE_BODY);
-    let none = text(&localizer, msg::UI_OPERATION_LOG_NONE);
-    let gone = text(&localizer, msg::UI_OPERATION_LOG_GONE);
     let older = text(&localizer, msg::UI_OPERATION_LOG_OLDER);
     let notes_localizer = Arc::clone(&localizer);
     let table_localizer = Arc::clone(&localizer);
@@ -402,20 +400,7 @@ fn RunLog(localizer: Arc<Localizer>, id: String, opened: RwSignal<u64>) -> impl 
         if !read_once.get() {
             return Vec::new();
         }
-        run_log::notes(written.get(), let_go.get(), lost.get())
-            .into_iter()
-            .map(|note| {
-                let count =
-                    |id, count| text_with(&notes_localizer, id, &[("count", MsgArg::Count(count))]);
-                let words = match note {
-                    LogNote::Gone => gone.clone(),
-                    LogNote::LetGo(let_go) => count(msg::UI_OPERATION_LOG_LET_GO, let_go),
-                    LogNote::Lost(lost) => count(msg::UI_OPERATION_LOG_LOST, lost),
-                    LogNote::NoLines => none.clone(),
-                };
-                view! { <p>{words}</p> }.into_any()
-            })
-            .collect::<Vec<_>>()
+        notes_view(&notes_localizer, written.get(), let_go.get(), lost.get())
     };
     // Built again only when the button comes or goes, not with each page
     // it adds, so focus stays on it while older lines are left.
@@ -425,7 +410,12 @@ fn RunLog(localizer: Arc<Localizer>, id: String, opened: RwSignal<u64>) -> impl 
             read_page.run(Some(before));
         }
     });
-    let table = lines_table(&table_localizer, lines);
+    let table = lines_table(
+        &table_localizer,
+        lines,
+        TableName::Heading(LOG_HEADING_ID.to_owned()),
+        ColumnsChoice::new("operation-log", Arc::clone(&table_localizer)),
+    );
     view! {
         <h2 id=LOG_HEADING_ID tabindex="-1">
             {heading_words}
@@ -469,11 +459,40 @@ fn RunLog(localizer: Arc<Localizer>, id: String, opened: RwSignal<u64>) -> impl 
     }
 }
 
+/// What a run's Log says of its lines, from the counts a page of them gave
+/// (`written`, `let_go`, `lost`), each a paragraph; which notes show is
+/// decided on the host (`operations::run_log`). A machine's page on the hub
+/// says the same of its runs (`machine_page/run_log.rs`).
+pub(crate) fn notes_view(
+    localizer: &Localizer,
+    written: u64,
+    let_go: u64,
+    lost: u64,
+) -> Vec<AnyView> {
+    run_log::notes(written, let_go, lost)
+        .into_iter()
+        .map(|note| {
+            let count = |id, count| text_with(localizer, id, &[("count", MsgArg::Count(count))]);
+            let words = match note {
+                LogNote::Gone => text(localizer, msg::UI_OPERATION_LOG_GONE),
+                LogNote::LetGo(let_go) => count(msg::UI_OPERATION_LOG_LET_GO, let_go),
+                LogNote::Lost(lost) => count(msg::UI_OPERATION_LOG_LOST, lost),
+                LogNote::NoLines => text(localizer, msg::UI_OPERATION_LOG_NONE),
+            };
+            view! { <p>{words}</p> }.into_any()
+        })
+        .collect()
+}
+
 /// The table of the run's lines shown, newest first: when each was written,
-/// its level, its source and its message.
-fn lines_table(
+/// its level, its source and its message; named `name`, with the Columns
+/// panel `columns_choice`. A machine's page on the hub shows its runs'
+/// lines in it too (`machine_page/run_log.rs`).
+pub(crate) fn lines_table(
     localizer: &Arc<Localizer>,
     lines: RwSignal<Vec<LogLineDto>>,
+    name: TableName,
+    columns_choice: ColumnsChoice,
 ) -> impl IntoView + use<> {
     // The table is hidden while it has no line, and the notes say why: its
     // own empty sentence would sit hidden in the page, saying the run wrote
@@ -543,8 +562,8 @@ fn lines_table(
     ];
     view! {
         <Table
-            name=TableName::Heading(LOG_HEADING_ID.to_owned())
-            columns_choice=ColumnsChoice::new("operation-log", Arc::clone(localizer))
+            name=name
+            columns_choice=columns_choice
             row_header=row_header
             columns=columns
             rows=Signal::derive(move || lines.get())

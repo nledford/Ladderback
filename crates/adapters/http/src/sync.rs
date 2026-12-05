@@ -533,6 +533,11 @@ mod served {
                         }
                     }
                     Woke::Command(Some(OutgoingCommand { kind, payload })) => {
+                        // A read whose asker stopped waiting while it sat in
+                        // the queue isn't sent: the read after it would wait.
+                        if !self.pairing.still_asked(&kind, &payload) {
+                            continue;
+                        }
                         let Some(frame) = self.pairing.command_frame(session, kind, payload).await
                         else {
                             continue;

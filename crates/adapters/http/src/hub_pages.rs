@@ -28,7 +28,8 @@ use app::hub_commands::CommandAnswer;
 use app::pairing::{
     ApprovalAsk, CommandAsk, CommandAskRefused, HubPairing, HubPairingError, KitAsk, KitAskRefused,
     KitConfirmRefused, KitConfirmation, KitDownload, KitGroupAsk, KitShown, Machine, MadeToken,
-    RecoveryAsk, RemovalAsk, TokenAsk, TokenAskRefused, progress_dto, time_of,
+    ReadAsk, ReadAskRefused, RecoveryAsk, RemovalAsk, TokenAsk, TokenAskRefused, progress_dto,
+    time_of,
 };
 use app::ports::KitViewsError;
 use axum::Router;
@@ -39,8 +40,8 @@ use domain::access::SessionTag;
 use domain::access::step_up::StepUpConfirmation;
 use domain::execution::skipped::SkipReason;
 use domain::fleet::{
-    AgentRecord, AgentStatus, ApprovalRefused, Fingerprint, HubAddress, HubCommand, HubRoute,
-    HubScheme, KitView, KitViewer, KitWay, Leaving, ListedAgent, PlansReport, PublicKey,
+    AgentRecord, AgentStatus, ApprovalRefused, Fingerprint, HubAddress, HubCommand, HubRead,
+    HubRoute, HubScheme, KitView, KitViewer, KitWay, Leaving, ListedAgent, PlansReport, PublicKey,
     RemovalRefused, ReportedOutcome, RouteRefused, SEED_GROUPS, TokenId, TokenTls, TypedGroup,
 };
 use domain::planning::ScheduledMaintenance;
@@ -71,6 +72,10 @@ const MACHINE_RUNS_PATH: &str = "/api/v1/hub/machines/{id}/runs";
 /// [`api::machine_cancel_path`] names it.
 const MACHINE_CANCEL_PATH: &str = "/api/v1/hub/machines/{id}/operations/{operation}/cancel";
 
+/// The path the page reads a page of one machine's run's log at: `GET`, as
+/// [`api::machine_operation_log_path`] names it.
+const MACHINE_OPERATION_LOG_PATH: &str = "/api/v1/hub/machines/{id}/operations/{operation}/log";
+
 /// `routes` with the hub's own.
 pub(crate) fn routes(routes: Router<AppState>) -> Router<AppState> {
     routes
@@ -87,6 +92,10 @@ pub(crate) fn routes(routes: Router<AppState>) -> Router<AppState> {
         .route(MACHINE_REJECTION_PATH, axum::routing::post(reject))
         .route(MACHINE_RUNS_PATH, axum::routing::post(run_plan))
         .route(MACHINE_CANCEL_PATH, axum::routing::post(cancel_operation))
+        .route(
+            MACHINE_OPERATION_LOG_PATH,
+            axum::routing::get(operation_log),
+        )
         .route(api::HUB_RECOVERY_PATH, axum::routing::get(recovery))
         .route(
             api::HUB_RECOVERY_CONFIRMATION_PATH,
@@ -963,6 +972,84 @@ async fn cancel_operation(
         }
         Ok(answer) => machine_answer_refused(&answer, &subject),
         Err(refused) => command_refused(refused, &subject),
+    }
+}
+
+/// A page of the log of the run the path names, read from the machine it
+/// names over the link (decision 204, point 7): `200` with the page, which
+/// the hub passes on and keeps nowhere (I4), or why there is none. Like
+/// every answer of the API, it is sent `Cache-Control: no-store`.
+async fn operation_log(
+    State(state): State<AppState>,
+    Path((id, operation)): Path<(String, String)>,
+    axum::extract::Query(query): axum::extract::Query<Vec<(String, String)>>,
+    request: Request,
+) -> Response {
+    let Some(pairing) = pairing_of(&state) else {
+        return not_a_hub();
+    };
+    let before = match crate::run_log_before(query) {
+        Ok(before) => before,
+        Err(refused) => return *refused,
+    };
+    let peer = match peer_of(&request) {
+        Ok(peer) => peer,
+        Err(refused) => return *refused,
+    };
+    let beyond = beyond_loopback(request.headers(), peer);
+    let Ok(agent) = Uuid::parse_str(&id).map(AgentId::from_uuid) else {
+        return crate::refused(StatusCode::NOT_FOUND, ErrorCode::MachineUnknown);
+    };
+    let Ok(op) = Uuid::parse_str(&operation).map(OperationId::from_uuid) else {
+        return crate::refused_with(
+            StatusCode::NOT_FOUND,
+            ErrorCode::OperationUnknown,
+            vec![("operation", api::MsgArg::Text(operation))],
+        );
+    };
+    let ask = ReadAsk {
+        agent,
+        read: HubRead::OpLog { op, before },
+        beyond_loopback: beyond,
+    };
+    match pairing.read_asked(ask).await {
+        Ok(page) => (
+            StatusCode::OK,
+            axum::Json(api::MachineRunLogDto {
+                lines: page.lines,
+                next: page.next,
+                let_go: page.let_go,
+                lost: page.lost,
+                written: page.written,
+            }),
+        )
+            .into_response(),
+        Err(refused) => read_refused(refused, &operation),
+    }
+}
+
+/// The hub's refusal of a read of the run `operation`'s log, or the
+/// machine's, by its kind.
+fn read_refused(refused: ReadAskRefused, operation: &str) -> Response {
+    let code = refused.code();
+    match refused {
+        ReadAskRefused::NeedsSignIn => crate::refused(StatusCode::FORBIDDEN, code),
+        ReadAskRefused::MachineUnknown => crate::refused(StatusCode::NOT_FOUND, code),
+        ReadAskRefused::Refused(ErrorCode::OperationUnknown) => crate::refused_with(
+            StatusCode::NOT_FOUND,
+            code,
+            vec![("operation", api::MsgArg::Text(operation.to_owned()))],
+        ),
+        // The machine's own busy answer is the hub's: too many reads.
+        ReadAskRefused::Busy | ReadAskRefused::Refused(ErrorCode::ReadBusy) => {
+            crate::refused(StatusCode::TOO_MANY_REQUESTS, code)
+        }
+        ReadAskRefused::OnMachine
+        | ReadAskRefused::Unsupported
+        | ReadAskRefused::NotSent
+        | ReadAskRefused::Refused(_) => crate::refused(StatusCode::CONFLICT, code),
+        ReadAskRefused::NoAnswer => crate::refused(StatusCode::GATEWAY_TIMEOUT, code),
+        ReadAskRefused::Unavailable => crate::unavailable(code, Vec::new(), None),
     }
 }
 

@@ -25,10 +25,16 @@ pub struct InMemoryAgentRegistry {
     /// The error listing the agents fails with, as a database that can't
     /// be read does.
     unlisted: Mutex<Option<StoreError>>,
+    /// The error reading one agent fails with.
+    unread: Mutex<Option<StoreError>>,
+    /// How long reading one agent waits on its clock, as a store slow to
+    /// answer does.
+    slow_reads: Mutex<Option<Keeping>>,
 }
 
-/// How long keeping a token takes: `clock` moves on by `by` as one is kept,
-/// as a real store's write takes time.
+/// How long a call takes on `clock`, as a real store's reads and writes
+/// take time: keeping a token moves `clock` on by `by`, and reading an
+/// agent waits `by` on it.
 struct Keeping {
     clock: Arc<FakeClock>,
     by: SignedDuration,
@@ -95,6 +101,20 @@ impl InMemoryAgentRegistry {
     /// Listing the agents fails with `error` from now on.
     pub fn fails_to_list(&self, error: StoreError) {
         *self.unlisted.lock().unwrap_or_else(PoisonError::into_inner) = Some(error);
+    }
+
+    /// Reading one agent fails with `error` from now on.
+    pub fn fails_to_read(&self, error: StoreError) {
+        *self.unread.lock().unwrap_or_else(PoisonError::into_inner) = Some(error);
+    }
+
+    /// Reading one agent waits `by` on `clock` from now on, as a store
+    /// slow to answer does.
+    pub fn takes_to_read(&self, clock: Arc<FakeClock>, by: SignedDuration) {
+        *self
+            .slow_reads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Keeping { clock, by });
     }
 }
 
@@ -258,6 +278,18 @@ impl AgentRegistry for InMemoryAgentRegistry {
     }
 
     async fn agent(&self, agent_id: AgentId) -> Result<Option<AgentRecord>, StoreError> {
+        let slow = self
+            .slow_reads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|reading| (reading.clock.clone(), reading.by));
+        if let Some((clock, by)) = slow {
+            crate::ports::Clock::sleep(&*clock, by).await;
+        }
+        if let Some(error) = &*self.unread.lock().unwrap_or_else(PoisonError::into_inner) {
+            return Err(error.clone());
+        }
         Ok(self
             .kept()
             .agents

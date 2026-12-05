@@ -286,6 +286,32 @@ pub fn machine_cancel_path(machine_id: &str, operation: &str) -> String {
     format!("{HUB_MACHINES_PATH}/{machine_id}/operations/{operation}/cancel")
 }
 
+/// Where the hub's page reads a page of the run `operation`'s log from the
+/// machine `machine_id` (§16, decision 204, point 7): `GET`, the newest
+/// page, or with `?before=<number>` the page below that line, answered
+/// with a [`MachineRunLogDto`].
+pub fn machine_operation_log_path(machine_id: &str, operation: &str) -> String {
+    format!("{HUB_MACHINES_PATH}/{machine_id}/operations/{operation}/log")
+}
+
+/// A page of a machine's run's log, as the machine sent it to the hub
+/// (decision 204, point 4): as many of its lines as fit one frame, newest
+/// first, masked on the machine (I4); `next`, the `before` that reads the
+/// older lines, absent on the last page; and the run's counts, as on
+/// [`crate::OperationLogDto`], so the hub says of a run with no line what
+/// the machine's own page says. A line too long for a frame ends cut, with
+/// `…`. The hub keeps none of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct MachineRunLogDto {
+    pub lines: Vec<crate::LogLineDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<u64>,
+    pub let_go: u64,
+    pub lost: u64,
+    pub written: u64,
+}
+
 /// A run of the machine's plan `plan` asked for on the hub's page.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]

@@ -1,6 +1,7 @@
 mod agents_page;
 mod approval;
 mod commands;
+mod reads;
 mod recovery_kit;
 mod recovery_mode;
 mod tokens;

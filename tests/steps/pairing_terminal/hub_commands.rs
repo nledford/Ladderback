@@ -72,7 +72,7 @@ async fn signed_in(agent: &mut Agent, password: String) {
 }
 
 /// The agent ID of the machine the hub's dashboard lists as `hostname`.
-async fn machine_id(agent: &Agent, hostname: &str) -> String {
+pub(super) async fn machine_id(agent: &Agent, hostname: &str) -> String {
     let (status, body) = page_asks(agent, "GET", api::HUB_DASHBOARD_PATH, String::new()).await;
     assert_eq!(status, 200, "{body}");
     let machines: api::HubMachinesDto =
@@ -125,7 +125,7 @@ async fn another_site_runs(agent: &mut Agent, plan: String, hostname: String) {
 }
 
 /// The machine's operation the hub's answer named.
-fn started_operation(agent: &Agent) -> String {
+pub(super) fn started_operation(agent: &Agent) -> String {
     let (status, body) = agent
         .pairing_terminal
         .page_answer

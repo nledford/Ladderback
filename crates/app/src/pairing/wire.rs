@@ -33,6 +33,7 @@ use crate::ports::OutboxEntry;
 
 mod commands;
 mod live;
+mod reads;
 
 pub use commands::{
     answer_to, command_payload, command_result_payload, read_command, read_command_result,
@@ -43,6 +44,8 @@ pub use live::{
     progress_payload, read_heartbeat, read_heartbeat_ack, read_plans, read_plans_ack,
     read_progress,
 };
+
+pub use reads::{ReadPage, read_payload, read_read, read_read_result, read_result_payload};
 
 /// What an agent's frame holds, read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -217,12 +220,10 @@ pub fn hello_payload(hello: &Hello) -> Vec<u8> {
         zone: hello.zone.as_ref().map(|zone| zone.as_str().to_owned()),
         machine: hello.machine.as_ref().map(MachineFingerprint::to_hex),
         outbox: hello.outbox.map(outbox_payload),
-        accepts: hello.accepts.as_ref().map(|accepts| {
-            accepts
-                .kinds()
-                .map(|kind| kind.wire_name().to_owned())
-                .collect()
-        }),
+        accepts: hello
+            .accepts
+            .as_ref()
+            .map(|accepts| accepts.names().map(str::to_owned).collect()),
     }
     .to_bytes()
 }

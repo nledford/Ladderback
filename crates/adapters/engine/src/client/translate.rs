@@ -503,6 +503,12 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 | ErrorCode::MachineRunRefused
                 | ErrorCode::CommandBackupsOnly
                 | ErrorCode::MachineCancelRefused
+                | ErrorCode::RunLogOnMachine
+                | ErrorCode::RunLogUnsupported
+                | ErrorCode::RunLogNotSent
+                | ErrorCode::RunLogNoAnswer
+                | ErrorCode::ReadKindNotAccepted
+                | ErrorCode::ReadBusy
                 | ErrorCode::Unknown => FailureReason::EngineFailed { detail },
             })
         }

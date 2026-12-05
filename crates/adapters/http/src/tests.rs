@@ -1536,7 +1536,9 @@ async fn an_operations_log_refuses_a_before_that_is_not_a_line_number() {
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{before:?}");
         assert_eq!(
             body(response).await,
-            r#"{"code":"invalid-cursor"}"#,
+            format!(
+                r#"{{"code":"invalid-cursor","args":{{"cursor":{{"type":"text","value":"{before}"}}}}}}"#
+            ),
             "{before:?}"
         );
     }
