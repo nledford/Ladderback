@@ -156,3 +156,14 @@ async fn a_read_the_engine_refuses_after_its_identify_is_refused_as_the_engine_r
         })
     );
 }
+
+/// A retention whose read of the repository ran out of time is refused as a
+/// read that timed out, not as an engine that couldn't run (#346).
+#[test]
+fn a_retention_read_that_ran_out_of_time_is_refused_as_timed_out() {
+    let plan = domain::PlanId::parse("home").expect("a plan ID");
+    assert_eq!(
+        super::retention_failed(crate::ports::RetentionError::TimedOut, &plan),
+        MaintenanceError::TimedOut
+    );
+}

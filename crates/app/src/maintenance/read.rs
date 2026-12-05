@@ -102,6 +102,7 @@ pub(super) fn sources_failed(error: SourcesError) -> MaintenanceError {
 pub(super) fn retention_failed(error: RetentionError, plan: &PlanId) -> MaintenanceError {
     match error {
         RetentionError::Engine { detail } => MaintenanceError::Engine { detail },
+        RetentionError::TimedOut => MaintenanceError::TimedOut,
         RetentionError::InvalidPolicy => MaintenanceError::InvalidRetention { plan: plan.clone() },
     }
 }
