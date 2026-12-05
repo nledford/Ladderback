@@ -428,6 +428,7 @@ pub(crate) fn Operations(localizer: Arc<Localizer>) -> impl IntoView {
 /// Its row header takes focus from a script, not from Tab: a control in the
 /// row that goes while it holds focus, as the progress bar does when its run
 /// ends, hands focus to it rather than to the page (WCAG 2.4.3).
+/// If the whole row or table leaves, the page's heading takes focus instead.
 fn operations_table(
     localizer: &Arc<Localizer>,
     connection: &Connection,
@@ -553,6 +554,7 @@ fn operations_table(
             state=State::Ready
             sentences=sentences
             row_header_id=header_id
+            row_focus_fallback=PAGE_HEADING_ID
             marks=marks
         />
     }

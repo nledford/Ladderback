@@ -90,6 +90,7 @@ export class ScriptedDaemon {
   /** The history the page reads: the operations as the daemon's wire has
    *  them, newest first. */
   #operations: Operation[] = [];
+  #operationNumber = 0;
   /** The events stream the page last opened, once it has one open; none
    *  between a drop, or the page's own close, and the page's next one. */
   #stream: WebSocketRoute | null = null;
@@ -152,6 +153,11 @@ export class ScriptedDaemon {
    *  first: what it replays to a stream that resumes after one of them. */
   #told: Array<Record<string, unknown>> = [];
 
+  #nextOperationId(): string {
+    this.#operationNumber += 1;
+    return `018f0000-0000-7000-8000-${String(this.#operationNumber).padStart(12, "0")}`;
+  }
+
   /** Adds a backup of `plan` to the history, newer than every one before it.
    *  Its instants are RFC 3339, UTC; the one that has not happened yet is
    *  left out. A failed one carries its failure as the daemon's wire has it:
@@ -177,7 +183,7 @@ export class ScriptedDaemon {
     },
   ): void {
     this.#operations.unshift({
-      id: `018f0000-0000-7000-8000-${String(this.#operations.length + 1).padStart(12, "0")}`,
+      id: this.#nextOperationId(),
       plan,
       kind: "backup",
       status,
@@ -191,15 +197,14 @@ export class ScriptedDaemon {
     });
   }
 
-  /** Adds a check of the repository `repository` (its alias on this
-   *  agent) to the history, running since `startedAt`. */
-  addRunningCheck(repository: string, startedAt: string): void {
+  /** Adds a check of `repository` to the history, queued or already running. */
+  addCheck(repository: string, queuedAt: string, startedAt: string | null = null): void {
     this.#operations.unshift({
-      id: `018f0000-0000-7000-8000-${String(this.#operations.length + 1).padStart(12, "0")}`,
+      id: this.#nextOperationId(),
       plan: "",
       kind: "check",
-      status: "running",
-      "queued-at": startedAt,
+      status: startedAt === null ? "queued" : "running",
+      "queued-at": queuedAt,
       "started-at": startedAt,
       "finished-at": null,
       "warning-codes": [],
@@ -228,7 +233,7 @@ export class ScriptedDaemon {
    *  the new folder `folder`, or in place when `folder` is null (#813). */
   addRunningRestore(entry: string, repository: string, folder: string | null, startedAt: string): void {
     this.#operations.unshift({
-      id: `018f0000-0000-7000-8000-${String(this.#operations.length + 1).padStart(12, "0")}`,
+      id: this.#nextOperationId(),
       plan: "",
       kind: "restore",
       status: "running",
@@ -889,6 +894,13 @@ export class ScriptedDaemon {
       current,
       total,
     });
+  }
+
+  /** The daemon drops a check from its history and tells the page it left. */
+  async removeCheck(repository: string): Promise<void> {
+    const check = this.#checkOf(repository);
+    this.#operations = this.#operations.filter((operation) => operation !== check);
+    await this.#tell({ type: "operation-removed", operation: check.id });
   }
 
   /** The backup of `plan` succeeds: its log has the end and what the backup

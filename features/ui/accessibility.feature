@@ -255,6 +255,59 @@ Feature: Accessibility of the app shell
     And focus is on the row header "demo-home"
     And the polite region comes to contain "Backup canceled."
 
+  Scenario: Focus moves to the Operations heading when the focused row leaves and other rows stay
+    Given the daemon reports queued checks of "demo" and "other"
+    When I open the address "/operations"
+    And the table "Operations" has a row "Check of demo" that shows "Queued"
+    And I skip to the content
+    And I press Tab until focus is on the link "Check of demo"
+    And the check of "demo" leaves the operation history
+    Then the table "Operations" has no row "Check of demo"
+    And the table "Operations" has a row "Check of other" that shows "Queued"
+    And focus is on the heading "Operations"
+    When I press Tab until focus is on the button "Pause live updates"
+    And the check of "other" leaves the operation history
+    Then the page shows the paragraph "No operations yet."
+    And focus stays on the button "Pause live updates"
+
+  Scenario: Focus moves to the Operations heading when the last row leaves
+    Given the daemon reports a queued check of "demo"
+    When I open the address "/operations"
+    And the table "Operations" has a row "Check of demo" that shows "Queued"
+    And I skip to the content
+    And I press Tab until focus is on the button "Cancel the check of demo"
+    And the check of "demo" leaves the operation history
+    Then the page shows the paragraph "No operations yet."
+    And focus is on the heading "Operations"
+
+  Scenario: Focus moves to the Operations heading when the daemon goes away
+    Given the daemon reports a running backup of "demo-home"
+    When I open the address "/operations"
+    And the table "Operations" has a row "demo-home" that shows "Running"
+    And the daemon reports that the backup of "demo-home" is backing up, 2 GiB of 20 GiB done
+    And I skip to the content
+    And I press Tab until focus is on the progressbar "Backup progress of demo-home"
+    And the daemon goes away
+    Then the page shows the heading "Cannot reach Ladderback"
+    And focus is on the heading "Cannot reach Ladderback"
+
+  Scenario: Focus stays in the Operations row when its Cancel button leaves as the row moves
+    Given the daemon reports queued backups of "demo-home" and "demo-photos"
+    And the daemon holds back the opening of the page's events stream
+    When I open the address "/operations"
+    And the table "Operations" has a row "demo-photos" that shows "Queued"
+    And I skip to the content
+    And I press Tab until focus is on the button "Sort by started"
+    And I press Enter
+    And I press Tab until focus is on the button "Cancel demo-home"
+    And the backup of "demo-home" starts before the page's events stream is open
+    And the daemon reports that the backup of "demo-home" has been canceled
+    And the daemon opens the events stream it held back
+    Then the table "Operations" has a row "demo-home" that shows "Canceled"
+    And the table "Operations" has a row "demo-photos" that shows "Queued"
+    And the table "Operations" shows its "Started" column newest first
+    And focus is on the row header "demo-home"
+
   Scenario: The operations table sorts oldest first on the second press of its sort button
     Given the daemon reports two finished backups of "demo-home"
     When I open the address "/operations"

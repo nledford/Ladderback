@@ -14,10 +14,12 @@ use l10n::{Localizer, msg};
 use lepticons_data::LucideGlyph;
 use leptos::prelude::*;
 use leptos::wasm_bindgen::JsCast;
-use leptos::wasm_bindgen::closure::Closure;
 
 use super::button::{Appearance, Button, Content};
-use super::{Checkbox, Icon, Spinner, Tip, Tooltip, focus_element};
+use super::{
+    Checkbox, Icon, Spinner, Tip, Tooltip, focus_element, focused_within, hand_focus_after_update,
+    hand_focus_when_gone_within,
+};
 use crate::announcer::Politeness;
 use crate::live::reply;
 use crate::page::storage;
@@ -396,8 +398,9 @@ pub struct Footer {
 ///   spinner's (4.1.3).
 /// - **A key for each row unlike every other row's**, since rows are told
 ///   apart by it: a row whose key an earlier row has doesn't show (#138).
-/// - **Focus moved on when its row goes**, such as to the next row or the
-///   page's heading, since a removed row takes its focus with it (2.4.3).
+/// - **Focus moved on when its row goes** (2.4.3): `row_focus_fallback`, if
+///   given, names a stable element outside the table to take focus if its
+///   focused row or the whole table body goes away.
 #[component]
 pub fn Table<R, K, KF>(
     name: Name,
@@ -410,6 +413,7 @@ pub fn Table<R, K, KF>(
     sentences: Sentences,
     #[prop(optional)] footer: Option<Footer>,
     #[prop(optional)] row_header_id: Option<fn(&R) -> String>,
+    #[prop(optional)] row_focus_fallback: Option<&'static str>,
     #[prop(optional)] marks: Option<ChangeMarks<K>>,
     #[prop(optional)] columns_choice: Option<ColumnsChoice>,
 ) -> impl IntoView
@@ -506,10 +510,23 @@ where
     let body = NodeRef::<leptos::html::Tbody>::new();
     Effect::new(move |_| {
         let next = order.get();
-        let focused = focused_in(body);
+        let focus = focused_in(body).map(|focused| {
+            let header = row_focus_fallback.and_then(|_| {
+                // A control can disappear in the same update that moves its
+                // row. Restore its header if the keyed move blurred it too.
+                focused
+                    .closest("tr")
+                    .ok()??
+                    .query_selector("th[scope=row][tabindex]")
+                    .ok()??
+                    .dyn_into()
+                    .ok()
+            });
+            (focused, header)
+        });
         placed.set(next);
-        if let Some(focused) = focused {
-            give_back_focus(focused);
+        if let Some((focused, header)) = focus {
+            hand_focus_after_update(focused, header, row_focus_fallback);
         }
     });
     // A column that moves takes its cells with it, as a row does, so a
@@ -520,7 +537,7 @@ where
         let focused = focused_in(body);
         placed_columns.set(next);
         if let Some(focused) = focused {
-            give_back_focus(focused);
+            hand_focus_after_update(focused, None, None);
         }
     });
     let Sentences {
@@ -593,6 +610,9 @@ where
                     Shown::Unreachable => view! { <p>{unreachable.clone()}</p> }.into_any(),
                     Shown::Empty => view! { <p>{empty.clone()}</p> }.into_any(),
                     Shown::Table => {
+                        if let Some(id) = row_focus_fallback {
+                            hand_focus_when_gone_within(body, id);
+                        }
                         let columns = Arc::clone(&row_columns);
                         let watch = watch.clone();
                         let column_places = placed_columns.read_only();
@@ -1026,37 +1046,7 @@ fn ends_the_cue(event: &web_sys::TransitionEvent) -> bool {
 /// The element in the table's body that has focus, if any.
 fn focused_in(body: NodeRef<leptos::html::Tbody>) -> Option<web_sys::HtmlElement> {
     let body = body.get_untracked()?;
-    let active = web_sys::window()?.document()?.active_element()?;
-    body.contains(Some(&active))
-        .then(|| active.dyn_into::<web_sys::HtmlElement>().ok())
-        .flatten()
-}
-
-/// Gives focus back to `focused` once the rows have moved: in the same turn,
-/// after the move, and at the next frame should the move come later.
-fn give_back_focus(focused: web_sys::HtmlElement) {
-    let again = focused.clone();
-    leptos::task::spawn_local(async move { refocus(&focused) });
-    if let Some(window) = web_sys::window() {
-        let frame = Closure::once_into_js(move || refocus(&again));
-        let _ = window.request_animation_frame(frame.unchecked_ref());
-    }
-}
-
-/// Focuses `element` if it is still on the page and focus fell to the page
-/// itself (a moved node loses it), never taking it from where the reader has
-/// since moved it.
-fn refocus(element: &web_sys::HtmlElement) {
-    let Some(document) = web_sys::window().and_then(|window| window.document()) else {
-        return;
-    };
-    let body: Option<web_sys::Element> = document.body().map(Into::into);
-    let fell = document
-        .active_element()
-        .is_none_or(|active| Some(&active) == body.as_ref());
-    if element.is_connected() && fell {
-        let _ = element.focus();
-    }
+    focused_within(&body)
 }
 
 /// The columns this browser keeps for the table `id`, as one signal every
