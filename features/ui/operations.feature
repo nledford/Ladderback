@@ -197,13 +197,14 @@ Feature: Each row of the Operations page names its operation and says what it di
     Then the row "demo-home" of the table "Operations" shows "Succeeded" in its "Status" column
     And the "Status" column of the table "Operations" never narrows as the window widens to 1440 pixels
 
-  Scenario: A failed backup's reason fits its cell on a small screen with larger text
-    Given the daemon reports a backup of "demo-home" that failed because it could not read "/srv/backups/home-laptop.password"
+  Scenario: A failed backup's reason keeps punctuation with its path on a small screen with larger text
+    Given the daemon reports a backup of "demo-home" that failed because it could not read "/srv/backups/household/archives/weekly/home-laptop.password"
     And a viewport of 320 by 256 pixels
     And the reader sets the text size to 200 percent
     When I open the address "/operations"
     Then the table "Operations" has 1 rows
     And the row "demo-home" of the table "Operations" says "could not read" in its "Result" column, not as a list
+    And the row "demo-home" of the table "Operations" keeps "d," on one line in its "Result" column
     And the page doesn't scroll sideways
     And nothing in the table "Operations" runs outside its cell
     And no text is clipped

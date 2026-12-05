@@ -1858,6 +1858,42 @@ mod runs {
     }
 
     #[test]
+    fn a_placeable_keeps_only_its_attached_punctuation() {
+        for (text, expected) in [
+            (
+                "\u{2068}sftp:me@nas:/srv/data\u{2069}, then try again.",
+                vec![
+                    Run::Placeable("\u{2068}sftp:me@nas:/srv/data\u{2069},"),
+                    Run::Words(" then try again."),
+                ],
+            ),
+            (
+                "\u{2068}/srv/données\u{2069}。」次へ",
+                vec![
+                    Run::Placeable("\u{2068}/srv/données\u{2069}。」"),
+                    Run::Words("次へ"),
+                ],
+            ),
+            (
+                "\u{2068}/srv/data\u{2069} (read only)",
+                vec![
+                    Run::Placeable("\u{2068}/srv/data\u{2069}"),
+                    Run::Words(" (read only)"),
+                ],
+            ),
+            (
+                "\u{2068}/srv/data\u{2069}（読み取り専用）",
+                vec![
+                    Run::Placeable("\u{2068}/srv/data\u{2069}"),
+                    Run::Words("（読み取り専用）"),
+                ],
+            ),
+        ] {
+            assert_eq!(runs(text), expected, "{text}");
+        }
+    }
+
+    #[test]
     fn a_placeable_inside_another_is_part_of_the_outer_one() {
         assert_eq!(
             runs("a \u{2068}b \u{2068}c\u{2069} d\u{2069} e"),
