@@ -706,6 +706,55 @@ pub(crate) fn runs(text: &str) -> Vec<Run<'_>> {
     found
 }
 
+/// The punctuation that closes what comes before it, which a cell keeps on
+/// the line of the placeable it follows (#512): sentence ends and closing
+/// brackets and quotes, in the scripts the catalogs may be written in. A
+/// space, or punctuation that opens what follows, stays with the words.
+const TRAILING_PUNCTUATION: &[char] = &[
+    '.', ',', ';', ':', '!', '?', '…', '‼', ')', ']', '}', '’', '”', '»', '›', '。', '、', '．',
+    '，', '；', '：', '！', '？', '）', '］', '｝', '〉', '》', '」', '』', '】', '〕', '｡', '､',
+    '｣', '،', '؛', '؟', '۔', '।',
+];
+
+/// A stretch of a catalog's text as a table's cell shows it ([`runs`]): words,
+/// or a placeable with the punctuation right after it, which moves to the
+/// next line with it rather than starting a line of its own (#512).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CellRun<'a> {
+    Words(&'a str),
+    Placeable { value: &'a str, trailing: &'a str },
+}
+
+/// `text` in its [`CellRun`]s, in order, which joined are `text`: its
+/// [`runs`], each placeable taking the [`TRAILING_PUNCTUATION`] that starts
+/// the words after it.
+pub(crate) fn cell_runs(text: &str) -> Vec<CellRun<'_>> {
+    todo!("{text}")
+}
+
+/// Which way a text runs, for an element's `dir`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Direction {
+    LeftToRight,
+    RightToLeft,
+}
+
+impl Direction {
+    /// The value of `dir` that says it.
+    pub(crate) fn attribute(self) -> &'static str {
+        todo!()
+    }
+}
+
+/// Which way the words of `runs` run, from their first letter that has a
+/// direction, the placeables' values left out: a value set in a script
+/// that runs the other way (a Hebrew keyring entry first in an English
+/// sentence) never turns the sentence. `None` when no word has a letter
+/// with a direction, so the cell's direction holds.
+pub(crate) fn prose_direction(runs: &[CellRun<'_>]) -> Option<Direction> {
+    todo!("{runs:?}")
+}
+
 /// `address` in the parts a reader splits it into (#482): each ends after a
 /// slash, a dot, an at sign or a colon that a letter follows, so
 /// `backup@storage.example.net` is `backup@`, `storage.`, `example.`, `net`.
@@ -1947,5 +1996,140 @@ mod runs {
             address_parts("/srv/données/été"),
             ["/", "srv/", "données/", "été"]
         );
+    }
+}
+
+#[cfg(test)]
+mod cell_runs {
+    use super::{CellRun, Direction, cell_runs, prose_direction};
+
+    fn placeable<'a>(value: &'a str, trailing: &'a str) -> CellRun<'a> {
+        CellRun::Placeable { value, trailing }
+    }
+
+    #[test]
+    fn a_placeable_takes_the_punctuation_that_closes_on_it() {
+        for (text, expected) in [
+            (
+                "\u{2068}sftp:me@nas:/srv/data\u{2069}, then try again.",
+                vec![
+                    placeable("\u{2068}sftp:me@nas:/srv/data\u{2069}", ","),
+                    CellRun::Words(" then try again."),
+                ],
+            ),
+            (
+                "\u{2068}/srv/données\u{2069}。」次へ",
+                vec![
+                    placeable("\u{2068}/srv/données\u{2069}", "。」"),
+                    CellRun::Words("次へ"),
+                ],
+            ),
+            (
+                "Read from \u{2068}home\u{2069}.",
+                vec![
+                    CellRun::Words("Read from "),
+                    placeable("\u{2068}home\u{2069}", "."),
+                ],
+            ),
+        ] {
+            assert_eq!(cell_runs(text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_placeable_takes_the_closing_punctuation_of_other_scripts() {
+        for mark in [
+            "\u{060C}", "\u{061B}", "\u{061F}", "\u{06D4}", "\u{0964}", "\u{FF61}", "\u{FF64}",
+            "\u{FF63}", "‼",
+        ] {
+            let text = format!("\u{2068}/a\u{2069}{mark} b");
+            assert_eq!(
+                cell_runs(&text),
+                vec![placeable("\u{2068}/a\u{2069}", mark), CellRun::Words(" b")],
+                "{mark}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_space_opening_punctuation_or_the_next_placeable_stays_out_of_a_placeable() {
+        for (text, expected) in [
+            (
+                "\u{2068}/srv/data\u{2069} (read only)",
+                vec![
+                    placeable("\u{2068}/srv/data\u{2069}", ""),
+                    CellRun::Words(" (read only)"),
+                ],
+            ),
+            (
+                "\u{2068}/srv/data\u{2069}（読み取り専用）",
+                vec![
+                    placeable("\u{2068}/srv/data\u{2069}", ""),
+                    CellRun::Words("（読み取り専用）"),
+                ],
+            ),
+            (
+                "\u{2068}a\u{2069}\u{2068}b\u{2069},",
+                vec![
+                    placeable("\u{2068}a\u{2069}", ""),
+                    placeable("\u{2068}b\u{2069}", ","),
+                ],
+            ),
+            (
+                ", \u{2068}a\u{2069}",
+                vec![CellRun::Words(", "), placeable("\u{2068}a\u{2069}", "")],
+            ),
+        ] {
+            assert_eq!(cell_runs(text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_cell_runs_joined_are_the_text() {
+        for text in [
+            "\u{2068}/srv/données/été.password\u{2069}, which holds no text.",
+            "\u{2069}\u{2068}\u{2068}a\u{2069}\u{2069}.,\u{2068}",
+            "plain.",
+        ] {
+            let joined: String = cell_runs(text)
+                .into_iter()
+                .flat_map(|run| match run {
+                    CellRun::Words(words) => [words, ""],
+                    CellRun::Placeable { value, trailing } => [value, trailing],
+                })
+                .collect();
+            assert_eq!(joined, text);
+        }
+    }
+
+    #[test]
+    fn the_prose_runs_the_way_its_first_letter_with_a_direction_does() {
+        for (text, expected) in [
+            (
+                "\u{2068}/גיבוי/סיסמה\u{2069}, which the repository’s \u{2068}password\u{2069} refers to.",
+                Some(Direction::LeftToRight),
+            ),
+            ("12, ؟ \u{2068}/a\u{2069} גיבוי abc", Some(Direction::RightToLeft)),
+            ("\u{200F}12 \u{2068}/a\u{2069}", Some(Direction::RightToLeft)),
+            ("\u{200E}גיבוי", Some(Direction::LeftToRight)),
+            ("كلمة", Some(Direction::RightToLeft)),
+            ("été", Some(Direction::LeftToRight)),
+            ("次へ", Some(Direction::LeftToRight)),
+        ] {
+            assert_eq!(prose_direction(&cell_runs(text)), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn prose_with_no_letter_that_has_a_direction_has_none() {
+        for text in ["\u{2068}גיבוי\u{2069}.", "\u{2068}12\u{2069}, 3 ؟", ""] {
+            assert_eq!(prose_direction(&cell_runs(text)), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_direction_is_said_as_dir_says_it() {
+        assert_eq!(Direction::LeftToRight.attribute(), "ltr");
+        assert_eq!(Direction::RightToLeft.attribute(), "rtl");
     }
 }

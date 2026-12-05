@@ -536,6 +536,25 @@ Given(
   },
 );
 
+// A backup refused before it ran because the keyring entry its repository's
+// password is read from holds no text: the catalog's sentence starts with
+// the entry's name, a placeable.
+Given(
+  "the daemon reports a backup of {string} that failed because the keyring entry {string} holds no text",
+  function (this: BrowserWorld, plan: string, entry: string) {
+    const daemon = new ScriptedDaemon();
+    daemon.addBackup(plan, "failed", {
+      queuedAt: "2026-11-09T10:00:00Z",
+      finishedAt: "2026-11-09T10:00:00Z",
+      failure: {
+        code: "secret-not-text",
+        args: { field: { type: "text", value: "password" }, source: { type: "text", value: entry } },
+      },
+    });
+    this.scriptedDaemon = daemon;
+  },
+);
+
 // A backup that ended well but kept a warning: a source item it couldn't
 // read, as the daemon's wire records it.
 Given("the daemon reports a backup of {string} that succeeded with warnings", function (this: BrowserWorld, plan: string) {
@@ -1373,6 +1392,46 @@ Then(
   },
 );
 
+// Visible glyphs of a fragment, matched across text nodes without the bidi
+// isolation marks, as a reader sees it.
+function fragmentBoxes(root: Element, expected: string): { left: number; top: number }[] | null {
+  const chars: { node: Node; at: number }[] = [];
+  let text = "";
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const content = node.textContent ?? "";
+    for (let at = 0; at < content.length; at += 1) {
+      const char = content.charAt(at);
+      if (/[\u2066-\u2069]/.test(char)) continue;
+      chars.push({ node, at });
+      text += char;
+    }
+  }
+  const start = text.indexOf(expected);
+  if (start < 0) return null;
+  return chars.slice(start, start + expected.length).flatMap(({ node, at }) => {
+    const range = document.createRange();
+    range.setStart(node, at);
+    range.setEnd(node, at + 1);
+    const box = [...range.getClientRects()].find((rect) => rect.width > 0);
+    return box === undefined ? [] : [{ left: box.left, top: Math.round(box.top) }];
+  });
+}
+
+Then("the table shows {string} in left-to-right order on one line", async function (this: BrowserWorld, expected: string) {
+  const spoken = new RegExp([...expected].map(escapeRegExp).join(ISOLATION));
+  const cell = this.page.getByRole("table").getByRole("cell", { name: spoken });
+  const boxes = await cell.evaluate(fragmentBoxes, expected, { timeout: patienceMs() });
+  assert.ok(boxes?.length === expected.length, `the table doesn't show each character of "${expected}"`);
+  assert.equal(new Set(boxes.map(({ top }) => top)).size, 1, `"${expected}" takes more than one line`);
+  const lefts = boxes.map(({ left }) => left);
+  assert.deepEqual(
+    lefts,
+    lefts.toSorted((a, b) => a - b),
+    `"${expected}" is not in left-to-right order`,
+  );
+});
+
 // A path or an address the cell shows moves to a line of its own rather than
 // breaking where a line runs out, when a line has room for it: its letters
 // all sit on one line. The text is found across the cell's text nodes, a
@@ -1382,33 +1441,31 @@ Then(
   async function (this: BrowserWorld, row: string, name: string, expected: string, column: string) {
     await untilCellShows(this, name, row, column, expected);
     const cell = await cellOf(this, name, row, column);
-    const lines = await cell.evaluate((td, expected) => {
-      const chars: { node: Node; at: number }[] = [];
-      let text = "";
-      const walker = document.createTreeWalker(td, NodeFilter.SHOW_TEXT);
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        const content = node.textContent ?? "";
-        for (let at = 0; at < content.length; at += 1) {
-          const char = content.charAt(at);
-          if (/[\u2066-\u2069]/.test(char)) continue;
-          chars.push({ node, at });
-          text += char;
-        }
-      }
-      const start = text.indexOf(expected);
-      if (start < 0) return null;
-      const tops = new Set<number>();
-      for (const { node, at } of chars.slice(start, start + expected.length)) {
-        const range = document.createRange();
-        range.setStart(node, at);
-        range.setEnd(node, at + 1);
-        const box = [...range.getClientRects()].find((rect) => rect.width > 0);
-        if (box !== undefined) tops.add(Math.round(box.top));
-      }
-      return tops.size;
-    }, expected);
-    assert.ok(lines !== null, `the ${column} of the row ${row} doesn't show "${expected}"`);
+    const boxes = await cell.evaluate(fragmentBoxes, expected);
+    assert.ok(boxes?.length === expected.length, `the ${column} of the row ${row} doesn't show each character of "${expected}"`);
+    const lines = new Set(boxes.map(({ top }) => top)).size;
     assert.equal(lines, 1, `"${expected}" takes ${lines} lines in the ${column} of the row ${row}`);
+  },
+);
+
+// The punctuation after a value (a keyring entry, a path) sits on the line
+// the value ends on, and after it in the sentence's direction: for an English
+// sentence, to its right, whichever way the value itself runs (#512). The
+// value's end is found as the reader reads it, marks left out.
+Then(
+  "the row {string} of the table {string} shows {string} right after {string} in its {string} column",
+  async function (this: BrowserWorld, row: string, name: string, mark: string, value: string, column: string) {
+    const expected = `${value}${mark}`;
+    await untilCellShows(this, name, row, column, expected);
+    const cell = await cellOf(this, name, row, column);
+    const boxes = await cell.evaluate(fragmentBoxes, expected);
+    assert.ok(boxes?.length === expected.length, `the ${column} of the row ${row} doesn't show each character of "${expected}"`);
+    const lines = new Set(boxes.map(({ top }) => top)).size;
+    assert.equal(lines, 1, `"${expected}" takes ${lines} lines in the ${column} of the row ${row}`);
+    const last = boxes.at(-1);
+    assert.ok(last !== undefined);
+    const furthest = Math.max(...boxes.slice(0, -1).map(({ left }) => left));
+    assert.ok(last.left > furthest, `"${mark}" sits before "${value}" in the ${column} of the row ${row}, not after it`);
   },
 );
 
