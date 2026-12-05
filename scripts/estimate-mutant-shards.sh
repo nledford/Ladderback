@@ -11,11 +11,18 @@
 # gated crates among them, the ones a pull request's shards mutate until 1.0
 # (decision 180); with none, every gated crate counts.
 #
-# Output on stdout, two lines for `$GITHUB_OUTPUT`, and one line on stderr
+# Output on stdout, three lines for `$GITHUB_OUTPUT`, and one line on stderr
 # that says why:
 #
 #   mutant-shards=[0,1]
 #   mutant-shard-count=2
+#   mutant-shards-needed=2
+#
+# `mutant-shards-needed` is the count before the cap of four. A pull
+# request's shards stop at four; ci.yml's daily mutation run fails instead,
+# rather than start four shards that can't finish (decision 208). A change
+# that gets the most shards for what it can change (below) needs four, or
+# more when its lines need more.
 #
 # What it counts: the lines added and deleted in the Rust source of the crates
 # `just mutants` gates (the `mutants_packages` list in the Justfile, read at
@@ -68,11 +75,12 @@ export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.quotepath GIT_CONFIG_VALUE_0=fal
 merge_base=$(git merge-base "$base" "$head")
 
 emit() {
-  local shards=$1 why=$2 list=0 k
+  local shards=$1 why=$2 needed=${3:-$1} list=0 k
   for ((k = 1; k < shards; k++)); do list="$list,$k"; done
   echo "$why, so $shards shard(s)" >&2
   echo "mutant-shards=[$list]"
   echo "mutant-shard-count=$shards"
+  echo "mutant-shards-needed=$needed"
 }
 
 # What decides what is mutated: the gate's list and the two recipes.
@@ -84,17 +92,19 @@ mutation_setup() {
     show { print }' || true
 }
 
+# A change to either gets the most shards, but its lines are still counted
+# below for `mutant-shards-needed`.
+most=''
 if [[ $(mutation_setup "$merge_base") != "$(mutation_setup "$head")" ]]; then
-  emit "$max_shards" "the Justfile's mutation setup changed"
-  exit 0
-fi
-# What mutants.toml's diff can do: a removed or edited line (an exclusion
-# dropped, a timeout changed) can bring mutants back; an added comment or an
-# added bare entry of a list can only take them away.
-toml_diff=$(git diff -U0 "$merge_base" "$head" -- .cargo/mutants.toml | tail -n +5 || true)
-if printf '%s\n' "$toml_diff" | grep -v -E '^@@|^\+[[:space:]]*(#.*)?$|^\+[[:space:]]*("[^"]*"|'"'"'[^'"'"']*'"'"'),?[[:space:]]*(#.*)?$' | grep -q .; then
-  emit "$max_shards" ".cargo/mutants.toml changed"
-  exit 0
+  most="the Justfile's mutation setup changed"
+else
+  # What mutants.toml's diff can do: a removed or edited line (an exclusion
+  # dropped, a timeout changed) can bring mutants back; an added comment or
+  # an added bare entry of a list can only take them away.
+  toml_diff=$(git diff -U0 "$merge_base" "$head" -- .cargo/mutants.toml | tail -n +5 || true)
+  if printf '%s\n' "$toml_diff" | grep -v -E '^@@|^\+[[:space:]]*(#.*)?$|^\+[[:space:]]*("[^"]*"|'"'"'[^'"'"']*'"'"'),?[[:space:]]*(#.*)?$' | grep -q .; then
+    most=".cargo/mutants.toml changed"
+  fi
 fi
 
 # The gated crates' directories: the package names of the list, matched to
@@ -112,7 +122,8 @@ done < <(git ls-tree -r --name-only HEAD -- crates | grep '/Cargo\.toml$' || tru
 # shellcheck disable=SC2086 # the names are words
 set -- $packages
 if ((${#dirs[@]} == 0 || ${#dirs[@]} != $#)); then
-  emit "$max_shards" "the Justfile's gated packages don't match the crates' manifests"
+  [[ -n $most ]] || most="the Justfile's gated packages don't match the crates' manifests"
+  emit "$max_shards" "$most"
   exit 0
 fi
 # The gated crates among those given, if any were.
@@ -124,7 +135,7 @@ if [[ $given != "  " ]]; then
     esac
   done
   if ((${#narrowed[@]} == 0)); then
-    emit 1 "no gated crate among those given"
+    if [[ -n $most ]]; then emit "$max_shards" "$most"; else emit 1 "no gated crate among those given"; fi
     exit 0
   fi
   dirs=("${narrowed[@]}")
@@ -150,7 +161,10 @@ while IFS=$'\t' read -r added deleted path; do
   lines=$((lines + added + deleted))
 done < <(git diff --numstat --no-renames "$base...$head" -- crates)
 
-shards=$(((lines + lines_per_shard - 1) / lines_per_shard))
-((shards < 1)) && shards=1
-((shards > max_shards)) && shards=$max_shards
-emit "$shards" "$lines changed lines in the gated crates' source"
+needed=$(((lines + lines_per_shard - 1) / lines_per_shard))
+((needed < 1)) && needed=1
+if [[ -n $most ]]; then
+  emit "$max_shards" "$most" "$((needed > max_shards ? needed : max_shards))"
+else
+  emit "$((needed > max_shards ? max_shards : needed))" "$lines changed lines in the gated crates' source" "$needed"
+fi

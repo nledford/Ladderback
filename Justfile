@@ -18,7 +18,7 @@ mutants_packages := "--package domain --package app --package api --package l10n
 # `config-adapter` (I2's keys, I4: scrubbed error messages), `interop` (I4:
 # scrubbed error messages), `spawn-gate` (I4: no child holds another's pipes,
 # decision 58) and `web` (A1 to A6). A crate joins when it starts enforcing an
-# invariant; the other gated crates are left to the nightly run.
+# invariant; the other gated crates are left to the scheduled runs (decision 208).
 # `scripts/changed-paths.sh` reads it.
 mutants_pr_packages := "--package domain --package app --package secrets --package hooks --package config-adapter --package interop --package spawn-gate --package web"
 
@@ -802,11 +802,33 @@ mutants base='origin/main' *args: _cargo-mutants-pinned
 
 # Further arguments go to cargo mutants, as for `mutants`, which says why
 # CARGO_TARGET_DIR and CARGO_BUILD_TARGET_DIR are unset.
-[doc('Mutation-test all of the gated crates (slow; CI runs it nightly).')]
+[doc('Mutation-test all of the gated crates (slow; CI runs it weekly).')]
 [group('test')]
 [positional-arguments]
 mutants-all *args: _cargo-mutants-pinned
     env -u CARGO_TARGET_DIR -u CARGO_BUILD_TARGET_DIR cargo mutants {{ mutants_packages }} "$@"
+
+# CI's daily run (decision 208): `rev` is the commit of main's last completed
+# mutation run (scripts/last-completed-mutation-run.sh), and this mutates every
+# gated crate's code changed since then, through `mutants`, which builds the
+# list and mutates whole a crate that joined the gate since `rev`. `rev`
+# must be an ancestor of HEAD; on a branch, `mutants` takes the merge base.
+# HEAD at `rev` has nothing to mutate, and passes. Further arguments go to
+# cargo mutants, e.g. `just mutants-since HEAD~3 --list`.
+[doc("Mutation-test every gated crate's code changed since `rev`, an ancestor of HEAD (CI runs it daily).")]
+[group('test')]
+[positional-arguments]
+mutants-since rev *args: _cargo-mutants-pinned
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rev=$1
+    shift
+    if [ "$(git rev-parse --verify "$rev^{commit}")" = "$(git rev-parse HEAD)" ]; then
+        echo "Nothing changed since $rev, so no mutant to test."
+        exit 0
+    fi
+    git merge-base --is-ancestor "$rev" HEAD || { echo "mutants-since: $rev is not an ancestor of HEAD; on a branch, use just mutants" >&2; exit 1; }
+    just mutants "$rev" "$@"
 
 # Check that the branch's first commit is a failing test: commit (§13.1).
 [group('test')]

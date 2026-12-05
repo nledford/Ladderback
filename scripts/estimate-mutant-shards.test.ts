@@ -96,7 +96,14 @@ function repo(setup: Files = {}) {
       });
       const count = /^mutant-shard-count=(\d+)$/m.exec(result.stdout)?.[1];
       const shards = /^mutant-shards=(.*)$/m.exec(result.stdout)?.[1];
-      return { status: result.status, count: count === undefined ? undefined : Number(count), shards, why: result.stderr.trim() };
+      const needed = /^mutant-shards-needed=(\d+)$/m.exec(result.stdout)?.[1];
+      return {
+        status: result.status,
+        count: count === undefined ? undefined : Number(count),
+        needed: needed === undefined ? undefined : Number(needed),
+        shards,
+        why: result.stderr.trim(),
+      };
     },
     done: () => rmSync(dir, { recursive: true, force: true }),
   };
@@ -166,6 +173,33 @@ test("the shards grow with the changed lines to a most of four", () => {
   assert.equal(count(1770), 3);
   assert.equal(count(1771), 4);
   assert.equal(count(50000), 4);
+});
+
+test("past four shards' lines it says how many shards the change needs, beside the four it gets", () => {
+  const big = estimate({ "crates/domain/src/lib.rs": lines(2951) });
+  assert.equal(big.count, 4);
+  assert.equal(big.needed, 6, big.why);
+  const within = estimate({ "crates/domain/src/lib.rs": lines(1771) });
+  assert.equal(within.needed, 4);
+  const toml = estimate({ ".cargo/mutants.toml": mutantsToml(["crates/domain/src/generated/**"]) });
+  assert.equal(toml.needed, 4, "a change that gets the most shards for what it can change needs no more");
+});
+
+test("a change that gets four shards for what it can change still counts its lines in what it needs", () => {
+  const toml = { ".cargo/mutants.toml": mutantsToml(["crates/domain/src/generated/**"]) };
+  const big = estimate({ ...toml, "crates/domain/src/lib.rs": lines(2951) });
+  assert.equal(big.count, 4);
+  assert.equal(big.needed, 6, big.why);
+  assert.match(big.why, /mutants\.toml/);
+  const recipe = estimate({
+    Justfile: justfile("--package domain --package web-ui").replace(
+      "mutants-all *args:\n    cargo mutants",
+      "mutants-all *args:\n    cargo mutants --jobs 2",
+    ),
+    "crates/web/src/lib.rs": lines(3000),
+  });
+  assert.equal(recipe.count, 4);
+  assert.equal(recipe.needed, 6, recipe.why);
 });
 
 test("the list of shards matches the count", () => {

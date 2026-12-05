@@ -36,7 +36,7 @@
 # What restores what:
 # - a push to main restores only an entry of its own manifest hash, or none,
 #   and then saves its build as a new entry of that hash;
-# - everything else (pull requests, the nightly run) restores an entry of its
+# - everything else (pull requests, the scheduled runs) restores an entry of its
 #   own hash when there is one, and else the newest entry of any hash of its
 #   own generation, a build that is stale in places and still saves most of
 #   the compile. They never save: mbx saves on a push to the default branch

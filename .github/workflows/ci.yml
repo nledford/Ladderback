@@ -129,8 +129,13 @@ on:
     branches: [main]
   pull_request:
     types: [opened, synchronize, reopened]
+  # Mutation testing (decision 208): the full run on Saturdays, and the code
+  # changed on main since the last completed run on the other days. The jobs below
+  # tell the two apart by these strings (`github.event.schedule`), so a change
+  # here changes them too.
   schedule:
-    - cron: "17 3 * * *" # nightly full mutation run
+    - cron: "17 3 * * 6" # weekly full mutation run
+    - cron: "17 3 * * 0-5" # daily mutation run of the code changed since the last completed one
   workflow_dispatch:
 
 permissions:
@@ -139,14 +144,19 @@ permissions:
 # On pull requests only a push (`synchronize`) may cancel a run; any other
 # pull request run (opened, reopened) gets a group of its own, so a required
 # check is never left canceled on the commit being merged (see red-first.yml).
-# The nightly run and manual runs get a group of their own too: GitHub keeps
-# one pending run per group and cancels the older one when another queues, so
-# sharing main's queue, nightly run 43208497343 (2026-11-12) was canceled
-# before any job started, when a push to main queued behind it; and a running
-# nightly (the full mutation run takes up to 180 minutes) held main's push CI
-# behind it. Only pushes to main share one group, and queue.
+# Manual runs get a group of their own too: GitHub keeps one pending run per
+# group and cancels the older one when another queues, so sharing main's
+# queue, nightly run 43208497343 (2026-11-12) was canceled before any job
+# started, when a push to main queued behind it; and a running nightly (the
+# full mutation run takes up to 180 minutes) held main's push CI behind it.
+# Only pushes to main share one group, and queue. The scheduled runs share
+# a group of their own, never canceled in progress, so a late run waits for
+# the one before it rather than overlapping it on the runners (decision
+# 208): it then mutates since that run's commit, if it completed. A third
+# run queued behind a running one would cancel the pending second, which
+# needs a run of over a day.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ ((github.event_name == 'pull_request' && github.event.action != 'synchronize') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || 'serial' }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'schedule' && 'scheduled' || ((github.event_name == 'pull_request' && github.event.action != 'synchronize') || github.event_name == 'workflow_dispatch') && github.run_id || 'serial' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -200,7 +210,7 @@ jobs:
   # here runs no mutation shard and fails `Mutation testing (changed code)`.
   # No label event starts this workflow: a label counts from the next push or
   # re-run. It also estimates how many mutation shards the change needs.
-  # Pushes to main, the nightly run and manual runs skip this job and run
+  # Pushes to main, the scheduled runs and manual runs skip this job and run
   # everything.
   changes:
     name: Changed paths
@@ -838,7 +848,7 @@ jobs:
     needs: changes
     # On a pull request, only when `changes` doesn't say "false": the jobs
     # also run when it failed or was skipped (pushes to main, manual runs).
-    # Not on the nightly run, as before.
+    # Not on a scheduled run, as before.
     if: ${{ !cancelled() && github.event_name != 'schedule' && needs.changes.outputs.service != 'false' }}
     strategy:
       fail-fast: false
@@ -932,17 +942,17 @@ jobs:
 
   # The dependency tree against deny.toml: RustSec advisories, licenses, banned
   # crates and sources, then `npm audit` on the two npm lockfiles (technical
-  # design §13.6). It also runs on the nightly schedule, because an advisory
+  # design §13.6). It also runs on every scheduled run, because an advisory
   # can appear with no change to the code; a scheduled run notifies no one, so
-  # a failed one opens an issue (`deny-report` below), as a failed nightly
-  # mutation shard does (`mutants-nightly-report`). Not a required check: the
+  # a failed one opens an issue (`deny-report` below), as a failed scheduled
+  # mutation run does (`mutants-report`). Not a required check: the
   # maintainer may add it to the ruleset once it has proved stable. It fetches
   # the advisory databases, so a GitHub outage can fail it for a reason that
   # isn't a dependency's.
   deny:
     name: Dependencies (cargo-deny)
     needs: changes
-    # `changes` is skipped on a push, the nightly run and a manual run; with
+    # `changes` is skipped on a push, a scheduled run and a manual run; with
     # `!cancelled()` this job runs then, and only a docs-only pull request skips it.
     if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     runs-on: ubuntu-26.04
@@ -1008,7 +1018,7 @@ jobs:
   # none, and the check below fails. Until 1.0 they mutate the changed code
   # of the Justfile's `mutants_pr_packages` alone (`mutants-crates`, through cargo-mutants'
   # `--file`), and every gated crate's when the pull request changes CI
-  # itself; the nightly run below mutates every gated crate (decision 180).
+  # itself; the scheduled runs below mutate every gated crate (decision 180).
   mutants-shard:
     name: Mutation testing (shard ${{ matrix.shard }} of ${{ needs.changes.outputs.mutant-shard-count || '4' }})
     needs: changes
@@ -1078,31 +1088,35 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           SHARDS: ${{ needs.mutants-shard.result }}
 
-  # Every mutant of the gated crates, nightly, split round-robin over 48
-  # runners. One runner had 8,551 mutants to test and ran out of its
+  # Every mutant of the gated crates, weekly (decision 208), split round-robin
+  # over 48 runners. One runner had 8,551 mutants to test and ran out of its
   # 180 minutes every night. Over 32 runners, a 32nd of the 12,062 there
   # were on 2026-12-04, about 377, took a median of 140 minutes on
   # 2026-12-03, about 22 seconds a mutant two at a time, and seven shards
   # outran the step's 165 minutes the next night (run 47266304859). A 48th,
   # about 251, takes about 95 minutes at that rate. The mutants grow with
   # the code: when shards near the limit again, add shards rather than
-  # raise it, which would only hide the growth. At most 12 run at once, so
-  # the nightly leaves runners for the pull requests and pushes of the
-  # morning it runs into.
+  # raise it, which would only hide the growth. At most 8 run at once, about
+  # nine hours for the 48, so the run leaves 12 of GitHub Free's 20 runners
+  # to the pull requests and pushes it runs into: a pull request's mutation
+  # gate comes first, then main's CI, then this safety net (decision 208).
+  # It runs on Saturdays and by hand, never on the daily schedule.
   # The step's own limit is under the job's, so running out of time fails
-  # the step rather than canceling the job, which `mutants-nightly-report`
-  # would not report. `--caught --unviable` print every outcome as it comes,
-  # so a shard that runs out of time shows how far it got.
-  mutants-nightly:
+  # the step rather than canceling the job, which `mutants-report` would
+  # not report. `--caught --unviable` print every outcome as it comes, so a
+  # shard that runs out of time shows how far it got. The step keeps
+  # cargo-mutants' exit code, so the step after it can say the shard
+  # tested every mutant (the daily run's base, decision 208).
+  mutants-full:
     name: Mutation testing (full, shard ${{ matrix.shard }} of 48)
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '17 3 * * 6'
     runs-on: ubuntu-26.04
     timeout-minutes: 180
     permissions:
       contents: read
     strategy:
       fail-fast: false
-      max-parallel: 12
+      max-parallel: 8
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47]
     steps:
@@ -1118,26 +1132,161 @@ jobs:
       - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
         with:
           tool: cargo-mutants@${{ steps.cargo-mutants.outputs.version }}
-      - run: just mutants-all --jobs 2 --shard "$SHARD/48" --sharding round-robin --caught --unviable
+      - id: mutants
+        run: |
+          status=0
+          just mutants-all --jobs 2 --shard "$SHARD/48" --sharding round-robin --caught --unviable || status=$?
+          echo "exit=$status" >> "$GITHUB_OUTPUT"
+          exit "$status"
         timeout-minutes: 165
         env:
           SHARD: ${{ matrix.shard }}
+      # By its name, says the shard tested every mutant and failed only on
+      # what it found: cargo-mutants' exit code 2 (a mutant missed) or 3 (a
+      # mutant hung the tests). A step that ran out of time or was canceled
+      # writes no exit code, so this is skipped then.
+      # scripts/last-completed-mutation-run.sh reads the name to count the
+      # run as completed (decision 208), so keep the two the same.
+      - name: Tested every mutant, some not caught
+        if: failure() && (steps.mutants.outputs.exit == '2' || steps.mutants.outputs.exit == '3')
+        run: echo "cargo-mutants tested every mutant of this shard; mutants.out lists those it didn't catch."
       - if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mutants.out-nightly-shard-${{ matrix.shard }}
+          name: mutants.out-full-shard-${{ matrix.shard }}
           path: mutants.out
           retention-days: 14
 
-  # A failed nightly mutation shard opens an issue, or comments on the open
-  # one: a scheduled run notifies no one. One job for all 48 shards, so
-  # their failures make one report, not 48 racing to open the issue. A
-  # cancel isn't reported; a shard that ran out of time failed its step
-  # (above). Its name matches no required check.
-  mutants-nightly-report:
-    name: Report the nightly mutation run
-    needs: mutants-nightly
-    if: always() && github.event_name == 'schedule' && needs.mutants-nightly.result == 'failure'
+  # The daily run (decision 208), Sunday to Friday: the commit of main's last
+  # completed full or daily run, one whose every shard tested all its
+  # mutants (scripts/last-completed-mutation-run.sh, with this run's
+  # read-only token; HEAD~1 when there is none, as the script says why), and
+  # the shards for the code changed since, sized by
+  # scripts/estimate-mutant-shards.sh over every gated crate, one to four,
+  # as a pull request's are. When main is still at that commit, nothing
+  # changed: `run` says "false", the shards skip and the run passes. When the
+  # code needs more than four shards, four would run out of time and the
+  # next run would start from the same commit with more code, so the plan
+  # fails instead and names the range: Saturday's full run tests it, and the
+  # next daily run starts from its commit. No toolchain, so it takes seconds.
+  mutants-daily-plan:
+    name: Plan the daily mutation run
+    if: github.event.schedule == '17 3 * * 0-5'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      actions: read # to list the earlier runs and their jobs
+      contents: read
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+      base: ${{ steps.plan.outputs.base }}
+      mutant-shards: ${{ steps.plan.outputs.mutant-shards }}
+      mutant-shard-count: ${{ steps.plan.outputs.mutant-shard-count }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: plan
+        run: |
+          found=$(scripts/last-completed-mutation-run.sh)
+          read -r base from <<< "$found"
+          # Warnings, not notices: both show on the run's summary, so a run
+          # that tests one commit or nothing day after day is seen.
+          if [ "$from" = none ]; then
+            echo "::warning title=Daily mutation run::No completed mutation run among the newest 30 of each event, so only main's last commit ($base..$GITHUB_SHA) is mutated; Saturday's full run tests the rest."
+          fi
+          if [ "$base" = "$GITHUB_SHA" ]; then
+            echo "::warning title=Daily mutation run::main is still at $base, the commit of run $from, the last completed mutation run, so nothing is mutated."
+            echo run=false >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          estimate=$(scripts/estimate-mutant-shards.sh "$base" HEAD)
+          count=$(sed -n 's/^mutant-shard-count=//p' <<< "$estimate")
+          needed=$(sed -n 's/^mutant-shards-needed=//p' <<< "$estimate")
+          if [ "$needed" -gt "$count" ]; then
+            echo "::error title=Daily mutation run::The code changed in $base..$GITHUB_SHA needs $needed shards of 590 changed lines, more than the daily run's $count, so none starts. Saturday's full run tests it, and the next daily run starts from that run's commit; a full run by hand (workflow_dispatch) does so sooner."
+            exit 1
+          fi
+          { echo run=true; echo "base=$base"; echo "$estimate"; } >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+
+  # The daily run's shards: `just mutants-since`, which mutates every gated
+  # crate's code changed since the plan's commit, and whole a crate that
+  # joined the gate since, through `just mutants`. A run whose shards all
+  # tested every mutant moves the next run's base on, whatever they found,
+  # which `mutants-report` files; one with a shard that ran out of time or
+  # failed to set up leaves it where it was. A shard holds up to 590 changed
+  # lines, as a pull request's does, and the plan refuses more than four;
+  # the time limits are the full run's, the safer of the two.
+  mutants-daily:
+    name: Mutation testing (daily, shard ${{ matrix.shard }} of ${{ needs.mutants-daily-plan.outputs.mutant-shard-count }})
+    needs: mutants-daily-plan
+    if: needs.mutants-daily-plan.outputs.run == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.mutants-daily-plan.outputs.mutant-shards) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: $/.github/actions/setup-rust
+        with:
+          tools: just
+      # cargo-mutants at the version the Justfile pins, as in `mutants-shard`.
+      - id: cargo-mutants
+        run: echo "version=$(just --evaluate cargo_mutants_version)" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
+        with:
+          tool: cargo-mutants@${{ steps.cargo-mutants.outputs.version }}
+      - id: mutants
+        run: |
+          status=0
+          just mutants-since "$BASE" --jobs 2 --shard "$SHARD/$SHARDS" --sharding round-robin --caught --unviable || status=$?
+          echo "exit=$status" >> "$GITHUB_OUTPUT"
+          exit "$status"
+        timeout-minutes: 165
+        env:
+          BASE: ${{ needs.mutants-daily-plan.outputs.base }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ needs.mutants-daily-plan.outputs.mutant-shard-count }}
+      # As in `mutants-full`: by its name, says the shard tested every mutant and failed only on
+      # what it found: cargo-mutants' exit code 2 (a mutant missed) or 3 (a
+      # mutant hung the tests). A step that ran out of time or was canceled
+      # writes no exit code, so this is skipped then.
+      # scripts/last-completed-mutation-run.sh reads the name to count the
+      # run as completed (decision 208), so keep the two the same.
+      - name: Tested every mutant, some not caught
+        if: failure() && (steps.mutants.outputs.exit == '2' || steps.mutants.outputs.exit == '3')
+        run: echo "cargo-mutants tested every mutant of this shard; mutants.out lists those it didn't catch."
+      - if: failure() || cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants.out-daily-shard-${{ matrix.shard }}
+          path: mutants.out
+          retention-days: 14
+
+  # A failed mutation run on main, scheduled or started by hand, full or
+  # daily, opens an issue, or comments on the open one: neither notifies
+  # anyone. A manual run reports too, since a completed run moves the daily
+  # run's base past its code (scripts/last-completed-mutation-run.sh, which
+  # matches this job's name and counts a run with a missed mutant only once
+  # this job succeeded). One job for every shard, so their failures make one
+  # report, not 48 racing to open the issue. A cancel isn't reported; a shard
+  # that ran out of time failed its step (above). Its name matches no
+  # required check.
+  mutants-report:
+    name: Report a failed scheduled mutation run
+    needs: [mutants-full, mutants-daily-plan, mutants-daily]
+    if: always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && contains(needs.*.result, 'failure')
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -1145,8 +1294,8 @@ jobs:
     steps:
       - uses: $/.github/actions/report-nightly-failure
         with:
-          title: Nightly mutation run failed
-          body: "The full mutation run (`just mutants-all`, in 48 shards) failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. Each failed shard's `mutants.out-nightly-shard-N` artifact lists its missed mutants and timeouts; a shard that ran out of time ends with its step's timeout."
+          title: Scheduled mutation run failed
+          body: "A mutation run on `main` failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} (${{ github.event_name }}). On Saturdays, and when started by hand, it is the full run (`just mutants-all`, in 48 shards); on the other days, the run of the code changed on `main` since the last completed one (`just mutants-since`). A plan that failed names the range too large for the daily run, which Saturday's full run tests; a shard that ran out of time leaves its code to the next run. Each failed shard's `mutants.out-full-shard-N` or `mutants.out-daily-shard-N` artifact lists its missed mutants and timeouts; a shard that ran out of time ends with its step's timeout."
 
   # Deletes the Actions cache entries a push to main superseded, once the jobs
   # that save them are done: mbx saves in its post step, after a job's last
