@@ -6,6 +6,8 @@
 
 **Amended by [decision 194](194-a-holder-renews-only-the-lease-it-proves-it-holds.md)** (2026-11-30, #1709): a lease is renewed only when its holder proves it still holds it, so a lease the restored backup records, which its holder may have released after the backup, can't make a second owner, and a grant that wasn't sent can't go out later as a renewal. The mark below, and the flush before the first lease after each start, are gone: only a new grant is flushed.
 
+**Amended by [decision 207](207-the-hubs-own-maintenance-claims-in-its-lease-registry.md)** (2026-12-05, #2027): the hub's own claim on a repository waits only for the approved machines whose reports ever named it, as the hub records them in `repository_reporters`, not for every approved machine. A repository no approved machine reported is the hub's at once; machines' claims still wait for every approved machine.
+
 ## Why
 
 A hub can lose a grant it has already sent: on a Mac, a power cut can lose the commit from the drive's cache, since `fsync` there stops at it ([decision 164](164-the-store-commits-with-synchronous-full.md)), and on any system a restore from a backup taken between a grant and the next backup does the same. The report that won the grant was in the same transaction, so it is lost with it. [Decision 157](157-the-hubs-start-window-runs-on-its-monotonic-clock.md)'s window waited only on the machines whose *stored* reports named a repository, so it didn't wait on the machine holding the lost grant, and a second machine could be granted the repository, at the same epoch, before the holder's next report (decision 164's sequence).

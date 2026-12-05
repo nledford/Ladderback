@@ -171,6 +171,8 @@ A run keeps its lines numbered from `let_go + 1` to `written`, in the order it w
 
 Each of those caps raises `let_go`, so the page can say how many were let go, and that all of them are gone once `let_go = written`; it says `lost` apart, as lines lost while the log was busy, not as the oldest. The daemon writes the lines in batches, off the path of the run that wrote them, and applies the caps in the transaction of each batch, as it starts, and after an hour with no line.
 
+`0015_repository_reporters.sql` adds the hub's `repository_reporters`, one row for each repository a machine's reports ever named, keyed by `repo_id` and `machine_id` ([decision 207](decisions/207-the-hubs-own-maintenance-claims-in-its-lease-registry.md)). Unlike `ownership_reports`, which a machine's next report replaces, a row stays when a later report leaves the repository out, and when the machine is removed: `machine_id` references no machine, since the start window, not the removal, ends the hub's wait for a machine that may still hold a lease the hub lost (decision 178). After the hub's start, its own claim on a repository waits only for the machines listed here that haven't reported since. The migration fills it from each machine's last report and each lease a machine still on the hub holds or held last.
+
 **The hub's tables ship in every build,** as the hub does from the MVP's release; a release before it held them empty (§16, decision 122).
 
 The tables:

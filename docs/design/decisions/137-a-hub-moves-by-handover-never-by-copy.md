@@ -15,6 +15,8 @@
 - This machine's identifier is recorded only after the recovery handover is kept and finished (`finish_kept`), so a recovery cut short leaves recovery mode on, never an identifier recorded without a handover.
 - An identifier that can't be recorded, or a recovery cut short on another machine, leaves recovery mode on, and `hub-recover` exits non-zero saying to run it again with the seed of the new Recovery Kit. **Cost:** each try is a whole recovery handover, a new recovery number every machine follows, of the eight kept. No plain rerun records the identifier alone, because a copy of the new data folder, holding the new key, could use one to leave recovery mode beside the hub it was copied from, sharing its key; a new recovery makes a fresh key, so the copy's key is no longer the one machines follow.
 
+**Amended by [decision 207](207-the-hubs-own-maintenance-claims-in-its-lease-registry.md)** (2026-12-05, #2027): the hub's own maintenance claims a lease in its registry. After a start, its own claim waits only for the machines whose reports ever named the repository, not for every machine, so a repository no machine reported is the hub's at once. It renews its own binding lease during the window, as no machine can be granted the repository while that lease binds.
+
 ## Why
 
 - **The generation floor alone misses a same-generation restore.** Decision 120 reserves the hub's generation, and nothing raises it before a move. A hub restored from a backup keeps its generation but has older epochs, so it passes the floor and can grant a lease a machine already holds at a higher epoch: two maintenance owners, which I1 forbids.
