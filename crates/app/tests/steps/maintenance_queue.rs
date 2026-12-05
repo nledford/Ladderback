@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use app::fakes::{FakeRetention, FakeSecrets, InMemoryConfigStore};
 use app::maintenance::{MaintenanceError, MaintenanceKind, Queued, RunMaintenance};
@@ -29,9 +30,16 @@ use tokio::sync::Notify;
 
 use super::Agent;
 
-/// How many times a step lets the runs go on before it gives up waiting for
-/// what it expects.
+/// How many times a step lets the runs go on, for a step that checks that
+/// something didn't happen.
 const PATIENCE: usize = 2_000;
+
+/// How long a step waits, at most, for the runs, which go on on other
+/// threads of the runtime, to come to what it expects.
+const IN_TIME: Duration = Duration::from_secs(5);
+
+/// How long a step waits between two looks at what the runs did.
+const POLL: Duration = Duration::from_millis(1);
 
 /// The scenario's repositories, its queues and its runs.
 pub struct MaintenanceQueueWorld {
@@ -253,17 +261,22 @@ async fn until(
     what: &str,
     done: impl Fn(&OperationStatus) -> bool,
 ) {
-    for _ in 0..PATIENCE {
-        let status = agent
-            .store
-            .get(id)
-            .await
-            .expect("the log answers")
-            .map(|detail| detail.record.status);
-        if status.as_ref().is_some_and(&done) {
-            return;
+    let holds = async {
+        loop {
+            let status = agent
+                .store
+                .get(id)
+                .await
+                .expect("the log answers")
+                .map(|detail| detail.record.status);
+            if status.as_ref().is_some_and(&done) {
+                return;
+            }
+            tokio::time::sleep(POLL).await;
         }
-        tokio::task::yield_now().await;
+    };
+    if tokio::time::timeout(IN_TIME, holds).await.is_ok() {
+        return;
     }
     let status = agent.store.get(id).await.expect("the log answers");
     panic!(
@@ -575,20 +588,24 @@ async fn recorded_with_trigger(agent: &mut Agent, repository: String, trigger: S
 #[then(expr = "the check read {string} of the repository's data")]
 async fn check_read(agent: &mut Agent, read: String) {
     let expected: DataRead = read.parse().expect("the scenario's read is valid");
-    for _ in 0..PATIENCE {
-        let reads = agent
-            .maintenance_queue
-            .engine
-            .reads
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        if let Some((_, read)) = reads.first() {
-            assert_eq!(reads.len(), 1, "one check ran");
-            assert_eq!(*read, expected);
-            return;
+    let read = async {
+        loop {
+            let reads = agent
+                .maintenance_queue
+                .engine
+                .reads
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            if !reads.is_empty() {
+                return reads;
+            }
+            tokio::time::sleep(POLL).await;
         }
-        tokio::task::yield_now().await;
-    }
-    panic!("no check ran");
+    };
+    let reads = tokio::time::timeout(IN_TIME, read)
+        .await
+        .unwrap_or_else(|_| panic!("no check ran"));
+    assert_eq!(reads.len(), 1, "one check ran");
+    assert_eq!(reads.first().map(|(_, read)| read), Some(&expected));
 }
