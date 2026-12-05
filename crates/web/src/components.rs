@@ -588,6 +588,18 @@ pub(crate) fn recover_focus(id: &str) {
     }
 }
 
+/// As [`return_focus`], only when focus has fallen to the page itself, as it
+/// does when the control focus returned to leaves the page. Focus anywhere
+/// else stays where the reader put it.
+fn recover_focus_to(to: &str, fallback: Option<&str>) {
+    let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+        return;
+    };
+    if focus_fell_to_page(&document) {
+        return_focus(to, fallback);
+    }
+}
+
 fn focus_fell_to_page(document: &web_sys::Document) -> bool {
     let body: Option<web_sys::Node> = document.body().map(Into::into);
     document

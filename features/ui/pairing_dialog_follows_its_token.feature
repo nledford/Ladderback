@@ -128,6 +128,7 @@ Feature: The pairing dialog follows its token
     Then the dialog "Sign in again" opens with focus inside it
     When I press Escape
     Then the dialog "Sign in again" is closed
+    And the page no longer holds the dialog "Sign in again"
     And the dialog "Copy the pairing token" stays open
 
   Scenario: A machine that pairs with another token is left to the Machines tab, and the dialog goes on showing its own token

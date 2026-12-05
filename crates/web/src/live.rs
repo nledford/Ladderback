@@ -166,8 +166,9 @@ pub(crate) fn open_modal(dialog: &web_sys::HtmlDialogElement, counted: RwSignal<
     }
 }
 
-/// Tells the announcer the modal is gone, once however it went: the `close`
-/// event, which Escape and the Close button both raise, or the page leaving.
+/// Tells the announcer the modal is gone, once however it went: closed, by
+/// Escape, its Close button, its owner or a late `close` event, or the page
+/// leaving.
 pub(crate) fn modal_gone(counted: RwSignal<bool>) {
     if counted.try_get_untracked() == Some(true) {
         counted.set(false);

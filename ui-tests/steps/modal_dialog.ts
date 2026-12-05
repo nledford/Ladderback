@@ -1,12 +1,13 @@
 // Journey steps for the shared modal dialog in the gallery (technical design
-// §4.5): its title, its polite region and its focus trap.
+// §4.5): its title, its polite region, its focus trap and its return of focus.
 
 import assert from "node:assert/strict";
 
-import { Then } from "@cucumber/cucumber";
+import { Then, When } from "@cucumber/cucumber";
 
 import { expect } from "../support/expect.ts";
-import { journey, namePattern } from "../support/keyboard.ts";
+import { journey, namePattern, whereFocusIs } from "../support/keyboard.ts";
+import { holdDialogCloses, raiseHeldCloses } from "../support/late-close.ts";
 import type { BrowserWorld } from "../support/world.ts";
 
 // A dialog is named by its title, a heading at the level its place in the
@@ -62,4 +63,37 @@ Then("focus is on the first control of the dialog {string}", async function (thi
     )
     .first();
   await journey(this.page).assertFocused(first, `the first control of the dialog ${JSON.stringify(name)}`);
+});
+
+// The browser queues a dialog's `close` event, and Chromium has been seen to
+// raise it only after the reader's next key press (#2039). Held back here, it
+// comes when the step that raises it says, after that key press. The key is
+// the one that closes the dialog: Escape, or Enter on a button that does.
+When("I press {word} while the browser holds back the dialog's close event", async function (this: BrowserWorld, key: string) {
+  await holdDialogCloses(this.page);
+  await journey(this.page).press(key);
+});
+
+// Focus is there as the key press that closed the dialog ends, before any
+// other key: no wait, so a return of focus that waits for a later event fails.
+Then("focus is already on the button {string}", async function (this: BrowserWorld, name: string) {
+  await journey(this.page).assertFocused(
+    journey(this.page).byRole("button", { name: namePattern(name) }),
+    `the button ${JSON.stringify(name)} as the dialog closed: it is ${await whereFocusIs(this.page)}`,
+  );
+});
+
+// The held `close` event comes, and focus stays on the control Tab moved it
+// to, checked as it comes and again two frames later.
+Then("focus stays where Tab put it as the dialog's held close event comes", async function (this: BrowserWorld) {
+  const moved = await raiseHeldCloses(this.page);
+  assert.equal(moved, null, `the dialog's late close event moved focus ${moved}`);
+});
+
+// A dialog its page has taken away, not merely closed: no dialog with that
+// name is left in the page, shown or hidden. A page takes a dialog away once
+// the dialog has cleared the `open` its owner gave it, as the page does with
+// Sign in again (§4.5, sessions).
+Then("the page no longer holds the dialog {string}", async function (this: BrowserWorld, name: string) {
+  await expect(this.page.getByRole("dialog", { name: namePattern(name), includeHidden: true })).toHaveCount(0);
 });

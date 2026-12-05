@@ -3,7 +3,7 @@ use leptos::prelude::*;
 use leptos::wasm_bindgen::JsCast;
 
 use super::button::Content;
-use super::{Button, recover_focus, return_focus, trap_focus};
+use super::{Button, recover_focus, recover_focus_to, return_focus, trap_focus};
 use crate::live::{close_modal_when_gone, modal_gone, open_modal};
 
 /// The level of a modal dialog's title: `Two` for a dialog of the page's
@@ -20,10 +20,13 @@ pub enum TitleLevel {
 /// its owner sets `open` to open it and clears it to close it, and the dialog
 /// clears it however else it closes. Focus is trapped inside while it is open
 /// (the browser's trap, backed by an explicit Tab wrap, since a synthetic Tab
-/// press escapes a native dialog), and returns to the invoker when it closes,
-/// or to the element with the id `fallback` when focus would fall to the
-/// page. While it is open, polite messages wait
-/// ([`crate::live::modal_opened`]).
+/// press escapes a native dialog), and returns to the invoker as it closes,
+/// in the same task, or to the element with the id `fallback` when focus
+/// would fall to the page. That holds for every close the dialog makes
+/// itself (Escape, its Close button, its owner clearing `open`); a close
+/// only the browser makes, Chromium's on a second Escape the page can't
+/// keep, returns focus when its `close` event runs. While it is open,
+/// polite messages wait ([`crate::live::modal_opened`]).
 ///
 /// With `returns_to`, focus returns instead to the control with that id
 /// however the dialog closes, its owner clearing `open` too, so it finds a
@@ -42,7 +45,10 @@ pub enum TitleLevel {
 /// Escape (Chromium's close watcher), which clears `open` as any close does,
 /// unless `holds_escape` says `true` when Escape is pressed in the dialog
 /// itself: its key press is then held back, so no Escape closes it. An
-/// Escape in a dialog opened above it is that dialog's, and isn't held.
+/// Escape in a dialog opened above it is that dialog's, and isn't held. A
+/// `cancel` event that bubbles up from a control in the dialog, as a file
+/// input's does when its picker is dismissed, is no close request: it
+/// neither closes the dialog nor reaches `on_cancel`.
 /// `on_close` runs each time it closes while its owner still shows it,
 /// before `open` is cleared; taking the dialog away closes it without.
 #[component]
@@ -68,19 +74,42 @@ pub fn ModalDialog(
     // page while it is open closes it and ends the count however it went away.
     let counted = RwSignal::new(false);
     close_modal_when_gone(dialog, counted);
-    let (owner_returns_to, owner_fallback) = (returns_to.clone(), fallback.clone());
+    // Where focus goes as the dialog closes, beside the browser's own return
+    // to the control that opened it: `returns_to`, or `fallback` when focus
+    // would fall to the page. Given `true`, only when focus has fallen to the
+    // page since, so focus the reader has moved stays where they put it.
+    let give_back = Callback::new(move |fallen_only: bool| match (&returns_to, &fallback) {
+        (Some(to), fallback) if fallen_only => recover_focus_to(to, fallback.as_deref()),
+        (Some(to), fallback) => return_focus(to, fallback.as_deref()),
+        (None, Some(fallback)) => recover_focus(fallback),
+        (None, None) => {}
+    });
+    // What a close does beyond the browser's own return of focus, done in the
+    // task that closes the dialog. The browser tells of a close only by a
+    // `close` event it queues, which Chromium has been seen to raise after
+    // the reader's next key press: focus returned then would be taken back
+    // from wherever the reader had moved it since (#2039). The announcer is
+    // told first, so `counted` says the close is done when that event comes.
+    let closed = Callback::new(move |()| {
+        modal_gone(counted);
+        if let Some(on_close) = on_close {
+            on_close.try_run(());
+        }
+        if open.try_get_untracked() == Some(true) {
+            open.set(false);
+        }
+        give_back.try_run(false);
+    });
     Effect::new(move |_| {
         let wanted = open.get();
         let Some(dialog) = dialog.get() else {
             return;
         };
         if wanted {
-            // The browser queues a dialog's `close` event rather than raising
-            // it as the dialog closes, and Chromium has been seen to raise it
-            // after the reader's next key press: a dialog closed with Escape
-            // and opened again at once may still wait for it. That closing is
-            // over, so it is counted gone now, and its event, come late, finds
-            // the dialog open and is left alone.
+            // A dialog closed by the browser alone, its `close` event not yet
+            // come, and opened again at once: that closing is over, so it is
+            // counted gone now, and its event, come late, finds the dialog
+            // open and is left alone.
             if !dialog.open() {
                 modal_gone(counted);
             }
@@ -91,12 +120,8 @@ pub fn ModalDialog(
             }
         } else if dialog.open() {
             dialog.close();
-            // Closed through `open`, by its owner or a control of the
-            // dialog's own, which no `close` event can be counted on to follow
-            // once the owner has taken the dialog off the page.
-            if let Some(to) = &owner_returns_to {
-                return_focus(to, owner_fallback.as_deref());
-            }
+            // Untracked: the owner's `on_close` reads what it likes.
+            untrack(|| closed.try_run(()));
         }
     });
     let title_id = format!("{id}-title");
@@ -112,41 +137,57 @@ pub fn ModalDialog(
                 on_press=Callback::new(move |()| {
                     if let Some(dialog) = dialog.get() {
                         dialog.close();
+                        closed.try_run(());
                     }
                 })
             />
         }
     });
     view! {
-        // A `close` event comes after the dialog has closed, and may come
-        // once it has opened again, its closing already counted gone: it is
-        // then left alone, or it would close the dialog under the reader.
+        // Escape, or another close request, raises `cancel` in the task that
+        // closes the dialog, before the browser closes it: the dialog closes
+        // itself there and does what a close does, and the browser's own
+        // close then finds it closed. Only a `cancel` raised at the dialog
+        // itself is a close request: one that bubbles up from a control in
+        // it, as a file input's does when its picker is dismissed, neither
+        // closes the dialog nor reaches `on_cancel`. A `close` event comes
+        // after the dialog has closed. For a close the dialog didn't make
+        // itself, as Chromium makes on a second Escape that it won't let the
+        // page keep, it does what a close does. Once that close is done, it
+        // only gives focus back if it has fallen to the page since, as it
+        // does when the control it returned to leaves with its row; focus the
+        // reader moved stays. Once the dialog has opened again, it is left
+        // alone, or it would close the dialog under the reader.
         <dialog
             node_ref=dialog
             aria-labelledby=title_id
             aria-describedby=described_by
             on:cancel=move |event: web_sys::Event| {
+                let Some(Some(own)) = dialog.try_get_untracked() else {
+                    return;
+                };
+                if !event.target().is_some_and(|target| own.is_same_node(target.dyn_ref())) {
+                    return;
+                }
                 if let Some(on_cancel) = on_cancel {
                     event.prevent_default();
                     on_cancel.try_run(());
+                } else {
+                    own.close();
+                    closed.try_run(());
                 }
             }
             on:close=move |_| {
-                let Some(Some(closed)) = dialog.try_get_untracked() else {
+                let Some(Some(own)) = dialog.try_get_untracked() else {
                     return;
                 };
-                if closed.open() {
+                if own.open() {
                     return;
                 }
-                modal_gone(counted);
-                if let Some(on_close) = on_close {
-                    on_close.try_run(());
-                }
-                open.try_set(false);
-                match (&returns_to, &fallback) {
-                    (Some(to), fallback) => return_focus(to, fallback.as_deref()),
-                    (None, Some(fallback)) => recover_focus(fallback),
-                    (None, None) => {}
+                if counted.try_get_untracked() == Some(true) {
+                    closed.try_run(());
+                } else {
+                    give_back.try_run(true);
                 }
             }
             on:keydown=move |event: web_sys::KeyboardEvent| {
