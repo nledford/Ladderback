@@ -174,4 +174,6 @@ The worker keeps its own lines under the cap: it cuts each text field (log messa
 
   The gate is held for the start only, not while the child runs, nor while `rclone` comes up: the engine starts that server itself, as rustic's backend does, and waits for its address outside the gate. That wait, and the one for `rclone version`'s answer, end 2 minutes after the open began, well inside the use case's read timeout: an `rclone` that hasn't answered by then is killed and reaped, and the open fails (#326).
 
+  An `rclone` that has said where it serves but never answers is bounded by the read instead. When the use case's read timeout ends, or the read is dropped, the evaluation's `rclone version` and servers are killed, which closes their direct REST connections, and the evaluation stops waiting. Each REST request also has the repository's own `timeout`, up to 8 minutes, or 2 minutes when it sets none, with no retries, for a connection that stopping the server can't close; a request that runs out of it fails the read as timed out (`repository-read-timed-out`; decision 58, #346).
+
   Async code waits for the gate on tokio's blocking pool (`spawn_gate::hold_blocking`), so a start whose `exec` stalls never holds up the runtime's threads.
