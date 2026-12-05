@@ -253,3 +253,18 @@ Feature: Forget keeps each plan's history within its policy
     When the owner forgets the repository
     Then the forget is refused because the repository did not answer in time
     And the log holds no operation of this forget
+
+  # The daemon applies each plan's retention itself, reading the repository
+  # in process; an rclone location is read through an rclone server it
+  # starts. A server that says where it serves and then never answers is
+  # given up at the repository's own timeout, as a repository that did not
+  # answer in time, and stopped, never left behind (#346).
+  @e2e
+  Scenario: A forget preview through an rclone server that never answers is refused as timed out, and stops the server
+    Given Ladderback is serving on loopback with the plan "home", its repository behind an rclone server that never answers the daemon, with the timeout "1s"
+    And the repository holds the declared history "small": 3 snapshots of the plan "home"
+    And the daemon's plan keeps the last 1 snapshot
+    When the owner previews forgetting
+    Then the refusal has status 504 and the typed code "repository-read-timed-out"
+    And the repository has 3 snapshots
+    And no stand-in for rclone is left running

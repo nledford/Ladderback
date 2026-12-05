@@ -17,6 +17,9 @@ pub enum RetentionError {
     /// The repository couldn't be opened or read. `detail` is the engine's
     /// own message.
     Engine { detail: String },
+    /// A read of the repository ran out of its time: a request of it went
+    /// unanswered for as long as its timeout allowed.
+    TimedOut,
     /// The policy isn't one rustic's retention accepts.
     InvalidPolicy,
 }
