@@ -125,6 +125,11 @@ impl Session {
         if let Some(language) = language {
             command.envs(environment_asking_for(language));
         }
+        Self::spawn(command, log)
+    }
+
+    /// Starts `command`, made by [`mcp_command`] with `log` as its log.
+    fn spawn(mut command: Command, log: PathBuf) -> Self {
         command.stdin(Stdio::piped());
         let child = Owned::spawn(&mut command).expect("ladderback mcp starts");
         let input = child.take_stdin();
@@ -150,6 +155,17 @@ impl Session {
 
     fn log(&self) -> String {
         std::fs::read_to_string(&self.log).unwrap_or_default()
+    }
+
+    /// Sends `method` with `params`, and waits for no answer.
+    fn send(&mut self, method: &str, params: Value) {
+        self.next += 1;
+        let request =
+            json!({"jsonrpc": "2.0", "id": self.next, "method": method, "params": params});
+        let input = self.input.as_mut().expect("the server's input is open");
+        writeln!(input, "{request}")
+            .and_then(|()| input.flush())
+            .unwrap_or_else(|error| panic!("cannot send {method}: {error}; log: {}", self.log()));
     }
 
     /// Sends `method` with `params` and waits up to `limit` for the answer
@@ -1053,6 +1069,65 @@ async fn headless_on_that_plan(agent: &mut Agent) {
     events_steps::save_daemon_config(agent, None).await;
     let root = headless_root(agent);
     start_serving(agent, root, &["--headless"]).await;
+}
+
+/// The daemon stopped, a headless server on its folders, in the daemon's
+/// environment: what a scenario's daemon reads from it, it reads too.
+#[given("the daemon is stopped, and an MCP server runs headless on its folders")]
+async fn headless_on_the_stopped_daemon(agent: &mut Agent) {
+    Events::stop(agent).await;
+    let scratch = agent.scratch().to_owned();
+    let root = headless_root(agent);
+    let env = agent.events.env.clone();
+    let session = blocking(move || {
+        let (mut command, log) = mcp_command(&scratch, &root, &["--headless"]);
+        command.envs(env);
+        Session::spawn(command, log)
+    })
+    .await;
+    agent.mcp.session = Some(session);
+    ask(agent, "server/discover", current(json!({}))).await;
+    result(agent);
+}
+
+/// Asks for a forget preview without waiting for its answer, which the
+/// wrapped stand-in holds up until the start's deadline, minutes away.
+#[when(expr = "the MCP client has begun previewing a forget of the repository {string}")]
+fn begun_previewing_a_forget(agent: &mut Agent, repository: String) {
+    let arguments = json!({"repository": repository});
+    let params = current(json!({"name": "preview_forget", "arguments": arguments}));
+    agent
+        .mcp
+        .session
+        .as_mut()
+        .expect("an MCP server was started")
+        .send("tools/call", params);
+}
+
+/// Sends the server SIGTERM and waits for it to end, 10 s at most.
+#[when("the MCP server is told to stop by SIGTERM")]
+async fn told_to_stop(agent: &mut Agent) {
+    let session = agent.mcp.session.take().expect("an MCP server was started");
+    let ended = blocking(move || {
+        events_steps::send(session.child.id(), "TERM");
+        let since = Instant::now();
+        while since.elapsed() < Duration::from_secs(10) {
+            if session
+                .child
+                .try_wait()
+                .expect("the server's status")
+                .is_some()
+            {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Err(session.log())
+    })
+    .await;
+    if let Err(log) = ended {
+        panic!("the MCP server didn't end within 10 s of SIGTERM; log: {log}");
+    }
 }
 
 #[when(expr = "the MCP client runs the plan {string}")]

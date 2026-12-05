@@ -29,6 +29,7 @@ pub mod random;
 pub mod scratch;
 pub mod service;
 mod source;
+pub mod stop_signals;
 pub mod terminal;
 pub mod this_machine;
 pub mod token_file;

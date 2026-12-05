@@ -14,7 +14,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use cucumber::{given, then};
+use cucumber::{given, then, when};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -94,8 +94,94 @@ async fn no_stand_in_left(agent: &mut Agent) {
     }
 }
 
+/// How long a preview's or a tool call's `rclone` has to start.
+const STARTED_WITHIN: Duration = Duration::from_secs(30);
+
+/// What the wrapped stand-in is started as, named by `marker` in `ps` as
+/// [`stand_in`] is. A worker's serves `served` as that one does. The
+/// daemon's is a wrapper, as a script may be: it starts a child named
+/// `<marker>-child`, which never says where it serves, and waits for it
+/// rather than `exec`ing it, so killing the wrapper alone would leave the
+/// child running (decision 206). No `${`: the configuration reads it as a
+/// template.
+fn wrapped_stand_in(marker: &Path, served: &str) -> String {
+    format!(
+        "sh -c 'if [ -n \"${SILENT_ADDRESS}\" ]; then \
+         sh -c \"while :; do sleep 1; done\" \"$0-child\" & wait; \
+         else echo \"Serving restic REST API on {served}\" >&2; \
+         while :; do sleep 1; done; fi' '{}'",
+        marker.display()
+    )
+}
+
+/// The daemon serving a plan whose repository is an `rclone:` location
+/// reached, by the daemon, through the wrapped stand-in.
+#[given(
+    expr = "Ladderback is serving on loopback with the plan {string}, its repository behind a wrapped rclone that never says where it serves to the daemon"
+)]
+async fn serving_behind_wrapped_rclone(agent: &mut Agent, plan: String) {
+    let folder = agent.scratch().join("rclone-served");
+    let served = serve_folder(PathBuf::from(&folder)).await;
+    agent
+        .events
+        .env
+        .push((SILENT_ADDRESS.to_owned(), "never".to_owned()));
+    agent.backup.location = Some("rclone:demo-remote:repo".to_owned());
+    agent.backup.options = [(
+        "rclone-command".to_owned(),
+        wrapped_stand_in(&marker(agent), &format!("http://{served}/")),
+    )]
+    .into();
+    serve_with_plan(agent, &plan).await;
+    let repository = agent.backup.repository.clone().expect("a repository");
+    blocking(move || std::os::unix::fs::symlink(repository, folder))
+        .await
+        .expect("the served folder links to the repository");
+}
+
+/// Asks for a forget preview without waiting for its answer, which the
+/// wrapped stand-in holds up until the start's deadline, minutes away.
+#[when("the owner has begun previewing forgetting")]
+fn begun_previewing_forgetting(agent: &mut Agent) {
+    let addr = agent.events.addr();
+    // Its answer, or the connection the stop closes, is never read.
+    drop(std::thread::spawn(move || {
+        let body = r#"{"kind":"forget"}"#;
+        let request = format!(
+            "POST /api/v1/repositories/demo/maintenance/preview HTTP/1.1\r\nHost: {addr}\r\n\
+             Origin: http://{addr}\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        if let Ok(mut stream) = testkit::net::connect(addr) {
+            let _ = std::io::Write::write_all(&mut stream, request.as_bytes());
+            let _ = std::io::Read::read_to_end(&mut stream, &mut Vec::new());
+        }
+    }));
+}
+
+/// Waits until the wrapped stand-in's child runs: the daemon's retention
+/// read is mid-start.
+#[when("the wrapped rclone's child is running")]
+async fn wrapped_child_running(agent: &mut Agent) {
+    let child = format!("{}-child", marker(agent).display());
+    let since = Instant::now();
+    loop {
+        let child = child.clone();
+        if !blocking(move || running_with(&child)).await.is_empty() {
+            return;
+        }
+        assert!(
+            since.elapsed() < STARTED_WITHIN,
+            "the wrapped rclone's child never started; the daemon's log:\n{}",
+            agent.events.whole_log_if_serving().unwrap_or_default()
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 /// What names this scenario's stand-ins in `ps`.
-fn marker(agent: &Agent) -> PathBuf {
+pub(super) fn marker(agent: &Agent) -> PathBuf {
     agent.scratch().join("rclone-stand-in")
 }
 
