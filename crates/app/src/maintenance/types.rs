@@ -77,9 +77,10 @@ pub enum MaintenanceError {
     },
     /// The listing or the identify failed.
     Failed(FailureReason),
-    /// A read of the repository (its ID, its snapshot list) was not answered
-    /// within [`READ_TIMEOUT`]. Nothing was stored and the engine was
-    /// stopped.
+    /// A read of the repository (its ID, its snapshot list, a plan's
+    /// retention) was not answered within [`READ_TIMEOUT`], or a request of
+    /// it ran out of the repository's own timeout first. Nothing was stored
+    /// and the engine was stopped.
     TimedOut,
     /// A plan's policy is set and would keep nothing: the run is refused
     /// before anything is removed, and the plan is named.

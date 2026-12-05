@@ -29,6 +29,7 @@ impl Retention for RusticRetention {
         policy: &RetentionPolicy,
         group: &[Snapshot],
     ) -> Result<Vec<SnapshotId>, RetentionError> {
+        let (_stop_read, servers) = crate::rclone::StopRead::new();
         let access = RepositorySpec::of(repository);
         let server = crate::rclone::ServerCredentials::random();
         let redactor = redactor_of(repository, &server);
@@ -36,7 +37,7 @@ impl Retention for RusticRetention {
         let wanted: std::collections::HashSet<String> =
             group.iter().map(|s| s.id.as_str().to_owned()).collect();
         blocking(&redactor, move |redactor| {
-            evaluate(&access, &server, redactor, &policy, &wanted)
+            evaluate(&access, &server, redactor, &policy, &wanted, &servers)
         })
         .await
     }
@@ -89,6 +90,7 @@ fn evaluate(
     redactor: domain::secrets::Redactor,
     policy: &RetentionPolicy,
     wanted: &std::collections::HashSet<String>,
+    servers: &crate::rclone::ReadServers,
 ) -> Result<Vec<SnapshotId>, RetentionError> {
     // What the open logs, rustic's naming of the location and what rclone
     // writes among it, goes to the daemon's log: masked with this
@@ -109,22 +111,22 @@ fn evaluate(
     // An `rclone:` location's server starts through the spawn gate, which is
     // held for each start alone, not while the server comes up (decision
     // 58). Dropped at the end of this call, it stops the servers.
-    let backends = crate::rclone::backends(&backends, server, redactor)
+    let backends = crate::rclone::backends(&backends, server, redactor, servers)
         .map_err(|error| engine(redactor, error))?;
     let repository = Repository::new(
         &RepositoryOptions::default().no_cache(true),
         &backends.backends,
     )
-    .map_err(|error| engine(redactor, error))?
+    .map_err(|error| read_failed(redactor, &error))?
     .open(&Credentials::password(spec.password.clone()))
-    .map_err(|error| engine(redactor, error))?;
+    .map_err(|error| read_failed(redactor, &error))?;
     // The repository's own snapshot files, not the listing's summaries:
     // rustic's `ForgetGroups` takes the files, and a calendar rule counts
     // each snapshot on the calendar of the offset its file records (§16,
     // decision 56).
     let snapshots: Vec<SnapshotFile> = repository
         .get_all_snapshots()
-        .map_err(|error| engine(redactor, error))?
+        .map_err(|error| read_failed(redactor, &error))?
         .iter()
         .filter(|snapshot| wanted.contains(&*snapshot.id.to_hex().to_string()))
         .cloned()
@@ -154,6 +156,21 @@ fn evaluate(
 fn engine(redactor: &domain::secrets::Redactor, error: impl std::fmt::Display) -> RetentionError {
     RetentionError::Engine {
         detail: redactor.redact(&error.to_string()),
+    }
+}
+
+/// A read of the repository that failed: [`RetentionError::TimedOut`] when
+/// a request of it ran out of its time, so the use case says the repository
+/// didn't answer in time rather than that the engine couldn't run (#346),
+/// and the engine's message otherwise.
+fn read_failed(
+    redactor: &domain::secrets::Redactor,
+    error: &rustic_core::RusticError,
+) -> RetentionError {
+    if crate::rclone::timed_out(error) {
+        RetentionError::TimedOut
+    } else {
+        engine(redactor, error)
     }
 }
 

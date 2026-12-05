@@ -101,6 +101,8 @@ mod plan_settings_steps;
 mod plans_steps;
 #[path = "steps/proposals.rs"]
 mod proposals_steps;
+#[path = "steps/rclone_stand_in.rs"]
+mod rclone_stand_in_steps;
 #[path = "steps/repositories.rs"]
 mod repositories_steps;
 #[path = "steps/rest_server.rs"]

@@ -1,0 +1,246 @@
+//! A stand-in for `rclone` that serves the scenario's repository to the
+//! workers and never answers the daemon, for the `@e2e` scenario of a
+//! retention read through an `rclone` server that stops answering (#346).
+//!
+//! The daemon lists the repository through a worker, and evaluates retention
+//! in process: the stand-in tells them apart by the environment. The daemon
+//! starts it with the daemon's own environment, which holds
+//! [`SILENT_ADDRESS`], while a worker starts it with the worker's scrubbed
+//! one, which never does (I4, `crates/adapters/engine/src/environment.rs`).
+//! So a worker's stand-in serves at a REST server over the repository's
+//! folder, and the daemon's at an address that takes the connection and
+//! never answers.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use cucumber::{given, then};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+use super::events_steps::serve_with_plan;
+use super::{Agent, blocking};
+
+/// The variable that names the silent address, in the daemon's environment
+/// alone.
+const SILENT_ADDRESS: &str = "LADDERBACK_E2E_SILENT_RCLONE";
+
+/// The most of one request's head the server reads.
+const MAX_HEAD: usize = 64 * 1024;
+
+/// How long a stand-in has to be gone once the preview has answered.
+const GONE_WITHIN: Duration = Duration::from_secs(5);
+
+/// What the stand-in is started as: `sh` running the script, with the
+/// scenario's scratch folder as its `$0`, which names it in `ps`, and the
+/// path rustic appends as `$1`. It says where it serves, then lives until it
+/// is killed, in a loop rather than an `exec`, so its command line keeps
+/// that name. No `${`: the configuration reads it as a template.
+fn stand_in(marker: &Path, served: &str) -> String {
+    format!(
+        "sh -c 'at=\"${SILENT_ADDRESS}\"; [ -n \"$at\" ] || at={served}; \
+         echo \"Serving restic REST API on $at\" >&2; \
+         while :; do sleep 1; done' '{}'",
+        marker.display()
+    )
+}
+
+/// The daemon serving a plan whose repository is an `rclone:` location
+/// reached through the stand-in, with the repository's own `timeout`.
+#[given(
+    expr = "Ladderback is serving on loopback with the plan {string}, its repository behind an rclone server that never answers the daemon, with the timeout {string}"
+)]
+async fn serving_behind_silent_rclone(agent: &mut Agent, plan: String, timeout: String) {
+    let folder = agent.scratch().join("rclone-served");
+    let served = serve_folder(PathBuf::from(&folder)).await;
+    let silent = serve_silence().await;
+    agent
+        .events
+        .env
+        .push((SILENT_ADDRESS.to_owned(), format!("http://{silent}/")));
+    agent.backup.location = Some("rclone:demo-remote:repo".to_owned());
+    agent.backup.options = [
+        (
+            "rclone-command".to_owned(),
+            stand_in(&marker(agent), &format!("http://{served}/")),
+        ),
+        ("timeout".to_owned(), timeout),
+    ]
+    .into();
+    serve_with_plan(agent, &plan).await;
+    // The scenario's repository, made by the serving step, is what the
+    // workers' stand-in serves.
+    let repository = agent.backup.repository.clone().expect("a repository");
+    blocking(move || std::os::unix::fs::symlink(repository, folder))
+        .await
+        .expect("the served folder links to the repository");
+}
+
+#[then("no stand-in for rclone is left running")]
+async fn no_stand_in_left(agent: &mut Agent) {
+    let marker = marker(agent).display().to_string();
+    let since = Instant::now();
+    loop {
+        let marker = marker.clone();
+        let running = blocking(move || running_with(&marker)).await;
+        if running.is_empty() {
+            return;
+        }
+        assert!(
+            since.elapsed() < GONE_WITHIN,
+            "a stand-in for rclone is still running: {running:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// What names this scenario's stand-ins in `ps`.
+fn marker(agent: &Agent) -> PathBuf {
+    agent.scratch().join("rclone-stand-in")
+}
+
+/// The command lines of the running processes that hold `marker`.
+fn running_with(marker: &str) -> Vec<String> {
+    let mut ps = std::process::Command::new("ps");
+    let _ = ps.args(["-A", "-o", "args="]);
+    let output = spawn_gate::hold(|| ps.output()).expect("ps runs");
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| line.contains(marker))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// An address that takes connections and never answers on them. It serves
+/// until the runner ends.
+async fn serve_silence() -> std::net::SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
+    let address = listener.local_addr().expect("an address");
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((stream, _)) = listener.accept().await {
+            held.push(stream);
+        }
+    });
+    address
+}
+
+/// A REST server that reads the repository in `folder` as rclone's
+/// `serve restic` does: `HEAD` and `GET` of the config, of a type's listing
+/// and of a file, a byte range of one included. It writes nothing, and
+/// refuses any other request. It serves until the runner ends.
+async fn serve_folder(folder: PathBuf) -> std::net::SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
+    let address = listener.local_addr().expect("an address");
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            tokio::spawn(answer(stream, folder.clone()));
+        }
+    });
+    address
+}
+
+/// Answers the requests of one connection, one at a time.
+async fn answer(mut stream: TcpStream, folder: PathBuf) {
+    while let Some(head) = read_head(&mut stream).await {
+        let (status, body) = respond(&head, &folder).await;
+        let length = body.len();
+        let mut reply =
+            format!("HTTP/1.1 {status}\r\ncontent-length: {length}\r\n\r\n").into_bytes();
+        if !head.starts_with("HEAD ") {
+            reply.extend_from_slice(&body);
+        }
+        if stream.write_all(&reply).await.is_err() {
+            return;
+        }
+    }
+}
+
+/// The status and body of the request whose head is `head`.
+async fn respond(head: &str, folder: &Path) -> (&'static str, Vec<u8>) {
+    let mut request = head.lines().next().unwrap_or_default().split(' ');
+    let (Some(method), Some(path)) = (request.next(), request.next()) else {
+        return ("400 Bad Request", Vec::new());
+    };
+    if method != "GET" && method != "HEAD" {
+        return ("405 Method Not Allowed", Vec::new());
+    }
+    let path = path.trim_start_matches('/');
+    if path.split('/').any(|part| part == "..") {
+        return ("400 Bad Request", Vec::new());
+    }
+    match path.strip_suffix('/') {
+        Some(kind) => ("200 OK", listing(&folder.join(kind)).await),
+        None => {
+            let file = match path.split_once('/') {
+                Some(("data", id)) => folder.join("data").join(id.get(..2).unwrap_or(id)).join(id),
+                _ => folder.join(path),
+            };
+            match tokio::fs::read(&file).await {
+                Ok(bytes) => match range(head) {
+                    Some((start, end)) => (
+                        "206 Partial Content",
+                        bytes.get(start..=end).unwrap_or_default().to_vec(),
+                    ),
+                    None => ("200 OK", bytes),
+                },
+                Err(_) => ("404 Not Found", Vec::new()),
+            }
+        }
+    }
+}
+
+/// The files of a type's folder, its subfolders' included (`data`'s), as
+/// version 2 of the REST protocol lists them: name and size.
+async fn listing(folder: &Path) -> Vec<u8> {
+    let mut entries = Vec::new();
+    let mut folders = vec![folder.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let Ok(mut read) = tokio::fs::read_dir(&folder).await else {
+            continue;
+        };
+        while let Ok(Some(entry)) = read.next_entry().await {
+            let Ok(metadata) = entry.metadata().await else {
+                continue;
+            };
+            if metadata.is_dir() {
+                folders.push(entry.path());
+            } else {
+                entries.push(serde_json::json!({
+                    "name": entry.file_name().to_string_lossy(),
+                    "size": metadata.len(),
+                }));
+            }
+        }
+    }
+    serde_json::to_vec(&entries).expect("a listing")
+}
+
+/// The byte range a `Range: bytes=<start>-<end>` header asks for.
+fn range(head: &str) -> Option<(usize, usize)> {
+    head.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        if !name.eq_ignore_ascii_case("range") {
+            return None;
+        }
+        let (start, end) = value.trim().strip_prefix("bytes=")?.split_once('-')?;
+        Some((start.parse().ok()?, end.parse().ok()?))
+    })
+}
+
+/// A request's head: its request line and headers, up to the blank line. A
+/// request here has no body.
+async fn read_head(stream: &mut TcpStream) -> Option<String> {
+    let mut bytes = Vec::new();
+    let mut byte = [0u8; 1];
+    loop {
+        let read = stream.read(&mut byte).await.ok()?;
+        if read == 0 || bytes.len() > MAX_HEAD {
+            return None;
+        }
+        bytes.extend_from_slice(&byte);
+        if bytes.ends_with(b"\r\n\r\n") {
+            return String::from_utf8(bytes).ok();
+        }
+    }
+}
