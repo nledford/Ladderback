@@ -390,6 +390,16 @@ pub enum ErrorCode {
     /// ran out on the hub's time. Nothing in the repository was changed. The
     /// argument `alias` names it.
     MaintenanceNoLease,
+    /// This machine runs a hub recovered onto an empty data folder, whose
+    /// recovery hold still runs: the hub maintains nothing of its own until
+    /// the hold has run (I1, §7.3; decision 185). Nothing in the repository
+    /// was changed. The argument `alias` names it.
+    MaintenanceRecoveryHold,
+    /// This machine runs a hub that can't read its recovery hold file: the
+    /// hub maintains nothing of its own until a person mends the file and
+    /// restarts the hub (I1, §7.3; decision 185). Nothing in the repository
+    /// was changed. The argument `alias` names it.
+    MaintenanceRecoveryHoldUnreadable,
     /// The hub holds the prune: this machine is paired with it, and another
     /// machine may be backing up to the repository, or this machine hasn't
     /// heard from its hub in the last 90 seconds (§7.3, layer 2; §16,
@@ -1679,13 +1689,15 @@ impl ErrorCode {
                 kind: ArgKind::Text,
                 optional: false,
             }],
-            Self::MaintenanceNotOwner | Self::MaintenanceNoLease | Self::MaintenancePruneHeld => {
-                &[ArgSpec {
-                    name: "alias",
-                    kind: ArgKind::Text,
-                    optional: false,
-                }]
-            }
+            Self::MaintenanceNotOwner
+            | Self::MaintenanceNoLease
+            | Self::MaintenanceRecoveryHold
+            | Self::MaintenanceRecoveryHoldUnreadable
+            | Self::MaintenancePruneHeld => &[ArgSpec {
+                name: "alias",
+                kind: ArgKind::Text,
+                optional: false,
+            }],
             Self::RetentionKeepsNothing => &[ArgSpec {
                 name: "plan",
                 kind: ArgKind::Text,

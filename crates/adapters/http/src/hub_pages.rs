@@ -500,16 +500,29 @@ async fn approve(
 /// Whether the hub is in recovery mode, as a [`api::HubRecoveryDto`]: the
 /// Machines tab shows its notice while it is, and, when only the recovery
 /// handover ends it, says so and offers no confirmation (decision 137).
+/// It says how long the hub's recovery hold still runs, too (decision 185).
 async fn recovery(State(state): State<AppState>) -> Response {
+    use app::recovery_hold::HoldStanding;
+
     let Some(pairing) = pairing_of(&state) else {
         return not_a_hub();
     };
     match pairing.recovering().await {
-        Ok(recovering) => axum::Json(api::HubRecoveryDto {
-            recovering,
-            needs_handover: pairing.needs_handover(),
-        })
-        .into_response(),
+        Ok(recovering) => {
+            let hold = pairing.hold();
+            axum::Json(api::HubRecoveryDto {
+                recovering,
+                needs_handover: pairing.needs_handover(),
+                // The hold counts whole seconds run, so what is left is
+                // whole seconds too.
+                hold_seconds_left: match hold {
+                    HoldStanding::Running { left } => Some(left.as_secs().unsigned_abs()),
+                    HoldStanding::None | HoldStanding::Unreadable => None,
+                },
+                hold_unreadable: hold == HoldStanding::Unreadable,
+            })
+            .into_response()
+        }
         Err(error) => hub_refusal(&error),
     }
 }

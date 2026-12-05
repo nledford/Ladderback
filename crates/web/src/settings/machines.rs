@@ -88,6 +88,10 @@ const STEP_UP_ID: &str = "machines-confirmation";
 const PAUSED_ID: &str = "machines-paused";
 /// How long one read of the list may take before it counts as unanswered.
 const READ_PATIENCE: Duration = Duration::from_secs(5);
+/// How often the tab reads the hub's recovery hold again while it stays
+/// open. The hub counts the hold only while it runs, so the page asks it
+/// rather than counting down by its own clock (decision 185).
+const HOLD_READ_EVERY: Duration = Duration::from_secs(5 * 60);
 /// How long the tab waits before it asks again after a read that went
 /// unanswered while none had answered: the "few seconds" it says.
 const ASK_AGAIN: Duration = Duration::from_secs(3);
@@ -596,19 +600,102 @@ pub(crate) fn Machines(
     }
 }
 
+/// The hub's recovery hold as the Machines tab says it (decision 185).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HoldLine {
+    /// It runs, this many whole seconds still to go.
+    Left(u64),
+    /// Its file can't be read, which holds every grant until a person
+    /// mends the file and restarts the hub.
+    Unreadable,
+}
+
+impl HoldLine {
+    /// The line the hub's answer asks for: none without a hold.
+    fn of(read: &HubRecoveryDto) -> Option<Self> {
+        let _ = read;
+        todo!()
+    }
+}
+
+/// `seconds` as whole days and the hours after them, rounded up, so the
+/// line never says less than is left: 24 hours make one more day.
+fn days_and_hours(seconds: u64) -> (u64, u64) {
+    let _ = seconds;
+    todo!()
+}
+
+/// What the page says once recovery mode has ended, as the hold stands:
+/// the hub grants again now, once its hold has run, or, when it can't read
+/// the hold's file, only once a person mends the file and restarts the hub
+/// (decision 185).
+fn recovery_ended(line: Option<HoldLine>) -> l10n::MessageId {
+    todo!()
+}
+
+/// What the page says by itself when a later read finds the hold has
+/// begun, ended, or become unreadable since the last one; nothing while it
+/// only counts down, so the reader isn't told each hour that passes.
+fn hold_news(
+    localizer: &Localizer,
+    was: Option<HoldLine>,
+    now: Option<HoldLine>,
+) -> Option<String> {
+    todo!()
+}
+
+/// Reads the hub's recovery hold again every [`HOLD_READ_EVERY`] while the
+/// tab stays open, and says through the announcer when it begins, ends, or
+/// becomes unreadable. An unanswered read leaves the line as it was.
+async fn watch_hold(localizer: Arc<Localizer>, hold: RwSignal<Option<HoldLine>>) {
+    let url = format!("{}{HUB_RECOVERY_PATH}", ws::origin());
+    loop {
+        gloo_timers::future::sleep(HOLD_READ_EVERY).await;
+        let Some(was) = hold.try_get_untracked() else {
+            // The tab was left.
+            return;
+        };
+        let Some(read) = ws::poll::<HubRecoveryDto>(&url, READ_PATIENCE).await else {
+            continue;
+        };
+        let now = HoldLine::of(&read);
+        if hold.try_set(now).is_some() {
+            return;
+        }
+        if let Some(words) = hold_news(&localizer, was, now) {
+            say(Politeness::Polite, &words);
+        }
+    }
+}
+
+/// The one line of the hub's recovery hold.
+fn hold_words(localizer: &Localizer, line: HoldLine) -> String {
+    let _ = (localizer, line);
+    todo!()
+}
+
 /// The recovery-mode notice, while the hub is in recovery mode, and the
-/// review that ends it with the step-up (decision 137). Read once, when the
-/// tab is built. On another computer than its data folder records, only
+/// review that ends it with the step-up (decision 137). Read when the tab
+/// is built. On another computer than its data folder records, only
 /// `ladderback hub-recover` ends it: the notice says so, with no button.
+/// Above it, one line says how long the hub's recovery hold still runs,
+/// which ending recovery mode doesn't end; it is read again every
+/// [`HOLD_READ_EVERY`] while the tab stays open (decision 185).
 fn recovery_notice(localizer: &Arc<Localizer>, step_up: StepUp) -> impl IntoView + use<> {
     let recovering = RwSignal::new(false);
     let handover = RwSignal::new(false);
+    let hold = RwSignal::new(None::<HoldLine>);
+    let watch_localizer = Arc::clone(localizer);
     spawn_local(async move {
         let url = format!("{}{HUB_RECOVERY_PATH}", ws::origin());
         if let Some(read) = ws::poll::<HubRecoveryDto>(&url, READ_PATIENCE).await {
+            if hold.try_set(HoldLine::of(&read)).is_some() {
+                return;
+            }
             let _ = handover.try_set(read.needs_handover);
             let _ = recovering.try_set(read.recovering);
         }
+        watch_hold(watch_localizer, hold).await;
     });
     let open = RwSignal::new(false);
     let confirmation = RwSignal::new(String::new());
@@ -645,7 +732,16 @@ fn recovery_notice(localizer: &Arc<Localizer>, step_up: StepUp) -> impl IntoView
             }
             match answer {
                 Some(Posted::Done(_)) => {
-                    let words = text(&localizer, msg::UI_MACHINES_RECOVERY_ENDED);
+                    // The hold is read again: the tab may have been open
+                    // since it ran out.
+                    let url = format!("{}{HUB_RECOVERY_PATH}", ws::origin());
+                    if let Some(read) = ws::poll::<HubRecoveryDto>(&url, READ_PATIENCE).await
+                        && hold.try_set(HoldLine::of(&read)).is_some()
+                    {
+                        // The tab was left meanwhile.
+                        return;
+                    }
+                    let words = text(&localizer, recovery_ended(hold.get_untracked()));
                     // Said through the announcer, as an approval is.
                     reply(Politeness::Polite, &words);
                     said.set(Some(words));
@@ -685,8 +781,10 @@ fn recovery_notice(localizer: &Arc<Localizer>, step_up: StepUp) -> impl IntoView
     let alert_localizer = Arc::clone(localizer);
     let field_localizer = Arc::clone(localizer);
     let problem_localizer = Arc::clone(localizer);
+    let hold_localizer = Arc::clone(localizer);
     view! {
         <p>{move || said.get()}</p>
+        {move || { hold.get().map(|line| view! { <p>{hold_words(&hold_localizer, line)}</p> }) }}
         {move || {
             recovering
                 .get()
@@ -1125,4 +1223,103 @@ fn approved_columns(
             action,
         ],
     )
+}
+
+#[cfg(test)]
+mod hold_tests {
+    use super::*;
+
+    fn said(seconds: u64) -> String {
+        hold_words(&Localizer::new(&[]), HoldLine::Left(seconds))
+            .replace(['\u{2068}', '\u{2069}'], "")
+    }
+
+    /// The line never says less than is left: a part hour counts as one,
+    /// and 24 hours make one more day (decision 185).
+    #[test]
+    fn the_hold_line_says_whole_days_and_the_hours_after_them_rounded_up() {
+        let hold = 7 * 86_400 + 3_600;
+        assert_eq!(days_and_hours(hold), (7, 1));
+        assert_eq!(days_and_hours(hold - 1), (7, 1));
+        assert_eq!(days_and_hours(7 * 86_400), (7, 0));
+        assert_eq!(days_and_hours(86_400 - 1), (1, 0));
+        assert_eq!(days_and_hours(3_601), (0, 2));
+        assert_eq!(days_and_hours(1), (0, 1));
+        assert!(
+            said(hold).contains("for 7 more days and 1 hour, counted"),
+            "{}",
+            said(hold)
+        );
+        assert!(
+            said(7 * 86_400).contains("for 7 more days, counted"),
+            "{}",
+            said(7 * 86_400)
+        );
+        assert!(said(1).contains("for 1 more hour, counted"), "{}", said(1));
+    }
+
+    #[test]
+    fn a_hold_the_hub_cant_read_is_its_own_line_and_no_hold_is_none() {
+        let mut read = HubRecoveryDto {
+            recovering: false,
+            needs_handover: false,
+            hold_seconds_left: None,
+            hold_unreadable: false,
+        };
+        assert_eq!(HoldLine::of(&read), None);
+        read.hold_seconds_left = Some(5);
+        assert_eq!(HoldLine::of(&read), Some(HoldLine::Left(5)));
+        read.hold_unreadable = true;
+        read.hold_seconds_left = None;
+        assert_eq!(HoldLine::of(&read), Some(HoldLine::Unreadable));
+    }
+
+    /// Ending recovery mode says when the hub grants again: now, once its
+    /// hold has run, or once a person mends the hold's file and restarts
+    /// the hub (decision 185).
+    #[test]
+    fn ending_recovery_mode_says_when_the_hub_grants_again() {
+        let said = |line| {
+            text(&Localizer::new(&[]), recovery_ended(line)).replace(['\u{2068}', '\u{2069}'], "")
+        };
+        assert_eq!(
+            said(None),
+            "Recovery mode ended. This hub grants leases again."
+        );
+        assert_eq!(
+            said(Some(HoldLine::Left(5))),
+            "Recovery mode ended. This hub grants leases again once its recovery wait has run."
+        );
+        assert_eq!(
+            said(Some(HoldLine::Unreadable)),
+            "Recovery mode ended. This hub grants no lease until a person mends its file \
+             hub-recovery-hold and restarts the hub."
+        );
+    }
+
+    /// A later read is said only when the hold begins, ends, or becomes
+    /// unreadable, never as it counts down (decision 185).
+    #[test]
+    fn a_later_read_is_said_only_when_the_hold_begins_ends_or_becomes_unreadable() {
+        let localizer = Localizer::new(&[]);
+        let news = |was, now| hold_news(&localizer, was, now);
+        let left = |seconds| Some(HoldLine::Left(seconds));
+        let unreadable = Some(HoldLine::Unreadable);
+        assert_eq!(news(None, None), None);
+        assert_eq!(news(left(7_200), left(3_600)), None);
+        assert_eq!(news(unreadable, unreadable), None);
+        assert_eq!(
+            news(left(3_600), None).map(|said| said.replace(['\u{2068}', '\u{2069}'], "")),
+            Some(
+                "This hub's recovery wait has ended, so it grants leases and maintains its own again."
+                    .to_owned()
+            )
+        );
+        assert_eq!(news(None, left(3_600)), Some(said(3_600)));
+        assert_eq!(news(unreadable, left(3_600)), Some(said(3_600)));
+        assert_eq!(
+            news(left(3_600), unreadable),
+            Some(hold_words(&localizer, HoldLine::Unreadable))
+        );
+    }
 }

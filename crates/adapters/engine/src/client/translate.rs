@@ -405,6 +405,8 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 | ErrorCode::MaintenanceBusy
                 | ErrorCode::MaintenanceNotOwner
                 | ErrorCode::MaintenanceNoLease
+                | ErrorCode::MaintenanceRecoveryHold
+                | ErrorCode::MaintenanceRecoveryHoldUnreadable
                 | ErrorCode::MaintenancePruneHeld
                 | ErrorCode::RetentionKeepsNothing
                 | ErrorCode::MaintenanceKindUnknown

@@ -18,8 +18,9 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use domain::fleet::{
-    COUNTER_LOCK_FILE, ConnectionCounter, HubPin, HubRecoveries, KeyFile, MAX_PIN_BYTES,
-    MAX_RECOVERIES_BYTES, MAX_TLS_KEY_BYTES, PublicKey, SeedFile, SigningSeed, TlsKey, one_line,
+    COUNTER_LOCK_FILE, ConnectionCounter, HubPin, HubRecoveries, KeyFile, MAX_HOLD_BYTES,
+    MAX_PIN_BYTES, MAX_RECOVERIES_BYTES, MAX_TLS_KEY_BYTES, PublicKey, RecoveryHold, SeedFile,
+    SigningSeed, TlsKey, one_line,
 };
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -291,6 +292,23 @@ impl Identity for FileIdentity {
         })
         .await
     }
+
+    async fn recovery_hold(&self) -> Result<Option<RecoveryHold>, IdentityError> {
+        self.read(KeyFile::HubRecoveryHold, |text| {
+            RecoveryHold::parse(text).ok()
+        })
+        .await
+    }
+
+    async fn write_recovery_hold(&self, hold: &RecoveryHold) -> Result<(), IdentityError> {
+        let file = KeyFile::HubRecoveryHold;
+        let folder = self.folder.clone();
+        let text = hold.to_text();
+        blocking(file, move || {
+            replace(&folder, file, text.as_bytes()).map_err(|error| unavailable(file, &error))
+        })
+        .await
+    }
 }
 
 /// Where a recovery stages the new seed of `file`: `<file>.recovery`, a name
@@ -384,6 +402,7 @@ const fn cap(file: KeyFile) -> usize {
         KeyFile::HubTlsKey => MAX_PEM_BYTES,
         KeyFile::HubPin => MAX_PIN_BYTES,
         KeyFile::HubRecoveries => MAX_RECOVERIES_BYTES,
+        KeyFile::HubRecoveryHold => MAX_HOLD_BYTES,
         KeyFile::AgentKey
         | KeyFile::HubKey
         | KeyFile::RecoveryKey

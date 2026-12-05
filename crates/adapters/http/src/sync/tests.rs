@@ -301,6 +301,17 @@ impl Identity for SlowIdentity {
     ) -> Result<(), IdentityError> {
         self.files.replace_recovery_key(key).await
     }
+
+    async fn recovery_hold(&self) -> Result<Option<domain::fleet::RecoveryHold>, IdentityError> {
+        self.files.recovery_hold().await
+    }
+
+    async fn write_recovery_hold(
+        &self,
+        hold: &domain::fleet::RecoveryHold,
+    ) -> Result<(), IdentityError> {
+        self.files.write_recovery_hold(hold).await
+    }
 }
 
 /// The first bound counts from when the connection is admitted, so reading

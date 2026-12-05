@@ -37,10 +37,16 @@ pub enum KeyFile {
     ///
     /// [`HubRecoveries`]: super::HubRecoveries
     HubRecoveries,
+    /// The hold after a recovery onto an empty data folder: when it was
+    /// made and how long the hold has run ([`RecoveryHold`]). Public, and
+    /// kept after the hold has run.
+    ///
+    /// [`RecoveryHold`]: super::RecoveryHold
+    HubRecoveryHold,
 }
 
 impl KeyFile {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::AgentKey,
         Self::HubKey,
         Self::HubTlsKey,
@@ -49,6 +55,7 @@ impl KeyFile {
         Self::ConnectionCounter,
         Self::HubPin,
         Self::HubRecoveries,
+        Self::HubRecoveryHold,
     ];
 
     /// The file's name in the data folder.
@@ -62,6 +69,7 @@ impl KeyFile {
             Self::ConnectionCounter => "connection-counter",
             Self::HubPin => "hub-pin",
             Self::HubRecoveries => "hub-recoveries",
+            Self::HubRecoveryHold => "hub-recovery-hold",
         }
     }
 }
@@ -78,12 +86,15 @@ impl fmt::Display for KeyFile {
 pub const COUNTER_LOCK_FILE: &str = "connection-counter.lock";
 
 /// The key files a backup of the data folder leaves out by default: the
-/// secret ones (§16, decisions 120, "The hub key", and 122, item 3).
-pub const LEFT_OUT_OF_BACKUPS: [KeyFile; 4] = [
+/// secret ones (§16, decisions 120, "The hub key", and 122, item 3), and
+/// the recovery hold, which belongs to the one recovery made on this disk
+/// (decision 185).
+pub const LEFT_OUT_OF_BACKUPS: [KeyFile; 5] = [
     KeyFile::HubKey,
     KeyFile::HubTlsKey,
     KeyFile::RecoverySeed,
     KeyFile::AgentKey,
+    KeyFile::HubRecoveryHold,
 ];
 
 /// The name an earlier build kept the machine's secret key under, before

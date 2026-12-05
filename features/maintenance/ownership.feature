@@ -63,6 +63,16 @@ Feature: The hub gives each repository at most one maintenance owner
   recovery with the seed does, which records this computer's identifier,
   so the hub's next start on it grants again (decision 137).
 
+  A hub recovered onto an empty data folder can't see a lease the old hub
+  granted, so for 7 days and an hour after the recovery, counted on its
+  monotonic time while it runs, it grants no lease and maintains nothing of
+  its own: every lease the old hub granted has run out by then. Neither its
+  start window, nor every machine reporting, nor a person's confirmation
+  ends this recovery hold early, and a hold file it can't read holds every
+  grant until a person mends the file and restarts the hub (decision 185).
+  Once the hold has run, the hub's own maintenance is no longer held, but
+  the hub doesn't yet compare it with the leases it granted (#2027).
+
   A machine also tells the hub, with each repository it reports, whether
   the repository holds a snapshot another machine's agent made in the last
   30 days, as the machine's last listing of it showed, judged on the
@@ -561,3 +571,63 @@ Feature: The hub gives each repository at most one maintenance owner
     Given the hub's data folder records a machine identifier that can't be read
     When the hub starts
     Then the hub doesn't start, as its machine identifier can't be read
+
+  # The recovery hold (decision 185). Nothing in this release writes it: a
+  # recovery onto an empty data folder will. The scenarios keep one in the
+  # hub's data folder as that recovery will.
+  Scenario: While the recovery hold runs, no claim is granted and the hub maintains nothing of its own
+    Given the hub was recovered onto an empty data folder just now
+    When "laptop" claims the repository "photos"
+    Then the claim of "laptop" was refused because the hub's recovery hold runs
+    And nobody holds the lease on "photos"
+    And the hub's own maintenance of "photos" is refused because its recovery hold runs
+
+  Scenario: The recovery hold ends 7 days and 1 hour after the recovery, counted on the hub's monotonic time
+    Given the hub was recovered onto an empty data folder just now
+    When the hub's clock is set forward 30 days
+    And 7 days and 1 hour less 1 second pass on the hub
+    And "laptop" claims the repository "photos"
+    Then the claim of "laptop" was refused because the hub's recovery hold runs
+    And the hub's own maintenance of "photos" is refused because its recovery hold runs
+    When 1 second passes on the hub
+    And "laptop" claims the repository "photos"
+    Then "laptop" holds the lease on "photos" at epoch 1, for 7 days from now
+    And the recovery hold no longer refuses the hub's own maintenance of "photos"
+
+  Scenario: Every approved machine reporting doesn't end the recovery hold
+    Given the hub was recovered onto an empty data folder just now
+    When "laptop" claims the repository "photos"
+    And "nas" claims the repository "music"
+    And 1 hour passes on the hub
+    And "laptop" claims the repository "photos"
+    Then the claim of "laptop" was refused because the hub's recovery hold runs
+    When "nas" reports the repository "music" without claiming it
+    Then the report of "nas" claimed nothing
+
+  Scenario: A person's confirmation ends recovery mode, not the recovery hold
+    Given "laptop" reported the repository "photos" without claiming it
+    And the hub's database is backed up
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    When the hub is restored from that backup and starts
+    And "laptop" claims the repository "photos"
+    And the hub was recovered onto an empty data folder just now
+    Then the hub is in recovery mode
+    When a person confirms on the hub that the old hub is stopped or gone
+    Then the hub isn't in recovery mode
+    When "nas" claims the repository "photos"
+    Then the claim of "nas" was refused because the hub's recovery hold runs
+    And the hub's own maintenance of "photos" is refused because its recovery hold runs
+
+  Scenario: A hold file the hub can't read holds every grant
+    Given the hub's recovery hold file is there but can't be read
+    When 30 days pass on the hub
+    And "laptop" claims the repository "photos"
+    Then the claim of "laptop" was refused because the hub's recovery hold runs
+    And the hub's own maintenance of "photos" is refused until a person mends its recovery hold file and restarts the hub
+
+  Scenario: A hub that stops without writing the time its hold ran loses at most an hour of it
+    Given the hub was recovered onto an empty data folder just now
+    When 48 hours pass on the hub, which writes the time its recovery hold ran every hour
+    And 30 minutes pass on the hub
+    And the hub stops without writing the time its recovery hold ran, and starts again
+    Then the hub's recovery hold has 121 hours left

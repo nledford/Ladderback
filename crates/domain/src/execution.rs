@@ -294,6 +294,15 @@ pub enum TurnRefusal {
     /// This paired machine holds no live lease on the repository `alias`
     /// from its hub (I1, §7.3).
     NoLease { alias: RepositoryAlias },
+    /// This machine runs a hub whose recovery hold still runs, so the hub
+    /// maintains nothing of its own, the repository `alias` included (I1;
+    /// decision 185).
+    RecoveryHold { alias: RepositoryAlias },
+    /// This machine runs a hub that can't read its recovery hold file, so
+    /// the hub maintains nothing of its own, the repository `alias`
+    /// included, until a person mends the file and restarts it (I1;
+    /// decision 185).
+    RecoveryHoldUnreadable { alias: RepositoryAlias },
     /// The hub holds the prune of the repository `alias` (§7.3, layer 2).
     PruneHeld { alias: RepositoryAlias },
     /// Another maintenance operation, `running`, holds the repository (I7).
@@ -307,6 +316,8 @@ impl TurnRefusal {
             Self::RepositoryUnknown { .. } => "repository-unknown",
             Self::NotOwner { .. } => "maintenance-not-owner",
             Self::NoLease { .. } => "maintenance-no-lease",
+            Self::RecoveryHold { .. } => "maintenance-recovery-hold",
+            Self::RecoveryHoldUnreadable { .. } => "maintenance-recovery-hold-unreadable",
             Self::PruneHeld { .. } => "maintenance-prune-held",
             Self::Busy { .. } => "maintenance-busy",
         }

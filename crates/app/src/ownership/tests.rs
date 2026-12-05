@@ -157,7 +157,7 @@ fn clock() -> Arc<FakeClock> {
 fn given(granting: Granting) -> Vec<(RepositoryId, Lease)> {
     match granting {
         Granting::Leases { leases, .. } => leases,
-        Granting::Withheld | Granting::NotApproved => Vec::new(),
+        Granting::Withheld | Granting::Held | Granting::NotApproved => Vec::new(),
     }
 }
 

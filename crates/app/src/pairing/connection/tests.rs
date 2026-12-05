@@ -656,19 +656,32 @@ struct Leasing {
 }
 
 async fn leasing(machine_start: Timestamp) -> Leasing {
+    leasing_held(machine_start, None).await
+}
+
+/// [`leasing`], on a hub whose data folder keeps `hold`, read at its start.
+async fn leasing_held(
+    machine_start: Timestamp,
+    hold: Option<domain::fleet::RecoveryHold>,
+) -> Leasing {
     use domain::fleet::OutboxEpoch;
     use domain::planning::Maintenance;
 
     use crate::fakes::{InMemoryConfigStore, InMemoryLeaseCache, InMemoryOwnershipRegistry};
     use crate::leases::MaintenanceLeases;
     use crate::ownership::RepositoryOwners;
-    use crate::ports::ConfigStore as _;
+    use crate::ports::{ConfigStore as _, Identity as _};
+    use crate::recovery_hold::CountedHold;
     use crate::sync::SyncWithHub;
 
     let inbox = Arc::new(crate::fakes::InMemoryReportInbox::default());
     let owners = Arc::new(InMemoryOwnershipRegistry::new());
     let hub_drive = Arc::new(crate::fakes::InMemoryDriveFlush::default());
     let hub = hub(1);
+    if let Some(hold) = hold {
+        hub.identity.write_recovery_hold(&hold).await.unwrap();
+    }
+    let counted = Arc::new(CountedHold::read(hub.identity.clone(), hub.clock.clone()).await);
     let hub = Hub {
         pairing: Arc::new(
             HubPairing::new(
@@ -680,12 +693,15 @@ async fn leasing(machine_start: Timestamp) -> Leasing {
                 "0.5.0-hub".to_owned(),
             )
             .with_inbox(inbox)
-            .with_owners(Arc::new(RepositoryOwners::new(
-                hub.registry.clone(),
-                owners.clone(),
-                hub.clock.clone(),
-                hub_drive.clone(),
-            ))),
+            .with_owners(Arc::new(
+                RepositoryOwners::new(
+                    hub.registry.clone(),
+                    owners.clone(),
+                    hub.clock.clone(),
+                    hub_drive.clone(),
+                )
+                .with_hold(counted),
+            )),
         ),
         ..hub
     };

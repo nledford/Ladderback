@@ -157,11 +157,26 @@ impl RunMaintenance {
     }
 }
 
-/// Why a paired machine may not maintain a repository, as its log says.
-pub(super) fn no_lease_because(why: &NoLease) -> &'static str {
+/// Why this machine may not maintain a repository, as its log says after
+/// "this machine", and the code its refusal answers.
+pub(super) fn no_lease_because(why: &NoLease) -> (&'static str, &'static str) {
     match why {
-        NoLease::NoneHeld => "it holds no lease on the repository from its hub",
-        NoLease::RanOut => "its lease on the repository ran out on the hub's time",
+        NoLease::NoneHeld => (
+            "maintenance-no-lease",
+            "is paired with a hub and it holds no lease on the repository from its hub",
+        ),
+        NoLease::RanOut => (
+            "maintenance-no-lease",
+            "is paired with a hub and its lease on the repository ran out on the hub's time",
+        ),
+        NoLease::RecoveryHold => (
+            "maintenance-recovery-hold",
+            "runs a hub recovered onto an empty data folder, whose recovery hold still runs",
+        ),
+        NoLease::HoldUnreadable => (
+            "maintenance-recovery-hold-unreadable",
+            "runs a hub that can't read its recovery hold file, so it maintains nothing of its own until a person mends the file and restarts the hub",
+        ),
     }
 }
 

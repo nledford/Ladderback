@@ -50,6 +50,12 @@ pub enum MaintenanceRefusal {
     /// This machine is paired with a hub and holds no live lease on the
     /// repository from it (I1): nothing was stored or run.
     NoLease,
+    /// This machine runs a hub whose recovery hold still runs (I1;
+    /// decision 185): nothing was stored or run.
+    RecoveryHold,
+    /// This machine runs a hub that can't read its recovery hold file (I1;
+    /// decision 185): nothing was stored or run.
+    RecoveryHoldUnreadable,
     /// This machine is paired with a hub, and the hub holds the prune while
     /// another machine may be backing up to the repository: nothing was
     /// stored or run.
@@ -300,6 +306,18 @@ fn answer(alias: &str, error: MaintenanceRefusal) -> (StatusCode, api::ErrorDto)
         MaintenanceRefusal::NoLease => (
             StatusCode::CONFLICT,
             ErrorCode::MaintenanceNoLease,
+            text("alias", alias.to_owned()),
+            None,
+        ),
+        MaintenanceRefusal::RecoveryHold => (
+            StatusCode::CONFLICT,
+            ErrorCode::MaintenanceRecoveryHold,
+            text("alias", alias.to_owned()),
+            None,
+        ),
+        MaintenanceRefusal::RecoveryHoldUnreadable => (
+            StatusCode::CONFLICT,
+            ErrorCode::MaintenanceRecoveryHoldUnreadable,
             text("alias", alias.to_owned()),
             None,
         ),

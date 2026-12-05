@@ -857,6 +857,21 @@ error-maintenance-not-owner = This { -machine } does not maintain the repository
 # $alias (text): the repository's alias, such as demo.
 error-maintenance-no-lease = This { -machine } is paired with a { -hub } and holds no lease on the repository { $alias } from it, so nothing in it was changed. Check that the { -hub } can be reached and lets this { -machine } maintain the repository, then try again.
 
+# Maintenance was refused before it started: this machine runs a hub that
+# was recovered onto an empty data folder, and the hub's recovery hold, which
+# keeps it from maintaining anything for 7 days and an hour after the
+# recovery, still runs. Settings shows how long it has left.
+# $alias (text): the repository's alias, such as demo.
+error-maintenance-recovery-hold = The { -hub } was recovered recently and waits before it maintains anything, so nothing in the { -repository } { $alias } was changed, and nothing was kept to run later. Ask for it again once the wait has run; Settings shows how long it has left.
+
+# Maintenance was refused before it started: this machine runs a hub whose
+# recovery hold file is there but can't be read, so the hub holds every grant
+# and maintains nothing of its own. Waiting doesn't end it: a person has to
+# mend the file and restart the hub. The file name is a literal, never
+# translated.
+# $alias (text): the repository's alias, such as demo.
+error-maintenance-recovery-hold-unreadable = The { -hub } can't read how long its recovery wait has run, so it maintains nothing and nothing in the { -repository } { $alias } was changed, and nothing was kept to run later. A person has to mend the file { "hub-recovery-hold" } in the { -hub }'s data folder and restart the { -hub }, then ask for it again; its log says why the file can't be read.
+
 # A prune was refused before it started: this machine is paired with a hub,
 # and the hub holds the prune, as another machine may be backing up to the
 # repository: one is, one of its backups doesn't know the repository yet, one

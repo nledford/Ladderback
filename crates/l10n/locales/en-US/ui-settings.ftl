@@ -838,6 +838,39 @@ ui-machines-recovery-ending = Ending recovery mode…
 # Said on the page once recovery mode ended.
 ui-machines-recovery-ended = Recovery mode ended. This { -hub } grants leases again.
 
+# Said on the page instead once recovery mode ended while the hub's recovery hold still runs: ending recovery mode doesn't end the hold (decision 185).
+ui-machines-recovery-ended-held = Recovery mode ended. This { -hub } grants leases again once its recovery wait has run.
+
+# Said on the page instead once recovery mode ended while the hub can't read its recovery hold file: waiting doesn't end the hold, a person has to mend the file and restart the hub (decision 185). The file name is a literal, never translated.
+ui-machines-recovery-ended-unreadable = Recovery mode ended. This { -hub } grants no lease until a person mends its file { "hub-recovery-hold" } and restarts the { -hub }.
+
+# The line on the Machines tab while the hub's recovery hold runs, a day or more still to go: after the hub was recovered onto an empty data folder it grants no lease and runs no maintenance of its own for 7 days and an hour, counted while it runs, so every lease the old hub granted has run out first (decision 185). Nothing ends the wait early.
+# $days (number): the whole days left.
+# $hours (number): the hours left after those days, rounded up; 0 when none.
+ui-machines-recovery-hold-days =
+    This { -hub } was recovered recently, so it grants no lease and maintains nothing of its own for { $days ->
+        [one] { $days } more day
+       *[other] { $days } more days
+    }{ $hours ->
+        [0] {""}
+        [one] { " " }and { $hours } hour
+       *[other] { " " }and { $hours } hours
+    }, counted while it runs.
+
+# The same line, under a day still to go.
+# $hours (number): the hours left, rounded up.
+ui-machines-recovery-hold-hours =
+    This { -hub } was recovered recently, so it grants no lease and maintains nothing of its own for { $hours ->
+        [one] { $hours } more hour
+       *[other] { $hours } more hours
+    }, counted while it runs.
+
+# The line on the Machines tab instead when the hub can't read what its recovery wait has run: it grants no lease and runs no maintenance of its own until a person mends the file and restarts the hub, as waiting doesn't end it (decision 185). Its log names the error. The file name is a literal, never translated.
+ui-machines-recovery-hold-unreadable = This { -hub } can't read how long its recovery wait has run, so it grants no lease and maintains nothing of its own until a person mends its file { "hub-recovery-hold" } and restarts the { -hub }. Its log says why.
+
+# Said by the Machines tab, through the announcer, when a later read finds the hub's recovery hold has ended while the tab stayed open (decision 185).
+ui-machines-recovery-hold-ended = This { -hub }'s recovery wait has ended, so it grants leases and maintains its own again.
+
 # Said in the review when the step-up is wrong: recovery mode didn't end.
 ui-machines-recovery-step-up-failed = That isn't right, so recovery mode didn't end. Try again.
 

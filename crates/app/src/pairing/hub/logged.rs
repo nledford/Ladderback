@@ -173,6 +173,19 @@ pub(super) fn recovering(agent: AgentId) -> String {
     )
 }
 
+/// The line for the first grants the hub's recovery hold withholds since
+/// its start, at `agent`'s report: it grants and renews no lease until the
+/// hold has run, and nothing ends it early (decision 185).
+pub(super) fn held(agent: AgentId) -> String {
+    format!(
+        "agent {} asked for its leases while this hub's recovery hold runs: the hub grants and \
+         renews no lease, moves no owner and runs no maintenance of its own until the hold has \
+         run 7 days and an hour on its monotonic clock, and the machine keeps the leases it holds \
+         until they run out",
+        agent.as_uuid(),
+    )
+}
+
 /// The line for a person ending recovery mode.
 pub(super) const fn recovered() -> &'static str {
     "a person confirmed the old hub is stopped or gone: recovery mode ended, and each \

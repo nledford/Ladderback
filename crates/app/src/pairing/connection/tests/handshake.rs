@@ -193,6 +193,19 @@ impl crate::ports::Identity for CountingPinWrites {
     ) -> Result<(), crate::ports::IdentityError> {
         self.inner.replace_recovery_key(key).await
     }
+
+    async fn recovery_hold(
+        &self,
+    ) -> Result<Option<domain::fleet::RecoveryHold>, crate::ports::IdentityError> {
+        self.inner.recovery_hold().await
+    }
+
+    async fn write_recovery_hold(
+        &self,
+        hold: &domain::fleet::RecoveryHold,
+    ) -> Result<(), crate::ports::IdentityError> {
+        self.inner.write_recovery_hold(hold).await
+    }
 }
 
 /// A welcome at the generation the pin already holds writes no pin: the

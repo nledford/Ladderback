@@ -185,3 +185,15 @@ Feature: Recovering the hub with its recovery seed
     And the hub's data folder records a machine identifier that can't be read, as a damaged file does
     When the hub starts
     Then the hub doesn't start, and says to mount the computer's machine identifier read-only
+
+  # After a recovery onto an empty disk the hub grants nothing for 7 days
+  # and an hour of its own running time. It keeps that count in
+  # hub-recovery-hold and writes it back when it stops, so a restart takes
+  # up where it stopped (§7.3, I1; §16, decision 185).
+  @e2e
+  Scenario: The hub counts its recovery hold's time into its file when it stops
+    Given the hub's data folder holds a recovery hold that hasn't run yet
+    And the hub is serving on loopback
+    Then the hub's page says the recovery hold has 7 days and an hour left, less the time it served
+    When the hub serves a while and is told to stop
+    Then the hub's recovery hold file says it ran at least the time the hub served, at most the time since it was written, and only its owner may read it

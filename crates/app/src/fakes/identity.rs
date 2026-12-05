@@ -5,7 +5,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use async_trait::async_trait;
 use domain::Timestamp;
 use domain::fleet::{
-    ConnectionCounter, HubPin, HubRecoveries, PublicKey, SeedFile, SigningSeed, TlsKey,
+    ConnectionCounter, HubPin, HubRecoveries, PublicKey, RecoveryHold, SeedFile, SigningSeed,
+    TlsKey,
 };
 
 use crate::ports::{Attempt, Identity, IdentityError};
@@ -47,6 +48,11 @@ struct Kept {
     recoveries_refused: Option<(usize, IdentityError)>,
     /// What reading one seed fails with, while it does.
     seed_refused: Option<(SeedFile, IdentityError)>,
+    /// The recovery hold, when there is one.
+    hold: Option<RecoveryHold>,
+    /// What reading the recovery hold fails with, while it does: a file
+    /// that is there but can't be read, or isn't a hold.
+    hold_refused: Option<IdentityError>,
 }
 
 /// The counter's lock, let go when the attempt that holds it is dropped.
@@ -103,6 +109,13 @@ impl InMemoryIdentity {
     /// `None`, succeeds again.
     pub fn refuse_seed(&self, file: SeedFile, error: Option<IdentityError>) {
         self.kept().seed_refused = error.map(|error| (file, error));
+    }
+
+    /// Reading and writing the recovery hold fail with `error` from now on,
+    /// as a file that is there but can't be read or written does, or, with
+    /// `None`, succeed again.
+    pub fn refuse_hold(&self, error: Option<IdentityError>) {
+        self.kept().hold_refused = error;
     }
 
     /// The seed of `file` is gone, as a lost key's file is.
@@ -253,6 +266,23 @@ impl Identity for InMemoryIdentity {
 
     async fn replace_recovery_key(&self, key: PublicKey) -> Result<(), IdentityError> {
         self.kept().recovery_key = Some(key);
+        Ok(())
+    }
+
+    async fn recovery_hold(&self) -> Result<Option<RecoveryHold>, IdentityError> {
+        let kept = self.kept();
+        match &kept.hold_refused {
+            Some(error) => Err(error.clone()),
+            None => Ok(kept.hold),
+        }
+    }
+
+    async fn write_recovery_hold(&self, hold: &RecoveryHold) -> Result<(), IdentityError> {
+        let mut kept = self.kept();
+        if let Some(error) = &kept.hold_refused {
+            return Err(error.clone());
+        }
+        kept.hold = Some(*hold);
         Ok(())
     }
 }

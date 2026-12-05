@@ -49,6 +49,7 @@ pub mod queue;
 pub mod reads;
 pub mod recent_log;
 pub mod recovery;
+pub mod recovery_hold;
 pub mod repositories;
 pub mod restore;
 pub mod retry;

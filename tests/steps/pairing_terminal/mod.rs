@@ -33,6 +33,7 @@ mod hub_terminal;
 mod leaving;
 mod machine_page;
 mod machine_terminal;
+mod recovery_hold;
 mod recovery_kit;
 mod staying_connected;
 
@@ -95,6 +96,9 @@ pub struct PairingTerminal {
     /// The recovery seed `ladderback hub-recover` made, as the kit shows it
     /// and in hex.
     new_seed: Option<(String, String)>,
+    /// When the scenario wrote the hub's recovery hold, before the hub
+    /// started.
+    hold_written: Option<std::time::Instant>,
 }
 
 /// What a command said, and whether it succeeded.

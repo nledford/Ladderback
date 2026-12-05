@@ -117,6 +117,96 @@ async fn a_start_waits_for_a_change_of_the_configuration_and_is_refused_once_it_
     );
 }
 
+/// The hub's own maintenance claims no lease, so the hub's recovery hold
+/// refuses it at the start, with its own code, storing nothing (I1;
+/// decision 185).
+#[tokio::test]
+async fn i1_the_hubs_recovery_hold_refuses_its_own_maintenance_at_the_start() {
+    use crate::fakes::{InMemoryIdentity, InMemoryLeaseCache};
+    use crate::ports::Identity as _;
+
+    let configs = Arc::new(InMemoryConfigStore::new());
+    configs
+        .save(&config(Maintenance::Local))
+        .await
+        .expect("the configuration saves");
+    let store = Arc::new(InMemoryOperationStore::new());
+    let start = Timestamp::from_second(1_800_000_000).expect("a time");
+    let clock = Arc::new(FakeClock::new(start));
+    let identity = Arc::new(InMemoryIdentity::default());
+    identity
+        .write_recovery_hold(&domain::fleet::RecoveryHold::new(start))
+        .await
+        .expect("the hold is kept");
+    let hold =
+        Arc::new(crate::recovery_hold::CountedHold::read(identity.clone(), clock.clone()).await);
+    let leases = Arc::new(
+        crate::leases::MaintenanceLeases::new(
+            identity,
+            Arc::new(InMemoryLeaseCache::default()),
+            clock.clone(),
+        )
+        .with_hold(hold),
+    );
+    let use_case = RunMaintenance::new(
+        Arc::new(crate::fakes::SimulatedEngine::new(clock.clone())),
+        clock,
+        store.clone(),
+        ResolveRepository::new(Arc::new(FakeSecrets::default())),
+        Arc::new(FakeRetention),
+        configs,
+        Arc::default(),
+        AgentId::from_uuid(Uuid::from_u128(1)),
+        "demo-host".to_owned(),
+        Arc::new(FakeSources),
+    )
+    .with_leases(leases);
+    crate::test_log::capture_the_log();
+    assert_eq!(
+        use_case.start(assessed()).await.err(),
+        Some(MaintenanceError::NoLease(NoLease::RecoveryHold))
+    );
+    let logged = store
+        .list(&HistoryQuery::default())
+        .await
+        .expect("the log answers");
+    assert!(logged.operations.is_empty(), "nothing was stored");
+    let warned: Vec<String> = crate::test_log::logged_by("app::maintenance")
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect();
+    assert!(
+        warned.iter().any(|line| line
+            == "maintenance of demo refused (maintenance-recovery-hold): this machine runs \
+                a hub recovered onto an empty data folder, whose recovery hold still runs"),
+        "{warned:?}"
+    );
+    // A run that waited for its turn ends as a start would have been
+    // refused, a hold file the hub can't read told as that.
+    let demo = domain::RepositoryAlias::parse("demo").expect("an alias");
+    for (why, refusal) in [
+        (
+            NoLease::RecoveryHold,
+            TurnRefusal::RecoveryHold {
+                alias: demo.clone(),
+            },
+        ),
+        (
+            NoLease::HoldUnreadable,
+            TurnRefusal::RecoveryHoldUnreadable {
+                alias: demo.clone(),
+            },
+        ),
+    ] {
+        assert_eq!(
+            crate::maintenance::types::SlotRefused::NoLease(why)
+                .failure(&demo)
+                .ok(),
+            Some(domain::execution::FailureReason::TurnRefused(refusal))
+        );
+    }
+}
+
 /// A start on a machine paired with a hub is refused, nothing stored,
 /// until the machine holds a live lease on the repository the job
 /// opens, and the refusal is logged with why (I1, §7.3).

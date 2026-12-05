@@ -8,19 +8,24 @@
 //! and every agent approved at the start, has reported, or the start window
 //! has passed on its monotonic clock (decisions 137, 157 and 178). A new
 //! grant is on the drive's permanent storage before it is given to be
-//! signed (decision 178).
+//! signed (decision 178). While the recovery hold runs after a recovery
+//! onto an empty data folder, every claim is refused before anything is
+//! written, and no start window or confirmation ends it (decision 185).
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use domain::fleet::GENERATION;
 use domain::maintenance::{
-    ClaimOutcome, Lease, LeaseEpoch, ProvenFloor, ReleaseRefused, RepositoryReports, StartWindow,
+    ClaimOutcome, ClaimRefused, Lease, LeaseEpoch, ProvenFloor, ReleaseRefused, RepositoryReports,
+    StartWindow,
 };
+use domain::planning::Maintenance;
 use domain::{AgentId, RepositoryId, SignedDuration, Timestamp};
 
 use crate::ports::{
     AgentRegistry, ClaimDecision, Clock, DriveFlush, OwnershipRegistry, StoreError,
 };
+use crate::recovery_hold::{CountedHold, HoldStanding};
 
 /// What became of an agent's report.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,6 +50,10 @@ pub enum Granting {
     /// The hub is in recovery mode: it grants and renews nothing, and the
     /// agent keeps what it holds until it runs out (`GrantsWithheld`).
     Withheld,
+    /// The hub's recovery hold runs: it grants and renews nothing, and the
+    /// agent keeps what it holds until it runs out, as in recovery mode
+    /// (`GrantsWithheld`; decision 185).
+    Held,
     /// The agent is pending, or the hub has no record of it.
     NotApproved,
 }
@@ -81,6 +90,9 @@ pub struct RepositoryOwners {
     /// folder records: in recovery mode until the recovery handover
     /// records this machine's identifier, at a later start (decision 137).
     elsewhere: bool,
+    /// The recovery hold, when the hub keeps one: none, in tests that
+    /// don't need it.
+    hold: Option<Arc<CountedHold>>,
 }
 
 impl RepositoryOwners {
@@ -98,6 +110,7 @@ impl RepositoryOwners {
             drive,
             window: Mutex::new(None),
             elsewhere: false,
+            hold: None,
         }
     }
 
@@ -109,6 +122,16 @@ impl RepositoryOwners {
     #[must_use]
     pub fn on_another_machine(self, elsewhere: bool) -> Self {
         Self { elsewhere, ..self }
+    }
+
+    /// The hub under `hold`, its recovery hold since its start, which
+    /// refuses every claim while it runs (decision 185).
+    #[must_use]
+    pub fn with_hold(self, hold: Arc<CountedHold>) -> Self {
+        Self {
+            hold: Some(hold),
+            ..self
+        }
     }
 
     /// Reads the start window now, at the hub's start, so it waits for
@@ -132,7 +155,7 @@ impl RepositoryOwners {
         proven: &[ProvenFloor],
     ) -> Result<Reported, StoreError> {
         let decided = self
-            .decide(agent, reports, proven, self.clock.now())
+            .decide(agent, reports, proven, self.clock.now(), self.held())
             .await?;
         Ok(decided.map_or(Reported::NotApproved, Reported::Decided))
     }
@@ -143,7 +166,8 @@ impl RepositoryOwners {
     /// agent that isn't approved. A lease it holds on a repository it no
     /// longer claims is left out: it ends at the agent's release or its
     /// expiry. In recovery mode it gives nothing, and the agent keeps what
-    /// it holds until it runs out (decision 137).
+    /// it holds until it runs out (decision 137); nor while the recovery
+    /// hold runs (decision 185).
     pub async fn grant(
         &self,
         agent: AgentId,
@@ -151,9 +175,13 @@ impl RepositoryOwners {
         proven: &[ProvenFloor],
     ) -> Result<Granting, StoreError> {
         let now = self.clock.now();
-        let Some(decided) = self.decide(agent, reports, proven, now).await? else {
+        let held = self.held();
+        let Some(decided) = self.decide(agent, reports, proven, now, held).await? else {
             return Ok(Granting::NotApproved);
         };
+        if held {
+            return Ok(Granting::Held);
+        }
         if self.recovering().await? {
             return Ok(Granting::Withheld);
         }
@@ -216,15 +244,21 @@ impl RepositoryOwners {
     }
 
     /// What the hub decided of `reports` at `now`, when `agent` is approved.
+    /// While the recovery hold runs, each claim is refused and nothing is
+    /// written: no report is kept, and no lease granted or renewed.
     async fn decide(
         &self,
         agent: AgentId,
         reports: &RepositoryReports,
         proven: &[ProvenFloor],
         now: domain::Timestamp,
+        held: bool,
     ) -> Result<Option<Vec<ClaimDecision>>, StoreError> {
         match self.agents.agent(agent).await? {
             Some(record) if !record.is_pending() => {
+                if held {
+                    return Ok(Some(refused_while_held(reports)));
+                }
                 let window = self.window(agent).await?;
                 let decided = self
                     .owners
@@ -235,6 +269,18 @@ impl RepositoryOwners {
             }
             _ => Ok(None),
         }
+    }
+
+    /// Whether the recovery hold runs now (decision 185).
+    fn held(&self) -> bool {
+        self.hold.as_ref().is_some_and(|hold| hold.holds())
+    }
+
+    /// How the recovery hold stands now: none on a hub that keeps none.
+    pub fn hold(&self) -> HoldStanding {
+        self.hold
+            .as_ref()
+            .map_or(HoldStanding::None, |hold| hold.standing())
     }
 
     /// The start window as `agent`'s report finds it: the one
@@ -297,6 +343,23 @@ impl RepositoryOwners {
     ) -> Result<Result<(), ReleaseRefused>, StoreError> {
         self.owners.release(agent, repository, epoch).await
     }
+}
+
+/// What the hub decides of `reports` while its recovery hold runs: each
+/// claim refused as held, and every other report claims nothing (decision
+/// 185).
+fn refused_while_held(reports: &RepositoryReports) -> Vec<ClaimDecision> {
+    reports
+        .entries()
+        .iter()
+        .map(|report| ClaimDecision {
+            repository: report.repository.clone(),
+            outcome: match report.request {
+                Maintenance::Local => ClaimOutcome::Refused(ClaimRefused::Held),
+                Maintenance::Hub | Maintenance::None => ClaimOutcome::NoClaim,
+            },
+        })
+        .collect()
 }
 
 #[cfg(test)]

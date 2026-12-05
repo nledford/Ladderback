@@ -6,7 +6,7 @@
 
 use domain::fleet::{
     ConnectionCounter, EpochSeconds, Fingerprint, HubAddress, HubPin, HubRecoveries, PublicKey,
-    Recovery, SeedFile, Signature, SigningSeed, TlsKey, TokenTls,
+    Recovery, RecoveryHold, SeedFile, Signature, SigningSeed, TlsKey, TokenTls,
 };
 
 use crate::ports::{Identity, IdentityError};
@@ -27,6 +27,7 @@ pub async fn run(fresh: &dyn Identity) {
     a_staged_seed_waits_beside_its_file(fresh).await;
     a_recovery_replaces_the_recovery_key(fresh).await;
     recoveries_are_replaced_whole(fresh).await;
+    a_recovery_hold_is_replaced_whole(fresh).await;
 }
 
 fn seed(byte: u8) -> SigningSeed {
@@ -423,5 +424,20 @@ async fn recoveries_are_replaced_whole(identity: &dyn Identity) {
     for kept in [&one, &two, &one] {
         assert_eq!(identity.write_recoveries(kept).await, Ok(()));
         assert_eq!(identity.recoveries().await.as_ref(), Ok(kept));
+    }
+}
+
+/// There is no recovery hold at first, and each write replaces it whole
+/// (decision 185).
+async fn a_recovery_hold_is_replaced_whole(identity: &dyn Identity) {
+    assert_eq!(identity.recovery_hold().await, Ok(None));
+    let Ok(at) = domain::Timestamp::from_second(1_800_000_000) else {
+        return;
+    };
+    let made = RecoveryHold::new(at);
+    let run = made.ran(domain::SignedDuration::from_secs(3_600));
+    for kept in [made, run, made] {
+        assert_eq!(identity.write_recovery_hold(&kept).await, Ok(()));
+        assert_eq!(identity.recovery_hold().await, Ok(Some(kept)));
     }
 }

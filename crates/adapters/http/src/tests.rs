@@ -3094,4 +3094,17 @@ impl app::ports::Identity for DamagedKeys {
     ) -> Result<(), app::ports::IdentityError> {
         Err(damaged(domain::fleet::KeyFile::RecoveryKey))
     }
+
+    async fn recovery_hold(
+        &self,
+    ) -> Result<Option<domain::fleet::RecoveryHold>, app::ports::IdentityError> {
+        Err(damaged(domain::fleet::KeyFile::HubRecoveryHold))
+    }
+
+    async fn write_recovery_hold(
+        &self,
+        _: &domain::fleet::RecoveryHold,
+    ) -> Result<(), app::ports::IdentityError> {
+        Err(damaged(domain::fleet::KeyFile::HubRecoveryHold))
+    }
 }
