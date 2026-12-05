@@ -1373,6 +1373,46 @@ Then(
   },
 );
 
+// Visible glyphs of a fragment, matched across text nodes without the bidi
+// isolation marks, as a reader sees it.
+function fragmentBoxes(root: Element, expected: string): { left: number; top: number }[] | null {
+  const chars: { node: Node; at: number }[] = [];
+  let text = "";
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const content = node.textContent ?? "";
+    for (let at = 0; at < content.length; at += 1) {
+      const char = content.charAt(at);
+      if (/[\u2066-\u2069]/.test(char)) continue;
+      chars.push({ node, at });
+      text += char;
+    }
+  }
+  const start = text.indexOf(expected);
+  if (start < 0) return null;
+  return chars.slice(start, start + expected.length).flatMap(({ node, at }) => {
+    const range = document.createRange();
+    range.setStart(node, at);
+    range.setEnd(node, at + 1);
+    const box = [...range.getClientRects()].find((rect) => rect.width > 0);
+    return box === undefined ? [] : [{ left: box.left, top: Math.round(box.top) }];
+  });
+}
+
+Then("the table shows {string} in left-to-right order on one line", async function (this: BrowserWorld, expected: string) {
+  const spoken = new RegExp([...expected].map(escapeRegExp).join(ISOLATION));
+  const cell = this.page.getByRole("table").getByRole("cell").filter({ hasText: spoken });
+  const boxes = await cell.evaluate(fragmentBoxes, expected);
+  assert.ok(boxes?.length === expected.length, `the table doesn't show each character of "${expected}"`);
+  assert.equal(new Set(boxes.map(({ top }) => top)).size, 1, `"${expected}" takes more than one line`);
+  const lefts = boxes.map(({ left }) => left);
+  assert.deepEqual(
+    lefts,
+    lefts.toSorted((a, b) => a - b),
+    `"${expected}" is not in left-to-right order`,
+  );
+});
+
 // A path or an address the cell shows moves to a line of its own rather than
 // breaking where a line runs out, when a line has room for it: its letters
 // all sit on one line. The text is found across the cell's text nodes, a
@@ -1382,32 +1422,9 @@ Then(
   async function (this: BrowserWorld, row: string, name: string, expected: string, column: string) {
     await untilCellShows(this, name, row, column, expected);
     const cell = await cellOf(this, name, row, column);
-    const lines = await cell.evaluate((td, expected) => {
-      const chars: { node: Node; at: number }[] = [];
-      let text = "";
-      const walker = document.createTreeWalker(td, NodeFilter.SHOW_TEXT);
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        const content = node.textContent ?? "";
-        for (let at = 0; at < content.length; at += 1) {
-          const char = content.charAt(at);
-          if (/[\u2066-\u2069]/.test(char)) continue;
-          chars.push({ node, at });
-          text += char;
-        }
-      }
-      const start = text.indexOf(expected);
-      if (start < 0) return null;
-      const tops = new Set<number>();
-      for (const { node, at } of chars.slice(start, start + expected.length)) {
-        const range = document.createRange();
-        range.setStart(node, at);
-        range.setEnd(node, at + 1);
-        const box = [...range.getClientRects()].find((rect) => rect.width > 0);
-        if (box !== undefined) tops.add(Math.round(box.top));
-      }
-      return tops.size;
-    }, expected);
-    assert.ok(lines !== null, `the ${column} of the row ${row} doesn't show "${expected}"`);
+    const boxes = await cell.evaluate(fragmentBoxes, expected);
+    assert.ok(boxes !== null, `the ${column} of the row ${row} doesn't show "${expected}"`);
+    const lines = new Set(boxes.map(({ top }) => top)).size;
     assert.equal(lines, 1, `"${expected}" takes ${lines} lines in the ${column} of the row ${row}`);
   },
 );

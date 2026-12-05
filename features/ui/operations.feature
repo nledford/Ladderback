@@ -210,6 +210,13 @@ Feature: Each row of the Operations page names its operation and says what it di
     And no text is clipped
     And the page has no accessibility violations
 
+  Scenario: A failed backup's comma follows its left-to-right path on a right-to-left page
+    Given the daemon reports a backup of "demo-home" that failed because it could not read "/a"
+    And a viewport of 1280 by 800 pixels
+    When I open the address "/operations?locale=ar-XB"
+    Then the page's one table has 1 row
+    And the table shows "/a," in left-to-right order on one line
+
   # A backup learns its size only once rustic has walked the whole source,
   # which on a big folder takes minutes; until then the row says the backup
   # is working and shows no percentage, never 0 percent (#422). Once the
