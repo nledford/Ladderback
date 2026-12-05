@@ -828,6 +828,16 @@ fn run_daemon(
             Ok(kept_on) => kept_on,
             Err(error) => return stop(Err(error)),
         };
+    // A hub reports to no other hub, so a machine paired with one doesn't
+    // start as a hub until it leaves that hub with `ladderback unpair`
+    // (I10). Hub mode kept on by its own paired machines is refused too:
+    // the person mends it at the terminal, as the line says.
+    if hub
+        && let Some(data_dir) = platform::dirs::data_dir()
+        && let Some(refusal) = hub::paired_hub_refusal(localizer, &runtime, &data_dir)
+    {
+        return stop(output::to_stderr(&refusal));
+    }
     // `serve --hub` serves its built-in TLS on this listener, whose
     // sessions carry the pairing handshake at `/sync/v1` with the binding
     // to the session (decision 120), and the page's pairing tokens under
@@ -1109,8 +1119,9 @@ fn run_daemon(
         });
         let scheduled = tokio::spawn(background.run(random));
         // A paired machine's reports to its hub run beside the scheduler
-        // and never hold it up (§7.2).
-        let reporting = platform::dirs::data_dir().map(|data_dir| {
+        // and never hold it up (§7.2). A hub reports to no other hub
+        // (I10), even one a terminal pairs it with while it runs.
+        let reporting = platform::dirs::data_dir().filter(|_| !hub).map(|data_dir| {
             tokio::spawn(hub::reporting(
                 data_dir,
                 Arc::clone(&state.events),

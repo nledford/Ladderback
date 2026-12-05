@@ -11,9 +11,9 @@ use app::hub_tls::{HubTlsKey, TlsKeyRefusal};
 use app::leases::MaintenanceLeases;
 use app::ownership::RepositoryOwners;
 use app::pairing::{
-    AgentPairing, AgentPairingError, ConnectFailure, ConnectToHub, Connected, Followed, HubPairing,
-    HubPairingError, HubStart, NotAHostname, PairFromPage, PairWithHub, PairingAs, Refusal,
-    Unconnected, Unpaired, hostname_or_own,
+    AgentPairing, AgentPairingError, ConnectFailure, ConnectToHub, Connected, Followed,
+    HubModeRefused, HubPairing, HubPairingError, HubStart, NotAHostname, PairFromPage, PairWithHub,
+    PairingAs, Refusal, Unconnected, Unpaired, hostname_or_own,
 };
 use app::ports::{
     AgentRegistry as _, EventBus, Identity as _, IdentityError, Signing as _, StoreError,
@@ -122,18 +122,62 @@ pub(crate) fn hub_pairing(
     .with_kit_views(Arc::new(FileKitViews::in_data_dir(data_dir)))
 }
 
-/// Whether this machine serves as a hub as `ladderback pair` runs: a stub
-/// until the fix, so the tests compile and fail at run time.
+/// The refusal line of a start as a hub on this machine, whose data folder
+/// is `data_dir`, while it is paired with a hub, or can't read whether it
+/// is; `None` when it may serve as one. A hub reports to no other hub, so
+/// a machine leaves its hub with `ladderback unpair` first (I10; decisions
+/// 169 and 207).
+pub(crate) fn paired_hub_refusal(
+    localizer: &Localizer,
+    runtime: &tokio::runtime::Runtime,
+    data_dir: &Path,
+) -> Option<String> {
+    let identity = FileIdentity::in_data_dir(data_dir);
+    let detail = match runtime.block_on(app::pairing::hub_mode_allowed(&identity)) {
+        Ok(()) => return None,
+        Err(HubModeRefused::Paired) => None,
+        Err(HubModeRefused::Unreadable(error)) => Some(format!("{error:?}")),
+    };
+    match &detail {
+        None => log::error!("this machine didn't start as a hub: it is paired with a hub (I10)"),
+        Some(detail) => log::error!(
+            "this machine didn't start as a hub: its hub pin couldn't be read ({detail}) (I10)"
+        ),
+    }
+    Some(refusal_line(
+        localizer,
+        api::ErrorCode::HubPairedWithAHub,
+        &[],
+        detail.as_deref(),
+    ))
+}
+
+/// Whether this machine, whose data folder is `data_dir` and database
+/// `store`, serves as a hub as `ladderback pair` runs, so it pairs with no
+/// hub (I10): its `config.toml` at `config_file` turns hub mode on, or a
+/// machine is paired with it, which keeps hub mode on (decision 167). A
+/// registry that can't be read counts as paired when the hub key shows
+/// this machine was a hub, as [`hub_mode_kept_on`] counts it. A
+/// `config.toml` that is there and can't be used is the error: whether it
+/// turns hub mode on is unknown, so the pairing doesn't go ahead.
 #[expect(
     clippy::result_large_err,
     reason = "the configuration adapter's own error, met once per pairing and turned into its message by config_refused"
 )]
 async fn serves_as_hub(
-    _store: &SqliteStore,
-    _data_dir: &Path,
-    _config_file: Option<&Path>,
+    store: &SqliteStore,
+    data_dir: &Path,
+    config_file: Option<&Path>,
 ) -> Result<bool, app::ports::ConfigError> {
-    todo!()
+    if let Some(file) = config_file
+        && crate::check_keyring::read_config(file)?.serve().hub
+    {
+        return Ok(true);
+    }
+    Ok(match store.agents().await {
+        Ok(records) => domain::fleet::decide_hub_mode_off(&records, Timestamp::now()).is_err(),
+        Err(_) => data_dir.join(KeyFile::HubKey.file_name()).exists(),
+    })
 }
 
 /// Whether hub mode, turned off by config.toml or `--hub=false`, stays on
@@ -927,6 +971,20 @@ async fn on_the_agent(
         Arc::<SqliteStore>::clone(&store),
         Arc::new(SystemClock),
     );
+    // A hub pairs with no other hub (I10), and a machine that can't tell
+    // whether it is one pairs with none either.
+    let config_file = dirs::config_dir().map(|folder| folder.join("config.toml"));
+    let pairing = match serves_as_hub(&store, data_dir, config_file.as_deref()).await {
+        Ok(true) => pairing.serving_as_hub(),
+        Ok(false) => pairing,
+        Err(error) => {
+            store.close().await;
+            let refused = startup::config_refused(error);
+            say(localizer, refused.message, &refused.args)?;
+            say(localizer, msg::CLI_PAIR_CONFIG_UNUSABLE, &[])?;
+            return Ok(ExitCode::FAILURE);
+        }
+    };
     let address = token.address().as_str().to_owned();
     let asked = hostname.clone();
     let outcome = PairWithHub::new(pairing, Arc::new(connector))

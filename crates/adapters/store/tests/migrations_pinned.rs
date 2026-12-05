@@ -90,7 +90,7 @@ const PINNED: &[(i64, &str, &str)] = &[
     (
         15,
         "repository reporters",
-        "76ae426a1c29efe82d81e393df7e7783227e2f32af59307cf9ef7428b8d4741e896cfe3d0e7e3292eba6cab8e51d60ab",
+        "de6f5f691c5f1bc5206c85ac8917bfb7dec84d436cb9e198dcd17c6630aae5c0ab9dd0ecb8d3bf1bd130ae2b8c3b8246",
     ),
 ];
 

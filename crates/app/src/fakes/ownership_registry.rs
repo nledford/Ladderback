@@ -24,7 +24,8 @@ struct Kept {
     owners: BTreeMap<RepositoryId, RepositoryOwnership>,
     /// Each agent's last report, and when the hub took it.
     reports: BTreeMap<AgentId, (Vec<RepositoryReport>, Timestamp)>,
-    /// Every repository each agent still on the hub has ever reported.
+    /// Every repository each agent has ever reported, a removed one's
+    /// included.
     reporters: BTreeMap<RepositoryId, BTreeSet<AgentId>>,
     /// The floors that hold the hub in recovery mode.
     recovery: HubRecovery,
@@ -47,14 +48,11 @@ impl InMemoryOwnershipRegistry {
         }
     }
 
-    /// Forgets `agent`'s reports, as the store's do when a person removes
-    /// it: a lease it holds stays, binding until it runs out (I1).
+    /// Forgets `agent`'s last report, as the store does when a person
+    /// removes it: it stays a reporter of what it reported, and a lease it
+    /// holds stays, binding until it runs out (I1, decision 207).
     pub fn forget(&self, agent: AgentId) {
-        let mut kept = self.kept();
-        kept.reports.remove(&agent);
-        for agents in kept.reporters.values_mut() {
-            agents.remove(&agent);
-        }
+        self.kept().reports.remove(&agent);
     }
 }
 
@@ -136,13 +134,27 @@ impl OwnershipRegistry for InMemoryOwnershipRegistry {
         window: &StartWindow,
         elsewhere: bool,
     ) -> Result<Result<Lease, ClaimRefused>, StoreError> {
-        let _ = (hub, repository, now, window, elsewhere);
-        todo!("the hub's own claim (#2027)")
+        let mut kept = self.kept();
+        if elsewhere || kept.recovery.is_on() {
+            return Ok(Err(ClaimRefused::Recovering));
+        }
+        let Kept {
+            owners, reporters, ..
+        } = &mut *kept;
+        let reporters = reporters.get(repository).cloned().unwrap_or_default();
+        Ok(owners
+            .entry(repository.clone())
+            .or_insert_with(|| RepositoryOwnership::new(repository.clone()))
+            .claim_by_hub(window, &reporters, hub, now))
     }
 
     async fn reporters(&self, repository: &RepositoryId) -> Result<BTreeSet<AgentId>, StoreError> {
-        let _ = repository;
-        todo!("the reporters of a repository (decision 207)")
+        Ok(self
+            .kept()
+            .reporters
+            .get(repository)
+            .cloned()
+            .unwrap_or_default())
     }
 
     async fn recovery(&self) -> Result<HubRecovery, StoreError> {

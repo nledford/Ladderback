@@ -194,6 +194,17 @@ fn taken(holder: u128, number: u64) -> RepositoryOwnership {
     }
 }
 
+/// A floor whose lease its holder let go proves no lease still held at
+/// the counter: no two holders hold the epoch, so it starts nothing, and
+/// a floor heard again after a confirmation can't bring recovery mode
+/// back (I1, #2027).
+#[test]
+fn a_floor_at_the_counter_its_holder_let_go_changes_nothing() {
+    let mut recovery = HubRecovery::default();
+    assert!(!recovery.hear(&taken(2, 3), &floor(1, 3, false)));
+    assert!(!recovery.is_on());
+}
+
 /// Confirming recovery mode gives the epoch another holder took back to
 /// the floor's holder, which still holds it, and leaves the counter: its
 /// floor is then its own, and starts nothing again (I1, #2027).

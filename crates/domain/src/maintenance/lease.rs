@@ -330,8 +330,12 @@ impl RepositoryOwnership {
         hub: AgentId,
         now: Timestamp,
     ) -> Result<Lease, ClaimRefused> {
-        let _ = (window, reporters, hub, now);
-        todo!("the hub's own claim (#2027)")
+        match self.binding(now).copied() {
+            Some(lease) if lease.holder != hub => Err(ClaimRefused::HeldByAnother(lease.holder)),
+            Some(lease) => Ok(self.renew(lease, now)),
+            None if !window.awaited_by_hub(reporters).is_empty() => Err(ClaimRefused::Starting),
+            None => self.grant(hub, now),
+        }
     }
 
     /// Ends the lease `agent` holds at `epoch`, at its holder's signed

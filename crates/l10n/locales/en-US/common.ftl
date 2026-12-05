@@ -676,10 +676,12 @@ error-pinned-to-another-hub = This { -machine } is paired with another { -hub },
 
 # A machine paired with a hub can't serve as a hub, and a hub pairs with no
 # other hub: the daemon didn't start as a hub while this machine is paired,
-# or `ladderback pair` sent nothing while it serves as a hub. The command is
-# typed as it is: keep it a string literal. $detail is the system's own
-# words for a record of its hub that can't be read.
-error-hub-paired-with-a-hub = A { -hub } can't be paired with another { -hub }, so nothing changed. A { -machine } leaves its { -hub } with { "ladderback unpair" }, run while its daemon is stopped, before it serves as a { -hub }, and a { -machine } serving as a { -hub } turns hub mode off before it pairs.
+# or `ladderback pair` sent nothing while it serves as a hub. Machines paired
+# with a hub keep its hub mode on, so turning hub mode off alone isn't
+# enough while any is. The command is typed as it is: keep it a string
+# literal. $detail is the system's own words for a record of its hub that
+# can't be read.
+error-hub-paired-with-a-hub = A { -hub } can't be paired with another { -hub }, so nothing changed. A { -machine } leaves its { -hub } with { "ladderback unpair" }, run while its daemon is stopped, before it serves as a { -hub }, and a { -machine } serving as a { -hub } turns hub mode off, and removes the { -machine(form: "other") } paired with it, before it pairs.
     .with-detail = A { -hub } can't be paired with another { -hub }, and this { -machine } couldn't read which { -hub } it's paired with ({ $detail }), so it didn't start as a { -hub }. Stop its daemon and run { "ladderback unpair" } to leave any { -hub } it's paired with, then start it as a { -hub } again.
 
 # The hub's certificate at an https address isn't one this machine's trust
@@ -922,17 +924,16 @@ error-maintenance-held-by-removed-machine = A { -machine } removed from the { -h
 # Maintenance was refused before it started: this machine runs a hub that
 # has just started, and machines that used the repository haven't connected
 # since, so the hub can't tell whether one of them still holds its lease. It
-# waits until they have, or 7 days and an hour have passed. A machine that
-# will never connect again can be removed in the web UI's Settings, on the
-# Machines tab: the hub's own maintenance then stops waiting for it. Nothing
-# was stored or changed.
+# waits until they have, or 7 days and an hour have passed. Removing a
+# machine doesn't end the wait: a removed machine may still hold the lease
+# until it runs out. Nothing was stored or changed.
 # $alias (text): the repository's alias, such as demo.
 # $count (count): how many machines the hub waits for; 0 when they connected just as it was refused.
 # $machines (text): the hostnames of the first five of them, separated by commas. Keep them as they are.
 error-maintenance-hub-starting = { $count ->
     [0] The { -hub } has just started and was waiting for its { -machine(form: "other") } to connect before it maintains the { -repository } { $alias }, so nothing in it was changed, and nothing was kept to run later. Try again now.
-    [one] The { -hub } has just started and waits for the { -machine } { $machines } to connect before it maintains the { -repository } { $alias }, as { $machines } has used it and may still hold its lease. Nothing in it was changed, and nothing was kept to run later. Try again once { $machines } has connected to the { -hub }. If it won't connect again, remove it in the web UI's Settings, on the Machines tab, then try again.
-   *[other] The { -hub } has just started and waits for { $count } { -machine(form: "other") }, including { $machines }, to connect before it maintains the { -repository } { $alias }, as they have used it and one may still hold its lease. Nothing in it was changed, and nothing was kept to run later. Try again once they have connected to the { -hub }. Remove any that won't connect again in the web UI's Settings, on the Machines tab, then try again.
+    [one] The { -hub } has just started and waits for the { -machine } { $machines } to connect before it maintains the { -repository } { $alias }, as { $machines } has used it and may still hold its lease. Nothing in it was changed, and nothing was kept to run later. Try again once { $machines } has connected to the { -hub }, or at the latest 7 days and an hour after the { -hub } started. Removing { $machines } doesn't end the wait, since it may still hold the lease until then.
+   *[other] The { -hub } has just started and waits for { $count } { -machine(form: "other") }, including { $machines }, to connect before it maintains the { -repository } { $alias }, as they have used it and one may still hold its lease. Nothing in it was changed, and nothing was kept to run later. Try again once they have connected to the { -hub }, or at the latest 7 days and an hour after the { -hub } started. Removing them doesn't end the wait, since one may still hold the lease until then.
   }
 
 # Maintenance was refused before it started: this machine runs a hub in

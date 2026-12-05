@@ -937,6 +937,97 @@ async fn i1_on_the_hub_a_lease_cache_from_a_pairing_refuses_its_own_maintenance(
     );
 }
 
+/// On the hub, a recovery hold file that can't be read refuses its own
+/// maintenance, judged or claimed, as unreadable, not as a hold still
+/// running, so the person is told to mend the file; its prune deletes
+/// nothing, even under the lease the hub holds (I1, decision 185, #2027).
+#[tokio::test]
+async fn i1_on_the_hub_a_hold_file_that_cant_be_read_refuses_its_own_maintenance_as_unreadable() {
+    use domain::fleet::KeyFile;
+
+    use crate::fakes::{InMemoryIdentity, InMemoryLeaseCache};
+    use crate::ports::{Deletion, IdentityError};
+
+    let now = Timestamp::from_second(1_800_000_000).expect("a time");
+    let clock = Arc::new(FakeClock::new(now));
+    let identity = Arc::new(InMemoryIdentity::default());
+    identity.refuse_hold(Some(IdentityError::Damaged {
+        file: KeyFile::HubRecoveryHold,
+    }));
+    let hold =
+        Arc::new(crate::recovery_hold::CountedHold::read(identity.clone(), clock.clone()).await);
+    let leases = Arc::new(
+        crate::leases::MaintenanceLeases::new(
+            identity,
+            Arc::new(InMemoryLeaseCache::default()),
+            clock.clone(),
+        )
+        .with_hold(hold),
+    );
+    let registry = Arc::new(crate::fakes::InMemoryOwnershipRegistry::new());
+    // The hub's own lease, claimed before the file was damaged.
+    assert!(matches!(
+        registry
+            .claim_own(
+                AgentId::from_uuid(Uuid::from_u128(1)),
+                &demo_id(),
+                now,
+                &domain::maintenance::StartWindow::default(),
+                false,
+            )
+            .await,
+        Ok(Ok(lease)) if lease.epoch == LeaseEpoch::FIRST
+    ));
+    let owners = the_hubs_owners(
+        clock.clone(),
+        Arc::new(crate::fakes::InMemoryAgentRegistry::new()),
+        registry,
+    );
+    owners.open().await.expect("the window opens");
+    let use_case = the_hubs(clock, owners, Some(leases));
+    crate::test_log::capture_the_log();
+    for claim in [Claim::Judge, Claim::Take] {
+        assert!(
+            matches!(
+                use_case.leased(&alias(), Some(&demo_id()), claim).await,
+                Err(SlotRefused::NoLease(NoLease::HoldUnreadable))
+            ),
+            "{claim:?}"
+        );
+    }
+    let warned: Vec<String> = crate::test_log::logged_by("app::maintenance")
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect();
+    assert!(
+        warned.iter().any(|line| line
+            == "maintenance of demo refused (maintenance-recovery-hold-unreadable): this \
+                machine runs a hub that can't read its recovery hold file, so it maintains \
+                nothing of its own until a person mends the file and restarts the hub"),
+        "{warned:?}"
+    );
+    let operation = use_case.queued(&assessed());
+    assert_eq!(
+        use_case
+            .deletion(&operation, Some(&demo_id()), Some(LeaseEpoch::FIRST))
+            .await,
+        Deletion::Refused
+    );
+    // The prune is refused for the unreadable file too, not for a hold
+    // still running.
+    let warned: Vec<String> = crate::test_log::logged_by("app::maintenance")
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect();
+    assert!(
+        warned.iter().any(|line| line
+            == "prune of demo deletes nothing (maintenance-hub-lease-lapsed): this machine \
+                runs a hub that can't read its recovery hold file, so it maintains nothing \
+                of its own until a person mends the file and restarts the hub"),
+        "{warned:?}"
+    );
+}
+
 /// On the hub, a registry of owners that can't be read refuses its own
 /// maintenance, judged or claimed, and its prune deletes nothing; nothing
 /// is stored (I1, #2027).

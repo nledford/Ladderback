@@ -114,8 +114,15 @@ pub const NAMED_MACHINES: usize = 5;
 /// How many `machines` there are, and the first [`NAMED_MACHINES`] of them
 /// separated by commas, as a message names them.
 pub fn named_machines(machines: &[String]) -> (u64, String) {
-    let _ = (machines, NAMED_MACHINES);
-    todo!("the machines a message names (decision 207)")
+    (
+        u64::try_from(machines.len()).unwrap_or(u64::MAX),
+        machines
+            .iter()
+            .take(NAMED_MACHINES)
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(", "),
+    )
 }
 
 /// A grant refused because it lies below the epoch floor (`epoch-lower`):

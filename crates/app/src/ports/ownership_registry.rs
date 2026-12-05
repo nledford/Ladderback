@@ -18,7 +18,7 @@ pub struct ClaimDecision {
 
 /// The hub's registry of maintenance owners (technical design §7.3, I1):
 /// each repository's [`RepositoryOwnership`], the last report of each
-/// approved agent, and every repository each agent still on the hub has
+/// approved agent, and every repository each agent, removed or not, has
 /// ever reported or held a lease on, kept in its database. Times are the
 /// hub's, kept to the millisecond.
 #[async_trait]
@@ -73,10 +73,10 @@ pub trait OwnershipRegistry: Send + Sync {
         elsewhere: bool,
     ) -> Result<Result<Lease, ClaimRefused>, StoreError>;
 
-    /// Every agent still on the hub whose report ever named `repository`,
-    /// whatever it asked for: those the hub's own claim on it may wait for
-    /// after the hub's start (decision 207). An agent's entries go when it
-    /// is removed.
+    /// Every agent whose report ever named `repository`, whatever it asked
+    /// for: those the hub's own claim on it may wait for after the hub's
+    /// start (decision 207). An agent's entries stay when it is removed:
+    /// the start window, not the removal, ends the wait for it.
     async fn reporters(&self, repository: &RepositoryId) -> Result<BTreeSet<AgentId>, StoreError>;
 
     /// The floors that hold the hub in recovery mode: none outside it.

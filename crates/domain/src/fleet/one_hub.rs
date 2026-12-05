@@ -28,8 +28,11 @@ pub enum OneHubRefused {
 /// A pairing asks with [`PinPresence::Paired`], the state it would leave.
 /// The machine leaves its hub with `ladderback unpair` first (decision 169).
 pub fn decide_one_hub(serves_as_hub: bool, pin: PinPresence) -> Result<(), OneHubRefused> {
-    let _ = (serves_as_hub, pin);
-    todo!()
+    match (serves_as_hub, pin) {
+        (false, _) | (true, PinPresence::Unpaired) => Ok(()),
+        (true, PinPresence::Paired) => Err(OneHubRefused::Paired),
+        (true, PinPresence::Unreadable) => Err(OneHubRefused::PinUnreadable),
+    }
 }
 
 #[cfg(test)]

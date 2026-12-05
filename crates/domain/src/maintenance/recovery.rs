@@ -82,12 +82,12 @@ impl HubRecovery {
     }
 
     /// Hears `floor`, proved for the repository `ownership` records: kept
-    /// when it lies above the hub's counter, or while the hub is already in
-    /// recovery mode, unless a higher floor is kept for the repository or
-    /// a recovery outranks it. Its holder's newer report at the same epoch
-    /// replaces its own. Whether anything changed.
+    /// when it shows the hub's counter rewound, or while the hub is already
+    /// in recovery mode, unless a higher floor is kept for the repository
+    /// or a recovery outranks it. Its holder's newer report at the same
+    /// epoch replaces its own. Whether anything changed.
     pub fn hear(&mut self, ownership: &RepositoryOwnership, floor: &ProvenFloor) -> bool {
-        if floor.outranked || (!self.is_on() && !ownership.is_behind(floor)) {
+        if floor.outranked || (!self.is_on() && !ownership.is_rewound(floor)) {
             return false;
         }
         let stands = self.floors.get(&floor.repository).is_some_and(|kept| {
@@ -118,14 +118,31 @@ impl RepositoryOwnership {
         self.last_epoch.is_none_or(|last| last < floor.epoch)
     }
 
+    /// Whether `floor` shows the hub's counter rewound: it lies above the
+    /// counter, or its holder still holds an epoch the hub gave another
+    /// holder, as the hub's own grant after a restore does (I1, #2027). A
+    /// floor at the counter its holder let go shows no lease two hold.
+    fn is_rewound(&self, floor: &ProvenFloor) -> bool {
+        self.is_behind(floor) || (floor.held && self.is_taken(floor))
+    }
+
+    /// Whether the lease at `floor`'s epoch is another holder's.
+    fn is_taken(&self, floor: &ProvenFloor) -> bool {
+        self.lease
+            .as_ref()
+            .is_some_and(|lease| lease.epoch == floor.epoch && lease.holder != floor.holder)
+    }
+
     /// Takes `floor` once a person ends recovery mode: the counter rises to
     /// it, a lease below it is dropped, and a lease its holder still holds
-    /// at it is the hub's again. A counter past the floor stands.
+    /// at it is the hub's again, another holder's lease at its epoch
+    /// included (#2027). A counter past the floor stands.
     pub fn recover(&mut self, floor: &ProvenFloor) {
-        if !self.is_behind(floor) {
+        if self.is_behind(floor) {
+            self.last_epoch = Some(floor.epoch);
+        } else if !self.is_taken(floor) {
             return;
         }
-        self.last_epoch = Some(floor.epoch);
         self.lease = floor.held.then_some(Lease {
             holder: floor.holder,
             epoch: floor.epoch,

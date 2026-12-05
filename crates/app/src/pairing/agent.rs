@@ -4,8 +4,8 @@ use std::sync::Arc;
 use domain::AgentId;
 use domain::fleet::{
     Approval, Binding, BindingKind, Challenge, Connect, HANDSHAKES, Hostname, HubPin, KEY_BYTES,
-    MachineZone, Nonce, Pair, PairAnswer, PairingToken, PublicKey, Refused, SeedFile,
-    SignedMessage, SigningSeed,
+    MachineZone, Nonce, Pair, PairAnswer, PairingToken, PinPresence, PublicKey, Refused, SeedFile,
+    SignedMessage, SigningSeed, decide_one_hub,
 };
 use domain::maintenance::HeldLeases;
 
@@ -24,6 +24,7 @@ pub struct AgentPairing {
     random: Arc<dyn Random>,
     leases: Arc<dyn LeaseCache>,
     clock: Arc<dyn Clock>,
+    serving_as_hub: bool,
 }
 
 /// Why this machine may not serve as a hub: it is paired with one, or its
@@ -41,8 +42,16 @@ pub enum HubModeRefused {
 /// hub (I10; decisions 120 and 207). It leaves its hub with
 /// `ladderback unpair` first (decision 169).
 pub async fn hub_mode_allowed(identity: &dyn Identity) -> Result<(), HubModeRefused> {
-    let _ = identity;
-    todo!()
+    let pin = identity.pin().await;
+    let presence = match &pin {
+        Ok(None) => PinPresence::Unpaired,
+        Ok(Some(_)) => PinPresence::Paired,
+        Err(_) => PinPresence::Unreadable,
+    };
+    decide_one_hub(true, presence).map_err(|_| match pin {
+        Err(error) => HubModeRefused::Unreadable(error),
+        Ok(_) => HubModeRefused::Paired,
+    })
 }
 
 /// What the agent keeps of a pairing between its `Connect` and the hub's
@@ -265,6 +274,7 @@ impl AgentPairing {
             random,
             leases,
             clock,
+            serving_as_hub: false,
         }
     }
 
@@ -272,8 +282,10 @@ impl AgentPairing {
     /// hub (I10).
     #[must_use]
     pub fn serving_as_hub(self) -> Self {
-        let _ = self;
-        todo!()
+        Self {
+            serving_as_hub: true,
+            ..self
+        }
     }
 
     /// The agent's `Connect` for a pairing with `token` as `agent_id` under
@@ -305,6 +317,9 @@ impl AgentPairing {
     /// `ladderback unpair` (decision 169), and with none while it serves
     /// as a hub (I10).
     pub async fn pins_no_other(&self, token: &PairingToken) -> Result<(), AgentPairingError> {
+        // The pairing would leave this machine paired.
+        decide_one_hub(self.serving_as_hub, PinPresence::Paired)
+            .map_err(|_| AgentPairingError::ServingAsHub)?;
         match self.identity.pin().await? {
             Some(pin) if pin.hub_key != *token.hub_key() => {
                 Err(AgentPairingError::PinnedToAnotherHub {
