@@ -42,6 +42,7 @@ pub mod ownership;
 pub mod pairing;
 pub mod plans;
 pub mod ports;
+pub mod priority;
 pub mod progress;
 pub mod proposals;
 pub mod pulse;

@@ -281,7 +281,7 @@ impl Events {
     }
 
     /// Reads page `page`'s events until one of `kinds` arrives, and returns it.
-    async fn learn(&mut self, page: usize, kinds: &[&str]) -> serde_json::Value {
+    pub(crate) async fn learn(&mut self, page: usize, kinds: &[&str]) -> serde_json::Value {
         let page = &mut self.pages[page];
         let deadline = tokio::time::sleep(EVENT_TIMEOUT);
         tokio::pin!(deadline);
@@ -627,7 +627,7 @@ async fn serving_with_plan_on_rclone(agent: &mut Agent, plan: String, secret: St
 /// Writes the daemon's config.toml: the scenario's scratch repository (or the
 /// location the scenario named, with its options) as `demo` and its plan over
 /// the scenario's source folder, with the agent's
-/// hooks, hostname and locale, the repository's password, and the plan's host,
+/// hooks, hostname, locale and nice, the repository's password, and the plan's host,
 /// source filter and hooks the scenario set, keeping the last `keep_last`
 /// snapshots when given, and everything otherwise. Every step that changes
 /// the hooks, password, hostname, host or source filter sets it on the
@@ -665,6 +665,7 @@ pub(crate) async fn save_daemon_config_in(agent: &Agent, dir: &Path, keep_last: 
         hostname: agent.backup.agent_hostname.clone(),
         locale: agent.notifications.locale.clone(),
         hub_commands: agent.backup.hub_commands,
+        nice: agent.priority.nice,
         ..domain::planning::AgentSettings::default()
     };
     let config = domain::planning::AgentConfig::new(

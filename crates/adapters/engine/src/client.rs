@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use app::ports::CurrentPriority;
 use tokio::sync::watch;
 
 use cache_slots::CacheSlots;
@@ -89,6 +90,9 @@ pub struct WorkerEngine {
     start_timeout: Duration,
     exit_timeout: Duration,
     slots: Arc<CacheSlots>,
+    /// The priority background work lowers its worker to, read at each
+    /// start; `None` leaves every worker at the daemon's.
+    priority: Option<CurrentPriority>,
     /// Whether the daemon is stopping; each running job holds a receiver
     /// until its worker has exited.
     stopping: Arc<watch::Sender<bool>>,
@@ -115,6 +119,7 @@ impl WorkerEngine {
             start_timeout: START_TIMEOUT,
             exit_timeout: EXIT_TIMEOUT,
             slots: Arc::new(CacheSlots::default()),
+            priority: None,
             stopping: Arc::new(watch::channel(false).0),
         }
     }
@@ -125,6 +130,17 @@ impl WorkerEngine {
     #[must_use]
     pub fn with_cache_root(mut self, root: impl Into<PathBuf>) -> Self {
         self.cache_root = Some(root.into());
+        self
+    }
+
+    /// Starts the workers of background work (a backup, a forget, a
+    /// rewrite, a prune and a check) with what the priority `current` says
+    /// at each start asks for their kind, which each lowers itself to
+    /// before it reads its job (§16, decision 209). A read or a restore,
+    /// which a person waits for, runs at the daemon's priority.
+    #[must_use]
+    pub fn with_priority(mut self, current: CurrentPriority) -> Self {
+        self.priority = Some(current);
         self
     }
 

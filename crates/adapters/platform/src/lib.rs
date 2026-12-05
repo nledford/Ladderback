@@ -24,6 +24,7 @@ pub mod network;
 pub mod network_link;
 pub mod os_user;
 pub mod power;
+pub mod priority;
 pub mod private_file;
 pub mod random;
 pub mod scratch;

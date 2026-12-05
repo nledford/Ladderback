@@ -99,6 +99,8 @@ mod plan_dry_run_steps;
 mod plan_settings_steps;
 #[path = "steps/plans.rs"]
 mod plans_steps;
+#[path = "steps/priority.rs"]
+mod priority_steps;
 #[path = "steps/proposals.rs"]
 mod proposals_steps;
 #[path = "steps/rclone_stand_in.rs"]
@@ -174,6 +176,7 @@ struct Agent {
     download: download_steps::DownloadE2e,
     pairing_terminal: pairing_terminal_steps::PairingTerminal,
     upgrade: upgrade_steps::UpgradeE2e,
+    priority: priority_steps::PriorityE2e,
     /// The daemon's answer to an API token setting the dry-run allowlist.
     dry_run_refusal: Option<request_checks_steps::Response>,
 }
@@ -238,6 +241,7 @@ impl Agent {
             download: download_steps::DownloadE2e::default(),
             pairing_terminal: pairing_terminal_steps::PairingTerminal::default(),
             upgrade: upgrade_steps::UpgradeE2e::default(),
+            priority: priority_steps::PriorityE2e::default(),
             dry_run_refusal: None,
         }
     }
@@ -401,6 +405,7 @@ async fn main() {
     let permissions_work = file_permissions_work();
     let ipv6_works = ipv6_works();
     let node_runs_typescript = translations_steps::node_runs_typescript();
+    let priority_tools = priority_steps::tools_installed();
     // `--name` and `--tags` narrow this runner's scenarios rather than
     // replace its filter (see `operation_steps::picked_by_cli_tags`).
     let mut cli = cucumber::cli::Opts::<_, _, _>::parsed();
@@ -465,6 +470,18 @@ async fn main() {
                     module_path!(),
                     &format!(
                         "{}: no node on the PATH that runs a TypeScript file",
+                        scenario.name
+                    ),
+                );
+                return false;
+            }
+            if !priority_tools
+                && operation_steps::tagged(feature, rule, scenario, "needs-priority-tools")
+            {
+                testkit::record_skip(
+                    module_path!(),
+                    &format!(
+                        "{}: renice, or ionice (Linux) or taskpolicy (macOS), isn't installed",
                         scenario.name
                     ),
                 );

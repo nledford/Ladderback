@@ -8,8 +8,11 @@ use std::process::Stdio;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
-use app::ports::{Engine, EngineError, Job, RepositoryAccess, RunningJob};
+use app::ports::{
+    CurrentPriority, Engine, EngineError, Job, PRIORITY_LOOKUP_LIMIT, RepositoryAccess, RunningJob,
+};
 use async_trait::async_trait;
+use domain::planning::Priority;
 use domain::secrets::{
     MAX_MASKED_BYTES, MaskedSecrets, Redactor, RepositorySecrets, SecretValue, proxy_credentials,
     proxy_credentials_by_variable,
@@ -21,12 +24,12 @@ use tokio::process::Command;
 use tokio::sync::{mpsc, watch};
 
 use super::events::{Listing, Reading};
-use super::job_kind::job_kind;
+use super::job_kind::{background_work, job_kind};
 use super::stderr::forward_stderr;
 use super::stop::{Control, DaemonStop, EventPipe, ForEvents, ForStop, kill_now, supervise};
 use super::{MAX_CACHE_SLOTS, WorkerEngine};
 use crate::environment;
-use crate::job::{JobSpec, MAX_MESSAGE_BYTES};
+use crate::job::{JobSpec, MAX_MESSAGE_BYTES, priority_arg};
 
 #[async_trait]
 impl Engine for WorkerEngine {
@@ -70,6 +73,13 @@ impl Engine for WorkerEngine {
         // A prune asks on its stdout before it deletes, and is answered on
         // its stdin (§16, decision 161).
         let prune = matches!(job, Job::Prune(_));
+        // Background work lowers its worker as the agent's priority asks for
+        // its kind, read at each start so a change applies from the next job
+        // (decision 209).
+        let lowering = match (&self.priority, background_work(&job)) {
+            (Some(current), Some(work)) => Some(priority_now(current).await.lowering(work)),
+            _ => None,
+        };
         let mut spec = serde_json::to_vec(&JobSpec {
             op_id: op,
             cache_dir: slot.as_ref().map(|slot| slot.dir.clone()),
@@ -100,6 +110,12 @@ impl Engine for WorkerEngine {
             // job, and a write to the terminal would suspend it.
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        if let Some(lowering) = lowering {
+            command.args([
+                priority_arg::FLAG.to_owned(),
+                priority_arg::format(lowering),
+            ]);
+        }
         // The worker leads a process group of its own: see `signal_group`.
         #[cfg(unix)]
         command.process_group(0);
@@ -330,6 +346,14 @@ fn job_redactor(job: &Job, extra: Vec<SecretValue>) -> Redactor {
         resolved: &resolved,
         ..access.known_secrets()
     })
+}
+
+/// The agent's priority now, or the default, the background, when its
+/// configuration doesn't answer within [`PRIORITY_LOOKUP_LIMIT`]: a file
+/// system that stalls must not hold a job in its start, where it can't be
+/// stopped, before the start's own timeout has begun.
+async fn priority_now(current: &CurrentPriority) -> Priority {
+    todo!("{:p} {PRIORITY_LOOKUP_LIMIT:?} {:?}", current, Priority::Background)
 }
 
 #[cfg(test)]
@@ -624,6 +648,115 @@ mod tests {
         let spec: serde_json::Value = serde_json::from_str(&read("spec.json")).unwrap();
         assert_eq!(spec["job"]["password"], "demo-password");
         assert!(!read("args.txt").contains("demo-password"));
+    }
+
+    /// Background work starts its worker with what the agent's priority, as
+    /// it is at the start, asks for its kind, and what a person waits for
+    /// with nothing (decision 209).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_background_job_names_the_priority_its_worker_lowers_itself_to() {
+        use std::sync::atomic::{AtomicU8, Ordering};
+
+        let dir = tempfile::tempdir().unwrap();
+        let script = format!(
+            "cat > /dev/null; echo \"$*\" >> '{dir}/args.txt'; echo '{result}'",
+            dir = dir.path().display(),
+            result = result_line()
+        );
+        let nice = Arc::new(AtomicU8::new(7));
+        let current: app::ports::CurrentPriority = {
+            let nice = Arc::clone(&nice);
+            Arc::new(move || {
+                let priority = match nice.load(Ordering::SeqCst) {
+                    0 => domain::planning::Priority::Background,
+                    n => domain::planning::Priority::Nice(
+                        domain::planning::Nice::new(i64::from(n)).unwrap(),
+                    ),
+                };
+                Box::pin(async move { priority })
+            })
+        };
+        let engine =
+            WorkerEngine::new("sh", ["-c", script.as_str(), "worker"]).with_priority(current);
+        let check = || {
+            Job::Check(app::ports::CheckJob {
+                repository: access(),
+                read: domain::planning::DataRead::Structure,
+            })
+        };
+        for (n, job) in [check(), identify("demo-password", &[])]
+            .into_iter()
+            .enumerate()
+        {
+            let op = OperationId::from_uuid(Uuid::from_u128(n as u128));
+            let _ = engine
+                .run(op, job)
+                .await
+                .unwrap()
+                .events
+                .collect::<Vec<_>>()
+                .await;
+        }
+        nice.store(0, Ordering::SeqCst);
+        let op = OperationId::from_uuid(Uuid::from_u128(9));
+        let _ = engine
+            .run(op, check())
+            .await
+            .unwrap()
+            .events
+            .collect::<Vec<_>>()
+            .await;
+        let args = std::fs::read_to_string(dir.path().join("args.txt")).unwrap();
+        assert_eq!(
+            args,
+            "--priority 7/as-started\n\n--priority 19/lowest-best-effort\n"
+        );
+    }
+
+    /// A configuration that never answers, on a file system that stalls,
+    /// leaves the worker in the background, the default: it still starts,
+    /// and it can still be stopped.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_configuration_that_doesnt_answer_leaves_the_worker_in_the_background() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = format!(
+            "echo \"$*\" > '{dir}/args.txt'; cat > /dev/null; sleep 30",
+            dir = dir.path().display(),
+        );
+        let never: CurrentPriority = Arc::new(|| Box::pin(std::future::pending()));
+        let engine =
+            WorkerEngine::new("sh", ["-c", script.as_str(), "worker"]).with_priority(never);
+        let job = Job::Check(app::ports::CheckJob {
+            repository: access(),
+            read: domain::planning::DataRead::Structure,
+        });
+        let began = Instant::now();
+        let RunningJob {
+            mut events,
+            mut control,
+        } = tokio::time::timeout(
+            PRIORITY_LOOKUP_LIMIT + Duration::from_secs(3),
+            engine.run(OperationId::from_uuid(Uuid::from_u128(1)), job),
+        )
+        .await
+        .expect("the worker started")
+        .unwrap();
+        let args = dir.path().join("args.txt");
+        while !args.exists() {
+            assert!(began.elapsed() < Duration::from_secs(10), "the worker ran");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::timeout(Duration::from_secs(5), control.stop())
+            .await
+            .expect("the worker stopped");
+        assert!(events.next().await.is_none(), "events followed a stop");
+        assert!(began.elapsed() < PRIORITY_LOOKUP_LIMIT + Duration::from_secs(5));
+        assert_eq!(
+            std::fs::read_to_string(args).unwrap(),
+            "--priority 19/lowest-best-effort\n"
+        );
     }
 
     /// A hot/cold repository: each half has a secret of its own.
