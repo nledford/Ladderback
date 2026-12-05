@@ -99,6 +99,11 @@ pub(super) struct PlanRunner {
     /// The hub's leases a paired machine maintains under (§7.3, I1): the
     /// daemon always gives them; `None` only in a test's runner.
     pub(super) leases: Option<Arc<app::leases::MaintenanceLeases>>,
+    /// On a daemon serving as the hub, its registry of maintenance owners,
+    /// the one its pairing decides machines' claims through, which the
+    /// hub's own maintenance claims its repositories in (I1; decision 207).
+    /// Set once, when the hub's pairing is made.
+    pub(super) owners: std::sync::OnceLock<Arc<app::ownership::RepositoryOwners>>,
     /// The backups this machine runs, which a paired machine's heartbeat
     /// names so its hub holds other machines' prunes of their repositories
     /// (§7.3, layer 2; §16, decision 166).

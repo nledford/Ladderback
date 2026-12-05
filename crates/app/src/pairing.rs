@@ -16,7 +16,8 @@ mod state;
 mod wire;
 
 pub use agent::{
-    AgentHandshake, AgentPairing, AgentPairingError, AwaitingPaired, ChallengeRefused, PairedHub,
+    AgentHandshake, AgentPairing, AgentPairingError, AwaitingPaired, ChallengeRefused,
+    HubModeRefused, PairedHub, hub_mode_allowed,
 };
 pub use channel::{AgentChannel, ChannelError};
 pub use client::{PairFailure, PairWithHub};

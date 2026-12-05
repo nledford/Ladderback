@@ -87,6 +87,11 @@ const PINNED: &[(i64, &str, &str)] = &[
         "run logs",
         "9452a39eebe7bfe29e47aa5af407bc71e1e61873d44f7ca4631574645787ba42ec7792662678723a320f030f292ad477",
     ),
+    (
+        15,
+        "repository reporters",
+        "76ae426a1c29efe82d81e393df7e7783227e2f32af59307cf9ef7428b8d4741e896cfe3d0e7e3292eba6cab8e51d60ab",
+    ),
 ];
 
 /// The migration's file name, as `sqlx::migrate!` reads it: sqlx turns the

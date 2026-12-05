@@ -253,6 +253,14 @@ impl Background {
         Arc::clone(&self.hold)
     }
 
+    /// Gives the hub's registry of maintenance owners, the one its pairing
+    /// decides machines' claims through, to the hub's own maintenance,
+    /// which claims each repository there before it runs (I1; decision
+    /// 207). Only the first call counts: a daemon serves one hub.
+    pub(crate) fn serve_owners(&self, owners: Arc<app::ownership::RepositoryOwners>) {
+        let _ = self.runner.owners.set(owners);
+    }
+
     /// The hub's watch of its machines for offline alerts (§11; §16,
     /// decision 168): every 30 seconds while the daemon runs, saying in the
     /// log what telling an alert left to report. None when no notification
@@ -938,6 +946,7 @@ async fn state_over(
         full_disk_access,
         machine: standing,
         leases: leases.clone(),
+        owners: std::sync::OnceLock::new(),
         running: Arc::new(app::running::RunningBackups::new()),
         schedules: Arc::clone(&schedules),
         waits: Arc::clone(&log.waits),

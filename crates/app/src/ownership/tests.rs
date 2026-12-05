@@ -11,10 +11,31 @@ use crate::fakes::{
     FakeClock, InMemoryAgentRegistry, InMemoryDriveFlush, InMemoryOwnershipRegistry,
 };
 
-/// The in-memory registry, whose next report fails once told to.
+/// The in-memory registry, whose next report fails once told to, which
+/// answers the hub's own claim with `own` when it holds one, and whose
+/// ownerships can't be read when `unreadable`.
 struct FailingReport {
     registry: InMemoryOwnershipRegistry,
     fail: AtomicBool,
+    own: Option<ClaimRefused>,
+    unreadable: bool,
+}
+
+impl FailingReport {
+    fn new(registry: InMemoryOwnershipRegistry) -> Self {
+        Self {
+            registry,
+            fail: AtomicBool::new(false),
+            own: None,
+            unreadable: false,
+        }
+    }
+}
+
+fn locked() -> StoreError {
+    StoreError::Unavailable {
+        detail: "the database is locked".to_owned(),
+    }
 }
 
 #[async_trait]
@@ -29,12 +50,26 @@ impl OwnershipRegistry for FailingReport {
         elsewhere: bool,
     ) -> Result<Vec<ClaimDecision>, StoreError> {
         if self.fail.swap(false, Ordering::SeqCst) {
-            return Err(StoreError::Unavailable {
-                detail: "the database is locked".to_owned(),
-            });
+            return Err(locked());
         }
         self.registry
             .report(agent, reports, proven, now, window, elsewhere)
+            .await
+    }
+
+    async fn claim_own(
+        &self,
+        hub: AgentId,
+        repository: &RepositoryId,
+        now: domain::Timestamp,
+        window: &StartWindow,
+        elsewhere: bool,
+    ) -> Result<Result<Lease, ClaimRefused>, StoreError> {
+        if let Some(refused) = self.own {
+            return Ok(Err(refused));
+        }
+        self.registry
+            .claim_own(hub, repository, now, window, elsewhere)
             .await
     }
 
@@ -63,7 +98,17 @@ impl OwnershipRegistry for FailingReport {
         &self,
         repository: &RepositoryId,
     ) -> Result<RepositoryOwnership, StoreError> {
+        if self.unreadable {
+            return Err(locked());
+        }
         self.registry.ownership(repository).await
+    }
+
+    async fn reporters(
+        &self,
+        repository: &RepositoryId,
+    ) -> Result<std::collections::BTreeSet<AgentId>, StoreError> {
+        self.registry.reporters(repository).await
     }
 }
 
@@ -117,10 +162,9 @@ async fn a_report_that_wasnt_stored_doesnt_end_the_start_window() {
         .unwrap();
     // Past the report's life, so only the start window keeps "photos".
     clock.advance(SignedDuration::from_hours(8 * 24));
-    let registry = Arc::new(FailingReport {
-        registry,
-        fail: AtomicBool::new(true),
-    });
+    let registry = FailingReport::new(registry);
+    registry.fail.store(true, Ordering::SeqCst);
+    let registry = Arc::new(registry);
     let hub = RepositoryOwners::new(
         agents,
         registry,
@@ -339,5 +383,342 @@ async fn on_its_own_machine_a_confirmation_ends_recovery_mode() {
     assert_eq!(
         hub.end_recovery().await.unwrap(),
         RecoveryEnd::NotRecovering
+    );
+}
+
+/// The hub's own machine ID, which no machine paired with it has.
+fn the_hub() -> AgentId {
+    AgentId::from_uuid(Uuid::from_u128(0x40b))
+}
+
+/// A hub with no recovery hold, on its own machine, whose start window
+/// waits for nobody.
+fn hub_of(
+    agents: Arc<InMemoryAgentRegistry>,
+    registry: Arc<InMemoryOwnershipRegistry>,
+    clock: Arc<FakeClock>,
+) -> RepositoryOwners {
+    RepositoryOwners::new(
+        agents,
+        registry,
+        clock,
+        Arc::new(InMemoryDriveFlush::default()),
+    )
+}
+
+/// While a machine holds the repository's lease, the hub's own claim is
+/// refused naming the machine by its hostname, or by its machine ID when
+/// the hub has no record of it, and the machine's lease is as it was
+/// (I1, #2027).
+#[tokio::test]
+async fn i1_the_hubs_own_claim_names_the_machine_that_holds_the_repository() {
+    let clock = clock();
+    let agents = Arc::new(InMemoryAgentRegistry::new());
+    let laptop = machine(&agents, 1, clock.now());
+    let registry = Arc::new(InMemoryOwnershipRegistry::new());
+    let hub = hub_of(agents.clone(), registry.clone(), clock.clone());
+    hub.open().await.unwrap();
+    let granted = given(
+        hub.grant(laptop, &reports(Maintenance::Local), &[])
+            .await
+            .unwrap(),
+    );
+    assert_eq!(
+        hub.claim_own(the_hub(), &photos()).await.unwrap(),
+        Err(NoLease::HeldBy {
+            machine: "machine-1".to_owned()
+        })
+    );
+    assert_eq!(
+        registry.ownership(&photos()).await.unwrap().lease,
+        granted.first().map(|(_, lease)| *lease),
+        "the machine's lease is as it was"
+    );
+
+    // A lease held by a machine the hub has no record of.
+    let unknown = AgentId::from_uuid(Uuid::from_u128(0x77));
+    let other = RepositoryId::parse(&"b".repeat(64)).unwrap();
+    registry
+        .report(
+            unknown,
+            &RepositoryReports::new([RepositoryReport {
+                repository: other.clone(),
+                request: Maintenance::Local,
+                holds_other_agents_snapshots: false,
+                floor: None,
+            }]),
+            &[],
+            clock.now(),
+            &StartWindow::default(),
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        hub.claim_own(the_hub(), &other).await.unwrap(),
+        Err(NoLease::HeldByRemoved)
+    );
+}
+
+/// The hub's own claim is granted a repository nobody holds, and renewed
+/// at its next start; [`RepositoryOwners::own_lease`] then answers its
+/// epoch without renewing it, `None` once it has lapsed, and the holder
+/// once a machine was granted it since (I1, decision 161).
+#[tokio::test]
+async fn i1_the_hubs_own_lease_is_answered_without_renewing_it() {
+    let clock = clock();
+    let agents = Arc::new(InMemoryAgentRegistry::new());
+    let registry = Arc::new(InMemoryOwnershipRegistry::new());
+    let hub = hub_of(agents.clone(), registry.clone(), clock.clone());
+    hub.open().await.unwrap();
+    assert_eq!(hub.own_lease(the_hub(), &photos()).await.unwrap(), Ok(None));
+    let first = hub.claim_own(the_hub(), &photos()).await.unwrap();
+    assert_eq!(first, Ok(LeaseEpoch::FIRST));
+    let kept = registry.ownership(&photos()).await.unwrap().lease;
+    clock.advance(SignedDuration::from_hours(24));
+    assert_eq!(
+        hub.own_lease(the_hub(), &photos()).await.unwrap(),
+        Ok(Some(LeaseEpoch::FIRST))
+    );
+    assert_eq!(
+        registry.ownership(&photos()).await.unwrap().lease,
+        kept,
+        "asking renews nothing"
+    );
+    assert_eq!(
+        hub.claim_own(the_hub(), &photos()).await.unwrap(),
+        Ok(LeaseEpoch::FIRST),
+        "the hub's own lease is renewed, at the same epoch"
+    );
+
+    clock.advance(domain::maintenance::LEASE_LIFE + domain::maintenance::LEASE_GRACE);
+    assert_eq!(
+        hub.own_lease(the_hub(), &photos()).await.unwrap(),
+        Ok(None),
+        "the hub's lease has lapsed"
+    );
+    let laptop = machine(&agents, 1, clock.now());
+    hub.grant(laptop, &reports(Maintenance::Local), &[])
+        .await
+        .unwrap();
+    assert_eq!(
+        hub.own_lease(the_hub(), &photos()).await.unwrap(),
+        Err(NoLease::HeldBy {
+            machine: "machine-1".to_owned()
+        })
+    );
+}
+
+/// After its start, the hub's own claim waits for its start window as a
+/// machine's does, giving no epoch (decisions 137 and 178).
+#[tokio::test]
+async fn the_hubs_own_claim_waits_for_its_start_window() {
+    let clock = clock();
+    let agents = Arc::new(InMemoryAgentRegistry::new());
+    let laptop = machine(&agents, 1, clock.now());
+    let registry = Arc::new(InMemoryOwnershipRegistry::new());
+    registry
+        .report(
+            laptop,
+            &reports(Maintenance::Hub),
+            &[],
+            clock.now(),
+            &StartWindow::default(),
+            false,
+        )
+        .await
+        .unwrap();
+    let hub = hub_of(agents, registry.clone(), clock.clone());
+    hub.open().await.unwrap();
+    assert_eq!(
+        hub.claim_own(the_hub(), &photos()).await.unwrap(),
+        Err(NoLease::HubStarting {
+            machines: vec!["machine-1".to_owned()]
+        })
+    );
+    assert_eq!(
+        registry.ownership(&photos()).await.unwrap().last_epoch,
+        None
+    );
+    hub.report(laptop, &reports(Maintenance::Hub), &[])
+        .await
+        .unwrap();
+    assert_eq!(
+        hub.claim_own(the_hub(), &photos()).await.unwrap(),
+        Ok(LeaseEpoch::FIRST),
+        "granted once the machine that used it has reported"
+    );
+}
+
+/// A hub in recovery mode, or under its recovery hold, claims nothing for
+/// itself and writes nothing (I1; decisions 137 and 185).
+#[tokio::test]
+async fn i1_a_recovering_or_held_hub_claims_nothing_for_itself() {
+    use crate::fakes::InMemoryIdentity;
+    use crate::ports::Identity as _;
+
+    let clock = clock();
+    let registry = Arc::new(InMemoryOwnershipRegistry::new());
+    let elsewhere = hub_of(
+        Arc::new(InMemoryAgentRegistry::new()),
+        registry.clone(),
+        clock.clone(),
+    )
+    .on_another_machine(true);
+    assert_eq!(
+        elsewhere.claim_own(the_hub(), &photos()).await.unwrap(),
+        Err(NoLease::HubRecovering)
+    );
+    assert_eq!(
+        elsewhere.own_lease(the_hub(), &photos()).await.unwrap(),
+        Err(NoLease::HubRecovering)
+    );
+
+    let identity = Arc::new(InMemoryIdentity::default());
+    identity
+        .write_recovery_hold(&domain::fleet::RecoveryHold::new(clock.now()))
+        .await
+        .unwrap();
+    let hold = Arc::new(CountedHold::read(identity, clock.clone()).await);
+    let held = hub_of(
+        Arc::new(InMemoryAgentRegistry::new()),
+        registry.clone(),
+        clock.clone(),
+    )
+    .with_hold(hold);
+    assert_eq!(
+        held.claim_own(the_hub(), &photos()).await.unwrap(),
+        Err(NoLease::RecoveryHold)
+    );
+    assert_eq!(
+        registry.ownership(&photos()).await.unwrap().last_epoch,
+        None,
+        "no epoch was given"
+    );
+}
+
+/// A hub on `registry`, otherwise as [`hub_of`] makes it.
+fn hub_on(
+    agents: Arc<InMemoryAgentRegistry>,
+    registry: Arc<FailingReport>,
+    clock: Arc<FakeClock>,
+) -> RepositoryOwners {
+    RepositoryOwners::new(
+        agents,
+        registry,
+        clock,
+        Arc::new(InMemoryDriveFlush::default()),
+    )
+}
+
+/// The hub's own claim answered as only a tampered registry could is an
+/// error, and one answered as held by the recovery hold is refused as
+/// that; neither stores anything (I1, #2027).
+#[tokio::test]
+async fn i1_the_hubs_own_claim_answered_as_held_or_corrupt_is_refused_storing_nothing() {
+    for refused in [
+        ClaimRefused::Held,
+        ClaimRefused::Shared,
+        ClaimRefused::Unproven,
+        ClaimRefused::EpochsSpent,
+    ] {
+        let registry = Arc::new(FailingReport {
+            own: Some(refused),
+            ..FailingReport::new(InMemoryOwnershipRegistry::new())
+        });
+        let hub = hub_on(
+            Arc::new(InMemoryAgentRegistry::new()),
+            registry.clone(),
+            clock(),
+        );
+        let claimed = hub.claim_own(the_hub(), &photos()).await;
+        if refused == ClaimRefused::Held {
+            assert_eq!(claimed.unwrap(), Err(NoLease::RecoveryHold));
+        } else {
+            assert!(
+                matches!(claimed, Err(StoreError::Corrupt { .. })),
+                "{refused:?}: {claimed:?}"
+            );
+        }
+        assert_eq!(
+            registry.registry.ownership(&photos()).await.unwrap(),
+            RepositoryOwnership::new(photos()),
+            "{refused:?}: nothing was stored"
+        );
+    }
+}
+
+/// An assessment judges the hub's own claim without making it: granted a
+/// repository no machine reported, its own lease's epoch, refused while a
+/// machine holds the repository or the start window waits for a machine
+/// that reported it, an error when the registry can't be read, and in
+/// every case nothing stored (I1; decision 207).
+#[tokio::test]
+async fn i1_an_assessment_judges_the_hubs_own_claim_storing_nothing() {
+    let clock = clock();
+    let agents = Arc::new(InMemoryAgentRegistry::new());
+    let laptop = machine(&agents, 1, clock.now());
+    let registry = Arc::new(InMemoryOwnershipRegistry::new());
+    registry
+        .report(
+            laptop,
+            &reports(Maintenance::None),
+            &[],
+            clock.now(),
+            &StartWindow::default(),
+            false,
+        )
+        .await
+        .unwrap();
+    let hub = hub_of(agents.clone(), registry.clone(), clock.clone());
+    hub.open().await.unwrap();
+    let other = RepositoryId::parse(&"b".repeat(64)).unwrap();
+    assert_eq!(
+        hub.would_claim(the_hub(), &other).await.unwrap(),
+        Ok(None),
+        "no machine reported it"
+    );
+    assert_eq!(
+        hub.would_claim(the_hub(), &photos()).await.unwrap(),
+        Err(NoLease::HubStarting {
+            machines: vec!["machine-1".to_owned()]
+        })
+    );
+    for repository in [&other, &photos()] {
+        assert_eq!(
+            registry.ownership(repository).await.unwrap().last_epoch,
+            None,
+            "nothing was stored"
+        );
+    }
+
+    let granted = hub.claim_own(the_hub(), &other).await.unwrap();
+    assert_eq!(granted, Ok(LeaseEpoch::FIRST));
+    assert_eq!(
+        hub.would_claim(the_hub(), &other).await.unwrap(),
+        Ok(Some(LeaseEpoch::FIRST)),
+        "its own lease"
+    );
+    hub.report(laptop, &reports(Maintenance::Local), &[])
+        .await
+        .unwrap();
+    assert_eq!(
+        hub.would_claim(the_hub(), &photos()).await.unwrap(),
+        Err(NoLease::HeldBy {
+            machine: "machine-1".to_owned()
+        })
+    );
+
+    let unreadable = hub_on(
+        agents,
+        Arc::new(FailingReport {
+            unreadable: true,
+            ..FailingReport::new(InMemoryOwnershipRegistry::new())
+        }),
+        clock,
+    );
+    assert!(
+        unreadable.would_claim(the_hub(), &other).await.is_err(),
+        "a registry that can't be read refuses"
     );
 }

@@ -267,6 +267,72 @@ Feature: The hub gives each repository at most one maintenance owner
     Then "laptop" and "nas" never both may maintain "photos"
     And "nas" may maintain "photos"
 
+  # The hub's own maintenance claims the repository in the registry it
+  # decides machines' claims in, so one owner holds it (I1, #2027).
+  Scenario: The hub doesn't maintain a repository a machine holds the lease on
+    Given "laptop" holds the lease on "photos"
+    And the hub asks to maintain "photos" itself
+    When the hub starts a check of "photos"
+    Then the hub's check of "photos" was refused because "laptop" holds the lease
+
+  Scenario: The hub maintains a repository once the machine releases its lease
+    Given "laptop" claims the repository "photos" and hears the hub's grants
+    And the hub asks to maintain "photos" itself
+    When "laptop" stops using "photos" and the hub acknowledges its release
+    And the hub starts a check of "photos"
+    Then the hub's check of "photos" started
+
+  Scenario: The hub maintains a repository once the machine's lease has run out
+    Given "laptop" holds the lease on "photos"
+    And the hub asks to maintain "photos" itself
+    When 7 days and 1 hour less 1 second pass on the hub
+    And the hub starts a check of "photos"
+    Then the hub's check of "photos" was refused because "laptop" holds the lease
+    When 1 second passes on the hub
+    And the hub starts a check of "photos"
+    Then the hub's check of "photos" started
+
+  Scenario: A machine can't claim a repository the hub maintains
+    Given the hub asks to maintain "photos" itself
+    And the hub starts a check of "photos"
+    When "laptop" claims the repository "photos"
+    Then the claim of "laptop" was refused because the hub holds the lease
+
+  # After the hub starts, its own maintenance waits only for the machines
+  # whose reports named the repository (decision 207).
+  Scenario: The hub maintains a repository no machine reported, right after it restarts
+    Given "laptop" reported the repository "photos" without claiming it
+    And the hub asks to maintain "music" itself
+    When the hub restarts
+    And the hub starts a check of "music"
+    Then the hub's check of "music" started
+
+  Scenario: The hub waits after it restarts for a machine that reported the repository
+    Given "laptop" reported the repository "photos" without claiming it
+    And the hub asks to maintain "photos" itself
+    When the hub restarts
+    And the hub starts a check of "photos"
+    Then the hub's check of "photos" was refused because the hub waits for "laptop" to connect
+    When "laptop" reports the repository "photos" without claiming it
+    And the hub starts a check of "photos"
+    Then the hub's check of "photos" started
+
+  # A removed machine may still hold a lease the hub lost, so the window,
+  # not the removal, ends the wait (decisions 178 and 207).
+  Scenario: The hub waits for a machine removed while it was offline until the start window passes
+    Given "laptop" reported the repository "photos" without claiming it
+    And the hub asks to maintain "photos" itself
+    When the hub restarts
+    And "laptop" is removed from the hub
+    And the hub starts a check of "photos"
+    Then the hub's check of "photos" was refused because the hub waits for "laptop" to connect
+    When 7 days and 1 hour less 1 second pass on the hub
+    And the hub starts a check of "photos"
+    Then the hub's check of "photos" was refused because the hub waits for "laptop" to connect
+    When 1 second passes on the hub
+    And the hub starts a check of "photos"
+    Then the hub's check of "photos" started
+
   Scenario: A machine refuses a grant below the highest it has seen
     Given "laptop" heard a grant of "photos" at epoch 3
     When the hub grants "laptop" the repository "photos" at epoch 2

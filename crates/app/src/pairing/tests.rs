@@ -846,6 +846,59 @@ async fn an_agent_pinned_to_another_hub_stops() {
     assert_eq!(identity.pin().await.unwrap(), Some(pin));
 }
 
+/// A machine serving as a hub pairs with no hub, even one it pins nothing
+/// of, and sends nothing; the same machine not serving as one pairs (I10).
+#[tokio::test]
+async fn a_hub_pairs_with_no_other_hub() {
+    let hub = Hub::new(1);
+    let identity = Arc::new(InMemoryIdentity::default());
+    let refused = agent(identity.clone())
+        .serving_as_hub()
+        .connect(hub.token(pinned()).await, agent_id(), laptop(), None)
+        .await
+        .err();
+    assert_eq!(refused, Some(AgentPairingError::ServingAsHub));
+    assert_eq!(identity.pin().await.unwrap(), None);
+    assert!(
+        agent(identity)
+            .connect(hub.token(pinned()).await, agent_id(), laptop(), None)
+            .await
+            .is_ok()
+    );
+}
+
+/// A machine may serve as a hub only while it is paired with none; one
+/// whose pin can't be read can't tell, so it may not (I10).
+#[tokio::test]
+async fn a_machine_paired_with_a_hub_may_not_serve_as_one() {
+    let identity = InMemoryIdentity::default();
+    assert_eq!(super::hub_mode_allowed(&identity).await, Ok(()));
+    identity
+        .write_pin(&domain::fleet::HubPin::new(
+            key_of(7),
+            TokenTls::Ca,
+            key_of(9),
+            HubAddress::parse("https://hub.example").unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        super::hub_mode_allowed(&identity).await,
+        Err(super::HubModeRefused::Paired)
+    );
+    let damaged = IdentityError::Damaged {
+        file: KeyFile::HubPin,
+    };
+    assert_eq!(
+        super::hub_mode_allowed(&InMemoryIdentity::unreadable(damaged.clone())).await,
+        Err(super::HubModeRefused::Unreadable(damaged))
+    );
+}
+
+fn key_of(byte: u8) -> PublicKey {
+    PublicKey::from_bytes([byte; 32]).unwrap()
+}
+
 /// A challenge whose proof isn't the hub key's over this connection, or
 /// that names no handshake this build speaks, gets no `Pair`.
 #[tokio::test]

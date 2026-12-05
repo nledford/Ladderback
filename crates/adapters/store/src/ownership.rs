@@ -1,17 +1,18 @@
 //! The hub's registry of maintenance owners (technical design §7.3, I1;
-//! tables `repository_owners`, `ownership_reports` and
-//! `hub_recovery_floors`): the
-//! `OwnershipRegistry` port on the store's own file. A whole report, with
-//! the floors it proved, is
-//! decided in one `BEGIN IMMEDIATE` transaction, so of claims that race,
-//! the first to write is granted and the others see its lease. Times are
-//! kept in milliseconds, and `now` is cut to a millisecond before anything
-//! is decided, so a lease reads back as it was given.
+//! tables `repository_owners`, `ownership_reports`, `repository_reporters`
+//! and `hub_recovery_floors`): the `OwnershipRegistry` port on the store's
+//! own file. A whole report, with the floors it proved, is decided in one
+//! `BEGIN IMMEDIATE` transaction, so of claims that race, the first to
+//! write is granted and the others see its lease. Times are kept in
+//! milliseconds, and `now` is cut to a millisecond before anything is
+//! decided, so a lease reads back as it was given.
+
+use std::collections::BTreeSet;
 
 use app::ports::{ClaimDecision, OwnershipRegistry, StoreError};
 use async_trait::async_trait;
 use domain::maintenance::{
-    HubRecovery, Lease, LeaseEpoch, ProvenFloor, ReleaseRefused, RepositoryOwnership,
+    ClaimRefused, HubRecovery, Lease, LeaseEpoch, ProvenFloor, ReleaseRefused, RepositoryOwnership,
     RepositoryReports, StartWindow, held_epoch, report_counts,
 };
 use domain::{AgentId, RepositoryId, Timestamp, Uuid};
@@ -132,6 +133,18 @@ impl OwnershipRegistry for SqliteStore {
         Ok(decided)
     }
 
+    async fn claim_own(
+        &self,
+        hub: AgentId,
+        repository: &RepositoryId,
+        now: Timestamp,
+        window: &StartWindow,
+        elsewhere: bool,
+    ) -> Result<Result<Lease, ClaimRefused>, StoreError> {
+        let _ = (hub, repository, now, window, elsewhere);
+        todo!("the hub's own claim (#2027)")
+    }
+
     async fn recovery(&self) -> Result<HubRecovery, StoreError> {
         let _call = self.call().await;
         let mut conn = self.pool.acquire().await.map_err(unavailable)?;
@@ -211,6 +224,11 @@ impl OwnershipRegistry for SqliteStore {
         let _call = self.call().await;
         let mut conn = self.pool.acquire().await.map_err(unavailable)?;
         owner(&mut conn, repository).await
+    }
+
+    async fn reporters(&self, repository: &RepositoryId) -> Result<BTreeSet<AgentId>, StoreError> {
+        let _ = repository;
+        todo!("the reporters of a repository (decision 207)")
     }
 }
 

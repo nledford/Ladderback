@@ -211,6 +211,14 @@ impl RunMaintenance {
                             }
                         }
                         EngineEvent::Failed(reason) => {
+                            // The hub's own prune was refused under its own
+                            // lease, not a hub's: it says so (decision 207).
+                            let reason = match reason {
+                                FailureReason::LeaseLapsed if self.owners.is_some() => {
+                                    FailureReason::HubLeaseLapsed
+                                }
+                                reason => reason,
+                            };
                             note_partial(operation, done, total);
                             let _ = operation.fail(reason, self.clock.now());
                             return Played::Ended;
@@ -344,3 +352,7 @@ mod tests;
 #[cfg(test)]
 #[cfg(feature = "fakes")]
 mod cancel_tests;
+
+#[cfg(test)]
+#[cfg(feature = "fakes")]
+mod hub_tests;

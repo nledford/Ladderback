@@ -89,6 +89,18 @@ impl StartWindow {
             || self.awaited.contains_key(repository)
             || (!self.unheard.is_empty() && !self.listed.contains(repository))
     }
+
+    /// The agents among `reporters`, every machine whose reports the hub
+    /// still records as having named a repository or held a lease on it,
+    /// that the hub's own claim on that repository still waits for: those
+    /// approved at the start, or whose last report before it named any
+    /// repository, that haven't reported since (decision 207). A machine
+    /// that never reported the repository, or was removed, isn't waited
+    /// for, so a repository no machine ever reported is the hub's at once.
+    pub fn awaited_by_hub(&self, reporters: &BTreeSet<AgentId>) -> BTreeSet<AgentId> {
+        let _ = reporters;
+        todo!("the machines the hub's own claim waits for (decision 207)")
+    }
 }
 
 #[cfg(test)]

@@ -16,8 +16,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use domain::fleet::GENERATION;
 use domain::maintenance::{
-    ClaimOutcome, ClaimRefused, Lease, LeaseEpoch, ProvenFloor, ReleaseRefused, RepositoryReports,
-    StartWindow,
+    ClaimOutcome, ClaimRefused, Lease, LeaseEpoch, NoLease, ProvenFloor, ReleaseRefused,
+    RepositoryReports, StartWindow,
 };
 use domain::planning::Maintenance;
 use domain::{AgentId, RepositoryId, SignedDuration, Timestamp};
@@ -331,6 +331,55 @@ impl RepositoryOwners {
 
     fn kept_window(&self) -> MutexGuard<'_, Option<StartWindow>> {
         self.window.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The hub's own claim on `repository`, `hub` being its own machine ID,
+    /// as its own maintenance of the repository starts (§7.3, I1; #2027):
+    /// decided at the hub's now in its start window, in the registry's one
+    /// step with machines' claims, so of the hub and a machine only one
+    /// holds the repository, and machines' claims see the hub's lease. The
+    /// epoch of the lease the hub then holds, or why not: another machine
+    /// holds it (named by its hostname, or a removed machine), the start
+    /// window still waits for machines whose reports named it (named by
+    /// their hostnames; decision 207), or the hub is in recovery mode or
+    /// under its recovery hold.
+    pub async fn claim_own(
+        &self,
+        hub: AgentId,
+        repository: &RepositoryId,
+    ) -> Result<Result<LeaseEpoch, NoLease>, StoreError> {
+        let _ = (hub, repository);
+        todo!("the hub's own claim (#2027)")
+    }
+
+    /// Whether [`claim_own`](Self::claim_own) would grant the hub
+    /// `repository` now, judged without claiming it or writing anything, as
+    /// an assessment asks before the run takes its slot (decision 207): the
+    /// epoch of the hub's own lease when one binds, `None` when the hub
+    /// would be granted a new one, and otherwise refused as the claim
+    /// would be. The claim itself, in the slot, may still be refused.
+    pub async fn would_claim(
+        &self,
+        hub: AgentId,
+        repository: &RepositoryId,
+    ) -> Result<Result<Option<LeaseEpoch>, NoLease>, StoreError> {
+        let _ = (hub, repository);
+        todo!("the hub's own claim, judged (decision 207)")
+    }
+
+    /// Whether the hub's own maintenance may run on `repository` now,
+    /// judged without claiming it: the epoch of the hub's own lease when it
+    /// holds one, `None` when no lease binds, and refused, naming the
+    /// holder, while another machine's binds, or while the hub is in
+    /// recovery mode. A prune asks it at its first delete, as a machine
+    /// asks of its lease, renewing nothing (decision 161).
+    pub async fn own_lease(
+        &self,
+        hub: AgentId,
+        repository: &RepositoryId,
+    ) -> Result<Result<Option<LeaseEpoch>, NoLease>, StoreError> {
+        let _ = (hub, repository);
+        todo!("the hub's own lease (#2027)")
     }
 
     /// Ends the lease `agent` holds on `repository` at `epoch`, at its

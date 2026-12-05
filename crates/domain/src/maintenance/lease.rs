@@ -9,7 +9,7 @@
 //! through the `Clock` port, and whether another agent uses the repository
 //! is passed in.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
 use super::{ReportedFloor, StartWindow};
@@ -242,33 +242,42 @@ impl RepositoryOwnership {
                 ClaimOutcome::Refused(ClaimRefused::HeldByAnother(lease.holder))
             }
             Some(lease) if shared => ClaimOutcome::Unrenewed(lease),
-            Some(lease) => {
-                let renewed = Lease {
-                    expires_at: lease.expires_at.max(lease_end(now)),
-                    ..lease
-                };
-                self.lease = Some(renewed);
-                ClaimOutcome::Renewed(renewed)
-            }
+            Some(lease) => ClaimOutcome::Renewed(self.renew(lease, now)),
             None if shared => ClaimOutcome::Refused(ClaimRefused::Shared),
-            None => {
-                let next = match self.last_epoch {
-                    None => Some(LeaseEpoch::FIRST),
-                    Some(last) => last.next(),
-                };
-                let Some(epoch) = next else {
-                    return ClaimOutcome::Refused(ClaimRefused::EpochsSpent);
-                };
-                let granted = Lease {
-                    holder: agent,
-                    epoch,
-                    expires_at: lease_end(now),
-                };
-                self.last_epoch = Some(epoch);
-                self.lease = Some(granted);
-                ClaimOutcome::Granted(granted)
-            }
+            None => match self.grant(agent, now) {
+                Ok(granted) => ClaimOutcome::Granted(granted),
+                Err(why) => ClaimOutcome::Refused(why),
+            },
         }
+    }
+
+    /// `lease` renewed for [`LEASE_LIFE`] from `now`, never to an earlier
+    /// expiry than it had, and kept.
+    fn renew(&mut self, lease: Lease, now: Timestamp) -> Lease {
+        let renewed = Lease {
+            expires_at: lease.expires_at.max(lease_end(now)),
+            ..lease
+        };
+        self.lease = Some(renewed);
+        renewed
+    }
+
+    /// A new lease for `agent` at the epoch after the last one given, kept;
+    /// refused once every epoch was given.
+    fn grant(&mut self, agent: AgentId, now: Timestamp) -> Result<Lease, ClaimRefused> {
+        let next = match self.last_epoch {
+            None => Some(LeaseEpoch::FIRST),
+            Some(last) => last.next(),
+        };
+        let epoch = next.ok_or(ClaimRefused::EpochsSpent)?;
+        let granted = Lease {
+            holder: agent,
+            epoch,
+            expires_at: lease_end(now),
+        };
+        self.last_epoch = Some(epoch);
+        self.lease = Some(granted);
+        Ok(granted)
     }
 
     /// Decides a claim once the hub has started, `held` being the epoch of
@@ -295,6 +304,34 @@ impl RepositoryOwnership {
             None if window.holds(&self.repository) => ClaimOutcome::Refused(ClaimRefused::Starting),
             _ => self.claim(agent, request, shared, now),
         }
+    }
+
+    /// Decides the hub's own claim, `hub` being its own machine ID, as its
+    /// own maintenance of this repository starts at `now` (§7.3, I1): the
+    /// hub claims through the registry it decides machines' claims in, so
+    /// one owner holds the repository and machines' claims see it. A lease
+    /// another machine holds refuses it while that lease binds, whether or
+    /// not that machine was removed since. The hub's own lease is renewed
+    /// for [`LEASE_LIFE`] from `now`, never to an earlier expiry. With no
+    /// lease binding, a claim is refused while `window` still waits for one
+    /// of `reporters`, the machines whose reports the hub records as having
+    /// named this repository or held a lease on it
+    /// ([`StartWindow::awaited_by_hub`]); otherwise the hub is granted a new
+    /// lease at the next epoch (decision 207).
+    ///
+    /// Unlike a machine's claim, it isn't refused because other machines
+    /// use the repository, as the hub is the owner several machines share
+    /// (§7.3, "Owner"), and it proves nothing, as the registry is the hub's
+    /// own.
+    pub fn claim_by_hub(
+        &mut self,
+        window: &StartWindow,
+        reporters: &BTreeSet<AgentId>,
+        hub: AgentId,
+        now: Timestamp,
+    ) -> Result<Lease, ClaimRefused> {
+        let _ = (window, reporters, hub, now);
+        todo!("the hub's own claim (#2027)")
     }
 
     /// Ends the lease `agent` holds at `epoch`, at its holder's signed

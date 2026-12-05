@@ -12,8 +12,9 @@
 //! `features/fleet/hub_keys_at_start.feature`,
 //! `features/fleet/hub_mode.feature` and
 //! `features/fleet/hub_commands_e2e.feature`, and the `@e2e` scenarios of
-//! `features/fleet/pairing_from_the_machines_page.feature` and
-//! `features/fleet/recovery_kit.feature`.
+//! `features/fleet/pairing_from_the_machines_page.feature`,
+//! `features/fleet/recovery_kit.feature` and
+//! `features/fleet/one_hub_per_machine.feature`.
 
 use std::io::Write as _;
 use std::net::SocketAddr;
@@ -34,6 +35,7 @@ mod hub_terminal;
 mod leaving;
 mod machine_page;
 mod machine_terminal;
+mod one_hub;
 mod recovery_hold;
 mod recovery_kit;
 mod staying_connected;

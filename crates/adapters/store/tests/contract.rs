@@ -344,6 +344,22 @@ impl contract::ownership_registry::OwnershipRegistryHarness for SqliteFiles {
     async fn reopened(&self) -> Arc<dyn app::ports::OwnershipRegistry> {
         Arc::new(self.last_store().await)
     }
+
+    async fn remove(&self, agent: domain::AgentId) {
+        let path = self
+            .0
+            .lock()
+            .unwrap()
+            .last()
+            .expect("a store was opened")
+            .path();
+        let mut raw = raw_connection(&path).await;
+        sqlx::query("DELETE FROM machines WHERE id = ?")
+            .bind(agent.as_uuid().to_string())
+            .execute(&mut raw)
+            .await
+            .expect("the machine is removed");
+    }
 }
 
 #[tokio::test]

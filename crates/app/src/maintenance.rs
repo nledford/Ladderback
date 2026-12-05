@@ -116,6 +116,10 @@ pub struct RunMaintenance {
     /// The leases from this machine's hub, when it may be paired with one:
     /// a paired machine runs maintenance only while it holds one (I1).
     leases: Option<Arc<crate::leases::MaintenanceLeases>>,
+    /// On the hub, its registry of maintenance owners, which its own runs
+    /// claim their repository in, as machines' claims are decided there
+    /// (I1; decision 207).
+    owners: Option<Arc<crate::ownership::RepositoryOwners>>,
     /// The maintenance queue every run takes its turn in, under the limit
     /// `maintenance-concurrency` sets (decision 75, point 8).
     queue: Arc<MaintenanceQueue>,
@@ -161,6 +165,7 @@ impl RunMaintenance {
             stats: None,
             machine: Arc::default(),
             leases: None,
+            owners: None,
             queue: Arc::default(),
             running: Arc::default(),
             waits: Arc::default(),
@@ -223,6 +228,14 @@ impl RunMaintenance {
     /// copied data folder's are refused (§16, decision 144).
     pub fn with_machine(mut self, machine: Arc<crate::machine::MachineStanding>) -> Self {
         self.machine = machine;
+        self
+    }
+
+    /// On the hub, claims each run's repository through `owners`, the
+    /// hub's registry of maintenance owners, as a machine's claim is
+    /// decided there (I1, #2027).
+    pub fn with_owners(mut self, owners: Arc<crate::ownership::RepositoryOwners>) -> Self {
+        self.owners = Some(owners);
         self
     }
 

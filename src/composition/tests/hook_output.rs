@@ -185,6 +185,7 @@ async fn what_hooks_printing_secrets_left(
         full_disk_access: None,
         machine: Arc::default(),
         leases: None,
+        owners: Default::default(),
         running: Arc::default(),
         waits: Arc::default(),
         left_out: KeyFilesLeftOut::default(),

@@ -16,13 +16,33 @@ use crate::ports::{
 
 /// The agent's side of pairing: it checks the hub against the token before
 /// it sends anything of the token, and pins the hub once it is paired,
-/// with when it paired on `clock`.
+/// with when it paired on `clock`. A machine serving as a hub pairs with
+/// no hub (I10).
 pub struct AgentPairing {
     identity: Arc<dyn Identity>,
     signing: Arc<dyn Signing>,
     random: Arc<dyn Random>,
     leases: Arc<dyn LeaseCache>,
     clock: Arc<dyn Clock>,
+}
+
+/// Why this machine may not serve as a hub: it is paired with one, or its
+/// pin of a hub can't be read, so it can't tell (I10).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HubModeRefused {
+    /// It pins a hub, and reports to it.
+    Paired,
+    /// Its pin can't be read.
+    Unreadable(IdentityError),
+}
+
+/// Whether the machine whose key files `identity` keeps may serve as a
+/// hub: only while it is paired with none, as a hub reports to no other
+/// hub (I10; decisions 120 and 207). It leaves its hub with
+/// `ladderback unpair` first (decision 169).
+pub async fn hub_mode_allowed(identity: &dyn Identity) -> Result<(), HubModeRefused> {
+    let _ = identity;
+    todo!()
 }
 
 /// What the agent keeps of a pairing between its `Connect` and the hub's
@@ -86,6 +106,9 @@ pub enum AgentPairingError {
         pinned: PublicKey,
         token: PublicKey,
     },
+    /// This machine serves as a hub, and a hub pairs with no other hub
+    /// (I10). Nothing was sent.
+    ServingAsHub,
     /// The hub that answered has another key than the token's: nothing of
     /// the token was sent.
     HubKeyMismatch,
@@ -245,6 +268,14 @@ impl AgentPairing {
         }
     }
 
+    /// This pairing on a machine that serves as a hub, which pairs with no
+    /// hub (I10).
+    #[must_use]
+    pub fn serving_as_hub(self) -> Self {
+        let _ = self;
+        todo!()
+    }
+
     /// The agent's `Connect` for a pairing with `token` as `agent_id` under
     /// `hostname`, in the machine zone `zone` (none when its zone has no
     /// IANA name). It names the binding kind of the token's address, and
@@ -271,7 +302,8 @@ impl AgentPairing {
 
     /// Whether this machine may pair with `token`'s hub: it pins none, or
     /// that one. It pairs with no other until it leaves its own with
-    /// `ladderback unpair` (decision 169).
+    /// `ladderback unpair` (decision 169), and with none while it serves
+    /// as a hub (I10).
     pub async fn pins_no_other(&self, token: &PairingToken) -> Result<(), AgentPairingError> {
         match self.identity.pin().await? {
             Some(pin) if pin.hub_key != *token.hub_key() => {

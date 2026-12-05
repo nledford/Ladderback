@@ -197,6 +197,31 @@ async fn i1_the_hubs_recovery_hold_refuses_its_own_maintenance_at_the_start() {
                 alias: demo.clone(),
             },
         ),
+        (
+            NoLease::HeldBy {
+                machine: "laptop".to_owned(),
+            },
+            TurnRefusal::HeldByMachine {
+                alias: demo.clone(),
+                machine: "laptop".to_owned(),
+            },
+        ),
+        (
+            NoLease::HubStarting {
+                machines: vec!["laptop".to_owned()],
+            },
+            TurnRefusal::HubStarting {
+                alias: demo.clone(),
+                count: 1,
+                machines: "laptop".to_owned(),
+            },
+        ),
+        (
+            NoLease::HubRecovering,
+            TurnRefusal::HubRecovering {
+                alias: demo.clone(),
+            },
+        ),
     ] {
         assert_eq!(
             crate::maintenance::types::SlotRefused::NoLease(why)
@@ -382,5 +407,577 @@ async fn a_prune_held_after_it_was_assessed_doesnt_start() {
     assert!(
         use_case.start(assessed()).await.is_ok(),
         "a check isn't held"
+    );
+}
+
+/// On the hub, a prune's first delete is judged against the hub's own
+/// lease in its registry, renewing nothing: it deletes while the hub holds
+/// the lease it started under, and nothing once that lease has lapsed or a
+/// machine was granted the repository since (I1, decision 161; #2027).
+#[tokio::test]
+async fn i1_the_hubs_own_prune_deletes_only_under_the_lease_it_started_with() {
+    use domain::fleet::{AgentRecord, AgentStatus, Hostname, PublicKey};
+    use domain::maintenance::{LEASE_GRACE, LEASE_LIFE, RepositoryReport, RepositoryReports};
+
+    use crate::fakes::{
+        InMemoryAgentRegistry, InMemoryDriveFlush, InMemoryIdentity, InMemoryLeaseCache,
+        InMemoryOwnershipRegistry,
+    };
+    use crate::ownership::RepositoryOwners;
+    use crate::ports::Deletion;
+
+    let configs = Arc::new(InMemoryConfigStore::new());
+    configs
+        .save(&config(Maintenance::Local))
+        .await
+        .expect("the configuration saves");
+    let start = Timestamp::from_second(1_800_000_000).expect("a time");
+    let clock = Arc::new(FakeClock::new(start));
+    let agents = Arc::new(InMemoryAgentRegistry::new());
+    let owners = Arc::new(RepositoryOwners::new(
+        agents.clone(),
+        Arc::new(InMemoryOwnershipRegistry::new()),
+        clock.clone(),
+        Arc::new(InMemoryDriveFlush::default()),
+    ));
+    owners.open().await.expect("the window opens");
+    let hub = AgentId::from_uuid(Uuid::from_u128(1));
+    let use_case = RunMaintenance::new(
+        Arc::new(crate::fakes::SimulatedEngine::new(clock.clone())),
+        clock.clone(),
+        Arc::new(InMemoryOperationStore::new()),
+        ResolveRepository::new(Arc::new(FakeSecrets::default())),
+        Arc::new(FakeRetention),
+        configs,
+        Arc::default(),
+        hub,
+        "demo-host".to_owned(),
+        Arc::new(FakeSources),
+    )
+    .with_leases(Arc::new(crate::leases::MaintenanceLeases::new(
+        Arc::new(InMemoryIdentity::default()),
+        Arc::new(InMemoryLeaseCache::default()),
+        clock.clone(),
+    )))
+    .with_owners(owners.clone());
+    let repository = RepositoryId::parse(&"07".repeat(32)).expect("a repository ID");
+    let operation = use_case.queued(&assessed());
+    let started = owners
+        .claim_own(hub, &repository)
+        .await
+        .expect("the registry answers")
+        .ok();
+    assert!(started.is_some(), "the hub holds the repository");
+
+    assert_eq!(
+        use_case
+            .deletion(&operation, Some(&repository), started)
+            .await,
+        Deletion::Permitted
+    );
+    assert_eq!(
+        use_case.deletion(&operation, Some(&repository), None).await,
+        Deletion::Refused,
+        "a run that started under no lease deletes nothing"
+    );
+
+    clock.advance(LEASE_LIFE + LEASE_GRACE);
+    assert_eq!(
+        use_case
+            .deletion(&operation, Some(&repository), started)
+            .await,
+        Deletion::Refused,
+        "the hub's lease has lapsed"
+    );
+    let laptop = AgentId::from_uuid(Uuid::from_u128(2));
+    agents.hold(AgentRecord {
+        agent_id: laptop,
+        key: PublicKey::from_bytes([2; 32]).expect("a key"),
+        hostname: Hostname::parse("laptop").expect("a hostname"),
+        status: AgentStatus::Approved { at: clock.now() },
+        counter: 1,
+        last_seen: clock.now(),
+        zone: None,
+        version: None,
+    });
+    owners
+        .report(
+            laptop,
+            &RepositoryReports::new([RepositoryReport {
+                repository: repository.clone(),
+                request: Maintenance::Local,
+                holds_other_agents_snapshots: false,
+                floor: None,
+            }]),
+            &[],
+        )
+        .await
+        .expect("the report is decided");
+    assert_eq!(
+        use_case
+            .deletion(&operation, Some(&repository), started)
+            .await,
+        Deletion::Refused,
+        "the laptop holds the repository"
+    );
+}
+
+use crate::ports::OwnershipRegistry as _;
+
+/// The hub's registry of owners in memory, whose ownerships, reporters and
+/// the hub's own claims can't be read.
+struct Unreadable(crate::fakes::InMemoryOwnershipRegistry);
+
+fn locked() -> crate::ports::StoreError {
+    crate::ports::StoreError::Unavailable {
+        detail: "the database is locked".to_owned(),
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::ports::OwnershipRegistry for Unreadable {
+    async fn report(
+        &self,
+        agent: AgentId,
+        reports: &domain::maintenance::RepositoryReports,
+        proven: &[domain::maintenance::ProvenFloor],
+        now: Timestamp,
+        window: &domain::maintenance::StartWindow,
+        elsewhere: bool,
+    ) -> Result<Vec<crate::ports::ClaimDecision>, crate::ports::StoreError> {
+        self.0
+            .report(agent, reports, proven, now, window, elsewhere)
+            .await
+    }
+
+    async fn claim_own(
+        &self,
+        _hub: AgentId,
+        _repository: &RepositoryId,
+        _now: Timestamp,
+        _window: &domain::maintenance::StartWindow,
+        _elsewhere: bool,
+    ) -> Result<
+        Result<domain::maintenance::Lease, domain::maintenance::ClaimRefused>,
+        crate::ports::StoreError,
+    > {
+        Err(locked())
+    }
+
+    async fn recovery(&self) -> Result<domain::maintenance::HubRecovery, crate::ports::StoreError> {
+        self.0.recovery().await
+    }
+
+    async fn end_recovery(&self) -> Result<bool, crate::ports::StoreError> {
+        self.0.end_recovery().await
+    }
+
+    async fn reported_uses(
+        &self,
+    ) -> Result<Vec<(AgentId, RepositoryId)>, crate::ports::StoreError> {
+        self.0.reported_uses().await
+    }
+
+    async fn release(
+        &self,
+        agent: AgentId,
+        repository: &RepositoryId,
+        epoch: domain::maintenance::LeaseEpoch,
+    ) -> Result<Result<(), domain::maintenance::ReleaseRefused>, crate::ports::StoreError> {
+        self.0.release(agent, repository, epoch).await
+    }
+
+    async fn ownership(
+        &self,
+        _repository: &RepositoryId,
+    ) -> Result<domain::maintenance::RepositoryOwnership, crate::ports::StoreError> {
+        Err(locked())
+    }
+
+    async fn reporters(
+        &self,
+        _repository: &RepositoryId,
+    ) -> Result<std::collections::BTreeSet<AgentId>, crate::ports::StoreError> {
+        Err(locked())
+    }
+}
+
+/// The hub's own maintenance of "demo" at `clock`, judged by `owners`, and
+/// paired once, its lease cache `leases` left from the pairing.
+fn the_hubs(
+    clock: Arc<FakeClock>,
+    owners: Arc<crate::ownership::RepositoryOwners>,
+    leases: Option<Arc<crate::leases::MaintenanceLeases>>,
+) -> RunMaintenance {
+    let configs = Arc::new(InMemoryConfigStore::new());
+    let use_case = RunMaintenance::new(
+        Arc::new(crate::fakes::SimulatedEngine::new(clock.clone())),
+        clock,
+        Arc::new(InMemoryOperationStore::new()),
+        ResolveRepository::new(Arc::new(FakeSecrets::default())),
+        Arc::new(FakeRetention),
+        configs,
+        Arc::default(),
+        AgentId::from_uuid(Uuid::from_u128(1)),
+        "demo-host".to_owned(),
+        Arc::new(FakeSources),
+    )
+    .with_owners(owners);
+    match leases {
+        Some(leases) => use_case.with_leases(leases),
+        None => use_case,
+    }
+}
+
+fn the_hubs_owners(
+    clock: Arc<FakeClock>,
+    agents: Arc<crate::fakes::InMemoryAgentRegistry>,
+    registry: Arc<dyn crate::ports::OwnershipRegistry>,
+) -> Arc<crate::ownership::RepositoryOwners> {
+    Arc::new(crate::ownership::RepositoryOwners::new(
+        agents,
+        registry,
+        clock,
+        Arc::new(crate::fakes::InMemoryDriveFlush::default()),
+    ))
+}
+
+fn demo_id() -> RepositoryId {
+    RepositoryId::parse(&"07".repeat(32)).expect("a repository ID")
+}
+
+/// An assessment of the hub's own maintenance judges its claim and stores
+/// nothing, so one refused afterward or dropped leaves no lease; the start
+/// claims it (I1; decision 207).
+#[tokio::test]
+async fn i1_the_hubs_assessment_claims_nothing_and_its_start_claims_the_lease() {
+    let clock = Arc::new(FakeClock::new(
+        Timestamp::from_second(1_800_000_000).expect("a time"),
+    ));
+    let registry = Arc::new(crate::fakes::InMemoryOwnershipRegistry::new());
+    let owners = the_hubs_owners(
+        clock.clone(),
+        Arc::new(crate::fakes::InMemoryAgentRegistry::new()),
+        registry.clone(),
+    );
+    owners.open().await.expect("the window opens");
+    let use_case = the_hubs(clock, owners, None);
+    assert!(matches!(
+        use_case
+            .leased(&alias(), Some(&demo_id()), Claim::Judge)
+            .await,
+        Ok(None)
+    ));
+    assert_eq!(
+        registry
+            .ownership(&demo_id())
+            .await
+            .expect("the registry answers")
+            .last_epoch,
+        None,
+        "the assessment stored no lease"
+    );
+    assert!(matches!(
+        use_case
+            .leased(&alias(), Some(&demo_id()), Claim::Take)
+            .await,
+        Ok(Some(epoch)) if epoch == LeaseEpoch::FIRST
+    ));
+    assert_eq!(
+        registry
+            .ownership(&demo_id())
+            .await
+            .expect("the registry answers")
+            .last_epoch,
+        Some(LeaseEpoch::FIRST),
+        "the start claimed it"
+    );
+}
+
+/// On the hub, a repository whose ID isn't known is refused, judged or
+/// claimed, as the hub claims only what it can name (I1, #2027).
+#[tokio::test]
+async fn i1_the_hub_refuses_its_own_maintenance_of_a_repository_whose_id_isnt_known() {
+    let clock = Arc::new(FakeClock::new(
+        Timestamp::from_second(1_800_000_000).expect("a time"),
+    ));
+    let owners = the_hubs_owners(
+        clock.clone(),
+        Arc::new(crate::fakes::InMemoryAgentRegistry::new()),
+        Arc::new(crate::fakes::InMemoryOwnershipRegistry::new()),
+    );
+    let use_case = the_hubs(clock, owners, None);
+    for claim in [Claim::Judge, Claim::Take] {
+        assert!(
+            matches!(
+                use_case.leased(&alias(), None, claim).await,
+                Err(SlotRefused::NoLease(NoLease::NoneHeld))
+            ),
+            "{claim:?}"
+        );
+    }
+}
+
+/// On the hub, a lease cache left from a pairing never stands in for the
+/// hub's own registry: while a machine holds the repository there, the
+/// hub's own maintenance is refused at its start and its prune deletes
+/// nothing, whatever epoch the cache holds (I1, #2027).
+#[tokio::test]
+async fn i1_on_the_hub_a_lease_cache_left_from_a_pairing_doesnt_permit_its_own_maintenance() {
+    use domain::fleet::{
+        AgentRecord, AgentStatus, Hostname, HubAddress, HubPin, PublicKey, TokenTls,
+    };
+    use domain::maintenance::{Grant, RepoGrants, RepositoryReport, RepositoryReports};
+
+    use crate::fakes::{InMemoryIdentity, InMemoryLeaseCache};
+    use crate::ports::{Deletion, Identity as _};
+
+    let start = Timestamp::from_second(1_800_000_000).expect("a time");
+    let clock = Arc::new(FakeClock::new(start));
+    let identity = Arc::new(InMemoryIdentity::default());
+    let key = |byte| PublicKey::from_bytes([byte; 32]).expect("a key");
+    identity
+        .write_pin(&HubPin::new(
+            key(7),
+            TokenTls::Ca,
+            key(9),
+            HubAddress::parse("https://hub.example:9898").expect("an address"),
+        ))
+        .await
+        .expect("the pin is kept");
+    let leases = Arc::new(crate::leases::MaintenanceLeases::new(
+        identity,
+        Arc::new(InMemoryLeaseCache::default()),
+        clock.clone(),
+    ));
+    let cached = LeaseEpoch::FIRST;
+    leases
+        .take(
+            &RepoGrants {
+                generation: 1,
+                signed_at: start,
+                grants: vec![Grant {
+                    repository: demo_id(),
+                    epoch: cached,
+                    expires_at: start
+                        .checked_add(SignedDuration::from_hours(7 * 24))
+                        .expect("a time"),
+                    signature: domain::fleet::Signature::from_bytes([0; 64]).expect("a signature"),
+                }],
+            },
+            0,
+            start,
+        )
+        .await
+        .expect("the grants are kept");
+    let agents = Arc::new(crate::fakes::InMemoryAgentRegistry::new());
+    let owners = the_hubs_owners(
+        clock.clone(),
+        agents.clone(),
+        Arc::new(crate::fakes::InMemoryOwnershipRegistry::new()),
+    );
+    owners.open().await.expect("the window opens");
+    let laptop = AgentId::from_uuid(Uuid::from_u128(2));
+    agents.hold(AgentRecord {
+        agent_id: laptop,
+        key: key(2),
+        hostname: Hostname::parse("laptop").expect("a hostname"),
+        status: AgentStatus::Approved { at: start },
+        counter: 1,
+        last_seen: start,
+        zone: None,
+        version: None,
+    });
+    owners
+        .report(
+            laptop,
+            &RepositoryReports::new([RepositoryReport {
+                repository: demo_id(),
+                request: Maintenance::Local,
+                holds_other_agents_snapshots: false,
+                floor: None,
+            }]),
+            &[],
+        )
+        .await
+        .expect("the report is decided");
+    let use_case = the_hubs(clock, owners, Some(leases));
+    let held = NoLease::HeldBy {
+        machine: "laptop".to_owned(),
+    };
+    for claim in [Claim::Judge, Claim::Take] {
+        assert!(
+            matches!(
+                &use_case.leased(&alias(), Some(&demo_id()), claim).await,
+                Err(SlotRefused::NoLease(why)) if *why == held
+            ),
+            "{claim:?}"
+        );
+    }
+    let operation = use_case.queued(&assessed());
+    assert_eq!(
+        use_case
+            .deletion(&operation, Some(&demo_id()), Some(cached))
+            .await,
+        Deletion::Refused
+    );
+}
+
+/// On the hub, a lease cache from a pairing it still keeps refuses its
+/// own maintenance as it refuses a machine's: that cache is the other
+/// hub's answer, and a machine of that hub may hold the repository. Its
+/// start claims nothing, and its prune deletes nothing, even under the
+/// lease the hub's own registry gives it. The hub's recovery hold refuses
+/// it too (I1, I10, decisions 185 and 207, #2027).
+#[tokio::test]
+async fn i1_on_the_hub_a_lease_cache_from_a_pairing_refuses_its_own_maintenance() {
+    use domain::fleet::{HubAddress, HubPin, PublicKey, TokenTls};
+
+    use crate::fakes::{InMemoryIdentity, InMemoryLeaseCache};
+    use crate::ports::{Deletion, Identity as _};
+
+    let start = Timestamp::from_second(1_800_000_000).expect("a time");
+    let clock = Arc::new(FakeClock::new(start));
+    let key = |byte| PublicKey::from_bytes([byte; 32]).expect("a key");
+    let pinned = || async {
+        let identity = Arc::new(InMemoryIdentity::default());
+        identity
+            .write_pin(&HubPin::new(
+                key(7),
+                TokenTls::Ca,
+                key(9),
+                HubAddress::parse("https://hub.example:9898").expect("an address"),
+            ))
+            .await
+            .expect("the pin is kept");
+        identity
+    };
+    let registry = Arc::new(crate::fakes::InMemoryOwnershipRegistry::new());
+    let hub = the_hubs_owners(
+        clock.clone(),
+        Arc::new(crate::fakes::InMemoryAgentRegistry::new()),
+        registry.clone(),
+    );
+    hub.open().await.expect("the window opens");
+
+    let identity = pinned().await;
+    let leases = Arc::new(crate::leases::MaintenanceLeases::new(
+        identity,
+        Arc::new(InMemoryLeaseCache::default()),
+        clock.clone(),
+    ));
+    let use_case = the_hubs(clock.clone(), hub.clone(), Some(leases));
+    for claim in [Claim::Judge, Claim::Take] {
+        assert!(
+            matches!(
+                use_case.leased(&alias(), Some(&demo_id()), claim).await,
+                Err(SlotRefused::NoLease(NoLease::NoneHeld))
+            ),
+            "{claim:?}"
+        );
+    }
+    assert_eq!(
+        registry
+            .ownership(&demo_id())
+            .await
+            .expect("the registry answers")
+            .last_epoch,
+        None,
+        "the hub claimed nothing"
+    );
+    // The hub's own lease, claimed before the pairing.
+    assert!(matches!(
+        registry
+            .claim_own(
+                AgentId::from_uuid(Uuid::from_u128(1)),
+                &demo_id(),
+                start,
+                &domain::maintenance::StartWindow::default(),
+                false,
+            )
+            .await,
+        Ok(Ok(lease)) if lease.epoch == LeaseEpoch::FIRST
+    ));
+    let operation = use_case.queued(&assessed());
+    assert_eq!(
+        use_case
+            .deletion(&operation, Some(&demo_id()), Some(LeaseEpoch::FIRST))
+            .await,
+        Deletion::Refused
+    );
+
+    let identity = pinned().await;
+    identity
+        .write_recovery_hold(&domain::fleet::RecoveryHold::new(start))
+        .await
+        .expect("the hold is kept");
+    let hold =
+        Arc::new(crate::recovery_hold::CountedHold::read(identity.clone(), clock.clone()).await);
+    let leases = Arc::new(
+        crate::leases::MaintenanceLeases::new(
+            identity,
+            Arc::new(InMemoryLeaseCache::default()),
+            clock.clone(),
+        )
+        .with_hold(hold),
+    );
+    let use_case = the_hubs(clock, hub, Some(leases));
+    assert!(matches!(
+        use_case
+            .leased(&alias(), Some(&demo_id()), Claim::Take)
+            .await,
+        Err(SlotRefused::NoLease(NoLease::RecoveryHold))
+    ));
+    let operation = use_case.queued(&assessed());
+    assert_eq!(
+        use_case
+            .deletion(&operation, Some(&demo_id()), Some(LeaseEpoch::FIRST))
+            .await,
+        Deletion::Refused
+    );
+}
+
+/// On the hub, a registry of owners that can't be read refuses its own
+/// maintenance, judged or claimed, and its prune deletes nothing; nothing
+/// is stored (I1, #2027).
+#[tokio::test]
+async fn i1_on_the_hub_a_registry_that_cant_be_read_refuses_its_own_maintenance() {
+    use crate::ports::Deletion;
+
+    let clock = Arc::new(FakeClock::new(
+        Timestamp::from_second(1_800_000_000).expect("a time"),
+    ));
+    let registry = Arc::new(Unreadable(crate::fakes::InMemoryOwnershipRegistry::new()));
+    let owners = the_hubs_owners(
+        clock.clone(),
+        Arc::new(crate::fakes::InMemoryAgentRegistry::new()),
+        registry.clone(),
+    );
+    let use_case = the_hubs(clock, owners, None);
+    for claim in [Claim::Judge, Claim::Take] {
+        assert!(
+            matches!(
+                use_case.leased(&alias(), Some(&demo_id()), claim).await,
+                Err(SlotRefused::Store(_))
+            ),
+            "{claim:?}"
+        );
+    }
+    let operation = use_case.queued(&assessed());
+    assert_eq!(
+        use_case
+            .deletion(&operation, Some(&demo_id()), Some(LeaseEpoch::FIRST))
+            .await,
+        Deletion::Refused
+    );
+    assert_eq!(
+        registry
+            .0
+            .ownership(&demo_id())
+            .await
+            .expect("the registry answers")
+            .last_epoch,
+        None,
+        "nothing was stored"
     );
 }

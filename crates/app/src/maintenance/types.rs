@@ -129,6 +129,15 @@ pub enum MaintenanceError {
     RestartPending,
 }
 
+/// What the hub does with its own claim on a repository it maintains
+/// (decision 207): an assessment judges it and writes nothing; the slot
+/// takes it, under the configuration's write lock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Claim {
+    Judge,
+    Take,
+}
+
 /// Why a run couldn't take its repository's slot (I7), when it started or
 /// when its turn came: a start's own refusals, each told as the
 /// [`MaintenanceError`] of its name.
@@ -170,6 +179,19 @@ impl SlotRefused {
             Self::NotOwner => TurnRefusal::NotOwner { alias },
             Self::NoLease(NoLease::RecoveryHold) => TurnRefusal::RecoveryHold { alias },
             Self::NoLease(NoLease::HoldUnreadable) => TurnRefusal::RecoveryHoldUnreadable { alias },
+            Self::NoLease(NoLease::HeldBy { machine }) => {
+                TurnRefusal::HeldByMachine { alias, machine }
+            }
+            Self::NoLease(NoLease::HeldByRemoved) => TurnRefusal::HeldByRemovedMachine { alias },
+            Self::NoLease(NoLease::HubStarting { machines }) => {
+                let (count, machines) = domain::maintenance::named_machines(&machines);
+                TurnRefusal::HubStarting {
+                    alias,
+                    count,
+                    machines,
+                }
+            }
+            Self::NoLease(NoLease::HubRecovering) => TurnRefusal::HubRecovering { alias },
             Self::NoLease(_) => TurnRefusal::NoLease { alias },
             Self::PruneHeld => TurnRefusal::PruneHeld { alias },
             Self::Busy { running } => TurnRefusal::Busy { running },

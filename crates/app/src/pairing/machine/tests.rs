@@ -209,6 +209,16 @@ fn a_pin_on_another_hub_names_both_keys() {
     );
 }
 
+/// A machine serving as a hub is told a hub pairs with no other hub, in
+/// words that name `ladderback unpair` (I10).
+#[test]
+fn a_hub_pairing_with_a_hub_is_told_its_own_code() {
+    assert_eq!(
+        PairFailure::Pairing(AgentPairingError::ServingAsHub).refusal(ADDRESS),
+        Refusal::of(ErrorCode::HubPairedWithAHub)
+    );
+}
+
 /// A failure no code names is said as unknown, with what went wrong as its
 /// detail, so the person can report it.
 #[test]
