@@ -330,16 +330,31 @@ impl Serving<'_> {
 /// The timeout a repository's options set for each request, as rustic reads
 /// it: a duration such as `30s`, a negative one being none at all.
 fn configured_timeout(options: &BTreeMap<String, String>) -> RusticResult<Option<Duration>> {
-    let _ = options;
-    todo!("#346: read the repository's timeout")
+    options
+        .get("timeout")
+        .map(|value| {
+            value
+                .parse::<jiff::SignedDuration>()
+                .map(|duration| duration.try_into().unwrap_or(Duration::ZERO))
+                .map_err(|error| {
+                    RusticError::with_source(
+                        ErrorKind::InvalidInput,
+                        "Could not parse value `{value}` as duration. Invalid value for option `timeout`.",
+                        error,
+                    )
+                    .attach_context("value", value.clone())
+                })
+        })
+        .transpose()
 }
 
 /// How long each REST request of a retention read has: the repository's
 /// own `timeout` up to [`MOST_REQUEST_TIMEOUT`], and
 /// [`DEFAULT_REQUEST_TIMEOUT`] when it sets none (#346).
 fn request_timeout(configured: Option<Duration>) -> Duration {
-    let _ = configured;
-    todo!("#346: cap the repository's timeout")
+    configured.map_or(DEFAULT_REQUEST_TIMEOUT, |timeout| {
+        timeout.min(MOST_REQUEST_TIMEOUT)
+    })
 }
 
 /// The daemon's REST connection to its own bridge has one attempt. Rclone
@@ -351,15 +366,17 @@ fn rest_within(
     mut options: BTreeMap<String, String>,
     timeout: Duration,
 ) -> RusticResult<RestBackend> {
-    let _ = (url, &mut options, timeout);
-    todo!("#346: one attempt, with the request timeout")
+    options.insert("retry".to_owned(), "off".to_owned());
+    options.insert("timeout".to_owned(), format!("{}ns", timeout.as_nanos()));
+    RestBackend::new(url, options)
 }
 
 /// Whether `error` is a request that ran out of its time: a REST request's
 /// timeout, which rustic keeps as the cause of its error (#346).
 pub(crate) fn timed_out(error: &(dyn std::error::Error + 'static)) -> bool {
-    let _ = error;
-    todo!("#346: tell a timeout from other failures")
+    std::iter::successors(Some(error), |error| error.source())
+        .filter_map(|error| error.downcast_ref::<reqwest::Error>())
+        .any(reqwest::Error::is_timeout)
 }
 
 fn read_expired() -> Box<RusticError> {
@@ -448,7 +465,8 @@ pub(crate) struct StopRead(ReadServers);
 
 impl StopRead {
     pub(crate) fn new() -> (Self, ReadServers) {
-        todo!("#346: a read that stops its servers when dropped")
+        let servers = ReadServers::default();
+        (Self(servers.clone()), servers)
     }
 }
 
