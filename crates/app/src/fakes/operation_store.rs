@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
@@ -17,11 +17,19 @@ use crate::ports::{
 #[derive(Default)]
 pub struct InMemoryOperationStore {
     stored: Mutex<BTreeMap<OperationId, OperationDetail>>,
+    /// Whether `get` fails, as a database that can't be read does.
+    failing_get: AtomicBool,
 }
 
 impl InMemoryOperationStore {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Makes each `get` fail from now on, as a database that can't be read
+    /// does.
+    pub fn fails_to_get(&self) {
+        self.failing_get.store(true, Ordering::SeqCst);
     }
 
     /// Removes `op` while it is queued, as the real store does when a
@@ -118,6 +126,11 @@ impl OperationStore for InMemoryOperationStore {
     }
 
     async fn get(&self, id: OperationId) -> Result<Option<OperationDetail>, StoreError> {
+        if self.failing_get.load(Ordering::SeqCst) {
+            return Err(StoreError::Unavailable {
+                detail: "the operation log is failing".to_owned(),
+            });
+        }
         Ok(self.stored().get(&id).cloned())
     }
 

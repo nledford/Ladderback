@@ -27,9 +27,9 @@ pub use hub::{
     HelloAnswer, HubHandshake, HubKeys, HubPairing, HubPairingError, HubRecovery, HubStart, KitAsk,
     KitAskRefused, KitConfirmRefused, KitConfirmation, KitDownload, KitGroupAsk, KitShown,
     KitState, MACHINES_WATCHED_EVERY, Machine, MachineRecorded, MadeToken, MessageRefused,
-    OutgoingCommand, ProofAnswer, RecoverRefused, Recovered, RecoveryAsk, RecoveryKit,
-    RecoveryKitCommand, RemovalAsk, TokenAsk, TokenAskRefused, UnusedTokens, WatchMachines,
-    progress_dto, proven_floors, signed_grants, time_of,
+    OutgoingCommand, ProofAnswer, ReadAsk, ReadAskRefused, RecoverRefused, Recovered, RecoveryAsk,
+    RecoveryKit, RecoveryKitCommand, RemovalAsk, TokenAsk, TokenAskRefused, UnusedTokens,
+    WatchMachines, progress_dto, proven_floors, signed_grants, time_of,
 };
 pub use machine::{Followed, NotAHostname, Refusal, Unconnected, Unpaired, hostname_or_own};
 pub use page::{PageAsk, PageRefused, PairFromPage, PairingAs, paired_shown};
@@ -37,6 +37,7 @@ pub use session::{
     BINDING_UNAVAILABLE, HubSession, HubStep, OUTBOX_DIVERGED, PROTOCOL_ERROR, SEQUENCE_ERROR,
 };
 pub use state::PairingState;
+pub use wire::ReadPage;
 pub(crate) use wire::{fitted, plans_in_one_frame};
 
 #[cfg(test)]

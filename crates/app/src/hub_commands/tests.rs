@@ -134,7 +134,7 @@ async fn a_command_held_past_its_life_is_refused_expired() {
 #[tokio::test]
 async fn a_machine_takes_every_command_unless_its_configuration_turns_them_off() {
     let machine = machine(Arc::new(InMemoryCommandLedger::default()));
-    assert_eq!(machine.answer.accepts().await, Accepts::all());
+    assert_eq!(machine.answer.accepts().await, Accepts::commands_only());
     let off = AgentConfig::new(
         AgentSettings {
             hub_commands: HubCommands::Off,
@@ -264,4 +264,248 @@ async fn a_full_ledger_refuses_each_command_until_its_oldest_is_forgotten() {
         machine.answer.answer(&later).await,
         Some(CommandAnswer::Started(operation(1)))
     );
+}
+
+/// The machine whose reads answer from `run_log` and its operation log.
+fn reading(run_log: &Arc<crate::fakes::InMemoryRunLog>) -> Machine {
+    reading_on(run_log, Arc::new(InMemoryCommandLedger::default()))
+}
+
+/// The machine whose reads answer from `run_log`, its commands remembered
+/// in `ledger`.
+fn reading_on(
+    run_log: &Arc<crate::fakes::InMemoryRunLog>,
+    ledger: Arc<dyn CommandLedger>,
+) -> Machine {
+    let mut machine = machine(ledger);
+    machine.answer = machine.answer.with_reads(HubReads {
+        operations: run_log.operations(),
+        run_logs: run_log.clone(),
+    });
+    machine
+}
+
+/// The run `number` that failed, its log the lines `one` to `count`.
+async fn failed_run(
+    run_log: &crate::fakes::InMemoryRunLog,
+    number: u128,
+    count: u64,
+) -> OperationId {
+    use domain::daemon_log::{LogLevel, LogLine};
+    use domain::execution::{FailureReason, Operation, OperationKind, Target, Trigger};
+    use domain::run_log::RunLines;
+
+    let id = operation(number);
+    let mut run = Operation::queue(
+        id,
+        OperationKind::Fake,
+        Trigger::Manual,
+        Target {
+            plan: None,
+            repository: None,
+        },
+        start(),
+    );
+    run.start(start()).unwrap();
+    run_log.operations().save(&run, None).await.unwrap();
+    let lines = (1..=count)
+        .map(|n| {
+            LogLine::new(
+                start(),
+                LogLevel::Error,
+                "ladderback::worker",
+                format_args!("{n}"),
+            )
+        })
+        .collect();
+    run_log
+        .keep(
+            &[RunLines {
+                operation: id,
+                lines,
+                lost: 0,
+            }],
+            start(),
+        )
+        .await
+        .unwrap();
+    run.fail(
+        FailureReason::EngineFailed {
+            detail: "unreachable".to_owned(),
+        },
+        start(),
+    )
+    .unwrap();
+    run_log.operations().save(&run, None).await.unwrap();
+    id
+}
+
+fn read_of(op: OperationId, before: Option<u64>) -> ReadRequest {
+    ReadRequest {
+        id: domain::fleet::ReadId::from_uuid(Uuid::from_u128(0x0192)),
+        read: Some(HubRead::OpLog { op, before }),
+    }
+}
+
+fn lines_of(answer: Option<ReadAnswer>) -> Vec<u64> {
+    let Some(ReadAnswer::Page(page)) = answer else {
+        panic!("a page: {answer:?}");
+    };
+    page.lines.iter().map(|line| line.number()).collect()
+}
+
+async fn commands_off(config: &InMemoryConfigStore) {
+    let loaded = config.load().await.unwrap();
+    let off = AgentConfig::new(
+        AgentSettings {
+            hub_commands: HubCommands::Off,
+            ..loaded.agent().clone()
+        },
+        loaded.hooks().clone(),
+        loaded.repositories().clone(),
+        loaded.plans().to_vec(),
+    )
+    .unwrap();
+    config.save(&off).await.unwrap();
+}
+
+/// A machine names every read it answers in its `accepts`; one with no run
+/// log to read names none, and one that turned its hub's commands off
+/// names nothing at all (decision 204, points 5 and 6).
+#[tokio::test]
+async fn a_machine_names_the_reads_it_answers_unless_its_hubs_commands_are_off() {
+    let run_log = Arc::new(crate::fakes::InMemoryRunLog::default());
+    let machine = reading(&run_log);
+    assert_eq!(machine.answer.accepts().await, Accepts::all());
+    let unread = self::machine(Arc::new(InMemoryCommandLedger::default()));
+    assert_eq!(unread.answer.accepts().await, Accepts::commands_only());
+    commands_off(&machine.config).await;
+    assert_eq!(machine.answer.accepts().await, Accepts::none());
+}
+
+#[tokio::test]
+async fn a_read_answers_the_page_asked_for_newest_first() {
+    let run_log = Arc::new(crate::fakes::InMemoryRunLog::default());
+    let machine = reading(&run_log);
+    let op = failed_run(&run_log, 1, 3).await;
+    assert_eq!(
+        lines_of(machine.answer.answer_read(&read_of(op, None)).await),
+        [3, 2, 1]
+    );
+    assert_eq!(
+        lines_of(machine.answer.answer_read(&read_of(op, Some(3))).await),
+        [2, 1]
+    );
+}
+
+#[tokio::test]
+async fn a_read_is_refused_when_the_machine_turned_its_hubs_commands_off() {
+    let run_log = Arc::new(crate::fakes::InMemoryRunLog::default());
+    let machine = reading(&run_log);
+    let op = failed_run(&run_log, 1, 3).await;
+    commands_off(&machine.config).await;
+    assert_eq!(
+        machine.answer.answer_read(&read_of(op, None)).await,
+        Some(ReadAnswer::Refused(ErrorCode::RunLogNotSent))
+    );
+}
+
+/// A read of a kind this build doesn't know, or any read on a machine
+/// that answers none, is refused (decision 204, point 5).
+#[tokio::test]
+async fn a_read_the_machine_didnt_name_is_refused() {
+    let run_log = Arc::new(crate::fakes::InMemoryRunLog::default());
+    let op = failed_run(&run_log, 1, 3).await;
+    let unknown = ReadRequest {
+        read: None,
+        ..read_of(op, None)
+    };
+    assert_eq!(
+        reading(&run_log).answer.answer_read(&unknown).await,
+        Some(ReadAnswer::Refused(ErrorCode::ReadKindNotAccepted))
+    );
+    let unread = machine(Arc::new(InMemoryCommandLedger::default()));
+    assert_eq!(
+        unread.answer.answer_read(&read_of(op, None)).await,
+        Some(ReadAnswer::Refused(ErrorCode::ReadKindNotAccepted))
+    );
+}
+
+#[tokio::test]
+async fn a_read_of_an_operation_the_machine_never_ran_is_refused() {
+    let run_log = Arc::new(crate::fakes::InMemoryRunLog::default());
+    let machine = reading(&run_log);
+    assert_eq!(
+        machine
+            .answer
+            .answer_read(&read_of(operation(9), None))
+            .await,
+        Some(ReadAnswer::Refused(ErrorCode::OperationUnknown))
+    );
+}
+
+/// A store that can't be read answers nothing: the hub then says the
+/// machine didn't answer.
+#[tokio::test]
+async fn a_read_whose_store_fails_answers_nothing() {
+    let run_log = Arc::new(crate::fakes::InMemoryRunLog::default());
+    let machine = reading(&run_log);
+    let op = failed_run(&run_log, 1, 3).await;
+    run_log.fail();
+    assert_eq!(machine.answer.answer_read(&read_of(op, None)).await, None);
+}
+
+/// An operation log that can't be read answers nothing, not a page: the
+/// hub then says the machine didn't answer.
+#[tokio::test]
+async fn a_read_whose_operation_log_fails_answers_nothing() {
+    let run_log = Arc::new(crate::fakes::InMemoryRunLog::default());
+    let machine = reading(&run_log);
+    let op = failed_run(&run_log, 1, 3).await;
+    run_log.operations().fails_to_get();
+    assert_eq!(machine.answer.answer_read(&read_of(op, None)).await, None);
+}
+
+/// I9: a read changes nothing on the machine. Its operation log and every
+/// run's log are as they were before the hub read them, a page at a time,
+/// refused or not (decision 204, point 8).
+#[tokio::test]
+async fn a_hubs_read_changes_nothing_on_the_machine() {
+    let run_log = Arc::new(crate::fakes::InMemoryRunLog::default());
+    let ledger = Arc::new(InMemoryCommandLedger::default());
+    let machine = reading_on(&run_log, ledger.clone());
+    let ops = [
+        failed_run(&run_log, 1, 250).await,
+        failed_run(&run_log, 2, 3).await,
+    ];
+    let kept = || async {
+        let mut kept = Vec::new();
+        for op in ops {
+            let operation = run_log.operations().get(op).await.unwrap();
+            let mut before = None;
+            loop {
+                let page = run_log.page(op, before).await.unwrap();
+                before = page.next;
+                kept.push((operation.clone(), page));
+                if before.is_none() {
+                    break;
+                }
+            }
+        }
+        (kept, ledger.runs().await.unwrap())
+    };
+    let before = kept().await;
+    for read in [
+        read_of(ops[0], None),
+        read_of(ops[0], Some(151)),
+        read_of(ops[1], None),
+        read_of(operation(9), None),
+        ReadRequest {
+            read: None,
+            ..read_of(ops[1], None)
+        },
+    ] {
+        let _ = machine.answer.answer_read(&read).await;
+    }
+    assert_eq!(kept().await, before);
 }

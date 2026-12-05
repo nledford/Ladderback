@@ -6,6 +6,7 @@
 
 pub(crate) mod details;
 pub(crate) mod first_read;
+pub(crate) mod hub_log;
 pub(crate) mod run_log;
 
 use api::{ErrorDto, MsgArg, OperationResultDto, OperationSummaryDto, RestoredToDto};

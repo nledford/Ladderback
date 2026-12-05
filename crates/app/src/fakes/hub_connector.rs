@@ -705,7 +705,11 @@ impl LoopLink {
             .collect();
         if let Some(queue) = self.queue.as_mut() {
             while let Ok(OutgoingCommand { kind, payload }) = queue.try_recv() {
-                queued.push((kind, payload));
+                // As the hub's transport drains its queue: a read no one
+                // waits for any longer is passed over.
+                if self.hub.still_asked(&kind, &payload) {
+                    queued.push((kind, payload));
+                }
             }
         }
         let Some(session) = self.session.as_mut() else {

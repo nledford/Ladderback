@@ -21,6 +21,7 @@ mod own_address;
 mod pin;
 mod plans;
 mod presence;
+mod reads;
 mod recovery;
 mod recovery_chain;
 mod recovery_hold;
@@ -85,6 +86,10 @@ pub use plans::{
 pub use presence::{
     DueAlerts, HEARTBEAT_EVERY, OFFLINE_ALERT_AFTER, OfflineAlerts, SILENCE_LIMIT,
     heartbeat_ack_kind, heartbeat_kind,
+};
+pub use reads::{
+    HubRead, READ_ANSWER_WITHIN, READ_STORES_WITHIN, ReadId, ReadKind, ReadRequest, read_kind,
+    read_result_kind,
 };
 pub use recovery::{
     HubRecoveries, MAX_RECOVERIES, MAX_RECOVERIES_BYTES, Recovery, RecoveryRefused,

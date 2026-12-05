@@ -660,6 +660,7 @@ pub(crate) async fn save_daemon_config_in(agent: &Agent, dir: &Path, keep_last: 
     let settings = domain::planning::AgentSettings {
         hostname: agent.backup.agent_hostname.clone(),
         locale: agent.notifications.locale.clone(),
+        hub_commands: agent.backup.hub_commands,
         ..domain::planning::AgentSettings::default()
     };
     let config = domain::planning::AgentConfig::new(

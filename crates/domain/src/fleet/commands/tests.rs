@@ -12,7 +12,7 @@ const NOW: i64 = 1_800_000_000;
 
 #[test]
 fn accepts_reads_the_commands_it_knows_and_passes_over_the_rest() {
-    let accepts = Accepts::from_names(["cancel-op", "restore", "run-plan"]).unwrap();
+    let accepts = Accepts::from_names(["cancel-op", "restore", "run-plan", "read-op-log"]).unwrap();
     assert_eq!(accepts, Accepts::all());
     assert!(accepts.takes(CommandKind::RunPlan));
     let only_cancel = Accepts::from_names(["cancel-op"]).unwrap();
@@ -33,6 +33,34 @@ fn accepts_lists_the_commands_it_takes_in_a_fixed_order() {
         [CommandKind::CancelOp]
     );
     assert_eq!(kinds(&Accepts::none()), []);
+}
+
+#[test]
+fn accepts_names_its_reads_after_its_commands() {
+    let names = |accepts: &Accepts| accepts.names().collect::<Vec<_>>();
+    assert_eq!(
+        names(&Accepts::all()),
+        ["run-plan", "cancel-op", "read-op-log"]
+    );
+    assert_eq!(names(&Accepts::commands_only()), ["run-plan", "cancel-op"]);
+    assert_eq!(names(&Accepts::none()), Vec::<&str>::new());
+}
+
+#[test]
+fn accepts_tells_a_read_it_answers_from_one_it_doesnt() {
+    let only_reads = Accepts::from_names(["read-op-log", "read-op-warnings"]).unwrap();
+    assert!(only_reads.reads(ReadKind::OpLog));
+    assert!(!only_reads.takes(CommandKind::RunPlan));
+    assert!(!only_reads.is_empty());
+    assert!(!Accepts::commands_only().reads(ReadKind::OpLog));
+    assert!(!Accepts::commands_only().is_empty());
+    assert!(Accepts::none().is_empty());
+    // A read's kind isn't a name in `accepts`: only `read-<kind>` is.
+    assert!(
+        !Accepts::from_names(["op-log"])
+            .unwrap()
+            .reads(ReadKind::OpLog)
+    );
 }
 
 #[test]

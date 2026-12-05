@@ -115,7 +115,7 @@ async fn a_waiting_listen_hears_a_command_the_hub_sends_after_it_began() {
     let woken = Arc::new(Woken::default());
     let waker = futures::task::waker(woken.clone());
     let mut context = Context::from_waker(&waker);
-    let mut listening = std::pin::pin!(channel.listen_command());
+    let mut listening = std::pin::pin!(channel.listen());
     assert!(
         listening.as_mut().poll(&mut context).is_pending(),
         "the hub sent nothing yet"
@@ -131,7 +131,7 @@ async fn a_waiting_listen_hears_a_command_the_hub_sends_after_it_began() {
     assert!(
         matches!(
             &heard,
-            Poll::Ready(Ok(command))
+            Poll::Ready(Ok(crate::hub_commands::Heard::Command(command)))
                 if matches!(command.request.command, HubCommand::RunPlan { .. })
         ),
         "the woken listen didn't hear the command: {heard:?}"
@@ -433,6 +433,73 @@ async fn a_machine_holding_its_limit_of_commands_answers_the_oldest_expired() {
     assert_eq!(answered, (1..=sent).map(id).collect::<Vec<_>>());
 }
 
+/// A machine holds as many of the hub's reads unanswered as it does
+/// commands, and refuses each read past them at once rather than drop one
+/// unanswered: the hub never waits 15 seconds for a read the machine let
+/// go. Past twice as many, the oldest refused is forgotten unanswered.
+/// This machine answers no read, so each it held is refused as a kind it
+/// didn't name.
+#[tokio::test]
+async fn a_machine_holding_its_limit_of_reads_refuses_the_next_busy() {
+    use domain::fleet::{Accepts, MAX_COMMANDS_IN_FLIGHT, read_kind, read_result_kind};
+
+    let most = u128::try_from(MAX_COMMANDS_IN_FLIGHT).unwrap();
+    let id = |number: u128| {
+        Uuid::from_u128((0x0192_u128 << 112) | number)
+            .hyphenated()
+            .to_string()
+    };
+    let busy = |numbers: std::ops::RangeInclusive<u128>| {
+        numbers
+            .map(|number| (id(number), "read-busy".to_owned()))
+            .collect::<Vec<_>>()
+    };
+    let held = (1..=most).map(|number| (id(number), "read-kind-not-accepted".to_owned()));
+    for (sent, refused) in [
+        (most, Vec::new()),
+        (most + 1, busy(most + 1..=most + 1)),
+        (2 * most + 1, busy(most + 2..=2 * most + 1)),
+    ] {
+        let hub = keeping_reports(1);
+        let identity = approved(&hub).await;
+        let connector = Arc::new(LoopbackHubConnector::to(hub.pairing.clone()));
+        let (_, mut channel) = connecting(identity, connector.clone())
+            .connect_accepting(agent_id(1), hostname(1), None, None, Some(Accepts::all()))
+            .await
+            .unwrap();
+        channel.send_report(&one_report()).await.unwrap();
+        channel.receive_ack().await.unwrap();
+        for number in 1..=sent {
+            let payload = api::sync::ReadPayload {
+                read_id: id(number),
+                kind: "op-log".to_owned(),
+                op_id: id(0),
+                before: None,
+            };
+            connector.send_command(read_kind(), payload.to_bytes());
+        }
+        connector.send_commands_ahead();
+        channel.send_heartbeat(None).await.unwrap();
+        channel
+            .receive_heartbeat_ack()
+            .await
+            .expect("the machine keeps its connection");
+        answering(Arc::new(FakeClock::new(hub.clock.now())))
+            .answer_held(&mut channel)
+            .await
+            .unwrap();
+        let answered: Vec<(String, String)> = sent_of(&connector, &read_result_kind())
+            .iter()
+            .map(|bytes| {
+                let result = api::sync::ReadResultPayload::from_bytes(bytes).unwrap();
+                (result.read_id, result.code.unwrap())
+            })
+            .collect();
+        let expected: Vec<(String, String)> = refused.into_iter().chain(held.clone()).collect();
+        assert_eq!(answered, expected, "{sent} reads sent");
+    }
+}
+
 /// A machine keeps at most as many of the hub's commands unanswered as the
 /// hub waits on, and as many of those it dropped to make room: past both,
 /// the oldest dropped is forgotten unanswered, the next dropped are each
@@ -483,4 +550,224 @@ async fn a_machine_forgets_the_oldest_of_more_commands_dropped_than_it_holds() {
         .chain((held + 2..=sent).map(|number| (id(number), false)))
         .collect();
     assert_eq!(answered, expected);
+}
+
+/// A live connection to the hub that takes its commands and reads, and
+/// the connector that carries it.
+async fn listening_channel() -> (
+    Arc<LoopbackHubConnector>,
+    crate::pairing::AgentChannel,
+    Timestamp,
+) {
+    let hub = keeping_reports(1);
+    let identity = approved(&hub).await;
+    let connector = Arc::new(LoopbackHubConnector::to(hub.pairing.clone()));
+    let (_, mut channel) = connecting(identity, connector.clone())
+        .connect_accepting(
+            agent_id(1),
+            hostname(1),
+            None,
+            None,
+            Some(domain::fleet::Accepts::all()),
+        )
+        .await
+        .unwrap();
+    channel.send_report(&one_report()).await.unwrap();
+    channel.receive_ack().await.unwrap();
+    (connector, channel, hub.clock.now())
+}
+
+/// The hub's read of the run `0x0f`'s newest page, its ID `0x0192`.
+fn read_payload() -> Vec<u8> {
+    api::sync::ReadPayload {
+        read_id: Uuid::from_u128(0x0192).hyphenated().to_string(),
+        kind: "op-log".to_owned(),
+        op_id: Uuid::from_u128(0x0f).hyphenated().to_string(),
+        before: None,
+    }
+    .to_bytes()
+}
+
+/// A listen given up before the hub sent anything loses nothing: the next
+/// listen hears the command the hub sent after it.
+#[tokio::test]
+async fn a_listen_given_up_loses_no_command() {
+    use futures::FutureExt;
+
+    let (connector, mut channel, now) = listening_channel().await;
+    assert!(
+        channel.listen().now_or_never().is_none(),
+        "the hub sent nothing yet"
+    );
+    connector.send_command(domain::fleet::run_plan_kind(), run_photos(1, now));
+    let heard = tokio::time::timeout(std::time::Duration::from_secs(5), channel.listen())
+        .await
+        .expect("the listen heard the command within 5 seconds");
+    assert!(
+        matches!(heard, Ok(crate::hub_commands::Heard::Command(_))),
+        "{heard:?}"
+    );
+}
+
+/// The hub's command is heard before its read that came first: a command
+/// waits on a budget of its own, a read only shows a page.
+#[tokio::test]
+async fn a_listen_hears_the_commands_before_the_reads() {
+    use futures::FutureExt as _;
+
+    use crate::hub_commands::Heard;
+
+    let (connector, mut channel, now) = listening_channel().await;
+    connector.send_command(domain::fleet::read_kind(), read_payload());
+    connector.send_command(domain::fleet::run_plan_kind(), run_photos(1, now));
+    // The heartbeat's answer comes after both, which the channel keeps.
+    connector.send_commands_ahead();
+    channel.send_heartbeat(None).await.unwrap();
+    channel.receive_heartbeat_ack().await.unwrap();
+    // Both are kept already: each listen hears one at once.
+    let first = channel
+        .listen()
+        .now_or_never()
+        .expect("the channel kept the command")
+        .unwrap();
+    let second = channel
+        .listen()
+        .now_or_never()
+        .expect("the channel kept the read")
+        .unwrap();
+    assert!(matches!(first, Heard::Command(_)), "{first:?}");
+    assert!(matches!(second, Heard::Read(_)), "{second:?}");
+}
+
+/// A `Read` the agent can't make out ends the connection, as any other
+/// unreadable message of the hub's does.
+#[tokio::test]
+async fn a_read_the_agent_cant_make_out_ends_the_connection() {
+    let (connector, mut channel, _) = listening_channel().await;
+    connector.send_command(domain::fleet::read_kind(), b"not a read".to_vec());
+    let heard = tokio::time::timeout(std::time::Duration::from_secs(5), channel.listen())
+        .await
+        .expect("the listen heard the read within 5 seconds");
+    assert!(
+        matches!(heard, Err(crate::pairing::ChannelError::OutOfTurn)),
+        "{heard:?}"
+    );
+}
+
+/// A run log whose pages never come, as a store that stalls: `entered`
+/// says a page was asked of it, so a test knows the read reached it.
+#[derive(Default)]
+struct NeverPages {
+    entered: tokio::sync::Notify,
+}
+
+#[async_trait]
+impl crate::ports::RunLogStore for NeverPages {
+    async fn keep(
+        &self,
+        _runs: &[domain::run_log::RunLines],
+        _now: Timestamp,
+    ) -> Result<(), crate::ports::StoreError> {
+        Ok(())
+    }
+
+    async fn sweep(&self, _now: Timestamp) -> Result<(), crate::ports::StoreError> {
+        Ok(())
+    }
+
+    async fn page(
+        &self,
+        _operation: domain::OperationId,
+        _before: Option<u64>,
+    ) -> Result<domain::run_log::RunLogPage, crate::ports::StoreError> {
+        self.entered.notify_one();
+        std::future::pending().await
+    }
+}
+
+/// A held connection keeps beating while the hub reads a run's log from a
+/// store that never answers: the machine gives the read up, the hub says
+/// it had no answer, and the heartbeats, and the leases they renew, go on
+/// every 30 seconds (decision 204, "Bounds on a read").
+#[tokio::test]
+async fn a_held_connection_beats_while_its_run_log_never_answers_a_read() {
+    use crate::ports::OperationStore as _;
+    use domain::execution::{Operation, OperationKind, Target, Trigger};
+
+    let hub = keeping_reports(1);
+    let identity = approved(&hub).await;
+    let connector = Arc::new(LoopbackHubConnector::to(hub.pairing.clone()));
+    let clock = Arc::new(FakeClock::new(hub.clock.now()));
+    let operations = Arc::new(crate::fakes::InMemoryOperationStore::default());
+    let run = Operation::queue(
+        domain::OperationId::from_uuid(Uuid::from_u128(0x0f)),
+        OperationKind::Fake,
+        Trigger::Manual,
+        Target {
+            plan: None,
+            repository: None,
+        },
+        hub.clock.now(),
+    );
+    operations.save(&run, None).await.unwrap();
+    let store = Arc::new(NeverPages::default());
+    let sync = crate::sync::SyncWithHub::new(
+        connecting(identity, connector.clone()),
+        Arc::new(crate::fakes::InMemoryOutbox::new(
+            domain::fleet::OutboxEpoch::from_uuid(Uuid::from_u128(0xe1)),
+        )),
+        clock.clone(),
+        agent_id(1),
+        hostname(1),
+        None,
+    )
+    .with_commands(Arc::new(
+        crate::hub_commands::AnswerHubCommands::new(
+            Arc::new(crate::fakes::InMemoryConfigStore::new()),
+            Arc::new(crate::fakes::InMemoryCommandLedger::default()),
+            Arc::new(StartsOne),
+            clock.clone(),
+        )
+        .with_reads(crate::hub_commands::HubReads {
+            operations,
+            run_logs: store.clone(),
+        }),
+    ));
+    let heartbeat = domain::fleet::heartbeat_kind();
+    let watched = async {
+        for _ in 0..10_000 {
+            if !sent_of(&connector, &heartbeat).is_empty() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        connector.send_command(domain::fleet::read_kind(), read_payload());
+        // The two minutes start once the read has reached the store, so a
+        // read never dispatched can't pass for one that stalls.
+        store.entered.notified().await;
+        let beats = sent_of(&connector, &heartbeat).len();
+        // Two minutes of the machine's clock, a second at a time.
+        for _ in 0..120 {
+            for _ in 0..50 {
+                tokio::task::yield_now().await;
+            }
+            clock.advance(SignedDuration::from_secs(1));
+        }
+        sent_of(&connector, &heartbeat).len() - beats
+    };
+    let running = std::pin::pin!(sync.run());
+    let watched = std::pin::pin!(watched);
+    let Ok(futures::future::Either::Right((beats, _))) = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        futures::future::select(running, watched),
+    )
+    .await
+    else {
+        panic!("the watch didn't end");
+    };
+    assert!(beats >= 3, "{beats} heartbeats in two minutes");
+    assert!(
+        sent_of(&connector, &domain::fleet::read_result_kind()).is_empty(),
+        "the machine answered a read it couldn't read"
+    );
 }

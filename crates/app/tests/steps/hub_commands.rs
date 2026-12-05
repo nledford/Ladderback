@@ -17,7 +17,7 @@ use app::fakes::{
     LoopbackHubConnector, SeededRandom,
 };
 use app::hub_commands::{
-    AnswerHubCommands, CommandAnswer, HubCancelRefused, HubRunRefused, HubRuns,
+    AnswerHubCommands, CommandAnswer, Heard, HubCancelRefused, HubRunRefused, HubRuns,
 };
 use app::pairing::{AgentChannel, ChannelError, CommandAsk, CommandAskRefused, ConnectToHub};
 use app::ports::{Clock, CommandLedger, ConfigStore};
@@ -74,6 +74,9 @@ struct Side {
     sync: Option<Box<SyncWithHub>>,
     /// What the hub told the person who asked last.
     heard: Option<Result<CommandAnswer, CommandAskRefused>>,
+    /// The machine's runs' logs, and the hub's reads of them
+    /// (`fleet/hub_reads_run_log.feature`).
+    reads: hub_reads::ReadSide,
 }
 
 fn side(agent: &mut Agent) -> &mut Side {
@@ -99,6 +102,7 @@ fn side(agent: &mut Agent) -> &mut Side {
             live: false,
             sync: None,
             heard: None,
+            reads: hub_reads::ReadSide::default(),
         }));
     }
     world.commands.side.as_mut().expect("the machine's side")
@@ -226,12 +230,17 @@ impl Side {
     /// The use case that answers the hub's commands, on the database the
     /// machine keeps.
     fn answering(&self) -> AnswerHubCommands {
-        AnswerHubCommands::new(
+        let answer = AnswerHubCommands::new(
             self.config.clone(),
             self.ledger.clone(),
             self.runs.clone(),
             self.clock.clone(),
-        )
+        );
+        if self.reads.sends_logs() {
+            answer.with_reads(self.reads.hub_reads())
+        } else {
+            answer
+        }
     }
 
     /// How the machine connects to its hub.
@@ -448,10 +457,13 @@ async fn restarts(agent: &mut Agent) {
 
 #[then("the machine told its hub it takes its commands")]
 async fn takes_commands(agent: &mut Agent) {
-    assert_eq!(
-        side(agent).hello().accepts,
-        Some(vec!["run-plan".to_owned(), "cancel-op".to_owned()])
-    );
+    let accepts = side(agent).hello().accepts.expect("an accepts");
+    let commands: Vec<&str> = accepts
+        .iter()
+        .map(String::as_str)
+        .filter(|name| !name.starts_with("read-"))
+        .collect();
+    assert_eq!(commands, ["run-plan", "cancel-op"]);
 }
 
 #[then("the machine told its hub it takes no commands")]
@@ -708,6 +720,7 @@ async fn person_asks(agent: &mut Agent, command: HubCommand) {
         let Either::Right((heard, _)) = select(running, asked).await else {
             panic!("the machine's sync with its hub ended");
         };
+        side.reads.forget_told();
         side.heard = Some(heard);
         return;
     }
@@ -731,6 +744,7 @@ async fn person_asks(agent: &mut Agent, command: HubCommand) {
         }
         _ => asked.await,
     };
+    side.reads.forget_told();
     side.heard = Some(heard);
 }
 
@@ -804,19 +818,24 @@ async fn person_asks_unanswered(agent: &mut Agent, plan: String) {
     let side = live_side(agent).await;
     let channel = side.channel.as_mut().expect("a connection to the hub");
     let silent = async {
-        channel
-            .listen_command()
+        let heard = channel
+            .listen()
             .await
             .expect("the machine hears the command");
+        assert!(matches!(heard, Heard::Command(_)), "{heard:?}");
         clock.advance(COMMAND_ANSWER_WITHIN);
     };
     let (heard, ()) = join(pairing.command_asked(ask), silent).await;
     side.heard = Some(heard);
 }
 
-/// The code of what the hub told the person, by its name on the wire: its
-/// refusal, or the machine's.
+/// The code of what the hub told the person last, by its name on the
+/// wire: its refusal, or the machine's, of the read or the command asked
+/// most recently (asking a command forgets the reads before it).
 fn heard_code(side: &Side) -> Option<String> {
+    if side.reads.told_any() {
+        return side.reads.refused_code();
+    }
     let code = match side.heard.as_ref().expect("the hub told the person") {
         Err(refused) => refused.code(),
         Ok(CommandAnswer::Refused { code, .. }) => *code,
@@ -865,3 +884,6 @@ async fn person_told_started(agent: &mut Agent) {
     let started = side.runs.state().started.last().expect("a backup").2;
     assert_eq!(side.heard, Some(Ok(CommandAnswer::Started(started))));
 }
+
+#[path = "hub_reads.rs"]
+mod hub_reads;

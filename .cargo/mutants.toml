@@ -248,6 +248,27 @@
 # `features/ui/operation_page.feature` run the glue in Chromium, Firefox and
 # WebKit.
 #
+# `crates/web/src/machine_page/run_log.rs` is the DOM glue of the section
+# of a run's log on a machine's page on a hub (§16, decision 204, point 7),
+# below the operations' table, and `machine_page.rs` wires each run's Log
+# button to it: it focuses the section's heading as it opens, starts a read
+# as it opens, Show older lines and Try again, and renders what came. What
+# it decides is on the host and gated: which run has a Log, which run the
+# section shows as each Log is pressed and what its heading names, where
+# "Back to the run" hands focus, the address of each page and each
+# button's ID, whether a refusal is worth a Try again, how a page joins the
+# lines shown, that one read goes at a time, which page Try again reads,
+# and that a refused newest page clears the lines, by
+# `crates/web/src/operations/hub_log.rs`; the notes and the lines' table by
+# `crates/web/src/operations/run_log.rs`. The `@ui` scenarios of
+# `features/ui/machine_page.feature` run the glue in Chromium, Firefox and
+# WebKit: the keyboard opening the section while the machine is offline and
+# going back to the run, a run's lines read a page at a time with focus kept
+# on Show older lines and handed to the section's heading when it goes, Try
+# again after no answer with focus handed to the heading, a run whose lines
+# are gone, another run's Log replacing the section, and the operations'
+# table keeping its width at 390 and 1280 pixels with a log open.
+#
 # The wasm32-only test modules of `web` (`formatting.rs`, `time_zones.rs`) are
 # not listed: they are declared `#[cfg(test)]`, which cargo-mutants skips (see
 # `main.rs`), and their tests run in `just test-wasm`.
@@ -351,6 +372,7 @@ exclude_globs = [
     "crates/web/src/dashboard_page.rs",
     "crates/web/src/dashboard_page/*.rs",
     "crates/web/src/machine_page.rs",
+    "crates/web/src/machine_page/*.rs",
     "crates/web/src/operation_page.rs",
     "crates/web/src/settings/agents.rs",
     "crates/web/src/settings/pairing_tokens.rs",
@@ -437,7 +459,7 @@ exclude_re = [
     # after that time: the guard never sees an equal pair, and `>=` keeps
     # the same loop as `>`. `==` and `<`, which end it at once, are caught.
     # Named by line, so a moved line brings the mutant back to judge.
-    'crates/domain/src/fleet/commands\.rs:225:86: replace > with >= in hub_run_admitted$',
+    'crates/domain/src/fleet/commands\.rs:263:86: replace > with >= in hub_run_admitted$',
     # A proposal's diff walks the table of longest common runs. The walk
     # takes this branch only where `old[i] != new[j]`, the same test the
     # table was filled by, so there `common[i][j]` is
@@ -454,7 +476,7 @@ exclude_re = [
     # test, contract or scenario prints a fake's internals, and what it
     # writes changes nothing the registry does. Named by line, so a moved
     # line brings the mutant back to judge.
-    'crates/app/src/fakes/agent_registry\.rs:39:9: replace <impl fmt::Debug for Keeping>::fmt -> fmt::Result with Ok\(Default::default\(\)\)$',
+    'crates/app/src/fakes/agent_registry\.rs:45:9: replace <impl fmt::Debug for Keeping>::fmt -> fmt::Result with Ok\(Default::default\(\)\)$',
     # `Owing` (when the runs a recovery owes are queued, and what makes their
     # IDs) holds a closure, so its Debug is written by hand, and no code,
     # test, contract or scenario prints it: what it writes changes nothing
@@ -467,19 +489,19 @@ exclude_re = [
     # before it is decoded, so every decode fits either buffer and gives the
     # same bytes or the same refusal. Named by line, so a moved line brings
     # the mutant back to judge.
-    'crates/app/src/pairing/wire\.rs:867:42: replace \+ with \* in decoded$',
+    'crates/app/src/pairing/wire\.rs:868:42: replace \+ with \* in decoded$',
     # `decoded` takes only a text of `(N * 4).div_ceil(3)` characters, and a
     # strict decode of that many characters gives exactly `N` bytes or fails
     # (stray bits are refused), so the guard `length == N` is true whenever
     # the decode succeeds: a guard of `true` takes the same branch every
     # time. Named by line, so a moved line brings the mutant back to judge.
-    'crates/app/src/pairing/wire\.rs:869:23: replace match guard length == N with true in decoded$',
+    'crates/app/src/pairing/wire\.rs:870:23: replace match guard length == N with true in decoded$',
     # `fitted` cuts a failure's detail to `longest_fit` until its frame fits.
     # With the fit's `<=` turned to `>`, every cut "fits" only when it is too
     # big, so the whole detail comes back and `fitted` loops forever without
     # yielding: synchronous code no test can bound. Named by line, so a moved
     # line brings the mutant back to judge.
-    'crates/app/src/pairing/wire\.rs:386:29: replace <= with > in longest_fit$',
+    'crates/app/src/pairing/wire\.rs:387:29: replace <= with > in longest_fit$',
     # A token ID's byte is a high hex digit shifted left four bits and a low one
     # below it: the two never share a bit, so `|` and `^` give the same byte.
     # Other bytes (`&`) are caught.

@@ -1192,12 +1192,20 @@ pub(crate) async fn reporting(
             }
         }
     };
-    let answer = Arc::new(app::hub_commands::AnswerHubCommands::new(
-        Arc::clone(&config),
-        Arc::<SqliteStore>::clone(&store) as Arc<dyn app::ports::CommandLedger>,
-        runs,
-        Arc::new(SystemClock),
-    ));
+    // The hub reads a run's log a page at a time from the same database,
+    // which a read never changes (decision 204, I9).
+    let answer = Arc::new(
+        app::hub_commands::AnswerHubCommands::new(
+            Arc::clone(&config),
+            Arc::<SqliteStore>::clone(&store) as Arc<dyn app::ports::CommandLedger>,
+            runs,
+            Arc::new(SystemClock),
+        )
+        .with_reads(app::hub_commands::HubReads {
+            operations: Arc::<SqliteStore>::clone(&store),
+            run_logs: Arc::<SqliteStore>::clone(&store),
+        }),
+    );
     let mut syncing = SyncWithHub::new(
         connecting(identity, &data_dir),
         Arc::<SqliteStore>::clone(&store),

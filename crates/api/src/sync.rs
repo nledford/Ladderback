@@ -13,8 +13,11 @@ use crate::ErrorCode;
 
 mod commands;
 mod live;
+mod reads;
 
 pub use commands::{CancelOpPayload, CommandResultPayload, RunPlanPayload};
+
+pub use reads::{ReadLinePayload, ReadPayload, ReadResultPayload};
 
 pub use live::{
     HeartbeatAckPayload, HeartbeatPayload, LastRunPayload, PlanPayload, PlansAckPayload,

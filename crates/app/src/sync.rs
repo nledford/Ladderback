@@ -27,7 +27,7 @@ use domain::planning::Maintenance;
 use domain::{AgentId, OperationId, SignedDuration, Timestamp, Uuid};
 
 use crate::conditions;
-use crate::hub_commands::{AnswerHubCommands, ReceivedCommand};
+use crate::hub_commands::{AnswerHubCommands, Heard};
 use crate::leases::MaintenanceLeases;
 use crate::machine::MachineStanding;
 use crate::notifications::{Notify, Report};
@@ -1011,27 +1011,27 @@ impl SyncWithHub {
         }
     }
 
-    /// The hub's next command on `channel`, when the sync takes them;
-    /// otherwise it never comes, and a frame the hub sends unasked waits
-    /// for the next read.
-    async fn listen(&self, channel: &mut AgentChannel) -> Result<ReceivedCommand, ChannelError> {
+    /// The hub's next command or read on `channel`, when the sync takes
+    /// them; otherwise it never comes, and a frame the hub sends unasked
+    /// waits for the next read.
+    async fn listen(&self, channel: &mut AgentChannel) -> Result<Heard, ChannelError> {
         if self.commands.is_none() {
             return std::future::pending().await;
         }
-        channel.listen_command().await
+        channel.listen().await
     }
 
-    /// Answers `heard`, the hub's command, on `channel`, or ends the
-    /// connection with why the listen failed.
+    /// Answers `heard`, the hub's command or read, on `channel`, or ends
+    /// the connection with why the listen failed.
     async fn reply(
         &self,
         channel: &mut AgentChannel,
-        heard: Result<ReceivedCommand, ChannelError>,
+        heard: Result<Heard, ChannelError>,
     ) -> Result<(), SyncFailure> {
-        let command = heard.map_err(SyncFailure::Channel)?;
+        let heard = heard.map_err(SyncFailure::Channel)?;
         match &self.commands {
             Some(answer) => answer
-                .reply(channel, &command)
+                .answer_heard(channel, &heard)
                 .await
                 .map_err(SyncFailure::Channel),
             None => Ok(()),
