@@ -34,14 +34,18 @@ pub struct PriorityRefusal {
 impl fmt::Display for PriorityPart {
     /// The part as the log names it.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!("{:p}", f)
+        f.write_str(match self {
+            Self::Processor => "nice",
+            Self::Disk => "I/O class",
+            Self::BackgroundPolicy => "background policy",
+        })
     }
 }
 
 impl fmt::Display for PriorityRefusal {
     /// `nice: Permission denied`: the part, then why.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!("{:p}", f)
+        write!(f, "{}: {}", self.part, self.detail)
     }
 }
 

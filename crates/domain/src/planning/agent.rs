@@ -129,7 +129,20 @@ impl Priority {
     /// the repository's lock. A nice of its own leaves the disk as it
     /// started, whatever the work.
     pub fn lowering(self, work: BackgroundWork) -> Lowering {
-        todo!("{self:?} {work:?}")
+        match (self, work) {
+            (Self::Nice(nice), _) => Lowering {
+                nice,
+                disk: DiskPriority::AsStarted,
+            },
+            (Self::Background, BackgroundWork::Backup) => Lowering {
+                nice: Nice::POLITEST,
+                disk: DiskPriority::Idle,
+            },
+            (Self::Background, BackgroundWork::Hook | BackgroundWork::Maintenance) => Lowering {
+                nice: Nice::POLITEST,
+                disk: DiskPriority::LowestBestEffort,
+            },
+        }
     }
 }
 
@@ -165,7 +178,7 @@ impl AgentSettings {
     /// The priority the agent's background work runs at: the `nice` it was
     /// given, else [`Priority::Background`].
     pub fn priority(&self) -> Priority {
-        todo!()
+        self.nice.map_or(Priority::Background, Priority::Nice)
     }
 }
 

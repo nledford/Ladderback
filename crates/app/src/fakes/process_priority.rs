@@ -91,14 +91,36 @@ impl FakeProcessPriority {
 
 impl ProcessPriority for FakeProcessPriority {
     fn lower(&self, pid: u32, lowering: Lowering) -> Vec<PriorityRefusal> {
-        todo!(
-            "{pid} {lowering:?} {:?} {:?}",
-            self.refused(lowering, "Operation not permitted"),
-            self.gone
+        self.asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((pid, lowering));
+        let gone = self
+            .gone
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&pid);
+        if !(self.refuses || gone) {
+            return Vec::new();
+        }
+        self.refused(
+            lowering,
+            if gone {
+                "No such process"
+            } else {
+                "Operation not permitted"
+            },
         )
     }
 
     fn start_lowered(&self, lowering: Lowering) -> LoweredStart {
-        todo!("{lowering:?} {}", self.refuses)
+        LoweredStart {
+            prefix: Vec::new(),
+            refused: if self.refuses {
+                self.refused(lowering, "the tool isn't installed")
+            } else {
+                Vec::new()
+            },
+        }
     }
 }

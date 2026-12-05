@@ -353,7 +353,15 @@ fn job_redactor(job: &Job, extra: Vec<SecretValue>) -> Redactor {
 /// system that stalls must not hold a job in its start, where it can't be
 /// stopped, before the start's own timeout has begun.
 async fn priority_now(current: &CurrentPriority) -> Priority {
-    todo!("{:p} {PRIORITY_LOOKUP_LIMIT:?} {:?}", current, Priority::Background)
+    tokio::time::timeout(PRIORITY_LOOKUP_LIMIT, current())
+        .await
+        .unwrap_or_else(|_| {
+            log::warn!(
+                "the agent's priority wasn't read within {} s, so a worker runs in the background, the default",
+                PRIORITY_LOOKUP_LIMIT.as_secs()
+            );
+            Priority::Background
+        })
 }
 
 #[cfg(test)]

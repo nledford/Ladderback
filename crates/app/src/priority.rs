@@ -11,7 +11,15 @@ use crate::ports::{ConfigStore, CurrentPriority};
 /// configuration that can't be read holds no `nice`, so its work runs in
 /// the background, as the default says: the job itself reports the file.
 pub fn configured(config: Arc<dyn ConfigStore>) -> CurrentPriority {
-    todo!("{config:p}")
+    Arc::new(move || {
+        let config = Arc::clone(&config);
+        Box::pin(async move {
+            config
+                .load()
+                .await
+                .map_or(Priority::Background, |config| config.agent().priority())
+        })
+    })
 }
 
 #[cfg(test)]

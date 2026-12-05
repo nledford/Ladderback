@@ -180,7 +180,18 @@ fn lower_priority(
     lowering: Lowering,
     port: &dyn ProcessPriority,
 ) -> io::Result<()> {
-    todo!("{events:p} {pid} {lowering:?} {:p}", port)
+    let refused = port.lower(pid, lowering);
+    if refused.is_empty() {
+        return Ok(());
+    }
+    let said: Vec<String> = refused.iter().map(ToString::to_string).collect();
+    events.emit(&WorkerEvent::Log {
+        level: Level::Warn,
+        message: format!(
+            "the worker runs at the priority it started with where the system refused to lower it ({})",
+            said.join("; ")
+        ),
+    })
 }
 
 /// Asks the kernel for a SIGHUP when the process that started this worker

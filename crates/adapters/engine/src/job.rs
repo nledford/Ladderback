@@ -54,12 +54,31 @@ pub mod priority_arg {
     /// The lowering as the argument says it: the nice, then the disk,
     /// `19/idle`.
     pub fn format(lowering: Lowering) -> String {
-        todo!("{lowering:?} {DISKS:?}")
+        let disk = DISKS
+            .iter()
+            .find_map(|(disk, name)| (*disk == lowering.disk).then_some(*name))
+            .unwrap_or_default();
+        format!("{}/{disk}", lowering.nice.get())
     }
 
     /// The lowering an argument of [`format()`] says.
     pub fn parse(arg: &str) -> Result<Lowering, String> {
-        todo!("{arg}")
+        let (nice, disk) = arg.split_once('/').unwrap_or_default();
+        let nice = nice
+            .parse::<i64>()
+            .ok()
+            .and_then(|nice| Nice::new(nice).ok());
+        let disk = DISKS
+            .iter()
+            .find_map(|(value, name)| (*name == disk).then_some(*value));
+        nice.zip(disk)
+            .map(|(nice, disk)| Lowering { nice, disk })
+            .ok_or_else(|| {
+                format!(
+                    "{arg:?} isn't a nice from 0 to {}, a `/`, and `as-started`, `idle` or `lowest-best-effort`",
+                    Nice::MAX
+                )
+            })
     }
 
     #[cfg(test)]

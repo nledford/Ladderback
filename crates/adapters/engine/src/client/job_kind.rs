@@ -24,7 +24,24 @@ use crate::job::{
 /// restore. What a person waits for (a read, a preview, a restore, a test of
 /// a repository) is `None`, and runs at the daemon's priority.
 pub(crate) fn background_work(job: &Job) -> Option<BackgroundWork> {
-    todo!("{job:?}")
+    match job {
+        Job::Backup(_) => Some(BackgroundWork::Backup),
+        Job::Forget(_) | Job::Rewrite(_) | Job::Prune(_) | Job::Check(_) => {
+            Some(BackgroundWork::Maintenance)
+        }
+        Job::Fake(_)
+        | Job::Identify(_)
+        | Job::Probe(_)
+        | Job::Init(_)
+        | Job::PrunePlan(_)
+        | Job::Ls(_)
+        | Job::Browse(_)
+        | Job::Find(_)
+        | Job::Stats(_)
+        | Job::Restore(_)
+        | Job::RestorePlan(_)
+        | Job::Dump(_) => None,
+    }
 }
 
 fn repository_spec(access: RepositoryAccess) -> RepositorySpec {
