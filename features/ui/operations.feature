@@ -197,17 +197,41 @@ Feature: Each row of the Operations page names its operation and says what it di
     Then the row "demo-home" of the table "Operations" shows "Succeeded" in its "Status" column
     And the "Status" column of the table "Operations" never narrows as the window widens to 1440 pixels
 
-  Scenario: A failed backup's reason fits its cell on a small screen with larger text
-    Given the daemon reports a backup of "demo-home" that failed because it could not read "/srv/backups/home-laptop.password"
+  Scenario: A failed backup's reason keeps punctuation with its path on a small screen with larger text
+    Given the daemon reports a backup of "demo-home" that failed because it could not read "/srv/backups/household/archives/weekly/home-laptop.password"
     And a viewport of 320 by 256 pixels
     And the reader sets the text size to 200 percent
     When I open the address "/operations"
     Then the table "Operations" has 1 rows
     And the row "demo-home" of the table "Operations" says "could not read" in its "Result" column, not as a list
+    And the row "demo-home" of the table "Operations" keeps "d," on one line in its "Result" column
     And the page doesn't scroll sideways
     And nothing in the table "Operations" runs outside its cell
     And no text is clipped
     And the page has no accessibility violations
+
+  # On a right-to-left page a sentence of left-to-right letters, as the ar-XB
+  # pseudolocale's are, keeps the comma after its path on the path's last
+  # line, and on its right, the side its words run to (#512).
+  Scenario: A failed backup's comma follows its left-to-right path on a right-to-left page
+    Given the daemon reports a backup of "demo-home" that failed because it could not read "/srv/backups/household/archives/weekly/home-laptop.password"
+    And a viewport of 320 by 256 pixels
+    And the reader sets the text size to 200 percent
+    When I open the address "/operations?locale=ar-XB"
+    Then the page's one table has 1 row
+    And the table shows "password," in left-to-right order on one line
+
+  # The sentence's direction comes from its words alone: a right-to-left
+  # value first in an English sentence leaves it left to right, so the comma
+  # after the value stays on its last line and to its right (#512).
+  Scenario: A failed backup's comma follows a right-to-left keyring entry that starts an English sentence
+    Given the daemon reports a backup of "demo-home" that failed because the keyring entry "/גיבויים/משק-בית/ארכיונים/שבועי/מחשב-נייד.סיסמה" holds no text
+    And a viewport of 320 by 256 pixels
+    And the reader sets the text size to 200 percent
+    When I open the address "/operations"
+    Then the table "Operations" has 1 rows
+    And the row "demo-home" of the table "Operations" shows "," right after "סיסמה" in its "Result" column
+    And nothing in the table "Operations" runs outside its cell
 
   # A backup learns its size only once rustic has walked the whole source,
   # which on a big folder takes minutes; until then the row says the backup
