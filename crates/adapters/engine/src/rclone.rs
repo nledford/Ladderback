@@ -571,17 +571,16 @@ impl Groups {
 
     /// Whether the group `id` leads is taken: not once they are closed.
     fn register(&self, id: u32) -> bool {
-        // Stub for the red `test:` commit: takes every group, closed or not.
-        if let Some(groups) = self.lock().as_mut() {
-            let _ = groups.insert(id);
-        }
-        true
+        self.lock().as_mut().is_some_and(|groups| groups.insert(id))
     }
 
     /// Kills every group still registered and takes no more.
     fn close(&self) {
-        // Stub for the red `test:` commit: kills nothing, refuses nothing.
-        let _ = self;
+        if let Some(groups) = self.lock().take() {
+            for id in groups {
+                let _ = kill_group(id);
+            }
+        }
     }
 
     /// Kills `child`'s group, and takes its ID out of the registry before
@@ -589,10 +588,15 @@ impl Groups {
     /// still signal its ID. A group that can't be signaled falls back to
     /// the child alone.
     fn kill(&self, child: &mut Child) {
-        // Stub for the red `test:` commit: the child alone, as before. A
-        // `todo!()` here would panic in `Drop` while unwinding, an abort.
-        let _ = self;
-        let _ = child.kill();
+        let mut groups = self.lock();
+        let id = child.id();
+        let signaled = kill_group(id);
+        if let Some(groups) = groups.as_mut() {
+            let _ = groups.remove(&id);
+        }
+        if !signaled {
+            let _ = child.kill();
+        }
     }
 }
 

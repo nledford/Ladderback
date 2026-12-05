@@ -6,5 +6,17 @@
 /// A thread of its own takes them for the rest of the process.
 #[cfg(unix)]
 pub fn watch(before: fn()) -> std::io::Result<()> {
-    todo!("watch the stop signals: {before:?}")
+    use signal_hook::consts::{SIGINT, SIGQUIT, SIGTERM};
+
+    let mut signals = signal_hook::iterator::Signals::new([SIGINT, SIGQUIT, SIGTERM])?;
+    std::thread::Builder::new()
+        .name("stop-signals".to_owned())
+        .spawn(move || {
+            for signal in signals.forever() {
+                before();
+                // Returns only for a signal whose default is to go on.
+                let _ = signal_hook::low_level::emulate_default_handler(signal);
+            }
+        })?;
+    Ok(())
 }
