@@ -504,12 +504,11 @@ pub(crate) fn cell_sentence_view(sentence: Sentence) -> impl IntoView {
     }
 }
 
-/// A catalog's text in a table's cell, each placeable in it (a name, a path,
-/// an address) a `placeable` of its own: the cell moves one whole to the next
-/// line rather than breaking it where a line runs out, and breaks one longer
-/// than a line only after a separator in it (#430, #482).
+/// A catalog's text in a table's cell. A placeable (a name, path, or address)
+/// and its trailing punctuation move to the next line together. If they are
+/// wider than the cell, they can break after a separator (#430, #482, #512).
 pub(crate) fn runs_view(text: &str) -> impl IntoView + use<> {
-    runs(text)
+    let content = runs(text)
         .into_iter()
         .map(|run| match run {
             Run::Words(words) => words.to_owned().into_any(),
@@ -517,7 +516,15 @@ pub(crate) fn runs_view(text: &str) -> impl IntoView + use<> {
                 view! { <span class="placeable">{address_view(placeable)}</span> }.into_any()
             }
         })
-        .collect_view()
+        .collect_view();
+    // Give the inline blocks the prose's direction, not the page's (an
+    // untranslated message can run the other way). Keep the enclosing span
+    // in the surrounding bidi paragraph rather than making it an isolate.
+    view! {
+        <span dir="auto" class="[unicode-bidi:normal]">
+            {content}
+        </span>
+    }
 }
 
 /// An address, or any text that splits like one, which may break only

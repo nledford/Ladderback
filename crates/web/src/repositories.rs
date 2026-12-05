@@ -661,10 +661,17 @@ impl Sentence {
 const FIRST_ISOLATE: char = '\u{2068}';
 const POP_ISOLATE: char = '\u{2069}';
 
+// Sentence endings and closing punctuation that can follow a placeable
+// directly. Do not take spaces or opening punctuation from the next words.
+const TRAILING_PUNCTUATION: &[char] = &[
+    '.', ',', ';', ':', '!', '?', '…', ')', ']', '}', '’', '”', '»', '›', '。', '、', '．', '，',
+    '；', '：', '！', '？', '）', '］', '｝', '〉', '》', '」', '』', '】', '〕',
+];
+
 /// A stretch of a catalog's text as a cell lays it out: words, which break
 /// where words do, or a placeable the catalog isolated (a name, a path, an
-/// address), its marks kept, which a cell keeps whole on a line that has room
-/// for it (#430, #482).
+/// address) with its bidi marks and attached punctuation, kept whole on a
+/// line that has room for it (#430, #482, #512).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Run<'a> {
     Words(&'a str),
@@ -672,9 +679,9 @@ pub(crate) enum Run<'a> {
 }
 
 /// `text` in its runs, in order, which joined are `text`: each outermost
-/// placeable from its first isolate to the pop that closes it, and the words
-/// between. A mark that closes nothing, or one never closed, is a character
-/// of the words around it.
+/// placeable from its first isolate through its closing mark and adjacent
+/// trailing punctuation, and the words between. Unmatched marks remain
+/// part of the words around them.
 pub(crate) fn runs(text: &str) -> Vec<Run<'_>> {
     let mut found = Vec::new();
     // Where the words not yet taken start, and the placeable that is open:
@@ -687,6 +694,12 @@ pub(crate) fn runs(text: &str) -> Vec<Run<'_>> {
             (FIRST_ISOLATE, Some((start, depth))) => open = Some((start, depth.saturating_add(1))),
             (POP_ISOLATE, Some((start, 1))) => {
                 let end = at.saturating_add(POP_ISOLATE.len_utf8());
+                // The span is an inline block, so the browser can break at
+                // its edge even before punctuation. Keep that punctuation
+                // inside the span but outside the value's bidi isolation.
+                let end = text.get(end..).map_or(end, |rest| {
+                    text.len() - rest.trim_start_matches(TRAILING_PUNCTUATION).len()
+                });
                 if let Some(before) = text.get(words..start).filter(|before| !before.is_empty()) {
                     found.push(Run::Words(before));
                 }
@@ -1851,10 +1864,45 @@ mod runs {
             vec![
                 Run::Placeable("\u{2068}3\u{2069}"),
                 Run::Words(" files in "),
-                Run::Placeable("\u{2068}home\u{2069}"),
-                Run::Words("."),
+                Run::Placeable("\u{2068}home\u{2069}."),
             ]
         );
+    }
+
+    #[test]
+    fn a_placeable_keeps_only_its_attached_punctuation() {
+        for (text, expected) in [
+            (
+                "\u{2068}sftp:me@nas:/srv/data\u{2069}, then try again.",
+                vec![
+                    Run::Placeable("\u{2068}sftp:me@nas:/srv/data\u{2069},"),
+                    Run::Words(" then try again."),
+                ],
+            ),
+            (
+                "\u{2068}/srv/données\u{2069}。」次へ",
+                vec![
+                    Run::Placeable("\u{2068}/srv/données\u{2069}。」"),
+                    Run::Words("次へ"),
+                ],
+            ),
+            (
+                "\u{2068}/srv/data\u{2069} (read only)",
+                vec![
+                    Run::Placeable("\u{2068}/srv/data\u{2069}"),
+                    Run::Words(" (read only)"),
+                ],
+            ),
+            (
+                "\u{2068}/srv/data\u{2069}（読み取り専用）",
+                vec![
+                    Run::Placeable("\u{2068}/srv/data\u{2069}"),
+                    Run::Words("（読み取り専用）"),
+                ],
+            ),
+        ] {
+            assert_eq!(runs(text), expected, "{text}");
+        }
     }
 
     #[test]
