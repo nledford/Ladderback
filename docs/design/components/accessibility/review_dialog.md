@@ -4,7 +4,7 @@
 
   Chromium may close the dialog on a second Escape in spite of the prevented `cancel`; the page keeps its own visible "Starting the forget…" line, so that is not silent.
 
-  A dialog closed and opened again before its `close` event comes, as an Escape and then Enter on the button that opened it can be in Chromium, counts that closing gone as it opens, and the late event, finding the dialog open, does nothing, so it never closes the dialog under the reader.
+  A review closed by Escape or by its owner is counted gone as it closes (the dialog's *Focus back as it closes*). One the browser closed alone, as Chromium can on a second Escape, and opened again before its `close` event comes is counted gone as it opens, and the late event, finding the dialog open, does nothing, so it never closes the dialog under the reader.
 
   A review with two ways to go ahead passes the second as `also`, a second `Confirmation` rendered after the confirm button, so the dismiss button stays first and the second choice last; under `working` it carries `aria-disabled` and ignores clicks, as the others do. Settings' restart dialog (§4.4) passes **Restart now** so while operations are running; the gallery's "Demo review to confirm" has **Confirm the demo review now**, and `features/ui/components/review_dialog.feature` pins the order Cancel, confirm, second choice, back to Cancel.
 
