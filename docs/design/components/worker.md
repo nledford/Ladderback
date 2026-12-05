@@ -174,4 +174,6 @@ The worker keeps its own lines under the cap: it cuts each text field (log messa
 
   The gate is held for the start only, not while the child runs, nor while `rclone` comes up: the engine starts that server itself, as rustic's backend does, and waits for its address outside the gate. That wait, and the one for `rclone version`'s answer, end 2 minutes after the open began, well inside the use case's read timeout: an `rclone` that hasn't answered by then is killed and reaped, and the open fails (#326).
 
+  On Unix, each of those two kinds of daemon-started `rclone` leads its own process group. The daemon kills the group before reaping its direct child, so a wrapper that does not use `exec` cannot leave rclone serving after the start deadline or after the evaluation ends ([decision 206](../decisions/206-rclone-stops-with-its-process-group.md)).
+
   Async code waits for the gate on tokio's blocking pool (`spawn_gate::hold_blocking`), so a start whose `exec` stalls never holds up the runtime's threads.

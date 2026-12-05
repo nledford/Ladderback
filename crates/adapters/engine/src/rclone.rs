@@ -14,13 +14,18 @@
 //! where it serves, the repository is rustic's own REST backend at that
 //! address, named `rclone:<path>`, as in rustic's. Unlike rustic's, the
 //! starts of one open have [`START_TIMEOUT`] to answer: an `rclone` that
-//! hasn't by then is killed and reaped, and the open fails (#326).
+//! hasn't by then is killed with its process group on Unix and reaped, and
+//! the open fails (decisions 58 and 206).
 
 use std::collections::BTreeMap;
+#[cfg(unix)]
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader};
-use std::process::{Child, ChildStderr, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
+#[cfg(unix)]
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -101,7 +106,7 @@ impl ServerCredentials {
 /// Dropping it stops the servers.
 pub(crate) struct Backends {
     pub(crate) backends: RepositoryBackends,
-    _servers: Vec<Server>,
+    _servers: Vec<Rclone>,
 }
 
 /// The backends of `of`, as its `to_backends` builds them: the cold half
@@ -189,7 +194,7 @@ struct Serving<'a> {
     credentials: &'a ServerCredentials,
     redactor: &'a Redactor,
     deadline: Deadline,
-    servers: &'a mut Vec<Server>,
+    servers: &'a mut Vec<Rclone>,
 }
 
 impl Serving<'_> {
@@ -252,13 +257,14 @@ impl Serving<'_> {
         // as rustic's do: one can carry a credential the redactor doesn't
         // know, such as a token typed into `rclone-command` (I4, #874).
         log::debug!("starting rclone");
-        let _ = command.args(rclone_command.args()).stderr(Stdio::piped());
-        let mut server = Server {
-            reader: None,
-            child: spawn_gate::hold(|| command.spawn()).map_err(|error| {
-                RusticError::with_source(ErrorKind::ExternalCommand, NOT_STARTED, error)
-            })?,
-        };
+        let _ = command
+            .args(rclone_command.args())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        let mut server = Rclone::spawn(&mut command).map_err(|error| {
+            RusticError::with_source(ErrorKind::ExternalCommand, NOT_STARTED, error)
+        })?;
         let output = BufReader::new(server.child.stderr.take().ok_or_else(|| {
             RusticError::new(
                 ErrorKind::ExternalCommand,
@@ -277,7 +283,7 @@ impl Serving<'_> {
         )?);
         let address = match rest_url {
             Some(address) => address,
-            None => served_at(&mut server.child, &heard, self.deadline)?,
+            None => served_at(&mut server, &heard, self.deadline)?,
         };
         let url = if use_password {
             let Some(host) = address.strip_prefix("http://") else {
@@ -358,26 +364,142 @@ impl WriteBackend for Served {
     }
 }
 
-/// A started `rclone` server, stopped and reaped when dropped, and the
-/// thread reading its output joined: what the server writes while it stops
-/// is logged before this returns, inside whatever masking the caller holds
-/// (I4), as rustic's own backend does.
-struct Server {
-    child: Child,
-    reader: Option<JoinHandle<()>>,
+// The process runs at most one daemon. These groups belong to that process,
+// not to the retention calls (whose blocking tasks can outlive shutdown).
+#[cfg(unix)]
+static ACTIVE: Mutex<Option<BTreeSet<u32>>> = Mutex::new(Some(BTreeSet::new()));
+
+#[cfg(unix)]
+fn active() -> MutexGuard<'static, Option<BTreeSet<u32>>> {
+    ACTIVE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-impl Drop for Server {
-    fn drop(&mut self) {
-        // An `rclone` that has exited already is only reaped.
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        // Ends with the output: now the server is gone, unless a program it
-        // started still holds the pipe, which this then waits for.
+/// Stop all daemon-started retention commands and seal their registry.
+/// Called before shutdown can abandon the blocking tasks that own them.
+pub fn stop_retention_commands() {
+    #[cfg(unix)]
+    {
+        let mut active = active();
+        if let Some(groups) = active.take() {
+            for id in groups {
+                let _ = kill_group(id);
+            }
+        }
+    }
+}
+
+/// For a local MCP session, stop retention commands before letting a
+/// terminal interrupt or termination signal end the process as usual.
+#[cfg(unix)]
+pub fn watch_retention_interrupts() -> std::io::Result<()> {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+
+    let mut signals = signal_hook::iterator::Signals::new([SIGHUP, SIGINT, SIGQUIT, SIGTERM])?;
+    std::thread::Builder::new()
+        .name("retention-signals".to_owned())
+        .spawn(move || {
+            for signal in signals.forever() {
+                stop_retention_commands();
+                let _ = signal_hook::low_level::emulate_default_handler(signal);
+            }
+        })?;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn starts_closed() -> std::io::Error {
+    std::io::Error::other("retention commands are stopping")
+}
+
+/// A started `rclone` and its output reader. Stopping it kills its process
+/// group where supported, reaps the direct child and joins the reader, so
+/// the output is logged inside whatever masking the caller holds (I4).
+struct Rclone {
+    child: Child,
+    reader: Option<JoinHandle<()>>,
+    stopped: bool,
+}
+
+impl Rclone {
+    fn spawn(command: &mut Command) -> std::io::Result<Self> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        let child = spawn_gate::hold(|| {
+            #[cfg(unix)]
+            if active().is_none() {
+                return Err(starts_closed());
+            }
+            command.spawn()
+        })?;
+        let process = Self {
+            child,
+            reader: None,
+            stopped: false,
+        };
+        // Shutdown must not wait on spawn (which can stall in exec).
+        // If it raced this start, the guard stops the child on return.
+        #[cfg(unix)]
+        if !register(process.child.id()) {
+            return Err(starts_closed());
+        }
+        Ok(process)
+    }
+
+    fn stop(&mut self) -> std::io::Result<ExitStatus> {
+        // Signal before any wait, even if the wrapper has already exited:
+        // after reaping it, its PID could name someone else's group.
+        self.stopped = true;
+        self.kill();
+        let status = self.child.wait();
         if let Some(reader) = self.reader.take() {
             let _ = reader.join();
         }
+        status
     }
+
+    fn kill(&mut self) {
+        #[cfg(unix)]
+        {
+            let mut active = active();
+            let id = self.child.id();
+            let signaled = kill_group(id);
+            // Keep the registry locked until the signal is sent, and
+            // remove the ID before either path can reap the child.
+            if let Some(groups) = active.as_mut() {
+                let _ = groups.remove(&id);
+            }
+            if signaled {
+                return;
+            }
+        }
+        let _ = self.child.kill();
+    }
+}
+
+impl Drop for Rclone {
+    fn drop(&mut self) {
+        if !self.stopped {
+            let _ = self.stop();
+        }
+    }
+}
+
+#[cfg(unix)]
+fn register(id: u32) -> bool {
+    active().as_mut().is_some_and(|groups| groups.insert(id))
+}
+
+#[cfg(unix)]
+fn kill_group(id: u32) -> bool {
+    use nix::sys::signal::{Signal, killpg};
+    use nix::unistd::Pid;
+
+    i32::try_from(id)
+        .ok()
+        .is_some_and(|pid| killpg(Pid::from_raw(pid), Signal::SIGKILL).is_ok())
 }
 
 /// Fails unless `rclone`, run as `rclone version`, is [`OLDEST_VERSION`] or
@@ -390,12 +512,11 @@ fn supported_version(mut rclone: Command, deadline: Deadline) -> RusticResult<()
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let mut child = spawn_gate::hold(|| rclone.spawn()).map_err(version_failed)?;
-    let first = first_line(&mut child, deadline);
-    // What it does after its first line is not waited for. An `rclone
-    // version` that has exited already is only reaped.
-    let _ = child.kill();
-    let _ = child.wait().map_err(version_failed)?;
+    let mut process = Rclone::spawn(&mut rclone).map_err(version_failed)?;
+    let first = first_line(&mut process, deadline);
+    // Once the first line arrives or the deadline expires, stop the whole
+    // command before joining its reader: a descendant may hold stdout.
+    let _ = process.stop().map_err(version_failed)?;
     let first = first?;
     let first = String::from_utf8_lossy(&first);
     match version_of(&first) {
@@ -488,24 +609,18 @@ fn version_failed(error: std::io::Error) -> Box<RusticError> {
 }
 
 /// The first line `rclone version` writes, read on a thread of its own so
-/// the wait for it ends at `deadline`; a version still silent then is
-/// killed, which ends its output, and so the thread, which is joined before
-/// this returns. An output that ends first is an empty line.
-fn first_line(child: &mut Child, deadline: Deadline) -> RusticResult<Vec<u8>> {
-    let stdout = child.stdout.take().ok_or_else(|| {
+/// the wait for it ends at `deadline`. An output that ends first is an empty
+/// line. The caller stops the process and joins the reader afterward.
+fn first_line(process: &mut Rclone, deadline: Deadline) -> RusticResult<Vec<u8>> {
+    let stdout = process.child.stdout.take().ok_or_else(|| {
         RusticError::new(
             ErrorKind::ExternalCommand,
             "Could not get the output of `rclone version`. Please check if rclone is installed correctly and is in your PATH.",
         )
     })?;
     let (said, heard) = sync_channel(1);
-    let reader = read_first_line(stdout, said)?;
-    let answer = heard.recv_timeout(deadline.left());
-    if answer.is_err() {
-        let _ = child.kill();
-    }
-    let _ = reader.join();
-    match answer {
+    process.reader = Some(read_first_line(stdout, said)?);
+    match heard.recv_timeout(deadline.left()) {
         Ok(read) => read.map_err(version_failed),
         Err(RecvTimeoutError::Timeout) => Err(deadline.missed(
             "`rclone version` did not answer within {timeout}. Please check if rclone is installed and working correctly.",
@@ -550,9 +665,9 @@ fn read_first_line(
 
 /// Waits until the server says where it serves, and returns that address,
 /// for as long as `deadline` leaves. A server that hasn't said by then is
-/// given up, and stopped and reaped as its [`Server`] is dropped.
+/// given up, and stopped and reaped as its [`Rclone`] is dropped.
 fn served_at(
-    child: &mut Child,
+    process: &mut Rclone,
     heard: &Receiver<std::io::Result<String>>,
     deadline: Deadline,
 ) -> RusticResult<String> {
@@ -569,8 +684,7 @@ fn served_at(
         Err(RecvTimeoutError::Disconnected) => {
             // Its output ended: it exited, or it never will say. Killing an
             // `rclone` that has exited keeps the status it exited with.
-            let _ = child.kill();
-            let status = child.wait().map_err(|error| {
+            let status = process.stop().map_err(|error| {
                 RusticError::with_source(
                     ErrorKind::ExternalCommand,
                     "Experienced an error while running rclone. Please check if rclone is installed and working correctly.",
@@ -599,9 +713,8 @@ fn address_in(line: &str) -> Option<String> {
 /// stops it, and logs each line, masked (I4). Until `serving` has an
 /// address, the first line that says where the server serves goes to it,
 /// unlogged, as rustic leaves it, and so does a failure to read; with no
-/// `serving`, every line is logged. The thread ends when the output does:
-/// when the server is stopped, unless a program it started still holds it;
-/// [`Server`]'s drop waits for that.
+/// `serving`, every line is logged. The thread ends when the output does;
+/// [`Rclone`]'s stop waits for that after killing the group.
 fn read_output(
     mut output: BufReader<ChildStderr>,
     redactor: Redactor,
@@ -847,6 +960,124 @@ mod tests {
             !alive(&pid),
             "the rclone stand-in is still running, or unreaped"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_wrapped_rclone_version_stops_its_child_at_the_deadline() {
+        // The shell stays around to wait; sleep inherits the version's stdout
+        // and holds it open until it dies. On failure it expires on its own.
+        let command = rclone_version("sleep 5 & wait");
+        let deadline = Deadline::from_now(START);
+        let error = supported_version(command, deadline).expect_err("the wrapper never answers");
+        assert!(
+            error.to_string().contains("did not answer within 3s"),
+            "{error}"
+        );
+        assert!(
+            deadline.since.elapsed() < START + Duration::from_secs(1),
+            "the stand-in held the version pipe more than a second past the deadline"
+        );
+    }
+
+    // Unlike signal 0, ps distinguishes an orphan that has exited but whose
+    // new parent hasn't reaped it, which can happen in a container.
+    #[cfg(unix)]
+    fn wait_for_process_state(pid: &std::path::Path, start: Instant, ready: impl Fn(&str) -> bool) {
+        let pid = std::fs::read_to_string(pid).unwrap();
+        loop {
+            let mut ps = Command::new("ps");
+            let _ = ps
+                .args(["-o", "stat=", "-p", pid.trim()])
+                .stdout(Stdio::piped());
+            let output = spawn_gate::hold(|| ps.spawn())
+                .unwrap()
+                .wait_with_output()
+                .unwrap();
+            let state = std::str::from_utf8(&output.stdout).unwrap().trim();
+            assert!(
+                start.elapsed() < Duration::from_secs(1),
+                "process {} did not change state in one second: {state}",
+                pid.trim()
+            );
+            if ready(state) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_wrapped_rclone_version_stops_its_child_after_a_valid_answer() {
+        let scratch = tempfile::tempdir().unwrap();
+        let pid = scratch.path().join("child");
+        let mut command =
+            rclone_version(r#"sleep 5 >/dev/null & echo "$!" > "$1"; echo "rclone v1.65.0"; wait"#);
+        let _ = command.arg(&pid);
+        let since = Instant::now();
+        supported_version(command, in_time()).unwrap();
+        wait_for_process_state(&pid, since, |state| {
+            state.is_empty() || state.starts_with('Z')
+        });
+    }
+
+    #[cfg(unix)]
+    fn wrapped_server(script: &str) -> BackendOptions {
+        BackendOptions::default()
+            .repository("rclone:demo-remote:repo".to_owned())
+            .options(BTreeMap::from([(
+                "rclone-command".to_owned(),
+                format!("sh -c '{script}' sh"),
+            )]))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_wrapped_rclone_server_stops_its_child_at_the_deadline() {
+        let options = wrapped_server("sleep 5 & wait");
+        let credentials = ServerCredentials::random();
+        let redactor = Redactor::new(credentials.secrets());
+        let since = Instant::now();
+        let Err(error) = backends_within(&options, &credentials, &redactor, START) else {
+            panic!("the wrapper never says where it serves");
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("did not say where it serves within 3s"),
+            "{error}"
+        );
+        assert!(
+            since.elapsed() < START + Duration::from_secs(1),
+            "the stand-in held the server pipe more than a second past the deadline"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_wrapped_rclone_server_stops_its_child_when_the_backends_are_dropped() {
+        let scratch = tempfile::tempdir().unwrap();
+        let leader = scratch.path().join("leader");
+        let child = scratch.path().join("child");
+        let options = wrapped_server(&format!(
+            r#"echo "$$" > "{}"; (echo "Serving restic REST API on http://127.0.0.1:1/" >&2; exec sleep 5) & echo "$!" > "{}"; exit 0"#,
+            leader.display(),
+            child.display(),
+        ));
+        let credentials = ServerCredentials::random();
+        let redactor = Redactor::new(credentials.secrets());
+        let backends = backends(&options, &credentials, &redactor).unwrap();
+        wait_for_process_state(&leader, Instant::now(), |state| state.starts_with('Z'));
+        let since = Instant::now();
+        drop(backends);
+        assert!(
+            since.elapsed() < Duration::from_secs(1),
+            "the stand-in held the server pipe more than a second after cleanup began"
+        );
+        wait_for_process_state(&child, since, |state| {
+            state.is_empty() || state.starts_with('Z')
+        });
     }
 
     #[cfg(unix)]

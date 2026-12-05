@@ -550,11 +550,20 @@ impl Session {
                 .map(|(server, held)| (server, Some(held))),
         };
         match started {
-            Ok((server, held)) => Ok(Ok(Self {
-                runtime,
-                server,
-                held,
-            })),
+            Ok((server, held)) => {
+                #[cfg(unix)]
+                if held.is_some()
+                    && let Err(error) = engine::watch_retention_interrupts()
+                {
+                    Self::stop(runtime, held);
+                    return Err(error);
+                }
+                Ok(Ok(Self {
+                    runtime,
+                    server,
+                    held,
+                }))
+            }
             Err(refused) => {
                 say(localizer, refused.message, &refused.args)?;
                 Ok(Err(ExitCode::FAILURE))
@@ -590,6 +599,7 @@ impl Session {
     /// `daemon-shut-down` and the log closed (decision 92).
     fn stop(runtime: tokio::runtime::Runtime, held: Option<composition::mcp_server::Held>) {
         if let Some(held) = &held {
+            engine::stop_retention_commands();
             runtime.block_on(held.stop());
         }
         // A read of stdin can't be canceled: the runtime isn't waited for.
@@ -965,6 +975,7 @@ fn run_daemon(
         // that can't be listened for is `None`, and never comes.
         let interrupt = tokio::signal::unix::signal(SignalKind::interrupt()).ok();
         let terminate = tokio::signal::unix::signal(SignalKind::terminate()).ok();
+        let hangup = tokio::signal::unix::signal(SignalKind::hangup()).ok();
         let listener = match http_adapter::GatedListener::bind(listen).await {
             Ok(listener) => listener,
             Err(error) => {
@@ -1120,7 +1131,7 @@ fn run_daemon(
         );
         let (cause_tx, mut cause) = tokio::sync::oneshot::channel();
         let shutdown = async move {
-            let _ = cause_tx.send(shutdown_signal(interrupt, terminate, restart).await);
+            let _ = cause_tx.send(shutdown_signal(interrupt, terminate, hangup, restart).await);
         };
         let serving = match listener {
             Listening::Door(listener) => Box::pin(http_adapter::serve_connections(
@@ -1160,6 +1171,7 @@ fn run_daemon(
             watching.abort();
         }
         let workers_stopped = workers.stop();
+        engine::stop_retention_commands();
         runs.freeze();
         log::info!("stopping ({})", cause.said());
         let mut stop = Stopping::new(shutdown::LIMIT);
@@ -1363,16 +1375,18 @@ impl Cause {
     }
 }
 
-/// Resolves on Ctrl-C (`interrupt`), SIGTERM (`terminate`), or once a
-/// restart asked for is due, with its cause.
+/// Resolves on Ctrl-C (`interrupt`), SIGTERM, SIGHUP, or a restart becoming
+/// due, with its cause.
 async fn shutdown_signal(
     interrupt: Option<Signal>,
     terminate: Option<Signal>,
+    hangup: Option<Signal>,
     restart: http_adapter::Restart,
 ) -> Cause {
     tokio::select! {
         () = received(interrupt) => Cause::Signal("SIGINT"),
         () = received(terminate) => Cause::Signal("SIGTERM"),
+        () = received(hangup) => Cause::Signal("SIGHUP"),
         asker = restart.due() => Cause::Restart(asker),
     }
 }
