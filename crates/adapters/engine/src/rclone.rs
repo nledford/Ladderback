@@ -15,12 +15,14 @@
 //! address, named `rclone:<path>`, as in rustic's. Unlike rustic's, the
 //! starts of one open have [`START_TIMEOUT`] to answer: an `rclone` that
 //! hasn't by then is killed and reaped, and the open fails (#326).
+//! Dropping a retention read stops its servers, and each REST request
+//! has a bounded timeout and no REST retries (#346).
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, ChildStderr, ChildStdout, Command, Stdio};
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -64,12 +66,26 @@ const OLDEST_VERSION: (u64, u64, u64) = (1, 52, 2);
 /// its remote says so in its own words first.
 const START_TIMEOUT: Duration = Duration::from_secs(120);
 
-// The use case gives up on a read at its read timeout, and nothing stops
-// the thread it gave up on: so the starts end well before it, and no
-// `rclone` start of an evaluation outlives the read that waited for it.
+/// What a REST request of a retention read has when the repository sets no
+/// `timeout`: retention reads config, keys and snapshots, not large packs.
+/// It bounds a request even on a connection that stopping the server
+/// doesn't close, such as one through a proxy (#346).
+const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// The most a REST request of a retention read has, whatever the
+/// repository's `timeout` says: what the read's limit leaves once the
+/// starts have had theirs, so a start and one silent request end within
+/// the read (decision 58).
+const MOST_REQUEST_TIMEOUT: Duration = Duration::from_secs(
+    app::maintenance::READ_TIMEOUT
+        .as_secs()
+        .unsigned_abs()
+        .saturating_sub(START_TIMEOUT.as_secs()),
+);
+
 const _: () = assert!(
-    START_TIMEOUT.as_secs() < app::maintenance::READ_TIMEOUT.as_secs().unsigned_abs(),
-    "an rclone start must end before the read that waits for it gives up"
+    DEFAULT_REQUEST_TIMEOUT.as_secs() <= MOST_REQUEST_TIMEOUT.as_secs(),
+    "rclone startup and a silent first request must end within the retention read timeout"
 );
 
 /// The user and password an `rclone` server is started with, and the
@@ -108,22 +124,24 @@ pub(crate) struct Backends {
 /// reads `options` and `options-cold`, the hot half `options` and
 /// `options-hot`, a half's own option replacing the shared one. A server
 /// is started with `credentials`, and its output logged through `redactor`;
-/// the starts have [`START_TIMEOUT`] to serve.
+/// the starts have [`START_TIMEOUT`] to serve, and `read_servers` lets
+/// the caller interrupt direct requests by stopping rclone.
 pub(crate) fn backends(
     of: &BackendOptions,
     credentials: &ServerCredentials,
     redactor: &Redactor,
+    read_servers: &ReadServers,
 ) -> RusticResult<Backends> {
-    backends_within(of, credentials, redactor, START_TIMEOUT)
+    backends_within(of, credentials, redactor, START_TIMEOUT, read_servers)
 }
 
-/// [`backends`], with the `rclone` starts of the open given `within` to
-/// serve.
+/// [`backends`], with the starts given `within` to serve.
 fn backends_within(
     of: &BackendOptions,
     credentials: &ServerCredentials,
     redactor: &Redactor,
     within: Duration,
+    read_servers: &ReadServers,
 ) -> RusticResult<Backends> {
     let mut servers = Vec::new();
     let repository = of.repository.as_ref().ok_or_else(|| {
@@ -136,6 +154,7 @@ fn backends_within(
         credentials,
         redactor,
         deadline: Deadline::from_now(within),
+        read_servers,
         servers: &mut servers,
     };
     let mut options = of.options.clone();
@@ -189,6 +208,7 @@ struct Serving<'a> {
     credentials: &'a ServerCredentials,
     redactor: &'a Redactor,
     deadline: Deadline,
+    read_servers: &'a ReadServers,
     servers: &'a mut Vec<Server>,
 }
 
@@ -221,6 +241,8 @@ impl Serving<'_> {
         path: &str,
         options: BTreeMap<String, String>,
     ) -> RusticResult<Arc<dyn WriteBackend>> {
+        // Every start below checks, under the gate, that the read is still
+        // wanted: a read dropped before it starts no `rclone`.
         let rclone_command = options.get("rclone-command");
         let use_password = match options.get("use-password") {
             Some(value) => value.parse().map_err(|error| {
@@ -233,7 +255,7 @@ impl Serving<'_> {
             None => true,
         };
         if use_password && rclone_command.is_none() {
-            supported_version(Command::new("rclone"), self.deadline)?;
+            supported_version(Command::new("rclone"), self.deadline, self.read_servers)?;
         }
         let mut rclone_command: CommandInput = rclone_command
             .map_or(DEFAULT_COMMAND, String::as_str)
@@ -253,13 +275,16 @@ impl Serving<'_> {
         // know, such as a token typed into `rclone-command` (I4, #874).
         log::debug!("starting rclone");
         let _ = command.args(rclone_command.args()).stderr(Stdio::piped());
+        let mut child = self.read_servers.spawn(&mut command, |error| {
+            RusticError::with_source(ErrorKind::ExternalCommand, NOT_STARTED, error)
+        })?;
+        let stderr = child.stderr.take();
         let mut server = Server {
             reader: None,
-            child: spawn_gate::hold(|| command.spawn()).map_err(|error| {
-                RusticError::with_source(ErrorKind::ExternalCommand, NOT_STARTED, error)
-            })?,
+            child: Arc::new(Mutex::new(Some(child))),
         };
-        let output = BufReader::new(server.child.stderr.take().ok_or_else(|| {
+        self.read_servers.register(&server.child)?;
+        let output = BufReader::new(stderr.ok_or_else(|| {
             RusticError::new(
                 ErrorKind::ExternalCommand,
                 "Could not get stderr of rclone. Please check if rclone is installed and working correctly.",
@@ -277,7 +302,7 @@ impl Serving<'_> {
         )?);
         let address = match rest_url {
             Some(address) => address,
-            None => served_at(&mut server.child, &heard, self.deadline)?,
+            None => served_at(&server, &heard, self.deadline)?,
         };
         let url = if use_password {
             let Some(host) = address.strip_prefix("http://") else {
@@ -291,13 +316,57 @@ impl Serving<'_> {
         } else {
             address
         };
-        let rest = RestBackend::new(url, options)?;
+        let timeout = request_timeout(configured_timeout(&options)?);
+        let rest = rest_within(&url, options, timeout)?;
         self.servers.push(server);
         Ok(Arc::new(Served {
             location: format!("rclone:{path}"),
             rest,
+            read_servers: self.read_servers.clone(),
         }))
     }
+}
+
+/// The timeout a repository's options set for each request, as rustic reads
+/// it: a duration such as `30s`, a negative one being none at all.
+fn configured_timeout(options: &BTreeMap<String, String>) -> RusticResult<Option<Duration>> {
+    let _ = options;
+    todo!("#346: read the repository's timeout")
+}
+
+/// How long each REST request of a retention read has: the repository's
+/// own `timeout` up to [`MOST_REQUEST_TIMEOUT`], and
+/// [`DEFAULT_REQUEST_TIMEOUT`] when it sets none (#346).
+fn request_timeout(configured: Option<Duration>) -> Duration {
+    let _ = configured;
+    todo!("#346: cap the repository's timeout")
+}
+
+/// The daemon's REST connection to its own bridge has one attempt. Rclone
+/// retries against the remote itself, and rustic's retries and backoff on
+/// this side would each start a fresh request timeout against a server that
+/// is silent (decision 58).
+fn rest_within(
+    url: &str,
+    mut options: BTreeMap<String, String>,
+    timeout: Duration,
+) -> RusticResult<RestBackend> {
+    let _ = (url, &mut options, timeout);
+    todo!("#346: one attempt, with the request timeout")
+}
+
+/// Whether `error` is a request that ran out of its time: a REST request's
+/// timeout, which rustic keeps as the cause of its error (#346).
+pub(crate) fn timed_out(error: &(dyn std::error::Error + 'static)) -> bool {
+    let _ = error;
+    todo!("#346: tell a timeout from other failures")
+}
+
+fn read_expired() -> Box<RusticError> {
+    RusticError::new(
+        ErrorKind::InputOutput,
+        "The rclone repository read timed out.",
+    )
 }
 
 /// rustic's REST backend at the address an `rclone` server serves on, named
@@ -307,6 +376,18 @@ impl Serving<'_> {
 struct Served {
     location: String,
     rest: RestBackend,
+    read_servers: ReadServers,
+}
+
+impl Served {
+    fn request<T>(&self, request: impl FnOnce(&RestBackend) -> RusticResult<T>) -> RusticResult<T> {
+        self.read_servers.check_running()?;
+        let result = request(&self.rest);
+        // A proxy or an independent rest-url may answer even after the
+        // server was stopped. Don't keep evaluating an abandoned read.
+        self.read_servers.check_running()?;
+        result
+    }
 }
 
 impl ReadBackend for Served {
@@ -315,11 +396,11 @@ impl ReadBackend for Served {
     }
 
     fn list_with_size(&self, tpe: FileType) -> RusticResult<Vec<(Id, u32)>> {
-        self.rest.list_with_size(tpe)
+        self.request(|rest| rest.list_with_size(tpe))
     }
 
     fn read_full(&self, tpe: FileType, id: &Id) -> RusticResult<Bytes> {
-        self.rest.read_full(tpe, id)
+        self.request(|rest| rest.read_full(tpe, id))
     }
 
     fn read_partial(
@@ -330,7 +411,7 @@ impl ReadBackend for Served {
         offset: u32,
         length: u32,
     ) -> RusticResult<Bytes> {
-        self.rest.read_partial(tpe, id, cacheable, offset, length)
+        self.request(|rest| rest.read_partial(tpe, id, cacheable, offset, length))
     }
 
     fn warmup_path(&self, tpe: FileType, id: &Id) -> String {
@@ -340,7 +421,7 @@ impl ReadBackend for Served {
 
 impl WriteBackend for Served {
     fn create(&self) -> RusticResult<()> {
-        self.rest.create()
+        self.request(|rest| rest.create())
     }
 
     fn write_bytes(
@@ -350,11 +431,94 @@ impl WriteBackend for Served {
         cacheable: bool,
         content: BytesList,
     ) -> RusticResult<()> {
-        self.rest.write_bytes(tpe, id, cacheable, content)
+        self.request(|rest| rest.write_bytes(tpe, id, cacheable, content))
     }
 
     fn remove(&self, tpe: FileType, id: &Id, cacheable: bool) -> RusticResult<()> {
-        self.rest.remove(tpe, id, cacheable)
+        self.request(|rest| rest.remove(tpe, id, cacheable))
+    }
+}
+
+type ServerChild = Mutex<Option<Child>>;
+
+/// The async read owns the guard, and the blocking evaluation owns the
+/// registry. A drop signals the servers without waiting for their exit
+/// or for the blocking evaluation that will reap them.
+pub(crate) struct StopRead(ReadServers);
+
+impl StopRead {
+    pub(crate) fn new() -> (Self, ReadServers) {
+        todo!("#346: a read that stops its servers when dropped")
+    }
+}
+
+impl Drop for StopRead {
+    fn drop(&mut self) {
+        let children = self
+            .0
+            .children
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        for child in children
+            .into_iter()
+            .flatten()
+            .filter_map(|child| child.upgrade())
+        {
+            if let Some(child) = child
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_mut()
+            {
+                let _ = child.kill();
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct ReadServers {
+    // None means the caller dropped the read. Weak handles keep process
+    // ownership and reaping with the evaluation.
+    children: Arc<Mutex<Option<Vec<Weak<ServerChild>>>>>,
+}
+
+impl Default for ReadServers {
+    fn default() -> Self {
+        Self {
+            children: Arc::new(Mutex::new(Some(Vec::new()))),
+        }
+    }
+}
+
+impl ReadServers {
+    fn spawn(
+        &self,
+        command: &mut Command,
+        error: impl FnOnce(std::io::Error) -> Box<RusticError>,
+    ) -> RusticResult<Child> {
+        spawn_gate::hold(|| {
+            self.check_running()?;
+            command.spawn().map_err(error)
+        })
+    }
+
+    fn check_running(&self) -> RusticResult<()> {
+        self.children
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|_| ())
+            .ok_or_else(read_expired)
+    }
+
+    fn register(&self, child: &Arc<ServerChild>) -> RusticResult<()> {
+        let mut state = self.children.lock().unwrap_or_else(PoisonError::into_inner);
+        state
+            .as_mut()
+            .ok_or_else(read_expired)?
+            .push(Arc::downgrade(child));
+        Ok(())
     }
 }
 
@@ -363,15 +527,31 @@ impl WriteBackend for Served {
 /// is logged before this returns, inside whatever masking the caller holds
 /// (I4), as rustic's own backend does.
 struct Server {
-    child: Child,
+    child: Arc<ServerChild>,
     reader: Option<JoinHandle<()>>,
+}
+
+impl Server {
+    fn reap(&self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        // Release the lock before waiting, so the async caller's drop
+        // never waits for either the reap or the stderr reader.
+        let child = self
+            .child
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        child
+            .map(|mut child| {
+                let _ = child.kill();
+                child.wait()
+            })
+            .transpose()
+    }
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
-        // An `rclone` that has exited already is only reaped.
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let _ = self.reap();
         // Ends with the output: now the server is gone, unless a program it
         // started still holds the pipe, which this then waits for.
         if let Some(reader) = self.reader.take() {
@@ -384,18 +564,31 @@ impl Drop for Server {
 /// newer, or when it hasn't answered by `deadline`. Its start holds the
 /// gate, the wait for its answer doesn't. Only its first line is read, and
 /// once it is, the version is killed if it is still running, and reaped.
-fn supported_version(mut rclone: Command, deadline: Deadline) -> RusticResult<()> {
+/// It is registered with `read_servers` as a server is, so a dropped read
+/// stops it too, and the evaluation stops waiting on it (#346).
+fn supported_version(
+    mut rclone: Command,
+    deadline: Deadline,
+    read_servers: &ReadServers,
+) -> RusticResult<()> {
     let _ = rclone
         .arg("version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let mut child = spawn_gate::hold(|| rclone.spawn()).map_err(version_failed)?;
-    let first = first_line(&mut child, deadline);
+    let mut child = read_servers.spawn(&mut rclone, version_failed)?;
+    let stdout = child.stdout.take();
+    let version = Server {
+        child: Arc::new(Mutex::new(Some(child))),
+        reader: None,
+    };
+    read_servers.register(&version.child)?;
+    let first = first_line(stdout, &version, deadline);
     // What it does after its first line is not waited for. An `rclone
     // version` that has exited already is only reaped.
-    let _ = child.kill();
-    let _ = child.wait().map_err(version_failed)?;
+    let _ = version.reap().map_err(version_failed)?;
+    // A read dropped meanwhile killed it: what it said is no answer.
+    read_servers.check_running()?;
     let first = first?;
     let first = String::from_utf8_lossy(&first);
     match version_of(&first) {
@@ -487,12 +680,17 @@ fn version_failed(error: std::io::Error) -> Box<RusticError> {
     )
 }
 
-/// The first line `rclone version` writes, read on a thread of its own so
-/// the wait for it ends at `deadline`; a version still silent then is
-/// killed, which ends its output, and so the thread, which is joined before
-/// this returns. An output that ends first is an empty line.
-fn first_line(child: &mut Child, deadline: Deadline) -> RusticResult<Vec<u8>> {
-    let stdout = child.stdout.take().ok_or_else(|| {
+/// The first line `rclone version` writes on `stdout`, read on a thread of
+/// its own so the wait for it ends at `deadline`; a version still silent
+/// then is killed and reaped, which ends its output, and so the thread,
+/// which is joined before this returns. An output that ends first is an
+/// empty line.
+fn first_line(
+    stdout: Option<ChildStdout>,
+    version: &Server,
+    deadline: Deadline,
+) -> RusticResult<Vec<u8>> {
+    let stdout = stdout.ok_or_else(|| {
         RusticError::new(
             ErrorKind::ExternalCommand,
             "Could not get the output of `rclone version`. Please check if rclone is installed correctly and is in your PATH.",
@@ -502,7 +700,7 @@ fn first_line(child: &mut Child, deadline: Deadline) -> RusticResult<Vec<u8>> {
     let reader = read_first_line(stdout, said)?;
     let answer = heard.recv_timeout(deadline.left());
     if answer.is_err() {
-        let _ = child.kill();
+        let _ = version.reap();
     }
     let _ = reader.join();
     match answer {
@@ -552,7 +750,7 @@ fn read_first_line(
 /// for as long as `deadline` leaves. A server that hasn't said by then is
 /// given up, and stopped and reaped as its [`Server`] is dropped.
 fn served_at(
-    child: &mut Child,
+    server: &Server,
     heard: &Receiver<std::io::Result<String>>,
     deadline: Deadline,
 ) -> RusticResult<String> {
@@ -569,8 +767,7 @@ fn served_at(
         Err(RecvTimeoutError::Disconnected) => {
             // Its output ended: it exited, or it never will say. Killing an
             // `rclone` that has exited keeps the status it exited with.
-            let _ = child.kill();
-            let status = child.wait().map_err(|error| {
+            let status = server.reap().map_err(|error| {
                 RusticError::with_source(
                     ErrorKind::ExternalCommand,
                     "Experienced an error while running rclone. Please check if rclone is installed and working correctly.",
@@ -581,7 +778,7 @@ fn served_at(
                 ErrorKind::ExternalCommand,
                 "rclone exited before it could start the REST server: `{exit_status}`. Please check the exit status for more information.",
             )
-            .attach_context("exit_status", status.to_string()))
+            .attach_context("exit_status", status.map_or_else(String::new, |status| status.to_string())))
         }
     }
 }
@@ -781,8 +978,9 @@ mod tests {
         // `version` follows the file as `$2`.
         let mut command = rclone_version("echo $$ > \"$1\"; exec sleep 10");
         let _ = command.arg(&pid);
-        let given_up = supported_version(command, Deadline::from_now(START))
-            .expect_err("a version that never answers is no version");
+        let given_up =
+            supported_version(command, Deadline::from_now(START), &ReadServers::default())
+                .expect_err("a version that never answers is no version");
         assert!(
             given_up.to_string().contains("did not answer within 3s"),
             "{given_up}"
@@ -804,7 +1002,7 @@ mod tests {
             rclone_version("echo $$ > \"$1\"; echo \"rclone v1.65.0\"; exec sleep 10");
         let _ = command.arg(&pid);
         let since = std::time::Instant::now();
-        supported_version(command, Deadline::from_now(START)).unwrap();
+        supported_version(command, Deadline::from_now(START), &ReadServers::default()).unwrap();
         assert!(
             since.elapsed() < START,
             "the answer was taken only once the stand-in exited"
@@ -834,7 +1032,13 @@ mod tests {
             .options(BTreeMap::from([("rclone-command".to_owned(), stand_in)]));
         let credentials = ServerCredentials::random();
         let redactor = Redactor::new(credentials.secrets());
-        let Err(given_up) = backends_within(&options, &credentials, &redactor, START) else {
+        let Err(given_up) = backends_within(
+            &options,
+            &credentials,
+            &redactor,
+            START,
+            &ReadServers::default(),
+        ) else {
             panic!("an rclone that never says where it serves serves nothing");
         };
         assert!(
@@ -849,15 +1053,424 @@ mod tests {
         );
     }
 
+    /// The most the re-run of a test in [`in_no_proxy_process`] may take:
+    /// each such test bounds its own waits well inside it.
+    #[cfg(unix)]
+    const RE_RUN: Duration = Duration::from_secs(60);
+
+    /// Runs `test` again in a process of its own, with loopback outside any
+    /// proxy, and fails unless it passes within [`RE_RUN`]: `true` here, and
+    /// `false` in that process, which then runs the test itself.
+    #[cfg(unix)]
+    fn in_no_proxy_process(test: &str) -> bool {
+        const ISOLATED: &str = "LADDERBACK_TEST_RCLONE_NO_PROXY";
+        if std::env::var_os(ISOLATED).is_some() {
+            return false;
+        }
+        // Its output goes to a file, so nothing has to read a pipe while
+        // this waits for it to end.
+        let output = tempfile::tempfile().unwrap();
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", test, "--nocapture"])
+            .env(ISOLATED, "1")
+            .env("NO_PROXY", "127.0.0.1")
+            .env("no_proxy", "127.0.0.1")
+            .stdout(output.try_clone().unwrap())
+            .stderr(output.try_clone().unwrap());
+        let mut child = spawn_gate::hold(|| command.spawn()).unwrap();
+        let since = Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break Some(status);
+            }
+            if since.elapsed() > RE_RUN {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let mut said = String::new();
+        let mut output = output;
+        std::io::Seek::rewind(&mut output).unwrap();
+        std::io::Read::read_to_string(&mut output, &mut said).unwrap();
+        assert!(
+            status.is_some_and(|status| status.success()),
+            "{test} ended with {status:?}:\n{said}"
+        );
+        true
+    }
+
+    /// How long a test below waits for a read to reach the endpoint it
+    /// stands in for: the `sh` start alone, so generous on a loaded machine.
+    #[cfg(unix)]
+    const REACHED: Duration = Duration::from_secs(10);
+
+    /// Waits until the read reaches `listener`, for at most [`REACHED`], and
+    /// returns its connection.
+    #[cfg(unix)]
+    fn reached(listener: &std::net::TcpListener, what: &str) -> std::net::TcpStream {
+        let since = Instant::now();
+        loop {
+            match listener.accept() {
+                Ok((socket, _)) => break socket,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(since.elapsed() < REACHED, "the read never reached {what}");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("accepting the read: {error}"),
+            }
+        }
+    }
+
+    /// The server announces its address and then accepts a request without
+    /// answering it. The read ends at the repository's own `timeout`, as a
+    /// timeout, without rustic's retries, and reaps the server even while
+    /// the connection is still open (#346).
+    #[cfg(unix)]
+    #[test]
+    fn a_serving_rclone_that_never_answers_is_reaped_by_the_read_deadline() {
+        use std::net::TcpListener;
+        use std::sync::mpsc::channel;
+
+        if in_no_proxy_process(
+            "rclone::tests::a_serving_rclone_that_never_answers_is_reaped_by_the_read_deadline",
+        ) {
+            return;
+        }
+
+        let scratch = tempfile::tempdir().unwrap();
+        let pid = scratch.path().join("pid");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let stand_in = format!(
+            "sh -c 'echo $$ > \"$1\"; echo \"Serving restic REST API on http://{address}/\" >&2; exec sleep 60' sh '{}'",
+            pid.display()
+        );
+        // With its 4 retries, rustic would take 5 s of requests and 15 s of
+        // backoff between them; with none, the read ends after 1 s.
+        let options = BackendOptions::default()
+            .repository("rclone:demo-remote:repo".to_owned())
+            .options(BTreeMap::from([
+                ("rclone-command".to_owned(), stand_in),
+                ("timeout".to_owned(), "1s".to_owned()),
+                ("retry".to_owned(), "4".to_owned()),
+            ]));
+        let (finished, answer) = channel();
+        let read = std::thread::spawn(move || {
+            let credentials = ServerCredentials::random();
+            let redactor = Redactor::new(credentials.secrets());
+            let result = (|| {
+                let backends = backends_within(
+                    &options,
+                    &credentials,
+                    &redactor,
+                    START,
+                    &ReadServers::default(),
+                )?;
+                backends.backends.repository().list_with_size(FileType::Key)
+            })();
+            finished.send(result).ok();
+        });
+
+        let _connection = reached(&listener, "rclone");
+        let since = Instant::now();
+        let given_up = answer
+            .recv_timeout(Duration::from_secs(8))
+            .expect("the read is still blocked long after its timeout")
+            .expect_err("the rclone stand-in never answered");
+        assert!(
+            since.elapsed() >= Duration::from_millis(900),
+            "the read ended before its timeout: {given_up}"
+        );
+        assert!(timed_out(&*given_up), "{given_up:?}");
+        read.join().unwrap();
+        assert!(!alive(&pid), "the rclone stand-in was not reaped");
+    }
+
+    /// A request whose connection is refused failed, but not for lack of
+    /// time: only a timeout is told as one.
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_connection_is_not_a_timeout() {
+        use std::net::TcpListener;
+
+        if in_no_proxy_process("rclone::tests::a_refused_connection_is_not_a_timeout") {
+            return;
+        }
+        // A port just let go of: nothing listens on it.
+        let address = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let refused = rest_within(&format!("http://{address}/"), BTreeMap::new(), START)
+            .unwrap()
+            .list_with_size(FileType::Key)
+            .expect_err("nothing listens there");
+        assert!(!timed_out(&*refused), "{refused:?}");
+    }
+
+    #[test]
+    fn a_request_has_the_repository_s_timeout_up_to_what_the_read_leaves() {
+        let most = MOST_REQUEST_TIMEOUT;
+        assert_eq!(most, Duration::from_secs(8 * 60), "10 minutes less 2");
+        let second = Duration::from_secs(1);
+        assert_eq!(request_timeout(Some(second)), second, "smaller");
+        assert_eq!(request_timeout(Some(most)), most, "equal");
+        assert_eq!(request_timeout(Some(most + second)), most, "larger");
+        assert_eq!(
+            request_timeout(Some(Duration::from_secs(30 * 60))),
+            most,
+            "much larger"
+        );
+        assert_eq!(
+            request_timeout(None),
+            Duration::from_secs(120),
+            "absent: 2 minutes"
+        );
+    }
+
+    #[test]
+    fn the_repository_s_timeout_is_read_as_rustic_reads_it() {
+        let of = |value: &str| {
+            configured_timeout(&BTreeMap::from([("timeout".to_owned(), value.to_owned())]))
+        };
+        assert_eq!(of("30s").unwrap(), Some(Duration::from_secs(30)));
+        assert_eq!(of("2m").unwrap(), Some(Duration::from_secs(120)));
+        assert_eq!(of("-5s").unwrap(), Some(Duration::ZERO), "negative");
+        let refused = of("soon").expect_err("not a duration");
+        assert!(refused.to_string().contains("`soon`"), "{refused}");
+        assert_eq!(configured_timeout(&BTreeMap::new()).unwrap(), None);
+    }
+
+    /// A read dropped after its registry stopped taking servers starts none:
+    /// a server started as the read is dropped is refused, and so stopped
+    /// by its own drop (#346).
+    #[test]
+    fn a_dropped_read_takes_no_more_servers() {
+        let (stop, read_servers) = StopRead::new();
+        let child: Arc<ServerChild> = Arc::new(Mutex::new(None));
+        read_servers.register(&child).unwrap();
+        drop(stop);
+        let refused = read_servers.register(&child).unwrap_err();
+        assert!(refused.to_string().contains("read timed out"), "{refused}");
+        let mut never = Command::new("true");
+        let refused = read_servers
+            .spawn(&mut never, version_failed)
+            .expect_err("a dropped read starts nothing");
+        assert!(refused.to_string().contains("read timed out"), "{refused}");
+    }
+
+    /// Dropping the read stops an `rclone version` still waited for, as it
+    /// stops a server: the evaluation stops waiting on it at once rather than
+    /// at the start's deadline, and no `rclone` is left running (#346).
+    #[cfg(unix)]
+    #[test]
+    fn dropping_the_read_stops_an_rclone_version_still_waited_for() {
+        use std::sync::mpsc::channel;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let pid = scratch.path().join("pid");
+        let mut command = rclone_version("echo $$ > \"$1\"; exec sleep 60");
+        let _ = command.arg(&pid);
+        let (stop, read_servers) = StopRead::new();
+        let (finished, answer) = channel();
+        let checking = std::thread::spawn(move || {
+            finished
+                .send(supported_version(command, in_time(), &read_servers))
+                .ok();
+        });
+        let since = Instant::now();
+        while std::fs::read_to_string(&pid).map_or(true, |pid| pid.trim().is_empty()) {
+            assert!(since.elapsed() < REACHED, "rclone version never started");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        drop(stop);
+        let given_up = answer
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the version is still waited for after the read was dropped")
+            .expect_err("a dropped read has no version");
+        assert!(
+            given_up.to_string().contains("read timed out"),
+            "{given_up}"
+        );
+        checking.join().unwrap();
+        assert!(!alive(&pid), "rclone version is still running, or unreaped");
+    }
+
+    /// Cancel the real adapter while the announced server owns a silent
+    /// connection. The 2-minute HTTP limit cannot account for this cleanup.
+    #[cfg(unix)]
+    #[test]
+    fn dropping_retention_stops_the_server_serving_its_in_flight_read() {
+        use std::io::Read;
+        use std::net::TcpListener;
+        use std::path::PathBuf;
+
+        use app::ports::{RepositoryAccess, Retention};
+        use domain::planning::RetentionPolicy;
+
+        const NAME: &str =
+            "rclone::tests::dropping_retention_stops_the_server_serving_its_in_flight_read";
+        const STAND_IN: &str = "LADDERBACK_TEST_RCLONE_STAND_IN";
+        if let Some(scratch) = std::env::var_os(STAND_IN) {
+            let scratch = PathBuf::from(scratch);
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            std::fs::write(scratch.join("pid"), std::process::id().to_string()).unwrap();
+            eprintln!("{SERVING}http://{}/", listener.local_addr().unwrap());
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.read_exact(&mut [0]).unwrap();
+            std::fs::write(scratch.join("asked"), b"").unwrap();
+            // Outlive the test's 10 s check by far, so only the dropped
+            // read's kill can end it within that window.
+            std::thread::sleep(Duration::from_secs(60));
+            drop(stream);
+            return;
+        }
+        if in_no_proxy_process(NAME) {
+            return;
+        }
+
+        let scratch = tempfile::tempdir().unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let stand_in = format!(
+            "env {STAND_IN}='{}' '{}' --exact --nocapture {NAME} --skip",
+            scratch.path().display(),
+            exe.display(),
+        );
+        let access = RepositoryAccess {
+            repository: "rclone:demo-remote:repo".to_owned(),
+            options: BTreeMap::from([("rclone-command".to_owned(), stand_in)]),
+            password: SecretValue::new("CANARY-retention-password"),
+            repo_hot: None,
+            options_cold: BTreeMap::new(),
+            options_hot: BTreeMap::new(),
+            entry: None,
+            secrets: Vec::new(),
+            id: None,
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let policy = RetentionPolicy::default();
+            let mut read = Box::pin(crate::RusticRetention.removes(&access, &policy, &[]));
+            let asked = scratch.path().join("asked");
+            tokio::select! {
+                result = &mut read => panic!("retention ended before cancellation: {result:?}"),
+                result = tokio::time::timeout(REACHED, async {
+                    while !asked.exists() {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                }) => result.expect("the read never reached rclone"),
+            }
+            drop(read);
+            let pid = scratch.path().join("pid");
+            tokio::time::timeout(REACHED, async {
+                while alive(&pid) {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("dropping retention did not stop and reap rclone");
+        });
+        // Dropping a runtime waits for its blocking jobs. Observe that it
+        // finishes rather than using shutdown_timeout, which could detach.
+        let (finished, ended) = std::sync::mpsc::channel();
+        let shutdown = std::thread::spawn(move || {
+            drop(runtime);
+            finished.send(()).unwrap();
+        });
+        ended
+            .recv_timeout(REACHED)
+            .expect("the blocking evaluation did not end");
+        shutdown.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_response_from_an_independent_rest_endpoint_cannot_continue_a_canceled_read() {
+        use std::io::Write;
+        use std::net::TcpListener;
+        use std::sync::mpsc::channel;
+
+        const NAME: &str = "rclone::tests::a_response_from_an_independent_rest_endpoint_cannot_continue_a_canceled_read";
+        if in_no_proxy_process(NAME) {
+            return;
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let (stop, read_servers) = StopRead::new();
+        let backend = Served {
+            location: "rclone:demo-remote:repo".to_owned(),
+            // Long enough that the request never times out before the test
+            // answers it, however loaded the machine.
+            rest: rest_within(
+                &format!("http://{address}/"),
+                BTreeMap::new(),
+                Duration::from_secs(60),
+            )
+            .unwrap(),
+            read_servers,
+        };
+        let (finished, answer) = channel();
+        let read = std::thread::spawn(move || {
+            let result = backend.list_with_size(FileType::Key);
+            finished
+                .send((backend, result))
+                .unwrap_or_else(|_| panic!("the test stopped waiting"));
+        });
+        let mut socket = reached(&listener, "the endpoint");
+        socket.set_nonblocking(false).unwrap();
+        socket.set_read_timeout(Some(REACHED)).unwrap();
+        let mut request = BufReader::new(&socket);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            let bytes = request.read_line(&mut line).unwrap();
+            assert_ne!(bytes, 0, "the request ended before its headers");
+            if line == "\r\n" {
+                break;
+            }
+        }
+        drop(stop);
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]")
+            .unwrap();
+        let (backend, result) = answer.recv_timeout(REACHED).unwrap();
+        assert!(result.unwrap_err().to_string().contains("read timed out"));
+        assert!(
+            backend
+                .list_with_size(FileType::Key)
+                .unwrap_err()
+                .to_string()
+                .contains("read timed out")
+        );
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        read.join().unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn an_rclone_older_than_1_52_2_is_refused() {
-        let refused = supported_version(rclone_version("echo \"rclone v1.52.1\""), in_time())
-            .expect_err("rclone 1.52.1 serves without a password");
+        let refused = supported_version(
+            rclone_version("echo \"rclone v1.52.1\""),
+            in_time(),
+            &ReadServers::default(),
+        )
+        .expect_err("rclone 1.52.1 serves without a password");
         assert!(refused.to_string().contains("rclone v1.52.1"), "{refused}");
         supported_version(
             rclone_version("echo \"rclone v1.52.2\"; echo \"- os/version: demo\""),
             in_time(),
+            &ReadServers::default(),
         )
         .unwrap();
     }
@@ -865,9 +1478,13 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn an_rclone_whose_version_is_not_one_is_refused() {
-        supported_version(rclone_version("echo \"rclone $1\""), in_time())
-            .expect_err("`version` is no version");
-        supported_version(rclone_version("exit 0"), in_time())
+        supported_version(
+            rclone_version("echo \"rclone $1\""),
+            in_time(),
+            &ReadServers::default(),
+        )
+        .expect_err("`version` is no version");
+        supported_version(rclone_version("exit 0"), in_time(), &ReadServers::default())
             .expect_err("no answer is no version");
     }
 
@@ -886,7 +1503,9 @@ mod tests {
             ": > \"$1\"; n=0; while [ ! -e \"$2\" ] && [ $n -lt 600 ]; do sleep 0.05; n=$((n + 1)); done; echo \"rclone v1.65.0\"",
         );
         let _ = command.arg(&started).arg(&let_go);
-        let checking = std::thread::spawn(move || supported_version(command, in_time()));
+        let checking = std::thread::spawn(move || {
+            supported_version(command, in_time(), &ReadServers::default())
+        });
         let waiting_since = Instant::now();
         while !started.exists() {
             assert!(
