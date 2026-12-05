@@ -232,6 +232,19 @@ mod tests {
         ) -> Result<(), IdentityError> {
             self.files.replace_recovery_key(key).await
         }
+
+        async fn recovery_hold(
+            &self,
+        ) -> Result<Option<domain::fleet::RecoveryHold>, IdentityError> {
+            self.files.recovery_hold().await
+        }
+
+        async fn write_recovery_hold(
+            &self,
+            hold: &domain::fleet::RecoveryHold,
+        ) -> Result<(), IdentityError> {
+            self.files.write_recovery_hold(hold).await
+        }
     }
 
     /// Two first starts at once serve one key, the one kept first: the

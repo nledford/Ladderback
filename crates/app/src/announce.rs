@@ -249,6 +249,12 @@ pub fn turn_refused(refusal: &TurnRefusal) -> (ErrorCode, Vec<(&'static str, Msg
         TurnRefusal::RepositoryUnknown { alias: name } => alias(ErrorCode::RepositoryUnknown, name),
         TurnRefusal::NotOwner { alias: name } => alias(ErrorCode::MaintenanceNotOwner, name),
         TurnRefusal::NoLease { alias: name } => alias(ErrorCode::MaintenanceNoLease, name),
+        TurnRefusal::RecoveryHold { alias: name } => {
+            alias(ErrorCode::MaintenanceRecoveryHold, name)
+        }
+        TurnRefusal::RecoveryHoldUnreadable { alias: name } => {
+            alias(ErrorCode::MaintenanceRecoveryHoldUnreadable, name)
+        }
         TurnRefusal::PruneHeld { alias: name } => alias(ErrorCode::MaintenancePruneHeld, name),
         TurnRefusal::Busy { running } => (
             ErrorCode::MaintenanceBusy,
@@ -951,6 +957,22 @@ mod tests {
                     alias: domain::RepositoryAlias::parse("nas").unwrap(),
                 }),
                 ErrorDto::new(C::MaintenanceNoLease, [("alias", text("nas"))], None),
+            ),
+            (
+                F::TurnRefused(TurnRefusal::RecoveryHold {
+                    alias: domain::RepositoryAlias::parse("nas").unwrap(),
+                }),
+                ErrorDto::new(C::MaintenanceRecoveryHold, [("alias", text("nas"))], None),
+            ),
+            (
+                F::TurnRefused(TurnRefusal::RecoveryHoldUnreadable {
+                    alias: domain::RepositoryAlias::parse("nas").unwrap(),
+                }),
+                ErrorDto::new(
+                    C::MaintenanceRecoveryHoldUnreadable,
+                    [("alias", text("nas"))],
+                    None,
+                ),
             ),
             (
                 F::TurnRefused(TurnRefusal::PruneHeld {

@@ -65,7 +65,9 @@ async fn on_loopback_the_fingerprint_ends_recovery_mode_the_page_reads() {
         read(&daemon).await,
         api::HubRecoveryDto {
             recovering: true,
-            needs_handover: false
+            needs_handover: false,
+            hold_seconds_left: None,
+            hold_unreadable: false,
         },
         "on its own machine, a confirmation ends it"
     );
@@ -176,7 +178,9 @@ async fn on_another_machine_a_confirmation_is_refused_and_recovery_mode_stays() 
         read(&daemon).await,
         api::HubRecoveryDto {
             recovering: true,
-            needs_handover: true
+            needs_handover: true,
+            hold_seconds_left: None,
+            hold_unreadable: false,
         },
         "the page says only the recovery handover ends it"
     );
@@ -185,4 +189,75 @@ async fn on_another_machine_a_confirmation_is_refused_and_recovery_mode_stays() 
         (StatusCode::CONFLICT, "recovery-needs-handover".to_owned())
     );
     assert!(recovering(&daemon).await);
+}
+
+/// The hub's recovery hold, kept in `identity` as made at `clock`'s time
+/// and read now, as the daemon's start reads it.
+async fn held_from(
+    identity: Arc<app::fakes::InMemoryIdentity>,
+    clock: Arc<FakeClock>,
+) -> Arc<app::recovery_hold::CountedHold> {
+    use app::ports::Identity as _;
+
+    let made = app::ports::Clock::now(&*clock);
+    identity
+        .write_recovery_hold(&domain::fleet::RecoveryHold::new(made))
+        .await
+        .unwrap();
+    Arc::new(app::recovery_hold::CountedHold::read(identity, clock).await)
+}
+
+/// The page reads how long the hub's recovery hold still runs, in whole
+/// seconds; ending recovery mode doesn't end it, and once it has run the
+/// field is gone (decision 185, Q10).
+#[tokio::test]
+async fn the_page_reads_the_hold_left_which_the_confirmation_doesnt_end() {
+    let hold_clock = clock();
+    let hold = held_from(Arc::default(), hold_clock.clone()).await;
+    let daemon = Daemon::hub_held(hold);
+    let fingerprint = daemon.fingerprint().await;
+    let whole = domain::fleet::HOLD.as_secs().unsigned_abs();
+    assert_eq!(read(&daemon).await.hold_seconds_left, Some(whole));
+    into_recovery(&daemon).await;
+    let ended = daemon.send(end_recovery(LOOPBACK, &[], &fingerprint)).await;
+    assert_eq!(ended.status(), StatusCode::NO_CONTENT);
+    hold_clock.advance(domain::SignedDuration::from_millis(1_500));
+    assert_eq!(
+        read(&daemon).await,
+        api::HubRecoveryDto {
+            recovering: false,
+            needs_handover: false,
+            hold_seconds_left: Some(whole - 1),
+            hold_unreadable: false,
+        },
+        "the confirmation ended recovery mode, not the hold; the hold counts whole seconds run"
+    );
+    hold_clock.advance(domain::fleet::HOLD);
+    assert_eq!(read(&daemon).await.hold_seconds_left, None);
+    let wire = serde_json::to_value(read(&daemon).await).unwrap();
+    assert!(
+        wire.get("hold-seconds-left").is_none(),
+        "absent once the hold has run: {wire}"
+    );
+}
+
+/// A hold file the hub can't read holds every grant: the page reads that,
+/// and no time left (decision 185).
+#[tokio::test]
+async fn the_page_reads_a_hold_file_the_hub_cant_read() {
+    let identity = Arc::new(app::fakes::InMemoryIdentity::default());
+    identity.refuse_hold(Some(app::ports::IdentityError::Damaged {
+        file: domain::fleet::KeyFile::HubRecoveryHold,
+    }));
+    let hold = Arc::new(app::recovery_hold::CountedHold::read(identity, clock()).await);
+    let daemon = Daemon::hub_held(hold);
+    assert_eq!(
+        read(&daemon).await,
+        api::HubRecoveryDto {
+            recovering: false,
+            needs_handover: false,
+            hold_seconds_left: None,
+            hold_unreadable: true,
+        }
+    );
 }

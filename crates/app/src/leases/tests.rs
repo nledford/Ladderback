@@ -733,3 +733,50 @@ async fn the_hubs_latest_answer_holds_a_prune_while_it_stands() {
         "the wall clock went back"
     );
 }
+
+/// The hub's own maintenance claims no lease: the machine that runs it
+/// maintains as one that isn't paired, so the hub's recovery hold must
+/// refuse it here, until the hold has run (§7.3, I1; decision 185).
+#[tokio::test]
+async fn i1_the_hubs_own_maintenance_waits_for_its_recovery_hold() {
+    let identity = Arc::new(InMemoryIdentity::default());
+    identity
+        .write_recovery_hold(&domain::fleet::RecoveryHold::new(start()))
+        .await
+        .unwrap();
+    let cache = Arc::new(InMemoryLeaseCache::default());
+    let clock = Arc::new(FakeClock::new(start()));
+    let hold = Arc::new(CountedHold::read(identity.clone(), clock.clone()).await);
+    let leases = MaintenanceLeases::new(identity, cache, clock.clone()).with_hold(hold);
+
+    assert_eq!(
+        leases.permits(Some(&repository('a'))).await,
+        Err(NoLease::RecoveryHold)
+    );
+    clock.advance(domain::fleet::HOLD - SignedDuration::from_secs(1));
+    assert_eq!(
+        leases.permits(Some(&repository('a'))).await,
+        Err(NoLease::RecoveryHold),
+        "1 s before the hold has run"
+    );
+    clock.advance(SignedDuration::from_secs(1));
+    assert_eq!(leases.permits(Some(&repository('a'))).await, Ok(None));
+}
+
+#[tokio::test]
+async fn i1_a_hold_file_that_cant_be_read_holds_the_hubs_own_maintenance() {
+    let identity = Arc::new(InMemoryIdentity::default());
+    identity.refuse_hold(Some(IdentityError::Damaged {
+        file: KeyFile::HubRecoveryHold,
+    }));
+    let clock = Arc::new(FakeClock::new(start()));
+    let hold = Arc::new(CountedHold::read(identity.clone(), clock.clone()).await);
+    let leases = MaintenanceLeases::new(
+        identity,
+        Arc::new(InMemoryLeaseCache::default()),
+        clock.clone(),
+    )
+    .with_hold(hold);
+    clock.advance(domain::fleet::HOLD);
+    assert_eq!(leases.permits(None).await, Err(NoLease::HoldUnreadable));
+}

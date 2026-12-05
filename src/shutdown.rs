@@ -15,10 +15,17 @@ pub(crate) const REQUESTS_BOUND: Duration = Duration::from_secs(5);
 /// before SIGKILL, and some to reap it.
 pub(crate) const WORKERS_BOUND: Duration = Duration::from_secs(engine::STOP_GRACE.as_secs() + 5);
 
+/// How long the write of the time the hub's recovery hold ran is waited
+/// for: a file of a few dozen bytes, written and synced.
+pub(crate) const HOLD_COUNT_BOUND: Duration = Duration::from_secs(2);
+
 /// The stop's limit: the sum of the steps' bounds, so each step gets all of
 /// its own whatever the others took. The tasks get what is left.
 pub(crate) const LIMIT: Duration = Duration::from_secs(
-    REQUESTS_BOUND.as_secs() + LOG_CLOSE_BOUND.as_secs() + WORKERS_BOUND.as_secs(),
+    REQUESTS_BOUND.as_secs()
+        + LOG_CLOSE_BOUND.as_secs()
+        + WORKERS_BOUND.as_secs()
+        + HOLD_COUNT_BOUND.as_secs(),
 );
 
 // The service manager waits longer before it kills the daemon, so it never
@@ -44,6 +51,9 @@ pub(crate) enum Step {
     OpenRequests,
     /// The workers, stopped as a cancel stops one.
     Workers,
+    /// The time the hub's recovery hold ran since its last write, written
+    /// (decision 185).
+    RecoveryHold,
     /// The operation log's calls in flight, the ends of what is still
     /// running, and its close.
     OperationLog,
@@ -57,6 +67,7 @@ impl Step {
         match self {
             Self::OpenRequests => "open requests",
             Self::OperationLog => "operation log",
+            Self::RecoveryHold => "recovery hold",
             Self::Workers => "workers",
             Self::Tasks => "tasks",
         }
@@ -66,6 +77,9 @@ impl Step {
     fn given_up(self) -> &'static str {
         match self {
             Self::OpenRequests => "the requests still open end with the daemon",
+            Self::RecoveryHold => {
+                "the time the hub's recovery hold ran since its last write isn't counted, which makes the hold that much longer"
+            }
             Self::OperationLog => {
                 "the operations still running are ended at the next start, and announced, as after a crash"
             }

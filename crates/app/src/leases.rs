@@ -21,6 +21,7 @@ use domain::{RepositoryAlias, RepositoryId, SignedDuration, Timestamp};
 
 use crate::notifications::{Notify, Report};
 use crate::ports::{Clock, ConfigStore, Identity, LeaseCache, StoreError};
+use crate::recovery_hold::{CountedHold, HoldStanding};
 
 /// The machine's leases.
 pub struct MaintenanceLeases {
@@ -33,6 +34,9 @@ pub struct MaintenanceLeases {
     /// The hub's latest answer to this process's heartbeat, and when it
     /// came; none before the first.
     holds: Mutex<Option<PruneHolds>>,
+    /// The hub's recovery hold, on the machine that runs the hub: while it
+    /// runs, the hub's own maintenance waits for it (§7.3, decision 185).
+    hold: Option<Arc<CountedHold>>,
 }
 
 impl MaintenanceLeases {
@@ -47,6 +51,19 @@ impl MaintenanceLeases {
             clock,
             taken: Mutex::new(None),
             holds: Mutex::new(None),
+            hold: None,
+        }
+    }
+
+    /// The leases of the machine that runs the hub, whose maintenance of
+    /// its own waits for the hub's recovery `hold` (§7.3, decision 185):
+    /// that maintenance claims no lease, so the hold that refuses every
+    /// claim must also refuse it here.
+    #[must_use]
+    pub fn with_hold(self, hold: Arc<CountedHold>) -> Self {
+        Self {
+            hold: Some(hold),
+            ..self
         }
     }
 
@@ -99,11 +116,17 @@ impl MaintenanceLeases {
     /// answering the lease's epoch, which a grant after the lease lapsed
     /// never repeats (§7.3). A repository whose ID isn't known can't be
     /// granted one, and a pin or a cache that can't be read refuses, as no
-    /// lease would.
+    /// lease would. While the hub's recovery hold runs, nothing is
+    /// permitted, paired or not (decision 185).
     pub async fn permits(
         &self,
         repository: Option<&RepositoryId>,
     ) -> Result<Option<LeaseEpoch>, NoLease> {
+        match self.hold.as_ref().map(|hold| hold.standing()) {
+            Some(HoldStanding::Running { .. }) => return Err(NoLease::RecoveryHold),
+            Some(HoldStanding::Unreadable) => return Err(NoLease::HoldUnreadable),
+            Some(HoldStanding::None) | None => {}
+        }
         if let Ok(None) = self.identity.pin().await {
             return Ok(None);
         }

@@ -460,6 +460,8 @@ fn told_failure(reason: &FailureReason) -> Option<SnapshotsError> {
         M::UnknownRepository
         | M::NotOwner
         | M::NoLease
+        | M::RecoveryHold
+        | M::RecoveryHoldUnreadable
         | M::PruneHeld
         | M::UnknownPlan { .. }
         | M::Busy { .. }

@@ -29,7 +29,7 @@ use platform::random::OsRandom;
 use tokio::signal::unix::{Signal, SignalKind};
 
 use composition::LOG_CLOSE_BOUND;
-use shutdown::{REQUESTS_BOUND, Step, Stopping, WORKERS_BOUND};
+use shutdown::{HOLD_COUNT_BOUND, REQUESTS_BOUND, Step, Stopping, WORKERS_BOUND};
 
 mod build_info;
 mod check_keyring;
@@ -889,10 +889,15 @@ fn run_daemon(
                 "this hub's data folder was copied from another computer, so it is in recovery mode: it grants and renews no lease, and only the recovery handover ends it. Stop the hub, run `ladderback hub-recover` with the seed from its Recovery Kit once the old hub is stopped or gone, then start the hub again"
             );
         }
-        let pairing = hub::hub_pairing(&data_dir, Arc::clone(&operation_log.store), at_start)
-            // It tells the page's browsers of its machines as they pair, are
-            // approved and report (#569).
-            .with_events(Arc::clone(&state.events));
+        let pairing = hub::hub_pairing(
+            &data_dir,
+            Arc::clone(&operation_log.store),
+            at_start,
+            Some(background.hold()),
+        )
+        // It tells the page's browsers of its machines as they pair, are
+        // approved and report (#569).
+        .with_events(Arc::clone(&state.events));
         // The hub's keys are made now, on its first start, and read after
         // that, so a key file it can't read stops the start here rather than
         // the first machine or token that needs it (decision 120). A start
@@ -1070,6 +1075,20 @@ fn run_daemon(
         // And its own notification rules, which hear of its hub unreachable
         // (decision 199).
         let notify = background.notify();
+        // The hub's recovery hold counts the time it runs at least hourly
+        // beside the scheduler, until the stop asks it to end, and once
+        // more at the stop (decision 185).
+        let hold = background.hold();
+        let (end_counting, counting_ended) = tokio::sync::oneshot::channel::<()>();
+        let counting = tokio::spawn({
+            let hold = Arc::clone(&hold);
+            async move {
+                hold.keep_counting(async {
+                    let _ = counting_ended.await;
+                })
+                .await;
+            }
+        });
         let scheduled = tokio::spawn(background.run(random));
         // A paired machine's reports to its hub run beside the scheduler
         // and never hold it up (§7.2).
@@ -1153,6 +1172,17 @@ fn run_daemon(
         };
         stop.wait(Step::Workers, WORKERS_BOUND, workers_stopped)
             .await;
+        // The hub's recovery hold writes the time it ran since its last
+        // write, so an orderly stop loses none of it; one that doesn't get
+        // here loses at most an hour, which makes the hold longer
+        // (decision 185). Its hourly count ends first, finishing a write
+        // under way, so the last count is the last written.
+        let _ = end_counting.send(());
+        stop.wait(Step::RecoveryHold, HOLD_COUNT_BOUND, async {
+            let _ = counting.await;
+            hold.counted().await;
+        })
+        .await;
         // Then the operation log ends what is still running as
         // `daemon-shut-down` and closes, inside the runtime, so a write in
         // flight ends as it would have rather than being cut off, and nothing

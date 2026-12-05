@@ -498,11 +498,10 @@ impl RunMaintenance {
             return Ok(None);
         };
         leases.permits(repository).await.map_err(|why| {
+            let (code, because) = no_lease_because(&why);
             log::warn!(
-                "maintenance of {} refused (maintenance-no-lease): this machine is paired \
-                 with a hub and {}",
+                "maintenance of {} refused ({code}): this machine {because}",
                 alias.as_str(),
-                no_lease_because(&why)
             );
             SlotRefused::NoLease(why)
         })
@@ -559,7 +558,7 @@ impl RunMaintenance {
                 (None, _) => "was paired with a hub since the run started",
             }
             .to_owned(),
-            Err(why) => format!("is paired with a hub and {}", no_lease_because(&why)),
+            Err(why) => no_lease_because(&why).1.to_owned(),
         };
         log::warn!(
             "prune of {} deletes nothing (maintenance-lease-lapsed): this machine {why}",

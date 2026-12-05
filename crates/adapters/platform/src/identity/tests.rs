@@ -201,6 +201,47 @@ async fn damaged_recoveries_are_an_error() {
     );
 }
 
+/// The recovery hold is kept as two `name = value` lines (decision 185).
+#[tokio::test]
+async fn the_recovery_hold_is_kept_as_its_lines() {
+    let (data, identity) = identity();
+    let hold =
+        domain::fleet::RecoveryHold::new(domain::Timestamp::from_second(1_800_000_000).unwrap())
+            .ran(domain::SignedDuration::from_secs(42));
+    identity.write_recovery_hold(&hold).await.unwrap();
+    assert_eq!(
+        fs::read_to_string(path(&data, KeyFile::HubRecoveryHold)).unwrap(),
+        "recovered-at = 1800000000\nheld-for = 42\n"
+    );
+}
+
+/// A `hub-recovery-hold` that isn't a hold, or is too long to be one, is
+/// damaged, never no hold, and is left as it is: it holds every grant.
+#[tokio::test]
+async fn a_damaged_recovery_hold_is_an_error() {
+    let (data, identity) = identity();
+    let long = "\n".repeat(domain::fleet::MAX_HOLD_BYTES + 1);
+    for text in [
+        "recovered-at = 5\n",
+        "held-for = x\nrecovered-at = 5\n",
+        &long,
+    ] {
+        let _ = fs::remove_file(path(&data, KeyFile::HubRecoveryHold));
+        write(&data, KeyFile::HubRecoveryHold, text);
+        assert_eq!(
+            identity.recovery_hold().await,
+            Err(IdentityError::Damaged {
+                file: KeyFile::HubRecoveryHold
+            }),
+            "{text:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(path(&data, KeyFile::HubRecoveryHold)).unwrap(),
+            text
+        );
+    }
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn every_file_is_its_owners_alone() {
@@ -233,6 +274,9 @@ async fn every_file_is_its_owners_alone() {
         .write_recoveries(&domain::fleet::HubRecoveries::default())
         .await
         .unwrap();
+    let hold = domain::fleet::RecoveryHold::new(domain::Timestamp::UNIX_EPOCH);
+    identity.write_recovery_hold(&hold).await.unwrap();
+    identity.write_recovery_hold(&hold).await.unwrap();
     identity
         .keep_recovery_key(PublicKey::from_hex(KEY).unwrap())
         .await

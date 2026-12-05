@@ -691,6 +691,17 @@ impl Identity for ReadBefore {
     async fn replace_recovery_key(&self, key: PublicKey) -> Result<(), IdentityError> {
         self.inner.replace_recovery_key(key).await
     }
+
+    async fn recovery_hold(&self) -> Result<Option<domain::fleet::RecoveryHold>, IdentityError> {
+        self.inner.recovery_hold().await
+    }
+
+    async fn write_recovery_hold(
+        &self,
+        hold: &domain::fleet::RecoveryHold,
+    ) -> Result<(), IdentityError> {
+        self.inner.write_recovery_hold(hold).await
+    }
 }
 
 /// The pin on disk moved to another hub key, or another recovery, after

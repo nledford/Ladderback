@@ -393,6 +393,14 @@ pub(crate) fn decode_failure(
         "maintenance-no-lease" => Ok(FailureReason::TurnRefused(TurnRefusal::NoLease {
             alias: alias(&args)?,
         })),
+        "maintenance-recovery-hold" => Ok(FailureReason::TurnRefused(TurnRefusal::RecoveryHold {
+            alias: alias(&args)?,
+        })),
+        "maintenance-recovery-hold-unreadable" => Ok(FailureReason::TurnRefused(
+            TurnRefusal::RecoveryHoldUnreadable {
+                alias: alias(&args)?,
+            },
+        )),
         "maintenance-prune-held" => Ok(FailureReason::TurnRefused(TurnRefusal::PruneHeld {
             alias: alias(&args)?,
         })),
@@ -595,6 +603,8 @@ fn turn_refusal_args(refusal: &TurnRefusal) -> Vec<(&'static str, MsgArg)> {
         TurnRefusal::RepositoryUnknown { alias }
         | TurnRefusal::NotOwner { alias }
         | TurnRefusal::NoLease { alias }
+        | TurnRefusal::RecoveryHold { alias }
+        | TurnRefusal::RecoveryHoldUnreadable { alias }
         | TurnRefusal::PruneHeld { alias } => {
             vec![("alias", MsgArg::Text(alias.as_str().to_owned()))]
         }
@@ -951,6 +961,16 @@ mod tests {
             (
                 TurnRefusal::NoLease { alias: alias() },
                 "maintenance-no-lease",
+                r#"[["alias",{"type":"text","value":"nas"}]]"#,
+            ),
+            (
+                TurnRefusal::RecoveryHold { alias: alias() },
+                "maintenance-recovery-hold",
+                r#"[["alias",{"type":"text","value":"nas"}]]"#,
+            ),
+            (
+                TurnRefusal::RecoveryHoldUnreadable { alias: alias() },
+                "maintenance-recovery-hold-unreadable",
                 r#"[["alias",{"type":"text","value":"nas"}]]"#,
             ),
             (

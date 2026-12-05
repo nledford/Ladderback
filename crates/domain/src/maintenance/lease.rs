@@ -176,6 +176,12 @@ pub enum ClaimRefused {
     /// old hub is stopped or gone ([`HubRecovery`](super::HubRecovery),
     /// §7.3, decision 137).
     Recovering,
+    /// The hub was recovered onto an empty data folder from its Recovery
+    /// Kit, and its recovery hold hasn't run its 7 days and an hour on the
+    /// hub's monotonic clock: it grants and renews nothing, so every lease
+    /// the dead hub granted has lapsed first. Nothing ends it early, not the
+    /// start window nor a person's confirmation (§7.3, decision 185).
+    Held,
 }
 
 /// A release refused: the agent holds no lease of that epoch, so nothing

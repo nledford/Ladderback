@@ -37,10 +37,17 @@ pub enum KeyFile {
     ///
     /// [`HubRecoveries`]: super::HubRecoveries
     HubRecoveries,
+    /// The hold after a recovery onto an empty data folder: when it was
+    /// made and how long the hold has run ([`RecoveryHold`]). Public, kept
+    /// after the hold has run, and kept by a backup: a restored older copy
+    /// only makes the hold longer (decision 185).
+    ///
+    /// [`RecoveryHold`]: super::RecoveryHold
+    HubRecoveryHold,
 }
 
 impl KeyFile {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::AgentKey,
         Self::HubKey,
         Self::HubTlsKey,
@@ -49,6 +56,7 @@ impl KeyFile {
         Self::ConnectionCounter,
         Self::HubPin,
         Self::HubRecoveries,
+        Self::HubRecoveryHold,
     ];
 
     /// The file's name in the data folder.
@@ -62,6 +70,7 @@ impl KeyFile {
             Self::ConnectionCounter => "connection-counter",
             Self::HubPin => "hub-pin",
             Self::HubRecoveries => "hub-recoveries",
+            Self::HubRecoveryHold => "hub-recovery-hold",
         }
     }
 }

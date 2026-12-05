@@ -35,6 +35,7 @@ use app::ports::{
     ClaimDecision, Clock, ConfigStore, Engine, EngineEvent, Identity, Job, MachineError,
     OwnershipRegistry, RepositoryAccess, SnapshotSummary,
 };
+use app::recovery_hold::{CountedHold, HoldStanding};
 use app::secrets::ResolveRepository;
 use app::snapshots::ListSnapshots;
 use cucumber::{given, then, when};
@@ -109,6 +110,10 @@ pub(super) struct OwnershipWorld {
     /// Why the hub's last start was refused, which leaves the hub before
     /// it as it was.
     start_refused: Option<MachineError>,
+    /// The hub's data folder as its recovery hold is kept there.
+    hold_files: Arc<InMemoryIdentity>,
+    /// The hub's recovery hold since its last start.
+    hold: Arc<CountedHold>,
 }
 
 /// A machine's configuration, the rules that read it, and what they sent.
@@ -166,9 +171,13 @@ impl Default for OwnershipWorld {
         let agents = Arc::new(InMemoryAgentRegistry::new());
         let owners = Arc::new(InMemoryOwnershipRegistry::new());
         let computer = Arc::new(FakeThisMachine::new(Some("hub")).with_recorded("hub"));
+        let hold_files = Arc::new(InMemoryIdentity::default());
+        let (hub, hold) = started(&agents, &owners, &clock, computer.as_ref(), &hold_files)
+            .expect("the hub's computer reads its identifier");
         Self {
-            hub: started(&agents, &owners, &clock, computer.as_ref())
-                .expect("the hub's computer reads its identifier"),
+            hub,
+            hold,
+            hold_files,
             computer,
             start_refused: None,
             clock,
@@ -209,9 +218,11 @@ impl OwnershipWorld {
             &self.owners,
             &self.clock,
             self.computer.as_ref(),
+            &self.hold_files,
         ) {
-            Ok(hub) => {
+            Ok((hub, hold)) => {
                 self.hub = hub;
+                self.hold = hold;
                 self.start_refused = None;
             }
             Err(error) => self.start_refused = Some(error),
@@ -223,24 +234,32 @@ impl OwnershipWorld {
 /// start window opened, as the hub's start opens it, and in recovery mode
 /// when the check at start finds `computer` isn't the one its data folder
 /// records; refused when that check can't read either identifier
-/// (decision 137).
+/// (decision 137). Its recovery hold is read from `hold_files` at the
+/// start, as the daemon's start reads it (decision 185).
 fn started(
     agents: &Arc<InMemoryAgentRegistry>,
     owners: &Arc<InMemoryOwnershipRegistry>,
     clock: &Arc<FakeClock>,
     computer: &FakeThisMachine,
-) -> Result<Arc<RepositoryOwners>, MachineError> {
+    hold_files: &Arc<InMemoryIdentity>,
+) -> Result<(Arc<RepositoryOwners>, Arc<CountedHold>), MachineError> {
     let standing = app::machine::check_at_start(computer).hub_standing()?;
+    // The in-memory key files answer at once.
+    let hold = Arc::new(futures::executor::block_on(CountedHold::read(
+        hold_files.clone(),
+        clock.clone(),
+    )));
     let hub = RepositoryOwners::new(
         agents.clone(),
         owners.clone(),
         clock.clone(),
         Arc::new(InMemoryDriveFlush::default()),
     )
-    .on_another_machine(standing == Standing::Copied);
+    .on_another_machine(standing == Standing::Copied)
+    .with_hold(hold.clone());
     // The in-memory registries answer at once.
     futures::executor::block_on(hub.open()).expect("the registries answer");
-    Ok(Arc::new(hub))
+    Ok((Arc::new(hub), hold))
 }
 
 impl OwnershipWorld {
@@ -515,7 +534,7 @@ impl OwnershipWorld {
                 signed_at,
                 leases,
             } => (generation, signed_at, leases),
-            Granting::Withheld => return,
+            Granting::Withheld | Granting::Held => return,
             Granting::NotApproved => panic!("an approved machine is answered"),
         };
         let keys = self.keys().await;
@@ -1935,4 +1954,142 @@ async fn listed_times(world: &mut Agent, machine: String, repository: String, ti
     let id = world.ownership.repository(&repository);
     let holder = world.ownership.holder(&machine).await;
     assert_eq!(holder.engine.listings(&id), times);
+}
+
+// The hub's recovery hold (decision 185).
+
+/// Keeps a recovery hold made at the hub's now in its data folder, as a
+/// recovery onto an empty data folder will, and starts the hub again, as
+/// the hold is read at the start.
+#[given("the hub was recovered onto an empty data folder just now")]
+#[when("the hub was recovered onto an empty data folder just now")]
+async fn recovered_onto_empty(world: &mut Agent) {
+    let made = world.ownership.clock.now();
+    world
+        .ownership
+        .hold_files
+        .write_recovery_hold(&domain::fleet::RecoveryHold::new(made))
+        .await
+        .unwrap();
+    let owners = world.ownership.owners.clone();
+    world.ownership.start_hub(owners);
+}
+
+#[given("the hub's recovery hold file is there but can't be read")]
+fn hold_unreadable(world: &mut Agent) {
+    world
+        .ownership
+        .hold_files
+        .refuse_hold(Some(app::ports::IdentityError::Damaged {
+            file: domain::fleet::KeyFile::HubRecoveryHold,
+        }));
+    let owners = world.ownership.owners.clone();
+    world.ownership.start_hub(owners);
+}
+
+#[then(expr = "the claim of {string} was refused because the hub's recovery hold runs")]
+fn refused_held_by_hold(world: &mut Agent, machine: String) {
+    assert_eq!(
+        world.ownership.outcome(&machine),
+        ClaimOutcome::Refused(ClaimRefused::Held)
+    );
+}
+
+#[when(expr = "{string} reports the repository {string} without claiming it")]
+async fn reports_without_claim(world: &mut Agent, machine: String, repository: String) {
+    world
+        .ownership
+        .report_without_claim(&machine, &repository)
+        .await;
+}
+
+/// A report that claims nothing is told so while the hold runs, never
+/// refused as a claim would be.
+#[then(expr = "the report of {string} claimed nothing")]
+fn claimed_nothing(world: &mut Agent, machine: String) {
+    assert_eq!(world.ownership.outcome(&machine), ClaimOutcome::NoClaim);
+}
+
+/// The leases of the machine that runs the hub: it isn't paired, so its
+/// maintenance of its own claims no lease, and only the hold holds it.
+fn hubs_own_leases(world: &Agent) -> MaintenanceLeases {
+    MaintenanceLeases::new(
+        Arc::new(InMemoryIdentity::default()),
+        Arc::new(InMemoryLeaseCache::default()),
+        world.ownership.clock.clone(),
+    )
+    .with_hold(world.ownership.hold.clone())
+}
+
+#[then(expr = "the hub's own maintenance of {string} is refused because its recovery hold runs")]
+async fn hubs_own_refused(world: &mut Agent, repository: String) {
+    let id = world.ownership.repository(&repository);
+    assert_eq!(
+        hubs_own_leases(world).permits(Some(&id)).await,
+        Err(NoLease::RecoveryHold)
+    );
+}
+
+/// The hold no longer refuses the hub's own maintenance. This is the hold's
+/// gate alone: whether a machine holds a lease on the repository is not
+/// looked at here (#2027).
+#[then(expr = "the recovery hold no longer refuses the hub's own maintenance of {string}")]
+async fn hubs_own_not_held(world: &mut Agent, repository: String) {
+    let id = world.ownership.repository(&repository);
+    assert_eq!(hubs_own_leases(world).permits(Some(&id)).await, Ok(None));
+}
+
+#[then(
+    expr = "the hub's own maintenance of {string} is refused until a person mends its recovery hold file and restarts the hub"
+)]
+async fn hubs_own_refused_unreadable(world: &mut Agent, repository: String) {
+    let id = world.ownership.repository(&repository);
+    assert_eq!(
+        hubs_own_leases(world).permits(Some(&id)).await,
+        Err(NoLease::HoldUnreadable)
+    );
+}
+
+#[when("7 days and 1 hour less 1 second pass on the hub")]
+fn hold_less_a_second(world: &mut Agent) {
+    world
+        .ownership
+        .pass(domain::fleet::HOLD - SignedDuration::from_secs(1));
+}
+
+#[when("1 second passes on the hub")]
+fn a_second_passes(world: &mut Agent) {
+    world.ownership.pass(SignedDuration::from_secs(1));
+}
+
+#[when("30 minutes pass on the hub")]
+fn half_an_hour_passes(world: &mut Agent) {
+    world.ownership.pass(SignedDuration::from_mins(30));
+}
+
+/// The daemon writes the time the hold ran at least every hour.
+#[when(
+    expr = "{int} hours pass on the hub, which writes the time its recovery hold ran every hour"
+)]
+async fn hours_pass_counted(world: &mut Agent, hours: u32) {
+    for _ in 0..hours {
+        world.ownership.pass(SignedDuration::from_hours(1));
+        world.ownership.hold.count().await.unwrap();
+    }
+}
+
+#[when("the hub stops without writing the time its recovery hold ran, and starts again")]
+fn crashes_and_starts(world: &mut Agent) {
+    let owners = world.ownership.owners.clone();
+    world.ownership.start_hub(owners);
+}
+
+#[then(expr = "the hub's recovery hold has {int} hours left")]
+fn hold_left(world: &mut Agent, hours: i64) {
+    assert_eq!(
+        world.ownership.hold.standing(),
+        HoldStanding::Running {
+            left: SignedDuration::from_hours(hours)
+        }
+    );
 }

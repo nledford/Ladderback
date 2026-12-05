@@ -580,3 +580,85 @@ async fn i1_a_recovered_hub_rewound_again_enters_recovery_mode() {
     leasing.sync.sync_once().await.unwrap();
     assert!(leasing.hub.pairing.recovering().await.unwrap());
 }
+
+/// While the hub's recovery hold runs, its machine is granted nothing, and
+/// the hub says so once, however many reports ask; a lease the machine
+/// holds from the old hub is kept to its end (decision 185).
+#[tokio::test]
+async fn i1_a_held_hub_grants_nothing_and_says_so_once() {
+    use domain::fleet::GENERATION;
+    use domain::maintenance::{Lease, LeaseEpoch};
+
+    use crate::ports::Identity as _;
+
+    crate::test_log::capture_the_log();
+    let start = Timestamp::from_second(1_800_000_000).unwrap();
+    let leasing = leasing_held(start, Some(domain::fleet::RecoveryHold::new(start))).await;
+    for _ in 0..3 {
+        leasing.sync.sync_once().await.unwrap();
+        advance(&leasing, SignedDuration::from_secs(60));
+    }
+    assert_eq!(kept_end(&leasing.cache).await, None, "nothing granted");
+    // A lease the old hub granted, under the same keys, before it died.
+    let keys = leasing.hub.pairing.keys().await.unwrap();
+    let pin = leasing.identity.pin().await.unwrap().expect("paired");
+    let signed_at = leasing.hub.clock.now();
+    let grants = crate::pairing::signed_grants(
+        &FakeSigning,
+        &keys,
+        agent_id(1),
+        GENERATION,
+        signed_at,
+        vec![(
+            photos(),
+            Lease {
+                holder: agent_id(1),
+                epoch: LeaseEpoch::new(1).unwrap(),
+                expires_at: signed_at
+                    .checked_add(SignedDuration::from_hours(7 * 24))
+                    .unwrap(),
+            },
+        )],
+    )
+    .unwrap();
+    let refused = leasing
+        .leases
+        .take(&grants, pin.recovery_number, leasing.machine_clock.now())
+        .await
+        .unwrap();
+    assert_eq!(refused, [], "the machine takes the old hub's grant");
+    let end = kept_end(&leasing.cache).await;
+    assert!(end.is_some(), "a live lease");
+    for _ in 0..3 {
+        advance(&leasing, SignedDuration::from_secs(60));
+        leasing.sync.sync_once().await.unwrap();
+    }
+    assert_eq!(
+        kept_end(&leasing.cache).await,
+        end,
+        "the held hub's answer keeps the live lease to its end"
+    );
+    assert_eq!(
+        leasing
+            .leases
+            .permits(Some(&photos()))
+            .await
+            .map(|epoch| epoch.is_some()),
+        Ok(true)
+    );
+    let warned: Vec<String> = crate::test_log::logged_by("app::pairing")
+        .into_iter()
+        .filter(|(level, line)| *level == log::Level::Warn && line.contains("recovery hold"))
+        .map(|(_, line)| line)
+        .collect();
+    assert_eq!(
+        warned,
+        [format!(
+            "agent {} asked for its leases while this hub's recovery hold runs: the hub grants \
+             and renews no lease, moves no owner and runs no maintenance of its own until the \
+             hold has run 7 days and an hour on its monotonic clock, and the machine keeps the \
+             leases it holds until they run out",
+            agent_id(1).as_uuid()
+        )]
+    );
+}

@@ -179,3 +179,35 @@ async fn an_iglob_file_that_takes_in_everything_brings_no_key_file_back() {
         assert_eq!(walked.files, 1, "{filter:?}: {walked:?}");
     }
 }
+
+/// A backup of a held hub's data folder keeps its recovery hold: the file
+/// holds no secret, and a copy restored onto a later disk keeps the hold
+/// running, where a backup without it would bring the hub back with no
+/// hold while the dead hub's leases still run (decision 185).
+#[tokio::test]
+async fn a_backup_of_a_held_hubs_data_folder_keeps_its_recovery_hold() {
+    let scratch = tempfile::tempdir().expect("a scratch folder");
+    let data = std::fs::canonicalize(scratch.path()).expect("resolved");
+    std::fs::write(data.join("hub-key"), b"canary").expect("a key file");
+    std::fs::write(
+        data.join(domain::fleet::KeyFile::HubRecoveryHold.file_name()),
+        b"recovered-at = 1800000000\nheld-for = 3600\n",
+    )
+    .expect("the hold");
+    let folder = data.to_str().expect("UTF-8");
+    let walked = RusticWalk
+        .walk(
+            &[Source::parse(folder).expect("a source")],
+            &SourceFilter::default(),
+            &left_out_globs(folder),
+            WalkLimits {
+                entries: 100,
+                time: SignedDuration::from_secs(10),
+            },
+            Arc::new(|| false),
+        )
+        .await
+        .expect("a walk");
+    // `hub-recovery-hold` alone: the hub key stays out.
+    assert_eq!(walked.files, 1, "{walked:?}");
+}

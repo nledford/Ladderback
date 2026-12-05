@@ -80,11 +80,25 @@ pub(crate) enum TokenAsk {
 /// its approved agents' reports into `store` (§7.2). `standing` is where
 /// the machine stands: a hub on another computer than its data folder
 /// records is in recovery mode until the recovery handover (decision 137).
+/// While `hold` runs, it refuses every claim (decision 185); a command
+/// that grants nothing passes none.
 pub(crate) fn hub_pairing(
     data_dir: &Path,
     store: Arc<SqliteStore>,
     standing: app::machine::Standing,
+    hold: Option<Arc<app::recovery_hold::CountedHold>>,
 ) -> HubPairing {
+    let owners = RepositoryOwners::new(
+        Arc::<SqliteStore>::clone(&store),
+        Arc::<SqliteStore>::clone(&store),
+        Arc::new(SystemClock),
+        Arc::<SqliteStore>::clone(&store),
+    )
+    .on_another_machine(standing == app::machine::Standing::Copied);
+    let owners = match hold {
+        Some(hold) => owners.with_hold(hold),
+        None => owners,
+    };
     HubPairing::new(
         store.clone(),
         Arc::new(FileIdentity::in_data_dir(data_dir)),
@@ -93,16 +107,8 @@ pub(crate) fn hub_pairing(
         Arc::new(SystemClock),
         crate::build_info::SHOWN.as_str().to_owned(),
     )
-    .with_inbox(Arc::<SqliteStore>::clone(&store))
-    .with_owners(Arc::new(
-        RepositoryOwners::new(
-            Arc::<SqliteStore>::clone(&store),
-            Arc::<SqliteStore>::clone(&store),
-            Arc::new(SystemClock),
-            store,
-        )
-        .on_another_machine(standing == app::machine::Standing::Copied),
-    ))
+    .with_inbox(store)
+    .with_owners(Arc::new(owners))
     .with_kit_views(Arc::new(FileKitViews::in_data_dir(data_dir)))
 }
 
@@ -319,8 +325,14 @@ async fn on_the_hub(localizer: &Localizer, data_dir: &Path, ask: TokenAsk) -> io
         Ok(store) => Arc::new(store),
         Err(error) => return log_refused(localizer, &database, &error),
     };
-    // The command reports no machine's leases, so it reads no standing.
-    let pairing = hub_pairing(data_dir, Arc::clone(&store), app::machine::Standing::Same);
+    // The command reports no machine's leases, so it reads no standing,
+    // and grants nothing and shows no hold, so it reads none.
+    let pairing = hub_pairing(
+        data_dir,
+        Arc::clone(&store),
+        app::machine::Standing::Same,
+        None,
+    );
     // The zone this computer is in, which the person reads times in.
     let zone = domain::TimeZone::system();
     let said = match ask {

@@ -79,6 +79,14 @@ pub enum NoLease {
     NoneHeld,
     /// Its lease ran out on the hub's time.
     RanOut,
+    /// The machine is a hub recovered onto an empty data folder, and its
+    /// recovery hold still runs: it runs no maintenance of its own until
+    /// the hold has run (§7.3, decision 185).
+    RecoveryHold,
+    /// The machine is a hub whose recovery hold file is there but can't be
+    /// read: it runs no maintenance of its own until a person mends the
+    /// file and restarts the hub (§7.3, decision 185).
+    HoldUnreadable,
 }
 
 /// A grant refused because it lies below the epoch floor (`epoch-lower`):

@@ -90,6 +90,9 @@ pub struct HubPairing {
     warned_second: Mutex<HashSet<AgentId>>,
     /// Whether the hub warned it is in recovery mode since it entered it.
     warned_recovering: Mutex<bool>,
+    /// Whether the hub warned, since its start, that its recovery hold
+    /// withholds a machine's grants.
+    warned_held: Mutex<bool>,
     /// Serializes ownership decisions and grant signing, so recovery cannot
     /// begin between the recovery check and the signed answer.
     granting: futures::lock::Mutex<()>,
@@ -282,6 +285,7 @@ impl HubPairing {
             events: None,
             warned_second: Mutex::default(),
             warned_recovering: Mutex::default(),
+            warned_held: Mutex::default(),
             granting: futures::lock::Mutex::new(()),
             presence: presence::Presence::default(),
             sittings: Mutex::default(),
@@ -1120,6 +1124,17 @@ impl HubPairing {
                 )?;
                 Ok(Ok(Some((grants_kind(), grants_payload(&grants)))))
             }
+            Granting::Held => {
+                let mut warned = self
+                    .warned_held
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if !*warned {
+                    *warned = true;
+                    log::warn!("{}", logged::held(agent));
+                }
+                Ok(Ok(Some((withheld_kind(), withheld_payload()))))
+            }
             Granting::Withheld => {
                 self.warn_recovering(agent);
                 Ok(Ok(Some((withheld_kind(), withheld_payload()))))
@@ -1144,6 +1159,16 @@ impl HubPairing {
         self.owners
             .as_ref()
             .is_some_and(|owners| owners.needs_handover())
+    }
+
+    /// How the hub's recovery hold stands now: none on a hub that keeps no
+    /// owners (decision 185).
+    pub fn hold(&self) -> crate::recovery_hold::HoldStanding {
+        self.owners
+            .as_ref()
+            .map_or(crate::recovery_hold::HoldStanding::None, |owners| {
+                owners.hold()
+            })
     }
 
     /// Ends recovery mode, once a person's step-up holds; a hub that keeps

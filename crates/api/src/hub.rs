@@ -533,12 +533,23 @@ pub const HUB_RECOVERY_CONFIRMATION_PATH: &str = "/api/v1/hub/recovery/confirmat
 /// confirms the old hub is stopped or gone. `needs-handover` when the hub
 /// runs on another computer than its data folder records: then no
 /// confirmation ends it, only `ladderback hub-recover` (decision 137).
+///
+/// `hold-seconds-left`, the whole seconds the hub's recovery hold still
+/// runs, is absent when there is no hold or it has run; while it runs the
+/// hub grants no lease and maintains nothing of its own, and nothing ends
+/// it early. `hold-unreadable` when the hold's file can't be read, which
+/// holds every grant until a person mends the file and restarts the hub
+/// (decision 185).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct HubRecoveryDto {
     pub recovering: bool,
     #[serde(default)]
     pub needs_handover: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold_seconds_left: Option<u64>,
+    #[serde(default)]
+    pub hold_unreadable: bool,
 }
 
 /// The end of recovery mode asked for, with the step-up confirmation, as

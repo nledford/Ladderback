@@ -167,6 +167,8 @@ impl SlotRefused {
         let refusal = match self {
             Self::UnknownRepository => TurnRefusal::RepositoryUnknown { alias },
             Self::NotOwner => TurnRefusal::NotOwner { alias },
+            Self::NoLease(NoLease::RecoveryHold) => TurnRefusal::RecoveryHold { alias },
+            Self::NoLease(NoLease::HoldUnreadable) => TurnRefusal::RecoveryHoldUnreadable { alias },
             Self::NoLease(_) => TurnRefusal::NoLease { alias },
             Self::PruneHeld => TurnRefusal::PruneHeld { alias },
             Self::Busy { running } => TurnRefusal::Busy { running },

@@ -674,6 +674,12 @@ pub(super) async fn refusal(
     match error {
         MaintenanceError::UnknownRepository => MaintenanceRefusal::UnknownRepository,
         MaintenanceError::NotOwner => MaintenanceRefusal::NotOwner,
+        MaintenanceError::NoLease(domain::maintenance::NoLease::RecoveryHold) => {
+            MaintenanceRefusal::RecoveryHold
+        }
+        MaintenanceError::NoLease(domain::maintenance::NoLease::HoldUnreadable) => {
+            MaintenanceRefusal::RecoveryHoldUnreadable
+        }
         MaintenanceError::NoLease(_) => MaintenanceRefusal::NoLease,
         MaintenanceError::PruneHeld => MaintenanceRefusal::PruneHeld,
         // The configuration is refused as a save of it is (#347).
@@ -1207,6 +1213,33 @@ mod tests {
                 )
                 .await,
                 MaintenanceRefusal::NoLease
+            );
+        }
+    }
+
+    /// The hub's own maintenance refused by its recovery hold says so, not
+    /// that the machine is paired and holds no lease, and a hold file it
+    /// can't read is told as that (decision 185).
+    #[tokio::test]
+    async fn maintenance_the_hubs_recovery_hold_refuses_is_told_as_the_hold() {
+        for (why, told) in [
+            (
+                domain::maintenance::NoLease::RecoveryHold,
+                MaintenanceRefusal::RecoveryHold,
+            ),
+            (
+                domain::maintenance::NoLease::HoldUnreadable,
+                MaintenanceRefusal::RecoveryHoldUnreadable,
+            ),
+        ] {
+            assert_eq!(
+                refusal(
+                    &InMemoryConfigStore::new(),
+                    &alias(),
+                    MaintenanceError::NoLease(why)
+                )
+                .await,
+                told
             );
         }
     }

@@ -4,7 +4,8 @@ use std::fmt;
 use async_trait::async_trait;
 use domain::Timestamp;
 use domain::fleet::{
-    ConnectionCounter, HubPin, HubRecoveries, KeyFile, PublicKey, SeedFile, SigningSeed, TlsKey,
+    ConnectionCounter, HubPin, HubRecoveries, KeyFile, PublicKey, RecoveryHold, SeedFile,
+    SigningSeed, TlsKey,
 };
 
 /// The key files of an agent and its hub (§7.1; §16, decision 120, "The hub
@@ -107,6 +108,16 @@ pub trait Identity: Send + Sync {
     /// Replaces the recovery key's public half with `key`, as one write: a
     /// recovery's new recovery key.
     async fn replace_recovery_key(&self, key: PublicKey) -> Result<(), IdentityError>;
+
+    /// The recovery hold `hub-recovery-hold` keeps, or `None` when there is
+    /// no such file: no hold (decision 185). A file that is there but
+    /// can't be read or isn't a hold is an error, which holds every grant.
+    async fn recovery_hold(&self) -> Result<Option<RecoveryHold>, IdentityError>;
+
+    /// Replaces `hub-recovery-hold` with `hold` as one write: a reader
+    /// finds the old hold or the new one, and a power loss can't roll it
+    /// back once this has answered.
+    async fn write_recovery_hold(&self, hold: &RecoveryHold) -> Result<(), IdentityError>;
 }
 
 /// One connection attempt's counter, and the lock it holds until dropped.

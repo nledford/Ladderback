@@ -195,6 +195,8 @@ pub(crate) struct Background {
     /// The scheduler's pulse, which the scheduler marks and a paired
     /// machine's sync reads (§16, decision 196).
     pulse: Arc<app::pulse::Pulse>,
+    /// The hub's recovery hold, the one the leases above wait for.
+    hold: Arc<app::recovery_hold::CountedHold>,
 }
 
 /// What the release check asks (decision 107): its feed, and the version it
@@ -242,6 +244,13 @@ impl Background {
     /// (decision 151).
     pub(crate) fn leases(&self) -> Arc<app::leases::MaintenanceLeases> {
         Arc::clone(&self.leases)
+    }
+
+    /// The hub's recovery hold, read at the daemon's start (decision 185):
+    /// the hub's pairing refuses claims while it runs, and the daemon
+    /// counts it while it runs and when it stops.
+    pub(crate) fn hold(&self) -> Arc<app::recovery_hold::CountedHold> {
+        Arc::clone(&self.hold)
     }
 
     /// The hub's watch of its machines for offline alerts (§11; §16,
@@ -744,7 +753,16 @@ async fn state_over(
     // One for maintenance, its pause watch, the catalog and the sync with a
     // hub alike: the floor the sync's take of the hub's grants sets is the
     // one maintenance judges a lease by (I1, decision 151).
-    let held = maintenance_leases(data_dir, &log.store);
+    // The hub's recovery hold, read once now and counted from here on
+    // (decision 185): the hub's grants and its own maintenance wait for it.
+    let hold = Arc::new(
+        app::recovery_hold::CountedHold::read(
+            Arc::new(platform::identity::FileIdentity::in_data_dir(data_dir)),
+            Arc::new(SystemClock),
+        )
+        .await,
+    );
+    let held = maintenance_leases(data_dir, &log.store, Arc::clone(&hold));
     let leases = Some(Arc::clone(&held));
     let notify = notify_over(
         bus.as_ref(),
@@ -1087,6 +1105,7 @@ async fn state_over(
         store,
         copies: Arc::<SqliteStore>::clone(&log.store),
         conditions,
+        hold,
         ends,
         changes,
         notice: Arc::clone(&notice),
@@ -1131,16 +1150,23 @@ async fn state_over(
 
 /// The leases a paired machine maintains under (§7.3, I1): its pin in
 /// `data_dir` and its lease cache in `store`, which the sync with its hub
-/// keeps (`hub::reporting`). An unpaired machine isn't held to them.
+/// keeps (`hub::reporting`). An unpaired machine isn't held to them, only
+/// to `hold`: the machine that runs a hub maintains as one that isn't
+/// paired, claiming no lease, so the hub's recovery hold refuses its
+/// maintenance here (§7.3, I1; decision 185).
 fn maintenance_leases(
     data_dir: &std::path::Path,
     store: &Arc<SqliteStore>,
+    hold: Arc<app::recovery_hold::CountedHold>,
 ) -> Arc<app::leases::MaintenanceLeases> {
-    Arc::new(app::leases::MaintenanceLeases::new(
-        Arc::new(platform::identity::FileIdentity::in_data_dir(data_dir)),
-        Arc::<SqliteStore>::clone(store),
-        Arc::new(SystemClock),
-    ))
+    Arc::new(
+        app::leases::MaintenanceLeases::new(
+            Arc::new(platform::identity::FileIdentity::in_data_dir(data_dir)),
+            Arc::<SqliteStore>::clone(store),
+            Arc::new(SystemClock),
+        )
+        .with_hold(hold),
+    )
 }
 
 /// Where this machine stands, from the check at start of whether its data

@@ -15,6 +15,7 @@ fn each_key_file_has_its_name() {
             "connection-counter",
             "hub-pin",
             "hub-recoveries",
+            "hub-recovery-hold",
         ]
     );
     assert_eq!(KeyFile::HubPin.to_string(), "hub-pin");
