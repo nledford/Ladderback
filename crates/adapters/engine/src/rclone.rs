@@ -851,6 +851,69 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_wrapped_rclone_version_stops_its_child_at_the_deadline() {
+        // The shell stays around to wait; sleep inherits the version's stdout
+        // and holds it open until it dies. On failure it expires on its own.
+        let command = rclone_version("sleep 5 & wait");
+        let deadline = Deadline::from_now(START);
+        let error = supported_version(command, deadline).expect_err("the wrapper never answers");
+        assert!(error.to_string().contains("did not answer within 3s"), "{error}");
+        assert!(
+            deadline.since.elapsed() < START + Duration::from_secs(1),
+            "the stand-in held the version pipe more than a second past the deadline"
+        );
+    }
+
+    #[cfg(unix)]
+    fn wrapped_server(script: &str) -> BackendOptions {
+        BackendOptions::default()
+            .repository("rclone:demo-remote:repo".to_owned())
+            .options(BTreeMap::from([(
+                "rclone-command".to_owned(),
+                format!("sh -c '{script}' sh"),
+            )]))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_wrapped_rclone_server_stops_its_child_at_the_deadline() {
+        let options = wrapped_server("sleep 5 & wait");
+        let credentials = ServerCredentials::random();
+        let redactor = Redactor::new(credentials.secrets());
+        let since = Instant::now();
+        let Err(error) = backends_within(&options, &credentials, &redactor, START) else {
+            panic!("the wrapper never says where it serves");
+        };
+        assert!(
+            error.to_string().contains("did not say where it serves within 3s"),
+            "{error}"
+        );
+        assert!(
+            since.elapsed() < START + Duration::from_secs(1),
+            "the stand-in held the server pipe more than a second past the deadline"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_wrapped_rclone_server_stops_its_child_when_the_backends_are_dropped() {
+        // Even if the wrapper has finished, its stand-in is still serving.
+        let options = wrapped_server(
+            r#"(echo "Serving restic REST API on http://127.0.0.1:1/" >&2; exec sleep 5) & exit 0"#,
+        );
+        let credentials = ServerCredentials::random();
+        let redactor = Redactor::new(credentials.secrets());
+        let backends = backends(&options, &credentials, &redactor).unwrap();
+        let since = Instant::now();
+        drop(backends);
+        assert!(
+            since.elapsed() < Duration::from_secs(1),
+            "the stand-in held the server pipe more than a second after cleanup began"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn an_rclone_older_than_1_52_2_is_refused() {
         let refused = supported_version(rclone_version("echo \"rclone v1.52.1\""), in_time())
             .expect_err("rclone 1.52.1 serves without a password");
