@@ -1,7 +1,9 @@
+use std::collections::BTreeSet;
+
 use async_trait::async_trait;
 use domain::maintenance::{
-    ClaimOutcome, HubRecovery, LeaseEpoch, ProvenFloor, ReleaseRefused, RepositoryOwnership,
-    RepositoryReports, StartWindow,
+    ClaimOutcome, ClaimRefused, HubRecovery, Lease, LeaseEpoch, ProvenFloor, ReleaseRefused,
+    RepositoryOwnership, RepositoryReports, StartWindow,
 };
 use domain::{AgentId, RepositoryId, Timestamp};
 
@@ -15,9 +17,10 @@ pub struct ClaimDecision {
 }
 
 /// The hub's registry of maintenance owners (technical design §7.3, I1):
-/// each repository's [`RepositoryOwnership`], and the last report of each
-/// approved agent, kept in its database. Times are the hub's, kept to the
-/// millisecond.
+/// each repository's [`RepositoryOwnership`], the last report of each
+/// approved agent, and every repository each agent, removed or not, has
+/// ever reported or held a lease on, kept in its database. Times are the
+/// hub's, kept to the millisecond.
 #[async_trait]
 pub trait OwnershipRegistry: Send + Sync {
     /// Takes `reports` as every repository `agent` uses, in place of its
@@ -28,7 +31,8 @@ pub trait OwnershipRegistry: Send + Sync {
     /// (`domain::maintenance::report_counts`) or the report says so,
     /// keeping what it decided. Each repository is decided and kept in one
     /// step with the reports it was decided on, so of two claims that
-    /// race, one is granted and the other sees it (I1).
+    /// race, one is granted and the other sees it (I1). Each repository it
+    /// names joins the agent's [`reporters`](Self::reporters) for good.
     ///
     /// First it hears `proven`, the floors of the report whose proof the
     /// hub checked ([`HubRecovery::hear`]), in the same step: once any
@@ -50,6 +54,30 @@ pub trait OwnershipRegistry: Send + Sync {
         window: &StartWindow,
         elsewhere: bool,
     ) -> Result<Vec<ClaimDecision>, StoreError>;
+
+    /// Decides the hub's own claim on `repository`, `hub` being its own
+    /// machine ID, at `now` in `window`, with
+    /// [`RepositoryOwnership::claim_by_hub`] and the repository's
+    /// [`reporters`](Self::reporters) as they are in the same step,
+    /// keeping what it decided, in the one step [`report`](Self::report)
+    /// decides machines' claims in: of the hub's claim and a machine's that
+    /// race, one is granted and the other sees its lease (I1, #2027). In
+    /// recovery mode, or while `elsewhere`, it is refused with
+    /// [`ClaimRefused::Recovering`] and changes nothing.
+    async fn claim_own(
+        &self,
+        hub: AgentId,
+        repository: &RepositoryId,
+        now: Timestamp,
+        window: &StartWindow,
+        elsewhere: bool,
+    ) -> Result<Result<Lease, ClaimRefused>, StoreError>;
+
+    /// Every agent whose report ever named `repository`, whatever it asked
+    /// for: those the hub's own claim on it may wait for after the hub's
+    /// start (decision 207). An agent's entries stay when it is removed:
+    /// the start window, not the removal, ends the wait for it.
+    async fn reporters(&self, repository: &RepositoryId) -> Result<BTreeSet<AgentId>, StoreError>;
 
     /// The floors that hold the hub in recovery mode: none outside it.
     async fn recovery(&self) -> Result<HubRecovery, StoreError>;

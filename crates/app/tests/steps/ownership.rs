@@ -114,6 +114,11 @@ pub(super) struct OwnershipWorld {
     hold_files: Arc<InMemoryIdentity>,
     /// The hub's recovery hold since its last start.
     hold: Arc<CountedHold>,
+    /// The hub's own configuration, once it asks to maintain a repository
+    /// itself.
+    hub_config: Option<Arc<InMemoryConfigStore>>,
+    /// What the hub's last start of its own maintenance came to.
+    hub_started: Option<Result<(), app::maintenance::MaintenanceError>>,
 }
 
 /// A machine's configuration, the rules that read it, and what they sent.
@@ -200,6 +205,8 @@ impl Default for OwnershipWorld {
             key_files: None,
             replaced_keys: None,
             watchers: BTreeMap::new(),
+            hub_config: None,
+            hub_started: None,
         }
     }
 }
@@ -2092,4 +2099,206 @@ fn hold_left(world: &mut Agent, hours: i64) {
             left: SignedDuration::from_hours(hours)
         }
     );
+}
+
+/// The hub's own machine ID, which no machine paired with it has.
+fn the_hub() -> AgentId {
+    AgentId::from_uuid(Uuid::from_u128(0x40b))
+}
+
+/// The hub's configuration: `repository`, at `/srv/<repository>`, which it
+/// asks to maintain itself (`local`).
+fn hub_config(repository: &str, id: RepositoryId) -> AgentConfig {
+    let entry = RepositoryConfig {
+        locations: Default::default(),
+        id: Some(id),
+        settings: RepositorySettings {
+            repository: format!("/srv/{repository}"),
+            repo_hot: None,
+            password: SecretRef::Inline(SecretValue::new("demo-password")),
+            options: BTreeMap::new(),
+            options_hot: BTreeMap::new(),
+            options_cold: BTreeMap::new(),
+        },
+        maintenance: Maintenance::Local,
+        group_by: GroupBy::default(),
+        hooks: Hooks::default(),
+        schedules: Default::default(),
+    };
+    AgentConfig::new(
+        AgentSettings::default(),
+        Hooks::default(),
+        BTreeMap::from([(RepositoryAlias::parse(repository).unwrap(), entry)]),
+        vec![],
+    )
+    .unwrap()
+}
+
+/// An engine that opens each repository of the scenario at
+/// `/srv/<name>`, and lists no snapshots in it.
+struct OpensByPath(BTreeMap<String, RepositoryId>);
+
+struct NothingToStop;
+
+#[async_trait::async_trait]
+impl app::ports::JobControl for NothingToStop {
+    async fn stop(&mut self) {}
+}
+
+#[async_trait::async_trait]
+impl Engine for OpensByPath {
+    async fn run(
+        &self,
+        _op: OperationId,
+        job: Job,
+    ) -> Result<app::ports::RunningJob, app::ports::EngineError> {
+        let result = match job {
+            Job::Identify(access) => app::ports::EngineResult::Repository {
+                id: self.0.get(&access.repository).cloned().ok_or_else(|| {
+                    app::ports::EngineError::Unavailable {
+                        detail: format!("no repository at {}", access.repository),
+                    }
+                })?,
+            },
+            Job::Ls(_) => app::ports::EngineResult::Snapshots(Vec::new()),
+            other => {
+                return Err(app::ports::EngineError::Unavailable {
+                    detail: format!("the hub's assessment runs no {other:?}"),
+                });
+            }
+        };
+        Ok(app::ports::RunningJob {
+            events: futures::stream::iter([EngineEvent::Succeeded(result)]).boxed(),
+            control: Box::new(NothingToStop),
+        })
+    }
+}
+
+impl OwnershipWorld {
+    /// The hub's own maintenance as the daemon serving as the hub makes
+    /// it: its configuration, its machine's leases with no hub pinned, and
+    /// the hub's registry since its last start, which its own maintenance
+    /// claims through (#2027).
+    fn hub_maintenance(&mut self) -> app::maintenance::RunMaintenance {
+        let config = self
+            .hub_config
+            .clone()
+            .expect("the hub asks to maintain a repository");
+        let leases = Arc::new(MaintenanceLeases::new(
+            Arc::new(InMemoryIdentity::default()),
+            Arc::new(InMemoryLeaseCache::default()),
+            self.clock.clone(),
+        ));
+        let paths = self
+            .repositories
+            .iter()
+            .map(|(name, id)| (format!("/srv/{name}"), id.clone()))
+            .collect();
+        app::maintenance::RunMaintenance::new(
+            Arc::new(OpensByPath(paths)),
+            self.clock.clone(),
+            Arc::new(InMemoryOperationStore::new()),
+            ResolveRepository::new(Arc::new(FakeSecrets::default())),
+            Arc::new(app::fakes::FakeRetention),
+            config,
+            Arc::default(),
+            the_hub(),
+            "hub".to_owned(),
+            Arc::new(app::fakes::FakeSources),
+        )
+        .with_leases(leases)
+        .with_owners(self.hub.clone())
+    }
+}
+
+#[given(expr = "the hub asks to maintain {string} itself")]
+async fn hub_asks_to_maintain(world: &mut Agent, repository: String) {
+    let id = world.ownership.repository(&repository);
+    let config = Arc::new(InMemoryConfigStore::new());
+    config
+        .save(&hub_config(&repository, id))
+        .await
+        .expect("the configuration saves");
+    world.ownership.hub_config = Some(config);
+}
+
+#[given(expr = "the hub starts a {word} of {string}")]
+#[when(expr = "the hub starts a {word} of {string}")]
+async fn hub_starts_maintenance(world: &mut Agent, kind: String, repository: String) {
+    let kind = match kind.as_str() {
+        "check" => app::maintenance::MaintenanceKind::Check,
+        "prune" => app::maintenance::MaintenanceKind::Prune,
+        other => panic!("the hub starts no {other}"),
+    };
+    let use_case = world.ownership.hub_maintenance();
+    let alias = RepositoryAlias::parse(&repository).unwrap();
+    let started = match use_case
+        .assess(OperationId::from_uuid(Uuid::from_u128(0xcc)), &alias, kind)
+        .await
+    {
+        Ok(assessment) => use_case.start(assessment).await.map(|_| ()),
+        Err(refused) => Err(refused),
+    };
+    world.ownership.hub_started = Some(started);
+}
+
+#[then(expr = "the hub's {word} of {string} was refused because {string} holds the lease")]
+fn hub_refused_held(world: &mut Agent, _kind: String, _repository: String, holder: String) {
+    assert_eq!(
+        world.ownership.hub_started,
+        Some(Err(app::maintenance::MaintenanceError::NoLease(
+            NoLease::HeldBy { machine: holder }
+        )))
+    );
+}
+
+#[then(expr = "the hub's {word} of {string} started")]
+fn hub_started(world: &mut Agent, _kind: String, _repository: String) {
+    assert_eq!(world.ownership.hub_started, Some(Ok(())));
+}
+
+/// The hub's own lease is in the registry the hub decides machines'
+/// claims in, so a machine's claim sees it.
+#[then(expr = "the claim of {string} was refused because the hub holds the lease")]
+fn refused_held_by_hub(world: &mut Agent, machine: String) {
+    assert_eq!(
+        world.ownership.outcome(&machine),
+        ClaimOutcome::Refused(ClaimRefused::HeldByAnother(the_hub()))
+    );
+}
+
+/// The hub's own maintenance waits, after its start, for the machines
+/// whose reports named the repository to report again (decision 207).
+#[then(
+    expr = "the hub's {word} of {string} was refused because the hub waits for {string} to connect"
+)]
+fn hub_refused_starting(world: &mut Agent, _kind: String, _repository: String, machine: String) {
+    assert_eq!(
+        world.ownership.hub_started,
+        Some(Err(app::maintenance::MaintenanceError::NoLease(
+            NoLease::HubStarting {
+                machines: vec![machine]
+            }
+        )))
+    );
+}
+
+/// A person removes `machine` on the hub's Machines tab: its record goes,
+/// and with it its last report, as the store's cascade takes it, while the
+/// hub keeps it as a reporter of every repository it named.
+#[when(expr = "{string} is removed from the hub")]
+async fn removed_from_the_hub(world: &mut Agent, machine: String) {
+    let agent_id = world.ownership.machine(&machine);
+    let n = u8::try_from(agent_id.as_uuid().as_u128()).unwrap();
+    let removed = app::ports::AgentRegistry::remove(
+        world.ownership.agents.as_ref(),
+        agent_id,
+        PublicKey::from_bytes([n; 32]).unwrap(),
+        domain::fleet::Leaving::Removed,
+        world.ownership.clock.now(),
+    )
+    .await
+    .expect("the registry answers");
+    assert!(removed.is_ok(), "{removed:?}");
+    world.ownership.owners.forget(agent_id);
 }

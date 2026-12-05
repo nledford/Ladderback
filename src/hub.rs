@@ -11,9 +11,9 @@ use app::hub_tls::{HubTlsKey, TlsKeyRefusal};
 use app::leases::MaintenanceLeases;
 use app::ownership::RepositoryOwners;
 use app::pairing::{
-    AgentPairing, AgentPairingError, ConnectFailure, ConnectToHub, Connected, Followed, HubPairing,
-    HubPairingError, HubStart, NotAHostname, PairFromPage, PairWithHub, PairingAs, Refusal,
-    Unconnected, Unpaired, hostname_or_own,
+    AgentPairing, AgentPairingError, ConnectFailure, ConnectToHub, Connected, Followed,
+    HubModeRefused, HubPairing, HubPairingError, HubStart, NotAHostname, PairFromPage, PairWithHub,
+    PairingAs, Refusal, Unconnected, Unpaired, hostname_or_own,
 };
 use app::ports::{
     AgentRegistry as _, EventBus, Identity as _, IdentityError, Signing as _, StoreError,
@@ -76,29 +76,39 @@ pub(crate) enum TokenAsk {
     ForgetComputer(String),
 }
 
+/// The hub's registry of maintenance owners over `store`. `standing` is
+/// where the machine stands: a hub on another computer than its data
+/// folder records is in recovery mode until the recovery handover
+/// (decision 137). While `hold` runs, it refuses every claim (decision
+/// 185); a command that grants nothing passes none. The daemon gives the
+/// same registry to its pairing and to its own maintenance, which claims
+/// there, so they share one start window (decision 207).
+pub(crate) fn hub_owners(
+    store: &Arc<SqliteStore>,
+    standing: app::machine::Standing,
+    hold: Option<Arc<app::recovery_hold::CountedHold>>,
+) -> Arc<RepositoryOwners> {
+    let owners = RepositoryOwners::new(
+        Arc::<SqliteStore>::clone(store),
+        Arc::<SqliteStore>::clone(store),
+        Arc::new(SystemClock),
+        Arc::<SqliteStore>::clone(store),
+    )
+    .on_another_machine(standing == app::machine::Standing::Copied);
+    Arc::new(match hold {
+        Some(hold) => owners.with_hold(hold),
+        None => owners,
+    })
+}
+
 /// The hub's pairing over `store` and the key files in `data_dir`, taking
-/// its approved agents' reports into `store` (§7.2). `standing` is where
-/// the machine stands: a hub on another computer than its data folder
-/// records is in recovery mode until the recovery handover (decision 137).
-/// While `hold` runs, it refuses every claim (decision 185); a command
-/// that grants nothing passes none.
+/// its approved agents' reports into `store` (§7.2) and deciding their
+/// claims by `owners` ([`hub_owners`]).
 pub(crate) fn hub_pairing(
     data_dir: &Path,
     store: Arc<SqliteStore>,
-    standing: app::machine::Standing,
-    hold: Option<Arc<app::recovery_hold::CountedHold>>,
+    owners: Arc<RepositoryOwners>,
 ) -> HubPairing {
-    let owners = RepositoryOwners::new(
-        Arc::<SqliteStore>::clone(&store),
-        Arc::<SqliteStore>::clone(&store),
-        Arc::new(SystemClock),
-        Arc::<SqliteStore>::clone(&store),
-    )
-    .on_another_machine(standing == app::machine::Standing::Copied);
-    let owners = match hold {
-        Some(hold) => owners.with_hold(hold),
-        None => owners,
-    };
     HubPairing::new(
         store.clone(),
         Arc::new(FileIdentity::in_data_dir(data_dir)),
@@ -108,8 +118,66 @@ pub(crate) fn hub_pairing(
         crate::build_info::SHOWN.as_str().to_owned(),
     )
     .with_inbox(store)
-    .with_owners(Arc::new(owners))
+    .with_owners(owners)
     .with_kit_views(Arc::new(FileKitViews::in_data_dir(data_dir)))
+}
+
+/// The refusal line of a start as a hub on this machine, whose data folder
+/// is `data_dir`, while it is paired with a hub, or can't read whether it
+/// is; `None` when it may serve as one. A hub reports to no other hub, so
+/// a machine leaves its hub with `ladderback unpair` first (I10; decisions
+/// 169 and 207).
+pub(crate) fn paired_hub_refusal(
+    localizer: &Localizer,
+    runtime: &tokio::runtime::Runtime,
+    data_dir: &Path,
+) -> Option<String> {
+    let identity = FileIdentity::in_data_dir(data_dir);
+    let detail = match runtime.block_on(app::pairing::hub_mode_allowed(&identity)) {
+        Ok(()) => return None,
+        Err(HubModeRefused::Paired) => None,
+        Err(HubModeRefused::Unreadable(error)) => Some(format!("{error:?}")),
+    };
+    match &detail {
+        None => log::error!("this machine didn't start as a hub: it is paired with a hub (I10)"),
+        Some(detail) => log::error!(
+            "this machine didn't start as a hub: its hub pin couldn't be read ({detail}) (I10)"
+        ),
+    }
+    Some(refusal_line(
+        localizer,
+        api::ErrorCode::HubPairedWithAHub,
+        &[],
+        detail.as_deref(),
+    ))
+}
+
+/// Whether this machine, whose data folder is `data_dir` and database
+/// `store`, serves as a hub as `ladderback pair` runs, so it pairs with no
+/// hub (I10): its `config.toml` at `config_file` turns hub mode on, or a
+/// machine is paired with it, which keeps hub mode on (decision 167). A
+/// registry that can't be read counts as paired when the hub key shows
+/// this machine was a hub, as [`hub_mode_kept_on`] counts it. A
+/// `config.toml` that is there and can't be used is the error: whether it
+/// turns hub mode on is unknown, so the pairing doesn't go ahead.
+#[expect(
+    clippy::result_large_err,
+    reason = "the configuration adapter's own error, met once per pairing and turned into its message by config_refused"
+)]
+async fn serves_as_hub(
+    store: &SqliteStore,
+    data_dir: &Path,
+    config_file: Option<&Path>,
+) -> Result<bool, app::ports::ConfigError> {
+    if let Some(file) = config_file
+        && crate::check_keyring::read_config(file)?.serve().hub
+    {
+        return Ok(true);
+    }
+    Ok(match store.agents().await {
+        Ok(records) => domain::fleet::decide_hub_mode_off(&records, Timestamp::now()).is_err(),
+        Err(_) => data_dir.join(KeyFile::HubKey.file_name()).exists(),
+    })
 }
 
 /// Whether hub mode, turned off by config.toml or `--hub=false`, stays on
@@ -330,8 +398,7 @@ async fn on_the_hub(localizer: &Localizer, data_dir: &Path, ask: TokenAsk) -> io
     let pairing = hub_pairing(
         data_dir,
         Arc::clone(&store),
-        app::machine::Standing::Same,
-        None,
+        hub_owners(&store, app::machine::Standing::Same, None),
     );
     // The zone this computer is in, which the person reads times in.
     let zone = domain::TimeZone::system();
@@ -904,6 +971,20 @@ async fn on_the_agent(
         Arc::<SqliteStore>::clone(&store),
         Arc::new(SystemClock),
     );
+    // A hub pairs with no other hub (I10), and a machine that can't tell
+    // whether it is one pairs with none either.
+    let config_file = dirs::config_dir().map(|folder| folder.join("config.toml"));
+    let pairing = match serves_as_hub(&store, data_dir, config_file.as_deref()).await {
+        Ok(true) => pairing.serving_as_hub(),
+        Ok(false) => pairing,
+        Err(error) => {
+            store.close().await;
+            let refused = startup::config_refused(error);
+            say(localizer, refused.message, &refused.args)?;
+            say(localizer, msg::CLI_PAIR_CONFIG_UNUSABLE, &[])?;
+            return Ok(ExitCode::FAILURE);
+        }
+    };
     let address = token.address().as_str().to_owned();
     let asked = hostname.clone();
     let outcome = PairWithHub::new(pairing, Arc::new(connector))
@@ -1906,5 +1987,104 @@ mod tests {
         ] {
             assert!(said.contains(&expected), "{expected}: {said}");
         }
+    }
+
+    /// The database in the data folder `data`, holding a machine paired with
+    /// this one under the ID `id`, written as the hub's registry keeps it:
+    /// one whose ID isn't an agent ID can't be read.
+    async fn store_holding(data: &Path, id: Option<&str>) -> SqliteStore {
+        use sqlx::{ConnectOptions as _, Connection as _};
+
+        let path = data.join(DATABASE_FILE);
+        let store = SqliteStore::open(&path).await.unwrap();
+        if let Some(id) = id {
+            let mut raw = sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(&path)
+                .connect()
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO machines (id, pubkey, hostname, hostname_key, status, status_at,
+                     counter, last_seen)
+                   VALUES (?1,
+                     x'd75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a',
+                     'laptop', 'laptop', 'approved', 10, '00000000000000000000', 20)",
+            )
+            .bind(id)
+            .execute(&mut raw)
+            .await
+            .unwrap();
+            raw.close().await.unwrap();
+        }
+        store
+    }
+
+    /// A machine that a machine is paired with serves as a hub as
+    /// `ladderback pair` judges it, whatever its config.toml says, since
+    /// that machine keeps its hub mode on (I10; decision 167).
+    #[tokio::test]
+    async fn i10_a_machine_another_is_paired_with_serves_as_a_hub() {
+        let alone = tempfile::tempdir().unwrap();
+        let store = store_holding(alone.path(), None).await;
+        assert_eq!(
+            serves_as_hub(&store, alone.path(), None).await.ok(),
+            Some(false),
+            "no machine is paired with it"
+        );
+        let paired = tempfile::tempdir().unwrap();
+        let store =
+            store_holding(paired.path(), Some("00000000-0000-0000-0000-000000000001")).await;
+        assert_eq!(
+            serves_as_hub(&store, paired.path(), None).await.ok(),
+            Some(true)
+        );
+    }
+
+    /// A machine whose registry of paired machines can't be read serves as
+    /// a hub as `ladderback pair` judges it while its hub key shows it was
+    /// one, as hub mode is kept on (I10; decision 167).
+    #[tokio::test]
+    async fn i10_a_registry_that_cant_be_read_serves_as_a_hub_while_the_hub_key_is_there() {
+        let data = tempfile::tempdir().unwrap();
+        let store = store_holding(data.path(), Some("not an agent ID")).await;
+        assert_eq!(
+            serves_as_hub(&store, data.path(), None).await.ok(),
+            Some(false),
+            "a machine that never was a hub"
+        );
+        std::fs::write(data.path().join(KeyFile::HubKey.file_name()), b"").unwrap();
+        assert_eq!(
+            serves_as_hub(&store, data.path(), None).await.ok(),
+            Some(true),
+            "a machine that was a hub"
+        );
+    }
+
+    /// `ladderback pair` judges hub mode by config.toml: on when it turns
+    /// hub mode on, off when there is none, and unknown, so refused, when
+    /// it is there and can't be used (I10).
+    #[tokio::test]
+    async fn i10_a_config_toml_that_cant_be_used_leaves_hub_mode_unknown() {
+        let data = tempfile::tempdir().unwrap();
+        let store = store_holding(data.path(), None).await;
+        let config = data.path().join("config.toml");
+        assert_eq!(
+            serves_as_hub(&store, data.path(), Some(&config)).await.ok(),
+            Some(false),
+            "no config.toml"
+        );
+        std::fs::write(&config, "schema = 1\n\n[serve]\nhub = true\n").unwrap();
+        assert_eq!(
+            serves_as_hub(&store, data.path(), Some(&config)).await.ok(),
+            Some(true),
+            "hub mode on"
+        );
+        std::fs::write(&config, "schema = 1\n\n[serve\nhub = true\n").unwrap();
+        assert!(
+            serves_as_hub(&store, data.path(), Some(&config))
+                .await
+                .is_err(),
+            "a config.toml that can't be used"
+        );
     }
 }

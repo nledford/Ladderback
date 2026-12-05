@@ -930,6 +930,13 @@ cli-pair-approved = Paired. The { -hub } approved this { -machine } already, so 
 # $fingerprint (text): this machine's own key's fingerprint.
 cli-pair-approved-held = Paired. The { -hub } approved this { -machine } already, so it needs no approval there, and holds it under the hostname { $held } and not { $asked }: the { -hub } keeps the hostname a { -machine } first paired under. This { -machine }'s key: { $fingerprint }.
 
+# `ladderback pair` sent nothing: the line before it says why this
+# machine's config.toml can't be used, and without it the command can't
+# tell whether the machine serves as a hub, which pairs with no other hub.
+# The file name and the command are typed as they are: keep them string
+# literals.
+cli-pair-config-unusable = Nothing was sent to the { -hub }: { "ladderback pair" } can't tell whether this { -machine } serves as a { -hub }, which can't be paired with another { -hub }, while its { "config.toml" } can't be used. Mend { "config.toml" }, then pair again.
+
 # `ladderback pair <address>` on a machine that paired: the hub proved the
 # key the machine pinned at the address the person gave, so the machine
 # keeps it. The hub's own answer follows on its own line.

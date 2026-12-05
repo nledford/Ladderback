@@ -828,6 +828,16 @@ fn run_daemon(
             Ok(kept_on) => kept_on,
             Err(error) => return stop(Err(error)),
         };
+    // A hub reports to no other hub, so a machine paired with one doesn't
+    // start as a hub until it leaves that hub with `ladderback unpair`
+    // (I10). Hub mode kept on by its own paired machines is refused too:
+    // the person mends it at the terminal, as the line says.
+    if hub
+        && let Some(data_dir) = platform::dirs::data_dir()
+        && let Some(refusal) = hub::paired_hub_refusal(localizer, &runtime, &data_dir)
+    {
+        return stop(output::to_stderr(&refusal));
+    }
     // `serve --hub` serves its built-in TLS on this listener, whose
     // sessions carry the pairing handshake at `/sync/v1` with the binding
     // to the session (decision 120), and the page's pairing tokens under
@@ -907,15 +917,15 @@ fn run_daemon(
                 "this hub's data folder was copied from another computer, so it is in recovery mode: it grants and renews no lease, and only the recovery handover ends it. Stop the hub, run `ladderback hub-recover` with the seed from its Recovery Kit once the old hub is stopped or gone, then start the hub again"
             );
         }
-        let pairing = hub::hub_pairing(
-            &data_dir,
-            Arc::clone(&operation_log.store),
-            at_start,
-            Some(background.hold()),
-        )
-        // It tells the page's browsers of its machines as they pair, are
-        // approved and report (#569).
-        .with_events(Arc::clone(&state.events));
+        // The hub's own maintenance claims each repository in the registry
+        // its pairing decides machines' claims in, so the hub and a machine
+        // never both maintain one (I1; decision 207).
+        let owners = hub::hub_owners(&operation_log.store, at_start, Some(background.hold()));
+        background.serve_owners(Arc::clone(&owners));
+        let pairing = hub::hub_pairing(&data_dir, Arc::clone(&operation_log.store), owners)
+            // It tells the page's browsers of its machines as they pair, are
+            // approved and report (#569).
+            .with_events(Arc::clone(&state.events));
         // The hub's keys are made now, on its first start, and read after
         // that, so a key file it can't read stops the start here rather than
         // the first machine or token that needs it (decision 120). A start
@@ -1109,8 +1119,9 @@ fn run_daemon(
         });
         let scheduled = tokio::spawn(background.run(random));
         // A paired machine's reports to its hub run beside the scheduler
-        // and never hold it up (§7.2).
-        let reporting = platform::dirs::data_dir().map(|data_dir| {
+        // and never hold it up (§7.2). A hub reports to no other hub
+        // (I10), even one a terminal pairs it with while it runs.
+        let reporting = platform::dirs::data_dir().filter(|_| !hub).map(|data_dir| {
             tokio::spawn(hub::reporting(
                 data_dir,
                 Arc::clone(&state.events),

@@ -1646,6 +1646,15 @@ impl contract::ownership_registry::OwnershipRegistryHarness for InMemoryOwners {
             .clone()
             .expect("a registry was opened")
     }
+
+    async fn remove(&self, agent: domain::AgentId) {
+        self.0
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("a registry was opened")
+            .forget(agent);
+    }
 }
 
 #[tokio::test]

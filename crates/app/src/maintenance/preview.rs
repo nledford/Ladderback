@@ -72,7 +72,7 @@ impl RunMaintenance {
         // agent is found to maintain the repository.
         let config = self.maintained(alias).await?;
         let (access, secret_warnings) = self.identified(op, &config, alias).await?;
-        self.leased(alias, access.id.as_ref()).await?;
+        self.leased(alias, access.id.as_ref(), Claim::Judge).await?;
         // A scheduled prune the hub holds waits for it rather than ends
         // (decision 184, point 5); the hold is judged again as it takes
         // its slot, as a person's prune's is.
@@ -488,23 +488,54 @@ impl RunMaintenance {
     /// Refuses a run on `repository`, the one the configuration's `alias`
     /// opened, while this machine is paired with a hub and holds no live
     /// lease on it, and logs why (I1, §7.3). Otherwise it answers the
-    /// lease's epoch, `None` when the machine isn't paired.
+    /// lease's epoch, `None` when the machine isn't paired. On the hub, its
+    /// own registry of owners decides too, and a repository whose ID isn't
+    /// known is refused: with [`Claim::Take`], the run claims the
+    /// repository there, in the step that decides machines' claims; with
+    /// [`Claim::Judge`], as an assessment asks, it is judged without
+    /// writing anything. Either is refused while a machine holds it, the
+    /// start window waits for a machine whose reports named it, or the hub
+    /// is in recovery mode (I1; decision 207). A hub pairs with no other
+    /// hub (I10), but a pairing it keeps all the same refuses as it does a
+    /// machine, as that hub's machines may hold the repository.
     pub(super) async fn leased(
         &self,
         alias: &RepositoryAlias,
         repository: Option<&RepositoryId>,
+        claim: Claim,
     ) -> Result<Option<LeaseEpoch>, SlotRefused> {
-        let Some(leases) = &self.leases else {
-            return Ok(None);
-        };
-        leases.permits(repository).await.map_err(|why| {
+        let refused = |why: NoLease| {
             let (code, because) = no_lease_because(&why);
             log::warn!(
                 "maintenance of {} refused ({code}): this machine {because}",
                 alias.as_str(),
             );
             SlotRefused::NoLease(why)
-        })
+        };
+        let paired = match &self.leases {
+            Some(leases) => leases.permits(repository).await,
+            None => Ok(None),
+        };
+        let paired = paired.map_err(refused)?;
+        let Some(owners) = &self.owners else {
+            return Ok(paired);
+        };
+        let Some(repository) = repository else {
+            log::warn!(
+                "maintenance of {} refused (maintenance-no-lease): this machine runs the hub, \
+                 which claims only a repository whose ID it knows",
+                alias.as_str(),
+            );
+            return Err(SlotRefused::NoLease(NoLease::NoneHeld));
+        };
+        let judged = match claim {
+            Claim::Take => owners
+                .claim_own(self.agent, repository)
+                .await
+                .map(|claimed| claimed.map(Some)),
+            Claim::Judge => owners.would_claim(self.agent, repository).await,
+        };
+        judged.map_err(SlotRefused::Store)?.map_err(refused)
     }
 
     /// Refuses a prune of `repository` the hub holds, as another machine
@@ -536,36 +567,76 @@ impl RunMaintenance {
     /// lease the run started under, judged again now, never renewed (§7.3;
     /// §16, decision 161). A lease granted again since, at a new epoch, may
     /// have let another machine maintain the repository meanwhile, so it
-    /// refuses, as does a machine paired or unpaired since. A machine that
-    /// isn't paired, and wasn't, always may. A refusal is logged with why.
+    /// refuses, as does a machine paired or unpaired since. On the hub, the
+    /// lease is the hub's own in its registry of owners (decision 207), and
+    /// a pairing it keeps all the same refuses as it does a machine (I10).
+    /// A machine that isn't paired, and wasn't, and isn't the hub, always
+    /// may. A refusal is logged with why.
     pub(super) async fn deletion(
         &self,
         operation: &Operation,
         repository: Option<&RepositoryId>,
         started: Option<LeaseEpoch>,
     ) -> Deletion {
-        let Some(leases) = &self.leases else {
+        if self.leases.is_none() && self.owners.is_none() {
             return Deletion::Permitted;
+        }
+        let alias = operation
+            .repository_alias()
+            .map_or("the repository", RepositoryAlias::as_str);
+        let paired = match &self.leases {
+            Some(leases) => leases.permits(repository).await,
+            None => Ok(None),
         };
-        let why = match leases.permits(repository).await {
+        let judged = match (paired, &self.owners) {
+            // On the hub, its own registry judges once a pairing it keeps,
+            // if any, permits too (decisions 185 and 207, I10).
+            (Ok(_), Some(owners)) => {
+                let Some(repository) = repository else {
+                    log::warn!(
+                        "prune of {alias} deletes nothing (maintenance-hub-lease-lapsed): the \
+                         hub doesn't know the repository's ID"
+                    );
+                    return Deletion::Refused;
+                };
+                match owners.own_lease(self.agent, repository).await {
+                    Ok(own) => own,
+                    Err(error) => {
+                        log::warn!(
+                            "prune of {alias} deletes nothing (maintenance-hub-lease-lapsed): \
+                             the hub couldn't read its registry of owners ({})",
+                            error.code()
+                        );
+                        return Deletion::Refused;
+                    }
+                }
+            }
+            (paired, _) => paired,
+        };
+        let why = match judged {
             Ok(now) if now == started => return Deletion::Permitted,
-            Ok(now) => match (started, now) {
-                (Some(_), Some(_)) => {
+            Ok(now) => match (started, now, self.owners.is_some()) {
+                (Some(_), Some(_), _) => {
                     "holds a lease granted since the run started, not the one \
                                        it started under"
                 }
-                (Some(_), None) => "was unpaired from its hub since the run started",
-                (None, _) => "was paired with a hub since the run started",
+                (Some(_), None, true) => {
+                    "runs the hub, whose own lease on the repository lapsed since the run \
+                     started"
+                }
+                (Some(_), None, false) => "was unpaired from its hub since the run started",
+                (None, _, true) => "runs the hub, which held no lease when the run started",
+                (None, _, false) => "was paired with a hub since the run started",
             }
             .to_owned(),
             Err(why) => no_lease_because(&why).1.to_owned(),
         };
-        log::warn!(
-            "prune of {} deletes nothing (maintenance-lease-lapsed): this machine {why}",
-            operation
-                .repository_alias()
-                .map_or("the repository", RepositoryAlias::as_str),
-        );
+        let code = if self.owners.is_some() {
+            "maintenance-hub-lease-lapsed"
+        } else {
+            "maintenance-lease-lapsed"
+        };
+        log::warn!("prune of {alias} deletes nothing ({code}): this machine {why}");
         Deletion::Refused
     }
 

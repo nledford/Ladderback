@@ -119,6 +119,7 @@ impl OperationStatus {
                 | Why::KeyFilesNotLeftOut
                 | Why::RestoreTargetUnwritable
                 | Why::LeaseLapsed
+                | Why::HubLeaseLapsed
                 | Why::DeletionUnanswered
                 | Why::TurnRefused(_) => None,
             },
@@ -272,6 +273,11 @@ pub enum FailureReason {
     /// machine no longer held a live lease on the repository from its hub
     /// (§7.3; §16, decision 161). Nothing was deleted.
     LeaseLapsed,
+    /// A prune the hub ran for itself came to its first delete and wasn't
+    /// let go on: the hub's own lease on the repository, the one the run
+    /// started under, no longer bound, or a machine was granted the
+    /// repository since (§7.3; decisions 161 and 207). Nothing was deleted.
+    HubLeaseLapsed,
     /// A prune came to its first delete, asked whether this machine may
     /// still maintain the repository, and had no answer in time (§16,
     /// decision 161). Nothing was deleted.
@@ -303,6 +309,29 @@ pub enum TurnRefusal {
     /// included, until a person mends the file and restarts it (I1;
     /// decision 185).
     RecoveryHoldUnreadable { alias: RepositoryAlias },
+    /// This machine runs a hub, and the paired machine `machine`, named by
+    /// its hostname, holds the lease on the repository `alias`, so the
+    /// hub's own maintenance of it waits (I1; decision 207).
+    HeldByMachine {
+        alias: RepositoryAlias,
+        machine: String,
+    },
+    /// This machine runs a hub, and a machine removed from it still holds
+    /// the lease on the repository `alias`, so the hub's own maintenance of
+    /// it waits until that lease runs out (I1; decision 207).
+    HeldByRemovedMachine { alias: RepositoryAlias },
+    /// This machine runs a hub that has just started and waits for `count`
+    /// machines whose reports named the repository `alias` to report,
+    /// `machines` naming the first five of them, so the hub's own
+    /// maintenance of it waits (I1; decisions 178 and 207).
+    HubStarting {
+        alias: RepositoryAlias,
+        count: u64,
+        machines: String,
+    },
+    /// This machine runs a hub in recovery mode, which maintains nothing of
+    /// its own, the repository `alias` included (I1; decisions 137 and 207).
+    HubRecovering { alias: RepositoryAlias },
     /// The hub holds the prune of the repository `alias` (§7.3, layer 2).
     PruneHeld { alias: RepositoryAlias },
     /// Another maintenance operation, `running`, holds the repository (I7).
@@ -318,6 +347,10 @@ impl TurnRefusal {
             Self::NoLease { .. } => "maintenance-no-lease",
             Self::RecoveryHold { .. } => "maintenance-recovery-hold",
             Self::RecoveryHoldUnreadable { .. } => "maintenance-recovery-hold-unreadable",
+            Self::HeldByMachine { .. } => "maintenance-held-by-machine",
+            Self::HeldByRemovedMachine { .. } => "maintenance-held-by-removed-machine",
+            Self::HubStarting { .. } => "maintenance-hub-starting",
+            Self::HubRecovering { .. } => "maintenance-hub-recovering",
             Self::PruneHeld { .. } => "maintenance-prune-held",
             Self::Busy { .. } => "maintenance-busy",
         }
@@ -358,6 +391,7 @@ impl FailureReason {
             Self::PasswordNotAccepted => "password-not-accepted",
             Self::SecretRefused { refusal, .. } => refusal.code(),
             Self::LeaseLapsed => "maintenance-lease-lapsed",
+            Self::HubLeaseLapsed => "maintenance-hub-lease-lapsed",
             Self::DeletionUnanswered => "maintenance-deletion-unanswered",
             Self::TurnRefused(refusal) => refusal.code(),
         }

@@ -407,6 +407,11 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 | ErrorCode::MaintenanceNoLease
                 | ErrorCode::MaintenanceRecoveryHold
                 | ErrorCode::MaintenanceRecoveryHoldUnreadable
+                | ErrorCode::MaintenanceHeldByMachine
+                | ErrorCode::MaintenanceHeldByRemovedMachine
+                | ErrorCode::MaintenanceHubLeaseLapsed
+                | ErrorCode::MaintenanceHubStarting
+                | ErrorCode::MaintenanceHubRecovering
                 | ErrorCode::MaintenancePruneHeld
                 | ErrorCode::RetentionKeepsNothing
                 | ErrorCode::MaintenanceKindUnknown
@@ -467,6 +472,7 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 | ErrorCode::HubUnreachable
                 | ErrorCode::HubPinMismatch
                 | ErrorCode::PinnedToAnotherHub
+                | ErrorCode::HubPairedWithAHub
                 | ErrorCode::HubUntrusted
                 | ErrorCode::HubTlsRefused
                 | ErrorCode::PlainAddress

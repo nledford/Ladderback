@@ -49,6 +49,8 @@ mod hub_unreachable;
 mod leaving;
 #[path = "offline_alerts.rs"]
 mod offline_alerts;
+#[path = "one_hub_per_machine.rs"]
+mod one_hub_per_machine;
 #[path = "pairing_from_the_page.rs"]
 mod page;
 #[path = "recovery_followed.rs"]
@@ -310,6 +312,8 @@ pub struct PairingWorld {
     first: Option<Machine>,
     second: Option<Machine>,
     outcome: Option<Result<PairedHub, AgentPairingError>>,
+    /// Whether the first agent may serve as a hub, as it was last asked.
+    hub_mode: Option<Result<(), app::pairing::HubModeRefused>>,
     /// Whether the agent sent a `Pair`, the one message signed with the
     /// token's pairing key.
     sent_pair: AtomicBool,

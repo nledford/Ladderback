@@ -71,8 +71,10 @@ pub struct HeldLease {
     pub ends_at: Timestamp,
 }
 
-/// Why the machine may not maintain a repository.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Why the machine may not maintain a repository: a paired machine for want
+/// of its hub's lease, or a hub for want of its own claim in its registry
+/// (§7.3, I1).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NoLease {
     /// The hub granted it no lease on the repository, or none the machine
     /// took.
@@ -87,6 +89,40 @@ pub enum NoLease {
     /// read: it runs no maintenance of its own until a person mends the
     /// file and restarts the hub (§7.3, decision 185).
     HoldUnreadable,
+    /// On a hub: a machine paired with it holds the repository's lease, so
+    /// the hub's own claim was refused until that lease is released or
+    /// runs out. `machine` names the holder by its hostname.
+    HeldBy { machine: String },
+    /// On a hub: a machine removed from it still holds the repository's
+    /// lease, which binds until it runs out, as the removed machine may
+    /// still be maintaining the repository (I1).
+    HeldByRemoved,
+    /// On a hub: it has just started, and no lease binds the repository,
+    /// so its own claim waits until each of `machines`, the hostnames of
+    /// the machines whose reports named the repository, has reported, or
+    /// the start window has passed (decisions 137, 178 and 207).
+    HubStarting { machines: Vec<String> },
+    /// On a hub: it is in recovery mode, so it claims nothing for itself
+    /// either (decision 137).
+    HubRecovering,
+}
+
+/// How many machines a message says a hub waits for, by name: the rest
+/// are counted only.
+pub const NAMED_MACHINES: usize = 5;
+
+/// How many `machines` there are, and the first [`NAMED_MACHINES`] of them
+/// separated by commas, as a message names them.
+pub fn named_machines(machines: &[String]) -> (u64, String) {
+    (
+        u64::try_from(machines.len()).unwrap_or(u64::MAX),
+        machines
+            .iter()
+            .take(NAMED_MACHINES)
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(", "),
+    )
 }
 
 /// A grant refused because it lies below the epoch floor (`epoch-lower`):

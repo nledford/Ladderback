@@ -110,10 +110,12 @@ impl RunMaintenance {
         self.maintained(&alias).await?;
         // The repository the job opens is the one whose lease it needs.
         let opened = job.access().and_then(|access| access.id.as_ref());
-        let lease = self.leased(&alias, opened).await?;
+        // A held prune is refused before the hub claims anything, so the
+        // claim is the last refusal (decision 207).
         if matches!(job, Job::Prune(_)) {
             self.unheld(&alias, opened).await?;
         }
+        let lease = self.leased(&alias, opened, Claim::Take).await?;
         #[expect(
             clippy::expect_used,
             reason = "the operation is queued, as the run's own and nothing else's, until here"
@@ -176,6 +178,22 @@ pub(super) fn no_lease_because(why: &NoLease) -> (&'static str, &'static str) {
         NoLease::HoldUnreadable => (
             "maintenance-recovery-hold-unreadable",
             "runs a hub that can't read its recovery hold file, so it maintains nothing of its own until a person mends the file and restarts the hub",
+        ),
+        NoLease::HeldBy { .. } => (
+            "maintenance-held-by-machine",
+            "runs the hub, and a machine paired with it holds the lease on the repository",
+        ),
+        NoLease::HeldByRemoved => (
+            "maintenance-held-by-removed-machine",
+            "runs the hub, and a machine removed from it still holds the lease on the repository",
+        ),
+        NoLease::HubStarting { .. } => (
+            "maintenance-hub-starting",
+            "runs a hub that has just started, and waits for machines whose reports named the repository",
+        ),
+        NoLease::HubRecovering => (
+            "maintenance-hub-recovering",
+            "runs a hub in recovery mode, which maintains nothing of its own",
         ),
     }
 }

@@ -53,6 +53,10 @@ impl PlanRunner {
             Some(leases) => maintenance.with_leases(Arc::clone(leases)),
             None => maintenance,
         };
+        let maintenance = match self.owners.get() {
+            Some(owners) => maintenance.with_owners(Arc::clone(owners)),
+            None => maintenance,
+        };
         match &self.locations {
             Some(locations) => maintenance.with_locations(Arc::clone(locations)),
             None => maintenance,
@@ -680,6 +684,19 @@ pub(super) async fn refusal(
         MaintenanceError::NoLease(domain::maintenance::NoLease::HoldUnreadable) => {
             MaintenanceRefusal::RecoveryHoldUnreadable
         }
+        MaintenanceError::NoLease(domain::maintenance::NoLease::HeldBy { machine }) => {
+            MaintenanceRefusal::HeldByMachine { machine }
+        }
+        MaintenanceError::NoLease(domain::maintenance::NoLease::HeldByRemoved) => {
+            MaintenanceRefusal::HeldByRemovedMachine
+        }
+        MaintenanceError::NoLease(domain::maintenance::NoLease::HubStarting { machines }) => {
+            let (count, machines) = domain::maintenance::named_machines(&machines);
+            MaintenanceRefusal::HubStarting { count, machines }
+        }
+        MaintenanceError::NoLease(domain::maintenance::NoLease::HubRecovering) => {
+            MaintenanceRefusal::HubRecovering
+        }
         MaintenanceError::NoLease(_) => MaintenanceRefusal::NoLease,
         MaintenanceError::PruneHeld => MaintenanceRefusal::PruneHeld,
         // The configuration is refused as a save of it is (#347).
@@ -1230,6 +1247,31 @@ mod tests {
             (
                 domain::maintenance::NoLease::HoldUnreadable,
                 MaintenanceRefusal::RecoveryHoldUnreadable,
+            ),
+            (
+                domain::maintenance::NoLease::HeldBy {
+                    machine: "laptop".to_owned(),
+                },
+                MaintenanceRefusal::HeldByMachine {
+                    machine: "laptop".to_owned(),
+                },
+            ),
+            (
+                domain::maintenance::NoLease::HeldByRemoved,
+                MaintenanceRefusal::HeldByRemovedMachine,
+            ),
+            (
+                domain::maintenance::NoLease::HubStarting {
+                    machines: vec!["laptop".to_owned(), "nas".to_owned()],
+                },
+                MaintenanceRefusal::HubStarting {
+                    count: 2,
+                    machines: "laptop, nas".to_owned(),
+                },
+            ),
+            (
+                domain::maintenance::NoLease::HubRecovering,
+                MaintenanceRefusal::HubRecovering,
             ),
         ] {
             assert_eq!(

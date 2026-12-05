@@ -152,7 +152,7 @@ async fn reopening_does_not_apply_the_migrations_again() {
     let versions: Vec<i64> = first.iter().map(|row| row.0).collect();
     assert_eq!(
         versions,
-        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
         "the baseline, then each after it: {first:?}"
     );
     assert!(
@@ -280,7 +280,10 @@ async fn a_0_6_0_log_holding_operations_takes_the_hub_commands_migration() {
         .into_iter()
         .map(|(version, ..)| version)
         .collect();
-    assert_eq!(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+    assert_eq!(
+        versions,
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    );
     let trigger = async |n| {
         store
             .get(id(n))
@@ -406,7 +409,7 @@ async fn a_log_holding_operations_takes_the_owed_trigger_migration_with_every_ro
             .expect("the migrations are read");
     assert_eq!(
         applied,
-        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
         "0006 and each after it are applied"
     );
     assert_eq!(dump(&mut raw, "operations").await, operations);
@@ -600,4 +603,97 @@ async fn a_plan_scheduled_before_the_overdue_migration_counts_from_the_migration
     let told: (Option<i64>, i64) = (told.get("overdue_at"), told.get("never_overdue"));
     assert_eq!(told, (None, 0));
     raw.close().await.expect("the direct connection closes");
+}
+
+/// A hub's registry from before migration 0015 takes it with every machine
+/// it already knew of as a reporter: one by its last report, one by the
+/// lease it holds with no report, so the hub's own claim, after its start,
+/// still waits for both (I1; decision 207, #2027). A lease a removed
+/// machine still holds, or one released, makes nobody a reporter, and the
+/// upgrade still succeeds.
+#[tokio::test]
+async fn a_registry_takes_the_reporters_migration_with_each_known_machine_a_reporter() {
+    use std::borrow::Cow;
+    use std::collections::BTreeSet;
+
+    use app::ports::OwnershipRegistry as _;
+    use domain::{AgentId, RepositoryId, Uuid};
+    use sqlx::migrate::Migrator;
+    use sqlx::sqlite::SqliteConnectOptions;
+    use sqlx::{ConnectOptions as _, Connection as _};
+
+    static MIGRATOR: Migrator = sqlx::migrate!("../../../migrations");
+    let scratch = Scratch::new();
+    let before_reporters = Migrator {
+        migrations: Cow::Owned(
+            MIGRATOR
+                .iter()
+                .filter(|migration| migration.version < 15)
+                .cloned()
+                .collect(),
+        ),
+        ..Migrator::DEFAULT
+    };
+    let mut raw = SqliteConnectOptions::new()
+        .filename(scratch.path())
+        .create_if_missing(true)
+        .connect()
+        .await
+        .expect("the registry is opened directly");
+    before_reporters
+        .run(&mut raw)
+        .await
+        .expect("the migrations before 0015 are applied");
+    let reported = "a".repeat(64);
+    let held = "b".repeat(64);
+    // 64 hexadecimal digits each: `reported`, `held`, and the removed
+    // machine's and the released leases' repositories.
+    for statement in [
+        "INSERT INTO machines (id, pubkey, hostname, hostname_key, status, status_at, counter,
+             last_seen)
+           VALUES ('00000000-0000-0000-0000-000000000001', zeroblob(32), 'Laptop', 'laptop',
+             'approved', 10, '00000000000000000000', 20)",
+        "INSERT INTO machines (id, pubkey, hostname, hostname_key, status, status_at, counter,
+             last_seen)
+           VALUES ('00000000-0000-0000-0000-000000000002', zeroblob(32), 'Desktop', 'desktop',
+             'approved', 10, '00000000000000000000', 20)",
+        "INSERT INTO ownership_reports (machine_id, repo_id, reported_at)
+           VALUES ('00000000-0000-0000-0000-000000000001', replace(hex(zeroblob(32)), '0', 'a'),
+             30)",
+        "INSERT INTO repository_owners (repo_id, last_epoch, holder, epoch, expires_at)
+           VALUES (replace(hex(zeroblob(32)), '0', 'b'), 1,
+             '00000000-0000-0000-0000-000000000002', 1, 1800000000000)",
+        "INSERT INTO repository_owners (repo_id, last_epoch, holder, epoch, expires_at)
+           VALUES (replace(hex(zeroblob(32)), '0', 'c'), 1,
+             '00000000-0000-0000-0000-000000000003', 1, 1800000000000)",
+        "INSERT INTO repository_owners (repo_id, last_epoch, holder, epoch, expires_at)
+           VALUES (replace(hex(zeroblob(32)), '0', 'd'), 2, NULL, NULL, NULL)",
+    ] {
+        sqlx::query(statement)
+            .execute(&mut raw)
+            .await
+            .expect("a row from before 0015 is written");
+    }
+    raw.close().await.expect("the direct connection closes");
+
+    let store = scratch.open().await;
+    let reporters = async |repository: &str| {
+        store
+            .reporters(&RepositoryId::parse(repository).expect("a repository ID"))
+            .await
+            .expect("the reporters are read")
+    };
+    let machine = |n| AgentId::from_uuid(Uuid::from_u128(n));
+    assert_eq!(reporters(&reported).await, BTreeSet::from([machine(1)]));
+    assert_eq!(reporters(&held).await, BTreeSet::from([machine(2)]));
+    assert_eq!(
+        reporters(&"c".repeat(64)).await,
+        BTreeSet::new(),
+        "a removed machine's lease makes it no reporter"
+    );
+    assert_eq!(
+        reporters(&"d".repeat(64)).await,
+        BTreeSet::new(),
+        "a released lease names no holder"
+    );
 }

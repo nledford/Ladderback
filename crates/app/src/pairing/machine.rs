@@ -189,6 +189,9 @@ impl PairFailure {
             Self::Link(LinkError::Closed { reason: None } | LinkError::Unreadable)
             | Self::OutOfTurn
             | Self::Pairing(AgentPairingError::Unsigned) => lost(),
+            Self::Pairing(AgentPairingError::ServingAsHub) => {
+                Refusal::of(ErrorCode::HubPairedWithAHub)
+            }
             Self::Pairing(AgentPairingError::HubKeyMismatch) => {
                 Refusal::of(ErrorCode::HubKeyMismatch)
             }

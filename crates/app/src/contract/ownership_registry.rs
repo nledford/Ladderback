@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use domain::maintenance::{
     ClaimOutcome, ClaimRefused, LEASE_GRACE, LEASE_LIFE, Lease, LeaseEpoch, ProvenFloor,
     REPORT_LIFE, ReleaseRefused, RepositoryOwnership, RepositoryReport, RepositoryReports,
-    StartWindow,
+    START_WINDOW, StartWindow,
 };
 use domain::planning::Maintenance;
 use domain::{AgentId, RepositoryId, SignedDuration, Timestamp, Uuid};
@@ -28,6 +28,9 @@ pub trait OwnershipRegistryHarness: Send + Sync {
     /// The registry [`empty`](Self::empty) last gave, opened again, as
     /// after a restart of the hub.
     async fn reopened(&self) -> Arc<dyn OwnershipRegistry>;
+    /// Removes the machine `agent` from the hub, as a person removing it
+    /// on the Machines tab does, in the registry `empty` last gave.
+    async fn remove(&self, agent: AgentId);
 }
 
 pub async fn run(harness: &dyn OwnershipRegistryHarness) {
@@ -45,12 +48,28 @@ pub async fn run(harness: &dyn OwnershipRegistryHarness) {
     a_release_ends_the_lease_and_epochs_keep_rising(harness).await;
     leases_and_reports_outlive_the_hub(harness).await;
     the_reported_uses_are_each_agents_last_report(harness).await;
+    a_removed_machines_report_is_forgotten(harness).await;
     the_start_window_grants_no_new_owner(harness).await;
     a_floor_above_the_counter_starts_recovery_mode(harness).await;
     a_floor_at_the_counter_changes_nothing(harness).await;
     ending_recovery_mode_raises_the_counter_to_the_floor(harness).await;
     i1_a_hub_on_another_machine_grants_and_renews_nothing(harness).await;
     a_hub_on_another_machine_keeps_no_floor_it_hears(harness).await;
+    the_hubs_own_claims(harness).await;
+}
+
+/// The hub's own claims, beside machines' (decision 207).
+async fn the_hubs_own_claims(harness: &dyn OwnershipRegistryHarness) {
+    i1_the_hubs_own_claim_is_refused_while_a_machine_holds_the_repository(harness).await;
+    i1_the_hubs_own_lease_refuses_a_machines_claim(harness).await;
+    i1_of_the_hubs_own_claim_and_machines_that_race_one_is_granted(harness).await;
+    the_hubs_own_claim_waits_for_the_start_window(harness).await;
+    the_hubs_own_claim_waits_only_for_the_repositorys_reporters(harness).await;
+    i1_a_removed_machine_is_waited_for_until_the_window_passes(harness).await;
+    i1_a_hub_in_recovery_mode_claims_nothing_for_itself(harness).await;
+    i1_a_floor_at_the_counter_whose_lease_the_hub_holds_starts_recovery_mode(harness).await;
+    i1_ending_recovery_gives_the_epoch_the_hub_took_back_to_its_holder(harness).await;
+    i1_ending_recovery_gives_the_epoch_two_machines_hold_to_the_one_that_proved_it(harness).await;
 }
 
 /// The value of `result`, after a failed assertion if it is an error.
@@ -538,6 +557,46 @@ async fn the_reported_uses_are_each_agents_last_report(harness: &dyn OwnershipRe
     );
 }
 
+/// A removed machine's last report is forgotten: it is no longer listed
+/// and no longer makes another machine's claim shared, though the machine
+/// stays a reporter of what it reported (decision 207).
+async fn a_removed_machines_report_is_forgotten(harness: &dyn OwnershipRegistryHarness) {
+    let registry = harness.empty().await;
+    let Some(a) = repository('a') else {
+        return;
+    };
+    report(
+        registry.as_ref(),
+        agent(1),
+        &[entry('a', Maintenance::None)],
+        at(0),
+    )
+    .await;
+    report(
+        registry.as_ref(),
+        agent(2),
+        &[entry('a', Maintenance::None)],
+        at(0),
+    )
+    .await;
+    harness.remove(agent(1)).await;
+    assert_eq!(
+        uses(registry.as_ref()).await,
+        Some(vec![(agent(2), a.clone())]),
+        "the removed machine's report isn't listed"
+    );
+    assert_eq!(
+        claim(registry.as_ref(), agent(2), 'a', at(10)).await,
+        lease(agent(2), 1, at(10)).map(ClaimOutcome::Granted),
+        "the removed machine's report doesn't make the claim shared"
+    );
+    assert_eq!(
+        ok(registry.reporters(&a).await, "the reporters"),
+        Some([agent(1), agent(2)].into_iter().collect()),
+        "the removed machine stays a reporter"
+    );
+}
+
 async fn the_start_window_grants_no_new_owner(harness: &dyn OwnershipRegistryHarness) {
     let registry = harness.empty().await;
     let (Some(a), Some(b)) = (repository('a'), repository('b')) else {
@@ -831,5 +890,443 @@ async fn a_hub_on_another_machine_keeps_no_floor_it_hears(harness: &dyn Ownershi
         claim(reopened.as_ref(), agent(2), 'b', at(20)).await,
         lease(agent(2), 1, at(20)).map(ClaimOutcome::Granted),
         "on its own machine the hub isn't in recovery mode"
+    );
+}
+
+/// The hub's own machine ID, which no machine of the suite has.
+fn the_hub() -> AgentId {
+    agent(100)
+}
+
+/// What `registry` decided of the hub's own claim on the repository
+/// `digit` at `now`, in `window`, by a hub on another machine than its
+/// data folder's when `elsewhere`.
+async fn claim_own_in(
+    registry: &dyn OwnershipRegistry,
+    window: &StartWindow,
+    elsewhere: bool,
+    digit: char,
+    now: Option<Timestamp>,
+) -> Option<Result<Lease, ClaimRefused>> {
+    let (Some(repository), Some(now)) = (repository(digit), now) else {
+        return None;
+    };
+    ok(
+        registry
+            .claim_own(the_hub(), &repository, now, window, elsewhere)
+            .await,
+        "the hub's own claim",
+    )
+}
+
+/// The hub's own claim on the repository `digit` at `now`, its start
+/// window holding nothing.
+async fn claim_own(
+    registry: &dyn OwnershipRegistry,
+    digit: char,
+    now: Option<Timestamp>,
+) -> Option<Result<Lease, ClaimRefused>> {
+    claim_own_in(registry, &StartWindow::default(), false, digit, now).await
+}
+
+/// While a machine's lease binds, the hub's own claim is refused, naming
+/// the holder, and changes nothing; once the machine releases it, the hub
+/// is granted the next epoch, and keeps it (I1, #2027).
+async fn i1_the_hubs_own_claim_is_refused_while_a_machine_holds_the_repository(
+    harness: &dyn OwnershipRegistryHarness,
+) {
+    let registry = harness.empty().await;
+    claim(registry.as_ref(), agent(1), 'a', at(0)).await;
+    assert_eq!(
+        claim_own(registry.as_ref(), 'a', at(10)).await,
+        Some(Err(ClaimRefused::HeldByAnother(agent(1))))
+    );
+    assert_eq!(
+        ownership(registry.as_ref(), 'a')
+            .await
+            .and_then(|kept| kept.lease),
+        lease(agent(1), 1, at(0)),
+        "the machine's lease is as it was"
+    );
+    let Some(a) = repository('a') else { return };
+    let Some(first) = epoch(1) else { return };
+    ok(registry.release(agent(1), &a, first).await, "the release");
+    let granted = lease(the_hub(), 2, at(20));
+    assert_eq!(
+        claim_own(registry.as_ref(), 'a', at(20)).await,
+        granted.map(Ok)
+    );
+    let reopened = harness.reopened().await;
+    assert_eq!(
+        ownership(reopened.as_ref(), 'a')
+            .await
+            .and_then(|kept| kept.lease),
+        granted,
+        "the hub's lease outlives the hub"
+    );
+}
+
+/// The hub's own lease is a lease like any: a machine's claim is refused
+/// while it binds, an hour past its expiry included, and granted the next
+/// epoch after that (I1).
+async fn i1_the_hubs_own_lease_refuses_a_machines_claim(harness: &dyn OwnershipRegistryHarness) {
+    let registry = harness.empty().await;
+    assert_eq!(
+        claim_own(registry.as_ref(), 'a', at(0)).await,
+        lease(the_hub(), 1, at(0)).map(Ok)
+    );
+    assert_eq!(
+        claim(registry.as_ref(), agent(1), 'a', at(10)).await,
+        Some(ClaimOutcome::Refused(
+            ClaimRefused::HeldByAnother(the_hub())
+        ))
+    );
+    let lapsed = at(0)
+        .and_then(|start| after(start, LEASE_LIFE))
+        .and_then(|end| after(end, LEASE_GRACE));
+    assert_eq!(
+        claim(registry.as_ref(), agent(1), 'a', lapsed).await,
+        lease(agent(1), 2, lapsed).map(ClaimOutcome::Granted)
+    );
+}
+
+/// The hub's own claim and machines' claims that race on one repository:
+/// exactly one is granted, and every other sees its lease.
+async fn i1_of_the_hubs_own_claim_and_machines_that_race_one_is_granted(
+    harness: &dyn OwnershipRegistryHarness,
+) {
+    let registry = harness.empty().await;
+    let machines = (1..=4).map(|n| {
+        let registry = Arc::clone(&registry);
+        async move {
+            match claim(registry.as_ref(), agent(n), 'a', at(0)).await {
+                Some(ClaimOutcome::Granted(lease)) => Some(Ok(lease)),
+                Some(ClaimOutcome::Refused(why)) => Some(Err(why)),
+                _ => None,
+            }
+        }
+    });
+    let hub = claim_own(registry.as_ref(), 'a', at(0));
+    let (hub, machines) = futures::join!(hub, futures::future::join_all(machines));
+    let outcomes: Vec<_> = machines.into_iter().chain([hub]).collect();
+    let granted: Vec<Lease> = outcomes
+        .iter()
+        .filter_map(|&outcome| outcome.and_then(Result::ok))
+        .collect();
+    assert_eq!(granted.len(), 1, "exactly one claim granted: {outcomes:?}");
+    let Some(winner) = granted.first().copied() else {
+        return;
+    };
+    for outcome in &outcomes {
+        if outcome != &Some(Ok(winner)) {
+            assert_eq!(
+                *outcome,
+                Some(Err(ClaimRefused::HeldByAnother(winner.holder)))
+            );
+        }
+    }
+    assert_eq!(
+        ownership(registry.as_ref(), 'a')
+            .await
+            .and_then(|kept| kept.lease),
+        Some(winner)
+    );
+}
+
+/// After the hub's start, its own claim on a repository no lease binds,
+/// which a machine that hasn't reported since did report, waits for the
+/// start window and gives no epoch; a lease of its own is renewed there.
+async fn the_hubs_own_claim_waits_for_the_start_window(harness: &dyn OwnershipRegistryHarness) {
+    let registry = harness.empty().await;
+    report(
+        registry.as_ref(),
+        agent(1),
+        &[entry('a', Maintenance::None), entry('b', Maintenance::None)],
+        at(0),
+    )
+    .await;
+    let (Some(a), Some(b)) = (repository('a'), repository('b')) else {
+        return;
+    };
+    let window = StartWindow::new([(agent(1), a), (agent(1), b)], []);
+    assert_eq!(
+        claim_own_in(registry.as_ref(), &window, false, 'b', at(0)).await,
+        Some(Err(ClaimRefused::Starting))
+    );
+    assert_eq!(
+        ownership(registry.as_ref(), 'b').await,
+        repository('b').map(RepositoryOwnership::new),
+        "no epoch was given"
+    );
+    claim_own(registry.as_ref(), 'a', at(0)).await;
+    assert_eq!(
+        claim_own_in(registry.as_ref(), &window, false, 'a', at(10)).await,
+        lease(the_hub(), 1, at(10)).map(Ok),
+        "the hub's own lease is renewed"
+    );
+}
+
+/// After a restore, the hub's own first claim takes the epoch a machine
+/// still holds; that machine's floor at the same epoch then proves the
+/// counter was rewound, and recovery mode starts, refusing the hub's own
+/// claims too (I1, #2027).
+async fn i1_a_floor_at_the_counter_whose_lease_the_hub_holds_starts_recovery_mode(
+    harness: &dyn OwnershipRegistryHarness,
+) {
+    let registry = harness.empty().await;
+    assert_eq!(
+        claim_own(registry.as_ref(), 'a', at(0))
+            .await
+            .and_then(Result::ok)
+            .map(|lease| (lease.holder, lease.epoch.get())),
+        Some((the_hub(), 1))
+    );
+    report_proving(
+        registry.as_ref(),
+        agent(1),
+        &[entry('a', Maintenance::Local)],
+        &[proven(agent(1), 'a', 1, true)],
+        at(10),
+    )
+    .await;
+    assert_eq!(
+        floors(registry.as_ref()).await,
+        proven(agent(1), 'a', 1, true).map(|floor| vec![floor])
+    );
+    assert_eq!(
+        claim_own(registry.as_ref(), 'a', at(20)).await,
+        Some(Err(ClaimRefused::Recovering))
+    );
+}
+
+/// The one outcome of `agent`'s report of the repository `digit`, asking
+/// for `local`, with `floors` proved, at `now`.
+async fn outcome_proving(
+    registry: &dyn OwnershipRegistry,
+    agent: AgentId,
+    digit: char,
+    floors: &[Option<ProvenFloor>],
+    now: Option<Timestamp>,
+) -> Option<ClaimOutcome> {
+    report_proving(
+        registry,
+        agent,
+        &[entry(digit, Maintenance::Local)],
+        floors,
+        now,
+    )
+    .await?
+    .into_iter()
+    .next()
+    .map(|decision| decision.outcome)
+}
+
+/// Confirming the recovery mode a floor at the counter started gives the
+/// epoch the hub took for itself back to the machine that still holds it:
+/// the hub's next claim is refused, naming it, and the machine's next
+/// report renews its lease and starts nothing again (I1, #2027).
+async fn i1_ending_recovery_gives_the_epoch_the_hub_took_back_to_its_holder(
+    harness: &dyn OwnershipRegistryHarness,
+) {
+    let registry = harness.empty().await;
+    claim_own(registry.as_ref(), 'a', at(0)).await;
+    let held = [proven(agent(1), 'a', 1, true)];
+    assert_eq!(
+        outcome_proving(registry.as_ref(), agent(1), 'a', &held, at(10)).await,
+        Some(ClaimOutcome::Refused(ClaimRefused::Recovering))
+    );
+    assert_eq!(
+        ok(registry.end_recovery().await, "the end of recovery mode"),
+        Some(true)
+    );
+    assert_eq!(
+        claim_own(registry.as_ref(), 'a', at(20)).await,
+        Some(Err(ClaimRefused::HeldByAnother(agent(1)))),
+        "the epoch is the machine's again"
+    );
+    assert_eq!(
+        outcome_proving(registry.as_ref(), agent(1), 'a', &held, at(30)).await,
+        lease(agent(1), 1, at(30)).map(ClaimOutcome::Renewed)
+    );
+    assert_eq!(
+        floors(registry.as_ref()).await,
+        Some(vec![]),
+        "recovery mode stays off"
+    );
+}
+
+/// The same with two machines granted one epoch: the one whose floor
+/// started recovery mode is given it back, the other's claim is refused,
+/// and neither's next report, its holder's held floor or the other's let
+/// go, starts recovery mode again (I1, #2027).
+async fn i1_ending_recovery_gives_the_epoch_two_machines_hold_to_the_one_that_proved_it(
+    harness: &dyn OwnershipRegistryHarness,
+) {
+    let registry = harness.empty().await;
+    claim(registry.as_ref(), agent(2), 'a', at(0)).await;
+    let held = [proven(agent(1), 'a', 1, true)];
+    report_proving(registry.as_ref(), agent(1), &[], &held, at(10)).await;
+    // The other machine hears recovery mode refuse it, as it still holds
+    // the epoch; the floor of the machine that proved it first stands.
+    assert_eq!(
+        outcome_proving(
+            registry.as_ref(),
+            agent(2),
+            'a',
+            &[proven(agent(2), 'a', 1, true)],
+            at(15),
+        )
+        .await,
+        Some(ClaimOutcome::Refused(ClaimRefused::Recovering))
+    );
+    assert_eq!(
+        ok(registry.end_recovery().await, "the end of recovery mode"),
+        Some(true)
+    );
+    assert_eq!(
+        claim(registry.as_ref(), agent(2), 'a', at(20)).await,
+        Some(ClaimOutcome::Refused(ClaimRefused::HeldByAnother(agent(1))))
+    );
+    assert_eq!(
+        claim_own(registry.as_ref(), 'a', at(20)).await,
+        Some(Err(ClaimRefused::HeldByAnother(agent(1))))
+    );
+    report_proving(
+        registry.as_ref(),
+        agent(2),
+        &[],
+        &[proven(agent(2), 'a', 1, false)],
+        at(25),
+    )
+    .await;
+    assert_eq!(
+        outcome_proving(registry.as_ref(), agent(1), 'a', &held, at(30)).await,
+        lease(agent(1), 1, at(30)).map(ClaimOutcome::Renewed)
+    );
+    assert_eq!(
+        floors(registry.as_ref()).await,
+        Some(vec![]),
+        "recovery mode stays off"
+    );
+}
+
+/// In recovery mode, or on another machine than its data folder's, the
+/// hub claims nothing for itself: a machine may hold a lease it can't see
+/// (decision 137).
+async fn i1_a_hub_in_recovery_mode_claims_nothing_for_itself(
+    harness: &dyn OwnershipRegistryHarness,
+) {
+    let registry = harness.empty().await;
+    assert_eq!(
+        claim_own_in(registry.as_ref(), &StartWindow::default(), true, 'a', at(0)).await,
+        Some(Err(ClaimRefused::Recovering)),
+        "on another machine"
+    );
+    report_proving(
+        registry.as_ref(),
+        agent(1),
+        &[entry('b', Maintenance::Local)],
+        &[proven(agent(1), 'b', 3, true)],
+        at(10),
+    )
+    .await;
+    assert_eq!(
+        claim_own(registry.as_ref(), 'a', at(20)).await,
+        Some(Err(ClaimRefused::Recovering)),
+        "in recovery mode"
+    );
+    assert_eq!(
+        ownership(registry.as_ref(), 'a').await,
+        repository('a').map(RepositoryOwnership::new),
+        "no epoch was given"
+    );
+}
+
+/// After the hub's start, its own claim waits only for the machines whose
+/// reports ever named the repository: an approved machine that hasn't
+/// reported since doesn't hold a repository it never reported, and still
+/// holds one it did (decision 207).
+async fn the_hubs_own_claim_waits_only_for_the_repositorys_reporters(
+    harness: &dyn OwnershipRegistryHarness,
+) {
+    let registry = harness.empty().await;
+    report(
+        registry.as_ref(),
+        agent(1),
+        &[entry('a', Maintenance::None)],
+        at(0),
+    )
+    .await;
+    let Some(a) = repository('a') else { return };
+    let window = StartWindow::new([(agent(1), a)], [agent(1)]);
+    let restarted = harness.reopened().await;
+    assert_eq!(
+        claim_own_in(restarted.as_ref(), &window, false, 'b', at(10)).await,
+        lease(the_hub(), 1, at(10)).map(Ok),
+        "a repository the offline machine never reported is the hub's at once"
+    );
+    assert_eq!(
+        claim_own_in(restarted.as_ref(), &window, false, 'a', at(10)).await,
+        Some(Err(ClaimRefused::Starting)),
+        "a repository it reported waits for it"
+    );
+    assert_eq!(
+        ownership(restarted.as_ref(), 'a').await,
+        repository('a').map(RepositoryOwnership::new),
+        "no epoch was given"
+    );
+}
+
+/// A machine removed while it was offline is still waited for until the
+/// start window passes, as decision 178 keeps it for machines' claims: the
+/// grant it may hold is one the hub may have lost. A lease it held still
+/// binds until it runs out (I1, decision 207).
+async fn i1_a_removed_machine_is_waited_for_until_the_window_passes(
+    harness: &dyn OwnershipRegistryHarness,
+) {
+    let registry = harness.empty().await;
+    report(
+        registry.as_ref(),
+        agent(1),
+        &[entry('a', Maintenance::None)],
+        at(0),
+    )
+    .await;
+    claim(registry.as_ref(), agent(2), 'b', at(0)).await;
+    let (Some(a), Some(b)) = (repository('a'), repository('b')) else {
+        return;
+    };
+    let window = StartWindow::new([(agent(1), a), (agent(2), b)], [agent(1), agent(2)]);
+    harness.remove(agent(1)).await;
+    harness.remove(agent(2)).await;
+    assert_eq!(
+        claim_own_in(registry.as_ref(), &window, false, 'a', at(10)).await,
+        Some(Err(ClaimRefused::Starting)),
+        "a removed machine is still waited for"
+    );
+    assert_eq!(
+        ownership(registry.as_ref(), 'a').await,
+        repository('a').map(RepositoryOwnership::new),
+        "no epoch was given"
+    );
+    let mut passed = window.clone();
+    passed.pass(START_WINDOW);
+    assert_eq!(
+        claim_own_in(registry.as_ref(), &passed, false, 'a', at(10)).await,
+        lease(the_hub(), 1, at(10)).map(Ok),
+        "once the window passes, it isn't waited for"
+    );
+    assert_eq!(
+        claim_own_in(registry.as_ref(), &passed, false, 'b', at(10)).await,
+        Some(Err(ClaimRefused::HeldByAnother(agent(2)))),
+        "a removed holder's lease still binds"
+    );
+    let lapsed = at(0)
+        .and_then(|start| after(start, LEASE_LIFE))
+        .and_then(|end| after(end, LEASE_GRACE));
+    assert_eq!(
+        claim_own_in(registry.as_ref(), &passed, false, 'b', lapsed).await,
+        lease(the_hub(), 2, lapsed).map(Ok),
+        "once it stops binding, the hub waits for the removed holder no more"
     );
 }

@@ -16,6 +16,7 @@ mod hub_contact;
 mod key_files;
 mod keys;
 mod machine;
+mod one_hub;
 mod outbox;
 mod own_address;
 mod pin;
@@ -69,6 +70,7 @@ pub use machine::{
     MAX_MACHINE_IDENTIFIER_BYTES, MachineCheck, MachineFingerprint, MachineIdentifier,
     SecondMachine,
 };
+pub use one_hub::{OneHubRefused, PinPresence, decide_one_hub};
 pub use outbox::{
     Ack, AckRefused, AgentReport, FailureDetail, FailureWords, Happening, Ingest, MAX_EPOCHS_HELD,
     MAX_FAILURE_DETAIL_BYTES, MAX_OUTBOX_REPORTS, MAX_REPORTS_HELD, MAX_WARNING_CODES,

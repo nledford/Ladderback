@@ -68,7 +68,7 @@ Each fact lives in one file. Link to it rather than copying it. The design docum
 
 ## Invariants
 
-§0 of the technical design lists safety invariants I1–I9 and accessibility invariants A1–A6. They are not negotiable. A change that weakens one doesn't merge, and every change that touches one adds or updates the test that proves it. Above all:
+§0 of the technical design lists safety invariants I1–I10 and accessibility invariants A1–A6. They are not negotiable. A change that weakens one doesn't merge, and every change that touches one adds or updates the test that proves it. Above all:
 
 - Exactly one maintenance owner per repository (I1). Prune never deletes instantly (I2).
 - Resolved secrets never appear in argv, environments, logs, templates, sync messages or the UI (I4).

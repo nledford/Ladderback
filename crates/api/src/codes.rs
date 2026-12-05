@@ -400,6 +400,29 @@ pub enum ErrorCode {
     /// restarts the hub (I1, §7.3; decision 185). Nothing in the repository
     /// was changed. The argument `alias` names it.
     MaintenanceRecoveryHoldUnreadable,
+    /// This machine runs a hub, and a machine paired with it holds the
+    /// lease on the repository: the hub's own maintenance of it waits until
+    /// that lease is released or runs out (I1, §7.3; decision 207). Nothing
+    /// in the repository was changed. The argument `alias` names it, and
+    /// `machine` names the holder by its hostname.
+    MaintenanceHeldByMachine,
+    /// This machine runs a hub, and a machine removed from it still holds
+    /// the lease on the repository: the hub's own maintenance of it waits
+    /// until that lease runs out, at most 7 days and an hour after its last
+    /// renewal (I1, §7.3; decision 207). Nothing in the repository was
+    /// changed. The argument `alias` names it.
+    MaintenanceHeldByRemovedMachine,
+    /// This machine runs a hub that has just started, and machines whose
+    /// reports named the repository haven't reported since: the hub's own
+    /// maintenance of it waits for them (I1, §7.3; decisions 178 and 207).
+    /// Nothing in the repository was changed. The argument `alias` names
+    /// it, `count` says how many machines it waits for, and `machines`
+    /// names the first five by hostname, separated by commas.
+    MaintenanceHubStarting,
+    /// This machine runs a hub in recovery mode, which maintains nothing of
+    /// its own (I1, §7.3; decisions 137 and 207). Nothing in the repository
+    /// was changed. The argument `alias` names it.
+    MaintenanceHubRecovering,
     /// The hub holds the prune: this machine is paired with it, and another
     /// machine may be backing up to the repository, or this machine hasn't
     /// heard from its hub in the last 90 seconds (§7.3, layer 2; §16,
@@ -411,6 +434,11 @@ pub enum ErrorCode {
     /// lease on the repository lapsed while the prune ran (§7.3; §16,
     /// decision 161). Nothing was deleted.
     MaintenanceLeaseLapsed,
+    /// A prune the hub ran for itself came to its first delete and was
+    /// told that the hub may no longer maintain the repository: its own
+    /// lease on it lapsed while the prune ran, or a machine was granted the
+    /// repository since (§7.3; decisions 161 and 207). Nothing was deleted.
+    MaintenanceHubLeaseLapsed,
     /// A prune came to its first delete, asked whether this machine may
     /// still maintain the repository, and had no answer in time (§16,
     /// decision 161). Nothing was deleted.
@@ -696,6 +724,12 @@ pub enum ErrorCode {
     /// the argument `token`: it pairs with no other hub until it leaves its
     /// own (decision 169). Nothing was sent.
     PinnedToAnotherHub,
+    /// A machine paired with a hub can't serve as a hub, and a hub pairs
+    /// with no other hub (I10): the daemon didn't start as a hub while this
+    /// machine pins one, or `pair` sent nothing while it serves as one. It
+    /// leaves its hub with `ladderback unpair` first (decision 169). The
+    /// system's words for a pin that can't be read are its detail.
+    HubPairedWithAHub,
     /// The certificate at the CA-checked argument `address` isn't one this
     /// machine's trust store accepts for its name. Nothing was sent.
     HubUntrusted,
@@ -1714,11 +1748,42 @@ impl ErrorCode {
             | Self::MaintenanceNoLease
             | Self::MaintenanceRecoveryHold
             | Self::MaintenanceRecoveryHoldUnreadable
+            | Self::MaintenanceHeldByRemovedMachine
+            | Self::MaintenanceHubRecovering
             | Self::MaintenancePruneHeld => &[ArgSpec {
                 name: "alias",
                 kind: ArgKind::Text,
                 optional: false,
             }],
+            Self::MaintenanceHeldByMachine => &[
+                ArgSpec {
+                    name: "alias",
+                    kind: ArgKind::Text,
+                    optional: false,
+                },
+                ArgSpec {
+                    name: "machine",
+                    kind: ArgKind::Text,
+                    optional: false,
+                },
+            ],
+            Self::MaintenanceHubStarting => &[
+                ArgSpec {
+                    name: "alias",
+                    kind: ArgKind::Text,
+                    optional: false,
+                },
+                ArgSpec {
+                    name: "count",
+                    kind: ArgKind::Count,
+                    optional: false,
+                },
+                ArgSpec {
+                    name: "machines",
+                    kind: ArgKind::Text,
+                    optional: false,
+                },
+            ],
             Self::RetentionKeepsNothing => &[ArgSpec {
                 name: "plan",
                 kind: ArgKind::Text,
@@ -1733,10 +1798,12 @@ impl ErrorCode {
             Self::MaintenanceSelectionChanged
             | Self::MaintenanceDataFolderCopied
             | Self::MaintenanceLeaseLapsed
+            | Self::MaintenanceHubLeaseLapsed
             | Self::MaintenanceDeletionUnanswered
             | Self::MachineNotCopied
             | Self::HubTakesNoNewId
             | Self::HubMachineIdentifierUnreadable
+            | Self::HubPairedWithAHub
             | Self::RepositoryReadTimedOut
             | Self::ProfileCommandsUnconfirmed => &[],
             Self::AdoptionAmbiguous => &[ArgSpec {

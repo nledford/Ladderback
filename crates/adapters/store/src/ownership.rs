@@ -1,17 +1,18 @@
 //! The hub's registry of maintenance owners (technical design §7.3, I1;
-//! tables `repository_owners`, `ownership_reports` and
-//! `hub_recovery_floors`): the
-//! `OwnershipRegistry` port on the store's own file. A whole report, with
-//! the floors it proved, is
-//! decided in one `BEGIN IMMEDIATE` transaction, so of claims that race,
-//! the first to write is granted and the others see its lease. Times are
-//! kept in milliseconds, and `now` is cut to a millisecond before anything
-//! is decided, so a lease reads back as it was given.
+//! tables `repository_owners`, `ownership_reports`, `repository_reporters`
+//! and `hub_recovery_floors`): the `OwnershipRegistry` port on the store's
+//! own file. A whole report, with the floors it proved, is decided in one
+//! `BEGIN IMMEDIATE` transaction, so of claims that race, the first to
+//! write is granted and the others see its lease. Times are kept in
+//! milliseconds, and `now` is cut to a millisecond before anything is
+//! decided, so a lease reads back as it was given.
+
+use std::collections::BTreeSet;
 
 use app::ports::{ClaimDecision, OwnershipRegistry, StoreError};
 use async_trait::async_trait;
 use domain::maintenance::{
-    HubRecovery, Lease, LeaseEpoch, ProvenFloor, ReleaseRefused, RepositoryOwnership,
+    ClaimRefused, HubRecovery, Lease, LeaseEpoch, ProvenFloor, ReleaseRefused, RepositoryOwnership,
     RepositoryReports, StartWindow, held_epoch, report_counts,
 };
 use domain::{AgentId, RepositoryId, Timestamp, Uuid};
@@ -30,6 +31,11 @@ const OTHERS_REPORTS: &str =
     "SELECT reported_at FROM ownership_reports WHERE repo_id = ?1 AND machine_id <> ?2";
 
 const USES: &str = "SELECT machine_id, repo_id FROM ownership_reports";
+
+const KEEP_REPORTER: &str =
+    "INSERT OR IGNORE INTO repository_reporters (repo_id, machine_id) VALUES (?1, ?2)";
+
+const REPORTERS: &str = "SELECT machine_id FROM repository_reporters WHERE repo_id = ?1";
 
 const OWNER: &str = "SELECT last_epoch, holder, epoch, expires_at \
      FROM repository_owners WHERE repo_id = ?1";
@@ -95,6 +101,12 @@ impl OwnershipRegistry for SqliteStore {
                 Err(error) if machine_gone(&error) => return Ok(Vec::new()),
                 taken => taken.map_err(unavailable)?,
             };
+            sqlx::query(KEEP_REPORTER)
+                .bind(repo)
+                .bind(&agent_text)
+                .execute(&mut *tx)
+                .await
+                .map_err(unavailable)?;
             let others = sqlx::query(OTHERS_REPORTS)
                 .bind(repo)
                 .bind(&agent_text)
@@ -127,6 +139,37 @@ impl OwnershipRegistry for SqliteStore {
                 repository: entry.repository.clone(),
                 outcome,
             });
+        }
+        tx.commit().await.map_err(unavailable)?;
+        Ok(decided)
+    }
+
+    async fn claim_own(
+        &self,
+        hub: AgentId,
+        repository: &RepositoryId,
+        now: Timestamp,
+        window: &StartWindow,
+        elsewhere: bool,
+    ) -> Result<Result<Lease, ClaimRefused>, StoreError> {
+        let now = Timestamp::from_millisecond(now.as_millisecond()).unwrap_or(now);
+        let _call = self.call().await;
+        let mut conn = self.pool.acquire().await.map_err(unavailable)?;
+        let mut tx = conn
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(unavailable)?;
+        // In recovery mode, or elsewhere, a machine may hold a lease the
+        // registry can't see, so the hub claims nothing (decision 137).
+        if elsewhere || recovery(&mut tx).await?.is_on() {
+            return Ok(Err(ClaimRefused::Recovering));
+        }
+        let before = owner(&mut tx, repository).await?;
+        let reporters = reporters(&mut tx, repository).await?;
+        let mut after = before.clone();
+        let decided = after.claim_by_hub(window, &reporters, hub, now);
+        if after != before {
+            keep(&mut tx, &after).await?;
         }
         tx.commit().await.map_err(unavailable)?;
         Ok(decided)
@@ -212,6 +255,33 @@ impl OwnershipRegistry for SqliteStore {
         let mut conn = self.pool.acquire().await.map_err(unavailable)?;
         owner(&mut conn, repository).await
     }
+
+    async fn reporters(&self, repository: &RepositoryId) -> Result<BTreeSet<AgentId>, StoreError> {
+        let _call = self.call().await;
+        let mut conn = self.pool.acquire().await.map_err(unavailable)?;
+        reporters(&mut conn, repository).await
+    }
+}
+
+/// Every machine whose reports ever named `repository` or held a lease on
+/// it, a removed one included.
+async fn reporters(
+    conn: &mut SqliteConnection,
+    repository: &RepositoryId,
+) -> Result<BTreeSet<AgentId>, StoreError> {
+    let rows = sqlx::query(REPORTERS)
+        .bind(repository.as_str())
+        .fetch_all(conn)
+        .await
+        .map_err(unavailable)?;
+    rows.iter()
+        .map(|row| {
+            let agent: String = row.try_get("machine_id").map_err(unavailable)?;
+            Uuid::try_parse(&agent)
+                .map(AgentId::from_uuid)
+                .map_err(|_| corrupt("machine_id"))
+        })
+        .collect()
 }
 
 /// The ownership kept of `repository`, or a new one when none is.

@@ -478,3 +478,18 @@ fn turning_maintenance_off_drops_the_pause() {
     let left: Vec<&RepositoryId> = held.pauses().map(|(repository, _)| repository).collect();
     assert_eq!(left, vec![&repository('b')]);
 }
+
+/// A message names the first five machines a hub waits for and counts
+/// every one (decision 207).
+#[test]
+fn a_message_names_the_first_five_machines_and_counts_them_all() {
+    let names: Vec<String> = (1..=6).map(|n| format!("machine-{n}")).collect();
+    assert_eq!(
+        named_machines(&names),
+        (
+            6,
+            "machine-1, machine-2, machine-3, machine-4, machine-5".to_owned()
+        )
+    );
+    assert_eq!(named_machines(&names[..1]), (1, "machine-1".to_owned()));
+}

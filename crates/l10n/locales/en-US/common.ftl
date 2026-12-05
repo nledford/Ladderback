@@ -674,6 +674,16 @@ error-hub-pin-mismatch = The { -hub } at { $address } showed a certificate that 
 # $token (text): the key fingerprint of the hub the token is for.
 error-pinned-to-another-hub = This { -machine } is paired with another { -hub }, whose key is { $pinned }, so it didn't use this token, which is for the { -hub } whose key is { $token }. If the { -hub } it's paired with is lost or replaced, stop this { -machine }'s daemon and run { "ladderback unpair" } to leave it, then pair again.
 
+# A machine paired with a hub can't serve as a hub, and a hub pairs with no
+# other hub: the daemon didn't start as a hub while this machine is paired,
+# or `ladderback pair` sent nothing while it serves as a hub. Machines paired
+# with a hub keep its hub mode on, so turning hub mode off alone isn't
+# enough while any is. The command is typed as it is: keep it a string
+# literal. $detail is the system's own words for a record of its hub that
+# can't be read.
+error-hub-paired-with-a-hub = A { -hub } can't be paired with another { -hub }, so nothing changed. A { -machine } leaves its { -hub } with { "ladderback unpair" }, run while its daemon is stopped, before it serves as a { -hub }, and a { -machine } serving as a { -hub } turns hub mode off, and removes the { -machine(form: "other") } paired with it, before it pairs.
+    .with-detail = A { -hub } can't be paired with another { -hub }, and this { -machine } couldn't read which { -hub } it's paired with ({ $detail }), so it didn't start as a { -hub }. Stop its daemon and run { "ladderback unpair" } to leave any { -hub } it's paired with, then start it as a { -hub } again.
+
 # The hub's certificate at an https address isn't one this machine's trust
 # store accepts for the address's name. Nothing was sent.
 # $address (text): the hub's address.
@@ -895,6 +905,43 @@ error-maintenance-recovery-hold = The { -hub } was recovered recently and waits 
 # $alias (text): the repository's alias, such as demo.
 error-maintenance-recovery-hold-unreadable = The { -hub } can't read how long its recovery wait has run, so it maintains nothing and nothing in the { -repository } { $alias } was changed, and nothing was kept to run later. A person has to mend the file { "hub-recovery-hold" } in the { -hub }'s data folder and restart the { -hub }, then ask for it again; its log says why the file can't be read.
 
+# Maintenance was refused before it started: this machine runs a hub, and a
+# machine paired with it holds the lease on the repository, so only that
+# machine maintains it until the lease is released or runs out, up to 7 days
+# and an hour after its last renewal. Nothing was stored or changed.
+# $alias (text): the repository's alias, such as demo.
+# $machine (text): the hostname of the machine that holds the lease, such as laptop.
+error-maintenance-held-by-machine = The { -machine } { $machine } maintains the { -repository } { $alias }, so the { -hub } changed nothing in it, and nothing was kept to run later. To have the { -hub } maintain it, stop asking { $machine } to maintain it; the { -hub } can start once { $machine }'s lease is released or has run out.
+
+# Maintenance was refused before it started: this machine runs a hub, and a
+# machine removed from it still holds the lease on the repository. The
+# removed machine may still be maintaining it, so the hub waits until the
+# lease runs out, up to 7 days and an hour after its last renewal. Nothing
+# was stored or changed.
+# $alias (text): the repository's alias, such as demo.
+error-maintenance-held-by-removed-machine = A { -machine } removed from the { -hub } still holds the lease on the { -repository } { $alias } and may still be maintaining it, so the { -hub } changed nothing in it, and nothing was kept to run later. The { -hub } can maintain it once that lease has run out, at most 7 days and an hour after the { -machine } last renewed it.
+
+# Maintenance was refused before it started: this machine runs a hub that
+# has just started, and machines that used the repository haven't connected
+# since, so the hub can't tell whether one of them still holds its lease. It
+# waits until they have, or 7 days and an hour have passed. Removing a
+# machine doesn't end the wait: a removed machine may still hold the lease
+# until it runs out. Nothing was stored or changed.
+# $alias (text): the repository's alias, such as demo.
+# $count (count): how many machines the hub waits for; 0 when they connected just as it was refused.
+# $machines (text): the hostnames of the first five of them, separated by commas. Keep them as they are.
+error-maintenance-hub-starting = { $count ->
+    [0] The { -hub } has just started and was waiting for its { -machine(form: "other") } to connect before it maintains the { -repository } { $alias }, so nothing in it was changed, and nothing was kept to run later. Try again now.
+    [one] The { -hub } has just started and waits for the { -machine } { $machines } to connect before it maintains the { -repository } { $alias }, as { $machines } has used it and may still hold its lease. Nothing in it was changed, and nothing was kept to run later. Try again once { $machines } has connected to the { -hub }, or at the latest 7 days and an hour after the { -hub } started. Removing { $machines } doesn't end the wait, since it may still hold the lease until then.
+   *[other] The { -hub } has just started and waits for { $count } { -machine(form: "other") }, including { $machines }, to connect before it maintains the { -repository } { $alias }, as they have used it and one may still hold its lease. Nothing in it was changed, and nothing was kept to run later. Try again once they have connected to the { -hub }, or at the latest 7 days and an hour after the { -hub } started. Removing them doesn't end the wait, since one may still hold the lease until then.
+  }
+
+# Maintenance was refused before it started: this machine runs a hub in
+# recovery mode, which maintains nothing of its own until its recovery ends.
+# Nothing was stored or changed.
+# $alias (text): the repository's alias, such as demo.
+error-maintenance-hub-recovering = The { -hub } is in recovery mode and maintains nothing until the recovery ends, so nothing in the { -repository } { $alias } was changed, and nothing was kept to run later. The { -hub }'s page says how to end it.
+
 # A prune was refused before it started: this machine is paired with a hub,
 # and the hub holds the prune, as another machine may be backing up to the
 # repository: one is, one of its backups doesn't know the repository yet, one
@@ -908,6 +955,12 @@ error-maintenance-prune-held = Another { -machine } may be backing up to the { -
 # hub, and its lease on the repository ran out or was moved while the prune
 # ran. Nothing was deleted.
 error-maintenance-lease-lapsed = The prune stopped before deleting anything: this { -machine } is paired with a { -hub }, and its lease on the { -repository } lapsed while the prune ran. Nothing was deleted. Check that the { -hub } can be reached and still lets this { -machine } maintain the { -repository }, then prune again.
+
+# A prune this machine, a hub, ran for itself came to its first delete, asked
+# whether it may still maintain the repository, and wasn't let go on: the
+# hub's own lease on the repository lapsed while the prune ran, or a machine
+# paired with it was granted the repository since. Nothing was deleted.
+error-maintenance-hub-lease-lapsed = The prune stopped before deleting anything: the { -hub }'s own lease on the { -repository } lapsed while the prune ran, so a { -machine } paired with it may maintain the { -repository } now. Nothing was deleted. Prune again; if a { -machine } maintains the { -repository } now, the { -hub } says which and waits for it.
 
 # A prune came to its first delete and asked whether this machine may still
 # maintain the repository, but Ladderback didn't answer within a minute, so the

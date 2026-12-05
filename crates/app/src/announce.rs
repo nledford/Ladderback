@@ -227,6 +227,7 @@ pub fn failure(reason: &FailureReason) -> ErrorDto {
             ErrorDto::new(code, args, detail)
         }
         F::LeaseLapsed => ErrorDto::new(ErrorCode::MaintenanceLeaseLapsed, [], None),
+        F::HubLeaseLapsed => ErrorDto::new(ErrorCode::MaintenanceHubLeaseLapsed, [], None),
         F::DeletionUnanswered => ErrorDto::new(ErrorCode::MaintenanceDeletionUnanswered, [], None),
         F::TurnRefused(refusal) => {
             let (code, args) = turn_refused(refusal);
@@ -254,6 +255,34 @@ pub fn turn_refused(refusal: &TurnRefusal) -> (ErrorCode, Vec<(&'static str, Msg
         }
         TurnRefusal::RecoveryHoldUnreadable { alias: name } => {
             alias(ErrorCode::MaintenanceRecoveryHoldUnreadable, name)
+        }
+        TurnRefusal::HeldByMachine {
+            alias: name,
+            machine,
+        } => (
+            ErrorCode::MaintenanceHeldByMachine,
+            vec![
+                ("alias", MsgArg::Text(name.as_str().to_owned())),
+                ("machine", MsgArg::Text(machine.clone())),
+            ],
+        ),
+        TurnRefusal::HeldByRemovedMachine { alias: name } => {
+            alias(ErrorCode::MaintenanceHeldByRemovedMachine, name)
+        }
+        TurnRefusal::HubStarting {
+            alias: name,
+            count,
+            machines,
+        } => (
+            ErrorCode::MaintenanceHubStarting,
+            vec![
+                ("alias", MsgArg::Text(name.as_str().to_owned())),
+                ("count", MsgArg::Count(*count)),
+                ("machines", MsgArg::Text(machines.clone())),
+            ],
+        ),
+        TurnRefusal::HubRecovering { alias: name } => {
+            alias(ErrorCode::MaintenanceHubRecovering, name)
         }
         TurnRefusal::PruneHeld { alias: name } => alias(ErrorCode::MaintenancePruneHeld, name),
         TurnRefusal::Busy { running } => (
@@ -937,6 +966,10 @@ mod tests {
                 ErrorDto::new(C::MaintenanceLeaseLapsed, [], None),
             ),
             (
+                F::HubLeaseLapsed,
+                ErrorDto::new(C::MaintenanceHubLeaseLapsed, [], None),
+            ),
+            (
                 F::DeletionUnanswered,
                 ErrorDto::new(C::MaintenanceDeletionUnanswered, [], None),
             ),
@@ -973,6 +1006,49 @@ mod tests {
                     [("alias", text("nas"))],
                     None,
                 ),
+            ),
+            (
+                F::TurnRefused(TurnRefusal::HeldByMachine {
+                    alias: domain::RepositoryAlias::parse("nas").unwrap(),
+                    machine: "laptop".to_owned(),
+                }),
+                ErrorDto::new(
+                    C::MaintenanceHeldByMachine,
+                    [("alias", text("nas")), ("machine", text("laptop"))],
+                    None,
+                ),
+            ),
+            (
+                F::TurnRefused(TurnRefusal::HeldByRemovedMachine {
+                    alias: domain::RepositoryAlias::parse("nas").unwrap(),
+                }),
+                ErrorDto::new(
+                    C::MaintenanceHeldByRemovedMachine,
+                    [("alias", text("nas"))],
+                    None,
+                ),
+            ),
+            (
+                F::TurnRefused(TurnRefusal::HubStarting {
+                    alias: domain::RepositoryAlias::parse("nas").unwrap(),
+                    count: 2,
+                    machines: "laptop, nas".to_owned(),
+                }),
+                ErrorDto::new(
+                    C::MaintenanceHubStarting,
+                    [
+                        ("alias", text("nas")),
+                        ("count", MsgArg::Count(2)),
+                        ("machines", text("laptop, nas")),
+                    ],
+                    None,
+                ),
+            ),
+            (
+                F::TurnRefused(TurnRefusal::HubRecovering {
+                    alias: domain::RepositoryAlias::parse("nas").unwrap(),
+                }),
+                ErrorDto::new(C::MaintenanceHubRecovering, [("alias", text("nas"))], None),
             ),
             (
                 F::TurnRefused(TurnRefusal::PruneHeld {

@@ -16,8 +16,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use domain::fleet::GENERATION;
 use domain::maintenance::{
-    ClaimOutcome, ClaimRefused, Lease, LeaseEpoch, ProvenFloor, ReleaseRefused, RepositoryReports,
-    StartWindow,
+    ClaimOutcome, ClaimRefused, Lease, LeaseEpoch, NoLease, ProvenFloor, ReleaseRefused,
+    RepositoryReports, StartWindow,
 };
 use domain::planning::Maintenance;
 use domain::{AgentId, RepositoryId, SignedDuration, Timestamp};
@@ -331,6 +331,135 @@ impl RepositoryOwners {
 
     fn kept_window(&self) -> MutexGuard<'_, Option<StartWindow>> {
         self.window.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The hub's own claim on `repository`, `hub` being its own machine ID,
+    /// as its own maintenance of the repository starts (§7.3, I1; #2027):
+    /// decided at the hub's now in its start window, in the registry's one
+    /// step with machines' claims, so of the hub and a machine only one
+    /// holds the repository, and machines' claims see the hub's lease. The
+    /// epoch of the lease the hub then holds, or why not: another machine
+    /// holds it (named by its hostname, or a removed machine), the start
+    /// window still waits for machines whose reports named it (named by
+    /// their hostnames; decision 207), or the hub is in recovery mode or
+    /// under its recovery hold.
+    pub async fn claim_own(
+        &self,
+        hub: AgentId,
+        repository: &RepositoryId,
+    ) -> Result<Result<LeaseEpoch, NoLease>, StoreError> {
+        if self.held() {
+            return Ok(Err(NoLease::RecoveryHold));
+        }
+        let window = self.window(hub).await?;
+        let decided = self
+            .owners
+            .claim_own(hub, repository, self.clock.now(), &window, self.elsewhere)
+            .await?;
+        Ok(match decided {
+            Ok(lease) => Ok(lease.epoch),
+            Err(ClaimRefused::HeldByAnother(holder)) => Err(self.held_by(holder).await?),
+            Err(ClaimRefused::Starting) => Err(self.starting(repository, &window).await?),
+            Err(ClaimRefused::Recovering) => Err(NoLease::HubRecovering),
+            Err(ClaimRefused::Held) => Err(NoLease::RecoveryHold),
+            Err(
+                refused @ (ClaimRefused::Shared
+                | ClaimRefused::Unproven
+                | ClaimRefused::EpochsSpent),
+            ) => {
+                return Err(StoreError::Corrupt {
+                    detail: format!(
+                        "the registry refused the hub's own claim as {refused:?}, which only a \
+                         tampered database holds"
+                    ),
+                });
+            }
+        })
+    }
+
+    /// Whether [`claim_own`](Self::claim_own) would grant the hub
+    /// `repository` now, judged without claiming it or writing anything, as
+    /// an assessment asks before the run takes its slot (decision 207): the
+    /// epoch of the hub's own lease when one binds, `None` when the hub
+    /// would be granted a new one, and otherwise refused as the claim
+    /// would be. The claim itself, in the slot, may still be refused.
+    pub async fn would_claim(
+        &self,
+        hub: AgentId,
+        repository: &RepositoryId,
+    ) -> Result<Result<Option<LeaseEpoch>, NoLease>, StoreError> {
+        if self.held() {
+            return Ok(Err(NoLease::RecoveryHold));
+        }
+        let judged = self.own_lease(hub, repository).await?;
+        if !matches!(judged, Ok(None)) {
+            return Ok(judged);
+        }
+        let window = self.window(hub).await?;
+        let reporters = self.owners.reporters(repository).await?;
+        if window.awaited_by_hub(&reporters).is_empty() {
+            return Ok(Ok(None));
+        }
+        Ok(Err(self.starting(repository, &window).await?))
+    }
+
+    /// Whether the hub's own maintenance may run on `repository` now,
+    /// judged without claiming it: the epoch of the hub's own lease when it
+    /// holds one, `None` when no lease binds, and refused, naming the
+    /// holder, while another machine's binds, or while the hub is in
+    /// recovery mode. A prune asks it at its first delete, as a machine
+    /// asks of its lease, renewing nothing (decision 161).
+    pub async fn own_lease(
+        &self,
+        hub: AgentId,
+        repository: &RepositoryId,
+    ) -> Result<Result<Option<LeaseEpoch>, NoLease>, StoreError> {
+        if self.recovering().await? {
+            return Ok(Err(NoLease::HubRecovering));
+        }
+        let ownership = self.owners.ownership(repository).await?;
+        Ok(match ownership.binding(self.clock.now()) {
+            None => Ok(None),
+            Some(lease) if lease.holder == hub => Ok(Some(lease.epoch)),
+            Some(lease) => Err(self.held_by(lease.holder).await?),
+        })
+    }
+
+    /// Why the hub's own maintenance waits for `holder`'s lease: named by
+    /// its hostname, or as a removed machine when the hub has no record of
+    /// it, whose lease binds until it runs out (I1).
+    async fn held_by(&self, holder: AgentId) -> Result<NoLease, StoreError> {
+        Ok(match self.agents.agent(holder).await? {
+            Some(record) => NoLease::HeldBy {
+                machine: record.hostname.as_str().to_owned(),
+            },
+            None => NoLease::HeldByRemoved,
+        })
+    }
+
+    /// Why the hub's own claim on `repository` waits in `window`: the
+    /// hostnames of the machines whose reports named it that haven't
+    /// reported since the start, a machine removed since named by the
+    /// hostname its tombstone keeps (decision 207).
+    async fn starting(
+        &self,
+        repository: &RepositoryId,
+        window: &StartWindow,
+    ) -> Result<NoLease, StoreError> {
+        let reporters = self.owners.reporters(repository).await?;
+        let mut machines = Vec::new();
+        for agent in window.awaited_by_hub(&reporters) {
+            let hostname = match self.agents.agent(agent).await? {
+                Some(record) => Some(record.hostname),
+                None => self
+                    .agents
+                    .tombstone(agent)
+                    .await?
+                    .map(|kept| kept.hostname),
+            };
+            machines.extend(hostname.map(|hostname| hostname.as_str().to_owned()));
+        }
+        Ok(NoLease::HubStarting { machines })
     }
 
     /// Ends the lease `agent` holds on `repository` at `epoch`, at its

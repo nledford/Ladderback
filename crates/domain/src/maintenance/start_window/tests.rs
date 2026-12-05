@@ -95,3 +95,32 @@ fn an_approved_machine_with_no_stored_report_holds_a_repository_others_listed() 
     assert!(!window.holds(&repository('a')));
     assert!(!window.holds(&repository('b')));
 }
+
+/// The hub's own claim waits only for the machines among a repository's
+/// reporters that the window still waits for: one approved at the start,
+/// or one whose last report named a repository, until it reports, and
+/// none once the window has passed (decision 207).
+#[test]
+fn the_hub_awaits_only_the_reporters_it_hasnt_heard_since_the_start() {
+    let (laptop, nas, desktop, retired) = (agent(1), agent(2), agent(3), agent(4));
+    let mut window = StartWindow::new([(nas, repository('b'))], [laptop]);
+    let reporters = BTreeSet::from([laptop, nas, desktop]);
+    assert_eq!(
+        window.awaited_by_hub(&reporters),
+        BTreeSet::from([laptop, nas]),
+        "the desktop was neither approved at the start nor named a repository"
+    );
+    assert_eq!(
+        window.awaited_by_hub(&BTreeSet::from([retired])),
+        BTreeSet::new(),
+        "a machine the window never waited for"
+    );
+    window.heard(laptop);
+    assert_eq!(window.awaited_by_hub(&reporters), BTreeSet::from([nas]));
+    window.heard(nas);
+    assert_eq!(window.awaited_by_hub(&reporters), BTreeSet::new());
+
+    let mut passed = StartWindow::new([(nas, repository('b'))], [laptop]);
+    passed.pass(START_WINDOW);
+    assert_eq!(passed.awaited_by_hub(&reporters), BTreeSet::new());
+}

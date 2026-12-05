@@ -1,10 +1,10 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
 
 use async_trait::async_trait;
 use domain::maintenance::{
-    HubRecovery, LeaseEpoch, ProvenFloor, ReleaseRefused, RepositoryOwnership, RepositoryReport,
-    RepositoryReports, StartWindow, held_epoch, report_counts,
+    ClaimRefused, HubRecovery, Lease, LeaseEpoch, ProvenFloor, ReleaseRefused, RepositoryOwnership,
+    RepositoryReport, RepositoryReports, StartWindow, held_epoch, report_counts,
 };
 use domain::{AgentId, RepositoryId, Timestamp};
 
@@ -24,6 +24,9 @@ struct Kept {
     owners: BTreeMap<RepositoryId, RepositoryOwnership>,
     /// Each agent's last report, and when the hub took it.
     reports: BTreeMap<AgentId, (Vec<RepositoryReport>, Timestamp)>,
+    /// Every repository each agent has ever reported, a removed one's
+    /// included.
+    reporters: BTreeMap<RepositoryId, BTreeSet<AgentId>>,
     /// The floors that hold the hub in recovery mode.
     recovery: HubRecovery,
 }
@@ -44,6 +47,13 @@ impl InMemoryOwnershipRegistry {
             kept: Mutex::new(self.kept().clone()),
         }
     }
+
+    /// Forgets `agent`'s last report, as the store does when a person
+    /// removes it: it stays a reporter of what it reported, and a lease it
+    /// holds stays, binding until it runs out (I1, decision 207).
+    pub fn forget(&self, agent: AgentId) {
+        self.kept().reports.remove(&agent);
+    }
 }
 
 #[async_trait]
@@ -61,6 +71,7 @@ impl OwnershipRegistry for InMemoryOwnershipRegistry {
         let Kept {
             owners,
             reports: taken,
+            reporters,
             recovery,
         } = &mut *kept;
         // Elsewhere, every repository is decided as in recovery mode, and
@@ -74,6 +85,12 @@ impl OwnershipRegistry for InMemoryOwnershipRegistry {
             recovery.hear(&ownership, floor);
         }
         taken.insert(agent, (reports.entries().to_vec(), now));
+        for entry in reports.entries() {
+            reporters
+                .entry(entry.repository.clone())
+                .or_default()
+                .insert(agent);
+        }
         let decided = reports
             .entries()
             .iter()
@@ -107,6 +124,37 @@ impl OwnershipRegistry for InMemoryOwnershipRegistry {
             })
             .collect();
         Ok(decided)
+    }
+
+    async fn claim_own(
+        &self,
+        hub: AgentId,
+        repository: &RepositoryId,
+        now: Timestamp,
+        window: &StartWindow,
+        elsewhere: bool,
+    ) -> Result<Result<Lease, ClaimRefused>, StoreError> {
+        let mut kept = self.kept();
+        if elsewhere || kept.recovery.is_on() {
+            return Ok(Err(ClaimRefused::Recovering));
+        }
+        let Kept {
+            owners, reporters, ..
+        } = &mut *kept;
+        let reporters = reporters.get(repository).cloned().unwrap_or_default();
+        Ok(owners
+            .entry(repository.clone())
+            .or_insert_with(|| RepositoryOwnership::new(repository.clone()))
+            .claim_by_hub(window, &reporters, hub, now))
+    }
+
+    async fn reporters(&self, repository: &RepositoryId) -> Result<BTreeSet<AgentId>, StoreError> {
+        Ok(self
+            .kept()
+            .reporters
+            .get(repository)
+            .cloned()
+            .unwrap_or_default())
     }
 
     async fn recovery(&self) -> Result<HubRecovery, StoreError> {

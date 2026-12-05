@@ -56,6 +56,21 @@ pub enum MaintenanceRefusal {
     /// This machine runs a hub that can't read its recovery hold file (I1;
     /// decision 185): nothing was stored or run.
     RecoveryHoldUnreadable,
+    /// This machine runs a hub, and the paired machine `machine` holds the
+    /// lease on the repository (I1; decision 207): nothing was stored or
+    /// run.
+    HeldByMachine { machine: String },
+    /// This machine runs a hub, and a machine removed from it still holds
+    /// the lease on the repository (I1; decision 207): nothing was stored
+    /// or run.
+    HeldByRemovedMachine,
+    /// This machine runs a hub that has just started and waits for `count`
+    /// machines whose reports named the repository, `machines` naming the
+    /// first five (I1; decision 207): nothing was stored or run.
+    HubStarting { count: u64, machines: String },
+    /// This machine runs a hub in recovery mode (I1; decision 207): nothing
+    /// was stored or run.
+    HubRecovering,
     /// This machine is paired with a hub, and the hub holds the prune while
     /// another machine may be backing up to the repository: nothing was
     /// stored or run.
@@ -318,6 +333,37 @@ fn answer(alias: &str, error: MaintenanceRefusal) -> (StatusCode, api::ErrorDto)
         MaintenanceRefusal::RecoveryHoldUnreadable => (
             StatusCode::CONFLICT,
             ErrorCode::MaintenanceRecoveryHoldUnreadable,
+            text("alias", alias.to_owned()),
+            None,
+        ),
+        MaintenanceRefusal::HeldByMachine { machine } => (
+            StatusCode::CONFLICT,
+            ErrorCode::MaintenanceHeldByMachine,
+            vec![
+                ("alias", MsgArg::Text(alias.to_owned())),
+                ("machine", MsgArg::Text(machine)),
+            ],
+            None,
+        ),
+        MaintenanceRefusal::HeldByRemovedMachine => (
+            StatusCode::CONFLICT,
+            ErrorCode::MaintenanceHeldByRemovedMachine,
+            text("alias", alias.to_owned()),
+            None,
+        ),
+        MaintenanceRefusal::HubStarting { count, machines } => (
+            StatusCode::CONFLICT,
+            ErrorCode::MaintenanceHubStarting,
+            vec![
+                ("alias", MsgArg::Text(alias.to_owned())),
+                ("count", MsgArg::Count(count)),
+                ("machines", MsgArg::Text(machines)),
+            ],
+            None,
+        ),
+        MaintenanceRefusal::HubRecovering => (
+            StatusCode::CONFLICT,
+            ErrorCode::MaintenanceHubRecovering,
             text("alias", alias.to_owned()),
             None,
         ),

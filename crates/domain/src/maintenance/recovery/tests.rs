@@ -84,6 +84,30 @@ fn a_floor_at_or_below_the_counter_changes_nothing() {
     assert!(!recovery.is_on());
 }
 
+/// One epoch given to two holders proves the hub's counter was rewound, as
+/// a restore does when the hub then grants itself the epoch a machine
+/// still holds (I1, #2027).
+#[test]
+fn a_floor_at_the_counter_whose_lease_another_holds_puts_the_hub_in_recovery_mode() {
+    let given = |holder: u128, number: u64| RepositoryOwnership {
+        lease: Some(Lease {
+            holder: agent(holder),
+            epoch: epoch(number),
+            expires_at: at(600),
+        }),
+        ..counted(Some(3))
+    };
+    let mut recovery = HubRecovery::default();
+    assert!(!recovery.hear(&given(1, 3), &floor(1, 3, true)), "its own");
+    assert!(
+        !recovery.hear(&given(2, 2), &floor(1, 3, true)),
+        "another epoch"
+    );
+    assert!(!recovery.is_on());
+    assert!(recovery.hear(&given(2, 3), &floor(1, 3, true)));
+    assert_eq!(recovery.floors().collect::<Vec<_>>(), [&floor(1, 3, true)]);
+}
+
 #[test]
 fn in_recovery_mode_every_proven_floor_is_kept() {
     let mut recovery = HubRecovery::default();
@@ -155,6 +179,60 @@ fn recovering_gives_a_held_lease_back_to_its_holder() {
             expires_at: at(600),
         })
     );
+}
+
+/// The lease at a floor's epoch, another holder's, as the hub's own grant
+/// after a restore leaves it.
+fn taken(holder: u128, number: u64) -> RepositoryOwnership {
+    RepositoryOwnership {
+        lease: Some(Lease {
+            holder: agent(holder),
+            epoch: epoch(number),
+            expires_at: at(900),
+        }),
+        ..counted(Some(number))
+    }
+}
+
+/// A floor whose lease its holder let go proves no lease still held at
+/// the counter: no two holders hold the epoch, so it starts nothing, and
+/// a floor heard again after a confirmation can't bring recovery mode
+/// back (I1, #2027).
+#[test]
+fn a_floor_at_the_counter_its_holder_let_go_changes_nothing() {
+    let mut recovery = HubRecovery::default();
+    assert!(!recovery.hear(&taken(2, 3), &floor(1, 3, false)));
+    assert!(!recovery.is_on());
+}
+
+/// Confirming recovery mode gives the epoch another holder took back to
+/// the floor's holder, which still holds it, and leaves the counter: its
+/// floor is then its own, and starts nothing again (I1, #2027).
+#[test]
+fn recovering_gives_the_lease_at_the_counter_back_to_the_floors_holder() {
+    let mut ownership = taken(2, 3);
+    ownership.recover(&floor(1, 3, true));
+    assert_eq!(ownership.last_epoch, Some(epoch(3)));
+    assert_eq!(
+        ownership.lease,
+        Some(Lease {
+            holder: agent(1),
+            epoch: epoch(3),
+            expires_at: at(600),
+        })
+    );
+    assert!(!HubRecovery::default().hear(&ownership, &floor(1, 3, true)));
+}
+
+/// The holder of a floor at the counter that let its lease go holds
+/// nothing, so the lease another holder took at that epoch is dropped,
+/// and the next grant takes a new epoch (I1, #2027).
+#[test]
+fn recovering_from_a_released_floor_at_the_counter_drops_the_lease() {
+    let mut ownership = taken(2, 3);
+    ownership.recover(&floor(1, 3, false));
+    assert_eq!(ownership.last_epoch, Some(epoch(3)));
+    assert_eq!(ownership.lease, None);
 }
 
 #[test]

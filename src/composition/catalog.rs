@@ -462,6 +462,10 @@ fn told_failure(reason: &FailureReason) -> Option<SnapshotsError> {
         | M::NoLease
         | M::RecoveryHold
         | M::RecoveryHoldUnreadable
+        | M::HeldByMachine { .. }
+        | M::HeldByRemovedMachine
+        | M::HubStarting { .. }
+        | M::HubRecovering
         | M::PruneHeld
         | M::UnknownPlan { .. }
         | M::Busy { .. }

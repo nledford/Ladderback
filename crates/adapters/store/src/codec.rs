@@ -252,6 +252,7 @@ pub(crate) fn encode_failure(
         FailureReason::NoLocationRuleHolds => ("no-location-rule-holds", Vec::new(), None),
         FailureReason::PasswordNotAccepted => ("password-not-accepted", Vec::new(), None),
         FailureReason::LeaseLapsed => ("maintenance-lease-lapsed", Vec::new(), None),
+        FailureReason::HubLeaseLapsed => ("maintenance-hub-lease-lapsed", Vec::new(), None),
         FailureReason::DeletionUnanswered => ("maintenance-deletion-unanswered", Vec::new(), None),
         FailureReason::TurnRefused(refusal) => (refusal.code(), turn_refusal_args(refusal), None),
         FailureReason::SecretRefused { field, refusal } => (
@@ -383,6 +384,7 @@ pub(crate) fn decode_failure(
         "no-location-rule-holds" => Ok(FailureReason::NoLocationRuleHolds),
         "password-not-accepted" => Ok(FailureReason::PasswordNotAccepted),
         "maintenance-lease-lapsed" => Ok(FailureReason::LeaseLapsed),
+        "maintenance-hub-lease-lapsed" => Ok(FailureReason::HubLeaseLapsed),
         "maintenance-deletion-unanswered" => Ok(FailureReason::DeletionUnanswered),
         "repository-unknown" => Ok(FailureReason::TurnRefused(TurnRefusal::RepositoryUnknown {
             alias: alias(&args)?,
@@ -401,6 +403,27 @@ pub(crate) fn decode_failure(
                 alias: alias(&args)?,
             },
         )),
+        "maintenance-held-by-machine" => {
+            Ok(FailureReason::TurnRefused(TurnRefusal::HeldByMachine {
+                alias: alias(&args)?,
+                machine: text(&args, "machine")?,
+            }))
+        }
+        "maintenance-held-by-removed-machine" => Ok(FailureReason::TurnRefused(
+            TurnRefusal::HeldByRemovedMachine {
+                alias: alias(&args)?,
+            },
+        )),
+        "maintenance-hub-starting" => Ok(FailureReason::TurnRefused(TurnRefusal::HubStarting {
+            alias: alias(&args)?,
+            count: count(&args, "count")?,
+            machines: text(&args, "machines")?,
+        })),
+        "maintenance-hub-recovering" => {
+            Ok(FailureReason::TurnRefused(TurnRefusal::HubRecovering {
+                alias: alias(&args)?,
+            }))
+        }
         "maintenance-prune-held" => Ok(FailureReason::TurnRefused(TurnRefusal::PruneHeld {
             alias: alias(&args)?,
         })),
@@ -605,9 +628,24 @@ fn turn_refusal_args(refusal: &TurnRefusal) -> Vec<(&'static str, MsgArg)> {
         | TurnRefusal::NoLease { alias }
         | TurnRefusal::RecoveryHold { alias }
         | TurnRefusal::RecoveryHoldUnreadable { alias }
+        | TurnRefusal::HeldByRemovedMachine { alias }
+        | TurnRefusal::HubRecovering { alias }
         | TurnRefusal::PruneHeld { alias } => {
             vec![("alias", MsgArg::Text(alias.as_str().to_owned()))]
         }
+        TurnRefusal::HeldByMachine { alias, machine } => vec![
+            ("alias", MsgArg::Text(alias.as_str().to_owned())),
+            ("machine", MsgArg::Text(machine.clone())),
+        ],
+        TurnRefusal::HubStarting {
+            alias,
+            count,
+            machines,
+        } => vec![
+            ("alias", MsgArg::Text(alias.as_str().to_owned())),
+            ("count", MsgArg::Count(*count)),
+            ("machines", MsgArg::Text(machines.clone())),
+        ],
         TurnRefusal::Busy { running } => vec![(
             "operation",
             MsgArg::Text(running.as_uuid().hyphenated().to_string()),
@@ -912,6 +950,10 @@ mod tests {
         for (reason, code) in [
             (FailureReason::LeaseLapsed, "maintenance-lease-lapsed"),
             (
+                FailureReason::HubLeaseLapsed,
+                "maintenance-hub-lease-lapsed",
+            ),
+            (
                 FailureReason::DeletionUnanswered,
                 "maintenance-deletion-unanswered",
             ),
@@ -971,6 +1013,33 @@ mod tests {
             (
                 TurnRefusal::RecoveryHoldUnreadable { alias: alias() },
                 "maintenance-recovery-hold-unreadable",
+                r#"[["alias",{"type":"text","value":"nas"}]]"#,
+            ),
+            (
+                TurnRefusal::HeldByMachine {
+                    alias: alias(),
+                    machine: "laptop".to_owned(),
+                },
+                "maintenance-held-by-machine",
+                r#"[["alias",{"type":"text","value":"nas"}],["machine",{"type":"text","value":"laptop"}]]"#,
+            ),
+            (
+                TurnRefusal::HeldByRemovedMachine { alias: alias() },
+                "maintenance-held-by-removed-machine",
+                r#"[["alias",{"type":"text","value":"nas"}]]"#,
+            ),
+            (
+                TurnRefusal::HubStarting {
+                    alias: alias(),
+                    count: 2,
+                    machines: "laptop, nas".to_owned(),
+                },
+                "maintenance-hub-starting",
+                r#"[["alias",{"type":"text","value":"nas"}],["count",{"type":"count","value":2}],["machines",{"type":"text","value":"laptop, nas"}]]"#,
+            ),
+            (
+                TurnRefusal::HubRecovering { alias: alias() },
+                "maintenance-hub-recovering",
                 r#"[["alias",{"type":"text","value":"nas"}]]"#,
             ),
             (

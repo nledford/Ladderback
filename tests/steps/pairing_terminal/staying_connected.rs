@@ -15,7 +15,7 @@ use crate::request_checks_steps::{Outcome, start};
 
 /// How long the hub may take to show a change: a heartbeat's 30 seconds,
 /// the second's backoff after it, and slack for a loaded runner.
-const SHOWN_WITHIN: Duration = Duration::from_secs(45);
+pub(super) const SHOWN_WITHIN: Duration = Duration::from_secs(45);
 
 #[given("the machine's daemon starts")]
 #[when("the machine's daemon starts")]
