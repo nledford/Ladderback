@@ -674,8 +674,12 @@ pub(super) async fn refusal(
     match error {
         MaintenanceError::UnknownRepository => MaintenanceRefusal::UnknownRepository,
         MaintenanceError::NotOwner => MaintenanceRefusal::NotOwner,
-        MaintenanceError::NoLease(domain::maintenance::NoLease::RecoveryHold) => todo!(),
-        MaintenanceError::NoLease(domain::maintenance::NoLease::HoldUnreadable) => todo!(),
+        MaintenanceError::NoLease(domain::maintenance::NoLease::RecoveryHold) => {
+            MaintenanceRefusal::RecoveryHold
+        }
+        MaintenanceError::NoLease(domain::maintenance::NoLease::HoldUnreadable) => {
+            MaintenanceRefusal::RecoveryHoldUnreadable
+        }
         MaintenanceError::NoLease(_) => MaintenanceRefusal::NoLease,
         MaintenanceError::PruneHeld => MaintenanceRefusal::PruneHeld,
         // The configuration is refused as a save of it is (#347).

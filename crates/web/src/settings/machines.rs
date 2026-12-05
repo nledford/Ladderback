@@ -613,16 +613,26 @@ enum HoldLine {
 impl HoldLine {
     /// The line the hub's answer asks for: none without a hold.
     fn of(read: &HubRecoveryDto) -> Option<Self> {
-        let _ = read;
-        todo!()
+        if read.hold_unreadable {
+            Some(Self::Unreadable)
+        } else {
+            read.hold_seconds_left.map(Self::Left)
+        }
     }
 }
 
 /// `seconds` as whole days and the hours after them, rounded up, so the
 /// line never says less than is left: 24 hours make one more day.
 fn days_and_hours(seconds: u64) -> (u64, u64) {
-    let _ = seconds;
-    todo!()
+    const HOUR: u64 = 3_600;
+    const DAY: u64 = 24 * HOUR;
+    let days = seconds / DAY;
+    let hours = (seconds % DAY).div_ceil(HOUR);
+    if hours == 24 {
+        (days + 1, 0)
+    } else {
+        (days, hours)
+    }
 }
 
 /// What the page says once recovery mode has ended, as the hold stands:
@@ -630,7 +640,11 @@ fn days_and_hours(seconds: u64) -> (u64, u64) {
 /// the hold's file, only once a person mends the file and restarts the hub
 /// (decision 185).
 fn recovery_ended(line: Option<HoldLine>) -> l10n::MessageId {
-    todo!()
+    match line {
+        None => msg::UI_MACHINES_RECOVERY_ENDED,
+        Some(HoldLine::Left(_)) => msg::UI_MACHINES_RECOVERY_ENDED_HELD,
+        Some(HoldLine::Unreadable) => msg::UI_MACHINES_RECOVERY_ENDED_UNREADABLE,
+    }
 }
 
 /// What the page says by itself when a later read finds the hold has
@@ -641,7 +655,14 @@ fn hold_news(
     was: Option<HoldLine>,
     now: Option<HoldLine>,
 ) -> Option<String> {
-    todo!()
+    let kind = |line: Option<HoldLine>| line.map(|line| matches!(line, HoldLine::Unreadable));
+    if kind(was) == kind(now) {
+        return None;
+    }
+    Some(match now {
+        Some(line) => hold_words(localizer, line),
+        None => text(localizer, msg::UI_MACHINES_RECOVERY_HOLD_ENDED),
+    })
 }
 
 /// Reads the hub's recovery hold again every [`HOLD_READ_EVERY`] while the
@@ -670,8 +691,24 @@ async fn watch_hold(localizer: Arc<Localizer>, hold: RwSignal<Option<HoldLine>>)
 
 /// The one line of the hub's recovery hold.
 fn hold_words(localizer: &Localizer, line: HoldLine) -> String {
-    let _ = (localizer, line);
-    todo!()
+    match line {
+        HoldLine::Unreadable => text(localizer, msg::UI_MACHINES_RECOVERY_HOLD_UNREADABLE),
+        HoldLine::Left(seconds) => match days_and_hours(seconds) {
+            (0, hours) => text_with(
+                localizer,
+                msg::UI_MACHINES_RECOVERY_HOLD_HOURS,
+                &[("hours", MsgArg::Count(hours))],
+            ),
+            (days, hours) => text_with(
+                localizer,
+                msg::UI_MACHINES_RECOVERY_HOLD_DAYS,
+                &[
+                    ("days", MsgArg::Count(days)),
+                    ("hours", MsgArg::Count(hours)),
+                ],
+            ),
+        },
+    }
 }
 
 /// The recovery-mode notice, while the hub is in recovery mode, and the

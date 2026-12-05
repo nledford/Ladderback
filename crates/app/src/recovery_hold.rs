@@ -82,8 +82,8 @@ impl CountedHold {
     /// How the hold stands now.
     pub fn standing(&self) -> HoldStanding {
         match *self.state() {
-            State::None => todo!(),
-            State::Unreadable => todo!(),
+            State::None => HoldStanding::None,
+            State::Unreadable => HoldStanding::Unreadable,
             State::Counting { hold, since } => {
                 let now = hold.ran(self.clock.monotonic().saturating_sub(since));
                 if now.has_ended() {
@@ -129,7 +129,16 @@ impl CountedHold {
     /// done is finished first, so the daemon's count at its stop, made
     /// once this has returned, is the last one written.
     pub async fn keep_counting(&self, stop: impl Future<Output = ()>) {
-        todo!()
+        let mut stop = std::pin::pin!(stop);
+        while matches!(*self.state(), State::Counting { hold, .. } if !hold.has_ended()) {
+            let sleep = std::pin::pin!(self.clock.sleep(COUNT_EVERY));
+            if let futures::future::Either::Right(((), _)) =
+                futures::future::select(sleep, stop.as_mut()).await
+            {
+                return;
+            }
+            self.counted().await;
+        }
     }
 
     /// [`count`](Self::count)s, saying a failure in the log: the time

@@ -69,31 +69,68 @@ impl RecoveryHold {
     /// count, so a part of a second is never added.
     #[must_use]
     pub fn ran(self, more: SignedDuration) -> Self {
-        let _ = more;
-        todo!()
+        let more = SignedDuration::from_secs(more.as_secs().max(0));
+        Self {
+            held_for: SignedDuration::from_secs(self.held_for.saturating_add(more).as_secs()),
+            ..self
+        }
     }
 
     /// Whether the hold has run its [`HOLD`]: the hub grants again.
     pub fn has_ended(&self) -> bool {
-        todo!()
+        self.held_for >= HOLD
     }
 
     /// How long the hold still runs: none once it has ended.
     pub fn left(&self) -> SignedDuration {
-        todo!()
+        HOLD.saturating_sub(self.held_for).max(SignedDuration::ZERO)
     }
 
     /// The hold from its file's text: `recovered-at` and `held-for`, each
     /// once, in any order, blank lines left out. Anything else refuses it.
     pub fn parse(text: &str) -> Result<Self, HoldRefused> {
-        let _ = (text, seconds, line_of, RECOVERED_AT, HELD_FOR);
-        todo!()
+        if text.len() > MAX_HOLD_BYTES {
+            return Err(HoldRefused::TooLong);
+        }
+        let mut recovered_at = None;
+        let mut held_for = None;
+        for (index, line) in text.split('\n').enumerate() {
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            if line.trim().is_empty() {
+                continue;
+            }
+            let malformed = HoldRefused::Malformed { line: index + 1 };
+            let (name, value) = line.split_once('=').ok_or(malformed)?;
+            let seconds = seconds(value.trim()).ok_or(malformed)?;
+            let slot = match name.trim() {
+                RECOVERED_AT => &mut recovered_at,
+                HELD_FOR => &mut held_for,
+                _ => return Err(malformed),
+            };
+            if slot.replace(seconds).is_some() {
+                return Err(malformed);
+            }
+        }
+        let recovered_at = recovered_at.ok_or(HoldRefused::Missing { name: RECOVERED_AT })?;
+        let held_for = held_for.ok_or(HoldRefused::Missing { name: HELD_FOR })?;
+        Ok(Self {
+            recovered_at: Timestamp::from_second(recovered_at).map_err(|_| {
+                HoldRefused::Malformed {
+                    line: line_of(text, RECOVERED_AT),
+                }
+            })?,
+            held_for: SignedDuration::from_secs(held_for),
+        })
     }
 
     /// The file's text: `recovered-at`, then `held-for`, each ended by a
     /// line break.
     pub fn to_text(&self) -> String {
-        todo!()
+        format!(
+            "{RECOVERED_AT} = {}\n{HELD_FOR} = {}\n",
+            self.recovered_at.as_second(),
+            self.held_for.as_secs()
+        )
     }
 }
 
