@@ -274,6 +274,7 @@ Each adapter translates its input, calls one use case, and maps the result; no a
 | `ReleaseFeed` | Ladderback's newest release: its version and whether it is a prerelease (§10.7; §16, decision 107) | reqwest `GET` of GitHub's latest-release API | Scripted fake that records when it was asked |
 | `HubLink` / `AgentLink` | Send `AgentReport`s to the hub / `HubCommand`s to an agent | WebSocket sync | In-memory pair |
 | `HookRunner` | Run hook commands with a scrubbed environment, their output masked with the run's redactor, and name the credentials that environment holds | Process spawner | Recording fake |
+| `ProcessPriority` | Lower a running worker, or start a hook already lowered, as the agent's priority asks for its work: a nice, and the disk's priority (§4.1; §16, decision 209) | `renice`, `nice`, and `ionice` on Linux or `taskpolicy` on macOS, at fixed paths | Recording fake that refuses when told to, naming the parts of the platform it is given |
 
 **Port style.** Ports are object-safe traits used as `Arc<dyn Port>`, written with `#[async_trait]` so their futures are `Send` and use cases can be spawned. One boxed future per port call costs nothing next to the I/O behind it, and the composition root stays readable with a dozen ports. Streams are `futures::stream::BoxStream`. No port signature mentions a tokio, sqlx, axum or rustic type.
 
