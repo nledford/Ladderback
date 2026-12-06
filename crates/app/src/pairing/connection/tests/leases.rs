@@ -214,17 +214,9 @@ async fn i1_the_sync_loop_asks_for_grants_at_its_start_and_every_15_minutes() {
     });
     let mut ends = Vec::new();
     for _ in 0..=polls {
-        let mut slept = false;
-        for _ in 0..1_000 {
-            if let Some(next) = clock.until_next_sleeper() {
-                ends.push(kept_end(&cache_seen).await);
-                clock.advance(next);
-                slept = true;
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
-        }
-        assert!(slept, "the sync loop stopped waiting");
+        let next = next_wait(&clock).await;
+        ends.push(kept_end(&cache_seen).await);
+        clock.advance(next);
     }
     stop.send(()).unwrap();
     runner.join().unwrap();
@@ -299,16 +291,8 @@ async fn an_unreadable_configuration_keeps_the_connection_to_the_hub() {
     // A minute of polls, two heartbeats among them.
     let polls = 60 / POLL.as_secs();
     for _ in 0..polls {
-        let mut slept = false;
-        for _ in 0..1_000 {
-            if let Some(next) = machine_clock.until_next_sleeper() {
-                machine_clock.advance(next);
-                slept = true;
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
-        }
-        assert!(slept, "the sync loop stopped waiting");
+        let next = next_wait(&machine_clock).await;
+        machine_clock.advance(next);
     }
     // Online while the loop runs: stopping it lets go of the connection.
     assert!(hub.pairing.is_online(agent_id(1)));

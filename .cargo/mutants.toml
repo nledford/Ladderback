@@ -572,29 +572,6 @@ exclude_re = [
     # of `features/ui/start_page.feature`, whose one plan has a note, checks
     # it. Named by line, so a moved line brings the mutant back to judge.
     'crates/web/src/start_page\.rs:230:41: delete ! in start_plans_table$',
-    # The fake clock gives way to its runtime once in 128 sleeps in a row
-    # that are over at once, so a loop whose every sleep on it is over at
-    # once still lets a test's timeout fire. These mutants make a loop turn
-    # forever without sleeping on it at all, synchronous code no bound can
-    # end: the fake clock's sleeps that never begin (`wait_for`, `sleep`,
-    # `sleep_until` -> `()`), a loopback link that finds the hub's command
-    # every time it looks without ever handing it over (`deliver_commands`),
-    # and a scheduler loop whose sleep is over before it begins
-    # (`Scheduler::sleep` -> `None`) or always cut short by a change told
-    # (`ConfigChanges::next` -> `Some(())`). Tests that drive such a loop
-    # hang (the held-connection tests of
-    # `pairing::connection::tests::{held_connection, hub_commands}`, the
-    # waits of `maintenance::scheduled::log_tests`, the watchdog's tests,
-    # `schedule::tests::the_loop_marks_its_pulse_at_each_pass`) while other
-    # tests of the same run fail: each mutant is caught, only as a timeout
-    # (nightly runs 46432287009 and 47019773589, #1768 and #1976). Named by
-    # line, so a moved line brings the mutant back to judge.
-    'crates/app/src/fakes/clock\.rs:170:9: replace FakeClock::wait_for with \(\)$',
-    'crates/app/src/fakes/clock\.rs:226:9: replace <impl Clock for FakeClock>::sleep_until with \(\)$',
-    'crates/app/src/fakes/clock\.rs:230:9: replace <impl Clock for FakeClock>::sleep with \(\)$',
-    'crates/app/src/fakes/hub_connector\.rs:696:9: replace LoopLink::deliver_commands with \(\)$',
-    'crates/app/src/schedule\.rs:212:9: replace ConfigChanges::next -> Option<\(\)> with Some\(\(\)\)$',
-    'crates/app/src/schedule\.rs:366:9: replace Scheduler::sleep -> Option<RunEnd> with None$',
     # `SeedText::of` (decision 120): two equivalent mutants. `held << 8`
     # leaves its low 8 bits zero, so OR-ing in a byte equals XOR-ing it in.
     # A seed is always 32 bytes, 256 bits, and 256 = 51 * 5 + 1, so after the

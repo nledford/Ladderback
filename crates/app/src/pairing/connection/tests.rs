@@ -44,6 +44,16 @@ struct Hub {
     pairing: Arc<HubPairing>,
 }
 
+/// How long until the sync loop's next wait on `clock` ends, once it
+/// waits. The loop runs on a thread of its own: this waits for the clock
+/// to say a sleeper registered, not on real time, and a loop that never
+/// waits again fails the test within 2 s.
+async fn next_wait(clock: &FakeClock) -> SignedDuration {
+    tokio::time::timeout(std::time::Duration::from_secs(2), clock.next_sleeper())
+        .await
+        .expect("the sync loop stopped waiting")
+}
+
 fn hub(seed: u64) -> Hub {
     hub_with(seed, |pairing| pairing)
 }
