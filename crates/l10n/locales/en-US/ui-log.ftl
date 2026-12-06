@@ -31,8 +31,8 @@ ui-log-copied = Copied the lines shown.
 # Said when the browser would not let the page write to the clipboard, as on a page not served over HTTPS or from this computer.
 ui-log-copy-failed = The browser would not let the page copy the lines. Select them in the table and copy them yourself.
 
-# The header of the column that says when a line was written, in UTC as the log writes it.
-ui-log-at = Time (UTC)
+# The header of the column that says when a line was written. Each time is shown in this computer's zone, or in UTC where the browser names no zone, as every other time on the page is.
+ui-log-at = Time
 
 # The header of the column that says how much a line matters.
 ui-log-level = Level

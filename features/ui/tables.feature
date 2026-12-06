@@ -75,7 +75,7 @@ Feature: The app's tables
     Then the table "Log" lists, from the top, the messages:
       | Ladderback starting |
     And the table "Log" sits in a frame of its own that Tab stops on, named as the table is
-    And the table "Log" gives each instant of its "Time (UTC)" column in its words, in a time element, with no title
+    And the table "Log" gives each instant of its "Time" column in its words, in a time element, with no title
     And the page has no accessibility violations
 
   Scenario: The Snapshots page's tables of a history, of its stats and of a forget's review sit in frames of their own, each time in its words

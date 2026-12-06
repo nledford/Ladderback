@@ -18,7 +18,7 @@ use crate::components::{
     Button, Column, ColumnsChoice, Name, RadioGroup, Sentences, State, Table, Toast, ToastTone,
     Toasts, refusal_alert, say_refusals, write_clipboard,
 };
-use crate::daemon_log::{LOG_PATH, Levels, bug_report, level_name, shown};
+use crate::daemon_log::{LOG_PATH, Levels, bug_report, level_name, line_time, shown};
 use crate::repositories::Sentence;
 use crate::routes::{PAGE_HEADING_ID, PageHeading, refused_sentence};
 use crate::session::Told;
@@ -155,13 +155,20 @@ fn Lines(localizer: Arc<Localizer>, lines: RwSignal<Vec<LogLineDto>>) -> impl In
     .map(|id| text(&localizer, id));
     // A line is its place in the list: two lines of the log can say the
     // same thing at the same instant.
+    // When a line was written, in the words and the zone the rest of the
+    // page writes an instant in; the wire's own text stays the `datetime`.
+    let zone = l10n::viewer_zone();
+    let at_localizer = Arc::clone(&localizer);
     let row_header = Column::new(
         "at",
         at,
         Rem::tenths(140),
-        |row: Signal<(usize, LogLineDto)>| {
+        move |row: Signal<(usize, LogLineDto)>| {
+            let (localizer, zone) = (Arc::clone(&at_localizer), zone.clone());
             let at = move || row.with(|(_, line)| line.at.clone());
-            view! { <time datetime=at>{at}</time> }.into_any()
+            let shown =
+                move || row.with(|(_, line)| line_time(&localizer, &line.at, zone.as_ref()));
+            view! { <time datetime=at>{shown}</time> }.into_any()
         },
     );
     let level_localizer = Arc::clone(&localizer);
