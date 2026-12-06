@@ -24,6 +24,10 @@ Open an issue with the **Feature request** form, and say what you are trying to 
 
 Some setups haven't been tried on a real machine yet: other Linux distributions and desktops, keyrings, ARM, headless servers. Each [issue labeled `needs real-world test`](https://github.com/nledford/Ladderback/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22needs%20real-world%20test%22) lists the steps and what to report. Use a scratch repository and a made-up password, and report with the **Real-world test report** form.
 
+## Your first contribution
+
+Start with the [open issues labeled `good first issue`](https://github.com/nledford/Ladderback/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22). These tasks have a clear scope and don't require knowing the whole codebase. Before starting, check the issue's assignees and comments to see if someone is already working on it. If anything about the task is unclear, ask in a comment on the issue before opening a pull request.
+
 ## Pull requests
 
 1. **Agree on the change in an issue first.** A pull request nobody asked for may be closed, however good it is, because each change has to fit the design.

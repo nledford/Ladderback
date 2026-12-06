@@ -163,6 +163,8 @@ Not planned for v1: Windows, multiple users, and rustic's `copy`, `merge`, `rewr
 
 Ladderback is built for its author's own machines first and published for other rustic users, without support promises. Questions and ideas go in [Discussions](https://github.com/nledford/Ladderback/discussions); bugs, design discussion and pull requests, once an issue has agreed on the change, are welcome too: [CONTRIBUTING.md](CONTRIBUTING.md) says how, under the [code of conduct](CODE_OF_CONDUCT.md). A security problem goes through the [security policy](SECURITY.md). Development is behavior-first and test-first; see [docs/design/development.md §13](docs/design/development.md#13-development-method) for the method and [AGENTS.md](AGENTS.md) for the working rules. Setting up the browser journeys on Fedora is in [§13.2](docs/design/development.md#132-behavior-first-bdd).
 
+**New to Ladderback?** See [Your first contribution](CONTRIBUTING.md#your-first-contribution) to find a good first issue.
+
 **Help test it.** Some setups haven't been tried on a real machine yet: other Linux distributions and desktops, keyrings, ARM, headless servers, Wi-Fi rules, WSL2. Each [issue labeled `needs real-world test`](https://github.com/nledford/Ladderback/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22needs%20real-world%20test%22) lists the steps and what to report; use a scratch repository and a made-up password.
 
 ## License
