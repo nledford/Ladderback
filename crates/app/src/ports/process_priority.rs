@@ -7,7 +7,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use domain::planning::{Lowering, Priority};
+use domain::planning::{DiskPriority, Lowering, Priority};
 use futures::future::BoxFuture;
 
 /// The part of a [`Priority`] the system was asked to lower.
@@ -21,13 +21,58 @@ pub enum PriorityPart {
     BackgroundPolicy,
 }
 
+/// Why a part of the priority wasn't lowered: a closed set, so what a
+/// person reads of it holds none of the system's own words (I4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefusalReason {
+    /// The system answered, and said no.
+    Refused,
+    /// The tool didn't answer within its limit.
+    TimedOut,
+    /// The tool isn't installed.
+    ToolMissing,
+}
+
+impl RefusalReason {
+    /// The reason as the `priority-not-lowered` warning carries it:
+    /// `refused`, `timed-out` or `tool-missing`.
+    pub fn code(self) -> &'static str {
+        todo!()
+    }
+}
+
+impl PriorityPart {
+    /// The part as the `priority-not-lowered` warning carries it: `cpu`
+    /// for the nice, `disk` for the I/O priority and for macOS's
+    /// background policy, which is how a backup's disk is lowered there.
+    pub fn code(self) -> &'static str {
+        todo!()
+    }
+
+    /// The parts `lowering` asks the system for, as the platform adapter
+    /// asks them on Linux, or on macOS when `macos`: the nice when it
+    /// lowers it, then the disk, which macOS lowers only to idle, through
+    /// its background policy.
+    pub fn asked(lowering: Lowering, macos: bool) -> Vec<Self> {
+        let nice = (lowering.nice.get() > 0).then_some(Self::Processor);
+        let disk = match lowering.disk {
+            DiskPriority::AsStarted => None,
+            DiskPriority::Idle if macos => Some(Self::BackgroundPolicy),
+            DiskPriority::LowestBestEffort if macos => None,
+            DiskPriority::Idle | DiskPriority::LowestBestEffort => Some(Self::Disk),
+        };
+        nice.into_iter().chain(disk).collect()
+    }
+}
+
 /// A part of the priority the system didn't lower: the process goes on as
 /// it was for that part.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PriorityRefusal {
     pub part: PriorityPart,
+    pub reason: RefusalReason,
     /// The system's own words, or what was missing to ask it: never a
-    /// secret, as nothing asked holds one.
+    /// secret, as nothing asked holds one. For the daemon's log alone.
     pub detail: String,
 }
 
@@ -112,6 +157,7 @@ mod tests {
         let refused = |part| {
             PriorityRefusal {
                 part,
+                reason: RefusalReason::Refused,
                 detail: "Permission denied".to_owned(),
             }
             .to_string()
@@ -122,5 +168,17 @@ mod tests {
             refused(PriorityPart::BackgroundPolicy),
             "background policy: Permission denied"
         );
+    }
+
+    /// The warning's arguments are a closed set, which the catalog's
+    /// selects name (#2064).
+    #[test]
+    fn a_refusal_is_coded_as_the_warning_carries_it() {
+        assert_eq!(PriorityPart::Processor.code(), "cpu");
+        assert_eq!(PriorityPart::Disk.code(), "disk");
+        assert_eq!(PriorityPart::BackgroundPolicy.code(), "disk");
+        assert_eq!(RefusalReason::Refused.code(), "refused");
+        assert_eq!(RefusalReason::TimedOut.code(), "timed-out");
+        assert_eq!(RefusalReason::ToolMissing.code(), "tool-missing");
     }
 }

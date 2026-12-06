@@ -113,12 +113,16 @@ pub enum HookStatus {
 }
 
 /// What running one hook produced: how it ended, and what it wrote, capped
-/// and redacted.
+/// and redacted, and the parts of its priority the system didn't give it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HookOutcome {
     pub status: HookStatus,
     pub stdout: HookOutput,
     pub stderr: HookOutput,
+    /// The parts of the agent's priority the hook didn't start at, so it
+    /// ran at the priority the daemon has for them (§16, decision 209):
+    /// each is a warning of the operation's (#2064).
+    pub priority_refused: Vec<super::PriorityRefusal>,
 }
 
 impl HookOutcome {

@@ -598,6 +598,7 @@ impl HookRunner for NotesHooks {
             },
             stdout: Default::default(),
             stderr: Default::default(),
+            priority_refused: Vec::new(),
         }
     }
 

@@ -14,7 +14,8 @@ use std::time::{Duration, Instant};
 use app::fakes::FakeProcessPriority;
 use app::ports::{
     CurrentPriority, HookContext, HookPhase, HookRunner, HookStatus, LoweredStart,
-    MAX_HOOK_OUTPUT_BYTES, PRIORITY_LOOKUP_LIMIT, PriorityRefusal, ProcessPriority,
+    MAX_HOOK_OUTPUT_BYTES, PRIORITY_LOOKUP_LIMIT, PriorityPart, PriorityRefusal, ProcessPriority,
+    RefusalReason,
 };
 use domain::planning::{BackgroundWork, HookEntry, Lowering, Nice, OnFailure, Priority};
 use domain::secrets::{Redactor, SecretValue};
@@ -25,8 +26,8 @@ use nix::unistd::Pid;
 use tempfile::TempDir;
 
 use crate::{
-    HookPriority, ProcessHookRunner, READ_CHUNK, Stop, hand_over, read_capped, resolve,
-    signal_group, start,
+    HookPriority, ProcessHookRunner, READ_CHUNK, Stop, hand_over, read_capped, resolve, said,
+    signal_group, start, unanswered,
 };
 
 /// A stop's signals, sent for real, by the runner's own `signal_group`, and
@@ -210,7 +211,7 @@ async fn run_trapping(
             signal: &|group, signal| signals.send(group, signal),
         };
         let started = Instant::now();
-        let call = runner.spawn_and_wait_with(&entry, &context, &stop);
+        let call = runner.spawn_and_wait_with(&entry, &context, Vec::new(), &stop);
         let (status, _) = within(bound, call).await;
         let elapsed = started.elapsed();
         written = lines(&log);
@@ -296,7 +297,7 @@ async fn a_hook_that_will_not_die_does_not_hold_the_runner_up() {
     };
     let started = Instant::now();
     let context = context();
-    let running = runner.spawn_and_wait_with(&entry, &context, &stop);
+    let running = runner.spawn_and_wait_with(&entry, &context, Vec::new(), &stop);
     let outcome = tokio::time::timeout(Duration::from_secs(5), running).await;
     let _reaper = Reaper(pid_in(&lines(&log)));
     let (status, _) = outcome.expect("the call waited for a hook that cannot be killed");
@@ -402,7 +403,7 @@ async fn dropping_the_call_during_the_grace_kills_the_hook() {
             signal: &|group, signal| signals.send(group, signal),
         };
         {
-            let running = runner.spawn_and_wait_with(&entry, &context, &stop);
+            let running = runner.spawn_and_wait_with(&entry, &context, Vec::new(), &stop);
             tokio::pin!(running);
             tokio::select! {
                 outcome = &mut running => {
@@ -448,7 +449,7 @@ async fn a_hook_that_ends_by_itself_is_never_signalled() {
         ("exit 3", HookStatus::Failed { exit_code: Some(3) }),
     ] {
         let (got, _) = runner
-            .spawn_and_wait_with(&sh(script, &log), &context, &stop)
+            .spawn_and_wait_with(&sh(script, &log), &context, Vec::new(), &stop)
             .await;
         assert_eq!(got, status);
     }
@@ -476,7 +477,9 @@ async fn a_hook_that_ends_is_reaped_while_a_descendant_holds_its_output() {
         &log,
     );
     let started = Instant::now();
-    let (status, _) = runner.spawn_and_wait_with(&entry, &context(), &stop).await;
+    let (status, _) = runner
+        .spawn_and_wait_with(&entry, &context(), Vec::new(), &stop)
+        .await;
     let elapsed = started.elapsed();
     let _reaper = Reaper(pid_in(&lines(&log)));
     assert_eq!(status, HookStatus::Succeeded);
@@ -734,7 +737,7 @@ async fn the_call_waits_for_a_killed_hook_to_be_reaped() {
     let entry = sh("exec sleep 60", &scratch.path().join("log"));
     let runner = ProcessHookRunner::with_timeout(timeout);
     let context = context();
-    let call = runner.spawn_and_wait_with(&entry, &context, &stop);
+    let call = runner.spawn_and_wait_with(&entry, &context, Vec::new(), &stop);
     let (status, _) = within(Duration::from_secs(5), call).await;
     let returned = Instant::now();
     assert_eq!(status, HookStatus::TimedOut);
@@ -872,7 +875,7 @@ async fn dropping_the_call_stops_what_the_hook_started() {
         signal: &signal_group,
     };
     {
-        let running = runner.spawn_and_wait_with(&entry, &context, &stop);
+        let running = runner.spawn_and_wait_with(&entry, &context, Vec::new(), &stop);
         tokio::pin!(running);
         tokio::select! {
             outcome = &mut running => panic!("the hook ended by itself: {:?}", outcome.0),
@@ -1603,14 +1606,14 @@ fn hook_priority(port: Arc<dyn ProcessPriority>, current: CurrentPriority) -> Ho
 async fn a_hook_whose_tools_are_missing_runs_as_it_started_with_one_warning() {
     let _beside = beside_others().await;
     let port = Arc::new(FakeProcessPriority::refusing());
-    let (prefix, said) = within(
+    let (prefix, refused) = within(
         Duration::from_secs(5),
         hook_priority(port.clone(), at(Priority::Background)).start(),
     )
     .await;
     assert_eq!(prefix, Vec::<String>::new());
     assert_eq!(
-        said.as_deref(),
+        said(&refused).as_deref(),
         Some(
             "a hook runs at the priority it started with where the system can't lower it \
              (nice: the tool isn't installed; I/O class: the tool isn't installed)"
@@ -1625,6 +1628,59 @@ async fn a_hook_whose_tools_are_missing_runs_as_it_started_with_one_warning() {
     .await;
     assert_eq!(outcome.status, HookStatus::Succeeded);
     assert_eq!(outcome.stdout.text, "ran\n");
+    assert_eq!(
+        parts_and_reasons(&outcome.priority_refused),
+        [
+            (PriorityPart::Processor, RefusalReason::ToolMissing),
+            (PriorityPart::Disk, RefusalReason::ToolMissing),
+        ]
+    );
+}
+
+/// A hook the spawn gate kept from starting within its limit is timed out,
+/// and never ran, so it ran at no priority: none of the parts the system
+/// refused is a warning of its (#2064).
+#[tokio::test]
+async fn a_hook_the_gate_kept_from_starting_says_nothing_of_its_priority() {
+    let _alone = alone().await;
+    let limit = Duration::from_millis(300);
+    let runner = ProcessHookRunner::with_timeout(Duration::from_secs(10))
+        .with_gate_limit(limit)
+        .with_priority(
+            Arc::new(FakeProcessPriority::refusing()),
+            at(Priority::Background),
+        );
+    let entry = HookEntry::new("sh", ["-c", "echo ran"], OnFailure::Error).unwrap();
+    let (release, stalled) = testkit::inheritable::stalled_start(Duration::from_secs(5));
+    let outcome = within(
+        Duration::from_secs(3),
+        runner.run(&entry, &context(), &Redactor::default()),
+    )
+    .await;
+    let _ = release.send(());
+    stalled.join().unwrap();
+    assert_eq!(outcome.status, HookStatus::TimedOut);
+    assert_eq!(outcome.priority_refused, []);
+}
+
+fn parts_and_reasons(refused: &[PriorityRefusal]) -> Vec<(PriorityPart, RefusalReason)> {
+    refused.iter().map(|r| (r.part, r.reason)).collect()
+}
+
+/// Tools that don't answer in time refuse each part the lowering asks for,
+/// and only those: a nice of the agent's own leaves the disk as it started,
+/// and a nice of 0 asks for nothing.
+#[test]
+fn tools_that_dont_answer_refuse_only_the_parts_asked_for() {
+    let nice = |n| Lowering {
+        nice: Nice::new(n).unwrap(),
+        disk: domain::planning::DiskPriority::AsStarted,
+    };
+    assert_eq!(
+        parts_and_reasons(&unanswered(nice(7))),
+        [(PriorityPart::Processor, RefusalReason::TimedOut)]
+    );
+    assert_eq!(unanswered(nice(0)), []);
 }
 
 #[tokio::test]
@@ -1639,7 +1695,7 @@ async fn a_hook_the_system_lowers_is_not_mentioned() {
         .start(),
     )
     .await;
-    assert_eq!(started, (Vec::new(), None));
+    assert_eq!(started, (Vec::new(), Vec::new()));
 }
 
 /// A configuration that never answers, on a file system that stalls,
@@ -1675,17 +1731,20 @@ async fn tools_that_dont_answer_in_time_leave_a_hook_as_it_started() {
         slow_start: PRIORITY_LOOKUP_LIMIT + Duration::from_secs(2),
         ..Prefixing::default()
     });
-    let (prefix, said) = within(
+    let (prefix, refused) = within(
         PRIORITY_LOOKUP_LIMIT + Duration::from_secs(1),
         hook_priority(port, at(Priority::Background)).start(),
     )
     .await;
     assert_eq!(prefix, Vec::<String>::new());
+    let disk =
+        (!cfg!(target_os = "macos")).then_some((PriorityPart::Disk, RefusalReason::TimedOut));
     assert_eq!(
-        said.as_deref(),
-        Some(
-            "a hook runs at the priority it started with: the system's tools didn't answer in time"
-        )
+        parts_and_reasons(&refused),
+        [(PriorityPart::Processor, RefusalReason::TimedOut)]
+            .into_iter()
+            .chain(disk)
+            .collect::<Vec<_>>()
     );
 }
 

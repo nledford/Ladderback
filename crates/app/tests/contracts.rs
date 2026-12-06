@@ -775,6 +775,7 @@ fn outcome(status: HookStatus) -> HookOutcome {
         status,
         stdout: HookOutput::default(),
         stderr: HookOutput::default(),
+        priority_refused: Vec::new(),
     }
 }
 
@@ -1742,12 +1743,13 @@ fn fake_process_priority_meets_the_process_priority_contract() {
 /// platform once told to, and remembers each call.
 #[test]
 fn the_refusing_fake_refuses_every_part_linux_asks_for_and_remembers_each_call() {
-    use app::ports::{PriorityPart, PriorityRefusal, ProcessPriority};
+    use app::ports::{PriorityPart, PriorityRefusal, ProcessPriority, RefusalReason};
     use domain::planning::{BackgroundWork, Nice, Priority};
 
     let fake = app::fakes::FakeProcessPriority::refusing();
     let refused = |part| PriorityRefusal {
         part,
+        reason: RefusalReason::Refused,
         detail: "Operation not permitted".to_owned(),
     };
     let backup = Priority::Background.lowering(BackgroundWork::Backup);
@@ -1766,6 +1768,7 @@ fn the_refusing_fake_refuses_every_part_linux_asks_for_and_remembers_each_call()
         fake.lower(9, five),
         [PriorityRefusal {
             part: PriorityPart::Processor,
+            reason: RefusalReason::Refused,
             detail: "No such process".to_owned(),
         }]
     );
@@ -1775,11 +1778,12 @@ fn the_refusing_fake_refuses_every_part_linux_asks_for_and_remembers_each_call()
 /// and refuses each part asked for, as where a tool isn't installed.
 #[test]
 fn the_refusing_fake_starts_a_command_as_it_is_and_refuses_every_part() {
-    use app::ports::{LoweredStart, PriorityPart, PriorityRefusal, ProcessPriority};
+    use app::ports::{LoweredStart, PriorityPart, PriorityRefusal, ProcessPriority, RefusalReason};
     use domain::planning::{BackgroundWork, Priority};
 
     let refused = |part| PriorityRefusal {
         part,
+        reason: RefusalReason::ToolMissing,
         detail: "the tool isn't installed".to_owned(),
     };
     assert_eq!(
@@ -1800,12 +1804,13 @@ fn the_refusing_fake_starts_a_command_as_it_is_and_refuses_every_part() {
 #[test]
 fn the_refusing_fake_on_macos_refuses_the_background_policy_for_a_backup_alone() {
     use app::fakes::{FakePlatform, FakeProcessPriority};
-    use app::ports::{PriorityPart, PriorityRefusal, ProcessPriority};
+    use app::ports::{PriorityPart, PriorityRefusal, ProcessPriority, RefusalReason};
     use domain::planning::{BackgroundWork, Priority};
 
     let fake = FakeProcessPriority::refusing().on(FakePlatform::MacOs);
     let refused = |part| PriorityRefusal {
         part,
+        reason: RefusalReason::Refused,
         detail: "Operation not permitted".to_owned(),
     };
     assert_eq!(

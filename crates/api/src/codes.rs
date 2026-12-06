@@ -1065,6 +1065,12 @@ pub enum WarningCode {
     /// last daily copy, if there is one. The detail is the database's or
     /// the operating system's own words. No arguments.
     DatabaseCopyNotTaken,
+    /// A worker or a hook ran on at the priority it started with for one
+    /// part of the agent's priority, which the system didn't lower (§16,
+    /// decision 209; #2064). The arguments are `part`, `cpu` or `disk`, and
+    /// `reason`, `refused`, `timed-out` or `tool-missing`: never the
+    /// system's own words, which go to the daemon's log.
+    PriorityNotLowered,
     /// On Linux, the keyring service, the Secret Service, runs now, but no
     /// activation file names it, so nothing can start it on demand: a run
     /// that asks for it before the desktop starts it finds no keyring
@@ -2059,6 +2065,18 @@ impl WarningCode {
                 },
                 ArgSpec {
                     name: "mode",
+                    kind: ArgKind::Text,
+                    optional: false,
+                },
+            ],
+            Self::PriorityNotLowered => &[
+                ArgSpec {
+                    name: "part",
+                    kind: ArgKind::Text,
+                    optional: false,
+                },
+                ArgSpec {
+                    name: "reason",
                     kind: ArgKind::Text,
                     optional: false,
                 },

@@ -81,6 +81,7 @@ impl HookRunner for GateHooks {
             status: HookStatus::Succeeded,
             stdout: Default::default(),
             stderr: Default::default(),
+            priority_refused: Vec::new(),
         }
     }
 

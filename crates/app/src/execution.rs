@@ -784,6 +784,7 @@ impl RunOperation {
         for (place, entry) in before_list(&setup) {
             let context = self.context(run, &setup, HookPhase::Before);
             let outcome = hooks.runner.run(entry, &context, &setup.redactor).await;
+            self.priority_not_lowered(run, &outcome).await;
             if outcome.succeeded() {
                 continue;
             }
@@ -820,6 +821,7 @@ impl RunOperation {
             for entry in ending_list(&setup, phase) {
                 let context = self.context(run, &setup, phase);
                 let outcome = hooks.runner.run(entry, &context, &setup.redactor).await;
+                self.priority_not_lowered(run, &outcome).await;
                 if !outcome.succeeded() && entry.on_failure != OnFailure::Ignore {
                     self.warn(run, phase, &outcome).await;
                 }
@@ -828,6 +830,7 @@ impl RunOperation {
         for entry in ending_list(&setup, HookPhase::Finally) {
             let context = self.context(run, &setup, HookPhase::Finally);
             let outcome = hooks.runner.run(entry, &context, &setup.redactor).await;
+            self.priority_not_lowered(run, &outcome).await;
             if !outcome.succeeded() && entry.on_failure != OnFailure::Ignore {
                 self.warn(run, HookPhase::Finally, &outcome).await;
             }
@@ -874,6 +877,14 @@ impl RunOperation {
                 .publish(hook_warning(run.operation.id(), phase, exit_code))
                 .await;
         }
+    }
+
+    /// Attaches a warning for each part of the agent's priority the system
+    /// didn't lower for a hook, which ran on at the priority it started
+    /// with for that part (§16, decision 209; #2064), and tells an open
+    /// page of each.
+    async fn priority_not_lowered(&self, run: &mut Run, outcome: &HookOutcome) {
+        let _ = (run, outcome, crate::announce::operation_warning);
     }
 
     fn fail(&self, run: &mut Run, reason: FailureReason) {
@@ -1203,6 +1214,7 @@ mod tests {
             status,
             stdout: HookOutput::default(),
             stderr: HookOutput::default(),
+            priority_refused: Vec::new(),
         };
         assert_eq!(
             super::outcome_detail(&outcome(HookStatus::Failed { exit_code: Some(3) })),
@@ -1333,6 +1345,131 @@ mod tests {
     async fn a_hook_warning_a_canceled_operation_does_not_keep_is_not_told() {
         assert_eq!(
             told_of_hook_warnings(true).await,
+            (Vec::new(), OperationStatus::Canceled)
+        );
+    }
+
+    /// What an open page is told of a run whose plan has two finally
+    /// hooks the system didn't lower, with `on-failure = "ignore"`: one
+    /// that ran without its processor priority, and one without its disk
+    /// priority whose output couldn't be read once it started, which the
+    /// adapter reports as not started with its refusals kept. `cancel`
+    /// ends the run before its engine reports anything.
+    async fn told_of_priority_not_lowered(cancel: bool) -> (Vec<api::UiEvent>, OperationStatus) {
+        use futures::{FutureExt, StreamExt};
+
+        use crate::fakes::{FakeHookRunner, InMemoryEventBus};
+        use crate::ports::{
+            EventBus, FakeEnd, FakeJob, HookOutcome, HookOutput, HookStatus, Job, PriorityPart,
+            PriorityRefusal, RefusalReason,
+        };
+
+        let outcome = |status: HookStatus, part| HookOutcome {
+            status,
+            stdout: HookOutput::default(),
+            stderr: HookOutput::default(),
+            priority_refused: vec![PriorityRefusal {
+                part,
+                reason: RefusalReason::ToolMissing,
+                detail: "/usr/bin/nice isn't installed".to_owned(),
+            }],
+        };
+        let runner = Arc::new(FakeHookRunner::new());
+        runner.simulate("lowered", move |_, _| {
+            outcome(HookStatus::Succeeded, PriorityPart::Processor)
+        });
+        runner.simulate("gone", move |_, _| {
+            outcome(
+                HookStatus::NotStarted {
+                    detail: "gone".to_owned(),
+                },
+                PriorityPart::Disk,
+            )
+        });
+        let ignore = |name: &str| {
+            HookEntry::new(name, ["demo"], OnFailure::Ignore).expect("the demo hook is valid")
+        };
+        let bus = Arc::new(InMemoryEventBus::new());
+        let mut heard = bus.subscribe().await;
+        let events = if cancel {
+            Vec::new()
+        } else {
+            vec![
+                EngineEvent::Started {
+                    index_read_at: t(1),
+                    repository: None,
+                },
+                EngineEvent::Succeeded(backup_result()),
+            ]
+        };
+        let use_case = RunOperation::new(
+            Arc::new(Reports(events)),
+            Arc::new(FakeClock::new(t(0))),
+            Arc::new(InMemoryOperationStore::new()),
+        )
+        .with_hooks(
+            runner,
+            HookSetup {
+                agent: Hooks::default(),
+                repository: Hooks::default(),
+                plan: Hooks {
+                    run_finally: vec![ignore("lowered"), ignore("gone")],
+                    ..Hooks::default()
+                },
+                plan_id: PlanId::parse("demo-plan").expect("the demo plan parses"),
+                repository_alias: RepositoryAlias::parse("nas").expect("the demo alias parses"),
+                redactor: Default::default(),
+            },
+        )
+        .with_events(bus);
+        let job = Job::Fake(FakeJob {
+            steps: 0,
+            step_delay: std::time::Duration::ZERO,
+            warnings: Vec::new(),
+            end: FakeEnd::Succeed,
+            deadline_budget: None,
+        });
+        let id = OperationId::from_uuid(uuid::Uuid::from_u128(9));
+        let finished = if cancel {
+            use_case
+                .run(id, Trigger::Manual, job, std::future::ready(()))
+                .await
+        } else {
+            use_case
+                .run(id, Trigger::Manual, job, std::future::pending::<()>())
+                .await
+        };
+        let mut warnings = Vec::new();
+        while let Some(Some(event)) = heard.next().now_or_never() {
+            if matches!(event, api::UiEvent::OperationWarning { .. }) {
+                warnings.push(event);
+            }
+        }
+        (warnings, finished.operation.status().clone())
+    }
+
+    /// A hook the system didn't lower is told to an open page as it ends,
+    /// by its part and reason, whatever its status: the port leaves the
+    /// refusals empty for one that never started, so they alone decide.
+    /// A canceled operation keeps no warning, so a page is told of none
+    /// (#2064).
+    #[tokio::test]
+    async fn a_priority_not_lowered_is_told_for_each_refusal_a_hook_reports_and_a_warning_kept() {
+        let text = |text: &str| api::MsgArg::Text(text.to_owned());
+        let told = |part: &str| api::UiEvent::OperationWarning {
+            operation: "00000000-0000-0000-0000-000000000009".to_owned(),
+            code: api::WarningCode::PriorityNotLowered,
+            args: vec![text(part), text("tool-missing")],
+        };
+        assert_eq!(
+            told_of_priority_not_lowered(false).await,
+            (
+                vec![told("cpu"), told("disk")],
+                OperationStatus::SucceededWithWarnings
+            )
+        );
+        assert_eq!(
+            told_of_priority_not_lowered(true).await,
             (Vec::new(), OperationStatus::Canceled)
         );
     }
@@ -1513,6 +1650,7 @@ mod tests {
                 status: crate::ports::HookStatus::Succeeded,
                 stdout: crate::ports::HookOutput::default(),
                 stderr: crate::ports::HookOutput::default(),
+                priority_refused: Vec::new(),
             }
         }
 
@@ -1673,6 +1811,7 @@ mod tests {
                 status: crate::ports::HookStatus::Succeeded,
                 stdout: crate::ports::HookOutput::default(),
                 stderr: crate::ports::HookOutput::default(),
+                priority_refused: Vec::new(),
             }
         }
 
@@ -1755,6 +1894,7 @@ mod tests {
                 status: crate::ports::HookStatus::Succeeded,
                 stdout: crate::ports::HookOutput::default(),
                 stderr: crate::ports::HookOutput::default(),
+                priority_refused: Vec::new(),
             }
         }
 

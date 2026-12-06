@@ -757,6 +757,48 @@ mod tests {
         }
     }
 
+    /// A worker's priority not lowered reaches the operation as its own
+    /// kind, with the part and the closed reason it named (#2064).
+    #[tokio::test]
+    async fn a_workers_priority_not_lowered_is_its_own_kind_of_warning() {
+        let started = serde_json::to_string(&WorkerEvent::Started {
+            op_id: OperationId::from_uuid(Uuid::from_u128(1)),
+            pid: 1,
+            index_read_at: domain::Timestamp::from_second(1_800_000_000).unwrap(),
+            repository: None,
+        })
+        .unwrap();
+        let warning = serde_json::to_string(&WorkerEvent::Warning {
+            code: WarningCode::PriorityNotLowered,
+            item: Some("cpu".to_owned()),
+            during: "worker".to_owned(),
+            detail: "refused".to_owned(),
+        })
+        .unwrap();
+        let result =
+            serde_json::to_string(&WorkerEvent::Result(OpResult::Fake { steps_completed: 0 }))
+                .unwrap();
+        let script = format!("cat >/dev/null; echo '{started}'; echo '{warning}'; echo '{result}'");
+        let events = events_from(&script).await;
+        let [
+            EngineEvent::Started { .. },
+            EngineEvent::Warning(warning),
+            EngineEvent::Succeeded(_),
+        ] = events.as_slice()
+        else {
+            panic!("expected Started, the warning, then success: {events:?}");
+        };
+        assert_eq!(
+            warning,
+            &domain::execution::Warning {
+                kind: domain::execution::WarningKind::PriorityNotLowered,
+                item: Some("cpu".to_owned()),
+                during: "worker".to_owned(),
+                detail: "refused".to_owned(),
+            }
+        );
+    }
+
     #[tokio::test]
     async fn an_event_line_of_exactly_the_cap_is_read() {
         let started = serde_json::to_string(&WorkerEvent::Started {

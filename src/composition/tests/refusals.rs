@@ -496,3 +496,31 @@ fn a_changeable_secret_file_reaches_the_page_by_its_path_and_mode() {
         ]
     );
 }
+
+/// A part of the priority the system didn't lower reaches the page by its
+/// own code, with the part and the reason its message selects on (#2064).
+#[test]
+fn a_priority_not_lowered_reaches_the_page_by_its_part_and_reason() {
+    let mut publish = Publish {
+        operation: "018f0000-0000-7000-8000-000000000001".to_owned(),
+        progress: LiveProgress::new(),
+        clock: Arc::new(SystemClock),
+    };
+    let found = EngineEvent::Warning(domain::execution::Warning {
+        kind: WarningKind::PriorityNotLowered,
+        item: Some("disk".to_owned()),
+        during: "worker".to_owned(),
+        detail: "timed-out".to_owned(),
+    });
+    let Some(UiEvent::OperationWarning { code, args, .. }) = publish.ui(&found) else {
+        panic!("the warning reaches the page");
+    };
+    assert_eq!(code, WarningCode::PriorityNotLowered);
+    assert_eq!(
+        args,
+        [
+            MsgArg::Text("disk".to_owned()),
+            MsgArg::Text("timed-out".to_owned()),
+        ]
+    );
+}

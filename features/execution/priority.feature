@@ -44,6 +44,17 @@ Feature: Background work steps aside for the rest of the machine
     And the hook ran at nice 7
     And the hook ran without background I/O
 
+  # Where the system's tools can't lower it, the hook runs as it started,
+  # and the operation names each part of the priority it didn't get, with
+  # a closed reason rather than the system's own words.
+  Scenario: A hook the system can't lower runs anyway, and the operation says so
+    Given the agent's nice is 7
+    And the system's tools to lower a process aren't installed
+    And a before hook at the plan level that writes its own priority to the scratch dir
+    When the agent runs the operation
+    Then the operation ends as succeeded with warnings
+    And the operation warns that the hook's processor priority wasn't lowered because a tool is missing
+
   # Through the daemon itself: the nice comes from its config.toml, read at
   # each start, so a change applies from the next backup without a restart.
   Scenario: The daemon lowers its workers and hooks as its config file says at each start

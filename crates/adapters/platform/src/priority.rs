@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::Duration;
 
-use app::ports::{LoweredStart, PriorityPart, PriorityRefusal, ProcessPriority};
+use app::ports::{LoweredStart, PriorityPart, PriorityRefusal, ProcessPriority, RefusalReason};
 use domain::planning::{DiskPriority, Lowering};
 
 /// How long one tool may take, from the wait for the spawn gate to its
@@ -96,12 +96,7 @@ impl ProcessPriority for SystemPriority {
         };
         asks(pid, lowering, current)
             .into_iter()
-            .filter_map(|ask| {
-                ask.run().err().map(|detail| PriorityRefusal {
-                    part: ask.part,
-                    detail,
-                })
-            })
+            .filter_map(|ask| ask.run().err().map(|unlowered| unlowered.of(ask.part)))
             .collect()
     }
 
@@ -148,8 +143,31 @@ struct Wrapper {
     args: &'static [&'static str],
 }
 
+/// Why a tool didn't do what it was asked: the closed reason a person
+/// reads, and the tool's or the system's own words, for the log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Unlowered {
+    reason: RefusalReason,
+    detail: String,
+}
+
+impl Unlowered {
+    fn new(reason: RefusalReason, detail: String) -> Self {
+        Self { reason, detail }
+    }
+
+    /// The refusal of `part` this says.
+    fn of(self, part: PriorityPart) -> PriorityRefusal {
+        PriorityRefusal {
+            part,
+            reason: self.reason,
+            detail: self.detail,
+        }
+    }
+}
+
 /// The tool for one part of a start, or why there is none.
-type Wrapping = Option<(PriorityPart, Result<Wrapper, String>)>;
+type Wrapping = Option<(PriorityPart, Result<Wrapper, Unlowered>)>;
 
 /// The tools that start a command lowered, as trying each on `true` found
 /// them.
@@ -161,7 +179,7 @@ struct Starts {
     /// raise.
     own_io_idle: bool,
     /// `nice`, or why it can't be used.
-    nice: Result<&'static str, String>,
+    nice: Result<&'static str, Unlowered>,
     /// What starts a command with its disk in the background, where
     /// anything is asked for that.
     idle: Wrapping,
@@ -210,10 +228,9 @@ impl Starts {
                     (nice - self.own).to_string(),
                     "--".to_owned(),
                 ]),
-                Err(ref detail) => start.refused.push(PriorityRefusal {
-                    part: PriorityPart::Processor,
-                    detail: detail.clone(),
-                }),
+                Err(ref unlowered) => start
+                    .refused
+                    .push(unlowered.clone().of(PriorityPart::Processor)),
             }
         }
         let disk = match not_raised(lowering.disk, self.own_io_idle) {
@@ -229,10 +246,7 @@ impl Starts {
                     .extend(wrapper.args.iter().map(|arg| (*arg).to_owned()));
                 start.prefix.push("--".to_owned());
             }
-            Some((part, Err(detail))) => start.refused.push(PriorityRefusal {
-                part: *part,
-                detail: detail.clone(),
-            }),
+            Some((part, Err(unlowered))) => start.refused.push(unlowered.clone().of(*part)),
             None => {}
         }
         start
@@ -257,7 +271,7 @@ impl Probing {
 
     /// Runs the tool at `path` with `args` as [`run_at`] does, within the
     /// limit, and notes one that didn't answer by then.
-    fn run(&mut self, path: &str, args: &[String]) -> Result<String, String> {
+    fn run(&mut self, path: &str, args: &[String]) -> Result<String, Unlowered> {
         answer_within(path, args, self.limit).unwrap_or_else(|unanswered| {
             self.settled = false;
             Err(unanswered)
@@ -271,7 +285,7 @@ fn tried(
     paths: &'static [&'static str],
     args: &[&str],
     probing: &mut Probing,
-) -> Result<&'static str, String> {
+) -> Result<&'static str, Unlowered> {
     let path = find(paths)?;
     let args: Vec<String> = args
         .iter()
@@ -346,17 +360,17 @@ struct Ask {
 impl Ask {
     /// Runs the calls until one succeeds; the first one's refusal when none
     /// does.
-    fn run(&self) -> Result<(), String> {
+    fn run(&self) -> Result<(), Unlowered> {
         let mut first = None;
         for tool in &self.tries {
             match run_tool(tool.paths, &tool.args) {
                 Ok(_) => return Ok(()),
-                Err(detail) => {
-                    first.get_or_insert(detail);
+                Err(unlowered) => {
+                    first.get_or_insert(unlowered);
                 }
             }
         }
-        Err(first.unwrap_or_default())
+        Err(first.unwrap_or_else(|| Unlowered::new(RefusalReason::Refused, String::new())))
     }
 }
 
@@ -472,22 +486,27 @@ fn idle_io(_: u32, _: &mut Probing) -> bool {
 }
 
 /// The first of `paths` there is, or a refusal that names them all.
-fn find<'a>(paths: &[&'a str]) -> Result<&'a str, String> {
+fn find<'a>(paths: &[&'a str]) -> Result<&'a str, Unlowered> {
     paths
         .iter()
         .copied()
         .find(|path| Path::new(path).is_file())
-        .ok_or_else(|| format!("{} isn't installed", paths.join(" or ")))
+        .ok_or_else(|| {
+            Unlowered::new(
+                RefusalReason::Refused,
+                format!("{} isn't installed", paths.join(" or ")),
+            )
+        })
 }
 
 /// Runs the first of `paths` there is with `args`: see [`run_at`].
-fn run_tool(paths: &[&str], args: &[String]) -> Result<String, String> {
+fn run_tool(paths: &[&str], args: &[String]) -> Result<String, Unlowered> {
     run_at(find(paths)?, args, TOOL_LIMIT)
 }
 
 /// Runs the tool at `path` with `args`, and waits for it at most `limit` in
 /// all: see [`answer_within`], whose two failures are one here.
-fn run_at(path: &str, args: &[String], limit: Duration) -> Result<String, String> {
+fn run_at(path: &str, args: &[String], limit: Duration) -> Result<String, Unlowered> {
     answer_within(path, args, limit)?
 }
 
@@ -508,7 +527,7 @@ fn answer_within(
     path: &str,
     args: &[String],
     limit: Duration,
-) -> Result<Result<String, String>, String> {
+) -> Result<Result<String, Unlowered>, Unlowered> {
     let given_up = Arc::new(AtomicBool::new(false));
     let started = Arc::new(AtomicBool::new(false));
     let (done, outcome) = mpsc::channel();
@@ -516,25 +535,32 @@ fn answer_within(
         let (path, args) = (path.to_owned(), args.to_vec());
         let (given_up, started) = (Arc::clone(&given_up), Arc::clone(&started));
         move || {
-            let _ = done.send(run_until_given_up(&path, &args, &given_up, &started));
+            let _ = done.send(
+                run_until_given_up(&path, &args, &given_up, &started)
+                    .map_err(|said| Unlowered::new(RefusalReason::Refused, said)),
+            );
         }
     };
     if let Err(error) = std::thread::Builder::new()
         .name("priority-tool".to_owned())
         .spawn(call)
     {
-        return Err(format!("{path} didn't start: {error}"));
+        return Err(Unlowered::new(
+            RefusalReason::Refused,
+            format!("{path} didn't start: {error}"),
+        ));
     }
     outcome.recv_timeout(limit).map_err(|_| {
         given_up.store(true, Ordering::SeqCst);
-        if started.load(Ordering::SeqCst) {
+        let said = if started.load(Ordering::SeqCst) {
             format!("{path} didn't end within {} s", limit.as_secs_f32())
         } else {
             format!(
                 "{path} didn't start within {} s: another start held the spawn gate, or its own stalled",
                 limit.as_secs_f32()
             )
-        }
+        };
+        Unlowered::new(RefusalReason::Refused, said)
     })
 }
 

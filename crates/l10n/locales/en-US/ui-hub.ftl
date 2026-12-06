@@ -307,6 +307,11 @@ ui-machine-warnings-database-copy-not-taken = { $count ->
    *[other] { $count } database copies not taken
 }
 # $count (number): how many warnings of this kind.
+ui-machine-warnings-priority-not-lowered = { $count ->
+    [one] { $count } run that went ahead without background priority
+   *[other] { $count } runs that went ahead without background priority
+}
+# $count (number): how many warnings of this kind.
 ui-machine-warnings-keyring-not-activatable = { $count ->
     [one] { $count } warning that the keyring can't be started on demand
    *[other] { $count } warnings that the keyring can't be started on demand

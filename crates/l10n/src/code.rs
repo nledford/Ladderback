@@ -303,6 +303,7 @@ code_messages!(WARNINGS, warning_message, WarningCode {
     DebuggerAttachAllowed => msg::WARNING_DEBUGGER_ATTACH_ALLOWED,
     FullDiskAccessMissing => msg::WARNING_FULL_DISK_ACCESS_MISSING,
     DatabaseCopyNotTaken => msg::WARNING_DATABASE_COPY_NOT_TAKEN,
+    PriorityNotLowered => msg::WARNING_PRIORITY_NOT_LOWERED,
     KeyringNotActivatable => msg::WARNING_KEYRING_NOT_ACTIVATABLE,
     Unknown => msg::WARNING_UNKNOWN,
 });
@@ -350,6 +351,7 @@ code_messages!(WARNING_COUNTS, warning_count_message, WarningCode {
     DebuggerAttachAllowed => msg::UI_MACHINE_WARNINGS_DEBUGGER_ATTACH_ALLOWED,
     FullDiskAccessMissing => msg::UI_MACHINE_WARNINGS_FULL_DISK_ACCESS_MISSING,
     DatabaseCopyNotTaken => msg::UI_MACHINE_WARNINGS_DATABASE_COPY_NOT_TAKEN,
+    PriorityNotLowered => msg::UI_MACHINE_WARNINGS_PRIORITY_NOT_LOWERED,
     KeyringNotActivatable => msg::UI_MACHINE_WARNINGS_KEYRING_NOT_ACTIVATABLE,
     Unknown => msg::UI_MACHINE_WARNINGS_UNKNOWN,
 });
