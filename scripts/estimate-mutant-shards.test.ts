@@ -43,7 +43,7 @@ type Files = Record<string, string>;
 
 const lines = (count: number) => "let x = 1;\n".repeat(count);
 
-function repo(setup: Files = {}) {
+function repo(setup: Files = {}, env: NodeJS.ProcessEnv = {}) {
   const dir = mkdtempSync(join(tmpdir(), "estimate-shards-"));
   const git = (...args: string[]) => {
     const result = gitIn(dir, ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args]);
@@ -91,7 +91,9 @@ function repo(setup: Files = {}) {
       git("add", "-A");
       git("commit", "-q", "-m", "change");
       const result = spawnSync("bash", [join(dir, "scripts", "estimate-mutant-shards.sh"), "main", "HEAD", ...crates], {
-        env: gitEnv(),
+        // A cap set in the shell that runs the tests is left out, so a
+        // fixture gives the script's own four unless `env` says otherwise.
+        env: { ...gitEnv(), MUTANT_SHARD_CAP: undefined, ...env },
         encoding: "utf8",
       });
       const count = /^mutant-shard-count=(\d+)$/m.exec(result.stdout)?.[1];
@@ -365,4 +367,30 @@ test("mutants.toml is compared with where the branch was cut, not with main's ti
   } finally {
     r.done();
   }
+});
+
+test("a cap given in MUTANT_SHARD_CAP replaces the four, as the daily run's eight", () => {
+  const capped = (n: number | string, files: Files) => {
+    const r = repo({}, { MUTANT_SHARD_CAP: String(n) });
+    try {
+      return r.estimate(files);
+    } finally {
+      r.done();
+    }
+  };
+  const five = capped(8, { "crates/domain/src/lib.rs": lines(2416) });
+  assert.equal(five.count, 5, five.why);
+  assert.equal(five.needed, 5);
+  const big = capped(8, { "crates/domain/src/lib.rs": lines(5000) });
+  assert.equal(big.count, 8, big.why);
+  assert.equal(big.needed, 9);
+  const toml = capped(8, { ".cargo/mutants.toml": mutantsToml(["crates/domain/src/generated/**"]) });
+  assert.equal(toml.count, 8, "a change that gets the most shards gets the cap given");
+  for (const n of ["0", "100", "18446744073709551616"]) {
+    const bad = capped(n, { "crates/domain/src/lib.rs": lines(3) });
+    assert.equal(bad.status, 2, `a cap of ${n} is refused`);
+    assert.equal(bad.count, undefined, `a cap of ${n} plans no shards`);
+  }
+  const ninetyNine = capped(99, { "crates/domain/src/lib.rs": lines(3) });
+  assert.equal(ninetyNine.count, 1, ninetyNine.why);
 });
