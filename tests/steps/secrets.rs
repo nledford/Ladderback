@@ -10,7 +10,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, Once, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use app::ports::Job;
@@ -22,7 +22,7 @@ use domain::secrets::{SecretRef, SecretValue};
 use engine::WorkerEngine;
 use secrets::SystemSecrets;
 
-use super::Agent;
+use super::{Agent, captured_log};
 
 /// Not a real secret: the repository's password in these scenarios.
 const PASSWORD: &str = "demo-password";
@@ -31,37 +31,6 @@ const PASSWORD: &str = "demo-password";
 /// arguments in the directory it is given, then ends without a result.
 const STAND_IN_WORKER: &str = "cat > \"$1/spec.json\"; env > \"$1/environment.txt\"; \
      printf '%s\\n' \"$0\" \"$@\" > \"$1/arguments.txt\"";
-
-/// Everything the daemon logged for `ladderback::worker`, with its level.
-static WORKER_LOG: Mutex<Vec<(log::Level, String)>> = Mutex::new(Vec::new());
-
-struct CapturingLogger;
-
-impl log::Log for CapturingLogger {
-    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-        metadata.target() == "ladderback::worker"
-    }
-
-    fn log(&self, record: &log::Record<'_>) {
-        if self.enabled(record.metadata()) {
-            WORKER_LOG
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push((record.level(), record.args().to_string()));
-        }
-    }
-
-    fn flush(&self) {}
-}
-
-fn capture_the_worker_log() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        log::set_logger(&CapturingLogger)
-            .expect("another logger was installed first, so the worker's log can't be captured");
-        log::set_max_level(log::LevelFilter::Debug);
-    });
-}
 
 /// What a scenario sets up before the repository is identified.
 #[derive(Debug, Default)]
@@ -211,7 +180,7 @@ async fn initialized(agent: &mut Agent) {
 /// Resolves the scenario's settings and runs `job` on them, with the
 /// worker's log captured.
 async fn run(agent: &mut Agent, job: fn(app::ports::RepositoryAccess) -> Job) {
-    capture_the_worker_log();
+    captured_log::capture();
     let mut environment: Vec<(OsString, OsString)> = agent
         .secrets
         .environment
@@ -280,7 +249,7 @@ fn failure_shows(agent: &mut Agent, text: String) {
 #[then(expr = "the engine logged a warning saying {string} and {string}")]
 fn logged_warning(agent: &mut Agent, first: String, second: String) {
     let _ = agent;
-    let logged = WORKER_LOG.lock().unwrap_or_else(PoisonError::into_inner);
+    let logged = captured_log::worker();
     assert!(
         logged.iter().any(|(level, line)| *level == log::Level::Warn
             && line.contains(&first)
@@ -300,7 +269,7 @@ fn nothing_shows(agent: &mut Agent, secret: String) {
         "{secret} is in: {}",
         agent.secrets.resolved
     );
-    let logged = WORKER_LOG.lock().unwrap_or_else(PoisonError::into_inner);
+    let logged = captured_log::worker();
     assert!(
         !logged.is_empty(),
         "the log captured nothing, so it was not checked"

@@ -53,6 +53,8 @@ mod api_tokens_steps;
 mod build_steps;
 #[path = "steps/cache.rs"]
 mod cache_steps;
+#[path = "steps/captured_log.rs"]
+mod captured_log;
 #[path = "steps/check_keyring.rs"]
 mod check_keyring_steps;
 #[path = "steps/cli_output.rs"]
