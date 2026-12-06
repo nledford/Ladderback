@@ -46,7 +46,7 @@ pub use coverage::{
     Attention, Coverage, CoveredMachine, CoveredPlan, LastGoodBackup, PAST_DUE_AFTER, PlanCadence,
     REPORT_GRACE, UNSCHEDULED_LIMIT, coverage,
 };
-pub use fingerprint::{Fingerprint, TokenId};
+pub use fingerprint::{Fingerprint, TokenId, TypedFingerprint};
 pub use greeting::{
     AgentEnvelope, Approval, FIRST_SEQUENCE, GENERATION, Hello, HubEnvelope, MAX_EXPIRY_AHEAD,
     MESSAGE_LIFE, PROTOCOLS, Protocols, Welcome, WelcomeRefused, hello_kind, welcome_kind,

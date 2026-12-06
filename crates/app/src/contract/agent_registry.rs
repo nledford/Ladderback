@@ -42,6 +42,73 @@ async fn removals_and_lapses(harness: &dyn AgentRegistryHarness) {
     racing_removals_remove_once(harness).await;
     a_rejection_leaves_an_agent_approved_first(harness).await;
     lapsed_pending_agents_are_dropped_without_a_tombstone(harness).await;
+    a_registry_is_unused_until_a_token_is_spent(harness).await;
+    a_used_registry_stays_used(harness).await;
+}
+
+/// Whether `registry` was used, after a failed assertion if it can't say.
+async fn used(registry: &dyn AgentRegistry) -> Option<bool> {
+    ok(
+        registry.used().await,
+        "reading whether the registry was used",
+    )
+}
+
+/// A registry is unused while it holds only tokens unused or revoked, and
+/// used from the first pairing on: `hub-recover` replaces the keys of an
+/// unused hub only (§16, decision 185, "What counts as empty").
+async fn a_registry_is_unused_until_a_token_is_spent(harness: &dyn AgentRegistryHarness) {
+    let (Some(first), Some(second), Some(request)) =
+        (token(1, 0), token(2, 0), request(1, 1, "laptop"))
+    else {
+        return;
+    };
+    let registry = harness.empty().await;
+    assert_eq!(used(registry.as_ref()).await, Some(false), "an empty one");
+    add(registry.as_ref(), &first).await;
+    add(registry.as_ref(), &second).await;
+    let revoked = ok(registry.revoke_token(second.id(), at(1)).await, "revoking");
+    assert_eq!(revoked, Some(true));
+    assert_eq!(
+        used(registry.as_ref()).await,
+        Some(false),
+        "unused and revoked tokens"
+    );
+    pair(registry.as_ref(), &request, at(5)).await;
+    assert_eq!(used(registry.as_ref()).await, Some(true), "a pending agent");
+}
+
+/// A registry once used stays used after its agent lapsed, after one was
+/// removed, and after the hub restarts (decision 185).
+async fn a_used_registry_stays_used(harness: &dyn AgentRegistryHarness) {
+    let (Some(first), Some(second), Some(lapsing), Some(removed)) = (
+        token(1, 0),
+        token(2, 0),
+        request(1, 1, "laptop"),
+        request(2, 2, "desktop"),
+    ) else {
+        return;
+    };
+    let registry = harness.empty().await;
+    add(registry.as_ref(), &first).await;
+    add(registry.as_ref(), &second).await;
+    pair(registry.as_ref(), &lapsing, at(5)).await;
+    let dropped = ok(
+        registry.drop_lapsed(at(5) + PENDING_LIFE).await,
+        "dropping lapsed agents",
+    );
+    assert_eq!(dropped.map(|dropped| dropped.len()), Some(1));
+    assert_eq!(
+        used(registry.as_ref()).await,
+        Some(true),
+        "a token spent on an agent that lapsed"
+    );
+    pair(registry.as_ref(), &removed, at(10)).await;
+    approve(registry.as_ref(), &removed, at(11)).await;
+    assert!(remove(registry.as_ref(), &removed, at(12)).await.is_some());
+    assert_eq!(agents(registry.as_ref()).await, []);
+    let reopened = harness.reopened().await;
+    assert_eq!(used(reopened.as_ref()).await, Some(true), "reopened");
 }
 
 async fn tokens_and_pairings(harness: &dyn AgentRegistryHarness) {

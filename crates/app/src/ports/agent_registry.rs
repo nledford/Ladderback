@@ -162,4 +162,11 @@ pub trait AgentRegistry: Send + Sync {
     /// approval racing the lapse either approves first, and the agent
     /// stays, or is refused `Unknown`.
     async fn drop_lapsed(&self, now: Timestamp) -> Result<Vec<AgentRecord>, StoreError>;
+
+    /// Whether the hub has ever used its registry: it holds an agent,
+    /// pending or approved, or a tombstone, or a token was spent. A hub
+    /// started on an empty disk that never paired a machine answers
+    /// `false`, so `hub-recover` may replace its unused keys from the
+    /// Recovery Kit (§16, decision 185, "What counts as empty").
+    async fn used(&self) -> Result<bool, StoreError>;
 }

@@ -24,25 +24,81 @@ use domain::Timestamp;
 use domain::fleet::{
     EpochSeconds, Fingerprint, KeyFile, KitAct, KitView, KitViewer, KitWay, MachineIdentifier,
     OsUserName, PublicKey, Recovery, SeedFile, SeedText, SignedMessage, SigningSeed,
+    TypedFingerprint,
 };
 
 use super::HubPairingError;
 use super::kit::RecoveryKit;
 use crate::ports::{
-    Clock, Identity, IdentityError, KitViews, MachineError, Random, RandomUnavailable, Signing,
-    SigningError, ThisMachine,
+    AgentRegistry, Clock, Identity, IdentityError, KitViews, MachineError, Random,
+    RandomUnavailable, Signing, SigningError, ThisMachine,
 };
+
+/// The fewest recovery numbers a recovery onto an empty data folder leaves
+/// above its own. The number is a `u32`, and a recovery at its most leaves
+/// none for the next, so no later recovery could be followed and every
+/// machine would pair again with a token (§16, decision 185, amended
+/// 2026-12-04). The number typed from the kit is the only one known on an
+/// empty data folder, so the room is counted above it; 1000 is far more
+/// recoveries than a hub's life holds, and the maintainer may change it.
+pub const MIN_NUMBERS_LEFT: u32 = 1000;
+
+/// The recovery number a recovery from a kit that shows `typed` takes:
+/// `typed` plus one, refused when fewer than [`MIN_NUMBERS_LEFT`] numbers
+/// would stay above it.
+pub fn kit_recovery_number(typed: u32) -> Result<u32, RecoverRefused> {
+    let _ = typed;
+    todo!()
+}
+
+/// What the data folder holds, which decides how `hub-recover` checks the
+/// seed (§16, decision 185, "What counts as empty").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Folder {
+    /// The folder of a hub that has been used: the seed is compared with
+    /// the recovery key it keeps, and the kit's path is refused.
+    Used,
+    /// No recovery key, and nothing used: the kit's path, on which the
+    /// person checks the seed's fingerprint against the kit.
+    Empty,
+    /// The keys of a hub that has never been used, whose recovery key's
+    /// fingerprint is `recovery_key`: a seed that makes that key recovers
+    /// as on any hub, and any other takes the kit's path, which replaces
+    /// those unused keys.
+    Unused { recovery_key: Fingerprint },
+}
+
+/// What the person read from the Recovery Kit, for a recovery onto an
+/// empty data folder: its recovery number, and the fingerprint of its
+/// recovery key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KitClaim {
+    pub number: u32,
+    pub fingerprint: KitFingerprint,
+}
+
+/// How the person matched the seed's fingerprint with the kit's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KitFingerprint {
+    /// They typed the kit's fingerprint (`--fingerprint`), which the
+    /// recovery compares with the seed's key.
+    Typed(TypedFingerprint),
+    /// They were shown the seed's fingerprint beside the number, at a
+    /// terminal, and said both match the kit.
+    Confirmed,
+}
 
 /// Why `hub-recover` failed: nothing changed, but for
 /// [`KeptNotFinished`](Self::KeptNotFinished).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecoverRefused {
-    /// The data folder holds no recovery key to compare the seed with: the
-    /// machine isn't a hub, or its data folder is empty (decision 185's
-    /// recovery onto an empty disk isn't built).
+    /// The data folder holds no recovery key to compare the seed with, and
+    /// has been used, so it doesn't take the kit's path: it is moved aside
+    /// first (decision 185, "What counts as empty").
     NoRecoveryKey,
     /// The seed isn't the hub's recovery seed: `seed` is the fingerprint of
     /// the key it makes, `kept` the one of the recovery key the hub keeps.
+    /// The folder has been used, so the kit's path isn't taken.
     WrongSeed {
         seed: Fingerprint,
         kept: Fingerprint,
@@ -51,6 +107,24 @@ pub enum RecoverRefused {
     NumberExhausted,
     /// The hub's clock reads before 1970, which no statement can carry.
     ClockBeforeEpoch,
+    /// The kit's path was asked for on a data folder that has been used:
+    /// its registry or its recoveries would be lost, so it is
+    /// moved aside first (decision 185, "What counts as empty").
+    FolderUsed,
+    /// The kit's path was asked for on a data folder holding a recovery
+    /// cut short after it was kept: it was finished first, as
+    /// [`finish_recovery`] does, so the folder is now used, and the kit
+    /// that recovery made is the one to store, which `ladderback
+    /// recovery-kit` shows (decision 185).
+    EarlierRecoveryFinished,
+    /// The fingerprint the person typed from the kit isn't the one of the
+    /// recovery key the seed makes, `seed`: a mistyped seed or another
+    /// kit, which would move the hub onto a chain no machine follows.
+    FingerprintMismatch { seed: Fingerprint },
+    /// The number typed from the kit leaves fewer than
+    /// [`MIN_NUMBERS_LEFT`] recovery numbers above the recovery it makes;
+    /// `most` is the highest it takes.
+    NumberTooHigh { most: u32 },
     /// This machine's identifier, or the one the data folder records,
     /// couldn't be read, so nothing changed: the recovery records this
     /// machine's, so the hub's next start on it isn't in recovery mode, and
@@ -96,9 +170,10 @@ impl From<RandomUnavailable> for RecoverRefused {
     }
 }
 
-/// The recovery, on the key files of the hub's data folder and the machine
-/// identifier it records alone: it opens no database, and runs only while
-/// the daemon is stopped.
+/// The recovery, on the key files of the hub's data folder, the machine
+/// identifier it records and, when the folder holds a database, its
+/// registry opened to read alone: it runs only while the daemon is
+/// stopped.
 pub struct HubRecovery {
     identity: Arc<dyn Identity>,
     signing: Arc<dyn Signing>,
@@ -106,8 +181,12 @@ pub struct HubRecovery {
     views: Arc<dyn KitViews>,
     random: Arc<dyn Random>,
     machine: Arc<dyn ThisMachine>,
+    /// The hub's registry, read to tell whether it was ever used; `None`
+    /// when the data folder holds no database.
+    registry: Option<Arc<dyn AgentRegistry>>,
     /// Whether the person said the old hub is stopped or gone, which a
-    /// recovery on another machine than the data folder records needs.
+    /// recovery on another machine than the data folder records needs, and
+    /// every recovery from the kit.
     old_hub_gone: bool,
 }
 
@@ -127,7 +206,18 @@ impl HubRecovery {
             views,
             random,
             machine,
+            registry: None,
             old_hub_gone: false,
+        }
+    }
+
+    /// The recovery of a data folder that holds the hub's database, whose
+    /// registry `registry` reads.
+    #[must_use]
+    pub fn with_registry(self, registry: Arc<dyn AgentRegistry>) -> Self {
+        Self {
+            registry: Some(registry),
+            ..self
         }
     }
 
@@ -152,10 +242,45 @@ impl HubRecovery {
         Ok(recorded.is_some_and(|recorded| recorded != here))
     }
 
+    /// Whether the data folder holds a recovery key to compare the seed
+    /// with, or keeps a recovery whose new key becomes it once that
+    /// recovery is finished. A used folder with neither, as a paired
+    /// machine's, is refused before the seed is read (decision 185).
+    pub async fn holds_recovery_key(&self) -> Result<bool, RecoverRefused> {
+        todo!()
+    }
+
     /// The fingerprint of the recovery key `seed` makes: the one its
     /// Recovery Kit shows, for the person to compare.
     pub fn fingerprint(&self, seed: &SigningSeed) -> Result<Fingerprint, RecoverRefused> {
         Ok(Fingerprint::of_key(&self.signing.public_key(seed)?))
+    }
+
+    /// What the data folder holds: used when it keeps a recovery or its
+    /// registry was ever used; otherwise empty, or the unused keys of a hub
+    /// started on the new disk (decision 185, "What counts as empty").
+    pub async fn folder(&self) -> Result<Folder, RecoverRefused> {
+        todo!()
+    }
+
+    /// Recovers the hub onto an empty data folder from its Recovery Kit:
+    /// `seed`, and the number and fingerprint the person read from the kit
+    /// in `claim`, run by `user`. Refused, changing nothing, unless the
+    /// person said the old hub is stopped or gone, the folder isn't used,
+    /// the fingerprint is the seed's, and the number leaves
+    /// [`MIN_NUMBERS_LEFT`] above it. The recovery handover and rotation
+    /// take the kit's number plus one. The recovery hold is written before
+    /// the recovery is kept, so a hold that can't be written keeps nothing,
+    /// and this machine's identifier is recorded last (decisions 137 and
+    /// 185).
+    pub async fn recover_from_kit(
+        &self,
+        seed: SigningSeed,
+        claim: KitClaim,
+        user: OsUserName,
+    ) -> Result<Recovered, RecoverRefused> {
+        let _ = (seed, claim, user);
+        todo!()
     }
 
     /// Recovers the hub with `seed`, run by `user`, and answers the new

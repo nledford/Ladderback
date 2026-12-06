@@ -265,6 +265,10 @@ fn recover_refused(
         ),
         RecoverRefused::NumberExhausted => (msg::CLI_HUB_RECOVER_NUMBER_EXHAUSTED, Vec::new()),
         RecoverRefused::ClockBeforeEpoch => (msg::CLI_HUB_RECOVER_CLOCK, Vec::new()),
+        RecoverRefused::FolderUsed
+        | RecoverRefused::EarlierRecoveryFinished
+        | RecoverRefused::FingerprintMismatch { .. }
+        | RecoverRefused::NumberTooHigh { .. } => todo!(),
         RecoverRefused::MachineUnread(error) => return machine_unread(localizer, error),
         // The question was answered before the seed was read, so this
         // is said only if the record changed meanwhile: nothing changed.

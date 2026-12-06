@@ -615,4 +615,8 @@ impl AgentRegistry for SqliteStore {
         tx.commit().await.map_err(unavailable)?;
         Ok(lapsed)
     }
+
+    async fn used(&self) -> Result<bool, StoreError> {
+        todo!()
+    }
 }

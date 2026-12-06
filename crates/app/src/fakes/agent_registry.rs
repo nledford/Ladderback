@@ -504,4 +504,8 @@ impl AgentRegistry for InMemoryAgentRegistry {
         });
         Ok(lapsed)
     }
+
+    async fn used(&self) -> Result<bool, StoreError> {
+        todo!()
+    }
 }

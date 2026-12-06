@@ -201,6 +201,17 @@ impl SqliteStore {
         })
     }
 
+    /// Opens the database at `path` to read alone: it is never created,
+    /// migrated or written, and a write through it fails. `hub-recover`
+    /// reads with it whether the hub's registry was ever used, under the
+    /// data folder's lock, before it decides how to check the seed (§16,
+    /// decision 185, "What counts as empty"). A log the migrations before
+    /// the baseline left is refused with [`OpenError::BeforeBaseline`].
+    pub async fn open_read_only(path: &Path) -> Result<Self, OpenError> {
+        let _ = path;
+        todo!()
+    }
+
     /// Whether the database at `path` is one the migrations before the
     /// baseline schema left, which [`copy_into_baseline`] would copy or
     /// refuse: `false` when there is no file. It only reads, so a command

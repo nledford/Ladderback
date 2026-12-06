@@ -20,6 +20,7 @@ use crate::request_checks_steps::{Outcome, Request, exchange, start};
 use crate::{Agent, blocking};
 
 #[given("the hub is serving on loopback")]
+#[when("the hub serves on loopback")]
 pub(super) async fn hub_serving(agent: &mut Agent) {
     let listen = restartable_address();
     let (child, address, log) = serve_hub(agent, hub_root(agent), &listen).await;

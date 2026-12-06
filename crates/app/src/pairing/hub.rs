@@ -56,7 +56,10 @@ pub use live::{progress_dto, time_of};
 pub use offline::{MACHINES_WATCHED_EVERY, WatchMachines};
 pub use presence::{CloseConnection, CommandQueue, OutgoingCommand};
 pub use reads::{ReadAsk, ReadAskRefused};
-pub use recover::{HubRecovery, MachineRecorded, RecoverRefused, Recovered};
+pub use recover::{
+    Folder, HubRecovery, KitClaim, KitFingerprint, MIN_NUMBERS_LEFT, MachineRecorded,
+    RecoverRefused, Recovered, kit_recovery_number,
+};
 
 /// The hub's side of pairing: its keys, its tokens, and its answers to an
 /// agent's `Connect` and `Pair`.
