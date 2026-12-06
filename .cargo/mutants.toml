@@ -512,8 +512,8 @@ exclude_re = [
     # than fails: the mutant is caught, only as a timeout no test can turn
     # into a fast failure without a watchdog thread. Named by line, so a moved
     # line brings the mutant back to judge.
-    'crates/domain/src/fleet/token\.rs:293:5: replace unquoted -> Option<&str> with Some\(""\)$',
-    'crates/domain/src/fleet/token\.rs:293:5: replace unquoted -> Option<&str> with Some\("xyzzy"\)$',
+    'crates/domain/src/fleet/token\.rs:308:5: replace unquoted -> Option<&str> with Some\(""\)$',
+    'crates/domain/src/fleet/token\.rs:308:5: replace unquoted -> Option<&str> with Some\("xyzzy"\)$',
     # `while rest.is_empty()` in `Template::parse` returns at once for any
     # non-empty text (an empty template, which the secrets tests refuse) and
     # loops forever on `""`, which nothing consumes: the tests that parse an
@@ -592,7 +592,7 @@ exclude_re = [
     'crates/app/src/fakes/clock\.rs:170:9: replace FakeClock::wait_for with \(\)$',
     'crates/app/src/fakes/clock\.rs:226:9: replace <impl Clock for FakeClock>::sleep_until with \(\)$',
     'crates/app/src/fakes/clock\.rs:230:9: replace <impl Clock for FakeClock>::sleep with \(\)$',
-    'crates/app/src/fakes/hub_connector\.rs:696:9: replace LoopLink::deliver_commands with \(\)$',
+    'crates/app/src/fakes/hub_connector\.rs:811:9: replace LoopLink::deliver_commands with \(\)$',
     'crates/app/src/schedule\.rs:212:9: replace ConfigChanges::next -> Option<\(\)> with Some\(\(\)\)$',
     'crates/app/src/schedule\.rs:366:9: replace Scheduler::sleep -> Option<RunEnd> with None$',
     # `SeedText::of` (decision 120): two equivalent mutants. `held << 8`

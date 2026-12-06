@@ -134,6 +134,12 @@ pub fn is_loopback(host: &str) -> bool {
         || ipv4_read_alike(host).is_some_and(|ip| ip.is_loopback())
 }
 
+/// Whether `host` is an IP address, IPv6 or IPv4 in a form every resolver
+/// reads alike (`ipv4_read_alike`), rather than a name.
+pub(super) fn is_ip(host: &str) -> bool {
+    host.parse::<Ipv6Addr>().is_ok() || ipv4_read_alike(host).is_some()
+}
+
 /// An IPv4 address in a form every resolver reads alike: one to four
 /// decimal parts split by dots, the last filling the bytes the others
 /// leave, as `127.1` is `127.0.0.1` and `2130706433` is too. A part with a

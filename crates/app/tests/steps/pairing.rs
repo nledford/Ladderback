@@ -343,6 +343,12 @@ pub struct PairingWorld {
     removed: Option<removing::Removal>,
     /// The one host and port the hub answers at, once it answers at one.
     only_at: Option<(&'static str, u16)>,
+    /// The certificate key the hub presents, once it presents another than
+    /// its token's (§16, decision 186).
+    tls_key: Option<Fingerprint>,
+    /// Whether a party in the middle takes the connections opened to any
+    /// key and relays the hub's proof from a session of its own.
+    relaying: bool,
     /// The sync of the agents' reports (`fleet/sync_replay.feature`).
     syncing: sync_replay::SyncWorld,
     /// When the first agent asked its hub while it waited for approval
@@ -572,11 +578,18 @@ impl PairingWorld {
 
     /// [`Self::connector_to`], unshared, for a test to shape further.
     fn connector(&self, hub: &Hub) -> LoopbackHubConnector {
-        let connector = LoopbackHubConnector::to(hub.pairing.clone()).watching(hub.clock.clone());
-        match self.only_at {
-            Some((host, port)) => connector.only_at(host, port),
-            None => connector,
+        let mut connector =
+            LoopbackHubConnector::to(hub.pairing.clone()).watching(hub.clock.clone());
+        if let Some((host, port)) = self.only_at {
+            connector = connector.only_at(host, port);
         }
+        if let Some(key) = self.tls_key {
+            connector = connector.presenting(key);
+        }
+        if self.relaying {
+            connector.relay();
+        }
+        connector
     }
 
     /// `machine` connects to its hub; `answering` is the hub that answers
@@ -1431,6 +1444,74 @@ const NEW_ADDRESS: &str = "https://hub-new.example:9443";
 #[given("the hub answers only at a new address")]
 fn answers_at_new(agent: &mut Agent) {
     agent.pairing.only_at = Some(("hub-new.example", 9443));
+}
+
+/// The certificate key of a hub rebuilt with a new TLS key.
+const NEW_TLS_KEY: Fingerprint = Fingerprint::from_digest([0x6b; 32]);
+
+#[given("the hub was rebuilt with a new TLS key, its hub key intact")]
+fn rebuilt_with_new_tls_key(agent: &mut Agent) {
+    agent.pairing.tls_key = Some(NEW_TLS_KEY);
+}
+
+#[given("the hub's address presents a new TLS key")]
+fn address_presents_new_tls_key(agent: &mut Agent) {
+    agent.pairing.tls_key = Some(NEW_TLS_KEY);
+}
+
+#[given(
+    "someone at the hub's address presents a new TLS key and relays the hub's proof from a session of its own"
+)]
+fn relays_the_hubs_proof(agent: &mut Agent) {
+    agent.pairing.tls_key = Some(NEW_TLS_KEY);
+    agent.pairing.relaying = true;
+}
+
+#[then("the agent tried the address in its token again without the pin, once")]
+fn retried_once(agent: &mut Agent) {
+    let world = &agent.pairing;
+    let connector = world.connector.as_ref().expect("a connector");
+    let token = world.token.as_ref().expect("a token");
+    let retried: Vec<_> = connector
+        .any_key_routes()
+        .into_iter()
+        .map(|route| (route.host, route.port, route.session))
+        .collect();
+    let TokenTls::Pinned(pinned) = token.tls() else {
+        panic!("the token pins no certificate");
+    };
+    assert_eq!(
+        retried,
+        [(
+            "hub.example".to_owned(),
+            9443,
+            domain::fleet::RouteSession::Pinned(pinned)
+        )]
+    );
+}
+
+#[then("the agent pins the hub's new TLS key at the address in its token")]
+async fn pins_new_tls_key(agent: &mut Agent) {
+    let world = &agent.pairing;
+    let token = world.token.as_ref().expect("a token");
+    let pin = world.first().identity.pin().await.unwrap().expect("a pin");
+    assert_eq!(pin.tls_at(token.address()), TokenTls::Pinned(NEW_TLS_KEY));
+}
+
+#[then("the agent stops because the hub's certificate isn't the one it pinned")]
+fn stops_on_another_certificate(agent: &mut Agent) {
+    assert_eq!(
+        agent.pairing.connect_failure(),
+        &ConnectFailure::Link(LinkError::PinMismatch)
+    );
+}
+
+#[then("the agent keeps the TLS key it pinned")]
+async fn keeps_tls_key(agent: &mut Agent) {
+    let world = &agent.pairing;
+    let token = world.token.as_ref().expect("a token");
+    let pin = world.first().identity.pin().await.unwrap().expect("a pin");
+    assert_eq!(pin.tls_at(token.address()), token.tls());
 }
 
 #[given("the hub answers only at the address in its token")]

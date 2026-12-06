@@ -577,3 +577,205 @@ fn a_recovery_that_makes_the_pin_exactly_the_most_bytes_is_followed() {
     assert_eq!(full.recovery_number, u32::MAX);
     assert_eq!(full.to_text().len(), MAX_PIN_BYTES);
 }
+
+fn fingerprint(byte: u8) -> Fingerprint {
+    Fingerprint::from_digest([byte; 32])
+}
+
+/// Decision 186: a new TLS key proved at the token's address is pinned
+/// there alone; the address the person gave keeps the key it had, written
+/// as `given-tls`, and both read back.
+#[test]
+fn a_new_tls_key_at_the_tokens_address_is_pinned_there_alone() {
+    let token = address("https://hub.example:9898");
+    let given = address("https://hub-new.example:9898");
+    let mut pin = pin();
+    pin.give_address(given.clone()).unwrap();
+    assert_eq!(pin.repin(&token, fingerprint(0x6b)), Ok(true));
+    assert_eq!(pin.tls_at(&token), TokenTls::Pinned(fingerprint(0x6b)));
+    assert_eq!(pin.tls_at(&given), TokenTls::Pinned(fingerprint(0x5a)));
+    assert_eq!(pin.tls, TokenTls::Pinned(fingerprint(0x6b)));
+    let written = pin.to_text();
+    assert!(
+        written.contains(&format!("given-tls = {}\n", fingerprint(0x5a).full_hex())),
+        "{written}"
+    );
+    assert_eq!(HubPin::parse(&written), Ok(pin));
+}
+
+/// Decision 186: a new TLS key proved at the address the person gave is
+/// pinned there alone, and the token's address keeps its key.
+#[test]
+fn a_new_tls_key_at_the_given_address_is_pinned_there_alone() {
+    let token = address("https://hub.example:9898");
+    let given = address("https://hub-new.example:9898");
+    let mut pin = pin();
+    pin.give_address(given.clone()).unwrap();
+    assert_eq!(pin.repin(&given, fingerprint(0x6b)), Ok(true));
+    assert_eq!(pin.tls_at(&given), TokenTls::Pinned(fingerprint(0x6b)));
+    assert_eq!(pin.tls_at(&token), TokenTls::Pinned(fingerprint(0x5a)));
+    assert_eq!(HubPin::parse(&pin.to_text()), Ok(pin.clone()));
+    // Pinning the token's address to the same key leaves no `given-tls`.
+    assert_eq!(pin.repin(&token, fingerprint(0x6b)), Ok(true));
+    assert_eq!(pin.tls_at(&given), TokenTls::Pinned(fingerprint(0x6b)));
+    assert!(!pin.to_text().contains("given-tls"), "{}", pin.to_text());
+}
+
+/// With no given address, every address but the token's has the pin's
+/// TLS, and pinning the key already pinned changes nothing.
+#[test]
+fn pinning_the_key_already_pinned_changes_nothing() {
+    let token = address("https://hub.example:9898");
+    let mut pin = pin();
+    assert_eq!(pin.repin(&token, fingerprint(0x5a)), Ok(false));
+    assert_eq!(pin, self::pin());
+    assert_eq!(
+        pin.tls_at(&address("https://other.example")),
+        TokenTls::Pinned(fingerprint(0x5a))
+    );
+}
+
+/// With no given address, a new key at the token's address becomes the
+/// pin's `tls` alone: no `given-tls` is written for an address the pin
+/// doesn't hold.
+#[test]
+fn a_new_tls_key_with_no_given_address_writes_no_given_tls() {
+    let mut pin = pin();
+    assert_eq!(
+        pin.repin(&address("https://hub.example:9898"), fingerprint(0x6b)),
+        Ok(true)
+    );
+    assert_eq!(pin.tls, TokenTls::Pinned(fingerprint(0x6b)));
+    assert!(!pin.to_text().contains("given-tls"), "{}", pin.to_text());
+}
+
+/// Decision 186: nothing follows a hub to an address the pin doesn't hold,
+/// and an address behind a CA certificate is never pinned.
+#[test]
+fn no_new_address_and_no_ca_address_is_pinned() {
+    let mut pin = pin();
+    assert_eq!(
+        pin.repin(&address("https://elsewhere.example"), fingerprint(0x6b)),
+        Ok(false)
+    );
+    assert_eq!(pin, self::pin());
+    let mut behind_a_proxy = self::pin();
+    behind_a_proxy.tls = TokenTls::Ca;
+    let before = behind_a_proxy.clone();
+    assert_eq!(
+        behind_a_proxy.repin(&address("https://hub.example:9898"), fingerprint(0x6b)),
+        Ok(false)
+    );
+    assert_eq!(behind_a_proxy, before);
+}
+
+/// A newly given address starts at the pin's TLS, not at the key the
+/// address it replaces was pinned to.
+#[test]
+fn a_newly_given_address_starts_at_the_pins_tls() {
+    let given = address("https://hub-new.example:9898");
+    let newer = address("https://hub-newer.example:9898");
+    let mut pin = pin();
+    pin.give_address(given.clone()).unwrap();
+    pin.repin(&given, fingerprint(0x6b)).unwrap();
+    assert!(pin.give_address(newer.clone()).unwrap());
+    assert_eq!(pin.tls_at(&newer), TokenTls::Pinned(fingerprint(0x5a)));
+    assert!(!pin.to_text().contains("given-tls"), "{}", pin.to_text());
+}
+
+#[test]
+fn a_given_tls_that_cant_be_read_or_is_given_twice_is_refused() {
+    let good = pin().to_text();
+    assert_eq!(
+        HubPin::parse(&format!("{good}given-tls = ca\n")),
+        Err(PinRefused::Unreadable { name: "given-tls" })
+    );
+    let hex = fingerprint(1).full_hex();
+    assert_eq!(
+        HubPin::parse(&format!("{good}given-tls = {hex}\ngiven-tls = {hex}\n")),
+        Err(PinRefused::Repeated { name: "given-tls" })
+    );
+}
+
+/// A `given-tls` with no `given-address`, or whose `given-address` is the
+/// token's own, would pin a key at no address or overrule `tls` at the
+/// token's, and no build writes either: it is refused (decision 186).
+#[test]
+fn a_given_tls_with_no_given_address_of_its_own_is_refused() {
+    let good = pin().to_text();
+    let hex = fingerprint(0x6b).full_hex();
+    let refused = Err(PinRefused::Contradicts { name: "given-tls" });
+    assert_eq!(
+        HubPin::parse(&format!("{good}given-tls = {hex}\n")),
+        refused
+    );
+    assert_eq!(
+        HubPin::parse(&format!(
+            "{good}given-address = https://hub.example:9898\ngiven-tls = {hex}\n"
+        )),
+        refused
+    );
+    let given = format!("{good}given-address = https://hub-new.example:9898\n");
+    assert!(HubPin::parse(&format!("{given}given-tls = {hex}\n")).is_ok());
+    assert!(HubPin::parse(&format!("{good}given-address = https://hub.example:9898\n")).is_ok());
+}
+
+/// A pin read with the token's own address as its given address holds the
+/// token's alone: a new key there is its `tls`, kept at that address, and
+/// the pin it writes reads back.
+#[test]
+fn a_new_tls_key_with_the_tokens_address_given_is_pinned_at_it() {
+    let token = address("https://hub.example:9898");
+    let text = format!("{}given-address = {}\n", pin().to_text(), token.as_str());
+    let mut pin = HubPin::parse(&text).unwrap();
+    assert_eq!(pin.repin(&token, fingerprint(0x6b)), Ok(true));
+    assert_eq!(pin.tls_at(&token), TokenTls::Pinned(fingerprint(0x6b)));
+    assert!(!pin.to_text().contains("given-tls"), "{}", pin.to_text());
+    assert_eq!(HubPin::parse(&pin.to_text()), Ok(pin));
+}
+
+/// A new key that would write the pin past the most bytes is refused, and
+/// the pin kept as it was.
+#[test]
+fn a_new_tls_key_that_would_make_the_pin_too_long_is_refused() {
+    let given = address("https://hub-new.example:9898");
+    let mut with_given = pin();
+    with_given.give_address(given.clone()).unwrap();
+    let mut grown = with_given.clone();
+    grown
+        .repin(&address("https://hub.example:9898"), fingerprint(0x6b))
+        .unwrap();
+    let grows = grown.to_text().len() - with_given.to_text().len();
+    let mut text = with_given.to_text();
+    let mut n = 0;
+    while MAX_PIN_BYTES - (grows - 1) - text.len() > 40 {
+        text.push_str(&format!("x{n:07} = 1\n"));
+        n += 1;
+    }
+    let rest = MAX_PIN_BYTES - (grows - 1) - text.len();
+    text.push_str(&format!("y = {}\n", "1".repeat(rest - 5)));
+    let mut full = HubPin::parse(&text).unwrap();
+    assert_eq!(
+        full.repin(&address("https://hub.example:9898"), fingerprint(0x6b)),
+        Err(PinRefused::TooLong)
+    );
+    assert_eq!(full.to_text(), text);
+}
+
+/// A pin behind a CA certificate checks every address against the CA,
+/// whatever key its text pins at the given address.
+#[test]
+fn a_pin_behind_a_ca_certificate_checks_every_address_against_the_ca() {
+    let mut pin = pin();
+    pin.tls = TokenTls::Ca;
+    let text = format!(
+        "{}given-address = https://hub-new.example:9898\ngiven-tls = {}\n",
+        pin.to_text(),
+        fingerprint(0x6b).full_hex()
+    );
+    let read = HubPin::parse(&text).unwrap();
+    assert_eq!(
+        read.tls_at(&address("https://hub-new.example:9898")),
+        TokenTls::Ca
+    );
+}

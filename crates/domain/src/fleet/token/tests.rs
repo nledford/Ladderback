@@ -418,3 +418,28 @@ fn a_pasted_token_with_another_prefix_is_malformed() {
         Err(TokenRefused::Malformed)
     );
 }
+
+/// Decision 186: an address that names its host by an IP address, IPv4 in
+/// any form every resolver reads alike or IPv6, is told from one that
+/// names it.
+#[test]
+fn an_address_naming_an_ip_is_told_from_one_naming_its_host() {
+    let ips = [
+        "https://192.0.2.7:9443",
+        "http://127.0.0.1:9",
+        "https://127.1",
+        "https://[2001:db8::7]:9443",
+        "https://192.0.2.7/",
+    ];
+    for ip in ips {
+        assert!(HubAddress::parse(ip).unwrap().names_an_ip(), "{ip}");
+    }
+    let names = [
+        "https://hub.example:9443",
+        "http://localhost:9",
+        "https://192.0.2.7.example",
+    ];
+    for name in names {
+        assert!(!HubAddress::parse(name).unwrap().names_an_ip(), "{name}");
+    }
+}

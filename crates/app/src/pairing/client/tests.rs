@@ -42,6 +42,13 @@ struct LoopLink {
 
 #[async_trait]
 impl HubConnector for Loopback {
+    async fn connect_any_key(
+        &self,
+        _: &domain::fleet::HubRoute,
+    ) -> Result<(Box<dyn HubLink>, domain::fleet::Fingerprint), LinkError> {
+        panic!("this double never meets another TLS key")
+    }
+
     async fn connect(&self, route: &HubRoute) -> Result<Box<dyn HubLink>, LinkError> {
         self.tap.routes.lock().unwrap().push(route.clone());
         Ok(Box::new(LoopLink {
@@ -206,6 +213,13 @@ async fn a_hub_answering_out_of_turn_is_a_dropped_connection() {
     struct Scripted(Mutex<Option<HubFrame>>);
     #[async_trait]
     impl HubConnector for Scripted {
+        async fn connect_any_key(
+            &self,
+            _: &domain::fleet::HubRoute,
+        ) -> Result<(Box<dyn HubLink>, domain::fleet::Fingerprint), LinkError> {
+            panic!("this double never meets another TLS key")
+        }
+
         async fn connect(&self, _: &HubRoute) -> Result<Box<dyn HubLink>, LinkError> {
             Ok(Box::new(ScriptedLink(self.0.lock().unwrap().take())))
         }

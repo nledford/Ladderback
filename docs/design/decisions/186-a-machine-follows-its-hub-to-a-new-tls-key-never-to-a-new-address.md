@@ -45,6 +45,10 @@ The maintainer's decision is silent on these. Each is the safest option found; t
     And it reports to the hub again, with no pairing token
 ```
 
+As built (`features/fleet/following_a_new_tls_key.feature`), the hub's name is `localhost`, which the test's computer resolves. The laptop, approved before the rebuild, reports to the hub again when its `hub-status` says the hub approved it, and pins the key the rebuilt hub serves. The full handshake on the hybrid alone, and the binding to that session's exporter, are proved by the TLS adapter's tests and the scenarios beside it.
+
+One exception to Decided 3, as built: at an address the person gives with `ladderback pair <address>` that the pin doesn't hold yet, the new key is written with the address once the `Welcome` holds, after `Proof`. That is safe: the hub already proved a key the machine trusts on that very session, and an address given that way is kept only once its `Welcome` holds (decision 120, "Addresses and the transport statement"). At an address the pin already holds, the key is written before `Proof`.
+
 ## Amends
 
 - **Decision 120,** "The hub key": a new TLS key no longer costs a new address statement or a re-pairing.

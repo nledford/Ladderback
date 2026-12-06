@@ -332,6 +332,17 @@ impl HubConnector for TwoHubs {
             self.first.connect(route).await
         }
     }
+
+    async fn connect_any_key(
+        &self,
+        route: &domain::fleet::HubRoute,
+    ) -> Result<(Box<dyn HubLink>, domain::fleet::Fingerprint), LinkError> {
+        if route.host == "other.example" {
+            self.second.connect_any_key(route).await
+        } else {
+            self.first.connect_any_key(route).await
+        }
+    }
 }
 
 /// Two pairings asked at once, each with another hub's token, pair the
