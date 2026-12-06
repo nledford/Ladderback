@@ -18,11 +18,12 @@
 #   mutant-shard-count=2
 #   mutant-shards-needed=2
 #
-# `mutant-shards-needed` is the count before the cap of four. A pull
-# request's shards stop at four; ci.yml's daily mutation run fails instead,
-# rather than start four shards that can't finish (decision 208). A change
-# that gets the most shards for what it can change (below) needs four, or
-# more when its lines need more.
+# `mutant-shards-needed` is the count before the cap, four unless
+# `MUTANT_SHARD_CAP` gives another. A pull request's shards stop at four;
+# ci.yml's daily mutation run gives eight, the full run's limit of shards at
+# once, and fails rather than start shards that can't finish when a range
+# needs more (decision 208). A change that gets the most shards for what it
+# can change (below) needs the cap, or more when its lines need more.
 #
 # What it counts: the lines added and deleted in the Rust source of the crates
 # `just mutants` gates (the `mutants_packages` list in the Justfile, read at
@@ -66,7 +67,13 @@ shift 2
 given=" $* "
 
 lines_per_shard=590
-max_shards=4
+max_shards=${MUTANT_SHARD_CAP:-4}
+# At most two digits: a cap past 99 is no run's, and a longer number would
+# wrap in Bash's 64-bit arithmetic into a count of none or below.
+if ! [[ $max_shards =~ ^[1-9][0-9]?$ ]]; then
+  echo "MUTANT_SHARD_CAP must be a whole number of shards from 1 to 99, not '$max_shards'" >&2
+  exit 2
+fi
 
 # One line per changed gated file is read below; a path with a quote or a
 # newline in it would break the loop, and the repository has none.

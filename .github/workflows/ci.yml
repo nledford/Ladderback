@@ -1162,10 +1162,11 @@ jobs:
   # mutants (scripts/last-completed-mutation-run.sh, with this run's
   # read-only token; HEAD~1 when there is none, as the script says why), and
   # the shards for the code changed since, sized by
-  # scripts/estimate-mutant-shards.sh over every gated crate, one to four,
-  # as a pull request's are. When main is still at that commit, nothing
+  # scripts/estimate-mutant-shards.sh over every gated crate, one to eight
+  # (`MUTANT_SHARD_CAP`, the full run's limit of shards at once; a pull
+  # request's stop at four). When main is still at that commit, nothing
   # changed: `run` says "false", the shards skip and the run passes. When the
-  # code needs more than four shards, four would run out of time and the
+  # code needs more than eight shards, eight would run out of time and the
   # next run would start from the same commit with more code, so the plan
   # fails instead and names the range: Saturday's full run tests it, and the
   # next daily run starts from its commit. No toolchain, so it takes seconds.
@@ -1201,7 +1202,7 @@ jobs:
             echo run=false >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          estimate=$(scripts/estimate-mutant-shards.sh "$base" HEAD)
+          estimate=$(MUTANT_SHARD_CAP=8 scripts/estimate-mutant-shards.sh "$base" HEAD)
           count=$(sed -n 's/^mutant-shard-count=//p' <<< "$estimate")
           needed=$(sed -n 's/^mutant-shards-needed=//p' <<< "$estimate")
           if [ "$needed" -gt "$count" ]; then
@@ -1219,8 +1220,8 @@ jobs:
   # tested every mutant moves the next run's base on, whatever they found,
   # which `mutants-report` files; one with a shard that ran out of time or
   # failed to set up leaves it where it was. A shard holds up to 590 changed
-  # lines, as a pull request's does, and the plan refuses more than four;
-  # the time limits are the full run's, the safer of the two.
+  # lines, as a pull request's does, and the plan refuses more than eight;
+  # the time limits and the limit of shards at once are the full run's.
   mutants-daily:
     name: Mutation testing (daily, shard ${{ matrix.shard }} of ${{ needs.mutants-daily-plan.outputs.mutant-shard-count }})
     needs: mutants-daily-plan
@@ -1231,6 +1232,7 @@ jobs:
       contents: read
     strategy:
       fail-fast: false
+      max-parallel: 8
       matrix:
         shard: ${{ fromJSON(needs.mutants-daily-plan.outputs.mutant-shards) }}
     steps:
