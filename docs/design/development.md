@@ -369,7 +369,16 @@ A new migration, `migrations/NNNN_<slug>.sql` (data-model.md, "The operation log
 
 ### 13.8 Pull requests and merging
 
-`AGENTS.md` carries the short form of the rules every pull request follows. This section is the full text for stacking, titles, hotfixes, break-glass, the required check names, what a docs-only or guide-only pull request runs, what a pull request runs until `1.0.0`, the `Check` jobs' test step limit, CI's pinned Node and runner images, the `release` label, the jobs on the real service managers, the docs site's workflow, the Firefox and WebKit journeys, and screenshots in pull requests.
+`AGENTS.md` carries the short form of the rules every pull request follows. This section is the full text for a pull request's scope, stacking, titles, hotfixes, break-glass, the required check names, what a docs-only or guide-only pull request runs, what a pull request runs until `1.0.0`, the `Check` jobs' test step limit, CI's pinned Node and runner images, the `release` label, the jobs on the real service managers, the docs site's workflow, the Firefox and WebKit journeys, and screenshots in pull requests.
+
+**One behavior per pull request.** A pull request carries one behavior: what a person can now do, or what no longer goes wrong, said in one sentence, its title. Big pull requests get weaker reviews, since a reviewer, human or model, runs out of attention before it runs out of diff; they cost an agent its budget partway; and they hold the merge train longer (2026-12-06: #2034 grew an `unsafe` signal read it later dropped, #2046's first slice split in two after two agents ran out, and #2064's 24 files took a reviewer three runs to report).
+
+- **A title with "and" is two pull requests**, unless the two can't be told apart by a person: a refusal and the message that names it are one behavior.
+- **What the behavior needs comes first, on its own.** A refactor, a rename or a dependency bump it needs is its own pull request before it, as it is its own commit (AGENTS.md, "Commits").
+- **The size signal.** About 600 changed lines of production code, not counting tests, scenarios, docs, catalogs and fixtures, calls for a split check before the pull request opens. Over it, the body says why the change can't be split; under it, nothing is said.
+- **Each slice is safe to ship alone.** `main` stays releasable after each merge: nothing half-wired that a person can reach, no code waiting for a later slice to be used. A slice may leave a known limit that names the issue taking it.
+- **Scope found mid-work becomes an issue.** A related gap found while building is filed, not added, unless the pull request's own tests need it.
+- **Slices are planned before code.** A feature too big for one pull request is sliced in its plan, along a stable seam (machine and hub, store and use case, domain and UI), each slice with its title, and the maintainer agrees the slices before the first is built.
 
 **Stacking.** A pull request may stack on another that is still open when it builds on that work (a component that needs another component, the next slice of a feature) and waiting for the merge would hold it up. Pieces that can land independently still go off `main` separately.
 
