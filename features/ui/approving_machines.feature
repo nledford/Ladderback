@@ -34,6 +34,25 @@ Feature: Approving a waiting machine on the hub's page
     And the table "Waiting for approval" lists "demo-desktop" with the key fingerprint the machine showed
     And the machine "demo-laptop" is told the hub approved it
 
+  # The browser may raise the dialog's `close` event late (#2039). Focus goes
+  # to the waiting machines' heading as the approved machine's row leaves,
+  # before that event, so it never falls to the page while the event waits
+  # (#2052).
+  Scenario: Focus is on the waiting machines' heading as an approved machine's row leaves, before the dialog's close event comes
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" waits for approval on the hub
+    And a machine named "demo-desktop" waits for approval on the hub
+    When I open the address "/settings#machines"
+    And I skip to the content
+    And I press Tab until focus is on the button "Approve demo-laptop"
+    And I press Enter
+    And I press Tab until focus is on the textbox "Hub key fingerprint" in the dialog
+    And I type the hub key's fingerprint
+    And I press Tab until focus is on the button "Approve demo-laptop" in the dialog
+    And I press Enter while the browser holds back the dialog's close event
+    Then the table "Approved machines" lists "demo-laptop" with the key fingerprint the machine showed
+    And focus is on the heading "Waiting for approval" before the dialog's held close event comes, and stays there
+
   Scenario: A wrong fingerprint approves nothing, and the review says so
     Given a hub with sign-in off
     And a machine named "demo-laptop" waits for approval on the hub

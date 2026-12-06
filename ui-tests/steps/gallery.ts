@@ -316,33 +316,41 @@ const SNAPSHOTS: Record<string, string> = {
   - table "Demo jobs":
     - caption: Demo jobs
     - rowgroup:
-      - row "Job Status Actions Guide":
+      - row "Job Status Sort by status Actions Guide":
         - columnheader "Job"
-        - columnheader "Status"
+        - columnheader "Status Sort by status":
+          - text: Status
+          - button "Sort by status"
         - columnheader "Actions"
         - columnheader "Guide"
     - rowgroup:
-      - row "photos Waiting Star ⁨photos⁩ rustic's guide for ⁨photos⁩ (goes to another site)":
+      - row "photos Waiting Star ⁨photos⁩ Move ⁨photos⁩ on Remove ⁨photos⁩ rustic's guide for ⁨photos⁩ (goes to another site)":
         - rowheader "photos"
         - cell "Waiting"
-        - cell "Star ⁨photos⁩":
+        - cell "Star ⁨photos⁩ Move ⁨photos⁩ on Remove ⁨photos⁩":
           - button "Star ⁨photos⁩"
+          - button "Move ⁨photos⁩ on"
+          - button "Remove ⁨photos⁩"
         - cell "rustic's guide for ⁨photos⁩ (goes to another site)":
           - link "rustic's guide for ⁨photos⁩ (goes to another site)":
             - /url: https://rustic.cli.rs/
-      - row "music Waiting Star ⁨music⁩ rustic's guide for ⁨music⁩ (goes to another site)":
+      - row "music Waiting Star ⁨music⁩ Move ⁨music⁩ on Remove ⁨music⁩ rustic's guide for ⁨music⁩ (goes to another site)":
         - rowheader "music"
         - cell "Waiting"
-        - cell "Star ⁨music⁩":
+        - cell "Star ⁨music⁩ Move ⁨music⁩ on Remove ⁨music⁩":
           - button "Star ⁨music⁩"
+          - button "Move ⁨music⁩ on"
+          - button "Remove ⁨music⁩"
         - cell "rustic's guide for ⁨music⁩ (goes to another site)":
           - link "rustic's guide for ⁨music⁩ (goes to another site)":
             - /url: https://rustic.cli.rs/
-      - row "documents Waiting Star ⁨documents⁩ rustic's guide for ⁨documents⁩ (goes to another site)":
+      - row "documents Waiting Star ⁨documents⁩ Move ⁨documents⁩ on Remove ⁨documents⁩ rustic's guide for ⁨documents⁩ (goes to another site)":
         - rowheader "documents"
         - cell "Waiting"
-        - cell "Star ⁨documents⁩":
+        - cell "Star ⁨documents⁩ Move ⁨documents⁩ on Remove ⁨documents⁩":
           - button "Star ⁨documents⁩"
+          - button "Move ⁨documents⁩ on"
+          - button "Remove ⁨documents⁩"
         - cell "rustic's guide for ⁨documents⁩ (goes to another site)":
           - link "rustic's guide for ⁨documents⁩ (goes to another site)":
             - /url: https://rustic.cli.rs/`,

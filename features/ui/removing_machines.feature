@@ -43,6 +43,37 @@ Feature: Rejecting a waiting machine, or removing an approved one, on the hub's 
     And the page says "No machine is approved yet."
     And focus is on the heading "Approved machines"
 
+  # The browser queues a dialog's `close` event, and may raise it late, after
+  # the reader's next key press, or after the row has left (#2039). Focus goes
+  # to the table's heading as the machine's row leaves, before that event, so
+  # it never falls to the page while the event waits (#2052). A machine stays
+  # beside it, so its row leaves a table that still shows.
+  Scenario: Focus is on the waiting machines' heading as a rejected machine's row leaves, before the dialog's close event comes
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" waits for approval on the hub
+    And a machine named "demo-desktop" waits for approval on the hub
+    When I open the address "/settings#machines"
+    And I skip to the content
+    And I press Tab until focus is on the button "Reject demo-laptop"
+    And I press Enter
+    And I press Tab until focus is on the button "Reject demo-laptop" in the dialog
+    And I press Enter while the browser holds back the dialog's close event
+    Then the table "Waiting for approval" no longer lists "demo-laptop"
+    And focus is on the heading "Waiting for approval" before the dialog's held close event comes, and stays there
+
+  Scenario: Focus is on the approved machines' heading as a removed machine's row leaves, before the dialog's close event comes
+    Given a hub with sign-in off
+    And a machine named "demo-macbook" is approved on the hub
+    And a machine named "demo-laptop" is approved on the hub
+    When I open the address "/settings#machines"
+    And I skip to the content
+    And I press Tab until focus is on the button "Remove demo-macbook"
+    And I press Enter
+    And I press Tab until focus is on the button "Remove demo-macbook" in the dialog
+    And I press Enter while the browser holds back the dialog's close event
+    Then the table "Approved machines" no longer lists "demo-macbook"
+    And focus is on the heading "Approved machines" before the dialog's held close event comes, and stays there
+
   Scenario: A machine removed on another page of the hub leaves the Machines tab at once
     Given a hub with sign-in off
     And the page's clock stands still from the start until a step moves it on

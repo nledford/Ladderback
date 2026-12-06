@@ -364,9 +364,11 @@ struct DemoJob {
 /// The live table's demo (`#live-table-demo`): a button that moves the next
 /// demo job's status on, as a live update would (photos, then music, then
 /// documents, each waiting, running, done and round again), and a table
-/// whose status column carries the change mark (decision 129), each row
-/// with a toggle a keyboard moves focus into the row with, and last a link
-/// to another site.
+/// whose status column carries the change mark (decision 129) and sorts,
+/// each row with a toggle a keyboard moves focus into the row with, a
+/// button that moves its own job's status on, which, sorted by status,
+/// moves the row, and one that takes the row away, and last a link to
+/// another site.
 #[component]
 pub(super) fn LiveTableDemo(localizer: Arc<Localizer>) -> impl IntoView {
     let t = {
@@ -415,7 +417,13 @@ pub(super) fn LiveTableDemo(localizer: Arc<Localizer>) -> impl IntoView {
             (move || row.with(|row| statuses.get(row.step).cloned().unwrap_or_default())).into_any()
         },
     )
-    .cued(Cue::new(status_of, t(msg::UI_TABLE_CUE_UNSEEN)));
+    .cued(Cue::new(status_of, t(msg::UI_TABLE_CUE_UNSEEN)))
+    .sorted_by(Sort::new(
+        t(msg::UI_GALLERY_LIVE_TABLE_SORT_STATUS),
+        t(msg::UI_GALLERY_LIVE_TABLE_SORTED_STATUS_UP),
+        t(msg::UI_GALLERY_LIVE_TABLE_SORTED_STATUS_DOWN),
+        |row: &DemoJob| SortKey::Number(i64::try_from(row.step).unwrap_or(i64::MAX)),
+    ));
     let marks = ChangeMarks::<String>::new();
     let marked_seen = Callback::new({
         let localizer = Arc::clone(&localizer);
@@ -434,17 +442,33 @@ pub(super) fn LiveTableDemo(localizer: Arc<Localizer>) -> impl IntoView {
         t(msg::UI_GALLERY_TABLE_ACTIONS),
         Rem::tenths(140),
         move |row: Signal<DemoJob>| {
-            let label = row.with_untracked(|row| {
-                text_with(
-                    &star_localizer,
-                    msg::UI_GALLERY_LIVE_TABLE_STAR,
-                    &[("job", MsgArg::Text(row.name.clone()))],
-                )
-            });
+            let name = row.with_untracked(|row| row.name.clone());
+            let named = |id| text_with(&star_localizer, id, &[("job", MsgArg::Text(name.clone()))]);
+            let (label, move_on, remove) = (
+                named(msg::UI_GALLERY_LIVE_TABLE_STAR),
+                named(msg::UI_GALLERY_LIVE_TABLE_MOVE_ON),
+                named(msg::UI_GALLERY_LIVE_TABLE_REMOVE),
+            );
             let starred = RwSignal::new(false);
             let press = Callback::new(move |()| starred.update(|starred| *starred = !*starred));
-            view! { <Button content=Content::Text(label.into()) pressed=starred on_press=press /> }
-                .into_any()
+            let moved = name.clone();
+            let move_press = Callback::new(move |()| {
+                jobs.update(|jobs| {
+                    if let Some(job) = jobs.iter_mut().find(|job| job.name == moved) {
+                        job.step = (job.step + 1) % 3;
+                    }
+                });
+            });
+            let remove_press =
+                Callback::new(move |()| jobs.update(|jobs| jobs.retain(|job| job.name != name)));
+            view! {
+                <div class=ACTIONS>
+                    <Button content=Content::Text(label.into()) pressed=starred on_press=press />
+                    <Button content=Content::Text(move_on.into()) on_press=move_press />
+                    <Button content=Content::Text(remove.into()) on_press=remove_press />
+                </div>
+            }
+            .into_any()
         },
     );
     // Another site's link in the row's last cell, far past a small screen's
