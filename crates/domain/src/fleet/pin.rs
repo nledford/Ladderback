@@ -24,6 +24,11 @@ const ADDRESS: &str = "address";
 /// Its kind is the pin's `tls`: an address of another kind would need a
 /// name of its own, so a build that reads this pin still reads that one.
 const GIVEN_ADDRESS: &str = "given-address";
+/// The certificate key pinned at the address the person gave, when a new
+/// key there was pinned alone (§16, decision 186); optional, so not in
+/// `KNOWN`. A build that doesn't read it checks that address against
+/// `tls`.
+const GIVEN_TLS: &str = "given-tls";
 /// When a token last paired this machine with the hub; optional, as a pin
 /// written before it was kept has none, so not in `KNOWN`.
 const PAIRED_AT: &str = "paired-at";
@@ -52,7 +57,9 @@ const TLS_CA: &str = "ca";
 pub struct HubPin {
     /// The hub key every message of the hub is checked against.
     pub hub_key: PublicKey,
-    /// How the hub's TLS certificate is checked at the token's address.
+    /// How the hub's TLS certificate is checked at the token's address,
+    /// and at the address the person gave unless a key was pinned there
+    /// alone.
     pub tls: TokenTls,
     /// The recovery key, which only a rotation it signs itself replaces.
     pub recovery_key: PublicKey,
@@ -65,8 +72,12 @@ pub struct HubPin {
     pub address: HubAddress,
     /// The address the person gave this machine for its hub after pairing
     /// (`ladderback pair <address>`), kept once the hub proved its key
-    /// there. It is tried before the token's, with the same `tls`.
+    /// there. It is tried before the token's, with the same `tls` unless a
+    /// key was pinned there alone.
     pub given_address: Option<HubAddress>,
+    /// The certificate key pinned at the given address alone, once a new
+    /// key at one of the two addresses was pinned (§16, decision 186).
+    given_tls: Option<Fingerprint>,
     /// When a token last paired this machine with this hub, on the
     /// machine's clock; none in a pin kept before it was.
     pub paired_at: Option<Timestamp>,
@@ -110,6 +121,7 @@ impl HubPin {
             generation: 1,
             address,
             given_address: None,
+            given_tls: None,
             paired_at: None,
             unknown: Vec::new(),
         }
@@ -163,6 +175,7 @@ impl HubPin {
             .given_address
             .iter()
             .map(|address| (GIVEN_ADDRESS, address.as_str().to_owned()));
+        let given_tls = self.given_tls.iter().map(|key| (GIVEN_TLS, key.full_hex()));
         let paired = self.paired_at.iter().map(|at| (PAIRED_AT, at.to_string()));
         let unknown = self
             .unknown
@@ -171,6 +184,7 @@ impl HubPin {
         known
             .into_iter()
             .chain(given)
+            .chain(given_tls)
             .chain(paired)
             .chain(unknown)
             .map(|(name, value)| format!("{name} = {value}\n"))
@@ -181,27 +195,34 @@ impl HubPin {
     /// token's, which nothing removes (decision 120, "Addresses and the
     /// transport statement").
     pub fn addresses(&self) -> impl Iterator<Item = &HubAddress> {
-        let given = self
-            .given_address
+        self.given_of_its_own()
+            .into_iter()
+            .chain(std::iter::once(&self.address))
+    }
+
+    /// The address the person gave, unless it is the token's own: a pin
+    /// read with that as its given address holds the token's alone.
+    fn given_of_its_own(&self) -> Option<&HubAddress> {
+        self.given_address
             .as_ref()
-            .filter(|given| **given != self.address);
-        given.into_iter().chain(std::iter::once(&self.address))
+            .filter(|given| **given != self.address)
     }
 
     /// Keeps `address` as the one the person gave; the token's own address
-    /// is always kept, so giving it drops the other. Says whether the pin
-    /// changed; one that would be written past [`MAX_PIN_BYTES`] is refused
-    /// and kept as it was.
+    /// is always kept, so giving it drops the other. A newly given address
+    /// is checked with the pin's `tls`. Says whether the pin changed; one
+    /// that would be written past [`MAX_PIN_BYTES`] is refused and kept as
+    /// it was.
     pub fn give_address(&mut self, address: HubAddress) -> Result<bool, PinRefused> {
         let given = (address != self.address).then_some(address);
         if given == self.given_address {
             return Ok(false);
         }
-        let kept = std::mem::replace(&mut self.given_address, given);
-        if self.to_text().len() > MAX_PIN_BYTES {
-            self.given_address = kept;
-            return Err(PinRefused::TooLong);
-        }
+        self.replace_with(Self {
+            given_address: given,
+            given_tls: None,
+            ..self.clone()
+        })?;
         Ok(true)
     }
 
@@ -254,18 +275,47 @@ impl HubPin {
         })
     }
 
-    /// How the hub's TLS certificate is checked at `address`: the key the
-    /// address the person gave was pinned to when it was, and the pin's
-    /// `tls` for any other.
+    /// How the hub's TLS certificate is checked at `address`: the key
+    /// pinned at the address the person gave alone, when one was, and the
+    /// pin's `tls` at any other.
     pub fn tls_at(&self, address: &HubAddress) -> TokenTls {
-        todo!("{address:?}")
+        match (self.tls, self.given_tls) {
+            (TokenTls::Pinned(_), Some(key)) if self.given_of_its_own() == Some(address) => {
+                TokenTls::Pinned(key)
+            }
+            (tls, _) => tls,
+        }
     }
 
     /// Pins `key` as the hub's certificate key at `address`, one of the
     /// pin's own, once the hub's proof on a session that presented it held
-    /// (§16, decision 186). Says whether the pin changed.
+    /// (§16, decision 186); the pin's other address keeps the key it had.
+    /// An address the pin doesn't hold, or a pin behind a CA certificate,
+    /// is never pinned. Says whether the pin changed; one that would be
+    /// written past [`MAX_PIN_BYTES`] is refused and kept as it was.
     pub fn repin(&mut self, address: &HubAddress, key: Fingerprint) -> Result<bool, PinRefused> {
-        todo!("{address:?} {key:?}")
+        let TokenTls::Pinned(pinned) = self.tls else {
+            return Ok(false);
+        };
+        let mut pin = self.clone();
+        if *address == self.address {
+            if self.given_of_its_own().is_some() {
+                pin.given_tls = Some(self.given_tls.unwrap_or(pinned));
+            }
+            pin.tls = TokenTls::Pinned(key);
+        } else if self.given_of_its_own() == Some(address) {
+            pin.given_tls = Some(key);
+        } else {
+            return Ok(false);
+        }
+        if pin.given_tls.map(TokenTls::Pinned) == Some(pin.tls) {
+            pin.given_tls = None;
+        }
+        if pin == *self {
+            return Ok(false);
+        }
+        self.replace_with(pin)?;
+        Ok(true)
     }
 }
 
@@ -287,6 +337,7 @@ struct Read {
     generation: Option<u64>,
     address: Option<HubAddress>,
     given_address: Option<HubAddress>,
+    given_tls: Option<Fingerprint>,
     paired_at: Option<Timestamp>,
     unknown: Vec<(String, String)>,
 }
@@ -299,6 +350,13 @@ impl Read {
             };
             let address = HubAddress::parse(value).map_err(|_| unreadable)?;
             return set(&mut self.given_address, GIVEN_ADDRESS, address);
+        }
+        if name == GIVEN_TLS {
+            let unreadable = PinRefused::Unreadable { name: GIVEN_TLS };
+            let Some(TokenTls::Pinned(key)) = tls(value) else {
+                return Err(unreadable);
+            };
+            return set(&mut self.given_tls, GIVEN_TLS, key);
         }
         if name == PAIRED_AT {
             let unreadable = PinRefused::Unreadable { name: PAIRED_AT };
@@ -332,9 +390,11 @@ impl Read {
         }
     }
 
+    /// The pin the lines gave. A `given-tls` needs a `given-address` other
+    /// than the token's: the key is pinned there alone.
     fn finish(self) -> Result<HubPin, PinRefused> {
         let missing = |name| PinRefused::Missing { name };
-        Ok(HubPin {
+        let pin = HubPin {
             hub_key: self.hub_key.ok_or(missing(HUB_KEY))?,
             tls: self.tls.ok_or(missing(TLS))?,
             recovery_key: self.recovery_key.ok_or(missing(RECOVERY_KEY))?,
@@ -342,9 +402,14 @@ impl Read {
             generation: self.generation.ok_or(missing(GENERATION))?,
             address: self.address.ok_or(missing(ADDRESS))?,
             given_address: self.given_address,
+            given_tls: self.given_tls,
             paired_at: self.paired_at,
             unknown: self.unknown,
-        })
+        };
+        if pin.given_tls.is_some() && pin.given_of_its_own().is_none() {
+            return Err(PinRefused::Contradicts { name: GIVEN_TLS });
+        }
+        Ok(pin)
     }
 }
 

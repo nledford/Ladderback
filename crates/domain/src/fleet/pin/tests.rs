@@ -761,3 +761,21 @@ fn a_new_tls_key_that_would_make_the_pin_too_long_is_refused() {
     );
     assert_eq!(full.to_text(), text);
 }
+
+/// A pin behind a CA certificate checks every address against the CA,
+/// whatever key its text pins at the given address.
+#[test]
+fn a_pin_behind_a_ca_certificate_checks_every_address_against_the_ca() {
+    let mut pin = pin();
+    pin.tls = TokenTls::Ca;
+    let text = format!(
+        "{}given-address = https://hub-new.example:9898\ngiven-tls = {}\n",
+        pin.to_text(),
+        fingerprint(0x6b).full_hex()
+    );
+    let read = HubPin::parse(&text).unwrap();
+    assert_eq!(
+        read.tls_at(&address("https://hub-new.example:9898")),
+        TokenTls::Ca
+    );
+}

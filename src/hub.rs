@@ -549,6 +549,11 @@ async fn make(
         msg::CLI_PAIRING_TOKEN_MADE,
         &[("id", text(id)), ("expires", expires), ("offset", offset)],
     )?;
+    // A hub rebuilt elsewhere keeps no IP address, so a name serves its
+    // machines better (§16, decision 186).
+    if address.names_an_ip() {
+        say(localizer, msg::CLI_PAIRING_TOKEN_NAME_OVER_IP, &[])?;
+    }
     Ok(ExitCode::SUCCESS)
 }
 

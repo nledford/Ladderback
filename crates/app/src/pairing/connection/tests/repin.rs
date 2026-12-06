@@ -168,6 +168,23 @@ async fn an_address_is_retried_once_per_attempt() {
     }
 }
 
+/// An address behind a CA certificate (kind 0) is never retried.
+#[tokio::test]
+async fn an_address_behind_a_ca_certificate_is_never_retried() {
+    let hub = hub(1);
+    let identity = paired(&hub, 1).await;
+    let mut pin = pin_of(&identity).await;
+    pin.tls = TokenTls::Ca;
+    identity.write_pin(&pin).await.unwrap();
+    let connector = Arc::new(Mismatching::default());
+    let failed = connecting(identity.clone(), connector.clone())
+        .connect(agent_id(1), hostname(1), None)
+        .await;
+    assert_eq!(failed, Err(ConnectFailure::Link(LinkError::PinMismatch)));
+    assert_eq!(connector.any_key.load(Ordering::SeqCst), 0);
+    assert_eq!(pin_of(&identity).await, pin);
+}
+
 /// A connection on `connector` that stops right after its first write of
 /// the pin, as a machine that stops then does, and what it had sent at
 /// each write.
