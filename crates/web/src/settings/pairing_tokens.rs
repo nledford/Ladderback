@@ -26,7 +26,7 @@ use crate::backend::Rereads;
 use crate::components::button::Content;
 use crate::components::{
     Button, Column, Confirmation, Name, ReviewDialog, Sentences, State, Table, Working,
-    dialog_refusal_alert, hand_focus_when_gone,
+    dialog_refusal_alert,
 };
 use crate::live::reply;
 use crate::pairing::unused::{UnusedTokens, gone_on_refusal};
@@ -207,6 +207,7 @@ pub(crate) fn PairingTokens(localizer: Arc<Localizer>, list: UnusedTokens) -> im
             columns=columns
             rows=list.shown()
             key=|row: &UnusedPairingTokenDto| row.token_id.clone()
+            row_focus_fallback=HEADING_ID
             state=list.shown_state()
             sentences=Sentences {
                 loading: text(&localizer, msg::UI_PAIRING_TOKENS_LOADING),
@@ -311,18 +312,16 @@ fn columns(
         Rem::tenths(70),
         move |row: Signal<UnusedPairingTokenDto>| {
             // Drawn once, so a read of the list never replaces the button
-            // focus is on; focus goes to the heading when its row leaves.
+            // focus is on; focus goes to the heading as its row leaves (the
+            // table's `row_focus_fallback`).
             let token_id = row.with_untracked(|row| row.token_id.clone());
             let label = of_token(&labels, msg::UI_PAIRING_TOKEN_REVOKE, &token_id);
-            let button = NodeRef::<leptos::html::Button>::new();
-            hand_focus_when_gone(button, HEADING_ID.to_owned());
             let press = Callback::new(move |()| choose.run(row.get_untracked()));
             view! {
                 <Button
                     id=revoke_id(&token_id)
                     content=Content::Text(label.into())
                     size=Size::Small
-                    node_ref=button
                     on_press=press
                 />
             }

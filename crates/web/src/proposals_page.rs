@@ -261,8 +261,10 @@ pub(crate) fn Proposals(localizer: Arc<Localizer>) -> impl IntoView {
 /// The list of pending proposals, named by the page's heading: a Review
 /// button each, named for the proposal and who proposed it. Its items are
 /// keyed by the proposal's ID, so a read again never replaces a button a
-/// reader has focused; one whose proposal goes while it holds focus hands
-/// focus to the page's heading.
+/// reader has focused. One whose proposal goes while it holds focus hands
+/// focus to the page's heading only when the whole list is replaced: an item
+/// that leaves the keyed list has left the page before that handoff runs, so
+/// focus may already have fallen (#2067).
 fn proposals_list(localizer: Arc<Localizer>, list: List, open: Callback<String>) -> impl IntoView {
     view! {
         <ul class="proposals" aria-labelledby=PAGE_HEADING_ID>

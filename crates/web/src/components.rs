@@ -621,8 +621,11 @@ pub(crate) fn holds_focus(element: &web_sys::Element) -> bool {
 /// its Cancel button do when the run ends, so focus does not fall to the page
 /// (WCAG 2.4.3; §16, decision 83). It is a cleanup of the reactive view being
 /// built, which runs before that view takes the element off the page, so it
-/// still knows whether the element holds focus. For a whole subtree or a
-/// keyed list, capture focus before the DOM changes and recover it afterward.
+/// still knows whether the element holds focus. A keyed list takes its item
+/// off the page before the item's cleanups run, so the hand-off finds focus
+/// already fallen: a control in a table's row hands focus on through the
+/// table's `row_focus_fallback`, as its row leaves (#2052), and for a whole
+/// subtree, capture focus before the DOM changes and recover it afterward.
 pub(crate) fn hand_focus_when_gone<E>(node: NodeRef<E>, then_focus: String)
 where
     E: leptos::html::ElementType,

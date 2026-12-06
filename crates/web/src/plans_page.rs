@@ -461,7 +461,9 @@ fn plans_table(
 }
 
 /// A plan's Change and Delete buttons, named for it. Each hands focus to the
-/// page's heading when its row goes while it holds focus, as after a delete.
+/// page's heading when it goes while it holds focus, but only when the whole
+/// table is replaced: a row that leaves the keyed table has left the page
+/// before this handoff runs, so focus has already fallen (#2068).
 fn plan_actions(
     localizer: &Localizer,
     id: String,

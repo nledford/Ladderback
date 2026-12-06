@@ -74,6 +74,25 @@ Feature: Rejecting a waiting machine, or removing an approved one, on the hub's 
     Then the table "Approved machines" no longer lists "demo-macbook"
     And focus is on the heading "Approved machines" before the dialog's held close event comes, and stays there
 
+  # Only the row focus is in hands focus on as it leaves: a machine removed
+  # on another page takes a row focus isn't in, and focus stays where the
+  # reader put it, on a row that stays or outside the table (#2052).
+  Scenario: A machine removed on another page leaves focus where it was, on a staying machine's button or on Pause live updates
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" waits for approval on the hub
+    And a machine named "demo-desktop" waits for approval on the hub
+    And a machine named "demo-tablet" waits for approval on the hub
+    When I open the address "/settings#machines"
+    And I skip to the content
+    And I press Tab until focus is on the button "Reject demo-desktop"
+    And a person removes "demo-laptop" on another page of the hub
+    Then the table "Waiting for approval" no longer lists "demo-laptop"
+    And focus is kept on the button "Reject demo-desktop"
+    When I press Shift+Tab until focus is on the button "Pause live updates"
+    And a person removes "demo-tablet" on another page of the hub
+    Then the table "Waiting for approval" no longer lists "demo-tablet"
+    And focus is kept on the button "Pause live updates"
+
   Scenario: A machine removed on another page of the hub leaves the Machines tab at once
     Given a hub with sign-in off
     And the page's clock stands still from the start until a step moves it on

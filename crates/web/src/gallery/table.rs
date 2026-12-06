@@ -514,6 +514,7 @@ pub(super) fn LiveTableDemo(localizer: Arc<Localizer>) -> impl IntoView {
                 columns=vec![status, star, guide]
                 rows=jobs
                 key=|row: &DemoJob| row.name.clone()
+                row_focus_fallback=LIVE_TABLE_HEADING_ID
                 state=State::Ready
                 sentences=Sentences {
                     loading: t(msg::UI_GALLERY_TABLE_LOADING),
@@ -527,7 +528,7 @@ pub(super) fn LiveTableDemo(localizer: Arc<Localizer>) -> impl IntoView {
 }
 
 /// The `id` of the live table demo's heading, where Mark all as seen hands
-/// focus as it goes.
+/// focus as it goes, and where focus goes as a row it was in leaves.
 const LIVE_TABLE_HEADING_ID: &str = "live-table-demo-heading";
 
 /// What marks a demo job's row: the step its status has reached.

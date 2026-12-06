@@ -175,7 +175,7 @@ pub fn positions<R, K: Eq + Hash>(rows: &[R], key: impl Fn(&R) -> K) -> HashMap<
 /// `shown`'s count, can't be read that way, and no row of it leaves as far
 /// as this knows. The table hands focus on before such a row goes (#2052).
 pub fn row_leaves<K: PartialEq>(shown: &[K], drawn: usize, at: usize, next: &[K]) -> bool {
-    todo!("#2052: {}, {drawn}, {at}, {}", shown.len(), next.len())
+    drawn == shown.len() && shown.get(at).is_some_and(|key| !next.contains(key))
 }
 
 /// Where the rows a table shows stand, as its caller knows it.

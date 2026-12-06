@@ -55,7 +55,7 @@ use crate::components::link::rules::{Destination, LinkPlacement, Matching};
 use crate::components::{
     ACTIONS, Alert, Button, Column, Confirmation, Fingerprint, Link, Name, PauseUpdates,
     ReviewDialog, Sentences, State, StepUp, StepUpField, Table, Working, dialog_refusal_alert,
-    focus_element, hand_focus_when_gone,
+    focus_element,
 };
 use crate::live::{reply, say};
 use crate::machines_list::{
@@ -539,6 +539,7 @@ pub(crate) fn Machines(
             columns=waiting_columns
             rows=listed.of(AgentStatusDto::Pending)
             key=|row: &HubAgentDto| row.machine_id.clone()
+            row_focus_fallback=WAITING_HEADING_ID
             state=listed.shown_state()
             sentences=Sentences {
                 loading: t(msg::UI_MACHINES_LOADING),
@@ -555,6 +556,7 @@ pub(crate) fn Machines(
             columns=approved_columns
             rows=listed.of(AgentStatusDto::Approved)
             key=|row: &HubAgentDto| row.machine_id.clone()
+            row_focus_fallback=APPROVED_HEADING_ID
             state=listed.shown_state()
             sentences=Sentences {
                 loading: t(msg::UI_MACHINES_LOADING),
@@ -1006,8 +1008,9 @@ fn leave_review(
 }
 
 /// A cell of the row's Reject or Remove button, which `choose` opens the
-/// review with. Drawn once, as the Approve button is; focus goes to
-/// `heading` when its row leaves the table.
+/// review with. Drawn once, as the Approve button is; focus goes to its
+/// table's heading as its row leaves the table (the table's
+/// `row_focus_fallback`).
 fn leave_button(
     localizer: &Localizer,
     row: Signal<HubAgentDto>,
@@ -1021,15 +1024,12 @@ fn leave_button(
         )
     });
     let label = of_machine(localizer, words.button, &hostname);
-    let button = NodeRef::<leptos::html::Button>::new();
-    hand_focus_when_gone(button, words.heading.to_owned());
     let press = Callback::new(move |()| choose.run(row.get_untracked()));
     view! {
         <Button
             id=leave_id(&agent_id)
             content=Content::Text(label.into())
             size=Size::Small
-            node_ref=button
             on_press=press
         />
     }
@@ -1189,13 +1189,11 @@ fn waiting_columns(
         Rem::tenths(70),
         move |row: Signal<HubAgentDto>| {
             // Drawn once, so a read of the list every few seconds never
-            // replaces the button focus is on; focus goes to the heading
-            // when its row leaves the table.
+            // replaces the button focus is on; focus goes to the heading as
+            // its row leaves the table (the table's `row_focus_fallback`).
             let (hostname, agent_id) =
                 row.with_untracked(|row| (row.hostname.clone(), row.machine_id.clone()));
             let label = of_machine(&labels, msg::UI_MACHINES_APPROVE, &hostname);
-            let button = NodeRef::<leptos::html::Button>::new();
-            hand_focus_when_gone(button, WAITING_HEADING_ID.to_owned());
             let press = Callback::new(move |()| choose.run(row.get_untracked()));
             let reject = leave_button(&labels, row, leave);
             view! {
@@ -1204,7 +1202,6 @@ fn waiting_columns(
                         id=approve_id(&agent_id)
                         content=Content::Text(label.into())
                         size=Size::Small
-                        node_ref=button
                         on_press=press
                     />
                     {reject}
