@@ -121,7 +121,8 @@ pub struct HookOutcome {
     pub stderr: HookOutput,
     /// The parts of the agent's priority the hook didn't start at, so it
     /// ran at the priority the daemon has for them (§16, decision 209):
-    /// each is a warning of the operation's (#2064).
+    /// each is a warning of the operation's (#2064). Empty for a hook that
+    /// never started, whatever its status: it ran at no priority.
     pub priority_refused: Vec<super::PriorityRefusal>,
 }
 

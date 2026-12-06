@@ -882,9 +882,24 @@ impl RunOperation {
     /// Attaches a warning for each part of the agent's priority the system
     /// didn't lower for a hook, which ran on at the priority it started
     /// with for that part (§16, decision 209; #2064), and tells an open
-    /// page of each.
+    /// page of each. The refusals alone decide: the port leaves them empty
+    /// for a hook that never started.
     async fn priority_not_lowered(&self, run: &mut Run, outcome: &HookOutcome) {
-        let _ = (run, outcome, crate::announce::operation_warning);
+        for refusal in &outcome.priority_refused {
+            let warning = Warning {
+                kind: WarningKind::PriorityNotLowered,
+                item: Some(refusal.part.code().to_owned()),
+                during: "hook".to_owned(),
+                detail: refusal.reason.code().to_owned(),
+            };
+            let news = crate::announce::operation_warning(run.operation.id(), &warning);
+            if run.operation.attach_warning(warning).is_err() {
+                return;
+            }
+            if let Some(events) = &self.events {
+                events.publish(news).await;
+            }
+        }
     }
 
     fn fail(&self, run: &mut Run, reason: FailureReason) {

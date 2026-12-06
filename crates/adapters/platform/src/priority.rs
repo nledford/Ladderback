@@ -493,7 +493,7 @@ fn find<'a>(paths: &[&'a str]) -> Result<&'a str, Unlowered> {
         .find(|path| Path::new(path).is_file())
         .ok_or_else(|| {
             Unlowered::new(
-                RefusalReason::Refused,
+                RefusalReason::ToolMissing,
                 format!("{} isn't installed", paths.join(" or ")),
             )
         })
@@ -560,7 +560,7 @@ fn answer_within(
                 limit.as_secs_f32()
             )
         };
-        Unlowered::new(RefusalReason::Refused, said)
+        Unlowered::new(RefusalReason::TimedOut, said)
     })
 }
 

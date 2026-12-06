@@ -361,6 +361,14 @@ impl Context {
             index_read_at,
             repository: repository.cloned(),
         })?;
+        for refusal in &self.process.priority_refused {
+            self.events.emit(&WorkerEvent::Warning {
+                code: api::WarningCode::PriorityNotLowered,
+                item: Some(refusal.part.code().to_owned()),
+                during: "worker".to_owned(),
+                detail: refusal.reason.code().to_owned(),
+            })?;
+        }
         if let Some(budget) = budget {
             let watchdog = Watchdog::start(
                 Deadline::after_index_read(index_read_at, budget),

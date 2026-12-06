@@ -1054,13 +1054,13 @@ warning-database-copy-not-taken = { -brand-name } could not copy its database at
 # A backup, a maintenance run or a hook went ahead at the priority it started with for one part of the agent's priority, because the system didn't lower that part. The run itself is not affected: it is slower to step aside for the rest of the machine, nothing more.
 # $part (text): which part: cpu (the processor, lowered by the nice value) or disk.
 # $reason (text): why: refused (the system said no), timed-out (the system's tool didn't answer within 2 seconds) or tool-missing (the system's tool isn't installed).
-# `renice`, `ionice`, `util-linux`, `config.toml`, `[agent]` and `nice = 0` are names of programs, files and settings, typed as they are: keep them string literals.
+# `config.toml`, `[agent]` and `nice = 0` are names of programs, files and settings, typed as they are: keep them string literals.
 warning-priority-not-lowered = { $part ->
-    [cpu] This run went ahead at the processor's usual priority, not in the background as the agent's priority asks.
-   *[disk] This run went ahead at the disk's usual priority, not in the background as the agent's priority asks.
+    [cpu] The system didn't lower this run's processor priority as the agent's priority asks, so it ran at the processor priority it started with.
+   *[disk] The system didn't lower this run's disk priority as the agent's priority asks, so it ran at the disk priority it started with.
 } { $reason ->
     [timed-out] The system's tool for it didn't answer within 2 seconds, which happens when the machine is very busy. The next run asks again.
-    [tool-missing] The system's tool for it isn't installed. Install { "renice" } and { "ionice" }, which come with { "util-linux" }, or set { "nice = 0" } in the { "[agent]" } section of { "config.toml" } to stop asking.
+    [tool-missing] The system's tool for it isn't installed; the daemon's log names it. Install that tool and restart { -brand-name }, or set { "nice = 0" } in the { "[agent]" } section of { "config.toml" } to stop asking.
    *[refused] The system refused to lower it, as a container or a service's limits can. Allow the change where the service is set up, or set { "nice = 0" } in the { "[agent]" } section of { "config.toml" } to stop asking.
 }
 

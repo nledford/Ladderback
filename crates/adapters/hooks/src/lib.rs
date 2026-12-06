@@ -48,7 +48,8 @@ use std::time::Duration;
 
 use app::ports::{
     CurrentPriority, HOOK_TIMEOUT, HookContext, HookOutcome, HookOutput, HookRunner, HookStatus,
-    MAX_HOOK_OUTPUT_BYTES, PRIORITY_LOOKUP_LIMIT, PriorityRefusal, ProcessPriority,
+    MAX_HOOK_OUTPUT_BYTES, PRIORITY_LOOKUP_LIMIT, PriorityPart, PriorityRefusal, ProcessPriority,
+    RefusalReason,
 };
 use async_trait::async_trait;
 use domain::planning::{BackgroundWork, HookEntry, Lowering, Priority};
@@ -162,8 +163,17 @@ impl HookPriority {
 /// that start a hook lowered didn't answer within
 /// [`PRIORITY_LOOKUP_LIMIT`].
 fn unanswered(lowering: Lowering) -> Vec<PriorityRefusal> {
-    let _ = lowering;
-    todo!()
+    PriorityPart::asked(lowering, cfg!(target_os = "macos"))
+        .into_iter()
+        .map(|part| PriorityRefusal {
+            part,
+            reason: RefusalReason::TimedOut,
+            detail: format!(
+                "the system's tools didn't answer within {} s",
+                PRIORITY_LOOKUP_LIMIT.as_secs()
+            ),
+        })
+        .collect()
 }
 
 /// What is said of the parts of a hook's priority the system can't give.
@@ -404,7 +414,10 @@ impl ProcessHookRunner {
                 Captured::default(),
             );
         };
-        let mut captured = Captured::default();
+        let mut captured = Captured {
+            started: true,
+            ..Captured::default()
+        };
         let outcome = captured
             .read(&mut running.child, &mut pipes, self.timeout)
             .await;
@@ -504,7 +517,12 @@ impl HookRunner for ProcessHookRunner {
             stdout: captured.stream(&captured.stdout, captured.stdout_truncated, redactor),
             stderr: captured.stream(&captured.stderr, captured.stderr_truncated, redactor),
             status,
-            priority_refused: refused,
+            // A hook that never started ran at no priority at all.
+            priority_refused: if captured.started {
+                refused
+            } else {
+                Vec::new()
+            },
         }
     }
 
@@ -516,6 +534,9 @@ impl HookRunner for ProcessHookRunner {
 /// What a hook wrote, as it was kept.
 #[derive(Default)]
 struct Captured {
+    /// Whether the hook's process was started: one the spawn gate kept
+    /// waiting past its limit, or that couldn't be, never was.
+    started: bool,
     stdout: Vec<u8>,
     stdout_truncated: bool,
     stderr: Vec<u8>,

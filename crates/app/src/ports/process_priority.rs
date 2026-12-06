@@ -37,7 +37,11 @@ impl RefusalReason {
     /// The reason as the `priority-not-lowered` warning carries it:
     /// `refused`, `timed-out` or `tool-missing`.
     pub fn code(self) -> &'static str {
-        todo!()
+        match self {
+            Self::Refused => "refused",
+            Self::TimedOut => "timed-out",
+            Self::ToolMissing => "tool-missing",
+        }
     }
 }
 
@@ -46,7 +50,10 @@ impl PriorityPart {
     /// for the nice, `disk` for the I/O priority and for macOS's
     /// background policy, which is how a backup's disk is lowered there.
     pub fn code(self) -> &'static str {
-        todo!()
+        match self {
+            Self::Processor => "cpu",
+            Self::Disk | Self::BackgroundPolicy => "disk",
+        }
     }
 
     /// The parts `lowering` asks the system for, as the platform adapter

@@ -109,7 +109,7 @@ pub fn warning_code(kind: WarningKind) -> WarningCode {
         WarningKind::SecretFileWritable => WarningCode::SecretFileWritable,
         WarningKind::FullDiskAccessMissing => WarningCode::FullDiskAccessMissing,
         WarningKind::DatabaseCopyNotTaken => WarningCode::DatabaseCopyNotTaken,
-        WarningKind::PriorityNotLowered => todo!(),
+        WarningKind::PriorityNotLowered => WarningCode::PriorityNotLowered,
         WarningKind::Other => WarningCode::Unknown,
     }
 }
@@ -119,7 +119,9 @@ pub fn warning_code(kind: WarningKind) -> WarningCode {
 /// otherwise the item the warning names, if any.
 pub fn warning_args(warning: &Warning) -> Vec<MsgArg> {
     match warning.kind {
-        WarningKind::SecretFileReadable | WarningKind::SecretFileWritable => warning
+        WarningKind::SecretFileReadable
+        | WarningKind::SecretFileWritable
+        | WarningKind::PriorityNotLowered => warning
             .item
             .iter()
             .cloned()
