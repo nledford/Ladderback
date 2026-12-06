@@ -146,6 +146,13 @@ impl HubConnector for WebSocketHubConnector {
             .await
             .map_err(|_| no_answer())?
     }
+
+    async fn connect_any_key(
+        &self,
+        route: &HubRoute,
+    ) -> Result<(Box<dyn HubLink>, Fingerprint), LinkError> {
+        todo!("{route:?}")
+    }
 }
 
 async fn pinned(

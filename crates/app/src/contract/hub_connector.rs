@@ -37,6 +37,7 @@ pub async fn run(harness: &dyn HubConnectorHarness) {
     frames_the_agent_has_not_read_are_kept_in_order(harness).await;
     a_listen_given_up_loses_no_frame(harness).await;
     only_a_pinned_route_has_an_exporter(harness).await;
+    a_pinned_route_opened_to_any_key_names_the_key_its_session_presented(harness).await;
     a_route_nothing_answers_on_is_unreachable(harness).await;
     a_link_the_agent_drops_ends_its_session_on_the_hub(harness).await;
 }
@@ -149,6 +150,38 @@ async fn only_a_pinned_route_has_an_exporter(harness: &dyn HubConnectorHarness) 
         link.exporter().is_some(),
         matches!(route.session, RouteSession::Pinned(_)),
         "{route:?}"
+    );
+}
+
+/// A pinned route opened to any key (§16, decision 186) names the key its
+/// session presented, the hub's, which the harness's route pins, and its
+/// link binds to its session and carries the handshake. Any other route
+/// is refused.
+async fn a_pinned_route_opened_to_any_key_names_the_key_its_session_presented(
+    harness: &dyn HubConnectorHarness,
+) {
+    let (connector, route) = harness.hub(pairing()).await;
+    let opened = connector.connect_any_key(&route).await;
+    let RouteSession::Pinned(pin) = route.session else {
+        assert!(
+            matches!(opened, Err(LinkError::TlsRefused { .. })),
+            "{route:?}: {:?}",
+            opened.err()
+        );
+        return;
+    };
+    assert!(opened.is_ok(), "no link to any key: {:?}", opened.err());
+    let Ok((mut link, presented)) = opened else {
+        return;
+    };
+    assert_eq!(presented, pin);
+    assert!(link.exporter().is_some(), "{route:?}");
+    let frame = connect(link.as_ref());
+    assert_eq!(link.send(&frame).await, Ok(()));
+    let answer = link.receive().await;
+    assert!(
+        matches!(answer, Ok(HubFrame::Challenge { .. })),
+        "a Connect is answered with a Challenge: {answer:?}"
     );
 }
 

@@ -268,6 +268,13 @@ impl PinnedConnector {
         })
     }
 
+    /// The client that accepts any ECDSA P-256 key in a certificate of its
+    /// own with no chain, the hub's signature of the handshake checked as
+    /// a pinned client checks it (§16, decision 186).
+    pub fn any_key() -> Result<Self, ConnectError> {
+        todo!()
+    }
+
     pub fn config(&self) -> &Arc<ClientConfig> {
         &self.config
     }
@@ -395,6 +402,12 @@ fn exporter<Data>(connection: &rustls::ConnectionCommon<Data>) -> Result<Binding
         .map_err(|error| BindingError {
             detail: error.to_string(),
         })
+}
+
+/// The fingerprint of the key whose certificate the hub presented on
+/// `session`, as a pin names it; a session that presented none is refused.
+pub fn presented_key<IO>(session: &client::TlsStream<IO>) -> Result<Fingerprint, BindingError> {
+    todo!("{:?}", session.get_ref().1.protocol_version())
 }
 
 fn hybrid<Data>(connection: &rustls::ConnectionCommon<Data>) -> bool {

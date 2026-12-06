@@ -17,7 +17,7 @@ const TOKEN_ADDRESS: &str = "http://127.0.0.1:9";
 
 /// The same over the hub's built-in TLS, whose certificate a token for it
 /// pins.
-const TLS_TOKEN_ADDRESS: &str = "https://127.0.0.1:9";
+pub(super) const TLS_TOKEN_ADDRESS: &str = "https://127.0.0.1:9";
 
 #[given("a hub with a pairing token made at its terminal")]
 async fn token_made(agent: &mut Agent) {

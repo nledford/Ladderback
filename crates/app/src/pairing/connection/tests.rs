@@ -6,6 +6,7 @@ mod held_connection;
 mod hub_commands;
 mod leases;
 mod recovery;
+mod repin;
 mod reports;
 mod stalls;
 mod sync_loop;
@@ -445,6 +446,13 @@ struct RewritingLink {
 
 #[async_trait]
 impl HubConnector for Rewriting {
+    async fn connect_any_key(
+        &self,
+        _: &domain::fleet::HubRoute,
+    ) -> Result<(Box<dyn HubLink>, domain::fleet::Fingerprint), LinkError> {
+        panic!("this double never meets another TLS key")
+    }
+
     async fn connect(&self, route: &HubRoute) -> Result<Box<dyn HubLink>, LinkError> {
         let inner = LoopbackHubConnector::to(self.hub.clone())
             .connect(route)
@@ -552,6 +560,13 @@ struct WatchingLink {
 
 #[async_trait]
 impl HubConnector for Watching {
+    async fn connect_any_key(
+        &self,
+        _: &domain::fleet::HubRoute,
+    ) -> Result<(Box<dyn HubLink>, domain::fleet::Fingerprint), LinkError> {
+        panic!("this double never meets another TLS key")
+    }
+
     async fn connect(&self, _: &HubRoute) -> Result<Box<dyn HubLink>, LinkError> {
         let hub = self.hub.clone().expect("a hub to watch");
         Ok(Box::new(WatchingLink {

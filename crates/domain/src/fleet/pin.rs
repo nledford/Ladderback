@@ -88,6 +88,9 @@ pub enum PinRefused {
     Missing { name: &'static str },
     /// A name this build reads has a value it can't read.
     Unreadable { name: &'static str },
+    /// A name's value contradicts the pin's other lines: a `given-tls`
+    /// with no `given-address`, or with the token's own (decision 186).
+    Contradicts { name: &'static str },
 }
 
 impl HubPin {
@@ -249,6 +252,20 @@ impl HubPin {
             let since = now.duration_since(at);
             !since.is_negative() && since < FRESH_PAIRING
         })
+    }
+
+    /// How the hub's TLS certificate is checked at `address`: the key the
+    /// address the person gave was pinned to when it was, and the pin's
+    /// `tls` for any other.
+    pub fn tls_at(&self, address: &HubAddress) -> TokenTls {
+        todo!("{address:?}")
+    }
+
+    /// Pins `key` as the hub's certificate key at `address`, one of the
+    /// pin's own, once the hub's proof on a session that presented it held
+    /// (§16, decision 186). Says whether the pin changed.
+    pub fn repin(&mut self, address: &HubAddress, key: Fingerprint) -> Result<bool, PinRefused> {
+        todo!("{address:?} {key:?}")
     }
 }
 
