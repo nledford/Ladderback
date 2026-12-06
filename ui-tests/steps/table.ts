@@ -741,3 +741,38 @@ Then("the Columns panel draws one line, before the column {string}", async funct
   );
   assert.deepEqual(lines, [`before ${column}`], "the lines the Columns panel draws");
 });
+
+// A cell's words read whole where the table stands: every line of the cell
+// that holds `words` lies inside the cell and inside the table's frame as it
+// is shown, so none is cut off at the frame's edge or behind its scroll
+// (§4.5, the table; #2040).
+Then(
+  "the table {string} shows the cell saying {string} whole, inside its frame",
+  async function (this: BrowserWorld, name: string, words: string) {
+    const found = this.page.getByRole("table", { name: namePattern(name) });
+    await expect(found.getByRole("cell").first()).toBeVisible();
+    // The catalog isolates each placeable with bidi marks, which a reader
+    // never sees.
+    const problem = await found.evaluate((table, words) => {
+      const cells = [...table.querySelectorAll("td")].filter((td) => td.innerText.replace(/[\u2068\u2069]/g, "").includes(words));
+      const [cell] = cells;
+      if (cells.length !== 1 || cell === undefined) return `${cells.length} cells say it`;
+      const frame = table.parentElement;
+      if (!frame) return "the table has no frame";
+      const [box, room] = [cell.getBoundingClientRect(), frame.getBoundingClientRect()];
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      for (const line of range.getClientRects()) {
+        if (line.width === 0) continue;
+        if (line.left < box.left - 1 || line.right > box.right + 1) {
+          return `a line runs ${Math.round(line.left)}-${Math.round(line.right)}px, past the cell's ${Math.round(box.left)}-${Math.round(box.right)}px`;
+        }
+        if (line.left < room.left - 1 || line.right > room.right + 1) {
+          return `a line runs ${Math.round(line.left)}-${Math.round(line.right)}px, past the frame's ${Math.round(room.left)}-${Math.round(room.right)}px`;
+        }
+      }
+      return "whole";
+    }, words);
+    assert.equal(problem, "whole", `the table "${name}" cuts off the cell saying "${words}"`);
+  },
+);
