@@ -451,7 +451,13 @@ fn operation_columns(
         Column::new(
             id,
             text(&localizer, header),
-            Rem::tenths(160),
+            // A whole time, "12/28/26, 10:59:59 PM", on one line: 10 rem in
+            // bold with its text 5% wider in DejaVu Sans, Linux's default,
+            // beside the cell's 1 rem of padding. A time in the machine's
+            // own zone beside it wraps below. The four columns add up to the
+            // page's 58 rem, so at 1280 px the frame has nothing to scroll
+            // (#2040).
+            Rem::tenths(120),
             move |row: Signal<MachineOperationDto>| {
                 let localizer = Arc::clone(&localizer);
                 let viewer = viewer.clone();
@@ -476,7 +482,10 @@ fn operation_columns(
         Column::new(
             "outcome",
             text(&localizer, msg::UI_DASHBOARD_OUTCOME),
-            Rem::tenths(80),
+            // A badge's icon and "Succeeded" on one line, as the Operations
+            // page's Status column holds it: 9 rem with its text 5% wider in
+            // DejaVu Sans, its padding and the cell's.
+            Rem::tenths(90),
             move |row: Signal<MachineOperationDto>| {
                 let localizer = Arc::clone(&localizer);
                 let badge = Signal::derive(move || row.with(|row| outcome_badge(row.outcome)));
@@ -495,7 +504,9 @@ fn operation_columns(
         Column::new(
             "details",
             text(&localizer, msg::UI_DASHBOARD_DETAILS),
-            Rem::tenths(320),
+            // The rest of the page's 58 rem: a failure's sentence wraps
+            // within it, so it reads whole without scrolling (#2040).
+            Rem::tenths(250),
             move |row: Signal<MachineOperationDto>| {
                 // Built again only when the run comes to have a log or to
                 // have none, so focus stays on its button as the row is

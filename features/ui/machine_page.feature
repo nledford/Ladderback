@@ -31,7 +31,9 @@ Feature: A machine's page on the hub
   machine's page to another's is a route change like any other: focus
   moves to the heading of the page it lands on (§4.5, #1701). What changed
   of its machine is said through the announcer once, as the dashboard says
-  it of all its machines (#1729, #1881; decision 202).
+  it of all its machines (#1729, #1881; decision 202). At 1280 px the
+  operations' table fits the page, a failure's sentence wrapping within its
+  column; on a narrow screen it scrolls inside its own frame (§4.5, #2040).
 
   Scenario: A machine's page shows its latest operations, a failure in the machine's own words, its warnings and the reports let go of
     Given a hub with sign-in off
@@ -203,6 +205,19 @@ Feature: A machine's page on the hub
       | width |
       | 390   |
       | 1280  |
+
+  Scenario: At 1280 pixels the operations' table fits its frame, and a failure's sentence wraps within its column
+    Given a viewport of 1280 by 800 pixels
+    And a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And the hub took these reports of "demo-laptop":
+      | operation | happening | minutes ago | code        | arguments                                       | warnings |
+      | 2         | started   | 30          |             |                                                 |          |
+      | 2         | failed    | 25          | hook-failed | level=plan, position=2, ended=exit, exit_code=3 |          |
+    When I open the page of the machine "demo-laptop"
+    Then the frame of the table "Latest operations of demo-laptop" doesn't scroll sideways
+    And the table "Latest operations of demo-laptop" is no wider than the page's content
+    And the table "Latest operations of demo-laptop" shows the cell saying "Hook 2 of the plan's run-before list failed, so Ladderback stopped the operation before it began. It exited with status 3. Check the hook's command, or set its on-failure to warn to go on when it fails." whole, inside its frame
 
   Scenario: A machine's failure the hub doesn't know shows as its code, with a note that the machine runs a newer release
     Given a hub with sign-in off
