@@ -835,7 +835,15 @@ async fn state_over(
     })?;
     // Before serving: a missing grant is said in the log once, at the start.
     let (full_disk_access, full_disk_access_route) = full_disk_access_over(&program).await;
-    let mut workers = WorkerEngine::new(program, ["worker"]);
+    // Background work runs at the agent's priority, read at each start
+    // (decision 209).
+    let mut workers = WorkerEngine::new(program, ["worker"])
+        .with_priority(app::priority::configured(Arc::clone(&config)));
+    // The tools that start a hook at that priority are tried now, off the
+    // path of any hook, which then finds the answer waiting (decision 209).
+    drop(tokio::task::spawn_blocking(|| {
+        platform::priority::SystemPriority.probe();
+    }));
     if let Some(dir) = workers_cache(cache_dir) {
         tidy_workers_cache(&dir, recorded).await;
         workers = workers.with_cache_root(dir);
@@ -934,7 +942,11 @@ async fn state_over(
         store: Arc::clone(&store),
         retention: Arc::new(engine::RusticRetention),
         registry: Arc::new(CancelRegistry::new()),
-        hooks: Arc::new(ProcessHookRunner::new()),
+        // The hooks around a backup step aside as its worker does.
+        hooks: Arc::new(ProcessHookRunner::new().with_priority(
+            Arc::new(platform::priority::SystemPriority),
+            app::priority::configured(Arc::clone(&config)),
+        )),
         events: Arc::clone(&bus),
         queue: Arc::new(RunQueue::new()),
         maintenance_queue: Arc::new(MaintenanceQueue::new()),

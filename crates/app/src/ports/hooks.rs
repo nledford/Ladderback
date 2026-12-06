@@ -13,7 +13,9 @@ use domain::{OperationId, PlanId, RepositoryAlias, SnapshotId};
 /// How long one hook may run before it is stopped: SIGTERM to its process
 /// group, then SIGKILL after 5 s, as the password-command runner does. It
 /// may wait as long again to start, and to let go of its pipes at its end,
-/// as either waits while another program's start stalls. A constant for now;
+/// as either waits while another program's start stalls, and before its
+/// start twice [`PRIORITY_LOOKUP_LIMIT`](super::PRIORITY_LOOKUP_LIMIT) at
+/// most for the priority it starts at. A constant for now;
 /// making it configurable is left to a later milestone.
 pub const HOOK_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 

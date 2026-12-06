@@ -33,6 +33,98 @@ pub mod exit_code {
     pub const EVENTS_UNWRITABLE: i32 = 74;
 }
 
+/// The worker's argument after `worker`, what it lowers itself to (§16,
+/// decision 209): an argument, not a field of the [`JobSpec`], because the
+/// worker lowers itself before it reads anything. It holds no secret. Only
+/// background work carries it; a worker without it runs at the priority it
+/// started with.
+pub mod priority_arg {
+    use domain::planning::{DiskPriority, Lowering, Nice};
+
+    /// The flag the lowering follows: `worker --priority 19/idle`.
+    pub const FLAG: &str = "--priority";
+
+    /// Each disk priority as the argument names it.
+    const DISKS: [(DiskPriority, &str); 3] = [
+        (DiskPriority::AsStarted, "as-started"),
+        (DiskPriority::Idle, "idle"),
+        (DiskPriority::LowestBestEffort, "lowest-best-effort"),
+    ];
+
+    /// The lowering as the argument says it: the nice, then the disk,
+    /// `19/idle`.
+    pub fn format(lowering: Lowering) -> String {
+        let disk = DISKS
+            .iter()
+            .find_map(|(disk, name)| (*disk == lowering.disk).then_some(*name))
+            .unwrap_or_default();
+        format!("{}/{disk}", lowering.nice.get())
+    }
+
+    /// The lowering an argument of [`format()`] says.
+    pub fn parse(arg: &str) -> Result<Lowering, String> {
+        let (nice, disk) = arg.split_once('/').unwrap_or_default();
+        let nice = nice
+            .parse::<i64>()
+            .ok()
+            .and_then(|nice| Nice::new(nice).ok());
+        let disk = DISKS
+            .iter()
+            .find_map(|(value, name)| (*name == disk).then_some(*value));
+        nice.zip(disk)
+            .map(|(nice, disk)| Lowering { nice, disk })
+            .ok_or_else(|| {
+                format!(
+                    "{arg:?} isn't a nice from 0 to {}, a `/`, and `as-started`, `idle` or `lowest-best-effort`",
+                    Nice::MAX
+                )
+            })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn every_lowering_reads_back_as_it_was_written() {
+            let idle = Lowering {
+                nice: Nice::POLITEST,
+                disk: DiskPriority::Idle,
+            };
+            assert_eq!(format(idle), "19/idle");
+            assert_eq!(parse("19/idle"), Ok(idle));
+            for value in 0..=i64::from(Nice::MAX) {
+                for (disk, name) in DISKS {
+                    let lowering = Lowering {
+                        nice: Nice::new(value).unwrap(),
+                        disk,
+                    };
+                    assert_eq!(format(lowering), format!("{value}/{name}"));
+                    assert_eq!(parse(&format(lowering)), Ok(lowering));
+                }
+            }
+        }
+
+        #[test]
+        fn an_argument_that_names_no_lowering_is_refused() {
+            for arg in [
+                "",
+                "19",
+                "idle",
+                "/idle",
+                "20/idle",
+                "-1/idle",
+                "19/Idle",
+                "19/idle/",
+                "19 /idle",
+                "background",
+            ] {
+                assert!(parse(arg).is_err(), "{arg:?}");
+            }
+        }
+    }
+}
+
 /// The longest message either side accepts: the job spec on the worker's
 /// stdin, and each event line on its stdout. Bytes from another process
 /// never size an allocation unbounded (technical design §13.5), and a

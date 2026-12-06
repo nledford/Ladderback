@@ -7,7 +7,7 @@ use app::ports::{
 };
 use domain::browse::FolderPath;
 use domain::execution::WarningKind;
-use domain::planning::{GlobFile, SourceFilter};
+use domain::planning::{BackgroundWork, GlobFile, SourceFilter};
 use domain::restore::download::ArchiveFormat;
 
 use crate::job::{
@@ -15,6 +15,34 @@ use crate::job::{
     FakeWarning, FindJobSpec, ForgetJobSpec, JobKind, PruneJobSpec, RepositorySpec, RestoreJobSpec,
     RestoreTargetSpec, RewriteJobSpec, SourceFilterSpec,
 };
+
+/// The background work `job` is, whose worker runs at the agent's priority
+/// (§16, decision 209): what runs on its own, on a schedule or after a
+/// backup, and what holds the repository's lock whoever started it. A check
+/// or a forget a person starts is lowered too: it holds the lock as a
+/// scheduled one does, and nobody waits on its result as they wait on a
+/// restore. What a person waits for (a read, a preview, a restore, a test of
+/// a repository) is `None`, and runs at the daemon's priority.
+pub(crate) fn background_work(job: &Job) -> Option<BackgroundWork> {
+    match job {
+        Job::Backup(_) => Some(BackgroundWork::Backup),
+        Job::Forget(_) | Job::Rewrite(_) | Job::Prune(_) | Job::Check(_) => {
+            Some(BackgroundWork::Maintenance)
+        }
+        Job::Fake(_)
+        | Job::Identify(_)
+        | Job::Probe(_)
+        | Job::Init(_)
+        | Job::PrunePlan(_)
+        | Job::Ls(_)
+        | Job::Browse(_)
+        | Job::Find(_)
+        | Job::Stats(_)
+        | Job::Restore(_)
+        | Job::RestorePlan(_)
+        | Job::Dump(_) => None,
+    }
+}
 
 fn repository_spec(access: RepositoryAccess) -> RepositorySpec {
     RepositorySpec {
@@ -237,6 +265,75 @@ mod tests {
     use crate::client::WorkerEngine;
     use crate::client::test_support::access;
     use crate::job::MAX_MESSAGE_BYTES;
+
+    /// A backup's worker steps aside as a backup, maintenance's as work that
+    /// holds the lock, and what a person waits for doesn't (decision 209).
+    #[test]
+    fn each_kind_of_background_work_is_lowered_as_what_it_holds() {
+        use app::ports::{BackupJob, CheckJob, PruneJob};
+        use domain::execution::deadline::KeepDelete;
+        use domain::execution::plan_tags::PlanTags;
+        use domain::planning::{DataRead, SourceFilter};
+        use domain::{AgentId, PlanId, SignedDuration};
+
+        let tags = || {
+            PlanTags::new(
+                PlanId::parse("home").unwrap(),
+                AgentId::from_uuid(Uuid::from_u128(1)),
+            )
+        };
+        let prune = || PruneJob {
+            repository: access(),
+            keep_delete: KeepDelete::MIN,
+        };
+        let backup = Job::Backup(BackupJob {
+            repository: access(),
+            sources: vec!["/home/demo".to_owned()],
+            tags: tags(),
+            extra_tags: Vec::new(),
+            label: None,
+            host: None,
+            filter: SourceFilter::default(),
+            left_out: Vec::new(),
+            deadline_budget: SignedDuration::from_hours(6),
+        });
+        assert_eq!(background_work(&backup), Some(BackgroundWork::Backup));
+        let maintenance = [
+            Job::Forget(ForgetJob {
+                repository: access(),
+                ids: snapshot_ids(1),
+            }),
+            Job::Rewrite(RewriteJob {
+                repository: access(),
+                ids: snapshot_ids(1),
+                tags: tags(),
+            }),
+            Job::Prune(prune()),
+            Job::Check(CheckJob {
+                repository: access(),
+                read: DataRead::Structure,
+            }),
+        ];
+        for job in &maintenance {
+            assert_eq!(
+                background_work(job),
+                Some(BackgroundWork::Maintenance),
+                "{:?}",
+                job.kind()
+            );
+        }
+        let waited_for = [
+            Job::Identify(access()),
+            Job::Probe(access()),
+            Job::Init(access()),
+            Job::PrunePlan(prune()),
+            Job::Ls(access()),
+            Job::Stats(access()),
+        ];
+        for job in &waited_for {
+            assert_eq!(background_work(job), None, "{job:?}");
+        }
+    }
 
     fn snapshot_ids(count: usize) -> Vec<domain::SnapshotId> {
         (0..count)

@@ -39,7 +39,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use api::{ErrorCode, MsgArg};
+use app::ports::ProcessPriority;
 use domain::execution::deadline::Deadline;
+use domain::planning::Lowering;
 use domain::{OperationId, RepositoryId, SignedDuration, Timestamp};
 
 use crate::cache_lock::CacheLock;
@@ -84,8 +86,10 @@ impl Exit {
 ///
 /// `program` is the program and its build as its `--version` prints them,
 /// `ladderback 0.3.0+3f937cf`: every snapshot a backup writes names it
-/// (decision 90).
-pub fn main(program: &'static str) -> ExitCode {
+/// (decision 90). `lowering` is what the daemon asked the worker to lower
+/// itself to, and the port that does it: the worker lowers itself first,
+/// before it reads its job or anything else (decision 209).
+pub fn main(program: &'static str, lowering: Option<(Lowering, &dyn ProcessPriority)>) -> ExitCode {
     // Who started the worker, and the signals it stops on, taken before the
     // kernel is asked for the parent-death signal: one that comes early waits
     // for its handler instead of ending the worker.
@@ -144,6 +148,12 @@ pub fn main(program: &'static str) -> ExitCode {
             "cannot handle SIGTERM or SIGHUP, so a stop can't wind the job down and the daemon's death is noticed only at the next event: {error}"
         ));
     }
+    if let Some((lowering, port)) = lowering
+        && let Err(error) = lower_priority(&events, std::process::id(), lowering, port)
+    {
+        say(&format!("cannot write events: {error}"));
+        std::process::exit(exit_code::EVENTS_UNWRITABLE)
+    }
     match run_events(input, events, std::process::id(), process) {
         // An abrupt exit may use any code, including ones outside u8.
         Ok(exit) => std::process::exit(exit.code()),
@@ -158,6 +168,30 @@ pub fn main(program: &'static str) -> ExitCode {
 /// write to stderr has nothing better to do.
 fn say(text: &str) {
     let _ = writeln!(io::stderr(), "ladderback worker: {text}");
+}
+
+/// Lowers this worker, `pid`, as `lowering` says, through `port`. What the
+/// system refused is one warning in the log, and the job runs on at the
+/// priority the worker started with for those parts: a container that
+/// refuses a change of priority must not fail the backup.
+fn lower_priority(
+    events: &Events,
+    pid: u32,
+    lowering: Lowering,
+    port: &dyn ProcessPriority,
+) -> io::Result<()> {
+    let refused = port.lower(pid, lowering);
+    if refused.is_empty() {
+        return Ok(());
+    }
+    let said: Vec<String> = refused.iter().map(ToString::to_string).collect();
+    events.emit(&WorkerEvent::Log {
+        level: Level::Warn,
+        message: format!(
+            "the worker runs at the priority it started with where the system refused to lower it ({})",
+            said.join("; ")
+        ),
+    })
 }
 
 /// Asks the kernel for a SIGHUP when the process that started this worker
@@ -617,6 +651,59 @@ mod tests {
                 deadline_budget: budget,
             }),
         }
+    }
+
+    /// A container may refuse a change of priority: the worker says so in
+    /// one warning, naming each part refused, and the job runs on (#2041).
+    #[test]
+    fn a_priority_the_system_refuses_is_one_warning_and_the_job_still_succeeds() {
+        use domain::planning::{BackgroundWork, Priority};
+
+        let (events, capture) = capture();
+        let port = app::fakes::FakeProcessPriority::refusing();
+        let lowering = Priority::Background.lowering(BackgroundWork::Backup);
+        lower_priority(&events, 42, lowering, &port).unwrap();
+        let input = serde_json::to_vec(&fake_spec(None, 1)).unwrap();
+        let exit = run_events(io::Cursor::new(input), events, 42, Process::real(PROGRAM)).unwrap();
+        assert_eq!(exit, Exit::Reported { failed: false });
+        assert_eq!(port.asked(), [(42, lowering)]);
+        let events = capture.parsed();
+        let warnings: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                WorkerEvent::Log {
+                    level: Level::Warn,
+                    message,
+                } => Some(message.as_str()),
+                _ => None,
+            })
+            .collect();
+        let [warning] = warnings.as_slice() else {
+            panic!("expected one warning: {events:?}");
+        };
+        assert!(
+            warning.contains("nice: Operation not permitted"),
+            "{warning}"
+        );
+        assert_eq!(
+            warning.matches("Operation not permitted").count(),
+            2,
+            "{warning}"
+        );
+        assert_matches!(events.last(), Some(WorkerEvent::Result(_)));
+    }
+
+    #[test]
+    fn a_priority_the_system_takes_is_not_mentioned() {
+        let (events, capture) = capture();
+        let port = app::fakes::FakeProcessPriority::default();
+        let seven = Lowering {
+            nice: domain::planning::Nice::new(7).unwrap(),
+            disk: domain::planning::DiskPriority::AsStarted,
+        };
+        lower_priority(&events, 42, seven, &port).unwrap();
+        assert_eq!(port.asked(), [(42, seven)]);
+        assert_eq!(capture.parsed(), Vec::new());
     }
 
     #[test]

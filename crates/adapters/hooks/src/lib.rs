@@ -38,18 +38,22 @@
     clippy::unreachable
 )]
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::process::{ExitStatus, Stdio};
+use std::sync::Arc;
 use std::time::Duration;
 
 use app::ports::{
-    HOOK_TIMEOUT, HookContext, HookOutcome, HookOutput, HookRunner, HookStatus,
-    MAX_HOOK_OUTPUT_BYTES,
+    CurrentPriority, HOOK_TIMEOUT, HookContext, HookOutcome, HookOutput, HookRunner, HookStatus,
+    MAX_HOOK_OUTPUT_BYTES, PRIORITY_LOOKUP_LIMIT, PriorityRefusal, ProcessPriority,
 };
 use async_trait::async_trait;
-use domain::planning::HookEntry;
+use domain::planning::{BackgroundWork, HookEntry, Priority};
 use domain::secrets::{Redactor, SecretValue, proxy_credentials};
+use nix::errno::Errno;
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -103,7 +107,7 @@ const KEPT: [&str; 24] = [
 ];
 
 /// Runs hook commands as processes.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct ProcessHookRunner {
     /// How long one hook may run before it is stopped: SIGTERM to its
     /// process group, then SIGKILL after [`KILL_GRACE`].
@@ -115,6 +119,95 @@ pub struct ProcessHookRunner {
     /// The environment hooks are scrubbed from, when one was given; else
     /// this process's own.
     environment: Option<Vec<(OsString, OsString)>>,
+    /// What starts each hook at the agent's priority; `None` leaves hooks
+    /// at the daemon's.
+    priority: Option<HookPriority>,
+}
+
+/// Starts each hook at the agent's priority (§16, decision 209).
+#[derive(Clone)]
+struct HookPriority {
+    port: Arc<dyn ProcessPriority>,
+    current: CurrentPriority,
+}
+
+impl HookPriority {
+    /// How a hook starts at the priority the agent has now asks for a
+    /// hook: the system's tools that run it, and what is
+    /// said of the parts they can't give it. Neither wait holds the hook
+    /// for long: a configuration that doesn't answer within
+    /// [`PRIORITY_LOOKUP_LIMIT`] leaves the default, the background, and
+    /// tools still being tried by then leave the hook as it would have
+    /// started.
+    async fn start(&self) -> (Vec<String>, Option<String>) {
+        let priority = tokio::time::timeout(PRIORITY_LOOKUP_LIMIT, (self.current)())
+            .await
+            .unwrap_or_else(|_| {
+                log::warn!(
+                    "the agent's priority wasn't read within {} s, so a hook runs in the background, the default",
+                    PRIORITY_LOOKUP_LIMIT.as_secs()
+                );
+                Priority::Background
+            });
+        let lowering = priority.lowering(BackgroundWork::Hook);
+        let port = Arc::clone(&self.port);
+        let start = tokio::task::spawn_blocking(move || port.start_lowered(lowering));
+        match tokio::time::timeout(PRIORITY_LOOKUP_LIMIT, start).await {
+            Ok(Ok(start)) => (start.prefix, said(&start.refused)),
+            _ => (
+                Vec::new(),
+                Some(
+                    "a hook runs at the priority it started with: the system's tools didn't answer in time"
+                        .to_owned(),
+                ),
+            ),
+        }
+    }
+}
+
+/// What is said of the parts of a hook's priority the system can't give.
+fn said(refused: &[PriorityRefusal]) -> Option<String> {
+    (!refused.is_empty()).then(|| {
+        let said: Vec<String> = refused.iter().map(ToString::to_string).collect();
+        format!(
+            "a hook runs at the priority it started with where the system can't lower it ({})",
+            said.join("; ")
+        )
+    })
+}
+
+/// What libc's `execvp` searches where the environment has no `PATH`.
+const DEFAULT_PATH: &str = "/bin:/usr/bin";
+
+/// The program `program` names, as a start of the hook itself would find
+/// it: a name with a `/` as it is, a bare name in the first folder of
+/// `path`, or of libc's default where there is none, that holds it as an
+/// executable file. A tool that runs the hook looks it up the same way, but
+/// a program it can't find is the tool's failure, which would end the hook
+/// with a status; found here, it is the hook that wasn't started, as
+/// without the tool.
+///
+/// Any execute bit counts, as this user's can't be told without
+/// `access(2)`: a file only another user may run is found, and the tool
+/// then ends with 126.
+fn resolve(program: &str, path: Option<&OsStr>) -> std::io::Result<PathBuf> {
+    let executable = |candidate: &Path| {
+        candidate
+            .metadata()
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    };
+    if program.contains('/') {
+        let candidate = PathBuf::from(program);
+        return match candidate.metadata() {
+            Err(error) => Err(error),
+            Ok(_) if executable(&candidate) => Ok(candidate),
+            Ok(_) => Err(Errno::EACCES.into()),
+        };
+    }
+    std::env::split_paths(path.unwrap_or_else(|| OsStr::new(DEFAULT_PATH)))
+        .map(|folder| folder.join(program))
+        .find(|candidate| executable(candidate))
+        .ok_or_else(|| Errno::ENOENT.into())
 }
 
 impl ProcessHookRunner {
@@ -125,7 +218,21 @@ impl ProcessHookRunner {
             timeout: HOOK_TIMEOUT,
             gate_limit: HOOK_TIMEOUT,
             environment: None,
+            priority: None,
         }
+    }
+
+    /// Starts each hook at the priority `current` says, through `port`, as
+    /// the agent's background work runs (§16, decision 209): it runs at it
+    /// from its first instruction, and so does everything it starts.
+    #[must_use]
+    pub fn with_priority(
+        mut self,
+        port: Arc<dyn ProcessPriority>,
+        current: CurrentPriority,
+    ) -> Self {
+        self.priority = Some(HookPriority { port, current });
+        self
     }
 
     /// A runner with a timeout of its own, for tests.
@@ -215,17 +322,47 @@ impl ProcessHookRunner {
         context: &HookContext,
         stop: &Stop<'_>,
     ) -> (HookStatus, Captured) {
-        let mut command = tokio::process::Command::new(entry.command.program());
-        command
-            .args(entry.command.args())
-            .env_clear()
-            .envs(self.environment(context))
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .process_group(0);
-        let mut running = match start(command, self.gate_limit, &Stop::REAL).await {
+        let environment = self.environment(context);
+        let (prefix, said) = match &self.priority {
+            Some(priority) => priority.start().await,
+            None => (Vec::new(), None),
+        };
+        if let Some(said) = said {
+            log::warn!("{said}");
+        }
+        let (program, args) = (
+            entry.command.program().to_owned(),
+            entry.command.args().to_vec(),
+        );
+        // Built on the blocking pool, inside the gate's bound: looking the
+        // program up reads the file system, which stalls on a hung mount as
+        // an `exec` does (decision 58).
+        let build = move || {
+            let mut command = match prefix.split_first() {
+                None => tokio::process::Command::new(&program),
+                Some((tool, options)) => {
+                    let path = environment
+                        .iter()
+                        .find(|(name, _)| name == "PATH")
+                        .map(|(_, value)| value.as_os_str());
+                    let found = resolve(&program, path)?;
+                    let mut command = tokio::process::Command::new(tool);
+                    command.args(options).arg(found);
+                    command
+                }
+            };
+            command
+                .args(args)
+                .env_clear()
+                .envs(environment)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true)
+                .process_group(0);
+            Ok(command)
+        };
+        let mut running = match start(build, self.gate_limit, &Stop::REAL).await {
             Ok(Some(running)) => running,
             Ok(None) => return (HookStatus::TimedOut, Captured::default()),
             // The platform's message names the reason; the command line
@@ -287,24 +424,31 @@ impl ProcessHookRunner {
     }
 }
 
-/// Starts `command` through the spawn gate, so no other start inherits the
-/// hook's pipes and the hook inherits none of theirs, waiting for it on the
-/// blocking pool, as a start in flight may stall (decision 58), and for at
-/// most `limit`. `None` is a start that had not happened by then.
+/// Builds the command with `build` and starts it through the spawn gate, so
+/// no other start inherits the hook's pipes and the hook inherits none of
+/// theirs, waiting for both on the blocking pool, as either may stall on a
+/// hung mount (decision 58), and for at most `limit`. `None` is a start that
+/// had not happened by then. A command that can't be built is a start that
+/// failed, with `build`'s error.
 ///
 /// A start the call gave up on, at the limit or by being dropped, before
-/// the gate came free is never made: a hook given up on doesn't run, nor
-/// stall the gate a second time. One made in the moment the call gave up is
-/// killed with `stop`, inside the gate (see [`hand_over`]).
+/// the gate came free, or while the command was built, is never made: a
+/// hook given up on doesn't run, nor stall the gate a second time. One made
+/// in the moment the call gave up is killed with `stop`, inside the gate
+/// (see [`hand_over`]).
 async fn start(
-    mut command: tokio::process::Command,
+    build: impl FnOnce() -> std::io::Result<tokio::process::Command> + Send + 'static,
     limit: Duration,
     stop: &'static Stop<'static>,
 ) -> std::io::Result<Option<Running<'static>>> {
     let (handed, mut taken) = tokio::sync::oneshot::channel();
     let gate = spawn_gate::hold_blocking(move || {
+        if handed.is_closed() {
+            return;
+        }
+        let built = build();
         if !handed.is_closed() {
-            hand_over(command.spawn(), handed, stop);
+            hand_over(built.and_then(|mut command| command.spawn()), handed, stop);
         }
     });
     let waited = tokio::time::timeout(limit, gate).await;

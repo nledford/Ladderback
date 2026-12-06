@@ -1707,3 +1707,119 @@ impl contract::command_ledger::CommandLedgerHarness for InMemoryCommands {
 async fn in_memory_command_ledger_meets_the_command_ledger_contract() {
     contract::command_ledger::run(&InMemoryCommands::default()).await;
 }
+
+/// The fake priority port, with process 1 alive and process 2 gone: any
+/// number names a process to the fake.
+struct FakePriorities(app::fakes::FakeProcessPriority);
+
+impl contract::process_priority::ProcessPriorityHarness for FakePriorities {
+    fn port(&self) -> &dyn app::ports::ProcessPriority {
+        &self.0
+    }
+
+    fn live(&self) -> u32 {
+        1
+    }
+
+    fn gone(&self) -> u32 {
+        2
+    }
+
+    fn starting_nice(&self) -> u8 {
+        0
+    }
+}
+
+#[test]
+fn fake_process_priority_meets_the_process_priority_contract() {
+    let fake = app::fakes::FakeProcessPriority::default();
+    fake.gone(2);
+    contract::process_priority::run(&FakePriorities(fake));
+}
+
+/// What the fake does beyond the contract, which the adapters' tests rely
+/// on: it refuses every part the real adapter asks for on the fake's
+/// platform once told to, and remembers each call.
+#[test]
+fn the_refusing_fake_refuses_every_part_linux_asks_for_and_remembers_each_call() {
+    use app::ports::{PriorityPart, PriorityRefusal, ProcessPriority};
+    use domain::planning::{BackgroundWork, Nice, Priority};
+
+    let fake = app::fakes::FakeProcessPriority::refusing();
+    let refused = |part| PriorityRefusal {
+        part,
+        detail: "Operation not permitted".to_owned(),
+    };
+    let backup = Priority::Background.lowering(BackgroundWork::Backup);
+    let maintenance = Priority::Background.lowering(BackgroundWork::Maintenance);
+    let both = [
+        refused(PriorityPart::Processor),
+        refused(PriorityPart::Disk),
+    ];
+    assert_eq!(fake.lower(7, backup), both);
+    assert_eq!(fake.lower(7, maintenance), both);
+    let five = Priority::Nice(Nice::new(5).unwrap()).lowering(BackgroundWork::Maintenance);
+    assert_eq!(fake.lower(8, five), [refused(PriorityPart::Processor)]);
+    assert_eq!(fake.asked(), [(7, backup), (7, maintenance), (8, five)]);
+    fake.gone(9);
+    assert_eq!(
+        fake.lower(9, five),
+        [PriorityRefusal {
+            part: PriorityPart::Processor,
+            detail: "No such process".to_owned(),
+        }]
+    );
+}
+
+/// A start the refusing fake is asked for has nothing before the command,
+/// and refuses each part asked for, as where a tool isn't installed.
+#[test]
+fn the_refusing_fake_starts_a_command_as_it_is_and_refuses_every_part() {
+    use app::ports::{LoweredStart, PriorityPart, PriorityRefusal, ProcessPriority};
+    use domain::planning::{BackgroundWork, Priority};
+
+    let refused = |part| PriorityRefusal {
+        part,
+        detail: "the tool isn't installed".to_owned(),
+    };
+    assert_eq!(
+        app::fakes::FakeProcessPriority::refusing()
+            .start_lowered(Priority::Background.lowering(BackgroundWork::Backup)),
+        LoweredStart {
+            prefix: Vec::new(),
+            refused: vec![
+                refused(PriorityPart::Processor),
+                refused(PriorityPart::Disk)
+            ],
+        }
+    );
+}
+
+/// On macOS, an idle disk is the background policy, and maintenance's disk
+/// asks for nothing: there is no best-effort level (decision 209).
+#[test]
+fn the_refusing_fake_on_macos_refuses_the_background_policy_for_a_backup_alone() {
+    use app::fakes::{FakePlatform, FakeProcessPriority};
+    use app::ports::{PriorityPart, PriorityRefusal, ProcessPriority};
+    use domain::planning::{BackgroundWork, Priority};
+
+    let fake = FakeProcessPriority::refusing().on(FakePlatform::MacOs);
+    let refused = |part| PriorityRefusal {
+        part,
+        detail: "Operation not permitted".to_owned(),
+    };
+    assert_eq!(
+        fake.lower(7, Priority::Background.lowering(BackgroundWork::Backup)),
+        [
+            refused(PriorityPart::Processor),
+            refused(PriorityPart::BackgroundPolicy)
+        ]
+    );
+    assert_eq!(
+        fake.lower(
+            7,
+            Priority::Background.lowering(BackgroundWork::Maintenance)
+        ),
+        [refused(PriorityPart::Processor)]
+    );
+}

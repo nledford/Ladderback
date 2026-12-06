@@ -26,8 +26,9 @@ mod rule;
 mod schedule;
 
 pub use agent::{
-    AgentConfig, AgentSettings, ChangeRefused, Concurrency, DEFAULT_LISTEN, HubCommands, Nice,
-    NotRecorded, ServeSettings, UpdateCheck, Violation,
+    AgentConfig, AgentSettings, BackgroundWork, ChangeRefused, Concurrency, DEFAULT_LISTEN,
+    DiskPriority, HubCommands, Lowering, Nice, NotRecorded, Priority, ServeSettings, UpdateCheck,
+    Violation,
 };
 pub use dry_run::{
     DRY_RUN_WINDOW, DryRunAllowlist, DryRunFolder, DryRunRecord, ExcludeSetting,

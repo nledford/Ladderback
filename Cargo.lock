@@ -2505,6 +2505,7 @@ dependencies = [
  "app",
  "async-trait",
  "domain",
+ "log",
  "nix 0.31.4",
  "spawn-gate",
  "tempfile",

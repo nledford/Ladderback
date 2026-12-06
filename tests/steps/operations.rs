@@ -711,7 +711,7 @@ fn cancel_a_named_operation(agent: &mut Agent, id: String) {
 }
 
 /// Cancels `id`, remembering the refusal when it was refused.
-fn cancel(agent: &mut Agent, id: &str) {
+pub(crate) fn cancel(agent: &mut Agent, id: &str) {
     let (status, body) = exchange(
         agent,
         "POST",

@@ -89,6 +89,27 @@ The password then lives as plain text where you put it, readable by you and ever
 
 Once the service has restarted with the variables, test a cloud repository through it: on the **Repositories** page, fill in **Test, connect or create a repository** with the repository's **Location** and password, and press **Test the repository**. The proxy's own log shows the connection to the repository's host; when the proxy refuses it, the test fails with a connection error. The update check isn't a quick test: after a restart it asks a day after its last check, and never sooner than 5 minutes after the start.
 
+## When a backup slows the machine down
+
+Backups, the forgets, prunes and checks that follow them, and their hooks run in the background, so a game or a film on the same machine keeps the processor first: the lowest processor priority. A backup also asks for the disk only when nothing else wants it (the idle I/O class on Linux, the background policy on macOS). On Linux that works where the disk's I/O scheduler honors I/O classes (BFQ, or mq-deadline); on an NVMe drive, whose scheduler is often `none`, it may do nothing, and the lowest processor priority gives the relief.
+
+Forgets, prunes and checks hold the repository's lock, which other machines wait for, and a hook has a fixed 5-minute timeout, which a database dump on a busy disk could run past. So their disk keeps its turn: the lowest best-effort level on Linux, and on macOS no background policy, which would slow their disk and network too. A process a hook starts and leaves running, such as a mount helper (`rclone mount --daemon`, `sshfs`) or a `nohup` job, keeps the hook's lowered priority after the hook ends.
+
+To run them at another priority, set `nice`, from 0 to 19, in the `[agent]` table of `config.toml`; 0 leaves them at the service's own priority, and a service already started politer than `nice`, or in the idle I/O class (`IOSchedulingClass=idle`), stays as it is. A change applies from the next backup ([decision 209](https://github.com/nledford/Ladderback/blob/main/docs/design/decisions/209-background-work-runs-at-the-agents-priority.md)).
+
+To check while a backup runs, look for the process `ladderback worker --priority 19/idle` (or `--priority <nice>/as-started` with your `nice`):
+
+- **Linux:** `ps -o pid,ni,cls,args -C ladderback` shows the worker's `NI`, and `ionice -p <pid>` with its ID shows its I/O class.
+- **macOS:** `ps -A -o pid,ni,pri,args | grep 'ladderback worker'` shows its `NI`, and a `PRI` of 4 for the background policy.
+
+Each part says on its own whether it was lowered:
+
+- **The processor:** `NI` should be 19 without a `nice`, or your `nice`. An `NI` of 0 when you set no `nice`, or a `nice` above 0, means the system didn't lower it, as a container without `renice` won't.
+- **The disk, for a backup with no `nice` set:** `idle`, or `best-effort: prio 7` where the kernel refuses the idle class, on Linux; `PRI` 4 on macOS. Anything else means it stays at normal I/O priority, as where `ionice` isn't installed, even when `NI` is 19.
+- **The disk, with a `nice` set:** it isn't lowered, so there is nothing to check. The worker keeps the I/O priority the service started with: on Linux, `ionice` shows the class it inherited, usually `none` with a level the kernel derives from the nice, and on macOS `PRI` isn't 4.
+
+Where a part wasn't lowered, the daemon's log has a warning that names it, and the backup runs on at normal priority for that part.
+
 ## Updating without interrupting a backup
 
 After an update, run `ladderback install-service` again: it replaces the service and starts it on the new binary. From a checkout, `just install-restart` does both without interrupting a backup: it builds with `just install` (its other arguments go there) into a staging folder beside the installed `ladderback`, waits until the service's operation log shows no operation running or queued (up to 2 hours; `--wait <minutes>` changes that, `--now` skips the wait), then moves the new binary into place, restarts the service at once, and checks that it runs a new process of that build. Until the restart the service's binary stays in place, so a backup that starts during the wait can still read a keyring password. It doesn't restart a service when it can't tell whether it is busy, as when the service isn't running, unless `--now`.

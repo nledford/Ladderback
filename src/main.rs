@@ -175,8 +175,13 @@ enum Command {
     // Runs one operation, read from stdin, and reports events on stdout.
     // Started by the daemon; not for direct use, so `--help` hides it and the
     // catalog doesn't describe it.
+    // `--priority` is what it lowers itself to before it reads its job
+    // (decision 209); without it, it runs at the daemon's priority.
     #[command(hide = true)]
-    Worker,
+    Worker {
+        #[arg(long, hide = true, value_parser = engine::job::priority_arg::parse)]
+        priority: Option<domain::planning::Lowering>,
+    },
 }
 
 // What `ladderback mcp` does instead of serving. Not a doc comment: `clap`
@@ -404,13 +409,17 @@ fn main() -> ExitCode {
             call: None,
             ..
         } => serve_mcp(McpMode::of(connect, token_file, scratch), plain),
-        Command::Worker => {
+        Command::Worker { priority } => {
             // Before it reads its job, which carries the secrets (decision
             // 98). The kernel set the dumpable flag again when it started.
             for unprotected in platform::dumps::refuse() {
                 let _ = writeln!(io::stderr(), "{}", dumps::worker_line(&unprotected));
             }
-            engine::worker::main(build_info::NAMED.as_str())
+            let port = platform::priority::SystemPriority;
+            engine::worker::main(
+                build_info::NAMED.as_str(),
+                priority.map(|lowering| (lowering, &port as &dyn app::ports::ProcessPriority)),
+            )
         }
     }
 }

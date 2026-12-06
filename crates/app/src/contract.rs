@@ -26,6 +26,7 @@ pub mod operation_store;
 pub mod outbox;
 pub mod ownership_registry;
 pub mod power;
+pub mod process_priority;
 pub mod profiles;
 pub mod proposal_store;
 pub mod random;

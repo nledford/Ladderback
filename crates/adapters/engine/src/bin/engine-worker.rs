@@ -7,5 +7,7 @@
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    engine::worker::main(concat!("engine-worker ", env!("CARGO_PKG_VERSION")))
+    // No priority: the daemon side's tests start it without one, and this
+    // crate can't reach the platform adapter that would lower it.
+    engine::worker::main(concat!("engine-worker ", env!("CARGO_PKG_VERSION")), None)
 }

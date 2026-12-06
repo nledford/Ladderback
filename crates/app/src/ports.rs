@@ -24,6 +24,7 @@ mod operation_store;
 mod outbox;
 mod ownership_registry;
 mod platform;
+mod process_priority;
 mod profiles;
 mod proposal_store;
 mod random;
@@ -85,6 +86,10 @@ pub use operation_store::{
 pub use outbox::{Appended, Ingested, LatestReports, Outbox, OutboxEntry, ReportInbox};
 pub use ownership_registry::{ClaimDecision, OwnershipRegistry};
 pub use platform::{Network, NetworkLink, PlatformError, PowerSupply};
+pub use process_priority::{
+    CurrentPriority, LoweredStart, PRIORITY_LOOKUP_LIMIT, PriorityPart, PriorityRefusal,
+    ProcessPriority,
+};
 pub use profiles::{
     ExportCommands, ExportRefusal, ImportedProfile, PlanExport, ProfileError, ProfileNotice,
     ProfileProblem, ProfileReader, ProfileWriter, RenderedProfile,

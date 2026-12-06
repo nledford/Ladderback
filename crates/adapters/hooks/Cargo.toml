@@ -12,6 +12,8 @@ app.workspace = true
 domain.workspace = true
 spawn-gate.workspace = true
 async-trait.workspace = true
+# A priority the system refused a hook is a warning in the daemon's log.
+log.workspace = true
 # `sync` hands a hook's start over from the spawn gate, or back to it.
 tokio = { workspace = true, features = ["io-util", "process", "rt", "sync", "time"] }
 

@@ -42,6 +42,10 @@ Why a subprocess instead of `spawn_blocking`:
    - The daemon also stops the worker at the deadline, with its grace period (below).
 5. **Privilege separation (later).** On servers, the worker can run as root to read `/etc` while the daemon and web UI run unprivileged. This uses a small setuid-free helper started via a systemd unit, or `sudo` with a fixed command. Before building it, hooks and `password-command` must be restricted to root-owned config, or the unprivileged UI could escalate to root through them.
 
+**Priority** (§16, decision 209). The worker of background work (a backup, a forget, a rewrite, a prune, a check) is started as `ladderback worker --priority <nice>/<disk>`, from the agent's `nice`, read from `config.toml` at each start, and the job's kind. Without a `nice`, it is `19/idle` for a backup and `19/lowest-best-effort` for maintenance, which holds the repository's lock; with one, `<nice>/as-started`. Before it reads its job or anything else, the worker lowers itself through the platform adapter's `ProcessPriority`: `renice` to the nice, unless it already runs at it or politer, then for `idle` the idle I/O class on Linux (`ionice -c 3`, the lowest best-effort level where that is refused) or the background policy on macOS (`taskpolicy -b`), and for `lowest-best-effort` `ionice -c 2 -n 7` on Linux, unless its I/O class is idle already, and nothing more on macOS.
+
+A part the system refuses, or a tool that isn't installed, is one warning in the daemon's log, and the job runs on at the priority it started with for that part. The hook runner starts each hook already lowered as maintenance is, its disk in its turn against the hook's fixed timeout, behind the tools that run a command (`nice`, then `ionice` on Linux), so it runs at that priority from its first instruction; a tool that isn't there or that the system refused when the daemon tried it is left out, with one warning per hook. A job a person waits for (a test of a repository, a preview, a listing, a restore) runs at the daemon's priority.
+
 Each running worker of a repository whose ID is known gets its own `cache_dir`, a cache slot `<cache folder>/<repo-id>/<slot>`, because rustic's cache has no cross-process locking: the slot is the lowest number no other running worker of that repository uses, and it is free again when the worker exits.
 
 - **Lock.** The worker also holds an exclusive `flock` on its slot directory for as long as it runs, and a daemon looking for a slot skips directories whose lock is held, so a worker that outlived a restarted daemon never shares its cache with a new one; a worker that finds its directory held runs with `no_cache`. A lock is only taken while the slot's path still names the folder locked, not a link, so a slot removed while its lock was held is never held through the folder that was removed.
@@ -54,7 +58,7 @@ Each running worker of a repository whose ID is known gets its own `cache_dir`, 
 
   While an entry records no ID, no repository counts as one no entry records, since the tidy can't tell which folder is that entry's: every repository keeps its folder until the entry's next job records the ID.
 
-  It touches a slot only while it holds the slot's lock, only folders named as a repository ID and slots named by their number, and never follows a link; the log says what went and its size (§16, decision 61). It runs with `nice` (and `ionice` on Linux) as configured per agent.
+  It touches a slot only while it holds the slot's lock, only folders named as a repository ID and slots named by their number, and never follows a link; the log says what went and its size (§16, decision 61).
 
 **Event protocol** (module `engine::job`, §8.3):
 

@@ -45,14 +45,18 @@ impl Default for Concurrency {
     }
 }
 
-/// How nice the agent's work is to the rest of the machine, as `nice(1)`
-/// counts it: from 0, the process's own priority, to [`MAX`](Self::MAX), the
-/// politest.
+/// The nice value the agent's background work runs at, as `nice(1)` counts
+/// it: from 0, which leaves a process at the priority it started with, to
+/// [`MAX`](Self::MAX), the politest. A number, not a step down from the
+/// daemon's own: `ps -o ni=` shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Nice(u8);
 
 impl Nice {
     pub const MAX: u8 = 19;
+
+    /// The politest nice, [`MAX`](Self::MAX).
+    pub const POLITEST: Self = Self(Self::MAX);
 
     pub fn new(value: i64) -> Result<Self, InvalidValue> {
         u8::try_from(value)
@@ -64,6 +68,81 @@ impl Nice {
 
     pub fn get(self) -> u8 {
         self.0
+    }
+}
+
+/// How far the agent's background work (a backup, a forget, a prune, a
+/// check, and the hooks around them) steps aside for the rest of the machine
+/// (decision 209).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Priority {
+    /// As far as the system allows: the politest nice, and the system's
+    /// background I/O for a backup (see [`Priority::lowering`]).
+    Background,
+    /// This nice value, and the I/O the system gives it: on Linux, the
+    /// best-effort level that follows from it.
+    Nice(Nice),
+}
+
+/// What a piece of background work holds while it runs, which decides how
+/// far its disk steps aside (decision 209).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackgroundWork {
+    /// A backup: only its own plan waits for it.
+    Backup,
+    /// A hook around a backup: it has a fixed timeout the person can't
+    /// raise, which an idle disk class could run it into on a busy disk.
+    Hook,
+    /// A forget, a rewrite, a prune or a check: it holds the repository's
+    /// lock, which every other machine backing up to it waits for.
+    Maintenance,
+}
+
+/// How far a process's disk steps aside.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiskPriority {
+    /// As the process started: what its nice gives it.
+    AsStarted,
+    /// Served only when nothing else wants the disk: the idle class on
+    /// Linux, and on macOS the background policy, which throttles the
+    /// network too.
+    Idle,
+    /// Served in its turn, last among the rest: the lowest best-effort
+    /// level on Linux, so work that holds a lock lets go of it. As started
+    /// on macOS, whose background policy has no such level.
+    LowestBestEffort,
+}
+
+/// What lowering one process asks the system for: its nice, where 0 asks
+/// for none, and its disk's priority.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lowering {
+    pub nice: Nice,
+    pub disk: DiskPriority,
+}
+
+impl Priority {
+    /// What the system is asked for to lower `work` to this priority. In
+    /// the background, a backup's disk is served last, and a hook's and
+    /// maintenance's in their turn: an idle disk class could starve them on
+    /// a busy disk, past a hook's fixed timeout or while maintenance holds
+    /// the repository's lock. A nice of its own leaves the disk as it
+    /// started, whatever the work.
+    pub fn lowering(self, work: BackgroundWork) -> Lowering {
+        match (self, work) {
+            (Self::Nice(nice), _) => Lowering {
+                nice,
+                disk: DiskPriority::AsStarted,
+            },
+            (Self::Background, BackgroundWork::Backup) => Lowering {
+                nice: Nice::POLITEST,
+                disk: DiskPriority::Idle,
+            },
+            (Self::Background, BackgroundWork::Hook | BackgroundWork::Maintenance) => Lowering {
+                nice: Nice::POLITEST,
+                disk: DiskPriority::LowestBestEffort,
+            },
+        }
     }
 }
 
@@ -93,6 +172,14 @@ pub struct AgentSettings {
     /// The folders a plan dry run may read (§16, decision 89, point 13):
     /// none by default.
     pub dry_run_allowlist: DryRunAllowlist,
+}
+
+impl AgentSettings {
+    /// The priority the agent's background work runs at: the `nice` it was
+    /// given, else [`Priority::Background`].
+    pub fn priority(&self) -> Priority {
+        self.nice.map_or(Priority::Background, Priority::Nice)
+    }
 }
 
 /// Whether the agent asks for Ladderback's newest release once a day, to
@@ -670,6 +757,71 @@ mod tests {
                 "{value}"
             );
         }
+    }
+
+    #[test]
+    fn an_agent_given_no_nice_works_in_the_background_and_one_given_a_nice_at_it() {
+        assert_eq!(AgentSettings::default().priority(), Priority::Background);
+        for value in [0, 7, 19] {
+            let nice = Nice::new(value).unwrap();
+            let settings = AgentSettings {
+                nice: Some(nice),
+                ..AgentSettings::default()
+            };
+            assert_eq!(settings.priority(), Priority::Nice(nice), "{value}");
+        }
+    }
+
+    /// In the background, a backup's disk is served last, and maintenance,
+    /// which holds the repository's lock, keeps its turn; a nice of its own
+    /// leaves the disk as it started (decision 209).
+    #[test]
+    fn background_work_holding_the_lock_keeps_its_turn_at_the_disk() {
+        let seven = Nice::new(7).unwrap();
+        let lowered = |priority: Priority, work| priority.lowering(work);
+        assert_eq!(
+            lowered(Priority::Background, BackgroundWork::Backup),
+            Lowering {
+                nice: Nice::POLITEST,
+                disk: DiskPriority::Idle,
+            }
+        );
+        assert_eq!(
+            lowered(Priority::Background, BackgroundWork::Maintenance),
+            Lowering {
+                nice: Nice::POLITEST,
+                disk: DiskPriority::LowestBestEffort,
+            }
+        );
+        for work in [
+            BackgroundWork::Backup,
+            BackgroundWork::Hook,
+            BackgroundWork::Maintenance,
+        ] {
+            assert_eq!(
+                lowered(Priority::Nice(seven), work),
+                Lowering {
+                    nice: seven,
+                    disk: DiskPriority::AsStarted,
+                },
+                "{work:?}"
+            );
+        }
+        assert_eq!(Nice::POLITEST.get(), 19);
+    }
+
+    /// In the background, a hook keeps its turn at the disk, as
+    /// maintenance does: an idle class on a busy disk could run it into its
+    /// fixed timeout and fail the backup it runs around (decision 209).
+    #[test]
+    fn a_hook_in_the_background_keeps_its_turn_at_the_disk() {
+        assert_eq!(
+            Priority::Background.lowering(BackgroundWork::Hook),
+            Lowering {
+                nice: Nice::POLITEST,
+                disk: DiskPriority::LowestBestEffort,
+            }
+        );
     }
 
     #[test]
