@@ -251,8 +251,9 @@ async fn daemon_backs_up_and_reads_the_worker(agent: &mut Agent, plan: String) {
     let id = start_backup(agent, &plan);
     // The worker's first progress comes after its `Started`, which it sends
     // once it has lowered itself and read its job: read before that, it may
-    // still run at the daemon's priority.
-    agent.events.learn(0, &["operation-progress"]).await;
+    // still run at the daemon's priority. Only this run's progress counts: a
+    // run before it in the scenario leaves its own still queued on the page.
+    agent.events.learn_of(0, &["operation-progress"], &id).await;
     let daemon = agent.events.pid().to_string();
     let read = blocking(move || read(&the_daemons_worker(&daemon))).await;
     *agent.priority.worker.lock().unwrap() = Some(read);
