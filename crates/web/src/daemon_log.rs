@@ -6,6 +6,8 @@
 use api::{BuildDto, IanaZone, LogLevelDto, LogLineDto};
 use l10n::{Localizer, MessageId, msg};
 
+use crate::operations::run_log::written_at;
+
 /// The route that answers the recent log, newest line first.
 pub(crate) const LOG_PATH: &str = "/api/v1/log";
 
@@ -98,7 +100,7 @@ const fn log_word(level: LogLevelDto) -> &'static str {
 /// writes its lines' times (#2018): the wire's own text stays the `datetime`
 /// of the line's `<time>`.
 pub(crate) fn line_time(localizer: &Localizer, at: &str, zone: Option<&IanaZone>) -> String {
-    todo!()
+    written_at(localizer, at, zone)
 }
 
 /// What "Copy for a bug report" puts on the clipboard: the program and the
