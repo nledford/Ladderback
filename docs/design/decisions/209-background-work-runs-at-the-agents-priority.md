@@ -2,6 +2,10 @@
 
 **A backup, a forget, a rewrite, a prune and a check run in a worker that lowers itself to the agent's priority before it reads anything, and the hooks around a backup are started already lowered. An agent given no `nice` works in the background: nice 19 for all of them, with the idle I/O class on Linux and the background policy on macOS for a backup, and the lowest best-effort I/O level on Linux for maintenance and hooks. One given a `nice` runs at that value. The system's own tools do the lowering, so Ladderback stays free of `unsafe` code: `renice`, `ionice` and `taskpolicy` run on a worker's process ID, and `nice` and `ionice` run a hook** (recorded 2026-12-05; the maintainer chose the background default, and maintenance's disk for hooks, on 2026-12-05, in #2041).
 
+**Amended 2026-12-06 (#2064):** a part of the priority the system didn't lower is also a `priority-not-lowered` warning on the operation, so the run ends as succeeded with warnings rather than looking as lowered as asked. A worker sends one for each part right after `Started`; the run attaches one for each part each hook didn't get. The warning carries the part, `cpu` or `disk` (the background policy on macOS is the disk), and a closed reason, `refused`, `timed-out` or `tool-missing`; the system's own words stay in the daemon's log alone (I4). A hook whose tools didn't answer within 2 seconds names each part its lowering asks for as `timed-out`.
+
+Like any warning, it makes a backup tell `backup.warning`, with `priority-not-lowered` in `{code}`, rather than `backup.succeeded`, so a person who asked for background priority hears that it isn't working, once per run while the system keeps refusing. It doesn't raise a machine's attention: the hub's coverage counts a run that succeeded with warnings as covered.
+
 ## Why
 
 `[agent] nice` was parsed and checked, and nothing applied it: workers, hooks and maintenance ran at the daemon's priority. On a desktop used for games, a backup's start (the scan of the source, the index load, chunking and compression on every core) took the processor and the disk from the game, which stuttered (#2041).
@@ -52,7 +56,7 @@ The runner looks up the hook's program on the hook's `PATH` itself, or in `/bin:
 ## Costs
 
 - **A short window.** A worker runs at the daemon's priority from its start until the tools return, a few milliseconds, before it reads anything. A hook has no such window.
-- **A missing tool means normal priority.** Where a tool isn't installed (a minimal container) or the system refuses a part, that part stays as it was, and one warning in the daemon's log names each part refused: once per worker, and once per hook. The job runs on and its outcome doesn't change.
+- **A missing tool means normal priority.** Where a tool isn't installed (a minimal container) or the system refuses a part, that part stays as it was, and one warning in the daemon's log names each part refused, once per worker and once per hook, as does one `priority-not-lowered` warning on the operation (amended above). The job runs on and its outcome doesn't change.
 - **Up to three short processes per job:** `renice`, and on Linux `ionice` once or twice, or for maintenance once to read the worker's class and once to set it; `ps` once more on macOS to read the current nice. The daemon runs up to four more as it starts, to try the tools a hook starts behind, and again at a hook's start while one of them hasn't answered.
 - **What the daemon found at its start stays,** once every tool answered. A tool installed later, or the daemon's own nice or I/O class changed while it runs, is seen at its next start.
 - **A hook whose program can't be run by the system** (a script whose interpreter is missing, or a file only another user may run) ends with the status of the last tool before it, rather than as a hook that wasn't started: 127 or 126, from `ionice` on Linux and from `nice` on macOS, with the tool's message in the hook's stderr.
