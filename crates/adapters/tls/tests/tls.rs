@@ -25,7 +25,7 @@ use rustls::{
 };
 use tls_adapter::{
     ConnectError, EXPORTER_LABEL, HubListener, ListenerError, PinnedConnector, RcgenTlsKeys,
-    SessionBinding, certificate,
+    SessionBinding, certificate, presented_key,
 };
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
 use tokio_rustls::{TlsAcceptor, TlsConnector, client, server};
@@ -609,4 +609,112 @@ fn a_new_key_is_ecdsa_p256() {
     let key = new_key();
     let pair = rcgen::KeyPair::try_from(key.der()).unwrap();
     assert!(pair.is_compatible(&rcgen::PKCS_ECDSA_P256_SHA256));
+}
+
+/// The agent's client open to any key (§16, decision 186).
+fn any_key() -> PinnedConnector {
+    PinnedConnector::any_key().unwrap()
+}
+
+/// Open to any key, the agent takes a hub's new key, on TLS 1.3 and the
+/// hybrid, and names the key its session presented.
+#[tokio::test]
+async fn an_agent_open_to_any_key_takes_a_new_key_and_names_it() {
+    let key = new_key();
+    let (hub, agent) = handshake(&listener(&key), &any_key(), HUB).await;
+    let agent = agent.unwrap();
+    assert!(hub.is_ok());
+    assert!(agent.is_post_quantum());
+    assert_eq!(
+        agent.get_ref().1.protocol_version(),
+        Some(ProtocolVersion::TLSv1_3)
+    );
+    assert_eq!(presented_key(&agent).unwrap(), pin(&key));
+}
+
+/// Open to any key, the agent still checks the handshake: a certificate
+/// the server can't sign for, one with another behind it, one that isn't
+/// one, TLS 1.2 and X25519 alone are each refused.
+#[tokio::test]
+async fn an_agent_open_to_any_key_refuses_what_a_pinned_one_refuses() {
+    let (shown, other) = (new_key(), new_key());
+    let servers = [
+        server_showing(vec![certificate(&shown, &names(), now()).unwrap()], &other),
+        server_showing(
+            vec![
+                certificate(&shown, &names(), now()).unwrap(),
+                certificate(&other, &names(), now()).unwrap(),
+            ],
+            &shown,
+        ),
+        server_showing(
+            vec![CertificateDer::from(b"not a certificate".to_vec())],
+            &shown,
+        ),
+        server_of(
+            &shown,
+            &[kx_group::X25519MLKEM768, kx_group::X25519],
+            &[&rustls::version::TLS12],
+        ),
+        server_of(&shown, &[kx_group::X25519], &[&rustls::version::TLS13]),
+    ];
+    for server in servers {
+        let agent = connect_to(server, &any_key()).await;
+        assert!(
+            matches!(agent, Err(ConnectError::Handshake(_))),
+            "{agent:?}"
+        );
+    }
+}
+
+/// A server on TLS 1.3 and the hybrid showing a certificate of its own
+/// for a new key of `algorithm`, which signs its handshake.
+fn server_with_a_key_of(algorithm: &'static rcgen::SignatureAlgorithm) -> ServerConfig {
+    let pair = rcgen::KeyPair::generate_for(algorithm).unwrap();
+    let shown = rcgen::CertificateParams::new(names())
+        .unwrap()
+        .self_signed(&pair)
+        .unwrap();
+    ServerConfig::builder_with_provider(provider(&[kx_group::X25519MLKEM768]))
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![shown.der().clone()],
+            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(pair.serialize_der())),
+        )
+        .unwrap()
+}
+
+/// Open to any key, the agent takes only an ECDSA P-256 key, the kind a
+/// pinned connection verifies: a P-384 or an Ed25519 certificate is
+/// refused (§16, decision 186, Decided 2).
+#[tokio::test]
+async fn an_agent_open_to_any_key_refuses_a_key_other_than_p256() {
+    for algorithm in [&rcgen::PKCS_ECDSA_P384_SHA384, &rcgen::PKCS_ED25519] {
+        let agent = connect_to(server_with_a_key_of(algorithm), &any_key()).await;
+        assert!(
+            matches!(agent, Err(ConnectError::Handshake(_))),
+            "{agent:?}"
+        );
+    }
+}
+
+/// Open to any key, the agent keeps no session to resume: every
+/// connection is a full handshake, whose certificate the exporter vouches
+/// for.
+#[tokio::test]
+async fn an_agent_open_to_any_key_resumes_no_session() {
+    let key = new_key();
+    let hub = listener(&key);
+    let agent = any_key();
+    for _ in 0..2 {
+        let (served, connected) = handshake(&hub, &agent, HUB).await;
+        let (mut served, mut connected) = (served.unwrap(), connected.unwrap());
+        take_tickets(&mut served, &mut connected).await;
+        assert_eq!(
+            connected.get_ref().1.handshake_kind(),
+            Some(HandshakeKind::Full)
+        );
+    }
 }

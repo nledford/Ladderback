@@ -95,6 +95,14 @@ impl HubAddress {
             HubScheme::Http
         }
     }
+
+    /// Whether the address names its host by an IP address rather than a
+    /// name: a hub rebuilt on another computer keeps no IP address, so its
+    /// machines reach it by themselves only at a name kept pointing at it
+    /// (§16, decision 186).
+    pub fn names_an_ip(&self) -> bool {
+        todo!("{self:?}")
+    }
 }
 
 /// Why text isn't a pairing token this build can use.

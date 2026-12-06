@@ -694,6 +694,14 @@ struct PlainLink {
 
 #[async_trait]
 impl app::ports::HubConnector for Plain {
+    async fn connect_any_key(
+        &self,
+        _: &domain::fleet::HubRoute,
+    ) -> Result<(Box<dyn app::ports::HubLink>, domain::fleet::Fingerprint), app::ports::LinkError>
+    {
+        panic!("this double never meets another TLS key")
+    }
+
     async fn connect(
         &self,
         _route: &domain::fleet::HubRoute,

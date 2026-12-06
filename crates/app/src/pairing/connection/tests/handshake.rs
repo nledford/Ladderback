@@ -74,10 +74,12 @@ async fn an_approved_agent_is_welcomed_approved() {
     ));
 }
 
-/// The key files of `inner`, counting each write of the pin.
-struct CountingPinWrites {
-    inner: Arc<InMemoryIdentity>,
-    writes: std::sync::atomic::AtomicUsize,
+/// The key files of `inner`, counting each write of the pin and running
+/// `after_write` once each is written.
+pub(super) struct CountingPinWrites {
+    pub(super) inner: Arc<InMemoryIdentity>,
+    pub(super) writes: std::sync::atomic::AtomicUsize,
+    pub(super) after_write: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
 #[async_trait]
@@ -141,7 +143,11 @@ impl crate::ports::Identity for CountingPinWrites {
     ) -> Result<(), crate::ports::IdentityError> {
         self.writes
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        self.inner.write_pin(pin).await
+        self.inner.write_pin(pin).await?;
+        if let Some(after_write) = &self.after_write {
+            after_write();
+        }
+        Ok(())
     }
 
     async fn forget_pin(&self) -> Result<(), crate::ports::IdentityError> {
@@ -218,6 +224,7 @@ async fn a_welcome_at_the_pins_own_generation_writes_no_pin() {
     let counting = Arc::new(CountingPinWrites {
         inner: identity.clone(),
         writes: std::sync::atomic::AtomicUsize::new(0),
+        after_write: None,
     });
     let connector = Arc::new(LoopbackHubConnector::to(hub.pairing.clone()));
     let connected = ConnectToHub::new(

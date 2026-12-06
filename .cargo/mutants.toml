@@ -592,7 +592,7 @@ exclude_re = [
     'crates/app/src/fakes/clock\.rs:170:9: replace FakeClock::wait_for with \(\)$',
     'crates/app/src/fakes/clock\.rs:226:9: replace <impl Clock for FakeClock>::sleep_until with \(\)$',
     'crates/app/src/fakes/clock\.rs:230:9: replace <impl Clock for FakeClock>::sleep with \(\)$',
-    'crates/app/src/fakes/hub_connector\.rs:696:9: replace LoopLink::deliver_commands with \(\)$',
+    'crates/app/src/fakes/hub_connector\.rs:811:9: replace LoopLink::deliver_commands with \(\)$',
     'crates/app/src/schedule\.rs:212:9: replace ConfigChanges::next -> Option<\(\)> with Some\(\(\)\)$',
     'crates/app/src/schedule\.rs:366:9: replace Scheduler::sleep -> Option<RunEnd> with None$',
     # `SeedText::of` (decision 120): two equivalent mutants. `held << 8`

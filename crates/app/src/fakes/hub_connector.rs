@@ -5,7 +5,7 @@ use std::task::{Poll, Waker};
 
 use api::sync::{AgentFrame, HubFrame, MAX_FRAME_BYTES};
 use async_trait::async_trait;
-use domain::fleet::{HubRoute, KEY_BYTES, RouteSession, SILENCE_LIMIT, WireName};
+use domain::fleet::{Fingerprint, HubRoute, KEY_BYTES, RouteSession, SILENCE_LIMIT, WireName};
 use domain::{AgentId, SignedDuration};
 
 use futures::StreamExt as _;
@@ -16,6 +16,11 @@ use crate::ports::{Clock, HubConnector, HubLink, LinkError};
 
 /// The `tls-exporter` value both ends of a pinned link see.
 pub const LOOPBACK_EXPORTER: [u8; KEY_BYTES] = [0xee; KEY_BYTES];
+
+/// The `tls-exporter` value of a link opened to any key
+/// ([`HubConnector::connect_any_key`]): its session is another than a
+/// pinned link's.
+pub const ANY_KEY_EXPORTER: [u8; KEY_BYTES] = [0xdd; KEY_BYTES];
 
 /// A connector to a hub in this process, as `/sync/v1` carries its frames:
 /// each frame goes through its text to the hub's session and the answer
@@ -78,6 +83,15 @@ struct Tap {
     /// Whether each heartbeat ends its link unanswered, as a hub whose
     /// heartbeat path fails while its handshakes still hold.
     failing_beats: AtomicBool,
+    /// The certificate key the hub presents, when the test set one: a
+    /// pinned route to another is refused as [`LinkError::PinMismatch`].
+    tls_key: Mutex<Option<Fingerprint>>,
+    /// Every route opened to any key, in order.
+    any_key_routes: Mutex<Vec<HubRoute>>,
+    /// Whether a link opened to any key reaches the hub through a party in
+    /// the middle: the hub's session is another than the agent's, so the
+    /// hub binds its proof to the exporter of a pinned link.
+    relaying: AtomicBool,
 }
 
 impl Tap {
@@ -229,6 +243,39 @@ impl LoopbackHubConnector {
         self
     }
 
+    /// The hub presents the certificate key whose fingerprint is `key`, as
+    /// a hub rebuilt with a new TLS key does: a pinned route to another key
+    /// is refused.
+    #[must_use]
+    pub fn presenting(self, key: Fingerprint) -> Self {
+        self.present(key);
+        self
+    }
+
+    /// From now on the hub presents the certificate key `key`.
+    pub fn present(&self, key: Fingerprint) {
+        *self
+            .tap
+            .tls_key
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(key);
+    }
+
+    /// From now on, a link opened to any key passes through a party in the
+    /// middle that relays the hub's proof from a session of its own.
+    pub fn relay(&self) {
+        self.tap.relaying.store(true, Ordering::SeqCst);
+    }
+
+    /// The routes opened to any key, in order.
+    pub fn any_key_routes(&self) -> Vec<HubRoute> {
+        self.tap
+            .any_key_routes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     /// The routes connected to, in order.
     pub fn routes(&self) -> Vec<HubRoute> {
         self.tap
@@ -360,6 +407,15 @@ impl LoopbackHubConnector {
         }
     }
 
+    /// Every open link ends at once, unheard by the hub, as when the
+    /// machine stops in the middle of a handshake: the agent finds each
+    /// closed at its next frame.
+    pub fn cut_links(&self) {
+        for held in self.held() {
+            held.closed.store(true, Ordering::SeqCst);
+        }
+    }
+
     /// The hub closing each open link that sent nothing for
     /// [`SILENCE_LIMIT`] by the clock it watches ([`Self::watching`]).
     pub async fn close_silent(&self) {
@@ -398,9 +454,19 @@ impl LoopbackHubConnector {
     }
 }
 
-#[async_trait]
-impl HubConnector for LoopbackHubConnector {
-    async fn connect(&self, route: &HubRoute) -> Result<Box<dyn HubLink>, LinkError> {
+impl LoopbackHubConnector {
+    /// A link on `route`, whose session has `exporter` on the agent's side;
+    /// the hub's sees the same, unless the connector relays. Where the hub
+    /// answers and presents a key other than `pinned`, the route's pin, it
+    /// is refused as [`LinkError::PinMismatch`]: a route nothing answers
+    /// on is unreachable, whatever its pin.
+    async fn open(
+        &self,
+        route: &HubRoute,
+        pinned: Option<Fingerprint>,
+        exporter: Option<[u8; KEY_BYTES]>,
+        hub_sees: Option<[u8; KEY_BYTES]>,
+    ) -> Result<Box<dyn HubLink>, LinkError> {
         self.tap
             .routes
             .lock()
@@ -424,9 +490,12 @@ impl HubConnector for LoopbackHubConnector {
                 detail: "nothing answers on this route".to_owned(),
             });
         };
-        let exporter =
-            matches!(route.session, RouteSession::Pinned(_)).then_some(LOOPBACK_EXPORTER);
-        let session = hub.session(exporter.filter(|_| self.hub_binds)).await.ok();
+        if let (Some(pin), Some(presented)) = (pinned, self.presented())
+            && pin != presented
+        {
+            return Err(LinkError::PinMismatch);
+        }
+        let session = hub.session(hub_sees.filter(|_| self.hub_binds)).await.ok();
         let held = Arc::new(Held {
             connection: NEXT_CONNECTION.fetch_add(1, Ordering::SeqCst),
             hub: hub.clone(),
@@ -450,6 +519,52 @@ impl HubConnector for LoopbackHubConnector {
             queue: None,
             silent,
         }))
+    }
+
+    /// The certificate key the hub presents now, when it was set.
+    fn presented(&self) -> Option<Fingerprint> {
+        *self
+            .tap
+            .tls_key
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[async_trait]
+impl HubConnector for LoopbackHubConnector {
+    async fn connect(&self, route: &HubRoute) -> Result<Box<dyn HubLink>, LinkError> {
+        let pinned = match route.session {
+            RouteSession::Pinned(pin) => Some(pin),
+            RouteSession::Plain | RouteSession::Ca => None,
+        };
+        let exporter = pinned.map(|_| LOOPBACK_EXPORTER);
+        self.open(route, pinned, exporter, exporter).await
+    }
+
+    async fn connect_any_key(
+        &self,
+        route: &HubRoute,
+    ) -> Result<(Box<dyn HubLink>, Fingerprint), LinkError> {
+        let RouteSession::Pinned(pin) = route.session else {
+            return Err(LinkError::TlsRefused {
+                detail: "only a pinned route takes any key".to_owned(),
+            });
+        };
+        self.tap
+            .any_key_routes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(route.clone());
+        let hub_sees = if self.tap.relaying.load(Ordering::SeqCst) {
+            LOOPBACK_EXPORTER
+        } else {
+            ANY_KEY_EXPORTER
+        };
+        let link = self
+            .open(route, None, Some(ANY_KEY_EXPORTER), Some(hub_sees))
+            .await?;
+        Ok((link, self.presented().unwrap_or(pin)))
     }
 }
 

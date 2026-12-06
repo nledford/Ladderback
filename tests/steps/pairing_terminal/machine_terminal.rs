@@ -10,7 +10,7 @@ use platform::this_machine::SystemMachine;
 use super::{machine_root, on_machine, said};
 use crate::Agent;
 
-async fn pair(agent: &mut Agent, hostname: &str, address: &str) {
+pub(super) async fn pair(agent: &mut Agent, hostname: &str, address: &str) {
     let token = agent.pairing_terminal.token.clone().expect("a token");
     pair_pasting(agent, hostname, address, format!("{token}\n")).await;
 }
