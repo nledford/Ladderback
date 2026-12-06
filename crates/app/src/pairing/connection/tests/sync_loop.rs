@@ -19,8 +19,8 @@ async fn warned_by_the_sync_loop(
 
 /// Runs the agent's sync loop through `waits` of its waits on `clock`, and
 /// returns what it logged, with the levels. The loop runs on a thread of
-/// its own, so a loop that never waits fails the test within a second
-/// rather than holding it up forever.
+/// its own, so a loop that never waits fails the test within 2 s rather
+/// than holding it up forever.
 async fn logged_by_the_sync_loop(
     sync: crate::sync::SyncWithHub,
     clock: &FakeClock,
@@ -43,16 +43,8 @@ async fn logged_by_the_sync_loop(
         let _ = logged.send(lines);
     });
     for _ in 0..waits {
-        let mut slept = false;
-        for _ in 0..1_000 {
-            if let Some(next) = clock.until_next_sleeper() {
-                clock.advance(next);
-                slept = true;
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
-        }
-        assert!(slept, "the sync loop stopped waiting");
+        let next = next_wait(clock).await;
+        clock.advance(next);
     }
     stop.send(()).unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(5), logs)
@@ -344,17 +336,6 @@ async fn each_session_tells_the_hub_the_plans_again_unchanged() {
 async fn the_sync_loop_tells_unchanged_plans_once_a_connection() {
     use crate::ports::Clock as _;
     use crate::sync::PLANS_CHECK;
-
-    /// How long until the sync loop's next wait ends, once it waits.
-    async fn next_wait(clock: &FakeClock) -> SignedDuration {
-        for _ in 0..1_000 {
-            if let Some(next) = clock.until_next_sleeper() {
-                return next;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
-        }
-        panic!("the sync loop stopped waiting");
-    }
 
     /// The loop's next wait passed, once it waits again.
     async fn step(clock: &FakeClock) {

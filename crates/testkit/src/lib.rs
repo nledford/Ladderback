@@ -12,6 +12,13 @@
 //! scenario that runs too long, naming it, instead of hanging until CI
 //! cancels the job.
 //!
+//! [`test_limit::begin`] is how a unit test stops at a wait that never
+//! ends, or a loop that never waits, instead of holding its test binary
+//! until a mutant's timeout: `app`'s fake clock begins one in `app`'s own
+//! unit tests. `LADDERBACK_TEST_LIMIT=off` ([`test_limit::OFF_ENV`]) turns
+//! the limit off for a run, as for a test stopped at a debugger's
+//! breakpoint.
+//!
 //! [`children::Owned`] is how a test starts a process it must not leave
 //! running, a daemon above all: dropped, or at the scenario watch's limit,
 //! it is ended with the process groups its children lead.
@@ -31,6 +38,7 @@ pub mod net;
 pub mod scenario_watch;
 #[cfg(unix)]
 pub mod service_manager;
+pub mod test_limit;
 
 use std::fs::OpenOptions;
 use std::io::{self, Write};

@@ -65,12 +65,9 @@ async fn a_read_nobody_answers_is_given_up_exactly_when_the_timeout_ends() {
         )
         .await
     });
-    for _ in 0..200 {
-        if clock.sleepers() == 1 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    tokio::time::timeout(Duration::from_secs(2), clock.next_sleeper())
+        .await
+        .expect("the read set a timer");
     assert_eq!(clock.sleepers(), 1, "the read set a timer");
     clock.advance(READ_TIMEOUT - SignedDuration::from_secs(1));
     tokio::time::sleep(Duration::from_millis(50)).await;
