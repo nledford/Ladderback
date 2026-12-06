@@ -1,10 +1,10 @@
 //! The Log page (technical design §4.4, #618), decided on the host: the
 //! route it reads, the choice of levels and which lines each choice lists,
-//! the words of a line's level, and the text "Copy for a bug report" puts on
+//! the words of a line's level and of its time, and the text "Copy for a bug report" puts on
 //! the clipboard. `daemon_log_page.rs` is its glue.
 
-use api::{BuildDto, LogLevelDto, LogLineDto};
-use l10n::{MessageId, msg};
+use api::{BuildDto, IanaZone, LogLevelDto, LogLineDto};
+use l10n::{Localizer, MessageId, msg};
 
 /// The route that answers the recent log, newest line first.
 pub(crate) const LOG_PATH: &str = "/api/v1/log";
@@ -91,6 +91,14 @@ const fn log_word(level: LogLevelDto) -> &'static str {
         LogLevelDto::Debug => "DEBUG",
         LogLevelDto::Trace => "TRACE",
     }
+}
+
+/// When a line was written, its `at` as the daemon gave it, written as the
+/// page's locale writes an instant in the viewer's `zone`, as a run's log
+/// writes its lines' times (#2018): the wire's own text stays the `datetime`
+/// of the line's `<time>`.
+pub(crate) fn line_time(localizer: &Localizer, at: &str, zone: Option<&IanaZone>) -> String {
+    todo!()
 }
 
 /// What "Copy for a bug report" puts on the clipboard: the program and the
@@ -242,5 +250,25 @@ mod tests {
             "[2026-11-15T09:00:01.250Z WARN  ladderback::config] w\n"
         );
         assert_eq!(bug_report(None, &[]), "");
+    }
+
+    /// A line's time is written as the page writes an instant, in the
+    /// viewer's zone, not as the wire gives it; one that doesn't parse is
+    /// shown as it came. Compared with `instant` itself, not a pinned string,
+    /// for the reason `run_log`'s test gives (`l10n`'s `icu` feature).
+    #[test]
+    fn a_lines_time_is_written_as_the_page_writes_an_instant() {
+        let localizer = Localizer::new(&["en-US".parse().unwrap()]);
+        let at = "2026-11-15T09:00:01.250Z";
+        let new_york = IanaZone::try_from("America/New_York".to_owned()).unwrap();
+        let in_utc = line_time(&localizer, at, None);
+        let in_new_york = line_time(&localizer, at, Some(&new_york));
+        assert_eq!(in_utc, crate::routes::instant(&localizer, at, None));
+        assert_eq!(
+            in_new_york,
+            crate::routes::instant(&localizer, at, Some(&new_york))
+        );
+        assert_ne!(in_utc, at);
+        assert_eq!(line_time(&localizer, "yesterday", None), "yesterday");
     }
 }
