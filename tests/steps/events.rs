@@ -282,6 +282,32 @@ impl Events {
 
     /// Reads page `page`'s events until one of `kinds` arrives, and returns it.
     pub(crate) async fn learn(&mut self, page: usize, kinds: &[&str]) -> serde_json::Value {
+        self.learn_where(page, kinds, |_| true).await
+    }
+
+    /// Reads page `page`'s events until one of `kinds` about `operation`
+    /// arrives, and returns it: another operation's, still queued on the
+    /// page, is passed over within the same one deadline.
+    pub(crate) async fn learn_of(
+        &mut self,
+        page: usize,
+        kinds: &[&str],
+        operation: &str,
+    ) -> serde_json::Value {
+        self.learn_where(page, kinds, |event| {
+            event.get("operation").and_then(serde_json::Value::as_str) == Some(operation)
+        })
+        .await
+    }
+
+    /// Reads page `page`'s events until one of `kinds` that `wanted` keeps
+    /// arrives, all within one [`EVENT_TIMEOUT`], and returns it.
+    async fn learn_where(
+        &mut self,
+        page: usize,
+        kinds: &[&str],
+        wanted: impl Fn(&serde_json::Value) -> bool,
+    ) -> serde_json::Value {
         let page = &mut self.pages[page];
         let deadline = tokio::time::sleep(EVENT_TIMEOUT);
         tokio::pin!(deadline);
@@ -310,6 +336,7 @@ impl Events {
                 .map(str::to_owned);
             if let Some(kind) = kind
                 && kinds.contains(&kind.as_str())
+                && wanted(&event)
             {
                 return event;
             }

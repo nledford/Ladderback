@@ -434,8 +434,15 @@ fn files_under(dir: &Path, skip: &[PathBuf], found: &mut Vec<(PathBuf, Vec<u8>)>
         if kind.is_dir() {
             files_under(&path, skip, found);
         } else if kind.is_file() && !skip.contains(&path) {
-            let bytes = std::fs::read(&path).expect("a file the scenario wrote reads");
-            found.push((path, bytes));
+            // The hub serves on while this looks, and removes its own
+            // short-lived files (a database journal, a write staged for a
+            // rename) between the listing and the read: one gone is no
+            // longer anything a seed could be found in.
+            match std::fs::read(&path) {
+                Ok(bytes) => found.push((path, bytes)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => panic!("{} reads: {error}", path.display()),
+            }
         }
     }
 }
