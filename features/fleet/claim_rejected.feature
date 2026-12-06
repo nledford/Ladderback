@@ -18,10 +18,10 @@ Feature: A machine whose claim the hub refuses says who maintains the repository
     And the hub has stopped
     And the person approved "e2e-laptop" at the hub's terminal
     And the hub's admin password is "demo-admin-pass"
-    And the hub, named "e2e-hub", maintains the same repository
+    And the hub maintains the same repository
     And the hub serves again on the same address
     And the person signed in on the hub's page with "demo-admin-pass"
     And the hub checks the repository, which takes its lease
     When the machine's daemon starts
-    Then the webhook is told "repo.claim_rejected" once, for the repository "demo", naming "e2e-hub"
-    And the machine soon lists "demo" as paused because "e2e-hub" maintains it
+    Then the webhook is told "repo.claim_rejected" once, for the repository "demo", naming the hub by its hostname
+    And the machine soon lists "demo" as paused because the hub maintains it

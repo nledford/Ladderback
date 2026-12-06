@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 
 use super::lease::LeaseEpoch;
 use super::recovery::ReportedFloor;
-use super::standing::{KeptVerdict, Refusal, Verdict};
+use super::standing::{KeptVerdict, MAX_HELD_BY_BYTES, Refusal, Verdict};
 use crate::fleet::{Hostname, Signature};
 use crate::{RepositoryId, SignedDuration, Timestamp};
 
@@ -74,8 +74,22 @@ impl RepoGrants {
     /// one frame.
     #[must_use]
     pub fn with_verdicts(self, verdicts: Vec<(RepositoryId, Verdict)>) -> Self {
-        let _ = verdicts;
-        todo!()
+        let mut refused = self.refused;
+        let mut deferred = self.deferred;
+        for (repository, verdict) in verdicts {
+            match verdict {
+                Verdict::Refused { held_by } => refused.push(Refusal {
+                    repository,
+                    held_by: held_by.map(|name| name.cut_to(MAX_HELD_BY_BYTES)),
+                }),
+                Verdict::Deferred => deferred.push(repository),
+            }
+        }
+        Self {
+            refused,
+            deferred,
+            ..self
+        }
     }
 }
 
@@ -229,14 +243,25 @@ impl HeldLeases {
     /// Each refusal the machine's notification rules haven't taken yet
     /// (`repo.claim_rejected`), by repository, with the holder it names.
     pub fn untold_refusals(&self) -> Vec<(RepositoryId, Option<Hostname>)> {
-        todo!()
+        self.verdicts
+            .iter()
+            .filter_map(|(repository, kept)| match &kept.verdict {
+                Verdict::Refused { held_by } if !kept.told => {
+                    Some((repository.clone(), held_by.clone()))
+                }
+                Verdict::Refused { .. } | Verdict::Deferred => None,
+            })
+            .collect()
     }
 
     /// Notes that the notification rules took the refusal of the claim of
     /// `repository`, so it isn't told again while the hub refuses it.
     pub fn told_refusal(&mut self, repository: &RepositoryId) {
-        let _ = repository;
-        todo!()
+        if let Some(kept) = self.verdicts.get_mut(repository)
+            && matches!(kept.verdict, Verdict::Refused { .. })
+        {
+            kept.told = true;
+        }
     }
 
     /// Since when the machine's maintenance of `repository` is paused at
@@ -424,7 +449,32 @@ impl HeldLeases {
             );
         }
         self.leases = leases;
+        self.verdicts = self.answered(grants);
         refused
+    }
+
+    /// The verdicts `grants` gives, each refusal that stays refused keeping
+    /// whether its notification rules took it.
+    fn answered(&self, grants: &RepoGrants) -> BTreeMap<RepositoryId, KeptVerdict> {
+        let refusals = grants.refused.iter().map(|refusal| {
+            let told = self
+                .verdicts
+                .get(&refusal.repository)
+                .is_some_and(|kept| kept.told && matches!(kept.verdict, Verdict::Refused { .. }));
+            let verdict = Verdict::Refused {
+                held_by: refusal.held_by.clone(),
+            };
+            (refusal.repository.clone(), KeptVerdict { verdict, told })
+        });
+        let deferrals = grants.deferred.iter().map(|repository| {
+            let verdict = Verdict::Deferred;
+            let kept = KeptVerdict {
+                verdict,
+                told: false,
+            };
+            (repository.clone(), kept)
+        });
+        refusals.chain(deferrals).collect()
     }
 
     /// The epoch of the lease the machine holds on `repository` at `now`,

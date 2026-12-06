@@ -14,9 +14,9 @@
 use std::sync::Arc;
 
 use api::{
-    MaintenancePreviewDto, MaintenanceRequestDto, MsgArg, OrphanedGroupDto, PlanGroupDto,
-    RepositoriesDto, RepositoryMaintenanceDto, RepositoryStatsDto, SnapshotDto, SnapshotGroupsDto,
-    StatsReadingDto, StatusDto, UnmanagedGroupDto, WarningDto,
+    MaintenancePreviewDto, MaintenanceRequestDto, MaintenanceStandingDto, MsgArg, OrphanedGroupDto,
+    PlanGroupDto, RepositoriesDto, RepositoryMaintenanceDto, RepositoryStatsDto, SnapshotDto,
+    SnapshotGroupsDto, StatsReadingDto, StatusDto, UnmanagedGroupDto, WarningDto,
 };
 use l10n::{Localizer, MessageId, msg};
 use lepticons_data::LucideGlyph;
@@ -564,8 +564,7 @@ pub(crate) fn Snapshots(localizer: Arc<Localizer>) -> impl IntoView {
     let unreachable_body = text(&localizer, msg::UI_UNREACHABLE_BODY);
     let unreachable = RwSignal::new(false);
     // The repositories to pick from, each with whether this agent maintains
-    // it and since when that maintenance is paused for want of a lease, on a
-    // paired machine; `None` while the read is on its way.
+    // it and, on a paired machine, where it stands on maintaining it; `None` while the read is on its way.
     let repositories = RwSignal::<Option<Vec<Pickable>>>::new(None);
     let chosen = RwSignal::<Option<(String, bool)>>::new(None);
     // The page of a repository is made anew when another is picked, not when
@@ -597,7 +596,7 @@ pub(crate) fn Snapshots(localizer: Arc<Localizer>) -> impl IntoView {
                                 (
                                     row.alias,
                                     row.maintained_here,
-                                    row.maintenance_paused_since,
+                                    row.maintenance_standing,
                                     row.maintenance,
                                 )
                             })
@@ -712,18 +711,23 @@ pub(crate) fn Snapshots(localizer: Arc<Localizer>) -> impl IntoView {
     }
 }
 
-/// A repository to pick: its alias, whether this agent maintains it, since
-/// when that maintenance is paused for want of a lease, and who its entry
-/// asks to maintain it.
-type Pickable = (String, bool, Option<String>, RepositoryMaintenanceDto);
+/// A repository to pick: its alias, whether this agent maintains it, where
+/// this paired machine stands on maintaining it, and who its entry asks to
+/// maintain it.
+type Pickable = (
+    String,
+    bool,
+    Option<MaintenanceStandingDto>,
+    RepositoryMaintenanceDto,
+);
 
 /// One repository: its maintenance, its history by owner and the review of
 /// whatever is asked. It is made anew for each repository picked, and reads
 /// its history again each time its repository is picked. A repository this
 /// agent does not maintain shows its history and says why it offers no
-/// maintenance; one it maintains whose maintenance is paused for want of a
-/// lease, since when the daemon wrote in its row of `repositories`, warns
-/// of it above the buttons. Either way the page offers to turn maintenance
+/// maintenance; one it maintains whose maintenance is paused warns above
+/// the buttons why, and since when, as the daemon wrote in its row of
+/// `repositories`. Either way the page offers to turn maintenance
 /// from this agent on or off, after a dialog that says what that means.
 #[component]
 fn Repository(
@@ -752,17 +756,27 @@ fn Repository(
             msg::UI_MAINTENANCE_ELSEWHERE
         })
     };
-    // Since when maintenance from this paired machine is paused (§7.3,
-    // decision 158), as the list read last says, read in the viewer's zone.
+    // Why maintenance from this paired machine is paused, and since when
+    // (§7.3, decision 210), as the list read last says, read in the
+    // viewer's zone.
     let paused = move || {
-        let since = repositories.with(|rows| {
+        let standing = repositories.with(|rows| {
             rows.iter()
                 .flatten()
                 .find(|row| page.alias.with_value(|alias| row.0 == *alias))
                 .and_then(|row| row.2.clone())
         })?;
-        page.viewer
-            .with_value(|zone| wording::maintenance_paused(&since, zone.as_ref()))
+        let MaintenanceStandingDto::Paused {
+            reason,
+            held_by,
+            since,
+        } = standing
+        else {
+            return None;
+        };
+        Some(page.viewer.with_value(|zone| {
+            wording::maintenance_paused(reason, held_by.as_deref(), since.as_deref(), zone.as_ref())
+        }))
     };
     let paused_alert = move || {
         paused().filter(|_| page.maintained.get()).map(|words| {

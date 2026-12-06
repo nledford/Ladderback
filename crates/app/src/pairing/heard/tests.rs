@@ -62,6 +62,19 @@ fn a_pairing_tells_what_its_hub_said_of_the_machine() {
     assert_eq!(from_hub.of(&key(1)), Some(heard(true, 2, None)));
 }
 
+/// Whether the hub holds the machine approved is unknown until it speaks,
+/// then what it said last, which a paired machine's standing reads first
+/// (decision 210).
+#[test]
+fn the_approval_is_unknown_until_the_hub_speaks_then_its_last_word() {
+    let from_hub = HeardFromHub::default();
+    assert_eq!(from_hub.approved(), None);
+    from_hub.paired(&paired(1, 2, false, None));
+    assert_eq!(from_hub.approved(), Some(false));
+    from_hub.connected(&connected(1, 2, Approval::Approved));
+    assert_eq!(from_hub.approved(), Some(true));
+}
+
 /// A connection tells the approval and keeps the hostname held while the
 /// hub and the machine's key stay the same.
 #[test]

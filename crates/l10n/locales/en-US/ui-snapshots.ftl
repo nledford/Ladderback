@@ -37,9 +37,78 @@ ui-maintenance-restic = Leave this { -repository }'s maintenance to { -brand-nam
 # Information on a repository's page while its entry asks nobody here to maintain it, so Ladderback may maintain it from another machine, or something outside Ladderback, such as a cron job, may: nothing here can tell which. It says what ui-maintenance-restic says, for the first case.
 ui-maintenance-restic-elsewhere = If { -brand-name } maintains this { -repository } from another { -machine }, don't run { "forget" }, { "prune" }, { "rewrite" } or { "repair" } on it with { "restic" } or the { "rustic" } command line. Only one place may maintain a { -repository }, and a { "restic prune" } deletes at once data that { -brand-name } keeps for a while in case a backup still needs it, which can break { -snapshot(form: "other") }.
 
-# A warning above the maintenance section's buttons when this paired machine holds no lease on the repository from its hub, so the hub has it maintain nothing (technical design §7.3). It goes once the hub grants a lease.
-# $since (instant): since when maintenance is paused, read in the viewer's zone.
-ui-maintenance-paused = Maintenance from this { -machine } has been paused since { DATETIME($since, dateStyle: "medium") }, because it holds no lease on this repository from its { -hub }. It starts again once the { -hub } grants one.
+# A warning above the maintenance section's buttons when this paired machine's maintenance of the repository is paused because its hub holds the machine pending: the hub grants nothing until a person approves the machine there (technical design §7.3, decision 210).
+# $dated (text): "yes" when the page says since when maintenance is paused, "no" when the machine noted no time it can read.
+# $since (instant): since when maintenance is paused, read in the viewer's zone; given only when $dated is "yes".
+ui-maintenance-paused-awaiting-approval = { $dated ->
+        [yes] Maintenance from this { -machine } has been paused since { DATETIME($since, dateStyle: "medium") }, because its { -hub } hasn't approved this { -machine } yet. It starts once someone approves it on the { -hub }.
+       *[no] Maintenance from this { -machine } is paused, because its { -hub } hasn't approved this { -machine } yet. It starts once someone approves it on the { -hub }.
+    }
+
+# A warning above the maintenance section's buttons when this paired machine's maintenance of the repository is paused because its hub hasn't granted it a lease on the repository yet. It goes once the hub grants one (technical design §7.3, decision 210).
+# $dated (text): "yes" when the page says since when maintenance is paused, "no" when the machine noted no time it can read.
+# $since (instant): since when maintenance is paused, read in the viewer's zone; given only when $dated is "yes".
+ui-maintenance-paused-awaiting-grant = { $dated ->
+        [yes] Maintenance from this { -machine } has been paused since { DATETIME($since, dateStyle: "medium") }, because its { -hub } hasn't granted it a lease on this repository yet.
+       *[no] Maintenance from this { -machine } is paused, because its { -hub } hasn't granted it a lease on this repository yet.
+    }
+
+# A warning above the maintenance section's buttons when this paired machine's hub refused its claim to maintain the repository, because another machine, named, holds its lease (technical design §7.3, decision 210). It offers the way out: the dialog that stops maintenance here, or the entry's maintenance setting.
+# $dated (text): "yes" when the page says since when maintenance is paused, "no" when the machine noted no time it can read.
+# $since (instant): since when maintenance is paused, read in the viewer's zone; given only when $dated is "yes".
+# $holder (text): the hostname of the machine that holds the repository's lease, such as nas.
+ui-maintenance-paused-refused = { $dated ->
+        [yes] { $holder } maintains this repository, so the { -hub } refused this { -machine }'s claim, and maintenance from this { -machine } has been paused since { DATETIME($since, dateStyle: "medium") }. Stop maintaining it from this { -machine }, or set its maintenance to { "hub" }.
+       *[no] { $holder } maintains this repository, so the { -hub } refused this { -machine }'s claim. Stop maintaining it from this { -machine }, or set its maintenance to { "hub" }.
+    }
+
+# A warning above the maintenance section's buttons when this paired machine's hub refused its claim to maintain the repository, because another machine uses the repository, so only the hub may maintain it (technical design §7.3, decision 210).
+# $dated (text): "yes" when the page says since when maintenance is paused, "no" when the machine noted no time it can read.
+# $since (instant): since when maintenance is paused, read in the viewer's zone; given only when $dated is "yes".
+ui-maintenance-paused-refused-shared = { $dated ->
+        [yes] Another { -machine } uses this repository, so only the { -hub } may maintain it, and the { -hub } refused this { -machine }'s claim. Maintenance from this { -machine } has been paused since { DATETIME($since, dateStyle: "medium") }. Stop maintaining it from this { -machine }, or set its maintenance to { "hub" }.
+       *[no] Another { -machine } uses this repository, so only the { -hub } may maintain it, and the { -hub } refused this { -machine }'s claim. Stop maintaining it from this { -machine }, or set its maintenance to { "hub" }.
+    }
+
+# A warning above the maintenance section's buttons when this paired machine's maintenance of the repository is paused because its hub put off its answer to the claim: the hub has just started and waits for other machines to report, or waits for this machine to prove the lease it held (technical design §7.3, decision 210).
+# $dated (text): "yes" when the page says since when maintenance is paused, "no" when the machine noted no time it can read.
+# $since (instant): since when maintenance is paused, read in the viewer's zone; given only when $dated is "yes".
+ui-maintenance-paused-deferred = { $dated ->
+        [yes] Maintenance from this { -machine } has been paused since { DATETIME($since, dateStyle: "medium") }, because its { -hub } hasn't decided on its claim yet: the { -hub } waits to hear from its other { -machine(form: "other") } first.
+       *[no] Maintenance from this { -machine } is paused, because its { -hub } hasn't decided on its claim yet: the { -hub } waits to hear from its other { -machine(form: "other") } first.
+    }
+
+# A warning above the maintenance section's buttons when this paired machine's maintenance of the repository is paused because the machine keeps more repositories than one report to its hub names, so the hub never heard its claim on this one (technical design §7.3, decision 210).
+# $dated (text): "yes" when the page says since when maintenance is paused, "no" when the machine noted no time it can read.
+# $since (instant): since when maintenance is paused, read in the viewer's zone; given only when $dated is "yes".
+ui-maintenance-paused-left-out-of-report = { $dated ->
+        [yes] Maintenance from this { -machine } has been paused since { DATETIME($since, dateStyle: "medium") }, because this { -machine } keeps more repositories than one report to its { -hub } can name, so the { -hub } never heard its claim on this one.
+       *[no] Maintenance from this { -machine } is paused, because this { -machine } keeps more repositories than one report to its { -hub } can name, so the { -hub } never heard its claim on this one.
+    }
+
+# A warning above the maintenance section's buttons when this paired machine's maintenance of the repository is paused because the repository's entry records no repository ID, so the machine can't ask its hub for a lease on it (technical design §7.3, decision 210).
+# $dated (text): "yes" when the page says since when maintenance is paused, "no" when the machine noted no time it can read.
+# $since (instant): since when maintenance is paused, read in the viewer's zone; given only when $dated is "yes".
+ui-maintenance-paused-no-recorded-id = { $dated ->
+        [yes] Maintenance from this { -machine } has been paused since { DATETIME($since, dateStyle: "medium") }, because this repository's entry records no ID, so its { -hub } can't be asked for a lease on it.
+       *[no] Maintenance from this { -machine } is paused, because this repository's entry records no ID, so its { -hub } can't be asked for a lease on it.
+    }
+
+# A warning above the maintenance section's buttons when this paired machine's maintenance of the repository is paused because listing the repository's snapshots has failed since $since, so the machine can't show its hub that no other machine's snapshots are in it (technical design §7.3, decision 210).
+# $dated (text): "yes" when the page says since when maintenance is paused, "no" when the machine noted no time it can read.
+# $since (instant): since when maintenance is paused, read in the viewer's zone; given only when $dated is "yes".
+ui-maintenance-paused-listing-failing = { $dated ->
+        [yes] Maintenance from this { -machine } has been paused since { DATETIME($since, dateStyle: "medium") }, because listing its { -snapshot(form: "other") } fails, so this { -machine } can't show its { -hub } that no other { -machine }'s { -snapshot(form: "other") } are in it.
+       *[no] Maintenance from this { -machine } is paused, because listing its { -snapshot(form: "other") } fails, so this { -machine } can't show its { -hub } that no other { -machine }'s { -snapshot(form: "other") } are in it.
+    }
+
+# A warning above the maintenance section's buttons when this paired machine's maintenance of the repository is paused because its lease on the repository ran out and its hub hasn't renewed it (technical design §7.3, decision 210).
+# $dated (text): "yes" when the page says since when maintenance is paused, "no" when the machine noted no time it can read.
+# $since (instant): since when maintenance is paused, read in the viewer's zone; given only when $dated is "yes".
+ui-maintenance-paused-lease-expired = { $dated ->
+        [yes] Maintenance from this { -machine } has been paused since { DATETIME($since, dateStyle: "medium") }, because its lease on this repository ran out, and its { -hub } hasn't renewed it.
+       *[no] Maintenance from this { -machine } is paused, because its lease on this repository ran out, and its { -hub } hasn't renewed it.
+    }
 
 # The button that reviews a forget: the snapshots the plans' retention no longer keeps.
 ui-maintenance-forget = Forget snapshots

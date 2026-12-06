@@ -1120,7 +1120,7 @@ impl HubPairing {
                 generation,
                 signed_at,
                 leases,
-                verdicts: _,
+                verdicts,
             } => {
                 let grants = signed_grants(
                     self.signing.as_ref(),
@@ -1129,7 +1129,8 @@ impl HubPairing {
                     generation,
                     signed_at,
                     leases,
-                )?;
+                )?
+                .with_verdicts(verdicts);
                 Ok(Ok(Some((grants_kind(), grants_payload(&grants)))))
             }
             Granting::Held => {

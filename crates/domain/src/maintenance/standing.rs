@@ -6,7 +6,6 @@
 //! reason can't ship without its words. Rules only: every fact and every
 //! time is passed in.
 
-use super::Ownership;
 use super::held::HeldLeases;
 use super::lease::LeaseEpoch;
 use crate::fleet::Hostname;
@@ -104,17 +103,60 @@ pub struct StandingFacts {
 impl MaintenanceStanding {
     /// Where a paired machine whose leases are `held` stands on
     /// `repository`, known by its ID when its entry recorded one, at `now`
-    /// on its own clock. The first reason that holds is given: a pending
-    /// machine is told so before anything else, and a listing that fails
-    /// comes before the hub's refusal it causes (decision 156).
+    /// on its own clock. The first reason that holds is given, in decision
+    /// 210's order: an entry that records no repository ID says so first,
+    /// as no hub can be asked of it, pending or not; then a pending machine
+    /// is told so before any other reason; and a listing that fails comes
+    /// before the hub's refusal it causes (decision 156).
     pub fn of(
         held: &HeldLeases,
         repository: Option<&RepositoryId>,
         facts: &StandingFacts,
         now: Timestamp,
     ) -> Self {
-        let _ = (held, repository, facts, now, Ownership::owned_here);
-        todo!()
+        if facts.request != Maintenance::Local {
+            return Self::NotOurs;
+        }
+        let Some(repository) = repository else {
+            return Self::Paused {
+                reason: PauseReason::NoRecordedId,
+                since: None,
+            };
+        };
+        if let Ok(epoch) = held.holds(repository, now)
+            && let Some(lease) = held.lease(repository)
+        {
+            return Self::Maintaining {
+                epoch,
+                until: lease.ends_at,
+            };
+        }
+        let reason = Self::reason(held, repository, facts);
+        Self::Paused {
+            reason,
+            since: held.paused_since(repository, now),
+        }
+    }
+
+    /// Why maintenance of `repository` is paused, the first that holds.
+    fn reason(held: &HeldLeases, repository: &RepositoryId, facts: &StandingFacts) -> PauseReason {
+        if facts.approved == Some(false) {
+            return PauseReason::AwaitingApproval;
+        }
+        if facts.left_out {
+            return PauseReason::LeftOutOfReport;
+        }
+        if let Some(since) = facts.listing_failing_since {
+            return PauseReason::ListingFailing { since };
+        }
+        match held.verdict(repository).map(|kept| &kept.verdict) {
+            Some(Verdict::Refused { held_by }) => PauseReason::Refused {
+                held_by: held_by.clone(),
+            },
+            Some(Verdict::Deferred) => PauseReason::Deferred,
+            None if held.lease(repository).is_some() => PauseReason::LeaseExpired,
+            None => PauseReason::AwaitingGrant,
+        }
     }
 }
 

@@ -652,7 +652,7 @@ fn place_view(
 fn maintainer_view(localizer: &Localizer, row: &RepositoryDto) -> AnyView {
     text(
         localizer,
-        maintainer_note(row.maintenance, row.maintenance_paused_since.is_some()),
+        maintainer_note(row.maintenance, row.maintenance_standing.as_ref()),
     )
     .into_any()
 }

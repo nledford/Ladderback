@@ -370,8 +370,17 @@ impl Event {
         held_by: Option<Hostname>,
         at: Timestamp,
     ) -> Self {
-        let _ = (repository, held_by, at);
-        todo!()
+        Self {
+            kind: EventKind::RepoClaimRejected,
+            operation: None,
+            plan: None,
+            repository: Some(repository),
+            at,
+            codes: Vec::new(),
+            attempt: None,
+            machine: held_by,
+            kit_view: None,
+        }
     }
 
     /// The event of the approved machine `machine` offline since `since`

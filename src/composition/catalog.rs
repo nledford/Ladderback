@@ -61,11 +61,22 @@ pub(super) struct ConfigCatalog {
     /// The turns to list a repository's snapshots, which every listing
     /// shares (#710).
     pub(super) listings: Arc<ReadTurns>,
-    /// The hub's leases a paired machine maintains under (§7.3): a
-    /// repository it maintains and holds no live lease on shows since when
-    /// its maintenance is paused (decision 158). None in a build without
-    /// the hub.
-    pub(super) leases: Option<Arc<app::leases::MaintenanceLeases>>,
+    /// What a paired machine's standing on each repository is read from
+    /// (§7.3, decision 210). None in a build without the hub.
+    pub(super) paired: Option<Paired>,
+}
+
+/// What a paired machine's maintenance standing is read from (decision
+/// 210).
+pub(super) struct Paired {
+    /// The hub's leases the machine maintains under (§7.3).
+    pub(super) leases: Arc<app::leases::MaintenanceLeases>,
+    /// What the hub last said of this machine: whether it holds it
+    /// pending, which its standing says first.
+    pub(super) heard: Arc<app::pairing::HeardFromHub>,
+    /// Since when each repository's listing before a sync has failed, which
+    /// its standing names.
+    pub(super) listings_due: Arc<app::others_snapshots::ListingsDue>,
 }
 
 #[async_trait]
@@ -82,8 +93,8 @@ impl Catalog for ConfigCatalog {
             Arc::new(SystemClock),
             domain::TimeZone::system(),
         );
-        if let Some(leases) = &self.leases {
-            read = read.with_leases(Arc::clone(leases));
+        if let Some(paired) = &self.paired {
+            read = read.with_leases(Arc::clone(&paired.leases));
         }
         let status = read.read().await.map_err(|error| match error {
             StatusError::Config(error) => catalog_refusal(*error),
@@ -200,19 +211,21 @@ impl Catalog for ConfigCatalog {
         }
         let reads_names = self.link.reads_names();
         let last_link = self.link.last_link();
-        // Since when the maintenance of each repository this machine
-        // maintains is paused for want of a lease, on a paired machine.
-        let mut paused = HashMap::new();
-        if let Some(leases) = &self.leases {
-            for (alias, repository) in config.repositories() {
-                if !domain::maintenance::Ownership::owned_here(repository.maintenance) {
-                    continue;
-                }
-                if let Some(since) = leases.paused(repository.id.as_ref()).await {
-                    paused.insert(alias, since);
-                }
+        // Where this machine stands on maintaining each repository, on a
+        // paired machine: why its maintenance is paused (decision 210).
+        let standings = match &self.paired {
+            Some(paired) => {
+                paired
+                    .leases
+                    .standings(
+                        &config,
+                        paired.heard.approved(),
+                        &paired.listings_due.failing_since(),
+                    )
+                    .await
             }
-        }
+            None => std::collections::BTreeMap::new(),
+        };
         Ok(api::RepositoriesDto {
             repositories: config
                 .repositories()
@@ -231,7 +244,7 @@ impl Catalog for ConfigCatalog {
                         offered.contains(alias),
                     );
                     row.warnings.extend(mixed_link_note(repository, last_link));
-                    row.maintenance_paused_since = paused.get(alias).map(|since| since.to_string());
+                    row.maintenance_standing = standings.get(alias).map(standing_dto);
                     row
                 })
                 .collect(),
@@ -846,7 +859,7 @@ pub(super) fn repository_row(
         alias: alias.as_str().to_owned(),
         maintenance: maintenance_requested(maintenance),
         maintained_here: domain::maintenance::Ownership::owned_here(maintenance),
-        maintenance_paused_since: None,
+        maintenance_standing: None,
         create_offered,
         repository: redacted_location(settings, &settings.repository),
         repo_hot: settings
@@ -939,5 +952,46 @@ fn maintained_dto(maintained: &app::status::MaintainedRepository) -> api::Mainta
                 at: next.at.to_string(),
             })
             .collect(),
+    }
+}
+
+/// The wire form of where a paired machine stands on maintaining one
+/// repository (decision 210).
+fn standing_dto(
+    standing: &domain::maintenance::MaintenanceStanding,
+) -> api::MaintenanceStandingDto {
+    use domain::maintenance::{MaintenanceStanding, PauseReason};
+    match standing {
+        MaintenanceStanding::Maintaining { until, .. } => {
+            api::MaintenanceStandingDto::Maintaining {
+                until: until.to_string(),
+            }
+        }
+        MaintenanceStanding::NotOurs => api::MaintenanceStandingDto::NotOurs,
+        MaintenanceStanding::Paused { reason, since } => {
+            let (reason, held_by, failing_since) = match reason {
+                PauseReason::AwaitingApproval => {
+                    (api::PauseReasonDto::AwaitingApproval, None, None)
+                }
+                PauseReason::AwaitingGrant => (api::PauseReasonDto::AwaitingGrant, None, None),
+                PauseReason::Refused { held_by } => (
+                    api::PauseReasonDto::Refused,
+                    held_by.as_ref().map(|name| name.as_str().to_owned()),
+                    None,
+                ),
+                PauseReason::Deferred => (api::PauseReasonDto::Deferred, None, None),
+                PauseReason::LeftOutOfReport => (api::PauseReasonDto::LeftOutOfReport, None, None),
+                PauseReason::NoRecordedId => (api::PauseReasonDto::NoRecordedId, None, None),
+                PauseReason::ListingFailing { since } => {
+                    (api::PauseReasonDto::ListingFailing, None, Some(*since))
+                }
+                PauseReason::LeaseExpired => (api::PauseReasonDto::LeaseExpired, None, None),
+            };
+            api::MaintenanceStandingDto::Paused {
+                reason,
+                held_by,
+                since: failing_since.or(*since).map(|since| since.to_string()),
+            }
+        }
     }
 }

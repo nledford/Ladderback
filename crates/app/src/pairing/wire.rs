@@ -11,8 +11,8 @@ use api::MsgArg;
 use api::sync::{
     AckPayload, AgentApproval, AgentFrame, FloorPayload, GrantPayload, GrantsPayload,
     HandoverFrame, HelloPayload, HolderFrame, HubFrame, MAX_FRAME_BYTES, OutboxPayload,
-    RecoveryFrame, ReleasePayload, ReleasedPayload, RepoPayload, ReportPayload, ReposPayload,
-    WarningCountPayload, WelcomePayload, WithheldPayload,
+    RecoveryFrame, RefusedPayload, ReleasePayload, ReleasedPayload, RepoPayload, ReportPayload,
+    ReposPayload, WarningCountPayload, WelcomePayload, WithheldPayload,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -24,7 +24,8 @@ use domain::fleet::{
     ReportSeq, SIGNATURE_BYTES, Signature, WarningCount, WarningCounts, Welcome, WireName,
 };
 use domain::maintenance::{
-    Grant, LeaseEpoch, RepoGrants, ReportedFloor, RepositoryReport, RepositoryReports,
+    Grant, LeaseEpoch, MAX_HELD_BY_BYTES, Refusal, RepoGrants, ReportedFloor, RepositoryReport,
+    RepositoryReports,
 };
 use domain::planning::Maintenance;
 use domain::{AgentId, OperationId, RepositoryId, Timestamp, Uuid};
@@ -584,8 +585,22 @@ pub fn grants_payload(grants: &RepoGrants) -> Vec<u8> {
                 signature: encoded(grant.signature.as_bytes()),
             })
             .collect(),
-        refused: Vec::new(),
-        deferred: Vec::new(),
+        refused: grants
+            .refused
+            .iter()
+            .map(|refusal| RefusedPayload {
+                repo_id: refusal.repository.as_str().to_owned(),
+                held_by: refusal
+                    .held_by
+                    .as_ref()
+                    .map(|name| name.cut_to(MAX_HELD_BY_BYTES).as_str().to_owned()),
+            })
+            .collect(),
+        deferred: grants
+            .deferred
+            .iter()
+            .map(|repository| repository.as_str().to_owned())
+            .collect(),
     }
     .to_bytes()
 }
@@ -611,12 +626,46 @@ pub fn read_grants(bytes: &[u8]) -> Result<RepoGrants, WireRefused> {
             })
         })
         .collect::<Result<Vec<_>, WireRefused>>()?;
+    let refused = payload
+        .refused
+        .iter()
+        .map(|refusal| {
+            Ok(Refusal {
+                repository: RepositoryId::parse(&refusal.repo_id).map_err(|_| WireRefused)?,
+                held_by: refusal
+                    .held_by
+                    .as_deref()
+                    .map(|name| {
+                        Hostname::parse(name)
+                            .map(|name| name.cut_to(MAX_HELD_BY_BYTES))
+                            .map_err(|_| WireRefused)
+                    })
+                    .transpose()?,
+            })
+        })
+        .collect::<Result<Vec<_>, WireRefused>>()?;
+    let deferred = payload
+        .deferred
+        .iter()
+        .map(|repository| RepositoryId::parse(repository).map_err(|_| WireRefused))
+        .collect::<Result<Vec<_>, WireRefused>>()?;
+    let named = grants
+        .iter()
+        .map(|grant| &grant.repository)
+        .chain(refused.iter().map(|refusal| &refusal.repository))
+        .chain(deferred.iter());
+    let mut seen = std::collections::BTreeSet::new();
+    for repository in named {
+        if !seen.insert(repository) {
+            return Err(WireRefused);
+        }
+    }
     Ok(RepoGrants {
         generation: storable(payload.generation)?,
         signed_at: time(payload.signed_at)?,
         grants,
-        refused: Vec::new(),
-        deferred: Vec::new(),
+        refused,
+        deferred,
     })
 }
 
@@ -625,8 +674,17 @@ pub fn read_grants(bytes: &[u8]) -> Result<RepoGrants, WireRefused> {
 /// neither the `refused` nor the `deferred` list. Such an answer stays
 /// refused, as it can't say which claims the hub refused, but the machine
 /// can say why.
-pub fn from_an_older_hub(_bytes: &[u8]) -> bool {
-    todo!()
+pub fn from_an_older_hub(bytes: &[u8]) -> bool {
+    let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_slice(bytes) else {
+        return false;
+    };
+    if fields.contains_key("refused") || fields.contains_key("deferred") {
+        return false;
+    }
+    for list in ["refused", "deferred"] {
+        fields.insert(list.to_owned(), serde_json::Value::Array(Vec::new()));
+    }
+    serde_json::from_value::<GrantsPayload>(serde_json::Value::Object(fields)).is_ok()
 }
 
 /// The bytes of a `GrantsWithheld`'s payload, which the hub signs.

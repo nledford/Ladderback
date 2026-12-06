@@ -24,17 +24,26 @@ async fn machine_maintains(agent: &mut Agent) {
     save_daemon_config_in(agent, &dir, None).await;
 }
 
-#[given(expr = "the hub, named {string}, maintains the same repository")]
-async fn hub_maintains(agent: &mut Agent, name: String) {
+#[given("the hub maintains the same repository")]
+async fn hub_maintains(agent: &mut Agent) {
     let notifications = agent.notifications.notifications.take();
-    let hostname = agent
-        .backup
-        .agent_hostname
-        .replace(domain::planning::Hostname::parse(&name).expect("the scenario's hostname"));
     let dir = testkit::daemon::config_dir(&hub_root(agent));
     save_daemon_config_in(agent, &dir, None).await;
-    agent.backup.agent_hostname = hostname;
     agent.notifications.notifications = notifications;
+}
+
+/// The hostname the hub names itself by, as a refusal names it: this
+/// computer's, as the scenario's hub runs here, cut to
+/// [`domain::maintenance::MAX_HELD_BY_BYTES`] as every refusal is (a CI
+/// runner's hostname can be longer).
+fn hub_hostname() -> String {
+    let name = platform::hostname();
+    domain::fleet::Hostname::parse(&name).map_or(name, |hostname| {
+        hostname
+            .cut_to(domain::maintenance::MAX_HELD_BY_BYTES)
+            .as_str()
+            .to_owned()
+    })
 }
 
 #[given("the hub checks the repository, which takes its lease")]
@@ -49,8 +58,11 @@ async fn hub_checks(agent: &mut Agent) {
     assert_eq!(status, 202, "{body}");
 }
 
-#[then(expr = "the webhook is told {string} once, for the repository {string}, naming {string}")]
-async fn told_once(agent: &mut Agent, event: String, repository: String, holder: String) {
+#[then(
+    expr = "the webhook is told {string} once, for the repository {string}, naming the hub by its hostname"
+)]
+async fn told_once(agent: &mut Agent, event: String, repository: String) {
+    let holder = hub_hostname();
     let deadline = Instant::now() + WITHIN;
     let bodies = loop {
         let bodies = crate::notifications_steps::received_bodies(agent);
@@ -72,8 +84,9 @@ async fn told_once(agent: &mut Agent, event: String, repository: String, holder:
     assert_eq!(body["machine"], holder.as_str(), "{body}");
 }
 
-#[then(expr = "the machine soon lists {string} as paused because {string} maintains it")]
-async fn lists_refused(agent: &mut Agent, repository: String, holder: String) {
+#[then(expr = "the machine soon lists {string} as paused because the hub maintains it")]
+async fn lists_refused(agent: &mut Agent, repository: String) {
+    let holder = hub_hostname();
     let address = agent
         .pairing_terminal
         .machine_address

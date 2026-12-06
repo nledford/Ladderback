@@ -12,15 +12,16 @@
 //! §16, decision 166), in memory only: a paired machine starts no prune the
 //! answer holds, nor one when it heard no answer in the last 90 seconds.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use domain::maintenance::{
     EpochLower, LeaseEpoch, MaintenanceStanding, NoLease, Ownership, PruneHolds, RepoGrants,
-    RepositoryReport,
+    RepositoryReport, StandingFacts,
 };
 use domain::planning::AgentConfig;
 use domain::{RepositoryAlias, RepositoryId, SignedDuration, Timestamp};
+use futures::future::join_all;
 
 use crate::notifications::{Notify, Report};
 use crate::ports::{Clock, ConfigStore, Identity, LeaseCache, StoreError};
@@ -218,7 +219,7 @@ impl MaintenanceLeases {
     /// machine approved, none before it said; `listing_failing` is since
     /// when each repository's listing has failed, while it does. A
     /// repository past the first
-    /// [`MAX_REPORTED_REPOSITORIES`](crate::pairing::wire::MAX_REPORTED_REPOSITORIES)
+    /// [`MAX_REPORTED_REPOSITORIES`](crate::pairing::MAX_REPORTED_REPOSITORIES)
     /// by ID is left out of the report, as the sync leaves it out.
     pub async fn standings(
         &self,
@@ -226,20 +227,99 @@ impl MaintenanceLeases {
         approved: Option<bool>,
         listing_failing: &BTreeMap<RepositoryId, Timestamp>,
     ) -> BTreeMap<RepositoryAlias, MaintenanceStanding> {
-        let _ = (config, approved, listing_failing);
-        todo!()
+        let Ok(Some(_)) = self.identity.pin().await else {
+            return BTreeMap::new();
+        };
+        let Ok(held) = self.cache.load().await else {
+            return BTreeMap::new();
+        };
+        let now = self.now();
+        let reported: BTreeSet<&RepositoryId> = config
+            .repositories()
+            .values()
+            .filter_map(|entry| entry.id.as_ref())
+            .collect();
+        let reported: BTreeSet<&RepositoryId> = reported
+            .into_iter()
+            .take(crate::pairing::MAX_REPORTED_REPOSITORIES)
+            .collect();
+        config
+            .repositories()
+            .iter()
+            .map(|(alias, entry)| {
+                let repository = entry.id.as_ref();
+                let facts = StandingFacts {
+                    request: entry.maintenance,
+                    approved,
+                    left_out: repository.is_some_and(|id| !reported.contains(id)),
+                    listing_failing_since: repository
+                        .and_then(|id| listing_failing.get(id))
+                        .copied(),
+                };
+                let standing = MaintenanceStanding::of(&held, repository, &facts, now);
+                (alias.clone(), standing)
+            })
+            .collect()
     }
 
     /// Tells the channels of every rule that sends `repo.claim_rejected`
     /// of each claim the hub refused that they weren't told of yet, by the
     /// repository's alias in `config`, naming the holder when the hub did
     /// (§11, decision 210), and notes each a channel took as told, so it is
-    /// told once while the hub refuses it. Returns what telling them left
-    /// to report. A cache that can't be read tells nothing; the next sync
-    /// tries again.
+    /// told once while the hub refuses it. The refusals are told at once,
+    /// so a slow channel holds them up for one delivery, not one each.
+    /// Returns what telling them left to report. A cache that can't be read
+    /// tells nothing; the next sync tries again.
     pub async fn tell_refusals(&self, config: &AgentConfig, notify: &Notify) -> Vec<Report> {
-        let _ = (config, notify);
-        todo!()
+        let Ok(held) = self.cache.load().await else {
+            return Vec::new();
+        };
+        let now = self.now();
+        let deliveries = held
+            .untold_refusals()
+            .into_iter()
+            .filter_map(|(repository, holder)| {
+                let (alias, _) = config
+                    .repositories()
+                    .iter()
+                    .find(|(_, entry)| entry.id.as_ref() == Some(&repository))?;
+                Some(async move {
+                    let (taken, left) = notify.tell_claim_rejected(alias, holder, now).await;
+                    (repository, taken, left)
+                })
+            });
+        let mut reports = Vec::new();
+        let mut taken = Vec::new();
+        for (repository, took, left) in join_all(deliveries).await {
+            reports.extend(left);
+            if took {
+                taken.push(repository);
+            }
+        }
+        if !taken.is_empty() {
+            self.note_told(&taken).await;
+        }
+        reports
+    }
+
+    /// Notes the refusals of `repositories` as told, on the leases as they
+    /// are kept now: they are read again after the channels were told, so
+    /// nothing taken meanwhile is written over (I1).
+    async fn note_told(&self, repositories: &[RepositoryId]) {
+        let saved = match self.cache.load().await {
+            Ok(mut held) => {
+                for repository in repositories {
+                    held.told_refusal(repository);
+                }
+                self.cache.save(&held).await
+            }
+            Err(error) => Err(error),
+        };
+        if let Err(error) = saved {
+            log::warn!(
+                "the refusals told couldn't be noted ({error}); the next sync may tell them again"
+            );
+        }
     }
 
     /// Whether this machine is paired with a hub, so its maintenance can be

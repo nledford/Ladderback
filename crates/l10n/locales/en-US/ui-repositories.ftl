@@ -56,6 +56,9 @@ ui-repository-maintained-here = Maintained from this { -machine }.
 # What a repository's row says in its Maintenance column when its entry asks this machine to maintain it, but this paired machine holds no lease on it from its hub, so its maintenance is paused (the Snapshots page says since when).
 ui-repository-maintained-here-paused = Maintained from this { -machine }, but paused: it holds no lease on this repository from its { -hub }.
 
+# What a repository's row says in its Maintenance column when its entry asks this machine to maintain it, but this paired machine's hub refused its claim, because another machine maintains or uses the repository (the Snapshots page says which, and the way out; decision 210).
+ui-repository-maintained-here-refused = Maintained from this { -machine }, but paused: its { -hub } refused the claim, because another { -machine } maintains or uses this repository.
+
 # What a repository's row says in its Maintenance column when its entry leaves it to the hub to maintain (`maintenance = "hub"`), so this machine doesn't. It says what the entry asks, not that the hub maintains it: the hub may not have taken it on.
 ui-repository-maintained-by-hub = Left to the { -hub } to maintain.
 

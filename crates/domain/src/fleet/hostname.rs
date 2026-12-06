@@ -55,8 +55,19 @@ impl Hostname {
     /// first character is longer than `bytes` is kept whole.
     #[must_use]
     pub fn cut_to(&self, bytes: usize) -> Self {
-        let _ = bytes;
-        todo!()
+        if self.0.len() <= bytes {
+            return self.clone();
+        }
+        let mut end = 0;
+        for (at, character) in self.0.char_indices() {
+            let next = at.saturating_add(character.len_utf8());
+            if next > bytes && end > 0 {
+                break;
+            }
+            end = next;
+        }
+        let kept = self.0.get(..end).unwrap_or(&self.0).trim_end();
+        Self(kept.to_owned())
     }
 }
 

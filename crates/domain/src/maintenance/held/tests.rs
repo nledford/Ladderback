@@ -570,6 +570,60 @@ fn a_grant_or_an_answer_that_names_the_repository_no_more_clears_its_verdict() {
 }
 
 #[test]
+fn the_verdicts_kept_are_listed_with_whether_each_refusal_was_told() {
+    let mut held = HeldLeases::default();
+    held.take(
+        &answer(vec![('a', Some("nas")), ('b', None)], vec!['c']),
+        0,
+        hub(0),
+    );
+    held.told_refusal(&repository('a'));
+    let kept: Vec<(RepositoryId, KeptVerdict)> = held
+        .verdicts()
+        .map(|(repository, kept)| (repository.clone(), kept.clone()))
+        .collect();
+    assert_eq!(
+        kept,
+        vec![
+            (
+                repository('a'),
+                KeptVerdict {
+                    verdict: Verdict::Refused {
+                        held_by: Some(host("nas"))
+                    },
+                    told: true,
+                }
+            ),
+            (
+                repository('b'),
+                KeptVerdict {
+                    verdict: Verdict::Refused { held_by: None },
+                    told: false,
+                }
+            ),
+            (
+                repository('c'),
+                KeptVerdict {
+                    verdict: Verdict::Deferred,
+                    told: false,
+                }
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_refusal_not_yet_told_stays_untold_when_the_hub_refuses_again() {
+    let mut held = HeldLeases::default();
+    held.take(&answer(vec![('a', Some("nas"))], vec![]), 0, hub(0));
+    held.take(&answer(vec![('a', Some("nas"))], vec![]), 0, hub(10));
+    assert_eq!(
+        held.untold_refusals(),
+        vec![(repository('a'), Some(host("nas")))]
+    );
+}
+
+#[test]
 fn a_refusal_is_untold_until_told_and_stays_told_while_the_hub_refuses() {
     let mut held = HeldLeases::default();
     held.take(

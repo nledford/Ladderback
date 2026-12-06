@@ -213,8 +213,14 @@ impl Notify {
         held_by: Option<Hostname>,
         at: Timestamp,
     ) -> (bool, Vec<Report>) {
-        let _ = (repository, held_by, at);
-        todo!()
+        let config = match self.config.load().await {
+            Ok(config) => config,
+            Err(error) => return (false, vec![Report::ConfigUnavailable(error)]),
+        };
+        let event = Event::claim_rejected(repository.clone(), held_by, at);
+        let matched = config.notifications().matching(&event).count();
+        let reports = self.deliver(&config, &event).await;
+        (reports.len() < matched, reports)
     }
 
     /// Tells the channels of every rule that sends each of the machines'

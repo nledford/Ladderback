@@ -15,13 +15,27 @@ use domain::maintenance::{LeaseEpoch, RepoGrants, RepositoryReports, RunningBack
 use domain::{AgentId, RepositoryId, SignedDuration};
 
 use super::wire::{
-    HubMessage, agent_envelope_frame, command_result_payload, heartbeat_payload, hub_message,
-    plans_payload, progress_payload, read_ack, read_command, read_grants, read_heartbeat_ack,
-    read_plans_ack, read_read, read_released, read_result_payload, read_withheld, release_payload,
-    report_payload, repos_payload,
+    HubMessage, agent_envelope_frame, command_result_payload, from_an_older_hub, heartbeat_payload,
+    hub_message, plans_payload, progress_payload, read_ack, read_command, read_grants,
+    read_heartbeat_ack, read_plans_ack, read_read, read_released, read_result_payload,
+    read_withheld, release_payload, report_payload, repos_payload,
 };
 use crate::hub_commands::{CommandAnswer, Heard, ReadAnswer, ReceivedCommand};
 use crate::ports::{Clock, HubLink, LinkError, OutboxEntry, Signing, SigningError};
+
+/// The hub's answer to the agent's report of its repositories.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HubGrants {
+    /// Its grants, and its verdict on each claim it didn't grant.
+    Granted(RepoGrants),
+    /// It withholds every grant in recovery mode: the machine keeps what it
+    /// holds, which runs out on its own.
+    Withheld,
+    /// Its grants alone, as a hub older than decision 210 sends them: they
+    /// are refused, as they name no verdicts, and the machine keeps what it
+    /// holds, which runs out on its own. The connection is still in step.
+    FromAnOlderHub,
+}
 
 /// Why a connection after the handshake went on no further. None carries a
 /// seed (I4).
@@ -162,21 +176,25 @@ impl AgentChannel {
         self.send(repos_kind(), repos_payload(reports)).await
     }
 
-    /// The hub's next grants, once they hold; nothing when the hub withholds
-    /// them in recovery mode (`GrantsWithheld`), so the machine keeps what
-    /// it holds. A signed message of another kind is counted and passed
-    /// over.
-    pub async fn receive_grants(&mut self) -> Result<Option<RepoGrants>, ChannelError> {
+    /// The hub's next answer to the agent's report of its repositories,
+    /// once it holds: its grants, or that it withholds them in recovery
+    /// mode (`GrantsWithheld`), so the machine keeps what it holds, or that
+    /// it runs an older Ladderback, whose grants name no verdicts and are
+    /// refused (decision 210). A signed message of another kind is counted
+    /// and passed over.
+    pub async fn receive_grants(&mut self) -> Result<HubGrants, ChannelError> {
         loop {
             let envelope = self.receive().await?;
             if envelope.kind == grants_kind() {
-                return read_grants(&envelope.payload)
-                    .map(Some)
-                    .map_err(|_| ChannelError::OutOfTurn);
+                return match read_grants(&envelope.payload) {
+                    Ok(grants) => Ok(HubGrants::Granted(grants)),
+                    Err(_) if from_an_older_hub(&envelope.payload) => Ok(HubGrants::FromAnOlderHub),
+                    Err(_) => Err(ChannelError::OutOfTurn),
+                };
             }
             if envelope.kind == withheld_kind() {
                 return read_withheld(&envelope.payload)
-                    .map(|()| None)
+                    .map(|()| HubGrants::Withheld)
                     .map_err(|_| ChannelError::OutOfTurn);
             }
         }

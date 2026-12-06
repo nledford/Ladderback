@@ -38,6 +38,16 @@ impl HeardFromHub {
         });
     }
 
+    /// Whether the hub last said it holds the machine approved: none until
+    /// it said anything since the daemon started (decision 210).
+    pub fn approved(&self) -> Option<bool> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|heard| heard.approved)
+    }
+
     /// A connection the hub took: whether it holds the machine approved.
     /// The hostname it holds the machine under is said only at a pairing,
     /// so it is kept while the hub and the machine's key are the same.

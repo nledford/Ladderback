@@ -1390,6 +1390,66 @@
           ],
           "type": "object"
         },
+        "MaintenanceStandingDto": {
+          "oneOf": [
+            {
+              "properties": {
+                "state": {
+                  "const": "maintaining",
+                  "type": "string"
+                },
+                "until": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "state",
+                "until"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "held-by": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "reason": {
+                  "$ref": "#/$defs/PauseReasonDto"
+                },
+                "since": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "state": {
+                  "const": "paused",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "state",
+                "reason"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "state": {
+                  "const": "not-ours",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "state"
+              ],
+              "type": "object"
+            }
+          ]
+        },
         "MsgArg": {
           "oneOf": [
             {
@@ -1579,6 +1639,19 @@
             }
           ]
         },
+        "PauseReasonDto": {
+          "enum": [
+            "awaiting-approval",
+            "awaiting-grant",
+            "refused",
+            "deferred",
+            "left-out-of-report",
+            "no-recorded-id",
+            "listing-failing",
+            "lease-expired"
+          ],
+          "type": "string"
+        },
         "RepositoryDto": {
           "properties": {
             "alias": {
@@ -1601,10 +1674,14 @@
               "$ref": "#/$defs/RepositoryMaintenanceDto",
               "default": "none"
             },
-            "maintenance-paused-since": {
-              "type": [
-                "string",
-                "null"
+            "maintenance-standing": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MaintenanceStandingDto"
+                },
+                {
+                  "type": "null"
+                }
               ]
             },
             "password": {

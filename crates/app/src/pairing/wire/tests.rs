@@ -1025,7 +1025,7 @@ fn a_legacy_report_is_capped_when_read() {
 /// lease when read by a recovery-capable agent.
 #[test]
 fn a_legacy_grant_without_a_signature_reads_as_unproved() {
-    let bytes = br#"{"generation":1,"signed_at":1000,"grants":[{"repo_id":"0000000000000000000000000000000000000000000000000000000000000000","epoch":1,"expires_at":2000}]}"#;
+    let bytes = br#"{"generation":1,"signed_at":1000,"grants":[{"repo_id":"0000000000000000000000000000000000000000000000000000000000000000","epoch":1,"expires_at":2000}],"refused":[],"deferred":[]}"#;
     let grants = read_grants(bytes).expect("the legacy grant is readable");
     assert_eq!(grants.grants.len(), 1);
     assert_eq!(grants.grants[0].signature.as_bytes(), &[0; SIGNATURE_BYTES]);

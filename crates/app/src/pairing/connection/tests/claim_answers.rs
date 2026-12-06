@@ -308,3 +308,112 @@ async fn i1_a_machine_whose_hub_is_older_takes_no_lease_warns_once_and_still_rep
         "{logged:?}"
     );
 }
+
+/// A held connection asks for the leases once a round: the reports it
+/// sends after that exchange don't ask for them again.
+#[tokio::test]
+async fn a_held_connection_asks_for_the_leases_once_before_its_reports() {
+    let start = Timestamp::from_second(1_800_000_000).unwrap();
+    let leasing = leasing(start).await;
+    let outbox = holding_a_report().await;
+    let connector = Arc::new(LoopbackHubConnector::to(leasing.hub.pairing.clone()));
+    let sync = SyncWithHub::new(
+        connecting(leasing.identity.clone(), connector.clone()),
+        outbox.clone(),
+        leasing.machine_clock.clone(),
+        agent_id(1),
+        hostname(1),
+        None,
+    )
+    .with_leases(
+        leasing.configs.clone(),
+        leasing.leases.clone(),
+        leasing.operations.clone(),
+        leasing.others.clone(),
+        leasing.drive.clone(),
+    );
+    let watched = async {
+        for _ in 0..10_000 {
+            if waiting(&outbox).await.is_empty() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        waiting(&outbox).await.len()
+    };
+    let running = std::pin::pin!(sync.run());
+    let watched = std::pin::pin!(watched);
+    let Ok(futures::future::Either::Right((left, _))) = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        futures::future::select(running, watched),
+    )
+    .await
+    else {
+        panic!("the watch didn't end");
+    };
+    assert_eq!(left, 0, "the report never went");
+    assert_eq!(
+        sent_of(&connector, &domain::fleet::repos_kind()).len(),
+        1,
+        "the leases were asked for again with the report"
+    );
+}
+
+/// The hub's grants with a field this build can't read, the `refused` and
+/// `deferred` lists in place: not an older hub's answer.
+fn with_unreadable_grants(forge: &Forge, frame: HubFrame) -> HubFrame {
+    let Ok(HubMessage::Signed(mut envelope)) = hub_message(&frame) else {
+        return frame;
+    };
+    if envelope.kind != domain::fleet::grants_kind() {
+        return frame;
+    }
+    let mut fields: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_slice(&envelope.payload).unwrap();
+    fields.insert("refused".to_owned(), serde_json::Value::from(7));
+    envelope.payload = serde_json::to_vec(&fields).unwrap();
+    forge.sign(envelope)
+}
+
+/// Grants the machine can't read, though they carry the verdict lists,
+/// end the session out of turn: they aren't taken for an older hub's
+/// answer, so the reports wait for a hub that answers in turn.
+#[tokio::test]
+async fn unreadable_grants_end_the_session_rather_than_read_as_an_older_hub() {
+    let start = Timestamp::from_second(1_800_000_000).unwrap();
+    let leasing = leasing(start).await;
+    let outbox = holding_a_report().await;
+    let sync = SyncWithHub::new(
+        connecting(
+            leasing.identity.clone(),
+            Arc::new(Rewriting {
+                hub: leasing.hub.pairing.clone(),
+                hub_identity: leasing.hub.identity.clone(),
+                rewrite: with_unreadable_grants,
+            }),
+        ),
+        outbox.clone(),
+        leasing.machine_clock.clone(),
+        agent_id(1),
+        hostname(1),
+        None,
+    )
+    .with_leases(
+        leasing.configs.clone(),
+        leasing.leases.clone(),
+        leasing.operations.clone(),
+        leasing.others.clone(),
+        leasing.drive.clone(),
+    );
+    let synced = sync.sync_once().await;
+    assert!(
+        matches!(
+            synced,
+            Err(crate::sync::SyncFailure::Channel(
+                crate::pairing::ChannelError::OutOfTurn
+            ))
+        ),
+        "{synced:?}"
+    );
+    assert_eq!(waiting(&outbox).await.len(), 1);
+}
