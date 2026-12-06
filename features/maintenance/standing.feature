@@ -1,0 +1,79 @@
+Feature: A paired machine says why it doesn't maintain a repository it asks to
+  A paired machine maintains a repository only while it holds a live lease
+  on it from its hub (technical design §7.3, I1). Its maintenance standing
+  on each repository it keeps says whether it maintains it now, and, when
+  it asks to and may not, why: the hub holds the machine pending, hasn't
+  granted a lease yet, refused the claim because another machine maintains
+  or uses the repository, put off its answer, or the machine's lease ran
+  out, its entry records no repository ID, or listing the repository
+  fails. When the hub refuses a claim the machine tells its notification
+  rules, once, with `repo.claim_rejected`, naming the machine that holds
+  the lease (§16, decision 210).
+
+  Background:
+    Given a hub that approved the machines "laptop" and "nas"
+
+  Scenario: A machine that holds a live lease maintains the repository
+    Given "laptop" asks to maintain "photos"
+    When "laptop" claims the repository "photos" and hears the hub's grants
+    Then the maintenance standing of "photos" on "laptop" is maintaining
+
+  Scenario: A repository the machine doesn't ask to maintain isn't its own
+    Given "laptop" keeps "photos" without maintaining it
+    Then the maintenance standing of "photos" on "laptop" is not its own
+
+  Scenario: A claim another machine's lease holds is refused, naming that machine
+    Given "nas" claims the repository "photos" and hears the hub's grants
+    And "laptop" asks to maintain "photos"
+    When "laptop" claims the repository "photos" and hears the hub's grants
+    Then the maintenance standing of "photos" on "laptop" is refused because "nas" maintains it
+
+  Scenario: A claim of a repository another machine uses is refused naming no machine
+    Given "laptop" asks to maintain "photos"
+    When "laptop" claims the repository "photos", which holds another machine's snapshots, and hears the hub's answer
+    Then the maintenance standing of "photos" on "laptop" is refused because another machine uses it
+
+  Scenario: A machine that heard no grant yet waits for one
+    Given "laptop" asks to maintain "photos"
+    And "laptop" is paired with the hub and has heard no grant from it
+    Then the maintenance standing of "photos" on "laptop" is awaiting a grant
+
+  Scenario: A machine the hub holds pending waits for its approval
+    Given "laptop" asks to maintain "photos"
+    And "laptop" heard that the hub holds it pending
+    Then the maintenance standing of "photos" on "laptop" is awaiting approval
+
+  Scenario: A lease that ran out says so
+    Given "laptop" asks to maintain "photos"
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    And "laptop" can't reach the hub any more
+    When 9 days pass on the hub
+    Then the maintenance standing of "photos" on "laptop" is a lease that ran out
+
+  Scenario: A failing listing is named before the refusal it causes
+    Given "nas" claims the repository "photos" and hears the hub's grants
+    And "laptop" asks to maintain "photos"
+    And listing "photos" on "laptop" has failed since now
+    When "laptop" claims the repository "photos" and hears the hub's grants
+    Then the maintenance standing of "photos" on "laptop" is a listing failing since now
+
+  Scenario: A refusal is told once, naming the machine that holds the lease
+    Given "nas" claims the repository "photos" and hears the hub's grants
+    And "laptop" asks to maintain "photos", with a rule that sends "repo.claim_rejected" to the webhook channel "ops"
+    When "laptop" claims the repository "photos" and hears the hub's grants
+    Then "ops" was sent "repo.claim_rejected" for the repository "photos", held by "nas"
+    When "laptop" claims the repository "photos" and hears the hub's grants
+    And "laptop" restarts
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    Then "ops" was sent "repo.claim_rejected" only once
+
+  Scenario: A claim refused again after a grant is told again
+    Given "nas" claims the repository "photos" and hears the hub's grants
+    And "laptop" asks to maintain "photos", with a rule that sends "repo.claim_rejected" to the webhook channel "ops"
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    When "nas" stops using "photos" and the hub acknowledges its release
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    And "laptop" stops using "photos" and the hub acknowledges its release
+    And "nas" claims the repository "photos" and hears the hub's grants
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    Then "ops" was sent "repo.claim_rejected" 2 times

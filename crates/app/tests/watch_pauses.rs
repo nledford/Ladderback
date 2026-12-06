@@ -154,6 +154,8 @@ async fn machine() -> Machine {
             expires_at: start().checked_add(days(7)).expect("a time"),
             signature: Signature::from_bytes([0; SIGNATURE_BYTES]).expect("a signature"),
         }],
+        refused: Vec::new(),
+        deferred: Vec::new(),
     };
     assert_eq!(
         leases.take(&grants, 0, start()).await.expect("taken"),

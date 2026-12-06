@@ -722,3 +722,125 @@ async fn i1_an_assessment_judges_the_hubs_own_claim_storing_nothing() {
         "a registry that can't be read refuses"
     );
 }
+
+fn music() -> RepositoryId {
+    RepositoryId::parse(&"c".repeat(64)).unwrap()
+}
+
+/// The hub's verdicts on the claims of `granting` it didn't grant.
+fn verdicts(granting: Granting) -> Vec<(RepositoryId, Verdict)> {
+    match granting {
+        Granting::Leases { verdicts, .. } => verdicts,
+        Granting::Withheld | Granting::Held | Granting::NotApproved => Vec::new(),
+    }
+}
+
+/// A claim of the repository `music`, which holds another machine's
+/// snapshots.
+fn shared(request: Maintenance) -> RepositoryReports {
+    RepositoryReports::new([RepositoryReport {
+        repository: music(),
+        request,
+        holds_other_agents_snapshots: true,
+        floor: None,
+    }])
+}
+
+/// A claim another machine's lease holds is refused naming that machine by
+/// its hostname; one the hub's own lease holds, naming the hub by its own;
+/// a claim another machine uses is refused
+/// naming none; a granted claim and a report that claims nothing have no
+/// verdict (decision 210).
+#[tokio::test]
+async fn the_hubs_answer_says_who_holds_each_claim_it_refuses() {
+    let clock = clock();
+    let agents = Arc::new(InMemoryAgentRegistry::new());
+    let registry = Arc::new(InMemoryOwnershipRegistry::new());
+    let hub = hub_of(agents.clone(), registry.clone(), clock.clone())
+        .named(the_hub(), Hostname::parse("the-hub").unwrap());
+    hub.open().await.unwrap();
+    // Approved since the start, so the start window waits for neither.
+    let laptop = machine(&agents, 1, clock.now());
+    let nas = machine(&agents, 2, clock.now());
+    assert_eq!(
+        verdicts(
+            hub.grant(laptop, &reports(Maintenance::Local), &[])
+                .await
+                .unwrap()
+        ),
+        vec![]
+    );
+    assert_eq!(
+        verdicts(
+            hub.grant(nas, &reports(Maintenance::Local), &[])
+                .await
+                .unwrap()
+        ),
+        vec![(
+            photos(),
+            Verdict::Refused {
+                held_by: Some(Hostname::parse("machine-1").unwrap())
+            }
+        )]
+    );
+    assert_eq!(
+        verdicts(
+            hub.grant(nas, &reports(Maintenance::None), &[])
+                .await
+                .unwrap()
+        ),
+        vec![]
+    );
+    assert_eq!(
+        verdicts(
+            hub.grant(nas, &shared(Maintenance::Local), &[])
+                .await
+                .unwrap()
+        ),
+        vec![(music(), Verdict::Refused { held_by: None })]
+    );
+
+    // The hub's own lease on another repository.
+    let other = RepositoryId::parse(&"b".repeat(64)).unwrap();
+    assert!(hub.claim_own(the_hub(), &other).await.unwrap().is_ok());
+    let claim_other = RepositoryReports::new([RepositoryReport {
+        repository: other.clone(),
+        request: Maintenance::Local,
+        holds_other_agents_snapshots: false,
+        floor: None,
+    }]);
+    assert_eq!(
+        verdicts(hub.grant(nas, &claim_other, &[]).await.unwrap()),
+        vec![(
+            other,
+            Verdict::Refused {
+                held_by: Some(Hostname::parse("the-hub").unwrap())
+            }
+        )]
+    );
+}
+
+/// A claim the hub can't decide yet, in its start window, is deferred
+/// (decision 210).
+#[tokio::test]
+async fn a_claim_the_hub_cant_decide_yet_is_deferred() {
+    let clock = clock();
+    let agents = Arc::new(InMemoryAgentRegistry::new());
+    let _laptop = machine(&agents, 1, clock.now());
+    let nas = machine(&agents, 2, clock.now());
+    // The laptop, approved before the hub started, hasn't reported since.
+    let hub = hub_of(
+        agents.clone(),
+        Arc::new(InMemoryOwnershipRegistry::new()),
+        clock.clone(),
+    );
+    hub.open().await.unwrap();
+    assert_eq!(
+        verdicts(
+            hub.grant(nas, &reports(Maintenance::Local), &[])
+                .await
+                .unwrap()
+        ),
+        vec![(photos(), Verdict::Deferred)]
+    );
+}

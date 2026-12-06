@@ -48,6 +48,8 @@ async fn i1_a_clock_set_back_after_the_syncs_take_doesnt_lengthen_the_lease_main
                 .expect("a time"),
             signature: Signature::from_bytes([0; SIGNATURE_BYTES]).expect("a signature"),
         }],
+        refused: Vec::new(),
+        deferred: Vec::new(),
     };
     daemon
         .background

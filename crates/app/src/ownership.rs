@@ -14,10 +14,10 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use domain::fleet::GENERATION;
+use domain::fleet::{GENERATION, Hostname};
 use domain::maintenance::{
     ClaimOutcome, ClaimRefused, Lease, LeaseEpoch, NoLease, ProvenFloor, ReleaseRefused,
-    RepositoryReports, StartWindow,
+    RepositoryReports, StartWindow, Verdict,
 };
 use domain::planning::Maintenance;
 use domain::{AgentId, RepositoryId, SignedDuration, Timestamp};
@@ -41,11 +41,13 @@ pub enum Reported {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Granting {
     /// Every lease the agent holds and claimed, at the hub's `generation`,
-    /// decided at `signed_at` on its clock: `RepoGrants`, once signed.
+    /// decided at `signed_at` on its clock, and the hub's verdict on each
+    /// other claim: `RepoGrants`, once signed (decision 210).
     Leases {
         generation: u64,
         signed_at: Timestamp,
         leases: Vec<(RepositoryId, Lease)>,
+        verdicts: Vec<(RepositoryId, Verdict)>,
     },
     /// The hub is in recovery mode: it grants and renews nothing, and the
     /// agent keeps what it holds until it runs out (`GrantsWithheld`).
@@ -93,6 +95,9 @@ pub struct RepositoryOwners {
     /// The recovery hold, when the hub keeps one: none, in tests that
     /// don't need it.
     hold: Option<Arc<CountedHold>>,
+    /// The machine the hub runs as and its hostname, when the daemon named
+    /// it: a refusal its own lease holds names it.
+    own: Option<(AgentId, Hostname)>,
 }
 
 impl RepositoryOwners {
@@ -111,6 +116,7 @@ impl RepositoryOwners {
             window: Mutex::new(None),
             elsewhere: false,
             hold: None,
+            own: None,
         }
     }
 
@@ -122,6 +128,16 @@ impl RepositoryOwners {
     #[must_use]
     pub fn on_another_machine(self, elsewhere: bool) -> Self {
         Self { elsewhere, ..self }
+    }
+
+    /// The hub that runs as the machine `hub` under `hostname`, so a
+    /// refusal of a claim its own lease holds names it (decision 210).
+    #[must_use]
+    pub fn named(self, hub: AgentId, hostname: Hostname) -> Self {
+        Self {
+            own: Some((hub, hostname)),
+            ..self
+        }
     }
 
     /// The hub under `hold`, its recovery hold since its start, which
@@ -210,6 +226,7 @@ impl RepositoryOwners {
                 .into_iter()
                 .map(|(repository, lease, _)| (repository, lease))
                 .collect(),
+            verdicts: Vec::new(),
         })
     }
 

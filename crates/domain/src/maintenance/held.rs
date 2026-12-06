@@ -15,7 +15,8 @@ use std::collections::BTreeMap;
 
 use super::lease::LeaseEpoch;
 use super::recovery::ReportedFloor;
-use crate::fleet::Signature;
+use super::standing::{KeptVerdict, Refusal, Verdict};
+use crate::fleet::{Hostname, Signature};
 use crate::{RepositoryId, SignedDuration, Timestamp};
 
 /// How long a paired machine's maintenance of a repository stays paused
@@ -53,14 +54,29 @@ pub struct Grant {
     pub signature: Signature,
 }
 
-/// The hub's signed grants to one machine (`RepoGrants`, §7.2): every lease
-/// the hub counts it as holding, at the hub's `generation`, with the hub's
-/// clock when it signed them.
+/// The hub's signed answer to one machine's report (`RepoGrants`, §7.2):
+/// every lease the hub counts it as holding, at the hub's `generation`,
+/// with the hub's clock when it signed them, and its verdict on each other
+/// claim the report made: refused, naming the holder when one machine
+/// holds it, or deferred (§7.3, decision 210).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RepoGrants {
     pub generation: u64,
     pub signed_at: Timestamp,
     pub grants: Vec<Grant>,
+    pub refused: Vec<Refusal>,
+    pub deferred: Vec<RepositoryId>,
+}
+
+impl RepoGrants {
+    /// `self` with the hub's `verdicts` on the claims it didn't grant, each
+    /// holder's hostname cut to [`MAX_HELD_BY_BYTES`] so the answer fits
+    /// one frame.
+    #[must_use]
+    pub fn with_verdicts(self, verdicts: Vec<(RepositoryId, Verdict)>) -> Self {
+        let _ = verdicts;
+        todo!()
+    }
 }
 
 /// A lease the machine holds: its epoch, and when it runs out on the
@@ -143,13 +159,15 @@ pub struct FloorProof {
     pub signature: Signature,
 }
 
-/// A paired machine's leases, epoch floors and paused maintenance.
+/// A paired machine's leases, epoch floors, paused maintenance and its
+/// hub's last verdict on each claim it didn't grant.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HeldLeases {
     leases: BTreeMap<RepositoryId, HeldLease>,
     floors: BTreeMap<RepositoryId, EpochFloor>,
     paused: BTreeMap<RepositoryId, Pause>,
     proofs: BTreeMap<RepositoryId, FloorProof>,
+    verdicts: BTreeMap<RepositoryId, KeptVerdict>,
 }
 
 impl HeldLeases {
@@ -163,6 +181,7 @@ impl HeldLeases {
             leases: leases.into_iter().collect(),
             floors: floors.into_iter().collect(),
             paused: BTreeMap::new(),
+            verdicts: BTreeMap::new(),
             proofs: proofs.into_iter().collect(),
         }
     }
@@ -178,6 +197,46 @@ impl HeldLeases {
 
     pub fn pauses(&self) -> impl Iterator<Item = (&RepositoryId, &Pause)> {
         self.paused.iter()
+    }
+
+    /// `self` with the verdicts a cache kept in place of its own.
+    #[must_use]
+    pub fn with_verdicts(
+        self,
+        verdicts: impl IntoIterator<Item = (RepositoryId, KeptVerdict)>,
+    ) -> Self {
+        Self {
+            verdicts: verdicts.into_iter().collect(),
+            ..self
+        }
+    }
+
+    pub fn verdicts(&self) -> impl Iterator<Item = (&RepositoryId, &KeptVerdict)> {
+        self.verdicts.iter()
+    }
+
+    /// The hub's last verdict on the machine's claim of `repository`, when
+    /// it didn't grant it.
+    pub fn verdict(&self, repository: &RepositoryId) -> Option<&KeptVerdict> {
+        self.verdicts.get(repository)
+    }
+
+    /// The lease the machine keeps on `repository`, live or not.
+    pub fn lease(&self, repository: &RepositoryId) -> Option<&HeldLease> {
+        self.leases.get(repository)
+    }
+
+    /// Each refusal the machine's notification rules haven't taken yet
+    /// (`repo.claim_rejected`), by repository, with the holder it names.
+    pub fn untold_refusals(&self) -> Vec<(RepositoryId, Option<Hostname>)> {
+        todo!()
+    }
+
+    /// Notes that the notification rules took the refusal of the claim of
+    /// `repository`, so it isn't told again while the hub refuses it.
+    pub fn told_refusal(&mut self, repository: &RepositoryId) {
+        let _ = repository;
+        todo!()
     }
 
     /// Since when the machine's maintenance of `repository` is paused at

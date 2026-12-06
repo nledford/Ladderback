@@ -325,6 +325,7 @@ fn each_event_has_a_title_that_says_what_happened() {
             "Check failed",
             "Restore failed",
             "Maintenance paused",
+            "Maintenance claim refused",
             "Machine offline",
             "Machine back online",
             "Hub unreachable",
@@ -418,6 +419,34 @@ fn paused_maintenance_says_which_repository_and_since_when_and_posts_no_operatio
     assert_eq!(body["operation"], serde_json::Value::Null);
     assert_eq!(body["repository"], "demo-repo");
     assert_eq!(body["time"], "2027-01-15T08:00:00Z");
+}
+
+#[test]
+fn a_refused_claim_names_the_repository_and_its_holder_and_posts_the_holder() {
+    let localizer = localizer();
+    let refused = Event::claim_rejected(
+        RepositoryAlias::parse("demo-repo").expect("an alias"),
+        Some(Hostname::parse("Nick's NAS").expect("a hostname")),
+        Timestamp::from_second(1_800_000_000).expect("a time"),
+    );
+    assert_eq!(
+        default_message(&localizer, &refused),
+        "The hub refused this machine's claim to maintain demo-repo: Nick's NAS maintains it. Turn maintenance of demo-repo off here, or leave it to the hub."
+    );
+    let body = webhook_body(&refused, "");
+    assert_eq!(body["event"], "repo.claim_rejected");
+    assert_eq!(body["repository"], "demo-repo");
+    assert_eq!(body["machine"], "Nick's NAS");
+    let shared = Event::claim_rejected(
+        RepositoryAlias::parse("demo-repo").expect("an alias"),
+        None,
+        Timestamp::from_second(1_800_000_000).expect("a time"),
+    );
+    assert_eq!(
+        default_message(&localizer, &shared),
+        "The hub refused this machine's claim to maintain demo-repo: another machine uses it, so only the hub may maintain it. Turn maintenance of demo-repo off here, or leave it to the hub."
+    );
+    assert_eq!(webhook_body(&shared, "").get("machine"), None);
 }
 
 #[test]

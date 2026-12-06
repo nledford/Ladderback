@@ -584,6 +584,8 @@ pub fn grants_payload(grants: &RepoGrants) -> Vec<u8> {
                 signature: encoded(grant.signature.as_bytes()),
             })
             .collect(),
+        refused: Vec::new(),
+        deferred: Vec::new(),
     }
     .to_bytes()
 }
@@ -613,7 +615,18 @@ pub fn read_grants(bytes: &[u8]) -> Result<RepoGrants, WireRefused> {
         generation: storable(payload.generation)?,
         signed_at: time(payload.signed_at)?,
         grants,
+        refused: Vec::new(),
+        deferred: Vec::new(),
     })
+}
+
+/// Whether a `RepoGrants`'s bytes, which [`read_grants`] refuses, are an
+/// answer from a hub older than decision 210: its grants alone, with
+/// neither the `refused` nor the `deferred` list. Such an answer stays
+/// refused, as it can't say which claims the hub refused, but the machine
+/// can say why.
+pub fn from_an_older_hub(_bytes: &[u8]) -> bool {
+    todo!()
 }
 
 /// The bytes of a `GrantsWithheld`'s payload, which the hub signs.

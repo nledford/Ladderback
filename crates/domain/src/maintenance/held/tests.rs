@@ -1,6 +1,7 @@
 use super::*;
 use crate::SignedDuration;
 use crate::fleet::{KEY_BYTES, SIGNATURE_BYTES};
+use crate::maintenance::MAX_HELD_BY_BYTES;
 
 /// A canonical signature standing for the hub's over the entry at `number`.
 fn signature(number: u64) -> Signature {
@@ -38,6 +39,8 @@ fn grants(number: u64, signed_at: Timestamp) -> RepoGrants {
                 .checked_add(SignedDuration::from_hours(7 * 24))
                 .unwrap(),
         }],
+        refused: Vec::new(),
+        deferred: Vec::new(),
     }
 }
 
@@ -97,6 +100,8 @@ fn grants_that_no_longer_name_a_lease_let_it_go() {
         generation: 1,
         signed_at: hub(60),
         grants: vec![],
+        refused: Vec::new(),
+        deferred: Vec::new(),
     };
     held.take(&none, 0, hub(60));
     assert_eq!(
@@ -293,6 +298,8 @@ fn a_watch_notes_a_pause_since_the_lease_ran_out_and_keeps_its_date() {
         generation: 1,
         signed_at: hub(10 * DAY),
         grants: vec![],
+        refused: Vec::new(),
+        deferred: Vec::new(),
     };
     assert_eq!(held.take(&none, 0, hub(10 * DAY)), vec![]);
     assert_eq!(held.watch([&repository('a')], hub(11 * DAY)), vec![]);
@@ -492,4 +499,157 @@ fn a_message_names_the_first_five_machines_and_counts_them_all() {
         )
     );
     assert_eq!(named_machines(&names[..1]), (1, "machine-1".to_owned()));
+}
+
+fn host(name: &str) -> Hostname {
+    Hostname::parse(name).unwrap()
+}
+
+/// The hub's answer granting nothing, refusing `refused` and deferring
+/// `deferred`.
+fn answer(refused: Vec<(char, Option<&str>)>, deferred: Vec<char>) -> RepoGrants {
+    RepoGrants {
+        generation: 1,
+        signed_at: hub(0),
+        grants: vec![],
+        refused: refused
+            .into_iter()
+            .map(|(digit, held_by)| Refusal {
+                repository: repository(digit),
+                held_by: held_by.map(host),
+            })
+            .collect(),
+        deferred: deferred.into_iter().map(repository).collect(),
+    }
+}
+
+fn verdict_of(held: &HeldLeases, digit: char) -> Option<Verdict> {
+    held.verdict(&repository(digit))
+        .map(|kept| kept.verdict.clone())
+}
+
+#[test]
+fn the_hubs_answer_is_kept_as_its_verdict_on_each_claim_it_didnt_grant() {
+    let mut held = HeldLeases::default();
+    held.take(
+        &answer(vec![('a', Some("nas")), ('b', None)], vec!['c']),
+        0,
+        hub(0),
+    );
+    assert_eq!(
+        verdict_of(&held, 'a'),
+        Some(Verdict::Refused {
+            held_by: Some(host("nas"))
+        })
+    );
+    assert_eq!(
+        verdict_of(&held, 'b'),
+        Some(Verdict::Refused { held_by: None })
+    );
+    assert_eq!(verdict_of(&held, 'c'), Some(Verdict::Deferred));
+    assert_eq!(verdict_of(&held, 'd'), None);
+}
+
+#[test]
+fn a_grant_or_an_answer_that_names_the_repository_no_more_clears_its_verdict() {
+    let mut held = HeldLeases::default();
+    held.take(
+        &answer(vec![('a', Some("nas")), ('b', None)], vec![]),
+        0,
+        hub(0),
+    );
+    assert_eq!(
+        verdict_of(&held, 'a'),
+        Some(Verdict::Refused {
+            held_by: Some(host("nas"))
+        })
+    );
+    held.take(&grants(1, hub(10)), 0, hub(10));
+    assert_eq!(verdict_of(&held, 'a'), None);
+    assert_eq!(verdict_of(&held, 'b'), None);
+}
+
+#[test]
+fn a_refusal_is_untold_until_told_and_stays_told_while_the_hub_refuses() {
+    let mut held = HeldLeases::default();
+    held.take(
+        &answer(vec![('a', Some("nas")), ('b', None)], vec!['c']),
+        0,
+        hub(0),
+    );
+    assert_eq!(
+        held.untold_refusals(),
+        vec![
+            (repository('a'), Some(host("nas"))),
+            (repository('b'), None)
+        ]
+    );
+    held.told_refusal(&repository('a'));
+    assert_eq!(held.untold_refusals(), vec![(repository('b'), None)]);
+    // Another holder is no new refusal: the claim stayed refused.
+    held.take(&answer(vec![('a', Some("desktop"))], vec![]), 0, hub(10));
+    assert_eq!(held.untold_refusals(), vec![]);
+    assert_eq!(
+        verdict_of(&held, 'a'),
+        Some(Verdict::Refused {
+            held_by: Some(host("desktop"))
+        })
+    );
+}
+
+#[test]
+fn a_refusal_after_a_deferral_or_a_grant_is_told_again() {
+    let mut held = HeldLeases::default();
+    held.take(&answer(vec![('a', None)], vec![]), 0, hub(0));
+    held.told_refusal(&repository('a'));
+    held.take(&answer(vec![], vec!['a']), 0, hub(10));
+    assert_eq!(held.untold_refusals(), vec![]);
+    held.take(&answer(vec![('a', None)], vec![]), 0, hub(20));
+    assert_eq!(held.untold_refusals(), vec![(repository('a'), None)]);
+}
+
+#[test]
+fn noting_a_refusal_told_that_the_hub_no_longer_refuses_changes_nothing() {
+    let mut held = HeldLeases::default();
+    held.take(&answer(vec![], vec!['a']), 0, hub(0));
+    let before = held.clone();
+    held.told_refusal(&repository('a'));
+    held.told_refusal(&repository('b'));
+    assert_eq!(held, before);
+}
+
+#[test]
+fn verdicts_go_to_the_wire_as_refusals_and_deferrals_with_each_holder_cut() {
+    let long = "n".repeat(MAX_HELD_BY_BYTES + 5);
+    let with = RepoGrants {
+        generation: 1,
+        signed_at: hub(0),
+        grants: vec![],
+        refused: vec![],
+        deferred: vec![],
+    }
+    .with_verdicts(vec![
+        (
+            repository('a'),
+            Verdict::Refused {
+                held_by: Some(host(&long)),
+            },
+        ),
+        (repository('b'), Verdict::Deferred),
+        (repository('c'), Verdict::Refused { held_by: None }),
+    ]);
+    assert_eq!(
+        with.refused,
+        vec![
+            Refusal {
+                repository: repository('a'),
+                held_by: Some(host(&"n".repeat(MAX_HELD_BY_BYTES))),
+            },
+            Refusal {
+                repository: repository('c'),
+                held_by: None,
+            },
+        ]
+    );
+    assert_eq!(with.deferred, vec![repository('b')]);
 }

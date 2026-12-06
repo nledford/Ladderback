@@ -329,12 +329,26 @@ pub struct FloorPayload {
 
 /// The payload of the hub's `RepoGrants`: every lease the hub counts the
 /// agent as holding, at its `generation`, with the hub's clock when it
-/// signed them, in seconds since the Unix epoch.
+/// signed them, in seconds since the Unix epoch, and its verdict on each
+/// other claim of the report it answers: `refused`, or `deferred` by
+/// repository ID (§7.3, decision 210). Both lists are required: a hub
+/// older than its machines is upgraded first.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GrantsPayload {
     pub generation: u64,
     pub signed_at: u64,
     pub grants: Vec<GrantPayload>,
+    pub refused: Vec<RefusedPayload>,
+    pub deferred: Vec<String>,
+}
+
+/// A claim the hub refused in `RepoGrants`: the repository's ID, and the
+/// hostname of the machine that holds its lease, cut to 63 bytes, when one
+/// does; none when another machine uses the repository.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefusedPayload {
+    pub repo_id: String,
+    pub held_by: Option<String>,
 }
 
 /// One lease in `RepoGrants`, until `expires_at` on the hub's clock, with

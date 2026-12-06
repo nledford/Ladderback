@@ -27,6 +27,7 @@ mod others_snapshots;
 mod properties;
 mod prune_guard;
 mod recovery;
+mod standing;
 mod start_window;
 mod stats;
 
@@ -44,6 +45,10 @@ pub use prune_guard::{
     HOLDS_STAND_FOR, MAX_RUNNING_BACKUPS, PruneHolds, RunningBackup, held_prunes,
 };
 pub use recovery::{HubRecovery, ProvenFloor, ReportedFloor, held_epoch};
+pub use standing::{
+    KeptVerdict, MAX_HELD_BY_BYTES, MaintenanceStanding, PauseReason, Refusal, StandingFacts,
+    Verdict,
+};
 pub use start_window::{START_WINDOW, StartWindow};
 pub use stats::{READINGS_KEPT_FOR, RepositoryStats, StatsReading};
 

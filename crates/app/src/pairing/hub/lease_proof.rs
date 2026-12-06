@@ -48,6 +48,8 @@ pub fn signed_grants(
         generation,
         signed_at,
         grants,
+        refused: Vec::new(),
+        deferred: Vec::new(),
     })
 }
 

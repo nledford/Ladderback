@@ -411,6 +411,8 @@ fn granted(generation: u64, epoch: u64, at: Timestamp, lasts: SignedDuration) ->
             expires_at: at.checked_add(lasts).expect("a time"),
             signature: Signature::from_bytes([0; 64]).expect("a signature"),
         }],
+        refused: Vec::new(),
+        deferred: Vec::new(),
     }
 }
 

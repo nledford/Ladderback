@@ -289,6 +289,13 @@ impl ListingsDue {
         }
     }
 
+    /// Since when each repository's listing has failed, while it does: the
+    /// time of the first failure of its streak, on the machine's clock
+    /// (decision 210).
+    pub fn failing_since(&self) -> BTreeMap<RepositoryId, Timestamp> {
+        todo!()
+    }
+
     /// Warns that the listing of `repository` failed for `why`, unless its
     /// last listing failed too.
     fn failed(&self, repository: &RepositoryId, why: &str) {

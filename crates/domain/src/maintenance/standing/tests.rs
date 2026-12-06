@@ -1,0 +1,214 @@
+use super::*;
+use crate::maintenance::{HeldLease, Pause};
+
+fn repository() -> RepositoryId {
+    RepositoryId::parse(&"a".repeat(64)).unwrap()
+}
+
+fn at(seconds: i64) -> Timestamp {
+    Timestamp::from_second(1_800_000_000 + seconds).unwrap()
+}
+
+fn epoch(number: u64) -> LeaseEpoch {
+    LeaseEpoch::new(number).unwrap()
+}
+
+fn nas() -> Hostname {
+    Hostname::parse("nas").unwrap()
+}
+
+/// A machine approved by its hub that asks to maintain the repository,
+/// reported it and listed it.
+fn asked() -> StandingFacts {
+    StandingFacts {
+        request: Maintenance::Local,
+        approved: Some(true),
+        left_out: false,
+        listing_failing_since: None,
+    }
+}
+
+/// Leases holding the lease at epoch 3 until `ends` on the machine's clock.
+fn leased_until(ends: i64) -> HeldLeases {
+    HeldLeases::from_parts(
+        [(
+            repository(),
+            HeldLease {
+                epoch: epoch(3),
+                ends_at: at(ends),
+            },
+        )],
+        [],
+        [],
+    )
+}
+
+fn with_verdict(held: HeldLeases, verdict: Verdict) -> HeldLeases {
+    held.with_verdicts([(
+        repository(),
+        KeptVerdict {
+            verdict,
+            told: false,
+        },
+    )])
+}
+
+fn reason(held: &HeldLeases, facts: &StandingFacts) -> PauseReason {
+    match MaintenanceStanding::of(held, Some(&repository()), facts, at(0)) {
+        MaintenanceStanding::Paused { reason, .. } => reason,
+        other => panic!("paused, not {other:?}"),
+    }
+}
+
+#[test]
+fn a_repository_not_asked_of_this_machine_is_not_its_own_whatever_else_holds() {
+    for request in [Maintenance::Hub, Maintenance::None] {
+        let facts = StandingFacts {
+            request,
+            approved: Some(false),
+            ..asked()
+        };
+        assert_eq!(
+            MaintenanceStanding::of(&leased_until(60), Some(&repository()), &facts, at(0)),
+            MaintenanceStanding::NotOurs
+        );
+        assert_eq!(
+            MaintenanceStanding::of(&HeldLeases::default(), None, &facts, at(0)),
+            MaintenanceStanding::NotOurs
+        );
+    }
+}
+
+#[test]
+fn a_live_lease_maintains_until_it_ends_whatever_else_holds() {
+    let facts = StandingFacts {
+        left_out: true,
+        listing_failing_since: Some(at(-5)),
+        ..asked()
+    };
+    let held = with_verdict(leased_until(60), Verdict::Deferred);
+    assert_eq!(
+        MaintenanceStanding::of(&held, Some(&repository()), &facts, at(59)),
+        MaintenanceStanding::Maintaining {
+            epoch: epoch(3),
+            until: at(60)
+        }
+    );
+}
+
+#[test]
+fn an_entry_with_no_recorded_id_is_paused_with_no_date() {
+    let facts = StandingFacts {
+        approved: Some(false),
+        ..asked()
+    };
+    assert_eq!(
+        MaintenanceStanding::of(&leased_until(-60), None, &facts, at(0)),
+        MaintenanceStanding::Paused {
+            reason: PauseReason::NoRecordedId,
+            since: None
+        }
+    );
+}
+
+#[test]
+fn a_pending_machine_awaits_its_approval_before_any_other_reason() {
+    let facts = StandingFacts {
+        approved: Some(false),
+        left_out: true,
+        listing_failing_since: Some(at(-5)),
+        ..asked()
+    };
+    let held = with_verdict(leased_until(-60), Verdict::Deferred);
+    assert_eq!(reason(&held, &facts), PauseReason::AwaitingApproval);
+}
+
+#[test]
+fn a_repository_past_the_report_is_left_out_before_a_failing_listing() {
+    let facts = StandingFacts {
+        left_out: true,
+        listing_failing_since: Some(at(-5)),
+        ..asked()
+    };
+    let held = with_verdict(HeldLeases::default(), Verdict::Deferred);
+    assert_eq!(reason(&held, &facts), PauseReason::LeftOutOfReport);
+}
+
+#[test]
+fn a_failing_listing_comes_before_the_refusal_it_causes() {
+    let facts = StandingFacts {
+        listing_failing_since: Some(at(-5)),
+        ..asked()
+    };
+    let held = with_verdict(HeldLeases::default(), Verdict::Refused { held_by: None });
+    assert_eq!(
+        reason(&held, &facts),
+        PauseReason::ListingFailing { since: at(-5) }
+    );
+}
+
+#[test]
+fn a_refusal_names_its_holder_or_none() {
+    for held_by in [Some(nas()), None] {
+        let held = with_verdict(
+            leased_until(-60),
+            Verdict::Refused {
+                held_by: held_by.clone(),
+            },
+        );
+        assert_eq!(reason(&held, &asked()), PauseReason::Refused { held_by });
+    }
+}
+
+#[test]
+fn a_deferred_claim_is_deferred() {
+    let held = with_verdict(HeldLeases::default(), Verdict::Deferred);
+    assert_eq!(reason(&held, &asked()), PauseReason::Deferred);
+}
+
+#[test]
+fn a_lease_that_ran_out_with_no_verdict_has_expired() {
+    assert_eq!(
+        reason(&leased_until(0), &asked()),
+        PauseReason::LeaseExpired
+    );
+}
+
+#[test]
+fn a_machine_with_no_lease_and_no_verdict_awaits_a_grant_approved_or_not_yet_heard() {
+    for approved in [Some(true), None] {
+        let facts = StandingFacts {
+            approved,
+            ..asked()
+        };
+        assert_eq!(
+            reason(&HeldLeases::default(), &facts),
+            PauseReason::AwaitingGrant
+        );
+    }
+}
+
+#[test]
+fn a_pause_is_dated_from_the_pause_noted_or_the_lease_that_ran_out() {
+    let noted = HeldLeases::default().with_pauses([(
+        repository(),
+        Pause {
+            since: at(-90),
+            alerted: false,
+        },
+    )]);
+    assert_eq!(
+        MaintenanceStanding::of(&noted, Some(&repository()), &asked(), at(0)),
+        MaintenanceStanding::Paused {
+            reason: PauseReason::AwaitingGrant,
+            since: Some(at(-90))
+        }
+    );
+    assert_eq!(
+        MaintenanceStanding::of(&leased_until(-30), Some(&repository()), &asked(), at(0)),
+        MaintenanceStanding::Paused {
+            reason: PauseReason::LeaseExpired,
+            since: Some(at(-30))
+        }
+    );
+}

@@ -1,13 +1,16 @@
 //! The `LeaseCache` contract (technical design §7.3, I1): a machine's
 //! leases, epoch floors and each floor's proof read back as kept, across a
-//! restart, each save replacing the last whole.
+//! restart, each save replacing the last whole, and the hub's verdicts on
+//! the claims it didn't grant kept with the leases (decision 210).
 
 use std::fmt;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use domain::fleet::{KEY_BYTES, SIGNATURE_BYTES, Signature};
-use domain::maintenance::{EpochFloor, FloorProof, HeldLease, HeldLeases, LeaseEpoch, Pause};
+use domain::fleet::{Hostname, KEY_BYTES, SIGNATURE_BYTES, Signature};
+use domain::maintenance::{
+    EpochFloor, FloorProof, HeldLease, HeldLeases, KeptVerdict, LeaseEpoch, Pause, Verdict,
+};
 use domain::{RepositoryId, Timestamp};
 
 use crate::ports::LeaseCache;
@@ -29,6 +32,8 @@ pub async fn run(harness: &dyn LeaseCacheHarness) {
     a_save_replaces_the_last_whole(harness).await;
     pauses_outlive_a_restart_and_a_save_of_the_leases(harness).await;
     i1_a_save_of_the_pauses_leaves_the_leases_as_kept(harness).await;
+    verdicts_outlive_a_restart_with_the_leases(harness).await;
+    a_save_of_the_pauses_leaves_the_verdicts_as_kept(harness).await;
 }
 
 /// The value of `result`, after a failed assertion if it is an error.
@@ -194,4 +199,65 @@ async fn i1_a_save_of_the_pauses_leaves_the_leases_as_kept(harness: &dyn LeaseCa
         "the cache keeps the pauses",
     );
     assert_eq!(ok(cache.load().await, "the cache reads"), Some(kept));
+}
+
+/// The hub's verdicts: `photos` refused, held by a machine whose name is
+/// in another script, and told; `music` refused as shared, untold; `films`
+/// deferred.
+fn verdicts() -> Option<Vec<(RepositoryId, KeptVerdict)>> {
+    Some(vec![
+        (
+            repository('a')?,
+            KeptVerdict {
+                verdict: Verdict::Refused {
+                    held_by: Some(ok(Hostname::parse("ノートパソコン"), "a hostname")?),
+                },
+                told: true,
+            },
+        ),
+        (
+            repository('b')?,
+            KeptVerdict {
+                verdict: Verdict::Refused { held_by: None },
+                told: false,
+            },
+        ),
+        (
+            repository('c')?,
+            KeptVerdict {
+                verdict: Verdict::Deferred,
+                told: false,
+            },
+        ),
+    ])
+}
+
+async fn verdicts_outlive_a_restart_with_the_leases(harness: &dyn LeaseCacheHarness) {
+    let cache = harness.empty().await;
+    let judged = kept()
+        .unwrap_or_default()
+        .with_verdicts(verdicts().unwrap_or_default());
+    ok(cache.save(&judged).await, "the cache keeps");
+    let reopened = harness.reopened().await;
+    assert_eq!(ok(reopened.load().await, "the cache reads"), Some(judged));
+    // A save of the leases replaces the verdicts whole.
+    ok(
+        reopened.save(&HeldLeases::default()).await,
+        "the cache keeps",
+    );
+    assert_eq!(
+        ok(reopened.load().await, "the cache reads"),
+        Some(HeldLeases::default())
+    );
+}
+
+async fn a_save_of_the_pauses_leaves_the_verdicts_as_kept(harness: &dyn LeaseCacheHarness) {
+    let cache = harness.empty().await;
+    let judged = HeldLeases::default().with_verdicts(verdicts().unwrap_or_default());
+    ok(cache.save(&judged).await, "the cache keeps");
+    ok(
+        cache.save_pauses(&HeldLeases::default()).await,
+        "the cache keeps the pauses",
+    );
+    assert_eq!(ok(cache.load().await, "the cache reads"), Some(judged));
 }

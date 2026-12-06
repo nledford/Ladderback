@@ -12,11 +12,14 @@
 //! §16, decision 166), in memory only: a paired machine starts no prune the
 //! answer holds, nor one when it heard no answer in the last 90 seconds.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use domain::maintenance::{
-    EpochLower, LeaseEpoch, NoLease, Ownership, PruneHolds, RepoGrants, RepositoryReport,
+    EpochLower, LeaseEpoch, MaintenanceStanding, NoLease, Ownership, PruneHolds, RepoGrants,
+    RepositoryReport,
 };
+use domain::planning::AgentConfig;
 use domain::{RepositoryAlias, RepositoryId, SignedDuration, Timestamp};
 
 use crate::notifications::{Notify, Report};
@@ -206,6 +209,37 @@ impl MaintenanceLeases {
         };
         let held = self.cache.load().await.ok()?;
         held.paused_since(repository?, self.now())
+    }
+
+    /// Where this machine stands on maintaining each repository `config`
+    /// keeps, now, by alias (decision 210): none while it isn't paired, or
+    /// its pin or its cache can't be read, as [`paused`](Self::paused)
+    /// says none. `approved` is whether its hub last said it holds the
+    /// machine approved, none before it said; `listing_failing` is since
+    /// when each repository's listing has failed, while it does. A
+    /// repository past the first
+    /// [`MAX_REPORTED_REPOSITORIES`](crate::pairing::wire::MAX_REPORTED_REPOSITORIES)
+    /// by ID is left out of the report, as the sync leaves it out.
+    pub async fn standings(
+        &self,
+        config: &AgentConfig,
+        approved: Option<bool>,
+        listing_failing: &BTreeMap<RepositoryId, Timestamp>,
+    ) -> BTreeMap<RepositoryAlias, MaintenanceStanding> {
+        let _ = (config, approved, listing_failing);
+        todo!()
+    }
+
+    /// Tells the channels of every rule that sends `repo.claim_rejected`
+    /// of each claim the hub refused that they weren't told of yet, by the
+    /// repository's alias in `config`, naming the holder when the hub did
+    /// (§11, decision 210), and notes each a channel took as told, so it is
+    /// told once while the hub refuses it. Returns what telling them left
+    /// to report. A cache that can't be read tells nothing; the next sync
+    /// tries again.
+    pub async fn tell_refusals(&self, config: &AgentConfig, notify: &Notify) -> Vec<Report> {
+        let _ = (config, notify);
+        todo!()
     }
 
     /// Whether this machine is paired with a hub, so its maintenance can be

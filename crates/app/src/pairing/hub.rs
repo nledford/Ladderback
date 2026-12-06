@@ -1120,6 +1120,7 @@ impl HubPairing {
                 generation,
                 signed_at,
                 leases,
+                verdicts: _,
             } => {
                 let grants = signed_grants(
                     self.signing.as_ref(),

@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use api::UiEvent;
 use domain::execution::OperationStatus;
+use domain::fleet::Hostname;
 use domain::notifications::{
     Attempt, Auth, ChannelName, Event, EventKind, Matched, Outcome, RuleName, Subject,
 };
@@ -199,6 +200,21 @@ impl Notify {
         let matched = config.notifications().matching(&event).count();
         let reports = self.deliver(&config, &event).await;
         (reports.len() < matched, reports)
+    }
+
+    /// Tells the channels of every rule that sends `repo.claim_rejected`
+    /// that the hub refused this machine's claim of `repository`, noted at
+    /// `at`: `held_by` maintains it, or, with none, another machine uses
+    /// it (decision 210). Returns whether a rule's channel took it, and
+    /// what there is to report, as [`Self::tell`] does.
+    pub async fn tell_claim_rejected(
+        &self,
+        repository: &RepositoryAlias,
+        held_by: Option<Hostname>,
+        at: Timestamp,
+    ) -> (bool, Vec<Report>) {
+        let _ = (repository, held_by, at);
+        todo!()
     }
 
     /// Tells the channels of every rule that sends each of the machines'
