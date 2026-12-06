@@ -399,8 +399,11 @@ pub struct Footer {
 /// - **A key for each row unlike every other row's**, since rows are told
 ///   apart by it: a row whose key an earlier row has doesn't show (#138).
 /// - **Focus moved on when its row goes** (2.4.3): `row_focus_fallback`, if
-///   given, names a stable element outside the table to take focus if its
-///   focused row or the whole table body goes away.
+///   given, names a stable element outside the table, such as the heading
+///   that names it, to take focus if its focused row or the whole table
+///   body goes away. A row that leaves hands focus on as the rows change,
+///   while it still stands: a keyed row goes off the page before its own
+///   cleanups run, so a handoff there finds focus already fallen (#2052).
 #[component]
 pub fn Table<R, K, KF>(
     name: Name,
@@ -614,6 +617,7 @@ where
                             hand_focus_when_gone_within(body, id);
                         }
                         let columns = Arc::clone(&row_columns);
+                        let shown_rows = StoredValue::new(Vec::<K>::new());
                         let watch = watch.clone();
                         let column_places = placed_columns.read_only();
                         let header_row = header_row(Arc::clone(&columns), sorted, column_places);
@@ -626,6 +630,9 @@ where
                             placed: column_places,
                             cue_shown,
                         };
+                        // The rows the body shows, kept only where a row
+                        // that leaves hands focus on: the body draws one
+                        // row for each, in their order.
                         view! {
                             // The frame is what scrolls, as wide as the size
                             // container around it (`data-table-place`). It is the
@@ -681,8 +688,25 @@ where
                                     </colgroup>
                                     {header_row}
                                     <tbody node_ref=body>
+                                        // The handoff off a leaving row runs untracked:
+                                        // moving focus raises focus and blur events at
+                                        // once, inside `each`, and a signal a handler of
+                                        // theirs reads would otherwise become one the
+                                        // rows follow.
                                         <For
-                                            each=move || placed.get()
+                                            each=move || {
+                                                let next = placed.get();
+                                                if let Some(to) = row_focus_fallback {
+                                                    untrack(|| {
+                                                        shown_rows
+                                                            .update_value(|shown| {
+                                                                hand_focus_off_leaving_row(body, shown, &next, to);
+                                                                shown.clone_from(&next);
+                                                            });
+                                                    });
+                                                }
+                                                next
+                                            }
                                             key=|key| key.clone()
                                             children=move |key| {
                                                 row_view(
@@ -1047,6 +1071,38 @@ fn ends_the_cue(event: &web_sys::TransitionEvent) -> bool {
 fn focused_in(body: NodeRef<leptos::html::Tbody>) -> Option<web_sys::HtmlElement> {
     let body = body.get_untracked()?;
     focused_within(&body)
+}
+
+/// Hands focus to the element with the id `to` when the body's row that
+/// holds it leaves as the rows the body shows, `shown`, become `next`
+/// (`rules::row_leaves`). Called just before the body changes, while that
+/// row still stands and still holds focus.
+fn hand_focus_off_leaving_row<K: PartialEq>(
+    body: NodeRef<leptos::html::Tbody>,
+    shown: &[K],
+    next: &[K],
+    to: &str,
+) {
+    let Some(body) = body.get_untracked() else {
+        return;
+    };
+    let Some(row) = focused_within(&body)
+        .and_then(|focused| focused.closest("tr").ok().flatten())
+        .map(web_sys::Node::from)
+    else {
+        return;
+    };
+    let rows = body.children();
+    let Ok(drawn) = usize::try_from(rows.length()) else {
+        return;
+    };
+    let at = (0..rows.length()).position(|at| {
+        rows.item(at)
+            .is_some_and(|item| item.is_same_node(Some(&row)))
+    });
+    if at.is_some_and(|at| rules::row_leaves(shown, drawn, at, next)) {
+        focus_element(to);
+    }
 }
 
 /// The columns this browser keeps for the table `id`, as one signal every

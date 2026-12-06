@@ -314,6 +314,28 @@ Feature: The table
     And the row "photos" of the table "Demo jobs" doesn't say "Changed, not yet seen" in its "Status" column to a screen reader
     And the page doesn't offer the button "Mark all as seen"
 
+  # A table may name an element outside it, here the demo's heading, that
+  # takes focus when the row focus is in leaves. It takes it as the row
+  # leaves, while the row still stands, so focus never falls to the page
+  # (2.4.3; #2052).
+  Scenario: A focused row that leaves hands focus to the heading its table names, as it leaves
+    When I open the "Live table" demo
+    And I press Tab until focus is on the button "Remove music"
+    And I press Enter, watching where focus is as a row leaves
+    Then the rows of the table "Demo jobs" are "photos, documents"
+    And focus went to the heading "Live table" as the row left
+
+  # A row that only moves, as a sort moves it, keeps the focus a control in
+  # it has, though its table names where focus goes as a row leaves.
+  Scenario: A focused row that moves keeps its focus, though its table names where focus goes as a row leaves
+    When I open the "Live table" demo
+    And I press Tab until focus is on the button "Sort by status"
+    And I press Enter
+    And I press Tab until focus is on the button "Move photos on"
+    And I press Enter
+    Then the rows of the table "Demo jobs" are "music, documents, photos"
+    And focus is kept on the button "Move photos on"
+
   # Words a cell keeps out of sight, as a marked row's word for a screen
   # reader and the note after an outside link's words are, lie inside the
   # table's frame, which scrolls: so a row wider than a small screen, with

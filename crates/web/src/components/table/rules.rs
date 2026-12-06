@@ -169,6 +169,15 @@ pub fn positions<R, K: Eq + Hash>(rows: &[R], key: impl Fn(&R) -> K) -> HashMap<
     positions
 }
 
+/// Whether the row drawn `at`th in the table's body, from 0, leaves once the
+/// rows the body shows, `shown`, become `next`. The body draws one row for
+/// each of `shown`, in its order; a body that draws `drawn` rows, unlike
+/// `shown`'s count, can't be read that way, and no row of it leaves as far
+/// as this knows. The table hands focus on before such a row goes (#2052).
+pub fn row_leaves<K: PartialEq>(shown: &[K], drawn: usize, at: usize, next: &[K]) -> bool {
+    drawn == shown.len() && shown.get(at).is_some_and(|key| !next.contains(key))
+}
+
 /// Where the rows a table shows stand, as its caller knows it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum State {
@@ -1301,5 +1310,23 @@ mod tests {
         assert!(seen_as_it_comes(true, true));
         assert!(seen_as_it_comes(false, false));
         assert!(seen_as_it_comes(true, false));
+    }
+
+    #[test]
+    fn a_row_whose_key_the_next_rows_lack_leaves_and_one_they_keep_stays_wherever_it_moves() {
+        let shown = ["a", "b", "c"];
+        assert!(row_leaves(&shown, 3, 1, &["a", "c"]));
+        assert!(!row_leaves(&shown, 3, 0, &["a", "c"]));
+        assert!(!row_leaves(&shown, 3, 2, &["c", "a"]));
+        assert!(row_leaves(&shown, 3, 2, &[]));
+    }
+
+    #[test]
+    fn a_body_drawn_unlike_its_rows_or_a_place_past_them_says_no_row_leaves() {
+        let shown = ["a", "b"];
+        assert!(!row_leaves(&shown, 3, 1, &["a"]));
+        assert!(!row_leaves(&shown, 1, 1, &["a"]));
+        assert!(!row_leaves(&shown, 2, 2, &["a"]));
+        assert!(!row_leaves::<&str>(&[], 0, 0, &[]));
     }
 }

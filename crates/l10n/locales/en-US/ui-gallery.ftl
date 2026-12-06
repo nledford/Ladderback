@@ -269,6 +269,28 @@ ui-gallery-live-table-change = Change a demo status
 # $job (string): the demo job's name, "photos".
 ui-gallery-live-table-star = Star { $job }
 
+# The button in each row of the live table demo that moves its own job's
+# status on, which, sorted by status, moves the row.
+# $job (string): the demo job's name, "photos".
+ui-gallery-live-table-move-on = Move { $job } on
+
+# The button in each row of the live table demo that takes the row out of
+# the table.
+# $job (string): the demo job's name, "photos".
+ui-gallery-live-table-remove = Remove { $job }
+
+# The button in the live table demo's Status header that sorts the rows by
+# status.
+ui-gallery-live-table-sort-status = Sort by status
+
+# Announced politely when the live table demo is sorted by status, waiting
+# first.
+ui-gallery-live-table-sorted-status-up = Sorted by status, waiting first.
+
+# Announced politely when the live table demo is sorted by status, done
+# first.
+ui-gallery-live-table-sorted-status-down = Sorted by status, done first.
+
 # The heading of the live table demo's last column, a link to another site
 # in each row.
 ui-gallery-live-table-guide = Guide

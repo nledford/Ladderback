@@ -6,8 +6,9 @@ import assert from "node:assert/strict";
 import { Then, When } from "@cucumber/cucumber";
 
 import { expect } from "../support/expect.ts";
-import { journey, namePattern, whereFocusIs } from "../support/keyboard.ts";
+import { focusComesTo, journey, namePattern, whereFocusIs } from "../support/keyboard.ts";
 import { holdDialogCloses, raiseHeldCloses } from "../support/late-close.ts";
+import { assertFocusAsRowsLeft, watchRowRemovals } from "../support/row-removal.ts";
 import type { BrowserWorld } from "../support/world.ts";
 
 // A dialog is named by its title, a heading at the level its place in the
@@ -69,8 +70,11 @@ Then("focus is on the first control of the dialog {string}", async function (thi
 // raise it only after the reader's next key press (#2039). Held back here, it
 // comes when the step that raises it says, after that key press. The key is
 // the one that closes the dialog: Escape, or Enter on a button that does.
+// Where focus is as a table's row leaves is recorded too, for a confirm that
+// takes a row away (#2052).
 When("I press {word} while the browser holds back the dialog's close event", async function (this: BrowserWorld, key: string) {
   await holdDialogCloses(this.page);
+  await watchRowRemovals(this.page);
   await journey(this.page).press(key);
 });
 
@@ -89,6 +93,22 @@ Then("focus stays where Tab put it as the dialog's held close event comes", asyn
   const moved = await raiseHeldCloses(this.page);
   assert.equal(moved, null, `the dialog's late close event moved focus ${moved}`);
 });
+
+// A dialog's confirm took a control's row out of its table, and focus went
+// to the table's heading as the row left: it was there as the row's removal
+// was seen, never on the page itself, and stays as the held `close` event
+// comes and two frames later. The handoff can't come later, in a task of its
+// own or on that event, which may come late or not at all (#2052).
+Then(
+  "focus is on the heading {string} before the dialog's held close event comes, and stays there",
+  async function (this: BrowserWorld, name: string) {
+    const heading = journey(this.page).byRole("heading", { name: namePattern(name) });
+    await assertFocusAsRowsLeft(this.page, heading, `the heading "${name}"`);
+    await focusComesTo(this.page, heading, `the heading "${name}"`);
+    const moved = await raiseHeldCloses(this.page);
+    assert.equal(moved, null, `the dialog's late close event moved focus ${moved}`);
+  },
+);
 
 // A dialog its page has taken away, not merely closed: no dialog with that
 // name is left in the page, shown or hidden. A page takes a dialog away once

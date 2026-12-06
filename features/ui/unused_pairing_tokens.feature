@@ -46,6 +46,23 @@ Feature: The unused pairing tokens on the hub's page
     When a machine named "laptop" pairs with the token the dialog showed
     Then the machine "laptop" is refused because the token was canceled on the hub
 
+  # The browser may raise the review's `close` event late (#2039). Focus goes
+  # to the list's heading as the revoked token's row leaves, before that
+  # event, so it never falls to the page while the event waits (#2052). A
+  # second token stays, so its row leaves a table that still shows.
+  Scenario: Focus is on the unused tokens' heading as a revoked token's row leaves, before the review's close event comes
+    Given a hub with sign-in off
+    When I make a pairing token on the Machines tab
+    And I press Escape
+    And I make another pairing token
+    And I press Escape
+    And I press Tab until focus is on the button that revokes the token the dialog showed
+    And I press Enter
+    And I press Tab until focus is on the review's button that revokes the token the dialog showed
+    And I press Enter while the browser holds back the dialog's close event
+    Then the table "Unused pairing tokens" no longer lists the token the dialog showed
+    And focus is on the heading "Unused pairing tokens" before the dialog's held close event comes, and stays there
+
   Scenario: Cancel in the review of revoking keeps the token
     Given a hub with sign-in off
     When I make a pairing token on the Machines tab

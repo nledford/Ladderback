@@ -15,9 +15,10 @@ import type { Locator, Page } from "playwright";
 
 import { expect } from "../support/expect.ts";
 import { demoSection } from "../support/gallery.ts";
-import { journey, namePattern, scrollKey } from "../support/keyboard.ts";
+import { focusComesTo, journey, namePattern, scrollKey } from "../support/keyboard.ts";
 import { patienceMs } from "../support/patience.ts";
 import { dragHandleOf, pointer } from "../support/pointer.ts";
+import { assertFocusAsRowsLeft, watchRowRemovals } from "../support/row-removal.ts";
 import type { BrowserWorld } from "../support/world.ts";
 import { rowNamed } from "./live.ts";
 
@@ -93,6 +94,21 @@ Then("focus is kept on the button {string}", async function (this: BrowserWorld,
   const button = journey(this.page).byRole("button", { name: namePattern(name) });
   await expect(button).toHaveCount(1);
   await expect(button).toBeFocused();
+});
+
+// A key that takes a row away, as a row's own Remove button does, with where
+// focus is as the row leaves recorded (#2052).
+When("I press {word}, watching where focus is as a row leaves", async function (this: BrowserWorld, key: string) {
+  await watchRowRemovals(this.page);
+  await journey(this.page).press(key);
+});
+
+// Focus that was in a row as it left went to the heading the table names as
+// the row left, never to the page, and is there now (WCAG 2.4.3; #2052).
+Then("focus went to the heading {string} as the row left", async function (this: BrowserWorld, name: string) {
+  const heading = journey(this.page).byRole("heading", { name: namePattern(name) });
+  await assertFocusAsRowsLeft(this.page, heading, `the heading "${name}"`);
+  await focusComesTo(this.page, heading, `the heading "${name}"`);
 });
 
 // Numbers line up by their last digit: every cell's text ends at the cell's

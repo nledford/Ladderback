@@ -361,8 +361,11 @@ pub(super) fn DryRunAllowlistSection(localizer: Arc<Localizer>) -> impl IntoView
 
 /// The table of folders, named by the section's heading: each folder the
 /// row's header, isolated as data, and its Remove button named for it,
-/// busy while the list saves, which hands focus to the heading when its row
-/// goes while it holds focus.
+/// busy while the list saves. The button hands focus to the heading when it
+/// goes while it holds focus only when the whole table is replaced: a row
+/// that leaves the keyed table has left the page before that handoff runs
+/// (#2068). A removed folder's review closes a frame after its row has gone,
+/// and hands focus to the heading instead.
 fn folders_table(
     localizer: &Arc<Localizer>,
     rows: Signal<Vec<String>>,
