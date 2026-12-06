@@ -13,7 +13,8 @@ Feature: Background work steps aside for the rest of the machine
 
   # The 128 GiB file keeps the backup running while its priority is read.
   Scenario: A backup's worker runs in the background unless told otherwise
-    Given a new repository
+    Given the agent is given no nice
+    And a new repository
     And a plan "home" backing up a folder with a 128 GiB file
     When the agent backs up the plan and the user cancels it once its worker's priority is read
     Then its worker ran at nice 19
@@ -28,7 +29,8 @@ Feature: Background work steps aside for the rest of the machine
     And its worker ran without background I/O
 
   Scenario: A hook runs at the agent's priority
-    Given a before hook at the plan level that writes its own priority to the scratch dir
+    Given the agent is given no nice
+    And a before hook at the plan level that writes its own priority to the scratch dir
     When the agent runs the operation
     Then the operation ends as succeeded
     And the hook ran at nice 19
