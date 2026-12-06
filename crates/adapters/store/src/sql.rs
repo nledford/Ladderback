@@ -39,6 +39,9 @@ pub(crate) const OLD_SET_FIRST_CHECKSUM: &str = concat!(
     "88E1A69B1048FD42ADB5467C8D808A5F"
 );
 
+/// The versions of the migrations the database records, oldest first.
+pub(crate) const APPLIED_MIGRATIONS: &str = "SELECT version FROM _sqlx_migrations ORDER BY version";
+
 /// Writes an operation, or replaces the one with its ID: every column, so
 /// nothing of an earlier save survives. Parameters, in order: `id`, `kind`,
 /// `plan_id`, `repo_uuid`, `trigger`, `status`, `queued_at`, `started_at`,
@@ -728,4 +731,12 @@ pub(crate) mod hub {
     /// Parameter: the moment, in Unix milliseconds.
     pub(crate) const LAPSED_AGENTS: &str =
         select_agents!(" WHERE status = 'pending' AND status_at <= ? ORDER BY status_at, rowid");
+
+    /// Whether the registry was ever used: an agent, a tombstone or a
+    /// spent token (decision 185, "What counts as empty").
+    pub(crate) const REGISTRY_USED: &str = concat!(
+        "SELECT EXISTS (SELECT 1 FROM machines) ",
+        "OR EXISTS (SELECT 1 FROM machine_tombstones) ",
+        "OR EXISTS (SELECT 1 FROM pairing_tokens WHERE state = 'used')"
+    );
 }

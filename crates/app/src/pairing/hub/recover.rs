@@ -22,9 +22,9 @@ use std::sync::Arc;
 
 use domain::Timestamp;
 use domain::fleet::{
-    EpochSeconds, Fingerprint, KeyFile, KitAct, KitView, KitViewer, KitWay, MachineIdentifier,
-    OsUserName, PublicKey, Recovery, SeedFile, SeedText, SignedMessage, SigningSeed,
-    TypedFingerprint,
+    EpochSeconds, Fingerprint, HubRecoveries, KeyFile, KitAct, KitView, KitViewer, KitWay,
+    MachineIdentifier, OsUserName, PublicKey, Recovery, RecoveryHold, SeedFile, SeedText,
+    SignedMessage, SigningSeed, TypedFingerprint,
 };
 
 use super::HubPairingError;
@@ -47,24 +47,30 @@ pub const MIN_NUMBERS_LEFT: u32 = 1000;
 /// `typed` plus one, refused when fewer than [`MIN_NUMBERS_LEFT`] numbers
 /// would stay above it.
 pub fn kit_recovery_number(typed: u32) -> Result<u32, RecoverRefused> {
-    let _ = typed;
-    todo!()
+    let highest = u32::MAX.saturating_sub(MIN_NUMBERS_LEFT);
+    typed
+        .checked_add(1)
+        .filter(|number| *number <= highest)
+        .ok_or(RecoverRefused::NumberTooHigh {
+            most: highest.saturating_sub(1),
+        })
 }
 
 /// What the data folder holds, which decides how `hub-recover` checks the
 /// seed (§16, decision 185, "What counts as empty").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Folder {
-    /// The folder of a hub that has been used: the seed is compared with
-    /// the recovery key it keeps, and the kit's path is refused.
+    /// The folder of a hub that has been used, or of a machine paired with
+    /// a hub: the seed is compared with the recovery key it keeps, if any,
+    /// and the kit's path is refused.
     Used,
     /// No recovery key, and nothing used: the kit's path, on which the
     /// person checks the seed's fingerprint against the kit.
     Empty,
     /// The keys of a hub that has never been used, whose recovery key's
-    /// fingerprint is `recovery_key`: a seed that makes that key recovers
-    /// as on any hub, and any other takes the kit's path, which replaces
-    /// those unused keys.
+    /// fingerprint is `recovery_key`, as when the daemon started as a hub
+    /// on the new disk first: the kit's path replaces them, which the
+    /// command says before it asks for the confirmation.
     Unused { recovery_key: Fingerprint },
 }
 
@@ -113,7 +119,7 @@ pub enum RecoverRefused {
     FolderUsed,
     /// The kit's path was asked for on a data folder holding a recovery
     /// cut short after it was kept: it was finished first, as
-    /// [`finish_recovery`] does, so the folder is now used, and the kit
+    /// `finish_recovery` does, so the folder is now used, and the kit
     /// that recovery made is the one to store, which `ladderback
     /// recovery-kit` shows (decision 185).
     EarlierRecoveryFinished,
@@ -247,7 +253,9 @@ impl HubRecovery {
     /// recovery is finished. A used folder with neither, as a paired
     /// machine's, is refused before the seed is read (decision 185).
     pub async fn holds_recovery_key(&self) -> Result<bool, RecoverRefused> {
-        todo!()
+        let identity = self.identity.as_ref();
+        Ok(identity.recovery_key().await?.is_some()
+            || identity.recoveries().await?.last().is_some())
     }
 
     /// The fingerprint of the recovery key `seed` makes: the one its
@@ -256,11 +264,28 @@ impl HubRecovery {
         Ok(Fingerprint::of_key(&self.signing.public_key(seed)?))
     }
 
-    /// What the data folder holds: used when it keeps a recovery or its
-    /// registry was ever used; otherwise empty, or the unused keys of a hub
-    /// started on the new disk (decision 185, "What counts as empty").
+    /// What the data folder holds: used when it keeps a recovery, pins a
+    /// hub as a paired machine's does, or its registry was ever used;
+    /// otherwise empty, or the unused keys of a hub started on the new disk
+    /// (decision 185, "What counts as empty").
     pub async fn folder(&self) -> Result<Folder, RecoverRefused> {
-        todo!()
+        let registry_used = match &self.registry {
+            Some(registry) => registry.used().await.map_err(HubPairingError::Registry)?,
+            None => false,
+        };
+        let identity = self.identity.as_ref();
+        if registry_used
+            || identity.recoveries().await?.last().is_some()
+            || identity.pin().await?.is_some()
+        {
+            return Ok(Folder::Used);
+        }
+        Ok(match identity.recovery_key().await? {
+            Some(key) => Folder::Unused {
+                recovery_key: Fingerprint::of_key(&key),
+            },
+            None => Folder::Empty,
+        })
     }
 
     /// Recovers the hub onto an empty data folder from its Recovery Kit:
@@ -279,8 +304,51 @@ impl HubRecovery {
         claim: KitClaim,
         user: OsUserName,
     ) -> Result<Recovered, RecoverRefused> {
-        let _ = (seed, claim, user);
-        todo!()
+        if !self.old_hub_gone {
+            return Err(RecoverRefused::OldHubNotGone);
+        }
+        let (here, recorded) = self.machine_check()?;
+        let identity = self.identity.as_ref();
+        let finished = finish_recovery(identity, self.signing.as_ref()).await?;
+        if self.folder().await? == Folder::Used {
+            // Finishing the earlier recovery changed the folder, so it
+            // can't say nothing changed.
+            return Err(match finished {
+                Finished::Changed => RecoverRefused::EarlierRecoveryFinished,
+                Finished::Nothing => RecoverRefused::FolderUsed,
+            });
+        }
+        let old_recovery_key = self.signing.public_key(&seed)?;
+        if let KitFingerprint::Typed(typed) = &claim.fingerprint {
+            let made = Fingerprint::of_key(&old_recovery_key);
+            if !made.is(typed) {
+                return Err(RecoverRefused::FingerprintMismatch { seed: made });
+            }
+        }
+        let number = kit_recovery_number(claim.number)?;
+        let now = self.clock.now();
+        let signed = self.sign(seed, old_recovery_key, number, now)?;
+        // The keys an unused hub made signed nothing a machine holds.
+        let kept_recoveries = HubRecoveries::default()
+            .with(signed.recovery.clone(), None)
+            .map_err(|_| IdentityError::Damaged {
+                file: KeyFile::HubRecoveries,
+            })?;
+        self.record_view(now, user).await?;
+        self.stage(&signed).await?;
+        // The hold before the recovery is kept: a recovery the hub could
+        // serve without it would grant while the dead hub's leases still
+        // run (I1). One cut short between the two only delays grants.
+        identity
+            .write_recovery_hold(&RecoveryHold::new(now))
+            .await?;
+        identity.write_recoveries(&kept_recoveries).await?;
+        let kit = self.finish(signed, now).await?;
+        Ok(Recovered {
+            kit,
+            replaced_hub_key_known: false,
+            machine: self.record(&here, recorded.as_ref()),
+        })
     }
 
     /// Recovers the hub with `seed`, run by `user`, and answers the new
@@ -320,6 +388,39 @@ impl HubRecovery {
             .next_number()
             .ok_or(RecoverRefused::NumberExhausted)?;
         let now = self.clock.now();
+        let signed = self.sign(seed, old_recovery_key, number, now)?;
+        let old_hub_key = self.replaced_hub_key().await?;
+        // A recovery after another replaced the key that one handed over
+        // to, which the hub knows without reading `hub-key`.
+        let replaced_hub_key_known = old_hub_key.is_some() || recoveries.last().is_some();
+        // The recovery key the hub keeps is the last recovery's new one,
+        // once [`finish_recovery`] has run, so the recovery follows.
+        let kept_recoveries = recoveries
+            .with(signed.recovery.clone(), old_hub_key)
+            .map_err(|_| IdentityError::Damaged {
+                file: KeyFile::HubRecoveries,
+            })?;
+        self.record_view(now, user).await?;
+        self.stage(&signed).await?;
+        identity.write_recoveries(&kept_recoveries).await?;
+        let kit = self.finish(signed, now).await?;
+        Ok(Recovered {
+            kit,
+            replaced_hub_key_known,
+            machine: self.record(&here, recorded.as_ref()),
+        })
+    }
+
+    /// Makes the new hub key and recovery key, and signs with `seed`, the
+    /// recovery key `old_recovery_key`, the recovery handover and rotation
+    /// to them under `number` at `now`. The seed is dropped once used.
+    fn sign(
+        &self,
+        seed: SigningSeed,
+        old_recovery_key: PublicKey,
+        number: u32,
+        now: Timestamp,
+    ) -> Result<Signed, RecoverRefused> {
         let made_at = EpochSeconds::from_timestamp(now).ok_or(RecoverRefused::ClockBeforeEpoch)?;
         let hub_seed = SigningSeed::from_bytes(self.random.token()?);
         let recovery_seed = SigningSeed::from_bytes(self.random.token()?);
@@ -347,18 +448,16 @@ impl HubRecovery {
             rotation_signature: self.signing.sign(&seed, &rotation.to_bytes())?,
         };
         drop(seed);
-        let old_hub_key = self.replaced_hub_key().await?;
-        // A recovery after another replaced the key that one handed over
-        // to, which the hub knows without reading `hub-key`.
-        let replaced_hub_key_known = old_hub_key.is_some() || recoveries.last().is_some();
-        // The recovery key the hub keeps is the last recovery's new one,
-        // once [`finish_recovery`] has run, so the recovery follows.
-        let kept_recoveries =
-            recoveries
-                .with(recovery, old_hub_key)
-                .map_err(|_| IdentityError::Damaged {
-                    file: KeyFile::HubRecoveries,
-                })?;
+        Ok(Signed {
+            recovery,
+            hub_seed,
+            recovery_seed,
+        })
+    }
+
+    /// Records the view of the new kit by `user` at `now`, before anything
+    /// changes, as `ladderback recovery-kit` records one.
+    async fn record_view(&self, now: Timestamp, user: OsUserName) -> Result<(), RecoverRefused> {
         self.views
             .record(KitView {
                 act: KitAct::Viewed,
@@ -369,24 +468,34 @@ impl HubRecovery {
             })
             .await
             .map_err(HubPairingError::KitViews)?;
-        identity.stage_seed(SeedFile::HubKey, &hub_seed).await?;
+        Ok(())
+    }
+
+    /// Stages the new seeds of `signed` beside their files.
+    async fn stage(&self, signed: &Signed) -> Result<(), RecoverRefused> {
+        let identity = self.identity.as_ref();
         identity
-            .stage_seed(SeedFile::RecoverySeed, &recovery_seed)
+            .stage_seed(SeedFile::HubKey, &signed.hub_seed)
             .await?;
-        identity.write_recoveries(&kept_recoveries).await?;
-        let made_at = finish_kept(identity, new_recovery_key)
+        identity
+            .stage_seed(SeedFile::RecoverySeed, &signed.recovery_seed)
+            .await?;
+        Ok(())
+    }
+
+    /// Puts the seeds of the recovery just kept in place, and answers its
+    /// new kit.
+    async fn finish(&self, signed: Signed, now: Timestamp) -> Result<RecoveryKit, RecoverRefused> {
+        let recovery = signed.recovery;
+        let made_at = finish_kept(self.identity.as_ref(), recovery.new_recovery_key)
             .await
             .map_err(RecoverRefused::KeptNotFinished)?;
-        Ok(Recovered {
-            kit: RecoveryKit {
-                seed: SeedText::of(&recovery_seed),
-                recovery_key: Fingerprint::of_key(&new_recovery_key),
-                hub_key: Fingerprint::of_key(&new_hub_key),
-                made_at: made_at.unwrap_or(now),
-                recovery_number: number,
-            },
-            replaced_hub_key_known,
-            machine: self.record(&here, recorded.as_ref()),
+        Ok(RecoveryKit {
+            seed: SeedText::of(&signed.recovery_seed),
+            recovery_key: Fingerprint::of_key(&recovery.new_recovery_key),
+            hub_key: Fingerprint::of_key(&recovery.new_hub_key),
+            made_at: made_at.unwrap_or(now),
+            recovery_number: recovery.number,
         })
     }
 
@@ -450,6 +559,14 @@ pub struct Recovered {
     pub machine: MachineRecorded,
 }
 
+/// A recovery signed but not yet kept, and the seeds of the keys it hands
+/// over to.
+struct Signed {
+    recovery: Recovery,
+    hub_seed: SigningSeed,
+    recovery_seed: SigningSeed,
+}
+
 /// What became of this machine's identifier once the recovery was done
 /// (decision 137).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -480,11 +597,13 @@ async fn finish_kept(
 /// Finishes a recovery cut short after it was kept: each seed staged for
 /// the last recovery kept takes its file's place, and the recovery key
 /// becomes that recovery's new one. A seed staged for no recovery kept is
-/// from one cut short before it was made, and is deleted.
+/// from one cut short before it was made, and is deleted. Answers whether
+/// the kept recovery's seeds or recovery key were put in place.
 pub(super) async fn finish_recovery(
     identity: &dyn Identity,
     signing: &dyn Signing,
-) -> Result<(), HubPairingError> {
+) -> Result<Finished, HubPairingError> {
+    let mut finished = Finished::Nothing;
     let recoveries = identity.recoveries().await?;
     let last = recoveries.last();
     for (file, made) in [
@@ -499,6 +618,7 @@ pub(super) async fn finish_recovery(
         };
         if Some(signing.public_key(&staged)?) == made {
             identity.promote_seed(file).await?;
+            finished = Finished::Changed;
         } else {
             identity.discard_staged_seed(file).await?;
         }
@@ -507,8 +627,19 @@ pub(super) async fn finish_recovery(
         && identity.recovery_key().await? != Some(last.new_recovery_key)
     {
         identity.replace_recovery_key(last.new_recovery_key).await?;
+        finished = Finished::Changed;
     }
-    Ok(())
+    Ok(finished)
+}
+
+/// Whether [`finish_recovery`] put a kept recovery's files in place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Finished {
+    /// A staged seed or the recovery key was put in place.
+    Changed,
+    /// Nothing was left to finish, or only a seed staged for no recovery
+    /// kept was deleted.
+    Nothing,
 }
 
 #[cfg(test)]

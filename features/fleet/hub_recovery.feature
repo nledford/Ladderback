@@ -112,12 +112,17 @@ Feature: Recovering the hub with its recovery seed
     When the person says the old hub is gone and recovers from the kit, its fingerprint and the number 2 confirmed
     Then the recovery fails, and the data folder keeps no recovery and records no computer
 
+  # A hub that has paired a machine has been used, so hub-recover checks the
+  # seed against the recovery key it keeps; a hub never used takes the
+  # Recovery Kit's path (decision 185, "What counts as empty").
   @e2e
   Scenario: The hub's hub-recover command reads the seed on standard input, and the seed reaches nothing else
     Given a webhook listening on loopback that the rule "kit" sends "hub.recovery_kit_viewed" to
     And the hub's config sends its notifications by that rule
+    And a hub with a pairing token made at its terminal
     And the hub is serving on loopback
     And the hub's recovery seed is kept from its kit
+    And a machine named "e2e-laptop" paired with the token from its terminal
     When the hub stops
     And the hub's terminal runs the hub-recover command with --out and a new file, the seed on standard input in groups
     Then the command shows the fingerprint of the seed's recovery key
@@ -137,8 +142,10 @@ Feature: Recovering the hub with its recovery seed
 
   @e2e
   Scenario: The hub's hub-recover command refuses a seed that isn't the hub's, and changes nothing
-    Given the hub is serving on loopback
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
     And the hub's recovery seed is kept from its kit
+    And a machine named "e2e-laptop" paired with the token from its terminal
     When the hub stops
     And the hub's terminal runs the hub-recover command with a recovery seed that isn't the hub's in small letters on standard input
     Then the command refuses, naming the seed's fingerprint and the hub's recovery key's
@@ -147,8 +154,10 @@ Feature: Recovering the hub with its recovery seed
 
   @e2e
   Scenario: The hub's hub-recover command stopped while it waits for the seed leaves no file
-    Given the hub is serving on loopback
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
     And the hub's recovery seed is kept from its kit
+    And a machine named "e2e-laptop" paired with the token from its terminal
     When the hub stops
     And the hub's terminal runs the hub-recover command with --out and a new file, and Ctrl-C stops it while it waits for the seed
     Then the command made no file
@@ -192,8 +201,10 @@ Feature: Recovering the hub with its recovery seed
 
   @e2e
   Scenario: The hub's hub-recover command, told the old hub is gone, ends recovery mode on another computer
-    Given the hub is serving on loopback
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
     And the hub's recovery seed is kept from its kit
+    And a machine named "e2e-laptop" paired with the token from its terminal
     And the hub has stopped
     And the hub's data folder records another computer's machine identifier, as a copy's does
     When the hub serves again on the same address
@@ -215,8 +226,10 @@ Feature: Recovering the hub with its recovery seed
   # and stands for the person declining here.
   @e2e
   Scenario: The hub's hub-recover command on another computer, not told the old hub is gone, changes nothing
-    Given the hub is serving on loopback
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
     And the hub's recovery seed is kept from its kit
+    And a machine named "e2e-laptop" paired with the token from its terminal
     And the hub has stopped
     And the hub's data folder records another computer's machine identifier, as a copy's does
     When the hub's terminal runs the hub-recover command with --out and a new file, the seed on standard input in groups

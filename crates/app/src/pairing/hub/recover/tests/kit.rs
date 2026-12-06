@@ -109,6 +109,21 @@ async fn what_the_data_folder_holds_decides_the_path() {
     let recovery = recovery.with_registry(registry);
     assert_eq!(recovery.folder().await, Ok(Folder::Used), "no key file");
 
+    let (identity, _, recovery) = empty_folder();
+    let address = domain::fleet::HubAddress::parse("https://hub.example:9898").unwrap();
+    let pin = domain::fleet::HubPin::new(
+        key_of(&seed(40)),
+        domain::fleet::TokenTls::Ca,
+        key_of(&seed(41)),
+        address,
+    );
+    identity.write_pin(&pin).await.unwrap();
+    assert_eq!(
+        recovery.folder().await,
+        Ok(Folder::Used),
+        "a paired machine's"
+    );
+
     let (identity_once, once) = hub().await;
     once.recover(seed(2), user()).await.unwrap();
     assert!(identity_once.recoveries().await.unwrap().last().is_some());

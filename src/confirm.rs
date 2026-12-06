@@ -2,6 +2,7 @@
 
 use std::io;
 
+use api::MsgArg;
 use l10n::{Localizer, MessageId};
 
 use crate::output::to_stderr;
@@ -24,19 +25,30 @@ pub(crate) fn confirmed(
     at_terminal: bool,
     yes: bool,
 ) -> io::Result<bool> {
+    confirmed_with(localizer, question, &[], at_terminal, yes)
+}
+
+/// As [`confirmed`], with `args` in each of the question's messages.
+pub(crate) fn confirmed_with(
+    localizer: &Localizer,
+    question: &Question,
+    args: &[(&str, MsgArg)],
+    at_terminal: bool,
+    yes: bool,
+) -> io::Result<bool> {
     if yes {
         return Ok(true);
     }
     if !at_terminal {
-        say(localizer, question.no_terminal, &[])?;
+        say(localizer, question.no_terminal, args)?;
         return Ok(false);
     }
-    to_stderr(&format!("{} ", localizer.message(question.ask, &[])))?;
+    to_stderr(&format!("{} ", localizer.message(question.ask, args)))?;
     let mut answer = String::new();
     io::stdin().read_line(&mut answer)?;
     let yes = matches!(answer.trim(), "y" | "Y");
     if !yes {
-        say(localizer, question.declined, &[])?;
+        say(localizer, question.declined, args)?;
     }
     Ok(yes)
 }

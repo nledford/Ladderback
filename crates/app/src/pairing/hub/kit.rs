@@ -617,6 +617,7 @@ impl RecoveryKitCommand {
     async fn finish_recovery(&self) -> Result<(), KitAskRefused> {
         finish_recovery(self.identity.as_ref(), self.signing.as_ref())
             .await
+            .map(drop)
             .map_err(KitAskRefused::from)
     }
 

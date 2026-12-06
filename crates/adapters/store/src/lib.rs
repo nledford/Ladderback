@@ -86,6 +86,25 @@ async fn old_set(pool: &SqlitePool) -> Result<Option<i64>, sqlx::Error> {
         .await
 }
 
+/// The highest migration the database records that this build doesn't
+/// ship, as a newer version leaves: `None` when it records none. It only
+/// reads, so the database is left as it was.
+async fn newer(pool: &SqlitePool) -> Result<Option<i64>, sqlx::Error> {
+    let recorded: bool = sqlx::query_scalar(sql::HAS_MIGRATIONS)
+        .fetch_one(pool)
+        .await?;
+    if !recorded {
+        return Ok(None);
+    }
+    let applied: Vec<i64> = sqlx::query_scalar(sql::APPLIED_MIGRATIONS)
+        .fetch_all(pool)
+        .await?;
+    Ok(applied
+        .into_iter()
+        .rev()
+        .find(|version| !MIGRATOR.iter().any(|shipped| shipped.version == *version)))
+}
+
 /// How long a statement waits for another connection's write lock.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -206,10 +225,46 @@ impl SqliteStore {
     /// reads with it whether the hub's registry was ever used, under the
     /// data folder's lock, before it decides how to check the seed (§16,
     /// decision 185, "What counts as empty"). A log the migrations before
-    /// the baseline left is refused with [`OpenError::BeforeBaseline`].
+    /// the baseline left is refused with [`OpenError::BeforeBaseline`], and
+    /// one a newer version wrote, which holds a migration this build
+    /// doesn't ship, with [`OpenError::NewerSchema`], as [`open`](Self::open)
+    /// refuses it: its tables may not be the ones this build reads.
     pub async fn open_read_only(path: &Path) -> Result<Self, OpenError> {
-        let _ = path;
-        todo!()
+        let options = SqliteConnectOptions::new()
+            .filename(path)
+            .read_only(true)
+            .busy_timeout(BUSY_TIMEOUT);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .map_err(|error| OpenError::Database {
+                detail: cap(error.to_string()),
+            })?;
+        let refused = match old_set(&pool).await {
+            Ok(None) => newer(&pool).await.map_or_else(
+                |error| {
+                    Some(OpenError::Migration {
+                        detail: cap(error.to_string()),
+                    })
+                },
+                |newer| newer.map(|version| OpenError::NewerSchema { version }),
+            ),
+            Ok(Some(version)) => Some(OpenError::BeforeBaseline { version }),
+            Err(error) => Some(OpenError::Migration {
+                detail: cap(error.to_string()),
+            }),
+        };
+        if let Some(refused) = refused {
+            pool.close().await;
+            return Err(refused);
+        }
+        Ok(Self {
+            pool,
+            path: path.to_owned(),
+            calls: Arc::new(RwLock::new(())),
+            copies: Arc::new(Mutex::new(())),
+        })
     }
 
     /// Whether the database at `path` is one the migrations before the

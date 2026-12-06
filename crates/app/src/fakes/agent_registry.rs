@@ -506,6 +506,12 @@ impl AgentRegistry for InMemoryAgentRegistry {
     }
 
     async fn used(&self) -> Result<bool, StoreError> {
-        todo!()
+        let kept = self.kept();
+        Ok(!kept.agents.is_empty()
+            || !kept.tombstones.is_empty()
+            || kept
+                .tokens
+                .iter()
+                .any(|token| matches!(token.state, TokenUse::Used { .. })))
     }
 }

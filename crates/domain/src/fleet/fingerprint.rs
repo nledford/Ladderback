@@ -195,8 +195,16 @@ impl TypedFingerprint {
     /// `text` as a fingerprint: `None` unless it holds exactly 20 of
     /// Crockford's characters, once hyphens and whitespace are dropped.
     pub fn parse(text: &str) -> Option<Self> {
-        let _ = text;
-        todo!()
+        let mut symbols = ['0'; FINGERPRINT_CHARACTERS];
+        let mut typed = typed_symbols(text);
+        for slot in &mut symbols {
+            let symbol = typed.next()?;
+            if !u8::try_from(symbol).is_ok_and(|byte| CROCKFORD.contains(&byte)) {
+                return None;
+            }
+            *slot = symbol;
+        }
+        typed.next().is_none().then_some(Self(symbols))
     }
 }
 
@@ -210,8 +218,7 @@ impl fmt::Debug for TypedFingerprint {
 impl Fingerprint {
     /// Whether `typed` is this fingerprint.
     pub fn is(&self, typed: &TypedFingerprint) -> bool {
-        let _ = typed;
-        todo!()
+        self.symbols().eq(typed.0.iter().copied())
     }
 }
 
