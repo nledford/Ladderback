@@ -512,8 +512,8 @@ exclude_re = [
     # than fails: the mutant is caught, only as a timeout no test can turn
     # into a fast failure without a watchdog thread. Named by line, so a moved
     # line brings the mutant back to judge.
-    'crates/domain/src/fleet/token\.rs:293:5: replace unquoted -> Option<&str> with Some\(""\)$',
-    'crates/domain/src/fleet/token\.rs:293:5: replace unquoted -> Option<&str> with Some\("xyzzy"\)$',
+    'crates/domain/src/fleet/token\.rs:308:5: replace unquoted -> Option<&str> with Some\(""\)$',
+    'crates/domain/src/fleet/token\.rs:308:5: replace unquoted -> Option<&str> with Some\("xyzzy"\)$',
     # `while rest.is_empty()` in `Template::parse` returns at once for any
     # non-empty text (an empty template, which the secrets tests refuse) and
     # loops forever on `""`, which nothing consumes: the tests that parse an

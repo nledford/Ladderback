@@ -29,7 +29,7 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 use tokio_tungstenite::{WebSocketStream, client_async_with_config};
 
-use crate::{ConnectError, PinnedConnector, SessionBinding as _, provider};
+use crate::{ConnectError, PinnedConnector, SessionBinding as _, presented_key, provider};
 
 /// How long the connection, its TLS and its upgrade may take: decision 121's
 /// "no answer in 10 seconds".
@@ -121,7 +121,10 @@ impl WebSocketHubConnector {
                     .map_err(|error| refused(&error, false))?;
                 upgrade(tls, "wss", route, None).await
             }
-            RouteSession::Pinned(pin) => pinned(tcp, pin, route).await,
+            RouteSession::Pinned(pin) => {
+                let connector = PinnedConnector::new(pin).map_err(not_built)?;
+                pinned(tcp, &connector, route).await.map(|(link, _)| link)
+            }
         }
     }
 }
@@ -151,21 +154,42 @@ impl HubConnector for WebSocketHubConnector {
         &self,
         route: &HubRoute,
     ) -> Result<(Box<dyn HubLink>, Fingerprint), LinkError> {
-        todo!("{route:?}")
+        let RouteSession::Pinned(_) = route.session else {
+            return Err(LinkError::TlsRefused {
+                detail: "only a pinned address is opened to any key".to_owned(),
+            });
+        };
+        let open = async {
+            let connector = PinnedConnector::any_key().map_err(not_built)?;
+            let tcp = TcpStream::connect((route.host.as_str(), route.port))
+                .await
+                .map_err(unreachable)?;
+            pinned(tcp, &connector, route).await
+        };
+        tokio::time::timeout(CONNECT_WITHIN, open)
+            .await
+            .map_err(|_| no_answer())?
     }
 }
 
-async fn pinned(
-    tcp: TcpStream,
-    pin: Fingerprint,
-    route: &HubRoute,
-) -> Result<Box<dyn HubLink>, LinkError> {
-    let connector = PinnedConnector::new(pin).map_err(|error| match error {
+/// A client that couldn't be built: TLS refused here, before anything is
+/// sent.
+fn not_built(error: ConnectError) -> LinkError {
+    match error {
         ConnectError::Config { detail } => LinkError::TlsRefused { detail },
         other => LinkError::TlsRefused {
             detail: format!("{other:?}"),
         },
-    })?;
+    }
+}
+
+/// The link over `connector`'s TLS session on `tcp`, bound to its
+/// exporter, and the fingerprint of the key its certificate presented.
+async fn pinned(
+    tcp: TcpStream,
+    connector: &PinnedConnector,
+    route: &HubRoute,
+) -> Result<(Box<dyn HubLink>, Fingerprint), LinkError> {
     let tls = connector
         .connect(&route.host, tcp)
         .await
@@ -192,7 +216,11 @@ async fn pinned(
             });
         }
     };
-    upgrade(tls, "wss", route, Some(exporter)).await
+    let presented = presented_key(&tls).map_err(|error| LinkError::TlsRefused {
+        detail: error.detail,
+    })?;
+    let link = upgrade(tls, "wss", route, Some(exporter)).await?;
+    Ok((link, presented))
 }
 
 fn server_name(host: &str) -> Result<ServerName<'static>, LinkError> {

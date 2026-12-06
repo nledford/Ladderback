@@ -246,6 +246,19 @@ pub struct PinnedConnector {
 impl PinnedConnector {
     /// The client that accepts only the key whose fingerprint is `pin`.
     pub fn new(pin: Fingerprint) -> Result<Self, ConnectError> {
+        Self::checking(Some(pin))
+    }
+
+    /// The client that accepts any ECDSA P-256 key in a certificate of its
+    /// own with no chain, the hub's signature of the handshake checked as
+    /// a pinned client checks it (§16, decision 186).
+    pub fn any_key() -> Result<Self, ConnectError> {
+        Self::checking(None)
+    }
+
+    /// The client whose verifier takes the key whose fingerprint is `pin`,
+    /// or any key when there is none.
+    fn checking(pin: Option<Fingerprint>) -> Result<Self, ConnectError> {
         let provider = provider(vec![kx_group::X25519MLKEM768]);
         let verifier = PinnedVerifier {
             pin,
@@ -266,13 +279,6 @@ impl PinnedConnector {
             connector: TlsConnector::from(config.clone()),
             config,
         })
-    }
-
-    /// The client that accepts any ECDSA P-256 key in a certificate of its
-    /// own with no chain, the hub's signature of the handshake checked as
-    /// a pinned client checks it (§16, decision 186).
-    pub fn any_key() -> Result<Self, ConnectError> {
-        todo!()
     }
 
     pub fn config(&self) -> &Arc<ClientConfig> {
@@ -311,13 +317,14 @@ impl fmt::Debug for PinnedConnector {
     }
 }
 
-/// The agent's check of its hub's certificate: its public key's fingerprint
-/// is the pin, and the hub signed the handshake with that key. The
-/// certificate's dates, names and issuer are ignored, so a lapsed
-/// certificate, or a hub reached by another name, still verifies.
+/// The agent's check of its hub's certificate: it stands alone, its public
+/// key's fingerprint is the pin, when there is one, and the hub signed the
+/// handshake with that key. The certificate's dates, names and issuer are
+/// ignored, so a lapsed certificate, or a hub reached by another name,
+/// still verifies.
 #[derive(Debug)]
 struct PinnedVerifier {
-    pin: Fingerprint,
+    pin: Option<Fingerprint>,
     provider: Arc<CryptoProvider>,
 }
 
@@ -339,9 +346,8 @@ impl ServerCertVerifier for PinnedVerifier {
         if !intermediates.is_empty() {
             return Err(not_the_hub());
         }
-        let parsed = ParsedCertificate::try_from(end_entity)?;
-        let presented = Fingerprint::of_bytes(parsed.subject_public_key_info().as_ref());
-        if presented == self.pin {
+        let presented = fingerprint_of(end_entity)?;
+        if self.pin.is_none_or(|pin| pin == presented) {
             Ok(ServerCertVerified::assertion())
         } else {
             Err(not_the_hub())
@@ -407,7 +413,25 @@ fn exporter<Data>(connection: &rustls::ConnectionCommon<Data>) -> Result<Binding
 /// The fingerprint of the key whose certificate the hub presented on
 /// `session`, as a pin names it; a session that presented none is refused.
 pub fn presented_key<IO>(session: &client::TlsStream<IO>) -> Result<Fingerprint, BindingError> {
-    todo!("{:?}", session.get_ref().1.protocol_version())
+    let certificate = session
+        .get_ref()
+        .1
+        .peer_certificates()
+        .and_then(<[_]>::first)
+        .ok_or_else(|| BindingError {
+            detail: "the session presented no certificate".to_owned(),
+        })?;
+    fingerprint_of(certificate).map_err(|error| BindingError {
+        detail: error.to_string(),
+    })
+}
+
+/// The fingerprint of `certificate`'s public key, as a pin names it.
+fn fingerprint_of(certificate: &CertificateDer<'_>) -> Result<Fingerprint, rustls::Error> {
+    let parsed = ParsedCertificate::try_from(certificate)?;
+    Ok(Fingerprint::of_bytes(
+        parsed.subject_public_key_info().as_ref(),
+    ))
 }
 
 fn hybrid<Data>(connection: &rustls::ConnectionCommon<Data>) -> bool {
@@ -484,7 +508,7 @@ mod tests {
             ..aws_lc_rs::default_provider()
         });
         let verifier = PinnedVerifier {
-            pin: RcgenTlsKeys.fingerprint(&key).unwrap(),
+            pin: Some(RcgenTlsKeys.fingerprint(&key).unwrap()),
             provider: tls12.clone(),
         };
         let client = ClientConfig::builder_with_provider(tls12.clone())
