@@ -692,7 +692,13 @@ pub(crate) async fn save_daemon_config_in(agent: &Agent, dir: &Path, keep_last: 
         hostname: agent.backup.agent_hostname.clone(),
         locale: agent.notifications.locale.clone(),
         hub_commands: agent.backup.hub_commands,
-        nice: agent.priority.nice,
+        // 0 unless the scenario is about priority (#2070). A worker in the
+        // background waits for a core before it reports `Started`, and on a
+        // busy machine that wait outlasts a step's limit: with every core of
+        // an 18-core Mac busy, the MCP cancel scenario's backup took a median
+        // 3.89 s from queued to running in the background, 14.8 s at most
+        // (2 runs of 20 past the step's 10 s), and 0.43 s at nice 0.
+        nice: agent.priority.configured(),
         ..domain::planning::AgentSettings::default()
     };
     let config = domain::planning::AgentConfig::new(

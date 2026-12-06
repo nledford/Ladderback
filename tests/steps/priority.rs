@@ -47,13 +47,31 @@ pub fn tools_installed() -> bool {
 /// The agent's `nice`, and what the system said of the processes read.
 #[derive(Debug, Default)]
 pub struct PriorityE2e {
-    pub(crate) nice: Option<Nice>,
+    /// The `nice` the scenario gave the agent.
+    nice: Option<Nice>,
+    /// The scenario asked for the shipped default: no `nice` at all, so
+    /// the background.
+    shipped_default: bool,
     worker: Arc<Mutex<Option<Read>>>,
 }
 
 impl PriorityE2e {
+    /// The `nice` the agent's `config.toml` holds: the one the scenario
+    /// gave, none where it asked for the shipped default, and otherwise 0,
+    /// so a scenario that isn't about priority runs its workers at normal
+    /// priority (#2070; why at [`save_daemon_config`]). The default stays
+    /// under test in `priority.feature`, whose scenarios ask for it.
+    pub(crate) fn configured(&self) -> Option<Nice> {
+        if self.shipped_default {
+            None
+        } else {
+            self.nice.or_else(|| Nice::new(0).ok())
+        }
+    }
+
     fn priority(&self) -> Priority {
-        self.nice.map_or(Priority::Background, Priority::Nice)
+        self.configured()
+            .map_or(Priority::Background, Priority::Nice)
     }
 
     fn current(&self) -> CurrentPriority {
@@ -206,6 +224,14 @@ fn the_daemons_worker(daemon: &str) -> String {
             }
         }
     }
+}
+
+/// The shipped default: `config.toml` holds no `nice`, so the agent works
+/// in the background. Other scenarios run at nice 0 (#2070).
+#[given("the agent is given no nice")]
+fn no_nice(agent: &mut Agent) {
+    agent.priority.nice = None;
+    agent.priority.shipped_default = true;
 }
 
 #[given(expr = "the agent's nice is {int}")]
