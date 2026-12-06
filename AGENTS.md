@@ -160,12 +160,14 @@ If you think a check is wrong, name it, say why, and stop for the maintainer.
 
 ## Independent adversarial review
 
-After implementing a non-trivial change, get one independent adversarial review from a reviewer subagent that has a fresh context. Don't review your own work. If your tool has no subagents, use a new session that sees only the diff and the relevant design sections.
+After implementing a non-trivial change, get one independent adversarial review from a reviewer subagent that has a fresh context. Don't review your own work. If your tool has no subagents, use a new session that sees only the diff and the relevant design sections. The maintainer does this on every change listed below; for a contributor it is welcome, never required, since a review can cost more tokens than the change, and the maintainer reviews every pull request before it merges.
 
 - **Needed for:** product code; anything touching an invariant in §0; security-sensitive code (auth, secrets, request checks, command execution, file paths); concurrency or maintenance logic (leases, prune guard, deadlines); changes to design decisions or the architecture. **Not needed for** mechanical work: renames, link fixes, formatting and wording-only edits.
 - **Give the reviewer:** the diff; the design sections and invariants it touches; the acceptance criteria; and an instruction to find what is wrong, not to confirm it works. Ask for evidence (file and line, a failing input, a counterexample) and a severity for each finding. In the gated crates, ask it to list every new branch, guard, match arm and comparison with the test that fails without it: one with no such test is a finding, and the mutant CI would find.
 - **Afterwards:** fix every real finding, with a failing test first where it is a bug. Say in the pull request which findings were rejected and why. One review per change; re-review only when the fixes change the design.
-- **CodeRabbit CLI:** on a branch touching an invariant of §0, security-sensitive code or the web UI, also run its local review, before the adversarial review ([decision 190](docs/design/decisions/190-a-local-coderabbit-review-beside-the-adversarial-review.md)).
+- **Second review, another model family:** on a branch touching an invariant of §0, security-sensitive code or concurrency and maintenance logic, the maintainer has a second adversarial review run by a model of a different family than the author's, given only the diff and the rules; its findings are checked like any other, its verdict never decides alone ([decision 211](docs/design/decisions/211-a-second-adversarial-review-from-another-model-family.md)).
+- **CodeRabbit CLI:** the maintainer runs its local review on a branch touching an invariant of §0, security-sensitive code or the web UI, before the adversarial review ([decision 190](docs/design/decisions/190-a-local-coderabbit-review-beside-the-adversarial-review.md)).
+- **From a contributor, all three are welcome, never required.** Run what you can and list the findings in the pull request; a pull request without them is reviewed on the same terms, and the maintainer runs what's missing.
 
 ## Parallel agents
 

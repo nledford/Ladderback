@@ -2,6 +2,8 @@
 
 **On a branch that touches an invariant of §0, security-sensitive code or the web UI, the agent runs CodeRabbit's CLI review locally, before the adversarial review and before the pull request is marked ready, beside that review, never in its place and never as a CI check. When the maintainer has asked CodeRabbit to review a pull request, the agent reads its findings with `coderabbit pullrequest <n> --show-threads --agent`. Both belong to decision 125's trial, which ends on 2026-12-03** (recorded 2026-11-29, §13.8; #1821, #1822, #1823; the maintainer's decision). It amends [decision 125](125-coderabbit-reviews-on-request.md).
 
+**Amended by [decision 211](211-a-second-adversarial-review-from-another-model-family.md)** (2026-12-06): the maintainer runs the local review on these branches; a contributor is encouraged to, never required, and a pull request without it is reviewed on the same terms. A second adversarial review by a model of another family now runs on the same branches.
+
 ## Why
 
 - **A second view while the change is cheap.** The requested review in decision 125 comes after the pull request is open; the CLI gives the same vendor's view of a risky diff while it is still in progress.

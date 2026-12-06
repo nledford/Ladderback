@@ -27,7 +27,7 @@ Closes #
 
 ## Review
 
-<!-- Product code, an invariant, security-sensitive or concurrency code: the independent adversarial review's findings, each fixed (with its test) or rejected with the reason (AGENTS.md, "Independent adversarial review"). -->
+<!-- Optional, welcome on product code, an invariant, security-sensitive or concurrency code: the findings of any review you ran (an independent adversarial review, CodeRabbit, a second model from another family), each fixed (with its test) or rejected with the reason, saying which review found each (AGENTS.md, "Independent adversarial review"). None ran? Leave this empty; the maintainer reviews before merging. -->
 
 ## Exclusions and golden files
 
