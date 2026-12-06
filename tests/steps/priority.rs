@@ -18,7 +18,7 @@ use platform::priority::SystemPriority;
 
 use super::events_steps::{connect_page, save_daemon_config};
 use super::operations_steps::{cancel, start_backup, wait_ended};
-use super::{Agent, LADDERBACK, blocking};
+use super::{Agent, LADDERBACK, blocking, captured_log};
 
 const RENICE: &[&str] = &[
     "/usr/bin/renice",
@@ -53,6 +53,9 @@ pub struct PriorityE2e {
     /// the background.
     shipped_default: bool,
     worker: Arc<Mutex<Option<Read>>>,
+    /// Where this scenario's lines start in the runner's captured log, once
+    /// it runs a worker or a hook of its own.
+    log_from: Option<usize>,
 }
 
 impl PriorityE2e {
@@ -78,6 +81,41 @@ impl PriorityE2e {
         let priority = self.priority();
         Arc::new(move || Box::pin(async move { priority }))
     }
+
+    /// Captures the log of the workers and hooks this runner starts from
+    /// now on, so a step can name a priority the system didn't give.
+    fn capture_the_log(&mut self) {
+        captured_log::capture();
+        self.log_from.get_or_insert_with(captured_log::mark);
+    }
+}
+
+/// What a worker and a hook log when the system didn't give them a part of
+/// their priority (decision 209): each then runs on at the priority it
+/// started with.
+const NOT_LOWERED: &str = "runs at the priority it started with";
+
+/// Every warning logged that a worker or a hook wasn't lowered, by this
+/// runner's own engine and hook runner in this scenario, or by its daemon:
+/// a step that fails names the cause with them (#2063).
+fn not_lowered(agent: &Agent) -> Vec<String> {
+    let mut said: Vec<String> = agent
+        .priority
+        .log_from
+        .map(captured_log::since)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|logged| logged.level == log::Level::Warn && logged.message.contains(NOT_LOWERED))
+        .map(|logged| logged.message)
+        .collect();
+    if let Some(log) = agent.events.whole_log_if_serving() {
+        said.extend(
+            log.lines()
+                .filter(|line| line.contains(NOT_LOWERED))
+                .map(str::to_owned),
+        );
+    }
+    said
 }
 
 /// A process's priority as the system shows it.
@@ -85,8 +123,9 @@ impl PriorityE2e {
 struct Read {
     /// `ps -o ni=`.
     nice: String,
-    /// `ps -o pri=`: 4 on macOS for a process in the background policy.
-    pri: String,
+    /// `ps -o pri=`, every time it was read, in order: on macOS 4 for a
+    /// process in the background policy (see `pri_readings`).
+    pri: Vec<String>,
     /// `/proc/<pid>/stat`, on Linux.
     stat: Option<String>,
     /// `ionice -p <pid>`, on Linux.
@@ -104,12 +143,12 @@ impl Read {
 
     /// Whether the disk serves it in the background: the idle class, or
     /// the lowest best-effort level where the kernel refuses the idle class
-    /// to this user, on Linux; the background policy on macOS. Panics when
-    /// the reading needed is missing, so a failed read never passes.
+    /// to this user, on Linux; the background policy on macOS, which any
+    /// one reading of its priority shows. Panics when the reading needed is
+    /// missing, so a failed read never passes.
     fn in_background(&self) -> bool {
         if cfg!(target_os = "macos") {
-            assert!(!self.pri.is_empty(), "the priority was read: {self:?}");
-            self.pri == "4"
+            self.priorities().any(|pri| pri == "4")
         } else {
             let io = self
                 .io
@@ -126,8 +165,7 @@ impl Read {
     /// needed is missing, so a failed read never passes.
     fn in_its_turn(&self) -> bool {
         if cfg!(target_os = "macos") {
-            assert!(!self.pri.is_empty(), "the priority was read: {self:?}");
-            self.pri != "4"
+            !self.priorities().any(|pri| pri == "4")
         } else {
             let io = self
                 .io
@@ -136,6 +174,19 @@ impl Read {
                 .unwrap_or_else(|| panic!("the I/O class was read: {self:?}"));
             io == "best-effort: prio 7"
         }
+    }
+
+    /// The readings of the priority that found the process still running.
+    /// Panics when there is none, so a failed read never passes.
+    fn priorities(&self) -> impl Iterator<Item = &str> {
+        assert!(
+            self.pri.iter().any(|pri| !pri.is_empty()),
+            "the priority was read: {self:?}"
+        );
+        self.pri
+            .iter()
+            .map(String::as_str)
+            .filter(|pri| !pri.is_empty())
     }
 }
 
@@ -155,11 +206,49 @@ fn ionice(pid: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
+/// How long, and how often, a macOS worker's priority is read again while
+/// it doesn't show the background policy (see `pri_readings`).
+const REREAD_FOR: Duration = Duration::from_secs(1);
+const REREAD_EVERY: Duration = Duration::from_millis(50);
+
+/// Every reading of `pid`'s `ps -o pri=`: one, and on macOS more, until one
+/// shows the background policy's 4, the process is gone or `REREAD_FOR` has
+/// passed.
+///
+/// macOS's `ps -o pri` is the highest current priority of any thread of the
+/// process, not its base priority, and XNU raises a thread for a while
+/// above it: one that blocks holding a kernel read-write lock is floored at
+/// `MINPRI_RWLOCK`, and one in a floor boost (VM faults, the compressor) at
+/// `MINPRI_FLOOR`. Both are `BASEPRI_BACKGROUND`, 46, while the background
+/// policy holds a thread at `MAXPRI_THROTTLE`, 4
+/// (<https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/kern/sched.h>).
+/// So a worker in the policy, its threads busy with the disk, can read 46
+/// for a moment (#2063): CI read `Read { nice: "19", pri: "46" }` on #2056.
+/// A promotion ends as the thread lets go of the lock or leaves the boost,
+/// so a later reading shows 4. A worker outside the policy never reads 4,
+/// which only a throttled thread runs at (a nice-19 process outside the
+/// policy reads 12 or 31), so it still fails, after `REREAD_FOR`.
+fn pri_readings(pid: &str) -> Vec<String> {
+    let mut readings = vec![ps("pri", pid)];
+    if cfg!(target_os = "macos") {
+        let until = Instant::now() + REREAD_FOR;
+        while readings
+            .last()
+            .is_some_and(|pri| !pri.is_empty() && pri != "4")
+            && Instant::now() < until
+        {
+            std::thread::sleep(REREAD_EVERY);
+            readings.push(ps("pri", pid));
+        }
+    }
+    readings
+}
+
 /// Reads `pid` from the system, while it runs.
 fn read(pid: &str) -> Read {
     Read {
         nice: ps("ni", pid),
-        pri: ps("pri", pid),
+        pri: pri_readings(pid),
         stat: std::fs::read_to_string(format!("/proc/{pid}/stat")).ok(),
         io: cfg!(target_os = "linux").then(|| ionice(pid)).flatten(),
     }
@@ -251,6 +340,7 @@ async fn nice_changed_in_config(agent: &mut Agent, nice: i64) {
 /// `Started` it runs at its priority.
 #[when("the agent backs up the plan and the user cancels it once its worker's priority is read")]
 async fn backs_up_and_reads_the_worker(agent: &mut Agent) {
+    agent.priority.capture_the_log();
     agent.engine =
         Arc::new(WorkerEngine::new(LADDERBACK, ["worker"]).with_priority(agent.priority.current()));
     let worker = Arc::clone(&agent.priority.worker);
@@ -292,6 +382,7 @@ async fn daemon_backs_up_and_reads_the_worker(agent: &mut Agent, plan: String) {
 /// runner of the scenario, and by the daemon when the scenario serves one.
 #[given("a before hook at the plan level that writes its own priority to the scratch dir")]
 fn hook_writes_its_priority(agent: &mut Agent) {
+    agent.priority.capture_the_log();
     agent.hooks.runner = Arc::new(
         ProcessHookRunner::new().with_priority(Arc::new(SystemPriority), agent.priority.current()),
     );
@@ -325,7 +416,12 @@ fn hook_writes_its_priority(agent: &mut Agent) {
     agent.backup.plan_hooks.run_before.push(hook);
 }
 
-/// What the hook wrote of itself.
+/// What the hook wrote of itself. Its priority is read once, with no
+/// re-read as a worker's (`pri_readings`): a kernel promotion only raises a
+/// thread, so it can't turn a reading into the background policy's 4, and
+/// every hook scenario expects a reading other than 4. Nor is the hook likely to
+/// be promoted when it is read: its one thread waits for that `ps`, holding
+/// no lock.
 fn the_hook(agent: &Agent) -> Read {
     let file = |name: &str| {
         std::fs::read_to_string(agent.scratch().join(name))
@@ -334,7 +430,7 @@ fn the_hook(agent: &Agent) -> Read {
     };
     Read {
         nice: file("hook-ni").expect("the hook ran"),
-        pri: file("hook-pri").unwrap_or_default(),
+        pri: vec![file("hook-pri").unwrap_or_default()],
         stat: file("hook-stat"),
         io: file("hook-io"),
     }
@@ -357,16 +453,25 @@ fn which(agent: &Agent, process: &str) -> Read {
 fn ran_at_nice(agent: &mut Agent, process: String, nice: u8) {
     let read = which(agent, &process);
     let want = expected_nice(nice).to_string();
-    assert_eq!(read.nice, want, "{read:?}");
+    let said = not_lowered(agent);
+    assert_eq!(read.nice, want, "{read:?}; logged as not lowered: {said:?}");
     if cfg!(target_os = "linux") {
-        assert_eq!(read.stat_nice(), Some(want), "{read:?}");
+        assert_eq!(
+            read.stat_nice(),
+            Some(want),
+            "{read:?}; logged as not lowered: {said:?}"
+        );
     }
 }
 
 #[then(regex = r"^(its worker|the hook) ran with background I/O$")]
 fn ran_in_background(agent: &mut Agent, process: String) {
     let read = which(agent, &process);
-    assert!(read.in_background(), "{read:?}");
+    let said = not_lowered(agent);
+    assert!(
+        read.in_background(),
+        "{read:?}; logged as not lowered: {said:?}"
+    );
 }
 
 #[then(regex = r"^(its worker|the hook) ran without background I/O$")]
