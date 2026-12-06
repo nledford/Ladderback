@@ -1,6 +1,6 @@
 use api::sync::{AgentFrame, HubFrame};
 use async_trait::async_trait;
-use domain::fleet::{HubRoute, KEY_BYTES};
+use domain::fleet::{Fingerprint, HubRoute, KEY_BYTES};
 
 /// The agent's way to its hub's `/sync/v1` (§7.1; §16, decision 120, "The
 /// handshake"): one WebSocket connection to a route, over plain TCP on this
@@ -13,6 +13,18 @@ pub trait HubConnector: Send + Sync {
     /// The connection to `route`, once its TLS, when it has one, and its
     /// WebSocket upgrade are done.
     async fn connect(&self, route: &HubRoute) -> Result<Box<dyn HubLink>, LinkError>;
+
+    /// The connection to `route`, a pinned one, taking any ECDSA P-256 key
+    /// in a certificate of its own with no chain, and the fingerprint of
+    /// the key the session presented (§16, decision 186). Its TLS is what
+    /// a pinned route's is, a full TLS 1.3 handshake on `X25519MLKEM768`
+    /// alone with no resumption and no early data, and its link has the
+    /// session's exporter. Any other route is refused before anything is
+    /// sent, as [`LinkError::TlsRefused`].
+    async fn connect_any_key(
+        &self,
+        route: &HubRoute,
+    ) -> Result<(Box<dyn HubLink>, Fingerprint), LinkError>;
 }
 
 /// One open connection to the hub.

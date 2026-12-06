@@ -2,10 +2,10 @@ use std::sync::Arc;
 
 use domain::fleet::{
     Accepts, AgentEnvelope, Approval, Binding, BindingKind, Challenge, Connect, EpochSeconds,
-    FIRST_SEQUENCE, Followed, Hello, Hostname, HubAddress, HubEnvelope, HubPin, HubRoute,
-    MachineFingerprint, MachineIdentifier, MachineZone, Nonce, OutboxPosition, PROTOCOLS,
-    PairAnswer, PayloadDigest, Proof, PublicKey, Refused, RouteRefused, SeedFile, SignedMessage,
-    SigningSeed, WelcomeRefused, follow_recoveries, hello_kind, welcome_kind,
+    FIRST_SEQUENCE, Fingerprint, Followed, Hello, Hostname, HubAddress, HubEnvelope, HubPin,
+    HubRoute, MachineFingerprint, MachineIdentifier, MachineZone, Nonce, OutboxPosition, PROTOCOLS,
+    PairAnswer, PayloadDigest, Proof, PublicKey, Refused, RouteRefused, RouteSession, SeedFile,
+    SignedMessage, SigningSeed, WelcomeRefused, follow_recoveries, hello_kind, welcome_kind,
 };
 use domain::{AgentId, SignedDuration};
 use futures::future::{self, Either};
@@ -135,6 +135,10 @@ struct Opened {
     /// The recovery the chain from the pinned recovery key reaches, whose
     /// hub key proved the challenge; kept only once the `Welcome` holds.
     followed: Option<Followed>,
+    /// The address dialed and the certificate key its session presented,
+    /// when it was opened to any key: pinned before the agent's proof
+    /// (§16, decision 186).
+    presented: Option<(HubAddress, Fingerprint)>,
 }
 
 /// What the agent's `Hello` says of the machine: its hostname, its machine
@@ -324,13 +328,67 @@ impl ConnectToHub {
         address: &HubAddress,
         agent_id: AgentId,
     ) -> Result<Opened, ConnectFailure> {
-        let route = HubRoute::of(address, pin.tls).map_err(ConnectFailure::Route)?;
+        let tls = pin.tls_at(address);
+        let route = HubRoute::of(address, tls).map_err(ConnectFailure::Route)?;
         let connect = Connect {
             agent_id,
             agent_nonce: Nonce::from_bytes(self.random.token()?),
-            binding_kind: BindingKind::of_token(pin.tls),
+            binding_kind: BindingKind::of_token(tls),
         };
-        let mut link = self.connector.connect(&route).await?;
+        match self.connector.connect(&route).await {
+            Ok(link) => self.challenged(pin, link, connect, None).await,
+            Err(LinkError::PinMismatch) if matches!(route.session, RouteSession::Pinned(_)) => {
+                self.retried(pin, address, &route, connect).await
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Opens `route`, a pinned one whose certificate wasn't the pinned
+    /// key, once more to any key (§16, decision 186), and checks the hub's
+    /// `Challenge` there as on any connection: its proof, bound to this
+    /// session's exporter, must show the pinned hub key or one the pinned
+    /// recovery key's chain reaches. Only then is the key the session
+    /// presented to be pinned at `address`. Every failure is the pinned
+    /// connection's, a certificate that isn't the pinned one, and the
+    /// agent sent nothing but its `Connect`; why the retry failed is
+    /// logged, as a closed code.
+    async fn retried(
+        &self,
+        pin: &HubPin,
+        address: &HubAddress,
+        route: &HubRoute,
+        connect: Connect,
+    ) -> Result<Opened, ConnectFailure> {
+        let retry = async {
+            let (link, presented) = self
+                .connector
+                .connect_any_key(route)
+                .await
+                .map_err(ConnectFailure::Link)?;
+            self.challenged(pin, link, connect, Some((address.clone(), presented)))
+                .await
+        };
+        retry.await.map_err(|failure| {
+            log::warn!(
+                "the hub's address presented a certificate key other than the pinned one, \
+                 and trying it once more open to any key failed (decision 186): {}",
+                retry_failure(&failure)
+            );
+            pin_mismatch()
+        })
+    }
+
+    /// Sends `connect` on `link` and checks the hub's `Challenge` against
+    /// `pin`. `presented` is the address and the certificate key of a
+    /// connection opened to any key, pinned once the proof holds.
+    async fn challenged(
+        &self,
+        pin: &HubPin,
+        mut link: Box<dyn HubLink>,
+        connect: Connect,
+        presented: Option<(HubAddress, Fingerprint)>,
+    ) -> Result<Opened, ConnectFailure> {
         link.send(&connect_frame(&connect)).await?;
         let HubMessage::Challenge(challenge) = read(link.receive().await?)? else {
             return Err(ConnectFailure::OutOfTurn);
@@ -357,6 +415,7 @@ impl ConnectToHub {
             challenge,
             binding,
             followed,
+            presented,
         })
     }
 
@@ -380,13 +439,14 @@ impl ConnectToHub {
             challenge,
             binding,
             followed,
+            presented,
         } = opened;
         let agent_key = self.signing.public_key(seed)?;
         // The counter is held until the hub has answered the proof, and the
         // pin written after it: one attempt at a time, in every process on
         // this data folder, reads and writes the pin.
         let attempt = self.identity.begin_attempt().await?;
-        let (pin, changed) = self.moved_on(checked, followed, given).await?;
+        let (pin, changed) = self.moved_on(checked, followed, given, presented).await?;
         let counter = attempt.counter().get();
         let proved = SignedMessage::AgentProof {
             hub_key: pin.hub_key,
@@ -516,12 +576,17 @@ impl ConnectToHub {
     /// and the address the person `given`. Another process may have
     /// written the pin since `checked` was read; when it moved to another
     /// hub key or recovery, this connection proved a hub it no longer pins,
-    /// and it ends for the next to try again.
+    /// and it ends for the next to try again. The certificate key
+    /// `presented` at an address the pin holds is written at once, before
+    /// the agent proves anything (§16, decision 186); at the address the
+    /// person gave, which the pin holds only once the `Welcome` does, it is
+    /// kept with it.
     async fn moved_on(
         &self,
         checked: &HubPin,
         followed: Option<Followed>,
         given: Option<HubAddress>,
+        presented: Option<(HubAddress, Fingerprint)>,
     ) -> Result<(HubPin, bool), ConnectFailure> {
         let mut pin = self
             .identity
@@ -531,6 +596,13 @@ impl ConnectToHub {
                 held.hub_key == checked.hub_key && held.recovery_number == checked.recovery_number
             })
             .ok_or(ConnectFailure::PinChanged)?;
+        if let Some((address, key)) = &presented
+            && pin
+                .repin(address, *key)
+                .map_err(|_| ConnectFailure::PinFull)?
+        {
+            self.identity.write_pin(&pin).await?;
+        }
         let mut changed = false;
         if let Some(followed) = followed {
             pin.follow(followed).map_err(|_| ConnectFailure::PinFull)?;
@@ -539,6 +611,11 @@ impl ConnectToHub {
         if let Some(address) = given {
             changed |= pin
                 .give_address(address)
+                .map_err(|_| ConnectFailure::PinFull)?;
+        }
+        if let Some((address, key)) = presented {
+            changed |= pin
+                .repin(&address, key)
                 .map_err(|_| ConnectFailure::PinFull)?;
         }
         Ok((pin, changed))
@@ -587,6 +664,43 @@ impl ConnectToHub {
 /// when it proved the pinned key: the higher is chosen.
 fn reached(opened: &Opened) -> Option<u32> {
     opened.followed.map(|followed| followed.number)
+}
+
+/// A certificate that isn't the pinned one, as a pinned connection says.
+fn pin_mismatch() -> ConnectFailure {
+    ConnectFailure::Link(LinkError::PinMismatch)
+}
+
+/// Why a retry open to any key failed, as the closed code its log line
+/// ends with: nothing of a key, and none of the system's own text (I4).
+fn retry_failure(failure: &ConnectFailure) -> &'static str {
+    match failure {
+        ConnectFailure::Link(error) => match error {
+            LinkError::Unreachable { .. } => "unreachable",
+            LinkError::PinMismatch => "pin-mismatch",
+            LinkError::Untrusted { .. } => "untrusted",
+            LinkError::TlsRefused { .. } => "tls-refused",
+            LinkError::Closed { .. } => "closed",
+            LinkError::Unreadable => "unreadable",
+        },
+        ConnectFailure::Challenge(refused) => match refused {
+            ChallengeRefused::HubKeyMismatch => "hub-key-mismatch",
+            ChallengeRefused::HubProofInvalid => "hub-proof-invalid",
+            ChallengeRefused::NoCommonHandshake => "no-common-handshake",
+            ChallengeRefused::BindingUnavailable => "binding-unavailable",
+        },
+        ConnectFailure::OutOfTurn => "out-of-turn",
+        ConnectFailure::NotPaired => "not-paired",
+        ConnectFailure::Route(_) => "route",
+        ConnectFailure::Unsigned => "unsigned",
+        ConnectFailure::Refused(_) => "refused",
+        ConnectFailure::Welcome(_) => "welcome",
+        ConnectFailure::PinFull => "pin-full",
+        ConnectFailure::PinChanged => "pin-changed",
+        ConnectFailure::Identity(_) => "identity",
+        ConnectFailure::Signing(_) => "signing",
+        ConnectFailure::Random(_) => "random",
+    }
 }
 
 fn read(frame: api::sync::HubFrame) -> Result<HubMessage, ConnectFailure> {

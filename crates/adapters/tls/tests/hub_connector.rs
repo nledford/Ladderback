@@ -304,3 +304,33 @@ async fn a_ca_checked_address_is_refused_on_a_machine_with_no_ca_roots() {
         link.err()
     );
 }
+
+/// Where the pinned key isn't the hub's, a connection open to any key
+/// takes the hub's and names it, with the session's exporter; a route that
+/// isn't pinned is refused (§16, decision 186).
+#[tokio::test]
+async fn a_connection_open_to_any_key_names_the_key_the_hub_serves() {
+    let key = key();
+    let port = serve(hub(), Some(key.clone())).await;
+    let route = HubRoute {
+        host: "127.0.0.1".to_owned(),
+        port,
+        session: RouteSession::Pinned(Fingerprint::from_digest([7; 32])),
+    };
+    let connector = WebSocketHubConnector::new();
+    assert_eq!(
+        connector.connect(&route).await.err(),
+        Some(LinkError::PinMismatch)
+    );
+    let (link, presented) = connector.connect_any_key(&route).await.unwrap();
+    assert_eq!(presented, RcgenTlsKeys.fingerprint(&key).unwrap());
+    assert!(link.exporter().is_some());
+    let plain = HubRoute {
+        session: RouteSession::Plain,
+        ..route
+    };
+    assert!(matches!(
+        connector.connect_any_key(&plain).await,
+        Err(LinkError::TlsRefused { .. })
+    ));
+}

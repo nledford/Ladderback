@@ -634,6 +634,10 @@ cli-pairing-token-no-tls-key = The { -hub }'s TLS key in { "hub-tls-key" } is mi
 # `ladderback pairing-token --revoke` is typed as it is: keep it a string literal.
 cli-pairing-token-made = This token works once. Token ID { $id }, usable until { DATETIME($expires, dateStyle: "long", timeStyle: "short") } ({ $offset }). Revoke it with { "ladderback pairing-token --revoke" } { $id }.
 
+# Printed after that, only when the token's address is an IP address: a name kept pointing at the hub lets machines reach a rebuilt hub by themselves (decision 186).
+# `--address` is typed as it is: keep it a string literal.
+cli-pairing-token-name-over-ip = The token's address is an IP address. Give { "--address" } a name you can point at the { -hub } wherever it runs instead: { -machine(form: "other") } then reach a rebuilt { -hub } there by themselves.
+
 # `ladderback pairing-token --list` found no unused token.
 cli-pairing-token-none = no unused pairing tokens
 

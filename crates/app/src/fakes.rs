@@ -56,7 +56,7 @@ pub use engine::SimulatedEngine;
 pub use event_bus::InMemoryEventBus;
 pub use full_disk_access::FakeFullDiskAccessProbe;
 pub use hooks::{FakeHookRunner, HookCall, Scripted};
-pub use hub_connector::{LOOPBACK_EXPORTER, LoopbackHubConnector};
+pub use hub_connector::{ANY_KEY_EXPORTER, LOOPBACK_EXPORTER, LoopbackHubConnector};
 pub use identity::InMemoryIdentity;
 pub use kit_views::InMemoryKitViews;
 pub use lease_cache::InMemoryLeaseCache;

@@ -20,7 +20,7 @@ use crate::request_checks_steps::{Outcome, Request, exchange, start};
 use crate::{Agent, blocking};
 
 #[given("the hub is serving on loopback")]
-async fn hub_serving(agent: &mut Agent) {
+pub(super) async fn hub_serving(agent: &mut Agent) {
     let listen = restartable_address();
     let (child, address, log) = serve_hub(agent, hub_root(agent), &listen).await;
     agent.pairing_terminal.hub = Some(child);
@@ -103,7 +103,11 @@ async fn hub_moves(agent: &mut Agent) {
 
 /// `serve --hub` on the folders under `root`, listening on `listen`; its
 /// address and the file its standard error goes to.
-async fn serve_hub(agent: &Agent, root: PathBuf, listen: &str) -> (Owned, SocketAddr, PathBuf) {
+pub(super) async fn serve_hub(
+    agent: &Agent,
+    root: PathBuf,
+    listen: &str,
+) -> (Owned, SocketAddr, PathBuf) {
     let (child, outcome, log) = start(
         agent.scratch(),
         Some(&root),

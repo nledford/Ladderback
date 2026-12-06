@@ -35,6 +35,7 @@ mod hub_terminal;
 mod leaving;
 mod machine_page;
 mod machine_terminal;
+mod new_tls_key;
 mod one_hub;
 mod recovery_hold;
 mod recovery_kit;
@@ -56,6 +57,9 @@ pub struct PairingTerminal {
     other_address: Option<SocketAddr>,
     /// The key fingerprint the machine showed when it paired.
     machine_key: Option<String>,
+    /// The address, at the hub's name, the machine paired at, and the
+    /// certificate key the hub serves once rebuilt (decision 186).
+    named: new_tls_key::Named,
     /// The hub key's fingerprint the hub's terminal printed with its token.
     hub_key: Option<String>,
     /// The time zone the machine's commands run in, through `TZ`; this

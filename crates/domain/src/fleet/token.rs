@@ -13,6 +13,7 @@ use zeroize::Zeroizing;
 
 use super::fingerprint::Fingerprint;
 use super::keys::{KEY_BYTES, PublicKey, SigningSeed};
+use super::route::{host_and_port, is_ip};
 use crate::secrets::SecretValue;
 
 /// What every token starts with, so a secret scanner can find a leaked one.
@@ -94,6 +95,20 @@ impl HubAddress {
         } else {
             HubScheme::Http
         }
+    }
+
+    /// Whether the address names its host by an IP address rather than a
+    /// name: a hub rebuilt on another computer keeps no IP address, so its
+    /// machines reach it by themselves only at a name kept pointing at it
+    /// (§16, decision 186).
+    pub fn names_an_ip(&self) -> bool {
+        let rest = self
+            .0
+            .strip_prefix("https://")
+            .or_else(|| self.0.strip_prefix("http://"))
+            .unwrap_or(&self.0);
+        let authority = rest.strip_suffix('/').unwrap_or(rest);
+        host_and_port(authority).is_ok_and(|(host, _)| is_ip(host))
     }
 }
 

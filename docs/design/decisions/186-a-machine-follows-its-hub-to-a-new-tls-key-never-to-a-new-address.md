@@ -9,7 +9,7 @@
 - **A full handshake only.** A resumed TLS 1.3 session sends no `Certificate`, so its exporter vouches for no certificate key. The retry offers no ticket and no pre-shared key, keeps no session cache, and refuses a session that presented no certificate. Ladderback's client for a hub already offers neither resumption nor early data: the first is off as built, the second by decision 120 ("Scope"). A key update later in the session changes the traffic keys, not the exporter.
 - **No new handshake.** Every hub that serves kind 1, 0.6.0 included, binds its proof to the exporter, so the retry changes nothing on the wire. What shows a machine a new TLS key with the hub key intact is on the hub's side and not built yet: decision 185's recovery and decision 120's reset of the TLS key.
 - **The hub key is already the identity.** Behind a proxy it is the whole of it (decision 120). At a pinned address a holder of a leaked hub key also needed `hub-tls-key`, which this decision gives up (Consequences). A recovery handover ends that key's trust, and with it the retry's.
-- **Nothing before the pin.** The machine sends `Proof`, `Hello` and its reports only once it has pinned the new key, so a server that fails a check learns no more of the machine than its `Connect` tells.
+- **Nothing before the pin.** The machine sends `Proof`, `Hello` and its reports only once it has pinned the new key, so a server that fails a check learns no more of the machine than its `Connect` tells. The one exception is an address the person gives with `ladderback pair <address>` that the pin doesn't hold yet, where the key is written after `Proof` ("One exception to Decided 3", below).
 - **No new address by itself.** A new address must be signed by a hub key the machine trusts, and the machine meets the rebuilt hub's key only once it reaches it. So the address is given: a stable name the person keeps pointing at the hub, or `ladderback pair <address>` on each machine.
 
 ## Decided
@@ -44,6 +44,10 @@ The maintainer's decision is silent on these. Each is the safest option found; t
     And it pins the certificate key of the session whose exporter the hub's proof signed
     And it reports to the hub again, with no pairing token
 ```
+
+As built (`features/fleet/following_a_new_tls_key.feature`), the hub's name is `localhost`, which the test's computer resolves. The laptop, approved before the rebuild, reports to the hub again when its `hub-status` says the hub approved it, and pins the key the rebuilt hub serves. The full handshake on the hybrid alone, and the binding to that session's exporter, are proved by the TLS adapter's tests and the scenarios beside it.
+
+One exception to Decided 3, as built: at an address the person gives with `ladderback pair <address>` that the pin doesn't hold yet, the new key is written with the address once the `Welcome` holds, after `Proof`. That is safe: the hub already proved a key the machine trusts on that very session, and an address given that way is kept only once its `Welcome` holds (decision 120, "Addresses and the transport statement"). At an address the pin already holds, the key is written before `Proof`.
 
 ## Amends
 

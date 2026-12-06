@@ -461,8 +461,8 @@ ui-pairing-change-name = Change the address and certificate
 # The label of the field of the address the other machine will reach this hub at.
 ui-pairing-address-label = Address { -machine(form: "other") } will use
 
-# The hint under that field.
-ui-pairing-address-hint = The address another { -machine } reaches this { -hub } at, as { "https://hub.example:9443" }. It goes into the token.
+# The hint under that field. A name that keeps pointing at the hub, rather than an IP address, lets machines reach a hub rebuilt on another computer with no step on each (decision 186).
+ui-pairing-address-hint = The address another { -machine } reaches this { -hub } at, as { "https://hub.example:9443" }. It goes into the token. Use a name you can point at the { -hub } wherever it runs, rather than an IP address: { -machine(form: "other") } then reach a rebuilt { -hub } there by themselves.
 
 # Said under the address when it names this computer alone, as localhost or 127.0.0.1.
 ui-pairing-warning-loopback = This address is loopback: only this computer can reach it, so another { -machine } can't use the token. Type the address other { -machine(form: "other") } reach this { -hub } at.

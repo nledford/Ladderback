@@ -739,8 +739,8 @@ ui-recovery-kit-step-recover = On the computer that is to be the { -hub }, run {
 # The kit's second step.
 ui-recovery-kit-step-compare = Check that the recovery key's fingerprint it shows is the one on this kit, and type the recovery number when it asks.
 
-# The kit's third step.
-ui-recovery-kit-step-new-kit = Once the { -hub } runs, open its new Recovery Kit, print it and confirm it, then destroy this one: the recovery made a new seed.
+# The kit's third step, and how machines reach a hub recovered at another address (decision 186). `ladderback pair` is typed as it is: keep it a string literal.
+ui-recovery-kit-step-new-kit = Once the { -hub } runs, open its new Recovery Kit, print it and confirm it, then destroy this one: the recovery made a new seed. Point the { -hub }'s name at its new computer, and { -machine(form: "other") } reach it by themselves; if they reached it at an IP address that changed, run { "ladderback pair" } with the new address on each { -machine }.
 
 # On the kit's page, not printed, before the link to its confirmation.
 ui-recovery-kit-confirm-note = Once the kit is printed, confirm it by typing back one group of its seed.
