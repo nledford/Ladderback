@@ -9,8 +9,11 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use app::ports::CurrentPriority;
+use app::fakes::FakeProcessPriority;
+use app::history::GetOperation;
+use app::ports::{CurrentPriority, ProcessPriority};
 use cucumber::{given, then, when};
+use domain::execution::{Warning, WarningKind};
 use domain::planning::{Nice, Priority};
 use engine::WorkerEngine;
 use hooks::ProcessHookRunner;
@@ -48,10 +51,13 @@ pub fn tools_installed() -> bool {
 #[derive(Debug, Default)]
 pub struct PriorityE2e {
     /// The `nice` the scenario gave the agent.
-    nice: Option<Nice>,
+    pub(crate) nice: Option<Nice>,
     /// The scenario asked for the shipped default: no `nice` at all, so
     /// the background.
     shipped_default: bool,
+    /// The system's tools to lower a process aren't there: a stand-in that
+    /// refuses every part, as one without them does.
+    tools_missing: bool,
     worker: Arc<Mutex<Option<Read>>>,
     /// Where this scenario's lines start in the runner's captured log, once
     /// it runs a worker or a hook of its own.
@@ -328,6 +334,33 @@ fn nice_is(agent: &mut Agent, nice: i64) {
     agent.priority.nice = Some(Nice::new(nice).expect("a nice in its range"));
 }
 
+#[given("the system's tools to lower a process aren't installed")]
+fn tools_missing(agent: &mut Agent) {
+    agent.priority.tools_missing = true;
+}
+
+/// One warning, for the one part a nice of the agent's own asks for: the
+/// part and the reason, never the system's words (#2064).
+#[then(
+    "the operation warns that the hook's processor priority wasn't lowered because a tool is missing"
+)]
+async fn warns_not_lowered(agent: &mut Agent) {
+    let detail = GetOperation::new(agent.store().await)
+        .get(agent.operation().id())
+        .await
+        .expect("the history answers")
+        .expect("the operation is in the history");
+    assert_eq!(
+        detail.warnings,
+        [Warning {
+            kind: WarningKind::PriorityNotLowered,
+            item: Some("cpu".to_owned()),
+            during: "hook".to_owned(),
+            detail: "tool-missing".to_owned(),
+        }]
+    );
+}
+
 /// A person edits the running daemon's `config.toml`: the daemon reads it
 /// at each start of a worker and of a hook.
 #[when(expr = "the agent's nice is changed to {int} in the daemon's config file")]
@@ -383,9 +416,13 @@ async fn daemon_backs_up_and_reads_the_worker(agent: &mut Agent, plan: String) {
 #[given("a before hook at the plan level that writes its own priority to the scratch dir")]
 fn hook_writes_its_priority(agent: &mut Agent) {
     agent.priority.capture_the_log();
-    agent.hooks.runner = Arc::new(
-        ProcessHookRunner::new().with_priority(Arc::new(SystemPriority), agent.priority.current()),
-    );
+    let port: Arc<dyn ProcessPriority> = if agent.priority.tools_missing {
+        Arc::new(FakeProcessPriority::refusing())
+    } else {
+        Arc::new(SystemPriority)
+    };
+    agent.hooks.runner =
+        Arc::new(ProcessHookRunner::new().with_priority(port, agent.priority.current()));
     let dir = agent.scratch().display().to_string();
     let path = agent.scratch().join("priority.sh");
     let ionice = IONICE.join(" ");

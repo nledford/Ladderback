@@ -10,7 +10,8 @@
 use api::{ErrorCode, ErrorDto, MsgArg, UiEvent, WarningCode, WarningCount};
 use domain::execution::refusal::SettingRefusal;
 use domain::execution::{
-    FailureReason, HookEnd, HookPlace, Operation, OperationStatus, TurnRefusal, WarningKind,
+    FailureReason, HookEnd, HookPlace, Operation, OperationStatus, TurnRefusal, Warning,
+    WarningKind,
 };
 use domain::{OperationId, RepositoryId, Timestamp};
 
@@ -108,7 +109,39 @@ pub fn warning_code(kind: WarningKind) -> WarningCode {
         WarningKind::SecretFileWritable => WarningCode::SecretFileWritable,
         WarningKind::FullDiskAccessMissing => WarningCode::FullDiskAccessMissing,
         WarningKind::DatabaseCopyNotTaken => WarningCode::DatabaseCopyNotTaken,
+        WarningKind::PriorityNotLowered => WarningCode::PriorityNotLowered,
         WarningKind::Other => WarningCode::Unknown,
+    }
+}
+
+/// The arguments a warning's message takes, as a page gets them: the path
+/// and mode of a secret file others can read or change (#386, #1137),
+/// otherwise the item the warning names, if any.
+pub fn warning_args(warning: &Warning) -> Vec<MsgArg> {
+    match warning.kind {
+        WarningKind::SecretFileReadable
+        | WarningKind::SecretFileWritable
+        | WarningKind::PriorityNotLowered => warning
+            .item
+            .iter()
+            .cloned()
+            .chain([warning.detail.clone()])
+            .map(MsgArg::Text)
+            .collect(),
+        _ => warning
+            .item
+            .as_ref()
+            .map_or_default(|item| vec![MsgArg::Text(item.clone())]),
+    }
+}
+
+/// The news that `operation` met `warning`, as a page is told of it while
+/// the operation runs.
+pub(crate) fn operation_warning(operation: OperationId, warning: &Warning) -> UiEvent {
+    UiEvent::OperationWarning {
+        operation: operation.as_uuid().hyphenated().to_string(),
+        code: warning_code(warning.kind),
+        args: warning_args(warning),
     }
 }
 
@@ -495,6 +528,7 @@ mod tests {
             WarningKind::SecretFileWritable,
             WarningKind::FullDiskAccessMissing,
             WarningKind::DatabaseCopyNotTaken,
+            WarningKind::PriorityNotLowered,
             WarningKind::Other,
         ] {
             assert_eq!(
@@ -503,6 +537,48 @@ mod tests {
                 "{kind:?}"
             );
         }
+    }
+
+    /// A page reads a warning's message from its arguments: the path and
+    /// mode of a secret file, the part and reason of a priority not
+    /// lowered, otherwise the item named, if any (#386, #2064).
+    #[test]
+    fn a_warnings_arguments_are_what_its_message_reads() {
+        let warning = |kind, item: Option<&str>, detail: &str| Warning {
+            kind,
+            item: item.map(str::to_owned),
+            during: "hook".to_owned(),
+            detail: detail.to_owned(),
+        };
+        let text = |s: &str| MsgArg::Text(s.to_owned());
+        assert_eq!(
+            warning_args(&warning(
+                WarningKind::PriorityNotLowered,
+                Some("cpu"),
+                "tool-missing"
+            )),
+            [text("cpu"), text("tool-missing")]
+        );
+        assert_eq!(
+            warning_args(&warning(
+                WarningKind::SecretFileReadable,
+                Some("/home/demo/key"),
+                "0644"
+            )),
+            [text("/home/demo/key"), text("0644")]
+        );
+        assert_eq!(
+            warning_args(&warning(
+                WarningKind::SourceUnreadable,
+                Some("/home/demo/locked"),
+                "denied"
+            )),
+            [text("/home/demo/locked")]
+        );
+        assert_eq!(
+            warning_args(&warning(WarningKind::Hook, None, "exit 3")),
+            []
+        );
     }
 
     #[test]

@@ -2158,6 +2158,7 @@ async fn a_backup_canceled_during_a_before_hook_takes_no_copy_of_the_database() 
             status: HookStatus::Succeeded,
             stdout: HookOutput::default(),
             stderr: HookOutput::default(),
+            priority_refused: Vec::new(),
         }
     });
     let setup = HookSetup {
@@ -2185,4 +2186,76 @@ async fn a_backup_canceled_during_a_before_hook_takes_no_copy_of_the_database() 
     assert_eq!(finished.operation.status(), &OperationStatus::Canceled);
     assert_eq!(copies.taken(), Vec::<Timestamp>::new());
     assert_eq!(engine.stops(), 0, "the engine was never asked");
+}
+
+/// A hook the system didn't lower runs on at the priority it started with,
+/// and the operation says so: one `priority-not-lowered` warning for each
+/// part refused, naming the part and a closed reason, never the system's
+/// own words, for a before-hook and an ending one alike (§16, decision 209;
+/// #2064).
+#[tokio::test]
+async fn each_part_of_a_hooks_priority_the_system_refused_is_a_warning() {
+    use app::fakes::FakeHookRunner;
+    use app::ports::{
+        HookOutcome, HookOutput, HookSetup, HookStatus, PriorityPart, PriorityRefusal,
+        RefusalReason,
+    };
+    use domain::planning::{HookEntry, Hooks, OnFailure};
+    use domain::{PlanId, RepositoryAlias};
+
+    let hooks = Arc::new(FakeHookRunner::new());
+    hooks.simulate("lowered", |_, _| HookOutcome {
+        status: HookStatus::Succeeded,
+        stdout: HookOutput::default(),
+        stderr: HookOutput::default(),
+        priority_refused: vec![
+            PriorityRefusal {
+                part: PriorityPart::Processor,
+                reason: RefusalReason::ToolMissing,
+                detail: "/usr/bin/nice isn't installed".to_owned(),
+            },
+            PriorityRefusal {
+                part: PriorityPart::BackgroundPolicy,
+                reason: RefusalReason::TimedOut,
+                detail: "taskpolicy didn't end within 2 s".to_owned(),
+            },
+        ],
+    });
+    let entry = || HookEntry::new("lowered", ["demo"], OnFailure::Error).unwrap();
+    let setup = HookSetup {
+        agent: Hooks::default(),
+        repository: Hooks::default(),
+        plan: Hooks {
+            run_before: vec![entry()],
+            run_finally: vec![entry()],
+            ..Hooks::default()
+        },
+        plan_id: PlanId::parse("demo-plan").unwrap(),
+        repository_alias: RepositoryAlias::parse("nas").unwrap(),
+        redactor: Default::default(),
+    };
+    let finished = RunOperation::new(
+        Arc::new(Scripted::new(vec![started(), succeeded()])),
+        Arc::new(FakeClock::new(t(0))),
+        log(),
+    )
+    .with_hooks(hooks, setup)
+    .run(id(), Trigger::Manual, fake_job(None), future::pending())
+    .await;
+
+    assert_eq!(
+        finished.operation.status(),
+        &OperationStatus::SucceededWithWarnings
+    );
+    let warning = |item: &str, detail: &str| Warning {
+        kind: WarningKind::PriorityNotLowered,
+        item: Some(item.to_owned()),
+        during: "hook".to_owned(),
+        detail: detail.to_owned(),
+    };
+    let both = [warning("cpu", "tool-missing"), warning("disk", "timed-out")];
+    assert_eq!(
+        finished.operation.warnings(),
+        [both.clone(), both].concat().as_slice()
+    );
 }

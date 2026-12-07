@@ -217,7 +217,7 @@ fn a_process_politer_than_asked_stays_as_it_is_without_a_refusal() {
 #[test]
 fn a_tool_that_isnt_there_is_a_refusal_that_names_it() {
     let refused = run_tool(&["/nonexistent/renice"], &["19".to_owned()]).unwrap_err();
-    assert_eq!(refused, "/nonexistent/renice isn't installed");
+    assert_eq!(refused.detail, "/nonexistent/renice isn't installed");
 }
 
 #[test]
@@ -227,7 +227,7 @@ fn a_tool_that_fails_is_refused_in_its_own_words() {
         &["-c".to_owned(), "echo '  no way' >&2; exit 1".to_owned()],
     )
     .unwrap_err();
-    assert_eq!(refused, "no way");
+    assert_eq!(refused.detail, "no way");
 }
 
 #[test]
@@ -240,8 +240,24 @@ fn a_tool_that_succeeds_gives_what_it_wrote() {
 fn a_tool_that_hangs_is_stopped_at_the_limit() {
     let started = Instant::now();
     let refused = run_tool(&["/bin/sleep"], &["30".to_owned()]).unwrap_err();
-    assert_eq!(refused, "/bin/sleep didn't end within 2 s");
+    assert_eq!(refused.detail, "/bin/sleep didn't end within 2 s");
     assert!(started.elapsed() < TOOL_LIMIT + Duration::from_secs(3));
+}
+
+/// Each way a tool fails is its own closed reason, which a person reads
+/// on the operation, while the tool's words go to the log alone (#2064).
+#[test]
+fn each_way_a_tool_fails_is_its_own_reason() {
+    let missing = run_tool(&["/nonexistent/renice"], &["19".to_owned()]).unwrap_err();
+    assert_eq!(missing.reason, RefusalReason::ToolMissing);
+    let said_no = run_tool(&["/bin/sh"], &["-c".to_owned(), "exit 1".to_owned()]).unwrap_err();
+    assert_eq!(said_no.reason, RefusalReason::Refused);
+    let unanswered =
+        run_at("/bin/sleep", &["30".to_owned()], Duration::from_millis(200)).unwrap_err();
+    assert_eq!(unanswered.reason, RefusalReason::TimedOut);
+    let refusal = unanswered.of(PriorityPart::BackgroundPolicy);
+    assert_eq!(refusal.reason, RefusalReason::TimedOut);
+    assert_eq!(refusal.part, PriorityPart::BackgroundPolicy);
 }
 
 /// Each try of each part, as the tool's arguments.
@@ -442,7 +458,10 @@ fn starts(own: i32, nice: bool, disk: bool) -> Starts {
         if there {
             Ok(path)
         } else {
-            Err(format!("{path} isn't installed"))
+            Err(Unlowered::new(
+                RefusalReason::ToolMissing,
+                format!("{path} isn't installed"),
+            ))
         }
     };
     Starts {
@@ -514,10 +533,12 @@ fn a_start_leaves_out_each_tool_it_cant_use_and_refuses_its_part() {
             refused: vec![
                 PriorityRefusal {
                     part: PriorityPart::Processor,
+                    reason: RefusalReason::ToolMissing,
                     detail: "/usr/bin/nice isn't installed".to_owned(),
                 },
                 PriorityRefusal {
                     part: PriorityPart::Disk,
+                    reason: RefusalReason::ToolMissing,
                     detail: "/usr/bin/ionice isn't installed".to_owned(),
                 },
             ],
@@ -564,7 +585,7 @@ fn a_tool_the_spawn_gate_keeps_waiting_is_refused_at_the_limit_and_never_runs() 
         started.elapsed()
     );
     assert_eq!(
-        refused,
+        refused.detail,
         "/bin/sh didn't start within 0.2 s: another start held the spawn gate, or its own stalled"
     );
     holder.join().unwrap();

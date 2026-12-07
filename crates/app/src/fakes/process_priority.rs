@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};
 
-use domain::planning::{DiskPriority, Lowering};
+use domain::planning::Lowering;
 
-use crate::ports::{LoweredStart, PriorityPart, PriorityRefusal, ProcessPriority};
+use crate::ports::{LoweredStart, PriorityPart, PriorityRefusal, ProcessPriority, RefusalReason};
 
 /// The platform whose parts a [`FakeProcessPriority`] names, as the real
 /// adapter asks for them there: a value, not the platform the tests run on,
@@ -66,23 +66,22 @@ impl FakeProcessPriority {
     /// The parts `lowering` asks the system for, as the real adapter asks
     /// them on this port's platform.
     fn parts(&self, lowering: Lowering) -> Vec<PriorityPart> {
-        let macos = self.platform == FakePlatform::MacOs;
-        let nice = (lowering.nice.get() > 0).then_some(PriorityPart::Processor);
-        let disk = match lowering.disk {
-            DiskPriority::AsStarted => None,
-            DiskPriority::Idle if macos => Some(PriorityPart::BackgroundPolicy),
-            DiskPriority::LowestBestEffort if macos => None,
-            DiskPriority::Idle | DiskPriority::LowestBestEffort => Some(PriorityPart::Disk),
-        };
-        nice.into_iter().chain(disk).collect()
+        PriorityPart::asked(lowering, self.platform == FakePlatform::MacOs)
     }
 
-    /// A refusal of each part `lowering` asks for, saying `detail`.
-    fn refused(&self, lowering: Lowering, detail: &str) -> Vec<PriorityRefusal> {
+    /// A refusal of each part `lowering` asks for, for `reason`, saying
+    /// `detail`.
+    fn refused(
+        &self,
+        lowering: Lowering,
+        reason: RefusalReason,
+        detail: &str,
+    ) -> Vec<PriorityRefusal> {
         self.parts(lowering)
             .into_iter()
             .map(|part| PriorityRefusal {
                 part,
+                reason,
                 detail: detail.to_owned(),
             })
             .collect()
@@ -105,6 +104,7 @@ impl ProcessPriority for FakeProcessPriority {
         }
         self.refused(
             lowering,
+            RefusalReason::Refused,
             if gone {
                 "No such process"
             } else {
@@ -117,7 +117,11 @@ impl ProcessPriority for FakeProcessPriority {
         LoweredStart {
             prefix: Vec::new(),
             refused: if self.refuses {
-                self.refused(lowering, "the tool isn't installed")
+                self.refused(
+                    lowering,
+                    RefusalReason::ToolMissing,
+                    "the tool isn't installed",
+                )
             } else {
                 Vec::new()
             },

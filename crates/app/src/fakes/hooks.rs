@@ -154,6 +154,7 @@ impl HookRunner for FakeHookRunner {
                 status: scripted.status.clone(),
                 stdout: capture(&scripted.stdout, redactor),
                 stderr: capture(&scripted.stderr, redactor),
+                priority_refused: Vec::new(),
             };
         }
         HookOutcome {
@@ -162,6 +163,7 @@ impl HookRunner for FakeHookRunner {
             },
             stdout: HookOutput::default(),
             stderr: HookOutput::default(),
+            priority_refused: Vec::new(),
         }
     }
 

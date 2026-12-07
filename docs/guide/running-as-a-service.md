@@ -108,7 +108,7 @@ Each part says on its own whether it was lowered:
 - **The disk, for a backup with no `nice` set:** `idle`, or `best-effort: prio 7` where the kernel refuses the idle class, on Linux; `PRI` 4 on macOS. Anything else means it stays at normal I/O priority, as where `ionice` isn't installed, even when `NI` is 19.
 - **The disk, with a `nice` set:** it isn't lowered, so there is nothing to check. The worker keeps the I/O priority the service started with: on Linux, `ionice` shows the class it inherited, usually `none` with a level the kernel derives from the nice, and on macOS `PRI` isn't 4.
 
-Where a part wasn't lowered, the daemon's log has a warning that names it, and the backup runs on at normal priority for that part.
+Where a part wasn't lowered, the backup or hook runs on at the priority the service started with for that part, and an operation that otherwise succeeds ends as succeeded with warnings: one warning for each part, the processor or the disk, saying whether the system refused it, its tool didn't answer in time or isn't installed. A notification rule for `backup.warning` hears of it on each such run, with `priority-not-lowered` in its code. An operation that fails anyway, as when a hook whose failure stops the backup fails, ends as failed and sends `backup.failed` instead. The daemon's log has the system's own words.
 
 ## Updating without interrupting a backup
 

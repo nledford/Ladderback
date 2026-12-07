@@ -48,10 +48,11 @@ use std::time::Duration;
 
 use app::ports::{
     CurrentPriority, HOOK_TIMEOUT, HookContext, HookOutcome, HookOutput, HookRunner, HookStatus,
-    MAX_HOOK_OUTPUT_BYTES, PRIORITY_LOOKUP_LIMIT, PriorityRefusal, ProcessPriority,
+    MAX_HOOK_OUTPUT_BYTES, PRIORITY_LOOKUP_LIMIT, PriorityPart, PriorityRefusal, ProcessPriority,
+    RefusalReason,
 };
 use async_trait::async_trait;
-use domain::planning::{BackgroundWork, HookEntry, Priority};
+use domain::planning::{BackgroundWork, HookEntry, Lowering, Priority};
 use domain::secrets::{Redactor, SecretValue, proxy_credentials};
 use nix::errno::Errno;
 use nix::sys::signal::{Signal, killpg};
@@ -133,13 +134,12 @@ struct HookPriority {
 
 impl HookPriority {
     /// How a hook starts at the priority the agent has now asks for a
-    /// hook: the system's tools that run it, and what is
-    /// said of the parts they can't give it. Neither wait holds the hook
-    /// for long: a configuration that doesn't answer within
-    /// [`PRIORITY_LOOKUP_LIMIT`] leaves the default, the background, and
-    /// tools still being tried by then leave the hook as it would have
-    /// started.
-    async fn start(&self) -> (Vec<String>, Option<String>) {
+    /// hook: the system's tools that run it, and the parts they can't give
+    /// it. Neither wait holds the hook for long: a configuration that
+    /// doesn't answer within [`PRIORITY_LOOKUP_LIMIT`] leaves the default,
+    /// the background, and tools still being tried by then leave the hook
+    /// as it would have started, each part it asks for timed out.
+    async fn start(&self) -> (Vec<String>, Vec<PriorityRefusal>) {
         let priority = tokio::time::timeout(PRIORITY_LOOKUP_LIMIT, (self.current)())
             .await
             .unwrap_or_else(|_| {
@@ -153,16 +153,27 @@ impl HookPriority {
         let port = Arc::clone(&self.port);
         let start = tokio::task::spawn_blocking(move || port.start_lowered(lowering));
         match tokio::time::timeout(PRIORITY_LOOKUP_LIMIT, start).await {
-            Ok(Ok(start)) => (start.prefix, said(&start.refused)),
-            _ => (
-                Vec::new(),
-                Some(
-                    "a hook runs at the priority it started with: the system's tools didn't answer in time"
-                        .to_owned(),
-                ),
-            ),
+            Ok(Ok(start)) => (start.prefix, start.refused),
+            _ => (Vec::new(), unanswered(lowering)),
         }
     }
+}
+
+/// Each part `lowering` asks the system for, refused because the tools
+/// that start a hook lowered didn't answer within
+/// [`PRIORITY_LOOKUP_LIMIT`].
+fn unanswered(lowering: Lowering) -> Vec<PriorityRefusal> {
+    PriorityPart::asked(lowering, cfg!(target_os = "macos"))
+        .into_iter()
+        .map(|part| PriorityRefusal {
+            part,
+            reason: RefusalReason::TimedOut,
+            detail: format!(
+                "the system's tools didn't answer within {} s",
+                PRIORITY_LOOKUP_LIMIT.as_secs()
+            ),
+        })
+        .collect()
 }
 
 /// What is said of the parts of a hook's priority the system can't give.
@@ -306,30 +317,40 @@ impl ProcessHookRunner {
         vars
     }
 
-    /// Runs one hook to its end, or stops it at `self.timeout`. What was
-    /// read until then is kept either way.
+    /// The tools a hook starts under, at the agent's priority, and the parts
+    /// of the priority they can't give it, each said in the daemon's log.
+    async fn lowered(&self) -> (Vec<String>, Vec<PriorityRefusal>) {
+        let Some(priority) = &self.priority else {
+            return (Vec::new(), Vec::new());
+        };
+        let (prefix, refused) = priority.start().await;
+        if let Some(said) = said(&refused) {
+            log::warn!("{said}");
+        }
+        (prefix, refused)
+    }
+
+    /// Runs one hook, started under the tools `prefix` names, to its end,
+    /// or stops it at `self.timeout`. What was read until then is kept
+    /// either way.
     async fn spawn_and_wait(
         &self,
         entry: &HookEntry,
         context: &HookContext,
+        prefix: Vec<String>,
     ) -> (HookStatus, Captured) {
-        self.spawn_and_wait_with(entry, context, &Stop::REAL).await
+        self.spawn_and_wait_with(entry, context, prefix, &Stop::REAL)
+            .await
     }
 
     async fn spawn_and_wait_with(
         &self,
         entry: &HookEntry,
         context: &HookContext,
+        prefix: Vec<String>,
         stop: &Stop<'_>,
     ) -> (HookStatus, Captured) {
         let environment = self.environment(context);
-        let (prefix, said) = match &self.priority {
-            Some(priority) => priority.start().await,
-            None => (Vec::new(), None),
-        };
-        if let Some(said) = said {
-            log::warn!("{said}");
-        }
         let (program, args) = (
             entry.command.program().to_owned(),
             entry.command.args().to_vec(),
@@ -393,7 +414,10 @@ impl ProcessHookRunner {
                 Captured::default(),
             );
         };
-        let mut captured = Captured::default();
+        let mut captured = Captured {
+            started: true,
+            ..Captured::default()
+        };
         let outcome = captured
             .read(&mut running.child, &mut pipes, self.timeout)
             .await;
@@ -487,11 +511,18 @@ impl HookRunner for ProcessHookRunner {
         context: &HookContext,
         redactor: &Redactor,
     ) -> HookOutcome {
-        let (status, captured) = self.spawn_and_wait(entry, context).await;
+        let (prefix, refused) = self.lowered().await;
+        let (status, captured) = self.spawn_and_wait(entry, context, prefix).await;
         HookOutcome {
             stdout: captured.stream(&captured.stdout, captured.stdout_truncated, redactor),
             stderr: captured.stream(&captured.stderr, captured.stderr_truncated, redactor),
             status,
+            // A hook that never started ran at no priority at all.
+            priority_refused: if captured.started {
+                refused
+            } else {
+                Vec::new()
+            },
         }
     }
 
@@ -503,6 +534,9 @@ impl HookRunner for ProcessHookRunner {
 /// What a hook wrote, as it was kept.
 #[derive(Default)]
 struct Captured {
+    /// Whether the hook's process was started: one the spawn gate kept
+    /// waiting past its limit, or that couldn't be, never was.
+    started: bool,
     stdout: Vec<u8>,
     stdout_truncated: bool,
     stderr: Vec<u8>,

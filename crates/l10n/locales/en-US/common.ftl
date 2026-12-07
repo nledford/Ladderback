@@ -1051,6 +1051,19 @@ warning-full-disk-access-missing = { -brand-name } could not read this item beca
 warning-database-copy-not-taken = { -brand-name } could not copy its database at the start of this backup, so the snapshot holds the last daily copy of it, { "ladderback.db.daily" }, if there is one. The next backup copies the database again; if this warning comes back, check that the data folder has free space and that the user { -brand-name } runs as can write to it.
     .with-detail = { -brand-name } could not copy its database at the start of this backup ({ $detail }), so the snapshot holds the last daily copy of it, { "ladderback.db.daily" }, if there is one. The next backup copies the database again; if this warning comes back, check that the data folder has free space and that the user { -brand-name } runs as can write to it.
 
+# A backup, a maintenance run or a hook went ahead at the priority it started with for one part of the agent's priority, because the system didn't lower that part. The run itself is not affected: it is slower to step aside for the rest of the machine, nothing more.
+# $part (text): which part: cpu (the processor, lowered by the nice value) or disk.
+# $reason (text): why: refused (the system said no), timed-out (the system's tool didn't answer within 2 seconds) or tool-missing (the system's tool isn't installed).
+# `config.toml`, `[agent]` and `nice = 0` are names of programs, files and settings, typed as they are: keep them string literals.
+warning-priority-not-lowered = { $part ->
+    [cpu] The system didn't lower this run's processor priority as the agent's priority asks, so it ran at the processor priority it started with.
+   *[disk] The system didn't lower this run's disk priority as the agent's priority asks, so it ran at the disk priority it started with.
+} { $reason ->
+    [timed-out] The system's tool for it didn't answer within 2 seconds, which happens when the machine is very busy. The next run asks again.
+    [tool-missing] The system's tool for it isn't installed; the daemon's log names it. Install that tool and restart { -brand-name }, or set { "nice = 0" } in the { "[agent]" } section of { "config.toml" } to stop asking.
+   *[refused] The system refused to lower it, as a container or a service's limits can. Allow the change where the service is set up, or set { "nice = 0" } in the { "[agent]" } section of { "config.toml" } to stop asking.
+}
+
 # On Linux, the Repositories page notes that the keyring service (the Secret Service) runs now, but that the session bus has no activation file for it, so nothing can start it when a program asks for it.
 # `org.freedesktop.secrets.service` is the activation file's name, typed as it is: keep it a string literal.
 warning-keyring-not-activatable = Your keyring service is running, but nothing can start it when a program asks for it, so a backup that starts as you log in, before the desktop starts the keyring, may wait for it and then fail. Repair the keyring's D-Bus activation file, { "org.freedesktop.secrets.service" }, or keep { -repository } passwords in a file or a systemd credential instead.

@@ -261,7 +261,9 @@ pub struct OperationWarningDto {
     /// What the engine was doing.
     pub during: String,
     /// The engine's own message, verbatim, which can name a file: empty for
-    /// a program without the permission Snapshot contents.
+    /// a program without the permission Snapshot contents. For some codes it
+    /// is a closed reason code instead, never the system's words: for
+    /// `priority-not-lowered`, `refused`, `timed-out` or `tool-missing`.
     pub detail: String,
 }
 

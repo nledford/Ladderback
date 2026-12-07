@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use api::{ErrorCode, MsgArg, UiEvent, WarningCode};
-use app::announce::{failure, warning_code};
+use app::announce::{failure, warning_args, warning_code};
 use domain::execution::locations::LocationsRecord;
 use domain::execution::logged_entry::RestoredTo;
 use domain::execution::skipped::ScheduledRun;
@@ -29,7 +29,7 @@ use app::secrets::{Cause, ResolveError};
 use async_trait::async_trait;
 use domain::OperationId;
 use domain::execution::FailureReason;
-use domain::execution::{OperationKind, OperationStatus, WarningKind};
+use domain::execution::{OperationKind, OperationStatus};
 use domain::planning::{Plan, RepositoryConfig, RepositorySettings};
 use domain::secrets::{
     MaskedSecrets, Part, Redactor, RepositorySecrets, SecretRef, SecretValue, SecretWarning,
@@ -622,25 +622,6 @@ fn status_text(status: &OperationStatus) -> &'static str {
         OperationStatus::SucceededWithWarnings => "succeeded-with-warnings",
         OperationStatus::Failed { .. } => "failed",
         OperationStatus::Canceled => "cancelled",
-    }
-}
-
-/// The arguments a warning's message takes, as the page gets them: the
-/// path and mode of a secret file others can read or change (#386, #1137),
-/// otherwise the item the warning names, if any.
-fn warning_args(warning: &domain::execution::Warning) -> Vec<MsgArg> {
-    match warning.kind {
-        WarningKind::SecretFileReadable | WarningKind::SecretFileWritable => warning
-            .item
-            .iter()
-            .cloned()
-            .chain([warning.detail.clone()])
-            .map(MsgArg::Text)
-            .collect(),
-        _ => warning
-            .item
-            .as_ref()
-            .map_or_default(|item| vec![MsgArg::Text(item.clone())]),
     }
 }
 

@@ -39,7 +39,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use api::{ErrorCode, MsgArg};
-use app::ports::ProcessPriority;
+use app::ports::{PriorityRefusal, ProcessPriority};
 use domain::execution::deadline::Deadline;
 use domain::planning::Lowering;
 use domain::{OperationId, RepositoryId, SignedDuration, Timestamp};
@@ -139,7 +139,7 @@ pub fn main(program: &'static str, lowering: Option<(Lowering, &dyn ProcessPrior
     if let Err(error) = logging::install(events.clone()) {
         say(&format!("cannot route logs into events: {error}"));
     }
-    let process = Process::real(program);
+    let mut process = Process::real(program);
     #[cfg(unix)]
     if let Err(error) = signals
         .and_then(|signals| exit_on_signal(signals, daemon, events.clone(), process.cancel.clone()))
@@ -148,11 +148,14 @@ pub fn main(program: &'static str, lowering: Option<(Lowering, &dyn ProcessPrior
             "cannot handle SIGTERM or SIGHUP, so a stop can't wind the job down and the daemon's death is noticed only at the next event: {error}"
         ));
     }
-    if let Some((lowering, port)) = lowering
-        && let Err(error) = lower_priority(&events, std::process::id(), lowering, port)
-    {
-        say(&format!("cannot write events: {error}"));
-        std::process::exit(exit_code::EVENTS_UNWRITABLE)
+    if let Some((lowering, port)) = lowering {
+        match lower_priority(&events, std::process::id(), lowering, port) {
+            Ok(refused) => process.priority_refused = refused,
+            Err(error) => {
+                say(&format!("cannot write events: {error}"));
+                std::process::exit(exit_code::EVENTS_UNWRITABLE)
+            }
+        }
     }
     match run_events(input, events, std::process::id(), process) {
         // An abrupt exit may use any code, including ones outside u8.
@@ -170,19 +173,20 @@ fn say(text: &str) {
     let _ = writeln!(io::stderr(), "ladderback worker: {text}");
 }
 
-/// Lowers this worker, `pid`, as `lowering` says, through `port`. What the
-/// system refused is one warning in the log, and the job runs on at the
-/// priority the worker started with for those parts: a container that
-/// refuses a change of priority must not fail the backup.
+/// Lowers this worker, `pid`, as `lowering` says, through `port`, and
+/// returns the parts the system refused. They are one warning in the log,
+/// in the system's words, and the job runs on at the priority the worker
+/// started with for those parts: a container that refuses a change of
+/// priority must not fail the backup.
 fn lower_priority(
     events: &Events,
     pid: u32,
     lowering: Lowering,
     port: &dyn ProcessPriority,
-) -> io::Result<()> {
+) -> io::Result<Vec<PriorityRefusal>> {
     let refused = port.lower(pid, lowering);
     if refused.is_empty() {
-        return Ok(());
+        return Ok(refused);
     }
     let said: Vec<String> = refused.iter().map(ToString::to_string).collect();
     events.emit(&WorkerEvent::Log {
@@ -191,7 +195,8 @@ fn lower_priority(
             "the worker runs at the priority it started with where the system refused to lower it ({})",
             said.join("; ")
         ),
-    })
+    })?;
+    Ok(refused)
 }
 
 /// Asks the kernel for a SIGHUP when the process that started this worker
@@ -247,6 +252,9 @@ pub(crate) struct Process {
     /// How long a prune waits for the daemon's answer before it deletes
     /// nothing: [`ANSWER_WAIT`] but in tests.
     answer_wait: Duration,
+    /// The parts of its priority the system refused this worker: each is a
+    /// warning of the operation's, sent right after `Started` (#2064).
+    priority_refused: Vec<PriorityRefusal>,
 }
 
 impl Process {
@@ -260,6 +268,7 @@ impl Process {
             cancel: Cancel::default(),
             wind_down_limit: WIND_DOWN_LIMIT,
             answer_wait: ANSWER_WAIT,
+            priority_refused: Vec::new(),
         }
     }
 }
@@ -352,6 +361,14 @@ impl Context {
             index_read_at,
             repository: repository.cloned(),
         })?;
+        for refusal in &self.process.priority_refused {
+            self.events.emit(&WorkerEvent::Warning {
+                code: api::WarningCode::PriorityNotLowered,
+                item: Some(refusal.part.code().to_owned()),
+                during: "worker".to_owned(),
+                detail: refusal.reason.code().to_owned(),
+            })?;
+        }
         if let Some(budget) = budget {
             let watchdog = Watchdog::start(
                 Deadline::after_index_read(index_read_at, budget),
@@ -701,9 +718,55 @@ mod tests {
             nice: domain::planning::Nice::new(7).unwrap(),
             disk: domain::planning::DiskPriority::AsStarted,
         };
-        lower_priority(&events, 42, seven, &port).unwrap();
+        assert_eq!(
+            lower_priority(&events, 42, seven, &port).unwrap(),
+            Vec::new()
+        );
         assert_eq!(port.asked(), [(42, seven)]);
         assert_eq!(capture.parsed(), Vec::new());
+    }
+
+    /// Each part of its priority the system refused a worker is a warning
+    /// of the operation's, with the part and a closed reason, never the
+    /// system's words (#2064). They come right after `Started`, before
+    /// which the daemon takes nothing but a log line.
+    #[test]
+    fn each_part_of_the_priority_refused_is_a_warning_right_after_started() {
+        use domain::planning::{BackgroundWork, Priority};
+
+        let (events, capture) = capture();
+        let port = app::fakes::FakeProcessPriority::refusing();
+        let lowering = Priority::Background.lowering(BackgroundWork::Backup);
+        let refused = lower_priority(&events, 42, lowering, &port).unwrap();
+        let process = Process {
+            priority_refused: refused,
+            ..Process::real(PROGRAM)
+        };
+        let input = serde_json::to_vec(&fake_spec(None, 1)).unwrap();
+        let exit = run_events(io::Cursor::new(input), events, 42, process).unwrap();
+        assert_eq!(exit, Exit::Reported { failed: false });
+        let events = capture.parsed();
+        let unlogged: Vec<&WorkerEvent> = events
+            .iter()
+            .filter(|event| !matches!(event, WorkerEvent::Log { .. }))
+            .collect();
+        let warning = |part: &str| WorkerEvent::Warning {
+            item: Some(part.to_owned()),
+            during: "worker".to_owned(),
+            code: api::WarningCode::PriorityNotLowered,
+            detail: "refused".to_owned(),
+        };
+        let [
+            WorkerEvent::Started { .. },
+            cpu,
+            disk,
+            ..,
+            WorkerEvent::Result(_),
+        ] = unlogged.as_slice()
+        else {
+            panic!("expected Started, the warnings, then the result: {events:?}");
+        };
+        assert_eq!([*cpu, *disk], [&warning("cpu"), &warning("disk")]);
     }
 
     #[test]
@@ -961,6 +1024,7 @@ mod tests {
             cancel: Cancel::default(),
             wind_down_limit: WIND_DOWN_LIMIT,
             answer_wait: ANSWER_WAIT,
+            priority_refused: Vec::new(),
         };
         let (events, capture) = capture();
         let input = serde_json::to_vec(&fake_spec(Some(SignedDuration::ZERO), 3)).unwrap();
@@ -1006,6 +1070,7 @@ mod tests {
             cancel: Cancel::default(),
             wind_down_limit: WIND_DOWN_LIMIT,
             answer_wait: ANSWER_WAIT,
+            priority_refused: Vec::new(),
         };
         let (events, capture) = capture();
         let spec = fake_spec(Some(SignedDuration::from_secs(60)), 0);
@@ -1048,6 +1113,7 @@ mod tests {
             cancel: Cancel::default(),
             wind_down_limit: WIND_DOWN_LIMIT,
             answer_wait: ANSWER_WAIT,
+            priority_refused: Vec::new(),
         };
         (process, terminated)
     }
@@ -1232,6 +1298,7 @@ mod tests {
             cancel: Cancel::default(),
             wind_down_limit: WIND_DOWN_LIMIT,
             answer_wait: ANSWER_WAIT,
+            priority_refused: Vec::new(),
         };
         let spec = JobSpec {
             op_id: OperationId::from_uuid(domain::Uuid::from_u128(9)),

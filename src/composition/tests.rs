@@ -21,7 +21,7 @@ use config_adapter::FileConfigStore;
 use domain::browse::FolderPath;
 use domain::execution::locations::LocationOutcome;
 use domain::execution::plan_tags::PlanTags;
-use domain::execution::{Target, Trigger};
+use domain::execution::{Target, Trigger, WarningKind};
 use domain::planning::{InterfaceKind, Link, Location, LocationRule, Maintenance, NameFilter};
 use domain::secrets::FileRead;
 use domain::{AgentId, PlanId, RepositoryAlias, SnapshotId};

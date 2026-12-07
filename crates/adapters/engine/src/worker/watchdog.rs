@@ -238,6 +238,7 @@ mod tests {
                     cancel,
                     wind_down_limit,
                     answer_wait: crate::worker::ANSWER_WAIT,
+                    priority_refused: Vec::new(),
                 },
             }
         }

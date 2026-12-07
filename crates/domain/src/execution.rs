@@ -577,6 +577,13 @@ pub enum WarningKind {
     /// last daily copy, if there is one. No `item`; `during` is `copy` and
     /// `detail` the database's or the operating system's own words.
     DatabaseCopyNotTaken,
+    /// A worker or a hook ran on at the priority it started with for one
+    /// part of the agent's priority, which the system didn't lower (§16,
+    /// decision 209; #2064). `item` is the part, `cpu` or `disk`; `during`
+    /// is `worker` or `hook`; `detail` is the reason, `refused`,
+    /// `timed-out` or `tool-missing`. Never the system's own words, which
+    /// go to the daemon's log.
+    PriorityNotLowered,
     /// A warning this version doesn't know, for example from a newer worker.
     Other,
 }
@@ -598,6 +605,7 @@ impl WarningKind {
             Self::SecretFileWritable => "secret-file-writable",
             Self::FullDiskAccessMissing => "full-disk-access-missing",
             Self::DatabaseCopyNotTaken => "database-copy-not-taken",
+            Self::PriorityNotLowered => "priority-not-lowered",
             Self::Other => "unknown",
         }
     }

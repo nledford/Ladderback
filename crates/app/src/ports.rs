@@ -88,7 +88,7 @@ pub use ownership_registry::{ClaimDecision, OwnershipRegistry};
 pub use platform::{Network, NetworkLink, PlatformError, PowerSupply};
 pub use process_priority::{
     CurrentPriority, LoweredStart, PRIORITY_LOOKUP_LIMIT, PriorityPart, PriorityRefusal,
-    ProcessPriority,
+    ProcessPriority, RefusalReason,
 };
 pub use profiles::{
     ExportCommands, ExportRefusal, ImportedProfile, PlanExport, ProfileError, ProfileNotice,
