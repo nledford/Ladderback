@@ -35,5 +35,6 @@ Start with the [open issues labeled `good first issue`](https://github.com/nledf
 3. **Run the checks.** `just setup` installs the tools; `just quick-ci` runs the quick local checks, and CI runs the rest. `just` lists every recipe.
 4. **Keep the safety invariants.** §0 of [the technical design](docs/design/README.md) lists them; a change that weakens one doesn't merge.
 5. **Title the pull request as a Conventional Commit** (`feat:`, `fix:`, `docs:` …), written for users: it becomes the changelog entry. `just check-pr-title "<title>"` checks it.
+6. **Reviews by AI tools are welcome, not required.** If you can, have an AI model with a fresh context look for what's wrong in your change (AGENTS.md, "Independent adversarial review"), and, if you use them, CodeRabbit's CLI or a second model from another family; list what they found in the pull request. If they would cost you too much, send it anyway: the maintainer runs them before merging, and no pull request is turned away without them.
 
 Contributions are licensed under either of the [Apache License, Version 2.0](LICENSE-APACHE) or the [MIT license](LICENSE-MIT), at the reader's option, as the project is, unless you say otherwise. No code may be copied, ported or paraphrased from Backrest, which is GPL-3.0.
