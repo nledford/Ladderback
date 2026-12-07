@@ -252,7 +252,7 @@ A Ledger Gray band behind the site header spans the window, and the header's con
 
 Spacing steps are 0.25, 0.5, 0.75 and 1rem; forms stack fields 1rem apart, and an `.actions` row puts its buttons 0.5rem apart, wrapping. Inputs fill their line up to 32rem (40rem for a token).
 
-Tables that change while they are read (operations, repositories) have fixed column shares, so a run that starts and ends changes what a row says, not where the columns are. Above a container width (48rem for operations, 26rem for repositories) their widths switch to what each column holds, measured on the frame around the table. Padding inside these tables follows the screen's width (`min(0.5rem, 1.25vw)`) so they fit 320 px at 200 % text.
+Tables that change while they are read (operations, repositories) keep their column shares as rows change, so a run that starts and ends changes what a row says, not where the columns are. Each table is at least as wide as its frame and grows to fit its row header and columns; the columns stretch in proportion as it grows. Padding inside these tables follows the screen's width (`min(0.5rem, 1.25vw)`) so they fit 320 px at 200 % text.
 
 ### Named Rules
 
