@@ -39,11 +39,15 @@ fn japanese_is_available_for_review_with_english_fallback() {
         "日本語"
     );
     assert_eq!(
-        localizer.message(l10n::msg::UI_LANGUAGE_HEADING, &[]).text(),
+        localizer
+            .message(l10n::msg::UI_LANGUAGE_HEADING, &[])
+            .text(),
         "言語"
     );
     assert_eq!(
-        localizer.message(l10n::msg::UI_LANGUAGE_NOT_KEPT, &[]).text(),
+        localizer
+            .message(l10n::msg::UI_LANGUAGE_NOT_KEPT, &[])
+            .text(),
         "This browser didn't keep the language. Its settings may stop sites from keeping anything."
     );
 }
