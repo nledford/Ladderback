@@ -9,7 +9,6 @@
 //! `features/ui/buttons.feature`, run in Chromium.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use api::{
     MsgArg, ProposalDto, ProposalForgetPreviewDto, ProposalReviewDto, ProposalsDto, SummaryLineDto,
@@ -24,8 +23,9 @@ use crate::components::banner::rules::BannerTone;
 use crate::components::button::{Appearance, Content, Kind};
 use crate::components::skeleton::rules::Awaited;
 use crate::components::{
-    Banner, Button, StepUp, StepUpField, TextField, Toast, ToastTone, Toasts, focus_element,
-    hand_focus_when_gone, point_at_refusal, refusal_alert, say_refusals, show_answer, text_field,
+    Banner, Button, StepUp, StepUpField, TextField, Toast, ToastTone, Toasts, hand_focus_off,
+    hand_focus_off_leaving_item, hand_focus_when_gone, point_at_refusal, refusal_alert,
+    say_refusals, show_answer, text_field,
 };
 use crate::components::{first_load, paced};
 use crate::live::reply;
@@ -261,15 +261,43 @@ pub(crate) fn Proposals(localizer: Arc<Localizer>) -> impl IntoView {
 /// The list of pending proposals, named by the page's heading: a Review
 /// button each, named for the proposal and who proposed it. Its items are
 /// keyed by the proposal's ID, so a read again never replaces a button a
-/// reader has focused. One whose proposal goes while it holds focus hands
-/// focus to the page's heading only when the whole list is replaced: an item
-/// that leaves the keyed list has left the page before that handoff runs, so
-/// focus may already have fallen (#2067).
+/// reader has focused. A Review button that holds focus as its proposal
+/// leaves hands focus to the page's heading as it leaves, while its item
+/// still stands: before the keyed list changes when an item leaves it
+/// (#2067), and as the whole list is replaced when the last one does.
 fn proposals_list(localizer: Arc<Localizer>, list: List, open: Callback<String>) -> impl IntoView {
+    let items = NodeRef::<leptos::html::Ul>::new();
+    let shown = StoredValue::new(Vec::<String>::new());
     view! {
-        <ul class="proposals" aria-labelledby=PAGE_HEADING_ID>
+        <ul class="proposals" aria-labelledby=PAGE_HEADING_ID node_ref=items>
+            // The handoff off a leaving item runs untracked, as the table's
+            // does: moving focus raises focus and blur events at once, and a
+            // signal a handler of theirs reads would otherwise become one
+            // the list follows.
             <For
-                each=move || list.proposals.get().unwrap_or_default()
+                each=move || {
+                    let next = list.proposals.get().unwrap_or_default();
+                    untrack(|| {
+                        let keys: Vec<String> = next
+                            .iter()
+                            .map(|proposal| proposal.id.clone())
+                            .collect();
+                        shown
+                            .update_value(|shown| {
+                                if let Some(items) = items.get_untracked() {
+                                    hand_focus_off_leaving_item(
+                                        &items,
+                                        "li",
+                                        shown,
+                                        &keys,
+                                        PAGE_HEADING_ID,
+                                    );
+                                }
+                                *shown = keys;
+                            });
+                    });
+                    next
+                }
                 key=|proposal: &ProposalDto| proposal.id.clone()
                 children=move |proposal: ProposalDto| {
                     let label = say(&localizer, review_label(&proposal));
@@ -315,9 +343,11 @@ fn summary_item(localizer: &Localizer, line: &SummaryLineDto) -> impl IntoView +
 /// whether the file changed since it was drafted, how often its proposer
 /// was rejected, the exact diff, then Approve, with the step-up field, and
 /// Reject, with a reason for each change. Once the daemon applies or
-/// rejects it, the page's `toasts` answer so, the list is read again, the
-/// section closes and focus goes to the page's heading. A proposal that
-/// could delete snapshots offers no Approve and says why.
+/// rejects it, the page's `toasts` answer so and the list is read again;
+/// then focus goes to the page's heading if it is in the section or has
+/// fallen to the page, and stays wherever else the reader put it, and the
+/// section closes. A proposal that could delete snapshots offers no Approve
+/// and says why.
 #[component]
 fn Review(
     localizer: Arc<Localizer>,
@@ -342,17 +372,25 @@ fn Review(
         }
     });
 
-    // Once decided: answered in a toast, the list read again, the section
-    // closed and focus handed to the page's heading, since the proposal's
-    // button has gone from the list.
+    // Once decided: answered in a toast, the list read again, then focus
+    // handed on and the section closed. Focus goes first, while the section
+    // and the button that holds focus still stand: a handoff after the
+    // section has gone comes once focus has already fallen to the page
+    // (2.4.3; #2067). The section is this proposal's own: once it has left
+    // the page, as when the reader leaves the page or opens another
+    // proposal meanwhile, the decision closes nothing.
+    let section = NodeRef::<leptos::html::Section>::new();
     let decided = move |localizer: Arc<Localizer>, said: Said| async move {
         toasts.show(ToastTone::Success, say(&localizer, said));
         list.read(&localizer).await;
-        if reviewing.try_set(None).is_some() {
+        let Some(Some(element)) = section.try_get_untracked() else {
+            return;
+        };
+        if !element.is_connected() {
             return;
         }
-        gloo_timers::future::sleep(Duration::ZERO).await;
-        focus_element(PAGE_HEADING_ID);
+        hand_focus_off(&element, PAGE_HEADING_ID);
+        reviewing.set(None);
     };
 
     // Approve, with the step-up field's value and its error.
@@ -591,7 +629,7 @@ fn Review(
     let rejecting = text(&localizer, msg::UI_PROPOSAL_REJECTING);
     let reject_alert_localizer = Arc::clone(&localizer);
     view! {
-        <section aria-labelledby=REVIEW_HEADING_ID>
+        <section aria-labelledby=REVIEW_HEADING_ID node_ref=section>
             <h2 id=REVIEW_HEADING_ID tabindex="-1" node_ref=heading_ref>
                 {say(&localizer, heading(&id))}
             </h2>

@@ -32,11 +32,11 @@ Feature: Pending changes page
     When I press Tab until focus is on the textbox "Proposal ID"
     And I type the proposal's short ID
     And I press Tab until focus is on the button "Approve the proposal"
-    And I press Enter
+    And I press Enter, watching where focus is as the proposal leaves
     Then the toast names the proposal, then reads "is applied, and the configuration file is saved." after its icon "Success"
     And the toast is no live region, nor holds one
     And the polite region comes to contain "is applied, and the configuration file is saved."
-    And focus is on the main heading "Pending changes"
+    And focus went to the main heading "Pending changes" as the proposal left, never to the page
     And the page says "No proposal is pending."
     And the daemon lists the plan "demo-docs"
     And the page has no accessibility violations
@@ -62,6 +62,10 @@ Feature: Pending changes page
     And the page says "No proposal is pending."
     And the daemon lists the plan "demo-home"
 
+  # The page has no dialog: a proposal opens in a section of its own. Once
+  # decided, its item leaves the list and its section closes, with focus on
+  # one of the section's buttons. Focus goes to the page's heading before the
+  # section leaves, never falling to the page first (2.4.3; #2067).
   Scenario: A rejected proposal is answered in a toast, and focus goes to the page's heading as it leaves the list
     Given a demo plan "demo-home" with a scratch repository, and a proposal to remove it
     When I open the address "/proposals"
@@ -69,12 +73,48 @@ Feature: Pending changes page
     And I press Tab until focus is on the proposal's Review button
     And I press Enter
     And I press Tab until focus is on the button "Reject the proposal"
-    And I press Enter
+    And I press Enter, watching where focus is as the proposal leaves
     Then the toast names the proposal, then reads "is rejected. The AI agent can read your reasons." after its icon "Success"
     And the toast is no live region, nor holds one
-    And focus is on the main heading "Pending changes"
+    And focus went to the main heading "Pending changes" as the proposal left, never to the page
     And the polite region comes to contain "is rejected. The AI agent can read your reasons."
     And the page has no accessibility violations
+
+  # The reader may go back to the decided proposal's own Review button while
+  # the daemon decides. Its item leaves a keyed list, which takes it off the
+  # page before its own cleanups run: focus goes to the page's heading as it
+  # leaves, while it still stands (2.4.3; #2067, as #2052 for a table).
+  Scenario: Focus on a decided proposal's Review button goes to the page's heading as its item leaves the list, never to the page
+    Given a demo plan "demo-home" with a scratch repository, and a proposal to add the plan "demo-docs"
+    And a proposal to remove the plan "demo-home"
+    And the daemon holds its answer to the page's next rejection of a proposal
+    When I open the address "/proposals"
+    And I skip to the content
+    And I press Tab until focus is on the proposal's Review button
+    And I press Enter
+    And I press Tab until focus is on the button "Reject the proposal"
+    And I press Enter
+    And I press Shift+Tab until focus is on the proposal's Review button
+    And I watch where focus is as the proposal leaves
+    And the daemon answers the rejection it held
+    Then focus went to the main heading "Pending changes" as the proposal left, never to the page
+
+  # Focus the reader moved out of the open proposal while the daemon decides
+  # is theirs: the decision closes the section and leaves focus there.
+  Scenario: Focus moved out of the open proposal while the daemon decides stays where the reader put it
+    Given a demo plan "demo-home" with a scratch repository, and a proposal to remove it
+    And the daemon holds its answer to the page's next rejection of a proposal
+    When I open the address "/proposals"
+    And I skip to the content
+    And I press Tab until focus is on the proposal's Review button
+    And I press Enter
+    And I press Tab until focus is on the button "Reject the proposal"
+    And I press Enter
+    And I press Shift+Tab until focus is on the link "Pending changes"
+    And the daemon answers the rejection it held
+    Then the page says "No proposal is pending."
+    And the page has no accessibility violations
+    And focus stays on the link "Pending changes"
 
   Scenario: A proposal that could delete snapshots is approved from its forget preview
     Given a demo plan "demo-home" with a tiny scratch repository

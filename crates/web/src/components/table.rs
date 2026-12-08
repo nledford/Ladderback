@@ -18,7 +18,7 @@ use leptos::wasm_bindgen::JsCast;
 use super::button::{Appearance, Button, Content};
 use super::{
     Checkbox, Icon, Spinner, Tip, Tooltip, focus_element, focused_within, hand_focus_after_update,
-    hand_focus_when_gone_within,
+    hand_focus_off_leaving_item, hand_focus_when_gone_within,
 };
 use crate::announcer::Politeness;
 use crate::live::reply;
@@ -700,7 +700,9 @@ where
                                                     untrack(|| {
                                                         shown_rows
                                                             .update_value(|shown| {
-                                                                hand_focus_off_leaving_row(body, shown, &next, to);
+                                                                if let Some(body) = body.get_untracked() {
+                                                                    hand_focus_off_leaving_item(&body, "tr", shown, &next, to);
+                                                                }
                                                                 shown.clone_from(&next);
                                                             });
                                                     });
@@ -1071,38 +1073,6 @@ fn ends_the_cue(event: &web_sys::TransitionEvent) -> bool {
 fn focused_in(body: NodeRef<leptos::html::Tbody>) -> Option<web_sys::HtmlElement> {
     let body = body.get_untracked()?;
     focused_within(&body)
-}
-
-/// Hands focus to the element with the id `to` when the body's row that
-/// holds it leaves as the rows the body shows, `shown`, become `next`
-/// (`rules::row_leaves`). Called just before the body changes, while that
-/// row still stands and still holds focus.
-fn hand_focus_off_leaving_row<K: PartialEq>(
-    body: NodeRef<leptos::html::Tbody>,
-    shown: &[K],
-    next: &[K],
-    to: &str,
-) {
-    let Some(body) = body.get_untracked() else {
-        return;
-    };
-    let Some(row) = focused_within(&body)
-        .and_then(|focused| focused.closest("tr").ok().flatten())
-        .map(web_sys::Node::from)
-    else {
-        return;
-    };
-    let rows = body.children();
-    let Ok(drawn) = usize::try_from(rows.length()) else {
-        return;
-    };
-    let at = (0..rows.length()).position(|at| {
-        rows.item(at)
-            .is_some_and(|item| item.is_same_node(Some(&row)))
-    });
-    if at.is_some_and(|at| rules::row_leaves(shown, drawn, at, next)) {
-        focus_element(to);
-    }
 }
 
 /// The columns this browser keeps for the table `id`, as one signal every
