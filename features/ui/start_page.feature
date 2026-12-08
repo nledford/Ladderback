@@ -50,6 +50,14 @@ Feature: Start page
     And I press Enter
     Then focus is on the main heading "Operations"
 
+  Scenario: The start page lists plans in Japanese
+    Given a demo plan "demo-home" on the schedule "0 3 * * *" and a demo plan "demo-photos" without one
+    When I open the address "/?locale=ja"
+    Then the main heading reads "Ladderback へようこそ"
+    And the table "プラン" has the row "demo-home"
+    And the row "demo-photos" of the table "プラン" shows "開始したときだけ実行されます" in its "Next run" column
+    And the page has no accessibility violations
+
   Scenario: The product name in the banner leads back to the start page, by keyboard
     When I open the address "/operations"
     And I press Tab until focus is on the link "Ladderback"
@@ -74,6 +82,16 @@ Feature: Start page
     And I press Tab until focus is on the link "Connect a repository on the Repositories page"
     And I press Enter
     Then focus is on the main heading "Repositories"
+
+  Scenario: The Japanese start page explains the first plan at a narrow window
+    Given a viewport of 320 by 640 pixels
+    When I open the address "/?locale=ja"
+    Then the page shows the paragraph "プランはまだありません。追加するには、まずリポジトリのページでリポジトリを接続し、次にプランのページでプランを追加してください。各プランは次回の実行予定とともにここに表示されます。"
+    And the page doesn't scroll sideways
+    And no text is clipped
+    And the page has no accessibility violations
+    When I skip to the content
+    And I press Tab until focus is on the link "リポジトリのページでリポジトリを接続"
 
   # The Plans page adds a plan (#1373): the start page sends a reader there,
   # never to config.toml, which stays an advanced user's link.
