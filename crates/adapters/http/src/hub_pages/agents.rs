@@ -1,0 +1,195 @@
+//! The agents the hub lists, approves, rejects and removes (§16, decisions
+//! 120 and 193; #2075).
+
+use api::ErrorCode;
+use app::pairing::{ApprovalAsk, RemovalAsk};
+use axum::extract::{Path, Request, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use domain::access::step_up::StepUpConfirmation;
+use domain::fleet::{
+    AgentRecord, AgentStatus, ApprovalRefused, Fingerprint, Leaving, ListedAgent, PublicKey,
+    RemovalRefused,
+};
+use domain::{AgentId, Timestamp, Uuid};
+
+use super::tokens::ask_refusal;
+use super::{beyond_loopback, hub_refusal, not_a_hub, pairing_of, peer_of, session_of};
+use crate::AppState;
+
+/// Every agent the hub has registered, oldest first, as a
+/// [`api::HubAgentsDto`]: the page's Machines tab lists them.
+pub(super) async fn agents(State(state): State<AppState>) -> Response {
+    let Some(pairing) = pairing_of(&state) else {
+        return not_a_hub();
+    };
+    match pairing.agents_listed().await {
+        Ok(listed) => axum::Json(api::HubAgentsDto {
+            machines: listed
+                .agents
+                .iter()
+                .map(|agent| agent_dto(agent, listed.at))
+                .collect(),
+        })
+        .into_response(),
+        Err(error) => hub_refusal(&error),
+    }
+}
+
+/// The waiting agent the path names approved, under the key the
+/// [`api::ApproveAgentDto`] holds: the one the person compared. Answered
+/// with the agent as a [`api::HubAgentDto`].
+pub(super) async fn approve(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let Some(pairing) = pairing_of(&state) else {
+        return not_a_hub();
+    };
+    let peer = match peer_of(&request) {
+        Ok(peer) => peer,
+        Err(refused) => return *refused,
+    };
+    let beyond = beyond_loopback(request.headers(), peer);
+    let session = session_of(&request);
+    // No agent ID was ever made from a path that isn't one.
+    let Ok(agent_id) = Uuid::parse_str(&id).map(AgentId::from_uuid) else {
+        return crate::refused(StatusCode::NOT_FOUND, ErrorCode::MachineUnknown);
+    };
+    // Bounded by the API's body limit, as a token's ask is.
+    let Ok(body) = axum::body::to_bytes(request.into_body(), usize::MAX).await else {
+        return crate::refused(StatusCode::BAD_REQUEST, ErrorCode::InvalidBody);
+    };
+    let Ok(api::ApproveAgentDto { key, confirmation }) = serde_json::from_slice(&body) else {
+        return crate::refused(StatusCode::BAD_REQUEST, ErrorCode::InvalidBody);
+    };
+    let Ok(agent_key) = PublicKey::from_hex(&key) else {
+        return crate::refused(StatusCode::BAD_REQUEST, ErrorCode::InvalidBody);
+    };
+    let ask = ApprovalAsk {
+        agent_id,
+        agent_key,
+        peer,
+        beyond_loopback: beyond,
+        confirmation: StepUpConfirmation::parse(confirmation).ok(),
+        session,
+    };
+    match pairing.approve_asked(ask).await {
+        Ok(Ok(record)) => {
+            let listed = ListedAgent {
+                record,
+                looks_like: None,
+                second_machine_at: None,
+            };
+            let at = approved_at(&listed.record);
+            axum::Json(agent_dto(&listed, at)).into_response()
+        }
+        Ok(Err(ApprovalRefused::Unknown)) => {
+            crate::refused(StatusCode::NOT_FOUND, ErrorCode::MachineUnknown)
+        }
+        Ok(Err(ApprovalRefused::AlreadyApproved)) => {
+            crate::refused(StatusCode::CONFLICT, ErrorCode::MachineApprovedAlready)
+        }
+        Err(refused) => ask_refusal(refused),
+    }
+}
+
+/// The agent the path names removed, waiting or approved, under the key the
+/// [`api::RemoveAgentDto`] holds: the one the person saw. Answered `204 No
+/// Content`; no step-up is asked.
+pub(super) async fn remove(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    leave(&state, &id, request, Leaving::Removed).await
+}
+
+/// The agent the path names rejected while it waits, as [`remove`] removes
+/// it, or refused `machine-approved-already` once another tab approved it:
+/// the approval and the rejection decide on the same record, so one wins.
+pub(super) async fn reject(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    leave(&state, &id, request, Leaving::Rejected).await
+}
+
+/// The agent `id` names rejected or removed, as `leaving` asks.
+async fn leave(state: &AppState, id: &str, request: Request, leaving: Leaving) -> Response {
+    let Some(pairing) = pairing_of(state) else {
+        return not_a_hub();
+    };
+    let peer = match peer_of(&request) {
+        Ok(peer) => peer,
+        Err(refused) => return *refused,
+    };
+    let beyond = beyond_loopback(request.headers(), peer);
+    // No agent ID was ever made from a path that isn't one.
+    let Ok(agent_id) = Uuid::parse_str(id).map(AgentId::from_uuid) else {
+        return crate::refused(StatusCode::NOT_FOUND, ErrorCode::MachineUnknown);
+    };
+    // Bounded by the API's body limit, as an approval's is.
+    let Ok(body) = axum::body::to_bytes(request.into_body(), usize::MAX).await else {
+        return crate::refused(StatusCode::BAD_REQUEST, ErrorCode::InvalidBody);
+    };
+    let Ok(api::RemoveAgentDto { key }) = serde_json::from_slice(&body) else {
+        return crate::refused(StatusCode::BAD_REQUEST, ErrorCode::InvalidBody);
+    };
+    let Ok(agent_key) = PublicKey::from_hex(&key) else {
+        return crate::refused(StatusCode::BAD_REQUEST, ErrorCode::InvalidBody);
+    };
+    let ask = RemovalAsk {
+        agent_id,
+        agent_key,
+        leaving,
+        beyond_loopback: beyond,
+    };
+    match pairing.remove_asked(ask).await {
+        Ok(Ok(_)) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(RemovalRefused::Unknown)) => {
+            crate::refused(StatusCode::NOT_FOUND, ErrorCode::MachineUnknown)
+        }
+        Ok(Err(RemovalRefused::Approved)) => {
+            crate::refused(StatusCode::CONFLICT, ErrorCode::MachineApprovedAlready)
+        }
+        Err(refused) => ask_refusal(refused),
+    }
+}
+
+/// When the agent's status began: approved just now, for one the hub
+/// approved this moment.
+fn approved_at(record: &AgentRecord) -> Timestamp {
+    match record.status {
+        AgentStatus::Pending { since } => since,
+        AgentStatus::Approved { at } => at,
+    }
+}
+
+/// The agent as the page lists it, `now` the time the list was read.
+fn agent_dto(listed: &ListedAgent, now: Timestamp) -> api::HubAgentDto {
+    let record = &listed.record;
+    let (status, since) = match record.status {
+        AgentStatus::Pending { since } => (api::AgentStatusDto::Pending, since),
+        AgentStatus::Approved { at } => (api::AgentStatusDto::Approved, at),
+    };
+    // A clock set back shows no wait rather than a negative one.
+    let seconds_ago = u64::try_from(since.duration_until(now).as_secs()).unwrap_or(0);
+    api::HubAgentDto {
+        machine_id: record.agent_id.as_uuid().to_string(),
+        hostname: record.hostname.as_str().to_owned(),
+        key: record.key.to_hex(),
+        fingerprint: Fingerprint::of_key(&record.key).to_string(),
+        status,
+        since: since.to_string(),
+        seconds_ago,
+        looks_like: listed.looks_like.as_ref().map(|like| api::LookalikeDto {
+            machine_id: like.agent_id.as_uuid().to_string(),
+            hostname: like.hostname.as_str().to_owned(),
+            last_seen: like.last_seen.to_string(),
+        }),
+        second_machine_at: listed.second_machine_at.map(|at| at.to_string()),
+    }
+}
