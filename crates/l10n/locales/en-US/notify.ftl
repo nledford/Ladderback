@@ -60,6 +60,15 @@ notify-restore-failed = Restoring files from { $repository } failed ({ $code }).
 # $since (instant): since when maintenance is paused, read in UTC; the zone's name follows it.
 notify-repo-maintenance-paused = Maintenance of { $repository } from this { -machine } has been paused since { DATETIME($since) } { DATETIME($since, timeZoneName: "short") }, because it holds no lease on the repository from its { -hub }.
 
+# The hub refused this paired machine's claim to maintain a repository, because another machine, named, holds its lease (technical design §7.3, decision 210). Told once each time the claim is refused anew.
+# $repository (text): the repository's alias, such as nas.
+# $holder (text): the hostname of the machine that holds the repository's lease, such as nas.
+notify-repo-claim-rejected = The { -hub } refused this { -machine }'s claim to maintain { $repository }: { $holder } maintains it. Turn maintenance of { $repository } off here, or leave it to the { -hub }.
+
+# The hub refused this paired machine's claim to maintain a repository, because another machine uses the repository, so only the hub may maintain it (technical design §7.3, decision 210). Told once each time the claim is refused anew.
+# $repository (text): the repository's alias, such as nas.
+notify-repo-claim-rejected-shared = The { -hub } refused this { -machine }'s claim to maintain { $repository }: another { -machine } uses it, so only the { -hub } may maintain it. Turn maintenance of { $repository } off here, or leave it to the { -hub }.
+
 # A machine paired with this hub has been offline for 15 minutes: the hub hasn't heard from it since (technical design §7.2, §11).
 # $machine (text): the hostname the machine paired under, such as laptop.
 # $since (instant): since when the machine is offline, read in UTC; the zone's name follows it.
@@ -138,6 +147,9 @@ notify-title-restore-failed = Restore failed
 
 # The title of a notification that a paired machine's maintenance of a repository has been paused for 14 days for want of a lease from its hub.
 notify-title-repo-maintenance-paused = Maintenance paused
+
+# The title of a notification that a paired machine's hub refused its claim to maintain a repository, because another machine maintains or uses it.
+notify-title-repo-claim-rejected = Maintenance claim refused
 
 # The title of a notification that a machine paired with this hub has been offline for 15 minutes.
 notify-title-machine-offline = Machine offline

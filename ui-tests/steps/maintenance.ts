@@ -778,12 +778,12 @@ Then("no live alert on the page contains {string}", async function (this: Browse
   assert.equal(await alerts.count(), 0, `a live alert on the page contains "${needle}"`);
 });
 
-// The daemon says this paired machine's maintenance of `alias` is paused
-// since `since`, for want of a lease from its hub (§7.3, decision 158). A
+// The daemon says where this paired machine stands on maintaining `alias`
+// (§7.3, decision 210): `standing` is the row's `maintenance-standing`. A
 // paired machine would need a hub of its own, so the list of repositories
 // says it in the daemon's stead, as the daemon writes it: on every read, or,
 // as the daemon does, only once the row says this machine maintains it.
-function saysPaused(world: BrowserWorld, alias: string, since: string, onceMaintained: boolean) {
+function saysStanding(world: BrowserWorld, alias: string, standing: Record<string, string>, onceMaintained: boolean) {
   world.contextRoutes.push(async (context) => {
     await context.route(
       (url) => url.pathname === "/api/v1/repositories",
@@ -791,11 +791,11 @@ function saysPaused(world: BrowserWorld, alias: string, since: string, onceMaint
         if (route.request().method() !== "GET") return route.continue();
         const response = await route.fetch();
         const body = (await response.json()) as {
-          repositories: { alias: string; "maintained-here"?: boolean; "maintenance-paused-since"?: string }[];
+          repositories: { alias: string; "maintained-here"?: boolean; "maintenance-standing"?: Record<string, string> }[];
         };
         for (const row of body.repositories) {
           if (row.alias === alias && (!onceMaintained || row["maintained-here"] === true)) {
-            row["maintenance-paused-since"] = since;
+            row["maintenance-standing"] = standing;
           }
         }
         await route.fulfill({ response, json: body });
@@ -804,10 +804,15 @@ function saysPaused(world: BrowserWorld, alias: string, since: string, onceMaint
   });
 }
 
+// Paused since `since`, its hub having granted no lease yet.
+function awaitingGrant(since: string): Record<string, string> {
+  return { state: "paused", reason: "awaiting-grant", since };
+}
+
 Given(
   "the daemon says maintenance of {string} from this machine is paused since {string}",
   function (this: BrowserWorld, alias: string, since: string) {
-    saysPaused(this, alias, since, false);
+    saysStanding(this, alias, awaitingGrant(since), false);
   },
 );
 
@@ -816,7 +821,14 @@ Given(
 Given(
   "the daemon says maintenance of {string} from this machine is paused since {string} once it maintains it",
   function (this: BrowserWorld, alias: string, since: string) {
-    saysPaused(this, alias, since, true);
+    saysStanding(this, alias, awaitingGrant(since), true);
+  },
+);
+
+Given(
+  "the daemon says the hub refused this machine's claim of {string} since {string}, as {string} maintains it",
+  function (this: BrowserWorld, alias: string, since: string, holder: string) {
+    saysStanding(this, alias, { state: "paused", reason: "refused", "held-by": holder, since }, false);
   },
 );
 

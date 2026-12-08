@@ -11,6 +11,7 @@
 //! while it runs, telling the hub each of these as it comes, with a
 //! heartbeat every [`HEARTBEAT_EVERY`] (decision 159).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::future::{Either, select};
@@ -23,7 +24,7 @@ use domain::fleet::{
 };
 use domain::maintenance::RepositoryReports;
 use domain::notifications::Event;
-use domain::planning::Maintenance;
+use domain::planning::{AgentConfig, Maintenance};
 use domain::{AgentId, OperationId, SignedDuration, Timestamp, Uuid};
 
 use crate::conditions;
@@ -32,7 +33,9 @@ use crate::leases::MaintenanceLeases;
 use crate::machine::MachineStanding;
 use crate::notifications::{Notify, Report};
 use crate::others_snapshots::{ListingsDue, OthersSnapshots};
-use crate::pairing::{AgentChannel, ChannelError, ConnectFailure, ConnectToHub, Connected};
+use crate::pairing::{
+    AgentChannel, ChannelError, ConnectFailure, ConnectToHub, Connected, HubGrants,
+};
 use crate::ports::{
     Appended, Clock, ConfigError, ConfigStore, DriveFlush, OperationStore, Outbox, StoreError,
 };
@@ -217,6 +220,9 @@ pub struct SyncWithHub {
     /// unreachable 15 minutes and when it is reachable again (§16,
     /// decision 199).
     hub_alerts: Option<HubAlerts>,
+    /// Whether the hub's last answer to the machine's claims came from a
+    /// hub older than decision 210, so a streak of those is warned of once.
+    older_hub: AtomicBool,
 }
 
 /// What tells the machine's own rules of its hub unreachable, and what
@@ -281,6 +287,7 @@ impl SyncWithHub {
             commands: None,
             pulse: None,
             hub_alerts: None,
+            older_hub: AtomicBool::new(false),
         }
     }
 
@@ -383,13 +390,19 @@ impl SyncWithHub {
     }
 
     /// Releases what the configuration no longer asks to maintain here,
-    /// reports every repository it uses, and takes the hub's grants.
+    /// reports every repository it uses, and takes the hub's grants; the
+    /// configuration it read, when it took them, so the refusals they
+    /// carry are told. An answer from a hub older than decision 210 is
+    /// refused and warned of, once a streak, and the connection goes on
+    /// with nothing taken: the machine keeps the leases it holds, which run
+    /// out on their own, and its reports, plans and progress still go to
+    /// the hub.
     async fn exchange_leases(
         &self,
         leasing: &Leasing,
         connected: &Connected,
         channel: &mut AgentChannel,
-    ) -> Result<(), SyncFailure> {
+    ) -> Result<Option<AgentConfig>, SyncFailure> {
         let config = leasing
             .config
             .load()
@@ -467,13 +480,26 @@ impl SyncWithHub {
             .map_err(SyncFailure::Channel)?;
         // A hub in recovery mode withholds its grants: the machine keeps
         // the leases it holds, which run out on their own.
-        let Some(grants) = channel
+        let grants = match channel
             .receive_grants()
             .await
             .map_err(SyncFailure::Channel)?
-        else {
-            return Ok(());
+        {
+            HubGrants::Granted(grants) => grants,
+            HubGrants::Withheld => return Ok(None),
+            HubGrants::FromAnOlderHub => {
+                if !self.older_hub.swap(true, Ordering::Relaxed) {
+                    log::warn!(
+                        "the hub runs an older Ladderback than this machine: its answer to this \
+                         machine's claims names no refused or deferred claims, so it is refused \
+                         and no lease is taken from it; maintenance from this machine stays \
+                         paused until the hub is upgraded, while its reports still reach the hub"
+                    );
+                }
+                return Ok(None);
+            }
         };
+        self.older_hub.store(false, Ordering::Relaxed);
         let refused = leasing
             .leases
             .take(&grants, connected.pin.recovery_number, asked_at)
@@ -495,7 +521,19 @@ impl SyncWithHub {
                 lower.floor.epoch.get(),
             );
         }
-        Ok(())
+        Ok(Some(config))
+    }
+
+    /// Tells the machine's own rules, when the sync is given them, of each
+    /// claim the hub refused that they weren't told of, by its alias in
+    /// `config`, and says what telling them left to report (decision 210).
+    async fn tell_refusals(&self, leasing: &Leasing, config: &AgentConfig) {
+        let Some(alerts) = &self.hub_alerts else {
+            return;
+        };
+        for report in leasing.leases.tell_refusals(config, &alerts.notify).await {
+            (alerts.report)(report);
+        }
     }
 
     /// This sync telling `standing` what its hub made of the machine in
@@ -620,16 +658,19 @@ impl SyncWithHub {
     /// acknowledged them as they stand in this session, waiting for that
     /// acknowledgement, and then the latest progress when one is due. The
     /// hub's commands that came meanwhile are answered after each window
-    /// and at the end. It returns how many reports it sent.
+    /// and at the end. The refusals the hub's grants carried are told last,
+    /// so a slow channel holds up nothing the hub waits for. It returns how
+    /// many reports it sent.
     async fn tell(
         &self,
         connected: &Connected,
         channel: &mut AgentChannel,
         leases: bool,
     ) -> Result<u64, SyncFailure> {
-        if leases && let Some(leasing) = &self.leases {
-            self.exchange_leases(leasing, connected, channel).await?;
-        }
+        let taken = match &self.leases {
+            Some(leasing) if leases => self.exchange_leases(leasing, connected, channel).await?,
+            _ => None,
+        };
         let sent = self.replay(channel).await?;
         if let Some(plans) = self.plans_to_tell().await {
             channel
@@ -650,6 +691,9 @@ impl SyncWithHub {
             self.told().progress = Some((progress, self.clock.monotonic()));
         }
         self.answer_held(channel).await?;
+        if let (Some(leasing), Some(config)) = (&self.leases, taken) {
+            self.tell_refusals(leasing, &config).await;
+        }
         Ok(sent)
     }
 
@@ -915,7 +959,8 @@ impl SyncWithHub {
 
     /// Tells the hub what is due on `channel`, if anything: the leases,
     /// when [`GRANTS_EVERY`] passed since `leased_at`, after the listings
-    /// they need, which run while the heartbeat at `beat_at` goes on. A
+    /// they need, which run while the heartbeat at `beat_at` goes on, as
+    /// does telling the machine's rules of the claims the hub refused. A
     /// configuration the machine can't read skips the leases, with a
     /// warning, and keeps the connection: it is the machine's trouble, not
     /// the hub's.
@@ -956,9 +1001,21 @@ impl SyncWithHub {
                 return Err(SyncFailure::Stalled);
             }
             match self.exchange_leases(leasing, connected, channel).await {
-                Ok(()) => {
+                Ok(taken) => {
                     holding.unconfigured = false;
                     *leased_at = Some(started);
+                    // A channel that is slow to answer holds up neither
+                    // the heartbeats nor the reports after it (decision
+                    // 199's way with `hub.reachable`).
+                    if let Some(config) = taken {
+                        self.beating_while(
+                            channel,
+                            beat_at,
+                            holding,
+                            self.tell_refusals(leasing, &config),
+                        )
+                        .await?;
+                    }
                 }
                 Err(SyncFailure::Config(error)) => {
                     if !holding.unconfigured {

@@ -88,7 +88,7 @@ async fn catalog_at(
         sources: Arc::new(app::fakes::FakeSources),
         reads: Arc::default(),
         listings: Arc::default(),
-        leases: None,
+        paired: None,
         link: Arc::new(NameWatch::new(
             Arc::new(app::fakes::FakeNetworkLink::new()),
             || {},
@@ -131,7 +131,7 @@ async fn the_plans_list_carries_the_planned_run_of_each_scheduled_plan() {
         sources: Arc::new(app::fakes::FakeSources),
         reads: Arc::default(),
         listings: Arc::default(),
-        leases: None,
+        paired: None,
         link: Arc::new(NameWatch::new(
             Arc::new(app::fakes::FakeNetworkLink::new()),
             || {},
@@ -223,33 +223,59 @@ async fn the_repositories_list_says_since_when_maintenance_here_is_paused() {
     .expect("the pauses are kept");
     let clock = Arc::new(app::fakes::FakeClock::new(since));
     let catalog = ConfigCatalog {
-        config,
+        config: Arc::clone(&config) as _,
         engine: engine(),
         operations: Arc::new(app::fakes::InMemoryOperationStore::new()),
         schedules: Arc::new(app::fakes::InMemoryScheduleStore::new()),
         sources: Arc::new(app::fakes::FakeSources),
         reads: Arc::default(),
         listings: Arc::default(),
-        leases: Some(Arc::new(app::leases::MaintenanceLeases::new(
-            identity, cache, clock,
-        ))),
+        paired: Some(crate::composition::catalog::Paired {
+            leases: Arc::new(app::leases::MaintenanceLeases::new(
+                identity,
+                cache,
+                Arc::clone(&clock) as _,
+            )),
+            heard: Arc::default(),
+            listings_due: Arc::new(app::others_snapshots::ListingsDue::new(
+                Arc::clone(&config) as _,
+                Arc::new(app::fakes::InMemoryOperationStore::new()),
+                Arc::default(),
+                app::snapshots::ListSnapshots::new(
+                    engine(),
+                    Arc::clone(&clock) as _,
+                    app::secrets::ResolveRepository::new(Arc::new(
+                        app::fakes::FakeSecrets::default(),
+                    )),
+                    Arc::default(),
+                ),
+                Arc::new(app::fakes::SeededRandom::new(1)),
+                domain::AgentId::from_uuid(uuid::Uuid::from_u128(1)),
+                clock,
+            )),
+        }),
         link: Arc::new(NameWatch::new(
             Arc::new(app::fakes::FakeNetworkLink::new()),
             || {},
         )),
     };
     let listed = catalog.repositories().await.expect("the list");
-    let shown: Vec<(&str, Option<&str>)> = listed
+    let shown: Vec<(&str, Option<&api::MaintenanceStandingDto>)> = listed
         .repositories
         .iter()
-        .map(|row| (row.alias.as_str(), row.maintenance_paused_since.as_deref()))
+        .map(|row| (row.alias.as_str(), row.maintenance_standing.as_ref()))
         .collect();
+    let awaiting = |since: Option<&str>| api::MaintenanceStandingDto::Paused {
+        reason: api::PauseReasonDto::AwaitingGrant,
+        held_by: None,
+        since: since.map(str::to_owned),
+    };
     assert_eq!(
         shown,
         vec![
-            ("docs", None),
-            ("music", None),
-            ("photos", Some("2027-01-15T08:00:00Z")),
+            ("docs", Some(&awaiting(None))),
+            ("music", Some(&api::MaintenanceStandingDto::NotOurs)),
+            ("photos", Some(&awaiting(Some("2027-01-15T08:00:00Z")))),
         ]
     );
 }

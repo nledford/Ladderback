@@ -19,7 +19,7 @@ pub use agent::{
     AgentHandshake, AgentPairing, AgentPairingError, AwaitingPaired, ChallengeRefused,
     HubModeRefused, PairedHub, hub_mode_allowed,
 };
-pub use channel::{AgentChannel, ChannelError};
+pub use channel::{AgentChannel, ChannelError, HubGrants};
 pub use client::{PairFailure, PairWithHub};
 pub use connection::{ConnectFailure, ConnectToHub, Connected};
 pub use heard::HeardFromHub;
@@ -38,7 +38,7 @@ pub use session::{
     BINDING_UNAVAILABLE, HubSession, HubStep, OUTBOX_DIVERGED, PROTOCOL_ERROR, SEQUENCE_ERROR,
 };
 pub use state::PairingState;
-pub use wire::ReadPage;
+pub use wire::{MAX_REPORTED_REPOSITORIES, ReadPage};
 pub(crate) use wire::{fitted, plans_in_one_frame};
 
 #[cfg(test)]

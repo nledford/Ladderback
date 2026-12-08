@@ -490,6 +490,63 @@ async fn i1_a_failed_listing_is_tried_again_at_the_next_sync_and_warned_of_once(
     assert_eq!(warned("app::others_snapshots"), 1);
 }
 
+/// Since when each repository's listing has failed is kept from its first
+/// failure through the ones after it, and dropped once a listing succeeds;
+/// a later failure starts a new streak (decision 210).
+#[tokio::test]
+async fn a_failing_listing_is_dated_from_the_first_failure_of_its_streak() {
+    use std::collections::BTreeMap;
+
+    let due = due().await;
+    assert_eq!(due.listings.failing_since(), BTreeMap::new());
+    due.engine.fails(photos(), true);
+    due.listings.list().await;
+    let first = due.clock.now();
+    due.clock.advance(days(1));
+    due.listings.list().await;
+    assert_eq!(
+        due.listings.failing_since(),
+        BTreeMap::from([(photos(), first)])
+    );
+    due.engine.fails(photos(), false);
+    due.clock.advance(days(1));
+    due.listings.list().await;
+    assert_eq!(due.listings.failing_since(), BTreeMap::new());
+    due.engine.fails(photos(), true);
+    due.clock.advance(days(2));
+    due.listings.list().await;
+    assert_eq!(
+        due.listings.failing_since(),
+        BTreeMap::from([(photos(), due.clock.now())])
+    );
+}
+
+/// A listing that succeeds anywhere the daemon lists, as the Snapshots
+/// page's does, ends the streak a failed listing before a sync started:
+/// the standing no longer says listing fails (decision 210).
+#[tokio::test]
+async fn a_listing_that_succeeds_on_the_snapshots_page_ends_a_failing_streak() {
+    use std::collections::BTreeMap;
+
+    let due = due().await;
+    due.engine.fails(photos(), true);
+    due.listings.list().await;
+    assert_eq!(
+        due.listings.failing_since(),
+        BTreeMap::from([(photos(), due.clock.now())])
+    );
+    run_noted(
+        &due.seen,
+        Job::Ls(access()),
+        vec![
+            started(Some(photos())),
+            EngineEvent::Succeeded(EngineResult::Snapshots(vec![])),
+        ],
+    )
+    .await;
+    assert_eq!(due.listings.failing_since(), BTreeMap::new());
+}
+
 /// No repository is listed while a maintenance of it runs here; the others
 /// are (decision 156).
 #[tokio::test]

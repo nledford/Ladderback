@@ -20,11 +20,15 @@ To tell, a machine lists each repository it asks to maintain at most once a day,
 
 ## When maintenance is paused
 
-A paired machine that holds no lease on a repository it asks to maintain forgets, prunes, checks and adopts nothing there; its backups run as usual. The **Repositories** page says **Maintained from this machine, but paused: it holds no lease on this repository from its hub.**, and the **Snapshots** page says since when. **Forget snapshots** and the other maintenance buttons are refused with the code `maintenance-no-lease`. Maintenance starts again once the hub grants a lease.
+A paired machine that holds no lease on a repository it asks to maintain forgets, prunes, checks and adopts nothing there; its backups run as usual. **Forget snapshots** and the other maintenance buttons are refused with the code `maintenance-no-lease`.
 
-The pause shows from the moment you turn maintenance on with **Turn on maintenance** for a repository the hub doesn't lease to this machine, for example one it leases to another machine, and the **Snapshots** page warns of it at once. Turning maintenance off ends the pause. A repository whose ID was never recorded shows no pause, though its maintenance is refused all the same.
+The **Repositories** page says **Maintained from this machine, but paused: its hub refused the claim, because another machine maintains or uses this repository.** when the hub refused the claim, and **Maintained from this machine, but paused: it holds no lease on this repository from its hub.** for any other reason. The **Snapshots** page says why, and since when: the hub hasn't approved this machine, hasn't granted a lease yet, refused the claim or hasn't decided on it; or the lease ran out, the entry records no repository ID, the machine keeps more repositories than one report can name, or listing the repository fails. When the hub refused the claim, it names the machine that maintains the repository, or says another machine uses it, and offers **Stop maintaining from this machine**; setting the entry's maintenance to `hub` works too.
 
-Once maintenance of a repository has been paused for 14 days, the machine sends the notification event `repo.maintenance_paused` once, to each rule that names it, so a machine that lost its hub doesn't go unnoticed.
+The pause shows from the moment you turn maintenance on with **Turn on maintenance** for a repository the hub doesn't lease to this machine, for example one it leases to another machine, and the **Snapshots** page warns of it at once. Turning maintenance off ends the pause. A repository whose ID was never recorded shows as paused, with no date, and its maintenance is refused.
+
+Each time the hub refuses a claim, the machine sends the notification event `repo.claim_rejected` once, to each rule that names it, naming the machine that maintains the repository when the hub said. Once maintenance of a repository has been paused for 14 days, the machine sends `repo.maintenance_paused` once, so a machine that lost its hub doesn't go unnoticed.
+
+Upgrade the hub before its machines: a machine refuses the leases of a hub that runs an older Ladderback, keeps its maintenance paused, and says so in its log, while its backups and their reports go on as usual.
 
 `maintenance = "hub"` in a repository's entry leaves it to the hub, and the Repositories page says **Left to the hub to maintain.** The hub doesn't maintain repositories itself yet, so nothing maintains such a repository. Since it is left to Ladderback, its **Snapshots** page still warns not to run `forget`, `prune`, `rewrite` or `repair` on it with restic or the rustic command line ([Getting started](getting-started.md#5-restore-a-file)).
 

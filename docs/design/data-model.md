@@ -173,6 +173,8 @@ Each of those caps raises `let_go`, so the page can say how many were let go, an
 
 `0015_repository_reporters.sql` adds the hub's `repository_reporters`, one row for each repository a machine's reports ever named, keyed by `repo_id` and `machine_id` ([decision 207](decisions/207-the-hubs-own-maintenance-claims-in-its-lease-registry.md)). Unlike `ownership_reports`, which a machine's next report replaces, a row stays when a later report leaves the repository out, and when the machine is removed: `machine_id` references no machine, since the start window, not the removal, ends the hub's wait for a machine that may still hold a lease the hub lost (decision 178). After the hub's start, its own claim on a repository waits only for the machines listed here that haven't reported since. The migration fills it from each machine's last report and each lease a machine still on the hub holds or held last.
 
+`0016_machine_verdicts.sql` adds a paired machine's `machine_verdicts`, one row for each claim its hub's last `RepoGrants` didn't grant, keyed by `repo_id`: `verdict` is `refused` or `deferred`, `held_by` the holder's hostname a refusal names (none when another machine uses the repository), and `told` whether the notification rules took the refusal (`repo.claim_rejected`). Each set of grants replaces every row with the leases, and the watch that notes pauses never writes it ([decision 210](decisions/210-a-paired-machine-says-why-its-maintenance-is-paused.md)).
+
 **The hub's tables ship in every build,** as the hub does from the MVP's release; a release before it held them empty (§16, decision 122).
 
 The tables:

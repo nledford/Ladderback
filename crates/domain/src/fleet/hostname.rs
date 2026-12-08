@@ -49,6 +49,26 @@ impl Hostname {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The name cut to at most `bytes` bytes, at a character boundary, with
+    /// no space left at its end: the whole name when it fits. A name whose
+    /// first character is longer than `bytes` is kept whole.
+    #[must_use]
+    pub fn cut_to(&self, bytes: usize) -> Self {
+        if self.0.len() <= bytes {
+            return self.clone();
+        }
+        let mut end = 0;
+        for (at, character) in self.0.char_indices() {
+            let next = at.saturating_add(character.len_utf8());
+            if next > bytes && end > 0 {
+                break;
+            }
+            end = next;
+        }
+        let kept = self.0.get(..end).unwrap_or(&self.0).trim_end();
+        Self(kept.to_owned())
+    }
 }
 
 impl fmt::Debug for Hostname {
@@ -330,5 +350,33 @@ mod tests {
         ] {
             assert!(Hostname::parse(&format!("lap{kept}top")).is_ok(), "{kept}");
         }
+    }
+
+    #[test]
+    fn a_name_that_fits_is_kept_whole() {
+        let name = Hostname::parse("nas").unwrap();
+        assert_eq!(name.cut_to(3), name);
+        assert_eq!(name.cut_to(63), name);
+    }
+
+    #[test]
+    fn a_long_name_is_cut_at_a_character_boundary() {
+        // "é" is 2 bytes: "aéé" is 5, so a cut at 3 or 4 keeps "aé", at 2 "a".
+        let name = Hostname::parse("aéé").unwrap();
+        assert_eq!(name.cut_to(4).as_str(), "aé");
+        assert_eq!(name.cut_to(3).as_str(), "aé");
+        assert_eq!(name.cut_to(2).as_str(), "a");
+    }
+
+    #[test]
+    fn a_cut_leaves_no_space_at_its_end() {
+        let name = Hostname::parse("Nick's NAS").unwrap();
+        assert_eq!(name.cut_to(7).as_str(), "Nick's");
+    }
+
+    #[test]
+    fn a_first_character_longer_than_the_cut_is_kept() {
+        let name = Hostname::parse("ノート").unwrap();
+        assert_eq!(name.cut_to(1).as_str(), "ノ");
     }
 }

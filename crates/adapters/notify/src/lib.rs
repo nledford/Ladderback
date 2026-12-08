@@ -381,6 +381,19 @@ fn default_message(localizer: &Localizer, event: &Event) -> String {
                 ),
             ],
         ),
+        EventKind::RepoClaimRejected => match &event.machine {
+            Some(holder) => (
+                msg::NOTIFY_REPO_CLAIM_REJECTED,
+                vec![
+                    ("repository", MsgArg::Text(repository)),
+                    ("holder", MsgArg::Text(holder.as_str().to_owned())),
+                ],
+            ),
+            None => (
+                msg::NOTIFY_REPO_CLAIM_REJECTED_SHARED,
+                vec![("repository", MsgArg::Text(repository))],
+            ),
+        },
         EventKind::MachineOffline => (
             msg::NOTIFY_MACHINE_OFFLINE,
             vec![
@@ -450,6 +463,7 @@ fn title(localizer: &Localizer, kind: EventKind) -> String {
         EventKind::CheckFailed => msg::NOTIFY_TITLE_CHECK_FAILED,
         EventKind::RestoreFailed => msg::NOTIFY_TITLE_RESTORE_FAILED,
         EventKind::RepoMaintenancePaused => msg::NOTIFY_TITLE_REPO_MAINTENANCE_PAUSED,
+        EventKind::RepoClaimRejected => msg::NOTIFY_TITLE_REPO_CLAIM_REJECTED,
         EventKind::MachineOffline => msg::NOTIFY_TITLE_MACHINE_OFFLINE,
         EventKind::MachineOnline => msg::NOTIFY_TITLE_MACHINE_ONLINE,
         EventKind::HubUnreachable => msg::NOTIFY_TITLE_HUB_UNREACHABLE,

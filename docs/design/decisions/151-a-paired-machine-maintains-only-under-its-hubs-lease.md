@@ -35,3 +35,5 @@
 - A scheduled forget, prune or check that is refused leaves only a log line. A machine whose leases lapsed, because it was away from a hub it can reach only on its LAN for over 7 days or its hub is gone, stops its scheduled maintenance silently. #1473 adds a visible paused state and an alert.
 
 **Amended by [decision 163](163-the-wire-and-stored-names-say-machine.md)** (2026-11-25, #1220): the tables `agent_leases` and `agent_epoch_floors` are `machine_leases` and `machine_epoch_floors` (migration `0029_machine_names.sql`).
+
+**Amended by [decision 210](210-a-paired-machine-says-why-its-maintenance-is-paused.md)** (2026-12-06, #2046): `RepoGrants` also carries the hub's verdict on each claim it didn't grant, `refused` naming the holder or `deferred`, both required, so a machine says why it holds no lease.

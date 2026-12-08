@@ -14,7 +14,8 @@
 //! `features/fleet/hub_commands_e2e.feature`, and the `@e2e` scenarios of
 //! `features/fleet/pairing_from_the_machines_page.feature`,
 //! `features/fleet/recovery_kit.feature` and
-//! `features/fleet/one_hub_per_machine.feature`.
+//! `features/fleet/one_hub_per_machine.feature`, and
+//! `features/fleet/claim_rejected.feature`.
 
 use std::io::Write as _;
 use std::net::SocketAddr;
@@ -25,6 +26,7 @@ use testkit::children::Owned;
 
 use super::{Agent, LADDERBACK, blocking};
 
+mod claim_rejected;
 mod hub;
 mod hub_commands;
 mod hub_mode;

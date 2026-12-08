@@ -254,6 +254,8 @@ impl ScheduledWaitWorld {
                         .expect("a time"),
                     signature: Signature::from_bytes([0; 64]).expect("a signature"),
                 }],
+                refused: Vec::new(),
+                deferred: Vec::new(),
             };
             leases
                 .take(&grants, 0, now)

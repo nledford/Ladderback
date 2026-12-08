@@ -869,7 +869,7 @@ fn run_daemon(
     let paired = Arc::new(tokio::sync::Notify::new());
     // What the hub says of the machine, which its page's pairing and its
     // reports tell and its page shows.
-    let heard = Arc::new(app::pairing::HeardFromHub::default());
+    let heard = background.heard();
     // The start's own line names no way out for a copied data folder: a
     // machine that isn't a hub takes a new machine ID, and a hub doesn't
     // (decision 137; said below).
@@ -929,7 +929,18 @@ fn run_daemon(
         // The hub's own maintenance claims each repository in the registry
         // its pairing decides machines' claims in, so the hub and a machine
         // never both maintain one (I1; decision 207).
-        let owners = hub::hub_owners(&operation_log.store, at_start, Some(background.hold()));
+        // A claim the hub's own lease refuses names the hub by this
+        // computer's hostname (decision 210).
+        let named = platform::agent_id::load(&data_dir)
+            .ok()
+            .flatten()
+            .zip(domain::fleet::Hostname::parse(&platform::hostname()).ok());
+        let owners = hub::hub_owners(
+            &operation_log.store,
+            at_start,
+            Some(background.hold()),
+            named,
+        );
         background.serve_owners(Arc::clone(&owners));
         let pairing = hub::hub_pairing(&data_dir, Arc::clone(&operation_log.store), owners)
             // It tells the page's browsers of its machines as they pair, are

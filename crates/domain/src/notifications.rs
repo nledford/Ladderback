@@ -62,6 +62,10 @@ pub enum EventKind {
     /// want of a lease from its hub for 14 days (§7.3): told once per
     /// pause.
     RepoMaintenancePaused,
+    /// The hub refused a paired machine's claim of a repository it asks to
+    /// maintain (§7.3; §16, decision 210): told once each time the claim
+    /// enters the refusal.
+    RepoClaimRejected,
     /// An approved machine has been offline for 15 minutes, as its hub
     /// sees it (§7.2; §16, decision 168): told once per time it goes
     /// offline.
@@ -104,7 +108,7 @@ pub enum Ping {
 
 impl EventKind {
     /// Every event, in the order rules list them.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::BackupStarted,
         Self::BackupSucceeded,
         Self::BackupWarning,
@@ -116,6 +120,7 @@ impl EventKind {
         Self::CheckFailed,
         Self::RestoreFailed,
         Self::RepoMaintenancePaused,
+        Self::RepoClaimRejected,
         Self::MachineOffline,
         Self::MachineOnline,
         Self::HubUnreachable,
@@ -139,6 +144,7 @@ impl EventKind {
             Self::CheckFailed => "check.failed",
             Self::RestoreFailed => "restore.failed",
             Self::RepoMaintenancePaused => "repo.maintenance_paused",
+            Self::RepoClaimRejected => "repo.claim_rejected",
             Self::MachineOffline => "machine.offline",
             Self::MachineOnline => "machine.online",
             Self::HubUnreachable => "hub.unreachable",
@@ -173,6 +179,7 @@ impl EventKind {
             | Self::CheckFailed
             | Self::RestoreFailed
             | Self::RepoMaintenancePaused
+            | Self::RepoClaimRejected
             | Self::MachineOffline
             | Self::HubUnreachable
             | Self::HubRecoveryKitViewed => Ping::Fail,
@@ -350,6 +357,28 @@ impl Event {
             codes: Vec::new(),
             attempt: None,
             machine: None,
+            kit_view: None,
+        }
+    }
+
+    /// The event of the hub's refusal, noted at `at`, of this paired
+    /// machine's claim of `repository`, by its alias here: `held_by`, the
+    /// machine the event names, maintains it; none when another machine
+    /// uses it.
+    pub fn claim_rejected(
+        repository: RepositoryAlias,
+        held_by: Option<Hostname>,
+        at: Timestamp,
+    ) -> Self {
+        Self {
+            kind: EventKind::RepoClaimRejected,
+            operation: None,
+            plan: None,
+            repository: Some(repository),
+            at,
+            codes: Vec::new(),
+            attempt: None,
+            machine: held_by,
             kit_view: None,
         }
     }

@@ -9,8 +9,10 @@
 
 use app::ports::{LeaseCache, StoreError};
 use async_trait::async_trait;
-use domain::fleet::{SIGNATURE_BYTES, Signature};
-use domain::maintenance::{EpochFloor, FloorProof, HeldLease, HeldLeases, LeaseEpoch, Pause};
+use domain::fleet::{Hostname, SIGNATURE_BYTES, Signature};
+use domain::maintenance::{
+    EpochFloor, FloorProof, HeldLease, HeldLeases, KeptVerdict, LeaseEpoch, Pause, Verdict,
+};
 use domain::{RepositoryId, Timestamp};
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Connection, Row};
@@ -26,6 +28,11 @@ const PAUSES: &str = "SELECT repo_id, since, alerted FROM machine_maintenance_pa
 
 const KEEP_PAUSE: &str =
     "INSERT INTO machine_maintenance_paused (repo_id, since, alerted) VALUES (?1, ?2, ?3)";
+
+const VERDICTS: &str = "SELECT repo_id, verdict, held_by, told FROM machine_verdicts";
+
+const KEEP_VERDICT: &str =
+    "INSERT INTO machine_verdicts (repo_id, verdict, held_by, told) VALUES (?1, ?2, ?3, ?4)";
 
 const KEEP_LEASE: &str = "INSERT INTO machine_leases (repo_id, epoch, ends_at) VALUES (?1, ?2, ?3)";
 
@@ -97,8 +104,17 @@ impl LeaseCache for SqliteStore {
                 ))
             })
             .collect::<Result<Vec<_>, StoreError>>()?;
+        let verdicts = sqlx::query(VERDICTS)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(unavailable)?
+            .iter()
+            .map(|row| Ok((repository_of(row)?, verdict_of(row)?)))
+            .collect::<Result<Vec<_>, StoreError>>()?;
         tx.commit().await.map_err(unavailable)?;
-        Ok(HeldLeases::from_parts(leases, floors, proofs).with_pauses(pauses))
+        Ok(HeldLeases::from_parts(leases, floors, proofs)
+            .with_pauses(pauses)
+            .with_verdicts(verdicts))
     }
 
     async fn save(&self, leases: &HeldLeases) -> Result<(), StoreError> {
@@ -116,6 +132,24 @@ impl LeaseCache for SqliteStore {
             .execute(&mut *tx)
             .await
             .map_err(unavailable)?;
+        sqlx::query("DELETE FROM machine_verdicts")
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        for (repository, kept) in leases.verdicts() {
+            let (verdict, held_by) = match &kept.verdict {
+                Verdict::Refused { held_by } => ("refused", held_by.as_ref()),
+                Verdict::Deferred => ("deferred", None),
+            };
+            sqlx::query(KEEP_VERDICT)
+                .bind(repository.as_str())
+                .bind(verdict)
+                .bind(held_by.map(Hostname::as_str))
+                .bind(kept.told)
+                .execute(&mut *tx)
+                .await
+                .map_err(unavailable)?;
+        }
         for (repository, lease) in leases.leases() {
             sqlx::query(KEEP_LEASE)
                 .bind(repository.as_str())
@@ -205,6 +239,24 @@ fn proof_of(row: &SqliteRow) -> Result<Option<FloorProof>, StoreError> {
         }
         _ => Err(corrupt("signature")),
     }
+}
+
+fn verdict_of(row: &SqliteRow) -> Result<KeptVerdict, StoreError> {
+    let kind: String = row.try_get("verdict").map_err(unavailable)?;
+    let held_by: Option<String> = row.try_get("held_by").map_err(unavailable)?;
+    let verdict = match kind.as_str() {
+        "refused" => Verdict::Refused {
+            held_by: held_by
+                .map(|name| Hostname::parse(&name).map_err(|_| corrupt("held_by")))
+                .transpose()?,
+        },
+        "deferred" => Verdict::Deferred,
+        _ => return Err(corrupt("verdict")),
+    };
+    Ok(KeptVerdict {
+        verdict,
+        told: row.try_get("told").map_err(unavailable)?,
+    })
 }
 
 fn corrupt(name: &str) -> StoreError {

@@ -45,8 +45,9 @@ use domain::fleet::{
     MachineIdentifier, OsUserName, PublicKey, SeedFile, TokenTls,
 };
 use domain::maintenance::{
-    ClaimOutcome, ClaimRefused, EpochLower, Lease, LeaseEpoch, NoLease, ProvenFloor,
-    ReleaseRefused, RepoGrants, RepositoryOwnership, RepositoryReport, RepositoryReports,
+    ClaimOutcome, ClaimRefused, EpochLower, Lease, LeaseEpoch, MaintenanceStanding, NoLease,
+    PauseReason, ProvenFloor, ReleaseRefused, RepoGrants, RepositoryOwnership, RepositoryReport,
+    RepositoryReports,
 };
 use domain::notifications::{
     Channel, ChannelKind, ChannelName, EventKind, Notifications, Rule, RuleName,
@@ -160,6 +161,10 @@ struct Holder {
     leases: Arc<MaintenanceLeases>,
     clock: Arc<FakeClock>,
     refused: Vec<EpochLower>,
+    /// Whether the hub last said it holds the machine approved.
+    approved: Option<bool>,
+    /// Since when each repository's listing has failed.
+    listing_failing: BTreeMap<RepositoryId, Timestamp>,
     others: Arc<OthersSnapshots>,
     maintains: Vec<RepositoryId>,
     told: Vec<RepositoryReport>,
@@ -476,6 +481,8 @@ impl OwnershipWorld {
                 leases,
                 clock,
                 refused: Vec::new(),
+                approved: None,
+                listing_failing: BTreeMap::new(),
                 others: Arc::default(),
                 maintains: Vec::new(),
                 told: Vec::new(),
@@ -509,13 +516,20 @@ impl OwnershipWorld {
     /// `machine` claims `repository` and takes the hub's grants in answer;
     /// grants the hub withholds leave it what it holds.
     async fn hear(&mut self, machine: &str, repository: &str) {
+        self.hear_shared(machine, repository, false).await;
+    }
+
+    /// `machine` reports its claim of `repository`, holding another
+    /// machine's snapshots when `shared`, takes the hub's answer, and tells
+    /// its notification rules of each refusal, as its sync does.
+    async fn hear_shared(&mut self, machine: &str, repository: &str, shared: bool) {
         let id = self.repository(repository);
         let agent = self.machine(machine);
         let asked_at = self.holder(machine).await.clock.now();
         let report = RepositoryReport {
             repository: id,
             request: Maintenance::Local,
-            holds_other_agents_snapshots: false,
+            holds_other_agents_snapshots: shared,
             floor: None,
         };
         let reports = if self.floorless.contains(machine) {
@@ -535,24 +549,31 @@ impl OwnershipWorld {
             .grant(agent, &reports, &proven)
             .await
             .expect("the registry answers");
-        let (generation, signed_at, leases) = match granting {
+        let (generation, signed_at, leases, verdicts) = match granting {
             Granting::Leases {
                 generation,
                 signed_at,
                 leases,
-            } => (generation, signed_at, leases),
+                verdicts,
+            } => (generation, signed_at, leases, verdicts),
             Granting::Withheld | Granting::Held => return,
             Granting::NotApproved => panic!("an approved machine is answered"),
         };
         let keys = self.keys().await;
         let grants = signed_grants(&FakeSigning, keys, agent, generation, signed_at, leases)
-            .expect("the hub signs");
+            .expect("the hub signs")
+            .with_verdicts(verdicts);
         let holder = self.holder(machine).await;
         holder.refused = holder
             .leases
             .take(&grants, 0, asked_at)
             .await
             .expect("the cache answers");
+        let leases = holder.leases.clone();
+        if let Some(watcher) = self.watchers.get(machine) {
+            let config = watcher.config.load().await.expect("the config reads");
+            assert_eq!(leases.tell_refusals(&config, &watcher.notify).await, vec![]);
+        }
     }
 
     /// The keys the hub signs its grants with.
@@ -1640,7 +1661,7 @@ async fn asks_to_maintain_with(
     machine: &str,
     repository: &str,
     maintenance: Maintenance,
-    rule: Option<&str>,
+    rule: Option<(&str, EventKind)>,
 ) {
     let id = world.ownership.repository(repository);
     let entry = RepositoryConfig {
@@ -1667,7 +1688,7 @@ async fn asks_to_maintain_with(
     )
     .unwrap();
     let secrets = Arc::new(FakeSecrets::new());
-    if let Some(name) = rule {
+    if let Some((name, event)) = rule {
         secrets.set_env("DEMO_OPS_URL", "https://ops.example/hook");
         let channel = ChannelName::parse(name).unwrap();
         let notifications = Notifications::new(
@@ -1682,13 +1703,7 @@ async fn asks_to_maintain_with(
             )]),
             BTreeMap::from([(
                 RuleName::parse(name).unwrap(),
-                Rule::new(
-                    BTreeSet::from([EventKind::RepoMaintenancePaused]),
-                    channel,
-                    BTreeSet::new(),
-                    None,
-                )
-                .unwrap(),
+                Rule::new(BTreeSet::from([event]), channel, BTreeSet::new(), None).unwrap(),
             )]),
         )
         .unwrap();
@@ -1755,7 +1770,7 @@ async fn asks_to_maintain_with_a_rule(
         &machine,
         &repository,
         Maintenance::Local,
-        Some(&channel),
+        Some((&channel, EventKind::RepoMaintenancePaused)),
     )
     .await;
 }
@@ -2301,4 +2316,195 @@ async fn removed_from_the_hub(world: &mut Agent, machine: String) {
     .expect("the registry answers");
     assert!(removed.is_ok(), "{removed:?}");
     world.ownership.owners.forget(agent_id);
+}
+
+#[given(
+    expr = "{string} asks to maintain {string}, with a rule that sends \"repo.claim_rejected\" to the webhook channel {string}"
+)]
+async fn asks_to_maintain_with_a_refusal_rule(
+    world: &mut Agent,
+    machine: String,
+    repository: String,
+    channel: String,
+) {
+    asks_to_maintain_with(
+        world,
+        &machine,
+        &repository,
+        Maintenance::Local,
+        Some((&channel, EventKind::RepoClaimRejected)),
+    )
+    .await;
+}
+
+#[when(
+    expr = "{string} claims the repository {string}, which holds another machine's snapshots, and hears the hub's answer"
+)]
+async fn claims_shared_and_hears(world: &mut Agent, machine: String, repository: String) {
+    world
+        .ownership
+        .hear_shared(&machine, &repository, true)
+        .await;
+}
+
+#[given(expr = "{string} heard that the hub holds it pending")]
+async fn heard_pending(world: &mut Agent, machine: String) {
+    world.ownership.holder(&machine).await.approved = Some(false);
+}
+
+#[given(expr = "listing {string} on {string} has failed since now")]
+async fn listing_failing(world: &mut Agent, repository: String, machine: String) {
+    let id = world.ownership.repository(&repository);
+    let holder = world.ownership.holder(&machine).await;
+    let now = holder.clock.now();
+    holder.listing_failing.insert(id, now);
+}
+
+/// `machine` starts again over the cache and key files it kept.
+#[when(expr = "{string} restarts")]
+async fn machine_restarts(world: &mut Agent, machine: String) {
+    let holder = world.ownership.holder(&machine).await;
+    holder.leases = Arc::new(MaintenanceLeases::new(
+        holder.identity.clone(),
+        holder.cache.clone(),
+        holder.clock.clone(),
+    ));
+}
+
+/// `machine`'s maintenance standing on `repository` now.
+async fn standing(world: &mut Agent, machine: &str, repository: &str) -> MaintenanceStanding {
+    let config = watcher(world, machine).config.load().await.unwrap();
+    let holder = world.ownership.holder(machine).await;
+    let mut standings = holder
+        .leases
+        .standings(&config, holder.approved, &holder.listing_failing)
+        .await;
+    standings
+        .remove(&RepositoryAlias::parse(repository).unwrap())
+        .expect("a standing for each repository the machine keeps")
+}
+
+/// The reason `machine`'s maintenance of `repository` is paused.
+async fn pause_reason(world: &mut Agent, machine: &str, repository: &str) -> PauseReason {
+    match standing(world, machine, repository).await {
+        MaintenanceStanding::Paused { reason, .. } => reason,
+        other => panic!("paused: {other:?}"),
+    }
+}
+
+#[then(expr = "the maintenance standing of {string} on {string} is maintaining")]
+async fn standing_maintaining(world: &mut Agent, repository: String, machine: String) {
+    let standing = standing(world, &machine, &repository).await;
+    assert!(
+        matches!(standing, MaintenanceStanding::Maintaining { .. }),
+        "{standing:?}"
+    );
+}
+
+#[then(expr = "the maintenance standing of {string} on {string} is not its own")]
+async fn standing_not_ours(world: &mut Agent, repository: String, machine: String) {
+    assert_eq!(
+        standing(world, &machine, &repository).await,
+        MaintenanceStanding::NotOurs
+    );
+}
+
+#[then(
+    expr = "the maintenance standing of {string} on {string} is refused because {string} maintains it"
+)]
+async fn standing_refused_by(
+    world: &mut Agent,
+    repository: String,
+    machine: String,
+    holder: String,
+) {
+    assert_eq!(
+        pause_reason(world, &machine, &repository).await,
+        PauseReason::Refused {
+            held_by: Some(Hostname::parse(&holder).unwrap())
+        }
+    );
+}
+
+#[then(
+    expr = "the maintenance standing of {string} on {string} is refused because another machine uses it"
+)]
+async fn standing_refused_shared(world: &mut Agent, repository: String, machine: String) {
+    assert_eq!(
+        pause_reason(world, &machine, &repository).await,
+        PauseReason::Refused { held_by: None }
+    );
+}
+
+#[then(expr = "the maintenance standing of {string} on {string} is awaiting a grant")]
+async fn standing_awaiting_grant(world: &mut Agent, repository: String, machine: String) {
+    assert_eq!(
+        pause_reason(world, &machine, &repository).await,
+        PauseReason::AwaitingGrant
+    );
+}
+
+#[then(expr = "the maintenance standing of {string} on {string} is awaiting approval")]
+async fn standing_awaiting_approval(world: &mut Agent, repository: String, machine: String) {
+    assert_eq!(
+        pause_reason(world, &machine, &repository).await,
+        PauseReason::AwaitingApproval
+    );
+}
+
+#[then(expr = "the maintenance standing of {string} on {string} is a lease that ran out")]
+async fn standing_lease_expired(world: &mut Agent, repository: String, machine: String) {
+    assert_eq!(
+        pause_reason(world, &machine, &repository).await,
+        PauseReason::LeaseExpired
+    );
+}
+
+#[then(expr = "the maintenance standing of {string} on {string} is a listing failing since now")]
+async fn standing_listing_failing(world: &mut Agent, repository: String, machine: String) {
+    let now = world.ownership.holder(&machine).await.clock.now();
+    assert_eq!(
+        pause_reason(world, &machine, &repository).await,
+        PauseReason::ListingFailing { since: now }
+    );
+}
+
+#[then(expr = "{string} was sent {string} for the repository {string}, held by {string}")]
+fn sent_refusal(
+    world: &mut Agent,
+    channel: String,
+    event: String,
+    repository: String,
+    holder: String,
+) {
+    let sent: Vec<_> = world
+        .ownership
+        .watchers
+        .values()
+        .flat_map(|watcher| watcher.notifier.delivered())
+        .collect();
+    let [notification] = sent.as_slice() else {
+        panic!("one notification to {channel}: {sent:?}");
+    };
+    assert_eq!(notification.event.kind.name(), event);
+    assert_eq!(
+        notification.event.repository,
+        Some(RepositoryAlias::parse(&repository).unwrap())
+    );
+    assert_eq!(
+        notification.event.machine,
+        Some(Hostname::parse(&holder).unwrap())
+    );
+}
+
+#[then(expr = "{string} was sent {string} {int} times")]
+fn sent_times(world: &mut Agent, channel: String, event: String, times: usize) {
+    let sent: Vec<_> = world
+        .ownership
+        .watchers
+        .values()
+        .flat_map(|watcher| watcher.notifier.delivered())
+        .filter(|notification| notification.event.kind.name() == event)
+        .collect();
+    assert_eq!(sent.len(), times, "{event} to {channel}: {sent:?}");
 }

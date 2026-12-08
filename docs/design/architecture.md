@@ -112,6 +112,8 @@ Ladderback's hard problems are domain rules, not CRUD: who may prune a repositor
 | Repository ownership | The hub's aggregate that holds a repository's lease and the last epoch given for it, and decides each claim (`RepositoryOwnership`, §7.3, layer 2) |
 | Prune guard | A paired owner's check that starts no prune while another machine is backing up to the repository, as its hub's answer to its heartbeat says (`held_prunes`, `PruneHolds`, §7.3 layer 2, decision 166). The backup budget and `Deadline` are layer 1 and live in Execution |
 | Claim / Grant / Lease | An agent's request to own maintenance; the hub's acceptance; the time-limited, epoch-numbered form of that acceptance |
+| Verdict | The hub's answer to a claim it didn't grant, in `RepoGrants`: **refused**, naming the machine that holds the lease, or none when another machine uses the repository, or **deferred**, while it can't decide yet (§7.3; §16, decision 210) |
+| Maintenance standing | Where a paired machine stands on maintaining one repository it keeps: **maintaining** under a live lease, **paused** for one reason (awaiting approval, awaiting a grant, refused, deferred, left out of the report, no recorded ID, a failing listing, a lease that ran out), or **not its own** when its entry doesn't ask for `local` (§7.3; §16, decision 210) |
 | Protection | A repository's setting for how the storage keeps a machine that backs up from deleting: `append-only`, `object-lock` or `none`. The UI shows "immutable" only after a delete probe, apart from a location's probe, confirms the storage refused a test delete. The 3-2-1 view counts a copy as protected only if it is immutable and neither the hub nor a machine that backs up has a route that can delete it (§7.3; §16, decision 138) |
 | Deadline | The latest time a backup may write its snapshot (I3) |
 | Prune margin | 1 h + the longest recorded prune on that repository |
@@ -172,7 +174,7 @@ Ladderback's hard problems are domain rules, not CRUD: who may prune a repositor
 | `SnapshotCreated` | Snapshot catalog refresh |
 | `RetryScheduled`, `BackupMissed` | Notifications (`backup.retrying`, `backup.missed`) |
 | `CheckFoundErrors` | Notifications (`check.errors`) |
-| `PruneRefused`, `ClaimRejected`, `MaintenancePaused { reason }` | Notifications (`prune.refused`, `repo.claim_rejected`, `repo.maintenance_paused`) |
+| `PruneRefused`, `RepoClaimRejected { held_by }` (decision 210), `MaintenancePaused { reason }` | Notifications (`prune.refused`, `repo.claim_rejected`, `repo.maintenance_paused`) |
 | `MaintenanceGranted`, `LeaseExpired` | Maintenance scheduling on the agent |
 | `UnmanagedGroupsFound` | Notifications (`repo.unmanaged_groups`), repository page |
 | `AgentPaired`, `AgentWentOffline` | Dashboard; notifications (`machine.offline` after 15 minutes, `machine.online` after an alert, decision 168) |

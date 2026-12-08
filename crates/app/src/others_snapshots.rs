@@ -18,7 +18,7 @@
 //! another agent's snapshots: the hub then refuses the claim, which only
 //! ever keeps a lease from being granted or renewed.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
@@ -34,10 +34,15 @@ use crate::ports::{
 use crate::snapshots::ListSnapshots;
 
 /// What the daemon's listings showed of other agents' snapshots, by
-/// repository.
+/// repository, and since when each repository whose listings fail has
+/// failed.
 #[derive(Debug, Default)]
 pub struct OthersSnapshots {
     seen: Mutex<BTreeMap<RepositoryId, Seen>>,
+    /// The repositories whose last listing failed, each since the first
+    /// failure of its streak, until any listing of it succeeds: the
+    /// Snapshots page's as well as one before a sync (decision 210).
+    failing: Mutex<BTreeMap<RepositoryId, Timestamp>>,
 }
 
 /// One repository's last listing: the machine ID it was judged for, when
@@ -53,7 +58,8 @@ struct Seen {
 impl OthersSnapshots {
     /// Keeps what a listing of `repository`, run for the machine `agent`
     /// and started `at` on its clock, showed: `snapshots`, in place of any
-    /// earlier listing of it.
+    /// earlier listing of it. The listing succeeded, so a streak of failed
+    /// listings of it ends.
     pub fn listed(
         &self,
         repository: RepositoryId,
@@ -70,7 +76,20 @@ impl OthersSnapshots {
         self.seen
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(repository, Seen { agent, at, others });
+            .insert(repository.clone(), Seen { agent, at, others });
+        self.failing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&repository);
+    }
+
+    /// Notes that a listing of `repository` failed at `now`; whether it
+    /// starts a streak, as one whose last listing succeeded does.
+    fn failed(&self, repository: &RepositoryId, now: Timestamp) -> bool {
+        let mut failing = self.failing.lock().unwrap_or_else(PoisonError::into_inner);
+        let first = !failing.contains_key(repository);
+        failing.entry(repository.clone()).or_insert(now);
+        first
     }
 
     /// The listing of `repository` that stands for the machine `agent` at
@@ -194,9 +213,6 @@ pub struct ListingsDue {
     random: Arc<dyn Random>,
     agent: AgentId,
     clock: Arc<dyn Clock>,
-    /// The repositories whose last listing here failed: each failure is
-    /// warned of once, until a listing of it succeeds.
-    failing: Mutex<BTreeSet<RepositoryId>>,
 }
 
 impl ListingsDue {
@@ -222,7 +238,6 @@ impl ListingsDue {
             random,
             agent,
             clock,
-            failing: Mutex::default(),
         }
     }
 
@@ -277,27 +292,31 @@ impl ListingsDue {
                     continue;
                 }
             };
-            match self.listing.list(op, alias, entry).await {
-                Ok(_) => {
-                    self.failing
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .remove(id);
-                }
-                Err(error) => self.failed(id, &format!("{error:?}")),
+            // A listing that succeeds ends its repository's streak of
+            // failures as the engine notes it in `seen`, as any other
+            // listing does.
+            if let Err(error) = self.listing.list(op, alias, entry).await {
+                self.failed(id, &format!("{error:?}"));
             }
         }
+    }
+
+    /// Since when each repository's listing has failed, while it does: the
+    /// time of the first failure of its streak, on the machine's clock,
+    /// until a listing of it succeeds, here or anywhere else the daemon
+    /// lists it (decision 210).
+    pub fn failing_since(&self) -> BTreeMap<RepositoryId, Timestamp> {
+        self.seen
+            .failing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Warns that the listing of `repository` failed for `why`, unless its
     /// last listing failed too.
     fn failed(&self, repository: &RepositoryId, why: &str) {
-        let first = self
-            .failing
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(repository.clone());
-        if first {
+        if self.seen.failed(repository, self.clock.now()) {
             log::warn!(
                 "repository {} couldn't be listed before the sync with the hub, which is told \
                  that it may hold another machine's snapshots until a listing succeeds: {why}",

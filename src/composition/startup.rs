@@ -46,7 +46,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use store::{OpenError, SqliteStore};
 
-use super::catalog::ConfigCatalog;
+use super::catalog::{ConfigCatalog, Paired};
 use super::key_files::KeyFilesLeftOut;
 use super::plan_runner::PlanRunner;
 use super::repositories::RepositoryService;
@@ -189,6 +189,9 @@ pub(crate) struct Background {
     /// The leases this machine maintains under, the same the runner's
     /// maintenance reads.
     leases: Arc<app::leases::MaintenanceLeases>,
+    /// What the hub says of the machine, which its page's pairing and its
+    /// reports tell, and its page and its repository list show.
+    heard: Arc<app::pairing::HeardFromHub>,
     /// What tells the notification rules, for the hub's offline alerts
     /// (decision 168): none when no notification can be sent.
     notify: Option<Arc<Notify>>,
@@ -244,6 +247,13 @@ impl Background {
     /// (decision 151).
     pub(crate) fn leases(&self) -> Arc<app::leases::MaintenanceLeases> {
         Arc::clone(&self.leases)
+    }
+
+    /// What the hub says of the machine: its pairing and its reports tell
+    /// it, and the repository list reads whether the hub holds it pending
+    /// (decision 210).
+    pub(crate) fn heard(&self) -> Arc<app::pairing::HeardFromHub> {
+        Arc::clone(&self.heard)
     }
 
     /// The hub's recovery hold, read at the daemon's start (decision 185):
@@ -1093,6 +1103,7 @@ async fn state_over(
         agent_id,
         Arc::new(WithinLimit(engine::RusticSources, SOURCES_LOOK_LIMIT)),
     ));
+    let heard = Arc::new(app::pairing::HeardFromHub::default());
     let catalog: Arc<dyn Catalog> = Arc::new(ConfigCatalog {
         config: Arc::clone(&config),
         engine,
@@ -1102,7 +1113,11 @@ async fn state_over(
         sources: Arc::new(WithinLimit(engine::RusticSources, SOURCES_LOOK_LIMIT)),
         reads: Arc::default(),
         listings,
-        leases,
+        paired: leases.map(|leases| Paired {
+            leases,
+            heard: Arc::clone(&heard),
+            listings_due: Arc::clone(&listings_due),
+        }),
     });
     let notice = Arc::new(UpdateNotice::new());
     // The daemon listens before the backups queued before the start are
@@ -1133,6 +1148,7 @@ async fn state_over(
         releases: None,
         listings_due,
         leases: held,
+        heard,
         notify,
         pulse: Arc::new(app::pulse::Pulse::new(Arc::new(SystemClock))),
     };

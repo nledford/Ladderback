@@ -380,7 +380,7 @@ impl Catalog for DemoCatalog {
                 password: api::PasswordSourceDto::Inline,
                 maintenance: api::RepositoryMaintenanceDto::Local,
                 maintained_here: true,
-                maintenance_paused_since: None,
+                maintenance_standing: None,
                 create_offered: false,
                 warnings: Vec::new(),
                 locations: Vec::new(),

@@ -8,9 +8,9 @@ use std::collections::BTreeMap;
 
 use api::{
     ConnectRepositoryDto, ErrorCode, InitRepositoryDto, LocationAlternativeDto, LocationDto,
-    LocationOptionDto, LocationTriedDto, LocationsTestDto, MsgArg, PasswordDto, PasswordSourceDto,
-    RepositoryIdDto, RepositoryInitDto, RepositoryMaintenanceDto, RepositorySettingsDto,
-    TestRepositoryDto, WarningDto,
+    LocationOptionDto, LocationTriedDto, LocationsTestDto, MaintenanceStandingDto, MsgArg,
+    PasswordDto, PasswordSourceDto, PauseReasonDto, RepositoryIdDto, RepositoryInitDto,
+    RepositoryMaintenanceDto, RepositorySettingsDto, TestRepositoryDto, WarningDto,
 };
 use l10n::{Localizer, MessageId, msg};
 
@@ -554,11 +554,25 @@ pub(crate) fn password_source(
 }
 
 /// The note that says who a configured repository's entry asks to maintain
-/// it (§7.3), in words rather than a color: for this machine, whether its
-/// maintenance is `paused` for want of a lease from its hub (decision 158).
-pub(crate) fn maintainer_note(maintenance: RepositoryMaintenanceDto, paused: bool) -> MessageId {
+/// it (§7.3), in words rather than a color: for this paired machine, whether
+/// its `standing` is paused, a refused claim apart from the other reasons,
+/// which all leave it without a lease from its hub (decision 210).
+pub(crate) fn maintainer_note(
+    maintenance: RepositoryMaintenanceDto,
+    standing: Option<&MaintenanceStandingDto>,
+) -> MessageId {
+    let paused = match standing {
+        Some(MaintenanceStandingDto::Paused { reason, .. }) => Some(*reason),
+        Some(MaintenanceStandingDto::Maintaining { .. } | MaintenanceStandingDto::NotOurs)
+        | None => None,
+    };
     match maintenance {
-        RepositoryMaintenanceDto::Local if paused => msg::UI_REPOSITORY_MAINTAINED_HERE_PAUSED,
+        RepositoryMaintenanceDto::Local if paused == Some(PauseReasonDto::Refused) => {
+            msg::UI_REPOSITORY_MAINTAINED_HERE_REFUSED
+        }
+        RepositoryMaintenanceDto::Local if paused.is_some() => {
+            msg::UI_REPOSITORY_MAINTAINED_HERE_PAUSED
+        }
         RepositoryMaintenanceDto::Local => msg::UI_REPOSITORY_MAINTAINED_HERE,
         RepositoryMaintenanceDto::Hub => msg::UI_REPOSITORY_MAINTAINED_BY_HUB,
         RepositoryMaintenanceDto::None => msg::UI_REPOSITORY_MAINTAINED_BY_NOBODY,
@@ -1361,32 +1375,59 @@ mod tests {
 
     #[test]
     fn a_repositorys_note_says_in_words_who_its_entry_asks_to_maintain_it() {
-        for (maintenance, paused, id) in [
+        let paused = |reason| MaintenanceStandingDto::Paused {
+            reason,
+            held_by: None,
+            since: None,
+        };
+        for (maintenance, standing, id) in [
             (
                 RepositoryMaintenanceDto::Local,
-                false,
+                None,
                 msg::UI_REPOSITORY_MAINTAINED_HERE,
             ),
             (
                 RepositoryMaintenanceDto::Local,
-                true,
+                Some(MaintenanceStandingDto::Maintaining {
+                    until: "2026-11-01T12:00:00Z".to_owned(),
+                }),
+                msg::UI_REPOSITORY_MAINTAINED_HERE,
+            ),
+            (
+                RepositoryMaintenanceDto::Local,
+                Some(MaintenanceStandingDto::NotOurs),
+                msg::UI_REPOSITORY_MAINTAINED_HERE,
+            ),
+            (
+                RepositoryMaintenanceDto::Local,
+                Some(paused(PauseReasonDto::AwaitingGrant)),
                 msg::UI_REPOSITORY_MAINTAINED_HERE_PAUSED,
             ),
             (
+                RepositoryMaintenanceDto::Local,
+                Some(paused(PauseReasonDto::LeaseExpired)),
+                msg::UI_REPOSITORY_MAINTAINED_HERE_PAUSED,
+            ),
+            (
+                RepositoryMaintenanceDto::Local,
+                Some(paused(PauseReasonDto::Refused)),
+                msg::UI_REPOSITORY_MAINTAINED_HERE_REFUSED,
+            ),
+            (
                 RepositoryMaintenanceDto::Hub,
-                false,
+                None,
                 msg::UI_REPOSITORY_MAINTAINED_BY_HUB,
             ),
             (
                 RepositoryMaintenanceDto::None,
-                false,
+                None,
                 msg::UI_REPOSITORY_MAINTAINED_BY_NOBODY,
             ),
         ] {
             assert_eq!(
-                maintainer_note(maintenance, paused),
+                maintainer_note(maintenance, standing.as_ref()),
                 id,
-                "{maintenance:?} {paused}"
+                "{maintenance:?} {standing:?}"
             );
         }
     }

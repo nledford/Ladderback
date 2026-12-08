@@ -82,11 +82,14 @@ pub(crate) enum TokenAsk {
 /// (decision 137). While `hold` runs, it refuses every claim (decision
 /// 185); a command that grants nothing passes none. The daemon gives the
 /// same registry to its pairing and to its own maintenance, which claims
-/// there, so they share one start window (decision 207).
+/// there, so they share one start window (decision 207). `named` is the
+/// machine the hub runs as and its hostname, when known, so a claim its own
+/// lease refuses names the hub (decision 210).
 pub(crate) fn hub_owners(
     store: &Arc<SqliteStore>,
     standing: app::machine::Standing,
     hold: Option<Arc<app::recovery_hold::CountedHold>>,
+    named: Option<(domain::AgentId, Hostname)>,
 ) -> Arc<RepositoryOwners> {
     let owners = RepositoryOwners::new(
         Arc::<SqliteStore>::clone(store),
@@ -95,6 +98,10 @@ pub(crate) fn hub_owners(
         Arc::<SqliteStore>::clone(store),
     )
     .on_another_machine(standing == app::machine::Standing::Copied);
+    let owners = match named {
+        Some((hub, hostname)) => owners.named(hub, hostname),
+        None => owners,
+    };
     Arc::new(match hold {
         Some(hold) => owners.with_hold(hold),
         None => owners,
@@ -398,7 +405,7 @@ async fn on_the_hub(localizer: &Localizer, data_dir: &Path, ask: TokenAsk) -> io
     let pairing = hub_pairing(
         data_dir,
         Arc::clone(&store),
-        hub_owners(&store, app::machine::Standing::Same, None),
+        hub_owners(&store, app::machine::Standing::Same, None, None),
     );
     // The zone this computer is in, which the person reads times in.
     let zone = domain::TimeZone::system();

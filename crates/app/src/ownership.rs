@@ -14,10 +14,10 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use domain::fleet::GENERATION;
+use domain::fleet::{GENERATION, Hostname};
 use domain::maintenance::{
     ClaimOutcome, ClaimRefused, Lease, LeaseEpoch, NoLease, ProvenFloor, ReleaseRefused,
-    RepositoryReports, StartWindow,
+    RepositoryReports, StartWindow, Verdict,
 };
 use domain::planning::Maintenance;
 use domain::{AgentId, RepositoryId, SignedDuration, Timestamp};
@@ -41,11 +41,13 @@ pub enum Reported {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Granting {
     /// Every lease the agent holds and claimed, at the hub's `generation`,
-    /// decided at `signed_at` on its clock: `RepoGrants`, once signed.
+    /// decided at `signed_at` on its clock, and the hub's verdict on each
+    /// other claim: `RepoGrants`, once signed (decision 210).
     Leases {
         generation: u64,
         signed_at: Timestamp,
         leases: Vec<(RepositoryId, Lease)>,
+        verdicts: Vec<(RepositoryId, Verdict)>,
     },
     /// The hub is in recovery mode: it grants and renews nothing, and the
     /// agent keeps what it holds until it runs out (`GrantsWithheld`).
@@ -93,6 +95,9 @@ pub struct RepositoryOwners {
     /// The recovery hold, when the hub keeps one: none, in tests that
     /// don't need it.
     hold: Option<Arc<CountedHold>>,
+    /// The machine the hub runs as and its hostname, when the daemon named
+    /// it: a refusal its own lease holds names it.
+    own: Option<(AgentId, Hostname)>,
 }
 
 impl RepositoryOwners {
@@ -111,6 +116,7 @@ impl RepositoryOwners {
             window: Mutex::new(None),
             elsewhere: false,
             hold: None,
+            own: None,
         }
     }
 
@@ -122,6 +128,16 @@ impl RepositoryOwners {
     #[must_use]
     pub fn on_another_machine(self, elsewhere: bool) -> Self {
         Self { elsewhere, ..self }
+    }
+
+    /// The hub that runs as the machine `hub` under `hostname`, so a
+    /// refusal of a claim its own lease holds names it (decision 210).
+    #[must_use]
+    pub fn named(self, hub: AgentId, hostname: Hostname) -> Self {
+        Self {
+            own: Some((hub, hostname)),
+            ..self
+        }
     }
 
     /// The hub under `hold`, its recovery hold since its start, which
@@ -185,16 +201,20 @@ impl RepositoryOwners {
         if self.recovering().await? {
             return Ok(Granting::Withheld);
         }
-        let given: Vec<_> = decided
-            .into_iter()
-            .filter_map(|decision| match decision.outcome {
-                ClaimOutcome::Granted(lease) => Some((decision.repository, lease, true)),
+        let mut given = Vec::new();
+        let mut verdicts = Vec::new();
+        for decision in decided {
+            match decision.outcome {
+                ClaimOutcome::Granted(lease) => given.push((decision.repository, lease, true)),
                 ClaimOutcome::Renewed(lease) | ClaimOutcome::Unrenewed(lease) => {
-                    Some((decision.repository, lease, false))
+                    given.push((decision.repository, lease, false));
                 }
-                ClaimOutcome::Refused(_) | ClaimOutcome::NoClaim => None,
-            })
-            .collect();
+                ClaimOutcome::Refused(refused) => {
+                    verdicts.push((decision.repository, self.verdict(refused).await?));
+                }
+                ClaimOutcome::NoClaim => {}
+            }
+        }
         // A new grant goes out only once the drive holds it, so a power
         // cut can't take back a grant a machine holds. A grant stored but
         // not given, because what follows failed or the call was dropped,
@@ -210,7 +230,41 @@ impl RepositoryOwners {
                 .into_iter()
                 .map(|(repository, lease, _)| (repository, lease))
                 .collect(),
+            verdicts,
         })
+    }
+
+    /// The verdict a machine is told of a claim refused for `refused`
+    /// (decision 210): refused, naming the holder by its hostname, the hub
+    /// by its own and a removed machine by none, or naming none when other
+    /// machines use the repository; deferred while the hub can't decide.
+    async fn verdict(&self, refused: ClaimRefused) -> Result<Verdict, StoreError> {
+        Ok(match refused {
+            ClaimRefused::HeldByAnother(holder) => Verdict::Refused {
+                held_by: self.hostname(holder).await?,
+            },
+            ClaimRefused::Shared => Verdict::Refused { held_by: None },
+            ClaimRefused::Starting
+            | ClaimRefused::Unproven
+            | ClaimRefused::EpochsSpent
+            | ClaimRefused::Recovering
+            | ClaimRefused::Held => Verdict::Deferred,
+        })
+    }
+
+    /// The hostname of the machine `agent`, the hub's own when it runs as
+    /// it; none for a machine removed since.
+    async fn hostname(&self, agent: AgentId) -> Result<Option<Hostname>, StoreError> {
+        if let Some((hub, hostname)) = &self.own
+            && *hub == agent
+        {
+            return Ok(Some(hostname.clone()));
+        }
+        Ok(self
+            .agents
+            .agent(agent)
+            .await?
+            .map(|record| record.hostname))
     }
 
     /// Whether the hub is in recovery mode (decision 137): it started on

@@ -311,6 +311,8 @@ async fn i1_a_paired_machine_starts_a_run_only_while_it_holds_a_lease() {
                 .expect("a time"),
             signature: domain::fleet::Signature::from_bytes([0; 64]).expect("a signature"),
         }],
+        refused: Vec::new(),
+        deferred: Vec::new(),
     };
     leases
         .take(&grants, 0, start)
@@ -367,6 +369,8 @@ async fn a_prune_held_after_it_was_assessed_doesnt_start() {
                 .expect("a time"),
             signature: domain::fleet::Signature::from_bytes([0; 64]).expect("a signature"),
         }],
+        refused: Vec::new(),
+        deferred: Vec::new(),
     };
     leases
         .take(&grants, 0, start)
@@ -764,6 +768,8 @@ async fn i1_on_the_hub_a_lease_cache_left_from_a_pairing_doesnt_permit_its_own_m
                         .expect("a time"),
                     signature: domain::fleet::Signature::from_bytes([0; 64]).expect("a signature"),
                 }],
+                refused: Vec::new(),
+                deferred: Vec::new(),
             },
             0,
             start,

@@ -5,7 +5,7 @@
 
 use api::{
     AdoptionFromDto, IanaZone, LastCheckDto, MaintenanceRequestDto, MsgArg, OrphanedGroupDto,
-    ScheduledMaintenanceDto, SkipReasonDto, SkippedInARowDto, UnmanagedGroupDto,
+    PauseReasonDto, ScheduledMaintenanceDto, SkipReasonDto, SkippedInARowDto, UnmanagedGroupDto,
 };
 use l10n::{MessageId, msg};
 
@@ -396,23 +396,48 @@ pub(crate) fn switch(maintained: bool, alias: &str) -> Switch {
     }
 }
 
-/// The warning that maintenance from this paired machine has been paused
-/// for want of a lease from its hub since `since`, as the daemon writes it
-/// (RFC 3339), read in the viewer's zone `zone` (§7.3, decision 158). None
-/// when the daemon wrote no time the page can read: the page then says
-/// nothing it can't tell.
-pub(crate) fn maintenance_paused(since: &str, zone: Option<&IanaZone>) -> Option<Words> {
-    let since = since.parse::<jiff::Timestamp>().ok()?;
-    Some(words(
-        msg::UI_MAINTENANCE_PAUSED,
-        vec![(
+/// The warning that maintenance from this paired machine is paused, and
+/// why (§7.3, decision 210): `reason`, naming in `held_by` the machine whose
+/// lease refused the claim when the hub named one, since `since` as the
+/// daemon writes it (RFC 3339), read in the viewer's zone `zone`. A time the
+/// page can't read is left out, as one the daemon didn't note: the page then
+/// says why without saying since when. The match has no wildcard, so a new
+/// reason can't ship without its words.
+pub(crate) fn maintenance_paused(
+    reason: PauseReasonDto,
+    held_by: Option<&str>,
+    since: Option<&str>,
+    zone: Option<&IanaZone>,
+) -> Words {
+    let id = match reason {
+        PauseReasonDto::AwaitingApproval => msg::UI_MAINTENANCE_PAUSED_AWAITING_APPROVAL,
+        PauseReasonDto::AwaitingGrant => msg::UI_MAINTENANCE_PAUSED_AWAITING_GRANT,
+        PauseReasonDto::Refused if held_by.is_some() => msg::UI_MAINTENANCE_PAUSED_REFUSED,
+        PauseReasonDto::Refused => msg::UI_MAINTENANCE_PAUSED_REFUSED_SHARED,
+        PauseReasonDto::Deferred => msg::UI_MAINTENANCE_PAUSED_DEFERRED,
+        PauseReasonDto::LeftOutOfReport => msg::UI_MAINTENANCE_PAUSED_LEFT_OUT_OF_REPORT,
+        PauseReasonDto::NoRecordedId => msg::UI_MAINTENANCE_PAUSED_NO_RECORDED_ID,
+        PauseReasonDto::ListingFailing => msg::UI_MAINTENANCE_PAUSED_LISTING_FAILING,
+        PauseReasonDto::LeaseExpired => msg::UI_MAINTENANCE_PAUSED_LEASE_EXPIRED,
+    };
+    let since = since.and_then(|since| since.parse::<jiff::Timestamp>().ok());
+    let mut args = vec![(
+        "dated",
+        MsgArg::Text(if since.is_some() { "yes" } else { "no" }.to_owned()),
+    )];
+    if let Some(since) = since {
+        args.push((
             "since",
             MsgArg::Timestamp {
                 utc_ms: since.as_millisecond(),
                 zone: zone.cloned(),
             },
-        )],
-    ))
+        ));
+    }
+    if let Some(holder) = held_by {
+        args.push(("holder", MsgArg::Text(holder.to_owned())));
+    }
+    words(id, args)
 }
 
 /// What a repository's maintenance section says of its last check that ran
@@ -506,36 +531,85 @@ mod tests {
     use l10n::Localizer;
 
     #[test]
-    fn paused_maintenance_is_told_since_when_in_the_viewers_zone_and_not_at_all_when_unread() {
+    fn paused_maintenance_is_told_since_when_in_the_viewers_zone_and_undated_when_unread() {
         let zone = IanaZone::try_from("Europe/Berlin".to_owned()).unwrap();
         assert_eq!(
-            maintenance_paused("2026-11-01T12:00:00.250Z", Some(&zone)),
-            Some(Words {
-                id: msg::UI_MAINTENANCE_PAUSED,
-                args: vec![(
-                    "since",
-                    MsgArg::Timestamp {
-                        utc_ms: 1_793_534_400_250,
-                        zone: Some(zone),
-                    },
-                )],
-            })
+            maintenance_paused(
+                PauseReasonDto::AwaitingGrant,
+                None,
+                Some("2026-11-01T12:00:00.250Z"),
+                Some(&zone)
+            ),
+            Words {
+                id: msg::UI_MAINTENANCE_PAUSED_AWAITING_GRANT,
+                args: vec![
+                    ("dated", MsgArg::Text("yes".to_owned())),
+                    (
+                        "since",
+                        MsgArg::Timestamp {
+                            utc_ms: 1_793_534_400_250,
+                            zone: Some(zone),
+                        },
+                    ),
+                ],
+            }
         );
-        assert_eq!(maintenance_paused("yesterday", None), None);
-        let shown = maintenance_paused("2026-11-01T12:00:00Z", None)
-            .map(|words| text_with(&Localizer::new(&[]), words.id, &words.args));
+        let said = |reason, held_by, since| {
+            let words = maintenance_paused(reason, held_by, since, None);
+            text_with(&Localizer::new(&[]), words.id, &words.args)
+        };
+        let shown = said(
+            PauseReasonDto::AwaitingGrant,
+            None,
+            Some("2026-11-01T12:00:00Z"),
+        );
         // On the host the date is ICU4X's when a workspace build turns on
         // `l10n/icu` (the daemon's feature), and the plain UTC fallback when
         // `web` builds alone, as the release-build tests do; either names the day.
         assert!(
-            shown.as_deref().is_some_and(|shown| [
+            [
                 "Maintenance from this machine has been paused since Nov 1, 2026, because",
                 "Maintenance from this machine has been paused since 2026-11-01 UTC, because",
             ]
             .iter()
-            .any(|day| shown.starts_with(day))),
+            .any(|day| shown.starts_with(day)),
             "{shown:?}"
         );
+        for since in [None, Some("yesterday")] {
+            assert_eq!(
+                said(PauseReasonDto::AwaitingGrant, None, since),
+                "Maintenance from this machine is paused, because its hub hasn't granted it a lease on this repository yet."
+            );
+        }
+    }
+
+    #[test]
+    fn a_refused_claim_names_its_holder_and_each_reason_is_said_in_words_of_its_own() {
+        let said = |reason, held_by| {
+            let words = maintenance_paused(reason, held_by, None, None);
+            text_with(&Localizer::new(&[]), words.id, &words.args)
+        };
+        assert_eq!(
+            said(PauseReasonDto::Refused, Some("Nick's NAS")),
+            "Nick's NAS maintains this repository, so the hub refused this machine's claim. Stop maintaining it from this machine, or set its maintenance to hub."
+        );
+        let reasons = [
+            PauseReasonDto::AwaitingApproval,
+            PauseReasonDto::AwaitingGrant,
+            PauseReasonDto::Refused,
+            PauseReasonDto::Deferred,
+            PauseReasonDto::LeftOutOfReport,
+            PauseReasonDto::NoRecordedId,
+            PauseReasonDto::ListingFailing,
+            PauseReasonDto::LeaseExpired,
+        ];
+        let mut texts: Vec<String> = reasons.iter().map(|reason| said(*reason, None)).collect();
+        texts.push(said(PauseReasonDto::Refused, Some("Nick's NAS")));
+        let count = texts.len();
+        texts.sort();
+        texts.dedup();
+        assert_eq!(texts.len(), count, "{texts:#?}");
+        assert!(texts.iter().all(|text| !text.contains('{')), "{texts:#?}");
     }
 
     fn at(utc_ms: i64) -> MsgArg {

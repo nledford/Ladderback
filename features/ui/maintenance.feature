@@ -50,9 +50,26 @@ Feature: Maintenance of a repository on the Snapshots page
     And I skip to the content
     And I press Tab until focus is on the button "Snapshots of demo"
     And I press Enter
-    Then the page shows a warning alert containing "Maintenance from this machine has been paused since Nov 1, 2026, because it holds no lease on this repository from its hub."
+    Then the page shows a warning alert containing "Maintenance from this machine has been paused since Nov 1, 2026, because its hub hasn't granted it a lease on this repository yet."
     And the page offers the button "Forget snapshots"
     And the page has no accessibility violations
+
+  Scenario: A paired machine whose claim the hub refused names the machine that maintains the repository, and stops maintaining it by keyboard alone
+    Given a demo plan "home" with a tiny scratch repository
+    And the plan "home" has been backed up 2 times
+    And the daemon says the hub refused this machine's claim of "demo" since "2026-11-01T12:00:00Z", as "Nick's NAS" maintains it
+    When I open the address "/snapshots"
+    And I skip to the content
+    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Enter
+    Then the page shows a warning alert containing "Nick's NAS maintains this repository, so the hub refused this machine's claim, and maintenance from this machine has been paused since Nov 1, 2026. Stop maintaining it from this machine, or set its maintenance to hub."
+    And the page has no accessibility violations
+    When I press Tab until focus is on the button "Stop maintaining from this machine"
+    And I press Enter
+    Then the dialog "Stop maintaining demo from this machine" opens with focus inside it
+    When I press Tab until focus is on the button "Turn off maintenance"
+    And I press Enter
+    Then the polite region comes to contain "This machine no longer maintains demo."
 
   Scenario: A repository this machine maintains warns that restic and the rustic command line must not maintain it
     Given a demo plan "home" with a tiny scratch repository
@@ -116,7 +133,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And I press Tab until focus is on the button "Turn on maintenance"
     And I press Enter
     Then the polite region comes to contain "This machine now maintains demo."
-    And the page shows a warning alert containing "Maintenance from this machine has been paused since Nov 1, 2026, because it holds no lease on this repository from its hub."
+    And the page shows a warning alert containing "Maintenance from this machine has been paused since Nov 1, 2026, because its hub hasn't granted it a lease on this repository yet."
 
   Scenario: Maintenance from this agent is turned off after saying what stops
     Given a demo plan "home" with a tiny scratch repository

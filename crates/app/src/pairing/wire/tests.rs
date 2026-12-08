@@ -851,20 +851,50 @@ fn a_full_report_of_repositories_and_its_grants_each_fit_a_frame() {
                 signature: signature(7),
             })
             .collect(),
+        refused: Vec::new(),
+        deferred: Vec::new(),
     };
-    let answered = hub_envelope_frame(&HubEnvelope {
-        kind: grants_kind(),
-        seq: u64::MAX,
-        expires_at: EpochSeconds::from_seconds(u64::MAX),
-        payload: grants_payload(&grants),
-        signature: signature(7),
-    })
-    .to_text();
-    assert!(
-        answered.len() <= MAX_FRAME_BYTES,
-        "full RepoGrants take {} bytes",
-        answered.len()
+    // The hub may refuse every claim instead, each naming a holder whose
+    // name is as long as a refusal carries, in a script the frame escapes.
+    let holder =
+        domain::fleet::Hostname::parse(&"\"".repeat(domain::maintenance::MAX_HELD_BY_BYTES))
+            .unwrap();
+    let refused = RepoGrants {
+        generation: largest,
+        signed_at: Timestamp::MAX,
+        grants: vec![],
+        refused: vec![],
+        deferred: vec![],
+    }
+    .with_verdicts(
+        repositories
+            .iter()
+            .map(|repository| {
+                (
+                    repository.clone(),
+                    domain::maintenance::Verdict::Refused {
+                        held_by: Some(holder.clone()),
+                    },
+                )
+            })
+            .collect(),
     );
+    assert_eq!(refused.refused.len(), MAX_REPORTED_REPOSITORIES);
+    for answer in [grants, refused] {
+        let answered = hub_envelope_frame(&HubEnvelope {
+            kind: grants_kind(),
+            seq: u64::MAX,
+            expires_at: EpochSeconds::from_seconds(u64::MAX),
+            payload: grants_payload(&answer),
+            signature: signature(7),
+        })
+        .to_text();
+        assert!(
+            answered.len() <= MAX_FRAME_BYTES,
+            "full RepoGrants take {} bytes",
+            answered.len()
+        );
+    }
 }
 
 /// A signing time with any part of a second past it rounds up to the next
@@ -897,6 +927,8 @@ fn grants_read_back_from_their_bytes_up_to_the_largest_the_store_holds() {
             expires_at: Timestamp::from_second(2_000).unwrap(),
             signature: signature(9),
         }],
+        refused: Vec::new(),
+        deferred: Vec::new(),
     };
     let largest = i64::MAX as u64;
     for (generation, epoch) in [(7, 3), (largest, largest)] {
@@ -911,6 +943,29 @@ fn grants_read_back_from_their_bytes_up_to_the_largest_the_store_holds() {
         read_grants(&grants_payload(&grants(7, largest + 1))),
         Err(WireRefused)
     );
+}
+
+/// Grants with neither verdict list are an older hub's answer, which
+/// [`read_grants`] still refuses; grants missing only one list, holding
+/// anything but grants, or not grants at all are no hub's answer
+/// (decision 210).
+#[test]
+fn grants_with_neither_verdict_list_are_an_older_hubs_answer() {
+    let older = br#"{"generation":3,"signed_at":1000,"grants":[{"repo_id":"0a0a","epoch":1,"expires_at":2000}]}"#;
+    assert!(read_grants(older).is_err());
+    assert!(from_an_older_hub(older));
+    let current = br#"{"generation":3,"signed_at":1000,"grants":[],"refused":[],"deferred":[]}"#;
+    assert!(!from_an_older_hub(current));
+    for malformed in [
+        &br#"{"generation":3,"signed_at":1000,"grants":[],"refused":[]}"#[..],
+        br#"{"generation":3,"signed_at":1000,"grants":[],"deferred":[]}"#,
+        br#"{"generation":3,"signed_at":1000,"grants":"none"}"#,
+        br#"{"generation":3,"grants":[]}"#,
+        br#"[]"#,
+        b"not json",
+    ] {
+        assert!(!from_an_older_hub(malformed), "{malformed:?}");
+    }
 }
 
 /// A machine's floor on a repository reads back from its report's bytes
@@ -970,7 +1025,7 @@ fn a_legacy_report_is_capped_when_read() {
 /// lease when read by a recovery-capable agent.
 #[test]
 fn a_legacy_grant_without_a_signature_reads_as_unproved() {
-    let bytes = br#"{"generation":1,"signed_at":1000,"grants":[{"repo_id":"0000000000000000000000000000000000000000000000000000000000000000","epoch":1,"expires_at":2000}]}"#;
+    let bytes = br#"{"generation":1,"signed_at":1000,"grants":[{"repo_id":"0000000000000000000000000000000000000000000000000000000000000000","epoch":1,"expires_at":2000}],"refused":[],"deferred":[]}"#;
     let grants = read_grants(bytes).expect("the legacy grant is readable");
     assert_eq!(grants.grants.len(), 1);
     assert_eq!(grants.grants[0].signature.as_bytes(), &[0; SIGNATURE_BYTES]);
@@ -1354,4 +1409,74 @@ fn a_warning_that_doesnt_read_leaves_out_them_all() {
             "{bad}"
         );
     }
+}
+
+/// The hub's verdicts read back from their bytes: each refusal with the
+/// holder it names, or none, and each deferral (§7.2, decision 210).
+#[test]
+fn verdicts_read_back_from_their_bytes() {
+    use domain::RepositoryId;
+    use domain::fleet::Hostname;
+    use domain::maintenance::{RepoGrants, Verdict};
+
+    let id = |digit: &str| RepositoryId::parse(&digit.repeat(64)).unwrap();
+    let sent = RepoGrants {
+        generation: 7,
+        signed_at: Timestamp::from_second(1_000).unwrap(),
+        grants: vec![],
+        refused: vec![],
+        deferred: vec![],
+    }
+    .with_verdicts(vec![
+        (
+            id("a"),
+            Verdict::Refused {
+                held_by: Some(Hostname::parse("Nick's NAS").unwrap()),
+            },
+        ),
+        (id("b"), Verdict::Refused { held_by: None }),
+        (id("c"), Verdict::Deferred),
+    ]);
+    assert_eq!(sent.refused.len(), 2);
+    assert_eq!(read_grants(&grants_payload(&sent)), Ok(sent));
+}
+
+/// A repository the hub's answer names twice, granted and refused, refused
+/// twice or refused and deferred, refuses the whole answer: no claim has two
+/// verdicts.
+#[test]
+fn an_answer_that_names_a_repository_twice_is_refused() {
+    let id = "a".repeat(64);
+    let grant = format!(r#"{{"repo_id":"{id}","epoch":3,"expires_at":2000,"signature":""}}"#);
+    let refusal = format!(r#"{{"repo_id":"{id}","held_by":null}}"#);
+    let answer = |grants: &str, refused: &str, deferred: &str| {
+        format!(
+            r#"{{"generation":1,"signed_at":1000,"grants":[{grants}],"refused":[{refused}],"deferred":[{deferred}]}}"#
+        )
+    };
+    let quoted = format!("\"{id}\"");
+    assert!(read_grants(answer(&grant, "", "").as_bytes()).is_ok());
+    assert!(read_grants(answer("", &refusal, "").as_bytes()).is_ok());
+    for twice in [
+        answer(&grant, &refusal, ""),
+        answer("", &format!("{refusal},{refusal}"), ""),
+        answer("", &refusal, &quoted),
+        answer(&grant, "", &quoted),
+        answer("", "", &format!("{quoted},{quoted}")),
+    ] {
+        assert_eq!(read_grants(twice.as_bytes()), Err(WireRefused), "{twice}");
+    }
+}
+
+/// An answer without the verdicts, as a hub before them sent it, is
+/// refused: the hub is upgraded before its machines (decision 210).
+#[test]
+fn an_answer_without_its_verdicts_is_refused() {
+    let bare = r#"{"generation":1,"signed_at":1000,"grants":[]}"#;
+    assert_eq!(read_grants(bare.as_bytes()), Err(WireRefused));
+    let bad_holder = format!(
+        r#"{{"generation":1,"signed_at":1000,"grants":[],"refused":[{{"repo_id":"{}","held_by":""}}],"deferred":[]}}"#,
+        "a".repeat(64)
+    );
+    assert_eq!(read_grants(bad_holder.as_bytes()), Err(WireRefused));
 }

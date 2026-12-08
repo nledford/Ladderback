@@ -46,6 +46,8 @@ fn grants(signed_at: Timestamp) -> RepoGrants {
                 .unwrap(),
             signature: domain::fleet::Signature::from_bytes([0; 64]).unwrap(),
         }],
+        refused: Vec::new(),
+        deferred: Vec::new(),
     }
 }
 
@@ -779,4 +781,295 @@ async fn i1_a_hold_file_that_cant_be_read_holds_the_hubs_own_maintenance() {
     .with_hold(hold);
     clock.advance(domain::fleet::HOLD);
     assert_eq!(leases.permits(None).await, Err(NoLease::HoldUnreadable));
+}
+
+/// A configuration that asks to maintain the repositories `0` to `count -
+/// 1`, each an alias `repo-<n>` of the ID `<n>` in hexadecimal, and
+/// `unopened`, whose entry records no ID, and keeps `kept` without
+/// maintaining it; with a rule that sends `repo.claim_rejected` to a
+/// webhook.
+fn many(count: u8) -> domain::planning::AgentConfig {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use domain::notifications::{
+        Channel, ChannelKind, ChannelName, EventKind, Notifications, Rule, RuleName,
+    };
+    use domain::planning::{
+        AgentConfig, AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig,
+        RepositorySettings,
+    };
+    use domain::secrets::SecretRef;
+    let entry = |location: &str, id: Option<RepositoryId>, maintenance| RepositoryConfig {
+        locations: Default::default(),
+        id,
+        settings: RepositorySettings {
+            repository: format!("/srv/{location}"),
+            repo_hot: None,
+            password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
+            options: BTreeMap::new(),
+            options_hot: BTreeMap::new(),
+            options_cold: BTreeMap::new(),
+        },
+        maintenance,
+        group_by: GroupBy::default(),
+        hooks: Hooks::default(),
+        schedules: Default::default(),
+    };
+    let mut repositories: BTreeMap<RepositoryAlias, RepositoryConfig> = (0..count)
+        .map(|n| {
+            (
+                RepositoryAlias::parse(&format!("repo-{n}")).unwrap(),
+                entry(&format!("repo-{n}"), Some(numbered(n)), Maintenance::Local),
+            )
+        })
+        .collect();
+    repositories.insert(
+        RepositoryAlias::parse("unopened").unwrap(),
+        entry("unopened", None, Maintenance::Local),
+    );
+    repositories.insert(
+        RepositoryAlias::parse("kept").unwrap(),
+        entry("kept", Some(repository('f')), Maintenance::None),
+    );
+    let channel = ChannelName::parse("ops").unwrap();
+    let notifications = Notifications::new(
+        BTreeMap::from([(
+            channel.clone(),
+            Channel::new(
+                ChannelKind::Webhook,
+                SecretRef::Env("DEMO_OPS_URL".to_owned()),
+                None,
+            )
+            .unwrap(),
+        )]),
+        BTreeMap::from([(
+            RuleName::parse("ops").unwrap(),
+            Rule::new(
+                BTreeSet::from([EventKind::RepoClaimRejected]),
+                channel,
+                BTreeSet::new(),
+                None,
+            )
+            .unwrap(),
+        )]),
+    )
+    .unwrap();
+    AgentConfig::new(
+        AgentSettings::default(),
+        Hooks::default(),
+        repositories,
+        vec![],
+    )
+    .unwrap()
+    .with_notifications(notifications)
+    .unwrap()
+}
+
+/// The repository ID of the number `n`, in hexadecimal, so IDs sort as
+/// their numbers do.
+fn numbered(n: u8) -> RepositoryId {
+    RepositoryId::parse(&format!("{n:064x}")).unwrap()
+}
+
+fn alias(name: &str) -> RepositoryAlias {
+    RepositoryAlias::parse(name).unwrap()
+}
+
+/// A paired machine says where it stands on each repository its
+/// configuration keeps: one it keeps without maintaining isn't its own,
+/// one with no ID is paused with no date, one past the most a report names
+/// is left out of it, and one whose listing fails says since when
+/// (decision 210).
+#[tokio::test]
+async fn a_paired_machine_says_where_it_stands_on_each_repository() {
+    use domain::maintenance::{MaintenanceStanding, PauseReason};
+
+    let machine = machine(paired().await);
+    let config = many(10);
+    let failing = std::collections::BTreeMap::from([(numbered(1), start())]);
+    let standings = machine
+        .leases
+        .standings(&config, Some(true), &failing)
+        .await;
+    assert_eq!(standings.len(), 12);
+    assert_eq!(
+        standings.get(&alias("kept")),
+        Some(&MaintenanceStanding::NotOurs)
+    );
+    assert_eq!(
+        standings.get(&alias("unopened")),
+        Some(&MaintenanceStanding::Paused {
+            reason: PauseReason::NoRecordedId,
+            since: None
+        })
+    );
+    let reason = |name: &str| match standings.get(&alias(name)) {
+        Some(MaintenanceStanding::Paused { reason, .. }) => reason.clone(),
+        other => panic!("{name} paused, not {other:?}"),
+    };
+    assert_eq!(reason("repo-0"), PauseReason::AwaitingGrant);
+    assert_eq!(
+        reason("repo-1"),
+        PauseReason::ListingFailing { since: start() }
+    );
+    // The report names the first nine IDs of the ten it maintains and the
+    // one it keeps: `repo-9` and the kept one are past it, by ID.
+    assert_eq!(reason("repo-8"), PauseReason::AwaitingGrant);
+    assert_eq!(reason("repo-9"), PauseReason::LeftOutOfReport);
+
+    let pending = machine
+        .leases
+        .standings(&config, Some(false), &failing)
+        .await;
+    assert_eq!(
+        pending.get(&alias("repo-0")),
+        Some(&MaintenanceStanding::Paused {
+            reason: PauseReason::AwaitingApproval,
+            since: None
+        })
+    );
+}
+
+/// A machine that isn't paired, or whose pin can't be read, says nothing
+/// of where it stands.
+#[tokio::test]
+async fn a_machine_that_isnt_paired_says_nothing_of_where_it_stands() {
+    let config = many(1);
+    let failing = std::collections::BTreeMap::new();
+    let unpaired = machine(Arc::new(InMemoryIdentity::default()));
+    assert!(
+        unpaired
+            .leases
+            .standings(&config, Some(true), &failing)
+            .await
+            .is_empty()
+    );
+    let unreadable = machine(Arc::new(InMemoryIdentity::unreadable(
+        IdentityError::Damaged {
+            file: KeyFile::HubPin,
+        },
+    )));
+    assert!(
+        unreadable
+            .leases
+            .standings(&config, Some(true), &failing)
+            .await
+            .is_empty()
+    );
+}
+
+/// The hub's answer refusing `repo-0` held by `nas`, `repo-1` as shared,
+/// and `repo-2` deferred.
+fn refusing() -> RepoGrants {
+    RepoGrants {
+        generation: 1,
+        signed_at: start(),
+        grants: vec![],
+        refused: vec![
+            domain::maintenance::Refusal {
+                repository: numbered(0),
+                held_by: Some(domain::fleet::Hostname::parse("nas").unwrap()),
+            },
+            domain::maintenance::Refusal {
+                repository: numbered(1),
+                held_by: None,
+            },
+        ],
+        deferred: vec![numbered(2)],
+    }
+}
+
+/// The rules over `config`, and what their channels were sent.
+async fn rules(
+    config: domain::planning::AgentConfig,
+) -> (Notify, Arc<crate::fakes::RecordingNotifier>) {
+    let store = crate::fakes::InMemoryConfigStore::new();
+    store.save(&config).await.unwrap();
+    let secrets = Arc::new(crate::fakes::FakeSecrets::default());
+    secrets.set_env("DEMO_OPS_URL", "https://ops.example/hook");
+    let notifier = Arc::new(crate::fakes::RecordingNotifier::new());
+    let notify = Notify::new(
+        Arc::new(store),
+        Arc::new(crate::fakes::InMemoryOperationStore::new()),
+        secrets,
+        notifier.clone(),
+    );
+    (notify, notifier)
+}
+
+/// Each refusal is told once, naming the repository by its alias and the
+/// holder the hub named, and not again while the hub refuses it; a
+/// deferral is told nothing (decision 210).
+#[tokio::test]
+async fn each_refusal_is_told_once_by_alias_with_its_holder() {
+    let machine = machine(paired().await);
+    let config = many(3);
+    let (notify, notifier) = rules(config.clone()).await;
+    machine.leases.take(&refusing(), 0, start()).await.unwrap();
+    assert_eq!(machine.leases.tell_refusals(&config, &notify).await, vec![]);
+    let told: Vec<_> = notifier
+        .delivered()
+        .into_iter()
+        .map(|sent| {
+            (
+                sent.event.kind,
+                sent.event.repository,
+                sent.event.machine,
+                sent.event.at,
+            )
+        })
+        .collect();
+    assert_eq!(
+        told,
+        vec![
+            (
+                domain::notifications::EventKind::RepoClaimRejected,
+                Some(alias("repo-0")),
+                Some(domain::fleet::Hostname::parse("nas").unwrap()),
+                start(),
+            ),
+            (
+                domain::notifications::EventKind::RepoClaimRejected,
+                Some(alias("repo-1")),
+                None,
+                start(),
+            ),
+        ]
+    );
+    machine.clock.advance(SignedDuration::from_hours(1));
+    machine.leases.take(&refusing(), 0, start()).await.unwrap();
+    assert_eq!(machine.leases.tell_refusals(&config, &notify).await, vec![]);
+    assert_eq!(notifier.delivered().len(), 2);
+}
+
+/// A refusal no channel took, or one the configuration names by no alias,
+/// stays untold, so the next sync tells it.
+#[tokio::test]
+async fn a_refusal_no_channel_took_is_told_again() {
+    let machine = machine(paired().await);
+    let config = many(3);
+    let store = crate::fakes::InMemoryConfigStore::new();
+    store.save(&config).await.unwrap();
+    // No secret for the webhook's address: the channel takes nothing.
+    let notifier = Arc::new(crate::fakes::RecordingNotifier::new());
+    let failing = Notify::new(
+        Arc::new(store),
+        Arc::new(crate::fakes::InMemoryOperationStore::new()),
+        Arc::new(crate::fakes::FakeSecrets::default()),
+        notifier.clone(),
+    );
+    machine.leases.take(&refusing(), 0, start()).await.unwrap();
+    assert_eq!(
+        machine.leases.tell_refusals(&config, &failing).await.len(),
+        2
+    );
+    let (notify, notifier) = rules(many(1)).await;
+    assert_eq!(
+        machine.leases.tell_refusals(&many(1), &notify).await,
+        vec![]
+    );
+    assert_eq!(notifier.delivered().len(), 1);
+    let (notify, notifier) = rules(config.clone()).await;
+    assert_eq!(machine.leases.tell_refusals(&config, &notify).await, vec![]);
+    assert_eq!(notifier.delivered().len(), 1);
 }

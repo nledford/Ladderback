@@ -105,6 +105,7 @@ fn each_event_is_named_as_section_11_names_it_and_read_back_by_that_name() {
             "check.failed",
             "restore.failed",
             "repo.maintenance_paused",
+            "repo.claim_rejected",
             "machine.offline",
             "machine.online",
             "hub.unreachable",
@@ -1137,4 +1138,32 @@ fn a_confirmation_of_the_recovery_kit_is_its_own_event_and_pings_success() {
         Ok(EventKind::HubRecoveryKitConfirmed)
     );
     assert_eq!(event.kind.ping(), Ping::Success);
+}
+
+/// A refused claim names its repository and the machine that holds it,
+/// as the machine the event names, carries no operation, and pings fail
+/// (decision 210).
+#[test]
+fn a_refused_claim_names_its_repository_and_holder_and_pings_fail() {
+    let repository = RepositoryAlias::parse("photos").unwrap();
+    let nas = Hostname::parse("nas").unwrap();
+    let event = Event::claim_rejected(repository.clone(), Some(nas.clone()), at());
+    assert_eq!(
+        event,
+        Event {
+            kind: EventKind::RepoClaimRejected,
+            operation: None,
+            plan: None,
+            repository: Some(repository.clone()),
+            at: at(),
+            codes: Vec::new(),
+            attempt: None,
+            machine: Some(nas),
+            kit_view: None,
+        }
+    );
+    assert_eq!(event.kind.ping(), Ping::Fail);
+    let template = Template::parse("{event} {repository} {machine}").unwrap();
+    assert_eq!(template.render(&event), "repo.claim_rejected photos nas");
+    assert_eq!(Event::claim_rejected(repository, None, at()).machine, None);
 }

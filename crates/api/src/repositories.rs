@@ -47,13 +47,11 @@ pub struct RepositoryDto {
     /// so a client offers no maintenance for it.
     #[serde(default)]
     pub maintained_here: bool,
-    /// Since when this paired machine's maintenance of the repository is
-    /// paused because it holds no lease on it from its hub, as an RFC 3339
-    /// time (§7.3, decision 158). Left out when it isn't: a machine that
-    /// isn't paired, a lease that holds, or a repository maintained
-    /// elsewhere.
+    /// Where this paired machine stands on maintaining the repository, and
+    /// why its maintenance is paused when it is (§7.3, decision 210). Left
+    /// out on a machine that isn't paired.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub maintenance_paused_since: Option<String>,
+    pub maintenance_standing: Option<MaintenanceStandingDto>,
     /// Whether the row offers to create the repository where its entry says:
     /// its entry records no repository ID, its latest operation failed with
     /// `repository-not-found`, and none of them ever succeeded, so never
@@ -72,6 +70,52 @@ pub struct RepositoryDto {
     /// repository of one location, which `repository` names.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub locations: Vec<LocationDto>,
+}
+
+/// Where a paired machine stands on maintaining one repository (§7.3,
+/// decision 210): `maintaining` under a live lease until `until`, an RFC
+/// 3339 time; `paused`, for `reason`, since `since` when the machine noted
+/// when, naming in `held-by` the machine whose lease refuses the claim when
+/// the hub named one; or `not-ours` when the entry doesn't ask this machine
+/// to maintain it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "state",
+    rename_all = "kebab-case",
+    rename_all_fields = "kebab-case"
+)]
+pub enum MaintenanceStandingDto {
+    Maintaining {
+        until: String,
+    },
+    Paused {
+        reason: PauseReasonDto,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        held_by: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<String>,
+    },
+    NotOurs,
+}
+
+/// Why a paired machine's maintenance of a repository is paused (decision
+/// 210): the hub holds the machine pending, hasn't granted a lease yet,
+/// refused the claim or put off its answer; the repository is past the
+/// most one report names; its entry records no ID; listing it fails; or
+/// the machine's lease ran out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum PauseReasonDto {
+    AwaitingApproval,
+    AwaitingGrant,
+    Refused,
+    Deferred,
+    LeftOutOfReport,
+    NoRecordedId,
+    ListingFailing,
+    LeaseExpired,
 }
 
 /// Who a repository's entry asks to maintain it, as its `maintenance`
