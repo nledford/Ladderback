@@ -21,6 +21,7 @@
 //
 // Usage:
 //   node scripts/translations.ts list [<tag>...] [--locales <dir>]
+//   node scripts/translations.ts check [--locales <dir>]
 //   node scripts/translations.ts accept <tag> (<id>... | --all) [--locales <dir>]
 //
 // `list` exits 0 whatever it finds; `accept` writes the lines of the
@@ -299,6 +300,27 @@ function main(argv: string[]): number {
     if (!tags.includes(tag)) throw new Error(`${tag} has no catalog in ${locales}`);
     return readCatalog(path.join(locales, tag));
   };
+  if (command === "check") {
+    if (rest.length !== 0) throw new Error("usage: check [--locales <dir>]");
+    const file = path.join(path.dirname(locales), "offered-locales.txt");
+    const offered = new Set<string>();
+    for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
+      const tag = line.trim();
+      if (!tag || tag.startsWith("#")) continue;
+      if (!tags.includes(tag)) throw new Error(`${tag} has no catalog in ${locales}`);
+      if (offered.has(tag)) throw new Error(`${tag} is listed twice in ${file}`);
+      offered.add(tag);
+    }
+    if (!offered.has(SOURCE_TAG)) throw new Error(`${file} must list ${SOURCE_TAG}`);
+    const listed = [...offered]
+      .filter((tag) => tag !== SOURCE_TAG)
+      .map((tag) => {
+        const catalog = translation(tag);
+        return listing(tag, english, new Set(catalog.entries.map((entry) => entry.id)), catalog.sources);
+      });
+    process.stdout.write(renderListing(listed, history(path.join(locales, SOURCE_TAG))));
+    return listed.some((found) => found.current !== found.total) ? 1 : 0;
+  }
   if (command === "list") {
     const listed = (rest.length > 0 ? rest : tags.filter((tag) => tag !== SOURCE_TAG)).map((tag) => {
       const catalog = translation(tag);

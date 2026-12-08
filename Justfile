@@ -249,6 +249,13 @@ component-index:
 translations *tags:
     node scripts/translations.ts list "$@"
 
+# Release builds refuse a listed language unless every message is translated
+# and reviewed against the current English (decision 101).
+[doc('Check that every offered release language is complete and current.')]
+[group('quality')]
+check-translations:
+    node scripts/translations.ts check
+
 # After a review, record the en-US text the messages `ids` of `tag` were
 # translated from (`--all`: every translated message not reviewed yet, never
 # a stale one, which is accepted only by its ID), in

@@ -99,6 +99,9 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: ui-tests/.nvmrc
+      # Check the exact offered languages in the commit being packaged.
+      - name: Check release translations
+        run: node scripts/translations.ts check
       - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
         with:
           tool: just,trunk
