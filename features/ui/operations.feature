@@ -15,6 +15,58 @@ Feature: Each row of the Operations page names its operation and says what it di
   ones that watch a run end: there the journey plays the daemon, so the end
   reaches the page when a step tells it, after the page is listening.
 
+  Scenario: An unreadable history says what happened instead of showing no operations
+    Given the daemon cannot read its operation history
+    When I open the address "/operations"
+    Then the page shows an error alert containing "could not read the operation history"
+    And the assertive region comes to contain "could not read the operation history"
+    And the page has no accessibility violations
+
+  Scenario: A history refresh that cannot be read replaces stale rows with an error until the history can be read again
+    Given the daemon reports a running backup of "demo-home"
+    When I open the address "/operations"
+    Then the table "Operations" has a row "demo-home" that shows "Running"
+    And the page has read the history again since its events stream opened
+    When the daemon cannot read its operation history
+    And the daemon reports that the backup of "demo-home" has succeeded with 3 files
+    Then the page shows an error alert containing "could not read the operation history"
+    And the assertive region comes to contain "could not read the operation history"
+    And the page has no accessibility violations
+    When the daemon can read its operation history again
+    Then the table "Operations" has a row "demo-home" that shows "Succeeded"
+    And the page shows no error alert containing "could not read the operation history"
+
+  Scenario: An older history refresh cannot hide a newer refusal
+    Given the daemon reports a running backup of "demo-home"
+    When I open the address "/operations"
+    Then the table "Operations" has a row "demo-home" that shows "Running"
+    And the page has read the history again since its events stream opened
+    When the daemon holds back its answer to the next reading of the history
+    And the daemon reports that the backup of "demo-home" has succeeded with 3 files
+    Then the page reads the history again
+    When the daemon cannot read its operation history
+    And the daemon's events stream drops
+    Then the page shows an error alert containing "could not read the operation history"
+    And the error alert containing "could not read the operation history" stays shown as the daemon gives the answer it held back
+
+  Scenario: A paused page keeps its table when the history becomes unreadable, and shows the refusal once it resumes
+    Given the daemon reports a running backup of "demo-home"
+    When I open the address "/operations"
+    Then the table "Operations" has a row "demo-home" that shows "Running"
+    And the page has read the history again since its events stream opened
+    When I skip to the content
+    And I press Tab until focus is on the button "Pause live updates"
+    And I press Enter
+    And the daemon cannot read its operation history
+    And the daemon reports that the backup of "demo-home" has succeeded with 3 files
+    Then the button "Pause live updates" is described by "Live updates are paused. 2 changes are waiting."
+    And the page shows no error alert containing "could not read the operation history"
+    And the row "demo-home" of the table "Operations" keeps showing "Running" in its "Status" column
+    And the assertive region stays empty
+    When I press Enter
+    Then the page shows an error alert containing "could not read the operation history"
+    And the assertive region comes to contain "could not read the operation history"
+
   Scenario: A check's row is named for the check and the repository it checked
     Given a demo plan "home" with a tiny scratch repository
     And the plan "home" has been backed up 1 times

@@ -20,6 +20,49 @@ use tokio_tungstenite::tungstenite::http::header::ORIGIN;
 use tokio_tungstenite::{WebSocketStream, connect_async};
 
 use super::Agent;
+use sqlx::ConnectOptions as _;
+
+#[when(expr = "its history has {string}")]
+async fn damage_history(agent: &mut Agent, damage: String) {
+    let mut db = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(crate::events_steps::Events::data_dir(agent).join("ladderback.db"))
+        .connect()
+        .await
+        .expect("the operation log opens");
+    sqlx::query("PRAGMA ignore_check_constraints = ON")
+        .execute(&mut db)
+        .await
+        .expect("checks are disabled for the damaged row");
+    match damage.as_str() {
+        "an unknown status" => {
+            sqlx::query("UPDATE operations SET status = 'future-status'")
+                .execute(&mut db)
+                .await
+                .expect("the status is damaged");
+        }
+        "a warning with no code" => {
+            sqlx::query("INSERT INTO op_warnings (op_id, item, during, code, detail) SELECT id, NULL, 'backup', NULL, 'denied' FROM operations")
+                .execute(&mut db)
+                .await
+                .expect("the warning is damaged");
+        }
+        "a missing operations table" => {
+            sqlx::query("DROP TABLE operations")
+                .execute(&mut db)
+                .await
+                .expect("the history table is removed");
+        }
+        _ => panic!("unknown damage: {damage}"),
+    }
+}
+
+#[then("the history page is unavailable")]
+fn history_unavailable(agent: &mut Agent) {
+    let (status, body) = exchange(agent, "GET", "/api/v1/operations", "");
+    assert_eq!(status, 503, "{body}");
+    let body: serde_json::Value = serde_json::from_str(&body).expect("a JSON refusal");
+    assert_eq!(body["code"], "operation-log-unavailable");
+}
 
 /// How long a page may wait for an operation to reach the expected state.
 const STATE_TIMEOUT: Duration = Duration::from_secs(120);

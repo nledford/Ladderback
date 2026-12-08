@@ -127,7 +127,7 @@ pub(crate) fn Operations(localizer: Arc<Localizer>) -> impl IntoView {
     // What the page shows: the live state, or the copy taken when the reader
     // paused it. Every view reads this; the stream, the settle-poll and the
     // end announcements read the live state.
-    let page = Pausable::new(ops, phase);
+    let page = Pausable::new(ops, phase, history_refused);
     let plans_url = format!("{base}/api/v1/plans");
     let plans_ops = ops;
     // A list of plans the daemon refused, as a configuration with a mistake

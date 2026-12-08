@@ -646,6 +646,112 @@ impl Rereads {
     }
 }
 
+/// How long the operations page waits, once a re-read's tries have run out
+/// with the history's refusal still shown, before it reads the history
+/// again: the refusal stands in for the table until a read gets the history,
+/// so the page goes on asking, at this slower pace.
+pub(crate) const REFUSAL_RECHECK: Duration = Duration::from_secs(5);
+
+/// What a reading of the history got.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Landed {
+    /// The history.
+    Read,
+    /// A typed refusal, such as `operation-log-unavailable`.
+    Refused,
+    /// No answer, or one that is neither the history nor a typed refusal.
+    Lost,
+}
+
+/// What the operations page does with what it shows once a reading of its
+/// history lands: the table, the refusal that stands in for it, or the
+/// sentence that it can't reach the daemon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PageStep {
+    /// The page is ready, and shows the refusal the reading got.
+    ShowRefusal,
+    /// The page is ready, and shows the history: its refusal clears.
+    ShowHistory,
+    /// The page says it can't reach the daemon.
+    ShowUnreachable,
+    /// Leaves the page as it is.
+    Keep,
+}
+
+/// What a re-read does once its reading has landed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Next {
+    /// Reads again after this wait, which may be none.
+    After(Duration),
+    /// Waits this long, then reads again only if `HistoryReads::recheck`
+    /// says so.
+    Recheck(Duration),
+    /// Reads no more until an end or an opening asks.
+    Stop,
+}
+
+/// The stamp a reading of the history takes as it starts: later readings
+/// take greater ones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Stamp(u64);
+
+/// The operations page's readings of its history (#117): the fetch each
+/// round of `ws::watch` starts with, and the re-reads `Rereads` paces. Two
+/// of them can be out at once, and their answers can land in either order,
+/// so each takes a stamp as it starts, and only the answer of the newest
+/// started may show or clear the refusal that stands in for the table: an
+/// older one read the history as it was before, and must not hide a newer
+/// refusal or bring back a table a newer read found unreadable. A re-read
+/// the daemon refuses is tried again as one that got no answer is, and once
+/// its tries have run out with the refusal still shown, the page reads again
+/// every `REFUSAL_RECHECK`, so a history that can be read again heals the
+/// page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct HistoryReads {
+    rereads: Rereads,
+    /// The stamp of the last reading started.
+    started: u64,
+    /// Whether the page shows a refusal in the history's place.
+    refused: bool,
+}
+
+impl HistoryReads {
+    /// A reading of the history starts: its stamp.
+    pub(crate) fn start(&mut self) -> Stamp {
+        todo!()
+    }
+
+    /// The reading stamped `stamp` got `answer`: what the page does with
+    /// its refusal. Only the newest reading started decides; no answer
+    /// changes nothing.
+    pub(crate) fn landed(&mut self, stamp: Stamp, answer: Landed) -> PageStep {
+        let _ = (stamp, answer);
+        todo!()
+    }
+
+    /// An end arrived, or the events stream opened: whether to start a
+    /// re-read now, as `Rereads::ask` says.
+    pub(crate) fn ask(&mut self) -> bool {
+        todo!()
+    }
+
+    /// The re-read stamped `stamp` got `answer`: what the page does with
+    /// its refusal, and what the re-read does next. A refusal is tried again
+    /// as no answer is; an answer a newer reading overtook counts as
+    /// answered, since that newer one reads what it would have.
+    pub(crate) fn reread_landed(&mut self, stamp: Stamp, answer: Landed) -> (PageStep, Next) {
+        let _ = (stamp, answer);
+        todo!()
+    }
+
+    /// After `Next::Recheck`'s wait: whether the re-read reads again. It
+    /// stops once the refusal has cleared, or when another re-read has
+    /// started meanwhile and carries on in its place.
+    pub(crate) fn recheck(&mut self) -> bool {
+        todo!()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     // The decisions of §4.4, one test each; commit 1 wrote the red ones
@@ -655,8 +761,9 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        Connection, Heard, OperationsState, Progress, Rereads, asks_for_a_reread, ended,
-        events_url, queued, reconnect_backoff, succeeded,
+        Connection, Heard, HistoryReads, Landed, Next, OperationsState, PageStep, Progress,
+        REFUSAL_RECHECK, Rereads, asks_for_a_reread, ended, events_url, queued, reconnect_backoff,
+        succeeded,
     };
     use api::{
         ErrorCode, EventResyncReason, EventStreamControl, OperationResultDto, OperationSummaryDto,
@@ -1812,6 +1919,205 @@ mod tests {
         assert!(!rereads.ask(), "an end during the last try");
         assert!(!rereads.gives_up(), "the end owed reads again");
         assert_eq!(rereads.finish(false), AT_ONCE);
+    }
+
+    /// A `HistoryReads::reread_landed` that reads again after `seconds`.
+    fn after(seconds: u64) -> Next {
+        Next::After(Duration::from_secs(seconds))
+    }
+
+    #[test]
+    fn the_newest_readings_answer_decides_what_the_page_shows() {
+        let mut reads = HistoryReads::default();
+        let refused = reads.start();
+        assert_eq!(
+            reads.landed(refused, Landed::Refused),
+            PageStep::ShowRefusal
+        );
+        let lost = reads.start();
+        assert_eq!(
+            reads.landed(lost, Landed::Lost),
+            PageStep::ShowUnreachable,
+            "a fetch of the stream's round that gets no answer can't reach the daemon"
+        );
+        let read = reads.start();
+        assert_eq!(reads.landed(read, Landed::Read), PageStep::ShowHistory);
+    }
+
+    // #117: the stream's fetch, out while a newer re-read is refused, gets no
+    // answer; the refusal is the newer word on the history, and must not
+    // hide behind the page's unreachable sentence.
+    #[test]
+    fn an_overtaken_fetch_leaves_the_page_as_it_is_whatever_it_got() {
+        for got in [Landed::Lost, Landed::Read, Landed::Refused] {
+            let mut reads = HistoryReads::default();
+            let older = reads.start();
+            assert!(reads.ask());
+            let newer = reads.start();
+            assert_eq!(
+                reads.reread_landed(newer, Landed::Refused),
+                (PageStep::ShowRefusal, after(1))
+            );
+            assert_eq!(reads.landed(older, got), PageStep::Keep, "{got:?}");
+        }
+    }
+
+    // #117: a newer re-read that gets no answer says nothing of the history
+    // or the daemon, so it overtakes nothing: the stream's fetch that gets
+    // none after it still says the daemon can't be reached.
+    #[test]
+    fn a_fetch_with_no_answer_after_a_newer_reread_with_none_says_the_daemon_is_unreachable() {
+        let mut reads = HistoryReads::default();
+        let older = reads.start();
+        assert!(reads.ask());
+        let newer = reads.start();
+        assert_eq!(
+            reads.reread_landed(newer, Landed::Lost),
+            (PageStep::Keep, after(1))
+        );
+        assert_eq!(reads.landed(older, Landed::Lost), PageStep::ShowUnreachable);
+    }
+
+    // Only a newer reading that has landed with the history or a refusal
+    // overtakes an older one; one still out says nothing yet.
+    #[test]
+    fn an_older_answer_decides_while_the_newer_reading_is_still_out() {
+        let mut reads = HistoryReads::default();
+        let older = reads.start();
+        assert!(reads.ask());
+        let newer = reads.start();
+        assert_eq!(reads.landed(older, Landed::Refused), PageStep::ShowRefusal);
+        assert_eq!(
+            reads.reread_landed(newer, Landed::Read),
+            (PageStep::ShowHistory, Next::Stop)
+        );
+    }
+
+    // A re-read is a refresh beside the stream: no answer to it leaves the
+    // page's phase to the stream's round, while its history brings the
+    // page back from the unreachable sentence.
+    #[test]
+    fn a_reread_that_gets_the_history_shows_it_after_the_daemon_could_not_be_reached() {
+        let mut reads = HistoryReads::default();
+        let lost = reads.start();
+        assert_eq!(reads.landed(lost, Landed::Lost), PageStep::ShowUnreachable);
+        assert!(reads.ask());
+        let stamp = reads.start();
+        assert_eq!(
+            reads.reread_landed(stamp, Landed::Lost),
+            (PageStep::Keep, after(1)),
+            "no answer to a re-read says nothing new of the daemon"
+        );
+        let stamp = reads.start();
+        assert_eq!(
+            reads.reread_landed(stamp, Landed::Read),
+            (PageStep::ShowHistory, Next::Stop)
+        );
+    }
+
+    // #117: a re-read held back answers after the stream's reconnect was
+    // refused; the history it read is older than that refusal.
+    #[test]
+    fn an_older_read_landing_after_a_newer_refusal_leaves_the_refusal_shown() {
+        let mut reads = HistoryReads::default();
+        assert!(reads.ask());
+        let older = reads.start();
+        let newer = reads.start();
+        assert_eq!(reads.landed(newer, Landed::Refused), PageStep::ShowRefusal);
+        assert_eq!(
+            reads.reread_landed(older, Landed::Read),
+            (PageStep::Keep, Next::Recheck(REFUSAL_RECHECK)),
+            "the refusal stays, so the page reads again later"
+        );
+    }
+
+    #[test]
+    fn an_older_refusal_landing_after_a_newer_read_leaves_the_history_shown() {
+        let mut reads = HistoryReads::default();
+        assert!(reads.ask());
+        let older = reads.start();
+        let newer = reads.start();
+        assert_eq!(reads.landed(newer, Landed::Read), PageStep::ShowHistory);
+        assert_eq!(
+            reads.reread_landed(older, Landed::Refused),
+            (PageStep::Keep, Next::Stop),
+            "an overtaken refusal counts as answered: the newer read has the history"
+        );
+    }
+
+    #[test]
+    fn a_refused_reread_is_tried_again_after_one_two_and_four_seconds_then_every_five() {
+        let mut reads = HistoryReads::default();
+        assert!(reads.ask());
+        for next in [after(1), after(2), after(4), Next::Recheck(REFUSAL_RECHECK)] {
+            let stamp = reads.start();
+            assert_eq!(
+                reads.reread_landed(stamp, Landed::Refused),
+                (PageStep::ShowRefusal, next)
+            );
+        }
+        assert_eq!(REFUSAL_RECHECK, Duration::from_secs(5));
+        assert!(reads.recheck(), "the refusal is still shown");
+        let stamp = reads.start();
+        assert_eq!(
+            reads.reread_landed(stamp, Landed::Refused),
+            (PageStep::ShowRefusal, after(1)),
+            "a recheck has tries of its own"
+        );
+    }
+
+    #[test]
+    fn a_reread_that_gets_the_history_clears_the_refusal_and_stops() {
+        let mut reads = HistoryReads::default();
+        assert!(reads.ask());
+        let stamp = reads.start();
+        assert_eq!(
+            reads.reread_landed(stamp, Landed::Refused),
+            (PageStep::ShowRefusal, after(1))
+        );
+        let stamp = reads.start();
+        assert_eq!(
+            reads.reread_landed(stamp, Landed::Read),
+            (PageStep::ShowHistory, Next::Stop)
+        );
+    }
+
+    #[test]
+    fn a_reread_that_gets_no_answer_and_no_refusal_stops_once_its_tries_run_out() {
+        let mut reads = HistoryReads::default();
+        assert!(reads.ask());
+        for next in [after(1), after(2), after(4), Next::Stop] {
+            let stamp = reads.start();
+            assert_eq!(
+                reads.reread_landed(stamp, Landed::Lost),
+                (PageStep::Keep, next)
+            );
+        }
+    }
+
+    #[test]
+    fn a_recheck_stops_once_a_newer_read_has_cleared_the_refusal() {
+        let mut reads = HistoryReads::default();
+        assert!(reads.ask());
+        for _ in 0..4 {
+            let stamp = reads.start();
+            reads.reread_landed(stamp, Landed::Refused);
+        }
+        let stamp = reads.start();
+        assert_eq!(reads.landed(stamp, Landed::Read), PageStep::ShowHistory);
+        assert!(!reads.recheck());
+    }
+
+    #[test]
+    fn a_recheck_stops_when_another_reread_has_started_meanwhile() {
+        let mut reads = HistoryReads::default();
+        assert!(reads.ask());
+        for _ in 0..4 {
+            let stamp = reads.start();
+            reads.reread_landed(stamp, Landed::Refused);
+        }
+        assert!(reads.ask(), "an end during the wait starts its own re-read");
+        assert!(!reads.recheck(), "which carries on in the recheck's place");
     }
 
     /// The summary of the run `short`, `status`, queued at `queued_at`.

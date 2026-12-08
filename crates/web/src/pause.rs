@@ -15,6 +15,7 @@ use l10n::msg;
 use leptos::prelude::*;
 
 use crate::backend::OperationsState;
+use crate::repositories::Sentence;
 use crate::wording::Words;
 use crate::ws::Phase;
 
@@ -33,14 +34,20 @@ struct Held {
 pub(crate) struct Pausable {
     state: RwSignal<OperationsState>,
     phase: RwSignal<Phase>,
+    refused: RwSignal<Option<Sentence>>,
     held: RwSignal<Option<Held>>,
 }
 
 impl Pausable {
-    pub(crate) fn new(state: RwSignal<OperationsState>, phase: RwSignal<Phase>) -> Self {
+    pub(crate) fn new(
+        state: RwSignal<OperationsState>,
+        phase: RwSignal<Phase>,
+        refused: RwSignal<Option<Sentence>>,
+    ) -> Self {
         Self {
             state,
             phase,
+            refused,
             held: RwSignal::new(None),
         }
     }
@@ -86,6 +93,12 @@ impl Pausable {
             Some(held) => read(&held.state),
             None => self.state.with(read),
         })
+    }
+
+    /// Reads the refusal of the history the page shows in the table's place.
+    pub(crate) fn with_refused<R>(self, read: impl FnOnce(&Option<Sentence>) -> R) -> R {
+        let _ = (self.refused, read);
+        todo!()
     }
 
     /// The live state, whatever the page shows: what a cancel waits on for
@@ -178,12 +191,36 @@ mod tests {
 
     /// A ready page with two runs going.
     fn page() -> (Pausable, RwSignal<OperationsState>, RwSignal<Phase>) {
+        let (page, state, phase, _) = refusable();
+        (page, state, phase)
+    }
+
+    /// A ready page with two runs going, and the refusal of its history.
+    fn refusable() -> (
+        Pausable,
+        RwSignal<OperationsState>,
+        RwSignal<Phase>,
+        RwSignal<Option<Sentence>>,
+    ) {
         let state = RwSignal::new(OperationsState::from_history(
             vec![summary(2, "running"), summary(1, "running")],
             None,
         ));
         let phase = RwSignal::new(Phase::Ready);
-        (Pausable::new(state, phase), state, phase)
+        let refused = RwSignal::new(None);
+        (Pausable::new(state, phase, refused), state, phase, refused)
+    }
+
+    /// A refusal of the history, in `words`.
+    fn refusal(words: &str) -> Option<Sentence> {
+        Some(Sentence {
+            before: words.to_owned(),
+            detail: None,
+        })
+    }
+
+    fn refused_shown(page: Pausable) -> Option<Sentence> {
+        page.with_refused(Option::clone)
     }
 
     fn statuses(page: Pausable) -> Vec<String> {
@@ -300,6 +337,48 @@ mod tests {
         assert_eq!(page.pending(), 1);
         phase.set(Phase::Ready);
         assert_eq!(page.pending(), 0);
+    }
+
+    #[test]
+    fn a_page_not_paused_shows_its_history_s_refusal_at_once() {
+        let (page, _, _, refused) = refusable();
+        refused.set(refusal("unreadable"));
+        assert_eq!(refused_shown(page), refusal("unreadable"));
+        refused.set(None);
+        assert_eq!(refused_shown(page), None);
+    }
+
+    // A3: a refusal the page's re-read gets while paused would take the
+    // table's place; the paused page keeps what it showed, and counts the
+    // refusal as one change waiting.
+    #[test]
+    fn a_paused_page_keeps_the_refusal_it_showed_and_counts_a_new_one_as_a_change() {
+        let (page, _, _, refused) = refusable();
+        page.pause();
+        refused.set(refusal("unreadable"));
+        assert_eq!(refused_shown(page), None);
+        assert_eq!(page.pending(), 1);
+        page.resume();
+        assert_eq!(refused_shown(page), refusal("unreadable"));
+
+        page.pause();
+        refused.set(None);
+        assert_eq!(refused_shown(page), refusal("unreadable"));
+        assert_eq!(page.pending(), 1);
+        refused.set(refusal("unreadable"));
+        assert_eq!(page.pending(), 0, "the same refusal again changes nothing");
+    }
+
+    #[test]
+    fn a_resumed_page_shows_the_latest_refusal() {
+        let (page, _, _, refused) = refusable();
+        refused.set(refusal("first"));
+        page.pause();
+        refused.set(refusal("second"));
+        refused.set(refusal("latest"));
+        assert_eq!(refused_shown(page), refusal("first"));
+        page.resume();
+        assert_eq!(refused_shown(page), refusal("latest"));
     }
 
     #[test]
