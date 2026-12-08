@@ -20,6 +20,7 @@ mod cache_lock;
 mod cache_tidy;
 mod client;
 mod environment;
+mod fs_guard;
 #[cfg(feature = "history-fixture")]
 pub mod history_fixture;
 pub mod job;

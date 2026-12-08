@@ -108,6 +108,12 @@ fn evaluate(
         Some(hot) => backends.repo_hot(hot.clone()),
         None => backends,
     };
+    if let Some(path) = crate::fs_guard::missing_directory(&backends, false) {
+        return Err(engine(
+            redactor,
+            format!("the repository's folder {} is not there", path.display()),
+        ));
+    }
     // An `rclone:` location's server starts through the spawn gate, which is
     // held for each start alone, not while the server comes up (decision
     // 58). Dropped at the end of this call, it stops the servers.

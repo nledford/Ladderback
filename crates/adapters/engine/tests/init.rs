@@ -179,3 +179,44 @@ async fn a_backup_where_the_repository_folder_is_not_there_fails_as_no_config_an
         assert!(missing.is_dir(), "Create made no folder at {missing:?}");
     }
 }
+
+#[tokio::test]
+async fn missing_atomic_write_directory_is_not_created() {
+    let scratch = Scratch::new();
+    let root = scratch.dir.path().join("repository");
+    fs::create_dir_all(&root).unwrap();
+    let atomic = scratch.dir.path().join("unplugged").join("temporary");
+    for scheme in ["fs", "file"] {
+        let mut location = Location::opendal_fs(&root, Some(&atomic));
+        location.repository = format!("opendal:{scheme}");
+        let events = run_to_end(&engine(), Job::Init(location.access(PASSWORD))).await;
+        failed(&events);
+        assert!(
+            !atomic.parent().unwrap().exists(),
+            "{scheme} created a folder"
+        );
+        assert!(contents(&root).is_empty());
+    }
+}
+
+#[tokio::test]
+async fn missing_hot_atomic_directory_does_not_create_the_cold_root() {
+    let scratch = Scratch::new();
+    let cold = scratch.dir.path().join("cold");
+    let hot = scratch.dir.path().join("hot");
+    let atomic = scratch.dir.path().join("unplugged").join("temporary");
+    let mut location = Location::opendal_fs(&cold, None);
+    location.repo_hot = Some("opendal:fs".to_owned());
+    location
+        .options_hot
+        .insert("root".to_owned(), hot.to_string_lossy().into_owned());
+    location.options_hot.insert(
+        "atomic_write_dir".to_owned(),
+        atomic.to_string_lossy().into_owned(),
+    );
+    let events = run_to_end(&engine(), Job::Init(location.access(PASSWORD))).await;
+    failed(&events);
+    assert!(!cold.exists());
+    assert!(!hot.exists());
+    assert!(!atomic.parent().unwrap().exists());
+}
