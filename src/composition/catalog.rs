@@ -479,6 +479,7 @@ fn told_failure(reason: &FailureReason) -> Option<SnapshotsError> {
         | M::HeldByRemovedMachine
         | M::HubStarting { .. }
         | M::HubRecovering
+        | M::HeldAfterLeaving { .. }
         | M::PruneHeld
         | M::UnknownPlan { .. }
         | M::Busy { .. }
@@ -986,11 +987,13 @@ fn standing_dto(
                     (api::PauseReasonDto::ListingFailing, None, Some(*since))
                 }
                 PauseReason::LeaseExpired => (api::PauseReasonDto::LeaseExpired, None, None),
+                PauseReason::HeldAfterLeaving { until } => todo!("{until}"),
             };
             api::MaintenanceStandingDto::Paused {
                 reason,
                 held_by,
                 since: failing_since.or(*since).map(|since| since.to_string()),
+                until: None,
             }
         }
     }

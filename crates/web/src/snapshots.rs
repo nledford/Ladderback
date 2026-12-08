@@ -770,12 +770,19 @@ fn Repository(
             reason,
             held_by,
             since,
+            until,
         } = standing
         else {
             return None;
         };
         Some(page.viewer.with_value(|zone| {
-            wording::maintenance_paused(reason, held_by.as_deref(), since.as_deref(), zone.as_ref())
+            wording::maintenance_paused(
+                reason,
+                held_by.as_deref(),
+                since.as_deref(),
+                until.as_deref(),
+                zone.as_ref(),
+            )
         }))
     };
     let paused_alert = move || {

@@ -8,6 +8,7 @@
 
 use super::held::HeldLeases;
 use super::lease::LeaseEpoch;
+use super::leaving::HoldAfterLeaving;
 use crate::fleet::Hostname;
 use crate::planning::Maintenance;
 use crate::{RepositoryId, Timestamp};
@@ -84,6 +85,9 @@ pub enum PauseReason {
     ListingFailing { since: Timestamp },
     /// The machine's lease ran out, and the hub hasn't renewed it.
     LeaseExpired,
+    /// The machine left its hub, and the hold after leaving runs until
+    /// `until` on its own clock (decision 213).
+    HeldAfterLeaving { until: Timestamp },
 }
 
 /// What the machine knows of one repository besides its leases.
@@ -98,6 +102,8 @@ pub struct StandingFacts {
     pub left_out: bool,
     /// Since when listing the repository has failed, while it does.
     pub listing_failing_since: Option<Timestamp>,
+    /// The hold the machine keeps since it left a hub, run out or not.
+    pub held_after_leaving: Option<HoldAfterLeaving>,
 }
 
 impl MaintenanceStanding {

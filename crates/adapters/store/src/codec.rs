@@ -647,6 +647,7 @@ fn turn_refusal_args(refusal: &TurnRefusal) -> Vec<(&'static str, MsgArg)> {
             ("count", MsgArg::Count(*count)),
             ("machines", MsgArg::Text(machines.clone())),
         ],
+        TurnRefusal::HeldAfterLeaving { alias, until } => todo!("{alias:?} {until}"),
         TurnRefusal::Busy { running } => vec![(
             "operation",
             MsgArg::Text(running.as_uuid().hyphenated().to_string()),
@@ -1043,6 +1044,14 @@ mod tests {
                 TurnRefusal::HubRecovering { alias: alias() },
                 "maintenance-hub-recovering",
                 r#"[["alias",{"type":"text","value":"nas"}]]"#,
+            ),
+            (
+                TurnRefusal::HeldAfterLeaving {
+                    alias: alias(),
+                    until: domain::Timestamp::from_millisecond(1_800_000_000_123).unwrap(),
+                },
+                "maintenance-held-after-leaving",
+                r#"[["alias",{"type":"text","value":"nas"}],["until",{"type":"timestamp","value":{"utc_ms":1800000000123}}]]"#,
             ),
             (
                 TurnRefusal::PruneHeld { alias: alias() },

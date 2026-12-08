@@ -21,6 +21,7 @@ use crate::{AgentId, Offset, OperationId, PlanId, SnapshotId, Timestamp};
 
 mod held;
 mod lease;
+mod leaving;
 mod other_hosts;
 mod others_snapshots;
 #[cfg(test)]
@@ -39,6 +40,7 @@ pub use lease::{
     ClaimOutcome, ClaimRefused, LEASE_GRACE, LEASE_LIFE, Lease, LeaseEpoch, REPORT_LIFE,
     ReleaseRefused, RepositoryOwnership, RepositoryReport, RepositoryReports, report_counts,
 };
+pub use leaving::{HOLD_AFTER_LEAVING, HoldAfterLeaving};
 pub use other_hosts::{MAX_NAMED_OTHER_HOSTS, OtherHosts};
 pub use others_snapshots::{LISTING_LASTS, OtherAgentsSnapshots, listing_stands};
 pub use prune_guard::{

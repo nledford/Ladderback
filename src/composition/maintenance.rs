@@ -1273,6 +1273,14 @@ mod tests {
                 domain::maintenance::NoLease::HubRecovering,
                 MaintenanceRefusal::HubRecovering,
             ),
+            (
+                domain::maintenance::NoLease::HeldAfterLeaving {
+                    until: domain::Timestamp::from_second(1_800_000_000).unwrap(),
+                },
+                MaintenanceRefusal::HeldAfterLeaving {
+                    until: domain::Timestamp::from_second(1_800_000_000).unwrap(),
+                },
+            ),
         ] {
             assert_eq!(
                 refusal(

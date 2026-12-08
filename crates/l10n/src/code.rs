@@ -229,6 +229,7 @@ code_messages!(ERRORS, error_message, ErrorCode {
     MaintenanceHeldByRemovedMachine => msg::ERROR_MAINTENANCE_HELD_BY_REMOVED_MACHINE,
     MaintenanceHubStarting => msg::ERROR_MAINTENANCE_HUB_STARTING,
     MaintenanceHubRecovering => msg::ERROR_MAINTENANCE_HUB_RECOVERING,
+    MaintenanceHeldAfterLeaving => msg::ERROR_MAINTENANCE_HELD_AFTER_LEAVING,
     MaintenancePruneHeld => msg::ERROR_MAINTENANCE_PRUNE_HELD,
     MaintenanceLeaseLapsed => msg::ERROR_MAINTENANCE_LEASE_LAPSED,
     MaintenanceHubLeaseLapsed => msg::ERROR_MAINTENANCE_HUB_LEASE_LAPSED,

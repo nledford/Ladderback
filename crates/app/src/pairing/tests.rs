@@ -5,7 +5,7 @@ use domain::fleet::{
     Hostname, HubAddress, KeyFile, OutboxEpoch, OutboxPosition, PairAnswer, PairingToken,
     PublicKey, Refused, SeedFile, Signature, TokenTls, WireName,
 };
-use domain::maintenance::{EpochFloor, HeldLease, HeldLeases, LeaseEpoch};
+use domain::maintenance::{EpochFloor, HeldLease, HeldLeases, HoldAfterLeaving, LeaseEpoch};
 use domain::{AgentId, RepositoryId, SignedDuration, Timestamp, Uuid};
 
 use super::*;
@@ -1322,6 +1322,21 @@ impl LeaseCache for Unwritable {
             detail: "read-only".to_owned(),
         })
     }
+
+    async fn hold_after_leaving(
+        &self,
+    ) -> Result<Option<domain::maintenance::HoldAfterLeaving>, StoreError> {
+        Ok(None)
+    }
+
+    async fn leave(
+        &self,
+        _hold: &domain::maintenance::HoldAfterLeaving,
+    ) -> Result<domain::maintenance::HoldAfterLeaving, StoreError> {
+        Err(StoreError::Unavailable {
+            detail: "read-only".to_owned(),
+        })
+    }
 }
 
 /// A machine that can't forget the old hub's floors pins no new hub, so
@@ -1423,20 +1438,48 @@ async fn a_handshake_shows_in_a_log_without_its_token_or_nonce() {
 }
 
 /// A machine that leaves its hub drops every lease and epoch floor of it,
-/// then forgets the pin: it stands alone, and holds no lease of a hub it
-/// left (I1; decision 169).
+/// keeps the hold after leaving, named for the hub, then forgets the pin:
+/// it holds no lease of a hub it left, and maintains nothing until every
+/// lease that hub could have granted has run out (I1; decisions 169 and
+/// 213).
 #[tokio::test]
-async fn i1_a_machine_leaving_its_hub_drops_its_leases_and_floors_and_forgets_the_pin() {
+async fn i1_a_machine_leaving_its_hub_drops_its_leases_and_floors_holds_and_forgets_the_pin() {
     let hub = Hub::new(1);
     let identity = Arc::new(InMemoryIdentity::default());
     let cache = Arc::new(InMemoryLeaseCache::default());
     let agent = agent_keeping(identity.clone(), cache.clone());
     pair(&hub, &agent, hub.token(pinned()).await).await.unwrap();
+    let hub_key = identity.pin().await.unwrap().unwrap().hub_key;
     cache.save(&kept()).await.unwrap();
-    assert_eq!(agent.leave().await, Ok(()));
+    let hold = HoldAfterLeaving::on_leaving(Some(hub_key), paired_at());
+    assert_eq!(agent.leave().await, Ok(hold));
     assert_eq!(identity.pin().await.unwrap(), None);
     assert_eq!(cache.load().await.unwrap(), HeldLeases::default());
-    assert_eq!(agent.leave().await, Ok(()), "leaving no hub is done");
+    assert_eq!(cache.hold_after_leaving().await.unwrap(), Some(hold));
+    assert_eq!(
+        agent.leave().await,
+        Ok(HoldAfterLeaving::on_leaving(None, paired_at())),
+        "leaving no hub is done"
+    );
+}
+
+/// A machine whose pin can't be read leaves its hub all the same, and holds
+/// with no hub named (decision 213).
+#[tokio::test]
+async fn i1_a_machine_whose_pin_cant_be_read_holds_naming_no_hub() {
+    let identity = Arc::new(InMemoryIdentity::unreadable(IdentityError::Damaged {
+        file: KeyFile::HubPin,
+    }));
+    let cache = Arc::new(InMemoryLeaseCache::default());
+    let agent = agent_keeping(identity, cache.clone());
+    assert_eq!(
+        agent.leave().await,
+        Ok(HoldAfterLeaving::on_leaving(None, paired_at()))
+    );
+    assert_eq!(
+        cache.hold_after_leaving().await.unwrap(),
+        Some(HoldAfterLeaving::on_leaving(None, paired_at()))
+    );
 }
 
 /// The pauses the hub left go with it: the next hub's 14-day alert counts
@@ -1456,7 +1499,7 @@ async fn a_machine_leaving_its_hub_drops_that_hubs_pauses() {
         },
     )]);
     cache.save_pauses(&paused).await.unwrap();
-    assert_eq!(agent.leave().await, Ok(()));
+    assert!(agent.leave().await.is_ok());
     assert_eq!(cache.load().await.unwrap().pauses().count(), 0);
 }
 
@@ -1561,7 +1604,7 @@ async fn a_machine_that_cant_drop_its_reports_keeps_its_pin() {
         Arc::new(InMemoryLeaseCache::default()),
         kept.clone(),
     );
-    assert_eq!(again.leave().await, Ok(()));
+    assert!(again.leave().await.is_ok());
     assert_eq!(kept.unacknowledged(None, usize::MAX).await.unwrap(), []);
     assert_eq!(identity.pin().await.unwrap(), None);
 }

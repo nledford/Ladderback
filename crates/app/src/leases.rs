@@ -255,6 +255,7 @@ impl MaintenanceLeases {
                     listing_failing_since: repository
                         .and_then(|id| listing_failing.get(id))
                         .copied(),
+                    held_after_leaving: None,
                 };
                 let standing = MaintenanceStanding::of(&held, repository, &facts, now);
                 (alias.clone(), standing)

@@ -1551,7 +1551,7 @@ async fn leave_hub(localizer: &Localizer, data_dir: &Path, yes: bool) -> io::Res
     .await;
     store.close().await;
     match left {
-        Ok(()) => {
+        Ok(_hold) => {
             match fingerprint {
                 Some(fingerprint) => say(
                     localizer,

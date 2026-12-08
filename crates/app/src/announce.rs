@@ -317,6 +317,7 @@ pub fn turn_refused(refusal: &TurnRefusal) -> (ErrorCode, Vec<(&'static str, Msg
         TurnRefusal::HubRecovering { alias: name } => {
             alias(ErrorCode::MaintenanceHubRecovering, name)
         }
+        TurnRefusal::HeldAfterLeaving { alias: name, until } => todo!("{name:?} {until}"),
         TurnRefusal::PruneHeld { alias: name } => alias(ErrorCode::MaintenancePruneHeld, name),
         TurnRefusal::Busy { running } => (
             ErrorCode::MaintenanceBusy,
@@ -1125,6 +1126,26 @@ mod tests {
                     alias: domain::RepositoryAlias::parse("nas").unwrap(),
                 }),
                 ErrorDto::new(C::MaintenanceHubRecovering, [("alias", text("nas"))], None),
+            ),
+            (
+                F::TurnRefused(TurnRefusal::HeldAfterLeaving {
+                    alias: domain::RepositoryAlias::parse("nas").unwrap(),
+                    until: domain::Timestamp::from_millisecond(1_800_000_000_123).unwrap(),
+                }),
+                ErrorDto::new(
+                    C::MaintenanceHeldAfterLeaving,
+                    [
+                        ("alias", text("nas")),
+                        (
+                            "until",
+                            MsgArg::Timestamp {
+                                utc_ms: 1_800_000_000_123,
+                                zone: None,
+                            },
+                        ),
+                    ],
+                    None,
+                ),
             ),
             (
                 F::TurnRefused(TurnRefusal::PruneHeld {

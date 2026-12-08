@@ -91,6 +91,8 @@ pub struct PairingTerminal {
     /// The key fingerprint of the hub the machine paired with before it
     /// was lost.
     lost_hub_key: Option<String>,
+    /// When the machine's last `unpair` started and when it ended.
+    unpaired: Option<(domain::Timestamp, domain::Timestamp)>,
     /// The file `ladderback recovery-kit --out` wrote the kit to.
     kit_file: Option<PathBuf>,
     /// How each `ladderback recovery-kit` the scenario ran was run.

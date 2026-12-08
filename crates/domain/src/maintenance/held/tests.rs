@@ -92,6 +92,24 @@ fn a_grant_already_expired_on_the_hubs_clock_holds_nothing() {
     assert_eq!(held.holds(&repository('a'), hub(0)), Err(NoLease::RanOut));
 }
 
+/// A hub whose clock once ran fast renews to the later expiry it gave
+/// then, so it may sign a life longer than a lease's: the machine holds the
+/// lease no longer than [`LEASE_LIFE`] from its request, so the hold after
+/// leaving still outlasts every lease a hub's machine holds (I1; decision
+/// 213).
+#[test]
+fn i1_a_lease_is_held_no_longer_than_a_leases_life_whatever_the_hub_signed() {
+    let mut held = HeldLeases::default();
+    let mut long = grants(1, hub(0));
+    long.grants[0].expires_at = hub(30 * DAY);
+    held.take(&long, 0, hub(0));
+    assert_eq!(held.holds(&repository('a'), hub(7 * DAY - 1)), Ok(epoch(1)));
+    assert_eq!(
+        held.holds(&repository('a'), hub(7 * DAY)),
+        Err(NoLease::RanOut)
+    );
+}
+
 #[test]
 fn grants_that_no_longer_name_a_lease_let_it_go() {
     let mut held = HeldLeases::default();

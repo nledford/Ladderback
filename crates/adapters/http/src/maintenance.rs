@@ -71,6 +71,9 @@ pub enum MaintenanceRefusal {
     /// This machine runs a hub in recovery mode (I1; decision 207): nothing
     /// was stored or run.
     HubRecovering,
+    /// This machine left its hub, and the hold after leaving runs until
+    /// `until` (I1; decision 213): nothing was stored or run.
+    HeldAfterLeaving { until: domain::Timestamp },
     /// This machine is paired with a hub, and the hub holds the prune while
     /// another machine may be backing up to the repository: nothing was
     /// stored or run.
@@ -367,6 +370,7 @@ fn answer(alias: &str, error: MaintenanceRefusal) -> (StatusCode, api::ErrorDto)
             text("alias", alias.to_owned()),
             None,
         ),
+        MaintenanceRefusal::HeldAfterLeaving { until } => todo!("{until}"),
         MaintenanceRefusal::PruneHeld => (
             StatusCode::CONFLICT,
             ErrorCode::MaintenancePruneHeld,

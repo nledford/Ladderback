@@ -1,7 +1,7 @@
 use std::sync::{Mutex, PoisonError};
 
 use async_trait::async_trait;
-use domain::maintenance::HeldLeases;
+use domain::maintenance::{HeldLeases, HoldAfterLeaving};
 
 use crate::ports::{LeaseCache, StoreError};
 
@@ -34,5 +34,13 @@ impl LeaseCache for InMemoryLeaseCache {
         let pauses = leases.pauses().map(|(id, pause)| (id.clone(), *pause));
         *kept = kept.clone().with_pauses(pauses);
         Ok(())
+    }
+
+    async fn hold_after_leaving(&self) -> Result<Option<HoldAfterLeaving>, StoreError> {
+        todo!()
+    }
+
+    async fn leave(&self, hold: &HoldAfterLeaving) -> Result<HoldAfterLeaving, StoreError> {
+        todo!("{hold:?}")
     }
 }

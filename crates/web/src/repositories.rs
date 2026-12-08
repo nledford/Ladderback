@@ -1379,6 +1379,7 @@ mod tests {
             reason,
             held_by: None,
             since: None,
+            until: None,
         };
         for (maintenance, standing, id) in [
             (

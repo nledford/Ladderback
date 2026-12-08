@@ -557,6 +557,19 @@ impl LeaseCache for CanceledDuringCheck {
     async fn save_pauses(&self, leases: &HeldLeases) -> Result<(), StoreError> {
         self.kept.save_pauses(leases).await
     }
+
+    async fn hold_after_leaving(
+        &self,
+    ) -> Result<Option<domain::maintenance::HoldAfterLeaving>, StoreError> {
+        self.kept.hold_after_leaving().await
+    }
+
+    async fn leave(
+        &self,
+        hold: &domain::maintenance::HoldAfterLeaving,
+    ) -> Result<domain::maintenance::HoldAfterLeaving, StoreError> {
+        self.kept.leave(hold).await
+    }
 }
 
 struct Nothing;

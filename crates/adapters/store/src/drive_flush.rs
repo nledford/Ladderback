@@ -110,4 +110,37 @@ mod tests {
             "{flushed:?}"
         );
     }
+
+    /// A hold after leaving that the drive can't flush isn't kept as far as
+    /// the caller knows: leaving fails, so the machine keeps its pin, never
+    /// one whose removal reached the disk while the hold didn't (I1;
+    /// decision 213).
+    #[tokio::test]
+    async fn a_hold_the_drive_cant_flush_fails_leaving() {
+        use app::ports::LeaseCache as _;
+        use domain::maintenance::HoldAfterLeaving;
+
+        let (_dir, store, log) = scratch().await;
+        std::fs::set_permissions(&log, std::fs::Permissions::from_mode(0o000))
+            .expect("the log's permissions change");
+        let opens_anyway = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&log)
+            .is_ok();
+        let hold = HoldAfterLeaving::on_leaving(
+            None,
+            domain::Timestamp::from_second(1_800_000_000).expect("a time"),
+        );
+        let left = store.leave(&hold).await;
+        std::fs::set_permissions(&log, std::fs::Permissions::from_mode(0o644))
+            .expect("the log's permissions change back");
+        if opens_anyway {
+            testkit::skip!("running as root: permissions don't stop opening a file");
+        }
+        assert!(
+            matches!(left, Err(StoreError::Unavailable { .. })),
+            "{left:?}"
+        );
+    }
 }

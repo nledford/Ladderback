@@ -11,7 +11,8 @@ use app::ports::{LeaseCache, StoreError};
 use async_trait::async_trait;
 use domain::fleet::{Hostname, SIGNATURE_BYTES, Signature};
 use domain::maintenance::{
-    EpochFloor, FloorProof, HeldLease, HeldLeases, KeptVerdict, LeaseEpoch, Pause, Verdict,
+    EpochFloor, FloorProof, HeldLease, HeldLeases, HoldAfterLeaving, KeptVerdict, LeaseEpoch,
+    Pause, Verdict,
 };
 use domain::{RepositoryId, Timestamp};
 use sqlx::sqlite::SqliteRow;
@@ -196,6 +197,14 @@ impl LeaseCache for SqliteStore {
                 .map_err(unavailable)?;
         }
         tx.commit().await.map_err(unavailable)
+    }
+
+    async fn hold_after_leaving(&self) -> Result<Option<HoldAfterLeaving>, StoreError> {
+        todo!()
+    }
+
+    async fn leave(&self, hold: &HoldAfterLeaving) -> Result<HoldAfterLeaving, StoreError> {
+        todo!("{hold:?}")
     }
 }
 

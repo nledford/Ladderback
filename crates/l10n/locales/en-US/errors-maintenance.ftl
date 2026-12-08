@@ -45,6 +45,13 @@ error-maintenance-held-by-machine = The { -machine } { $machine } maintains the 
 # $alias (text): the repository's alias, such as demo.
 error-maintenance-held-by-removed-machine = A { -machine } removed from the { -hub } still holds the lease on the { -repository } { $alias } and may still be maintaining it, so the { -hub } changed nothing in it, and nothing was kept to run later. The { -hub } can maintain it once that lease has run out, at most 7 days and an hour after the { -machine } last renewed it.
 
+# This machine left its hub with ladderback unpair, and holds off all
+# maintenance until every lease that hub could have granted has run out.
+# Nothing was stored or changed.
+# $alias (text): the repository's alias, such as demo.
+# $until (time): when the hold ends, 7 days and an hour after the machine left.
+error-maintenance-held-after-leaving = This { -machine } left its { -hub } and maintains nothing until { $until }, when every lease that { -hub } could have granted has run out, so nothing in the { -repository } { $alias } was changed, and nothing was kept to run later. Ask for it again after that time.
+
 # Maintenance was refused before it started: this machine runs a hub that
 # has just started, and machines that used the repository haven't connected
 # since, so the hub can't tell whether one of them still holds its lease. It

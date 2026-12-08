@@ -135,6 +135,11 @@ pub enum NoLease {
     /// On a hub: it is in recovery mode, so it claims nothing for itself
     /// either (decision 137).
     HubRecovering,
+    /// The machine left its hub, and the hold after leaving runs until
+    /// `until` on its own clock: it maintains nothing until then, whether
+    /// it stands alone or a new hub granted it a lease (§7.3, decision
+    /// 213).
+    HeldAfterLeaving { until: Timestamp },
 }
 
 /// How many machines a message says a hub waits for, by name: the rest
