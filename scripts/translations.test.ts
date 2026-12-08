@@ -277,6 +277,45 @@ test("accepting --all with IDs as well is refused, and writes nothing", (t) => {
   assert.equal(existsSync(path.join(locales, "de", "sources.txt")), false);
 });
 
+test("release check refuses missing, unreviewed and stale offered translations", (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), "translation-release-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const locales = path.join(root, "locales");
+  for (const tag of ["en-US", "de", "fr"]) mkdirSync(path.join(locales, tag), { recursive: true });
+  const english = path.join(locales, "en-US", "main.ftl");
+  const german = path.join(locales, "de", "main.ftl");
+  const offered = path.join(root, "offered-locales.txt");
+  writeFileSync(english, "greeting = Hello\n");
+  writeFileSync(german, "greeting = Hallo\n");
+  writeFileSync(offered, "# Release languages\n en-US \nde\n");
+  const check = () =>
+    spawnSync(process.execPath, [path.join(import.meta.dirname, "translations.ts"), "check", "--locales", locales], {
+      encoding: "utf8",
+    });
+  let result = check();
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /not reviewed: greeting/);
+  writeFileSync(path.join(locales, "de", "sources.txt"), `greeting ${HELLO}\n`);
+  result = check();
+  assert.equal(result.status, 0, result.stderr);
+  writeFileSync(english, "greeting = Hello again\n");
+  result = check();
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /stale: greeting/);
+  writeFileSync(german, "");
+  result = check();
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /missing: greeting/);
+  writeFileSync(offered, "en-US\n");
+  assert.equal(check().status, 0);
+  writeFileSync(offered, "en-US\nxx\n");
+  assert.equal(check().status, 1);
+  writeFileSync(offered, "de\n");
+  assert.equal(check().status, 1);
+  writeFileSync(offered, "en-US\nen-US\n");
+  assert.equal(check().status, 1);
+});
+
 /** Runs git in `dir`, with no configuration but the repository's own. */
 function git(dir: string, ...args: string[]): void {
   const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
