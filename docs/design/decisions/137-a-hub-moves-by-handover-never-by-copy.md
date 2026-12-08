@@ -17,6 +17,8 @@
 
 **Amended by [decision 207](207-the-hubs-own-maintenance-claims-in-its-lease-registry.md)** (2026-12-05, #2027): the hub's own maintenance claims a lease in its registry. After a start, its own claim waits only for the machines whose reports ever named the repository, not for every machine, so a repository no machine reported is the hub's at once. It renews its own binding lease during the window, as no machine can be granted the repository while that lease binds.
 
+**Amended by [decision 212](212-a-machine-that-sees-two-hubs-from-one-kit-stops-maintaining.md)** (2026-12-08, #2023): of two hubs one probe finds, the higher recovery number wins only when one hub's list holds the recovery key the other reaches, as an old hub that ran on after an ordinary recovery; two hubs recovered from one Recovery Kit are a forked recovery, and the machine follows neither.
+
 ## Why
 
 - **The generation floor alone misses a same-generation restore.** Decision 120 reserves the hub's generation, and nothing raises it before a move. A hub restored from a backup keeps its generation but has older epochs, so it passes the floor and can grant a lease a machine already holds at a higher epoch: two maintenance owners, which I1 forbids.

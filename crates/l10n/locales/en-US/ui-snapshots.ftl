@@ -121,6 +121,14 @@ ui-maintenance-paused-held-after-leaving = { $ending ->
 # A warning above the maintenance section's buttons when this machine can't read whether it left a hub whose leases may still run, so it holds off all maintenance until it can (technical design §7.3, decision 213).
 ui-maintenance-paused-hold-after-leaving-unreadable = Maintenance from this { -machine } is held, because it can't read whether it left a { -hub } whose leases may still run. Check that its data folder can be read.
 
+# A warning above the maintenance section's buttons when this paired machine's maintenance of the repository is paused because it saw two hubs recovered from one Recovery Kit; it runs nothing but checks until a token from the hub the person keeps pairs it (technical design §7.2, decision 212).
+# $dated (text): "yes" when the page says since when maintenance is paused, "no" when the machine noted no time it can read.
+# $since (instant): since when maintenance is paused, read in the viewer's zone; given only when $dated is "yes".
+ui-maintenance-paused-hub-forked = { $dated ->
+        [yes] Maintenance from this { -machine } has been paused since { DATETIME($since, dateStyle: "medium") }, because two hubs were recovered from one Recovery Kit. It runs nothing but checks until you stop the { -hub } you don't keep and pair it with a token from the { -hub } you keep.
+       *[no] Maintenance from this { -machine } is paused, because two hubs were recovered from one Recovery Kit. It runs nothing but checks until you stop the { -hub } you don't keep and pair it with a token from the { -hub } you keep.
+    }
+
 # The button that reviews a forget: the snapshots the plans' retention no longer keeps.
 ui-maintenance-forget = Forget snapshots
 

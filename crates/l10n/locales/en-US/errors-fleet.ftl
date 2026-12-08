@@ -94,6 +94,17 @@ error-hub-pin-mismatch = The { -hub } at { $address } showed a certificate that 
 # $token (text): the key fingerprint of the hub the token is for.
 error-pinned-to-another-hub = This { -machine } is paired with another { -hub }, whose key is { $pinned }, so it didn't use this token, which is for the { -hub } whose key is { $token }. If the { -hub } it's paired with is lost or replaced, stop this { -machine }'s daemon and run { "ladderback unpair" } to leave it, then pair again.
 
+# This machine saw two hubs recovered from one Recovery Kit: two recoveries
+# signed by one recovery key that hand the hub over to two different keys
+# (decision 212). It proved itself to neither on this connection, keeps the
+# other recovery, and runs nothing in its repositories but checks until a
+# token pairs it again.
+# $hub (text): the key fingerprint of the hub this machine follows, or reached first.
+# $number (number): the number of the recovery that led to that hub's key.
+# $other (text): the key fingerprint of the other hub.
+# $other_number (number): the other hub's recovery number.
+error-hub-forked = This { -machine } found that two hubs were recovered from one Recovery Kit: the { -hub } whose key is { $hub }, under recovery { $number }, and the { -hub } whose key is { $other }, under recovery { $other_number }. Until one is stopped, each may let a different { -machine } maintain the same { -repository }, so this { -machine } runs nothing in its repositories but checks. Stop the { -hub } you don't keep, then pair this { -machine } with a token from the { -hub } you keep.
+
 # A machine paired with a hub can't serve as a hub, and a hub pairs with no
 # other hub: the daemon didn't start as a hub while this machine is paired,
 # or `ladderback pair` sent nothing while it serves as a hub. Machines paired
