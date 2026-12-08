@@ -5,7 +5,7 @@
 //!
 //! To add a code: add the variant to the enum in `api` with its
 //! `args()` arm, add one line to the list below, and write the message
-//! `error-<code>` or `warning-<code>` in `locales/en-US/common.ftl`.
+//! `error-<code>` or `warning-<code>` in the matching family file in `locales/en-US/`.
 
 use api::{ErrorCode, WarningCode};
 
