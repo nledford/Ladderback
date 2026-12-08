@@ -82,7 +82,7 @@ This section decides what the daemon does: its HTTP server and API, the schedule
 
     Cancel reaches an operation whose cancel switch is parked: a running one, and a queued one this daemon started or the persistent queue has handed on, which ends `cancelled` without reaching the engine. A queued operation from before a restart that the queue hasn't handed on yet (it is still on its way, or the configuration couldn't be read, decision 73) has no switch, and is `operation-not-running` (409) like a finished one.
 
-  An unknown ID is `operation-unknown` (404), a cursor that isn't an operation ID `invalid-cursor` (400), and `limit` is clamped, never refused.
+  An unknown ID is `operation-unknown` (404), a cursor that isn't an operation ID `invalid-cursor` (400), a history the store can't read `operation-log-unavailable` (503), never an empty page (#117), and `limit` is clamped, never refused.
 
   Operation IDs are UUIDv7, which is what the log orders by. A second backup of the same plan runs beside the first; I7's slot rule is maintenance-only.
 

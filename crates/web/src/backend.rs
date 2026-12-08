@@ -698,10 +698,13 @@ pub(crate) struct Stamp(u64);
 /// The operations page's readings of its history (#117): the fetch each
 /// round of `ws::watch` starts with, and the re-reads `Rereads` paces. Two
 /// of them can be out at once, and their answers can land in either order,
-/// so each takes a stamp as it starts, and only the answer of the newest
-/// started may show or clear the refusal that stands in for the table: an
-/// older one read the history as it was before, and must not hide a newer
-/// refusal or bring back a table a newer read found unreadable. A re-read
+/// so each takes a stamp as it starts. An answer changes what the page
+/// shows, the refusal that stands in for the table or the sentence that it
+/// can't reach the daemon, unless a newer reading has already landed with
+/// the history or a refusal: an older one read the history as it was
+/// before, and must not hide a newer refusal or bring back a table a newer
+/// read found unreadable. A newer reading still out, or one that got no
+/// answer, says nothing of either, so it overtakes nothing. A re-read
 /// the daemon refuses is tried again as one that got no answer is, and once
 /// its tries have run out with the refusal still shown, the page reads again
 /// every `REFUSAL_RECHECK`, so a history that can be read again heals the
@@ -711,6 +714,9 @@ pub(crate) struct HistoryReads {
     rereads: Rereads,
     /// The stamp of the last reading started.
     started: u64,
+    /// The stamp of the newest reading that landed with the history or a
+    /// refusal.
+    decided: u64,
     /// Whether the page shows a refusal in the history's place.
     refused: bool,
 }
@@ -718,37 +724,67 @@ pub(crate) struct HistoryReads {
 impl HistoryReads {
     /// A reading of the history starts: its stamp.
     pub(crate) fn start(&mut self) -> Stamp {
-        todo!()
+        self.started = self.started.wrapping_add(1);
+        Stamp(self.started)
     }
 
-    /// The reading stamped `stamp` got `answer`: what the page does with
-    /// its refusal. Only the newest reading started decides; no answer
-    /// changes nothing.
+    /// The fetch of `ws::watch`'s round stamped `stamp` got `answer`: what
+    /// the page shows. No answer means the page can't reach the daemon.
     pub(crate) fn landed(&mut self, stamp: Stamp, answer: Landed) -> PageStep {
-        let _ = (stamp, answer);
-        todo!()
+        self.decide(stamp, answer, PageStep::ShowUnreachable)
+    }
+
+    /// What the page shows once the reading stamped `stamp` got `answer`,
+    /// with `lost` when it got none. A reading overtaken by a newer one that
+    /// landed with the history or a refusal leaves the page as it is: that
+    /// one has the newer word on the history and the daemon.
+    fn decide(&mut self, stamp: Stamp, answer: Landed, lost: PageStep) -> PageStep {
+        if stamp.0 < self.decided {
+            return PageStep::Keep;
+        }
+        match answer {
+            Landed::Read => {
+                self.decided = stamp.0;
+                self.refused = false;
+                PageStep::ShowHistory
+            }
+            Landed::Refused => {
+                self.decided = stamp.0;
+                self.refused = true;
+                PageStep::ShowRefusal
+            }
+            Landed::Lost => lost,
+        }
     }
 
     /// An end arrived, or the events stream opened: whether to start a
     /// re-read now, as `Rereads::ask` says.
     pub(crate) fn ask(&mut self) -> bool {
-        todo!()
+        self.rereads.ask()
     }
 
-    /// The re-read stamped `stamp` got `answer`: what the page does with
-    /// its refusal, and what the re-read does next. A refusal is tried again
-    /// as no answer is; an answer a newer reading overtook counts as
-    /// answered, since that newer one reads what it would have.
+    /// The re-read stamped `stamp` got `answer`: what the page shows, as
+    /// `landed` decides, and what the re-read does next. No answer to a
+    /// re-read changes nothing: it is a refresh beside the stream, whose
+    /// round says whether the daemon can be reached. A refusal is tried
+    /// again as no answer is; an answer a newer reading started since counts
+    /// as answered, since that newer one reads what it would have.
     pub(crate) fn reread_landed(&mut self, stamp: Stamp, answer: Landed) -> (PageStep, Next) {
-        let _ = (stamp, answer);
-        todo!()
+        let overtaken = stamp != Stamp(self.started);
+        let step = self.decide(stamp, answer, PageStep::Keep);
+        let next = match self.rereads.finish(overtaken || answer == Landed::Read) {
+            Some(wait) => Next::After(wait),
+            None if self.refused => Next::Recheck(REFUSAL_RECHECK),
+            None => Next::Stop,
+        };
+        (step, next)
     }
 
     /// After `Next::Recheck`'s wait: whether the re-read reads again. It
     /// stops once the refusal has cleared, or when another re-read has
     /// started meanwhile and carries on in its place.
     pub(crate) fn recheck(&mut self) -> bool {
-        todo!()
+        self.refused && self.rereads.ask()
     }
 }
 

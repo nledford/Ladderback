@@ -439,6 +439,7 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 | ErrorCode::HubMachineIdentifierUnreadable
                 | ErrorCode::RepositoryReadTimedOut
                 | ErrorCode::OperationUnknown
+                | ErrorCode::OperationLogUnavailable
                 | ErrorCode::OperationNotRunning
                 | ErrorCode::InvalidCursor
                 | ErrorCode::InvalidArguments

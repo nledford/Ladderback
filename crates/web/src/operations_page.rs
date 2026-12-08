@@ -114,7 +114,6 @@ pub(crate) fn Operations(localizer: Arc<Localizer>) -> impl IntoView {
     // A history read the daemon refused, said where the table would be, as a
     // read refused after the reader closed Sign in again is (§4.5).
     let history_refused = RwSignal::<Option<Sentence>>::new(None);
-    say_refusals(history_refused);
     let history_localizer = Arc::clone(&localizer);
     ws::watch(
         &base,
@@ -125,9 +124,12 @@ pub(crate) fn Operations(localizer: Arc<Localizer>) -> impl IntoView {
         &visit,
     );
     // What the page shows: the live state, or the copy taken when the reader
-    // paused it. Every view reads this; the stream, the settle-poll and the
-    // end announcements read the live state.
+    // paused it. Every view reads this, and so does the saying of the
+    // history's refusal, which a paused page holds as it holds the table
+    // (A3); the stream, the settle-poll and the end announcements read the
+    // live state.
     let page = Pausable::new(ops, phase, history_refused);
+    say_refusals(Signal::derive(move || page.with_refused(Option::clone)));
     let plans_url = format!("{base}/api/v1/plans");
     let plans_ops = ops;
     // A list of plans the daemon refused, as a configuration with a mistake
@@ -203,7 +205,7 @@ pub(crate) fn Operations(localizer: Arc<Localizer>) -> impl IntoView {
     // in it stay where they are.
     let showing = Memo::new(move |_| {
         let phase = page.phase();
-        let refused = history_refused.with(Option::is_some);
+        let refused = page.with_refused(Option::is_some);
         page.with(|state| shown(phase, refused, &state.rows))
     });
     let (showing, pace) = paced(move || showing.get(), |showing| *showing == Shown::Loading);
@@ -381,8 +383,7 @@ pub(crate) fn Operations(localizer: Arc<Localizer>) -> impl IntoView {
                     }
                     Shown::Unreachable => view! { <p>{unreachable_body.clone()}</p> }.into_any(),
                     Shown::Refused => {
-                        history_refused
-                            .get()
+                        page.with_refused(Option::clone)
                             .map(|sentence| refusal_alert(&history_alert_localizer, sentence))
                             .into_any()
                     }

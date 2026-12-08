@@ -1342,7 +1342,7 @@ impl Operations for PlanRunner {
             Ok(page) => page,
             Err(error) => {
                 log::error!("the operation log could not be read: {error}");
-                return Ok(empty());
+                return Err(http_adapter::HistoryError::Unavailable);
             }
         };
         Ok(api::OperationsPageDto {

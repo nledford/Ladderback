@@ -432,6 +432,8 @@ pub enum HistoryError {
     /// `after` isn't an operation's ID, so it can name no place to continue
     /// from. The text as sent becomes the refusal's argument.
     BadCursor,
+    /// The operation log could not be read.
+    Unavailable,
 }
 
 /// Why an operation couldn't be read.
@@ -1065,6 +1067,10 @@ async fn list_operations(
             params
                 .after
                 .map_or_default(|cursor| vec![("cursor", api::MsgArg::Text(cursor))]),
+        ),
+        Err(HistoryError::Unavailable) => refused(
+            StatusCode::SERVICE_UNAVAILABLE,
+            api::ErrorCode::OperationLogUnavailable,
         ),
     }
 }

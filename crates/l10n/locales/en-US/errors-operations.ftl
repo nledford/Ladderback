@@ -25,6 +25,10 @@ error-operation-unknown = There is no operation { $operation }. List the operati
 # $operation (text): the operation's ID.
 error-operation-not-running = Operation { $operation } has already ended, so there is nothing to cancel.
 
+# The operation history could not be read from the database, so the list of
+# operations is refused rather than shown empty.
+error-operation-log-unavailable = { -brand-name } could not read the operation history. Its log says why; check the data folder and try again.
+
 
 # A maintenance operation has not ended on this machine: it is running, or,
 # for a maintenance run, waiting for its turn under maintenance-concurrency.

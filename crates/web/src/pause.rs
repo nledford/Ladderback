@@ -24,12 +24,14 @@ use crate::ws::Phase;
 struct Held {
     phase: Phase,
     state: OperationsState,
+    refused: Option<Sentence>,
 }
 
-/// What the Operations page shows: the live state and the phase of its
-/// connection, or the copy of them taken when the reader paused. Reading it
-/// while paused reads only the copy, so an update to the live state reaches
-/// nothing the page shows.
+/// What the Operations page shows: the live state, the phase of its
+/// connection and the refusal of its history that stands in for the table
+/// (#117), or the copy of them taken when the reader paused. Reading it while
+/// paused reads only the copy, so an update to the live state reaches nothing
+/// the page shows.
 #[derive(Clone, Copy)]
 pub(crate) struct Pausable {
     state: RwSignal<OperationsState>,
@@ -61,6 +63,7 @@ impl Pausable {
         self.held.set(Some(Held {
             phase: self.phase.get_untracked(),
             state: self.state.get_untracked(),
+            refused: self.refused.get_untracked(),
         }));
     }
 
@@ -97,8 +100,10 @@ impl Pausable {
 
     /// Reads the refusal of the history the page shows in the table's place.
     pub(crate) fn with_refused<R>(self, read: impl FnOnce(&Option<Sentence>) -> R) -> R {
-        let _ = (self.refused, read);
-        todo!()
+        self.held.with(|held| match held {
+            Some(held) => read(&held.refused),
+            None => self.refused.with(read),
+        })
     }
 
     /// The live state, whatever the page shows: what a cancel waits on for
@@ -108,13 +113,15 @@ impl Pausable {
     }
 
     /// How many changes wait for the resume: each operation whose row will
-    /// change, and the connection when its phase has changed. None when the
-    /// page is not paused.
+    /// change, the connection when its phase has changed, and the refusal of
+    /// the history when it has. None when the page is not paused.
     pub(crate) fn pending(self) -> usize {
         self.held.with(|held| {
             held.as_ref().map_or(0, |held| {
                 let rows = self.state.with(|state| state.changes_since(&held.state));
+                let refusal = self.refused.with(|refused| *refused != held.refused);
                 rows.saturating_add(usize::from(self.phase.get() != held.phase))
+                    .saturating_add(usize::from(refusal))
             })
         })
     }
