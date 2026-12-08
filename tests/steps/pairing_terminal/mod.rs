@@ -15,7 +15,8 @@
 //! `features/fleet/pairing_from_the_machines_page.feature`,
 //! `features/fleet/recovery_kit.feature` and
 //! `features/fleet/one_hub_per_machine.feature`, and
-//! `features/fleet/claim_rejected.feature`.
+//! `features/fleet/claim_rejected.feature`, and the forked recovery of
+//! `features/fleet/hub_recovery.feature`.
 
 use std::io::Write as _;
 use std::net::SocketAddr;
@@ -27,6 +28,7 @@ use testkit::children::Owned;
 use super::{Agent, LADDERBACK, blocking};
 
 mod claim_rejected;
+mod forked_recovery;
 mod hub;
 mod hub_commands;
 mod hub_mode;

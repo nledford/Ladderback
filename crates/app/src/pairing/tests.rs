@@ -1503,6 +1503,49 @@ async fn a_machine_leaving_its_hub_drops_that_hubs_pauses() {
     assert_eq!(cache.load().await.unwrap().pauses().count(), 0);
 }
 
+/// A token from the other hub of a fork the machine keeps moves it to that
+/// hub, and the pauses of the hub it left go with it, as when it leaves:
+/// the new hub's 14-day alert counts from its own pause (decision 212).
+#[tokio::test]
+async fn a_token_from_the_other_hub_of_a_fork_drops_the_pauses_of_the_hub_left() {
+    let left = Hub::new(1);
+    let other = Hub::new(2);
+    let left_keys = left.pairing.keys().await.unwrap();
+    let other_keys = other.pairing.keys().await.unwrap();
+    let identity = Arc::new(InMemoryIdentity::default());
+    let cache = Arc::new(InMemoryLeaseCache::default());
+    let agent = agent_keeping(identity.clone(), cache.clone());
+    pair(&left, &agent, left.token(pinned()).await)
+        .await
+        .unwrap();
+    let mut forked = identity.pin().await.unwrap().unwrap();
+    let blank = Signature::from_bytes([0; 64]).unwrap();
+    let fork = domain::fleet::Recovery {
+        number: 1,
+        made_at: domain::fleet::EpochSeconds::from_seconds(1_800_000_100),
+        old_recovery_key: *left_keys.recovery_key(),
+        new_recovery_key: *other_keys.recovery_key(),
+        new_hub_key: *other_keys.key(),
+        handover_signature: blank,
+        rotation_signature: blank,
+    };
+    assert_eq!(forked.keep_fork(fork, paired_at()), Ok(true));
+    identity.write_pin(&forked).await.unwrap();
+    let paused = HeldLeases::default().with_pauses([(
+        RepositoryId::parse(&"a".repeat(64)).unwrap(),
+        domain::maintenance::Pause {
+            since: Timestamp::from_second(1_800_000_000).unwrap(),
+            alerted: true,
+        },
+    )]);
+    cache.save_pauses(&paused).await.unwrap();
+    let paired = pair(&other, &agent, other.token(pinned()).await)
+        .await
+        .unwrap();
+    assert_eq!(paired.pin.hub_key, *other_keys.key());
+    assert_eq!(cache.load().await.unwrap().pauses().count(), 0);
+}
+
 /// A machine that can't drop its leases keeps its pin, so it never stands
 /// alone with a lease of the hub it left, and leaving again tries again.
 #[tokio::test]

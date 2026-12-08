@@ -4,8 +4,9 @@ use domain::fleet::{
     Accepts, AgentEnvelope, Approval, Binding, BindingKind, Challenge, Connect, EpochSeconds,
     FIRST_SEQUENCE, Fingerprint, Followed, Hello, Hostname, HubAddress, HubEnvelope, HubPin,
     HubRoute, MachineFingerprint, MachineIdentifier, MachineZone, Nonce, OutboxPosition, PROTOCOLS,
-    PairAnswer, PayloadDigest, Proof, PublicKey, Refused, RouteRefused, RouteSession, SeedFile,
-    SignedMessage, SigningSeed, WelcomeRefused, follow_recoveries, hello_kind, welcome_kind,
+    PairAnswer, PayloadDigest, Proof, PublicKey, Recovery, Refused, RouteRefused, RouteSession,
+    SeedFile, SignedMessage, SigningSeed, WelcomeRefused, follow_recoveries, hello_kind,
+    welcome_kind,
 };
 use domain::{AgentId, SignedDuration};
 use futures::future::{self, Either};
@@ -96,9 +97,23 @@ pub enum ConnectFailure {
     /// key or recovery while this one was opening: it proved nothing and
     /// ended, and the next connection tries again against the new pin.
     PinChanged,
+    /// Two hubs were recovered from one Recovery Kit, a forked recovery:
+    /// the machine proved itself to neither of them here, and its pin keeps
+    /// the other recovery (decision 185).
+    Forked(Forked),
     Identity(IdentityError),
     Signing(SigningError),
     Random(RandomUnavailable),
+}
+
+/// A forked recovery as a connection found it: the hub the machine stays
+/// with or reached first, by its hub key and recovery number, and the other
+/// recovery, signed by the recovery key both came from (decision 185).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Forked {
+    pub hub_key: PublicKey,
+    pub number: u32,
+    pub other: Recovery,
 }
 
 impl From<LinkError> for ConnectFailure {
@@ -697,6 +712,7 @@ fn retry_failure(failure: &ConnectFailure) -> &'static str {
         ConnectFailure::Welcome(_) => "welcome",
         ConnectFailure::PinFull => "pin-full",
         ConnectFailure::PinChanged => "pin-changed",
+        ConnectFailure::Forked(_) => todo!(),
         ConnectFailure::Identity(_) => "identity",
         ConnectFailure::Signing(_) => "signing",
         ConnectFailure::Random(_) => "random",

@@ -20,6 +20,7 @@ pub async fn run(fresh: &dyn Identity) {
     a_recovery_key_once_kept_is_never_replaced(fresh).await;
     a_tls_key_once_kept_is_never_replaced(fresh).await;
     a_pin_is_replaced_whole(fresh).await;
+    a_pin_keeps_its_recovery_lines(fresh).await;
     a_forgotten_pin_is_gone(fresh).await;
     each_attempt_takes_the_next_counter(fresh).await;
     one_attempt_holds_the_counter_at_a_time(fresh).await;
@@ -221,6 +222,54 @@ async fn a_pin_is_replaced_whole(identity: &dyn Identity) {
     assert_eq!(identity.pin().await, Ok(Some(first)));
     assert_eq!(identity.write_pin(&second).await, Ok(()));
     assert_eq!(identity.pin().await, Ok(Some(second)));
+}
+
+/// A pin that keeps the recovery key it followed from and a forked
+/// recovery reads back with both (decision 185).
+async fn a_pin_keeps_its_recovery_lines(identity: &dyn Identity) {
+    let (Some(mut pin), Some((first, second))) = (pin(4), keys()) else {
+        return;
+    };
+    let signature = Signature::from_bytes([0; 64]);
+    assert!(signature.is_ok(), "a signature");
+    let Ok(signature) = signature else {
+        return;
+    };
+    let followed = pin.follow(domain::fleet::Followed {
+        number: 3,
+        hub_key: second,
+        recovery_key: first,
+        from: second,
+    });
+    let other = Recovery {
+        number: 3,
+        made_at: EpochSeconds::from_seconds(1_700_000_000),
+        old_recovery_key: second,
+        new_recovery_key: second,
+        new_hub_key: first,
+        handover_signature: signature,
+        rotation_signature: signature,
+    };
+    let seen = domain::Timestamp::from_second(1_800_000_000);
+    assert!(seen.is_ok(), "a time");
+    let Ok(seen) = seen else {
+        return;
+    };
+    let forked = pin.keep_fork(other, seen);
+    assert_eq!((followed, forked), (Ok(()), Ok(true)));
+    assert_eq!(identity.write_pin(&pin).await, Ok(()));
+    let read = identity.pin().await;
+    assert_eq!(read, Ok(Some(pin)));
+    let kept = read.ok().flatten();
+    assert_eq!(
+        kept.as_ref().and_then(HubPin::followed_from),
+        Some(second),
+        "the key followed from reads back"
+    );
+    assert!(
+        kept.as_ref().and_then(HubPin::fork).is_some(),
+        "the forked recovery reads back"
+    );
 }
 
 /// A machine that leaves its hub forgets the pin and nothing else: it

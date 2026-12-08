@@ -6,6 +6,7 @@
 
 use super::fingerprint::Fingerprint;
 use super::keys::{PublicKey, decode_hex32};
+use super::recovery::Recovery;
 use super::recovery_chain::Followed;
 use super::token::{HubAddress, TokenTls};
 use crate::{SignedDuration, Timestamp};
@@ -32,6 +33,14 @@ const GIVEN_TLS: &str = "given-tls";
 /// When a token last paired this machine with the hub; optional, as a pin
 /// written before it was kept has none, so not in `KNOWN`.
 const PAIRED_AT: &str = "paired-at";
+/// The recovery key the machine followed from, then the one it led to;
+/// optional, so not in `KNOWN`. A reader uses it only while the second is
+/// the pin's `recovery-key`: an older build that followed on writes it
+/// back as it was (decision 185).
+const FOLLOWED_FROM: &str = "followed-from";
+/// A second recovery from the key followed from, in `hub-recoveries`' line
+/// format, then when the machine first saw it; optional, so not in `KNOWN`.
+const FORK: &str = "fork";
 
 /// How long after a token paired this machine its pairing is fresh: while
 /// the hub holds it pending then, it asks again every few seconds, so its
@@ -81,8 +90,25 @@ pub struct HubPin {
     /// When a token last paired this machine with this hub, on the
     /// machine's clock; none in a pin kept before it was.
     pub paired_at: Option<Timestamp>,
+    /// The recovery key the machine followed from, bound to the recovery
+    /// key it led to: [`HubPin::followed_from`] reads it only while that
+    /// is the pinned one.
+    followed_from: Option<(PublicKey, PublicKey)>,
+    /// The first forked recovery the machine saw, kept until a token pairs
+    /// it again.
+    fork: Option<KeptFork>,
     /// The lines whose names this build doesn't know, in their order.
     unknown: Vec<(String, String)>,
+}
+
+/// A forked recovery a machine saw: a second recovery from the recovery
+/// key it followed from, which hands the hub over to another key, and when
+/// the machine first saw it, on its own clock (decision 185). Its rotation
+/// is kept whole, so it can be checked again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptFork {
+    pub recovery: Recovery,
+    pub seen_at: Timestamp,
 }
 
 /// Why text isn't a pin this build can read.
@@ -123,6 +149,8 @@ impl HubPin {
             given_address: None,
             given_tls: None,
             paired_at: None,
+            followed_from: None,
+            fork: None,
             unknown: Vec::new(),
         }
     }
@@ -254,6 +282,46 @@ impl HubPin {
             generation: 1,
             ..self.clone()
         })
+    }
+
+    /// The recovery key the machine followed from to the pinned one, none
+    /// when it didn't keep one, or the one it kept led to another key than
+    /// the pinned one.
+    pub fn followed_from(&self) -> Option<PublicKey> {
+        let _ = (FOLLOWED_FROM, FORK);
+        todo!()
+    }
+
+    /// Learns the recovery key the machine followed from out of
+    /// `recoveries`, the list of a hub that proved the pinned hub key on
+    /// this connection: the key that signed the last recovery handing over
+    /// to the pinned recovery key, when the pin keeps none for it. A machine
+    /// paired with a token after a recovery so knows the kit it came from.
+    /// Says whether the pin changed; one that would be written past
+    /// [`MAX_PIN_BYTES`] is refused and kept as it was.
+    pub fn learn_followed_from(&mut self, recoveries: &[Recovery]) -> Result<bool, PinRefused> {
+        let _ = recoveries;
+        todo!()
+    }
+
+    /// The forked recovery the machine saw, while it keeps it.
+    pub fn fork(&self) -> Option<&KeptFork> {
+        todo!()
+    }
+
+    /// Keeps `recovery`, a forked recovery first seen `at`, unless the pin
+    /// keeps one already: the first is kept, as a second changes nothing
+    /// the person does. Says whether the pin changed; one that would be
+    /// written past [`MAX_PIN_BYTES`] is refused and kept as it was.
+    pub fn keep_fork(&mut self, recovery: Recovery, at: Timestamp) -> Result<bool, PinRefused> {
+        let _ = (recovery, at);
+        todo!()
+    }
+
+    /// Lets go of the forked recovery, as a token pairing the machine again
+    /// says which hub the person keeps. Says whether the pin kept one.
+    pub fn end_fork(&mut self) -> bool {
+        todo!()
     }
 
     /// Becomes `pin`, unless its text is past [`MAX_PIN_BYTES`].
@@ -404,6 +472,8 @@ impl Read {
             given_address: self.given_address,
             given_tls: self.given_tls,
             paired_at: self.paired_at,
+            followed_from: None,
+            fork: None,
             unknown: self.unknown,
         };
         if pin.given_tls.is_some() && pin.given_of_its_own().is_none() {

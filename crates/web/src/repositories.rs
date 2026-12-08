@@ -1535,6 +1535,26 @@ mod tests {
         );
     }
 
+    /// A repository of a machine that saw two hubs recovered from one
+    /// Recovery Kit says that, not that it holds no lease: it keeps renewing
+    /// its lease, and runs only checks until a token pairs it again
+    /// (decision 212). The standing is read from the wire, as the page gets
+    /// it.
+    #[test]
+    fn a_forked_machines_repository_note_says_two_hubs_were_recovered_from_one_kit() {
+        let standing: MaintenanceStandingDto = serde_json::from_str(
+            r#"{"state":"paused","reason":"hub-forked","since":"2026-12-01T10:00:00Z"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            maintainer_note(RepositoryMaintenanceDto::Local, Some(&standing), None),
+            (
+                MessageId::new("ui-repository-maintained-here-hub-forked"),
+                vec![]
+            )
+        );
+    }
+
     #[test]
     fn a_repository_left_to_ladderback_warns_off_restic_and_one_left_to_nobody_says_when_to_keep_off()
      {

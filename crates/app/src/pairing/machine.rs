@@ -281,6 +281,7 @@ impl ConnectFailure {
                     detail: Some(refusal.code.as_str().to_owned()),
                 }),
             },
+            Self::Forked(_) => todo!(),
             Self::PinFull | Self::Identity(_) | Self::Signing(_) | Self::Random(_) => {
                 Unconnected::Refused(Refusal {
                     code: ErrorCode::Unknown,

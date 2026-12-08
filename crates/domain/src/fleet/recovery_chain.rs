@@ -13,7 +13,7 @@ use super::signed::SignedBytes;
 
 /// What a machine follows of a hub's recoveries: the hub key and the
 /// recovery key the highest recovery above its pin hands over to, under
-/// that recovery's number.
+/// that recovery's number, and the recovery key that signed it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Followed {
     /// The recovery number the machine holds from now on.
@@ -22,6 +22,10 @@ pub struct Followed {
     pub hub_key: PublicKey,
     /// The recovery key the next recovery must be signed by.
     pub recovery_key: PublicKey,
+    /// The recovery key the machine followed from: the one that signed the
+    /// recovery it follows. A second recovery signed by it that hands over
+    /// to another key is a forked recovery (decision 185).
+    pub from: PublicKey,
 }
 
 /// Why a machine follows none of a hub's recoveries, and keeps its pin.
@@ -32,12 +36,8 @@ pub enum ChainRefused {
     /// A number is missing between two recoveries of the list.
     Gap,
     /// A statement isn't signed by the recovery key it must be signed by.
-    ///
-    /// This includes a fork: a recovery whose rotation verifies under the
-    /// recovery key the machine followed *from*, but whose new recovery key
-    /// isn't the one it pinned, at any number. That is signed evidence of a
-    /// second recovery from one Recovery Kit, not a forged signature; slice
-    /// 5f (#2023) splits it into its own refusal.
+    /// A forked recovery is told apart before the chain is followed
+    /// ([`fork_against`]).
     Signature,
 }
 
@@ -110,7 +110,42 @@ pub fn follow_recoveries(
         number: last.number,
         hub_key: last.new_hub_key,
         recovery_key: last.new_recovery_key,
+        from: last.old_recovery_key,
     }))
+}
+
+/// The recovery of `recoveries`, a hub's list, that forks the chain at
+/// `from`, the recovery key the machine followed from to `pinned`, the one
+/// it pins: a recovery `from` signed that hands over to another recovery
+/// key than `pinned`, at any number. Its rotation, checked by `verifies`,
+/// proves that the holder of one Recovery Kit recovered the hub twice;
+/// one whose rotation doesn't verify proves nothing and is passed over.
+pub fn fork_against(
+    from: PublicKey,
+    pinned: PublicKey,
+    recoveries: &[Recovery],
+    verifies: impl Fn(&PublicKey, &SignedBytes, &Signature) -> bool,
+) -> Option<Recovery> {
+    let _ = (from, pinned, recoveries, verifies);
+    todo!()
+}
+
+/// The recovery of `theirs` that forks it from `ours`, two hubs' lists
+/// that one probe found, each followed from `pinned`, the recovery key the
+/// machine pins: none when both reach one recovery key, or one list holds
+/// the recovery key the other reaches, as an old hub that ran on after an
+/// ordinary recovery does (decision 137). Otherwise the first recovery of
+/// `theirs` that hands over to a key `ours` never reaches, signed by
+/// `pinned` or by a key `ours` reaches, its rotation checked by
+/// `verifies`.
+pub fn fork_between(
+    pinned: PublicKey,
+    ours: &[Recovery],
+    theirs: &[Recovery],
+    verifies: impl Fn(&PublicKey, &SignedBytes, &Signature) -> bool,
+) -> Option<Recovery> {
+    let _ = (pinned, ours, theirs, verifies);
+    todo!()
 }
 
 #[cfg(test)]

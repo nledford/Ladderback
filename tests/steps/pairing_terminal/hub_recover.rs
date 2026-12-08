@@ -63,7 +63,7 @@ async fn keys(agent: &Agent) -> Keys {
 
 /// A seed's text as the kit shows it, its groups joined by hyphens, and
 /// its hex.
-fn forms(seed: &SigningSeed) -> (String, String) {
+pub(super) fn forms(seed: &SigningSeed) -> (String, String) {
     let text = SeedText::of(seed);
     let groups: Vec<&str> = text.groups().collect();
     (groups.join("-"), seed.to_hex().as_str().to_owned())
@@ -87,7 +87,7 @@ async fn seed_kept(agent: &mut Agent) {
 
 /// What `hub-recover` is given on its standard input once it waits for the
 /// seed.
-enum Input {
+pub(super) enum Input {
     /// This text, then the end of standard input.
     Text(String),
     /// Ctrl-C (`SIGINT`), with standard input left open.
@@ -99,8 +99,17 @@ enum Input {
 /// arguments and environment the running process has, read from the system
 /// while it waits.
 async fn hub_recover(agent: &mut Agent, args: Vec<String>, input: Input) {
-    let root = hub_root(agent);
-    let lock = data_dir(agent).join(platform::data_dir_lock::LOCK_FILE);
+    hub_recover_in(agent, hub_root(agent), args, input).await;
+}
+
+/// [`hub_recover`] on the folders under `root`, another hub's.
+pub(super) async fn hub_recover_in(
+    agent: &mut Agent,
+    root: PathBuf,
+    args: Vec<String>,
+    input: Input,
+) {
+    let lock = testkit::daemon::data_dir(&root).join(platform::data_dir_lock::LOCK_FILE);
     let (said, ran) = blocking(move || {
         let mut command = Command::new(LADDERBACK);
         testkit::daemon::isolate(&mut command, &root);

@@ -506,6 +506,7 @@ fn recovery(number: u32) -> Followed {
         number,
         hub_key: key(NEW_HUB),
         recovery_key: key(HUB),
+        from: key(RECOVERY),
     }
 }
 
@@ -529,6 +530,7 @@ fn following_a_recovery_takes_its_keys_and_number_and_starts_the_floor_again() {
             recovery_key: key(HUB),
             recovery_number: 4,
             generation: 1,
+            followed_from: Some((key(RECOVERY), key(HUB))),
             ..before
         }
     );
@@ -778,4 +780,177 @@ fn a_pin_behind_a_ca_certificate_checks_every_address_against_the_ca() {
         read.tls_at(&address("https://hub-new.example:9898")),
         TokenTls::Ca
     );
+}
+
+/// A recovery numbered `number` from `old` to `new`, as a hub's list
+/// carries it; the pin checks no signature.
+fn handed(number: u32, old: &str, new: &str) -> Recovery {
+    Recovery {
+        number,
+        made_at: crate::fleet::EpochSeconds::from_seconds(1_800_000_000),
+        old_recovery_key: key(old),
+        new_recovery_key: key(new),
+        new_hub_key: key(NEW_HUB),
+        handover_signature: crate::fleet::Signature::from_bytes([0; 64]).unwrap(),
+        rotation_signature: crate::fleet::Signature::from_bytes([0; 64]).unwrap(),
+    }
+}
+
+/// The key a machine followed from is kept with the key it led to, read
+/// back, and kept as the pin moves on (decision 185).
+#[test]
+fn the_key_followed_from_is_kept_with_the_key_it_led_to() {
+    let mut pin = pin();
+    assert_eq!(pin.followed_from(), None);
+    pin.follow(recovery(4)).unwrap();
+    assert_eq!(pin.followed_from(), Some(key(RECOVERY)));
+    let text = pin.to_text();
+    assert!(
+        text.contains(&format!("followed-from = {RECOVERY} {HUB}\n")),
+        "{text}"
+    );
+    assert_eq!(HubPin::parse(&text), Ok(pin.clone()));
+    // Following on binds it to the next key.
+    pin.follow(Followed {
+        number: 5,
+        hub_key: key(NEW_HUB),
+        recovery_key: key(CERT),
+        from: key(HUB),
+    })
+    .unwrap();
+    assert_eq!(pin.followed_from(), Some(key(HUB)));
+}
+
+/// A `followed-from` an older build wrote back after it followed on leads
+/// to another key than the pinned one: it is ignored, so the newer build
+/// takes no recovery of its own hub for a fork.
+#[test]
+fn a_key_followed_from_that_led_to_another_key_is_ignored() {
+    let stale = format!("{}followed-from = {CERT} {NEW_HUB}\n", pin().to_text());
+    let kept = HubPin::parse(&stale).unwrap();
+    assert_eq!(kept.followed_from(), None);
+    assert_eq!(kept.to_text(), stale);
+    assert_eq!(
+        HubPin::parse(&format!("{stale}followed-from = {CERT} {HUB}\n")),
+        Err(PinRefused::Repeated {
+            name: "followed-from"
+        })
+    );
+    assert_eq!(
+        HubPin::parse(&format!("{}followed-from = {CERT}\n", pin().to_text())),
+        Err(PinRefused::Unreadable {
+            name: "followed-from"
+        })
+    );
+}
+
+/// A machine paired with a token after a recovery learns the key it
+/// followed from out of the list of the hub that proved its key: the key
+/// that signed the last recovery handing over to the pinned one.
+#[test]
+fn the_key_followed_from_is_learned_from_the_hubs_own_list() {
+    let mut pin = pin();
+    // No recovery hands over to the pinned key: nothing is learned.
+    assert_eq!(
+        pin.learn_followed_from(&[handed(1, CERT, NEW_HUB)]),
+        Ok(false)
+    );
+    assert_eq!(pin.followed_from(), None);
+    let list = [
+        handed(1, HUB, CERT),
+        handed(2, CERT, RECOVERY),
+        handed(3, RECOVERY, NEW_HUB),
+    ];
+    assert_eq!(pin.learn_followed_from(&list), Ok(true));
+    assert_eq!(pin.followed_from(), Some(key(CERT)));
+    // Once kept, a list says nothing new.
+    let other = [handed(2, HUB, RECOVERY)];
+    assert_eq!(pin.learn_followed_from(&other), Ok(false));
+    assert_eq!(pin.followed_from(), Some(key(CERT)));
+}
+
+/// The first forked recovery is kept whole with when it was seen, read
+/// back, kept as the pin follows on, and let go of only on request.
+#[test]
+fn the_first_forked_recovery_is_kept_until_it_ends() {
+    let mut pin = pin();
+    assert_eq!(pin.fork(), None);
+    let fork = handed(7, RECOVERY, CERT);
+    let seen = at("2027-01-15T08:00:00Z");
+    assert_eq!(pin.keep_fork(fork.clone(), seen), Ok(true));
+    let kept = KeptFork {
+        recovery: fork.clone(),
+        seen_at: seen,
+    };
+    assert_eq!(pin.fork(), Some(&kept));
+    let text = pin.to_text();
+    assert!(
+        text.contains("\nfork = 7 1800000000 ") && text.ends_with(", 2027-01-15T08:00:00Z\n"),
+        "{text}"
+    );
+    assert_eq!(HubPin::parse(&text), Ok(pin.clone()));
+    // A second fork changes nothing.
+    let later = at("2027-01-16T08:00:00Z");
+    assert_eq!(
+        pin.keep_fork(handed(8, RECOVERY, NEW_HUB), later),
+        Ok(false)
+    );
+    assert_eq!(pin.fork(), Some(&kept));
+    // Following a recovery keeps it.
+    pin.follow(recovery(4)).unwrap();
+    assert_eq!(pin.fork(), Some(&kept));
+    assert!(pin.end_fork());
+    assert_eq!(pin.fork(), None);
+    assert!(!pin.end_fork());
+    assert!(!pin.to_text().contains("fork ="), "{}", pin.to_text());
+}
+
+/// A fork line that isn't a recovery and a time, or is given twice, is
+/// refused by its name.
+#[test]
+fn a_fork_that_cant_be_read_or_is_given_twice_is_refused() {
+    let mut forked = pin();
+    forked
+        .keep_fork(handed(7, RECOVERY, CERT), at("2027-01-15T08:00:00Z"))
+        .unwrap();
+    let line = forked
+        .to_text()
+        .lines()
+        .find(|line| line.starts_with("fork = "))
+        .unwrap()
+        .to_owned();
+    let unreadable = Err(PinRefused::Unreadable { name: "fork" });
+    for value in [
+        line.replace(", 2027-01-15T08:00:00Z", ""),
+        line.replace(", 2027-01-15T08:00:00Z", ", yesterday"),
+        line.replace("fork = 7 ", "fork = seven "),
+    ] {
+        assert_eq!(
+            HubPin::parse(&format!("{}{value}\n", pin().to_text())),
+            unreadable,
+            "{value}"
+        );
+    }
+    assert_eq!(
+        HubPin::parse(&format!("{}{line}\n", forked.to_text())),
+        Err(PinRefused::Repeated { name: "fork" })
+    );
+}
+
+/// A fork that would write the pin past the most bytes is refused, and the
+/// pin kept as it was.
+#[test]
+fn a_fork_that_would_make_the_pin_too_long_is_refused() {
+    let text = pin_text_with_room(10);
+    let mut full = HubPin::parse(&text).unwrap();
+    assert_eq!(
+        full.keep_fork(handed(7, RECOVERY, CERT), at("2027-01-15T08:00:00Z")),
+        Err(PinRefused::TooLong)
+    );
+    assert_eq!(full.to_text(), text);
+    assert_eq!(
+        full.learn_followed_from(&[handed(1, HUB, RECOVERY)]),
+        Err(PinRefused::TooLong)
+    );
+    assert_eq!(full.to_text(), text);
 }

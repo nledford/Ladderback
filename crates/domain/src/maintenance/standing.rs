@@ -92,6 +92,10 @@ pub enum PauseReason {
     /// whether the hold after leaving runs, and maintains nothing until it
     /// can (decision 213).
     HoldAfterLeavingUnreadable,
+    /// The machine saw two hubs recovered from one Recovery Kit, a forked
+    /// recovery: it maintains nothing but checks, while it keeps renewing
+    /// its leases, until a token pairs it again (decision 185).
+    HubForked,
 }
 
 /// What the machine knows of one repository besides its leases.
@@ -110,6 +114,8 @@ pub struct StandingFacts {
     pub held_after_leaving: Option<HoldAfterLeaving>,
     /// Whether the machine can't read whether it left a hub.
     pub hold_unreadable: bool,
+    /// Since when the machine has kept a forked recovery, while it does.
+    pub forked_since: Option<Timestamp>,
 }
 
 impl MaintenanceStanding {

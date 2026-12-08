@@ -152,6 +152,17 @@ impl MaintenanceLeases {
         held.holds(repository, self.now()).map(Some)
     }
 
+    /// [`Self::permits`] for a check, which only reads: a machine that saw
+    /// two hubs recovered from one Recovery Kit still runs it under its
+    /// lease, while it runs nothing else (decision 185).
+    pub async fn permits_check(
+        &self,
+        repository: Option<&RepositoryId>,
+    ) -> Result<Option<LeaseEpoch>, NoLease> {
+        let _ = repository;
+        todo!()
+    }
+
     /// Takes the hub's `grants`, its answer to a request the machine sent
     /// at `asked_at` on its own clock under the hub's `recovery_number`, as
     /// every lease the machine holds, and keeps them. The grants refused as
@@ -279,6 +290,7 @@ impl MaintenanceLeases {
                         .copied(),
                     held_after_leaving: left,
                     hold_unreadable,
+                    forked_since: None,
                 };
                 let standing = MaintenanceStanding::of(&held, repository, &facts, now);
                 (alias.clone(), standing)

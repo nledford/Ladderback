@@ -144,6 +144,10 @@ pub enum NoLease {
     /// whether the hold after leaving runs: it maintains nothing, paired or
     /// not, until it can (I1; decision 213).
     HoldAfterLeavingUnreadable,
+    /// The machine saw two hubs recovered from one Recovery Kit, a forked
+    /// recovery: it runs nothing but checks, though it keeps renewing its
+    /// leases, until a token pairs it again (decision 185).
+    HubForked,
 }
 
 /// How many machines a message says a hub waits for, by name: the rest

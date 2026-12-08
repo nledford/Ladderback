@@ -646,6 +646,7 @@ fn turn_refusal_args(refusal: &TurnRefusal) -> Vec<(&'static str, MsgArg)> {
         | TurnRefusal::PruneHeld { alias } => {
             vec![("alias", MsgArg::Text(alias.as_str().to_owned()))]
         }
+        TurnRefusal::HubForked { .. } => todo!(),
         TurnRefusal::HeldByMachine { alias, machine } => vec![
             ("alias", MsgArg::Text(alias.as_str().to_owned())),
             ("machine", MsgArg::Text(machine.clone())),
@@ -1087,6 +1088,11 @@ mod tests {
             (
                 TurnRefusal::HoldAfterLeavingUnreadable { alias: alias() },
                 "maintenance-hold-after-leaving-unreadable",
+                r#"[["alias",{"type":"text","value":"nas"}]]"#,
+            ),
+            (
+                TurnRefusal::HubForked { alias: alias() },
+                "maintenance-hub-forked",
                 r#"[["alias",{"type":"text","value":"nas"}]]"#,
             ),
             (

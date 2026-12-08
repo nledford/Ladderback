@@ -203,6 +203,7 @@ pub(super) fn no_lease_because(why: &NoLease) -> (&'static str, &'static str) {
             "maintenance-hold-after-leaving-unreadable",
             "can't read whether it left a hub, and maintains nothing until it can",
         ),
+        NoLease::HubForked => todo!(),
     }
 }
 

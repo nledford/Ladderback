@@ -996,6 +996,7 @@ fn standing_dto(
                 PauseReason::HoldAfterLeavingUnreadable => {
                     (api::PauseReasonDto::HoldAfterLeavingUnreadable, None, None)
                 }
+                PauseReason::HubForked => todo!(),
             };
             api::MaintenanceStandingDto::Paused {
                 reason,

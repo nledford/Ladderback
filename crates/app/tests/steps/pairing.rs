@@ -35,6 +35,8 @@ use super::Agent;
 mod dialog;
 #[path = "failure_words.rs"]
 mod failure_words;
+#[path = "forked_recovery.rs"]
+mod forked_recovery;
 #[path = "held_prunes.rs"]
 mod held_prunes;
 #[path = "hub_commands.rs"]
@@ -408,6 +410,9 @@ pub struct PairingWorld {
     /// The first agent following the hub's recovery
     /// (`fleet/pairing.feature`).
     followed: recovery_followed::FollowedWorld,
+    /// The laptop that sees two hubs recovered from one Recovery Kit
+    /// (`fleet/two_hubs_from_one_kit.feature`).
+    fork: forked_recovery::ForkWorld,
     /// The machines the hub's browsers heard start waiting, by machine ID,
     /// each with the token ID it paired with, as the steps read them
     /// (`fleet/pairing_dialog.feature`).
