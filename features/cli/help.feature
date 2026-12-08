@@ -13,6 +13,17 @@ Feature: The command line's help
 
   Rule: Every description the help gives is in the reader's language
 
+    Scenario: Core command help is written in Japanese when LANG selects Japanese
+      Given the environment sets "LANGUAGE" to ""
+      And the environment sets "LANG" to "ja_JP.UTF-8"
+      When the owner runs "--help"
+      Then the command exits with status 0
+      And the help includes "rustic 向けのセルフホスト型バックアップ管理ツール"
+      And the help includes "このマシンで Ladderback を実行し、Web UI を提供します"
+      When the owner runs "export-profile --help"
+      Then the command exits with status 0
+      And the help includes "プランを rustic プロファイルとして標準出力に書き出します"
+
     Scenario Outline: The help of <command line> describes everything in the reader's language
       Given the environment sets "LANGUAGE" to "en-XA"
       When the owner runs "<command line>"
