@@ -173,7 +173,9 @@ pub fn positions<R, K: Eq + Hash>(rows: &[R], key: impl Fn(&R) -> K) -> HashMap<
 /// rows the body shows, `shown`, become `next`. The body draws one row for
 /// each of `shown`, in its order; a body that draws `drawn` rows, unlike
 /// `shown`'s count, can't be read that way, and no row of it leaves as far
-/// as this knows. The table hands focus on before such a row goes (#2052).
+/// as this knows. The table hands focus on before such a row goes, and a
+/// keyed list before such an item goes (`hand_focus_off_leaving_item`;
+/// #2052, #2067).
 pub fn row_leaves<K: PartialEq>(shown: &[K], drawn: usize, at: usize, next: &[K]) -> bool {
     drawn == shown.len() && shown.get(at).is_some_and(|key| !next.contains(key))
 }

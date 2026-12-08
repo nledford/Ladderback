@@ -682,6 +682,52 @@ pub(crate) fn focused_within(container: &web_sys::Node) -> Option<web_sys::HtmlE
     }
 }
 
+/// Hands focus to the element with the ID `to` when the item of the keyed
+/// list `container` that holds it leaves as the items the list shows, by
+/// key, `shown`, become `next` (`table::rules::row_leaves`). `item` is the
+/// items' tag: `tr` in a table's body, `li` in a list. Called just before the
+/// list changes, while that item still stands and still holds focus: a keyed
+/// list takes an item off the page before the item's cleanups run, so a
+/// handoff made later finds focus already fallen (#2052, #2067).
+pub(crate) fn hand_focus_off_leaving_item<K: PartialEq>(
+    container: &web_sys::Element,
+    item: &str,
+    shown: &[K],
+    next: &[K],
+    to: &str,
+) {
+    let Some(leaving) = focused_within(container)
+        .and_then(|focused| focused.closest(item).ok().flatten())
+        .map(web_sys::Node::from)
+    else {
+        return;
+    };
+    let items = container.children();
+    let Ok(drawn) = usize::try_from(items.length()) else {
+        return;
+    };
+    let at = (0..items.length()).position(|at| {
+        items
+            .item(at)
+            .is_some_and(|candidate| candidate.is_same_node(Some(&leaving)))
+    });
+    if at.is_some_and(|at| table::rules::row_leaves(shown, drawn, at, next)) {
+        focus_element(to);
+    }
+}
+
+/// Hands focus to the element with the ID `to` when focus is in `container`,
+/// which is about to leave the page, or has already fallen to the page.
+/// Focus anywhere else stays where the reader put it (2.4.3).
+pub(crate) fn hand_focus_off(container: &web_sys::Node, to: &str) {
+    let Some(document) = container.owner_document() else {
+        return;
+    };
+    if focused_within(container).is_some() || focus_fell_to_page(&document) {
+        focus_element(to);
+    }
+}
+
 /// Gives focus back after a DOM update moves the focused element. If it
 /// went away, prefer its surviving row header, then `then_focus`. Only try
 /// again at the next frame if the update has not displaced focus yet.
