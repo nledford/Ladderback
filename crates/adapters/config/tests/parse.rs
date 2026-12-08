@@ -11,8 +11,9 @@ use domain::execution::deadline::KeepDelete;
 use domain::planning::{
     AgentSettings, Cadence, Concurrency, CronExpression, DataRead, GroupBy, HookEntry, Hooks,
     Hostname, Interval, KeepCount, KeepWithin, Locale, Maintenance, Nice, OnFailure, Overlap, Plan,
-    RetentionPolicy, RetryPolicy, Schedule, ScheduleZone, ScheduledCheck, ScheduledPrune,
-    ServeSettings, Source, SourceFilter, ValueKind, Violation,
+    ProxyAccount, ProxyAuthSettings, ProxySocketPath, RetentionPolicy, RetryPolicy, Schedule,
+    ScheduleZone, ScheduledCheck, ScheduledPrune, ServeSettings, Source, SourceFilter, ValueKind,
+    Violation,
 };
 use domain::secrets::{
     CommandLine, FileRead, KeyringEntry, MAX_LOCATION_BYTES, MAX_OPTION_VALUE_BYTES, MAX_OPTIONS,
@@ -100,13 +101,22 @@ fn the_agent_table_is_read() {
 #[test]
 fn the_serve_table_is_read_and_written_back() {
     let text = "schema = 1\n\n[serve]\nlisten = \"[::]:9898\"\n\
-                allowed-hosts = [\"files.example\", \"192.0.2.10\"]\nhub = true\n";
+                allowed-hosts = [\"files.example\", \"192.0.2.10\"]\nhub = true\n\
+                \n[serve.proxy-auth]\ntrusted-proxies = [\"unix:caddy\"]\n\
+                admin-user = \"demo-admin\"\nsocket = \"/run/ladderback/ladderback.sock\"\n\
+                socket-group = \"caddy\"\n";
     let config = parsed(text).expect("valid").config;
     assert_eq!(
         config.serve(),
         &ServeSettings {
             listen: Some("[::]:9898".parse().expect("an address")),
             allowed_hosts: vec!["files.example".to_owned(), "192.0.2.10".to_owned()],
+            proxy_auth: Some(ProxyAuthSettings {
+                account: ProxyAccount::Name("caddy".to_owned()),
+                admin_user: "demo-admin".to_owned(),
+                socket: Some(ProxySocketPath::parse("/run/ladderback/ladderback.sock").unwrap()),
+                socket_group: Some("caddy".to_owned()),
+            }),
             hub: true,
         }
     );
@@ -116,6 +126,85 @@ fn the_serve_table_is_read_and_written_back() {
         parsed(&written).expect("what was written is valid").config,
         config
     );
+}
+
+/// The proxy proves itself by its connection, so a list of addresses,
+/// loopback's among them, is refused in words that name the socket mode
+/// (decision 214).
+#[test]
+fn a_trusted_proxy_given_by_address_is_refused_naming_the_socket_mode() {
+    let table = |proxies: &str| {
+        format!(
+            "schema = 1\n\n[serve.proxy-auth]\ntrusted-proxies = {proxies}\n\
+             admin-user = \"demo-admin\"\n"
+        )
+    };
+    for (proxies, key, value) in [
+        (
+            "[\"127.0.0.1\"]",
+            "serve.proxy-auth.trusted-proxies[0]",
+            "\"127.0.0.1\"",
+        ),
+        (
+            "[\"unix:caddy\", \"192.0.2.10\"]",
+            "serve.proxy-auth.trusted-proxies[1]",
+            "\"192.0.2.10\"",
+        ),
+        (
+            "[\"unix:caddy\", \"unix:nginx\"]",
+            "serve.proxy-auth.trusted-proxies[1]",
+            "\"unix:nginx\"",
+        ),
+        ("[]", "serve.proxy-auth.trusted-proxies", "[]"),
+    ] {
+        let file = table(proxies);
+        let error = invalid(parsed(&file));
+        assert_eq!(
+            error.problem,
+            Problem::Value(ValueKind::TrustedProxy),
+            "{proxies}"
+        );
+        assert_eq!(error.key.as_deref(), Some(key), "{proxies}");
+        assert_eq!(error.at, Some(position_of(&file, value)), "{proxies}");
+    }
+}
+
+#[test]
+fn a_proxy_socket_that_is_not_an_absolute_path_is_refused_where_it_is_written() {
+    assert_refused_where_written([refused(
+        "schema = 1\n\n[serve.proxy-auth]\ntrusted-proxies = [\"unix:caddy\"]\n\
+         admin-user = \"demo-admin\"\nsocket = \"ladderback.sock\"\n"
+            .to_owned(),
+        "serve.proxy-auth.socket",
+        ValueKind::ProxySocket,
+        "\"ladderback.sock\"",
+    )]);
+}
+
+#[test]
+fn an_incomplete_proxy_auth_table_is_refused_at_what_it_lacks() {
+    for (fields, problem, key) in [
+        (
+            "admin-user = \"demo-admin\"",
+            Problem::MissingKey,
+            "serve.proxy-auth.trusted-proxies",
+        ),
+        (
+            "trusted-proxies = [\"unix:caddy\"]",
+            Problem::MissingKey,
+            "serve.proxy-auth.admin-user",
+        ),
+        (
+            "trusted-proxies = [\"unix:caddy\"]\nadmin-user = \"demo-admin\"\ntrust-all = true",
+            Problem::UnknownKey,
+            "serve.proxy-auth.trust-all",
+        ),
+    ] {
+        let text = format!("schema = 1\n\n[serve.proxy-auth]\n{fields}\n");
+        let error = invalid(parsed(&text));
+        assert_eq!(error.problem, problem, "{fields}");
+        assert_eq!(error.key.as_deref(), Some(key), "{fields}");
+    }
 }
 
 #[test]

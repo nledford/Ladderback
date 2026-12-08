@@ -39,9 +39,10 @@ use domain::planning::{
     DryRunAllowlist, DryRunFolder, GlobFile, GroupBy, HookEntry, Hooks, Hostname, Interval,
     KeepCount, KeepWithin, Locale, Location, LocationRule, Locations, MAX_DURATION, MAX_LOCATIONS,
     MAX_NETWORK_NAMES, MAX_RULE_ALTERNATIVES, MIN_INTERVAL, Maintenance, MaintenanceSchedules,
-    NameFilter, NetworkKind, NetworkName, Nice, OnFailure, Overlap, Plan, RepositoryConfig,
-    RestoreFolder, RetentionPolicy, RetryPolicy, Schedule, ScheduledCheck, ScheduledPrune,
-    ServeSettings, Source, SourceFilter, UpdateCheck,
+    NameFilter, NetworkKind, NetworkName, Nice, OnFailure, Overlap, Plan, ProxyAccount,
+    ProxyAuthSettings, ProxySocketPath, RepositoryConfig, RestoreFolder, RetentionPolicy,
+    RetryPolicy, Schedule, ScheduledCheck, ScheduledPrune, ServeSettings, Source, SourceFilter,
+    UpdateCheck,
 };
 use domain::secrets::{CommandLine, FileRead, KeyringEntry, SecretRef, SecretValue};
 use domain::{PlanId, RepositoryAlias, RepositoryId};
@@ -1117,13 +1118,40 @@ fn serve() -> impl Strategy<Value = ServeSettings> {
         Just("192.0.2.10".to_owned()),
         Just("[fd00::1]".to_owned()),
     ];
-    (weighted(0.5, address), vec(host, 0..=2), any::<bool>()).prop_map(
-        |(listen, allowed_hosts, hub)| ServeSettings {
+    let account = prop_oneof![
+        Just(ProxyAccount::Uid(0)),
+        Just(ProxyAccount::Uid(u32::MAX)),
+        Just(ProxyAccount::Name("caddy".to_owned())),
+        Just(ProxyAccount::Name("www-data".to_owned())),
+    ];
+    let socket = prop_oneof![
+        Just("/run/ladderback/ladderback.sock"),
+        Just("/home/demo/.ladderback.sock"),
+    ]
+    .prop_map(|text| ProxySocketPath::parse(text).expect("a socket path"));
+    let proxy = (
+        account,
+        weighted(0.5, socket),
+        weighted(0.5, Just("caddy".to_owned())),
+    )
+        .prop_map(|(account, socket, socket_group)| ProxyAuthSettings {
+            account,
+            admin_user: "demo-admin".to_owned(),
+            socket,
+            socket_group,
+        });
+    (
+        weighted(0.5, address),
+        vec(host, 0..=2),
+        any::<bool>(),
+        weighted(0.5, proxy),
+    )
+        .prop_map(|(listen, allowed_hosts, hub, proxy_auth)| ServeSettings {
             listen,
             allowed_hosts,
+            proxy_auth,
             hub,
-        },
-    )
+        })
 }
 
 fn drawn() -> impl Strategy<Value = Drawn> {

@@ -110,6 +110,14 @@ pub(crate) fn permissions_body(named: &str) -> serde_json::Value {
     serde_json::Value::Object(body)
 }
 
+#[then("the API token list is empty")]
+fn no_api_tokens(agent: &mut Agent) {
+    let response = agent.web.response();
+    assert_eq!(response.status, 200);
+    let body: serde_json::Value = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(body["tokens"], serde_json::json!([]));
+}
+
 #[given(
     expr = "the admin has created an API token over HTTP with the permissions {string} and the label {string}"
 )]

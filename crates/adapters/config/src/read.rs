@@ -149,6 +149,7 @@ fn serve(reader: &Reader<'_, '_>, path: &Path, table: ServeTable) -> Read<ServeS
     Ok(ServeSettings {
         listen,
         allowed_hosts: allowed_hosts.unwrap_or_default(),
+        proxy_auth: None,
         hub: hub.unwrap_or(false),
     })
 }

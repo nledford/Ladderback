@@ -142,6 +142,10 @@ Feature: An agent's configuration
         | hook-command     | echo 'never closed     |
         | hook-program     | ./notify.sh --done     |
         | hook-program     | ~/bin/notify           |
+        | trusted-proxy    | 127.0.0.1              |
+        | trusted-proxy    | 192.0.2.10             |
+        | trusted-proxy    | unix:                  |
+        | proxy-socket     | ladderback.sock        |
 
     Scenario Outline: A value at the edge of what is allowed is accepted
       When the <kind> "<value>" is read
@@ -173,6 +177,9 @@ Feature: An agent's configuration
         | hook-command     | notify-send 'all done' |
         | hook-program     | notify-send done       |
         | hook-program     | /opt/demo/notify done  |
+        | trusted-proxy    | unix:caddy             |
+        | trusted-proxy    | unix:1000              |
+        | proxy-socket     | /run/ladderback.sock   |
 
   Rule: A refused hook command is never repeated
 

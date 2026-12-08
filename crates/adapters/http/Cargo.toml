@@ -49,7 +49,8 @@ uuid.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
 # `dup` makes a descriptor that is not close-on-exec: the listener's tests.
-nix = { workspace = true, features = ["fs"] }
+# `user`: the account and group the proxy socket's tests run as.
+nix = { workspace = true, features = ["fs", "user"] }
 
 [lints]
 workspace = true

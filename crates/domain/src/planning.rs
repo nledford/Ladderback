@@ -20,6 +20,7 @@ mod maintenance_schedule;
 mod names;
 mod plan;
 mod proposal;
+mod proxy;
 mod repository;
 mod retention;
 mod rule;
@@ -61,6 +62,10 @@ pub use proposal::{
     ProposerRecord, QUIET_AFTER_REJECTION, RATE_WINDOW, REVISION_KEY_BYTES, Rationale,
     RejectReason, Rejection, RejectionRefused, RevisionKey, SHORT_PROPOSAL_ID_CHARS, Shown,
     ShownRevision, SummaryLine, TooSoon, short_proposal_id,
+};
+pub use proxy::{
+    MAX_PROXY_ACCOUNT_BYTES, MAX_PROXY_SOCKET_BYTES, ProxyAccount, ProxyAuthSettings,
+    ProxySocketPath,
 };
 pub use repository::{
     GroupBy, Maintenance, RepositoryConfig, RepositorySettings, check_location, check_option_value,
@@ -143,6 +148,13 @@ pub enum ValueKind {
     PermissionLevel,
     /// `[serve] listen`: not an address with a port, such as `[::]:9898`.
     ListenAddress,
+    /// An entry of `[serve.proxy-auth] trusted-proxies`: not
+    /// `unix:<account>`, a second one, or none at all. An IP address is
+    /// refused: it proves nothing of who connects (decision 214).
+    TrustedProxy,
+    /// `[serve.proxy-auth] socket`: not an absolute path, or longer than
+    /// [`MAX_PROXY_SOCKET_BYTES`].
+    ProxySocket,
     /// A check's `read-data-subset`: not `all`, a share from more than 0% to
     /// 100% with at most two decimals, nor a part `n/m` from `1/m` to `m/m`;
     /// in a schedule's `[check]`, not a part at all.

@@ -26,6 +26,9 @@ mod plans;
 mod precompressed;
 mod profiles;
 mod proposals;
+mod proxy_auth;
+#[cfg(unix)]
+mod proxy_socket;
 mod repositories;
 mod request_checks;
 mod response_headers;
@@ -70,6 +73,9 @@ pub use maintenance::{MaintenanceRefusal, MaintenanceRequest, MaintenanceStarted
 pub use plans::{Plans, PlansError};
 pub use profiles::{Profiles, ProfilesError};
 pub use proposals::{Approval, Proposals, ProposalsError};
+pub use proxy_auth::{InvalidProxyAdminUser, ProxyAuth};
+#[cfg(unix)]
+pub use proxy_socket::{ProxyPeer, ProxySocket, ProxySocketListener, ProxySocketRefusal, proxied};
 pub use repositories::{Repositories, RepositoriesError, SecretRefusal};
 pub use request_checks::{
     Exposure, InvalidHostName, RequestChecks, StartupRefusal, proxied_hosts, startup_rule,
