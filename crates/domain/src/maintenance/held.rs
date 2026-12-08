@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 
-use super::lease::LeaseEpoch;
+use super::lease::{LEASE_LIFE, LeaseEpoch};
 use super::recovery::ReportedFloor;
 use super::standing::{KeptVerdict, MAX_HELD_BY_BYTES, Refusal, Verdict};
 use crate::fleet::{Hostname, Signature};
@@ -140,6 +140,10 @@ pub enum NoLease {
     /// it stands alone or a new hub granted it a lease (§7.3, decision
     /// 213).
     HeldAfterLeaving { until: Timestamp },
+    /// The machine can't read whether it left a hub, so it can't tell
+    /// whether the hold after leaving runs: it maintains nothing, paired or
+    /// not, until it can (I1; decision 213).
+    HoldAfterLeavingUnreadable,
 }
 
 /// How many machines a message says a hub waits for, by name: the rest
@@ -401,7 +405,10 @@ impl HeldLeases {
     /// `recovery_number`, as every lease it holds: a lease it held and the
     /// grants don't name is let go. Each grant's end is moved onto the
     /// machine's clock from `asked_at` by the time between the hub's
-    /// signing and its expiry; the hub signed after the request left, so
+    /// signing and its expiry, never more than [`LEASE_LIFE`]: a hub whose
+    /// clock once ran fast keeps the later expiry it gave then, and no
+    /// machine holds a lease longer than the hold after leaving a hub
+    /// assumes (I1; decision 213). The hub signed after the request left, so
     /// the machine's view of the hub's time runs ahead of it, never behind.
     /// A grant below the repository's floor is refused and returned, and
     /// the machine holds no lease on that repository; the others raise it.
@@ -441,7 +448,10 @@ impl HeldLeases {
             );
             // A life no clock can hold comes from no hub this version
             // speaks to: the machine holds nothing on it.
-            let life = grants.signed_at.duration_until(grant.expires_at);
+            let life = grants
+                .signed_at
+                .duration_until(grant.expires_at)
+                .min(LEASE_LIFE);
             let Ok(ends_at) = asked_at.checked_add(life) else {
                 continue;
             };

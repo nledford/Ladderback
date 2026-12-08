@@ -118,6 +118,9 @@ ui-maintenance-paused-held-after-leaving = { $ending ->
        *[no] Maintenance from this { -machine } is held, because it left its { -hub }, and a lease that { -hub } granted may still let another { -machine } maintain this repository for up to 7 days and an hour after it left.
     }
 
+# A warning above the maintenance section's buttons when this machine can't read whether it left a hub whose leases may still run, so it holds off all maintenance until it can (technical design §7.3, decision 213).
+ui-maintenance-paused-hold-after-leaving-unreadable = Maintenance from this { -machine } is held, because it can't read whether it left a { -hub } whose leases may still run. Check that its data folder can be read.
+
 # The button that reviews a forget: the snapshots the plans' retention no longer keeps.
 ui-maintenance-forget = Forget snapshots
 

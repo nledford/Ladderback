@@ -195,7 +195,14 @@ pub(super) fn no_lease_because(why: &NoLease) -> (&'static str, &'static str) {
             "maintenance-hub-recovering",
             "runs a hub in recovery mode, which maintains nothing of its own",
         ),
-        NoLease::HeldAfterLeaving { .. } => todo!(),
+        NoLease::HeldAfterLeaving { .. } => (
+            "maintenance-held-after-leaving",
+            "left its hub, and maintains nothing until every lease that hub could have granted has run out",
+        ),
+        NoLease::HoldAfterLeavingUnreadable => (
+            "maintenance-hold-after-leaving-unreadable",
+            "can't read whether it left a hub, and maintains nothing until it can",
+        ),
     }
 }
 

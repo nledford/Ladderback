@@ -1047,6 +1047,13 @@ cli-unpair-paired = This { -machine } is paired with the { -hub } at { $address 
 # `ladderback unpair` on a machine whose hub pin is there but can't be read: it still leaves the hub, which it can't name.
 cli-unpair-pin-unreadable = This { -machine } is paired with a { -hub }, but the file that names it can't be read.
 
+# `ladderback unpair` kept the hold after leaving, then failed before it forgot the hub's pin: the machine is held, and still paired, until unpair runs again (#2078).
+# $until (time): when the hold ends, in the person's zone.
+# $offset (text): that zone's offset from UTC at that time, as -05:00.
+# $detail (text): what failed, as the system said it.
+# `ladderback unpair` is the command, typed as it is: keep it a string literal.
+cli-unpair-held-still-paired = This { -machine } maintains nothing until { DATETIME($until, dateStyle: "long", timeStyle: "short") } ({ $offset }), but it couldn't finish leaving its { -hub }, so it is still paired with it: { $detail }. Run { "ladderback unpair" } again.
+
 # `unpair` asks before it changes anything. Printed without the program's name, and the answer follows on the same line.
 # `[y/N]` is what the person types to answer, and only `y` or `Y` says yes: keep it a string literal.
 cli-unpair-confirm = Leave that { -hub }? This { -machine } drops the leases it holds from it and the reports that { -hub } hasn't acknowledged, and maintains nothing for 7 days and an hour, until every lease that { -hub } granted has run out. { "[y/N]" }
@@ -1063,13 +1070,13 @@ cli-unpair-no-terminal = No terminal to ask on, so this { -machine } is still pa
 # $until (time): when the hold ends, 7 days and an hour after the machine left, in the person's zone.
 # $offset (text): that zone's offset from UTC at that time, as -05:00.
 # `ladderback pair` is the command, typed as it is: keep it a string literal.
-cli-unpair-done = This { -machine } left the { -hub } whose key is { $fingerprint } and maintains nothing until { DATETIME($until, dateStyle: "long", timeStyle: "short") } ({ $offset }), when every lease that { -hub } granted has run out; then it maintains its own repositories again, paired with another { -hub } or not. If that { -hub } still runs, remove this { -machine } in the Machines tab of its Settings page. To pair with a { -hub }, run { "ladderback pair" } with a token made on it.
+cli-unpair-done = This { -machine } left the { -hub } whose key is { $fingerprint } and maintains nothing until { DATETIME($until, dateStyle: "long", timeStyle: "short") } ({ $offset }), when its hold ends; then each repository is maintained as its setting asks again, under a lease from a { -hub } where it needs one. If that { -hub } still runs, remove this { -machine } in the Machines tab of its Settings page. To pair with a { -hub }, run { "ladderback pair" } with a token made on it.
 
 # `ladderback unpair` dropped the hub's leases, kept the hold after leaving and forgot a pin it couldn't read (decision 213).
 # $until (time): when the hold ends, 7 days and an hour after the machine left, in the person's zone.
 # $offset (text): that zone's offset from UTC at that time, as -05:00.
 # `ladderback pair` is the command, typed as it is: keep it a string literal.
-cli-unpair-done-unnamed = This { -machine } left its { -hub } and maintains nothing until { DATETIME($until, dateStyle: "long", timeStyle: "short") } ({ $offset }), when every lease that { -hub } granted has run out; then it maintains its own repositories again, paired with another { -hub } or not. If that { -hub } still runs, remove this { -machine } in the Machines tab of its Settings page. To pair with a { -hub }, run { "ladderback pair" } with a token made on it.
+cli-unpair-done-unnamed = This { -machine } left its { -hub } and maintains nothing until { DATETIME($until, dateStyle: "long", timeStyle: "short") } ({ $offset }), when its hold ends; then each repository is maintained as its setting asks again, under a lease from a { -hub } where it needs one. If that { -hub } still runs, remove this { -machine } in the Machines tab of its Settings page. To pair with a { -hub }, run { "ladderback pair" } with a token made on it.
 
 ## The help (`--help`): what the program, each command and each option does.
 ## `clap` prints each description after the names a person types, and its

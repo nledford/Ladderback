@@ -88,6 +88,10 @@ pub enum PauseReason {
     /// The machine left its hub, and the hold after leaving runs until
     /// `until` on its own clock (decision 213).
     HeldAfterLeaving { until: Timestamp },
+    /// The machine can't read whether it left a hub, so it can't tell
+    /// whether the hold after leaving runs, and maintains nothing until it
+    /// can (decision 213).
+    HoldAfterLeavingUnreadable,
 }
 
 /// What the machine knows of one repository besides its leases.
@@ -104,16 +108,21 @@ pub struct StandingFacts {
     pub listing_failing_since: Option<Timestamp>,
     /// The hold the machine keeps since it left a hub, run out or not.
     pub held_after_leaving: Option<HoldAfterLeaving>,
+    /// Whether the machine can't read whether it left a hub.
+    pub hold_unreadable: bool,
 }
 
 impl MaintenanceStanding {
     /// Where a paired machine whose leases are `held` stands on
     /// `repository`, known by its ID when its entry recorded one, at `now`
     /// on its own clock. The first reason that holds is given, in decision
-    /// 210's order: an entry that records no repository ID says so first,
-    /// as no hub can be asked of it, pending or not; then a pending machine
-    /// is told so before any other reason; and a listing that fails comes
-    /// before the hub's refusal it causes (decision 156).
+    /// 210's order: a hold after leaving a hub comes first, or a hold the
+    /// machine can't read, before even a live lease, since a new hub's
+    /// grant doesn't end it (decision 213);
+    /// then an entry that records no repository ID says so, as no hub can
+    /// be asked of it, pending or not; then a pending machine is told so
+    /// before any other reason; and a listing that fails comes before the
+    /// hub's refusal it causes (decision 156).
     pub fn of(
         held: &HeldLeases,
         repository: Option<&RepositoryId>,
@@ -122,6 +131,20 @@ impl MaintenanceStanding {
     ) -> Self {
         if facts.request != Maintenance::Local {
             return Self::NotOurs;
+        }
+        if facts.hold_unreadable {
+            return Self::Paused {
+                reason: PauseReason::HoldAfterLeavingUnreadable,
+                since: None,
+            };
+        }
+        if let Some(hold) = facts.held_after_leaving
+            && let Some(until) = hold.holds(now)
+        {
+            return Self::Paused {
+                reason: PauseReason::HeldAfterLeaving { until },
+                since: Some(hold.left_at),
+            };
         }
         let Some(repository) = repository else {
             return Self::Paused {

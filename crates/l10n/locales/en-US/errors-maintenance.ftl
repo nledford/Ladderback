@@ -73,6 +73,12 @@ error-maintenance-hub-starting = { $count ->
 # $alias (text): the repository's alias, such as demo.
 error-maintenance-hub-recovering = The { -hub } is in recovery mode and maintains nothing until the recovery ends, so nothing in the { -repository } { $alias } was changed, and nothing was kept to run later. The { -hub }'s page says how to end it.
 
+# This machine can't read, from its database, whether it left a hub with
+# ladderback unpair and still holds off maintenance, so it maintains nothing,
+# paired or not, until it can. Nothing was stored or changed.
+# $alias (text): the repository's alias, such as demo.
+error-maintenance-hold-after-leaving-unreadable = This { -machine } can't read whether it left a { -hub } whose leases may still run, so it maintains nothing: nothing in the { -repository } { $alias } was changed, and nothing was kept to run later. Check that its data folder can be read, then ask for it again.
+
 # A prune was refused before it started: this machine is paired with a hub,
 # and the hub holds the prune, as another machine may be backing up to the
 # repository: one is, one of its backups doesn't know the repository yet, one

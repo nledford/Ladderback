@@ -494,6 +494,38 @@ impl LeaseCache for Unreadable {
     }
 }
 
+/// A cache whose leases can't be read, but which reads that the machine
+/// never left a hub.
+struct LeasesUnreadable;
+
+#[async_trait::async_trait]
+impl LeaseCache for LeasesUnreadable {
+    async fn load(&self) -> Result<HeldLeases, StoreError> {
+        Unreadable.load().await
+    }
+
+    async fn save(&self, _leases: &HeldLeases) -> Result<(), StoreError> {
+        Unreadable.load().await.map(drop)
+    }
+
+    async fn save_pauses(&self, _leases: &HeldLeases) -> Result<(), StoreError> {
+        Unreadable.load().await.map(drop)
+    }
+
+    async fn hold_after_leaving(
+        &self,
+    ) -> Result<Option<domain::maintenance::HoldAfterLeaving>, StoreError> {
+        Ok(None)
+    }
+
+    async fn leave(
+        &self,
+        hold: &domain::maintenance::HoldAfterLeaving,
+    ) -> Result<domain::maintenance::HoldAfterLeaving, StoreError> {
+        Unreadable.leave(hold).await
+    }
+}
+
 /// A configuration that can't be read.
 struct ConfigUnreadable;
 
@@ -984,6 +1016,25 @@ async fn a_machine_that_isnt_paired_says_nothing_of_where_it_stands() {
     );
 }
 
+/// A paired machine that never left a hub, but whose leases can't be read,
+/// says nothing of where it stands, rather than that nothing is paused: only
+/// an unreadable hold after leaving says so without its leases (decision
+/// 213).
+#[tokio::test]
+async fn a_paired_machine_whose_leases_cant_be_read_says_nothing_of_where_it_stands() {
+    let leases = MaintenanceLeases::new(
+        paired().await,
+        Arc::new(LeasesUnreadable),
+        Arc::new(FakeClock::new(start())),
+    );
+    assert!(
+        leases
+            .standings(&many(1), Some(true), &std::collections::BTreeMap::new())
+            .await
+            .is_empty()
+    );
+}
+
 /// The hub's answer refusing `repo-0` held by `nas`, `repo-1` as shared,
 /// and `repo-2` deferred.
 fn refusing() -> RepoGrants {
@@ -1154,9 +1205,13 @@ async fn i1_a_new_hubs_grant_doesnt_end_the_hold() {
 }
 
 /// A machine whose cache can't be read can't tell whether it left a hub, so
-/// it maintains nothing, as no lease would let it (I1).
+/// it maintains nothing, paired or not, as no lease would let it, and says
+/// so on each repository it asks to maintain, rather than that nothing is
+/// paused (I1; decision 213).
 #[tokio::test]
-async fn i1_a_machine_whose_cache_cant_be_read_maintains_nothing() {
+async fn i1_a_machine_whose_cache_cant_be_read_maintains_nothing_and_says_so() {
+    use domain::maintenance::{MaintenanceStanding, PauseReason};
+
     let leases = MaintenanceLeases::new(
         Arc::new(InMemoryIdentity::default()),
         Arc::new(Unreadable),
@@ -1164,7 +1219,20 @@ async fn i1_a_machine_whose_cache_cant_be_read_maintains_nothing() {
     );
     assert_eq!(
         leases.permits(Some(&repository('a'))).await,
-        Err(NoLease::NoneHeld)
+        Err(NoLease::HoldAfterLeavingUnreadable)
+    );
+    let standings = leases
+        .standings(&many(1), Some(true), &std::collections::BTreeMap::new())
+        .await;
+    let unreadable = MaintenanceStanding::Paused {
+        reason: PauseReason::HoldAfterLeavingUnreadable,
+        since: None,
+    };
+    assert_eq!(standings.get(&alias("repo-0")), Some(&unreadable));
+    assert_eq!(standings.get(&alias("unopened")), Some(&unreadable));
+    assert_eq!(
+        standings.get(&alias("kept")),
+        Some(&MaintenanceStanding::NotOurs)
     );
 }
 

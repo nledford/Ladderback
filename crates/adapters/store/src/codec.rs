@@ -425,6 +425,17 @@ pub(crate) fn decode_failure(
                 alias: alias(&args)?,
             }))
         }
+        "maintenance-held-after-leaving" => {
+            Ok(FailureReason::TurnRefused(TurnRefusal::HeldAfterLeaving {
+                alias: alias(&args)?,
+                until: timestamp(&args, "until")?,
+            }))
+        }
+        "maintenance-hold-after-leaving-unreadable" => Ok(FailureReason::TurnRefused(
+            TurnRefusal::HoldAfterLeavingUnreadable {
+                alias: alias(&args)?,
+            },
+        )),
         "maintenance-prune-held" => Ok(FailureReason::TurnRefused(TurnRefusal::PruneHeld {
             alias: alias(&args)?,
         })),
@@ -629,6 +640,7 @@ fn turn_refusal_args(refusal: &TurnRefusal) -> Vec<(&'static str, MsgArg)> {
         | TurnRefusal::NoLease { alias }
         | TurnRefusal::RecoveryHold { alias }
         | TurnRefusal::RecoveryHoldUnreadable { alias }
+        | TurnRefusal::HoldAfterLeavingUnreadable { alias }
         | TurnRefusal::HeldByRemovedMachine { alias }
         | TurnRefusal::HubRecovering { alias }
         | TurnRefusal::PruneHeld { alias } => {
@@ -647,7 +659,16 @@ fn turn_refusal_args(refusal: &TurnRefusal) -> Vec<(&'static str, MsgArg)> {
             ("count", MsgArg::Count(*count)),
             ("machines", MsgArg::Text(machines.clone())),
         ],
-        TurnRefusal::HeldAfterLeaving { alias, until } => todo!("{alias:?} {until}"),
+        TurnRefusal::HeldAfterLeaving { alias, until } => vec![
+            ("alias", MsgArg::Text(alias.as_str().to_owned())),
+            (
+                "until",
+                MsgArg::Timestamp {
+                    utc_ms: until.as_millisecond(),
+                    zone: None,
+                },
+            ),
+        ],
         TurnRefusal::Busy { running } => vec![(
             "operation",
             MsgArg::Text(running.as_uuid().hyphenated().to_string()),
@@ -688,6 +709,16 @@ fn bytes(args: &[(String, MsgArg)], name: &str) -> Result<u64, BadColumn> {
             "error_args",
             format!("{name} is not a number of bytes"),
         )),
+    }
+}
+
+/// The time `name`, which the failure must have.
+fn timestamp(args: &[(String, MsgArg)], name: &str) -> Result<domain::Timestamp, BadColumn> {
+    match argument(args, name) {
+        None => Err(bad("error_args", format!("has no {name}"))),
+        Some(MsgArg::Timestamp { utc_ms, .. }) => domain::Timestamp::from_millisecond(*utc_ms)
+            .map_err(|_| bad("error_args", format!("{name} is not a time"))),
+        Some(_) => Err(bad("error_args", format!("{name} is not a time"))),
     }
 }
 
@@ -1052,6 +1083,11 @@ mod tests {
                 },
                 "maintenance-held-after-leaving",
                 r#"[["alias",{"type":"text","value":"nas"}],["until",{"type":"timestamp","value":{"utc_ms":1800000000123}}]]"#,
+            ),
+            (
+                TurnRefusal::HoldAfterLeavingUnreadable { alias: alias() },
+                "maintenance-hold-after-leaving-unreadable",
+                r#"[["alias",{"type":"text","value":"nas"}]]"#,
             ),
             (
                 TurnRefusal::PruneHeld { alias: alias() },

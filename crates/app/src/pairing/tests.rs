@@ -1458,8 +1458,8 @@ async fn i1_a_machine_leaving_its_hub_drops_its_leases_and_floors_holds_and_forg
     assert_eq!(cache.hold_after_leaving().await.unwrap(), Some(hold));
     assert_eq!(
         agent.leave().await,
-        Ok(HoldAfterLeaving::on_leaving(None, paired_at())),
-        "leaving no hub is done"
+        Ok(hold),
+        "leaving no hub is done, and keeps the hold that ends no sooner"
     );
 }
 
@@ -1592,10 +1592,10 @@ async fn a_machine_that_cant_drop_its_reports_keeps_its_pin() {
         Arc::new(Unclearable),
     );
     let outcome = stuck.leave().await;
-    assert!(
-        matches!(outcome, Err(AgentPairingError::Outbox(_))),
-        "{outcome:?}"
-    );
+    let Err(AgentPairingError::HeldStillPaired { until, cause }) = outcome else {
+        panic!("{outcome:?}")
+    };
+    assert!(matches!(*cause, AgentPairingError::Outbox(_)), "{cause:?}");
     assert!(identity.pin().await.unwrap().is_some());
     let kept = Arc::new(outbox());
     kept.append(&a_report()).await.unwrap();
@@ -1604,7 +1604,7 @@ async fn a_machine_that_cant_drop_its_reports_keeps_its_pin() {
         Arc::new(InMemoryLeaseCache::default()),
         kept.clone(),
     );
-    assert!(again.leave().await.is_ok());
+    assert_eq!(again.leave().await.unwrap().until, until);
     assert_eq!(kept.unacknowledged(None, usize::MAX).await.unwrap(), []);
     assert_eq!(identity.pin().await.unwrap(), None);
 }

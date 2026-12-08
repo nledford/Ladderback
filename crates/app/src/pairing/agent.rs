@@ -146,6 +146,13 @@ pub enum AgentPairingError {
     /// or left before: it keeps its pin as it leaves, and pins no new hub
     /// as it pairs, until they are gone (#2078).
     Outbox(StoreError),
+    /// The machine kept the hold after leaving, which ends at `until`, but
+    /// `cause` stopped it before it forgot its pin: it is held, and still
+    /// paired, until `unpair` runs again (#2078).
+    HeldStillPaired {
+        until: domain::Timestamp,
+        cause: Box<AgentPairingError>,
+    },
 }
 
 /// Why the agent stops at the hub's `Challenge`, having sent nothing after
@@ -520,11 +527,35 @@ impl AgentPairing {
     /// drop them keeps its pin, so it never stands alone with a lease of the
     /// hub it left (I1). Then it drops the reports it kept for that hub, so
     /// no next hub gets them, and its next report starts a new epoch
-    /// (#2078). Done when it pins no hub: a failure keeps the pin, and
+    /// (#2078). Done when it pins no hub: a failure keeps the pin, and one
+    /// after the hold was kept says until when it holds, and
     /// leaving again redoes each step, never shortening the hold. Returns
     /// the hold kept.
     pub async fn leave(&self) -> Result<HoldAfterLeaving, AgentPairingError> {
-        todo!()
+        let hub = self
+            .identity
+            .pin()
+            .await
+            .ok()
+            .flatten()
+            .map(|pin| pin.hub_key);
+        let hold = self
+            .leases
+            .leave(&HoldAfterLeaving::on_leaving(hub, self.clock.now()))
+            .await?;
+        let still_paired = |cause| AgentPairingError::HeldStillPaired {
+            until: hold.until,
+            cause: Box::new(cause),
+        };
+        self.outbox
+            .clear()
+            .await
+            .map_err(|error| still_paired(AgentPairingError::Outbox(error)))?;
+        self.identity
+            .forget_pin()
+            .await
+            .map_err(|error| still_paired(AgentPairingError::Identity(error)))?;
+        Ok(hold)
     }
 
     /// The agent key's seed, made the first time the agent pairs.

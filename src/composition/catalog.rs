@@ -480,6 +480,7 @@ fn told_failure(reason: &FailureReason) -> Option<SnapshotsError> {
         | M::HubStarting { .. }
         | M::HubRecovering
         | M::HeldAfterLeaving { .. }
+        | M::HoldAfterLeavingUnreadable
         | M::PruneHeld
         | M::UnknownPlan { .. }
         | M::Busy { .. }
@@ -970,6 +971,7 @@ fn standing_dto(
         }
         MaintenanceStanding::NotOurs => api::MaintenanceStandingDto::NotOurs,
         MaintenanceStanding::Paused { reason, since } => {
+            let mut until = None;
             let (reason, held_by, failing_since) = match reason {
                 PauseReason::AwaitingApproval => {
                     (api::PauseReasonDto::AwaitingApproval, None, None)
@@ -987,13 +989,19 @@ fn standing_dto(
                     (api::PauseReasonDto::ListingFailing, None, Some(*since))
                 }
                 PauseReason::LeaseExpired => (api::PauseReasonDto::LeaseExpired, None, None),
-                PauseReason::HeldAfterLeaving { until } => todo!("{until}"),
+                PauseReason::HeldAfterLeaving { until: ends } => {
+                    until = Some(ends.to_string());
+                    (api::PauseReasonDto::HeldAfterLeaving, None, None)
+                }
+                PauseReason::HoldAfterLeavingUnreadable => {
+                    (api::PauseReasonDto::HoldAfterLeavingUnreadable, None, None)
+                }
             };
             api::MaintenanceStandingDto::Paused {
                 reason,
                 held_by,
                 since: failing_since.or(*since).map(|since| since.to_string()),
-                until: None,
+                until,
             }
         }
     }

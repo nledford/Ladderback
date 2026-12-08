@@ -650,11 +650,12 @@ fn place_view(
 /// Who maintains a repository (§7.3), in words, never a color alone
 /// (#1548).
 fn maintainer_view(localizer: &Localizer, row: &RepositoryDto) -> AnyView {
-    text(
-        localizer,
-        maintainer_note(row.maintenance, row.maintenance_standing.as_ref()),
-    )
-    .into_any()
+    let (id, args) = maintainer_note(
+        row.maintenance,
+        row.maintenance_standing.as_ref(),
+        l10n::viewer_zone().as_ref(),
+    );
+    text_with(localizer, id, &args).into_any()
 }
 
 /// Where a repository's password comes from, and what the page notes of

@@ -2,10 +2,11 @@
 //! 213): a machine that leaves its hub with `ladderback unpair` maintains
 //! nothing, on any repository, until every lease that hub could have
 //! granted anyone has run out, an hour past its expiry included. The hub
-//! grants nothing after the machine left it, if it is lost, and every
-//! lease it granted before ran out at most [`LEASE_LIFE`] after its last
-//! renewal, so the hold runs [`HOLD_AFTER_LEAVING`] from the moment the
-//! machine left, on its own clock. One hold covers the whole machine:
+//! grants nothing after the machine left it, if it is lost, and a machine
+//! holds each lease it granted before at most [`LEASE_LIFE`] past its last
+//! request, whatever expiry the hub signed, so the hold runs
+//! [`HOLD_AFTER_LEAVING`] from the moment the machine left, on its own
+//! clock. One hold covers the whole machine:
 //! another machine of the old hub's fleet may still hold a lease on a
 //! repository this one never held, nor asked for. Rules only: every time
 //! is passed in.
@@ -30,14 +31,21 @@ pub struct HoldAfterLeaving {
 }
 
 impl HoldAfterLeaving {
-    /// The hold of a machine that leaves the hub `hub` at `now`.
+    /// The hold of a machine that leaves the hub `hub` at `now`: until
+    /// [`HOLD_AFTER_LEAVING`] from now, or the last time there is.
     pub fn on_leaving(hub: Option<PublicKey>, now: Timestamp) -> Self {
-        todo!("{hub:?} {now}")
+        Self {
+            left_at: now,
+            until: now
+                .checked_add(HOLD_AFTER_LEAVING)
+                .unwrap_or(Timestamp::MAX),
+            hub,
+        }
     }
 
     /// When the hold ends, while it still runs at `now`.
     pub fn holds(&self, now: Timestamp) -> Option<Timestamp> {
-        todo!("{now}")
+        (now < self.until).then_some(self.until)
     }
 }
 

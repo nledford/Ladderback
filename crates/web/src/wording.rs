@@ -421,21 +421,33 @@ pub(crate) fn maintenance_paused(
         PauseReasonDto::NoRecordedId => msg::UI_MAINTENANCE_PAUSED_NO_RECORDED_ID,
         PauseReasonDto::ListingFailing => msg::UI_MAINTENANCE_PAUSED_LISTING_FAILING,
         PauseReasonDto::LeaseExpired => msg::UI_MAINTENANCE_PAUSED_LEASE_EXPIRED,
-        PauseReasonDto::HeldAfterLeaving => todo!("{until:?}"),
+        PauseReasonDto::HeldAfterLeaving => msg::UI_MAINTENANCE_PAUSED_HELD_AFTER_LEAVING,
+        PauseReasonDto::HoldAfterLeavingUnreadable => {
+            msg::UI_MAINTENANCE_PAUSED_HOLD_AFTER_LEAVING_UNREADABLE
+        }
     };
+    let instant = |at: &jiff::Timestamp| MsgArg::Timestamp {
+        utc_ms: at.as_millisecond(),
+        zone: zone.cloned(),
+    };
+    let mut args = Vec::new();
+    if reason == PauseReasonDto::HeldAfterLeaving {
+        let until = until.and_then(|until| until.parse::<jiff::Timestamp>().ok());
+        args.push((
+            "ending",
+            MsgArg::Text(if until.is_some() { "yes" } else { "no" }.to_owned()),
+        ));
+        if let Some(until) = &until {
+            args.push(("until", instant(until)));
+        }
+    }
     let since = since.and_then(|since| since.parse::<jiff::Timestamp>().ok());
-    let mut args = vec![(
+    args.push((
         "dated",
         MsgArg::Text(if since.is_some() { "yes" } else { "no" }.to_owned()),
-    )];
-    if let Some(since) = since {
-        args.push((
-            "since",
-            MsgArg::Timestamp {
-                utc_ms: since.as_millisecond(),
-                zone: zone.cloned(),
-            },
-        ));
+    ));
+    if let Some(since) = &since {
+        args.push(("since", instant(since)));
     }
     if let Some(holder) = held_by {
         args.push(("holder", MsgArg::Text(holder.to_owned())));
@@ -607,6 +619,7 @@ mod tests {
             PauseReasonDto::ListingFailing,
             PauseReasonDto::LeaseExpired,
             PauseReasonDto::HeldAfterLeaving,
+            PauseReasonDto::HoldAfterLeavingUnreadable,
         ];
         let mut texts: Vec<String> = reasons.iter().map(|reason| said(*reason, None)).collect();
         texts.push(said(PauseReasonDto::Refused, Some("Nick's NAS")));
