@@ -137,12 +137,16 @@ Before(function (this: BrowserWorld, { pickle }) {
     context.on("response", async (response) => {
       const request = response.request();
       if (!new URL(response.url()).pathname.startsWith("/api/")) return;
+      // A response that lands as the scenario closes its context can no
+      // longer be read; it is kept as far as it was read, and never fails
+      // the scenario from this handler, which no step awaits (#2098).
       const body = await response.text().catch(() => "");
+      const headers = await response.allHeaders().catch((): Record<string, string> => ({}));
       kept.push({
         method: request.method(),
         url: response.url(),
         status: response.status(),
-        cacheControl: (await response.allHeaders())["cache-control"],
+        cacheControl: headers["cache-control"],
         body,
       });
     });
