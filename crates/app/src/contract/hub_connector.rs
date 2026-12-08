@@ -272,6 +272,9 @@ async fn a_link_the_agent_drops_ends_its_session_on_the_hub(harness: &dyn HubCon
             Arc::new(FakeSigning),
             Arc::new(SeededRandom::new(9_001)),
             Arc::new(InMemoryLeaseCache::default()),
+            Arc::new(crate::fakes::InMemoryOutbox::new(
+                domain::fleet::OutboxEpoch::from_uuid(domain::Uuid::nil()),
+            )),
             clock.clone(),
         ),
         connector.clone(),

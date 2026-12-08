@@ -83,6 +83,9 @@ impl World {
             Arc::new(FakeSigning),
             Arc::new(SeededRandom::new(9_000)),
             Arc::new(InMemoryLeaseCache::default()),
+            Arc::new(crate::fakes::InMemoryOutbox::new(
+                domain::fleet::OutboxEpoch::from_uuid(domain::Uuid::nil()),
+            )),
             clock(),
         );
         let paired = self.paired.clone();
@@ -359,6 +362,9 @@ async fn two_pairings_at_once_pin_one_hub_and_send_the_other_nothing() {
         Arc::new(FakeSigning),
         Arc::new(SeededRandom::new(9_000)),
         Arc::new(InMemoryLeaseCache::default()),
+        Arc::new(crate::fakes::InMemoryOutbox::new(
+            domain::fleet::OutboxEpoch::from_uuid(domain::Uuid::nil()),
+        )),
         clock(),
     );
     let page = PairFromPage::new(

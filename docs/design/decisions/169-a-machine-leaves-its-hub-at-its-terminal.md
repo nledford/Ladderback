@@ -4,6 +4,8 @@
 
 **Amended 2026-11-25 (#1366):** `unpair` is in every build from the MVP's release, as the rest of the hub is; item 1's "in builds with the hub" describes builds before the gate's removal ([decision 122](122-hub-out-of-releases-until-m8.md) as amended).
 
+**Amended 2026-12-08 (#2078):** between dropping the leases and forgetting the pin, `unpair` empties the machine's outbox, so the next hub gets none of the reports meant for the hub it left, and the machine's next report starts a new epoch. The reports the old hub never acknowledged are lost. A machine that pins no hub empties its outbox as it pairs too, so one that left its hub on an earlier release, which kept them, sends none to the next.
+
 ## Why
 
 - **A replaced hub, or a machine taken out of a fleet, is a likely path**, and deleting `hub-pin` by hand was the only way out. The refusal said `An unexpected error occurred` with the error's debug text, which §8.4 forbids.

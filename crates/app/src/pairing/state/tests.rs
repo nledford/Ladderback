@@ -106,6 +106,9 @@ fn the_page_pairs_only_where_its_pairing_was_given() {
         Arc::new(FakeSigning),
         Arc::new(SeededRandom::new(1)),
         Arc::new(InMemoryLeaseCache::default()),
+        Arc::new(crate::fakes::InMemoryOutbox::new(
+            domain::fleet::OutboxEpoch::from_uuid(domain::Uuid::nil()),
+        )),
         Arc::new(FakeClock::new(
             domain::Timestamp::from_second(1_800_000_000).expect("a moment"),
         )),
@@ -133,6 +136,9 @@ fn page_on(
         Arc::new(FakeSigning),
         Arc::new(SeededRandom::new(1)),
         Arc::new(InMemoryLeaseCache::default()),
+        Arc::new(crate::fakes::InMemoryOutbox::new(
+            domain::fleet::OutboxEpoch::from_uuid(domain::Uuid::nil()),
+        )),
         Arc::new(FakeClock::new(
             domain::Timestamp::from_second(1_800_000_000).expect("a moment"),
         )),

@@ -6,12 +6,13 @@
 
 use std::sync::Arc;
 
-use app::fakes::InMemoryIdentity;
+use app::fakes::{InMemoryIdentity, InMemoryOutbox};
 use app::pairing::ConnectFailure;
 use app::ports::{Clock, Identity, ReportInbox};
 use app::sync::SyncFailure;
 use cucumber::{given, then, when};
-use domain::fleet::{MachineIdentifier, SeedFile};
+use domain::Uuid;
+use domain::fleet::{MachineIdentifier, OutboxEpoch, SeedFile};
 
 use super::sync_replay::other;
 use super::{Agent, Machine};
@@ -35,6 +36,10 @@ async fn copy_on(agent: &mut Agent, identifier: Option<MachineIdentifier>) {
         identity,
         identifier,
         seed: first.seed + 500_000,
+        // The copy keeps its reports apart from the first machine's.
+        outbox: Arc::new(InMemoryOutbox::new(OutboxEpoch::from_uuid(
+            Uuid::from_u128(0xe2),
+        ))),
         ..first
     });
 }

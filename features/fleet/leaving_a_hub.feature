@@ -4,7 +4,8 @@ Feature: Leaving a lost or replaced hub
   words that name both hubs' key fingerprints and the way out. When the hub
   is lost or replaced, the person stops the machine's daemon and runs
   `ladderback unpair` at the machine. Once they confirm, the machine drops
-  every lease and epoch floor it took from that hub, then forgets the pin:
+  every lease and epoch floor it took from that hub and the reports it
+  hadn't sent it, then forgets the pin:
   it stands alone, maintains its own repositories again, and pairs with any
   hub's token. It never keeps a lease of the hub it left, and the hub's own
   lease expiry stays the guarantee on the hub's side (I1). It refuses with
@@ -24,6 +25,28 @@ Feature: Leaving a lost or replaced hub
     And the agent left its hub
     When the agent pairs with another hub's token
     Then the agent pins the other hub's key
+
+  Scenario: A machine that leaves its hub drops the reports it hadn't sent it
+    Given an agent paired under the hostname "laptop"
+    And the agent's outbox holds 2 reports the hub hasn't acknowledged
+    When the agent leaves its hub
+    Then the agent's outbox holds no report the hub hasn't acknowledged
+
+  Scenario: The next hub gets none of the reports meant for the hub left
+    Given an agent paired under the hostname "laptop"
+    And the agent's outbox holds 2 reports the hub hasn't acknowledged
+    And the agent left its hub
+    When the agent pairs with another hub's token and the other hub approves it
+    And the agent syncs with the other hub
+    Then the other hub holds no report from "laptop"
+
+  Scenario: A machine that left its hub on an earlier release drops the reports it kept as it pairs with the next hub
+    Given an agent paired under the hostname "laptop"
+    And the agent's outbox holds 2 reports the hub hasn't acknowledged
+    And the agent left its hub on an earlier release, which kept the reports it hadn't sent
+    When the agent pairs with another hub's token and the other hub approves it
+    And the agent syncs with the other hub
+    Then the other hub holds no report from "laptop"
 
   @e2e
   Scenario: A machine leaves its lost hub at its terminal and pairs with the hub that replaces it

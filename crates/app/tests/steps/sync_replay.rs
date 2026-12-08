@@ -90,6 +90,10 @@ impl Outbox for Silent {
     async fn start_epoch(&self, from: OutboxEpoch) -> Result<Option<OutboxEpoch>, StoreError> {
         self.0.start_epoch(from).await
     }
+
+    async fn clear(&self) -> Result<(), StoreError> {
+        self.0.clear().await
+    }
 }
 
 /// How many of the sync loop's waits a step moves through before it gives
@@ -138,7 +142,16 @@ impl Drop for Running {
 impl Side {
     fn new(world: &PairingWorld, n: u128) -> Self {
         let epoch = OutboxEpoch::from_uuid(Uuid::from_u128(0xe0 + n));
-        let outbox = Arc::new(InMemoryOutbox::new(epoch));
+        // The machine's own outbox when it was set up, so what the machine
+        // does to it, as leaving its hub, the side sees.
+        let machine = match n {
+            1 => world.first.as_ref(),
+            _ => world.second.as_ref(),
+        };
+        let outbox = machine.map_or_else(
+            || Arc::new(InMemoryOutbox::new(epoch)),
+            |machine| machine.outbox.clone(),
+        );
         let connector = world.connector_to(world.hub());
         connector.set_down(world.syncing.down);
         Self {

@@ -433,6 +433,9 @@ async fn answering_machine(
         Arc::new(FakeSigning),
         Arc::new(SeededRandom::new(9)),
         Arc::new(app::fakes::InMemoryLeaseCache::default()),
+        Arc::new(app::fakes::InMemoryOutbox::new(
+            domain::fleet::OutboxEpoch::from_uuid(domain::Uuid::nil()),
+        )),
         Arc::new(app::fakes::FakeClock::new(
             domain::Timestamp::from_second(1_800_000_000).unwrap(),
         )),

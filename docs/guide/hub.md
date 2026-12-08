@@ -157,7 +157,7 @@ A machine pairs with one hub, and refuses another hub's token while it is paired
 2. Run `ladderback unpair`. It names the hub by its address and key fingerprint and asks before it changes anything; with no terminal to ask on, `--yes` answers.
 3. Start Ladderback again as you started it before.
 
-The machine drops the leases it held from that hub and forgets the hub's key. It then maintains each repository whose maintenance is set to this machine, as a machine with no hub does, and `ladderback pair` pairs it with any hub's token. The hub isn't told: a hub that still runs lists the machine, and alerts that it is offline, until you remove it on its **Machines** tab, and gives the repositories the machine maintained to no other machine before the leases it held run out. After that, if another of its machines also maintains one of them, two machines do: turn maintenance off on one of them.
+The machine drops the leases it held from that hub and forgets the hub's key. It also drops the reports of its runs that hub hadn't acknowledged, so neither that hub nor the next shows them. It then maintains each repository whose maintenance is set to this machine, as a machine with no hub does, and `ladderback pair` pairs it with any hub's token. The hub isn't told: a hub that still runs lists the machine, and alerts that it is offline, until you remove it on its **Machines** tab, and gives the repositories the machine maintained to no other machine before the leases it held run out. After that, if another of its machines also maintains one of them, two machines do: turn maintenance off on one of them.
 
 ## Upgrading before 1.0
 

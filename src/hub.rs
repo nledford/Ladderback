@@ -981,6 +981,7 @@ async fn on_the_agent(
         Arc::new(AwsLcSigning),
         Arc::new(OsRandom),
         Arc::<SqliteStore>::clone(&store),
+        Arc::<SqliteStore>::clone(&store),
         Arc::new(SystemClock),
     );
     // A hub pairs with no other hub (I10), and a machine that can't tell
@@ -1158,6 +1159,7 @@ pub(crate) fn page_pairing(
         Arc::new(FileIdentity::in_data_dir(data_dir)),
         Arc::new(AwsLcSigning),
         Arc::new(OsRandom),
+        Arc::<SqliteStore>::clone(&store),
         store,
         Arc::new(SystemClock),
     );
@@ -1541,6 +1543,7 @@ async fn leave_hub(localizer: &Localizer, data_dir: &Path, yes: bool) -> io::Res
         identity,
         Arc::new(AwsLcSigning),
         Arc::new(OsRandom),
+        Arc::<SqliteStore>::clone(&store),
         Arc::<SqliteStore>::clone(&store),
         Arc::new(SystemClock),
     )

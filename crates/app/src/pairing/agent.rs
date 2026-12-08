@@ -10,8 +10,8 @@ use domain::fleet::{
 use domain::maintenance::HeldLeases;
 
 use crate::ports::{
-    Attempt, Clock, Identity, IdentityError, LeaseCache, Random, RandomUnavailable, Signing,
-    SigningError, StoreError,
+    Attempt, Clock, Identity, IdentityError, LeaseCache, Outbox, Random, RandomUnavailable,
+    Signing, SigningError, StoreError,
 };
 
 /// The agent's side of pairing: it checks the hub against the token before
@@ -23,6 +23,8 @@ pub struct AgentPairing {
     signing: Arc<dyn Signing>,
     random: Arc<dyn Random>,
     leases: Arc<dyn LeaseCache>,
+    /// The reports kept for the hub, dropped as the machine leaves it.
+    outbox: Arc<dyn Outbox>,
     clock: Arc<dyn Clock>,
     serving_as_hub: bool,
 }
@@ -140,6 +142,10 @@ pub enum AgentPairingError {
     /// The machine couldn't forget the leases and epoch floors of the hub
     /// it paired with before: it pins the new hub only once they are gone.
     Leases(StoreError),
+    /// The machine couldn't drop the reports it kept for the hub it leaves,
+    /// or left before: it keeps its pin as it leaves, and pins no new hub
+    /// as it pairs, until they are gone (#2078).
+    Outbox(StoreError),
 }
 
 /// Why the agent stops at the hub's `Challenge`, having sent nothing after
@@ -266,6 +272,7 @@ impl AgentPairing {
         signing: Arc<dyn Signing>,
         random: Arc<dyn Random>,
         leases: Arc<dyn LeaseCache>,
+        outbox: Arc<dyn Outbox>,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
@@ -273,6 +280,7 @@ impl AgentPairing {
             signing,
             random,
             leases,
+            outbox,
             clock,
             serving_as_hub: false,
         }
@@ -470,6 +478,12 @@ impl AgentPairing {
                 // Forgotten first: a failure here leaves no pin, so the
                 // floors never stay under the new hub's.
                 self.leases.save(&HeldLeases::default()).await?;
+                // A machine that left its hub on a release that kept its
+                // reports sends none of them to this one (#2078).
+                self.outbox
+                    .clear()
+                    .await
+                    .map_err(AgentPairingError::Outbox)?;
                 let mut pin = HubPin::new(
                     hub_key,
                     handshake.token.tls(),
@@ -502,10 +516,17 @@ impl AgentPairing {
     /// maintains its own repositories again, and a next hub's pauses count
     /// from its own. The leases go first: a machine that can't drop them
     /// keeps its pin, so it never stands alone with a lease of the hub it
-    /// left (I1). Done when it pins no hub.
+    /// left (I1). Then it drops the reports it kept for that hub, so no
+    /// next hub gets them, and its next report starts a new epoch (#2078).
+    /// Done when it pins no hub: a failure keeps the pin, and leaving
+    /// again redoes each step.
     pub async fn leave(&self) -> Result<(), AgentPairingError> {
         self.leases.save(&HeldLeases::default()).await?;
         self.leases.save_pauses(&HeldLeases::default()).await?;
+        self.outbox
+            .clear()
+            .await
+            .map_err(AgentPairingError::Outbox)?;
         self.identity.forget_pin().await?;
         Ok(())
     }

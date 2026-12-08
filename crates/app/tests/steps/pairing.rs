@@ -251,6 +251,8 @@ struct Machine {
     seed: u64,
     identifier: Option<MachineIdentifier>,
     leases: Arc<app::fakes::InMemoryLeaseCache>,
+    /// The reports it keeps for its hub, under an epoch named for `n`.
+    outbox: Arc<app::fakes::InMemoryOutbox>,
 }
 
 impl Machine {
@@ -264,6 +266,9 @@ impl Machine {
             seed: n * 1_000_000,
             identifier: MachineIdentifier::parse(&format!("{n:032x}")).ok(),
             leases: Arc::default(),
+            outbox: Arc::new(app::fakes::InMemoryOutbox::new(
+                domain::fleet::OutboxEpoch::from_uuid(Uuid::from_u128(0xe0 + u128::from(n))),
+            )),
         }
     }
 
@@ -273,6 +278,7 @@ impl Machine {
             Arc::new(FakeSigning),
             Arc::new(SeededRandom::new(self.seed)),
             self.leases.clone(),
+            self.outbox.clone(),
             Arc::new(FakeClock::new(paired_at())),
         )
     }

@@ -306,6 +306,9 @@ async fn pair_with(daemon: &Daemon, token: &str, n: u8, hostname: &str) -> Agent
         Arc::new(FakeSigning),
         Arc::new(SeededRandom::new(9_000 + u64::from(n))),
         Arc::new(app::fakes::InMemoryLeaseCache::default()),
+        Arc::new(app::fakes::InMemoryOutbox::new(
+            domain::fleet::OutboxEpoch::from_uuid(domain::Uuid::nil()),
+        )),
         clock(),
     );
     app::pairing::PairWithHub::new(

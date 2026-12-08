@@ -1049,7 +1049,7 @@ cli-unpair-pin-unreadable = This { -machine } is paired with a { -hub }, but the
 
 # `unpair` asks before it changes anything. Printed without the program's name, and the answer follows on the same line.
 # `[y/N]` is what the person types to answer, and only `y` or `Y` says yes: keep it a string literal.
-cli-unpair-confirm = Leave that { -hub }? This { -machine } drops the leases it holds from it and maintains its own repositories again. { "[y/N]" }
+cli-unpair-confirm = Leave that { -hub }? This { -machine } drops the leases it holds from it and the reports that { -hub } hasn't acknowledged, and maintains its own repositories again. { "[y/N]" }
 
 # The person answered anything but `y` to `cli-unpair-confirm`.
 cli-unpair-declined = Not unpaired: this { -machine } is still paired with the { -hub }, and nothing changed.
