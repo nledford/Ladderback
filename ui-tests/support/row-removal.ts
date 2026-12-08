@@ -59,3 +59,56 @@ export async function assertFocusAsRowsLeft(page: Page, target: Locator, descrip
   }, element);
   assert.deepEqual(elsewhere, [], `as a row left its table, focus was not on ${description}`);
 }
+
+// Where focus had fallen as each item of a list, or a section, left the
+// page, judged as it left: `null` where it was on an element still on the
+// page. Judged then, not later, so an element that held focus and leaves
+// after focus has moved on counts as kept (#2067).
+type ItemRemovals = { ladderbackItemRemovals?: { observer: MutationObserver; fallen: (string | null)[] } };
+
+/** Records, from now on, where focus is as each item leaves a list on
+ *  `page`, or a section leaves it: a list, unlike a table, may show what one
+ *  of its items opens in a section of its own, which leaves with it (#2067).
+ *  As {@link watchRowRemovals}, the handoff seen is one made before the
+ *  element went or in that same task. */
+export async function watchItemRemovals(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const fallen: (string | null)[] = [];
+    const observer = new MutationObserver((records) => {
+      const left = records.some((record) =>
+        [...record.removedNodes].some(
+          (node) =>
+            (node instanceof HTMLLIElement && record.target instanceof HTMLUListElement) ||
+            (node instanceof HTMLElement && node.localName === "section"),
+        ),
+      );
+      if (!left) return;
+      const focused = document.activeElement;
+      fallen.push(
+        focused === null || focused === document.body
+          ? "the page body"
+          : focused.isConnected
+            ? null
+            : `a removed <${focused.localName}>`,
+      );
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    (window as unknown as ItemRemovals).ladderbackItemRemovals = { observer, fallen };
+  });
+}
+
+/** Waits until an item or a section has left the page since
+ *  {@link watchItemRemovals}, then asserts that focus was never on the page
+ *  itself as one left: it was on an element still on the page each time. */
+export async function assertFocusKeptAsItemsLeft(page: Page): Promise<void> {
+  await page.waitForFunction(() => ((window as unknown as ItemRemovals).ladderbackItemRemovals?.fallen.length ?? 0) > 0, undefined, {
+    timeout: patienceMs(),
+  });
+  const fallen = await page.evaluate(() => {
+    const removals = (window as unknown as ItemRemovals).ladderbackItemRemovals;
+    if (removals === undefined) return ["nowhere: no step watched the items leave"];
+    removals.observer.disconnect();
+    return removals.fallen.filter((fallen) => fallen !== null);
+  });
+  assert.deepEqual(fallen, [], "as an item left its list, focus had fallen to the page");
+}

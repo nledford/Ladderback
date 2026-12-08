@@ -16,6 +16,7 @@ import { patienceMs, untilStepLimit } from "../support/patience.ts";
 import type { BrowserWorld } from "../support/world.ts";
 import { pressUntilFocusIsOn } from "./accessibility.ts";
 import { PASSWORD, serveDemoPlans } from "./live.ts";
+import { assertFocusKeptAsItemsLeft, watchItemRemovals } from "../support/row-removal.ts";
 import { toastReads } from "./toast.ts";
 
 // The proposal each scenario made, by its ID.
@@ -85,6 +86,10 @@ Given("a proposal to remove the plan {string}", async function (this: BrowserWor
 
 When("I press Tab until focus is on the proposal's Review button", async function (this: BrowserWorld) {
   await pressUntilFocusIsOn(this, "Tab", "button", `Review proposal ${proposalOf(this)}, made without an API token`);
+});
+
+When("I press Shift+Tab until focus is on the proposal's Review button", async function (this: BrowserWorld) {
+  await pressUntilFocusIsOn(this, "Shift+Tab", "button", `Review proposal ${proposalOf(this)}, made without an API token`);
 });
 
 Then("focus is on the proposal's heading", async function (this: BrowserWorld) {
@@ -232,3 +237,26 @@ Then("focus stays on the proposal's Review button", async function (this: Browse
   const stays = await button.evaluate((element) => element === document.activeElement);
   assert.ok(stays, `focus left the button "${name}"`);
 });
+
+// A decided proposal leaves the list, and its open section closes. Where
+// focus is as each goes is recorded (#2067).
+When("I press {word}, watching where focus is as the proposal leaves", async function (this: BrowserWorld, key: string) {
+  await watchItemRemovals(this.page);
+  await journey(this.page).press(key);
+});
+
+// As above, for a decision already sent, whose answer the daemon holds.
+When("I watch where focus is as the proposal leaves", async function (this: BrowserWorld) {
+  await watchItemRemovals(this.page);
+});
+
+// Focus never fell to the page as the proposal's item or section left, and
+// is on the page's heading now (WCAG 2.4.3; #2067).
+Then(
+  "focus went to the main heading {string} as the proposal left, never to the page",
+  async function (this: BrowserWorld, name: string) {
+    const heading = journey(this.page).byRole("heading", { level: 1, name: namePattern(name) });
+    await focusComesTo(this.page, heading, `the main heading "${name}"`);
+    await assertFocusKeptAsItemsLeft(this.page);
+  },
+);
