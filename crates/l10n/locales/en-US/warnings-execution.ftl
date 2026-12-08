@@ -1,0 +1,101 @@
+## Warning codes
+
+# A file or folder the backup could not read.
+# $detail (text): rustic's message about why it could not be read. It is shown as it came.
+warning-source-unreadable = { -brand-name } could not read this item, so it was left out of the snapshot. Check that the user { -brand-name } runs as can read it, or exclude it from the plan.
+    .with-detail = { -brand-name } could not read this item, so it was left out of the snapshot ({ $detail }). Check that the user { -brand-name } runs as can read it, or exclude it from the plan.
+
+# On macOS, a file or folder the backup could not read because Ladderback hasn't been granted Full Disk Access.
+# $detail (text): rustic's message about why it could not be read. It is shown as it came.
+warning-full-disk-access-missing = { -brand-name } could not read this item because macOS hasn't given it { -full-disk-access }, so it was left out of the snapshot. Turn on { -full-disk-access } for { -brand-name } in System Settings, under Privacy & Security; the start page shows how.
+    .with-detail = { -brand-name } could not read this item because macOS hasn't given it { -full-disk-access } ({ $detail }), so it was left out of the snapshot. Turn on { -full-disk-access } for { -brand-name } in System Settings, under Privacy & Security; the start page shows how.
+
+# A backup whose sources hold Ladderback's data folder could not copy the database at its start, because the database was busy or the copy could not be written, so the snapshot holds the last daily copy instead.
+# `ladderback.db.daily` is the copy's file name, typed as it is: keep it a string literal.
+# $detail (text): the database's or the operating system's message about why the copy failed. It is shown as it came.
+warning-database-copy-not-taken = { -brand-name } could not copy its database at the start of this backup, so the snapshot holds the last daily copy of it, { "ladderback.db.daily" }, if there is one. The next backup copies the database again; if this warning comes back, check that the data folder has free space and that the user { -brand-name } runs as can write to it.
+    .with-detail = { -brand-name } could not copy its database at the start of this backup ({ $detail }), so the snapshot holds the last daily copy of it, { "ladderback.db.daily" }, if there is one. The next backup copies the database again; if this warning comes back, check that the data folder has free space and that the user { -brand-name } runs as can write to it.
+
+# A backup, a maintenance run or a hook went ahead at the priority it started with for one part of the agent's priority, because the system didn't lower that part. The run itself is not affected: it is slower to step aside for the rest of the machine, nothing more.
+# $part (text): which part: cpu (the processor, lowered by the nice value) or disk.
+# $reason (text): why: refused (the system said no), timed-out (the system's tool didn't answer within 2 seconds) or tool-missing (the system's tool isn't installed).
+# `config.toml`, `[agent]` and `nice = 0` are names of programs, files and settings, typed as they are: keep them string literals.
+warning-priority-not-lowered = { $part ->
+    [cpu] The system didn't lower this run's processor priority as the agent's priority asks, so it ran at the processor priority it started with.
+   *[disk] The system didn't lower this run's disk priority as the agent's priority asks, so it ran at the disk priority it started with.
+} { $reason ->
+    [timed-out] The system's tool for it didn't answer within 2 seconds, which happens when the machine is very busy. The next run asks again.
+    [tool-missing] The system's tool for it isn't installed; the daemon's log names it. Install that tool and restart { -brand-name }, or set { "nice = 0" } in the { "[agent]" } section of { "config.toml" } to stop asking.
+   *[refused] The system refused to lower it, as a container or a service's limits can. Allow the change where the service is set up, or set { "nice = 0" } in the { "[agent]" } section of { "config.toml" } to stop asking.
+}
+
+# On Linux, the Repositories page notes that the keyring service (the Secret Service) runs now, but that the session bus has no activation file for it, so nothing can start it when a program asks for it.
+# `org.freedesktop.secrets.service` is the activation file's name, typed as it is: keep it a string literal.
+warning-keyring-not-activatable = Your keyring service is running, but nothing can start it when a program asks for it, so a backup that starts as you log in, before the desktop starts the keyring, may wait for it and then fail. Repair the keyring's D-Bus activation file, { "org.freedesktop.secrets.service" }, or keep { -repository } passwords in a file or a systemd credential instead.
+
+# A secret was read from a file other users of this machine can read.
+# $path (text): the file's path.
+# $mode (text): the file's permissions in octal, such as 0644.
+# The command is typed as it is: keep it a string literal.
+warning-secret-file-readable = Other users of this machine can read the secret file { $path } (permissions { $mode }). Run { "chmod 600" } on it so that only its owner can read it.
+
+# A secret was read from a file other users of this machine can change, so they can choose the secret it holds.
+# $path (text): the file's path.
+# $mode (text): the file's permissions in octal, such as 0620.
+# The command is typed as it is: keep it a string literal.
+warning-secret-file-writable = Other users of this machine can change the secret file { $path } (permissions { $mode }), so they can choose the secret { -brand-name } reads from it. Run { "chmod 600" } on it so that only its owner can read or change it.
+
+# A hook command around the operation failed where its `on-failure` said to go on.
+# $phase (text): which hook list it ran from: before, after, failed or finally.
+# $exit_code (text): the hook's exit status, or `none` when it timed out or could not be started.
+warning-hook-warning = { $exit_code ->
+    [none] A { $phase } hook command around the operation timed out or could not be started, so { -brand-name } went on without it. Check the hook's command, or set its `on-failure` to `error` to stop the operation when it fails.
+   *[other] A { $phase } hook command around the operation failed with exit status { $exit_code }, so { -brand-name } went on without it. Check the hook's command, or set its `on-failure` to `error` to stop the operation when it fails.
+  }
+    .with-detail = { $exit_code ->
+    [none] A { $phase } hook command around the operation timed out or could not be started, so { -brand-name } went on without it: { $detail }. Check the hook's command, or set its `on-failure` to `error` to stop the operation when it fails.
+   *[other] A { $phase } hook command around the operation failed with exit status { $exit_code }, so { -brand-name } went on without it: { $detail }. Check the hook's command, or set its `on-failure` to `error` to stop the operation when it fails.
+  }
+
+# A forget or an adoption ran as several jobs and ended before the last. The jobs that finished stay done.
+# $what (text): which one it was: forget or adopt.
+# $done (count): how many snapshots the finished jobs handled.
+# $total (count): how many snapshots the whole run was to handle.
+warning-maintenance-partial = { $what ->
+    [adopt] The adoption stopped after { $done } of { $total } snapshots. Those stay adopted. Adopt again to take in the rest.
+   *[other] The forget stopped after { $done } of { $total } snapshots. Those stay forgotten. Run it again to forget the rest.
+  }
+
+# A check found something in the repository to tidy, such as a pack no index lists, which a backup killed before it saved its index leaves. Unless the check also found an error, no snapshot's data depends on it.
+# $detail (text): rustic's own words, which name what it found. It is shown as it came, at the end of the message.
+warning-check-warning = The check found something in the repository to tidy. Unless it also found an error, no snapshot's data depends on it, and the next prune tidies most of what a check finds like this.
+    .with-detail = The check found something in the repository to tidy. Unless it also found an error, no snapshot's data depends on it, and the next prune tidies most of what a check finds like this. What it found: { $detail }
+
+# A check found an error: damage in the repository, something in it that is not as its index or its snapshots say, or a part of the repository, or of this machine's copy of it, that could not be read or did not match.
+# $detail (text): rustic's own words, which name what it found. It is shown as it came, at the end of the message.
+warning-check-error = The check found an error in the repository or in reading it, so a snapshot that needs the part it concerns may not restore whole. Check the disk or the service the repository is on, then check the repository again.
+    .with-detail = The check found an error in the repository or in reading it, so a snapshot that needs the part it concerns may not restore whole. Check the disk or the service the repository is on, then check the repository again. What it found: { $detail }
+
+# A repository this program maintains itself (forgets and prunes from this machine) holds snapshots that other machines made. Any of them may maintain it too, which the program cannot tell.
+# $count (count): how many other hosts there are.
+# $hosts (text): the names of the first five of them, separated by commas. Keep them as they are.
+warning-maintenance-other-hosts = { $count ->
+    [one] This repository holds snapshots from another host, { $hosts }. { -brand-name } forgets and prunes it from here, and cannot tell whether that host does too. Make sure only one machine maintains it.
+   *[other] This repository holds snapshots from { $count } other hosts, including { $hosts }. { -brand-name } forgets and prunes it from here, and cannot tell whether any of them does too. Make sure only one machine maintains it.
+  }
+
+# A warning this version of the program has no message for, such as one from a machine running a newer version.
+# $detail (text): the sender's own message. It is shown as it came.
+warning-unknown = The operation reported a problem that this version of { -brand-name } cannot describe, and went on.
+    .with-detail = The operation reported a problem that this version of { -brand-name } cannot describe, and went on: { $detail }
+
+# The daemon or a worker could not turn off its core dumps as it started, and went on without that protection.
+# $detail (text): the operating system's own words, in English.
+warning-core-dumps-on = { -brand-name } could not turn off core dumps for itself, so if it crashes, the passwords it holds may be written to disk. It went on without that protection. Check whether a security policy of this system refuses it.
+    .with-detail = { -brand-name } could not turn off core dumps for itself ({ $detail }), so if it crashes, the passwords it holds may be written to disk. It went on without that protection. Check whether a security policy of this system refuses it.
+
+# The daemon or a worker could not stop other programs of the same user from reading its memory as it started, and went on without that protection.
+# $detail (text): the operating system's own words, in English.
+warning-debugger-attach-allowed = { -brand-name } could not stop other programs run by the same user from attaching a debugger to it, so they could read the passwords it holds. It went on without that protection. Check whether a security policy of this system refuses it.
+    .with-detail = { -brand-name } could not stop other programs run by the same user from attaching a debugger to it ({ $detail }), so they could read the passwords it holds. It went on without that protection. Check whether a security policy of this system refuses it.
+

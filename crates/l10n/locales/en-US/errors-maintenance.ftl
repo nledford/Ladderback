@@ -1,0 +1,159 @@
+# This machine doesn't maintain the repository: its entry doesn't ask this
+# machine to maintain it, so a forget, a prune, a check or an adoption, or the
+# preview of one, was refused and nothing in the repository was changed. The
+# refusal can come after the repository was read, when maintenance from this
+# machine was turned off meanwhile.
+# $alias (text): the repository's alias, such as demo.
+error-maintenance-not-owner = This { -machine } does not maintain the repository { $alias }, so nothing in it was changed. To maintain it from this { -machine }, turn its maintenance on from the Snapshots page.
+
+# This machine is paired with a hub and holds no live lease on the repository
+# from it, so a forget, a prune, a check or an adoption was refused and nothing
+# in the repository was changed: it hasn't heard the hub's grant yet, the hub
+# granted the repository to another machine or to none, or the lease ran out
+# while the hub couldn't be reached.
+# $alias (text): the repository's alias, such as demo.
+error-maintenance-no-lease = This { -machine } is paired with a { -hub } and holds no lease on the repository { $alias } from it, so nothing in it was changed. Check that the { -hub } can be reached and lets this { -machine } maintain the repository, then try again.
+
+# Maintenance was refused before it started: this machine runs a hub that
+# was recovered onto an empty data folder, and the hub's recovery hold, which
+# keeps it from maintaining anything for 7 days and an hour after the
+# recovery, still runs. Settings shows how long it has left.
+# $alias (text): the repository's alias, such as demo.
+error-maintenance-recovery-hold = The { -hub } was recovered recently and waits before it maintains anything, so nothing in the { -repository } { $alias } was changed, and nothing was kept to run later. Ask for it again once the wait has run; Settings shows how long it has left.
+
+# Maintenance was refused before it started: this machine runs a hub whose
+# recovery hold file is there but can't be read, so the hub holds every grant
+# and maintains nothing of its own. Waiting doesn't end it: a person has to
+# mend the file and restart the hub. The file name is a literal, never
+# translated.
+# $alias (text): the repository's alias, such as demo.
+error-maintenance-recovery-hold-unreadable = The { -hub } can't read how long its recovery wait has run, so it maintains nothing and nothing in the { -repository } { $alias } was changed, and nothing was kept to run later. A person has to mend the file { "hub-recovery-hold" } in the { -hub }'s data folder and restart the { -hub }, then ask for it again; its log says why the file can't be read.
+
+# Maintenance was refused before it started: this machine runs a hub, and a
+# machine paired with it holds the lease on the repository, so only that
+# machine maintains it until the lease is released or runs out, up to 7 days
+# and an hour after its last renewal. Nothing was stored or changed.
+# $alias (text): the repository's alias, such as demo.
+# $machine (text): the hostname of the machine that holds the lease, such as laptop.
+error-maintenance-held-by-machine = The { -machine } { $machine } maintains the { -repository } { $alias }, so the { -hub } changed nothing in it, and nothing was kept to run later. To have the { -hub } maintain it, stop asking { $machine } to maintain it; the { -hub } can start once { $machine }'s lease is released or has run out.
+
+# Maintenance was refused before it started: this machine runs a hub, and a
+# machine removed from it still holds the lease on the repository. The
+# removed machine may still be maintaining it, so the hub waits until the
+# lease runs out, up to 7 days and an hour after its last renewal. Nothing
+# was stored or changed.
+# $alias (text): the repository's alias, such as demo.
+error-maintenance-held-by-removed-machine = A { -machine } removed from the { -hub } still holds the lease on the { -repository } { $alias } and may still be maintaining it, so the { -hub } changed nothing in it, and nothing was kept to run later. The { -hub } can maintain it once that lease has run out, at most 7 days and an hour after the { -machine } last renewed it.
+
+# Maintenance was refused before it started: this machine runs a hub that
+# has just started, and machines that used the repository haven't connected
+# since, so the hub can't tell whether one of them still holds its lease. It
+# waits until they have, or 7 days and an hour have passed. Removing a
+# machine doesn't end the wait: a removed machine may still hold the lease
+# until it runs out. Nothing was stored or changed.
+# $alias (text): the repository's alias, such as demo.
+# $count (count): how many machines the hub waits for; 0 when they connected just as it was refused.
+# $machines (text): the hostnames of the first five of them, separated by commas. Keep them as they are.
+error-maintenance-hub-starting = { $count ->
+    [0] The { -hub } has just started and was waiting for its { -machine(form: "other") } to connect before it maintains the { -repository } { $alias }, so nothing in it was changed, and nothing was kept to run later. Try again now.
+    [one] The { -hub } has just started and waits for the { -machine } { $machines } to connect before it maintains the { -repository } { $alias }, as { $machines } has used it and may still hold its lease. Nothing in it was changed, and nothing was kept to run later. Try again once { $machines } has connected to the { -hub }, or at the latest 7 days and an hour after the { -hub } started. Removing { $machines } doesn't end the wait, since it may still hold the lease until then.
+   *[other] The { -hub } has just started and waits for { $count } { -machine(form: "other") }, including { $machines }, to connect before it maintains the { -repository } { $alias }, as they have used it and one may still hold its lease. Nothing in it was changed, and nothing was kept to run later. Try again once they have connected to the { -hub }, or at the latest 7 days and an hour after the { -hub } started. Removing them doesn't end the wait, since one may still hold the lease until then.
+  }
+
+# Maintenance was refused before it started: this machine runs a hub in
+# recovery mode, which maintains nothing of its own until its recovery ends.
+# Nothing was stored or changed.
+# $alias (text): the repository's alias, such as demo.
+error-maintenance-hub-recovering = The { -hub } is in recovery mode and maintains nothing until the recovery ends, so nothing in the { -repository } { $alias } was changed, and nothing was kept to run later. The { -hub }'s page says how to end it.
+
+# A prune was refused before it started: this machine is paired with a hub,
+# and the hub holds the prune, as another machine may be backing up to the
+# repository: one is, one of its backups doesn't know the repository yet, one
+# didn't say what it runs, or this machine hasn't heard from its hub in the
+# last 90 seconds. Nothing was stored or changed.
+# $alias (text): the repository's alias, such as demo.
+error-maintenance-prune-held = Another { -machine } may be backing up to the { -repository } { $alias }, so the { -hub } holds its prune, and nothing was changed. Prune again once that backup has finished. If no backup is running, check that this { -machine } can reach its { -hub }.
+
+# A prune came to its first delete, asked whether this machine may still
+# maintain the repository, and wasn't let go on: this machine is paired with a
+# hub, and its lease on the repository ran out or was moved while the prune
+# ran. Nothing was deleted.
+error-maintenance-lease-lapsed = The prune stopped before deleting anything: this { -machine } is paired with a { -hub }, and its lease on the { -repository } lapsed while the prune ran. Nothing was deleted. Check that the { -hub } can be reached and still lets this { -machine } maintain the { -repository }, then prune again.
+
+# A prune this machine, a hub, ran for itself came to its first delete, asked
+# whether it may still maintain the repository, and wasn't let go on: the
+# hub's own lease on the repository lapsed while the prune ran, or a machine
+# paired with it was granted the repository since. Nothing was deleted.
+error-maintenance-hub-lease-lapsed = The prune stopped before deleting anything: the { -hub }'s own lease on the { -repository } lapsed while the prune ran, so a { -machine } paired with it may maintain the { -repository } now. Nothing was deleted. Prune again; if a { -machine } maintains the { -repository } now, the { -hub } says which and waits for it.
+
+# A prune came to its first delete and asked whether this machine may still
+# maintain the repository, but Ladderback didn't answer within a minute, so the
+# prune deleted nothing. Nothing says the lease lapsed.
+error-maintenance-deletion-unanswered = The prune stopped before deleting anything: it asked { -brand-name } whether this { -machine } may still maintain the { -repository } and had no answer within a minute. Nothing was deleted. Prune again; if it stops the same way, restart { -brand-name }.
+
+# The plan's retention policy would keep nothing, so the forget was refused
+# before anything was removed.
+# $plan (text): the plan's ID, such as home.
+error-retention-keeps-nothing = The policy of plan { $plan } would keep none of its snapshots, so nothing was removed. Give the policy something to keep, or delete the snapshots you mean to delete.
+
+# The group an adoption named matches no plan of this machine, so nothing
+# was written.
+error-adoption-no-match = No plan of this { -machine } matches that history, so nothing was written. Point the adoption at the plan whose host, label and sources it carries.
+
+# More than one plan matches the group an adoption named, so nothing was
+# written.
+# $plans (text): the plans that match, such as home, mirror.
+error-adoption-ambiguous = Plans { $plans } all match that history, and which one it belongs to is yours to say. Point the adoption at one plan, or change the others so only one matches.
+
+# A forget or an adoption was started with the selection its preview named,
+# and the snapshots it would act on have changed since, so nothing was done.
+error-maintenance-selection-changed = The repository changed after you reviewed this, so nothing was done. Review it again to see what it would do now.
+
+# The data folder was copied from another computer (the identifier the
+# system gives this one isn't the one recorded with the machine ID), or a new
+# machine ID was taken that is used from the next start, so this machine
+# runs no forget, prune or adoption. Backups and checks still run.
+error-maintenance-data-folder-copied = This computer's data folder came from another computer, so it doesn't forget, prune or adopt snapshots: it could remove the other computer's. Backups and checks still run. If this is a new computer, take a new machine ID from the start page and restart { -brand-name }.
+
+# A new machine ID was asked for, and the data folder wasn't copied from
+# another computer, nor did the hub refuse this computer as a second one or
+# remove it, or a new ID was taken for it already, so nothing changed.
+error-machine-not-copied = No new machine ID was taken: this computer's data folder wasn't copied from another computer and its { -hub } didn't refuse or remove it, or it took a new ID already. Nothing changed.
+
+# A new machine ID was asked for on a hub whose data folder was copied from
+# another computer. Only the recovery handover, `ladderback hub-recover`,
+# records this computer as the hub's, so nothing changed. The command is
+# typed as it is: keep it a string literal.
+error-hub-takes-no-new-id = No new machine ID was taken: this computer is a { -hub }, whose data folder was last used on another computer. Stop the { -hub }, run { "ladderback hub-recover" } with the seed from your Recovery Kit, then start the { -hub } again. Nothing changed.
+
+# A hub didn't start: this computer's machine identifier, or the one its data
+# folder records, couldn't be read, so it couldn't tell whether it is a copy
+# of the hub on another computer, which would grant leases beside the
+# original. In a Linux container, mounting the host's own machine
+# identifier file read-only gives it one. The path and the mount option are
+# typed as they are: keep them string literals. $detail is the operating
+# system's own words.
+error-hub-machine-identifier-unreadable = The { -hub } didn't start: it couldn't read this computer's machine identifier, so it couldn't tell whether it was copied from another computer. In a container, mount the computer's own { "/etc/machine-id" } into it read-only ({ "/etc/machine-id:/etc/machine-id:ro" }), then start the { -hub } again.
+    .with-detail = The { -hub } didn't start: it couldn't read this computer's machine identifier ({ $detail }), so it couldn't tell whether it was copied from another computer. In a container, mount the computer's own { "/etc/machine-id" } into it read-only ({ "/etc/machine-id:/etc/machine-id:ro" }), then start the { -hub } again.
+
+# The repository did not answer a read in time, so there was nothing to show
+# or to review.
+error-repository-read-timed-out = The repository did not answer in time, so what was asked of it could not be read. Check that it can be reached, then try again.
+
+# The request asks for a maintenance kind this version does not run.
+# $kind (text): the kind as it was sent.
+error-maintenance-kind-unknown = { -brand-name } does not run maintenance of kind { $kind }. Ask for forget, adopt, prune or check.
+
+# A list's cursor (the history's, or an MCP tool's) names no item of the list: it was never one, or the item it named has gone.
+# $cursor (text): the cursor as it was sent.
+error-invalid-cursor = { -brand-name } could not continue the list from { $cursor }: no item of it has that cursor now. Ask for the list again from its start.
+
+# A call of an MCP tool gave an argument the tool does not take, left out one it needs, or gave one a value it does not take, so the tool did not run.
+# $field (text): the argument's name, as the tool's input schema or the call names it, such as plan or timeout.
+# $problem (text): what is wrong with it, one of { "missing" }, { "unknown-key" } or { "invalid" }.
+error-invalid-arguments = { $problem ->
+    [missing] The tool needs the argument { $field }, so it did not run. Add it, then call the tool again.
+    [unknown-key] The tool takes no argument { $field }, so it did not run. Leave it out, then call the tool again.
+   *[invalid] The tool does not take the value given for its argument { $field }, so it did not run. Give a value that its description and input schema allow, then call the tool again.
+  }
+
