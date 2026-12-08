@@ -9,7 +9,7 @@
 
 use std::collections::BTreeSet;
 
-use app::ports::{ClaimDecision, OwnershipRegistry, StoreError};
+use app::ports::{ClaimDecision, KeptRefusal, OwnershipRegistry, StoreError};
 use async_trait::async_trait;
 use domain::maintenance::{
     ClaimRefused, HubRecovery, Lease, LeaseEpoch, ProvenFloor, ReleaseRefused, RepositoryOwnership,
@@ -254,6 +254,14 @@ impl OwnershipRegistry for SqliteStore {
         let _call = self.call().await;
         let mut conn = self.pool.acquire().await.map_err(unavailable)?;
         owner(&mut conn, repository).await
+    }
+
+    async fn refusals(&self) -> Result<Vec<KeptRefusal>, StoreError> {
+        todo!()
+    }
+
+    async fn refusals_told(&self, told: &[u64]) -> Result<(), StoreError> {
+        todo!()
     }
 
     async fn reporters(&self, repository: &RepositoryId) -> Result<BTreeSet<AgentId>, StoreError> {

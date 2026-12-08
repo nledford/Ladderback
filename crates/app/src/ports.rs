@@ -84,7 +84,7 @@ pub use operation_store::{
     OperationStore, Owing, PageSize, Recovered, RunsOf, Start, StoreError, maintained_repository,
 };
 pub use outbox::{Appended, Ingested, LatestReports, Outbox, OutboxEntry, ReportInbox};
-pub use ownership_registry::{ClaimDecision, OwnershipRegistry};
+pub use ownership_registry::{ClaimDecision, KeptRefusal, OwnershipRegistry};
 pub use platform::{Network, NetworkLink, PlatformError, PowerSupply};
 pub use process_priority::{
     CurrentPriority, LoweredStart, PRIORITY_LOOKUP_LIMIT, PriorityPart, PriorityRefusal,

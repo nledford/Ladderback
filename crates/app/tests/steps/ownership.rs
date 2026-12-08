@@ -120,6 +120,15 @@ pub(super) struct OwnershipWorld {
     hub_config: Option<Arc<InMemoryConfigStore>>,
     /// What the hub's last start of its own maintenance came to.
     hub_started: Option<Result<(), app::maintenance::MaintenanceError>>,
+    /// The hub's own notification rules, once a scenario gives it some.
+    hub_rules: Option<HubRules>,
+}
+
+/// The hub's own configuration and rules, and what they sent.
+struct HubRules {
+    config: Arc<dyn ConfigStore>,
+    secrets: Arc<FakeSecrets>,
+    notifier: Arc<RecordingNotifier>,
 }
 
 /// A machine's configuration, the rules that read it, and what they sent.
@@ -212,6 +221,7 @@ impl Default for OwnershipWorld {
             watchers: BTreeMap::new(),
             hub_config: None,
             hub_started: None,
+            hub_rules: None,
         }
     }
 }
@@ -2495,7 +2505,7 @@ fn sent_refusal(
         Some(RepositoryAlias::parse(&repository).unwrap())
     );
     assert_eq!(
-        notification.event.machine,
+        notification.event.holder,
         Some(Hostname::parse(&holder).unwrap())
     );
 }
@@ -2510,4 +2520,130 @@ fn sent_times(world: &mut Agent, channel: String, event: String, times: usize) {
         .filter(|notification| notification.event.kind.name() == event)
         .collect();
     assert_eq!(sent.len(), times, "{event} to {channel}: {sent:?}");
+}
+
+/// The hub, as its daemon builds it at a start, over the world's registries.
+fn hub_pairing(world: &Agent) -> HubPairing {
+    let ownership = &world.ownership;
+    HubPairing::new(
+        ownership.agents.clone(),
+        Arc::new(InMemoryIdentity::default()),
+        Arc::new(FakeSigning),
+        Arc::new(SeededRandom::new(7)),
+        ownership.clock.clone(),
+        "0.0.0-hub".to_owned(),
+    )
+    .with_owners(ownership.hub.clone())
+}
+
+#[given(
+    expr = "the hub keeps {string} and has a rule that sends \"repo.claim_rejected\" to the webhook channel {string}"
+)]
+async fn hub_rule(world: &mut Agent, repository: String, name: String) {
+    let id = world.ownership.repository(&repository);
+    let secrets = Arc::new(FakeSecrets::new());
+    secrets.set_env("DEMO_DESK_URL", "https://desk.example/hook");
+    let channel = ChannelName::parse(&name).unwrap();
+    let notifications = Notifications::new(
+        BTreeMap::from([(
+            channel.clone(),
+            Channel::new(
+                ChannelKind::Webhook,
+                SecretRef::Env("DEMO_DESK_URL".to_owned()),
+                None,
+            )
+            .unwrap(),
+        )]),
+        BTreeMap::from([(
+            RuleName::parse(&name).unwrap(),
+            Rule::new(
+                BTreeSet::from([EventKind::RepoClaimRejected]),
+                channel,
+                BTreeSet::new(),
+                None,
+            )
+            .unwrap(),
+        )]),
+    )
+    .unwrap();
+    let config = hub_config(&repository, id)
+        .with_notifications(notifications)
+        .unwrap();
+    let store = InMemoryConfigStore::new();
+    store.save(&config).await.unwrap();
+    world.ownership.hub_rules = Some(HubRules {
+        config: Arc::new(store),
+        secrets,
+        notifier: Arc::new(RecordingNotifier::new()),
+    });
+}
+
+/// The hub's watch of its machines runs once, as every 30 seconds in its
+/// daemon.
+#[given("the hub watches its machines for refused claims")]
+#[when("the hub watches its machines for refused claims")]
+#[when("the hub starts again and watches its machines for refused claims")]
+async fn hub_watches(world: &mut Agent) {
+    let rules = world
+        .ownership
+        .hub_rules
+        .as_ref()
+        .expect("the hub has rules");
+    let notify = Arc::new(Notify::new(
+        rules.config.clone(),
+        Arc::new(InMemoryOperationStore::new()),
+        rules.secrets.clone(),
+        rules.notifier.clone(),
+    ));
+    let watch = app::pairing::WatchMachines::new(Arc::new(hub_pairing(world)), notify);
+    watch.watch().await;
+}
+
+/// What the hub's own rules sent of `event`.
+fn hub_sent(world: &Agent, event: &str) -> Vec<domain::notifications::Event> {
+    world
+        .ownership
+        .hub_rules
+        .as_ref()
+        .expect("the hub has rules")
+        .notifier
+        .delivered()
+        .into_iter()
+        .map(|sent| sent.event)
+        .filter(|sent| sent.kind.name() == event)
+        .collect()
+}
+
+#[then(
+    expr = "the hub's channel {string} was sent {string} once, for {string} on {string}, held by {string}"
+)]
+fn hub_sent_once(
+    world: &mut Agent,
+    channel: String,
+    event: String,
+    machine: String,
+    repository: String,
+    holder: String,
+) {
+    let sent = hub_sent(world, &event);
+    let [told] = sent.as_slice() else {
+        panic!("one {event} to {channel}: {sent:?}");
+    };
+    assert_eq!(told.machine, Some(Hostname::parse(&machine).unwrap()));
+    assert_eq!(
+        told.repository,
+        Some(RepositoryAlias::parse(&repository).unwrap())
+    );
+    assert_eq!(told.holder, Some(Hostname::parse(&holder).unwrap()));
+}
+
+#[then(expr = "the hub's channel {string} was sent {string} {int} times")]
+fn hub_sent_times(world: &mut Agent, channel: String, event: String, times: usize) {
+    let sent = hub_sent(world, &event);
+    assert_eq!(sent.len(), times, "{event} to {channel}: {sent:?}");
+}
+
+#[then(expr = "the hub's channel {string} was sent {string} once")]
+fn hub_sent_one(world: &mut Agent, channel: String, event: String) {
+    hub_sent_times(world, channel, event, 1);
 }

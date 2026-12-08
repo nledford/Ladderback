@@ -235,6 +235,10 @@ pub struct Event {
     pub attempt: Option<Attempt>,
     /// The machine, by its hostname on the hub, of a machine's event.
     pub machine: Option<Hostname>,
+    /// The machine that holds the lease of a refused claim's repository,
+    /// by its hostname on the hub: none when another machine uses the
+    /// repository (decision 210).
+    pub holder: Option<Hostname>,
     /// The view of the hub's Recovery Kit a `hub.recovery_kit_viewed`
     /// tells of, or the confirmation a `hub.recovery_kit_confirmed` does.
     pub kit_view: Option<KitView>,
@@ -341,6 +345,7 @@ impl Event {
             codes: Vec::new(),
             attempt: None,
             machine: None,
+            holder: None,
             kit_view: None,
         }
     }
@@ -357,14 +362,14 @@ impl Event {
             codes: Vec::new(),
             attempt: None,
             machine: None,
+            holder: None,
             kit_view: None,
         }
     }
 
     /// The event of the hub's refusal, noted at `at`, of this paired
     /// machine's claim of `repository`, by its alias here: `held_by`, the
-    /// machine the event names, maintains it; none when another machine
-    /// uses it.
+    /// event's holder, maintains it; none when another machine uses it.
     pub fn claim_rejected(
         repository: RepositoryAlias,
         held_by: Option<Hostname>,
@@ -379,8 +384,22 @@ impl Event {
             codes: Vec::new(),
             attempt: None,
             machine: held_by,
+            holder: None,
             kit_view: None,
         }
+    }
+
+    /// The event of the hub's refusal, decided at `at`, of the machine
+    /// `machine`'s claim of `repository`, by the hub's own name for it
+    /// (decision 210): `holder` maintains it; none when another machine
+    /// uses it. Told on the hub, which is why it names the claimant.
+    pub fn machine_claim_rejected(
+        machine: Hostname,
+        repository: RepositoryAlias,
+        holder: Option<Hostname>,
+        at: Timestamp,
+    ) -> Self {
+        todo!()
     }
 
     /// The event of the approved machine `machine` offline since `since`
@@ -423,6 +442,7 @@ impl Event {
             codes: Vec::new(),
             attempt: None,
             machine: None,
+            holder: None,
             kit_view: Some(view),
         }
     }
@@ -438,6 +458,7 @@ impl Event {
             codes: Vec::new(),
             attempt: None,
             machine: Some(machine),
+            holder: None,
             kit_view: None,
         }
     }
@@ -452,6 +473,7 @@ impl Event {
             codes,
             attempt: None,
             machine: None,
+            holder: None,
             kit_view: None,
         }
     }

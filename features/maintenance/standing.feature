@@ -8,7 +8,9 @@ Feature: A paired machine says why it doesn't maintain a repository it asks to
   out, its entry records no repository ID, or listing the repository
   fails. When the hub refuses a claim the machine tells its notification
   rules, once, with `repo.claim_rejected`, naming the machine that holds
-  the lease (§16, decision 210).
+  the lease (§16, decision 210). The hub tells its own rules of each
+  refused claim once too, naming the machine that made it; a repository
+  goes by the hub's own alias for it, else its short ID.
 
   Background:
     Given a hub that approved the machines "laptop" and "nas"
@@ -77,3 +79,40 @@ Feature: A paired machine says why it doesn't maintain a repository it asks to
     And "nas" claims the repository "photos" and hears the hub's grants
     And "laptop" claims the repository "photos" and hears the hub's grants
     Then "ops" was sent "repo.claim_rejected" 2 times
+
+  Scenario: The hub tells a refused claim once, naming the machine that made it
+    Given "nas" claims the repository "photos" and hears the hub's grants
+    And the hub keeps "photos" and has a rule that sends "repo.claim_rejected" to the webhook channel "desk"
+    And "laptop" asks to maintain "photos"
+    When "laptop" claims the repository "photos" and hears the hub's grants
+    And the hub watches its machines for refused claims
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    And the hub starts again and watches its machines for refused claims
+    Then the hub's channel "desk" was sent "repo.claim_rejected" once, for "laptop" on "photos", held by "nas"
+
+  Scenario: The hub tells a claim refused again after a grant again
+    Given "nas" claims the repository "photos" and hears the hub's grants
+    And the hub keeps "photos" and has a rule that sends "repo.claim_rejected" to the webhook channel "desk"
+    And "laptop" asks to maintain "photos"
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    And the hub watches its machines for refused claims
+    When "nas" stops using "photos" and the hub acknowledges its release
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    And "laptop" stops using "photos" and the hub acknowledges its release
+    And "nas" claims the repository "photos" and hears the hub's grants
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    And the hub watches its machines for refused claims
+    Then the hub's channel "desk" was sent "repo.claim_rejected" 2 times
+
+  Scenario: A claim of a repository another machine uses isn't told again when the hub starts again
+    Given "laptop" asks to maintain "photos"
+    And "nas" reported the repository "photos" without claiming it
+    And the hub keeps "photos" and has a rule that sends "repo.claim_rejected" to the webhook channel "desk"
+    When "laptop" claims the repository "photos", which holds another machine's snapshots, and hears the hub's answer
+    And the hub watches its machines for refused claims
+    And the hub restarts
+    And "laptop" claims the repository "photos", which holds another machine's snapshots, and hears the hub's answer
+    And "nas" reports the repository "photos" without claiming it
+    And "laptop" claims the repository "photos", which holds another machine's snapshots, and hears the hub's answer
+    And the hub watches its machines for refused claims
+    Then the hub's channel "desk" was sent "repo.claim_rejected" once

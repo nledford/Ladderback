@@ -1119,7 +1119,7 @@ async fn each_refusal_is_told_once_by_alias_with_its_holder() {
             (
                 sent.event.kind,
                 sent.event.repository,
-                sent.event.machine,
+                sent.event.holder,
                 sent.event.at,
             )
         })

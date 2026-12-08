@@ -8,7 +8,7 @@ use domain::maintenance::{
 };
 use domain::{AgentId, RepositoryId, Timestamp};
 
-use crate::ports::{ClaimDecision, OwnershipRegistry, StoreError};
+use crate::ports::{ClaimDecision, KeptRefusal, OwnershipRegistry, StoreError};
 
 /// The hub's registry of maintenance owners in memory, for use-case tests
 /// and acceptance scenarios: one instance stands for one database. One lock
@@ -197,6 +197,14 @@ impl OwnershipRegistry for InMemoryOwnershipRegistry {
             .owners
             .get_mut(repository)
             .map_or(Err(ReleaseRefused), |owner| owner.release(agent, epoch)))
+    }
+
+    async fn refusals(&self) -> Result<Vec<KeptRefusal>, StoreError> {
+        todo!()
+    }
+
+    async fn refusals_told(&self, told: &[u64]) -> Result<(), StoreError> {
+        todo!()
     }
 
     async fn ownership(

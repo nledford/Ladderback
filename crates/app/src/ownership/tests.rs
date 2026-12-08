@@ -110,6 +110,14 @@ impl OwnershipRegistry for FailingReport {
     ) -> Result<std::collections::BTreeSet<AgentId>, StoreError> {
         self.registry.reporters(repository).await
     }
+
+    async fn refusals(&self) -> Result<Vec<crate::ports::KeptRefusal>, StoreError> {
+        self.registry.refusals().await
+    }
+
+    async fn refusals_told(&self, told: &[u64]) -> Result<(), StoreError> {
+        self.registry.refusals_told(told).await
+    }
 }
 
 fn machine(agents: &InMemoryAgentRegistry, n: u8, now: Timestamp) -> AgentId {

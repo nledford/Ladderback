@@ -749,6 +749,14 @@ impl crate::ports::OwnershipRegistry for Unreadable {
         Err(locked())
     }
 
+    async fn refusals(&self) -> Result<Vec<crate::ports::KeptRefusal>, crate::ports::StoreError> {
+        self.0.refusals().await
+    }
+
+    async fn refusals_told(&self, told: &[u64]) -> Result<(), crate::ports::StoreError> {
+        self.0.refusals_told(told).await
+    }
+
     async fn reporters(
         &self,
         _repository: &RepositoryId,

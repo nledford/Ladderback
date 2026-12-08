@@ -11,8 +11,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use domain::maintenance::{
     ClaimOutcome, ClaimRefused, LEASE_GRACE, LEASE_LIFE, Lease, LeaseEpoch, ProvenFloor,
-    REPORT_LIFE, ReleaseRefused, RepositoryOwnership, RepositoryReport, RepositoryReports,
-    START_WINDOW, StartWindow,
+    REPORT_LIFE, RefusedFor, ReleaseRefused, RepositoryOwnership, RepositoryReport,
+    RepositoryReports, START_WINDOW, StartWindow,
 };
 use domain::planning::Maintenance;
 use domain::{AgentId, RepositoryId, SignedDuration, Timestamp, Uuid};
@@ -56,6 +56,18 @@ pub async fn run(harness: &dyn OwnershipRegistryHarness) {
     i1_a_hub_on_another_machine_grants_and_renews_nothing(harness).await;
     a_hub_on_another_machine_keeps_no_floor_it_hears(harness).await;
     the_hubs_own_claims(harness).await;
+    the_refusals_kept(harness).await;
+}
+
+/// The refusals the machines' last reports were given, and whether the
+/// hub told them (decision 210).
+async fn the_refusals_kept(harness: &dyn OwnershipRegistryHarness) {
+    a_refusal_is_kept_untold_naming_its_holder(harness).await;
+    a_told_refusal_stays_told_while_its_claim_stays_refused(harness).await;
+    a_claim_refused_anew_is_untold(harness).await;
+    a_refusal_entered_anew_isnt_marked_told_by_the_mark_of_the_one_before(harness).await;
+    a_refusal_stays_as_it_was_while_the_hub_puts_the_claim_off(harness).await;
+    a_removed_machines_refusals_are_forgotten(harness).await;
 }
 
 /// The hub's own claims, beside machines' (decision 207).
@@ -1329,4 +1341,218 @@ async fn i1_a_removed_machine_is_waited_for_until_the_window_passes(
         lease(the_hub(), 2, lapsed).map(Ok),
         "once it stops binding, the hub waits for the removed holder no more"
     );
+}
+
+/// A refusal as [`OwnershipRegistry::refusals`] reads it, but its number:
+/// the machine, the repository, why, and whether it was told.
+type Seen = (AgentId, RepositoryId, RefusedFor, bool);
+
+/// Every refusal `registry` keeps, but their numbers.
+async fn refusals(registry: &dyn OwnershipRegistry) -> Option<Vec<Seen>> {
+    let kept = ok(registry.refusals().await, "the refusals")?;
+    Some(
+        kept.into_iter()
+            .map(|kept| (kept.machine, kept.repository, kept.refused_for, kept.told))
+            .collect(),
+    )
+}
+
+fn refusal(machine: AgentId, digit: char, refusal: RefusedFor, told: bool) -> Option<Seen> {
+    Some((machine, repository(digit)?, refusal, told))
+}
+
+/// The number of the refusal `registry` keeps of `machine`'s claim of
+/// repository `digit`.
+async fn number(registry: &dyn OwnershipRegistry, machine: AgentId, digit: char) -> Option<u64> {
+    let repository = repository(digit)?;
+    let kept = ok(registry.refusals().await, "the refusals")?;
+    let found = kept
+        .into_iter()
+        .find(|kept| kept.machine == machine && kept.repository == repository);
+    assert!(
+        found.is_some(),
+        "a refusal of {machine:?}'s claim of {digit}"
+    );
+    found.map(|kept| kept.number)
+}
+
+/// Marks the refusals numbered `told` told.
+async fn mark_told(registry: &dyn OwnershipRegistry, told: &[Option<u64>]) {
+    let Some(told) = told.iter().copied().collect::<Option<Vec<u64>>>() else {
+        return;
+    };
+    ok(registry.refusals_told(&told).await, "refusals marked told");
+}
+
+/// Machine 1 holds `a`; machine 2's claim of it is refused, and machine
+/// 3's of `b`, which holds another machine's snapshots: both kept untold,
+/// under numbers of their own, the first naming its holder. A grant, a
+/// claim put off and no claim are no refusal.
+async fn a_refusal_is_kept_untold_naming_its_holder(harness: &dyn OwnershipRegistryHarness) {
+    let registry = harness.empty().await;
+    claim(registry.as_ref(), agent(1), 'a', at(0)).await;
+    claim(registry.as_ref(), agent(2), 'a', at(1)).await;
+    let tagged = entry('b', Maintenance::Local).map(|entry| RepositoryReport {
+        holds_other_agents_snapshots: true,
+        ..entry
+    });
+    report(registry.as_ref(), agent(3), &[tagged], at(2)).await;
+    report(
+        registry.as_ref(),
+        agent(4),
+        &[entry('c', Maintenance::None)],
+        at(3),
+    )
+    .await;
+    assert_eq!(
+        refusals(registry.as_ref()).await,
+        [
+            refusal(agent(2), 'a', RefusedFor::HeldBy(agent(1)), false),
+            refusal(agent(3), 'b', RefusedFor::Shared, false),
+        ]
+        .into_iter()
+        .collect::<Option<Vec<_>>>()
+    );
+    assert_ne!(
+        number(registry.as_ref(), agent(2), 'a').await,
+        number(registry.as_ref(), agent(3), 'b').await
+    );
+}
+
+/// A refusal marked told stays told, under its number, at the next report
+/// that refuses the claim again, and after a restart of the hub.
+async fn a_told_refusal_stays_told_while_its_claim_stays_refused(
+    harness: &dyn OwnershipRegistryHarness,
+) {
+    let registry = harness.empty().await;
+    claim(registry.as_ref(), agent(1), 'a', at(0)).await;
+    claim(registry.as_ref(), agent(2), 'a', at(1)).await;
+    let first = number(registry.as_ref(), agent(2), 'a').await;
+    mark_told(registry.as_ref(), &[first]).await;
+    claim(registry.as_ref(), agent(2), 'a', at(2)).await;
+    let told = refusal(agent(2), 'a', RefusedFor::HeldBy(agent(1)), true).map(|kept| vec![kept]);
+    assert_eq!(refusals(registry.as_ref()).await, told);
+    assert_eq!(number(registry.as_ref(), agent(2), 'a').await, first);
+    let reopened = harness.reopened().await;
+    assert_eq!(refusals(reopened.as_ref()).await, told, "after a restart");
+}
+
+/// A claim that stops being refused, by a report asking for no lease,
+/// keeps no refusal, and refused again it is untold.
+async fn a_claim_refused_anew_is_untold(harness: &dyn OwnershipRegistryHarness) {
+    let registry = harness.empty().await;
+    claim(registry.as_ref(), agent(1), 'a', at(0)).await;
+    claim(registry.as_ref(), agent(2), 'a', at(1)).await;
+    let first = number(registry.as_ref(), agent(2), 'a').await;
+    mark_told(registry.as_ref(), &[first]).await;
+    report(
+        registry.as_ref(),
+        agent(2),
+        &[entry('a', Maintenance::None)],
+        at(2),
+    )
+    .await;
+    assert_eq!(refusals(registry.as_ref()).await, Some(Vec::new()));
+    claim(registry.as_ref(), agent(2), 'a', at(3)).await;
+    assert_eq!(
+        refusals(registry.as_ref()).await,
+        refusal(agent(2), 'a', RefusedFor::HeldBy(agent(1)), false).map(|kept| vec![kept])
+    );
+}
+
+/// A refusal read, then ended and entered anew before the hub marks it
+/// told, as while the hub tells it: the mark of the one read leaves the
+/// new one untold, and a mark naming both marks the new one.
+async fn a_refusal_entered_anew_isnt_marked_told_by_the_mark_of_the_one_before(
+    harness: &dyn OwnershipRegistryHarness,
+) {
+    let registry = harness.empty().await;
+    claim(registry.as_ref(), agent(1), 'a', at(0)).await;
+    claim(registry.as_ref(), agent(2), 'a', at(1)).await;
+    let read = number(registry.as_ref(), agent(2), 'a').await;
+    report(
+        registry.as_ref(),
+        agent(2),
+        &[entry('a', Maintenance::None)],
+        at(2),
+    )
+    .await;
+    claim(registry.as_ref(), agent(2), 'a', at(3)).await;
+    let untold = refusal(agent(2), 'a', RefusedFor::HeldBy(agent(1)), false).map(|kept| vec![kept]);
+    mark_told(registry.as_ref(), &[read]).await;
+    assert_eq!(
+        refusals(registry.as_ref()).await,
+        untold,
+        "the refusal entered anew is still to tell"
+    );
+    let anew = number(registry.as_ref(), agent(2), 'a').await;
+    mark_told(registry.as_ref(), &[read, anew]).await;
+    assert_eq!(
+        refusals(registry.as_ref()).await,
+        refusal(agent(2), 'a', RefusedFor::HeldBy(agent(1)), true).map(|kept| vec![kept])
+    );
+}
+
+/// A claim of a repository another machine uses, refused and told, then
+/// put off by the hub's start window and by a hub on another machine: the
+/// refusal stays told, under its number, through each and once the claim
+/// is refused again.
+async fn a_refusal_stays_as_it_was_while_the_hub_puts_the_claim_off(
+    harness: &dyn OwnershipRegistryHarness,
+) {
+    let registry = harness.empty().await;
+    let Some(a) = repository('a') else {
+        return;
+    };
+    let tagged = entry('a', Maintenance::Local).map(|entry| RepositoryReport {
+        holds_other_agents_snapshots: true,
+        ..entry
+    });
+    report(
+        registry.as_ref(),
+        agent(2),
+        std::slice::from_ref(&tagged),
+        at(0),
+    )
+    .await;
+    let first = number(registry.as_ref(), agent(2), 'a').await;
+    mark_told(registry.as_ref(), &[first]).await;
+    let told = refusal(agent(2), 'a', RefusedFor::Shared, true).map(|kept| vec![kept]);
+    let starting = StartWindow::new([(agent(9), a)], []);
+    for (window, elsewhere, put_off, now) in [
+        (&starting, false, ClaimRefused::Starting, at(1)),
+        (
+            &StartWindow::default(),
+            true,
+            ClaimRefused::Recovering,
+            at(2),
+        ),
+    ] {
+        let decided = report_in(
+            registry.as_ref(),
+            window,
+            elsewhere,
+            agent(2),
+            std::slice::from_ref(&tagged),
+            now,
+        )
+        .await;
+        assert_eq!(
+            decided.and_then(|decided| decided.into_iter().next().map(|decision| decision.outcome)),
+            Some(ClaimOutcome::Refused(put_off))
+        );
+        assert_eq!(refusals(registry.as_ref()).await, told, "{put_off:?}");
+    }
+    report(registry.as_ref(), agent(2), &[tagged], at(3)).await;
+    assert_eq!(refusals(registry.as_ref()).await, told, "refused again");
+    assert_eq!(number(registry.as_ref(), agent(2), 'a').await, first);
+}
+
+/// A machine removed from the hub leaves no refusal behind.
+async fn a_removed_machines_refusals_are_forgotten(harness: &dyn OwnershipRegistryHarness) {
+    let registry = harness.empty().await;
+    claim(registry.as_ref(), agent(1), 'a', at(0)).await;
+    claim(registry.as_ref(), agent(2), 'a', at(1)).await;
+    harness.remove(agent(2)).await;
+    assert_eq!(refusals(registry.as_ref()).await, Some(Vec::new()));
 }

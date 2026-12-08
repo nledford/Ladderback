@@ -696,3 +696,69 @@ fn the_hubs_own_claim_is_refused_once_every_epoch_is_given() {
     );
     assert_eq!(spent, before);
 }
+
+#[test]
+fn only_a_claim_held_by_another_or_shared_is_a_refusal() {
+    let lease = Lease {
+        holder: agent(1),
+        epoch: epoch(1),
+        expires_at: at(0),
+    };
+    assert_eq!(
+        ClaimOutcome::Refused(ClaimRefused::HeldByAnother(agent(2))).refused_for(),
+        Some(RefusedFor::HeldBy(agent(2)))
+    );
+    assert_eq!(
+        ClaimOutcome::Refused(ClaimRefused::Shared).refused_for(),
+        Some(RefusedFor::Shared)
+    );
+    for put_off in [
+        ClaimRefused::Starting,
+        ClaimRefused::Unproven,
+        ClaimRefused::EpochsSpent,
+        ClaimRefused::Recovering,
+        ClaimRefused::Held,
+    ] {
+        assert_eq!(
+            ClaimOutcome::Refused(put_off).refused_for(),
+            None,
+            "{put_off:?}"
+        );
+    }
+    for answered in [
+        ClaimOutcome::Granted(lease),
+        ClaimOutcome::Renewed(lease),
+        ClaimOutcome::Unrenewed(lease),
+        ClaimOutcome::NoClaim,
+    ] {
+        assert_eq!(answered.refused_for(), None, "{answered:?}");
+    }
+}
+
+#[test]
+fn only_the_hubs_start_recovery_and_hold_put_a_claim_off_for_the_hub_itself() {
+    let lease = Lease {
+        holder: agent(1),
+        epoch: epoch(1),
+        expires_at: at(0),
+    };
+    for own in [
+        ClaimRefused::Starting,
+        ClaimRefused::Recovering,
+        ClaimRefused::Held,
+    ] {
+        assert!(ClaimOutcome::Refused(own).put_off_by_the_hub(), "{own:?}");
+    }
+    for other in [
+        ClaimOutcome::Refused(ClaimRefused::HeldByAnother(agent(2))),
+        ClaimOutcome::Refused(ClaimRefused::Shared),
+        ClaimOutcome::Refused(ClaimRefused::Unproven),
+        ClaimOutcome::Refused(ClaimRefused::EpochsSpent),
+        ClaimOutcome::Granted(lease),
+        ClaimOutcome::Renewed(lease),
+        ClaimOutcome::Unrenewed(lease),
+        ClaimOutcome::NoClaim,
+    ] {
+        assert!(!other.put_off_by_the_hub(), "{other:?}");
+    }
+}
