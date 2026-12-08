@@ -1,5 +1,6 @@
 // Tests for the check that every exclusion in .cargo/mutants.toml still
-// matches a mutant (scripts/check-mutants-exclusions.ts), on fixed lists of
+// matches a mutant, and one that names a single mutant matches exactly one
+// (scripts/check-mutants-exclusions.ts), on fixed lists of
 // mutant names: no cargo runs. `just lint` runs them with `node --test`.
 
 import assert from "node:assert/strict";
@@ -8,6 +9,7 @@ import { deadExclusions, globRegExp, listedLines, parseExclusions } from "./chec
 
 const NAMES = [
   "crates/web/src/main.rs:443:46: replace == with != in App",
+  "crates/web/src/main.rs:450:20: replace == with != in App",
   "crates/web/src/main.rs:12:5: replace main with ()",
   "crates/web/src/components/button.rs:10:5: replace Button -> impl IntoView with Default::default()",
   "crates/web/src/components/button/rules.rs:4:5: replace label -> String with String::new()",
@@ -36,13 +38,13 @@ test("the lists are read, comments and blank lines skipped, both kinds of string
     "]",
     "exclude_re = [",
     '    "<impl fmt::Display for InvalidZoneName>",',
-    "    'crates/web/src/main\\.rs:443:46: replace == with != in App$',",
+    "    'crates/web/src/main\\.rs:\\d+:46: replace == with != in App$',",
     "]",
     "timeout_multiplier = 3.0",
   ].join("\n");
   assert.deepEqual(parseExclusions(toml), {
     exclude_globs: ["crates/web/src/components/*.rs", "crates/app/src/contract/**"],
-    exclude_re: ["<impl fmt::Display for InvalidZoneName>", "crates/web/src/main\\.rs:443:46: replace == with != in App$"],
+    exclude_re: ["<impl fmt::Display for InvalidZoneName>", "crates/web/src/main\\.rs:\\d+:46: replace == with != in App$"],
   });
 });
 
@@ -54,7 +56,7 @@ test("a listed name with color codes or a line ending added still matches an exc
     "crates/web/src/main.rs:443:46: replace == with != in App",
     "crates/web/src/main.rs:12:5: replace main with ()",
   ]);
-  const exclusions = { exclude_re: ["crates/web/src/main\\.rs:443:46: replace == with != in App$"], exclude_globs: [] };
+  const exclusions = { exclude_re: ["crates/web/src/main\\.rs:\\d+:\\d+: replace main with \\(\\)$"], exclude_globs: [] };
   assert.deepEqual(deadExclusions(exclusions, names, FILES), []);
 });
 
@@ -68,7 +70,7 @@ test("a list written another way fails rather than pass unread", () => {
 test("exclusions that each match a mutant or a source file pass", () => {
   const exclusions = {
     exclude_re: [
-      "crates/web/src/main\\.rs:443:46: replace == with != in App$",
+      "crates/web/src/main\\.rs:\\d+:46: replace == with != in App$",
       "crates/web/src/main\\.rs.*: replace main with \\(\\)$",
       "<impl fmt::Display for (InvalidZone|InvalidZoneName)>",
     ],
@@ -82,21 +84,73 @@ test("a glob of a source file with no mutant passes: glue can be excluded before
   assert.deepEqual(deadExclusions(exclusions, NAMES, FILES), []);
 });
 
-test("an exclusion whose line moved is named, with where the same mutant is now", () => {
-  const exclusions = { exclude_re: ["crates/web/src/main\\.rs:459:46: replace == with != in App$"], exclude_globs: [] };
+test("an entry that names one mutant by file, mutation and function passes wherever its line moves", () => {
+  const exclusions = { exclude_re: ["crates/app/src/contract/store/mod\\.rs:\\d+:\\d+: delete ! in check$"], exclude_globs: [] };
+  assert.deepEqual(deadExclusions(exclusions, NAMES, FILES), []);
+});
+
+test("an entry that names one mutant and matches two fails, naming both", () => {
+  const exclusions = { exclude_re: ["crates/web/src/main\\.rs:\\d+:\\d+: replace == with != in App$"], exclude_globs: [] };
   assert.deepEqual(deadExclusions(exclusions, NAMES, FILES), [
-    "exclude_re 'crates/web/src/main\\.rs:459:46: replace == with != in App$' matches no mutant; the same mutant is now at crates/web/src/main.rs:443:46",
+    "exclude_re 'crates/web/src/main\\.rs:\\d+:\\d+: replace == with != in App$' names one mutant but matches 2: crates/web/src/main.rs:443:46: replace == with != in App, crates/web/src/main.rs:450:20: replace == with != in App",
+  ]);
+});
+
+test("a column anchor picks one of two identical mutations in a function", () => {
+  const exclusions = {
+    exclude_re: [
+      "crates/web/src/main\\.rs:\\d+:450: replace == with != in App$",
+      "crates/web/src/main\\.rs:\\d+:20: replace == with != in App$",
+    ],
+    exclude_globs: [],
+  };
+  assert.deepEqual(deadExclusions(exclusions, NAMES, FILES), [
+    "exclude_re 'crates/web/src/main\\.rs:\\d+:450: replace == with != in App$' matches no mutant; at another column, the same mutation is at crates/web/src/main.rs:443:46, crates/web/src/main.rs:450:20",
+  ]);
+});
+
+test("an entry for a family of mutants may match several", () => {
+  const exclusions = { exclude_re: ["crates/web/src/main\\.rs.*: replace == with != in App$"], exclude_globs: [] };
+  assert.deepEqual(deadExclusions(exclusions, NAMES, FILES), []);
+});
+
+test("an entry that names a line is refused, matched or not", () => {
+  const exclusions = {
+    exclude_re: [
+      "crates/web/src/main\\.rs:443:46: replace == with != in App$",
+      "crates/web/src/main\\.rs:443:\\d+: replace == with != in App$",
+    ],
+    exclude_globs: [],
+  };
+  assert.deepEqual(deadExclusions(exclusions, NAMES, FILES), [
+    "exclude_re 'crates/web/src/main\\.rs:443:46: replace == with != in App$' names line 443, which moves with any edit above it; write `:\\d+:\\d+:`, or `:\\d+:<column>:` to pick one of two identical mutations",
+    "exclude_re 'crates/web/src/main\\.rs:443:\\d+: replace == with != in App$' names line 443, which moves with any edit above it; write `:\\d+:\\d+:`, or `:\\d+:<column>:` to pick one of two identical mutations",
+  ]);
+});
+
+test("an entry whose function was renamed names where the same mutation is now", () => {
+  const exclusions = { exclude_re: ["crates/app/src/contract/store/mod\\.rs:\\d+:\\d+: delete ! in validate$"], exclude_globs: [] };
+  assert.deepEqual(deadExclusions(exclusions, NAMES, FILES), [
+    "exclude_re 'crates/app/src/contract/store/mod\\.rs:\\d+:\\d+: delete ! in validate$' matches no mutant; was the function renamed? The same mutation is in crates/app/src/contract/store/mod.rs:7:9: delete ! in check",
+  ]);
+});
+
+test("an entry whose file was moved names where the same mutant is now", () => {
+  const pattern =
+    "crates/domain/src/errors\\.rs:\\d+:\\d+: replace <impl fmt::Display for InvalidZoneName>::fmt -> fmt::Result with Ok\\(Default::default\\(\\)\\)$";
+  assert.deepEqual(deadExclusions({ exclude_re: [pattern], exclude_globs: [] }, NAMES, FILES), [
+    `exclude_re '${pattern}' matches no mutant; was the file moved? The same mutant is in crates/domain/src/error.rs:20:9: replace <impl fmt::Display for InvalidZoneName>::fmt -> fmt::Result with Ok(Default::default())`,
   ]);
 });
 
 test("an exclusion whose code is gone is named, each dead one once", () => {
   const exclusions = {
-    exclude_re: ["<impl fmt::Display for Gone>", "crates/web/src/main\\.rs:443:46: replace == with != in Gone$"],
+    exclude_re: ["<impl fmt::Display for Gone>", "crates/web/src/main\\.rs:\\d+:\\d+: delete ! in Gone$"],
     exclude_globs: ["crates/web/src/gone.rs"],
   };
   assert.deepEqual(deadExclusions(exclusions, NAMES, FILES), [
     "exclude_re '<impl fmt::Display for Gone>' matches no mutant",
-    "exclude_re 'crates/web/src/main\\.rs:443:46: replace == with != in Gone$' matches no mutant",
+    "exclude_re 'crates/web/src/main\\.rs:\\d+:\\d+: delete ! in Gone$' matches no mutant",
     "exclude_globs 'crates/web/src/gone.rs' matches no source file",
   ]);
 });

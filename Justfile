@@ -190,9 +190,11 @@ clippy:
 # check of the §16 decision files (good names and headings, a number each, no
 # table of them in §16; decision 162) and that §4.5's index matches the
 # component contract files, the check that each exclusion in
-# .cargo/mutants.toml still matches a mutant or a source file (cargo-mutants
-# lists them without building; §13.1), and
-# rustdoc on every crate, private items
+# .cargo/mutants.toml still matches what it names: an entry that names one
+# mutant by file, mutation and function matches exactly one, a family entry
+# at least one, a glob a source file, and no entry names a line
+# (cargo-mutants lists them without building; §13.1), and rustdoc on every
+# crate, private items
 # included, with warnings as errors, so a doc comment's broken link or
 # malformed markup fails. Rustdoc sees only the items built for the host and,
 # for `web`, not its wasm32-only ones. CI runs `lint` on Linux alone, so a doc
