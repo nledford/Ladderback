@@ -548,6 +548,10 @@ pub enum ErrorCode {
     /// hours, 30 days old, signed out, or started under an admin password
     /// that has since been set anew.
     SignInRequired,
+    /// A session that the trusted reverse proxy signed in asked for what
+    /// only a password sign-in may do: making an API token, which would
+    /// work without the proxy (§10.1, decision 214). Nothing was made.
+    PasswordSignInRequired,
     /// The password given at sign-in is not the admin password.
     SignInFailed,
     /// A sign-in came too soon after failed ones from the same address, so
@@ -1932,6 +1936,7 @@ impl ErrorCode {
             | Self::OriginNotAllowed
             | Self::JsonRequired
             | Self::SignInRequired
+            | Self::PasswordSignInRequired
             | Self::SignInFailed
             | Self::CsrfTokenInvalid
             | Self::SignInUnavailable

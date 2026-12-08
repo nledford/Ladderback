@@ -34,7 +34,7 @@ type Accept = fn(&TcpListener, &mut Context<'_>) -> Poll<io::Result<(TcpStream, 
 /// steps, the descriptor and then `fcntl` for close-on-exec: it has no
 /// `SOCK_CLOEXEC` and no `accept4`. Only there does the listener take the
 /// spawn gate.
-const IN_TWO_STEPS: bool = cfg!(not(any(
+pub(crate) const IN_TWO_STEPS: bool = cfg!(not(any(
     target_os = "linux",
     target_os = "android",
     target_os = "freebsd"
@@ -95,36 +95,47 @@ impl GatedListener {
     /// The accept failed, or the runtime shut down while it waited for the
     /// gate.
     pub async fn accept(&self) -> io::Result<(TcpStream, SocketAddr)> {
-        let accept = self.accept;
-        if !IN_TWO_STEPS {
-            return poll_fn(|cx| accept(&self.listener, cx)).await;
+        gated_accept(&self.listener, self.accept).await
+    }
+}
+
+/// The next connection `accept` takes off `listener`, while the spawn gate is
+/// held where the platform accepts in two steps: the TCP listener's and the
+/// proxy socket's alike.
+pub(crate) async fn gated_accept<L, T>(
+    listener: &Arc<L>,
+    accept: fn(&L, &mut Context<'_>) -> Poll<io::Result<T>>,
+) -> io::Result<T>
+where
+    L: Send + Sync + 'static,
+    T: Send + 'static,
+{
+    if !IN_TWO_STEPS {
+        return poll_fn(|cx| accept(listener, cx)).await;
+    }
+    loop {
+        let at_once = poll_fn(|cx| match spawn_gate::try_hold(|| accept(listener, cx)) {
+            Some(Poll::Ready(accepted)) => Poll::Ready(Some(accepted)),
+            Some(Poll::Pending) => Poll::Pending,
+            None => Poll::Ready(None),
+        })
+        .await;
+        if let Some(accepted) = at_once {
+            return accepted;
         }
-        loop {
-            let at_once = poll_fn(
-                |cx| match spawn_gate::try_hold(|| accept(&self.listener, cx)) {
-                    Some(Poll::Ready(accepted)) => Poll::Ready(Some(accepted)),
-                    Some(Poll::Pending) => Poll::Pending,
-                    None => Poll::Ready(None),
-                },
-            )
-            .await;
-            if let Some(accepted) = at_once {
-                return accepted;
-            }
-            // Another holds the gate: a start until its `exec`, which can
-            // stall, or longer (an `rclone` backend until it serves, #319).
-            // Wait for it, and accept, on the blocking pool. Nothing there
-            // waits for the socket, so the waker is no one's; a connection
-            // that isn't there yet is waited for here again, with this
-            // task's.
-            let listener = Arc::clone(&self.listener);
-            let waited = spawn_gate::hold_blocking(move || {
-                accept(&listener, &mut Context::from_waker(Waker::noop()))
-            })
-            .await?;
-            if let Poll::Ready(accepted) = waited {
-                return accepted;
-            }
+        // Another holds the gate: a start until its `exec`, which can
+        // stall, or longer (an `rclone` backend until it serves, #319).
+        // Wait for it, and accept, on the blocking pool. Nothing there
+        // waits for the socket, so the waker is no one's; a connection
+        // that isn't there yet is waited for here again, with this
+        // task's.
+        let listener = Arc::clone(listener);
+        let waited = spawn_gate::hold_blocking(move || {
+            accept(&listener, &mut Context::from_waker(Waker::noop()))
+        })
+        .await?;
+        if let Poll::Ready(accepted) = waited {
+            return accepted;
         }
     }
 }
@@ -160,7 +171,7 @@ impl axum::serve::Listener for GatedListener {
 
 /// How long the server waits to accept again after an accept failed for a
 /// reason other than its client.
-const AFTER_FAILURE: Duration = Duration::from_secs(1);
+pub(crate) const AFTER_FAILURE: Duration = Duration::from_secs(1);
 
 /// The client's address as the daemon's server hands it to a request
 /// (`axum::extract::ConnectInfo<PeerAddr>`, [`crate::serve_connections`]).
@@ -169,7 +180,7 @@ pub struct PeerAddr(pub SocketAddr);
 
 /// Whether an accept failed for a connection its client gave up on, not for
 /// a reason of the daemon's own.
-fn is_lost_connection(error: &io::Error) -> bool {
+pub(crate) fn is_lost_connection(error: &io::Error) -> bool {
     matches!(
         error.kind(),
         io::ErrorKind::ConnectionRefused

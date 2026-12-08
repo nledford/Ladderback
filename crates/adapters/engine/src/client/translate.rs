@@ -345,6 +345,7 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 | ErrorCode::OriginNotAllowed
                 | ErrorCode::JsonRequired
                 | ErrorCode::SignInRequired
+                | ErrorCode::PasswordSignInRequired
                 | ErrorCode::SignInFailed
                 | ErrorCode::SignInWait
                 | ErrorCode::CsrfTokenInvalid

@@ -1158,7 +1158,7 @@ fn drawn() -> impl Strategy<Value = Drawn> {
     (
         // Boxed, as the lists' strategies are: unboxed, the whole drawing
         // overflowed the test thread's stack once `[agent]` had seven keys.
-        (agent().boxed(), hooks(), serve()),
+        (agent().boxed(), hooks(), serve().boxed()),
         (
             vec(weighted(0.8, repository().boxed()), 0..=3),
             vec(weighted(0.8, plan().boxed()), 0..=4),

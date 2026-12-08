@@ -36,6 +36,10 @@ tower = { workspace = true, features = ["util"] }
 # connection.
 tower-http.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+# `user`: the daemon's user, which the proxy socket's folder must belong to.
+nix = { workspace = true, features = ["user"] }
+
 [dev-dependencies]
 app = { workspace = true, features = ["fakes"] }
 serde_json.workspace = true

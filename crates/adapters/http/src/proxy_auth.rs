@@ -3,12 +3,19 @@
 //! account; no address, loopback's included, and no forwarded network
 //! metadata is trusted.
 
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::extract::Request;
 use axum::http::HeaderName;
 
 const REMOTE_USER: HeaderName = HeaderName::from_static("remote-user");
+
+/// Who connected to the proxy socket, as the system says at accept
+/// (`SO_PEERCRED` on Linux, `getpeereid` on macOS).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProxyPeer {
+    pub uid: u32,
+}
 
 /// Who can vouch for the admin, and the account name it must send.
 #[derive(Debug)]
@@ -34,11 +41,42 @@ impl ProxyAuth {
     /// The proxy connecting as the user `account` vouches for the admin by
     /// sending `admin_user`.
     pub fn new(admin_user: String, account: u32) -> Result<Self, InvalidProxyAdminUser> {
-        todo!("{admin_user} {account}")
+        if !(1..=128).contains(&admin_user.len())
+            || !admin_user
+                .bytes()
+                .all(|b| b.is_ascii_graphic() && b != b',')
+        {
+            return Err(InvalidProxyAdminUser);
+        }
+        Ok(Self {
+            admin_user,
+            account,
+            warned: AtomicBool::new(false),
+        })
     }
 
+    /// The proof that the proxy vouches for the admin on `request`: it came
+    /// over the proxy socket from the proxy's account, with exactly one
+    /// `Remote-User`, the admin's account name. Another account's
+    /// `Remote-User` on the socket is ignored, and said once in the log.
     pub(crate) fn proof(&self, request: &Request) -> Option<Proof> {
-        todo!("{request:?} {:?}", self.warned)
+        let peer: &ProxyPeer = request.extensions().get()?;
+        let mut values = request.headers().get_all(REMOTE_USER).iter();
+        let first = values.next()?;
+        if peer.uid != self.account {
+            if !self.warned.swap(true, Ordering::Relaxed) {
+                log::warn!(
+                    "Remote-User ignored on the proxy socket from uid {}: only uid {} is the trusted proxy",
+                    peer.uid,
+                    self.account
+                );
+            }
+            return None;
+        }
+        match values.next() {
+            None if first.as_bytes() == self.admin_user.as_bytes() => Some(Proof(())),
+            _ => None,
+        }
     }
 }
 
@@ -50,7 +88,7 @@ mod tests {
     use axum::extract::ConnectInfo;
 
     use super::*;
-    use crate::{PeerAddr, ProxyPeer};
+    use crate::PeerAddr;
 
     const PROXY: u32 = 1000;
 
@@ -92,6 +130,29 @@ mod tests {
             )))));
         assert!(proxy.proof(&over_tcp).is_none());
         assert!(proxy.proof(&request(&["demo-admin"])).is_none());
+    }
+
+    #[test]
+    fn another_accounts_remote_user_is_logged_once() {
+        crate::tests::captured_log::capture_the_log();
+        let proxy = proxy();
+        assert!(
+            proxy
+                .proof(&on_socket(&["demo-admin"], PROXY + 1))
+                .is_none()
+        );
+        let first = crate::tests::captured_log::logged_here();
+        assert_eq!(first.len(), 1, "{first:?}");
+        assert!(
+            proxy
+                .proof(&on_socket(&["demo-admin"], PROXY + 2))
+                .is_none()
+        );
+        let again = crate::tests::captured_log::logged_here();
+        assert!(
+            again.is_empty(),
+            "a second request logs nothing new: {again:?}"
+        );
     }
 
     #[test]

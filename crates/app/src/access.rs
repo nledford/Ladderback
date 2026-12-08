@@ -112,6 +112,7 @@ pub struct LiveSession {
     idle_limit: Option<SignedDuration>,
     renewed: Option<CookieLife>,
     secure: bool,
+    proxy: bool,
 }
 
 impl LiveSession {
@@ -152,6 +153,11 @@ impl LiveSession {
         self.secure
     }
 
+    /// Whether this session needs proof from the trusted proxy on each request.
+    pub const fn requires_proxy(&self) -> bool {
+        self.proxy
+    }
+
     fn of(session: &domain::access::Session, length: SessionLength, now: Timestamp) -> Self {
         Self {
             csrf: session.csrf().clone(),
@@ -159,6 +165,7 @@ impl LiveSession {
             idle_limit: session.idle_limit(length),
             renewed: None,
             secure: session.secure(),
+            proxy: session.requires_proxy(),
         }
     }
 }
@@ -176,6 +183,13 @@ pub enum SignInRefused {
     Unavailable(String),
     /// The password was right, but the store could not keep the session.
     Store(StoreError),
+}
+
+/// Why a verified reverse-proxy sign-in could not start a browser session.
+#[derive(Debug)]
+pub enum ProxySignInRefused {
+    Password(AdminPasswordError),
+    Random(RandomUnavailable),
 }
 
 /// With sign-in off, an admin password `ladderback set-password` has kept
@@ -474,6 +488,43 @@ impl Access {
         })
     }
 
+    /// Starts a memory-only session after the HTTP adapter has verified the
+    /// proxy's identity assertion. Does not reset password-guessing waits.
+    pub async fn sign_in_from_proxy(&self) -> Result<SignedIn, ProxySignInRefused> {
+        let under = self
+            .password
+            .fingerprint()
+            .map_err(ProxySignInRefused::Password)?;
+        let draw = || {
+            self.random
+                .token()
+                .map(Token::from_bytes)
+                .map_err(ProxySignInRefused::Random)
+        };
+        let (token, csrf) = (draw()?, draw()?);
+        let now = self.clock.now();
+        let _adding = self.adding_or_ending_all.lock().await;
+        let (signed_in, forget) = {
+            let mut state = self.lock();
+            let length = state.sessions.length();
+            let session = state.sessions.start_proxy(&token, csrf.clone(), under, now);
+            let signed_in = SignedIn {
+                token,
+                csrf,
+                ends_in: session.ends_at(length).map(|end| end.duration_since(now)),
+                idle_limit: session.idle_limit(length),
+                cookie: session.cookie_at(now, length),
+            };
+            (signed_in, state.still_to_forget())
+        };
+        // The proxy session is never written, but it may have made room
+        // by ending a password session that is still in the store.
+        if let Err(error) = self.forget(forget).await {
+            self.tried_again_later(&error);
+        }
+        Ok(signed_in)
+    }
+
     /// Checks `attempt`, the admin password entered again before a restore
     /// or a download (§10.4), from `address`, in the same waits a sign-in
     /// counts against: a wrong one makes the address's next sign-in wait, as
@@ -516,20 +567,33 @@ impl Access {
     /// under another admin password than the one kept now has ended, and so
     /// has every session while the kept one can't be read.
     pub async fn session(&self, token: &Token) -> Option<LiveSession> {
+        self.use_session(token, false).await
+    }
+
+    /// Uses a browser session on a request the trusted proxy has vouched for.
+    pub async fn session_from_proxy(&self, token: &Token) -> Option<LiveSession> {
+        self.use_session(token, true).await
+    }
+
+    async fn use_session(&self, token: &Token, proxy_proof: bool) -> Option<LiveSession> {
         let under = self.password.fingerprint().ok()?;
         let now = self.clock.now();
         let (live, used, forget) = {
             let mut state = self.lock();
             let length = state.sessions.length();
-            let live = state
-                .sessions
-                .use_at(token, under, now)
-                .map(|session| LiveSession::of(session, length, now));
+            let live = if proxy_proof {
+                state.sessions.use_from_proxy(token, under, now)
+            } else {
+                state.sessions.use_at(token, under, now)
+            }
+            .map(|session| LiveSession::of(session, length, now));
             let live = live.map(|live| LiveSession {
                 renewed: state.sessions.renew_cookie(token, now),
                 ..live
             });
-            let used = state.sessions.use_to_keep(token);
+            let used = live
+                .as_ref()
+                .and_then(|_| state.sessions.use_to_keep(token));
             (live, used, state.still_to_forget())
         };
         // A write that fails here is tried again at the next one.

@@ -51,6 +51,7 @@ code_messages!(ERRORS, error_message, ErrorCode {
     OriginNotAllowed => msg::ERROR_ORIGIN_NOT_ALLOWED,
     JsonRequired => msg::ERROR_JSON_REQUIRED,
     SignInRequired => msg::ERROR_SIGN_IN_REQUIRED,
+    PasswordSignInRequired => msg::ERROR_PASSWORD_SIGN_IN_REQUIRED,
     SignInFailed => msg::ERROR_SIGN_IN_FAILED,
     SignInWait => msg::ERROR_SIGN_IN_WAIT,
     CsrfTokenInvalid => msg::ERROR_CSRF_TOKEN_INVALID,

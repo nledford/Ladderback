@@ -1601,6 +1601,12 @@ pub(crate) fn config_refused(error: ConfigError) -> Refused {
             if let Some(at) = at {
                 where_ = format!("{where_} (line {}, column {})", at.line, at.column);
             }
+            if problem == app::ports::Problem::Value(domain::planning::ValueKind::TrustedProxy) {
+                return refused(
+                    msg::CLI_CONFIG_TRUSTED_PROXY_INVALID,
+                    vec![("file", text(file)), ("where", text(where_))],
+                );
+            }
             if needs_id {
                 return refused(
                     msg::CLI_CONFIG_LOCATIONS_NEED_ID,

@@ -822,6 +822,19 @@ fn run_daemon(
             }
         }
     }
+    // Reverse-proxy sign-in, on the proxy socket only (§10.1, decision
+    // 214): its account and group are looked up before anything listens.
+    let proxy_sign_in = match configured.proxy_auth.map(|settings| {
+        composition::proxy_sign_in::proxy_sign_in(
+            settings,
+            sign_in_on,
+            platform::dirs::data_dir().as_deref(),
+        )
+    }) {
+        Some(Ok(proxy)) => Some(proxy),
+        Some(Err(refused)) => return stop(say(localizer, refused.message, &refused.args)),
+        None => None,
+    };
     let exposure = match http_adapter::startup_rule(listen, &hosts) {
         Ok(exposure) => exposure,
         Err(http_adapter::StartupRefusal::NoAllowedHost(address)) => {
@@ -1044,6 +1057,19 @@ fn run_daemon(
             }
         };
         let bound = listener.local_addr();
+        // The proxy socket, beside the TCP listener, before the daemon says
+        // it listens (§10.1, decision 214).
+        let proxy_socket = match &proxy_sign_in {
+            Some(proxy) => match http_adapter::ProxySocketListener::bind(&proxy.socket).await {
+                Ok(listener) => Some(listener),
+                Err(refusal) => {
+                    let refused = composition::proxy_sign_in::socket_refused(proxy, refusal);
+                    say(localizer, refused.message, &refused.args)?;
+                    return Ok((Ok(ExitCode::FAILURE), None));
+                }
+            },
+            None => None,
+        };
         // The certificate is served at the port the listener holds, which
         // a `--listen` port of 0 leaves to the system.
         if let (Some((fingerprint, names)), Ok(local)) = (certificate, &bound) {
@@ -1181,15 +1207,28 @@ fn run_daemon(
                 Some(plans),
             ))
         });
-        let app = http_adapter::router(
-            Arc::new(http_adapter::EmbeddedUi),
-            http_adapter::RequestChecks::new(hosts),
-            state,
-        );
+        let mut checks = http_adapter::RequestChecks::new(hosts);
+        if let Some(proxy) = proxy_sign_in {
+            checks = checks.with_proxy_auth(proxy.auth);
+        }
+        let app = http_adapter::router(Arc::new(http_adapter::EmbeddedUi), checks, state);
         let (cause_tx, mut cause) = tokio::sync::oneshot::channel();
+        // The proxy socket stops with the TCP listener: at the signal, or,
+        // should the TCP server end on its own, once its stop is dropped.
+        let (stop_socket, mut socket_stopping) = tokio::sync::watch::channel(());
         let shutdown = async move {
             let _ = cause_tx.send(shutdown_signal(interrupt, terminate, restart).await);
+            let _ = stop_socket.send(());
         };
+        let on_socket = proxy_socket.map(|listener| {
+            http_adapter::serve_connections(
+                listener,
+                http_adapter::proxied(app.clone()),
+                async move {
+                    let _ = socket_stopping.changed().await;
+                },
+            )
+        });
         let serving = match listener {
             Listening::Door(listener) => Box::pin(http_adapter::serve_connections(
                 listener,
@@ -1197,6 +1236,15 @@ fn run_daemon(
                 shutdown,
             )) as Serving,
             Listening::Gated(listener) => served_gated(listener, app, shutdown),
+        };
+        // Both servers end before the stop goes on, so it waits for the
+        // requests still open on either.
+        let serving = match on_socket {
+            Some(on_socket) => Box::pin(async move {
+                let (tcp, socket) = tokio::join!(serving, on_socket);
+                tcp.and(socket)
+            }) as Serving,
+            None => serving,
         };
         tokio::pin!(serving);
         // Told to stop, the server stops taking connections and waits for

@@ -17,8 +17,8 @@ use api::{
     SignInStateDto,
 };
 use app::access::{
-    Access, PasswordChangeRefused, PasswordRefused, PasswordSet, PasswordWaiting,
-    SetPasswordRefused, SignInRefused, set_admin_password,
+    Access, LiveSession, PasswordChangeRefused, PasswordRefused, PasswordSet, PasswordWaiting,
+    SetPasswordRefused, SignInRefused, SignedIn, set_admin_password,
 };
 use app::ports::{AdminPassword, SessionStore};
 use axum::extract::{ConnectInfo, Request, State};
@@ -77,15 +77,15 @@ pub enum SignIn {
 }
 
 /// A request that reached its route with a live session: the events stream
-/// keeps it, to end once the session does. `secure` is whether the session
-/// was signed in from a page served over HTTPS, so its cookie is `Secure`
-/// and a browser sends it over HTTPS alone: what a route asks of the page's
-/// connection is read from it, since a same-origin GET has no `Origin`.
+/// keeps it, to end once the session does. `secure` is whether password
+/// sign-in checked an HTTPS Origin, which a same-origin GET does not carry.
+/// A proxy session's Secure cookie does not make that transport claim.
 #[derive(Clone)]
 pub(crate) struct SessionOf {
     pub(crate) access: Arc<Access>,
     pub(crate) token: Token,
     pub(crate) secure: bool,
+    pub(crate) proxy: bool,
 }
 
 /// Whether `path` is the API's, `/api/v1` itself and paths no route serves
@@ -114,6 +114,12 @@ fn session_tokens<'a>(
         .filter_map(|(_, value)| Token::parse(value.trim()))
 }
 
+fn presented_sessions(headers: &HeaderMap) -> impl Iterator<Item = Token> + '_ {
+    SESSION_COOKIE_NAMES
+        .into_iter()
+        .flat_map(move |name| session_tokens(headers, name))
+}
+
 /// Whether a request is one no person caused: the events stream's handshake,
 /// or a request the page marked as sent on its own. Neither uses the
 /// session, so a page left open never keeps one alive (§10.1).
@@ -137,6 +143,7 @@ fn csrf_token(headers: &HeaderMap) -> Option<Token> {
 pub(crate) struct Gate {
     pub(crate) sign_in: SignIn,
     pub(crate) without_token: Arc<app::without_token::WithoutToken>,
+    pub(crate) proxy_auth: Option<Arc<crate::ProxyAuth>>,
 }
 
 /// Refuses an API request that has no live session, or a changed one
@@ -164,24 +171,24 @@ pub(crate) async fn enforce(
     if let Some(presented) = crate::api_tokens::bearer(request.headers()) {
         return crate::api_tokens::enforce(access, presented, request, next).await;
     }
+    let proxy_proof = gate
+        .proxy_auth
+        .as_ref()
+        .and_then(|proxy| proxy.proof(&request));
     if path == SESSION_PATH {
+        if let Some(proof) = proxy_proof {
+            request.extensions_mut().insert(proof);
+        }
         return next.run(request).await;
     }
-    let mut authenticated = None;
-    'cookie_names: for name in SESSION_COOKIE_NAMES {
-        for token in session_tokens(request.headers(), name) {
-            let session = if on_its_own(&request) {
-                access.peek(&token)
-            } else {
-                access.session(&token).await
-            };
-            if let Some(session) = session {
-                authenticated = Some((token, session));
-                break 'cookie_names;
-            }
-        }
-    }
-    let Some((token, session)) = authenticated else {
+    let Some((token, session)) = browser_session(
+        &access,
+        request.headers(),
+        on_its_own(&request),
+        proxy_proof.is_some(),
+    )
+    .await
+    else {
         return refused(StatusCode::UNAUTHORIZED, ErrorCode::SignInRequired);
     };
 
@@ -196,11 +203,14 @@ pub(crate) async fn enforce(
     {
         refused(StatusCode::FORBIDDEN, ErrorCode::CsrfTokenInvalid)
     } else {
-        let secure = session.secure();
+        let proxy = session.requires_proxy();
         request.extensions_mut().insert(SessionOf {
             access,
             token,
-            secure,
+            // A Secure cookie set by proxy sign-in is not evidence that
+            // the page used HTTPS (the bootstrap read needn't have Origin).
+            secure: session.secure() && !proxy,
+            proxy,
         });
         next.run(request).await
     };
@@ -210,6 +220,31 @@ pub(crate) async fn enforce(
         response.headers_mut().insert(SET_COOKIE, cookie);
     }
     response
+}
+
+/// Finds a browser's cookie bound to an acceptable sign-in. A password
+/// session is independent of proxy proof; a proxy session is not.
+async fn browser_session(
+    access: &Access,
+    headers: &HeaderMap,
+    peek: bool,
+    proxy_proof: bool,
+) -> Option<(Token, LiveSession)> {
+    for token in presented_sessions(headers) {
+        let session = if peek {
+            access
+                .peek(&token)
+                .filter(|session| proxy_proof || !session.requires_proxy())
+        } else if proxy_proof {
+            access.session_from_proxy(&token).await
+        } else {
+            access.session(&token).await
+        };
+        if let Some(session) = session {
+            return Some((token, session));
+        }
+    }
+    None
 }
 
 /// The session cookie of `token`, lasting `life`. Its name is prefixed
@@ -245,6 +280,8 @@ pub(crate) async fn current(
     State(exposure): State<Exposure>,
     State(running): State<Running>,
     api_token: Option<axum::Extension<crate::api_tokens::TokenOf>>,
+    proxy: Option<axum::Extension<crate::proxy_auth::Proof>>,
+    method: Method,
     headers: HeaderMap,
 ) -> Response {
     let access = match sign_in {
@@ -261,21 +298,26 @@ pub(crate) async fn current(
             Some(running),
         );
     }
-    let mut live = None;
-    'cookie_names: for name in SESSION_COOKIE_NAMES {
-        for token in session_tokens(&headers, name) {
-            let session = if headers.contains_key(&BACKGROUND) {
-                access.peek(&token)
-            } else {
-                access.session(&token).await
+    let background = headers.contains_key(&BACKGROUND);
+    let proxy_proof = proxy.is_some();
+    let Some((token, session)) = browser_session(&access, &headers, background, proxy_proof).await
+    else {
+        if proxy_proof
+            && !background
+            && method == Method::GET
+            && headers.contains_key(api::PROXY_SIGN_IN_HEADER)
+        {
+            return match access.sign_in_from_proxy().await {
+                Ok(session) => signed_in_answer(&session, true, exposure, running),
+                Err(error) => {
+                    log::warn!("the proxy sign-in could not start a session: {error:?}");
+                    refused(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        ErrorCode::SignInUnavailable,
+                    )
+                }
             };
-            if let Some(session) = session {
-                live = Some((session, token));
-                break 'cookie_names;
-            }
         }
-    }
-    let Some((session, token)) = live else {
         return answer_signed_out(&access, exposure, running);
     };
     let mut response = answer(
@@ -368,27 +410,7 @@ pub(crate) async fn sign_in(
         .sign_in(address, &password, keep_signed_in, secure)
         .await
     {
-        Ok(signed_in) => {
-            let mut response = answer(
-                SignInStateDto::SignedIn,
-                Some(LiveAnswer {
-                    csrf: signed_in.csrf.to_text(),
-                    ends_in: signed_in.ends_in,
-                    idle_limit: signed_in.idle_limit,
-                }),
-                None,
-                None,
-                exposure,
-                running,
-            );
-            if let Some(cookie) = session_cookie(&signed_in.token, signed_in.cookie, secure) {
-                response.headers_mut().insert(SET_COOKIE, cookie);
-            }
-            if secure && let Some(cookie) = expired_cookie(COOKIE_NAME, true) {
-                response.headers_mut().append(SET_COOKIE, cookie);
-            }
-            response
-        }
+        Ok(signed_in) => signed_in_answer(&signed_in, secure, exposure, running),
         Err(SignInRefused::WrongPassword) => {
             refused(StatusCode::UNAUTHORIZED, ErrorCode::SignInFailed)
         }
@@ -408,6 +430,33 @@ pub(crate) async fn sign_in(
     }
 }
 
+fn signed_in_answer(
+    signed_in: &SignedIn,
+    secure: bool,
+    exposure: Exposure,
+    running: Running,
+) -> Response {
+    let mut response = answer(
+        SignInStateDto::SignedIn,
+        Some(LiveAnswer {
+            csrf: signed_in.csrf.to_text(),
+            ends_in: signed_in.ends_in,
+            idle_limit: signed_in.idle_limit,
+        }),
+        None,
+        None,
+        exposure,
+        running,
+    );
+    if let Some(cookie) = session_cookie(&signed_in.token, signed_in.cookie, secure) {
+        response.headers_mut().insert(SET_COOKIE, cookie);
+    }
+    if secure && let Some(cookie) = expired_cookie(COOKIE_NAME, true) {
+        response.headers_mut().append(SET_COOKIE, cookie);
+    }
+    response
+}
+
 /// `DELETE /api/v1/session`: signs out, and has the browser forget the
 /// cookie. A changed request like any other, it carries the session's CSRF
 /// token, so another site can't sign the admin out. A request whose session
@@ -416,31 +465,36 @@ pub(crate) async fn sign_out(
     State(sign_in): State<SignIn>,
     State(exposure): State<Exposure>,
     State(running): State<Running>,
+    proxy: Option<axum::Extension<crate::proxy_auth::Proof>>,
     headers: HeaderMap,
 ) -> Response {
     let access = match sign_in {
         SignIn::On(access) => access,
         SignIn::Off { password, .. } => return answer_off(password.as_ref(), exposure, running),
     };
-    'cookie_names: for name in SESSION_COOKIE_NAMES {
-        for token in session_tokens(&headers, name) {
-            if let Some(session) = access.peek(&token) {
-                if !csrf_token(&headers).is_some_and(|presented| session.accepts(&presented)) {
-                    return refused(StatusCode::FORBIDDEN, ErrorCode::CsrfTokenInvalid);
-                }
-                if let Err(error) = access.sign_out(&token).await {
-                    // The session has ended here and the browser forgets its cookie,
-                    // but the store still holds it until its next write succeeds,
-                    // and a restart before then would bring it back: say so.
-                    let mut response = sessions_unavailable(&format!(
-                        "a signed-out session could not be forgotten in the database: {error}"
-                    ));
-                    forget_cookie(&mut response);
-                    return response;
-                }
-                break 'cookie_names;
+    let presented = csrf_token(&headers);
+    for token in presented_sessions(&headers) {
+        let Some(session) = access.peek(&token) else {
+            continue;
+        };
+        if !presented.as_ref().is_some_and(|csrf| session.accepts(csrf)) {
+            if session.requires_proxy() && proxy.is_none() {
+                continue;
             }
+            return refused(StatusCode::FORBIDDEN, ErrorCode::CsrfTokenInvalid);
         }
+        // A matching CSRF token can revoke a proxy session after the
+        // assertion disappears, but it doesn't authorize any other action.
+        if let Err(error) = access.sign_out(&token).await {
+            // The session has ended here and the browser forgets its cookie,
+            // but the store still holds it until its next write succeeds.
+            let mut response = sessions_unavailable(&format!(
+                "a signed-out session could not be forgotten in the database: {error}"
+            ));
+            forget_cookie(&mut response);
+            return response;
+        }
+        break;
     }
     let mut response = answer_signed_out(&access, exposure, running);
     forget_cookie(&mut response);

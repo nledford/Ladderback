@@ -8,6 +8,9 @@ error-origin-not-allowed = { -brand-name } refused this request because it came 
 # `Content-Type: application/json` is a header, typed as it is: keep it a string literal.
 error-json-required = { -brand-name } refused this request because it was not sent as JSON. Send a request that changes anything with the header { "Content-Type: application/json" }.
 
+# The session was started by the trusted reverse proxy, not with the admin password, and it asked to make an API token. A token works without the proxy, so only a session signed in with the admin password may make one. Nothing was made.
+error-password-sign-in-required = A session your reverse proxy signed in can't make an { -api-token }, since the token would work without the proxy. Open { -brand-name } at its own address, not through the proxy, sign in with the admin password there, and make the token again.
+
 # Sign-in is on and the request carries no live session: it was never signed in, or its session ended (unused for 12 hours, 30 days old, signed out, or the admin password was set anew). A program, such as an MCP client, gets it too when it sends no API token.
 error-sign-in-required = Sign in to { -brand-name } with the admin password to go on. A program goes on with an { -api-token } instead, such as one { "ladderback mcp" } reads from the file { "--token-file" } names. A session ends after 12 hours unused, after 30 days, and when the admin password is set again.
 

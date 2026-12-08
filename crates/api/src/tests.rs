@@ -312,6 +312,7 @@ fn a_code_declares_the_arguments_its_producers_send() {
         ErrorCode::OriginNotAllowed,
         ErrorCode::JsonRequired,
         ErrorCode::SignInRequired,
+        ErrorCode::PasswordSignInRequired,
         ErrorCode::SignInFailed,
         ErrorCode::CsrfTokenInvalid,
         ErrorCode::SignInUnavailable,

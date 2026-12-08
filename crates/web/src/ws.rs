@@ -408,7 +408,7 @@ async fn send(
                 // Reading the session is a use, which gives the page the
                 // session's current token and lease; a session that has ended
                 // meanwhile is refused as such when the request is sent again.
-                if session_within(signal.as_ref()).await.is_some() {
+                if session_within(signal.as_ref(), false).await.is_some() {
                     continue;
                 }
                 if deadline.passed() {
@@ -585,19 +585,28 @@ fn sorted(status: u16, text: &str) -> Option<Posted> {
 /// then on; a signed-out answer says whether the sign-in form offers Keep me
 /// signed in. `None` is no answer the page could read.
 pub(crate) async fn session() -> Option<SessionDto> {
-    session_within(None).await
+    session_within(None, false).await
+}
+
+/// Only opening the page can start a proxy session. A CSRF recovery read
+/// can find a live session but must not sign a user back in after sign-out.
+pub(crate) async fn initial_session() -> Option<SessionDto> {
+    session_within(None, true).await
 }
 
 /// Reads the session as [`session`] does, aborted by `signal`, the deadline
 /// of the request that reads it for a fresh token (#1718); an aborted read
 /// is `None`.
-async fn session_within(signal: Option<&web_sys::AbortSignal>) -> Option<SessionDto> {
+async fn session_within(
+    signal: Option<&web_sys::AbortSignal>,
+    opening_page: bool,
+) -> Option<SessionDto> {
     let sent = now_ms();
-    let response = Request::get(&format!("{}{SESSION_PATH}", origin()))
-        .abort_signal(signal)
-        .send()
-        .await
-        .ok()?;
+    let mut request = Request::get(&format!("{}{SESSION_PATH}", origin()));
+    if opening_page {
+        request = request.header(api::PROXY_SIGN_IN_HEADER, "1");
+    }
+    let response = request.abort_signal(signal).send().await.ok()?;
     if response.status() != 200 {
         return None;
     }

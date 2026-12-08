@@ -42,12 +42,30 @@ impl ProxyAccount {
     /// digits, `_`, `.` and `-`, not starting with `-`. An IP address, or
     /// anything else, is refused as [`ValueKind::TrustedProxy`].
     pub fn parse_entry(text: &str) -> Result<Self, InvalidValue> {
-        todo!("{text}")
+        let invalid = || InvalidValue::new(ValueKind::TrustedProxy, text);
+        let account = text.strip_prefix("unix:").ok_or_else(invalid)?;
+        if account.bytes().all(|b| b.is_ascii_digit()) {
+            // Empty, or past `u32::MAX`, it isn't a user ID.
+            return account.parse().map(Self::Uid).map_err(|_| invalid());
+        }
+        let named = account.len() <= MAX_PROXY_ACCOUNT_BYTES
+            && !account.starts_with('-')
+            && account
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'));
+        if named {
+            Ok(Self::Name(account.to_owned()))
+        } else {
+            Err(invalid())
+        }
     }
 
     /// The entry as `trusted-proxies` holds it.
     pub fn entry(&self) -> String {
-        todo!()
+        match self {
+            Self::Uid(uid) => format!("unix:{uid}"),
+            Self::Name(name) => format!("unix:{name}"),
+        }
     }
 }
 
@@ -58,7 +76,11 @@ pub struct ProxySocketPath(String);
 
 impl ProxySocketPath {
     pub fn parse(text: &str) -> Result<Self, InvalidValue> {
-        todo!("{text} {}", is_absolute_path(text))
+        if is_absolute_path(text) && text.len() <= MAX_PROXY_SOCKET_BYTES {
+            Ok(Self(text.to_owned()))
+        } else {
+            Err(InvalidValue::new(ValueKind::ProxySocket, text))
+        }
     }
 
     pub fn as_str(&self) -> &str {

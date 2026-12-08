@@ -754,6 +754,11 @@ mod tests {
         );
         assert_eq!(after(401, r#"{"code":"sign-in-failed"}"#), Resend::No);
         assert_eq!(after(403, r#"{"code":"sign-in-required"}"#), Resend::No);
+        // A proxy session making an API token is shown why, not asked to sign in.
+        assert_eq!(
+            after(403, r#"{"code":"password-sign-in-required"}"#),
+            Resend::No
+        );
         assert_eq!(after(401, "not json"), Resend::No);
         // A session that ended after a fresh token was read still asks.
         assert_eq!(

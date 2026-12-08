@@ -42,14 +42,18 @@ pub fn owns(_folder: &std::path::Path) -> std::io::Result<bool> {
 /// it has no such account.
 #[cfg(unix)]
 pub fn user_id(name: &str) -> std::io::Result<Option<u32>> {
-    todo!("{name}")
+    Ok(nix::unistd::User::from_name(name)
+        .map_err(std::io::Error::from)?
+        .map(|user| user.uid.as_raw()))
 }
 
 /// The group ID of the group `name` in the group database, or `None` when
 /// it has no such group.
 #[cfg(unix)]
 pub fn group_id(name: &str) -> std::io::Result<Option<u32>> {
-    todo!("{name}")
+    Ok(nix::unistd::Group::from_name(name)
+        .map_err(std::io::Error::from)?
+        .map(|group| group.gid.as_raw()))
 }
 
 /// Whether the user numbered `uid` owns `folder`.

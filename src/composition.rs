@@ -58,6 +58,7 @@ mod plans;
 pub(crate) mod profile_refusals;
 mod profiles;
 mod proposals;
+pub(crate) mod proxy_sign_in;
 mod repositories;
 mod restores;
 mod runs;

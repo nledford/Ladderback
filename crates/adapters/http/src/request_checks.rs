@@ -33,6 +33,7 @@ use serde::Serialize;
 pub struct RequestChecks {
     /// Without a port; compared regardless of case.
     allowed_hosts: Arc<[String]>,
+    pub(crate) proxy_auth: Option<Arc<crate::ProxyAuth>>,
 }
 
 impl RequestChecks {
@@ -40,7 +41,15 @@ impl RequestChecks {
     pub fn new(hosts: impl IntoIterator<Item = String>) -> Self {
         Self {
             allowed_hosts: hosts.into_iter().collect(),
+            proxy_auth: None,
         }
+    }
+
+    /// Enables proxy sign-in on this listener, after the request checks.
+    #[must_use]
+    pub fn with_proxy_auth(mut self, proxy_auth: crate::ProxyAuth) -> Self {
+        self.proxy_auth = Some(Arc::new(proxy_auth));
+        self
     }
 
     fn check(&self, method: &Method, uri: &Uri, headers: &HeaderMap) -> Result<(), ErrorCode> {
