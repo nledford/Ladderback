@@ -22,5 +22,17 @@
 
 ## Known limits
 
-- **The hub's own side waits for slice 1b** (#2075): the hub records no verdict per report, doesn't tell `repo.claim_rejected` itself, and its card and machine page don't show refused claims yet.
+- **The hub's card and machine page don't show refused claims yet**: they wait for the second half of slice 1b (#2046).
 - **The approval screen can't list what will pause** (item 4), since the hub keeps no pending machine's report, and **a listing while pending** (item 5) stays as it is: both wait for slice 3.
+
+## Amended: the hub tells a refused claim (2026-12-08, #2046, slice 1b)
+
+**The hub keeps each claim it refused in a machine's last report, with why (`held` by a named machine, or `shared`) and whether it told it, and its watch of its machines, every 30 seconds, tells `repo.claim_rejected` through the hub's own rules once each time a claim enters a refusal. The hub's event names the claimant in `machine`, the repository by the hub's own alias for it, else the first 8 digits of its ID, and the holder in a new `holder` field (`{holder}` in a template). The machine's own event moves its holder from `machine` to `holder` too**, so `machine` stays the machine a hub's event tells of (decision 122).
+
+- **Two machines, two fields.** On the hub the event names both the machine that claimed and the one that holds the lease; one field can't carry both. 1a's `machine` key shipped in no release, so it changes with no shim.
+- **Told is kept, not remembered.** A report replaces the machine's rows, and `told` carries over while the claim stays refused, whoever holds it, and while the hub puts the claim off for its own start window, recovery mode or recovery hold, which don't end what refused it; a grant, another deferral or a report without the claim clears it, so a later refusal is told again. A restart of the hub or of the machine tells nothing again.
+- **Each refusal has a number.** A claim entering a refusal gets a number the hub never gives again, and the watch marks told only the numbers it told, so a refusal entered anew while the watch told the one before is still told.
+- **Off the sync.** The watch tells, not the report that refuses, so a slow channel never delays a machine's grants. A refusal is marked told whether or not a rule sends it, as the Recovery Kit's views are; only a configuration that can't be read leaves it to the next watch.
+- **Migration `0017_ownership_verdicts.sql`** adds `refused`, `held_by`, `told` and `refusal` to `ownership_reports`, and the table `ownership_refusal_numbers`.
+
+Known limits: a refusal whose holder was removed from the hub since names no holder, so its message reads as the `shared` one; and a refusal told whose marking failed in the store is marked at the next watch without being told again, but a hub that stops before that tells it again after its start.

@@ -26,7 +26,7 @@ The **Repositories** page says **Maintained from this machine, but paused: its h
 
 The pause shows from the moment you turn maintenance on with **Turn on maintenance** for a repository the hub doesn't lease to this machine, for example one it leases to another machine, and the **Snapshots** page warns of it at once. Turning maintenance off ends the pause. A repository whose ID was never recorded shows as paused, with no date, and its maintenance is refused.
 
-Each time the hub refuses a claim, the machine sends the notification event `repo.claim_rejected` once, to each rule that names it, naming the machine that maintains the repository when the hub said. Once maintenance of a repository has been paused for 14 days, the machine sends `repo.maintenance_paused` once, so a machine that lost its hub doesn't go unnoticed.
+Each time the hub refuses a claim, the machine sends the notification event `repo.claim_rejected` once, to each rule that names it, naming the machine that maintains the repository when the hub said, in its `holder` field. The hub sends it too, through its own rules, naming the machine whose claim it refused as well, so one rule on the hub hears of every machine's refused claims. Once maintenance of a repository has been paused for 14 days, the machine sends `repo.maintenance_paused` once, so a machine that lost its hub doesn't go unnoticed.
 
 Upgrade the hub before its machines: a machine refuses the leases of a hub that runs an older Ladderback, keeps its maintenance paused, and says so in its log, while its backups and their reports go on as usual.
 
