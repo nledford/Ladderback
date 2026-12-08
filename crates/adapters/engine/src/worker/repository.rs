@@ -31,7 +31,7 @@ pub(crate) fn new_repository(
     ctx: &Context,
     spec: &RepositorySpec,
 ) -> Result<Repository<()>, JobError> {
-    repository_asking(ctx, spec, None)
+    repository_asking(ctx, spec, None, true)
 }
 
 /// [`new_repository`], whose backends ask `gate`, when there is one, before
@@ -40,6 +40,7 @@ fn repository_asking(
     ctx: &Context,
     spec: &RepositorySpec,
     gate: Option<&Arc<DeleteGate>>,
+    create: bool,
 ) -> Result<Repository<()>, JobError> {
     // rustic gives the cold half `options` and `options_cold`, the hot half
     // `options` and `options_hot`.
@@ -48,12 +49,19 @@ fn repository_asking(
         .options(spec.options.clone())
         .options_hot(spec.options_hot.clone())
         .options_cold(spec.options_cold.clone());
-    let backends = match &spec.repo_hot {
+    let backend_options = match &spec.repo_hot {
         Some(hot) => backend_options.repo_hot(hot.clone()),
         None => backend_options,
+    };
+    if let Some(path) = crate::fs_guard::missing_directory(&backend_options, create) {
+        return Err(JobError::Failed {
+            code: ErrorCode::RepositoryConfigNotFound,
+            detail: format!("the repository's folder {} is not there", path.display()),
+        });
     }
-    .to_backends()
-    .map_err(crate::rclone::without_command)?;
+    let backends = backend_options
+        .to_backends()
+        .map_err(crate::rclone::without_command)?;
     let backends = refusing_snapshots_once_canceled(&backends, ctx.cancel());
     let backends = match gate {
         Some(gate) => asking_before_removal(&backends, gate),
@@ -123,7 +131,7 @@ fn open_asking(
         });
     }
     let credentials = Credentials::password(spec.password.expose());
-    let repository = match repository_asking(ctx, spec, gate)?.open(&credentials) {
+    let repository = match repository_asking(ctx, spec, gate, false)?.open(&credentials) {
         Ok(repository) => repository,
         Err(error) => {
             // rustic's code for "no key opens with this password": the
@@ -185,7 +193,7 @@ pub(crate) fn probe(ctx: &Context, spec: &RepositorySpec) -> Result<ProbeResult,
             root.display()
         )));
     }
-    let repository = new_repository(ctx, spec)?;
+    let repository = repository_asking(ctx, spec, None, false)?;
     match repository.config_id() {
         Ok(Some(_)) => {}
         // rustic's REST backend reads `config` with a `HEAD` and takes any
@@ -415,7 +423,7 @@ fn halves(spec: &RepositorySpec) -> impl Iterator<Item = Half> + '_ {
                     .as_str()
                     .split(':')
                     .next()
-                    .is_some_and(|scheme| scheme.eq_ignore_ascii_case("fs")) =>
+                    .is_some_and(crate::fs_guard::is_fs) =>
             {
                 half_options
                     .get("root")

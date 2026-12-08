@@ -101,12 +101,32 @@ async fn rustic_retention_meets_the_retention_contract() {
 async fn evaluation_does_not_recreate_a_missing_opendal_root() {
     let scratch = Scratch::new();
     let root = scratch.dir.path().join("unplugged").join("repository");
-    let access = support::Location::opendal_fs(&root, None).access(PASSWORD);
+    for scheme in ["fs", "file"] {
+        let mut location = support::Location::opendal_fs(&root, None);
+        location.repository = format!("opendal:{scheme}");
+        RusticRetention
+            .removes(&location.access(PASSWORD), &RetentionPolicy::default(), &[])
+            .await
+            .expect_err("a missing repository cannot be evaluated");
+        assert!(
+            !root.parent().unwrap().exists(),
+            "{scheme} created a folder"
+        );
+    }
+}
+
+#[tokio::test]
+async fn evaluation_does_not_create_a_missing_atomic_directory() {
+    let scratch = Scratch::new();
+    let root = scratch.dir.path().join("repository");
+    std::fs::create_dir_all(&root).unwrap();
+    let atomic = scratch.dir.path().join("unplugged").join("temporary");
+    let location = support::Location::opendal_fs(&root, Some(&atomic));
     RusticRetention
-        .removes(&access, &RetentionPolicy::default(), &[])
+        .removes(&location.access(PASSWORD), &RetentionPolicy::default(), &[])
         .await
-        .expect_err("a missing repository cannot be evaluated");
-    assert!(!root.parent().unwrap().exists());
+        .expect_err("evaluation needs the atomic directory");
+    assert!(!atomic.parent().unwrap().exists());
 }
 
 #[tokio::test]
