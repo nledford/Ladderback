@@ -5,9 +5,10 @@
 //! file survives an older agent that rewrites it.
 
 use super::fingerprint::Fingerprint;
-use super::keys::{PublicKey, decode_hex32};
+use super::keys::{PublicKey, Signature, decode_hex32};
 use super::recovery::Recovery;
-use super::recovery_chain::Followed;
+use super::recovery_chain::{Followed, fork_against};
+use super::signed::SignedBytes;
 use super::token::{HubAddress, TokenTls};
 use crate::{SignedDuration, Timestamp};
 
@@ -33,14 +34,23 @@ const GIVEN_TLS: &str = "given-tls";
 /// When a token last paired this machine with the hub; optional, as a pin
 /// written before it was kept has none, so not in `KNOWN`.
 const PAIRED_AT: &str = "paired-at";
-/// The recovery key the machine followed from, then the one it led to;
-/// optional, so not in `KNOWN`. A reader uses it only while the second is
-/// the pin's `recovery-key`: an older build that followed on writes it
-/// back as it was (decision 185).
+/// The recovery key the machine followed from, then the one it led to,
+/// then the number of the recovery that led to it; optional, so not in
+/// `KNOWN`. A reader uses it only while the second is the pin's
+/// `recovery-key`: an older build that followed on writes it back as it
+/// was (decision 212).
 const FOLLOWED_FROM: &str = "followed-from";
 /// A second recovery from the key followed from, in `hub-recoveries`' line
-/// format, then when the machine first saw it; optional, so not in `KNOWN`.
+/// format, then when the machine first saw it, then, when the machine
+/// followed one of the two hubs, the branch it followed; optional, so not
+/// in `KNOWN`.
 const FORK: &str = "fork";
+/// Beside a `fork`, the recovery of the other hub of two the machine
+/// followed neither of, in `hub-recoveries`' line format (decision 212).
+const FORK_BESIDE: &str = "fork-beside";
+/// The last fork a token ended: the recovery key the hub the person stopped
+/// was recovered from, then the one it was handed to (decision 212).
+const FORK_ENDED: &str = "fork-ended";
 
 /// How long after a token paired this machine its pairing is fresh: while
 /// the hub holds it pending then, it asks again every few seconds, so its
@@ -91,19 +101,32 @@ pub struct HubPin {
     /// machine's clock; none in a pin kept before it was.
     pub paired_at: Option<Timestamp>,
     /// The recovery key the machine followed from, bound to the recovery
-    /// key it led to: [`HubPin::followed_from`] reads it only while that
-    /// is the pinned one.
-    followed_from: Option<(PublicKey, PublicKey)>,
+    /// key it led to, with the number of the recovery that led to it:
+    /// [`HubPin::followed_from`] reads it only while that is the pinned
+    /// one.
+    followed_from: Option<(PublicKey, PublicKey, u32)>,
     /// The first forked recovery the machine saw, kept until a token pairs
     /// it again.
-    fork: Option<KeptFork>,
+    fork: Option<Box<KeptFork>>,
+    /// The recovery beside the fork, when the machine followed neither of
+    /// two hubs: a token from either hub ends the fork.
+    fork_beside: Option<Box<Recovery>>,
+    /// Beside a fork with nothing beside it, the branch the machine
+    /// followed of the two, as the recovery key it was recovered from and
+    /// the one it was handed to, kept in the `fork` line: a token from the
+    /// fork's hub stops that branch, whatever the machine followed on to
+    /// since.
+    fork_followed: Option<(PublicKey, PublicKey)>,
+    /// The last fork a token ended, as the recovery key the stopped hub was
+    /// recovered from and the one it was handed to: never raised again.
+    fork_ended: Option<(PublicKey, PublicKey)>,
     /// The lines whose names this build doesn't know, in their order.
     unknown: Vec<(String, String)>,
 }
 
 /// A forked recovery a machine saw: a second recovery from the recovery
 /// key it followed from, which hands the hub over to another key, and when
-/// the machine first saw it, on its own clock (decision 185). Its rotation
+/// the machine first saw it, on its own clock (decision 212). Its rotation
 /// is kept whole, so it can be checked again.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeptFork {
@@ -151,6 +174,9 @@ impl HubPin {
             paired_at: None,
             followed_from: None,
             fork: None,
+            fork_beside: None,
+            fork_followed: None,
+            fork_ended: None,
             unknown: Vec::new(),
         }
     }
@@ -205,6 +231,29 @@ impl HubPin {
             .map(|address| (GIVEN_ADDRESS, address.as_str().to_owned()));
         let given_tls = self.given_tls.iter().map(|key| (GIVEN_TLS, key.full_hex()));
         let paired = self.paired_at.iter().map(|at| (PAIRED_AT, at.to_string()));
+        let followed_from = self.followed_from.iter().map(|(from, to, number)| {
+            let value = format!("{} {} {number}", from.to_hex(), to.to_hex());
+            (FOLLOWED_FROM, value)
+        });
+        let fork = self.fork.iter().map(|fork| {
+            let line = fork.recovery.line(None);
+            let line = line.strip_suffix('\n').unwrap_or(&line);
+            let followed = self.fork_followed.map_or_else(String::new, |(from, to)| {
+                format!(", {} {}", from.to_hex(), to.to_hex())
+            });
+            (FORK, format!("{line}, {}{followed}", fork.seen_at))
+        });
+        let beside = self.fork_beside.iter().map(|beside| {
+            let line = beside.line(None);
+            (
+                FORK_BESIDE,
+                line.strip_suffix('\n').unwrap_or(&line).to_owned(),
+            )
+        });
+        let ended = self.fork_ended.iter().map(|(old, new)| {
+            let value = format!("{} {}", old.to_hex(), new.to_hex());
+            (FORK_ENDED, value)
+        });
         let unknown = self
             .unknown
             .iter()
@@ -214,6 +263,10 @@ impl HubPin {
             .chain(given)
             .chain(given_tls)
             .chain(paired)
+            .chain(followed_from)
+            .chain(fork)
+            .chain(beside)
+            .chain(ended)
             .chain(unknown)
             .map(|(name, value)| format!("{name} = {value}\n"))
             .collect()
@@ -280,6 +333,7 @@ impl HubPin {
             recovery_key: followed.recovery_key,
             recovery_number: followed.number,
             generation: 1,
+            followed_from: Some((followed.from, followed.recovery_key, followed.number)),
             ..self.clone()
         })
     }
@@ -288,25 +342,71 @@ impl HubPin {
     /// when it didn't keep one, or the one it kept led to another key than
     /// the pinned one.
     pub fn followed_from(&self) -> Option<PublicKey> {
-        let _ = (FOLLOWED_FROM, FORK);
-        todo!()
+        self.followed().map(|(from, _)| from)
+    }
+
+    /// The number of the recovery that led from [`HubPin::followed_from`]
+    /// to the pinned recovery key, while that is kept.
+    pub fn followed_number(&self) -> Option<u32> {
+        self.followed().map(|(_, number)| number)
+    }
+
+    fn followed(&self) -> Option<(PublicKey, u32)> {
+        self.followed_from
+            .filter(|(_, to, _)| *to == self.recovery_key)
+            .map(|(from, _, number)| (from, number))
     }
 
     /// Learns the recovery key the machine followed from out of
-    /// `recoveries`, the list of a hub that proved the pinned hub key on
-    /// this connection: the key that signed the last recovery handing over
-    /// to the pinned recovery key, when the pin keeps none for it. A machine
-    /// paired with a token after a recovery so knows the kit it came from.
-    /// Says whether the pin changed; one that would be written past
-    /// [`MAX_PIN_BYTES`] is refused and kept as it was.
+    /// `recoveries`, the list of the hub a token just paired it with, which
+    /// proved its hub key there: the key that signed the last recovery
+    /// handing over to the pinned recovery key, when the pin keeps none for
+    /// it. A machine paired with a token after a recovery so knows the kit
+    /// it came from; an ordinary connection learns nothing, so a leaked hub
+    /// key can't plant a key (decision 212). Says whether the pin changed;
+    /// one that would be written past [`MAX_PIN_BYTES`] is refused and kept
+    /// as it was.
     pub fn learn_followed_from(&mut self, recoveries: &[Recovery]) -> Result<bool, PinRefused> {
-        let _ = recoveries;
-        todo!()
+        if self.followed_from().is_some() {
+            return Ok(false);
+        }
+        let Some(last) = recoveries
+            .iter()
+            .rfind(|recovery| recovery.new_recovery_key == self.recovery_key)
+        else {
+            return Ok(false);
+        };
+        self.replace_with(Self {
+            followed_from: Some((last.old_recovery_key, self.recovery_key, last.number)),
+            ..self.clone()
+        })?;
+        Ok(true)
+    }
+
+    /// The recovery of `recoveries`, a hub's list, that forks the chain at
+    /// the key the machine followed from ([`fork_against`]), but for the
+    /// fork a token ended, which the person settled (decision 212).
+    pub fn fork_in(
+        &self,
+        recoveries: &[Recovery],
+        verifies: impl Fn(&PublicKey, &SignedBytes, &Signature) -> bool,
+    ) -> Option<Recovery> {
+        let from = self.followed_from()?;
+        let unsettled = recoveries
+            .iter()
+            .filter(|recovery| self.fork_ended != Some(branch(recovery)));
+        fork_against(from, self.recovery_key, unsettled, verifies)
     }
 
     /// The forked recovery the machine saw, while it keeps it.
     pub fn fork(&self) -> Option<&KeptFork> {
-        todo!()
+        self.fork.as_deref()
+    }
+
+    /// The recovery beside the fork, of the other of two hubs the machine
+    /// followed neither of, while it keeps it.
+    pub fn fork_beside(&self) -> Option<&Recovery> {
+        self.fork_beside.as_deref()
     }
 
     /// Keeps `recovery`, a forked recovery first seen `at`, unless the pin
@@ -314,14 +414,98 @@ impl HubPin {
     /// the person does. Says whether the pin changed; one that would be
     /// written past [`MAX_PIN_BYTES`] is refused and kept as it was.
     pub fn keep_fork(&mut self, recovery: Recovery, at: Timestamp) -> Result<bool, PinRefused> {
-        let _ = (recovery, at);
-        todo!()
+        self.keep_fork_beside(recovery, None, at)
     }
 
-    /// Lets go of the forked recovery, as a token pairing the machine again
-    /// says which hub the person keeps. Says whether the pin kept one.
+    /// [`HubPin::keep_fork`], with `beside`, the recovery of the other of
+    /// two hubs the machine followed neither of, so a token from either
+    /// ends the fork (decision 212).
+    pub fn keep_fork_beside(
+        &mut self,
+        recovery: Recovery,
+        beside: Option<Recovery>,
+        at: Timestamp,
+    ) -> Result<bool, PinRefused> {
+        if self.fork.is_some() {
+            return Ok(false);
+        }
+        let followed = match beside {
+            Some(_) => None,
+            None => self.followed_from().map(|from| (from, self.recovery_key)),
+        };
+        self.replace_with(Self {
+            fork: Some(Box::new(KeptFork {
+                recovery,
+                seen_at: at,
+            })),
+            fork_beside: beside.map(Box::new),
+            fork_followed: followed,
+            ..self.clone()
+        })?;
+        Ok(true)
+    }
+
+    /// Once the machine follows `recoveries`, the list of one of two hubs
+    /// it followed neither of, the fork it keeps is the other's: the
+    /// recovery it now follows gives way to the one beside it, and is kept
+    /// as the branch followed (decision 212). The pin only shrinks.
+    pub fn settle_fork(&mut self, recoveries: &[Recovery]) {
+        let Some(beside) = self.fork_beside.take() else {
+            return;
+        };
+        let Some(fork) = self.fork.as_mut() else {
+            return;
+        };
+        if recoveries.contains(&fork.recovery) {
+            self.fork_followed = Some(branch(&fork.recovery));
+            fork.recovery = *beside;
+        } else {
+            self.fork_followed = Some(branch(&beside));
+        }
+    }
+
+    /// Whether a token for the hub of `hub_key` pairs this machine again
+    /// without `ladderback unpair`: the pinned hub, or, while it keeps a
+    /// fork, either hub of it (decision 212).
+    pub fn pairs_with(&self, hub_key: &PublicKey) -> bool {
+        *hub_key == self.hub_key
+            || self
+                .fork
+                .as_ref()
+                .is_some_and(|fork| fork.recovery.new_hub_key == *hub_key)
+            || self
+                .fork_beside
+                .as_ref()
+                .is_some_and(|beside| beside.new_hub_key == *hub_key)
+    }
+
+    /// Lets go of the forked recovery, as a token from the pinned hub says
+    /// the person keeps it, and remembers the other hub's recovery, so it
+    /// is never raised again. Says whether the pin kept one.
     pub fn end_fork(&mut self) -> bool {
-        todo!()
+        let Some(fork) = self.fork.take() else {
+            return false;
+        };
+        self.fork_beside = None;
+        self.fork_followed = None;
+        self.fork_ended = Some(branch(&fork.recovery));
+        true
+    }
+
+    /// For a new pin a token made for a hub of the fork `before` kept:
+    /// remembers the recovery of the hub the person stops, the other one,
+    /// so it is never raised again (decision 212). That is the branch the
+    /// machine followed when it kept the fork, not the one it follows now:
+    /// a recovery of that hub since doesn't make the fork new.
+    pub fn moved_from(&mut self, before: &Self) {
+        let Some(fork) = before.fork() else {
+            return;
+        };
+        self.fork_ended = if fork.recovery.new_hub_key == self.hub_key {
+            before.fork_beside().map(branch).or(before.fork_followed)
+        } else {
+            Some(branch(&fork.recovery))
+        };
     }
 
     /// Becomes `pin`, unless its text is past [`MAX_PIN_BYTES`].
@@ -407,6 +591,11 @@ struct Read {
     given_address: Option<HubAddress>,
     given_tls: Option<Fingerprint>,
     paired_at: Option<Timestamp>,
+    followed_from: Option<(PublicKey, PublicKey, u32)>,
+    fork: Option<Box<KeptFork>>,
+    fork_beside: Option<Box<Recovery>>,
+    fork_followed: Option<(PublicKey, PublicKey)>,
+    fork_ended: Option<(PublicKey, PublicKey)>,
     unknown: Vec<(String, String)>,
 }
 
@@ -430,6 +619,41 @@ impl Read {
             let unreadable = PinRefused::Unreadable { name: PAIRED_AT };
             let at = value.parse().map_err(|_| unreadable)?;
             return set(&mut self.paired_at, PAIRED_AT, at);
+        }
+        if name == FOLLOWED_FROM {
+            let unreadable = PinRefused::Unreadable {
+                name: FOLLOWED_FROM,
+            };
+            let mut parts = value.split(' ');
+            let (Some(from), Some(to), Some(led), None) =
+                (parts.next(), parts.next(), parts.next(), parts.next())
+            else {
+                return Err(unreadable);
+            };
+            let followed = (
+                key(from).ok_or(unreadable)?,
+                key(to).ok_or(unreadable)?,
+                number(led).ok_or(unreadable)?,
+            );
+            return set(&mut self.followed_from, FOLLOWED_FROM, followed);
+        }
+        if name == FORK {
+            let (fork, followed) = kept_fork(value).ok_or(PinRefused::Unreadable { name: FORK })?;
+            set(&mut self.fork, FORK, Box::new(fork))?;
+            self.fork_followed = followed;
+            return Ok(());
+        }
+        if name == FORK_BESIDE {
+            let Some((beside, None)) = Recovery::parse_line(value) else {
+                return Err(PinRefused::Unreadable { name: FORK_BESIDE });
+            };
+            return set(&mut self.fork_beside, FORK_BESIDE, Box::new(beside));
+        }
+        if name == FORK_ENDED {
+            let unreadable = PinRefused::Unreadable { name: FORK_ENDED };
+            let (old, new) = value.split_once(' ').ok_or(unreadable)?;
+            let ended = (key(old).ok_or(unreadable)?, key(new).ok_or(unreadable)?);
+            return set(&mut self.fork_ended, FORK_ENDED, ended);
         }
         let Some(known) = KNOWN.into_iter().find(|known| *known == name) else {
             self.unknown.push((name.to_owned(), value.to_owned()));
@@ -459,7 +683,8 @@ impl Read {
     }
 
     /// The pin the lines gave. A `given-tls` needs a `given-address` other
-    /// than the token's: the key is pinned there alone.
+    /// than the token's: the key is pinned there alone; a `fork-beside`
+    /// needs the `fork` it is beside.
     fn finish(self) -> Result<HubPin, PinRefused> {
         let missing = |name| PinRefused::Missing { name };
         let pin = HubPin {
@@ -472,12 +697,18 @@ impl Read {
             given_address: self.given_address,
             given_tls: self.given_tls,
             paired_at: self.paired_at,
-            followed_from: None,
-            fork: None,
+            followed_from: self.followed_from,
+            fork: self.fork,
+            fork_beside: self.fork_beside,
+            fork_followed: self.fork_followed,
+            fork_ended: self.fork_ended,
             unknown: self.unknown,
         };
         if pin.given_tls.is_some() && pin.given_of_its_own().is_none() {
             return Err(PinRefused::Contradicts { name: GIVEN_TLS });
+        }
+        if pin.fork_beside.is_some() && pin.fork.is_none() {
+            return Err(PinRefused::Contradicts { name: FORK_BESIDE });
         }
         Ok(pin)
     }
@@ -490,6 +721,39 @@ fn set<T>(slot: &mut Option<T>, name: &'static str, value: T) -> Result<(), PinR
     }
     *slot = Some(value);
     Ok(())
+}
+
+/// A `fork` line's value: a recovery in `hub-recoveries`' line format,
+/// with no old hub key, then a comma, a space and when it was first seen,
+/// then, where it keeps one, a comma, a space and the branch followed.
+fn kept_fork(value: &str) -> Option<(KeptFork, Option<(PublicKey, PublicKey)>)> {
+    let mut parts = value.split(", ");
+    let (Some(line), Some(seen_at), followed, None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return None;
+    };
+    let (recovery, None) = Recovery::parse_line(line)? else {
+        return None;
+    };
+    let followed = match followed {
+        Some(followed) => {
+            let (from, to) = followed.split_once(' ')?;
+            Some((key(from)?, key(to)?))
+        }
+        None => None,
+    };
+    let fork = KeptFork {
+        recovery,
+        seen_at: seen_at.parse().ok()?,
+    };
+    Some((fork, followed))
+}
+
+/// A recovery's branch: the recovery key it was signed by, then the one it
+/// hands over to.
+fn branch(recovery: &Recovery) -> (PublicKey, PublicKey) {
+    (recovery.old_recovery_key, recovery.new_recovery_key)
 }
 
 fn key(value: &str) -> Option<PublicKey> {

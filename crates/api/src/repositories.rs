@@ -107,8 +107,9 @@ pub enum MaintenanceStandingDto {
 /// 210): the hub holds the machine pending, hasn't granted a lease yet,
 /// refused the claim or put off its answer; the repository is past the
 /// most one report names; its entry records no ID; listing it fails; the
-/// machine's lease ran out; or the machine left its hub, and the hold after
-/// leaving runs, or the machine can't read whether it does (decision 213).
+/// machine's lease ran out; the machine left its hub, and the hold after
+/// leaving runs, or the machine can't read whether it does (decision 213);
+/// or it saw two hubs recovered from one Recovery Kit (decision 212).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
@@ -123,6 +124,7 @@ pub enum PauseReasonDto {
     LeaseExpired,
     HeldAfterLeaving,
     HoldAfterLeavingUnreadable,
+    HubForked,
 }
 
 /// Who a repository's entry asks to maintain it, as its `maintenance`

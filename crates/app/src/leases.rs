@@ -123,10 +123,33 @@ impl MaintenanceLeases {
     /// lease would. While the hub's recovery hold runs, nothing is
     /// permitted, paired or not (decision 185), nor while the hold after
     /// leaving a hub runs, whatever a new hub granted, or can't be read
-    /// (decision 213).
+    /// (decision 213); while the pin keeps a forked recovery, only a check
+    /// is (decision 212, [`Self::permits_check`]).
     pub async fn permits(
         &self,
         repository: Option<&RepositoryId>,
+    ) -> Result<Option<LeaseEpoch>, NoLease> {
+        self.permits_reading(repository, false).await
+    }
+
+    /// [`Self::permits`] for a check, which only reads: a machine that saw
+    /// two hubs recovered from one Recovery Kit still runs it under its
+    /// lease, while it runs nothing else (decision 212), and so does one
+    /// whose pin can't be read, as its fork may be the line it can't read.
+    pub async fn permits_check(
+        &self,
+        repository: Option<&RepositoryId>,
+    ) -> Result<Option<LeaseEpoch>, NoLease> {
+        self.permits_reading(repository, true).await
+    }
+
+    /// [`Self::permits`], for a run that only reads when `reads_only`. A
+    /// machine whose pin keeps a forked recovery, or can't be read, permits
+    /// only that.
+    async fn permits_reading(
+        &self,
+        repository: Option<&RepositoryId>,
+        reads_only: bool,
     ) -> Result<Option<LeaseEpoch>, NoLease> {
         match self.hold.as_ref().map(|hold| hold.standing()) {
             Some(HoldStanding::Running { .. }) => return Err(NoLease::RecoveryHold),
@@ -135,6 +158,11 @@ impl MaintenanceLeases {
         }
         // The pin is read before the hold: leaving keeps the hold before it
         // forgets the pin, so a pin read as gone means the hold reads too.
+        // A forked recovery is a line of the pin, so it is read with the
+        // pin, before the hold, but judged after the hold: a forked machine
+        // that then left is held after leaving, the stronger fact, as it
+        // has no hub at all, and the hold refuses even a check (decisions
+        // 212 and 213).
         let pin = self.identity.pin().await;
         let left = self
             .cache
@@ -144,23 +172,17 @@ impl MaintenanceLeases {
         if let Some(until) = left.and_then(|hold| hold.holds(self.now())) {
             return Err(NoLease::HeldAfterLeaving { until });
         }
-        if let Ok(None) = pin {
-            return Ok(None);
+        match pin {
+            Ok(None) => return Ok(None),
+            Ok(Some(pin)) if pin.fork().is_some() && !reads_only => {
+                return Err(NoLease::HubForked);
+            }
+            Err(_) if !reads_only => return Err(NoLease::NoneHeld),
+            _ => {}
         }
         let repository = repository.ok_or(NoLease::NoneHeld)?;
         let held = self.cache.load().await.map_err(|_| NoLease::NoneHeld)?;
         held.holds(repository, self.now()).map(Some)
-    }
-
-    /// [`Self::permits`] for a check, which only reads: a machine that saw
-    /// two hubs recovered from one Recovery Kit still runs it under its
-    /// lease, while it runs nothing else (decision 185).
-    pub async fn permits_check(
-        &self,
-        repository: Option<&RepositoryId>,
-    ) -> Result<Option<LeaseEpoch>, NoLease> {
-        let _ = repository;
-        todo!()
     }
 
     /// Takes the hub's `grants`, its answer to a request the machine sent
@@ -259,9 +281,14 @@ impl MaintenanceLeases {
         let hold_unreadable = left.is_err();
         let left = left.ok().flatten();
         let holding = hold_unreadable || left.and_then(|hold| hold.holds(now)).is_some();
-        if !holding && !matches!(self.identity.pin().await, Ok(Some(_))) {
+        let pin = self.identity.pin().await;
+        if !holding && !matches!(pin, Ok(Some(_))) {
             return BTreeMap::new();
         }
+        let forked_since = pin
+            .ok()
+            .flatten()
+            .and_then(|pin| pin.fork().map(|fork| fork.seen_at));
         let held = match self.cache.load().await {
             Ok(held) => held,
             Err(_) if holding => HeldLeases::default(),
@@ -290,7 +317,7 @@ impl MaintenanceLeases {
                         .copied(),
                     held_after_leaving: left,
                     hold_unreadable,
-                    forked_since: None,
+                    forked_since,
                 };
                 let standing = MaintenanceStanding::of(&held, repository, &facts, now);
                 (alias.clone(), standing)

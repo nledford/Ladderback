@@ -333,7 +333,7 @@ pub fn turn_refused(refusal: &TurnRefusal) -> (ErrorCode, Vec<(&'static str, Msg
                 ),
             ],
         ),
-        TurnRefusal::HubForked { .. } => todo!(),
+        TurnRefusal::HubForked { alias: name } => alias(ErrorCode::MaintenanceHubForked, name),
         TurnRefusal::PruneHeld { alias: name } => alias(ErrorCode::MaintenancePruneHeld, name),
         TurnRefusal::Busy { running } => (
             ErrorCode::MaintenanceBusy,

@@ -5,8 +5,8 @@ use domain::fleet::{
     FIRST_SEQUENCE, Fingerprint, Followed, Hello, Hostname, HubAddress, HubEnvelope, HubPin,
     HubRoute, MachineFingerprint, MachineIdentifier, MachineZone, Nonce, OutboxPosition, PROTOCOLS,
     PairAnswer, PayloadDigest, Proof, PublicKey, Recovery, Refused, RouteRefused, RouteSession,
-    SeedFile, SignedMessage, SigningSeed, WelcomeRefused, follow_recoveries, hello_kind,
-    welcome_kind,
+    SeedFile, SignedMessage, SigningSeed, WelcomeRefused, follow_recoveries, fork_between,
+    hello_kind, welcome_kind,
 };
 use domain::{AgentId, SignedDuration};
 use futures::future::{self, Either};
@@ -99,21 +99,24 @@ pub enum ConnectFailure {
     PinChanged,
     /// Two hubs were recovered from one Recovery Kit, a forked recovery:
     /// the machine proved itself to neither of them here, and its pin keeps
-    /// the other recovery (decision 185).
-    Forked(Forked),
+    /// the other recovery (decision 212).
+    Forked(Box<Forked>),
     Identity(IdentityError),
     Signing(SigningError),
     Random(RandomUnavailable),
 }
 
 /// A forked recovery as a connection found it: the hub the machine stays
-/// with or reached first, by its hub key and recovery number, and the other
-/// recovery, signed by the recovery key both came from (decision 185).
+/// with or reached first, by its hub key and the number of the recovery
+/// that led to it, and the other recovery, signed by the recovery key both
+/// came from (decision 212). `beside` is the recovery of the hub reached
+/// first, when the machine follows neither.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Forked {
     pub hub_key: PublicKey,
     pub number: u32,
     pub other: Recovery,
+    pub beside: Option<Recovery>,
 }
 
 impl From<LinkError> for ConnectFailure {
@@ -256,6 +259,14 @@ impl ConnectToHub {
             };
             match opened {
                 Ok(opened) => {
+                    if let Some(chosen) = &chosen
+                        && let Some(forked) = self.forked_between(&pin, chosen, &opened)
+                    {
+                        // Two hubs recovered from one Recovery Kit: the
+                        // machine follows neither (decision 212).
+                        self.keep_fork(&forked, &pin).await?;
+                        return Err(ConnectFailure::Forked(Box::new(forked)));
+                    }
                     if chosen
                         .as_ref()
                         .is_none_or(|chosen| reached(&opened) > reached(chosen))
@@ -366,8 +377,9 @@ impl ConnectToHub {
     /// recovery key's chain reaches. Only then is the key the session
     /// presented to be pinned at `address`. Every failure is the pinned
     /// connection's, a certificate that isn't the pinned one, and the
-    /// agent sent nothing but its `Connect`; why the retry failed is
-    /// logged, as a closed code.
+    /// agent sent nothing but its `Connect`, but for a forked recovery the
+    /// hub showed, which is told as one; why the retry failed is logged,
+    /// as a closed code.
     async fn retried(
         &self,
         pin: &HubPin,
@@ -390,6 +402,12 @@ impl ConnectToHub {
                  and trying it once more open to any key failed (decision 186): {}",
                 retry_failure(&failure)
             );
+            // Two hubs recovered from one Recovery Kit are told as such:
+            // the other recovery proves it, whichever key the session
+            // presented (decision 212).
+            if matches!(failure, ConnectFailure::Forked(_)) {
+                return failure;
+            }
             pin_mismatch()
         })
     }
@@ -408,11 +426,23 @@ impl ConnectToHub {
         let HubMessage::Challenge(challenge) = read(link.receive().await?)? else {
             return Err(ConnectFailure::OutOfTurn);
         };
+        let verifies =
+            |key: &PublicKey, bytes: &_, signature: &_| self.signing.verify(key, bytes, signature);
+        if let Some(other) = pin.fork_in(&challenge.recoveries, verifies) {
+            let forked = Forked {
+                hub_key: pin.hub_key,
+                number: pin.followed_number().unwrap_or(pin.recovery_number),
+                other,
+                beside: None,
+            };
+            self.keep_fork(&forked, pin).await?;
+            return Err(ConnectFailure::Forked(Box::new(forked)));
+        }
         let followed = follow_recoveries(
             pin.recovery_key,
             pin.recovery_number,
             &challenge.recoveries,
-            |key, bytes, signature| self.signing.verify(key, bytes, signature),
+            verifies,
         )
         .ok()
         .flatten();
@@ -461,7 +491,9 @@ impl ConnectToHub {
         // pin written after it: one attempt at a time, in every process on
         // this data folder, reads and writes the pin.
         let attempt = self.identity.begin_attempt().await?;
-        let (pin, changed) = self.moved_on(checked, followed, given, presented).await?;
+        let (pin, changed) = self
+            .moved_on(checked, followed, given, presented, &challenge.recoveries)
+            .await?;
         let counter = attempt.counter().get();
         let proved = SignedMessage::AgentProof {
             hub_key: pin.hub_key,
@@ -602,6 +634,7 @@ impl ConnectToHub {
         followed: Option<Followed>,
         given: Option<HubAddress>,
         presented: Option<(HubAddress, Fingerprint)>,
+        recoveries: &[Recovery],
     ) -> Result<(HubPin, bool), ConnectFailure> {
         let mut pin = self
             .identity
@@ -618,11 +651,16 @@ impl ConnectToHub {
         {
             self.identity.write_pin(&pin).await?;
         }
-        let mut changed = false;
-        if let Some(followed) = followed {
-            pin.follow(followed).map_err(|_| ConnectFailure::PinFull)?;
-            changed = true;
-        }
+        let mut changed = match followed {
+            Some(followed) => {
+                pin.follow(followed).map_err(|_| ConnectFailure::PinFull)?;
+                // Of two hubs it followed neither of, the one it now
+                // follows is no longer the fork it keeps (decision 212).
+                pin.settle_fork(recoveries);
+                true
+            }
+            None => false,
+        };
         if let Some(address) = given {
             changed |= pin
                 .give_address(address)
@@ -675,6 +713,73 @@ impl ConnectToHub {
     }
 }
 
+impl ConnectToHub {
+    /// The forked recovery between `chosen` and `opened`, two connections
+    /// one probe opened against `pin`, each following a recovery from its
+    /// recovery key: one hub's list forks from the other's (decision 212).
+    /// The fork is told against `chosen`'s hub, and its recovery from the
+    /// same key is kept beside the other, so a token from either hub ends
+    /// it.
+    fn forked_between(&self, pin: &HubPin, chosen: &Opened, opened: &Opened) -> Option<Forked> {
+        let (Some(ours), Some(_)) = (chosen.followed, opened.followed) else {
+            return None;
+        };
+        let other = fork_between(
+            pin.recovery_key,
+            &chosen.challenge.recoveries,
+            &opened.challenge.recoveries,
+            |key, bytes, signature| self.signing.verify(key, bytes, signature),
+        )?;
+        let beside = chosen
+            .challenge
+            .recoveries
+            .iter()
+            .find(|recovery| recovery.old_recovery_key == other.old_recovery_key)
+            .cloned();
+        Some(Forked {
+            hub_key: ours.hub_key,
+            number: ours.number,
+            other,
+            beside,
+        })
+    }
+
+    /// Keeps `forked`'s other recovery in the pin, read again while the
+    /// attempt is held, unless it keeps one already, when it was first
+    /// seen, and logs it once, naming both hubs (decision 212). Nothing is
+    /// written when the pin is no longer `against`, the one the fork was
+    /// found against: a token may have ended the fork meanwhile, and the
+    /// next connection looks again.
+    async fn keep_fork(&self, forked: &Forked, against: &HubPin) -> Result<(), ConnectFailure> {
+        let attempt = self.identity.begin_attempt().await?;
+        let pin = self.identity.pin().await?;
+        let Some(mut pin) = pin.filter(|held| held == against) else {
+            return Err(ConnectFailure::PinChanged);
+        };
+        let kept = pin
+            .keep_fork_beside(
+                forked.other.clone(),
+                forked.beside.clone(),
+                self.clock.now(),
+            )
+            .map_err(|_| ConnectFailure::PinFull)?;
+        if kept {
+            self.identity.write_pin(&pin).await?;
+            log::warn!(
+                "two hubs were recovered from one Recovery Kit: the hub {} under recovery {} and \
+                 the hub {} under recovery {}; this machine runs nothing but checks until a token \
+                 pairs it again (maintenance-hub-forked)",
+                Fingerprint::of_key(&forked.hub_key),
+                forked.number,
+                Fingerprint::of_key(&forked.other.new_hub_key),
+                forked.other.number,
+            );
+        }
+        drop(attempt);
+        Ok(())
+    }
+}
+
 /// The number of the recovery an opened connection's hub follows to, none
 /// when it proved the pinned key: the higher is chosen.
 fn reached(opened: &Opened) -> Option<u32> {
@@ -712,7 +817,7 @@ fn retry_failure(failure: &ConnectFailure) -> &'static str {
         ConnectFailure::Welcome(_) => "welcome",
         ConnectFailure::PinFull => "pin-full",
         ConnectFailure::PinChanged => "pin-changed",
-        ConnectFailure::Forked(_) => todo!(),
+        ConnectFailure::Forked(_) => "hub-forked",
         ConnectFailure::Identity(_) => "identity",
         ConnectFailure::Signing(_) => "signing",
         ConnectFailure::Random(_) => "random",

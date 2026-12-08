@@ -55,10 +55,17 @@ async fn pin_of(identity: &InMemoryIdentity) -> HubPin {
 /// numbered `number`, the hub's first generation its floor.
 fn followed(before: &HubPin, keys: &HubKeys, number: u32) -> HubPin {
     let mut pin = before.clone();
-    pin.hub_key = *keys.key();
-    pin.recovery_key = *keys.recovery_key();
-    pin.recovery_number = number;
-    pin.generation = 1;
+    let from = keys
+        .recoveries()
+        .last()
+        .map_or(before.recovery_key, |last| last.old_recovery_key);
+    pin.follow(Followed {
+        number,
+        hub_key: *keys.key(),
+        recovery_key: *keys.recovery_key(),
+        from,
+    })
+    .unwrap();
     pin
 }
 
@@ -197,7 +204,9 @@ async fn a_recovery_the_pinned_recovery_key_didnt_sign_moves_nothing() {
 
 /// A machine paired after a recovery pins the recovery key it handed over
 /// to, its number still 0 (decision 137), and follows the next recovery
-/// from that key.
+/// from that key. The token's pairing learned the key its pinned one came
+/// from, with that recovery's number; a connection learns nothing more
+/// (decision 212).
 #[tokio::test]
 async fn a_machine_paired_after_a_recovery_follows_the_next() {
     let hub = hub(1);
@@ -206,12 +215,103 @@ async fn a_machine_paired_after_a_recovery_follows_the_next() {
     let identity = paired(&hub, 1).await;
     let before = pin_of(&identity).await;
     assert_eq!(before.recovery_number, 0);
+    let paired_keys = hub.pairing.keys().await.unwrap();
+    let led = paired_keys.recoveries().last().unwrap();
+    assert_eq!(before.followed_from(), Some(led.old_recovery_key));
+    assert_eq!(before.followed_number(), Some(led.number));
     connect(&identity, &hub).await.unwrap();
     assert_eq!(pin_of(&identity).await, before);
     recover(&hub).await;
     let keys = hub.pairing.keys().await.unwrap();
     connect(&identity, &hub).await.unwrap();
     assert_eq!(pin_of(&identity).await, followed(&before, &keys, 2));
+}
+
+/// A hub that proves the pinned hub key on an ordinary connection can't
+/// plant the key the machine followed from: a list whose recovery hands
+/// over to the pinned recovery key from a key of its own choosing changes
+/// nothing, so a leaked hub key can't leave a fork behind that outlives
+/// the recovery that replaces it (decision 212).
+#[tokio::test]
+async fn a_hub_on_an_ordinary_connection_cant_plant_the_key_followed_from() {
+    let hub = hub(1);
+    let identity = paired(&hub, 1).await;
+    let before = pin_of(&identity).await;
+    assert_eq!(before.followed_from(), None);
+    let planted_seed = SigningSeed::from_bytes([0x44; 32]);
+    let planted = FakeSigning.public_key(&planted_seed).unwrap();
+    let blank = Signature::from_bytes([0; 64]).unwrap();
+    let mut crafted = Recovery {
+        number: 1,
+        made_at: domain::fleet::EpochSeconds::from_seconds(1_800_000_100),
+        old_recovery_key: planted,
+        new_recovery_key: before.recovery_key,
+        new_hub_key: before.hub_key,
+        handover_signature: blank,
+        rotation_signature: blank,
+    };
+    crafted.handover_signature = FakeSigning
+        .sign(&planted_seed, &crafted.handover().to_bytes())
+        .unwrap();
+    crafted.rotation_signature = FakeSigning
+        .sign(&planted_seed, &crafted.rotation().to_bytes())
+        .unwrap();
+    hub.identity
+        .write_recoveries(&HubRecoveries::default().with(crafted, None).unwrap())
+        .await
+        .unwrap();
+    connect(&identity, &hub).await.unwrap();
+    assert_eq!(pin_of(&identity).await.followed_from(), None);
+}
+
+/// A fork found against one pin is written only while the pin is still
+/// that one: a token that paired the machine again meanwhile, ending the
+/// fork, isn't undone by a connection that found it before (decision
+/// 212).
+#[tokio::test]
+async fn a_fork_found_before_a_token_paired_again_isnt_written_after_it() {
+    let hub = hub(1);
+    let identity = paired(&hub, 1).await;
+    let found_against = pin_of(&identity).await;
+    let blank = Signature::from_bytes([0; 64]).unwrap();
+    let other_key = FakeSigning
+        .public_key(&SigningSeed::from_bytes([0x45; 32]))
+        .unwrap();
+    let forked = Forked {
+        hub_key: found_against.hub_key,
+        number: 1,
+        other: Recovery {
+            number: 1,
+            made_at: domain::fleet::EpochSeconds::from_seconds(1_800_000_100),
+            old_recovery_key: found_against.recovery_key,
+            new_recovery_key: other_key,
+            new_hub_key: other_key,
+            handover_signature: blank,
+            rotation_signature: blank,
+        },
+        beside: None,
+    };
+    // A token pairs the machine again while the fork is being kept.
+    let mut paired_again = found_against.clone();
+    paired_again
+        .mark_paired(domain::Timestamp::from_second(1_800_000_600).unwrap())
+        .unwrap();
+    identity.write_pin(&paired_again).await.unwrap();
+    let connection = connecting(
+        identity.clone(),
+        Arc::new(LoopbackHubConnector::to(hub.pairing.clone())),
+    );
+    assert_eq!(
+        connection.keep_fork(&forked, &found_against).await,
+        Err(ConnectFailure::PinChanged)
+    );
+    assert_eq!(pin_of(&identity).await, paired_again);
+    // Found against the pin as it stands, it is kept.
+    assert_eq!(connection.keep_fork(&forked, &paired_again).await, Ok(()));
+    assert_eq!(
+        pin_of(&identity).await.fork().map(|kept| &kept.recovery),
+        Some(&forked.other)
+    );
 }
 
 /// The address someone with the hub's leaked key answers at, which the

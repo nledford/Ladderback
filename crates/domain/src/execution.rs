@@ -345,7 +345,7 @@ pub enum TurnRefusal {
     HoldAfterLeavingUnreadable { alias: RepositoryAlias },
     /// This machine saw two hubs recovered from one Recovery Kit, so it
     /// runs nothing in the repository `alias` but checks until a token
-    /// pairs it again (I1; decision 185).
+    /// pairs it again (I1; decision 212).
     HubForked { alias: RepositoryAlias },
     /// The hub holds the prune of the repository `alias` (§7.3, layer 2).
     PruneHeld { alias: RepositoryAlias },

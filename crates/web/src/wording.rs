@@ -425,6 +425,7 @@ pub(crate) fn maintenance_paused(
         PauseReasonDto::HoldAfterLeavingUnreadable => {
             msg::UI_MAINTENANCE_PAUSED_HOLD_AFTER_LEAVING_UNREADABLE
         }
+        PauseReasonDto::HubForked => msg::UI_MAINTENANCE_PAUSED_HUB_FORKED,
     };
     let instant = |at: &jiff::Timestamp| MsgArg::Timestamp {
         utc_ms: at.as_millisecond(),
@@ -620,6 +621,7 @@ mod tests {
             PauseReasonDto::LeaseExpired,
             PauseReasonDto::HeldAfterLeaving,
             PauseReasonDto::HoldAfterLeavingUnreadable,
+            PauseReasonDto::HubForked,
         ];
         let mut texts: Vec<String> = reasons.iter().map(|reason| said(*reason, None)).collect();
         texts.push(said(PauseReasonDto::Refused, Some("Nick's NAS")));

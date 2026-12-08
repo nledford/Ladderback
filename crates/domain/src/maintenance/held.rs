@@ -146,7 +146,7 @@ pub enum NoLease {
     HoldAfterLeavingUnreadable,
     /// The machine saw two hubs recovered from one Recovery Kit, a forked
     /// recovery: it runs nothing but checks, though it keeps renewing its
-    /// leases, until a token pairs it again (decision 185).
+    /// leases, until a token pairs it again (decision 212).
     HubForked,
 }
 

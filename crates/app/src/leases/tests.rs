@@ -127,6 +127,34 @@ async fn i1_a_pin_that_cant_be_read_maintains_nothing() {
     );
 }
 
+/// A pin that can't be read may be one whose forked recovery is the line
+/// it can't read: a live lease then permits a check alone, never a prune
+/// or a forget (I1; decision 212).
+#[tokio::test]
+async fn i1_a_pin_that_cant_be_read_permits_only_checks_under_a_live_lease() {
+    let machine = machine(paired().await);
+    machine
+        .leases
+        .take(&grants(start()), 0, start())
+        .await
+        .unwrap();
+    let unreadable = MaintenanceLeases::new(
+        Arc::new(InMemoryIdentity::unreadable(IdentityError::Damaged {
+            file: KeyFile::HubPin,
+        })),
+        machine.cache.clone(),
+        machine.clock.clone(),
+    );
+    assert_eq!(
+        unreadable.permits(Some(&repository('a'))).await,
+        Err(NoLease::NoneHeld)
+    );
+    assert_eq!(
+        unreadable.permits_check(Some(&repository('a'))).await,
+        Ok(Some(epoch(1)))
+    );
+}
+
 #[tokio::test]
 async fn grants_and_floors_are_kept_and_released() {
     let machine = machine(paired().await);
@@ -1503,7 +1531,7 @@ async fn forked(seen_at: Timestamp) -> Arc<InMemoryIdentity> {
 
 /// A machine that saw two hubs recovered from one Recovery Kit runs
 /// nothing but checks, and a check still needs its live lease (I1;
-/// decision 185).
+/// decision 212).
 #[tokio::test]
 async fn i1_a_machine_that_saw_a_forked_recovery_runs_only_checks() {
     let split = machine(forked(start()).await);
@@ -1550,7 +1578,7 @@ async fn machine_with_lease() -> Machine {
 
 /// A machine that saw two hubs recovered from one Recovery Kit says its
 /// maintenance is paused for it on every repository it maintains, since it
-/// first saw them, its live lease notwithstanding (decision 185).
+/// first saw them, its live lease notwithstanding (decision 212).
 #[tokio::test]
 async fn a_machine_that_saw_a_forked_recovery_says_its_maintenance_is_paused_for_it() {
     use domain::maintenance::{MaintenanceStanding, PauseReason};

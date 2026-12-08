@@ -103,7 +103,7 @@ error-pinned-to-another-hub = This { -machine } is paired with another { -hub },
 # $number (number): the number of the recovery that led to that hub's key.
 # $other (text): the key fingerprint of the other hub.
 # $other_number (number): the other hub's recovery number.
-error-hub-forked = This { -machine } found that two hubs were recovered from one Recovery Kit: the { -hub } whose key is { $hub }, under recovery { $number }, and the { -hub } whose key is { $other }, under recovery { $other_number }. Until one is stopped, each may let a different { -machine } maintain the same { -repository }, so this { -machine } runs nothing in its repositories but checks. Stop the { -hub } you don't keep, then pair this { -machine } with a token from the { -hub } you keep.
+error-hub-forked = This { -machine } found that two { -hub(form: "other") } were recovered from one Recovery Kit: the { -hub } whose key is { $hub }, under recovery { $number }, and the { -hub } whose key is { $other }, under recovery { $other_number }. Until one is stopped, each may let a different { -machine } maintain the same { -repository }, so this { -machine } runs nothing in its repositories but checks. Stop the { -hub } you don't keep, then pair this { -machine } with a token from the { -hub } you keep.
 
 # A machine paired with a hub can't serve as a hub, and a hub pairs with no
 # other hub: the daemon didn't start as a hub while this machine is paired,

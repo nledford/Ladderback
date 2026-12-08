@@ -6,9 +6,10 @@ Feature: A machine that sees two hubs recovered from one Recovery Kit stops main
   maintain one repository at once (I1). A machine that sees both keeps the
   other recovery in its pin, runs nothing in its repositories but checks,
   and keeps renewing its leases, so its own hub grants them to nobody else.
-  When one probe finds both hubs, it follows neither. Only pairing again
-  with a token from the hub the person keeps ends the pause (§7.2; §16,
-  decisions 185 and 137).
+  When one probe finds both hubs, it follows neither. Only pairing with a
+  token from the hub the person keeps, either of the two, ends the pause,
+  and a fork a token ended is never raised again (§7.2; §16, decisions
+  212, 185 and 137).
 
   Scenario: A machine that followed one recovery sees another from the same kit
     Given a laptop that followed recovery 3 from the Recovery Kit of recovery 2
@@ -61,3 +62,46 @@ Feature: A machine that sees two hubs recovered from one Recovery Kit stops main
     When the laptop pairs again with a token from the hub it follows
     Then it keeps no two hubs recovered from one Recovery Kit
     And its maintenance of "photos" is no longer paused for two hubs
+
+  Scenario: A laptop that followed the hub the person stops pairs with the kept hub's token
+    Given a laptop that followed recovery 3 from the Recovery Kit of recovery 2
+    And it holds the lease on the repository "photos"
+    And another hub, recovered from the same kit as recovery 7, answers at the laptop's other address
+    When the laptop pairs with a token from the hub recovered as recovery 7
+    Then it pins the hub recovered as recovery 7
+    And it keeps no two hubs recovered from one Recovery Kit
+    And it holds no lease on "photos" from the hub it left
+
+  Scenario Outline: A laptop that followed neither hub pairs with either hub's token
+    Given a laptop that holds the recovery key of recovery 2
+    And one hub answered with recovery 3 and another with recovery 9, both from that kit
+    When the laptop pairs with a token from the hub recovered as recovery <kept>
+    Then it pins the hub recovered as recovery <kept>
+    And it keeps no two hubs recovered from one Recovery Kit
+
+    Examples:
+      | kept |
+      | 3    |
+      | 9    |
+
+  Scenario: Two hubs a token settled aren't raised again
+    Given a laptop that followed recovery 3 from the Recovery Kit of recovery 2
+    And it holds the lease on the repository "photos"
+    And another hub, recovered from the same kit as recovery 7, answers at the laptop's other address
+    And the laptop paired again with a token from the hub it follows
+    When the other hub answers again at the laptop's other address
+    Then it keeps no two hubs recovered from one Recovery Kit
+    And its maintenance of "photos" is no longer paused for two hubs
+
+  Scenario: A laptop that followed neither keeps the other hub once it follows one
+    Given a laptop that holds the recovery key of recovery 2
+    And one hub answered with recovery 3 and another with recovery 9, both from that kit
+    And the other hub is stopped
+    When the laptop connects again
+    Then the laptop follows recovery 3, from the recovery key of recovery 2
+    And it keeps recovery 9 as two hubs recovered from one Recovery Kit
+
+  Scenario: A machine paired with a token after a recovery names the recovery its hub came from
+    Given a laptop paired with a token to a hub recovered from the kit of recovery 2, and connected once
+    When the person gives the laptop the address of another hub, recovered from the same kit as recovery 7
+    Then the laptop says its hub came from recovery 3, and the other from recovery 7

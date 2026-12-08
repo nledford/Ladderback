@@ -429,7 +429,10 @@ fn a_follow_keeps_the_address_pairs_again_or_stops() {
         agent_key: key(9),
         new_epoch: false,
     };
-    assert_eq!(followed(Ok(connected.clone())), Followed::Kept(connected));
+    assert_eq!(
+        followed(Ok(connected.clone())),
+        Followed::Kept(Box::new(connected))
+    );
     assert_eq!(
         followed(Err(ConnectFailure::NotPaired)),
         Followed::PairsAgain(ConnectFailure::NotPaired)

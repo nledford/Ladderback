@@ -196,7 +196,7 @@ Feature: Recovering the hub with its recovery seed
 
   # A second hub recovered from the kit the hub was recovered from is a
   # forked recovery: the machine shown its address keeps the second
-  # recovery, runs nothing but checks, and keeps its hub (§16, decision 185).
+  # recovery, runs nothing but checks, and keeps its hub (§16, decision 212).
   @e2e
   Scenario: A machine shown a second hub recovered from the same kit stops maintaining
     Given a hub with a pairing token made at its terminal

@@ -24,7 +24,7 @@ pub struct Followed {
     pub recovery_key: PublicKey,
     /// The recovery key the machine followed from: the one that signed the
     /// recovery it follows. A second recovery signed by it that hands over
-    /// to another key is a forked recovery (decision 185).
+    /// to another key is a forked recovery (decision 212).
     pub from: PublicKey,
 }
 
@@ -118,16 +118,42 @@ pub fn follow_recoveries(
 /// `from`, the recovery key the machine followed from to `pinned`, the one
 /// it pins: a recovery `from` signed that hands over to another recovery
 /// key than `pinned`, at any number. Its rotation, checked by `verifies`,
-/// proves that the holder of one Recovery Kit recovered the hub twice;
-/// one whose rotation doesn't verify proves nothing and is passed over.
-pub fn fork_against(
+/// proves that the holder of one Recovery Kit recovered the hub twice, and
+/// its handover, checked too, names the other hub's key; one whose
+/// statements don't both verify proves nothing and is passed over
+/// (decision 212).
+pub fn fork_against<'a>(
     from: PublicKey,
     pinned: PublicKey,
-    recoveries: &[Recovery],
+    recoveries: impl IntoIterator<Item = &'a Recovery>,
     verifies: impl Fn(&PublicKey, &SignedBytes, &Signature) -> bool,
 ) -> Option<Recovery> {
-    let _ = (from, pinned, recoveries, verifies);
-    todo!()
+    recoveries
+        .into_iter()
+        .find(|recovery| {
+            recovery.old_recovery_key == from
+                && recovery.new_recovery_key != pinned
+                && signed_by(recovery, &from, &verifies)
+        })
+        .cloned()
+}
+
+/// Whether both of `recovery`'s statements, its rotation and its handover,
+/// were signed by `key`.
+fn signed_by(
+    recovery: &Recovery,
+    key: &PublicKey,
+    verifies: impl Fn(&PublicKey, &SignedBytes, &Signature) -> bool,
+) -> bool {
+    verifies(
+        key,
+        &recovery.rotation().to_bytes(),
+        &recovery.rotation_signature,
+    ) && verifies(
+        key,
+        &recovery.handover().to_bytes(),
+        &recovery.handover_signature,
+    )
 }
 
 /// The recovery of `theirs` that forks it from `ours`, two hubs' lists
@@ -136,16 +162,29 @@ pub fn fork_against(
 /// the recovery key the other reaches, as an old hub that ran on after an
 /// ordinary recovery does (decision 137). Otherwise the first recovery of
 /// `theirs` that hands over to a key `ours` never reaches, signed by
-/// `pinned` or by a key `ours` reaches, its rotation checked by
-/// `verifies`.
+/// `pinned` or by a key `ours` reaches, its rotation and handover checked
+/// by `verifies` (decision 212).
 pub fn fork_between(
     pinned: PublicKey,
     ours: &[Recovery],
     theirs: &[Recovery],
     verifies: impl Fn(&PublicKey, &SignedBytes, &Signature) -> bool,
 ) -> Option<Recovery> {
-    let _ = (pinned, ours, theirs, verifies);
-    todo!()
+    let reached = |list: &[Recovery]| list.last().map_or(pinned, |last| last.new_recovery_key);
+    let holds = |list: &[Recovery], key: PublicKey| {
+        key == pinned || list.iter().any(|recovery| recovery.new_recovery_key == key)
+    };
+    if holds(ours, reached(theirs)) || holds(theirs, reached(ours)) {
+        return None;
+    }
+    theirs
+        .iter()
+        .find(|recovery| {
+            !holds(ours, recovery.new_recovery_key)
+                && holds(ours, recovery.old_recovery_key)
+                && signed_by(recovery, &recovery.old_recovery_key, &verifies)
+        })
+        .cloned()
 }
 
 #[cfg(test)]

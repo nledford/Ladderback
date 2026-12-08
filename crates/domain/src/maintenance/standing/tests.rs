@@ -320,7 +320,7 @@ fn a_hold_that_cant_be_read_comes_before_a_live_lease_on_repositories_asked_of_t
 
 /// A machine that saw two hubs recovered from one Recovery Kit maintains
 /// nothing, its live lease and any other reason notwithstanding, since it
-/// first saw them (decision 185); one not asked to maintain the
+/// first saw them (decision 212); one not asked to maintain the
 /// repository isn't paused for it. A hold after leaving a hub, or one the
 /// machine can't read, still comes first: leaving is the stronger fact, as
 /// the machine then has no hub at all (decision 213).

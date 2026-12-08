@@ -70,6 +70,9 @@ ui-repository-maintained-here-held = { $ending ->
 # What a repository's row says in its Maintenance column when its entry asks this machine to maintain it, but this machine can't read whether it left a hub and holds off maintenance after leaving it, so it maintains nothing until it can (the Snapshots page says why; decision 213).
 ui-repository-maintained-here-hold-unreadable = Maintained from this { -machine }, but held: it can't tell whether it is held after leaving a { -hub }.
 
+# What a repository's row says in its Maintenance column when its entry asks this machine to maintain it, but this paired machine saw two hubs recovered from one Recovery Kit, both claiming it, so it runs nothing but checks, while it keeps renewing its lease, until it is paired again with a token from the hub the person keeps, either of the two (the Snapshots page says since when; technical design §7.2, decision 212).
+ui-repository-maintained-here-hub-forked = Maintained from this { -machine }, but paused: two { -hub(form: "other") } were recovered from one Recovery Kit, so it runs nothing but checks until you pair it with a token from the { -hub } you keep.
+
 # What a repository's row says in its Maintenance column when its entry leaves it to the hub to maintain (`maintenance = "hub"`), so this machine doesn't. It says what the entry asks, not that the hub maintains it: the hub may not have taken it on.
 ui-repository-maintained-by-hub = Left to the { -hub } to maintain.
 

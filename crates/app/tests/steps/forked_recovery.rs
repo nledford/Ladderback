@@ -2,7 +2,7 @@
 //! sees two hubs recovered from one Recovery Kit, a forked recovery, keeps
 //! the other recovery in its pin, runs nothing but checks while it keeps
 //! renewing its leases, and follows neither hub when one probe finds both
-//! (§7.2; §16, decisions 185 and 137). Each hub is the world's hub on key
+//! (§7.2; §16, decisions 212, 185 and 137). Each hub is the world's hub on key
 //! files the steps write: its hub key, its recovery key and the recoveries
 //! it keeps, each signed by the recovery key before it.
 
@@ -137,7 +137,11 @@ impl PairingWorld {
             .write_recoveries(&kept)
             .await
             .expect("the recoveries");
-        let built = self.hub().restarted_on(identity).await;
+        // Each hub draws its tokens from its own key, so no two share one.
+        let drawn = key_of(hub).as_bytes().iter().fold(3_u64, |seed, byte| {
+            seed.wrapping_mul(31).wrapping_add(u64::from(*byte))
+        });
+        let built = self.hub().restarted_drawing(identity, drawn).await;
         assert_eq!(*built.keys.key(), key_of(hub));
         built
     }
@@ -229,6 +233,26 @@ impl PairingWorld {
         self.fork.other_recovery = Some(recovery);
         self.laptop_has_other_address().await;
         self.laptop_connects().await;
+    }
+
+    /// One hub answers with recovery 3 at the token's address and another
+    /// with recovery 9 at the other address, and the laptop connects.
+    async fn both_hubs_answer(&mut self) {
+        self.hub = Some(
+            self.hub_on(&own_hub(3), &own_kit(3), &[own_recovery(3)])
+                .await,
+        );
+        self.other_hub_answers(9).await;
+    }
+
+    /// The laptop pairs with a token from `answering`, the world's hub by
+    /// default, and the pairing holds.
+    async fn laptop_pairs_with(&mut self, answering: Option<&Hub>) {
+        let hub = answering.unwrap_or_else(|| self.hub());
+        self.token = Some(hub.token().await);
+        let machine = self.first().clone();
+        self.outcome = self.pair(&machine, answering, false).await;
+        assert!(matches!(self.outcome, Some(Ok(_))), "{:?}", self.outcome);
     }
 
     fn fork_leases(&self) -> &MaintenanceLeases {
@@ -338,13 +362,12 @@ fn other_stopped(agent: &mut Agent) {
 
 #[when("one hub answers with recovery 3 and another with recovery 9, both from that kit")]
 async fn both_answer(agent: &mut Agent) {
-    let world = &mut agent.pairing;
-    world.hub = Some(
-        world
-            .hub_on(&own_hub(3), &own_kit(3), &[own_recovery(3)])
-            .await,
-    );
-    world.other_hub_answers(9).await;
+    agent.pairing.both_hubs_answer().await;
+}
+
+#[given("one hub answered with recovery 3 and another with recovery 9, both from that kit")]
+async fn both_answered(agent: &mut Agent) {
+    agent.pairing.both_hubs_answer().await;
 }
 
 #[when("its hub answers with recoveries 3 and 4")]
@@ -396,11 +419,92 @@ async fn foreign_kit(agent: &mut Agent) {
 
 #[when("the laptop pairs again with a token from the hub it follows")]
 async fn pairs_again_kept(agent: &mut Agent) {
+    agent.pairing.laptop_pairs_with(None).await;
+}
+
+#[given("the laptop paired again with a token from the hub it follows")]
+async fn paired_again_kept(agent: &mut Agent) {
+    agent.pairing.laptop_pairs_with(None).await;
+}
+
+#[when(regex = r"^the laptop pairs with a token from the hub recovered as recovery (\d+)$")]
+async fn pairs_with_recovered(agent: &mut Agent, number: u32) {
     let world = &mut agent.pairing;
-    world.new_token().await;
+    let other = world.fork.other.take();
+    let answering = other
+        .as_ref()
+        .filter(|_| world.fork.other_recovery.as_ref().map(|other| other.number) == Some(number));
+    world.laptop_pairs_with(answering).await;
+    world.fork.other = other;
+}
+
+#[when(
+    regex = r"^the person gives the laptop the address of another hub, recovered from the same kit as recovery (\d+)$"
+)]
+async fn gives_other(agent: &mut Agent, number: u32) {
+    let world = &mut agent.pairing;
+    let other = world
+        .hub_on(
+            &other_hub(number),
+            &other_kit(number),
+            &[other_recovery(number)],
+        )
+        .await;
     let machine = world.first().clone();
-    world.pair_and_keep(&machine).await;
-    assert!(matches!(world.outcome, Some(Ok(_))), "{:?}", world.outcome);
+    world
+        .give_address(
+            &machine,
+            &format!("https://{OTHER_HOST}:{OTHER_PORT}"),
+            Some(&other),
+        )
+        .await;
+}
+
+#[then(
+    regex = r"^the laptop says its hub came from recovery (\d+), and the other from recovery (\d+)$"
+)]
+fn says_numbers(agent: &mut Agent, ours: u32, theirs: u32) {
+    let ConnectFailure::Forked(forked) = agent.pairing.connect_failure() else {
+        panic!("a forked recovery: {:?}", agent.pairing.connect_failure());
+    };
+    assert_eq!((forked.number, forked.other.number), (ours, theirs));
+}
+
+#[when("the laptop connects again")]
+async fn connects_again(agent: &mut Agent) {
+    agent.pairing.laptop_connects().await;
+}
+
+#[then(regex = r"^it keeps recovery (\d+) as two hubs recovered from one Recovery Kit$")]
+async fn keeps_recovery(agent: &mut Agent, number: u32) {
+    let pin = agent.pairing.laptop_pin().await;
+    let kept = pin.fork().expect("a forked recovery kept");
+    assert_eq!(kept.recovery, other_recovery(number));
+}
+
+#[when("the other hub answers again at the laptop's other address")]
+async fn other_answers_again(agent: &mut Agent) {
+    agent.pairing.laptop_connects().await;
+}
+
+#[then(regex = r"^it pins the hub recovered as recovery (\d+)$")]
+async fn pins_recovered(agent: &mut Agent, number: u32) {
+    let world = &agent.pairing;
+    let hub = if number == 3 {
+        own_hub(3)
+    } else {
+        other_hub(number)
+    };
+    assert_eq!(world.laptop_pin().await.hub_key, key_of(&hub));
+}
+
+#[then(expr = "it holds no lease on {string} from the hub it left")]
+async fn no_lease_left(agent: &mut Agent, name: String) {
+    let world = &agent.pairing;
+    assert_eq!(
+        world.fork_leases().permits(Some(&repository(&name))).await,
+        Err(NoLease::NoneHeld)
+    );
 }
 
 #[then("the laptop keeps the other recovery as two hubs recovered from one Recovery Kit")]

@@ -69,7 +69,7 @@ impl Recovery {
     /// Its line in `hub-recoveries`: the number, the time, the three keys,
     /// the two signatures and `old_hub_key` where the hub kept it, in hex,
     /// separated by one space.
-    fn line(&self, old_hub_key: Option<&PublicKey>) -> String {
+    pub(super) fn line(&self, old_hub_key: Option<&PublicKey>) -> String {
         let old_hub_key = old_hub_key.map_or_else(String::new, |key| format!(" {}", key.to_hex()));
         format!(
             "{} {} {} {} {} {} {}{old_hub_key}\n",
@@ -85,7 +85,7 @@ impl Recovery {
 
     /// The recovery a line of `hub-recoveries` holds, with the hub key it
     /// replaced where the line keeps one, or `None`.
-    fn parse_line(line: &str) -> Option<(Self, Option<PublicKey>)> {
+    pub(super) fn parse_line(line: &str) -> Option<(Self, Option<PublicKey>)> {
         let mut fields = line.split(' ');
         let mut next = || fields.next();
         let number = u32::try_from(decimal(next()?)?).ok()?;

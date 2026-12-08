@@ -436,6 +436,9 @@ pub(crate) fn decode_failure(
                 alias: alias(&args)?,
             },
         )),
+        "maintenance-hub-forked" => Ok(FailureReason::TurnRefused(TurnRefusal::HubForked {
+            alias: alias(&args)?,
+        })),
         "maintenance-prune-held" => Ok(FailureReason::TurnRefused(TurnRefusal::PruneHeld {
             alias: alias(&args)?,
         })),
@@ -643,10 +646,10 @@ fn turn_refusal_args(refusal: &TurnRefusal) -> Vec<(&'static str, MsgArg)> {
         | TurnRefusal::HoldAfterLeavingUnreadable { alias }
         | TurnRefusal::HeldByRemovedMachine { alias }
         | TurnRefusal::HubRecovering { alias }
+        | TurnRefusal::HubForked { alias }
         | TurnRefusal::PruneHeld { alias } => {
             vec![("alias", MsgArg::Text(alias.as_str().to_owned()))]
         }
-        TurnRefusal::HubForked { .. } => todo!(),
         TurnRefusal::HeldByMachine { alias, machine } => vec![
             ("alias", MsgArg::Text(alias.as_str().to_owned())),
             ("machine", MsgArg::Text(machine.clone())),

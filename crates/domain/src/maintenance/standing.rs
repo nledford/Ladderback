@@ -94,7 +94,7 @@ pub enum PauseReason {
     HoldAfterLeavingUnreadable,
     /// The machine saw two hubs recovered from one Recovery Kit, a forked
     /// recovery: it maintains nothing but checks, while it keeps renewing
-    /// its leases, until a token pairs it again (decision 185).
+    /// its leases, until a token pairs it again (decision 212).
     HubForked,
 }
 
@@ -124,7 +124,9 @@ impl MaintenanceStanding {
     /// on its own clock. The first reason that holds is given, in decision
     /// 210's order: a hold after leaving a hub comes first, or a hold the
     /// machine can't read, before even a live lease, since a new hub's
-    /// grant doesn't end it (decision 213);
+    /// grant doesn't end it (decision 213); then a forked recovery the
+    /// machine keeps, which pauses it whatever else holds, but gives way to
+    /// the hold, as a machine that left has no hub at all (decision 212);
     /// then an entry that records no repository ID says so, as no hub can
     /// be asked of it, pending or not; then a pending machine is told so
     /// before any other reason; and a listing that fails comes before the
@@ -150,6 +152,12 @@ impl MaintenanceStanding {
             return Self::Paused {
                 reason: PauseReason::HeldAfterLeaving { until },
                 since: Some(hold.left_at),
+            };
+        }
+        if let Some(since) = facts.forked_since {
+            return Self::Paused {
+                reason: PauseReason::HubForked,
+                since: Some(since),
             };
         }
         let Some(repository) = repository else {

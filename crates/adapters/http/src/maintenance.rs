@@ -78,6 +78,9 @@ pub enum MaintenanceRefusal {
     /// whether the hold after leaving runs (I1; decision 213): nothing was
     /// stored or run.
     HoldAfterLeavingUnreadable,
+    /// This machine saw two hubs recovered from one Recovery Kit (I1;
+    /// decision 212): nothing was stored or run.
+    HubForked,
     /// This machine is paired with a hub, and the hub holds the prune while
     /// another machine may be backing up to the repository: nothing was
     /// stored or run.
@@ -393,6 +396,12 @@ fn answer(alias: &str, error: MaintenanceRefusal) -> (StatusCode, api::ErrorDto)
                     },
                 ),
             ],
+            None,
+        ),
+        MaintenanceRefusal::HubForked => (
+            StatusCode::CONFLICT,
+            ErrorCode::MaintenanceHubForked,
+            text("alias", alias.to_owned()),
             None,
         ),
         MaintenanceRefusal::PruneHeld => (

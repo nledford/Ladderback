@@ -2,7 +2,7 @@
 //! second hub is recovered from the Recovery Kit the hub was recovered
 //! from: the machine shown its address keeps the second recovery as a
 //! forked recovery, says so naming both hubs, and lists its maintenance as
-//! paused for it (§7.2; §16, decision 185).
+//! paused for it (§7.2; §16, decision 212).
 
 use std::path::Path;
 use std::time::{Duration, Instant};

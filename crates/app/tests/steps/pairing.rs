@@ -212,12 +212,18 @@ impl Hub {
     }
 
     async fn restarted_on(&self, identity: Arc<InMemoryIdentity>) -> Self {
+        self.restarted_drawing(identity, 2).await
+    }
+
+    /// [`Self::restarted_on`], drawing its tokens from `seed`, so a hub on
+    /// this registry makes tokens of its own.
+    async fn restarted_drawing(&self, identity: Arc<InMemoryIdentity>, seed: u64) -> Self {
         let pairing = Arc::new(
             HubPairing::new(
                 self.registry.clone(),
                 identity.clone(),
                 Arc::new(FakeSigning),
-                Arc::new(SeededRandom::new(2)),
+                Arc::new(SeededRandom::new(seed)),
                 self.clock.clone(),
                 "0.5.0-hub".to_owned(),
             )

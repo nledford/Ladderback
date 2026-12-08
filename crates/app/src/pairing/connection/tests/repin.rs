@@ -372,3 +372,89 @@ async fn a_failed_retry_logs_one_warning_naming_why() {
         "another hub answered the retry"
     );
 }
+
+/// A hub at an address the machine knows that presents another TLS key
+/// and shows a second recovery from the kit the machine followed from is
+/// told as two hubs recovered from one Recovery Kit, not as a certificate
+/// that isn't the pinned one, and the pin keeps the other recovery
+/// (decision 212).
+#[tokio::test]
+async fn a_forked_recovery_behind_a_new_tls_key_is_told_as_one() {
+    use domain::fleet::{EpochSeconds, HubRecoveries, Recovery, Signature, SigningSeed};
+
+    let hub = hub(1);
+    let identity = paired(&hub, 1).await;
+    let kit = hub
+        .identity
+        .seed(SeedFile::RecoverySeed)
+        .await
+        .unwrap()
+        .expect("the hub's recovery seed");
+    recover(&hub).await;
+    connecting(
+        identity.clone(),
+        Arc::new(LoopbackHubConnector::to(hub.pairing.clone())),
+    )
+    .connect(agent_id(1), hostname(1), None)
+    .await
+    .unwrap();
+    let other_key = FakeSigning
+        .public_key(&SigningSeed::from_bytes([9; 32]))
+        .unwrap();
+    let blank = Signature::from_bytes([0; 64]).unwrap();
+    let mut other = Recovery {
+        number: 1,
+        made_at: EpochSeconds::from_seconds(1_800_000_100),
+        old_recovery_key: FakeSigning.public_key(&kit).unwrap(),
+        new_recovery_key: other_key,
+        new_hub_key: other_key,
+        handover_signature: blank,
+        rotation_signature: blank,
+    };
+    other.handover_signature = FakeSigning
+        .sign(&kit, &other.handover().to_bytes())
+        .unwrap();
+    other.rotation_signature = FakeSigning
+        .sign(&kit, &other.rotation().to_bytes())
+        .unwrap();
+    hub.identity
+        .write_recoveries(&HubRecoveries::default().with(other.clone(), None).unwrap())
+        .await
+        .unwrap();
+    let connector = Arc::new(LoopbackHubConnector::to(hub.pairing.clone()).presenting(NEW_KEY));
+    crate::test_log::capture_the_log();
+    let failure = connecting(identity.clone(), connector.clone())
+        .connect(agent_id(1), hostname(1), None)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&failure, ConnectFailure::Forked(forked) if forked.other == other),
+        "{failure:?}"
+    );
+    assert_eq!(
+        pin_of(&identity).await.fork().map(|kept| &kept.recovery),
+        Some(&other)
+    );
+    // Told on the retry open to any key, before any proof.
+    assert_eq!(connector.any_key_routes().len(), 1);
+    assert_eq!(kinds(&connector), ["connect"]);
+    // The fork is logged once, when it is kept, and the retry's warning
+    // names it as why the retry failed (decision 186).
+    let first = logged();
+    let [(_, kept), retry] = first.as_slice() else {
+        panic!("two lines: {first:?}");
+    };
+    assert!(
+        kept.starts_with("two hubs were recovered from one Recovery Kit"),
+        "{kept}"
+    );
+    assert_eq!(
+        warned(std::slice::from_ref(retry)),
+        (log::Level::Warn, "hub-forked")
+    );
+    connecting(identity.clone(), connector)
+        .connect(agent_id(1), hostname(1), None)
+        .await
+        .unwrap_err();
+    assert_eq!(warned(&logged()), (log::Level::Warn, "hub-forked"));
+}

@@ -367,6 +367,21 @@ fn a_fork_whose_rotation_the_key_followed_from_didnt_sign_is_no_fork() {
     assert_eq!(fork_of_three(&[named]), None);
 }
 
+/// A fork's handover names the other hub's key, which the person stops or
+/// keeps by: one whose handover the key followed from didn't sign, as
+/// when someone swapped in another hub key, proves nothing (decision 212).
+#[test]
+fn a_fork_whose_handover_was_tampered_with_is_no_fork() {
+    let mut swapped = forked(7, recovery_key(2));
+    swapped.new_hub_key = key(99);
+    assert_eq!(fork_of_three(std::slice::from_ref(&swapped)), None);
+    assert_eq!(between(&chain(3..=3), &[swapped]), None);
+    let mut resigned = forked(7, recovery_key(2));
+    resigned.handover_signature = sign(&key(99), &resigned.handover().to_bytes());
+    assert_eq!(fork_of_three(std::slice::from_ref(&resigned)), None);
+    assert_eq!(between(&chain(3..=3), &[resigned]), None);
+}
+
 /// What one probe finds of `ours` and `theirs`, both followed from
 /// recovery 2's key.
 fn between(ours: &[Recovery], theirs: &[Recovery]) -> Option<Recovery> {

@@ -225,7 +225,7 @@ async fn a_pin_is_replaced_whole(identity: &dyn Identity) {
 }
 
 /// A pin that keeps the recovery key it followed from and a forked
-/// recovery reads back with both (decision 185).
+/// recovery reads back with both (decision 212).
 async fn a_pin_keeps_its_recovery_lines(identity: &dyn Identity) {
     let (Some(mut pin), Some((first, second))) = (pin(4), keys()) else {
         return;

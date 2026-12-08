@@ -125,8 +125,8 @@ ui-maintenance-paused-hold-after-leaving-unreadable = Maintenance from this { -m
 # $dated (text): "yes" when the page says since when maintenance is paused, "no" when the machine noted no time it can read.
 # $since (instant): since when maintenance is paused, read in the viewer's zone; given only when $dated is "yes".
 ui-maintenance-paused-hub-forked = { $dated ->
-        [yes] Maintenance from this { -machine } has been paused since { DATETIME($since, dateStyle: "medium") }, because two hubs were recovered from one Recovery Kit. It runs nothing but checks until you stop the { -hub } you don't keep and pair it with a token from the { -hub } you keep.
-       *[no] Maintenance from this { -machine } is paused, because two hubs were recovered from one Recovery Kit. It runs nothing but checks until you stop the { -hub } you don't keep and pair it with a token from the { -hub } you keep.
+        [yes] Maintenance from this { -machine } has been paused since { DATETIME($since, dateStyle: "medium") }, because two { -hub(form: "other") } were recovered from one Recovery Kit. It runs nothing but checks until you stop the { -hub } you don't keep and pair it with a token from the { -hub } you keep.
+       *[no] Maintenance from this { -machine } is paused, because two { -hub(form: "other") } were recovered from one Recovery Kit. It runs nothing but checks until you stop the { -hub } you don't keep and pair it with a token from the { -hub } you keep.
     }
 
 # The button that reviews a forget: the snapshots the plans' retention no longer keeps.

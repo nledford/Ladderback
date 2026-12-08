@@ -556,11 +556,11 @@ pub(crate) fn password_source(
 /// The note that says who a configured repository's entry asks to maintain
 /// it (§7.3), in words rather than a color, with its arguments: for this
 /// machine, whether its `standing` is paused, a refused claim, a hold
-/// after leaving a hub and a hold it can't read apart from the other
-/// reasons, which all leave it
-/// without a lease from its hub (decisions 210 and 213). A hold names its
-/// end in the viewer's zone `zone`, when the daemon wrote one the page can
-/// read.
+/// after leaving a hub, a hold it can't read and a forked recovery apart
+/// from the other reasons, which all leave it without a lease from its
+/// hub; a forked machine keeps its lease (decisions 210, 212 and 213). A
+/// hold names its end in the viewer's zone `zone`, when the daemon wrote
+/// one the page can read.
 pub(crate) fn maintainer_note(
     maintenance: RepositoryMaintenanceDto,
     standing: Option<&MaintenanceStandingDto>,
@@ -598,6 +598,9 @@ pub(crate) fn maintainer_note(
         }
         RepositoryMaintenanceDto::Local if paused == Some(PauseReasonDto::Refused) => {
             (msg::UI_REPOSITORY_MAINTAINED_HERE_REFUSED, vec![])
+        }
+        RepositoryMaintenanceDto::Local if paused == Some(PauseReasonDto::HubForked) => {
+            (msg::UI_REPOSITORY_MAINTAINED_HERE_HUB_FORKED, vec![])
         }
         RepositoryMaintenanceDto::Local if paused.is_some() => {
             (msg::UI_REPOSITORY_MAINTAINED_HERE_PAUSED, vec![])
