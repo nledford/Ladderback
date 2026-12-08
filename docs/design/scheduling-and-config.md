@@ -78,6 +78,12 @@ listen = "0.0.0.0:9898"          # --listen; defaults to 127.0.0.1:9898; beyond 
 allowed-hosts = ["nas.example"]  # --allowed-host, which replaces the whole list; checked at start
 hub = true                       # --hub / --hub=false; turned off, it stays on while machines are paired (decision 167)
 
+[serve.proxy-auth]               # optional, no flags; see §10.1 and decision 214 before enabling
+trusted-proxies = ["unix:caddy"] # the one account the proxy runs as, by name or user ID; an IP address is refused
+admin-user = "demo-admin"        # the exact account name the proxy sends in Remote-User
+socket = "/run/ladderback/ladderback.sock" # optional; absolute, at most 103 bytes; defaults to proxy/ladderback.sock in the data folder
+socket-group = "caddy"           # optional; the socket is shared with this group (0660) rather than the daemon's user's alone (0600)
+
 [without-token]                  # optional; what AI agents may do without an API token while sign-in is off (§10.1, decision 127)
 backup-runs = "none"             # a row as an API token has it: "none" or its one level; a row left out keeps its default
 daemon-log = "read"              # defaults: backups, backup-runs, previews and configuration on; the rest off
