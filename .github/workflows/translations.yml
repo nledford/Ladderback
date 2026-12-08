@@ -1,0 +1,27 @@
+# Prints missing, unreviewed and stale translations for every pull request
+# (decision 101). Informational only: this job is not a required check.
+name: Translations
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  translations:
+    name: Translation listing
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      # Full history lets the listing find the English a stale message used.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: ui-tests/.nvmrc
+      - name: List translations
+        run: node scripts/translations.ts list
