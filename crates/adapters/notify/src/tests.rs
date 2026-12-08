@@ -191,6 +191,23 @@ fn a_default_message_names_the_plan_or_the_repository_and_the_code() {
 }
 
 #[test]
+fn japanese_retry_notification_keeps_the_attempts_and_time() {
+    let localizer = Localizer::new(&["ja".parse().expect("a locale")]).with_isolation(false);
+    let message = default_message(&localizer, &event(EventKind::BackupRetrying));
+    assert!(
+        message.contains("demo-plan のバックアップに失敗しました（operation-failed）"),
+        "{message}"
+    );
+    assert!(message.contains("3 回のうち 2 回目"), "{message}");
+    assert!(message.contains("2027"), "{message}");
+    assert!(message.contains("UTC"), "{message}");
+    assert_eq!(
+        title(&localizer, EventKind::BackupRetrying),
+        "バックアップを再試行します"
+    );
+}
+
+#[test]
 fn a_default_message_without_a_plan_repository_or_code_names_the_operation_and_none() {
     let localizer = localizer();
     let mut backup = event(EventKind::BackupFailed);
