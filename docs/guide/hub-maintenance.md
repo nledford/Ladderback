@@ -57,4 +57,4 @@ Once the hub starts again, after a restore from a backup or of its `ladderback.d
 
 - **A repository that two machines back up to is maintained by neither.** Making the hub its maintenance owner comes later ([README, roadmap](https://github.com/nledford/Ladderback/blob/main/README.md#roadmap), M9).
 - **Forget doesn't run on a schedule**, with a hub or without one, and a prune does only when its repository's entry in `config.toml` gives it a schedule ([Getting started](getting-started.md#known-limits)): a machine that holds the lease runs them when you press their buttons. A scheduled prune waits while another machine backs up to the repository, and is skipped if its next one comes first.
-- **A machine that lost its hub maintains nothing** once its leases run out, until it leaves that hub with `ladderback unpair` ([Leaving a hub](hub.md#leaving-a-hub)).
+- **A machine that lost its hub maintains nothing** once its leases run out, until it leaves that hub with `ladderback unpair` ([Leaving a hub](hub.md#leaving-a-hub)), and for 7 days and an hour after it leaves, until every lease that hub granted has run out.

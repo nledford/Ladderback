@@ -74,7 +74,7 @@ Where no terminal can ask, give the number with `--number 2` and the fingerprint
 
 One Recovery Kit recovers a hub once: once the new kit is stored and confirmed, and the data folder the command named is the hub's, destroy the old one. For 7 days and an hour of running after the recovery, while the old hub's leases run out, the hub grants no lease and Settings shows the time left; backups go on meanwhile.
 
-For now, each machine joins the recovered hub as a new one. A machine still paired with the old hub refuses the recovered hub's token, so on each machine: stop its Ladderback, run `ladderback unpair` ([Leaving a hub](#leaving-a-hub)), then pair it with a new pairing token from the recovered hub ([Pairing a machine](#pairing-a-machine)). Once it has left the old hub, a machine maintains each repository set to `maintenance = "local"` straight away, so wait until 7 days and an hour have passed since the old hub stopped before you unpair: by then every lease it granted has run out, and no two machines maintain one repository. A machine whose repositories are all set to `maintenance = "hub"` maintains nothing itself and may rejoin at once.
+For now, each machine joins the recovered hub as a new one. A machine still paired with the old hub refuses the recovered hub's token, so on each machine: stop its Ladderback, run `ladderback unpair` ([Leaving a hub](#leaving-a-hub)), then pair it with a new pairing token from the recovered hub ([Pairing a machine](#pairing-a-machine)). You can unpair at once: a machine that leaves a hub maintains nothing for 7 days and an hour, until every lease the old hub granted has run out, so no two machines maintain one repository.
 
 ## Pairing a machine
 
@@ -157,7 +157,9 @@ A machine pairs with one hub, and refuses another hub's token while it is paired
 2. Run `ladderback unpair`. It names the hub by its address and key fingerprint and asks before it changes anything; with no terminal to ask on, `--yes` answers.
 3. Start Ladderback again as you started it before.
 
-The machine drops the leases it held from that hub and forgets the hub's key. It also drops the reports of its runs that hub hadn't acknowledged, so neither that hub nor the next shows them. It then maintains each repository whose maintenance is set to this machine, as a machine with no hub does, and `ladderback pair` pairs it with any hub's token. The hub isn't told: a hub that still runs lists the machine, and alerts that it is offline, until you remove it on its **Machines** tab, and gives the repositories the machine maintained to no other machine before the leases it held run out. After that, if another of its machines also maintains one of them, two machines do: turn maintenance off on one of them.
+The machine drops the leases it held from that hub and forgets the hub's key. It also drops the reports of its runs that hub hadn't acknowledged, so neither that hub nor the next shows them. For 7 days and an hour after it left, until every lease that hub could have granted any machine has run out, it maintains nothing, on any repository: `unpair` says when that ends, and the repository list and the **Snapshots** page say the maintenance is held until then. A new hub's lease doesn't end it sooner, and leaving again never shortens it. After that, the machine maintains each repository whose maintenance is set to this machine, under its new hub's lease or as a machine with no hub does. `ladderback pair` pairs it with any hub's token at once.
+
+The hub isn't told: a hub that still runs lists the machine, and alerts that it is offline, until you remove it on its **Machines** tab, and gives the repositories the machine maintained to no other machine before the leases it held run out. After that, if another of its machines also maintains one of them, two machines do: turn maintenance off on one of them.
 
 ## Upgrading before 1.0
 

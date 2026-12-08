@@ -810,8 +810,8 @@ async fn says_one_kit_recovers_once(agent: &mut Agent) {
         "ladderback unpair",
         "ladderback pairing-token",
         "7 days and an hour",
-        // The wait before a machine unpairs, so no old lease still runs (I1).
-        "have passed since the old",
+        // Unpair holds the machine until no old lease still runs (I1, decision 213).
+        "holds its maintenance until every lease",
     ] {
         assert!(said.stderr.contains(expected), "{expected}: {said:?}");
     }

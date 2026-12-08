@@ -2,6 +2,8 @@
 
 **A paired machine's maintenance standing on each repository it keeps is one of maintaining, under a live lease, paused for a reason, or not its own. The hub's `RepoGrants` carries its verdict on every claim of the report it answers that it didn't grant: `refused`, naming the holder's hostname when one machine, the hub included, holds the lease, or none when another machine uses the repository; or `deferred`, in its start window or before the claimant proves its lease. The machine keeps the last verdict with its leases, shows the reason in words on the repository list and the Snapshots page, and tells `repo.claim_rejected` once each time a claim enters a refusal, naming the holder in the event's `machine` field** (recorded 2026-12-06; #2046, slice 1a).
 
+**Amended by [decision 213](213-a-machine-that-leaves-its-hub-holds-its-maintenance.md)** (2026-12-08, #2078): a machine that left its hub, paired again or not, is paused `held-after-leaving` on each repository it asks to maintain while its hold runs, before every other reason and a live lease, with `until` saying when the hold ends.
+
 ## Why
 
 - **The pause said the wrong thing.** Decision 158 shows only that a paired machine holds no lease, and the Snapshots page promised maintenance would start "once the hub grants one". A claim the hub refuses because another machine holds the lease is never granted while that holds, so the promise was false and the person had no way to learn who maintains the repository.
