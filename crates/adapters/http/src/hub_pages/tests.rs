@@ -16,7 +16,7 @@ use app::fakes::{
     SeededRandom,
 };
 use app::ownership::RepositoryOwners;
-use app::pairing::{CommandQueue, HubPairing};
+use app::pairing::{CommandQueue, HubPairing, ReadAskRefused};
 use app::ports::{AgentRegistry as _, KitViews as _, OutboxEntry, ReportInbox as _, Signing as _};
 use axum::body::Body;
 use axum::http::header::{HOST, SET_COOKIE};

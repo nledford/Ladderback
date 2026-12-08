@@ -1,0 +1,147 @@
+//! The hub's dashboard of approved machines, their operations and plans
+//! (#2075).
+
+use app::pairing::{Machine, progress_dto, time_of};
+use axum::extract::State;
+use axum::response::{IntoResponse, Response};
+use domain::execution::skipped::SkipReason;
+use domain::fleet::{PlansReport, ReportedOutcome};
+use domain::planning::ScheduledMaintenance;
+
+use super::{hub_refusal, not_a_hub, pairing_of};
+use crate::AppState;
+
+/// Every approved machine, oldest first, with its latest operations, and
+/// when the hub read them, as a [`api::HubMachinesDto`]: the page's
+/// dashboard shows them.
+pub(super) async fn machines(State(state): State<AppState>) -> Response {
+    let Some(pairing) = pairing_of(&state) else {
+        return not_a_hub();
+    };
+    match pairing.machines_read().await {
+        Ok(read) => axum::Json(api::HubMachinesDto {
+            machines: read.machines.iter().map(machine_dto).collect(),
+            read_at: Some(read.at.to_string()),
+        })
+        .into_response(),
+        Err(error) => hub_refusal(&error),
+    }
+}
+
+fn machine_dto(machine: &Machine) -> api::HubMachineDto {
+    let record = &machine.record;
+    api::HubMachineDto {
+        machine_id: record.agent_id.as_uuid().to_string(),
+        hostname: record.hostname.as_str().to_owned(),
+        last_seen: record.last_seen.to_string(),
+        online: machine.online,
+        zone: record.zone.as_ref().map(|zone| zone.as_str().to_owned()),
+        version: record
+            .version
+            .as_ref()
+            .map(|version| api::MachineVersionDto {
+                version: version.as_str().to_owned(),
+                against_hub: match machine.against_hub {
+                    Some(std::cmp::Ordering::Less) => Some(api::AgainstHubDto::Older),
+                    Some(std::cmp::Ordering::Greater) => Some(api::AgainstHubDto::Newer),
+                    Some(std::cmp::Ordering::Equal) | None => None,
+                },
+            }),
+        reports_dropped: machine.reports_dropped,
+        operations: machine
+            .operations
+            .iter()
+            .map(|operation| {
+                let (outcome, failure) = match &operation.outcome {
+                    ReportedOutcome::Running => (api::MachineOutcomeDto::Running, None),
+                    ReportedOutcome::Succeeded => (api::MachineOutcomeDto::Succeeded, None),
+                    ReportedOutcome::Failed { code, words } => {
+                        (api::MachineOutcomeDto::Failed, Some((code, words)))
+                    }
+                    ReportedOutcome::Canceled => (api::MachineOutcomeDto::Canceled, None),
+                };
+                let words = failure.map(|(_, words)| words);
+                api::MachineOperationDto {
+                    operation: operation.op_id.as_uuid().to_string(),
+                    started_at: operation.started_at.and_then(time_of),
+                    ended_at: operation.ended_at.and_then(time_of),
+                    outcome,
+                    code: failure.map(|(code, _)| code.as_str().to_owned()),
+                    // The store keeps the arguments as the wire read them:
+                    // arguments that don't read show the code alone.
+                    args: words
+                        .and_then(|words| words.args.as_deref())
+                        .and_then(|args| serde_json::from_str(args).ok())
+                        .unwrap_or_default(),
+                    detail: words
+                        .and_then(|words| words.detail.as_ref())
+                        .map(|detail| detail.as_str().to_owned()),
+                    warnings: operation
+                        .warnings
+                        .counts()
+                        .iter()
+                        .map(|count| api::MachineWarningDto {
+                            code: count.code.as_str().to_owned(),
+                            count: count.count.get(),
+                        })
+                        .collect(),
+                    more_warnings: Some(operation.warnings.more()).filter(|more| *more > 0),
+                }
+            })
+            .collect(),
+        plans: machine.plans.as_ref().map(plans_dto),
+        progress: machine.progress.as_ref().map(progress_dto),
+        accepts: machine
+            .accepts
+            .kinds()
+            .map(|kind| match kind {
+                domain::fleet::CommandKind::RunPlan => api::MachineCommandDto::RunPlan,
+                domain::fleet::CommandKind::CancelOp => api::MachineCommandDto::CancelOp,
+            })
+            .collect(),
+        coverage: Some(app::status::coverage_dto(&machine.coverage)),
+    }
+}
+
+/// A machine's plans as the dashboard shows them, with its repositories'
+/// scheduled runs skipped in a row (decision 184, point 6).
+pub(super) fn plans_dto(plans: &PlansReport) -> api::MachinePlansDto {
+    api::MachinePlansDto {
+        plans: plans
+            .plans()
+            .iter()
+            .map(|plan| api::MachinePlanDto {
+                plan: plan.plan.as_str().to_owned(),
+                last_run: plan.last.and_then(|last| {
+                    time_of(last.at).map(|at| api::MachinePlanRunDto {
+                        at,
+                        status: last.outcome.wire_name().to_owned(),
+                    })
+                }),
+                last_success: plan.last_success.and_then(time_of),
+                next_run: plan.next_run.and_then(time_of),
+            })
+            .collect(),
+        left_out: plans.left_out(),
+        skipped_in_a_row: plans
+            .skipped()
+            .iter()
+            .filter_map(|skips| {
+                Some(api::MachineSkippedInARowDto {
+                    repository: skips.repository.as_str().to_owned(),
+                    kind: match skips.kind {
+                        ScheduledMaintenance::Check => api::ScheduledMaintenanceDto::Check,
+                        ScheduledMaintenance::Prune => api::ScheduledMaintenanceDto::Prune,
+                    },
+                    reason: match skips.reason {
+                        SkipReason::HeldByBackups => api::SkipReasonDto::HeldByBackups,
+                        SkipReason::RunGoing => api::SkipReasonDto::RunGoing,
+                        SkipReason::OnBattery => api::SkipReasonDto::OnBattery,
+                        SkipReason::Restart => api::SkipReasonDto::Restart,
+                    },
+                    skipped_at: time_of(skips.skipped_at)?,
+                })
+            })
+            .collect(),
+    }
+}
