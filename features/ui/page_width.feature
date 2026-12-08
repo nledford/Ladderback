@@ -23,6 +23,21 @@ Feature: Choosing the width of the pages
     And the main content is centered in the window
     And the page has no accessibility violations
 
+  Scenario: Page width can be chosen in Japanese at a narrow window
+    Given a viewport of 320 by 640 pixels
+    When I open the address "/settings?locale=ja#page-width"
+    Then the group "各ページの幅" offers the radios, in order:
+      | 狭い               |
+      | ウィンドウ幅いっぱい |
+    And the radio "狭い" of the group "各ページの幅" is checked
+    When I skip to the content
+    And I press Tab until focus is on the radio "狭い"
+    And I press the down arrow until focus is on the radio "ウィンドウ幅いっぱい"
+    Then the radio "ウィンドウ幅いっぱい" of the group "各ページの幅" is checked
+    And the page doesn't scroll sideways
+    And no text is clipped
+    And the page has no accessibility violations
+
   Scenario: Full width chosen by keyboard alone widens the page at once, and after a reload
     Given a viewport of 1600 by 900 pixels
     When I open the address "/settings#page-width"
