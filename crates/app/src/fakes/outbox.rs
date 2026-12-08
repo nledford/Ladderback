@@ -133,6 +133,10 @@ impl Outbox for InMemoryOutbox {
         held.epoch = OutboxEpoch::from_uuid(Uuid::from_u128(current.wrapping_add(1 << 64)));
         Ok(Some(held.epoch))
     }
+
+    async fn clear(&self) -> Result<(), StoreError> {
+        todo!()
+    }
 }
 
 /// The hub's reports in memory, for use-case tests and acceptance

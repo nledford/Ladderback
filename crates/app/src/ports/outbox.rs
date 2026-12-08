@@ -62,6 +62,11 @@ pub trait Outbox: Send + Sync {
     /// that started a new epoch already or holds no report yet, changes
     /// nothing and gives none.
     async fn start_epoch(&self, from: OutboxEpoch) -> Result<Option<OutboxEpoch>, StoreError>;
+
+    /// Lets go of every report, acknowledged or not, and of the epoch, so
+    /// the next report starts a new epoch at place 1: what a machine does
+    /// as it leaves its hub (#2078).
+    async fn clear(&self) -> Result<(), StoreError>;
 }
 
 /// What the hub's reports did with one an agent sent.

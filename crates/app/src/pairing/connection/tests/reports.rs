@@ -278,6 +278,10 @@ impl crate::ports::Outbox for UnstatedOutbox {
     ) -> Result<Option<domain::fleet::OutboxEpoch>, crate::ports::StoreError> {
         self.0.start_epoch(from).await
     }
+
+    async fn clear(&self) -> Result<(), crate::ports::StoreError> {
+        self.0.clear().await
+    }
 }
 
 /// An outbox of one epoch whose reports lie at the places given, as a full
@@ -367,6 +371,10 @@ impl crate::ports::Outbox for GappedOutbox {
         _: domain::fleet::OutboxEpoch,
     ) -> Result<Option<domain::fleet::OutboxEpoch>, crate::ports::StoreError> {
         Ok(None)
+    }
+
+    async fn clear(&self) -> Result<(), crate::ports::StoreError> {
+        Ok(())
     }
 }
 
@@ -464,6 +472,10 @@ impl crate::ports::Outbox for StuckEpochOutbox {
     ) -> Result<Option<domain::fleet::OutboxEpoch>, crate::ports::StoreError> {
         Err(unreadable())
     }
+
+    async fn clear(&self) -> Result<(), crate::ports::StoreError> {
+        Err(unreadable())
+    }
 }
 
 /// An outbox whose reports can be read but whose position can't, as after
@@ -506,6 +518,10 @@ impl crate::ports::Outbox for UnreadablePositionOutbox {
         from: domain::fleet::OutboxEpoch,
     ) -> Result<Option<domain::fleet::OutboxEpoch>, crate::ports::StoreError> {
         self.0.start_epoch(from).await
+    }
+
+    async fn clear(&self) -> Result<(), crate::ports::StoreError> {
+        self.0.clear().await
     }
 }
 

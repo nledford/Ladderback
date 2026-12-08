@@ -308,6 +308,10 @@ impl crate::ports::Outbox for UnreadableOutbox {
     ) -> Result<Option<domain::fleet::OutboxEpoch>, crate::ports::StoreError> {
         Err(unreadable())
     }
+
+    async fn clear(&self) -> Result<(), crate::ports::StoreError> {
+        Err(unreadable())
+    }
 }
 
 fn unreadable() -> crate::ports::StoreError {
@@ -385,6 +389,10 @@ impl crate::ports::Outbox for UnreadableReportsOutbox {
         from: domain::fleet::OutboxEpoch,
     ) -> Result<Option<domain::fleet::OutboxEpoch>, crate::ports::StoreError> {
         self.0.start_epoch(from).await
+    }
+
+    async fn clear(&self) -> Result<(), crate::ports::StoreError> {
+        self.0.clear().await
     }
 }
 

@@ -7,11 +7,15 @@ use std::sync::Arc;
 
 use app::fakes::{FakeClock, InMemoryLeaseCache};
 use app::leases::MaintenanceLeases;
-use app::ports::{Identity as _, LeaseCache as _};
+use app::ports::{
+    AgentRegistry as _, Clock as _, Identity as _, LeaseCache as _, ReportInbox as _,
+};
+use app::sync::Synced;
 use cucumber::{given, then, when};
 use domain::maintenance::{EpochFloor, HeldLease, HeldLeases, LeaseEpoch};
 use domain::{RepositoryId, Timestamp};
 
+use super::sync_replay::first as first_side;
 use super::{Agent, Hub, PairingWorld};
 
 fn repository() -> RepositoryId {
@@ -73,6 +77,55 @@ async fn pairs_with_another_hub(agent: &mut Agent) {
     world.other_hub = Some(other);
 }
 
+#[given("the agent's outbox holds 2 reports the hub hasn't acknowledged")]
+async fn holds_two_reports(agent: &mut Agent) {
+    let side = first_side(agent);
+    side.backup(1, true).await;
+    assert_eq!(side.waiting().await, 2);
+}
+
+#[when("the agent pairs with another hub's token and the other hub approves it")]
+async fn pairs_with_another_hub_approved(agent: &mut Agent) {
+    pairs_with_another_hub(agent).await;
+    let world = &agent.pairing;
+    assert!(matches!(world.outcome, Some(Ok(_))), "{:?}", world.outcome);
+    let other = world.other_hub.as_ref().expect("another hub");
+    let id = world.first().agent_id;
+    let waiting = other.registry.agent(id).await.unwrap().unwrap();
+    other
+        .registry
+        .approve(id, waiting.key, other.clock.now())
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[when("the agent syncs with the other hub")]
+async fn syncs_with_other(agent: &mut Agent) {
+    let world = &mut agent.pairing;
+    let other = world.other_hub.as_ref().expect("another hub");
+    let connector = world.connector_to(other);
+    let machine = world.first.take().expect("the first agent");
+    let side = first_side(agent);
+    side.connector = connector;
+    let outcome = side.sync(&machine).await;
+    assert!(
+        matches!(outcome, Ok(Synced::Replayed { .. })),
+        "{outcome:?}"
+    );
+    agent.pairing.first = Some(machine);
+}
+
+#[then(regex = r#"^the other hub holds no report from "([^"]+)"$"#)]
+async fn other_holds_none(agent: &mut Agent, hostname: String) {
+    let world = &agent.pairing;
+    let machine = world.first();
+    assert_eq!(machine.hostname.to_string(), hostname);
+    let other = world.other_hub.as_ref().expect("another hub");
+    let held = other.inbox.reports(machine.agent_id).await.unwrap();
+    assert!(held.is_empty(), "{held:?}");
+}
+
 #[when("the agent leaves its hub")]
 async fn leaves(agent: &mut Agent) {
     let first = agent.pairing.first().clone();
@@ -84,6 +137,21 @@ async fn leaves(agent: &mut Agent) {
 async fn left(agent: &mut Agent) {
     let first = agent.pairing.first().clone();
     assert_eq!(first.pairing().leave().await, Ok(()));
+}
+
+/// What `unpair` did before #2078: it dropped the leases and pauses and
+/// forgot the pin, and kept the outbox.
+#[given("the agent left its hub on an earlier release, which kept the reports it hadn't sent")]
+async fn left_keeping_reports(agent: &mut Agent) {
+    let first = agent.pairing.first().clone();
+    first.leases.save(&HeldLeases::default()).await.unwrap();
+    first
+        .leases
+        .save_pauses(&HeldLeases::default())
+        .await
+        .unwrap();
+    first.identity.forget_pin().await.unwrap();
+    assert_eq!(first_side(agent).waiting().await, 2);
 }
 
 #[then("the agent holds no lease and no epoch floor")]

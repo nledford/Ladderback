@@ -237,6 +237,10 @@ impl Outbox for SqliteStore {
             .map(|row| epoch_of(&row, "epoch"))
             .transpose()
     }
+
+    async fn clear(&self) -> Result<(), StoreError> {
+        todo!()
+    }
 }
 
 #[async_trait]

@@ -47,6 +47,9 @@ pub async fn run(harness: &dyn OutboxHarness) {
     a_full_outbox_says_which_start_gave_way(harness).await;
     the_position_is_the_epoch_and_the_place_given_next(harness).await;
     a_new_epoch_keeps_the_places_and_the_reports_waiting(harness).await;
+    clearing_drops_every_report_and_the_position(harness).await;
+    the_first_report_after_clearing_starts_a_new_epoch(harness).await;
+    clearing_an_empty_outbox_succeeds(harness).await;
 }
 
 pub async fn run_inbox(harness: &dyn ReportInboxHarness) {
@@ -242,6 +245,48 @@ async fn the_new_epoch_outlives_the_old(
     );
     acknowledge(outbox.as_ref(), new, 3).await;
     assert_eq!(places(&waiting(outbox.as_ref()).await), [4]);
+}
+
+async fn clear(outbox: &dyn Outbox) {
+    ok(outbox.clear().await, "clearing the outbox");
+}
+
+/// Clearing lets go of every report, acknowledged or not, and of the
+/// outbox's place: it stands nowhere, as before its first report (#2078).
+async fn clearing_drops_every_report_and_the_position(harness: &dyn OutboxHarness) {
+    let outbox = harness.empty().await;
+    appended(outbox.as_ref(), &report(1, Happening::Started)).await;
+    appended(outbox.as_ref(), &report(1, Happening::Succeeded)).await;
+    clear(outbox.as_ref()).await;
+    assert!(waiting(outbox.as_ref()).await.is_empty());
+    assert_eq!(position(outbox.as_ref()).await, None);
+    drop(outbox);
+    let outbox = harness.reopened().await;
+    assert!(waiting(outbox.as_ref()).await.is_empty());
+    assert_eq!(position(outbox.as_ref()).await, None);
+}
+
+/// The report after clearing takes place 1 of an epoch other than the old
+/// one, so a hub that took the old epoch's places never sees one again
+/// (#2078, decision 177).
+async fn the_first_report_after_clearing_starts_a_new_epoch(harness: &dyn OutboxHarness) {
+    let outbox = harness.empty().await;
+    appended(outbox.as_ref(), &report(1, Happening::Started)).await;
+    appended(outbox.as_ref(), &report(1, Happening::Succeeded)).await;
+    let Some(old) = epoch_of(&waiting(outbox.as_ref()).await) else {
+        return;
+    };
+    clear(outbox.as_ref()).await;
+    appended(outbox.as_ref(), &report(2, Happening::Started)).await;
+    let after = waiting(outbox.as_ref()).await;
+    assert_eq!(places(&after), [1]);
+    assert!(after.iter().all(|entry| entry.epoch != old), "{after:?}");
+}
+
+async fn clearing_an_empty_outbox_succeeds(harness: &dyn OutboxHarness) {
+    let outbox = harness.empty().await;
+    clear(outbox.as_ref()).await;
+    assert!(waiting(outbox.as_ref()).await.is_empty());
 }
 
 async fn nothing_waits_at_first(harness: &dyn OutboxHarness) {
