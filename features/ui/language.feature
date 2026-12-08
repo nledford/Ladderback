@@ -57,7 +57,7 @@ Feature: Choosing the language of the web UI
     When I open the address "/settings?locale=ja"
     Then the page language is "ja"
     And the text direction is "ltr"
-    And the page shows the heading "言語"
+    And the page shows the section heading "言語"
 
   Scenario: A language chosen by keyboard alone shows the page in it, now and after a reload
     When I open the address "/settings"

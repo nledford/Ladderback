@@ -34,8 +34,14 @@ fn japanese_is_available_for_review_with_english_fallback() {
     let localizer = Localizer::new(&[tag("ja")]);
     assert_eq!(localizer.language(), tag("ja"));
     assert_eq!(localizer.direction(), Direction::Ltr);
-    assert_eq!(localizer.message(l10n::msg::UI_LANGUAGE_NAME, &[]).text(), "日本語");
-    assert_eq!(localizer.message(l10n::msg::UI_LANGUAGE_HEADING, &[]).text(), "言語");
+    assert_eq!(
+        localizer.message(l10n::msg::UI_LANGUAGE_NAME, &[]).text(),
+        "日本語"
+    );
+    assert_eq!(
+        localizer.message(l10n::msg::UI_LANGUAGE_HEADING, &[]).text(),
+        "言語"
+    );
     assert_eq!(
         localizer.message(l10n::msg::UI_LANGUAGE_NOT_KEPT, &[]).text(),
         "This browser didn't keep the language. Its settings may stop sites from keeping anything."
