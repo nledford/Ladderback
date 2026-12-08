@@ -146,6 +146,10 @@ enum Command {
         out: Option<std::path::PathBuf>,
         #[arg(long)]
         yes: bool,
+        #[arg(long, value_name = "N")]
+        number: Option<u32>,
+        #[arg(long, value_name = "FINGERPRINT")]
+        fingerprint: Option<String>,
         // Anything after the command, taken unread so a recovery seed given
         // there is refused without being shown, as a parse error would
         // show it.
@@ -305,6 +309,8 @@ fn description(path: &str, argument: Option<&str>) -> Option<MessageId> {
         ("hub-recover", None) => msg::CLI_HELP_HUB_RECOVER,
         ("hub-recover", Some("out")) => msg::CLI_HELP_HUB_RECOVER_OUT,
         ("hub-recover", Some("yes")) => msg::CLI_HELP_HUB_RECOVER_YES,
+        ("hub-recover", Some("number")) => msg::CLI_HELP_HUB_RECOVER_NUMBER,
+        ("hub-recover", Some("fingerprint")) => msg::CLI_HELP_HUB_RECOVER_FINGERPRINT,
         ("install-service", None) => msg::CLI_HELP_INSTALL_SERVICE,
         ("remove-service", None) => msg::CLI_HELP_REMOVE_SERVICE,
         ("check-keyring", None) => msg::CLI_HELP_CHECK_KEYRING,
@@ -384,9 +390,22 @@ fn main() -> ExitCode {
         Command::HubStatus { hostname } => hub::hub_status(hostname),
         Command::Unpair { yes } => hub::unpair(yes),
         Command::RecoveryKit { out, confirm } => hub::recovery_kit(out, confirm, plain),
-        Command::HubRecover { out, yes, given } => {
-            hub::hub_recover(out, yes, !given.is_empty(), plain)
-        }
+        Command::HubRecover {
+            out,
+            yes,
+            number,
+            fingerprint,
+            given,
+        } => hub::hub_recover(
+            out,
+            yes,
+            hub::KitGiven {
+                number,
+                fingerprint,
+            },
+            !given.is_empty(),
+            plain,
+        ),
         Command::ImportProfile {
             file,
             repo_name,
@@ -1702,9 +1721,29 @@ mod tests {
         assert!(matches!(
             parsed(&["hub-recover", "--out", "kit.txt", "--yes"]),
             Ok(Cli {
-                command: Command::HubRecover { out: Some(_), yes: true, given },
+                command: Command::HubRecover {
+                    out: Some(_),
+                    yes: true,
+                    number: None,
+                    fingerprint: None,
+                    given
+                },
                 ..
             }) if given.is_empty()
+        ));
+        // The kit's number and fingerprint are options, not taken as what
+        // follows: neither is secret (decision 185).
+        assert!(matches!(
+            parsed(&["hub-recover", "--yes", "--number", "2", "--fingerprint", "7K3Q-M9XD"]),
+            Ok(Cli {
+                command: Command::HubRecover {
+                    number: Some(2),
+                    fingerprint: Some(ref fingerprint),
+                    ref given,
+                    ..
+                },
+                ..
+            }) if fingerprint == "7K3Q-M9XD" && given.is_empty()
         ));
         for args in [
             ["hub-recover", "ABCD-EFGH"].as_slice(),

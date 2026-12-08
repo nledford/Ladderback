@@ -32,6 +32,7 @@ pub use hub::{
     RecoveryKit, RecoveryKitCommand, RemovalAsk, TokenAsk, TokenAskRefused, UnusedTokens,
     WatchMachines, progress_dto, proven_floors, signed_grants, time_of,
 };
+pub use hub::{Folder, KitClaim, KitFingerprint, MIN_NUMBERS_LEFT, kit_recovery_number};
 pub use machine::{Followed, NotAHostname, Refusal, Unconnected, Unpaired, hostname_or_own};
 pub use page::{PageAsk, PageRefused, PairFromPage, PairingAs, paired_shown};
 pub use session::{

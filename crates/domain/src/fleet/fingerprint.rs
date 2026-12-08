@@ -179,6 +179,49 @@ impl fmt::Debug for TokenId {
     }
 }
 
+/// A fingerprint as a person typed or pasted it, from a Recovery Kit or a
+/// screen: its 20 Crockford characters, in any case, with or without
+/// hyphens and whitespace, with Crockford's aliases (O for 0, I and L for
+/// 1). Read once where it enters, so a value of another shape, a pasted
+/// seed among them, is refused before anything else is asked.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TypedFingerprint([char; FINGERPRINT_CHARACTERS]);
+
+/// The characters a fingerprint shows: its first 100 bits, five bits to a
+/// character.
+const FINGERPRINT_CHARACTERS: usize = 20;
+
+impl TypedFingerprint {
+    /// `text` as a fingerprint: `None` unless it holds exactly 20 of
+    /// Crockford's characters, once hyphens and whitespace are dropped.
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut symbols = ['0'; FINGERPRINT_CHARACTERS];
+        let mut typed = typed_symbols(text);
+        for slot in &mut symbols {
+            let symbol = typed.next()?;
+            if !u8::try_from(symbol).is_ok_and(|byte| CROCKFORD.contains(&byte)) {
+                return None;
+            }
+            *slot = symbol;
+        }
+        typed.next().is_none().then_some(Self(symbols))
+    }
+}
+
+impl fmt::Debug for TypedFingerprint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let typed: String = self.0.iter().collect();
+        write!(f, "TypedFingerprint({typed})")
+    }
+}
+
+impl Fingerprint {
+    /// Whether `typed` is this fingerprint.
+    pub fn is(&self, typed: &TypedFingerprint) -> bool {
+        self.symbols().eq(typed.0.iter().copied())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,6 +347,42 @@ mod tests {
             "+2D449A3",
         ] {
             assert_eq!(TokenId::parse(text), None, "{text:?}");
+        }
+    }
+
+    /// `--fingerprint` is read before the seed: a value that isn't 20 of
+    /// Crockford's characters is refused at once, whatever its case,
+    /// hyphens or spacing, and a pasted seed most of all (§16, decision
+    /// 185).
+    #[test]
+    fn a_typed_fingerprint_is_twenty_crockford_characters() {
+        let fingerprint = Fingerprint::of_key(&PublicKey::from_bytes([0x11; KEY_BYTES]).unwrap());
+        for typed in [
+            "0BA4-K8RZ-QCK7-S3SN-5TCP",
+            "0ba4k8rzqck7s3sn5tcp",
+            " 0BA4 K8RZ\tQCK7-S3SN 5TCP ",
+            "OBA4-K8RZ-QCK7-S3SN-5TCP",
+        ] {
+            let parsed = TypedFingerprint::parse(typed).unwrap();
+            assert!(fingerprint.is(&parsed), "{typed}");
+            assert_eq!(
+                format!("{parsed:?}"),
+                "TypedFingerprint(0BA4K8RZQCK7S3SN5TCP)",
+                "{typed}"
+            );
+        }
+        let other = TypedFingerprint::parse("47Z3-3QX1-AJH6-2RKB-Z1A0").unwrap();
+        assert!(!fingerprint.is(&other));
+        for refused in [
+            "",
+            "-",
+            "0BA4-K8RZ-QCK7-S3SN-5TC",
+            "0BA4-K8RZ-QCK7-S3SN-5TCPX",
+            "0BA4-K8RZ-QCK7-S3SN-5TCU",
+            "0BA4-K8RZ-QCK7-S3SN-5TC!",
+            "ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789-ABCD-EFGH-JKMN-PQRS-TVWX",
+        ] {
+            assert_eq!(TypedFingerprint::parse(refused), None, "{refused:?}");
         }
     }
 }

@@ -45,7 +45,7 @@ use crate::{finish, say, text};
 mod recover;
 mod recovery_kit;
 
-pub(crate) use recover::hub_recover;
+pub(crate) use recover::{KitGiven, hub_recover};
 pub(crate) use recovery_kit::recovery_kit;
 
 /// The most bytes a pasted token's line may have: a token is at most a few

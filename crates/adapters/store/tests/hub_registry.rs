@@ -12,6 +12,7 @@ use domain::fleet::{
 };
 use domain::{AgentId, Uuid};
 use sqlx::SqliteConnection;
+use store::SqliteStore;
 use support::*;
 
 const AGENT_ID: &str = "00000000-0000-0000-0000-000000000001";
@@ -237,4 +238,65 @@ async fn a_registry_row_this_version_didnt_write_is_reported_as_corrupt() {
             "{name}: the report names the column {column}: {report}"
         );
     }
+}
+
+/// `hub-recover` reads whether the registry was used without changing the
+/// hub's database: a read-only open reads it, refuses every write, and
+/// makes no database where there is none (§16, decision 185).
+#[tokio::test]
+async fn a_read_only_open_reads_whether_the_registry_was_used_and_writes_nothing() {
+    let scratch = Scratch::new();
+    let store = scratch.open().await;
+    assert_eq!(store.used().await, Ok(false));
+    let mut raw = scratch.raw().await;
+    insert_agent(&mut raw, "00000000000000000001").await;
+    drop(raw);
+    store.close().await;
+
+    let read = SqliteStore::open_read_only(&scratch.path())
+        .await
+        .expect("the database opens to read");
+    assert_eq!(read.used().await, Ok(true));
+    let written = read
+        .record_tls_key(domain::fleet::Fingerprint::from_digest([7; 32]))
+        .await;
+    assert!(written.is_err(), "a read-only store wrote: {written:?}");
+    read.close().await;
+
+    let missing = scratch.dir().join("none.db");
+    assert!(SqliteStore::open_read_only(&missing).await.is_err());
+    assert!(!missing.exists(), "a read-only open made a database");
+}
+
+/// A database a newer Ladderback wrote holds migrations this build doesn't
+/// ship, and its registry may be kept in tables this build can't read: its
+/// empty tables prove nothing, so the read-only open refuses it as `open`
+/// does, and leaves it as it was (§16, decision 185).
+#[tokio::test]
+async fn a_read_only_open_refuses_a_database_a_newer_version_wrote() {
+    let scratch = Scratch::new();
+    let store = scratch.open().await;
+    let mut raw = scratch.raw().await;
+    sqlx::query(
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+         VALUES (9999, 'from the future', 1, X'00', 0)",
+    )
+    .execute(&mut raw)
+    .await
+    .expect("the newer migration is recorded");
+    drop(raw);
+    store.close().await;
+    let before = std::fs::read(scratch.path()).expect("the database reads");
+
+    let opened = SqliteStore::open_read_only(&scratch.path()).await;
+
+    assert!(
+        matches!(opened, Err(store::OpenError::NewerSchema { version: 9999 })),
+        "{opened:?}"
+    );
+    assert_eq!(
+        std::fs::read(scratch.path()).expect("the database reads"),
+        before,
+        "the refused database is left as it was"
+    );
 }

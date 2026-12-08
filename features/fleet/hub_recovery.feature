@@ -59,12 +59,70 @@ Feature: Recovering the hub with its recovery seed
     Then the hub's recovery-kit command shows the kit of recovery 1
     And the hub's recovery-kit command refuses a group of the kit the person kept before
 
+  # On an empty data folder, as after a disk lost with no backup, there is
+  # no recovery key to compare the seed with. The person checks the seed's
+  # fingerprint and the recovery number against the Recovery Kit, the
+  # recovery takes the kit's number plus one, and the hub grants nothing
+  # for 7 days and an hour, a hold written before the recovery is kept
+  # (§16, decision 185; I1).
+
+  Scenario: A hub is recovered onto an empty data folder from its Recovery Kit
+    Given an empty data folder and a Recovery Kit that shows recovery number 2
+    When the person says the old hub is gone and recovers from the kit, its fingerprint and the number 2 confirmed
+    Then the data folder keeps recovery 3, signed by the kit's recovery key, with a new hub key and a new recovery key
+    And the data folder holds a recovery hold of 7 days and an hour that hasn't run, from the time of the recovery
+    And the data folder records this computer as the hub's own
+    And the person is shown a new kit with the recovery number 3
+
+  Scenario: A recovery from the kit waits for the person to say the old hub is stopped or gone
+    Given an empty data folder and a Recovery Kit that shows recovery number 2
+    When the person recovers from the kit, its fingerprint and the number 2 confirmed, without saying the old hub is gone
+    Then the recovery is refused until the old hub is said gone
+    And the data folder holds no key, no recovery and no hold
+
+  Scenario: A fingerprint that isn't the seed's recovery key's changes nothing
+    Given an empty data folder and a Recovery Kit that shows recovery number 2
+    When the person says the old hub is gone and recovers from the kit with another kit's fingerprint
+    Then the recovery is refused, naming the fingerprint of the seed's recovery key
+    And the data folder holds no key, no recovery and no hold
+
+  Scenario: A recovery number that leaves too little room for later recoveries is refused
+    Given an empty data folder and a Recovery Kit that shows recovery number 2
+    When the person says the old hub is gone and recovers from the kit, its fingerprint and the number 4294966295 confirmed
+    Then the recovery is refused, naming 4294966294 as the highest number it takes
+    And the data folder holds no key, no recovery and no hold
+
+  Scenario: A hub started on the new disk but never used is recovered from the kit
+    Given a hub that started on an empty disk and has no machine, no spent token and no recovery
+    And a Recovery Kit that shows recovery number 2
+    When the person says the old hub is gone and recovers from the kit, its fingerprint and the number 2 confirmed
+    Then the hub's data folder reads as holding unused keys, which the recovery replaces
+    And the data folder keeps recovery 3, signed by the kit's recovery key, with a new hub key and a new recovery key
+
+  Scenario: A used hub's data folder doesn't take the kit's path
+    Given a hub with an approved machine
+    And a Recovery Kit that shows recovery number 2
+    When the person says the old hub is gone and recovers from the kit, its fingerprint and the number 2 confirmed
+    Then the recovery is refused, as the data folder has been used
+    And the hub's keys, recovery seed and recoveries are as they were
+
+  Scenario: The recovery hold is written before the recovery is kept
+    Given an empty data folder and a Recovery Kit that shows recovery number 2
+    And the data folder's recovery hold can't be written
+    When the person says the old hub is gone and recovers from the kit, its fingerprint and the number 2 confirmed
+    Then the recovery fails, and the data folder keeps no recovery and records no computer
+
+  # A hub that has paired a machine has been used, so hub-recover checks the
+  # seed against the recovery key it keeps; a hub never used takes the
+  # Recovery Kit's path (decision 185, "What counts as empty").
   @e2e
   Scenario: The hub's hub-recover command reads the seed on standard input, and the seed reaches nothing else
     Given a webhook listening on loopback that the rule "kit" sends "hub.recovery_kit_viewed" to
     And the hub's config sends its notifications by that rule
+    And a hub with a pairing token made at its terminal
     And the hub is serving on loopback
     And the hub's recovery seed is kept from its kit
+    And a machine named "e2e-laptop" paired with the token from its terminal
     When the hub stops
     And the hub's terminal runs the hub-recover command with --out and a new file, the seed on standard input in groups
     Then the command shows the fingerprint of the seed's recovery key
@@ -84,8 +142,10 @@ Feature: Recovering the hub with its recovery seed
 
   @e2e
   Scenario: The hub's hub-recover command refuses a seed that isn't the hub's, and changes nothing
-    Given the hub is serving on loopback
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
     And the hub's recovery seed is kept from its kit
+    And a machine named "e2e-laptop" paired with the token from its terminal
     When the hub stops
     And the hub's terminal runs the hub-recover command with a recovery seed that isn't the hub's in small letters on standard input
     Then the command refuses, naming the seed's fingerprint and the hub's recovery key's
@@ -94,8 +154,10 @@ Feature: Recovering the hub with its recovery seed
 
   @e2e
   Scenario: The hub's hub-recover command stopped while it waits for the seed leaves no file
-    Given the hub is serving on loopback
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
     And the hub's recovery seed is kept from its kit
+    And a machine named "e2e-laptop" paired with the token from its terminal
     When the hub stops
     And the hub's terminal runs the hub-recover command with --out and a new file, and Ctrl-C stops it while it waits for the seed
     Then the command made no file
@@ -139,8 +201,10 @@ Feature: Recovering the hub with its recovery seed
 
   @e2e
   Scenario: The hub's hub-recover command, told the old hub is gone, ends recovery mode on another computer
-    Given the hub is serving on loopback
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
     And the hub's recovery seed is kept from its kit
+    And a machine named "e2e-laptop" paired with the token from its terminal
     And the hub has stopped
     And the hub's data folder records another computer's machine identifier, as a copy's does
     When the hub serves again on the same address
@@ -162,8 +226,10 @@ Feature: Recovering the hub with its recovery seed
   # and stands for the person declining here.
   @e2e
   Scenario: The hub's hub-recover command on another computer, not told the old hub is gone, changes nothing
-    Given the hub is serving on loopback
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
     And the hub's recovery seed is kept from its kit
+    And a machine named "e2e-laptop" paired with the token from its terminal
     And the hub has stopped
     And the hub's data folder records another computer's machine identifier, as a copy's does
     When the hub's terminal runs the hub-recover command with --out and a new file, the seed on standard input in groups
@@ -197,3 +263,40 @@ Feature: Recovering the hub with its recovery seed
     Then the hub's page says the recovery hold has 7 days and an hour left, less the time it served
     When the hub serves a while and is told to stop
     Then the hub's recovery hold file says it ran at least the time the hub served, at most the time since it was written, and only its owner may read it
+
+  # On an empty data folder the command always asks whether the old hub is
+  # stopped or gone, which --yes answers, and the person matches the seed's
+  # fingerprint and the number with the kit, which --fingerprint and
+  # --number give ahead; --yes never confirms the fingerprint (§16,
+  # decision 185).
+  @e2e
+  Scenario: The hub's hub-recover command recovers a hub onto an empty data folder from its kit, and the seed reaches nothing else
+    Given an empty data folder for the hub, and a Recovery Kit that shows recovery number 2
+    When the hub's terminal runs the hub-recover command with --yes, --number 2, the kit's --fingerprint, --out and a new file, the seed on standard input in groups
+    Then the command says one kit recovers once, names the hub's data folder, and says each machine leaves the old hub before it pairs again
+    And the file holds the hub's new recovery seed in 13 groups of four, with the recovery number 3
+    And the hub's data folder keeps recovery 3, signed by the kit's recovery key, and a recovery hold that hasn't run
+    And the hub's data folder records this computer's machine identifier
+    And neither recovery seed nor the new hub key's seed, as hex or as the kit's text, is in the hub's logs, the webhook's requests, the command's output, arguments or environment, or any file the hub or the command wrote but the new kit's and each new seed's own, and no staged key file is left
+    When the hub serves on loopback
+    Then the hub's page says the recovery hold has 7 days and an hour left, less the time it served
+
+  @e2e
+  Scenario: The hub's hub-recover command on an empty data folder doesn't take --yes as the fingerprint's confirmation
+    Given an empty data folder for the hub, and a Recovery Kit that shows recovery number 2
+    When the hub's terminal runs the hub-recover command with --yes, --number 2, --out and a new file, the seed on standard input in groups
+    Then the command refuses, saying --yes doesn't confirm the fingerprint and to give --fingerprint
+    And the command made no file
+    And the hub's data folder holds no key file, no recovery and no hold
+
+  # The command makes a data folder that doesn't exist, so one run as the
+  # wrong user, or without the hub's LADDERBACK_DATA_DIR, would recover
+  # into another folder than the hub's: it names the folder before it
+  # reads the seed, and says to run it as the user the hub runs as.
+  @e2e
+  Scenario: The hub's hub-recover command on an empty data folder names the folder before it reads the seed
+    Given an empty data folder for the hub, and a Recovery Kit that shows recovery number 2
+    When the hub's terminal runs the hub-recover command with --number 2, the kit's --fingerprint, --out and a new file, the seed on standard input in groups
+    Then the command refuses for want of a terminal, naming the hub's data folder and the user the hub runs as
+    And the command made no file
+    And the hub's data folder holds no key file, no recovery and no hold

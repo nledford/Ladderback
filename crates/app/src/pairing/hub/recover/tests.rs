@@ -573,3 +573,5 @@ async fn a_kit_whose_view_cant_be_recorded_makes_no_recovery() {
     assert_eq!(identity.recoveries().await, Ok(HubRecoveries::default()));
     assert_eq!(hub_seed(&identity).await, Some([1; 32]));
 }
+
+mod kit;

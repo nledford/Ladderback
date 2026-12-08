@@ -615,4 +615,13 @@ impl AgentRegistry for SqliteStore {
         tx.commit().await.map_err(unavailable)?;
         Ok(lapsed)
     }
+
+    async fn used(&self) -> Result<bool, StoreError> {
+        let _call = self.call().await;
+        let used: bool = sqlx::query_scalar(sql::REGISTRY_USED)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(unavailable)?;
+        Ok(used)
+    }
 }

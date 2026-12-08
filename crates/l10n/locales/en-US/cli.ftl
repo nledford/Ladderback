@@ -780,9 +780,6 @@ cli-hub-recover-no-user = the { -hub } wasn't recovered, because this computer d
 # `ladderback hub-recover` was run by a user who doesn't own the data folder. It read no seed and changed nothing.
 cli-hub-recover-not-owner = the { -hub } wasn't recovered: only the user who owns the { -hub }'s data folder, the user the { -hub } runs as, may recover it. Run the command as that user.
 
-# `ladderback hub-recover` ran on a computer whose data folder holds no recovery key: it isn't a hub, or its data folder is empty. Nothing changed.
-cli-hub-recover-not-a-hub = this computer's data folder holds no { -hub } recovery key, so there is nothing to recover. Run the command on the { -hub }'s own computer, as the user it runs as.
-
 # `ladderback hub-recover` ran while the hub's daemon holds the data folder. The hub's key changes only while no connection is open, so it read no seed and changed nothing.
 # $path (text): the data folder.
 cli-hub-recover-daemon-running = the { -hub } is running on { $path }, so it wasn't recovered: its key changes only while the { -hub } is stopped. Stop the { -hub }, run the command again, then start the { -hub }.
@@ -800,7 +797,7 @@ cli-hub-recover-seed-key = The seed's recovery key: { $fingerprint }
 # The seed `ladderback hub-recover` read makes a recovery key other than the hub's. Nothing changed.
 # $seed (text): the fingerprint of the seed's recovery key.
 # $kept (text): the fingerprint of the hub's recovery key.
-cli-hub-recover-wrong-seed = that seed isn't this { -hub }'s, so nothing was changed: its recovery key is { $seed }, and this { -hub }'s is { $kept }. Check the seed against your Recovery Kit; a kit an earlier recovery replaced no longer recovers the { -hub }.
+cli-hub-recover-wrong-seed = that seed isn't this { -hub }'s, so nothing was changed: its recovery key is { $seed }, and this { -hub }'s is { $kept }. Check the seed against your Recovery Kit; a kit an earlier recovery replaced no longer recovers the { -hub }. If this data folder belongs to another { -hub } that has been used, the kit can't recover onto it: move it aside, then run the command again on an empty data folder.
 
 # The hub was recovered as many times as a recovery number holds. Nothing changed.
 cli-hub-recover-number-exhausted = this { -hub } can't be recovered again: its recovery number is at the most there is. Nothing was changed.
@@ -847,6 +844,69 @@ cli-hub-recover-old-hub-gone-declined = Not recovered: no seed was read, nothing
 # Standard input isn't a terminal and `--yes` wasn't given, so `ladderback hub-recover` couldn't ask whether the old hub is stopped or gone. No seed was read.
 # The command is typed as it is: keep it a string literal.
 cli-hub-recover-old-hub-gone-no-terminal = No terminal to ask on whether the old { -hub } is stopped or gone, so no seed was read, nothing changed, and the { -hub } stays in recovery mode. If it is, run { "ladderback hub-recover --yes" }.
+
+# `ladderback hub-recover` from the Recovery Kit on a data folder holding a recovery cut short after it was kept: the command finished that recovery, so the folder has been used and the kit can't recover onto it. Unlike cli-hub-recover-folder-used, something changed: the earlier recovery is complete, and its new kit is the one to keep.
+# $path (text): the data folder.
+cli-hub-recover-earlier-recovery-finished = the { -hub } wasn't recovered from this Recovery Kit: the data folder { $path } held a recovery cut short earlier, which is now complete, so the folder has been used. Run { "ladderback recovery-kit" }, which shows the Recovery Kit that recovery made, and store it; the old kit's seed no longer recovers the { -hub }.
+
+# `ladderback hub-recover` on a data folder that has been used: it holds machines, spent pairing tokens, a recovery, or a paired machine's pin, and no recovery key the seed matches. The Recovery Kit's path would lose all that, so nothing changed and no seed was compared.
+# $path (text): the data folder.
+cli-hub-recover-folder-used = the { -hub } wasn't recovered: the data folder { $path } has been used, so the Recovery Kit can't recover onto it, and nothing was changed. If the { -hub } you are recovering is gone, stop { -brand-name }, move the folder aside, then run the command again on an empty data folder.
+
+# `ladderback hub-recover` on an empty data folder asks this before it reads the seed: a recovery from the Recovery Kit goes ahead only once the person says the old hub is stopped or gone. It names the data folder the recovery goes into, which the command made if it wasn't there, so a person who ran it as another user than the hub's sees the wrong folder before anything changes. Ends with the answers, typed as they are.
+# $path (text): the data folder the recovery goes into.
+# The variable's name is typed as it is: keep it a string literal.
+cli-hub-recover-kit-old-hub-gone-confirm = This recovers the { -hub } from its Recovery Kit into the data folder { $path }, which must be the one the { -hub } runs with: run the command as the user the { -hub } runs as, with its { "LADDERBACK_DATA_DIR" } if it sets one. Go ahead only if the old { -hub } is stopped or gone for good: two { -hub }s would both grant leases. Is the old { -hub } stopped or gone? { "[y/N]" }
+
+# The person answered anything but `y` to cli-hub-recover-kit-old-hub-gone-confirm. No seed was read.
+cli-hub-recover-kit-old-hub-gone-declined = Not recovered: no seed was read and nothing changed. Stop the old { -hub } first, then run the command again.
+
+# Standard input isn't a terminal and `--yes` wasn't given, so `ladderback hub-recover` couldn't ask whether the old hub is stopped or gone. No seed was read. It names the data folder the recovery would go into, as cli-hub-recover-kit-old-hub-gone-confirm does.
+# $path (text): the data folder the recovery would go into.
+# The command is typed as it is: keep it a string literal.
+cli-hub-recover-kit-old-hub-gone-no-terminal = No terminal to ask on whether the old { -hub } is stopped or gone, so no seed was read and nothing changed. The recovery would go into the data folder { $path }: run the command as the user the { -hub } runs as, so it is the { -hub }'s. If the old { -hub } is stopped or gone, run { "ladderback hub-recover --yes" }.
+
+# Said before `ladderback hub-recover` asks for the confirmation, when the data folder holds the keys of a hub that started on this disk but was never used: the recovery replaces them.
+cli-hub-recover-unused-keys = This data folder holds the keys of a { -hub } that has never been used, as when { -brand-name } started as a { -hub } here first. The recovery replaces them with the keys the Recovery Kit hands over to.
+
+# `ladderback hub-recover` on an empty data folder asks for the recovery number printed on the Recovery Kit. A space follows the prompt.
+cli-hub-recover-number-prompt = Recovery number on the Recovery Kit:
+
+# What the person typed for the recovery number isn't a whole number from 0 up. Nothing changed.
+cli-hub-recover-not-a-number = that isn't a recovery number, so nothing was changed. The Recovery Kit shows it as a whole number, such as 2; type it as it is shown.
+
+# Standard input isn't a terminal, so `ladderback hub-recover` couldn't ask for the Recovery Kit's recovery number, and `--number` wasn't given. No seed was read.
+# The option is typed as it is: keep it a string literal.
+cli-hub-recover-number-no-terminal = No terminal to ask on for the recovery number on the Recovery Kit, so no seed was read and nothing changed. Give it with { "--number" }, as the kit shows it.
+
+# The recovery number typed from the Recovery Kit leaves too little room above it: later recoveries need numbers of their own, and once they run out every machine pairs again with a token. Nothing changed.
+# $most (number): the highest recovery number the command takes.
+cli-hub-recover-number-too-high = the { -hub } wasn't recovered: a recovery number above { $most } leaves too little room for the recoveries after this one, so nothing was changed. Check the number against your Recovery Kit.
+
+# `ladderback hub-recover` on an empty data folder, at a terminal: it has shown the fingerprint of the recovery key the seed makes (cli-hub-recover-seed-key), and asks the person to check it and the recovery number against the Recovery Kit. Ends with the answers, typed as they are.
+# $fingerprint (text): the fingerprint of the seed's recovery key.
+# $number (number): the recovery number the person gave.
+cli-hub-recover-kit-confirm = Check both against your Recovery Kit: the recovery key { $fingerprint } and the recovery number { $number }. Do both match the kit? { "[y/N]" }
+
+# The person answered anything but `y` to cli-hub-recover-kit-confirm. Nothing changed.
+cli-hub-recover-kit-declined = Not recovered: nothing changed. Check the seed and the recovery number against your Recovery Kit, then run the command again.
+
+# Standard input isn't a terminal and `--fingerprint` wasn't given, so `ladderback hub-recover` couldn't ask the person to check the seed's fingerprint against the Recovery Kit. `--yes` answers only whether the old hub is gone. Nothing changed.
+# The options are typed as they are: keep them string literals.
+cli-hub-recover-fingerprint-no-terminal = No terminal to check the seed's recovery key against the Recovery Kit on, and { "--yes" } doesn't confirm it, so nothing changed. Give the recovery key's fingerprint printed on the kit with { "--fingerprint" }.
+
+# What was given with `--fingerprint` isn't a fingerprint's 20 characters, so `ladderback hub-recover` refused it before it read the seed. The value isn't shown: a seed pasted there would be shown again. Nothing changed.
+# The option and the example fingerprint are typed as they are: keep them string literals.
+cli-hub-recover-not-a-fingerprint = that isn't a fingerprint, so no seed was read and nothing changed. Give { "--fingerprint" } the recovery key's fingerprint printed on the Recovery Kit: 20 letters and digits in groups of four, such as { "7K3Q-M9XD-2RTV-8HFA-QW5N" }. Never give the seed there: the shell's history would keep it.
+
+# The fingerprint given with `--fingerprint` isn't the one of the recovery key the seed makes: a mistyped seed, or another kit's. Nothing changed.
+# $seed (text): the fingerprint of the seed's recovery key.
+cli-hub-recover-fingerprint-mismatch = that seed doesn't match the fingerprint given, so nothing was changed: the seed's recovery key is { $seed }. Check the seed and the fingerprint against your Recovery Kit.
+
+# Said after cli-hub-recover-done when the hub was recovered onto an empty data folder from its Recovery Kit. It names the data folder the recovery went into, since the old kit is destroyed only once that is the hub's. The old kit recovered once and no longer does. A machine still paired with the old hub refuses another hub's pairing token, so until such machines can follow this recovery each leaves the old hub first (`ladderback unpair`, with its daemon stopped) and pairs again with a token, after waiting 7 days and an hour from the old hub's stop so no lease it granted still runs (I1); a machine whose repositories are all `maintenance = "hub"` may rejoin at once. The hub grants no lease for 7 days and an hour, while it runs.
+# $path (text): the data folder the recovery went into.
+# The commands are typed as they are: keep them string literals.
+cli-hub-recover-from-kit-done = The { -hub } was recovered into the data folder { $path }. One Recovery Kit recovers a { -hub } once: once you are sure that is the folder the { -hub } runs with, as the user it runs as, and the new kit is kept, destroy the old kit. A { -machine } still paired with the old { -hub } refuses another { -hub }'s pairing token, so on each { -machine }: wait until 7 days and an hour have passed since the old { -hub } stopped, so every lease it granted has run out, then stop { -brand-name }, run { "ladderback unpair" }, and pair it again with a token made on this { -hub } ({ "ladderback pairing-token" }). The { -hub } grants no lease for 7 days and an hour of running, while the old { -hub }'s leases run out; backups go on meanwhile. A { -machine } whose repositories are all set to { "maintenance = \"hub\"" } maintains nothing itself and may rejoin at once.
 
 # The { -hub } didn't start because a key file in its data folder holds no key it can use. The file was left as it is, and no new key was made in its place.
 # $file (text): the file's name in the data folder, such as hub-key.
@@ -1130,8 +1190,14 @@ cli-help-hub-recover = Recover this { -hub } with the recovery seed from its Rec
 # `ladderback hub-recover --help`: what `--out` does.
 cli-help-hub-recover-out = Write the new Recovery Kit to this new file, which only you can read, instead of the terminal
 
-# `ladderback hub-recover --help`: what `--yes` does. Asked only on another computer than the one the hub's data folder records.
+# `ladderback hub-recover --help`: what `--yes` does. Asked on another computer than the one the hub's data folder records, and always on an empty data folder. It never confirms the fingerprint.
 cli-help-hub-recover-yes = Answer that the old { -hub } is stopped or gone without asking, as when there is no terminal to ask on
+
+# `ladderback hub-recover --help`: what `--number` does. Used only on an empty data folder.
+cli-help-hub-recover-number = On an empty data folder, the recovery number the Recovery Kit shows, as when there is no terminal to ask on
+
+# `ladderback hub-recover --help`: what `--fingerprint` does. Used only on an empty data folder; `--yes` doesn't stand in for it.
+cli-help-hub-recover-fingerprint = On an empty data folder, the recovery key's fingerprint the Recovery Kit shows, which the seed must match, as when there is no terminal to check it on
 
 # What `mcp --connect` does. The address is the one used when none follows: keep it a string literal.
 cli-help-mcp-connect = Drive the running daemon at this address through its API; { "http://127.0.0.1:9898" } when no address follows

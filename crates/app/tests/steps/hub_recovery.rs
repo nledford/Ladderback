@@ -18,6 +18,9 @@ use domain::fleet::{
 
 use super::{Agent, PairingWorld};
 
+#[path = "hub_recovery/kit.rs"]
+mod kit;
+
 /// The operating-system user who runs the command.
 const USER: &str = "nick";
 
@@ -34,6 +37,8 @@ pub(super) struct RecoveryWorld {
     recovered: Option<Result<RecoveryKit, RecoverRefused>>,
     /// How many recoveries the world has made, so each draws other seeds.
     made: u64,
+    /// The recovery onto an empty data folder from the Recovery Kit.
+    kit: kit::KitWorld,
 }
 
 /// What the hub's key files hold of its keys and its recoveries.

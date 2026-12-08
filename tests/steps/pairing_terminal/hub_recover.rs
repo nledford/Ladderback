@@ -321,9 +321,9 @@ async fn shows_the_seed_key(agent: &mut Agent) {
 }
 
 #[then(
-    "the file holds the hub's new recovery seed in 13 groups of four, with the recovery number 1"
+    regex = r"^the file holds the hub's new recovery seed in 13 groups of four, with the recovery number (\d+)$"
 )]
-async fn file_holds_new_kit(agent: &mut Agent) {
+async fn file_holds_new_kit(agent: &mut Agent, number: u32) {
     let seed = FileIdentity::in_data_dir(&data_dir(agent))
         .seed(SeedFile::RecoverySeed)
         .await
@@ -335,7 +335,7 @@ async fn file_holds_new_kit(agent: &mut Agent) {
     let path = agent.pairing_terminal.kit_file.clone().expect("a file");
     let kit = std::fs::read_to_string(&path).expect("the kit's file");
     assert!(kit.contains(&text), "the file holds the new seed");
-    assert!(kit.contains("recovery number 1"), "{kit}");
+    assert!(kit.contains(&format!("recovery number {number}")), "{kit}");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
@@ -706,4 +706,171 @@ fn refused_unreadable_identifier(agent: &mut Agent) {
             .expect("the identifier file"),
         NO_IDENTIFIER
     );
+}
+
+/// The seed on the Recovery Kit of a hub whose disk was lost: no hub of
+/// the run makes it, so it is searched for where it must not be.
+fn lost_hubs_seed() -> SigningSeed {
+    let mut bytes = [0_u8; 32];
+    for (index, byte) in (0_u8..).zip(bytes.iter_mut()) {
+        *byte = index.wrapping_mul(53).wrapping_add(0x11);
+    }
+    SigningSeed::from_bytes(bytes)
+}
+
+/// The fingerprint of the recovery key the lost hub's kit shows.
+fn lost_hubs_fingerprint() -> String {
+    let key = AwsLcSigning
+        .public_key(&lost_hubs_seed())
+        .expect("the seed's key");
+    Fingerprint::of_key(&key).to_string()
+}
+
+#[given("an empty data folder for the hub, and a Recovery Kit that shows recovery number 2")]
+fn empty_data_folder(agent: &mut Agent) {
+    let data = data_dir(agent);
+    std::fs::create_dir_all(&data).expect("the hub's data folder");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700))
+            .expect("the data folder's mode");
+    }
+    agent.pairing_terminal.kit_seed = Some(forms(&lost_hubs_seed()));
+}
+
+#[when(
+    "the hub's terminal runs the hub-recover command with --yes, --number 2, the kit's --fingerprint, --out and a new file, the seed on standard input in groups"
+)]
+async fn recovers_from_the_kit(agent: &mut Agent) {
+    let (seed, _) = the_seed(agent).await;
+    let mut args = vec![
+        "--yes".to_owned(),
+        "--number".to_owned(),
+        "2".to_owned(),
+        "--fingerprint".to_owned(),
+        lost_hubs_fingerprint(),
+    ];
+    args.extend(out_args(agent));
+    hub_recover(agent, args, Input::Text(format!("{seed}\n"))).await;
+}
+
+#[when(
+    "the hub's terminal runs the hub-recover command with --yes, --number 2, --out and a new file, the seed on standard input in groups"
+)]
+async fn recovers_from_the_kit_without_fingerprint(agent: &mut Agent) {
+    let (seed, _) = the_seed(agent).await;
+    let mut args = vec!["--yes".to_owned(), "--number".to_owned(), "2".to_owned()];
+    args.extend(out_args(agent));
+    hub_recover(agent, args, Input::Text(format!("{seed}\n"))).await;
+}
+
+#[when(
+    "the hub's terminal runs the hub-recover command with --number 2, the kit's --fingerprint, --out and a new file, the seed on standard input in groups"
+)]
+async fn recovers_from_the_kit_without_yes(agent: &mut Agent) {
+    let (seed, _) = the_seed(agent).await;
+    let mut args = vec![
+        "--number".to_owned(),
+        "2".to_owned(),
+        "--fingerprint".to_owned(),
+        lost_hubs_fingerprint(),
+    ];
+    args.extend(out_args(agent));
+    hub_recover(agent, args, Input::Text(format!("{seed}\n"))).await;
+}
+
+#[then(
+    "the command refuses for want of a terminal, naming the hub's data folder and the user the hub runs as"
+)]
+async fn refused_naming_the_folder(agent: &mut Agent) {
+    let folder = data_dir(agent).display().to_string();
+    let said = said(agent);
+    assert!(!said.success, "{said:?}");
+    for expected in [
+        "No terminal",
+        folder.as_str(),
+        "as the user the hub runs as",
+    ] {
+        assert!(said.stderr.contains(expected), "{expected}: {said:?}");
+    }
+}
+
+#[then(
+    "the command says one kit recovers once, names the hub's data folder, and says each machine leaves the old hub before it pairs again"
+)]
+async fn says_one_kit_recovers_once(agent: &mut Agent) {
+    let folder = data_dir(agent).display().to_string();
+    let said = said(agent);
+    assert!(said.success, "{said:?}");
+    for expected in [
+        "recovers a hub once",
+        "destroy the old kit",
+        folder.as_str(),
+        "ladderback unpair",
+        "ladderback pairing-token",
+        "7 days and an hour",
+        // The wait before a machine unpairs, so no old lease still runs (I1).
+        "have passed since the old",
+    ] {
+        assert!(said.stderr.contains(expected), "{expected}: {said:?}");
+    }
+}
+
+#[then(
+    "the hub's data folder keeps recovery 3, signed by the kit's recovery key, and a recovery hold that hasn't run"
+)]
+async fn keeps_kit_recovery(agent: &mut Agent) {
+    let identity = FileIdentity::in_data_dir(&data_dir(agent));
+    let recoveries = identity.recoveries().await.expect("hub-recoveries reads");
+    let numbers: Vec<u32> = recoveries
+        .as_slice()
+        .iter()
+        .map(|recovery| recovery.number)
+        .collect();
+    assert_eq!(numbers, [3]);
+    let recovery = recoveries.last().expect("a recovery");
+    let kit_key = AwsLcSigning
+        .public_key(&lost_hubs_seed())
+        .expect("the seed's key");
+    assert_eq!(recovery.old_recovery_key, kit_key);
+    assert_eq!(
+        identity
+            .recovery_key()
+            .await
+            .expect("the recovery key reads"),
+        Some(recovery.new_recovery_key)
+    );
+    let hold = identity
+        .recovery_hold()
+        .await
+        .expect("the hold reads")
+        .expect("a hold");
+    assert_eq!(hold.held_for(), domain::SignedDuration::ZERO);
+    agent.pairing_terminal.hold_written = Some(std::time::Instant::now());
+}
+
+#[then(
+    "the command refuses, saying --yes doesn't confirm the fingerprint and to give --fingerprint"
+)]
+async fn refused_yes_without_fingerprint(agent: &mut Agent) {
+    let said = said(agent);
+    assert!(
+        !said.success
+            && said.stderr.contains("--yes doesn't confirm")
+            && said.stderr.contains("--fingerprint"),
+        "{said:?}"
+    );
+}
+
+#[then("the hub's data folder holds no key file, no recovery and no hold")]
+async fn holds_no_key_file(agent: &mut Agent) {
+    let data = data_dir(agent);
+    let left: Vec<String> = std::fs::read_dir(&data)
+        .expect("the data folder")
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("hub-") || name.ends_with(".recovery"))
+        .collect();
+    assert!(left.is_empty(), "the data folder holds {left:?}");
 }
