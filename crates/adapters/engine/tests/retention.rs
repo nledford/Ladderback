@@ -98,6 +98,18 @@ async fn rustic_retention_meets_the_retention_contract() {
 }
 
 #[tokio::test]
+async fn evaluation_does_not_recreate_a_missing_opendal_root() {
+    let scratch = Scratch::new();
+    let root = scratch.dir.path().join("unplugged").join("repository");
+    let access = support::Location::opendal_fs(&root, None).access(PASSWORD);
+    RusticRetention
+        .removes(&access, &RetentionPolicy::default(), &[])
+        .await
+        .expect_err("a missing repository cannot be evaluated");
+    assert!(!root.parent().unwrap().exists());
+}
+
+#[tokio::test]
 async fn an_error_never_carries_the_repository_credentials() {
     // A repository string with credentials in it, pointed at a port
     // nothing listens on: the open fails, and its detail must come back

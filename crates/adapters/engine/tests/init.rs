@@ -179,3 +179,16 @@ async fn a_backup_where_the_repository_folder_is_not_there_fails_as_no_config_an
         assert!(missing.is_dir(), "Create made no folder at {missing:?}");
     }
 }
+
+#[tokio::test]
+async fn missing_atomic_write_directory_is_not_created() {
+    let scratch = Scratch::new();
+    let root = scratch.dir.path().join("repository");
+    fs::create_dir_all(&root).unwrap();
+    let atomic = scratch.dir.path().join("unplugged").join("temporary");
+    let location = Location::opendal_fs(&root, Some(&atomic));
+    let events = run_to_end(&engine(), Job::Init(location.access(PASSWORD))).await;
+    failed(&events);
+    assert!(!atomic.parent().unwrap().exists());
+    assert!(contents(&root).is_empty());
+}
