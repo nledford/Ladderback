@@ -52,6 +52,8 @@ const GIVEN: &str = "UPDATE sync_outbox_meta SET last_seq = ? WHERE id = 1";
 const WAITING: &str = "SELECT seq, op_id, happening, code, args, detail, warnings, more_warnings, \
      at FROM sync_outbox \
      WHERE seq > ? ORDER BY seq LIMIT ?";
+const CLEAR: &str = "DELETE FROM sync_outbox";
+const FORGET_META: &str = "DELETE FROM sync_outbox_meta";
 const ACKNOWLEDGE: &str = "DELETE FROM sync_outbox WHERE seq <= ?";
 const WATERMARK: &str = "SELECT seq FROM sync_watermarks WHERE machine_id = ? AND epoch = ?";
 /// The report the hub took at a place of an agent's epoch, the last taken
@@ -238,8 +240,25 @@ impl Outbox for SqliteStore {
             .transpose()
     }
 
+    /// One transaction, so a crash keeps the outbox whole or leaves it
+    /// empty; with the meta row gone, the next append makes a new random
+    /// epoch (`NEW_META`).
     async fn clear(&self) -> Result<(), StoreError> {
-        todo!()
+        let _call = self.call().await;
+        let mut conn = self.pool.acquire().await.map_err(unavailable)?;
+        let mut tx = conn
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(unavailable)?;
+        sqlx::query(CLEAR)
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        sqlx::query(FORGET_META)
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        tx.commit().await.map_err(unavailable)
     }
 }
 

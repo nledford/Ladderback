@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use domain::fleet::{
     AgentRecord, AgentStatus, ApprovalRefused, BindingKind, Challenge, Fingerprint, Handshakes,
-    Hostname, HubAddress, KeyFile, PairAnswer, PairingToken, PublicKey, Refused, SeedFile,
-    Signature, TokenTls, WireName,
+    Hostname, HubAddress, KeyFile, OutboxEpoch, OutboxPosition, PairAnswer, PairingToken,
+    PublicKey, Refused, SeedFile, Signature, TokenTls, WireName,
 };
 use domain::maintenance::{EpochFloor, HeldLease, HeldLeases, LeaseEpoch};
 use domain::{AgentId, RepositoryId, SignedDuration, Timestamp, Uuid};
@@ -11,10 +11,11 @@ use domain::{AgentId, RepositoryId, SignedDuration, Timestamp, Uuid};
 use super::*;
 use crate::fakes::{
     FakeClock, FakeSigning, InMemoryAgentRegistry, InMemoryIdentity, InMemoryLeaseCache,
-    SeededRandom,
+    InMemoryOutbox, SeededRandom,
 };
 use crate::ports::{
-    AgentRegistry, Clock, Identity, IdentityError, LeaseCache, Signing, StoreError,
+    AgentRegistry, Appended, Clock, Identity, IdentityError, LeaseCache, Outbox, OutboxEntry,
+    Signing, StoreError,
 };
 
 pub(super) const EXPORTER: [u8; 32] = [0xee; 32];
@@ -69,13 +70,27 @@ pub(super) fn agent(identity: Arc<InMemoryIdentity>) -> AgentPairing {
 
 /// An agent whose leases and epoch floors are in `leases`.
 fn agent_keeping(identity: Arc<InMemoryIdentity>, leases: Arc<dyn LeaseCache>) -> AgentPairing {
+    agent_reporting(identity, leases, Arc::new(outbox()))
+}
+
+/// An agent whose leases are in `leases` and reports in `outbox`.
+fn agent_reporting(
+    identity: Arc<InMemoryIdentity>,
+    leases: Arc<dyn LeaseCache>,
+    outbox: Arc<dyn Outbox>,
+) -> AgentPairing {
     AgentPairing::new(
         identity,
         Arc::new(FakeSigning),
         Arc::new(SeededRandom::new(9_000)),
         leases,
+        outbox,
         Arc::new(FakeClock::new(paired_at())),
     )
+}
+
+fn outbox() -> InMemoryOutbox {
+    InMemoryOutbox::new(OutboxEpoch::from_uuid(Uuid::nil()))
 }
 
 /// When the agent's clock says it paired, apart from the hub's clock.
@@ -1098,6 +1113,9 @@ async fn a_taken_hostname_names_its_holder() {
         Arc::new(FakeSigning),
         Arc::new(SeededRandom::new(77_000)),
         Arc::new(InMemoryLeaseCache::default()),
+        Arc::new(crate::fakes::InMemoryOutbox::new(
+            domain::fleet::OutboxEpoch::from_uuid(domain::Uuid::nil()),
+        )),
         Arc::new(FakeClock::new(paired_at())),
     );
     let keys = hub.pairing.keys().await.unwrap();
@@ -1459,4 +1477,111 @@ async fn i1_a_machine_that_cant_drop_its_leases_keeps_its_pin() {
         "{outcome:?}"
     );
     assert!(identity.pin().await.unwrap().is_some());
+}
+
+/// An outbox that can't be written, as a full or read-only disk leaves it.
+struct Unclearable;
+
+#[async_trait::async_trait]
+impl Outbox for Unclearable {
+    async fn append(&self, _: &domain::fleet::AgentReport) -> Result<Appended, StoreError> {
+        Err(read_only())
+    }
+
+    async fn unacknowledged(
+        &self,
+        _: Option<domain::fleet::ReportSeq>,
+        _: usize,
+    ) -> Result<Vec<OutboxEntry>, StoreError> {
+        Err(read_only())
+    }
+
+    async fn acknowledge(
+        &self,
+        _: OutboxEpoch,
+        _: domain::fleet::ReportSeq,
+    ) -> Result<(), StoreError> {
+        Err(read_only())
+    }
+
+    async fn position(&self) -> Result<Option<OutboxPosition>, StoreError> {
+        Err(read_only())
+    }
+
+    async fn start_epoch(&self, _: OutboxEpoch) -> Result<Option<OutboxEpoch>, StoreError> {
+        Err(read_only())
+    }
+
+    async fn clear(&self) -> Result<(), StoreError> {
+        Err(read_only())
+    }
+}
+
+fn read_only() -> StoreError {
+    StoreError::Unavailable {
+        detail: "read-only".to_owned(),
+    }
+}
+
+fn a_report() -> domain::fleet::AgentReport {
+    domain::fleet::AgentReport {
+        op_id: domain::OperationId::from_uuid(Uuid::from_u128(1)),
+        happening: domain::fleet::Happening::Started,
+        at: domain::fleet::EpochSeconds::from_seconds(1_800_000_000),
+        warnings: domain::fleet::WarningCounts::none(),
+    }
+}
+
+/// A machine that can't drop the reports it kept for its hub keeps its
+/// pin, and leaving again, once it can, drops them and forgets the pin
+/// (#2078).
+#[tokio::test]
+async fn a_machine_that_cant_drop_its_reports_keeps_its_pin() {
+    let hub = Hub::new(1);
+    let identity = Arc::new(InMemoryIdentity::default());
+    let paired = agent(identity.clone());
+    pair(&hub, &paired, hub.token(pinned()).await)
+        .await
+        .unwrap();
+    let stuck = agent_reporting(
+        identity.clone(),
+        Arc::new(InMemoryLeaseCache::default()),
+        Arc::new(Unclearable),
+    );
+    let outcome = stuck.leave().await;
+    assert!(
+        matches!(outcome, Err(AgentPairingError::Outbox(_))),
+        "{outcome:?}"
+    );
+    assert!(identity.pin().await.unwrap().is_some());
+    let kept = Arc::new(outbox());
+    kept.append(&a_report()).await.unwrap();
+    let again = agent_reporting(
+        identity.clone(),
+        Arc::new(InMemoryLeaseCache::default()),
+        kept.clone(),
+    );
+    assert_eq!(again.leave().await, Ok(()));
+    assert_eq!(kept.unacknowledged(None, usize::MAX).await.unwrap(), []);
+    assert_eq!(identity.pin().await.unwrap(), None);
+}
+
+/// A machine that pins no hub and can't drop the reports an earlier
+/// release's `unpair` kept pins no new hub, so none of them reach it, and
+/// pairing again tries again (#2078).
+#[tokio::test]
+async fn a_machine_that_cant_drop_old_reports_pins_no_new_hub() {
+    let hub = Hub::new(1);
+    let identity = Arc::new(InMemoryIdentity::default());
+    let agent = agent_reporting(
+        identity.clone(),
+        Arc::new(InMemoryLeaseCache::default()),
+        Arc::new(Unclearable),
+    );
+    let outcome = pair(&hub, &agent, hub.token(pinned()).await).await;
+    assert!(
+        matches!(outcome, Err(AgentPairingError::Outbox(_))),
+        "{outcome:?}"
+    );
+    assert_eq!(identity.pin().await.unwrap(), None);
 }

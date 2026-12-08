@@ -134,8 +134,23 @@ impl Outbox for InMemoryOutbox {
         Ok(Some(held.epoch))
     }
 
+    /// The new epoch is the old one's UUID moved on by 2⁶⁴, as
+    /// [`start_epoch`](Outbox::start_epoch) makes it. An outbox that gave
+    /// no place yet keeps its epoch, which nothing has seen, as the store
+    /// makes its epoch only with its first report: a machine pairing for
+    /// the first time clears it (#2078).
     async fn clear(&self) -> Result<(), StoreError> {
-        todo!()
+        let mut held = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        if held.last.is_none() {
+            return Ok(());
+        }
+        let current = held.epoch.as_uuid().as_u128();
+        *held = Held {
+            epoch: OutboxEpoch::from_uuid(Uuid::from_u128(current.wrapping_add(1 << 64))),
+            last: None,
+            reports: BTreeMap::new(),
+        };
+        Ok(())
     }
 }
 

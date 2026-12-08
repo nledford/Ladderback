@@ -278,6 +278,7 @@ impl Machine {
             Arc::new(FakeSigning),
             Arc::new(SeededRandom::new(self.seed)),
             self.leases.clone(),
+            self.outbox.clone(),
             Arc::new(FakeClock::new(paired_at())),
         )
     }

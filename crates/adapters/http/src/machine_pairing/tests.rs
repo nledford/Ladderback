@@ -112,6 +112,9 @@ impl Daemon {
             Arc::new(FakeSigning),
             Arc::new(SeededRandom::new(9_000)),
             Arc::new(InMemoryLeaseCache::default()),
+            Arc::new(app::fakes::InMemoryOutbox::new(
+                domain::fleet::OutboxEpoch::from_uuid(domain::Uuid::nil()),
+            )),
             clock(),
         );
         let page = PairFromPage::new(
