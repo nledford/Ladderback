@@ -3,7 +3,8 @@
 //!
 //! A placeholder is a name in braces, `{plan}`, from a closed list:
 //! `{event}`, `{plan}`, `{repository}`, `{operation}`, `{code}`, `{time}`,
-//! a retry's `{attempt}` and `{attempts}`, and a machine's `{machine}`.
+//! a retry's `{attempt}` and `{attempts}`, a machine's `{machine}`, and
+//! the `{holder}` of a refused claim's lease.
 //! None of them can hold a secret (I4), and a name not on the list is
 //! refused when the template is read, so a template can never ask for one.
 //! `{{` and `}}` write a brace.
@@ -37,6 +38,8 @@ enum Placeholder {
     Attempts,
     /// The hostname of the machine a `machine.*` event tells of.
     Machine,
+    /// The hostname of the machine that holds a refused claim's lease.
+    Holder,
 }
 
 impl Placeholder {
@@ -51,6 +54,7 @@ impl Placeholder {
             "attempt" => Self::Attempt,
             "attempts" => Self::Attempts,
             "machine" => Self::Machine,
+            "holder" => Self::Holder,
             _ => return None,
         })
     }
@@ -162,6 +166,11 @@ impl Template {
                 Part::Value(Placeholder::Machine) => {
                     if let Some(machine) = &event.machine {
                         message.push_str(machine.as_str());
+                    }
+                }
+                Part::Value(Placeholder::Holder) => {
+                    if let Some(holder) = &event.holder {
+                        message.push_str(holder.as_str());
                     }
                 }
             }

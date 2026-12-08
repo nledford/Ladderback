@@ -243,11 +243,31 @@ impl Notify {
                 );
             }
         };
+        self.tell_machines_under(&config, events).await
+    }
+
+    /// The configuration whose rules this tells, read now.
+    #[expect(
+        clippy::result_large_err,
+        reason = "the configuration store's own error, which the watch reports as it is"
+    )]
+    pub(crate) async fn config(&self) -> Result<AgentConfig, ConfigError> {
+        self.config.load().await
+    }
+
+    /// Tells each of `events` as [`Self::tell_machines`] does, by the rules
+    /// of `config`, a configuration already read, so what named the events
+    /// and what tells them read the same one.
+    pub(crate) async fn tell_machines_under(
+        &self,
+        config: &AgentConfig,
+        events: &[Event],
+    ) -> (Vec<bool>, Vec<Report>) {
         let mut sent = Vec::with_capacity(events.len());
         let mut reports = Vec::new();
         for event in events {
             sent.push(config.notifications().matching(event).next().is_some());
-            reports.extend(self.deliver(&config, event).await);
+            reports.extend(self.deliver(config, event).await);
         }
         (sent, reports)
     }

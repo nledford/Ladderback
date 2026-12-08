@@ -23,7 +23,7 @@ use domain::planning::Maintenance;
 use domain::{AgentId, RepositoryId, SignedDuration, Timestamp};
 
 use crate::ports::{
-    AgentRegistry, ClaimDecision, Clock, DriveFlush, OwnershipRegistry, StoreError,
+    AgentRegistry, ClaimDecision, Clock, DriveFlush, KeptRefusal, OwnershipRegistry, StoreError,
 };
 use crate::recovery_hold::{CountedHold, HoldStanding};
 
@@ -252,9 +252,22 @@ impl RepositoryOwners {
         })
     }
 
+    /// Each claim the machines' last reports were refused and that wasn't
+    /// told yet (decision 210).
+    pub(crate) async fn untold_refusals(&self) -> Result<Vec<KeptRefusal>, StoreError> {
+        let mut refusals = self.owners.refusals().await?;
+        refusals.retain(|refusal| !refusal.told);
+        Ok(refusals)
+    }
+
+    /// Marks told each refusal numbered in `told`.
+    pub(crate) async fn refusals_told(&self, told: &[u64]) -> Result<(), StoreError> {
+        self.owners.refusals_told(told).await
+    }
+
     /// The hostname of the machine `agent`, the hub's own when it runs as
     /// it; none for a machine removed since.
-    async fn hostname(&self, agent: AgentId) -> Result<Option<Hostname>, StoreError> {
+    pub(crate) async fn hostname(&self, agent: AgentId) -> Result<Option<Hostname>, StoreError> {
         if let Some((hub, hostname)) = &self.own
             && *hub == agent
         {

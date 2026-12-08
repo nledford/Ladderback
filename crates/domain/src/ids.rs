@@ -212,6 +212,12 @@ impl RepositoryAlias {
         slugify(text).map(Self)
     }
 
+    /// The alias a repository with no entry here goes by: the first 8 of
+    /// its ID's 64 lowercase hex digits, always a slug (decision 210).
+    pub fn of_short_id(id: &RepositoryId) -> Self {
+        Self(id.as_str().chars().take(8).collect())
+    }
+
     pub fn parse(value: &str) -> Result<Self, InvalidId> {
         if is_slug(value) {
             Ok(Self(value.to_owned()))

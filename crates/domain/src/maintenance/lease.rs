@@ -156,7 +156,15 @@ impl ClaimOutcome {
     /// decision 210): another machine holds the lease, or uses the
     /// repository. None for a grant, a claim the hub put off, or no claim.
     pub fn refused_for(&self) -> Option<RefusedFor> {
-        todo!()
+        match self {
+            Self::Refused(ClaimRefused::HeldByAnother(holder)) => Some(RefusedFor::HeldBy(*holder)),
+            Self::Refused(ClaimRefused::Shared) => Some(RefusedFor::Shared),
+            Self::Refused(_)
+            | Self::Granted(_)
+            | Self::Renewed(_)
+            | Self::Unrenewed(_)
+            | Self::NoClaim => None,
+        }
     }
 
     /// Whether the hub put the claim off for a state of its own: its start
@@ -164,7 +172,10 @@ impl ClaimOutcome {
     /// before may still hold, so its refusal is kept as it was, told or not
     /// (decision 210).
     pub fn put_off_by_the_hub(&self) -> bool {
-        todo!()
+        matches!(
+            self,
+            Self::Refused(ClaimRefused::Starting | ClaimRefused::Recovering | ClaimRefused::Held)
+        )
     }
 }
 

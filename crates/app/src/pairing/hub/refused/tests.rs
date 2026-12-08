@@ -353,10 +353,12 @@ async fn a_watch_names_and_tells_a_refusal_by_one_reading_of_the_configuration()
     );
 }
 
-/// A registry whose first marking of refusals told fails.
+/// A registry whose first marking of refusals told fails, and which keeps
+/// the numbers each marking asked for.
 struct MarkingFailsOnce {
     registry: Arc<InMemoryOwnershipRegistry>,
     failed: AtomicBool,
+    asked: std::sync::Mutex<Vec<Vec<u64>>>,
 }
 
 #[async_trait::async_trait]
@@ -414,6 +416,10 @@ impl OwnershipRegistry for MarkingFailsOnce {
     }
 
     async fn refusals_told(&self, told: &[u64]) -> Result<(), StoreError> {
+        self.asked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(told.to_vec());
         if self.failed.swap(true, Ordering::SeqCst) {
             self.registry.refusals_told(told).await
         } else {
@@ -445,6 +451,7 @@ async fn refusals_told_whose_marking_failed_are_marked_at_the_next_watch_and_not
     let marking = Arc::new(MarkingFailsOnce {
         registry: registry.clone(),
         failed: AtomicBool::new(false),
+        asked: std::sync::Mutex::default(),
     });
     let pairing = hub(machines(), marking);
     let (watch, notifier) = watch(pairing, config, secrets);
@@ -469,6 +476,49 @@ async fn refusals_told_whose_marking_failed_are_marked_at_the_next_watch_and_not
             .iter()
             .all(|kept| kept.told)
     );
+}
+
+/// A refusal sent whose marking failed, and which has ended since, is
+/// dropped rather than kept for marking: what the watch keeps is bounded
+/// by the refusals still untold.
+#[tokio::test]
+async fn a_refusal_sent_whose_marking_failed_and_that_ended_since_is_not_marked() {
+    let secrets = Arc::new(FakeSecrets::default());
+    let config: Arc<dyn ConfigStore> = hub_config(&secrets).await;
+    let registry = refusals().await;
+    let marking = Arc::new(MarkingFailsOnce {
+        registry: registry.clone(),
+        failed: AtomicBool::new(false),
+        asked: std::sync::Mutex::default(),
+    });
+    let pairing = hub(machines(), marking.clone());
+    let (watch, notifier) = watch(pairing, config, secrets);
+    watch.watch().await;
+    assert_eq!(notifier.delivered().len(), 2);
+    let kept = registry.refusals().await.unwrap();
+    let of_a = kept
+        .iter()
+        .find(|refusal| refusal.repository == repository('a'))
+        .map(|refusal| refusal.number);
+    // "laptop" stops claiming "b": that refusal ends.
+    registry
+        .report(
+            agent_id(1),
+            &RepositoryReports::new(vec![claim('a', false)]),
+            &[],
+            now(),
+            &StartWindow::default(),
+            false,
+        )
+        .await
+        .unwrap();
+    watch.watch().await;
+    let asked = marking
+        .asked
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    assert_eq!(asked.get(1), Some(&of_a.into_iter().collect::<Vec<_>>()));
 }
 
 /// A claimant removed since its refusal was read tells nothing, and the

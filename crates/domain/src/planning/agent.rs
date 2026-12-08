@@ -562,7 +562,13 @@ impl AgentConfig {
     /// machine's repository (decision 210): the alias of the entry that
     /// records that ID, else the ID's first 8 digits.
     pub fn name_of(&self, id: &RepositoryId) -> RepositoryAlias {
-        todo!()
+        self.repositories
+            .iter()
+            .find(|(_, entry)| entry.id.as_ref() == Some(id))
+            .map_or_else(
+                || RepositoryAlias::of_short_id(id),
+                |(alias, _)| alias.clone(),
+            )
     }
 
     /// The configuration with `id`, the repository a job opened, recorded

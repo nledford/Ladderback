@@ -4,6 +4,7 @@
 //! refusal. A repository goes by the hub's own alias for it, else its
 //! short ID.
 
+use domain::maintenance::RefusedFor;
 use domain::notifications::Event;
 use domain::planning::AgentConfig;
 
@@ -13,7 +14,10 @@ use crate::ports::{KeptRefusal, StoreError};
 impl HubPairing {
     /// Each refused claim not yet told: none of a hub that keeps no owners.
     pub(super) async fn untold_refusals(&self) -> Result<Vec<KeptRefusal>, StoreError> {
-        todo!()
+        match &self.owners {
+            Some(owners) => owners.untold_refusals().await,
+            None => Ok(Vec::new()),
+        }
     }
 
     /// The event that tells each of `untold` at the hub's now, with the
@@ -27,12 +31,39 @@ impl HubPairing {
         untold: Vec<KeptRefusal>,
         config: &AgentConfig,
     ) -> Result<Vec<(u64, Event)>, StoreError> {
-        todo!()
+        let Some(owners) = &self.owners else {
+            return Ok(Vec::new());
+        };
+        let now = self.clock.now();
+        let mut events = Vec::with_capacity(untold.len());
+        for refusal in untold {
+            // A removed machine's refusals go with it.
+            let Some(claimant) = owners.hostname(refusal.machine).await? else {
+                continue;
+            };
+            let holder = match refusal.refused_for {
+                RefusedFor::HeldBy(holder) => owners.hostname(holder).await?,
+                RefusedFor::Shared => None,
+            };
+            events.push((
+                refusal.number,
+                Event::machine_claim_rejected(
+                    claimant,
+                    config.name_of(&refusal.repository),
+                    holder,
+                    now,
+                ),
+            ));
+        }
+        Ok(events)
     }
 
     /// Marks told each refusal numbered in `told`.
     pub(super) async fn refusals_told(&self, told: &[u64]) -> Result<(), StoreError> {
-        todo!()
+        match &self.owners {
+            Some(owners) => owners.refusals_told(told).await,
+            None => Ok(()),
+        }
     }
 }
 

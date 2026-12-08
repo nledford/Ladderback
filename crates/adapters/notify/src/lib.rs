@@ -244,7 +244,8 @@ fn ping_url(mut url: Url, ping: Ping) -> Url {
 
 /// The JSON a webhook is posted: the event's name and facts, and the
 /// message. A fact the event doesn't have is `null`, but for the machine a
-/// hub's event names, which only such an event has (decision 122).
+/// hub's event names, which only such an event has (decision 122), and the
+/// holder a refused claim names (decision 210).
 fn webhook_body(event: &Event, message: &str) -> serde_json::Value {
     let mut body = serde_json::json!({
         "event": event.kind.name(),
@@ -259,6 +260,9 @@ fn webhook_body(event: &Event, message: &str) -> serde_json::Value {
     });
     if let (Some(machine), Some(fields)) = (&event.machine, body.as_object_mut()) {
         fields.insert("machine".to_owned(), machine.as_str().into());
+    }
+    if let (Some(holder), Some(fields)) = (&event.holder, body.as_object_mut()) {
+        fields.insert("holder".to_owned(), holder.as_str().into());
     }
     if let (Some(view), Some(fields)) = (&event.kit_view, body.as_object_mut()) {
         fields.insert("way".to_owned(), view.way.name().into());
@@ -381,19 +385,41 @@ fn default_message(localizer: &Localizer, event: &Event) -> String {
                 ),
             ],
         ),
-        EventKind::RepoClaimRejected => match &event.machine {
-            Some(holder) => (
-                msg::NOTIFY_REPO_CLAIM_REJECTED,
-                vec![
-                    ("repository", MsgArg::Text(repository)),
-                    ("holder", MsgArg::Text(holder.as_str().to_owned())),
-                ],
-            ),
-            None => (
-                msg::NOTIFY_REPO_CLAIM_REJECTED_SHARED,
-                vec![("repository", MsgArg::Text(repository))],
-            ),
-        },
+        EventKind::RepoClaimRejected => {
+            let holder = event
+                .holder
+                .as_ref()
+                .map(|holder| holder.as_str().to_owned());
+            match (&event.machine, holder) {
+                // The hub's own event names the claimant (decision 210).
+                (Some(claimant), Some(holder)) => (
+                    msg::NOTIFY_MACHINE_CLAIM_REJECTED,
+                    vec![
+                        ("machine", MsgArg::Text(claimant.as_str().to_owned())),
+                        ("repository", MsgArg::Text(repository)),
+                        ("holder", MsgArg::Text(holder)),
+                    ],
+                ),
+                (Some(claimant), None) => (
+                    msg::NOTIFY_MACHINE_CLAIM_REJECTED_SHARED,
+                    vec![
+                        ("machine", MsgArg::Text(claimant.as_str().to_owned())),
+                        ("repository", MsgArg::Text(repository)),
+                    ],
+                ),
+                (None, Some(holder)) => (
+                    msg::NOTIFY_REPO_CLAIM_REJECTED,
+                    vec![
+                        ("repository", MsgArg::Text(repository)),
+                        ("holder", MsgArg::Text(holder)),
+                    ],
+                ),
+                (None, None) => (
+                    msg::NOTIFY_REPO_CLAIM_REJECTED_SHARED,
+                    vec![("repository", MsgArg::Text(repository))],
+                ),
+            }
+        }
         EventKind::MachineOffline => (
             msg::NOTIFY_MACHINE_OFFLINE,
             vec![

@@ -6,7 +6,9 @@
 //! after such an alert, with `machine.online`. It tells each view of the
 //! Recovery Kit recorded since, by the page or by `ladderback
 //! recovery-kit`, with `hub.recovery_kit_viewed`, and its confirmation with
-//! `hub.recovery_kit_confirmed` (decision 120, "The recovery key").
+//! `hub.recovery_kit_confirmed` (decision 120, "The recovery key"), and
+//! each claim of a machine it refused and hasn't told, with
+//! `repo.claim_rejected` (decision 210).
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -17,7 +19,7 @@ use domain::{AgentId, SignedDuration, Timestamp};
 use super::HubPairing;
 use crate::conditions;
 use crate::notifications::{Notify, Report};
-use crate::ports::StoreError;
+use crate::ports::{KeptRefusal, StoreError};
 
 /// How often the hub watches its machines for offline alerts: an alert
 /// goes out at most this long after the machine has been offline 15
@@ -33,6 +35,9 @@ pub struct WatchMachines {
     /// they aren't sent again while the daemon runs, and are marked told
     /// at a later watch.
     sent_views: Mutex<Vec<KitView>>,
+    /// The numbers of the refused claims this watch has sent but couldn't
+    /// mark told, kept as the kit's views are.
+    sent_refusals: Mutex<Vec<u64>>,
 }
 
 impl WatchMachines {
@@ -41,14 +46,16 @@ impl WatchMachines {
             pairing,
             notify,
             sent_views: Mutex::new(Vec::new()),
+            sent_refusals: Mutex::new(Vec::new()),
         }
     }
 
     /// Tells each alert now due, the returns first, then each view of the
-    /// kit, and returns what telling them left to report. An offline alert
-    /// no rule sent, as while none sends `machine.offline` or the
-    /// configuration can't be read, is due again at the next watch.
-    /// Machines that can't be read leave the kit's views to tell.
+    /// kit, then each refused claim not yet told, and returns what telling
+    /// them left to report. An offline alert no rule sent, as while none
+    /// sends `machine.offline` or the configuration can't be read, is due
+    /// again at the next watch. Machines that can't be read leave the
+    /// kit's views to tell.
     pub async fn watch(&self) -> Vec<Report> {
         let mut reports = match self.pairing.alerts_due().await {
             Ok(due) => self.tell_alerts(due).await,
@@ -58,7 +65,70 @@ impl WatchMachines {
             }
         };
         reports.extend(self.tell_kit_views().await);
+        reports.extend(self.tell_refusals().await);
         reports
+    }
+
+    /// Tells each refused claim not yet told and not sent already, and
+    /// marks them told, whether or not a rule sends them, as the kit's
+    /// views are: only a configuration that can't be read leaves them due
+    /// at the next watch. Refusals sent whose marking failed are kept here
+    /// and marked at the next watch, never sent again (decision 210).
+    async fn tell_refusals(&self) -> Vec<Report> {
+        let untold = match self.pairing.untold_refusals().await {
+            Ok(untold) => untold,
+            Err(error) => {
+                log::warn!("the hub couldn't read the claims it refused: {error:?}");
+                return Vec::new();
+            }
+        };
+        // Taken out while the refusals are told, and put back after: the
+        // daemon runs one watch at a time. A refusal sent and not yet
+        // marked that has ended since needs no marking, so what is kept
+        // never outgrows the refusals still untold.
+        let mut sent = std::mem::take(&mut *self.refusals_sent());
+        sent.retain(|number| untold.iter().any(|refusal| refusal.number == *number));
+        let due: Vec<KeptRefusal> = untold
+            .into_iter()
+            .filter(|refusal| !sent.contains(&refusal.number))
+            .collect();
+        let mut reports = Vec::new();
+        if !due.is_empty() {
+            let (told, telling) = self.tell_refused(due).await;
+            sent.extend(told);
+            reports = telling;
+        }
+        if !sent.is_empty() {
+            match self.pairing.refusals_told(&sent).await {
+                Ok(()) => sent.clear(),
+                Err(error) => {
+                    log::warn!("the hub couldn't mark the claims it refused told: {error:?}");
+                }
+            }
+        }
+        *self.refusals_sent() = sent;
+        reports
+    }
+
+    /// Tells each of `due` by the hub's configuration, read once, so what
+    /// names its repository and what tells it read the same one. Returns
+    /// the numbers of the refusals told and what telling them left to
+    /// report: a configuration that can't be read tells none.
+    async fn tell_refused(&self, due: Vec<KeptRefusal>) -> (Vec<u64>, Vec<Report>) {
+        let config = match self.notify.config().await {
+            Ok(config) => config,
+            Err(error) => return (Vec::new(), vec![Report::ConfigUnavailable(error)]),
+        };
+        let events = match self.pairing.refusal_events(due, &config).await {
+            Ok(events) => events,
+            Err(error) => {
+                log::warn!("the hub couldn't read the machines it refused: {error:?}");
+                return (Vec::new(), Vec::new());
+            }
+        };
+        let (told, events): (Vec<u64>, Vec<Event>) = events.into_iter().unzip();
+        let (_, reports) = self.notify.tell_machines_under(&config, &events).await;
+        (told, reports)
     }
 
     /// Tells the machines' events `due`.
@@ -126,6 +196,12 @@ impl WatchMachines {
 
     fn sent(&self) -> std::sync::MutexGuard<'_, Vec<KitView>> {
         self.sent_views
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn refusals_sent(&self) -> std::sync::MutexGuard<'_, Vec<u64>> {
+        self.sent_refusals
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }

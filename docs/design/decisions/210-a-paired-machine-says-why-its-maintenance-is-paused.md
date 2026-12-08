@@ -33,6 +33,6 @@
 - **Told is kept, not remembered.** A report replaces the machine's rows, and `told` carries over while the claim stays refused, whoever holds it, and while the hub puts the claim off for its own start window, recovery mode or recovery hold, which don't end what refused it; a grant, another deferral or a report without the claim clears it, so a later refusal is told again. A restart of the hub or of the machine tells nothing again.
 - **Each refusal has a number.** A claim entering a refusal gets a number the hub never gives again, and the watch marks told only the numbers it told, so a refusal entered anew while the watch told the one before is still told.
 - **Off the sync.** The watch tells, not the report that refuses, so a slow channel never delays a machine's grants. A refusal is marked told whether or not a rule sends it, as the Recovery Kit's views are; only a configuration that can't be read leaves it to the next watch.
-- **Migration `0017_ownership_verdicts.sql`** adds `refused`, `held_by`, `told` and `refusal` to `ownership_reports`, and the table `ownership_refusal_numbers`.
+- **Migration `0018_ownership_verdicts.sql`** adds `refused`, `held_by`, `told` and `refusal` to `ownership_reports`, and the table `ownership_refusal_numbers`.
 
 Known limits: a refusal whose holder was removed from the hub since names no holder, so its message reads as the `shared` one; and a refusal told whose marking failed in the store is marked at the next watch without being told again, but a hub that stops before that tells it again after its start.

@@ -233,7 +233,8 @@ pub struct Event {
     pub codes: Vec<&'static str>,
     /// Which retry a `backup.retrying` tells of.
     pub attempt: Option<Attempt>,
-    /// The machine, by its hostname on the hub, of a machine's event.
+    /// The machine, by its hostname on the hub, of a machine's event, and
+    /// the claimant of the hub's own refused claim (decision 210).
     pub machine: Option<Hostname>,
     /// The machine that holds the lease of a refused claim's repository,
     /// by its hostname on the hub: none when another machine uses the
@@ -383,13 +384,13 @@ impl Event {
             at,
             codes: Vec::new(),
             attempt: None,
-            machine: held_by,
-            holder: None,
+            machine: None,
+            holder: held_by,
             kit_view: None,
         }
     }
 
-    /// The event of the hub's refusal, decided at `at`, of the machine
+    /// The event of the hub's refusal, told at `at`, of the machine
     /// `machine`'s claim of `repository`, by the hub's own name for it
     /// (decision 210): `holder` maintains it; none when another machine
     /// uses it. Told on the hub, which is why it names the claimant.
@@ -399,7 +400,10 @@ impl Event {
         holder: Option<Hostname>,
         at: Timestamp,
     ) -> Self {
-        todo!()
+        Self {
+            machine: Some(machine),
+            ..Self::claim_rejected(repository, holder, at)
+        }
     }
 
     /// The event of the approved machine `machine` offline since `since`

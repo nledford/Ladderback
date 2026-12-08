@@ -65,6 +65,7 @@ async fn the_refusals_kept(harness: &dyn OwnershipRegistryHarness) {
     a_refusal_is_kept_untold_naming_its_holder(harness).await;
     a_told_refusal_stays_told_while_its_claim_stays_refused(harness).await;
     a_claim_refused_anew_is_untold(harness).await;
+    a_refusal_refused_again_for_another_reason_says_the_new_one_and_stays_told(harness).await;
     a_refusal_entered_anew_isnt_marked_told_by_the_mark_of_the_one_before(harness).await;
     a_refusal_stays_as_it_was_while_the_hub_puts_the_claim_off(harness).await;
     a_removed_machines_refusals_are_forgotten(harness).await;
@@ -1458,6 +1459,41 @@ async fn a_claim_refused_anew_is_untold(harness: &dyn OwnershipRegistryHarness) 
         refusals(registry.as_ref()).await,
         refusal(agent(2), 'a', RefusedFor::HeldBy(agent(1)), false).map(|kept| vec![kept])
     );
+}
+
+/// A told refusal whose claim is refused again for another reason, as
+/// once its holder has left and another machine uses the repository, says
+/// the new reason, and stays told under its number: it never left being
+/// refused.
+async fn a_refusal_refused_again_for_another_reason_says_the_new_one_and_stays_told(
+    harness: &dyn OwnershipRegistryHarness,
+) {
+    let registry = harness.empty().await;
+    claim(registry.as_ref(), agent(1), 'a', at(0)).await;
+    claim(registry.as_ref(), agent(2), 'a', at(1)).await;
+    let first = number(registry.as_ref(), agent(2), 'a').await;
+    mark_told(registry.as_ref(), &[first]).await;
+    let (Some(id), Some(held)) = (repository('a'), epoch(1)) else {
+        return;
+    };
+    report(registry.as_ref(), agent(1), &[], at(2)).await;
+    ok(registry.release(agent(1), &id, held).await, "a release");
+    report(
+        registry.as_ref(),
+        agent(3),
+        &[entry('a', Maintenance::None)],
+        at(2),
+    )
+    .await;
+    assert_eq!(
+        claim(registry.as_ref(), agent(2), 'a', at(3)).await,
+        Some(ClaimOutcome::Refused(ClaimRefused::Shared))
+    );
+    assert_eq!(
+        refusals(registry.as_ref()).await,
+        refusal(agent(2), 'a', RefusedFor::Shared, true).map(|kept| vec![kept])
+    );
+    assert_eq!(number(registry.as_ref(), agent(2), 'a').await, first);
 }
 
 /// A refusal read, then ended and entered anew before the hub marks it

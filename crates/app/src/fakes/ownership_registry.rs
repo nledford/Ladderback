@@ -3,8 +3,9 @@ use std::sync::{Mutex, PoisonError};
 
 use async_trait::async_trait;
 use domain::maintenance::{
-    ClaimRefused, HubRecovery, Lease, LeaseEpoch, ProvenFloor, ReleaseRefused, RepositoryOwnership,
-    RepositoryReport, RepositoryReports, StartWindow, held_epoch, report_counts,
+    ClaimRefused, HubRecovery, Lease, LeaseEpoch, ProvenFloor, RefusedFor, ReleaseRefused,
+    RepositoryOwnership, RepositoryReport, RepositoryReports, StartWindow, held_epoch,
+    report_counts,
 };
 use domain::{AgentId, RepositoryId, Timestamp};
 
@@ -29,6 +30,18 @@ struct Kept {
     reporters: BTreeMap<RepositoryId, BTreeSet<AgentId>>,
     /// The floors that hold the hub in recovery mode.
     recovery: HubRecovery,
+    /// The claims each agent's last report was refused.
+    refusals: BTreeMap<(AgentId, RepositoryId), Refusal>,
+    /// The number the last refusal entered was given.
+    last_refusal: u64,
+}
+
+/// A refusal as kept: why, whether it was told, and its number.
+#[derive(Clone, Copy, Debug)]
+struct Refusal {
+    refused_for: RefusedFor,
+    told: bool,
+    number: u64,
 }
 
 impl InMemoryOwnershipRegistry {
@@ -48,11 +61,14 @@ impl InMemoryOwnershipRegistry {
         }
     }
 
-    /// Forgets `agent`'s last report, as the store does when a person
-    /// removes it: it stays a reporter of what it reported, and a lease it
-    /// holds stays, binding until it runs out (I1, decision 207).
+    /// Forgets `agent`'s last report and its refusals, as the store does
+    /// when a person removes it: it stays a reporter of what it reported,
+    /// and a lease it holds stays, binding until it runs out (I1, decision
+    /// 207).
     pub fn forget(&self, agent: AgentId) {
-        self.kept().reports.remove(&agent);
+        let mut kept = self.kept();
+        kept.reports.remove(&agent);
+        kept.refusals.retain(|(machine, _), _| *machine != agent);
     }
 }
 
@@ -73,6 +89,8 @@ impl OwnershipRegistry for InMemoryOwnershipRegistry {
             reports: taken,
             reporters,
             recovery,
+            refusals,
+            last_refusal,
         } = &mut *kept;
         // Elsewhere, every repository is decided as in recovery mode, and
         // no floor is kept for it.
@@ -91,7 +109,7 @@ impl OwnershipRegistry for InMemoryOwnershipRegistry {
                 .or_default()
                 .insert(agent);
         }
-        let decided = reports
+        let decided: Vec<ClaimDecision> = reports
             .entries()
             .iter()
             .map(|entry| {
@@ -123,6 +141,36 @@ impl OwnershipRegistry for InMemoryOwnershipRegistry {
                 }
             })
             .collect();
+        // A claim refused again keeps its refusal's number and whether it
+        // was told, and one the hub put off keeps its refusal as it was
+        // (decision 210).
+        let (before, others): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(refusals)
+            .into_iter()
+            .partition(|((machine, _), _)| *machine == agent);
+        *refusals = others;
+        for decision in &decided {
+            let key = (agent, decision.repository.clone());
+            let was = before.get(&key);
+            let kept = match (decision.outcome.refused_for(), was) {
+                (Some(refused_for), Some(was)) => Refusal {
+                    refused_for,
+                    ..*was
+                },
+                (Some(refused_for), None) => {
+                    *last_refusal = last_refusal.checked_add(1).ok_or(StoreError::Corrupt {
+                        detail: "every refusal number was given".to_owned(),
+                    })?;
+                    Refusal {
+                        refused_for,
+                        told: false,
+                        number: *last_refusal,
+                    }
+                }
+                (None, Some(was)) if decision.outcome.put_off_by_the_hub() => *was,
+                (None, _) => continue,
+            };
+            refusals.insert(key, kept);
+        }
         Ok(decided)
     }
 
@@ -200,11 +248,28 @@ impl OwnershipRegistry for InMemoryOwnershipRegistry {
     }
 
     async fn refusals(&self) -> Result<Vec<KeptRefusal>, StoreError> {
-        todo!()
+        Ok(self
+            .kept()
+            .refusals
+            .iter()
+            .map(|((machine, repository), refusal)| KeptRefusal {
+                machine: *machine,
+                repository: repository.clone(),
+                refused_for: refusal.refused_for,
+                told: refusal.told,
+                number: refusal.number,
+            })
+            .collect())
     }
 
     async fn refusals_told(&self, told: &[u64]) -> Result<(), StoreError> {
-        todo!()
+        let mut kept = self.kept();
+        for refusal in kept.refusals.values_mut() {
+            if told.contains(&refusal.number) {
+                refusal.told = true;
+            }
+        }
+        Ok(())
     }
 
     async fn ownership(

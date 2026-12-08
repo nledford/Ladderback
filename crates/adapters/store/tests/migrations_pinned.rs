@@ -102,6 +102,11 @@ const PINNED: &[(i64, &str, &str)] = &[
         "machine hold after leaving",
         "b9a9da7cc1ee1208bed9eed23224a55df5f6ae3076a3fae4af1f165c09a6500c1996bbed5919be874a8eeb131872b5ff",
     ),
+    (
+        18,
+        "ownership verdicts",
+        "c52b78480a63d3c6d83d16853de71849547d3144345a4b0aec4382672971b5f8c71e19d8429baa01ac04dd0596a16569",
+    ),
 ];
 
 /// The migration's file name, as `sqlx::migrate!` reads it: sqlx turns the
