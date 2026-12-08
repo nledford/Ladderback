@@ -4,7 +4,8 @@ Feature: Leaving a lost or replaced hub
   words that name both hubs' key fingerprints and the way out. When the hub
   is lost or replaced, the person stops the machine's daemon and runs
   `ladderback unpair` at the machine. Once they confirm, the machine drops
-  every lease and epoch floor it took from that hub, then forgets the pin:
+  every lease and epoch floor it took from that hub and the reports it
+  hadn't sent it, then forgets the pin:
   it stands alone, maintains its own repositories again, and pairs with any
   hub's token. It never keeps a lease of the hub it left, and the hub's own
   lease expiry stays the guarantee on the hub's side (I1). It refuses with
