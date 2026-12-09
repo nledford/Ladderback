@@ -1263,6 +1263,11 @@ impl SyncWithHub {
         Ok(())
     }
 
+    /// What follows a session that ended.
+    async fn after_session(&self, _holding: &mut Holding, _next: SignedDuration) {
+        todo!()
+    }
+
     /// Tells the machine's rules `hub.forked` of the fork its pin keeps,
     /// once, then marks it told in the pin (decision 212).
     async fn tell_fork(&self, holding: &mut Holding) {

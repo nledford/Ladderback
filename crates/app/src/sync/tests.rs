@@ -815,6 +815,7 @@ mod hub_forked {
     /// goes to `reports`.
     struct Telling {
         sync: SyncWithHub,
+        clock: Arc<crate::fakes::FakeClock>,
         identity: Arc<InMemoryIdentity>,
         notifier: Arc<RecordingNotifier>,
         config: Arc<InMemoryConfigStore>,
@@ -853,7 +854,7 @@ mod hub_forked {
             Arc::new(InMemoryOutbox::new(OutboxEpoch::from_uuid(
                 Uuid::from_u128(3),
             ))),
-            clock,
+            clock.clone(),
             AgentId::from_uuid(Uuid::from_u128(1)),
             Hostname::parse("laptop-1").unwrap(),
             None,
@@ -869,6 +870,7 @@ mod hub_forked {
         );
         Telling {
             sync,
+            clock,
             identity,
             notifier,
             config,
@@ -1058,6 +1060,71 @@ mod hub_forked {
         told.identity.refuse_pin_write(None);
         told.sync.tell_fork(&mut holding).await;
         assert_eq!(told.sent(), 1, "not told again");
+        assert_eq!(told.pin().await.fork_to_tell(), None, "marked");
+    }
+
+    /// After a session that failed, a due `hub.unreachable` is told before
+    /// `hub.forked`, so a channel slow to take the fork doesn't hold up the
+    /// alert (decision 215).
+    #[tokio::test]
+    async fn a_due_alert_is_told_before_the_fork_after_a_failed_session() {
+        let pin = forked(7, 0x51, seen());
+        let told = telling(&pin, &[EventKind::HubForked, EventKind::HubUnreachable]).await;
+        let mut holding = Holding::default();
+        holding
+            .contact
+            .reached(conditions::sample(told.clock.as_ref()));
+        told.clock.advance(SignedDuration::from_mins(15));
+        let clock = Arc::clone(&told.clock);
+        futures::join!(
+            told.sync.after_session(&mut holding, FIRST_BACKOFF),
+            async move {
+                let next = clock.next_sleeper().await;
+                clock.advance(next);
+            }
+        );
+        let kinds: Vec<_> = told
+            .notifier
+            .delivered()
+            .iter()
+            .map(|sent| sent.event.kind)
+            .collect();
+        assert_eq!(kinds, [EventKind::HubUnreachable, EventKind::HubForked]);
+    }
+
+    /// After a session that failed, the wait before the next connection
+    /// runs while a slow channel takes `hub.forked`, so the telling holds
+    /// up the next connection only by what it outlasts the wait
+    /// (decision 215).
+    #[tokio::test]
+    async fn the_wait_after_a_failed_session_runs_while_the_fork_is_told() {
+        let pin = forked(7, 0x51, seen());
+        let told = telling(&pin, &[EventKind::HubForked]).await;
+        let gate = told.notifier.gate();
+        let closed = gate.lock().await;
+        let mut holding = Holding::default();
+        let clock = Arc::clone(&told.clock);
+        let notifier = Arc::clone(&told.notifier);
+        futures::join!(
+            told.sync.after_session(&mut holding, FIRST_BACKOFF),
+            async move {
+                // Both bounded, so code that tells then waits fails at
+                // once, saying why, rather than hanging on the gate.
+                let next = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                    while notifier.waiting() == 0 {
+                        tokio::task::yield_now().await;
+                    }
+                    clock.next_sleeper().await
+                })
+                .await
+                .expect("the wait began while hub.forked was being told");
+                assert_eq!(next, FIRST_BACKOFF);
+                assert!(notifier.delivered().is_empty(), "not told yet");
+                clock.advance(next);
+                drop(closed);
+            }
+        );
+        assert_eq!(told.sent(), 1);
         assert_eq!(told.pin().await.fork_to_tell(), None, "marked");
     }
 
