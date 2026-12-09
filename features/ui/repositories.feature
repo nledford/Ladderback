@@ -146,6 +146,30 @@ Feature: Repositories page
     And the row "notes" of the table "Repositories" doesn't say "Maintained from this machine." in its "Maintenance" column to a screen reader
     And the page has no accessibility violations
 
+  # Each reason a paused machine holds no lease has words of its own, so
+  # the row never says a lease is missing when the hub hasn't answered, or
+  # when the machine never asked (#2046, decision 210).
+  Scenario: A paused repository's row says why in words, each reason its own
+    Given a daemon with these repositories:
+      | repository | maintained by |
+      | photos     | this machine  |
+      | music      | this machine  |
+      | notes      | this machine  |
+      | books      | this machine  |
+    And the daemon says maintenance of these repositories from this machine is paused:
+      | repository | reason             |
+      | photos     | deferred           |
+      | music      | left-out-of-report |
+      | notes      | no-recorded-id     |
+      | books      | listing-failing    |
+    When I open the address "/repositories"
+    Then the row "photos" of the table "Repositories" says "Maintained from this machine, but paused: its hub hasn't decided on its claim yet." in its "Maintenance" column to a screen reader
+    And the row "music" of the table "Repositories" says "Maintained from this machine, but paused: it keeps more repositories than one report to its hub can name, so the hub never heard its claim on this one." in its "Maintenance" column to a screen reader
+    And the row "notes" of the table "Repositories" says "Maintained from this machine, but paused: its entry records no repository ID, so its hub can't be asked for a lease on it." in its "Maintenance" column to a screen reader
+    And the row "books" of the table "Repositories" says "Maintained from this machine, but paused: listing its snapshots fails, so this machine can't show its hub that no other machine's snapshots are in it." in its "Maintenance" column to a screen reader
+    And the row "photos" of the table "Repositories" doesn't say "it holds no lease on this repository from its hub" in its "Maintenance" column to a screen reader
+    And the page has no accessibility violations
+
   # The Maintenance column stands right after the name, and the Columns
   # panel doesn't list it (decision 140), so no choice of columns hides it:
   # hiding Password, where the note once was, leaves it (#1625).
