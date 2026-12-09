@@ -70,21 +70,34 @@ fn card_fact_list(
         .last_run
         .as_deref()
         .map(|raw| fact(msg::UI_MACHINE_CARD_LAST_RUN, time(raw)));
+    // Decision 210: after its plans, only when the hub refused a claim.
+    let refused = facts.refused.map(|count| {
+        fact(
+            msg::UI_MACHINE_CARD_MAINTENANCE,
+            FactValue::Words(text_with(
+                localizer,
+                msg::UI_MACHINE_CARD_CLAIMS_REFUSED,
+                &[("count", MsgArg::Count(count))],
+            )),
+        )
+    });
     let rest = [
         fact(msg::UI_MACHINE_CARD_NEXT_RUN, next),
         fact(msg::UI_MACHINE_CARD_PLANS, FactValue::Words(plans)),
-        fact(
-            msg::UI_MACHINE_CARD_VERSION,
-            if version.is_some() {
-                FactValue::Written(version_said)
-            } else {
-                FactValue::Words(version_said)
-            },
-        ),
     ];
+    let version_fact = [fact(
+        msg::UI_MACHINE_CARD_VERSION,
+        if version.is_some() {
+            FactValue::Written(version_said)
+        } else {
+            FactValue::Words(version_said)
+        },
+    )];
     std::iter::once(fact(msg::UI_MACHINE_CARD_LAST_BACKUP, backup))
         .chain(last_run)
         .chain(rest)
+        .chain(refused)
+        .chain(version_fact)
         .collect()
 }
 

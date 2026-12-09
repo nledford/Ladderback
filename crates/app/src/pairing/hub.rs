@@ -1140,7 +1140,17 @@ impl HubPairing {
             &reports,
             self.clock.now(),
         );
-        match owners.grant(agent, &reports, &proven).await? {
+        let granting = owners.grant(agent, &reports, &proven).await;
+        // Decision 210: told before the answer is signed or sent, and even
+        // when a step after the report's transaction fails, since that
+        // transaction may have changed the claims it refused; only a
+        // machine not approved had nothing stored. An error before the
+        // transaction tells too: a page reads its machines again for
+        // nothing.
+        if !matches!(granting, Ok(Granting::NotApproved)) {
+            self.tell_claims(agent).await;
+        }
+        match granting? {
             Granting::Leases {
                 generation,
                 signed_at,
@@ -1159,13 +1169,15 @@ impl HubPairing {
                 Ok(Ok(Some((grants_kind(), grants_payload(&grants)))))
             }
             Granting::Held => {
-                let mut warned = self
-                    .warned_held
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
-                if !*warned {
-                    *warned = true;
-                    log::warn!("{}", logged::held(agent));
+                {
+                    let mut warned = self
+                        .warned_held
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    if !*warned {
+                        *warned = true;
+                        log::warn!("{}", logged::held(agent));
+                    }
                 }
                 Ok(Ok(Some((withheld_kind(), withheld_payload()))))
             }
@@ -1175,6 +1187,15 @@ impl HubPairing {
             }
             Granting::NotApproved => Ok(Err(MessageRefused::Unexpected)),
         }
+    }
+
+    /// Tells the browsers `agent`'s refused claims may have changed, as
+    /// its report's transaction ran (decision 210).
+    async fn tell_claims(&self, agent: AgentId) {
+        self.tell(api::UiEvent::MachineClaims {
+            machine: agent.as_uuid().to_string(),
+        })
+        .await;
     }
 
     /// Whether the hub is in recovery mode; a hub that keeps no owners

@@ -74,10 +74,19 @@ impl HubPairing {
         let hub_version = MachineVersion::parse(&self.version).ok();
         let now = self.clock.now();
         let mut machines = Vec::new();
-        for record in self.registry.agents().await? {
-            if record.is_pending() {
-                continue;
-            }
+        let records: Vec<AgentRecord> = self
+            .registry
+            .agents()
+            .await?
+            .into_iter()
+            .filter(|record| !record.is_pending())
+            .collect();
+        // The machines first, then their refusals: the reverse of a
+        // removal's commit order (decision 210).
+        let ids: Vec<AgentId> = records.iter().map(|record| record.agent_id).collect();
+        let mut refusals = self.refused_by_machine(&ids, now).await?;
+        for record in records {
+            let refused = refusals.remove(&record.agent_id).unwrap_or_default();
             let (latest, plans, progress) = match &self.inbox {
                 Some(inbox) => (
                     inbox.latest(record.agent_id, REPORTS_READ).await?,
@@ -112,7 +121,7 @@ impl HubPairing {
                 operations,
                 plans,
                 against_hub,
-                refused: Vec::new(),
+                refused,
             });
         }
         Ok(MachinesRead { machines, at: now })

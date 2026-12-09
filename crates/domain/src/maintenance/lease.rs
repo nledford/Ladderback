@@ -80,7 +80,9 @@ impl Lease {
     /// expiry, so it [`binds`](Self::binds) at every instant before;
     /// the last time there is when that lies past it (decision 210).
     pub fn binds_until(&self) -> Timestamp {
-        todo!()
+        self.expires_at
+            .checked_add(LEASE_GRACE)
+            .unwrap_or(Timestamp::MAX)
     }
 }
 
