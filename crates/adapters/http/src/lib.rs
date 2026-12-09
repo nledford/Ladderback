@@ -34,6 +34,7 @@ mod request_checks;
 mod response_headers;
 mod restart;
 mod restores;
+mod routes;
 mod serving;
 mod sign_in;
 mod sync;
@@ -46,7 +47,6 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::State;
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::middleware::{from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
@@ -60,7 +60,7 @@ use rust_embed::RustEmbed;
 // build. The lint stays on for every other dependency.
 #[cfg(debug_assertions)]
 use rust_embed as _;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 pub use api_tokens::{status_shown, summary_shown, warning_shown};
 pub use downloads::{DownloadRefusal, DownloadStart, Downloads, HandOff};
@@ -87,12 +87,15 @@ pub use serving::{ServedListener, serve_connections};
 pub use sign_in::{COOKIE_NAME, CSRF_HEADER, SignIn};
 pub use sync::SyncHub;
 
-use api::EventCursor;
-use app::ports::{EventBus, EventSubscription};
+use app::ports::EventBus;
 use async_trait::async_trait;
-use domain::access::permissions::{Permission, Permissions};
 use domain::execution::Trigger;
-use futures::StreamExt;
+use routes::catalog::{list_plans, list_repositories, read_status};
+use routes::events::events;
+use routes::operations::{
+    cancel_operation, get_operation, get_operation_log, list_operations, recent_log, run_plan,
+};
+use routes::snapshots::{find_in_snapshots, list_snapshots, read_folder};
 
 /// What the `/api/v1` routes run against (technical design §4.2): the
 /// daemon's event bus, operations, catalog and repositories, wired by the
@@ -453,12 +456,6 @@ pub enum CancelError {
     /// An API token asked, and the operation is not a backup: only a
     /// session may stop it.
     SessionOnly,
-}
-
-/// The body `POST /api/v1/operations` takes.
-#[derive(Deserialize)]
-struct RunPlanBody {
-    plan: String,
 }
 
 /// What the same route answers: the started operation's ID, unenveloped.
@@ -829,258 +826,6 @@ const EVENTS_CLIENT_MAX_MESSAGE: usize = 1024;
 /// token no longer allowed Backups, stops its stream within this long.
 const SESSION_RECHECK: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// What a reconnecting page asks of the events stream: `after`, the last
-/// position it read, as `epoch.seq`.
-#[derive(Deserialize, Default)]
-struct EventParams {
-    after: Option<String>,
-}
-
-/// The live-updates WebSocket (technical design §4.4): one per tab, carrying
-/// numbered [`api::UiEvent`]s. It sends nothing until an event arrives — the
-/// first state comes over REST — but to a page that resumes after a position
-/// the bus can no longer replay, which is told `events-resync` first
-/// (decision 179); and the client is dropped when a send fails. The
-/// request checks have already allowed this handshake: a foreign `Origin`
-/// never reaches here. The stream ends when the session that opened it
-/// does, or when the program that opened it may no longer see backups, and
-/// shows a program only what its permissions allow, read again as often.
-async fn events(
-    upgrade: WebSocketUpgrade,
-    State(state): State<AppState>,
-    axum::extract::Query(params): axum::extract::Query<EventParams>,
-    session: Option<axum::Extension<sign_in::SessionOf>>,
-    token: Option<axum::Extension<api_tokens::TokenOf>>,
-    granted: Option<axum::Extension<api_tokens::Granted>>,
-) -> Response {
-    // A position that doesn't parse is none the bus gave, so it is one of
-    // no epoch, which the bus answers with a resync like any other's.
-    let after = params.after.map(|after| {
-        EventCursor::parse(&after).unwrap_or_else(|| EventCursor::new(String::new(), 0))
-    });
-    let subscription = state.events.subscribe_from(after).await;
-    let shown = granted
-        .as_ref()
-        .map_or_else(api_tokens::every, |axum::Extension(granted)| granted.0);
-    let opener = match (session, token, granted) {
-        (Some(axum::Extension(session)), _, _) => Some(Opener::Session(session)),
-        (None, Some(axum::Extension(token)), _) => Some(Opener::Token(token)),
-        (None, None, Some(_)) => Some(Opener::AiAgent(Arc::clone(&state.without_token))),
-        (None, None, None) => None,
-    };
-    upgrade
-        .max_message_size(EVENTS_CLIENT_MAX_MESSAGE)
-        .max_frame_size(EVENTS_CLIENT_MAX_MESSAGE)
-        .on_upgrade(move |socket| async move {
-            let from_proxy = matches!(&opener, Some(Opener::Session(session)) if session.proxy);
-            let stream = forward(socket, subscription, opener, shown);
-            if from_proxy {
-                // The proxy can check its own session on a new handshake,
-                // not on frames of a connection that is already open.
-                let _ = tokio::time::timeout(std::time::Duration::from_secs(60), stream).await;
-            } else {
-                stream.await;
-            }
-        })
-}
-
-/// What opened an events stream: a session, an API token, or, with sign-in
-/// off, a request marked as an AI agent's.
-enum Opener {
-    Session(sign_in::SessionOf),
-    Token(api_tokens::TokenOf),
-    AiAgent(Arc<app::without_token::WithoutToken>),
-}
-
-impl Opener {
-    /// What the stream may show now: everything while the session is
-    /// live; the permissions the token holds now, while it is kept (not
-    /// revoked, and of the admin password kept now); what AI agents may do
-    /// without a token now. `None` once there is none of these.
-    async fn permissions(&self) -> Option<Permissions> {
-        match self {
-            Self::Session(session) => session
-                .access
-                .peek(&session.token)
-                .map(|_| api_tokens::every()),
-            Self::Token(token) => token.access.api_token_permissions(&token.grant.id).await,
-            Self::AiAgent(without_token) => without_token.permissions().await.ok(),
-        }
-    }
-
-    /// Whether the stream tells of the hub's machines, which only a
-    /// session sees, as it alone reaches the hub's routes.
-    const fn sees_machines(&self) -> bool {
-        matches!(self, Self::Session(_))
-    }
-}
-
-/// Reads the bus and writes each event to the client, as `shown` lets it
-/// see it, until the client goes, the daemon does, or what opened the
-/// stream no longer has Backups, which the events route needs. A client's
-/// `Ping` is answered with a `Pong`: the events stream never waits on the
-/// client, so the reply races fairly with the next event.
-async fn forward(
-    mut socket: WebSocket,
-    subscription: EventSubscription,
-    opener: Option<Opener>,
-    mut shown: Permissions,
-) {
-    if let Some(resync) = subscription.resync {
-        let Ok(text) = serde_json::to_string(&resync) else {
-            return;
-        };
-        if socket.send(Message::Text(text.into())).await.is_err() {
-            return;
-        }
-    }
-    let mut stream = subscription.stream;
-    let mut recheck = tokio::time::interval(SESSION_RECHECK);
-    loop {
-        tokio::select! {
-            _ = recheck.tick(), if opener.is_some() => {
-                if let Some(opener) = &opener {
-                    match opener.permissions().await {
-                        Some(now) if now.grants(Permission::Backups) => shown = now,
-                        _ => break,
-                    }
-                }
-            }
-            event = stream.next() => {
-                let Some(api::SequencedEvent { epoch, seq, event }) = event else { break };
-                // An event that cannot be written is not retryable here: the
-                // client is gone, so the connection ends rather than falling
-                // behind.
-                let machines = opener.as_ref().is_none_or(Opener::sees_machines);
-                let Some(event) = api_tokens::event_shown(shown, machines, event) else {
-                    continue;
-                };
-                let event = api::SequencedEvent { epoch, seq, event };
-                let Ok(text) = serde_json::to_string(&event) else {
-                    break;
-                };
-                if socket.send(Message::Text(text.into())).await.is_err() {
-                    break;
-                }
-            }
-            message = socket.recv() => {
-                match message {
-                    Some(Ok(Message::Ping(payload))) => {
-                        if socket.send(Message::Pong(payload)).await.is_err() {
-                            break;
-                        }
-                    }
-                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
-                    Some(Ok(_)) => {}
-                }
-            }
-        }
-    }
-}
-
-/// Starts a backup of the plan the body names: the M1b slice of the
-/// operations API. The answer is the operation's ID; what the operation
-/// reports arrives over the events WebSocket. A run an API token asked for
-/// is recorded with that token's label and ID (decision 93); any other is a
-/// run by hand.
-async fn run_plan(
-    State(state): State<AppState>,
-    token: Option<axum::Extension<api_tokens::TokenOf>>,
-    body: Result<axum::Json<RunPlanBody>, axum::extract::rejection::JsonRejection>,
-) -> Response {
-    let plan = match body {
-        Ok(axum::Json(RunPlanBody { plan })) => plan,
-        Err(_) => return refused(StatusCode::BAD_REQUEST, api::ErrorCode::InvalidBody),
-    };
-    let trigger = match token {
-        Some(axum::Extension(token)) => Trigger::ApiToken {
-            id: token.grant.id,
-            label: token.grant.label,
-        },
-        None => Trigger::Manual,
-    };
-    match state.operations.start_backup(plan.clone(), trigger).await {
-        Ok(operation) => (
-            StatusCode::ACCEPTED,
-            axum::Json(StartedOperation { operation }),
-        )
-            .into_response(),
-        Err(StartError::UnknownPlan) => refused_with(
-            StatusCode::NOT_FOUND,
-            api::ErrorCode::PlanUnknown,
-            vec![("plan", api::MsgArg::Text(plan))],
-        ),
-        Err(StartError::SecretRefused(secret)) => repositories::secret_refusal(&secret),
-        Err(StartError::Unavailable { code, args, detail }) => unavailable(code, args, detail),
-        Err(StartError::KeyFilesNotLeftOut) => refused_with(
-            StatusCode::CONFLICT,
-            api::ErrorCode::KeyFilesNotLeftOut,
-            Vec::new(),
-        ),
-        Err(StartError::RunWaiting) => refused_with(
-            StatusCode::CONFLICT,
-            api::ErrorCode::PlanRunWaiting,
-            vec![("plan", api::MsgArg::Text(plan))],
-        ),
-    }
-}
-
-/// The query the history route takes: the keyset cursor, the page size and
-/// the plan filter (technical design §3.2). All optional.
-#[derive(Deserialize, Default)]
-struct HistoryParams {
-    after: Option<String>,
-    limit: Option<u64>,
-    plan: Option<String>,
-}
-
-/// One page of the operation history, newest first, including running
-/// operations: the page's initial state, which a client that then subscribes
-/// closes the gap a late subscriber has (§4.2).
-async fn list_operations(
-    State(state): State<AppState>,
-    granted: Option<axum::Extension<api_tokens::Granted>>,
-    axum::extract::Query(params): axum::extract::Query<HistoryParams>,
-) -> Response {
-    match state
-        .operations
-        .history(params.plan, params.after.clone(), params.limit)
-        .await
-    {
-        Ok(page) => {
-            let page = match granted {
-                Some(axum::Extension(api_tokens::Granted(held))) => api::OperationsPageDto {
-                    operations: page
-                        .operations
-                        .into_iter()
-                        .map(|summary| api_tokens::summary_shown(held, summary))
-                        .collect(),
-                    ..page
-                },
-                None => page,
-            };
-            (StatusCode::OK, axum::Json(page)).into_response()
-        }
-        Err(HistoryError::BadCursor) => refused_with(
-            StatusCode::BAD_REQUEST,
-            api::ErrorCode::InvalidCursor,
-            params
-                .after
-                .map_or_default(|cursor| vec![("cursor", api::MsgArg::Text(cursor))]),
-        ),
-        Err(HistoryError::Unavailable) => refused(
-            StatusCode::SERVICE_UNAVAILABLE,
-            api::ErrorCode::OperationLogUnavailable,
-        ),
-    }
-}
-
-/// The recent log: the daemon log's newest lines, newest first (#618).
-async fn recent_log(State(state): State<AppState>) -> Response {
-    let answer = app::recent_log::answer(state.recent_log.as_ref());
-    (StatusCode::OK, axum::Json(answer)).into_response()
-}
-
 /// Whether this machine is paired with a hub, and with which, as its pin
 /// says (components §4.6). A pin that can't be read is `unknown`, told in
 /// the daemon's log; the error names the key file, never its text (I4).
@@ -1091,37 +836,6 @@ pub(crate) async fn read_pairing(State(state): State<AppState>) -> Response {
             log::error!("could not read this machine's pin of its hub: {error:?}");
             unavailable(api::ErrorCode::Unknown, Vec::new(), None)
         }
-    }
-}
-
-/// One operation's detail: what happened, with its warnings, each as the
-/// program asking may see it: its path, and the engine's words of a failure,
-/// only with Snapshot contents.
-async fn get_operation(
-    State(state): State<AppState>,
-    granted: Option<axum::Extension<api_tokens::Granted>>,
-    axum::extract::Path(id): axum::extract::Path<String>,
-) -> Response {
-    match state.operations.operation(id.clone()).await {
-        Ok(detail) => {
-            let detail = match granted {
-                Some(axum::Extension(api_tokens::Granted(held))) => api::OperationDetailDto {
-                    operation: api_tokens::summary_shown(held, detail.operation),
-                    warnings: detail
-                        .warnings
-                        .into_iter()
-                        .map(|warning| api_tokens::warning_shown(held, warning))
-                        .collect(),
-                },
-                None => detail,
-            };
-            (StatusCode::OK, axum::Json(detail)).into_response()
-        }
-        Err(LookupError::Unknown) => refused_with(
-            StatusCode::NOT_FOUND,
-            api::ErrorCode::OperationUnknown,
-            vec![("operation", api::MsgArg::Text(id))],
-        ),
     }
 }
 
@@ -1146,110 +860,6 @@ pub(crate) fn run_log_before(query: Vec<(String, String)>) -> Result<Option<u64>
     }
 }
 
-/// One page of an operation's own log (§16, decision 204): the newest lines
-/// below `before`, newest first, as the daemon log masked them (I4). An
-/// operation the history doesn't know is refused as `get_operation` refuses
-/// it.
-async fn get_operation_log(
-    State(state): State<AppState>,
-    axum::extract::Path(id): axum::extract::Path<String>,
-    axum::extract::Query(query): axum::extract::Query<Vec<(String, String)>>,
-) -> Response {
-    let before = match run_log_before(query) {
-        Ok(before) => before,
-        Err(refused) => return *refused,
-    };
-    let known = match domain::OperationId::parse(&id) {
-        Some(operation) if state.operations.operation(id.clone()).await.is_ok() => Some(operation),
-        _ => None,
-    };
-    let Some(operation) = known else {
-        return refused_with(
-            StatusCode::NOT_FOUND,
-            api::ErrorCode::OperationUnknown,
-            vec![("operation", api::MsgArg::Text(id))],
-        );
-    };
-    match state.run_logs.page(operation, before).await {
-        Ok(page) => (StatusCode::OK, axum::Json(app::run_log::answer(&page))).into_response(),
-        Err(error) => {
-            log::error!("could not read operation {id}'s log: {error:?}");
-            unavailable(api::ErrorCode::Unknown, Vec::new(), None)
-        }
-    }
-}
-
-/// Cancels a running operation (§4.2): the empty JSON body the JSON-body
-/// rule asks of every mutating method, and a polite cancel — the worker
-/// stops, the finally-hooks run, the operation ends canceled. An API token
-/// cancels backups only; anything else it is refused as needing a session.
-async fn cancel_operation(
-    State(state): State<AppState>,
-    token: Option<axum::Extension<api_tokens::TokenOf>>,
-    axum::extract::Path(id): axum::extract::Path<String>,
-    body: Result<axum::Json<serde_json::Value>, axum::extract::rejection::JsonRejection>,
-) -> Response {
-    if body.is_err() {
-        return refused(StatusCode::BAD_REQUEST, api::ErrorCode::InvalidBody);
-    }
-    let by = match token {
-        Some(_) => Canceller::ApiToken,
-        None => Canceller::Session,
-    };
-    match state.operations.cancel(id.clone(), by).await {
-        Err(CancelError::SessionOnly) => api_tokens::permission_refused(api_tokens::SESSION_ONLY),
-        Ok(()) => (StatusCode::OK, axum::Json(serde_json::json!({}))).into_response(),
-        Err(CancelError::Unknown) => refused_with(
-            StatusCode::NOT_FOUND,
-            api::ErrorCode::OperationUnknown,
-            vec![("operation", api::MsgArg::Text(id))],
-        ),
-        Err(CancelError::NotRunning) => refused_with(
-            StatusCode::CONFLICT,
-            api::ErrorCode::OperationNotRunning,
-            vec![("operation", api::MsgArg::Text(id))],
-        ),
-    }
-}
-
-/// The configured plans: what the operations page can start.
-async fn list_plans(State(state): State<AppState>) -> Response {
-    match state.catalog.plans().await {
-        Ok(plans) => (StatusCode::OK, axum::Json(plans)).into_response(),
-        Err(CatalogError::Unavailable { code, args, detail }) => unavailable(code, args, detail),
-    }
-}
-
-/// `GET /api/v1/status`: the status summary (§4.6), with what the Full
-/// Disk Access probe found last, each operation in it as the program asking
-/// may see it.
-async fn read_status(
-    State(state): State<AppState>,
-    granted: Option<axum::Extension<api_tokens::Granted>>,
-) -> Response {
-    match state.catalog.status(state.full_disk_access.state()).await {
-        Ok(status) => {
-            let status = match granted {
-                Some(axum::Extension(api_tokens::Granted(held))) => {
-                    api_tokens::status_shown(held, status)
-                }
-                None => status,
-            };
-            (StatusCode::OK, axum::Json(status)).into_response()
-        }
-        Err(CatalogError::Unavailable { code, args, detail }) => unavailable(code, args, detail),
-    }
-}
-
-/// The configured repositories: what the Repositories page lists and the
-/// snapshots page can pick from.
-async fn list_repositories(State(state): State<AppState>) -> Response {
-    match state.catalog.repositories().await {
-        Ok(repositories) => (StatusCode::OK, axum::Json(repositories)).into_response(),
-        Err(CatalogError::Unavailable { code, args, detail }) => unavailable(code, args, detail),
-    }
-}
-
 /// What the daemon can't answer just now, as the configuration or the engine
 /// stands: 503 with the code, its arguments and the store's words. A
 /// configuration is refused as a save of it is, wherever it is read.
@@ -1259,146 +869,6 @@ fn unavailable(
     detail: Option<String>,
 ) -> Response {
     refused_detailed(StatusCode::SERVICE_UNAVAILABLE, code, args, detail)
-}
-
-/// One repository's snapshots, newest first, fetched live (§9): a read is
-/// safe to run alongside anything, so it takes no slot and stores nothing.
-async fn list_snapshots(
-    State(state): State<AppState>,
-    axum::extract::Path(alias): axum::extract::Path<String>,
-) -> Response {
-    match state.catalog.snapshots(alias.clone()).await {
-        Ok(snapshots) => (StatusCode::OK, axum::Json(snapshots)).into_response(),
-        Err(error) => snapshots_refused(alias, error),
-    }
-}
-
-/// The refusal of a read of the repository `alias` the listing, a folder's
-/// page and a search all tell alike.
-fn snapshots_refused(alias: String, error: SnapshotsError) -> Response {
-    match error {
-        SnapshotsError::Unknown => refused_with(
-            StatusCode::NOT_FOUND,
-            api::ErrorCode::RepositoryUnknown,
-            vec![("alias", api::MsgArg::Text(alias))],
-        ),
-        SnapshotsError::SecretRefused(secret) => repositories::secret_refusal(&secret),
-        SnapshotsError::RepositoryNotFound => no_repository(None),
-        SnapshotsError::RepositoryConfigNotFound { detail } => no_repository(Some(detail)),
-        SnapshotsError::OperationFailed { detail } => refused_detailed(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            api::ErrorCode::OperationFailed,
-            Vec::new(),
-            Some(detail),
-        ),
-        SnapshotsError::Unavailable { code, args, detail } => unavailable(code, args, detail),
-        SnapshotsError::TimedOut => read_timed_out(),
-    }
-}
-
-/// The query the folder route takes: the folder's path in the snapshot, its
-/// names joined by `/` (none for the top), the position the page starts at
-/// (none for the first) and the most entries the page holds (none for a
-/// full page). All optional.
-#[derive(Deserialize, Default)]
-struct FolderParams {
-    path: Option<String>,
-    from: Option<String>,
-    limit: Option<String>,
-}
-
-/// One page of one folder of a snapshot, read live like the listing (§9).
-/// The snapshot's ID and the folder's path are parsed here, where they
-/// enter: one no snapshot or folder could have is as unknown as one the
-/// snapshot happens not to hold.
-async fn read_folder(
-    State(state): State<AppState>,
-    axum::extract::Path((alias, snapshot)): axum::extract::Path<(String, String)>,
-    axum::extract::Query(params): axum::extract::Query<FolderParams>,
-) -> Response {
-    let from = match params.from {
-        None => 0,
-        Some(cursor) => match cursor.parse::<u64>() {
-            Ok(from) => from,
-            Err(_) => {
-                return refused_with(
-                    StatusCode::BAD_REQUEST,
-                    api::ErrorCode::InvalidCursor,
-                    vec![("cursor", api::MsgArg::Text(cursor))],
-                );
-            }
-        },
-    };
-    let Ok(most) = number(params.limit) else {
-        return invalid_argument("limit", api::ArgumentProblem::Invalid);
-    };
-    let most = most.unwrap_or(u64::MAX);
-    let Ok(id) = domain::SnapshotId::parse(&snapshot) else {
-        return snapshot_unknown(snapshot);
-    };
-    let path = params.path.unwrap_or_default();
-    let Ok(folder) = domain::browse::FolderPath::parse(&path) else {
-        return folder_unknown(path);
-    };
-    match state
-        .catalog
-        .folder(alias.clone(), id, folder, from, most)
-        .await
-    {
-        Ok(page) => (StatusCode::OK, axum::Json(page)).into_response(),
-        Err(FolderError::SnapshotUnknown) => snapshot_unknown(snapshot),
-        Err(FolderError::FolderUnknown) => folder_unknown(path),
-        Err(FolderError::Repository(error)) => snapshots_refused(alias, error),
-    }
-}
-
-/// The query the search route takes: the pattern a name must match, and
-/// optionally the plan whose snapshots alone are searched and the caps on
-/// the snapshots read and the matches returned.
-#[derive(Deserialize, Default)]
-struct FindParams {
-    pattern: Option<String>,
-    plan: Option<String>,
-    snapshots: Option<String>,
-    matches: Option<String>,
-}
-
-/// A search of a repository's snapshots for entries by name (§16, decision
-/// 132), read live like the listing (§9). The pattern, the plan and the caps
-/// are parsed here, where they enter; a cap past its most is lowered to it.
-async fn find_in_snapshots(
-    State(state): State<AppState>,
-    axum::extract::Path(alias): axum::extract::Path<String>,
-    axum::extract::Query(params): axum::extract::Query<FindParams>,
-) -> Response {
-    let Some(pattern) = params.pattern else {
-        return invalid_argument("pattern", api::ArgumentProblem::Missing);
-    };
-    let Ok(pattern) = domain::find::NamePattern::parse(&pattern) else {
-        return invalid_argument("pattern", api::ArgumentProblem::Invalid);
-    };
-    let plan = match params.plan.as_deref().map(domain::PlanId::parse) {
-        None => None,
-        Some(Ok(plan)) => Some(plan),
-        Some(Err(_)) => return invalid_argument("plan", api::ArgumentProblem::Invalid),
-    };
-    let Ok(snapshots) = number(params.snapshots) else {
-        return invalid_argument("snapshots", api::ArgumentProblem::Invalid);
-    };
-    let Ok(matches) = number(params.matches) else {
-        return invalid_argument("matches", api::ArgumentProblem::Invalid);
-    };
-    let caps = domain::find::SearchCaps::clamped(snapshots, matches);
-    match state.catalog.find(alias.clone(), pattern, plan, caps).await {
-        Ok(found) => (StatusCode::OK, axum::Json(found)).into_response(),
-        Err(error) => snapshots_refused(alias, error),
-    }
-}
-
-/// A query parameter's value, a whole number when it is given; anything
-/// else is an error, which the caller refuses as `invalid-arguments`.
-fn number(given: Option<String>) -> Result<Option<u64>, std::num::ParseIntError> {
-    given.map(|text| text.parse::<u64>()).transpose()
 }
 
 /// The refusal of a query parameter: 400 `invalid-arguments`, naming the
