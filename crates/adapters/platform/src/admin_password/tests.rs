@@ -106,7 +106,14 @@ async fn only_an_argon2id_hash_is_kept_never_the_password() {
     kept.set(&password("demo-admin-pass")).await.unwrap();
     assert!(kept.is_set().unwrap());
     let text = std::fs::read_to_string(data.path().join(FILE)).unwrap();
-    assert!(text.starts_with("$argon2id$"), "{text}");
+    // The parameters security §10.1 states (about 19 MiB, two passes, one
+    // lane), so a dependency bump that changes argon2's defaults fails here.
+    let salt = text.strip_prefix("$argon2id$v=19$m=19456,t=2,p=1$");
+    assert_eq!(
+        salt.and_then(|rest| rest.split('$').next()).map(str::len),
+        Some(22),
+        "{text}"
+    );
     assert!(!text.contains("demo-admin-pass"));
     assert!(!data.path().join("admin-password.partial").exists());
 }

@@ -993,7 +993,8 @@ async fn has_since_released_with_archives(agent: &mut Agent, tag: String) {
         );
         let archive = release_archive(agent, "release-build", "release", target, &binary).await;
         let digest = Sha256::digest(fs::read(&archive).expect("the release's archive"));
-        writeln!(sums, "{digest:x}  ladderback-{target}.tar.xz").expect("a line of SHA256SUMS");
+        let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        writeln!(sums, "{hex}  ladderback-{target}.tar.xz").expect("a line of SHA256SUMS");
     }
     fs::write(state(agent).join("release/SHA256SUMS"), sums).expect("the release's SHA256SUMS");
 }
@@ -1074,9 +1075,10 @@ async fn release_redirected_to_http(agent: &mut Agent) {
     let binary = stand_in(agent, "echo 'ladderback (not the release's)'\n");
     let archive = release_archive(agent, "release-other", "release-http", target, &binary).await;
     let digest = Sha256::digest(fs::read(&archive).expect("the other archive"));
+    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
     fs::write(
         state(agent).join("release-http/SHA256SUMS"),
-        format!("{digest:x}  ladderback-{target}.tar.xz\n"),
+        format!("{hex}  ladderback-{target}.tar.xz\n"),
     )
     .expect("the other SHA256SUMS");
 }
