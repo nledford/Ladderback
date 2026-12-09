@@ -2,23 +2,29 @@
 //! sends as the engine's, with the job's secrets masked (invariant I4).
 
 use api::{ErrorCode, WarningCode};
+#[cfg(test)]
+use app::ports::FolderAnswer;
 use app::ports::{
-    BackupSummary, CheckSummary, DumpAnswer, DumpHeader, EngineEvent, EngineResult, FolderAnswer,
-    ForgetSummary, ProbeAnswer, ProgressEvent, ProgressKind as AppProgressKind, PrunePlanSummary,
-    PruneSummary, RestorePlanSummary, RestoreSummary, RewriteSummary,
+    DumpHeader, EngineEvent, EngineResult, ProgressEvent, ProgressKind as AppProgressKind,
 };
-use domain::browse::{DisplayName, Entry, EntryName, FolderPage, FolderPath, PAGE_ENTRIES};
+use domain::browse::DisplayName;
 use domain::execution::{FailureReason, RepositoryHalf, Warning, WarningKind};
-use domain::find::{MAX_MATCHES, MAX_SNAPSHOTS, Match, SearchAnswer, Searched, Seen};
-use domain::maintenance::RepositoryStats;
 use domain::restore::download::{ArchiveFormat, DownloadShape};
 use domain::secrets::Redactor;
 
-use crate::job::{
-    ArchiveSpec, DumpFound, DumpResult, FindResult, FolderResult, Level, OpResult, ProbeResult,
-    ProgressKind, TRUNCATED, WorkerEvent,
-};
+use crate::job::{ArchiveSpec, DumpFound, Level, OpResult, ProgressKind, TRUNCATED, WorkerEvent};
 use crate::step::step_of;
+
+mod backup;
+mod browse;
+mod dump;
+mod maintenance;
+mod probe;
+mod restore;
+
+#[cfg(test)]
+use crate::job::{FindResult, FolderResult};
+use browse::{folder_answer, search_answer};
 
 /// The event a worker's line says, with the job's secrets masked in every
 /// text of the worker's that reaches the daemon's log, the history or the
@@ -144,12 +150,7 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
         WorkerEvent::Result(result) => EngineEvent::Succeeded(match result {
             OpResult::Fake { steps_completed } => EngineResult::Fake { steps_completed },
             OpResult::Repository { id } => EngineResult::Repository { id },
-            OpResult::Probed(found) => EngineResult::Probed(match found {
-                ProbeResult::Holds { id } => ProbeAnswer::Holds(id),
-                ProbeResult::Refused => ProbeAnswer::Refused,
-                ProbeResult::NotARepository => ProbeAnswer::NotARepository,
-                ProbeResult::PasswordNotAccepted => ProbeAnswer::PasswordNotAccepted,
-            }),
+            OpResult::Probed(found) => probe::translate(found),
             // A page the daemon can't take fails the read, as an event line
             // it can't read does.
             OpResult::Folder(found) => match folder_answer(found) {
@@ -164,69 +165,16 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                     return Some(EngineEvent::Failed(FailureReason::EngineFailed { detail }));
                 }
             },
-            OpResult::Backup(r) => EngineResult::Backup(BackupSummary {
-                repository: r.repository,
-                snapshot: r.snapshot,
-                parent: r.parent,
-                files_new: r.files_new,
-                files_changed: r.files_changed,
-                files_unmodified: r.files_unmodified,
-                bytes_processed: Some(r.bytes_processed),
-                data_added: r.data_added,
-                data_added_packed: r.data_added_packed,
-                error_count: r.error_count,
-            }),
-            OpResult::Rewrite(r) => EngineResult::Rewrite(RewriteSummary {
-                repository: r.repository,
-                created: r.created,
-            }),
-            OpResult::Forget(r) => EngineResult::Forget(ForgetSummary {
-                repository: r.repository,
-                removed: r.removed,
-            }),
-            OpResult::Prune(r) => EngineResult::Prune(PruneSummary {
-                repository: r.repository,
-                packs_marked: r.packs_marked,
-                packs_deleted: r.packs_deleted,
-                packs_recovered: r.packs_recovered,
-            }),
-            OpResult::PrunePlan(r) => EngineResult::PrunePlan(PrunePlanSummary {
-                repository: r.repository,
-                packs_marked: r.packs_marked,
-                packs_deleted: r.packs_deleted,
-                packs_recovered: r.packs_recovered,
-                bytes_deleted: r.bytes_deleted,
-            }),
-            OpResult::Check(r) => EngineResult::Check(CheckSummary {
-                read: r.read,
-                repository: r.repository,
-                errors: r.errors,
-                warnings: r.warnings,
-            }),
-            OpResult::Stats(r) => EngineResult::Stats(RepositoryStats {
-                snapshots: r.snapshots,
-                total_size: r.total_size,
-                stored_size: r.stored_size,
-                raw_size: r.raw_size,
-            }),
-            OpResult::Restore(r) => EngineResult::Restore(RestoreSummary {
-                files_restored: r.files_restored,
-                files_unchanged: r.files_unchanged,
-                folders_restored: r.folders_restored,
-                bytes_restored: r.bytes_restored,
-            }),
-            OpResult::RestorePlan(r) => EngineResult::RestorePlan(RestorePlanSummary {
-                files_added: r.files_added,
-                files_overwritten: r.files_overwritten,
-                files_unchanged: r.files_unchanged,
-                files_kept: r.files_kept,
-                bytes_to_write: r.bytes_to_write,
-            }),
-            OpResult::Dump(r) => EngineResult::Dump(match r {
-                DumpResult::Done { bytes } => DumpAnswer::Done { bytes },
-                DumpResult::SnapshotUnknown => DumpAnswer::SnapshotUnknown,
-                DumpResult::EntryUnknown => DumpAnswer::EntryUnknown,
-            }),
+            OpResult::Backup(r) => backup::backup(r),
+            OpResult::Rewrite(r) => maintenance::rewrite(r),
+            OpResult::Forget(r) => maintenance::forget(r),
+            OpResult::Prune(r) => maintenance::prune(r),
+            OpResult::PrunePlan(r) => maintenance::prune_plan(r),
+            OpResult::Check(r) => maintenance::check(r),
+            OpResult::Stats(r) => maintenance::stats(r),
+            OpResult::Restore(r) => restore::restore(r),
+            OpResult::RestorePlan(r) => restore::restore_plan(r),
+            OpResult::Dump(r) => dump::translate(r),
             // The listing's end, which `Listing` turns into the list before
             // an event reaches here.
             OpResult::Snapshots { .. } => return None,
@@ -528,107 +476,6 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
     })
 }
 
-/// A browse's answer as the daemon takes it: each name parsed as an entry
-/// name, and a page of no more than a page's entries (an input-derived
-/// size, §13.5). Anything else is the worker's fault, said in the detail.
-fn folder_answer(found: FolderResult) -> Result<FolderAnswer, String> {
-    let (entries, total, next) = match found {
-        FolderResult::SnapshotUnknown => return Ok(FolderAnswer::SnapshotUnknown),
-        FolderResult::FolderUnknown => return Ok(FolderAnswer::FolderUnknown),
-        FolderResult::Page {
-            entries,
-            total,
-            next,
-        } => (entries, total, next),
-    };
-    if entries.len() > PAGE_ENTRIES {
-        return Err(format!(
-            "the worker sent a page of {} entries, more than {PAGE_ENTRIES}",
-            entries.len()
-        ));
-    }
-    let entries = entries
-        .into_iter()
-        .map(|entry| {
-            Ok(Entry {
-                name: EntryName::parse(&entry.name)
-                    .map_err(|error| format!("the worker sent a page in which {error}"))?,
-                display: entry.display,
-                kind: entry.kind,
-                size: entry.size,
-                modified: entry.modified,
-            })
-        })
-        .collect::<Result<_, String>>()?;
-    Ok(FolderAnswer::Page(FolderPage {
-        entries,
-        total,
-        next,
-    }))
-}
-
-/// A search's answer as the daemon takes it: no more snapshots or matches
-/// than a search returns, and each match at a path a browse can open.
-fn search_answer(found: FindResult) -> Result<SearchAnswer, String> {
-    let most_snapshots = usize::try_from(MAX_SNAPSHOTS).unwrap_or(usize::MAX);
-    if found.searched.len() > most_snapshots {
-        return Err(format!(
-            "the worker searched {} snapshots, more than {MAX_SNAPSHOTS}",
-            found.searched.len()
-        ));
-    }
-    // A match is one however many snapshots hold it.
-    if found.matches.len() > usize::try_from(MAX_MATCHES).unwrap_or(usize::MAX) {
-        return Err(format!(
-            "the worker sent {} matches, more than {MAX_MATCHES}",
-            found.matches.len()
-        ));
-    }
-    let matches = found
-        .matches
-        .into_iter()
-        .map(|found| {
-            let path = found
-                .path
-                .iter()
-                .try_fold(FolderPath::top(), |path, name| {
-                    path.join(EntryName::parse(name)?)
-                })
-                .map_err(|error| format!("the worker sent a match whose {error}"))?;
-            if path.names().is_empty() || found.seen.is_empty() {
-                return Err("the worker sent a match at no path, or in no snapshot".to_owned());
-            }
-            Ok(Match {
-                path,
-                display: found.display,
-                kind: found.kind,
-                seen: found
-                    .seen
-                    .into_iter()
-                    .map(|seen| Seen {
-                        snapshot: seen.snapshot,
-                        size: seen.size,
-                        modified: seen.modified,
-                    })
-                    .collect(),
-            })
-        })
-        .collect::<Result<_, String>>()?;
-    Ok(SearchAnswer {
-        searched: found
-            .searched
-            .into_iter()
-            .map(|searched| Searched {
-                snapshot: searched.snapshot,
-                time: searched.time,
-            })
-            .collect(),
-        left_out: found.left_out,
-        matches,
-        stopped: found.stopped,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
@@ -637,6 +484,7 @@ mod tests {
     use api::MsgArg;
     use app::ports::{FakeEnd, FakeJob, Job, OperationStep};
     use domain::execution::RepositoryHalf;
+    use domain::find::MAX_MATCHES;
 
     use super::*;
     use crate::client::job_kind::job_kind;
