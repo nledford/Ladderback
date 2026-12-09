@@ -2397,8 +2397,8 @@ async fn with_sign_in_off_an_ai_agent_is_told_which_file_couldnt_be_read() {
 }
 
 /// A machine that started waiting, and the other machine events (#569,
-/// #1439).
-fn machine_events() -> [api::UiEvent; 6] {
+/// #1439, decision 210).
+fn machine_events() -> [api::UiEvent; 7] {
     let agent = "018f0000-0000-7000-8000-0000000000a1".to_owned();
     let at = "2026-11-09T10:00:00Z".to_owned();
     [
@@ -2427,10 +2427,11 @@ fn machine_events() -> [api::UiEvent; 6] {
             at,
         },
         api::UiEvent::MachineReported {
-            machine: agent,
+            machine: agent.clone(),
             operation: "018f0000-0000-7000-8000-000000000001".to_owned(),
             outcome: api::MachineOutcomeDto::Failed,
         },
+        api::UiEvent::MachineClaims { machine: agent },
     ]
 }
 
@@ -2488,4 +2489,63 @@ async fn a_tokens_events_stream_tells_nothing_of_the_hubs_machines() {
         other => panic!("the next event arrives as text: {other:?}"),
     };
     assert_eq!(seen["type"], "proposal-changed", "{seen}");
+}
+
+/// The type of the next event `socket` hears.
+async fn next_type(socket: &mut EventSocket) -> serde_json::Value {
+    use tokio_tungstenite::tungstenite::Message;
+
+    match socket.next().await {
+        Some(Ok(Message::Text(text))) => {
+            serde_json::from_str::<serde_json::Value>(text.as_str()).unwrap()["type"].clone()
+        }
+        other => panic!("the next event arrives as text: {other:?}"),
+    }
+}
+
+/// Publishes that a machine's claims were decided, then a proposal's
+/// change, on `events`.
+async fn claims_then_proposal(events: &app::fakes::InMemoryEventBus) {
+    for event in [
+        api::UiEvent::MachineClaims {
+            machine: "018f0000-0000-7000-8000-0000000000a1".to_owned(),
+        },
+        api::UiEvent::ProposalChanged {
+            proposal: "p1".to_owned(),
+            status: api::ProposalStatusDto::Pending,
+        },
+    ] {
+        app::ports::EventBus::publish(events, event).await;
+    }
+}
+
+/// Which machine's claims the hub decided reaches a session, and the
+/// browser with sign-in off, which see the hub's machines; never a token,
+/// even one holding every permission, nor an AI agent, which hear the next
+/// event of another kind instead (decision 121, decision 210).
+#[tokio::test]
+async fn a_machines_claims_reach_a_session_and_a_browser_with_sign_in_off_only() {
+    let daemon = Daemon::new();
+    let token = daemon.token(&Permission::ALL).await;
+    let (cookie, _) = daemon.signed_in().await;
+    let events = Arc::new(app::fakes::InMemoryEventBus::new());
+    let mut state = daemon.state();
+    state.events = events.clone();
+    let addr = serving_events(state).await;
+    let mut session = events_with(addr, ("cookie", &cookie)).await;
+    let mut tokened = events_with(addr, ("authorization", &token)).await;
+
+    let off_events = Arc::new(app::fakes::InMemoryEventBus::new());
+    let mut off = test_state();
+    off.events = off_events.clone();
+    let off_addr = serving_events(off).await;
+    let mut browser = events_with(off_addr, ("user-agent", "demo-browser")).await;
+    let mut ai_agent = events_with(off_addr, (api::AI_AGENT_HEADER, "1")).await;
+
+    claims_then_proposal(&events).await;
+    claims_then_proposal(&off_events).await;
+    assert_eq!(next_type(&mut session).await, "machine-claims");
+    assert_eq!(next_type(&mut browser).await, "machine-claims");
+    assert_eq!(next_type(&mut tokened).await, "proposal-changed");
+    assert_eq!(next_type(&mut ai_agent).await, "proposal-changed");
 }

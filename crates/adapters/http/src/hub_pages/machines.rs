@@ -100,6 +100,7 @@ fn machine_dto(machine: &Machine) -> api::HubMachineDto {
             })
             .collect(),
         coverage: Some(app::status::coverage_dto(&machine.coverage)),
+        refused_claims: Vec::new(),
     }
 }
 

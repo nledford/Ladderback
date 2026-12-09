@@ -26,6 +26,7 @@ fn machine(hostname: &str, online: bool) -> HubMachineDto {
             last_good_backup: None,
             review_at: None,
         }),
+        refused_claims: Vec::new(),
     }
 }
 

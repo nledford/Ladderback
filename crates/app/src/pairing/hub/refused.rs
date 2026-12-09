@@ -1,15 +1,41 @@
 //! The claims the hub refused its machines (technical design §7.3; §16,
 //! decision 210; #2046): the hub's watch tells its notification rules of
 //! each, with `repo.claim_rejected`, once each time a claim enters a
-//! refusal. A repository goes by the hub's own alias for it, else its
-//! short ID.
+//! refusal, and its dashboard shows each machine's. A repository goes by
+//! the hub's own alias for it, else its short ID.
 
+use domain::fleet::Hostname;
 use domain::maintenance::RefusedFor;
 use domain::notifications::Event;
 use domain::planning::AgentConfig;
+use domain::{RepositoryAlias, Timestamp};
 
 use super::HubPairing;
 use crate::ports::{KeptRefusal, StoreError};
+
+/// A machine's claim the hub refused, as its dashboard shows it (decision
+/// 210): the repository by the hub's own alias for it, else its short ID,
+/// and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RefusedClaim {
+    pub repository: RepositoryAlias,
+    pub why: RefusedBecause,
+}
+
+/// Why the hub refused a machine's claim.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RefusedBecause {
+    /// The machine of this hostname holds the repository's lease: the
+    /// hub's own when it does.
+    HeldBy(Hostname),
+    /// A machine the hub removed since holds the lease, which the hub
+    /// keeps until it runs out, as that machine may still be maintaining
+    /// the repository (I1): `until` it stops binding, while it still binds
+    /// and that machine holds it.
+    HeldByRemoved { until: Option<Timestamp> },
+    /// Other machines use the repository, so only the hub may maintain it.
+    Shared,
+}
 
 impl HubPairing {
     /// Each refused claim not yet told: none of a hub that keeps no owners.

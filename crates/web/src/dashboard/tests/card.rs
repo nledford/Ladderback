@@ -162,6 +162,7 @@ fn a_card_tells_the_last_backup_the_next_run_and_the_plans() {
                 scheduled: 2,
             }),
             attention: None,
+            refused: None,
         }
     );
 }
@@ -244,6 +245,7 @@ fn a_running_machine_reads_running_and_one_that_never_ran_reads_never() {
             next_run: NextRun::NotPlanned,
             plans: None,
             attention: None,
+            refused: None,
         }
     );
 }
@@ -311,6 +313,7 @@ fn a_card_tells_the_last_success_while_each_plan_waits_or_runs_again() {
                 scheduled: 1,
             }),
             attention: None,
+            refused: None,
         }
     );
     let busy = card_facts(&running(waiting), AT_MS);
@@ -520,4 +523,119 @@ fn the_next_run_alone_reads_as_the_card_tells_it() {
         next_run(&online(machine("demo-laptop", AT)), AT_MS),
         NextRun::NotPlanned
     );
+}
+
+/// A claim the hub refused a machine, on `repository`.
+fn refused(repository: &str, reason: RefusedClaimReasonDto) -> RefusedClaimDto {
+    RefusedClaimDto {
+        repository: repository.to_owned(),
+        reason,
+        holder: None,
+        until: None,
+    }
+}
+
+/// A card counts the claims the hub refused its machine (decision 210),
+/// and tells none when it refused none.
+#[test]
+fn a_card_counts_the_claims_the_hub_refused_its_machine_and_tells_none_without_one() {
+    let mut laptop = machine("demo-laptop", AT);
+    assert_eq!(card_facts(&laptop, AT_MS).refused, None);
+    laptop.refused_claims = vec![
+        refused("photos", RefusedClaimReasonDto::Held),
+        refused("aaaaaaaa", RefusedClaimReasonDto::Shared),
+    ];
+    assert_eq!(card_facts(&laptop, AT_MS).refused, Some(2));
+}
+
+/// A claim another machine's lease holds names that machine; one a
+/// machine removed since holds says when its lease runs out, in the
+/// viewer's zone, or that it runs out, when the hub gave no time it can
+/// read; one other machines use says so. Each names the repository and
+/// this machine, the way out.
+#[test]
+fn a_refused_claim_names_its_holder_its_leases_end_or_that_others_use_it() {
+    let viewer = zone("America/New_York");
+    let text = |value: &str| MsgArg::Text(value.to_owned());
+    let held = RefusedClaimDto {
+        holder: Some("demo-desktop".to_owned()),
+        ..refused("photos", RefusedClaimReasonDto::Held)
+    };
+    assert_eq!(
+        refused_claim_words(&held, "demo-laptop", Some(&viewer)),
+        Words {
+            id: msg::UI_MACHINE_CLAIM_REFUSED_HELD,
+            args: vec![
+                ("repository", text("photos")),
+                ("holder", text("demo-desktop")),
+                ("hostname", text("demo-laptop")),
+            ],
+        }
+    );
+    let removed = |until: Option<&str>| RefusedClaimDto {
+        until: until.map(str::to_owned),
+        ..refused("photos", RefusedClaimReasonDto::Held)
+    };
+    assert_eq!(
+        refused_claim_words(&removed(Some(AT)), "demo-laptop", Some(&viewer)),
+        Words {
+            id: msg::UI_MACHINE_CLAIM_REFUSED_HELD_REMOVED,
+            args: vec![
+                ("repository", text("photos")),
+                ("hostname", text("demo-laptop")),
+                (
+                    "until",
+                    MsgArg::Timestamp {
+                        utc_ms: AT_MS,
+                        zone: Some(viewer.clone()),
+                    },
+                ),
+            ],
+        }
+    );
+    let undated = Words {
+        id: msg::UI_MACHINE_CLAIM_REFUSED_HELD_REMOVED_UNDATED,
+        args: vec![
+            ("repository", text("photos")),
+            ("hostname", text("demo-laptop")),
+        ],
+    };
+    assert_eq!(
+        refused_claim_words(&removed(None), "demo-laptop", Some(&viewer)),
+        undated
+    );
+    assert_eq!(
+        refused_claim_words(&removed(Some("soon")), "demo-laptop", Some(&viewer)),
+        undated
+    );
+    assert_eq!(
+        refused_claim_words(
+            &refused("aaaaaaaa", RefusedClaimReasonDto::Shared),
+            "demo-laptop",
+            Some(&viewer)
+        ),
+        Words {
+            id: msg::UI_MACHINE_CLAIM_REFUSED_SHARED,
+            args: vec![
+                ("repository", text("aaaaaaaa")),
+                ("hostname", text("demo-laptop")),
+            ],
+        }
+    );
+}
+
+/// A machine whose refused claims changed reads as changed while the
+/// dashboard is paused, and the hub deciding a machine's claims reads the
+/// machines again, so the card and the page show them as they come.
+#[test]
+fn refused_claims_that_changed_read_as_a_change_and_their_event_reads_again() {
+    let held = vec![machine("demo-a", AT)];
+    let refusing = HubMachineDto {
+        refused_claims: vec![refused("photos", RefusedClaimReasonDto::Shared)],
+        ..machine("demo-a", AT)
+    };
+    assert_eq!(changes_since(&held, &[refusing]), 1);
+    assert!(reads_again(&UiEvent::MachineClaims {
+        machine: "agent-demo-a".to_owned(),
+    }));
 }

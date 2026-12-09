@@ -27,7 +27,11 @@ use crate::fakes::{
 use crate::notifications::Notify;
 use crate::ownership::RepositoryOwners;
 use crate::pairing::{HubPairing, WatchMachines};
-use crate::ports::{ClaimDecision, ConfigStore, KeptRefusal, OwnershipRegistry, StoreError};
+use crate::ports::{
+    ClaimDecision, Clock as _, ConfigStore, KeptRefusal, OwnershipRegistry, StoreError,
+};
+
+mod shown;
 
 fn now() -> Timestamp {
     Timestamp::from_second(1_800_000_000).unwrap()
@@ -570,5 +574,29 @@ async fn a_refusal_of_a_machine_removed_since_tells_nothing_and_the_others_are_t
             Some(hostname("nas")),
             now(),
         )]
+    );
+}
+
+/// A watch reads each machine's hostname once, however many of the
+/// refusals it tells name it, as the claimant or as the holder: "laptop"'s
+/// two refusals, one held by "nas", read two names.
+#[tokio::test]
+async fn a_watch_reads_each_machines_name_once() {
+    let secrets = FakeSecrets::default();
+    let config = hub_config(&secrets).await.load().await.unwrap();
+    let registry = refusals().await;
+    let machines = machines();
+    let pairing = hub(machines.clone(), registry.clone());
+    // Each reading of a machine moves this clock on by a second.
+    let reads = Arc::new(FakeClock::auto_advancing(now()));
+    machines.takes_to_read(reads.clone(), domain::SignedDuration::from_secs(1));
+    let untold = registry.refusals().await.unwrap();
+    let events = pairing.refusal_events(untold, &config).await.unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(
+        reads.now(),
+        now()
+            .checked_add(domain::SignedDuration::from_secs(2))
+            .unwrap()
     );
 }

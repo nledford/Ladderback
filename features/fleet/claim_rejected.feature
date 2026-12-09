@@ -5,7 +5,9 @@ Feature: A machine whose claim the hub refuses says who maintains the repository
   machine tells its notification rules once with `repo.claim_rejected`,
   naming the hub as the machine that holds the lease, and its repository
   list says its maintenance is paused because the hub refused the claim,
-  naming the hub (technical design §7.3; §16, decision 210).
+  naming the hub, and the hub's page lists the claim it refused the
+  machine, naming itself by its full hostname (technical design §7.3; §16,
+  decision 210).
 
   Scenario: A machine's claim of a repository the hub maintains is refused, naming the hub
     Given a hub with a pairing token made at its terminal
@@ -25,3 +27,4 @@ Feature: A machine whose claim the hub refuses says who maintains the repository
     When the machine's daemon starts
     Then the webhook is told "repo.claim_rejected" once, for the repository "demo", naming the hub by its hostname
     And the machine soon lists "demo" as paused because the hub maintains it
+    And the hub's page soon lists the claim of "e2e-laptop" on "demo" refused, held by the hub

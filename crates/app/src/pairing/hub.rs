@@ -23,8 +23,8 @@ use super::wire::{
 use crate::access::Access;
 use crate::ownership::{Granting, RecoveryEnd, RepositoryOwners};
 use crate::ports::{
-    Added, AgentRegistry, Clock, EventBus, Identity, IdentityError, KitViews, KitViewsError,
-    Random, RandomUnavailable, ReportInbox, Signing, SigningError, StoreError,
+    Added, AgentRegistry, Clock, ConfigStore, EventBus, Identity, IdentityError, KitViews,
+    KitViewsError, Random, RandomUnavailable, ReportInbox, Signing, SigningError, StoreError,
 };
 
 mod commands;
@@ -61,6 +61,7 @@ pub use recover::{
     Folder, HubRecovery, KitClaim, KitFingerprint, MIN_NUMBERS_LEFT, MachineRecorded,
     RecoverRefused, Recovered, kit_recovery_number,
 };
+pub use refused::{RefusedBecause, RefusedClaim};
 
 /// The hub's side of pairing: its keys, its tokens, and its answers to an
 /// agent's `Connect` and `Pair`.
@@ -82,6 +83,10 @@ pub struct HubPairing {
     /// it counts an agent's `ReposSnapshot` and `ReleaseAck` and answers
     /// neither.
     owners: Option<Arc<RepositoryOwners>>,
+    /// The hub's own configuration, which names the repositories its
+    /// dashboard shows refused claims on: with none, each goes by its
+    /// short ID (decision 210).
+    config: Option<Arc<dyn ConfigStore>>,
     /// The agents whose oldest reports the hub let go of past the cap since
     /// it started: it warns of each once.
     warned_full: Mutex<HashSet<AgentId>>,
@@ -294,6 +299,7 @@ impl HubPairing {
             access: None,
             inbox: None,
             owners: None,
+            config: None,
             warned_full: Mutex::default(),
             warned_behind: Mutex::default(),
             events: None,
@@ -347,6 +353,15 @@ impl HubPairing {
     #[must_use]
     pub fn with_owners(mut self, owners: Arc<RepositoryOwners>) -> Self {
         self.owners = Some(owners);
+        self
+    }
+
+    /// This pairing naming each repository its dashboard shows a refused
+    /// claim on by the alias `config`, the hub's own configuration, gives
+    /// it (decision 210).
+    #[must_use]
+    pub fn with_config(mut self, config: Arc<dyn ConfigStore>) -> Self {
+        self.config = Some(config);
         self
     }
 

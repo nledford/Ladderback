@@ -166,6 +166,11 @@ pub enum UiEvent {
         machine: String,
         progress: crate::MachineProgressDto,
     },
+    /// The hub decided the claims of the machine `machine`'s report of its
+    /// repositories, which may have changed which of them it refused
+    /// (decision 210). A page that shows the machine's refused claims
+    /// reads them again on hearing it.
+    MachineClaims { machine: String },
     /// A proposal's status changed (decision 89, point 14): facts only,
     /// never its rationale, its changes or its proposer's label. A page
     /// that shows proposals reads them again on hearing it.

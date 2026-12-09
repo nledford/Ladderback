@@ -137,6 +137,54 @@ Given("the hub let go of {int} of the reports of {string}", async function (this
   }
 });
 
+// A claim the hub refused, kept with the machine's last report as the hub's
+// sync keeps it (decision 210), under the next refusal number, as its store
+// takes one: the repository's ID is its digit 64 times, so the hub, which
+// keeps no entry for it, names it by its first 8.
+function refuseClaim(world: BrowserWorld, agent: string, digit: string, refused: string, holder: string | null): void {
+  const database = hubDatabase(world);
+  try {
+    const { last } = database.prepare("UPDATE ownership_refusal_numbers SET last = last + 1 WHERE id = 1 RETURNING last").get() as {
+      last: number;
+    };
+    database
+      .prepare(
+        "INSERT INTO ownership_reports (machine_id, repo_id, reported_at, refused, held_by, told, refusal) " +
+          "VALUES (?, ?, ?, ?, ?, 1, ?)",
+      )
+      .run(agent, digit.repeat(64), Date.now(), refused, holder, last);
+  } finally {
+    database.close();
+  }
+}
+
+Given(
+  "the hub refused the claim of {string} on the repository {string}, held by {string}",
+  async function (this: BrowserWorld, hostname: string, digit: string, holder: string) {
+    const agent = (await listedMachine(this, hostname))["machine-id"];
+    const held = (await listedMachine(this, holder))["machine-id"];
+    refuseClaim(this, agent, digit, "held", held);
+  },
+);
+
+// The holder's machine ID names no machine the hub keeps, as after its
+// removal, and the hub keeps no lease of it: the page gives no date.
+Given(
+  "the hub refused the claim of {string} on the repository {string}, held by a machine removed since",
+  async function (this: BrowserWorld, hostname: string, digit: string) {
+    const agent = (await listedMachine(this, hostname))["machine-id"];
+    refuseClaim(this, agent, digit, "held", "00000000-0000-4000-8000-00000000dead");
+  },
+);
+
+Given(
+  "the hub refused the claim of {string} on the repository {string}, which another machine uses",
+  async function (this: BrowserWorld, hostname: string, digit: string) {
+    const agent = (await listedMachine(this, hostname))["machine-id"];
+    refuseClaim(this, agent, digit, "shared", null);
+  },
+);
+
 Given("the machine {string} runs in the time zone {string}", async function (this: BrowserWorld, hostname: string, zone: string) {
   const agent = (await listedMachine(this, hostname))["machine-id"];
   const database = hubDatabase(this);
@@ -728,6 +776,13 @@ Then("the page is titled after the machine: {string}", async function (this: Bro
 
 Then("the card {string} tells {string}: {string}", async function (this: BrowserWorld, hostname: string, term: string, value: string) {
   await expect(await factOf(machineCard(this, hostname), term)).toHaveText(namePattern(value));
+});
+
+// The card has no term `term`: a fact it leaves out, by its term's name.
+Then("the card {string} doesn't tell {string}", async function (this: BrowserWorld, hostname: string, term: string) {
+  const card = machineCard(this, hostname);
+  await expect(card).toBeVisible();
+  await expect(card.getByRole("term").filter({ hasText: namePattern(term) })).toHaveCount(0);
 });
 
 // The hub's own card tells the build the daemon runs, as the footer does.

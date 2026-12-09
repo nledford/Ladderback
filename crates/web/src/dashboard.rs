@@ -11,8 +11,8 @@
 use api::{
     AgainstHubDto, AttentionDto, HubMachineDto, HubMachinesDto, IanaZone, MachineDto,
     MachineOperationDto, MachineOutcomeDto, MachinePlanDto, MachinePlanRunDto, MachinePlansDto,
-    MachineProgressDto, MachineVersionDto, MsgArg, ScheduledMaintenanceDto, SkipReasonDto,
-    StatusDto, UiEvent,
+    MachineProgressDto, MachineVersionDto, MsgArg, RefusedClaimDto, RefusedClaimReasonDto,
+    ScheduledMaintenanceDto, SkipReasonDto, StatusDto, UiEvent,
 };
 use l10n::{MessageId, msg};
 use leptos::prelude::*;
@@ -419,6 +419,7 @@ fn reads_the_same(a: &HubMachineDto, b: &HubMachineDto) -> bool {
         progress,
         accepts,
         coverage,
+        refused_claims: _,
     } = a;
     *machine_id == b.machine_id
         && *hostname == b.hostname
@@ -601,6 +602,22 @@ pub(crate) struct CardFacts {
     /// it reported them.
     pub(crate) plans: Option<PlanCount>,
     pub(crate) attention: Option<Attention>,
+    /// How many of its claims the hub refused (decision 210); none when it
+    /// refused none, so the card leaves the fact out.
+    pub(crate) refused: Option<u64>,
+}
+
+/// What a machine's page says of `claim`, a claim the hub refused the
+/// machine `hostname` (decision 210): who holds the repository, a machine
+/// removed since with its lease's end in the `viewer`'s zone while that
+/// lease binds, or that other machines use it; and the way out.
+pub(crate) fn refused_claim_words(
+    claim: &RefusedClaimDto,
+    hostname: &str,
+    viewer: Option<&IanaZone>,
+) -> Words {
+    let _ = (claim, hostname, viewer, RefusedClaimReasonDto::Held);
+    todo!()
 }
 
 /// How many plans a card's machine has, those it left out of its report
@@ -857,6 +874,7 @@ pub(crate) fn card_facts(machine: &HubMachineDto, now_ms: i64) -> CardFacts {
             scheduled: scheduled(listed),
         }),
         attention: attention_of(machine),
+        refused: None,
     }
 }
 
@@ -1268,6 +1286,7 @@ pub(crate) fn own_machine(
         progress,
         accepts: Vec::new(),
         coverage: status.coverage.clone(),
+        refused_claims: Vec::new(),
     })
 }
 

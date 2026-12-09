@@ -1627,3 +1627,57 @@ async fn lists_one_under(agent: &mut Agent, hostname: String) {
     };
     assert_eq!(listed.hostname.as_str(), hostname);
 }
+
+/// The agent connects to its hub, reports that it claims `repository` and
+/// takes the hub's answer, as its sync does (§7.2, §7.3).
+#[when(expr = "the agent claims the repository {string} and hears the hub's answer")]
+async fn agent_claims(agent: &mut Agent, repository: String) {
+    let world = &agent.pairing;
+    let machine = world.first();
+    let digit = repository.len() % 10;
+    let reports =
+        domain::maintenance::RepositoryReports::new([domain::maintenance::RepositoryReport {
+            repository: domain::RepositoryId::parse(&digit.to_string().repeat(64))
+                .expect("a repository ID"),
+            request: domain::planning::Maintenance::Local,
+            holds_other_agents_snapshots: false,
+            floor: None,
+        }]);
+    let (_, mut channel) = machine
+        .connecting(world.connector_to(world.hub()))
+        .connect_channel(
+            machine.agent_id,
+            machine.hostname.clone(),
+            machine.zone.clone(),
+            None,
+        )
+        .await
+        .expect("the agent connects");
+    channel.send_repos(&reports).await.expect("the report goes");
+    channel
+        .receive_grants()
+        .await
+        .expect("the hub answers the report");
+}
+
+/// The hub's browsers heard, since the last step that read them, that the
+/// hub decided the agent's claims, so a page that shows the claims it
+/// refused reads them again (decision 210).
+#[then("the hub's browsers were told the claims of the agent changed")]
+async fn browsers_told_claims(agent: &mut Agent) {
+    use futures::FutureExt as _;
+    use futures::StreamExt as _;
+
+    let world = &agent.pairing;
+    let machine = world.first().agent_id.as_uuid().to_string();
+    let heard = Arc::clone(&world.hub().heard);
+    let mut stream = heard.lock().unwrap();
+    let mut told = Vec::new();
+    while let Some(Some(event)) = stream.next().now_or_never() {
+        told.push(event);
+    }
+    assert!(
+        told.contains(&api::UiEvent::MachineClaims { machine }),
+        "{told:?}"
+    );
+}

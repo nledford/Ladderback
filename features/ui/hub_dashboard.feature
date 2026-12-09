@@ -125,6 +125,19 @@ Feature: The hub's dashboard of its machines
     And the page has no live region but the announcer's
     And the page has no accessibility violations
 
+  # Decision 210: the card counts its machine's refused claims, and a card
+  # whose machine has none leaves the fact out.
+  Scenario: A card says how many of its machine's claims the hub refused
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And a machine named "demo-desktop" is approved on the hub
+    And the hub refused the claim of "demo-laptop" on the repository "a", held by "demo-desktop"
+    And the hub refused the claim of "demo-laptop" on the repository "b", which another machine uses
+    When I open the web UI
+    Then the card "demo-laptop" tells "Maintenance": "2 claims refused"
+    And the card "demo-desktop" doesn't tell "Maintenance"
+    And the page has no accessibility violations
+
   # The bar names the plan once the machine's plans say which runs (#1791);
   # until then, as for "demo-desktop" above, it says its step.
   Scenario: A card whose machine backs up one plan says "Running" once, its progress bar naming the plan

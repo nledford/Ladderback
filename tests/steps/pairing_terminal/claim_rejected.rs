@@ -114,3 +114,45 @@ async fn lists_refused(agent: &mut Agent, repository: String) {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 }
+
+#[then(
+    expr = "the hub's page soon lists the claim of {string} on {string} refused, held by the hub"
+)]
+async fn hub_page_lists_refused(agent: &mut Agent, hostname: String, repository: String) {
+    // The hub's page names the holder by its full hostname, uncut
+    // (decision 210).
+    let name = platform::hostname();
+    let holder =
+        domain::fleet::Hostname::parse(&name).map_or(name, |hostname| hostname.as_str().to_owned());
+    let deadline = Instant::now() + WITHIN;
+    loop {
+        let (status, body) = page_asks(agent, "GET", api::HUB_DASHBOARD_PATH, String::new()).await;
+        assert_eq!(status, 200, "{body}");
+        let machines: api::HubMachinesDto =
+            serde_json::from_str(&body).unwrap_or_else(|error| panic!("{error}: {body}"));
+        let refused = machines
+            .machines
+            .iter()
+            .find(|machine| machine.hostname == hostname)
+            .map(|machine| machine.refused_claims.clone())
+            .unwrap_or_default();
+        if !refused.is_empty() {
+            assert_eq!(
+                refused,
+                [api::RefusedClaimDto {
+                    repository: repository.clone(),
+                    reason: api::RefusedClaimReasonDto::Held,
+                    holder: Some(holder),
+                    until: None,
+                }],
+                "{body}"
+            );
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no refused claim within {WITHIN:?}: {body}"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}

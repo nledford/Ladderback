@@ -24,6 +24,8 @@ use crate::ports::{
     AgentRegistry as _, EventBus, EventSubscription, OutboxEntry, ReportInbox as _, Signing as _,
 };
 
+mod claims;
+
 /// The events the hub told, in order.
 #[derive(Default)]
 struct Told(Mutex<Vec<UiEvent>>);

@@ -41,6 +41,9 @@ pub struct Machine {
     /// none before it gave one, or when either doesn't read as SemVer.
     pub against_hub: Option<Ordering>,
     pub coverage: Coverage,
+    /// The claims of its last report of its repositories the hub refused
+    /// (decision 210), in order of their repository's name.
+    pub refused: Vec<super::RefusedClaim>,
 }
 
 /// The approved machines, and the instant the hub read them, on its
@@ -109,6 +112,7 @@ impl HubPairing {
                 operations,
                 plans,
                 against_hub,
+                refused: Vec::new(),
             });
         }
         Ok(MachinesRead { machines, at: now })

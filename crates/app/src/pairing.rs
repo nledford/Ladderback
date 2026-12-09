@@ -29,8 +29,9 @@ pub use hub::{
     KitAskRefused, KitConfirmRefused, KitConfirmation, KitDownload, KitGroupAsk, KitShown,
     KitState, MACHINES_WATCHED_EVERY, Machine, MachineRecorded, MadeToken, MessageRefused,
     OutgoingCommand, ProofAnswer, ReadAsk, ReadAskRefused, RecoverRefused, Recovered, RecoveryAsk,
-    RecoveryKit, RecoveryKitCommand, RemovalAsk, TokenAsk, TokenAskRefused, UnusedTokens,
-    WatchMachines, progress_dto, proven_floors, signed_grants, time_of,
+    RecoveryKit, RecoveryKitCommand, RefusedBecause, RefusedClaim, RemovalAsk, TokenAsk,
+    TokenAskRefused, UnusedTokens, WatchMachines, progress_dto, proven_floors, signed_grants,
+    time_of,
 };
 pub use hub::{Folder, KitClaim, KitFingerprint, MIN_NUMBERS_LEFT, kit_recovery_number};
 pub use machine::{Followed, NotAHostname, Refusal, Unconnected, Unpaired, hostname_or_own};

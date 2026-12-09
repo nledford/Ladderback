@@ -481,6 +481,36 @@ pub struct HubMachineDto {
     /// none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coverage: Option<crate::CoverageDto>,
+    /// The claims of its last report of its repositories the hub refused
+    /// (decision 210); left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused_claims: Vec<RefusedClaimDto>,
+}
+
+/// A machine's claim the hub refused (decision 210): the repository by the
+/// hub's own alias for it, else its short ID, and why. A claim another
+/// machine's lease holds names that machine by its hostname (`holder`),
+/// none once the hub removed it; then, while its lease still binds, when it
+/// stops binding (`until`, RFC 3339).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct RefusedClaimDto {
+    pub repository: String,
+    pub reason: RefusedClaimReasonDto,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+}
+
+/// Why the hub refused a machine's claim: another machine holds the
+/// repository's lease (`held`), or other machines use it, so only the hub
+/// may maintain it (`shared`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RefusedClaimReasonDto {
+    Held,
+    Shared,
 }
 
 /// A machine's version of Ladderback, as it wrote it (`0.6.0`,
