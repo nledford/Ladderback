@@ -65,7 +65,7 @@ pub(crate) fn seed_groups(seed: &[String]) -> Option<&[String]> {
 /// `offset`, as `2026-11-18`; none when it can't be read.
 pub(crate) fn made_on(made_at: &str, offset: jiff::tz::Offset) -> Option<String> {
     let at = made_at.parse::<jiff::Timestamp>().ok()?;
-    Some(at.to_zoned(offset.to_time_zone()).date().to_string())
+    Some(offset.to_datetime(at).date().to_string())
 }
 
 /// What a page of the kit does with a refusal of the hub.

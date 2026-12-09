@@ -84,6 +84,16 @@ fn croner(expression: &str) -> Cron {
 }
 
 fn matches(cron: &Cron, civil: DateTime) -> bool {
+    let civil = jiff02::civil::DateTime::new(
+        civil.year(),
+        civil.month(),
+        civil.day(),
+        civil.hour(),
+        civil.minute(),
+        civil.second(),
+        civil.subsec_nanosecond(),
+    )
+    .expect("a civil time Jiff 0.2 reads");
     cron.is_time_matching(&civil).expect("a time croner reads")
 }
 

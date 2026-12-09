@@ -83,7 +83,8 @@ pub async fn snapshots_of(agent: &Agent) -> Vec<(SnapshotId, Timestamp, Vec<Stri
             .map(|snapshot| {
                 (
                     SnapshotId::parse(&snapshot.id.to_hex()).expect("a snapshot ID"),
-                    snapshot.time.timestamp(),
+                    Timestamp::from_nanosecond(snapshot.time.timestamp().as_nanosecond())
+                        .expect("rustic's timestamp fits"),
                     snapshot
                         .tags
                         .iter()

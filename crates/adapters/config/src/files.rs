@@ -113,7 +113,7 @@ pub(crate) fn history_folder(path: &Path) -> PathBuf {
 
 /// `20261108T132021.123Z`: the moment in UTC, for a person reading the names.
 fn stamp(at: Timestamp) -> String {
-    let at = at.to_zoned(TimeZone::UTC).datetime();
+    let at = TimeZone::UTC.to_datetime(at);
     format!(
         "{:04}{:02}{:02}T{:02}{:02}{:02}.{:03}Z",
         at.year(),

@@ -12,6 +12,7 @@ publish.workspace = true
 base64.workspace = true
 croner.workspace = true
 jiff.workspace = true
+jiff02.workspace = true
 serde.workspace = true
 # A session is kept by its token's SHA-256, and tokens are compared in
 # constant time (security §10.1).

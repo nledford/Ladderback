@@ -19,6 +19,7 @@ use wasm_bindgen::{JsCast, JsValue};
 
 use crate::format::{
     DateStyle, Host, InstantFormatter, NumberFormatter, NumberOptions, Style, TimeStyle,
+    calendar_instant,
 };
 
 /// The most time zones an [`Instants`] keeps a formatter for. Zone names come
@@ -257,10 +258,8 @@ impl InstantFormatter for Instants {
         // The years a calendar can show, ±9999: the bound of the other
         // hosts, and well inside the ±8.64e15 ms a `Date` takes, and so far
         // below the 2^53 milliseconds an `f64` holds exactly.
-        let milliseconds = jiff::Timestamp::from_millisecond(utc_ms)
-            .ok()?
-            .as_millisecond();
-        let date = Date::new(&JsValue::from_f64(milliseconds as f64));
+        calendar_instant(utc_ms)?;
+        let date = Date::new(&JsValue::from_f64(utc_ms as f64));
         let formatter = self.formatter(zone);
         match self.style {
             Style::ZoneName => zone_name(&call(&formatter, "formatToParts", &date)?),
@@ -372,7 +371,7 @@ mod tests {
     fn an_instant_beyond_the_years_a_calendar_can_show_is_declined() {
         let last = jiff::Timestamp::MAX.as_second() * 1000;
         let first = jiff::Timestamp::MIN.as_millisecond();
-        for utc_ms in [i64::MAX, i64::MIN, last + 1, first - 1] {
+        for utc_ms in [i64::MAX, i64::MIN, last + 1, last + 999, first - 1] {
             assert_eq!(instant("en-US", Style::DEFAULT, utc_ms, None), None);
         }
         assert_eq!(

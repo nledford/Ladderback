@@ -31,9 +31,35 @@ mod step;
 mod walk;
 pub mod worker;
 
+/// Rustic's Jiff and the workspace's Jiff have the same timestamp bounds.
+#[expect(
+    clippy::expect_used,
+    reason = "both Jiff versions use the same timestamp bounds"
+)]
+fn timestamp_from_rustic(time: rustic_core::jiff::Timestamp) -> jiff::Timestamp {
+    jiff::Timestamp::from_nanosecond(time.as_nanosecond())
+        .expect("a rustic timestamp is in the workspace Jiff's range")
+}
+
 pub use cache_tidy::{CacheTidying, NotRemoved, Recorded, Removed, RemovedKind, tidy_cache};
 pub use client::{STOP_GRACE, WorkerEngine, Workers};
 pub use log_masking::{Masked, Masking};
 pub use rclone::stop_retention_commands;
 pub use retention::{RusticRetention, RusticSources};
 pub use walk::RusticWalk;
+
+#[cfg(test)]
+mod tests {
+    use super::timestamp_from_rustic;
+
+    #[test]
+    fn rustic_jiff_shares_the_workspace_jiff_timestamp_bounds() {
+        for (rustic, workspace) in [
+            (rustic_core::jiff::Timestamp::MIN, jiff::Timestamp::MIN),
+            (rustic_core::jiff::Timestamp::MAX, jiff::Timestamp::MAX),
+        ] {
+            assert_eq!(rustic.as_nanosecond(), workspace.as_nanosecond());
+            assert_eq!(timestamp_from_rustic(rustic), workspace);
+        }
+    }
+}

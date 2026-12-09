@@ -308,11 +308,20 @@ fn instant(utc_ms: i64) -> String {
     in_utc(utc_ms, "%Y-%m-%d %H:%M:%S UTC")
 }
 
+/// The calendar range used by every formatter, including the last whole
+/// second but not the remaining milliseconds of Jiff's maximum timestamp.
+pub(crate) fn calendar_instant(utc_ms: i64) -> Option<jiff::Timestamp> {
+    if utc_ms > jiff::Timestamp::MAX.as_second() * 1000 {
+        return None;
+    }
+    jiff::Timestamp::from_millisecond(utc_ms).ok()
+}
+
 /// An instant in UTC as the `strftime` `pattern` writes it, or its
 /// millisecond count when no calendar date can show it.
 fn in_utc(utc_ms: i64, pattern: &str) -> String {
-    jiff::Timestamp::from_millisecond(utc_ms).map_or_else(
-        |_| utc_ms.to_string(),
+    calendar_instant(utc_ms).map_or_else(
+        || utc_ms.to_string(),
         |instant| instant.strftime(pattern).to_string(),
     )
 }
@@ -707,6 +716,13 @@ mod tests {
         ] {
             assert_eq!(plain_instant(i64::MAX, style), "9223372036854775807");
             assert_eq!(plain_instant(i64::MIN, style), "-9223372036854775808");
+            let first = jiff::Timestamp::MIN.as_millisecond();
+            let last = jiff::Timestamp::MAX.as_second() * 1000;
+            assert_ne!(plain_instant(first, style), first.to_string());
+            assert_ne!(plain_instant(last, style), last.to_string());
+            for outside in [first - 1, last + 1, last + 999] {
+                assert_eq!(plain_instant(outside, style), outside.to_string());
+            }
         }
         assert_eq!(plain_instant(i64::MAX, Style::ZoneName), "UTC");
     }

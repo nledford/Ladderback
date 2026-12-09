@@ -8,8 +8,7 @@
 use std::io::{self, Read as _, Write};
 use std::path::{Component, Path, PathBuf};
 
-use jiff::Timestamp;
-use jiff::tz::TimeZone;
+use rustic_core::jiff::{Timestamp, tz::TimeZone};
 use rustic_core::repofile::{Node, NodeType};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
@@ -199,7 +198,7 @@ fn zip_time(time: Option<Timestamp>) -> zip::DateTime {
     let Some(time) = time else {
         return zip::DateTime::default();
     };
-    let at = time.to_zoned(TimeZone::UTC).datetime();
+    let at = TimeZone::UTC.to_datetime(time);
     let parts = (
         u16::try_from(at.year()),
         u8::try_from(at.month()),
@@ -553,7 +552,12 @@ mod tests {
         let early: Timestamp = "1970-01-01T00:00:00Z".parse().unwrap();
         assert_eq!(zip_time(Some(early)), zip::DateTime::default());
         assert_eq!(zip_time(None), zip::DateTime::default());
-        assert_eq!(seconds(Some(early - jiff::SignedDuration::from_secs(1))), 0);
+        assert_eq!(
+            seconds(Some(
+                early - rustic_core::jiff::SignedDuration::from_secs(1)
+            )),
+            0
+        );
     }
 
     #[test]

@@ -24,6 +24,7 @@ use unic_langid::LanguageIdentifier;
 
 use crate::format::{
     DateStyle, Host, InstantFormatter, NumberFormatter, NumberOptions, Style, TimeStyle,
+    calendar_instant,
 };
 
 /// The host built on ICU4X.
@@ -158,10 +159,10 @@ struct Moment {
 
 impl Moment {
     /// The instant `utc_ms` milliseconds after the Unix epoch in `zone`, or
-    /// in UTC when there is none or `jiff` doesn't have it. `None` beyond the
-    /// years ±9999, which is where `jiff` stops.
+    /// in UTC when there is none or `jiff` doesn't have it. `None` outside
+    /// `calendar_instant`'s range, the years ±9999.
     fn of(utc_ms: i64, zone: Option<&IanaZone>) -> Option<Self> {
-        let instant = jiff::Timestamp::from_millisecond(utc_ms).ok()?;
+        let instant = calendar_instant(utc_ms)?;
         let (name, rules) = zone
             .and_then(|zone| Some((zone.as_str(), jiff::tz::TimeZone::get(zone.as_str()).ok()?)))
             .unwrap_or(("UTC", jiff::tz::TimeZone::UTC));
@@ -336,6 +337,9 @@ mod tests {
                     assert!(instant(locale, style, utc_ms, None).is_some());
                     instant(locale, style, utc_ms, Some(&tokyo));
                     instant(locale, style, utc_ms, Some(&honolulu));
+                }
+                for utc_ms in [first - 1, last + 1, last + 999] {
+                    assert!(instant(locale, style, utc_ms, None).is_none());
                 }
             }
         }

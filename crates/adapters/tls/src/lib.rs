@@ -148,11 +148,10 @@ fn date(now: Timestamp, days: i64) -> Result<(i32, u8, u8), ListenerError> {
     let out_of_range = || ListenerError::Certificate {
         detail: format!("a certificate can't be valid {days} days from now"),
     };
-    let day = now
+    let instant = now
         .checked_add(SignedDuration::from_hours(days.saturating_mul(24)))
-        .map_err(|_| out_of_range())?
-        .to_zoned(TimeZone::UTC)
-        .date();
+        .map_err(|_| out_of_range())?;
+    let day = TimeZone::UTC.to_datetime(instant).date();
     let year = u16::try_from(day.year()).map_err(|_| out_of_range())?;
     let month = u8::try_from(day.month()).map_err(|_| out_of_range())?;
     let day_of_month = u8::try_from(day.day()).map_err(|_| out_of_range())?;

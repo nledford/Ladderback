@@ -295,7 +295,10 @@ async fn shows_three_newest_first(agent: &mut Agent) {
     // rustic's oldest-first order reversed is the expected newest-first one.
     for (summary, snapshot) in listed.iter().zip(truth.iter().rev()) {
         assert_eq!(summary.id.as_str(), snapshot.id.to_hex().as_str());
-        assert_eq!(summary.time, snapshot.time.timestamp());
+        assert_eq!(
+            summary.time.as_nanosecond(),
+            snapshot.time.timestamp().as_nanosecond()
+        );
         assert_eq!(summary.hostname, snapshot.hostname);
         assert_eq!(summary.label, snapshot.label);
     }
@@ -421,7 +424,7 @@ fn source_tree(source: &Path) {
             .write(true)
             .open(&path)
             .expect("the file")
-            .set_modified(SystemTime::from(modified))
+            .set_modified(SystemTime::try_from(modified).expect("a system time"))
             .expect("its modification time");
     }
     for at in 0..1_001 {

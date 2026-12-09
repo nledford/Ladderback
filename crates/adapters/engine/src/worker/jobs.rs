@@ -138,7 +138,7 @@ pub(crate) fn find(ctx: &Context, job: &FindJobSpec) -> Result<Done, JobError> {
         tops.insert(id.clone(), snapshot.tree);
         listed.push(Listed {
             id,
-            time: snapshot.time.timestamp(),
+            time: crate::timestamp_from_rustic(snapshot.time.timestamp()),
             tags: snapshot.tags.iter().cloned().collect(),
         });
     }

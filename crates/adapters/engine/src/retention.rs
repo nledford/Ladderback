@@ -8,8 +8,8 @@ use async_trait::async_trait;
 use domain::SnapshotId;
 use domain::maintenance::Snapshot;
 use domain::planning::{KeepCount, KeepWithin, RetentionPolicy};
-use jiff::Zoned;
 use rustic_backend::BackendOptions;
+use rustic_core::jiff::Zoned;
 use rustic_core::repofile::SnapshotFile;
 use rustic_core::{Credentials, Repository, RepositoryOptions};
 use rustic_core::{Group, Grouped, SnapshotGroup, SnapshotGroupCriterion};
@@ -148,7 +148,7 @@ fn evaluate(
     };
     let forget = rustic_core::ForgetGroups::from_grouped_snapshots_with_retention(
         grouped,
-        &keep_options(policy),
+        &keep_options(policy)?,
         &Zoned::now(),
     )
     .map_err(|_| RetentionError::InvalidPolicy)?;
@@ -205,7 +205,7 @@ fn redactor_of(
 
 /// The policy as rustic's `KeepOptions` read it. Every field is named, so a
 /// field added later is a compile error here until it is mapped.
-fn keep_options(policy: &RetentionPolicy) -> rustic_core::KeepOptions {
+fn keep_options(policy: &RetentionPolicy) -> Result<rustic_core::KeepOptions, RetentionError> {
     let RetentionPolicy {
         keep_last,
         keep_minutely,
@@ -227,9 +227,28 @@ fn keep_options(policy: &RetentionPolicy) -> rustic_core::KeepOptions {
         keep_within_yearly,
     } = policy;
     let count = |keep: &Option<KeepCount>| keep.map(|count| count.get());
-    let span = |keep: &Option<KeepWithin>| keep.map(|keep| keep.span());
+    let span =
+        |keep: &Option<KeepWithin>| -> Result<Option<rustic_core::jiff::Span>, RetentionError> {
+            keep.as_ref()
+                .map(|keep| {
+                    let span = keep.span();
+                    rustic_core::jiff::Span::new()
+                        .try_years(span.get_years())?
+                        .try_months(span.get_months())?
+                        .try_weeks(span.get_weeks())?
+                        .try_days(span.get_days())?
+                        .try_hours(span.get_hours())?
+                        .try_minutes(span.get_minutes())?
+                        .try_seconds(span.get_seconds())?
+                        .try_milliseconds(span.get_milliseconds())?
+                        .try_microseconds(span.get_microseconds())?
+                        .try_nanoseconds(span.get_nanoseconds())
+                })
+                .transpose()
+                .map_err(|_| RetentionError::InvalidPolicy)
+        };
     use rustic_core::KeepOptions;
-    KeepOptions::default()
+    Ok(KeepOptions::default()
         .keep_last(count(keep_last))
         .keep_minutely(count(keep_minutely))
         .keep_hourly(count(keep_hourly))
@@ -239,15 +258,15 @@ fn keep_options(policy: &RetentionPolicy) -> rustic_core::KeepOptions {
         .keep_quarter_yearly(count(keep_quarter_yearly))
         .keep_half_yearly(count(keep_half_yearly))
         .keep_yearly(count(keep_yearly))
-        .keep_within(span(keep_within))
-        .keep_within_minutely(span(keep_within_minutely))
-        .keep_within_hourly(span(keep_within_hourly))
-        .keep_within_daily(span(keep_within_daily))
-        .keep_within_weekly(span(keep_within_weekly))
-        .keep_within_monthly(span(keep_within_monthly))
-        .keep_within_quarter_yearly(span(keep_within_quarter_yearly))
-        .keep_within_half_yearly(span(keep_within_half_yearly))
-        .keep_within_yearly(span(keep_within_yearly))
+        .keep_within(span(keep_within)?)
+        .keep_within_minutely(span(keep_within_minutely)?)
+        .keep_within_hourly(span(keep_within_hourly)?)
+        .keep_within_daily(span(keep_within_daily)?)
+        .keep_within_weekly(span(keep_within_weekly)?)
+        .keep_within_monthly(span(keep_within_monthly)?)
+        .keep_within_quarter_yearly(span(keep_within_quarter_yearly)?)
+        .keep_within_half_yearly(span(keep_within_half_yearly)?)
+        .keep_within_yearly(span(keep_within_yearly)?))
 }
 
 /// Normalizes a plan's sources the way rustic records them: dots removed,

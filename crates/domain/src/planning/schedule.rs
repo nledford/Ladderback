@@ -36,7 +36,7 @@ impl CronExpression {
         let cron = parser().parse(text).map_err(|_| refused())?;
         // A leap year, so that `0 0 29 2 *` has a next moment; the search
         // gives up at a year of croner's choosing, and that is a refusal.
-        let from = jiff::civil::date(2024, 1, 1).at(0, 0, 0, 0);
+        let from = jiff02::civil::date(2024, 1, 1).at(0, 0, 0, 0);
         cron.find_next_occurrence(&from, true)
             .map(|_| Self(text.to_owned()))
             .map_err(|_| refused())
@@ -63,10 +63,32 @@ impl CronExpression {
         // clocks repeat, does every moment left in that stretch: they ran the
         // first time round, so the search starts where the stretch ends.
         let wall = zone.to_datetime(after);
-        let moment = match repeat_end(zone, after, wall)? {
-            Some(end) => cron.find_next_occurrence(&end, true),
-            None => cron.find_next_occurrence(&wall, false),
-        }
+        let (from, inclusive) = match repeat_end(zone, after, wall)? {
+            Some(end) => (end, true),
+            None => (wall, false),
+        };
+        let from = jiff02::civil::DateTime::new(
+            from.year(),
+            from.month(),
+            from.day(),
+            from.hour(),
+            from.minute(),
+            from.second(),
+            from.subsec_nanosecond(),
+        )
+        .map_err(|_| NoNextRun)?;
+        let moment = cron
+            .find_next_occurrence(&from, inclusive)
+            .map_err(|_| NoNextRun)?;
+        let moment = DateTime::new(
+            moment.year(),
+            moment.month(),
+            moment.day(),
+            moment.hour(),
+            moment.minute(),
+            moment.second(),
+            moment.subsec_nanosecond(),
+        )
         .map_err(|_| NoNextRun)?;
         first_instant(zone, moment)
     }
