@@ -3,7 +3,9 @@
 //! restart, each save replacing the last whole, and the hub's verdicts on
 //! the claims it didn't grant kept with the leases (decision 210), and the
 //! hold after leaving a hub kept in the step that drops them, never
-//! shortened (decision 213).
+//! shortened (decision 213), and the person's statement that the hub left is
+//! gone kept in the step that ends that hold, until the machine leaves a hub
+//! again or pairs with the hub it names (#2078).
 
 use std::fmt;
 use std::sync::Arc;
@@ -11,12 +13,12 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use domain::fleet::{Hostname, KEY_BYTES, PublicKey, SIGNATURE_BYTES, Signature};
 use domain::maintenance::{
-    EpochFloor, FloorProof, HeldLease, HeldLeases, HoldAfterLeaving, KeptVerdict, LeaseEpoch,
-    Pause, Verdict,
+    EpochFloor, FloorProof, HeldLease, HeldLeases, HoldAfterLeaving, HoldEnding, KeptVerdict,
+    LeaseEpoch, OldHubGone, Pause, Verdict,
 };
 use domain::{RepositoryId, SignedDuration, Timestamp};
 
-use crate::ports::LeaseCache;
+use crate::ports::{HoldEnded, LeaseCache};
 
 /// Opens a cache: a new, empty one, or the one before opened again on the
 /// same place.
@@ -41,6 +43,15 @@ pub async fn run(harness: &dyn LeaseCacheHarness) {
     i1_leaving_keeps_the_hold_and_drops_everything_the_hub_gave(harness).await;
     i1_the_hold_outlives_a_save_and_a_restart(harness).await;
     i1_leaving_again_never_shortens_the_hold(harness).await;
+    no_statement_is_kept_before_one_is_made(harness).await;
+    i1_ending_the_hold_drops_it_and_keeps_the_statement_in_one_step(harness).await;
+    i1_a_hold_that_names_no_hub_is_ended_too(harness).await;
+    i1_only_the_hold_kept_is_ended(harness).await;
+    i1_ending_a_hold_that_cant_be_read_ends_the_one_kept(harness).await;
+    i1_ending_a_hold_none_keeps_changes_nothing(harness).await;
+    the_statement_outlives_a_restart_a_save_and_a_save_of_the_pauses(harness).await;
+    i1_leaving_again_drops_the_statement(harness).await;
+    pairing_with_the_hub_a_statement_names_drops_it_alone(harness).await;
 }
 
 /// The value of `result`, after a failed assertion if it is an error.
@@ -389,4 +400,283 @@ async fn i1_leaving_again_never_shortens_the_hold(harness: &dyn LeaseCacheHarnes
         ok(cache.hold_after_leaving().await, "the cache reads"),
         Some(Some(later))
     );
+}
+
+/// One minute after `hold` began, as its person says the hub is gone.
+fn stated_at(hold: &HoldAfterLeaving) -> Option<Timestamp> {
+    ok(
+        hold.left_at.checked_add(SignedDuration::from_mins(1)),
+        "a time",
+    )
+}
+
+/// What the cache keeps of the hold after leaving and the statement.
+async fn left_and_said(
+    cache: &dyn LeaseCache,
+) -> Option<(Option<HoldAfterLeaving>, Option<OldHubGone>)> {
+    Some((
+        ok(cache.hold_after_leaving().await, "the hold reads")?,
+        ok(cache.old_hub_gone().await, "the statement reads")?,
+    ))
+}
+
+async fn no_statement_is_kept_before_one_is_made(harness: &dyn LeaseCacheHarness) {
+    let cache = harness.empty().await;
+    assert_eq!(
+        ok(cache.old_hub_gone().await, "the cache reads"),
+        Some(None)
+    );
+}
+
+async fn i1_ending_the_hold_drops_it_and_keeps_the_statement_in_one_step(
+    harness: &dyn LeaseCacheHarness,
+) {
+    let cache = harness.empty().await;
+    let Some(left) = hold(0x11, 1_800_000_000_123) else {
+        return;
+    };
+    let Some(now) = stated_at(&left) else {
+        return;
+    };
+    ok(cache.leave(&left).await, "the cache leaves");
+    let said = OldHubGone {
+        hub: left.hub,
+        stated_at: now,
+        hold_until: Some(left.until),
+    };
+    assert_eq!(
+        ok(
+            cache.end_hold(&HoldEnding::Kept(left), now).await,
+            "the cache ends the hold"
+        ),
+        Some(HoldEnded::Ended(said))
+    );
+    assert_eq!(
+        left_and_said(cache.as_ref()).await,
+        Some((None, Some(said)))
+    );
+}
+
+/// A hold kept with its pin unreadable names no hub, and is ended all the
+/// same: the match on the hub is NULL-safe.
+async fn i1_a_hold_that_names_no_hub_is_ended_too(harness: &dyn LeaseCacheHarness) {
+    let cache = harness.empty().await;
+    let Some(left) = hold(0x11, 1_800_000_000_123) else {
+        return;
+    };
+    let unnamed = HoldAfterLeaving { hub: None, ..left };
+    let Some(now) = stated_at(&unnamed) else {
+        return;
+    };
+    ok(cache.leave(&unnamed).await, "the cache leaves");
+    let said = OldHubGone {
+        hub: None,
+        stated_at: now,
+        hold_until: Some(unnamed.until),
+    };
+    assert_eq!(
+        ok(
+            cache.end_hold(&HoldEnding::Kept(unnamed), now).await,
+            "the cache ends the hold"
+        ),
+        Some(HoldEnded::Ended(said))
+    );
+    assert_eq!(
+        left_and_said(cache.as_ref()).await,
+        Some((None, Some(said)))
+    );
+}
+
+/// A hold other than the one kept, by when it began, when it ends or the
+/// hub it names, named or not, ends nothing: the person was shown another.
+async fn i1_only_the_hold_kept_is_ended(harness: &dyn LeaseCacheHarness) {
+    let (Some(named), Some(other)) = (hold(0x11, 1_800_000_000_123), hold(0x22, 1_800_000_000_123))
+    else {
+        return;
+    };
+    let unnamed = HoldAfterLeaving { hub: None, ..named };
+    let Some(now) = stated_at(&named) else {
+        return;
+    };
+    let one_ms = SignedDuration::from_millis(1);
+    let pairs = [
+        (
+            "when it began",
+            named,
+            HoldAfterLeaving {
+                left_at: named.left_at + one_ms,
+                ..named
+            },
+        ),
+        (
+            "when it ends",
+            named,
+            HoldAfterLeaving {
+                until: named.until + one_ms,
+                ..named
+            },
+        ),
+        ("another hub", named, other),
+        ("no hub for a named one", named, unnamed),
+        ("a hub for an unnamed one", unnamed, named),
+    ];
+    for (what, kept, shown) in pairs {
+        let cache = harness.empty().await;
+        ok(cache.leave(&kept).await, "the cache leaves");
+        assert_eq!(
+            ok(
+                cache.end_hold(&HoldEnding::Kept(shown), now).await,
+                "the cache answers"
+            ),
+            Some(HoldEnded::NotKept),
+            "{what}"
+        );
+        assert_eq!(
+            left_and_said(cache.as_ref()).await,
+            Some((Some(kept), None)),
+            "{what}: nothing changed"
+        );
+    }
+}
+
+/// A hold whose row can't be read is ended whatever it is; here, where it
+/// reads, the one kept goes, and the statement names no hub and no end.
+async fn i1_ending_a_hold_that_cant_be_read_ends_the_one_kept(harness: &dyn LeaseCacheHarness) {
+    let cache = harness.empty().await;
+    let Some(left) = hold(0x11, 1_800_000_000_123) else {
+        return;
+    };
+    let Some(now) = stated_at(&left) else {
+        return;
+    };
+    ok(cache.leave(&left).await, "the cache leaves");
+    let said = OldHubGone {
+        hub: None,
+        stated_at: now,
+        hold_until: None,
+    };
+    assert_eq!(
+        ok(
+            cache.end_hold(&HoldEnding::Unreadable, now).await,
+            "the cache ends the hold"
+        ),
+        Some(HoldEnded::Ended(said))
+    );
+    assert_eq!(
+        left_and_said(cache.as_ref()).await,
+        Some((None, Some(said)))
+    );
+}
+
+async fn i1_ending_a_hold_none_keeps_changes_nothing(harness: &dyn LeaseCacheHarness) {
+    let Some(left) = hold(0x11, 1_800_000_000_123) else {
+        return;
+    };
+    let Some(now) = stated_at(&left) else {
+        return;
+    };
+    for ending in [HoldEnding::Kept(left), HoldEnding::Unreadable] {
+        let cache = harness.empty().await;
+        assert_eq!(
+            ok(cache.end_hold(&ending, now).await, "the cache answers"),
+            Some(HoldEnded::NotKept),
+            "{ending:?}"
+        );
+        assert_eq!(
+            left_and_said(cache.as_ref()).await,
+            Some((None, None)),
+            "{ending:?}"
+        );
+    }
+}
+
+/// Pairing with the next hub saves its leases and pauses: the statement
+/// stays, so that hub learns of it.
+async fn the_statement_outlives_a_restart_a_save_and_a_save_of_the_pauses(
+    harness: &dyn LeaseCacheHarness,
+) {
+    let cache = harness.empty().await;
+    let Some(left) = hold(0x11, 1_800_000_000_123) else {
+        return;
+    };
+    let Some(now) = stated_at(&left) else {
+        return;
+    };
+    ok(cache.leave(&left).await, "the cache leaves");
+    let ended = ok(
+        cache.end_hold(&HoldEnding::Kept(left), now).await,
+        "the cache ends the hold",
+    );
+    let next = kept()
+        .unwrap_or_default()
+        .with_pauses(pauses().unwrap_or_default());
+    ok(cache.save(&next).await, "the cache keeps");
+    ok(cache.save_pauses(&next).await, "the cache keeps the pauses");
+    let reopened = harness.reopened().await;
+    let said = ok(reopened.old_hub_gone().await, "the statement reads");
+    assert_eq!(said.flatten().map(HoldEnded::Ended), ended);
+    assert!(said.flatten().is_some(), "a statement is kept");
+}
+
+async fn i1_leaving_again_drops_the_statement(harness: &dyn LeaseCacheHarness) {
+    let cache = harness.empty().await;
+    let (Some(first), Some(again)) = (hold(0x11, 1_800_000_000_123), hold(0x22, 1_800_300_000_000))
+    else {
+        return;
+    };
+    let Some(now) = stated_at(&first) else {
+        return;
+    };
+    ok(cache.leave(&first).await, "the cache leaves");
+    ok(
+        cache.end_hold(&HoldEnding::Kept(first), now).await,
+        "the cache ends the hold",
+    );
+    assert_eq!(
+        ok(cache.leave(&again).await, "the cache leaves"),
+        Some(again)
+    );
+    assert_eq!(
+        left_and_said(cache.as_ref()).await,
+        Some((Some(again), None))
+    );
+}
+
+/// The statement is dropped only when it names the hub the machine pairs
+/// with again: one naming another hub, or none, stays.
+async fn pairing_with_the_hub_a_statement_names_drops_it_alone(harness: &dyn LeaseCacheHarness) {
+    let (Some(named), Some(other)) = (hold(0x11, 1_800_000_000_123), hold(0x22, 1_800_000_000_123))
+    else {
+        return;
+    };
+    let Some(now) = stated_at(&named) else {
+        return;
+    };
+    let (Some(a), Some(b)) = (named.hub, other.hub) else {
+        return;
+    };
+    let unnamed = HoldAfterLeaving { hub: None, ..named };
+    for (what, left, pairs_with, dropped) in [
+        ("the hub it names", named, a, true),
+        ("another hub", named, b, false),
+        ("a statement naming no hub", unnamed, a, false),
+    ] {
+        let cache = harness.empty().await;
+        ok(cache.leave(&left).await, "the cache leaves");
+        let ended = ok(
+            cache.end_hold(&HoldEnding::Kept(left), now).await,
+            "the cache ends the hold",
+        );
+        ok(
+            cache.drop_old_hub_gone(&pairs_with).await,
+            "the cache drops the statement",
+        );
+        let said = ok(cache.old_hub_gone().await, "the statement reads").flatten();
+        if dropped {
+            assert_eq!(said, None, "{what}");
+        } else {
+            assert_eq!(said.map(HoldEnded::Ended), ended, "{what}");
+            assert!(said.is_some(), "{what}: kept");
+        }
+    }
 }

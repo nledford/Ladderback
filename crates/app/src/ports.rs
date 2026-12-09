@@ -75,7 +75,7 @@ pub use hub_connector::{HubConnector, HubLink, LinkError};
 pub use identity::{Attempt, Identity, IdentityError};
 pub use keyring::{Kept, Keyring, KeyringActivation, KeyringError};
 pub use kit_views::{HeldKitViews, KitViews, KitViewsError};
-pub use lease_cache::LeaseCache;
+pub use lease_cache::{HoldEnded, LeaseCache};
 pub use notifier::{
     Credentials, DELIVERY_TIMEOUT, Destination, Message, Notification, Notifier, NotifyError,
 };

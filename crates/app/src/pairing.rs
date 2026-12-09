@@ -10,6 +10,7 @@ mod connection;
 mod heard;
 mod hub;
 mod machine;
+mod old_hub_gone;
 mod page;
 mod session;
 mod state;
@@ -37,6 +38,7 @@ pub use hub::{Folder, KitClaim, KitFingerprint, MIN_NUMBERS_LEFT, kit_recovery_n
 pub use machine::{
     Followed, NotAHostname, Refusal, Unconnected, Unpaired, forked, forked_after, hostname_or_own,
 };
+pub use old_hub_gone::{HoldToEnd, OldHubGoneRefused, RunningHold};
 pub use page::{PageAsk, PageRefused, PairFromPage, PairingAs, paired_shown};
 pub use session::{
     BINDING_UNAVAILABLE, HubSession, HubStep, OUTBOX_DIVERGED, PROTOCOL_ERROR, SEQUENCE_ERROR,

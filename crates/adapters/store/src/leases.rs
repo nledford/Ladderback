@@ -10,12 +10,12 @@
 //! (decision 213). Numbers past `i64::MAX` are refused where they
 //! enter, on the wire, so each fits its column.
 
-use app::ports::{LeaseCache, StoreError};
+use app::ports::{HoldEnded, LeaseCache, StoreError};
 use async_trait::async_trait;
 use domain::fleet::{Hostname, KEY_BYTES, PublicKey, SIGNATURE_BYTES, Signature};
 use domain::maintenance::{
-    EpochFloor, FloorProof, HeldLease, HeldLeases, HoldAfterLeaving, KeptVerdict, LeaseEpoch,
-    Pause, Verdict,
+    EpochFloor, FloorProof, HeldLease, HeldLeases, HoldAfterLeaving, HoldEnding, KeptVerdict,
+    LeaseEpoch, OldHubGone, Pause, Verdict,
 };
 use domain::{RepositoryId, Timestamp};
 use sqlx::sqlite::SqliteRow;
@@ -260,6 +260,20 @@ impl LeaseCache for SqliteStore {
         // (decision 213).
         app::ports::DriveFlush::flush(self).await?;
         Ok(kept)
+    }
+
+    async fn old_hub_gone(&self) -> Result<Option<OldHubGone>, StoreError> {
+        todo!()
+    }
+
+    async fn end_hold(&self, ending: &HoldEnding, now: Timestamp) -> Result<HoldEnded, StoreError> {
+        let _ = (ending, now);
+        todo!()
+    }
+
+    async fn drop_old_hub_gone(&self, hub: &PublicKey) -> Result<(), StoreError> {
+        let _ = hub;
+        todo!()
     }
 }
 

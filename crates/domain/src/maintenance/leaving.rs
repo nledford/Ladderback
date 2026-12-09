@@ -49,5 +49,53 @@ impl HoldAfterLeaving {
     }
 }
 
+/// The hold after leaving that a person ends at the machine's terminal,
+/// saying the hub it left is gone: the hold as it was read, so only that
+/// one is ended, or one that can't be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HoldEnding {
+    /// The hold kept, as read.
+    Kept(HoldAfterLeaving),
+    /// A hold is kept, but it can't be read.
+    Unreadable,
+}
+
+/// What the machine keeps once its person said, at its terminal, that the
+/// hub it left is gone, ending its hold after leaving: their word, not
+/// proof. It holds two times and a key, nothing secret (I4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OldHubGone {
+    /// The key of the hub the hold named: none when the machine couldn't
+    /// read its pin as it left, or couldn't read the hold.
+    pub hub: Option<PublicKey>,
+    /// When the person said so, on the machine's clock.
+    pub stated_at: Timestamp,
+    /// When the hold it ended would have run out: none for a hold that couldn't
+    /// be read.
+    pub hold_until: Option<Timestamp>,
+}
+
+impl OldHubGone {
+    /// The statement that ends `ending` at `now`.
+    pub fn stated(ending: &HoldEnding, now: Timestamp) -> Self {
+        let _ = (ending, now);
+        todo!()
+    }
+
+    /// When the statement stops mattering: when the hold it ended would
+    /// have, or, for a hold that couldn't be read,
+    /// [`HOLD_AFTER_LEAVING`] after it was made, or the last time there
+    /// is.
+    pub fn end(&self) -> Timestamp {
+        todo!()
+    }
+
+    /// Whether the statement still stands at `now`.
+    pub fn stands(&self, now: Timestamp) -> bool {
+        let _ = now;
+        todo!()
+    }
+}
+
 #[cfg(test)]
 mod tests;

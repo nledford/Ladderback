@@ -51,6 +51,8 @@ mod hub_unreachable;
 mod leaving;
 #[path = "offline_alerts.rs"]
 mod offline_alerts;
+#[path = "old_hub_gone.rs"]
+mod old_hub_gone;
 #[path = "one_hub_per_machine.rs"]
 mod one_hub_per_machine;
 #[path = "pairing_from_the_page.rs"]
@@ -396,6 +398,9 @@ pub struct PairingWorld {
     other_hub: Option<Hub>,
     /// How the first agent's last leaving of its hub ended.
     left: Option<Result<domain::maintenance::HoldAfterLeaving, AgentPairingError>>,
+    /// How the person's last saying that the hub the first agent left is
+    /// gone ended (`fleet/old_hub_gone.feature`).
+    said_gone: Option<old_hub_gone::Said>,
     /// How long each listing the first agent's sync runs before its
     /// sessions takes, when the sync runs them
     /// (`fleet/hub_unreachable_alerts.feature`).

@@ -375,6 +375,22 @@ impl LeaseCache for PausesUnwritable {
     ) -> Result<domain::maintenance::HoldAfterLeaving, StoreError> {
         Ok(*hold)
     }
+
+    async fn old_hub_gone(&self) -> Result<Option<domain::maintenance::OldHubGone>, StoreError> {
+        Ok(None)
+    }
+
+    async fn end_hold(
+        &self,
+        _: &domain::maintenance::HoldEnding,
+        _: domain::Timestamp,
+    ) -> Result<crate::ports::HoldEnded, StoreError> {
+        Ok(crate::ports::HoldEnded::NotKept)
+    }
+
+    async fn drop_old_hub_gone(&self, _: &domain::fleet::PublicKey) -> Result<(), StoreError> {
+        Ok(())
+    }
 }
 
 /// Turns maintenance of `photos` on (`maintain_here`) or off on a machine
@@ -520,6 +536,22 @@ impl LeaseCache for Unreadable {
     ) -> Result<domain::maintenance::HoldAfterLeaving, StoreError> {
         self.load().await.map(|_| *hold)
     }
+
+    async fn old_hub_gone(&self) -> Result<Option<domain::maintenance::OldHubGone>, StoreError> {
+        Ok(None)
+    }
+
+    async fn end_hold(
+        &self,
+        _: &domain::maintenance::HoldEnding,
+        _: domain::Timestamp,
+    ) -> Result<crate::ports::HoldEnded, StoreError> {
+        Ok(crate::ports::HoldEnded::NotKept)
+    }
+
+    async fn drop_old_hub_gone(&self, _: &domain::fleet::PublicKey) -> Result<(), StoreError> {
+        Ok(())
+    }
 }
 
 /// A cache whose leases can't be read, but which reads that the machine
@@ -551,6 +583,22 @@ impl LeaseCache for LeasesUnreadable {
         hold: &domain::maintenance::HoldAfterLeaving,
     ) -> Result<domain::maintenance::HoldAfterLeaving, StoreError> {
         Unreadable.leave(hold).await
+    }
+
+    async fn old_hub_gone(&self) -> Result<Option<domain::maintenance::OldHubGone>, StoreError> {
+        Ok(None)
+    }
+
+    async fn end_hold(
+        &self,
+        _: &domain::maintenance::HoldEnding,
+        _: domain::Timestamp,
+    ) -> Result<crate::ports::HoldEnded, StoreError> {
+        Ok(crate::ports::HoldEnded::NotKept)
+    }
+
+    async fn drop_old_hub_gone(&self, _: &domain::fleet::PublicKey) -> Result<(), StoreError> {
+        Ok(())
     }
 }
 
@@ -1507,6 +1555,22 @@ impl LeaseCache for HeldLeasesUnreadable {
         hold: &domain::maintenance::HoldAfterLeaving,
     ) -> Result<domain::maintenance::HoldAfterLeaving, StoreError> {
         Ok(*hold)
+    }
+
+    async fn old_hub_gone(&self) -> Result<Option<domain::maintenance::OldHubGone>, StoreError> {
+        Ok(None)
+    }
+
+    async fn end_hold(
+        &self,
+        _: &domain::maintenance::HoldEnding,
+        _: domain::Timestamp,
+    ) -> Result<crate::ports::HoldEnded, StoreError> {
+        Ok(crate::ports::HoldEnded::NotKept)
+    }
+
+    async fn drop_old_hub_gone(&self, _: &domain::fleet::PublicKey) -> Result<(), StoreError> {
+        Ok(())
     }
 }
 
