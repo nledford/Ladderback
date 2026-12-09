@@ -164,6 +164,7 @@ pub(crate) fn event_shown(
             | api::UiEvent::MachinePlans { .. }
             | api::UiEvent::MachineProgress { .. }
             | api::UiEvent::MachineClaims { .. }
+            | api::UiEvent::MachineNoted { .. }
     );
     (machines || !of_machines).then(|| contents_shown(permissions, event))
 }

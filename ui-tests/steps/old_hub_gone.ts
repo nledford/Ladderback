@@ -1,15 +1,15 @@
 // Steps of a machine whose person said, at its terminal, that the hub it
 // left is gone (features/ui/old_hub_gone.feature; #2078): the hub's list of
 // machines, given that statement for some of them, and what each machine's
-// row on the Machines tab says. A machine that left another hub can't be
-// staged from the one computer a journey runs on, so the hub's own answer
-// is given the statement on its way to the page, as a refused second
-// computer is (second_computer_refused.ts), and the hub's events stream is
-// relayed, so a step can tell the page the hub kept a new statement. Rows
-// are found by role and accessible name.
+// row on the Machines tab says, with the note under it. A machine that left
+// another hub can't be staged from the one computer a journey runs on, so
+// the hub's own answer is given the statement on its way to the page, as a
+// refused second computer is (second_computer_refused.ts), and the hub's
+// events stream is relayed, so a step can tell the page the hub kept a new
+// statement. Rows are found by role and accessible name.
 
 import { Given, Then, When } from "@cucumber/cucumber";
-import type { Locator, WebSocketRoute } from "playwright";
+import type { WebSocketRoute } from "playwright";
 
 import { expect } from "../support/expect.ts";
 import { namePattern } from "../support/keyboard.ts";
@@ -129,24 +129,32 @@ Given(
   },
 );
 
-/** The row of the table `table` whose header is the machine `hostname`. */
-function row(world: BrowserWorld, table: string, hostname: string): Locator {
-  return world.page
-    .getByRole("table", { name: namePattern(table) })
-    .getByRole("row")
-    .filter({ has: world.page.getByRole("rowheader", { name: namePattern(hostname) }) });
+/** What the row of the table `table` whose header is the machine
+ *  `hostname` says, with the note under it: a row of its own after it, with
+ *  no header, where the machine has one. Empty while no such row shows.
+ *  Each read takes the rows as they stand and never waits for one, since a
+ *  read of the list can take the note away between two reads. */
+async function rowText(world: BrowserWorld, table: string, hostname: string): Promise<string> {
+  const rows = world.page.getByRole("table", { name: namePattern(table) }).getByRole("row");
+  const texts = await rows.allTextContents();
+  const headed = new Set(await rows.filter({ has: world.page.getByRole("rowheader") }).allTextContents());
+  const machine = new Set(
+    await rows.filter({ has: world.page.getByRole("rowheader", { name: namePattern(hostname) }) }).allTextContents(),
+  );
+  const at = texts.findIndex((text) => machine.has(text));
+  if (at < 0) return "";
+  const next = texts[at + 1];
+  return `${texts[at] ?? ""} ${next !== undefined && !headed.has(next) ? next : ""}`;
 }
 
-// The row's text as a reader hears it: without the isolation marks around
-// fetched text, and with the narrow and no-break spaces browsers put in
-// times folded to plain ones.
+// The row's text as a reader hears it, its note's with it: without the
+// isolation marks around fetched text, and with the narrow and no-break
+// spaces browsers put in times folded to plain ones.
 Then(
   "the row of {string} in the table {string} reads {string}",
   async function (this: BrowserWorld, hostname: string, table: string, words: string) {
     await expect
-      .poll(async () =>
-        ((await row(this, table, hostname).textContent()) ?? "").replace(ISOLATION_MARKS, "").replace(/[\u202f\u00a0]/g, " "),
-      )
+      .poll(async () => (await rowText(this, table, hostname)).replace(ISOLATION_MARKS, "").replace(/[\u202f\u00a0]/g, " "))
       .toContain(words);
   },
 );
@@ -154,7 +162,7 @@ Then(
 Then(
   "the row of {string} in the table {string} says nothing of an old hub",
   async function (this: BrowserWorld, hostname: string, table: string) {
-    await expect(row(this, table, hostname)).toHaveCount(1);
-    await expect(row(this, table, hostname)).not.toContainText("is gone for good");
+    await expect.poll(() => rowText(this, table, hostname)).not.toBe("");
+    await expect.poll(() => rowText(this, table, hostname)).not.toContain("is gone for good");
   },
 );

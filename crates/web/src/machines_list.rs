@@ -11,7 +11,7 @@
 
 use std::time::Duration;
 
-use api::{AgentStatusDto, HubAgentDto, IanaZone, LookalikeDto, MsgArg, UiEvent};
+use api::{AgentStatusDto, HubAgentDto, IanaZone, LookalikeDto, MsgArg, OldHubGoneDto, UiEvent};
 use l10n::msg;
 use leptos::prelude::*;
 
@@ -199,6 +199,12 @@ impl Listed {
         self.asked.notify();
     }
 
+    /// Asks the reader for a read, as a refusal does, with no row to show
+    /// as it finds it: a note of an old hub ended (#2078).
+    pub(crate) fn read_again(self) {
+        self.asked.notify();
+    }
+
     /// Tracks the reads refusals ask for, for the reader.
     pub(crate) fn track_asked(self) {
         self.asked.track();
@@ -329,7 +335,8 @@ fn mark_approved(agents: &mut [HubAgentDto], agent_id: &str) {
 /// status began, which every read changes: `seconds_ago`, and `since`,
 /// which the page doesn't show and an approval made on the page moves. When
 /// the hub last refused a second computer reads as a time too, as a wait
-/// does, so only whether it refused one counts.
+/// does, so only whether it refused one counts. What a machine's person
+/// said of the hub it left counts whole: it moves only when said again.
 fn reads_the_same(a: &HubAgentDto, b: &HubAgentDto) -> bool {
     let HubAgentDto {
         machine_id: agent_id,
@@ -341,7 +348,7 @@ fn reads_the_same(a: &HubAgentDto, b: &HubAgentDto) -> bool {
         seconds_ago: _,
         looks_like,
         second_machine_at,
-        old_hub_gone: _,
+        old_hub_gone,
     } = a;
     *agent_id == b.machine_id
         && *hostname == b.hostname
@@ -350,13 +357,38 @@ fn reads_the_same(a: &HubAgentDto, b: &HubAgentDto) -> bool {
         && *status == b.status
         && notes_the_same(looks_like.as_ref(), b.looks_like.as_ref())
         && second_machine_at.is_some() == b.second_machine_at.is_some()
+        && said_the_same(old_hub_gone.as_ref(), b.old_hub_gone.as_ref())
+}
+
+/// Whether two rows say the same of a machine's old hub: how long the hub
+/// still shows it moves at each read (#2078).
+fn said_the_same(a: Option<&OldHubGoneDto>, b: Option<&OldHubGoneDto>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => {
+            let OldHubGoneDto {
+                fingerprint,
+                stated_at,
+                hold_until,
+                shown_for: _,
+            } = a;
+            *fingerprint == b.fingerprint
+                && *stated_at == b.stated_at
+                && *hold_until == b.hold_until
+        }
+        (a, b) => a.is_none() && b.is_none(),
+    }
 }
 
 /// How long until the first note of an old hub that `agents` show ends,
 /// when the page reads the list again to drop it; none while none shows
 /// (#2078).
 pub(crate) fn read_again_in(agents: &[HubAgentDto]) -> Option<Duration> {
-    todo!("{agents:?} {:?}", Duration::ZERO)
+    agents
+        .iter()
+        .filter_map(|row| row.old_hub_gone.as_ref())
+        .map(|said| said.shown_for)
+        .min()
+        .map(Duration::from_secs)
 }
 
 /// Whether two rows' notes name the same machine: the page shows only its
@@ -410,7 +442,37 @@ pub(crate) fn second_computer(row: &HubAgentDto) -> Option<Words> {
 /// that couldn't be read. `None` when the machine said nothing, or the hub's
 /// time of the statement can't be read, which no hub sends.
 pub(crate) fn old_hub_gone(row: &HubAgentDto, viewer: Option<&IanaZone>) -> Option<Words> {
-    todo!()
+    let said = row.old_hub_gone.as_ref()?;
+    let instant = |at: &str| {
+        let utc_ms = at.parse::<jiff::Timestamp>().ok()?.as_millisecond();
+        Some(MsgArg::Timestamp {
+            utc_ms,
+            zone: viewer.cloned(),
+        })
+    };
+    let at = instant(&said.stated_at)?;
+    let until = said.hold_until.as_deref().and_then(instant);
+    let case = match (&said.fingerprint, &until) {
+        (Some(_), Some(_)) => "named-ended",
+        (Some(_), None) => "named",
+        (None, Some(_)) => "ended",
+        (None, None) => "neither",
+    };
+    let mut args = vec![
+        ("hostname", MsgArg::Text(row.hostname.clone())),
+        ("case", MsgArg::Text(case.to_owned())),
+        ("at", at),
+    ];
+    if let Some(hub) = &said.fingerprint {
+        args.push(("hub", MsgArg::Text(hub.clone())));
+    }
+    if let Some(until) = until {
+        args.push(("until", until));
+    }
+    Some(Words {
+        id: msg::UI_MACHINES_OLD_HUB_GONE,
+        args,
+    })
 }
 
 /// The warning above the tables for one machine the hub refused a second
@@ -551,7 +613,9 @@ pub(crate) enum Heard {
 pub(crate) fn heard(event: &UiEvent) -> Heard {
     match event {
         UiEvent::MachinePending { hostname, .. } => Heard::Waiting(hostname.clone()),
-        UiEvent::MachineApproved { .. } | UiEvent::MachineRemoved { .. } => Heard::ReadAgain,
+        UiEvent::MachineApproved { .. }
+        | UiEvent::MachineRemoved { .. }
+        | UiEvent::MachineNoted { .. } => Heard::ReadAgain,
         _ => Heard::Nothing,
     }
 }
@@ -1298,6 +1362,23 @@ mod tests {
         listed.read_after_refusal("agent-demo-laptop");
         assert_eq!(reader.get_untracked(), 2);
         listed.read_after_refusal("agent-demo-laptop");
+        assert_eq!(reader.get_untracked(), 3);
+    }
+
+    /// A note of an old hub that ends asks the reader for a read, as a
+    /// refusal does, so the list drops the note (#2078).
+    #[test]
+    fn an_ended_note_of_an_old_hub_asks_whoever_follows_the_asked_reads() {
+        let listed = listed(vec![agent("demo-laptop", AgentStatusDto::Approved, 5)]);
+        let runs = AtomicUsize::new(0);
+        let reader = Memo::new(move |_| {
+            listed.track_asked();
+            runs.fetch_add(1, Ordering::Relaxed) + 1
+        });
+        assert_eq!(reader.get_untracked(), 1);
+        listed.read_again();
+        assert_eq!(reader.get_untracked(), 2);
+        listed.read_again();
         assert_eq!(reader.get_untracked(), 3);
     }
 

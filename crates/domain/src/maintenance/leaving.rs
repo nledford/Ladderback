@@ -158,8 +158,22 @@ impl OldHubGone {
         hold_until: Option<Timestamp>,
         clock: Timestamp,
     ) -> Option<Self> {
-        let _ = (hub, stated_at, hold_until, clock);
-        todo!()
+        if stated_at > clock {
+            return None;
+        }
+        if let Some(until) = hold_until {
+            let latest = stated_at
+                .checked_add(HOLD_AFTER_LEAVING)
+                .unwrap_or(Timestamp::MAX);
+            if until < stated_at || until > latest {
+                return None;
+            }
+        }
+        Some(Self {
+            hub,
+            stated_at,
+            hold_until,
+        })
     }
 
     /// When a hub that first heard the statement at `hub_now`, its own
@@ -169,8 +183,14 @@ impl OldHubGone {
     /// [`HOLD_AFTER_LEAVING`], so a machine clock set ahead or behind
     /// stretches nothing; or the last time there is.
     pub fn shown_until(&self, hub_now: Timestamp, clock: Timestamp) -> Timestamp {
-        let _ = (hub_now, clock);
-        todo!()
+        let longest = hub_now
+            .checked_add(HOLD_AFTER_LEAVING)
+            .unwrap_or(Timestamp::MAX);
+        let left = self
+            .end()
+            .duration_since(clock)
+            .clamp(SignedDuration::ZERO, HOLD_AFTER_LEAVING);
+        hub_now.checked_add(left).unwrap_or(longest)
     }
 }
 
@@ -187,8 +207,7 @@ pub struct HeardOldHubGone {
 impl HeardOldHubGone {
     /// Whether the hub still shows the statement at `now`, its own clock.
     pub fn shown(&self, now: Timestamp) -> bool {
-        let _ = now;
-        todo!()
+        now < self.shown_until
     }
 }
 

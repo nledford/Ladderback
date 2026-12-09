@@ -181,6 +181,8 @@ Each of those caps raises `let_go`, so the page can say how many were let go, an
 
 `0019_machine_old_hub_gone.sql` adds `machine_old_hub_gone`, one row (`id = 1`) for the person's statement, with `ladderback old-hub-gone` at the machine's terminal, that the hub it left is gone: `hub_key` the 32-byte key of the hub the hold named, or none when it named none or couldn't be read; `stated_at` when they said so and `hold_until` when the hold would have run out, none for a hold that couldn't be read, in milliseconds on the machine's clock. It is written in the transaction that deletes the hold it ended, matched on all three of the hold's columns (`hub_key IS ?`, so a hold naming no hub matches), or, for a hold that can't be read, the one row whatever it holds. Leaving again deletes it in its own transaction, and pairing again with the hub it names deletes it (#2078).
 
+`0020_hub_old_hubs_gone.sql` adds `hub_old_hubs_gone`, on a hub, one row per paired machine whose `Hello` said its person stated that the hub it left is gone (#2078): `machine_id`, dropped with the machine (`ON DELETE CASCADE`), so removing, rejecting or a lapse drops it; `hub_key`, `stated_at` and `hold_until` as the machine said them, in milliseconds on its clock; and `shown_until`, when this hub stops showing it, in milliseconds on the hub's own clock. A `Hello` with the `stated_at` already kept changes nothing; another replaces the row.
+
 **The hub's tables ship in every build,** as the hub does from the MVP's release; a release before it held them empty (§16, decision 122).
 
 The tables:

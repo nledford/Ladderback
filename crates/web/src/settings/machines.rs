@@ -54,12 +54,13 @@ use crate::components::button::Content;
 use crate::components::link::rules::{Destination, LinkPlacement, Matching};
 use crate::components::{
     ACTIONS, Alert, Button, Column, Confirmation, Fingerprint, Link, Name, PauseUpdates,
-    ReviewDialog, Sentences, State, StepUp, StepUpField, Table, Working, dialog_refusal_alert,
-    focus_element,
+    ReviewDialog, RowNote, Sentences, State, StepUp, StepUpField, Table, Working,
+    dialog_refusal_alert, focus_element,
 };
 use crate::live::{reply, say};
 use crate::machines_list::{
-    Heard, Listed, WaysBack, heard, newly_refused, second_computer, shown_ms, ways_back,
+    Heard, Listed, WaysBack, heard, newly_refused, old_hub_gone, read_again_in, second_computer,
+    shown_ms, ways_back,
 };
 use crate::pairing::unused::UnusedTokens;
 use crate::pairing::{Paired, paired};
@@ -231,6 +232,25 @@ fn follow(
         listed.track_asked();
         if seen.is_some() {
             read(listed, rereads, &asking, &asked_by);
+        }
+    });
+    // The list is read again when the first note of an old hub it shows
+    // ends, which the hub then no longer lists (#2078): one timer, set again
+    // at each answer.
+    let ending = StoredValue::new(None::<TimeoutHandle>);
+    let end_ending = move || {
+        if let Some(Some(handle)) = ending.try_update_value(Option::take) {
+            handle.clear();
+        }
+    };
+    on_cleanup(end_ending);
+    Effect::new(move |_| {
+        let after = listed.agents.with(|agents| read_again_in(agents));
+        end_ending();
+        if let Some(after) = after
+            && let Ok(handle) = set_timeout_with_handle(move || listed.read_again(), after)
+        {
+            ending.set_value(Some(handle));
         }
     });
     let localizer = Arc::clone(localizer);
@@ -450,6 +470,7 @@ pub(crate) fn Machines(
 
     let (waiting_header, waiting_columns) = waiting_columns(&localizer, choose, choose_leave);
     let (approved_header, approved_columns) = approved_columns(&localizer, choose_leave);
+    let (waiting_note, approved_note) = (old_hub_note(&localizer), old_hub_note(&localizer));
     let review_localizer = Arc::clone(&localizer);
     let leave_review_localizer = Arc::clone(&localizer);
     let link_localizer = Arc::clone(&localizer);
@@ -522,6 +543,7 @@ pub(crate) fn Machines(
             rows=listed.of(AgentStatusDto::Pending)
             key=|row: &HubAgentDto| row.machine_id.clone()
             row_focus_fallback=WAITING_HEADING_ID
+            row_note=waiting_note
             state=listed.shown_state()
             sentences=Sentences {
                 loading: t(msg::UI_MACHINES_LOADING),
@@ -539,6 +561,7 @@ pub(crate) fn Machines(
             rows=listed.of(AgentStatusDto::Approved)
             key=|row: &HubAgentDto| row.machine_id.clone()
             row_focus_fallback=APPROVED_HEADING_ID
+            row_note=approved_note
             state=listed.shown_state()
             sentences=Sentences {
                 loading: t(msg::UI_MACHINES_LOADING),
@@ -1057,7 +1080,34 @@ fn note_column(localizer: &Arc<Localizer>) -> Column<HubAgentDto> {
                     });
                     let refused = second_computer(row)
                         .map(|words| view! { <p>{text_with(&notes, words.id, &words.args)}</p> });
-                    view! { <div class="flex flex-col gap-2">{like}{refused}</div> }
+                    // The paragraphs' own margins go: the cell's padding and
+                    // the gap set them apart, so the first starts at the
+                    // row's top, level with the cells beside it.
+                    view! { <div class="flex flex-col gap-2 [&>p]:my-0">{like}{refused}</div> }
+                })
+            })
+            .into_any()
+        },
+    )
+}
+
+/// The note under a machine's row of what its person said of the hub it
+/// left, its times in the viewer's zone (#2078): a sentence too long for
+/// the Note column, which would stand it a word to a line, so it reads
+/// across the table instead. It names the machine first. Each read of the
+/// list draws it again: it holds no control.
+fn old_hub_note(localizer: &Arc<Localizer>) -> RowNote<HubAgentDto> {
+    let notes = Arc::clone(localizer);
+    let viewer = Arc::new(l10n::viewer_zone());
+    RowNote::new(
+        |row: &HubAgentDto| row.old_hub_gone.is_some(),
+        move |row: Signal<HubAgentDto>| {
+            let notes = Arc::clone(&notes);
+            let viewer = Arc::clone(&viewer);
+            (move || {
+                row.with(|row| {
+                    old_hub_gone(row, (*viewer).as_ref())
+                        .map(|words| text_with(&notes, words.id, &words.args))
                 })
             })
             .into_any()

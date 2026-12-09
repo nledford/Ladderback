@@ -259,6 +259,22 @@ impl ConnectToHub {
         outbox: Option<OutboxPosition>,
         accepts: Option<Accepts>,
     ) -> Result<(Connected, AgentChannel), ConnectFailure> {
+        self.connect_stating(agent_id, hostname, zone, outbox, accepts, None)
+            .await
+    }
+
+    /// [`Self::connect_accepting`], its `Hello` carrying `old_hub_gone`,
+    /// the person's statement that the hub the machine left is gone, so the
+    /// hub it pins now shows it (#2078).
+    pub async fn connect_stating(
+        &self,
+        agent_id: AgentId,
+        hostname: Hostname,
+        zone: Option<MachineZone>,
+        outbox: Option<OutboxPosition>,
+        accepts: Option<Accepts>,
+        old_hub_gone: Option<OldHubGone>,
+    ) -> Result<(Connected, AgentChannel), ConnectFailure> {
         let (pin, seed) = self.paired().await?;
         let mut first = None;
         let mut chosen: Option<Opened> = None;
@@ -311,27 +327,11 @@ impl ConnectToHub {
                 zone,
                 outbox,
                 accepts,
-                old_hub_gone: None,
+                old_hub_gone,
             },
             None,
         )
         .await
-    }
-
-    /// [`Self::connect_accepting`], its `Hello` carrying `old_hub_gone`,
-    /// the person's statement that the hub the machine left is gone, so the
-    /// hub it pins now shows it (#2078).
-    pub async fn connect_stating(
-        &self,
-        agent_id: AgentId,
-        hostname: Hostname,
-        zone: Option<MachineZone>,
-        outbox: Option<OutboxPosition>,
-        accepts: Option<Accepts>,
-        old_hub_gone: Option<OldHubGone>,
-    ) -> Result<(Connected, AgentChannel), ConnectFailure> {
-        let _ = (agent_id, hostname, zone, outbox, accepts, old_hub_gone);
-        todo!()
     }
 
     /// Connects this machine to its hub at `address`, the one the person

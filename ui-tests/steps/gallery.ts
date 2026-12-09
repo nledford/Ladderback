@@ -126,6 +126,8 @@ const SNAPSHOTS: Record<string, string> = {
         - cell "4.2 GiB"
         - cell "Oct 4, 2026"
         - cell "1,204"
+      - row "⁨photos⁩ is copied to a second drive each night, so a file added to it today reaches that drive by tomorrow morning.":
+        - cell "⁨photos⁩ is copied to a second drive each night, so a file added to it today reaches that drive by tomorrow morning."
       - row "music 12.6 GiB Aug 21, 2026 12":
         - rowheader "music"
         - cell "12.6 GiB"
@@ -156,6 +158,8 @@ const SNAPSHOTS: Record<string, string> = {
         - cell "4.2 GiB"
         - cell "Oct 4, 2026"
         - cell "1,204"
+      - row "⁨photos⁩ is copied to a second drive each night, so a file added to it today reaches that drive by tomorrow morning.":
+        - cell "⁨photos⁩ is copied to a second drive each night, so a file added to it today reaches that drive by tomorrow morning."
       - row "music 12.6 GiB Aug 21, 2026 12":
         - rowheader "music"
         - cell "12.6 GiB"

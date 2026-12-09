@@ -500,12 +500,32 @@ impl AgentRegistry for SqliteStore {
     }
 
     async fn record_old_hub_gone(&self, heard: &HeardOldHubGone) -> Result<bool, StoreError> {
-        let _ = heard;
-        todo!()
+        let _call = self.call().await;
+        let mut conn = self.pool.acquire().await.map_err(unavailable)?;
+        let said = &heard.statement;
+        let done = sqlx::query(sql::RECORD_OLD_HUB_GONE)
+            .bind(row::agent_id_text(heard.agent_id))
+            .bind(said.hub.as_ref().map(|key| key.as_bytes().to_vec()))
+            .bind(to_the_millisecond(said.stated_at).as_millisecond())
+            .bind(
+                said.hold_until
+                    .map(|until| to_the_millisecond(until).as_millisecond()),
+            )
+            .bind(to_the_millisecond(heard.shown_until).as_millisecond())
+            .execute(&mut *conn)
+            .await
+            .map_err(unavailable)?;
+        Ok(done.rows_affected() > 0)
     }
 
     async fn old_hubs_gone(&self) -> Result<Vec<HeardOldHubGone>, StoreError> {
-        todo!()
+        let _call = self.call().await;
+        let mut conn = self.pool.acquire().await.map_err(unavailable)?;
+        let rows = sqlx::query(sql::OLD_HUBS_GONE)
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(unavailable)?;
+        rows.iter().map(row::old_hub_gone).collect()
     }
 
     async fn forget_machine(&self, agent_id: AgentId) -> Result<bool, StoreError> {

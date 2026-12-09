@@ -14,7 +14,7 @@ use domain::fleet::{
     progress_kind, release_kind, released_kind, report_kind, repos_kind, starts_new_epoch,
     token_life, welcome_kind, withheld_kind,
 };
-
+use domain::maintenance::{HeardOldHubGone, OldHubGone};
 use domain::{AgentId, SignedDuration, TimeZoneDatabase, Timestamp};
 
 use super::wire::{
@@ -749,7 +749,48 @@ impl HubPairing {
                 agent.second_machine_at = Some(second.at);
             }
         }
+        let now = self.clock.now();
+        for heard in self.registry.old_hubs_gone().await? {
+            if heard.shown(now)
+                && let Some(agent) = listed
+                    .iter_mut()
+                    .find(|listed| listed.record.agent_id == heard.agent_id)
+            {
+                agent.old_hub_gone = Some(heard);
+            }
+        }
         Ok(listed)
+    }
+
+    /// Keeps `statement`, which `agent`'s `Hello`, sent when its clock read
+    /// `clock`, carried: that the hub it left is gone (#2078). The hub shows
+    /// it until [`OldHubGone::shown_until`] from now, on its own clock, and
+    /// logs it and tells the browsers the first time it hears it; hearing it
+    /// again moves nothing.
+    async fn hear_old_hub_gone(
+        &self,
+        agent: &AgentRecord,
+        statement: OldHubGone,
+        clock: EpochSeconds,
+    ) -> Result<(), HubPairingError> {
+        let now = self.clock.now();
+        // `read_hello` reads a statement only from a `Hello` whose clock reads.
+        let Some(clock) = clock.timestamp() else {
+            return Ok(());
+        };
+        let heard = HeardOldHubGone {
+            agent_id: agent.agent_id,
+            statement,
+            shown_until: statement.shown_until(now, clock),
+        };
+        if self.registry.record_old_hub_gone(&heard).await? {
+            log::info!("{}", logged::old_hub_gone(agent, &statement));
+            self.tell(api::UiEvent::MachineNoted {
+                machine: agent.agent_id.as_uuid().to_string(),
+            })
+            .await;
+        }
+        Ok(())
     }
 
     /// The hub's answer to a paired agent's `proof`: the agent's record,
@@ -885,6 +926,14 @@ impl HubPairing {
             self.registry
                 .record_version(agent.agent_id, version.as_ref())
                 .await?;
+        }
+        // A statement naming this hub as the one gone isn't heard: a hub
+        // isn't told it is gone (#2078).
+        if let Some(statement) = read
+            .old_hub_gone
+            .filter(|statement| statement.hub != Some(keys.key))
+        {
+            self.hear_old_hub_gone(agent, statement, read.clock).await?;
         }
         // The outbox numbers its reports again from an older place when the
         // hub took its next place, or found at a place it took a report

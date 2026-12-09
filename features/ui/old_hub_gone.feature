@@ -4,11 +4,11 @@ Feature: A machine whose person said its old hub is gone says so on the next hub
   hub could have granted has run out. Its person can end that hold at the
   machine's terminal, saying that hub is gone for good and that no other
   machine still maintains under its leases (#2078). The machine tells the
-  next hub it pairs with, and on that hub Settings → Machines says so in the
-  machine's note for up to 7 days and an hour: who said it, when, the old
-  hub's fingerprint and when the hold would have run out, as far as the
-  machine could say them, each time by the machine's clock. It is the
-  person's word, not proof, and the note says whose it is.
+  next hub it pairs with, and on that hub Settings → Machines says so in a
+  note under the machine's row for up to 7 days and an hour: who said it,
+  when, the old hub's fingerprint and when the hold would have run out, as
+  far as the machine could say them, each time by the machine's clock. It
+  is the person's word, not proof, and the note says whose it is.
 
   Scenario Outline: A <standing> machine whose person said its old hub is gone says so on its row, reached by keyboard alone
     Given a hub with sign-in off

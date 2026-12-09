@@ -280,8 +280,11 @@ pub fn read_hello(bytes: &[u8]) -> Result<Hello, WireRefused> {
 /// The statement that the hub a machine left is gone, on the wire: its
 /// times in whole seconds, rounded down.
 fn old_hub_gone_payload(said: &OldHubGone) -> OldHubGonePayload {
-    let _ = said;
-    todo!()
+    OldHubGonePayload {
+        hub_key: said.hub.as_ref().map(|key| encoded(key.as_bytes())),
+        stated_at: seconds_down(said.stated_at),
+        hold_until: said.hold_until.map(seconds_down),
+    }
 }
 
 /// The statement a `Hello` whose clock read `clock` carries, read where it
@@ -289,8 +292,20 @@ fn old_hub_gone_payload(said: &OldHubGone) -> OldHubGonePayload {
 /// isn't one, a time past what the hub can keep, or one no machine could
 /// have said ([`OldHubGone::heard`]).
 fn old_hub_gone(said: &OldHubGonePayload, clock: u64) -> Option<OldHubGone> {
-    let _ = (said, clock);
-    todo!()
+    let hub = match said.hub_key.as_deref() {
+        Some(text) => Some(key(text).ok()?),
+        None => None,
+    };
+    let hold_until = match said.hold_until {
+        Some(seconds) => Some(time(seconds).ok()?),
+        None => None,
+    };
+    OldHubGone::heard(
+        hub,
+        time(said.stated_at).ok()?,
+        hold_until,
+        time(clock).ok()?,
+    )
 }
 
 /// The bytes of `welcome`'s payload, which the hub signs.

@@ -10,7 +10,7 @@ use domain::fleet::{
     SecondMachine, TokenId, TokenRecord, TokenUse, Tombstone, admits_unused_token, decide_approval,
     decide_pairing, decide_proof, decide_removal, voids_tokens_for_new_key,
 };
-use domain::maintenance::HeardOldHubGone;
+use domain::maintenance::{HeardOldHubGone, OldHubGone};
 use domain::{AgentId, SignedDuration, Timestamp};
 
 use super::FakeClock;
@@ -432,12 +432,42 @@ impl AgentRegistry for InMemoryAgentRegistry {
     }
 
     async fn record_old_hub_gone(&self, heard: &HeardOldHubGone) -> Result<bool, StoreError> {
-        let _ = heard;
-        todo!()
+        let mut kept = self.kept();
+        if !kept
+            .agents
+            .iter()
+            .any(|agent| agent.agent_id == heard.agent_id)
+        {
+            return Ok(false);
+        }
+        let said = heard.statement;
+        let keeping = HeardOldHubGone {
+            statement: OldHubGone {
+                stated_at: to_the_millisecond(said.stated_at),
+                hold_until: said.hold_until.map(to_the_millisecond),
+                ..said
+            },
+            shown_until: to_the_millisecond(heard.shown_until),
+            ..*heard
+        };
+        if kept
+            .old_hubs_gone
+            .get(&heard.agent_id)
+            .is_some_and(|held| held.statement == keeping.statement)
+        {
+            return Ok(false);
+        }
+        kept.old_hubs_gone.insert(heard.agent_id, keeping);
+        Ok(true)
     }
 
     async fn old_hubs_gone(&self) -> Result<Vec<HeardOldHubGone>, StoreError> {
-        todo!()
+        let kept = self.kept();
+        Ok(kept
+            .agents
+            .iter()
+            .filter_map(|agent| kept.old_hubs_gone.get(&agent.agent_id).copied())
+            .collect())
     }
 
     async fn forget_machine(&self, agent_id: AgentId) -> Result<bool, StoreError> {

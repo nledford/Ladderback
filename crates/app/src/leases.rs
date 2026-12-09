@@ -84,7 +84,16 @@ impl MaintenanceLeases {
     /// (#2078): none when there is none or it no longer stands, and none
     /// when it can't be read, which is logged by its code alone (I4).
     pub async fn old_hub_gone(&self) -> Option<OldHubGone> {
-        todo!()
+        match self.cache.old_hub_gone().await {
+            Ok(said) => said.filter(|said| said.stands(self.clock.now())),
+            Err(error) => {
+                log::warn!(
+                    "the hub isn't told the hub this machine left is gone: that statement can't be read ({})",
+                    error.code()
+                );
+                None
+            }
+        }
     }
 
     /// Whether the hub holds this machine's prune of `repository`, known by

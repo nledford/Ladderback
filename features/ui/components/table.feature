@@ -104,6 +104,28 @@ Feature: The table
       | left to right | Demo folders in a narrow frame | ArrowRight |
       | right to left | Demo folders, right to left    | ArrowLeft  |
 
+  # A row's note (#2078) is words about one row too long for any column, a
+  # line of its own under the row, across the table. Where the frame
+  # scrolls, its words wrap within the frame and stay at its start, as the
+  # caption's do, and its cell names the row's header, so a screen reader
+  # reads whose note it is.
+  Scenario Outline: On a small screen with larger text, a row's note under its row is the row's, and every word of it shows, <direction>
+    Given a viewport of 320 by 640 pixels
+    And the reader sets the text size to 200 percent
+    When I open the "Table" demo
+    Then the note under the row "photos" of the table "<table>" says "photos is copied to a second drive each night, so a file added to it today reaches that drive by tomorrow morning."
+    And the note under the row "photos" of the table "<table>" names the row's header as its own
+    And the note under the row "photos" of the table "<table>" wraps within its frame, every word of it in view
+    When I press Tab until focus is on the region "<table>"
+    And I press <key> until the region "<table>" has scrolled to its end
+    Then the note under the row "photos" of the table "<table>" wraps within its frame, every word of it in view
+    And the page doesn't scroll sideways
+
+    Examples:
+      | direction     | table                          | key        |
+      | left to right | Demo folders in a narrow frame | ArrowRight |
+      | right to left | Demo folders, right to left    | ArrowLeft  |
+
   Scenario Outline: A table's row headers are filled with the page's background, so the cells scrolled under them don't show through, in <colors>
     Given the browser asks for "<colors>"
     When I open the component gallery

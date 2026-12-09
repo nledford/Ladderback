@@ -124,9 +124,10 @@ pub trait AgentRegistry: Send + Sync {
 
     /// Keeps `heard`, the statement the `Hello` of the agent registered
     /// under its ID carried that the hub that machine left is gone, with
-    /// when the hub stops showing it, unless the statement it holds for
-    /// that agent was said at the same time: hearing one statement again
-    /// moves nothing, and another replaces it whole (#2078). `true` when it
+    /// when the hub stops showing it, unless it holds that same statement
+    /// for that agent, said at the same time, to the millisecond, naming the
+    /// same hub and the same end: hearing one statement again moves
+    /// nothing, and another replaces it whole (#2078). `true` when it
     /// kept it; an ID it doesn't hold keeps nothing.
     async fn record_old_hub_gone(&self, heard: &HeardOldHubGone) -> Result<bool, StoreError>;
 

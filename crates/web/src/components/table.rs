@@ -36,6 +36,9 @@ thread_local! {
     /// The number the next table's caption `id` takes, so no two on a page
     /// share one.
     static NEXT_ID: Cell<u32> = const { Cell::new(0) };
+    /// The number the next row header a row's note names takes, where its
+    /// table gives the headers no `id` of its own.
+    static NEXT_ROW: Cell<u32> = const { Cell::new(0) };
     /// The columns each table `id` given a [`ColumnsChoice`] shows, as this
     /// browser keeps them, read once a page: the tables of one id share it.
     static KEPT: RefCell<HashMap<&'static str, ArcRwSignal<Option<String>>>> =
@@ -226,6 +229,39 @@ impl<R> Cue<R> {
     }
 }
 
+/// A row's note (#2078): words about one row too long for any column, such
+/// as what a machine's person said of the hub it left, drawn as a line of
+/// their own under the row, as wide as the table. `shows` says whether a
+/// row has one now, and `draw` draws it from the row as a signal, so it
+/// follows the row's changes in place; it is built again each time it
+/// comes. It holds words, never a control.
+pub struct RowNote<R: Send + Sync + 'static> {
+    shows: fn(&R) -> bool,
+    draw: Draw<R>,
+}
+
+impl<R: Send + Sync + 'static> Clone for RowNote<R> {
+    fn clone(&self) -> Self {
+        Self {
+            shows: self.shows,
+            draw: Arc::clone(&self.draw),
+        }
+    }
+}
+
+impl<R: Send + Sync + 'static> RowNote<R> {
+    /// A note under each row `shows` says has one, drawn by `draw`.
+    pub fn new(
+        shows: fn(&R) -> bool,
+        draw: impl Fn(Signal<R>) -> AnyView + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            shows,
+            draw: Arc::new(draw),
+        }
+    }
+}
+
 /// The change marks of a live table (decision 129): the rows a change has
 /// marked that the reader hasn't seen yet. The page makes them and hands
 /// them to its [`Table`], which marks its rows and sees one as focus enters
@@ -374,6 +410,14 @@ pub struct Footer {
 /// wide as they say, in rem, never as their content, so a cell that changes
 /// moves no column (#194).
 ///
+/// A `row_note` ([`RowNote`]) draws its words on a line of their own under
+/// each row that has one: a row of one cell across every column the table
+/// shows, whose `headers` name the row's header, so a screen reader reads
+/// whose note it is. The row and its note read as one, with no rule between
+/// them. Where the frame scrolls, the note's words wrap within the frame's
+/// width and stay at its start, as the caption's do, so every word of it
+/// reads without scrolling.
+///
 /// `rows` are told apart by `key` and updated in place: a row is built once,
 /// when it first shows, and a change to it reaches only what its cells bind
 /// to, so a control in a row keeps its focus (2.4.3; #124). Only a change of
@@ -398,6 +442,8 @@ pub struct Footer {
 ///   spinner's (4.1.3).
 /// - **A key for each row unlike every other row's**, since rows are told
 ///   apart by it: a row whose key an earlier row has doesn't show (#138).
+/// - **A row's note that names its row in its words** ("demo-laptop
+///   says…"), since not every screen reader reads a cell's `headers`.
 /// - **Focus moved on when its row goes** (2.4.3): `row_focus_fallback`, if
 ///   given, names a stable element outside the table, such as the heading
 ///   that names it, to take focus if its focused row or the whole table
@@ -417,6 +463,7 @@ pub fn Table<R, K, KF>(
     #[prop(optional)] footer: Option<Footer>,
     #[prop(optional)] row_header_id: Option<fn(&R) -> String>,
     #[prop(optional)] row_focus_fallback: Option<&'static str>,
+    #[prop(optional)] row_note: Option<RowNote<R>>,
     #[prop(optional)] marks: Option<ChangeMarks<K>>,
     #[prop(optional)] columns_choice: Option<ColumnsChoice>,
 ) -> impl IntoView
@@ -629,10 +676,12 @@ where
                             columns: Arc::clone(&columns),
                             placed: column_places,
                             cue_shown,
+                            note: row_note.clone(),
                         };
                         // The rows the body shows, kept only where a row
                         // that leaves hands focus on: the body draws one
-                        // row for each, in their order.
+                        // row for each, in their order, and a row's note
+                        // after it, which isn't one of them.
                         view! {
                             // The frame is what scrolls, as wide as the size
                             // container around it (`data-table-place`). It is the
@@ -701,7 +750,13 @@ where
                                                         shown_rows
                                                             .update_value(|shown| {
                                                                 if let Some(body) = body.get_untracked() {
-                                                                    hand_focus_off_leaving_item(&body, "tr", shown, &next, to);
+                                                                    hand_focus_off_leaving_item(
+                                                                        &body,
+                                                                        "tr:not([data-row-note])",
+                                                                        shown,
+                                                                        &next,
+                                                                        to,
+                                                                    );
                                                                 }
                                                                 shown.clone_from(&next);
                                                             });
@@ -837,19 +892,22 @@ fn footer_row<R: Send + Sync + 'static>(
 
 /// The columns a row draws: every one, by the table's place (the row
 /// header's 0), the places of those it shows after the row header's, in
-/// their order, and whether it shows the cued one.
+/// their order, whether it shows the cued one, and the row's note, if the
+/// table has one.
 #[derive(Clone)]
 struct Drawn<R: Send + Sync + 'static> {
     columns: Arc<Vec<Column<R>>>,
     placed: ReadSignal<Vec<usize>>,
     cue_shown: Memo<bool>,
+    note: Option<RowNote<R>>,
 }
 
 /// One row, built once as it first shows: its cells bind to the row as it
 /// stands in `rows` now, or as it last stood while it is on its way out.
 /// Where the table watches a column (`watch`, its place, what it reads and
 /// what its marked cell says), a change there marks the row in `marks` and
-/// lights its arrival.
+/// lights its arrival. Where the table has a row's note, the note's row
+/// follows the row's while the row has one.
 fn row_view<R, K>(
     drawn: &Drawn<R>,
     rows: Signal<Vec<R>>,
@@ -867,6 +925,7 @@ where
         columns,
         placed,
         cue_shown,
+        note,
     } = drawn;
     let (placed, cue_shown) = (*placed, *cue_shown);
     let find = {
@@ -887,7 +946,20 @@ where
             .unwrap_or_else(|| first.clone())
     });
     let row = Signal::from(row);
-    let id = header_id.map(|id_of| row.with_untracked(id_of));
+    // The row's header has an `id` where the table gives it one, or where a
+    // note names it, one of the table's own.
+    let id = header_id
+        .map(|id_of| row.with_untracked(id_of))
+        .or_else(|| {
+            note.as_ref().map(|_| {
+                let at = NEXT_ROW.with(|next| {
+                    let at = next.get();
+                    next.set(at.wrapping_add(1));
+                    at
+                });
+                format!("table-row-{at}")
+            })
+        });
     let unseen = Memo::new({
         let key = key.clone();
         move |_| marks.with(|marks| marks.is_unseen(&key))
@@ -895,7 +967,7 @@ where
     let header_cell = columns.first().map(|column| {
         let class = column.align.class();
         let cell = (column.draw)(row);
-        let tabindex = id.is_some().then_some("-1");
+        let tabindex = header_id.is_some().then_some("-1");
         view! {
             <th scope="row" class=class id=id.clone() tabindex=tabindex>
                 {cell}
@@ -994,11 +1066,41 @@ where
             });
         }
     };
+    // Whether the row has a note now, and the note's row, which follows the
+    // row's while it does.
+    let noted = note.as_ref().map(|note| {
+        let shows = note.shows;
+        Memo::new(move |_| row.with(shows))
+    });
+    let note_row = note.clone().zip(noted).map(|(note, noted)| {
+        let headers = id.clone();
+        move || {
+            noted.get().then(|| {
+                let words = (note.draw)(row);
+                let across = move || placed.with(Vec::len).saturating_add(1).to_string();
+                view! {
+                    <tr data-row-note="">
+                        <td colspan=across headers=headers.clone()>
+                            // As wide as the table, so its words wrap in a box
+                            // as wide as the frame (`100cqi`) less the cell's
+                            // padding at its widest, pinned at the frame's
+                            // start as it scrolls: the note reads whole
+                            // without scrolling, as the caption does.
+                            <span class="sticky inset-s-0 block max-inline-[calc(100cqi-1rem)]">
+                                {words}
+                            </span>
+                        </td>
+                    </tr>
+                }
+            })
+        }
+    });
     view! {
         <tr
             node_ref=line
             data-cue=state
             data-unseen=move || (unseen.get() && cue_shown.get()).then_some("")
+            data-noted=move || noted.is_some_and(|noted| noted.get()).then_some("")
             on:transitionend=settle
             on:transitioncancel=settle
             on:focusin=see
@@ -1006,6 +1108,7 @@ where
             {header_cell}
             <For each=move || placed.get() key=|at| *at children=cell />
         </tr>
+        {note_row}
     }
     .into_any()
 }

@@ -8,6 +8,7 @@ use domain::fleet::{
     AgentRecord, AgentStatus, BindingKind, Hostname, KEY_BYTES, MachineFingerprint, MachineVersion,
     MachineZone, PublicKey, SecondMachine, TokenRecord, TokenUse, Tombstone,
 };
+use domain::maintenance::{HeardOldHubGone, OldHubGone};
 use domain::{AgentId, Uuid};
 use sqlx::sqlite::SqliteRow;
 
@@ -237,5 +238,28 @@ pub(crate) fn second_machine(row: &SqliteRow) -> Result<SecondMachine, StoreErro
     Ok(SecondMachine {
         agent_id,
         at: reader.required_time("second_machine_at")?,
+    })
+}
+
+/// A row of `hub_old_hubs_gone`, joined to its agent's ID as `id`: what the
+/// machine said of the hub it left (#2078), and when the hub stops showing
+/// it.
+pub(crate) fn old_hub_gone(row: &SqliteRow) -> Result<HeardOldHubGone, StoreError> {
+    let mut reader = Reader {
+        row,
+        scope: "a statement that a hub is gone".to_owned(),
+    };
+    let agent_id = reader
+        .agent_id("id")?
+        .ok_or_else(|| reader.corrupt("id", "is NULL"))?;
+    reader.scope = format!("agent {}'s statement", agent_id_text(agent_id));
+    Ok(HeardOldHubGone {
+        agent_id,
+        statement: OldHubGone {
+            hub: reader.key("hub_key")?,
+            stated_at: reader.required_time("stated_at")?,
+            hold_until: reader.time("hold_until")?,
+        },
+        shown_until: reader.required_time("shown_until")?,
     })
 }
