@@ -1104,6 +1104,121 @@ async fn an_events_stream_ends_once_the_session_that_opened_it_does() {
     assert!(ended.is_ok(), "the stream outlived its session");
 }
 
+// The proxy socket is Unix only.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_proxy_events_stream_needs_a_fresh_assertion_after_one_minute() {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    use tokio_tungstenite::tungstenite::{Error, Message};
+
+    let folder = tempfile::Builder::new()
+        .prefix("lb")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let path = folder.path().join("proxy.sock");
+    let listener = crate::ProxySocketListener::bind(&crate::ProxySocket {
+        path: path.clone(),
+        group: None,
+        own_folder: false,
+    })
+    .await
+    .unwrap();
+    let mut state = test_state();
+    let SignIn::On(access) = on() else {
+        panic!("sign-in must be on");
+    };
+    let signed = access.sign_in_from_proxy().await.unwrap();
+    let cookie = format!("{SECURE_COOKIE_NAME}={}", signed.token.to_text());
+    state.sign_in = SignIn::On(access);
+    let proxy =
+        crate::ProxyAuth::new("demo-admin".to_owned(), nix::unistd::geteuid().as_raw()).unwrap();
+    let checks = RequestChecks::default().with_proxy_auth(proxy);
+    let app = crate::proxied(router(Arc::new(NoUi), checks, state));
+    tokio::spawn(async move {
+        let _ = crate::serve_connections(listener, app, std::future::pending()).await;
+    });
+    let request = || {
+        let mut request = format!("ws://{OWN_HOST}{EVENTS_PATH}")
+            .into_client_request()
+            .unwrap();
+        request
+            .headers_mut()
+            .insert(COOKIE, HeaderValue::from_str(&cookie).unwrap());
+        request
+    };
+    let mut with_assertion = request();
+    with_assertion
+        .headers_mut()
+        .insert("remote-user", HeaderValue::from_static("demo-admin"));
+    let stream = tokio::net::UnixStream::connect(&path).await.unwrap();
+    let (mut socket, _) = tokio_tungstenite::client_async(with_assertion, stream)
+        .await
+        .unwrap();
+    futures::SinkExt::send(&mut socket, Message::Ping(vec![7].into()))
+        .await
+        .unwrap();
+    assert!(matches!(socket.next().await, Some(Ok(Message::Pong(_)))));
+    tokio::time::pause();
+    tokio::time::advance(std::time::Duration::from_secs(60)).await;
+    tokio::time::resume();
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(2), socket.next())
+        .await
+        .unwrap();
+    assert!(
+        ended.is_none_or(|frame| frame.is_err() || frame.is_ok_and(|message| message.is_close()))
+    );
+    let stream = tokio::net::UnixStream::connect(&path).await.unwrap();
+    assert!(matches!(
+        tokio_tungstenite::client_async(request(), stream).await,
+        Err(Error::Http(response)) if response.status() == StatusCode::UNAUTHORIZED
+    ));
+}
+
+#[tokio::test]
+async fn a_password_sessions_events_stream_outlives_a_minute() {
+    use tokio_tungstenite::tungstenite::Message;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    let on = on();
+    let (cookie, _) = signed_in(&on).await;
+    let listener = crate::GatedListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let mut state = test_state();
+    state.sign_in = on.clone();
+    let app = router(Arc::new(NoUi), RequestChecks::default(), state);
+    tokio::spawn(async move {
+        let _ = crate::serve_connections(listener, app, std::future::pending()).await;
+    });
+    let mut request = format!("ws://{addr}/api/v1/events")
+        .into_client_request()
+        .unwrap();
+    request
+        .headers_mut()
+        .insert(COOKIE, HeaderValue::from_str(&cookie).unwrap());
+    let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    // Only a proxy session's stream ends after a minute.
+    tokio::time::pause();
+    tokio::time::advance(std::time::Duration::from_secs(61)).await;
+    tokio::time::resume();
+    futures::SinkExt::send(&mut socket, Message::Ping(vec![7].into()))
+        .await
+        .unwrap();
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            match socket.next().await {
+                Some(Ok(Message::Pong(payload))) => break Some(payload),
+                Some(Ok(message)) if !message.is_close() => {}
+                _ => break None,
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(answer.as_deref(), Some(&[7][..]), "the stream ended");
+}
+
 #[tokio::test]
 async fn with_sign_in_off_the_session_route_says_an_admin_password_set_since_the_start_waits() {
     let kept = Arc::new(InMemoryAdminPassword::default());
@@ -1834,4 +1949,162 @@ async fn a_sign_out_everywhere_the_store_cant_keep_is_unavailable_yet_ends_every
     )
     .await;
     assert_sign_in_required(&on, get("/api/v1/plans", &[("cookie", &other)]), "another").await;
+}
+
+/// The user ID the tests' proxy connects to the proxy socket as.
+const PROXY_UID: u32 = 1000;
+
+/// [`send`] over the proxy socket, from the account a daemon trusts as its
+/// proxy for `demo-admin`.
+async fn send_from_proxy(sign_in: &SignIn, mut request: Request) -> Response {
+    let mut state = test_state();
+    state.sign_in = sign_in.clone();
+    let proxy = crate::ProxyAuth::new("demo-admin".to_owned(), PROXY_UID).unwrap();
+    request
+        .extensions_mut()
+        .insert(crate::ProxyPeer { uid: PROXY_UID });
+    router(
+        Arc::new(NoUi),
+        RequestChecks::default().with_proxy_auth(proxy),
+        state,
+    )
+    .oneshot(request)
+    .await
+    .unwrap()
+}
+
+const PROXY_SIGN_IN: [(&str, &str); 2] = [
+    ("remote-user", "demo-admin"),
+    (api::PROXY_SIGN_IN_HEADER, "1"),
+];
+
+#[tokio::test]
+async fn signing_out_a_proxy_session_the_proxy_no_longer_vouches_for_forgets_its_cookie() {
+    let on = on();
+    let SignIn::On(access) = &on else {
+        panic!("sign-in must be on");
+    };
+    let signed = access.sign_in_from_proxy().await.unwrap();
+    let cookie = format!("{SECURE_COOKIE_NAME}={}", signed.token.to_text());
+    let (_, other_csrf) = signed_in(&on).await;
+    let request = build(
+        Method::DELETE,
+        SESSION_PATH,
+        &[
+            ("cookie", &cookie),
+            ("content-type", "application/json"),
+            ("x-csrf-token", &other_csrf),
+        ],
+        "",
+    );
+    let response = send(&on, request).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let forgotten: Vec<_> = response.headers().get_all(SET_COOKIE).iter().collect();
+    assert_eq!(forgotten.len(), 2);
+    assert_eq!(
+        json(response).await,
+        serde_json::json!({ "sign-in": "signed-out", "keep-signed-in-offered": true })
+    );
+}
+
+#[tokio::test]
+async fn a_proxy_sign_in_whose_password_cant_be_read_is_unavailable() {
+    let on = on_with(Arc::new(Damaged), &clock());
+    let response = send_from_proxy(&on, get(SESSION_PATH, &PROXY_SIGN_IN)).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(!response.headers().contains_key(SET_COOKIE));
+    assert_eq!(
+        json(response).await,
+        serde_json::json!({ "code": "sign-in-unavailable" })
+    );
+}
+
+#[tokio::test]
+async fn only_a_get_signs_in_through_the_proxy() {
+    let on = on();
+    let response = send_from_proxy(&on, get(SESSION_PATH, &PROXY_SIGN_IN)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response.headers().contains_key(SET_COOKIE));
+    let response =
+        send_from_proxy(&on, build(Method::HEAD, SESSION_PATH, &PROXY_SIGN_IN, "")).await;
+    assert!(!response.headers().contains_key(SET_COOKIE));
+}
+
+#[tokio::test]
+async fn a_proxy_session_the_proxy_vouches_for_isnt_signed_out_without_its_csrf_token() {
+    let on = on();
+    let SignIn::On(access) = &on else {
+        panic!("sign-in must be on");
+    };
+    let signed = access.sign_in_from_proxy().await.unwrap();
+    let cookie = format!("{SECURE_COOKIE_NAME}={}", signed.token.to_text());
+    let (_, other_csrf) = signed_in(&on).await;
+    let request = build(
+        Method::DELETE,
+        SESSION_PATH,
+        &[
+            ("cookie", &cookie),
+            ("content-type", "application/json"),
+            ("x-csrf-token", &other_csrf),
+            ("remote-user", "demo-admin"),
+        ],
+        "",
+    );
+    let response = send_from_proxy(&on, request).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        json(response).await,
+        serde_json::json!({ "code": "csrf-token-invalid" })
+    );
+    assert!(access.peek(&signed.token).is_some(), "the session ended");
+}
+
+/// A request to make an API token, with a new proxy session's cookie and
+/// CSRF token and the proxy's `Remote-User`.
+async fn proxy_token_request(access: &app::access::Access) -> Request {
+    let signed = access.sign_in_from_proxy().await.unwrap();
+    let cookie = format!("{SECURE_COOKIE_NAME}={}", signed.token.to_text());
+    let csrf = signed.csrf.to_text();
+    build(
+        Method::POST,
+        crate::api_tokens::TOKENS_PATH,
+        &[
+            ("cookie", &cookie),
+            ("content-type", "application/json"),
+            ("x-csrf-token", &csrf),
+            ("remote-user", "demo-admin"),
+        ],
+        r#"{"label":"demo-token","permissions":{"backups":"read"}}"#,
+    )
+}
+
+#[tokio::test]
+async fn a_proxy_session_cant_make_an_api_token_and_isnt_asked_to_sign_in() {
+    let on = on();
+    let SignIn::On(access) = &on else {
+        panic!("sign-in must be on");
+    };
+    let response = send_from_proxy(&on, proxy_token_request(access).await).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        json(response).await,
+        serde_json::json!({ "code": "password-sign-in-required" })
+    );
+    assert!(access.api_tokens().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_proxy_sessions_cookie_makes_no_api_token_without_the_proxy() {
+    let on = on();
+    let SignIn::On(access) = &on else {
+        panic!("sign-in must be on");
+    };
+    // Over TCP, with the proxy's header but not its connection.
+    let response = send(&on, proxy_token_request(access).await).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        json(response).await,
+        serde_json::json!({ "code": "sign-in-required" })
+    );
+    assert!(access.api_tokens().await.unwrap().is_empty());
 }

@@ -91,6 +91,54 @@ cli-invalid-allowed-host = “{ $name }” is not a host name or an address with
 # `allowed-hosts`, `[serve]`, `config.toml`, `nas.example.com`, `192.168.1.5` and `[fd00::1]` are typed as they are: keep them string literals.
 cli-invalid-allowed-host-config = “{ $name }” in { "allowed-hosts" } in the { "[serve]" } table of { "config.toml" } is not a host name or an address without a port. Give a name such as { "nas.example.com" }, or an address such as { "192.168.1.5" } or { "[fd00::1]" }.
 
+# `trusted-proxies` in `[serve.proxy-auth]` gives an address, more than one entry, or none, so the daemon does not start. A reverse proxy proves itself by the account its connection to the proxy socket comes from, never by its address.
+# $file (text): the path of the configuration file.
+# $where (text): the entry at fault and where in the file it is.
+# `trusted-proxies` and `unix:<account>` are typed as they are: keep them string literals.
+cli-config-trusted-proxy-invalid = the configuration { $file } is not valid at { $where }: a reverse proxy proves itself by its connection, not its address. Give { "trusted-proxies" } the one account it runs as, { "unix:<account>" }.
+
+# `[serve.proxy-auth]` in config.toml turns reverse-proxy sign-in on, but no admin password is set, so the daemon does not start.
+# `ladderback set-password`, `[serve.proxy-auth]` and `config.toml` are typed as they are: keep them string literals.
+cli-proxy-auth-needs-password = reverse-proxy sign-in needs an admin password. Run { "ladderback set-password" } first, or remove { "[serve.proxy-auth]" } from { "config.toml" }.
+
+# The `admin-user` of `[serve.proxy-auth]` in config.toml is not one exact account name, so the daemon does not start.
+# `admin-user`, `[serve.proxy-auth]` and `config.toml` are typed as they are: keep them string literals.
+cli-invalid-proxy-admin-user = give { "admin-user" } in { "[serve.proxy-auth]" } in { "config.toml" } an account name of 1 to 128 visible ASCII characters, with no spaces or commas.
+
+# The `unix:` entry of `trusted-proxies` in config.toml names an account this machine does not have, so the daemon does not start.
+# $account (text): the account's name as it was written. It is shown as it is.
+# `trusted-proxies`, `[serve.proxy-auth]` and `config.toml` are typed as they are: keep them string literals.
+cli-proxy-account-unknown = this machine has no account “{ $account }”, which { "trusted-proxies" } in { "[serve.proxy-auth]" } in { "config.toml" } names as the reverse proxy's. Give the account the reverse proxy runs as, by its name or its user ID.
+
+# The proxy socket cannot be shared with the group `socket-group` names in config.toml, so the daemon does not start.
+# $group (text): the group's name as it was written. It is shown as it is.
+# `socket-group`, `[serve.proxy-auth]` and `config.toml` are typed as they are: keep them string literals.
+cli-proxy-socket-group-refused = the proxy socket cannot be shared with the group “{ $group }” that { "socket-group" } in { "[serve.proxy-auth]" } in { "config.toml" } names: this machine has no such group, or the user { -brand-name } runs as is not in it. Add that user to the group, or name another.
+
+# Another program is serving at the path of the proxy socket, so the daemon does not start.
+# $path (text): the socket's path. It is shown as it is.
+# `socket`, `[serve.proxy-auth]` and `config.toml` are typed as they are: keep them string literals.
+cli-proxy-socket-in-use = the proxy socket { $path } is in use: another program serves at it. Stop that program, or give { "socket" } in { "[serve.proxy-auth]" } in { "config.toml" } another path.
+
+# Something other than a socket is at the path of the proxy socket. It is left as it is, and the daemon does not start.
+# $path (text): the socket's path. It is shown as it is.
+# `socket`, `[serve.proxy-auth]` and `config.toml` are typed as they are: keep them string literals.
+cli-proxy-socket-not-socket = { $path } is not a socket, so the proxy socket cannot be made there. It was left as it is. Move it away, or give { "socket" } in { "[serve.proxy-auth]" } in { "config.toml" } another path.
+
+# The proxy socket or its folder could not be made, so the daemon does not start.
+# $path (text): the socket's path. It is shown as it is.
+# $detail (text): the operating system's message. It is shown as it came.
+cli-proxy-socket-unusable = cannot make the proxy socket { $path }: { $detail }
+
+# The folder the proxy socket is configured in, or a folder above it, belongs to another account, or another account may write to it, so that account could put its own socket at the path. The daemon does not start.
+# $path (text): the socket's path. It is shown as it is.
+# `socket`, `[serve.proxy-auth]`, `config.toml` and `/tmp` are typed as they are: keep them string literals.
+cli-proxy-socket-folder-shared = the folder of the proxy socket { $path }, or a folder above it, belongs to another account, or another account may write to it, as anyone may to a folder such as { "/tmp" }. Give { "socket" } in { "[serve.proxy-auth]" } in { "config.toml" } a path in a folder that only the user { -brand-name } runs as owns and may write to, below folders that only that user or root may write to.
+
+# Something else took the path of the proxy socket just after Ladderback made the socket there, so the daemon does not start.
+# $path (text): the socket's path. It is shown as it is.
+cli-proxy-socket-replaced = something else took the place of the proxy socket { $path } as it was being made. Start { -brand-name } again.
+
 # Hub mode was turned off, by the `[serve]` table of config.toml or by `--hub=false`, but machines are paired with this hub. It stays the hub, so none of them loses its hub; the lines that follow name each machine (cli-warn-hub-mode-paired-machine). Printed by the daemon itself, before it serves.
 # $count (count): how many machines are paired. "Settings" is the web UI's page of that name, and "Machines" its tab.
 cli-warn-hub-mode-kept-on = { $count ->

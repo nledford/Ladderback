@@ -92,6 +92,8 @@ impl From<InvalidValue> for Refusal {
             ValueKind::ChannelUsername => "channel-username",
             ValueKind::PermissionLevel => "permission-level",
             ValueKind::ListenAddress => "listen",
+            ValueKind::TrustedProxy => "trusted-proxy",
+            ValueKind::ProxySocket => "proxy-socket",
             ValueKind::DataSubset => "read-data-subset",
             ValueKind::KeepDelete => "keep-delete",
         };
@@ -231,6 +233,8 @@ fn read(kind: &str, text: &str) -> Result<Option<HookEntry>, Refusal> {
         "overlap" => value(Overlap::parse(text)),
         "group-by" => value(GroupBy::parse(text)),
         "on-failure" => value(OnFailure::parse(text)),
+        "trusted-proxy" => value(domain::planning::ProxyAccount::parse_entry(text)),
+        "proxy-socket" => value(domain::planning::ProxySocketPath::parse(text)),
         "hook-command" | "hook-program" => HookEntry::parse(text).map(Some).map_err(Refusal::from),
         other => panic!("the scenario reads a value of the unknown kind {other}"),
     }

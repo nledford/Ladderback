@@ -365,6 +365,9 @@ impl PasswordFingerprint {
 pub struct Session {
     csrf: Token,
     password: PasswordFingerprint,
+    /// Proxy-authenticated sessions are never persisted and their cookie
+    /// is not a credential without fresh proof from the proxy.
+    proxy: bool,
     started: Timestamp,
     last_used: Timestamp,
     /// The last use the store holds.
@@ -414,6 +417,10 @@ pub struct KeptSession {
 }
 
 impl Session {
+    pub const fn requires_proxy(&self) -> bool {
+        self.proxy
+    }
+
     /// Whether its cookie is marked `Secure`, at sign-in and at every
     /// renewal alike.
     pub fn secure(&self) -> bool {
@@ -506,7 +513,8 @@ impl Sessions {
     /// Starts a session for `token` at `now`, under the admin password
     /// `password`, with no idle limit when `keep_signed_in` and the session
     /// length offers it, and its cookie marked `Secure` when `secure`. When
-    /// [`MAX_SESSIONS`] are live, the one used longest ago ends.
+    /// [`MAX_SESSIONS`] are live, the proxy session used longest ago ends,
+    /// or, with none kept, the password session used longest ago.
     pub fn start(
         &mut self,
         token: Token,
@@ -516,10 +524,53 @@ impl Sessions {
         secure: bool,
         now: Timestamp,
     ) -> Session {
+        self.start_session(
+            &token,
+            Session {
+                csrf,
+                password,
+                proxy: false,
+                started: now,
+                last_used: now,
+                kept_use: now,
+                keep_signed_in: keep_signed_in && self.length.offers_keep_signed_in(),
+                secure,
+                cookie: None,
+            },
+        )
+    }
+
+    /// Starts a session that lives only in memory and needs fresh proof
+    /// from the proxy on each browser request. Its cookie is always Secure.
+    pub fn start_proxy(
+        &mut self,
+        token: &Token,
+        csrf: Token,
+        password: PasswordFingerprint,
+        now: Timestamp,
+    ) -> Session {
+        self.start_session(
+            token,
+            Session {
+                csrf,
+                password,
+                proxy: true,
+                started: now,
+                last_used: now,
+                kept_use: now,
+                keep_signed_in: false,
+                secure: true,
+                cookie: None,
+            },
+        )
+    }
+
+    fn start_session(&mut self, token: &Token, mut session: Session) -> Session {
+        let now = session.started;
         let ended: Vec<SessionDigest> = self
             .by_digest
             .iter()
-            .filter(|(_, session)| !self.lives(session, password, now))
+            .filter(|(_, existing)| !self.lives(existing, session.password, now))
             .map(|(digest, _)| *digest)
             .collect();
         for digest in ended {
@@ -528,16 +579,6 @@ impl Sessions {
         if let Some(oldest) = self.oldest_when_full() {
             self.forget(oldest);
         }
-        let mut session = Session {
-            csrf,
-            password,
-            started: now,
-            last_used: now,
-            kept_use: now,
-            keep_signed_in: keep_signed_in && self.length.offers_keep_signed_in(),
-            secure,
-            cookie: None,
-        };
         session.cookie = Some(CookieSet::of(
             now,
             self.length,
@@ -556,10 +597,33 @@ impl Sessions {
         password: PasswordFingerprint,
         now: Timestamp,
     ) -> Option<&Session> {
+        self.use_from(token, password, now, false)
+    }
+
+    /// Uses a session for a request with fresh proof from a trusted proxy.
+    pub fn use_from_proxy(
+        &mut self,
+        token: &Token,
+        password: PasswordFingerprint,
+        now: Timestamp,
+    ) -> Option<&Session> {
+        self.use_from(token, password, now, true)
+    }
+
+    fn use_from(
+        &mut self,
+        token: &Token,
+        password: PasswordFingerprint,
+        now: Timestamp,
+        proxy_proof: bool,
+    ) -> Option<&Session> {
         let digest = token.digest();
         let session = self.by_digest.get(&digest)?;
         if !self.lives(session, password, now) {
             self.forget(digest);
+            return None;
+        }
+        if session.requires_proxy() && !proxy_proof {
             return None;
         }
         let session = self.by_digest.get_mut(&digest)?;
@@ -604,20 +668,33 @@ impl Sessions {
 
     /// Forgets the session of `digest`, for the store to forget too.
     fn forget(&mut self, digest: SessionDigest) {
-        if self.by_digest.remove(&digest).is_some() {
+        if self
+            .by_digest
+            .remove(&digest)
+            .is_some_and(|s| !s.requires_proxy())
+        {
             self.forgotten.push(digest);
         }
     }
 
-    /// The session used longest ago, when [`MAX_SESSIONS`] are kept.
+    /// The session to end when [`MAX_SESSIONS`] are kept: the proxy session
+    /// used longest ago, while one is kept, and otherwise the password
+    /// session used longest ago. The proxy signs its admin in again on the
+    /// next page, with no password; and a browser that drops its proxy
+    /// cookie signs in again on each page, which would otherwise end every
+    /// password session.
     fn oldest_when_full(&self) -> Option<SessionDigest> {
         if self.by_digest.len() < MAX_SESSIONS {
             return None;
         }
-        self.by_digest
-            .iter()
-            .min_by_key(|(_, session)| session.last_used)
-            .map(|(digest, _)| *digest)
+        let oldest = |proxy_only: bool| {
+            self.by_digest
+                .iter()
+                .filter(|(_, session)| !proxy_only || session.proxy)
+                .min_by_key(|(_, session)| session.last_used)
+                .map(|(digest, _)| *digest)
+        };
+        oldest(true).or_else(|| oldest(false))
     }
 
     /// How many sessions are kept.
@@ -668,6 +745,7 @@ impl Sessions {
         let session = Session {
             csrf,
             password: kept.password,
+            proxy: false,
             started: kept.started,
             last_used: kept.last_used,
             kept_use: kept.last_used,
@@ -707,7 +785,9 @@ impl Sessions {
     pub fn use_to_keep(&mut self, token: &Token) -> Option<(SessionDigest, Timestamp)> {
         let digest = token.digest();
         let session = self.by_digest.get_mut(&digest)?;
-        if session.last_used < after(session.kept_use, SESSION_USE_KEPT_EVERY) {
+        if session.requires_proxy()
+            || session.last_used < after(session.kept_use, SESSION_USE_KEPT_EVERY)
+        {
             return None;
         }
         session.kept_use = session.last_used;

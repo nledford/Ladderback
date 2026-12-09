@@ -195,15 +195,21 @@ pub(crate) fn exchange_within(
     request: &Request,
     read_timeout: Duration,
 ) -> Response {
-    let mut stream = testkit::net::connect(addr).expect("a connection to the daemon");
+    let stream = testkit::net::connect(addr).expect("a connection to the daemon");
     stream
         .set_read_timeout(Some(read_timeout))
         .expect("a read timeout");
+    exchange_on(stream, addr.port(), request)
+}
+
+/// Sends `request` over `stream`, a new connection to the daemon listening
+/// on `port` with its read timeout set, and reads one response.
+pub(crate) fn exchange_on(mut stream: impl Read + Write, port: u16, request: &Request) -> Response {
     // A daemon that refuses a body over its limit answers at once and closes,
     // so a large body may find the connection gone before it is all written.
     // The answer is already on its way, and a write that failed for any other
     // reason shows as no answer, just below.
-    let _ = stream.write_all(request.text(addr.port()).as_bytes());
+    let _ = stream.write_all(request.text(port).as_bytes());
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     reader.read_line(&mut line).expect("a status line");
@@ -534,7 +540,7 @@ async fn started_with_the_log_off(agent: &mut Agent, arguments: String) {
     start_with(agent, &arguments, Some("off")).await;
 }
 
-async fn start_with(agent: &mut Agent, arguments: &str, rust_log: Option<&'static str>) {
+pub(crate) async fn start_with(agent: &mut Agent, arguments: &str, rust_log: Option<&'static str>) {
     let args: Vec<&str> = arguments.split_whitespace().collect();
     let home = agent.web.home.clone();
     let (child, outcome, log) = start(agent.scratch(), home.as_deref(), &args, rust_log).await;

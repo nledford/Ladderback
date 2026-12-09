@@ -217,6 +217,8 @@ pub struct ServeSettings {
     /// `--allowed-host` gives them; each is checked at start, as the flag's
     /// are.
     pub allowed_hosts: Vec<String>,
+    /// Reverse-proxy sign-in, from the file only (§10.1, decision 214).
+    pub proxy_auth: Option<super::ProxyAuthSettings>,
     /// Whether it serves as the hub (decision 136).
     pub hub: bool,
 }
@@ -1700,6 +1702,12 @@ mod tests {
         let serve = ServeSettings {
             listen: Some("[::]:9898".parse().unwrap()),
             allowed_hosts: vec!["files.example".to_owned()],
+            proxy_auth: Some(crate::planning::ProxyAuthSettings {
+                account: crate::planning::ProxyAccount::Name("caddy".to_owned()),
+                admin_user: "demo-admin".to_owned(),
+                socket: None,
+                socket_group: None,
+            }),
             hub: true,
         };
         let before = with_plans(&["home", "docs"], &[]).with_serve(serve.clone());

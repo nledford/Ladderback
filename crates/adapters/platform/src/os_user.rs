@@ -1,6 +1,7 @@
 //! The operating-system user this process runs as, by name: who ran
 //! `ladderback recovery-kit`, as `hub.recovery_kit_viewed` names them
-//! (§11; §16, decision 120, "The recovery key").
+//! (§11; §16, decision 120, "The recovery key"); and the accounts and
+//! groups the proxy socket names (§10.1, decision 214).
 
 /// The name of the user this process runs as, or `None` when the system
 /// gives none. On Unix it is the effective user's entry in the user
@@ -37,6 +38,24 @@ pub fn owns(_folder: &std::path::Path) -> std::io::Result<bool> {
     Ok(true)
 }
 
+/// The user ID of the account `name` in the user database, or `None` when
+/// it has no such account.
+#[cfg(unix)]
+pub fn user_id(name: &str) -> std::io::Result<Option<u32>> {
+    Ok(nix::unistd::User::from_name(name)
+        .map_err(std::io::Error::from)?
+        .map(|user| user.uid.as_raw()))
+}
+
+/// The group ID of the group `name` in the group database, or `None` when
+/// it has no such group.
+#[cfg(unix)]
+pub fn group_id(name: &str) -> std::io::Result<Option<u32>> {
+    Ok(nix::unistd::Group::from_name(name)
+        .map_err(std::io::Error::from)?
+        .map(|group| group.gid.as_raw()))
+}
+
 /// Whether the user numbered `uid` owns `folder`.
 #[cfg(unix)]
 fn owned_by(folder: &std::path::Path, uid: u32) -> std::io::Result<bool> {
@@ -67,6 +86,22 @@ mod tests {
             owns(std::path::Path::new("/")).unwrap(),
             nix::unistd::geteuid().is_root()
         );
+    }
+
+    #[test]
+    fn an_account_and_a_group_are_found_by_name() {
+        let me = nix::unistd::User::from_uid(nix::unistd::geteuid())
+            .unwrap()
+            .unwrap();
+        assert_eq!(user_id(&me.name).unwrap(), Some(me.uid.as_raw()));
+        let group = nix::unistd::Group::from_gid(me.gid).unwrap().unwrap();
+        assert_eq!(group_id(&group.name).unwrap(), Some(me.gid.as_raw()));
+    }
+
+    #[test]
+    fn an_account_or_a_group_that_isnt_there_is_none() {
+        assert_eq!(user_id("ladderback-no-such-account").unwrap(), None);
+        assert_eq!(group_id("ladderback-no-such-group").unwrap(), None);
     }
 
     #[test]

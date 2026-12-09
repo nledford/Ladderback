@@ -469,14 +469,19 @@ pub(crate) async fn list(State(sign_in): State<SignIn>) -> Response {
 }
 
 /// `POST /api/v1/tokens`: creates a token with the body's label and
-/// permissions, and answers with its whole text, this once.
+/// permissions, and answers with its whole text, this once. Issuing a
+/// credential that works without the proxy requires password sign-in.
 pub(crate) async fn create(
     State(sign_in): State<SignIn>,
+    session: Option<axum::Extension<crate::sign_in::SessionOf>>,
     body: Result<axum::Json<CreateApiTokenDto>, JsonRejection>,
 ) -> Response {
     let SignIn::On(access) = sign_in else {
         return sign_in_off();
     };
+    if session.is_some_and(|axum::Extension(session)| session.proxy) {
+        return refused(StatusCode::FORBIDDEN, ErrorCode::PasswordSignInRequired);
+    }
     let Ok(axum::Json(CreateApiTokenDto { label, permissions })) = body else {
         return refused(StatusCode::BAD_REQUEST, ErrorCode::InvalidBody);
     };

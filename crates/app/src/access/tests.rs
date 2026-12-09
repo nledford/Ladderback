@@ -118,6 +118,74 @@ fn a_sign_in_draws_a_session_token_and_a_csrf_token_that_differ() {
 }
 
 #[test]
+fn only_a_proxy_sign_in_needs_the_proxy_on_each_use() {
+    let clock = clock();
+    let access = over(
+        &clock,
+        Arc::new(InMemoryAdminPassword::with("demo-admin-pass")),
+        Arc::new(InMemorySessionStore::new()),
+    );
+    let proxy = access.sign_in_from_proxy().now_or_never().unwrap().unwrap();
+    let by_password = signed_in(&access);
+    assert!(
+        access
+            .session_from_proxy(&proxy.token)
+            .now_or_never()
+            .unwrap()
+            .unwrap()
+            .requires_proxy()
+    );
+    assert!(!live(&access, &by_password.token).unwrap().requires_proxy());
+}
+
+#[test]
+fn proxy_sign_in_keeps_password_waits_and_is_invalidated_when_the_password_changes() {
+    let clock = clock();
+    let kept = Arc::new(InMemoryAdminPassword::with("demo-admin-pass"));
+    let store = Arc::new(InMemorySessionStore::new());
+    let access = over(&clock, kept.clone(), store.clone());
+    let wrong = password("not-the-password");
+    assert_eq!(
+        access
+            .sign_in(HOME, &wrong, false, false)
+            .now_or_never()
+            .unwrap()
+            .unwrap_err(),
+        SignInRefused::WrongPassword
+    );
+    let proxy = access.sign_in_from_proxy().now_or_never().unwrap().unwrap();
+    assert!(store.all().now_or_never().unwrap().unwrap().is_empty());
+    assert_eq!(
+        access
+            .sign_in(HOME, &password("demo-admin-pass"), false, false)
+            .now_or_never()
+            .unwrap()
+            .unwrap_err(),
+        SignInRefused::Wait { seconds: 1 }
+    );
+    assert!(live(&access, &proxy.token).is_none());
+    assert!(
+        access
+            .session_from_proxy(&proxy.token)
+            .now_or_never()
+            .unwrap()
+            .unwrap()
+            .accepts(&proxy.csrf)
+    );
+    kept.set(&password("another-admin-pass"))
+        .now_or_never()
+        .unwrap()
+        .unwrap();
+    assert!(
+        access
+            .session_from_proxy(&proxy.token)
+            .now_or_never()
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
 fn a_live_session_says_how_long_it_has_left_however_it_is_used() {
     let clock = clock();
     let access = access(&clock);
@@ -187,6 +255,30 @@ impl Random for NoRandomness {
     fn token(&self) -> Result<[u8; TOKEN_BYTES], RandomUnavailable> {
         Err(RandomUnavailable("no entropy".to_owned()))
     }
+}
+
+#[test]
+fn proxy_sign_in_refuses_an_unreadable_password_or_random_source() {
+    let store = Arc::new(InMemorySessionStore::new());
+    let unreadable = over(&clock(), Arc::new(Unreadable), store.clone());
+    assert_matches!(
+        unreadable.sign_in_from_proxy().now_or_never().unwrap(),
+        Err(ProxySignInRefused::Password(
+            AdminPasswordError::Unreadable(_)
+        ))
+    );
+    let missing_entropy = Access::new(
+        Arc::new(InMemoryAdminPassword::with("demo-admin-pass")),
+        Arc::new(NoRandomness),
+        clock(),
+        Arc::new(crate::fakes::InMemoryApiTokenStore::new()),
+        store.clone(),
+    );
+    assert_matches!(
+        missing_entropy.sign_in_from_proxy().now_or_never().unwrap(),
+        Err(ProxySignInRefused::Random(_))
+    );
+    assert!(store.all().now_or_never().unwrap().unwrap().is_empty());
 }
 
 #[test]
@@ -662,6 +754,59 @@ fn a_forgetting_the_store_fails_is_logged_and_a_sign_out_it_refuses_is_left_to_t
         logged.first(),
         Some((log::Level::Warn, line)) if line.contains("store-unavailable")
     );
+}
+
+#[test]
+fn a_proxy_sign_in_retries_a_persisted_sessions_failed_eviction() {
+    let clock = clock();
+    let kept = Arc::new(InMemoryAdminPassword::with("demo-admin-pass"));
+    let store = Arc::new(Flaky::default());
+    let access = over(&clock, kept.clone(), store.clone());
+    let oldest = signed_in(&access);
+    clock.advance(SignedDuration::from_secs(1));
+    for _ in 1..domain::access::MAX_SESSIONS {
+        signed_in(&access);
+    }
+    capture_the_log();
+    store.failing(true);
+    let proxy = access.sign_in_from_proxy().now_or_never().unwrap().unwrap();
+    assert!(access.peek(&oldest.token).is_none());
+    assert_matches!(
+        logged().as_slice(),
+        [(log::Level::Warn, line)] if line.contains("store-unavailable")
+    );
+    store.failing(false);
+    assert!(
+        access
+            .session_from_proxy(&proxy.token)
+            .now_or_never()
+            .unwrap()
+            .is_some()
+    );
+    let after = restarted(&clock, kept, store);
+    assert!(after.peek(&oldest.token).is_none());
+    assert!(after.peek(&proxy.token).is_none());
+}
+
+#[test]
+fn a_proxy_sign_ins_eviction_the_store_kept_is_not_told_again() {
+    let clock = clock();
+    let kept = Arc::new(InMemoryAdminPassword::with("demo-admin-pass"));
+    let store = Arc::new(InMemorySessionStore::new());
+    let access = over(&clock, kept, store.clone());
+    let oldest = signed_in(&access);
+    clock.advance(SignedDuration::from_secs(1));
+    for _ in 1..domain::access::MAX_SESSIONS {
+        signed_in(&access);
+    }
+    access.sign_in_from_proxy().now_or_never().unwrap().unwrap();
+    let stored = store.all().now_or_never().unwrap().unwrap();
+    assert!(
+        !stored
+            .iter()
+            .any(|session| session.digest == oldest.token.digest())
+    );
+    assert!(access.lock().unkept.is_empty());
 }
 
 #[test]

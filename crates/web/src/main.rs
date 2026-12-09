@@ -521,7 +521,7 @@ fn App(localizer: Arc<Localizer>) -> impl IntoView {
     provide_context(not_found);
     spawn_local(async move {
         // A live session's CSRF token and lease are the page's once read.
-        let read = ws::session().await;
+        let read = ws::initial_session().await;
         // The notice first, so the pages it shows on are drawn with it.
         notice.set(SignInOffNotice::of(read.as_ref()));
         standing.set(Standing::of(read.as_ref()));

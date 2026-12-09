@@ -184,6 +184,40 @@ fn tokens_differing_only_in_their_last_byte_dont_match() {
 }
 
 #[test]
+fn a_proxy_session_can_only_be_used_with_the_proxy_and_never_reaches_the_store() {
+    let mut sessions = Sessions::default();
+    let cookie = token(1);
+    let csrf = token(2);
+    sessions.start_proxy(&cookie, csrf.clone(), PASSWORD, at(0));
+    assert!(sessions.use_at(&cookie, PASSWORD, at(60)).is_none());
+    let found = sessions.use_from_proxy(&cookie, PASSWORD, at(60)).unwrap();
+    assert!(found.secure());
+    assert!(found.accepts(&csrf));
+    assert_eq!(
+        found.idle_limit(SessionLength::default()),
+        Some(SESSION_IDLE)
+    );
+    assert_eq!(sessions.use_to_keep(&cookie), None);
+    sessions.end(&cookie);
+    assert!(sessions.use_from_proxy(&cookie, PASSWORD, at(61)).is_none());
+    assert!(sessions.take_forgotten().is_empty());
+}
+
+#[test]
+fn a_request_without_proxy_proof_does_not_extend_the_idle_deadline() {
+    let mut sessions = Sessions::default();
+    let cookie = token(1);
+    let idle = SESSION_IDLE.as_secs();
+    sessions.start_proxy(&cookie, token(2), PASSWORD, at(0));
+    assert!(sessions.use_at(&cookie, PASSWORD, at(idle - 1)).is_none());
+    assert!(
+        sessions
+            .use_from_proxy(&cookie, PASSWORD, at(idle))
+            .is_none()
+    );
+}
+
+#[test]
 fn a_session_is_found_by_its_own_token_only() {
     let mut sessions = Sessions::default();
     sessions.start(token(1), token(2), PASSWORD, false, false, at(0));
@@ -500,6 +534,65 @@ fn a_new_session_past_the_most_ends_the_one_used_longest_ago() {
     assert!(sessions.use_at(&token(1), PASSWORD, at(102)).is_none());
     assert!(sessions.use_at(&token(0), PASSWORD, at(102)).is_some());
     assert!(sessions.use_at(&token(99), PASSWORD, at(102)).is_some());
+}
+
+#[test]
+fn a_proxy_session_past_the_most_ends_the_proxy_session_used_longest_ago_first() {
+    let mut sessions = Sessions::default();
+    let passwords = MAX_SESSIONS - 2;
+    for index in 0..passwords {
+        let byte = u8::try_from(index).unwrap();
+        sessions.start(
+            token(byte),
+            token(200),
+            PASSWORD,
+            false,
+            false,
+            at(i64::from(byte)),
+        );
+    }
+    sessions.start_proxy(&token(50), token(201), PASSWORD, at(20));
+    sessions.start_proxy(&token(51), token(202), PASSWORD, at(21));
+    // Used again, the first proxy session is no longer the one used longest ago.
+    assert!(
+        sessions
+            .use_from_proxy(&token(50), PASSWORD, at(30))
+            .is_some()
+    );
+    sessions.start_proxy(&token(99), token(203), PASSWORD, at(40));
+    assert_eq!(sessions.len(), MAX_SESSIONS);
+    assert!(
+        sessions
+            .use_from_proxy(&token(51), PASSWORD, at(41))
+            .is_none()
+    );
+    assert!(
+        sessions
+            .use_from_proxy(&token(50), PASSWORD, at(41))
+            .is_some()
+    );
+    assert!(sessions.use_at(&token(0), PASSWORD, at(41)).is_some());
+    assert!(sessions.take_forgotten().is_empty());
+}
+
+#[test]
+fn a_proxy_session_ends_a_password_session_only_when_no_proxy_session_is_left() {
+    let mut sessions = Sessions::default();
+    for index in 0..MAX_SESSIONS {
+        let byte = u8::try_from(index).unwrap();
+        sessions.start(
+            token(byte),
+            token(200),
+            PASSWORD,
+            false,
+            false,
+            at(i64::from(byte)),
+        );
+    }
+    sessions.start_proxy(&token(99), token(201), PASSWORD, at(40));
+    assert_eq!(sessions.len(), MAX_SESSIONS);
+    assert!(sessions.use_at(&token(0), PASSWORD, at(41)).is_none());
+    assert_eq!(sessions.take_forgotten(), vec![token(0).digest()]);
 }
 
 #[test]

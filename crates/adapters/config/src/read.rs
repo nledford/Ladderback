@@ -17,10 +17,11 @@ use domain::planning::{
     InvalidValue, KeepCount, KeepWithin, Locale, Location, LocationRule, Locations,
     MAX_DRY_RUN_FOLDERS, MAX_LOCATIONS, MAX_NETWORK_NAMES, MAX_RULE_ALTERNATIVES, Maintenance,
     MaintenanceSchedules, NameFilter, NetworkKind, NetworkName, Nice, OnFailure, Overlap, Plan,
-    RepositoryConfig, RepositoryField, RepositorySettings, RestoreFolder, RetentionPolicy,
-    RetryPolicy, Schedule, ScheduledCheck, ScheduledPrune, ServeSettings, Source, SourceFilter,
-    UpdateCheck, ValueKind, Violation, check_location, check_location_count, check_option_value,
-    check_options, parse_duration, parse_keep_delete,
+    ProxyAccount, ProxyAuthSettings, ProxySocketPath, RepositoryConfig, RepositoryField,
+    RepositorySettings, RestoreFolder, RetentionPolicy, RetryPolicy, Schedule, ScheduledCheck,
+    ScheduledPrune, ServeSettings, Source, SourceFilter, UpdateCheck, ValueKind, Violation,
+    check_location, check_location_count, check_option_value, check_options, parse_duration,
+    parse_keep_delete,
 };
 use domain::secrets::{CommandLine, FileRead, KeyringEntry, SecretRef, SecretValue};
 use domain::{InvalidId, PlanId, RepositoryAlias, RepositoryId};
@@ -28,8 +29,9 @@ use domain::{InvalidId, PlanId, RepositoryAlias, RepositoryId};
 use crate::locate::{Doc, Path, key_span, position, value_span};
 use crate::tables::{
     AgentTable, AlternativeTable, ChannelTable, CheckTable, FileTable, HookEntryTable, HookValue,
-    HooksTable, LocationTable, NotificationsTable, PlanTable, PruneTable, RepositoryTable,
-    RetentionTable, RetryTable, RuleTable, ScheduleTable, ServeTable, WithoutTokenTable,
+    HooksTable, LocationTable, NotificationsTable, PlanTable, ProxyAuthTable, PruneTable,
+    RepositoryTable, RetentionTable, RetryTable, RuleTable, ScheduleTable, ServeTable,
+    WithoutTokenTable,
 };
 use crate::zone::schedule_zone;
 
@@ -142,6 +144,7 @@ fn serve(reader: &Reader<'_, '_>, path: &Path, table: ServeTable) -> Read<ServeS
         listen,
         allowed_hosts,
         hub,
+        proxy_auth,
     } = table;
     let listen = listen
         .map(|text| reader.value(&path.key("listen"), ServeSettings::parse_listen(&text)))
@@ -149,7 +152,50 @@ fn serve(reader: &Reader<'_, '_>, path: &Path, table: ServeTable) -> Read<ServeS
     Ok(ServeSettings {
         listen,
         allowed_hosts: allowed_hosts.unwrap_or_default(),
+        proxy_auth: proxy_auth
+            .map(|table| proxy_auth_of(reader, &path.key("proxy-auth"), table))
+            .transpose()?,
         hub: hub.unwrap_or(false),
+    })
+}
+
+/// The `[serve.proxy-auth]` table (§10.1, decision 214): `trusted-proxies`
+/// holds exactly one `unix:<account>`. An IP address, loopback's included,
+/// is refused in words that name the socket mode, since it proves nothing
+/// of who connects.
+fn proxy_auth_of(
+    reader: &Reader<'_, '_>,
+    path: &Path,
+    table: ProxyAuthTable,
+) -> Read<ProxyAuthSettings> {
+    let entries_path = path.key("trusted-proxies");
+    let entries = reader.required(path, "trusted-proxies", table.trusted_proxies)?;
+    let admin_user = reader.required(path, "admin-user", table.admin_user)?;
+    let refused = |path: &Path| {
+        reader.error(
+            path,
+            Spot::Value,
+            Problem::Value(ValueKind::TrustedProxy),
+            String::new(),
+        )
+    };
+    let mut entries = entries.iter().enumerate();
+    let Some((_, first)) = entries.next() else {
+        return Err(refused(&entries_path));
+    };
+    let account = ProxyAccount::parse_entry(first).map_err(|_| refused(&entries_path.index(0)))?;
+    if let Some((index, _)) = entries.next() {
+        return Err(refused(&entries_path.index(index)));
+    }
+    let socket = table
+        .socket
+        .map(|text| reader.value(&path.key("socket"), ProxySocketPath::parse(&text)))
+        .transpose()?;
+    Ok(ProxyAuthSettings {
+        account,
+        admin_user,
+        socket,
+        socket_group: table.socket_group,
     })
 }
 

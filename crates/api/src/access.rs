@@ -12,6 +12,11 @@ use crate::{AvailableUpdateDto, BuildDto};
 /// It can only shorten a session's life, so the daemon trusts it as sent.
 pub const BACKGROUND_HEADER: &str = "x-ladderback-background";
 
+/// Marks an interactive session read that may start a proxy session.
+/// Browser navigations and cross-origin simple requests cannot set it.
+/// It is not identity proof; that comes separately from the trusted proxy.
+pub const PROXY_SIGN_IN_HEADER: &str = "x-ladderback-proxy-sign-in";
+
 /// The header `ladderback mcp` sends with every request in connect mode, so
 /// that with sign-in off, when no API token says who is asking, the daemon
 /// holds an AI agent's request to what AI agents may do without a token

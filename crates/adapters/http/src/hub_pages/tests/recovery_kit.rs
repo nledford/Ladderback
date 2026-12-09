@@ -183,6 +183,40 @@ async fn behind_an_https_proxy_the_kit_is_judged_by_the_sessions_sign_in() {
     );
 }
 
+#[tokio::test]
+async fn a_proxy_sessions_secure_cookie_does_not_prove_the_recovery_kit_transport() {
+    let daemon = Daemon::hub(true);
+    let pairing = daemon.pairing.unwrap();
+    pairing.keys().await.unwrap();
+    let access = daemon.access.unwrap();
+    let session = access.sign_in_from_proxy().await.unwrap();
+    let headers = [
+        (
+            "cookie",
+            format!("__Host-ladderback-session={}", session.token.to_text()),
+        ),
+        ("x-csrf-token", session.csrf.to_text()),
+        ("remote-user", "demo-admin".to_owned()),
+    ];
+    let mut state = test_state();
+    state.sign_in = SignIn::On(access);
+    state.sync = SyncHub::serving(pairing);
+    let proxy = crate::ProxyAuth::new("demo-admin".to_owned(), 1000).unwrap();
+    let checks = RequestChecks::new(ALLOWED_HOSTS.map(str::to_owned)).with_proxy_auth(proxy);
+    let mut request = open_kit(REMOTE, &headers, PASSWORD);
+    request
+        .extensions_mut()
+        .insert(crate::ProxyPeer { uid: 1000 });
+    let response = router(Arc::new(NoUi), checks, state)
+        .oneshot(request)
+        .await
+        .unwrap();
+    assert_eq!(
+        refusal(response).await,
+        (StatusCode::FORBIDDEN, "kit-command-only".to_owned())
+    );
+}
+
 /// Without the built-in TLS, a request from beyond loopback that didn't
 /// come from a page served over HTTPS, as through a proxy on this machine
 /// serving plain HTTP, never carries the seed.

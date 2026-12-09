@@ -1,3 +1,4 @@
+pub(crate) mod captured_log;
 mod compression;
 mod hardening;
 mod panics;

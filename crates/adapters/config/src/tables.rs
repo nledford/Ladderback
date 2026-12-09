@@ -54,6 +54,17 @@ table! {
         listen: String,
         allowed_hosts: Vec<String>,
         hub: bool,
+        proxy_auth: ProxyAuthTable,
+    }
+}
+
+table! {
+    /// `[serve.proxy-auth]`: reverse-proxy sign-in (§10.1, decision 214).
+    ProxyAuthTable {
+        trusted_proxies: Vec<String>,
+        admin_user: String,
+        socket: String,
+        socket_group: String,
     }
 }
 

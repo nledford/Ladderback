@@ -26,6 +26,9 @@ mod plans;
 mod precompressed;
 mod profiles;
 mod proposals;
+mod proxy_auth;
+#[cfg(unix)]
+mod proxy_socket;
 mod repositories;
 mod request_checks;
 mod response_headers;
@@ -70,6 +73,9 @@ pub use maintenance::{MaintenanceRefusal, MaintenanceRequest, MaintenanceStarted
 pub use plans::{Plans, PlansError};
 pub use profiles::{Profiles, ProfilesError};
 pub use proposals::{Approval, Proposals, ProposalsError};
+pub use proxy_auth::{InvalidProxyAdminUser, ProxyAuth, ProxyPeer};
+#[cfg(unix)]
+pub use proxy_socket::{ProxySocket, ProxySocketListener, ProxySocketRefusal, proxied};
 pub use repositories::{Repositories, RepositoriesError, SecretRefusal};
 pub use request_checks::{
     Exposure, InvalidHostName, RequestChecks, StartupRefusal, proxied_hosts, startup_rule,
@@ -546,10 +552,11 @@ fn read_ui_file(folder: &Path, path: &str) -> Option<Asset> {
 /// response, a refusal included, carries the security headers. Serve it
 /// with [`serve_connections`] through a [`GatedListener`]: with sign-in on,
 /// a sign-in without its connection's address is refused.
-pub fn router(assets: Arc<dyn AssetSource>, checks: RequestChecks, state: AppState) -> Router {
+pub fn router(assets: Arc<dyn AssetSource>, mut checks: RequestChecks, state: AppState) -> Router {
     let gate = sign_in::Gate {
         sign_in: state.sign_in.clone(),
         without_token: Arc::clone(&state.without_token),
+        proxy_auth: checks.proxy_auth.take(),
     };
     let hub = state.sync.clone();
     let routes = Router::new()
@@ -862,7 +869,17 @@ async fn events(
     upgrade
         .max_message_size(EVENTS_CLIENT_MAX_MESSAGE)
         .max_frame_size(EVENTS_CLIENT_MAX_MESSAGE)
-        .on_upgrade(move |socket| forward(socket, subscription, opener, shown))
+        .on_upgrade(move |socket| async move {
+            let from_proxy = matches!(&opener, Some(Opener::Session(session)) if session.proxy);
+            let stream = forward(socket, subscription, opener, shown);
+            if from_proxy {
+                // The proxy can check its own session on a new handshake,
+                // not on frames of a connection that is already open.
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(60), stream).await;
+            } else {
+                stream.await;
+            }
+        })
 }
 
 /// What opened an events stream: a session, an API token, or, with sign-in

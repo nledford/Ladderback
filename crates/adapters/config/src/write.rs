@@ -21,9 +21,9 @@ use domain::secrets::{FileRead, SecretRef};
 
 use crate::tables::{
     AgentTable, AlternativeTable, ChannelTable, CheckTable, FileTable, HookEntryTable, HookValue,
-    HooksTable, LocationTable, NotificationsTable, PlanTable, PruneTable, Repositories,
-    RepositoryTable, RetentionTable, RetryTable, RuleTable, ScheduleTable, ServeTable,
-    WithoutTokenTable,
+    HooksTable, LocationTable, NotificationsTable, PlanTable, ProxyAuthTable, PruneTable,
+    Repositories, RepositoryTable, RetentionTable, RetryTable, RuleTable, ScheduleTable,
+    ServeTable, WithoutTokenTable,
 };
 
 /// `value` unless it is empty, which isn't written.
@@ -49,7 +49,10 @@ pub(crate) fn text(tables: &FileTable) -> Result<String, String> {
     let mut out = String::new();
     for (key, value) in &root {
         match (key.as_str(), value) {
-            ("agent" | "serve" | "hooks" | "without-token", toml::Value::Table(table)) => {
+            ("serve", toml::Value::Table(table)) => {
+                section(&mut out, key, false, table, &["proxy-auth"])?;
+            }
+            ("agent" | "hooks" | "without-token", toml::Value::Table(table)) => {
                 section(&mut out, key, false, table, &[])?;
             }
             ("repositories", toml::Value::Table(all)) => {
@@ -189,6 +192,12 @@ fn serve(settings: &ServeSettings) -> Option<ServeTable> {
         listen: settings.listen.map(|address| address.to_string()),
         allowed_hosts: some_if_any(&settings.allowed_hosts),
         hub: settings.hub.then_some(true),
+        proxy_auth: settings.proxy_auth.as_ref().map(|proxy| ProxyAuthTable {
+            trusted_proxies: Some(vec![proxy.account.entry()]),
+            admin_user: Some(proxy.admin_user.clone()),
+            socket: proxy.socket.as_ref().map(|path| path.as_str().to_owned()),
+            socket_group: proxy.socket_group.clone(),
+        }),
     })
 }
 

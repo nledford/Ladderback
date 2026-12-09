@@ -25,6 +25,10 @@ pub struct SignInE2e {
     /// What came of stopping `set-password` while it asked for the password
     /// at a terminal.
     stopped_at_prompt: Option<StoppedAtPrompt>,
+    /// The folder of the scenario's proxy socket.
+    proxy_folder: Option<tempfile::TempDir>,
+    /// Another program's socket at the proxy socket's path.
+    squatter: Option<std::os::unix::net::UnixListener>,
 }
 
 #[derive(Debug)]
@@ -207,6 +211,175 @@ async fn is_set(agent: &mut Agent, password: String) {
     set_from_stdin(agent, password).await;
     let ran = ran(agent);
     assert_eq!(ran.code, Some(0), "set-password: {}", ran.stderr);
+}
+
+/// Writes `[serve.proxy-auth]` with `entries` as `trusted-proxies`, the
+/// admin's account name `admin_user`, and the scenario's proxy socket, in a
+/// folder short enough for a socket's path on macOS.
+fn configure_proxy(agent: &mut Agent, entries: &[&str], admin_user: &str) {
+    let socket = proxy_socket(agent);
+    let directory = testkit::daemon::config_dir(&home(agent));
+    std::fs::create_dir_all(&directory).unwrap();
+    let entries = serde_json::to_string(entries).unwrap();
+    let admin_user = serde_json::to_string(admin_user).unwrap();
+    let socket = serde_json::to_string(&socket).unwrap();
+    std::fs::write(
+        directory.join("config.toml"),
+        format!(
+            "schema = 1\n\n[serve.proxy-auth]\ntrusted-proxies = {entries}\n\
+             admin-user = {admin_user}\nsocket = {socket}\n"
+        ),
+    )
+    .unwrap();
+}
+
+/// The path of the scenario's proxy socket.
+fn proxy_socket(agent: &mut Agent) -> PathBuf {
+    let folder = agent.sign_in.proxy_folder.get_or_insert_with(|| {
+        tempfile::Builder::new()
+            .prefix("lb")
+            .tempdir_in("/tmp")
+            .expect("a folder for the proxy socket")
+    });
+    folder.path().join("proxy.sock")
+}
+
+/// The user ID the scenario runs as: the account it connects to the proxy
+/// socket as.
+fn own_uid(agent: &mut Agent) -> u32 {
+    use std::os::unix::fs::MetadataExt as _;
+    let probe = agent.scratch().join("own-uid");
+    std::fs::write(&probe, "").unwrap();
+    std::fs::metadata(&probe).unwrap().uid()
+}
+
+#[given(expr = "Ladderback is configured with the trusted proxy {string}")]
+fn configured_proxy(agent: &mut Agent, entry: String) {
+    configure_proxy(agent, &[&entry], "demo-admin");
+}
+
+#[given(expr = "Ladderback is configured with a trusted proxy for the account {string}")]
+fn configured_proxy_account(agent: &mut Agent, admin_user: String) {
+    let entry = format!("unix:{}", own_uid(agent));
+    configure_proxy(agent, &[&entry], &admin_user);
+}
+
+#[given("Ladderback is configured with no trusted proxy")]
+fn empty_proxies(agent: &mut Agent) {
+    configure_proxy(agent, &[], "demo-admin");
+}
+
+#[given("another program serves at the proxy socket's path")]
+fn another_serves(agent: &mut Agent) {
+    let path = proxy_socket(agent);
+    agent.sign_in.squatter =
+        Some(std::os::unix::net::UnixListener::bind(path).expect("a socket at the path"));
+}
+
+#[when("Ladderback starts with its trusted proxy configuration")]
+async fn starts_with_proxy(agent: &mut Agent) {
+    web::start_with(agent, "--listen 127.0.0.1:0", None).await;
+}
+
+#[given("Ladderback is serving with a proxy socket and its admin password set")]
+async fn serving_with_proxy(agent: &mut Agent) {
+    let uid = own_uid(agent);
+    serve_with_proxy(agent, uid).await;
+}
+
+#[given("Ladderback is serving with a proxy socket for another account and its admin password set")]
+async fn serving_with_another_proxy(agent: &mut Agent) {
+    let uid = own_uid(agent).wrapping_add(1);
+    serve_with_proxy(agent, uid).await;
+}
+
+async fn serve_with_proxy(agent: &mut Agent, uid: u32) {
+    is_set(agent, "demo-admin-pass".to_owned()).await;
+    configure_proxy(agent, &[&format!("unix:{uid}")], "demo-admin");
+    web::serve_on_loopback(agent).await;
+}
+
+/// The proxy's first request for the page: the session read the UI sends
+/// with its sign-in header, and the proxy's `Remote-User`.
+fn proxy_sign_in_request(agent: &mut Agent, user: &str) {
+    web::request_for(agent, "GET".to_owned(), "/api/v1/session".to_owned());
+    let headers = &mut agent.web.request().headers;
+    headers.push(format!("Remote-User: {user}"));
+    headers.push("X-Ladderback-Proxy-Sign-In: 1".to_owned());
+}
+
+#[when(expr = "the proxy signs in {string} over the proxy socket")]
+async fn proxy_signs_in(agent: &mut Agent, user: String) {
+    proxy_sign_in_request(agent, &user);
+    send_over_socket(agent).await;
+    remember_sign_in(agent);
+}
+
+#[when(expr = "a client on loopback signs in {string} as the proxy would, over TCP")]
+fn loopback_signs_in(agent: &mut Agent, user: String) {
+    proxy_sign_in_request(agent, &user);
+    web::send(agent);
+    remember_sign_in(agent);
+}
+
+#[when("the request is sent over the proxy socket")]
+async fn send_over_socket(agent: &mut Agent) {
+    let path = proxy_socket(agent);
+    let port = agent.web.server().addr.port();
+    let request = agent.web.request.take().expect("a request is built");
+    let (request, response) = blocking(move || {
+        let stream = std::os::unix::net::UnixStream::connect(&path)
+            .expect("a connection to the proxy socket");
+        stream
+            .set_read_timeout(Some(web::READ_TIMEOUT))
+            .expect("a read timeout");
+        let response = web::exchange_on(stream, port, &request);
+        (request, response)
+    })
+    .await;
+    agent.web.request = Some(request);
+    agent.web.response = Some(response);
+}
+
+#[then("only Ladderback's user can connect to the proxy socket")]
+fn socket_is_private(agent: &mut Agent) {
+    use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
+    let path = proxy_socket(agent);
+    let uid = own_uid(agent);
+    let metadata = std::fs::metadata(&path).expect("the proxy socket");
+    assert!(metadata.file_type().is_socket());
+    assert_eq!(metadata.mode() & 0o777, 0o600);
+    assert_eq!(metadata.uid(), uid);
+}
+
+#[then("the proxy sign-in starts a secure browser session")]
+fn proxy_session(agent: &mut Agent) {
+    let response = agent.web.response();
+    assert_eq!(response.status, 200);
+    let body: serde_json::Value = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(body["sign-in"], "signed-in");
+    let cookie = response.header("set-cookie").expect("a session cookie");
+    assert!(cookie.starts_with("__Host-ladderback-session="));
+    for directive in ["Secure", "HttpOnly", "SameSite=Strict", "Path=/"] {
+        assert!(cookie.split(';').any(|part| part.trim() == directive));
+    }
+    assert!(agent.sign_in.csrf.is_some());
+}
+
+#[then("the proxy sign-in starts no session")]
+fn no_proxy_session(agent: &mut Agent) {
+    let response = agent.web.response();
+    assert_eq!(response.status, 200);
+    let body: serde_json::Value = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(body["sign-in"], "signed-out");
+    assert!(body.get("csrf-token").is_none());
+    assert_eq!(response.header("set-cookie"), None);
+}
+
+#[given("the request has the session's CSRF token")]
+fn add_session_csrf(agent: &mut Agent) {
+    let csrf = csrf_header(agent);
+    agent.web.request().headers.push(csrf);
 }
 
 #[when(expr = "set-password is given the password {string} as an argument")]
@@ -490,6 +663,10 @@ fn sign_in(agent: &mut Agent, password: &str, origin: Option<&str>) {
         body: serde_json::json!({ "password": password }).to_string(),
     });
     web::send(agent);
+    remember_sign_in(agent);
+}
+
+fn remember_sign_in(agent: &mut Agent) {
     let response = agent.web.response();
     if response.status != 200 {
         return;

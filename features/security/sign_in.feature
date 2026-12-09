@@ -639,6 +639,22 @@ Feature: Sign-in
       Then the main heading reads "Sign in to Ladderback"
 
   @ui
+  Rule: Behind a trusted reverse proxy, opening the page signs the admin in
+
+    # Only the page's first reading of the session asks the proxy to sign in
+    # (decision 214): the reading after Sign out must not sign the admin back in.
+    Scenario: The first page opened through the proxy is signed in, and Sign out stays signed out
+      Given a daemon with sign-in on behind a trusted reverse proxy that vouches for "demo-admin"
+      When I open the address "/repositories"
+      Then the main heading reads "Repositories"
+      When I skip to the content
+      And I press Shift+Tab until focus is on the button "Settings"
+      And I press Enter
+      And I press Tab until focus is on the button "Sign out"
+      And I press Enter
+      Then focus is on the heading "Sign in to Ladderback"
+
+  @ui
   Rule: Signing in again in one tab leaves the other tabs working
 
     # The tabs share the cookie, so a sign-in in one gives every tab the new
