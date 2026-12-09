@@ -61,13 +61,14 @@ pub struct Undelivered {
     pub reason: Unsent,
 }
 
-/// What telling an event leaves for the daemon to say: a notification that
-/// wasn't delivered, or a configuration that couldn't be read when the event
-/// came, so none of its rules was told of it. Neither holds a secret (I4).
+/// What telling an event leaves for the daemon to say. Reports hold no
+/// operation-store error details or secrets (I4).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Report {
     Undelivered(Undelivered),
     ConfigUnavailable(ConfigError),
+    /// The operation could not be read, so its event could not be told.
+    OperationLogUnavailable,
 }
 
 /// Sends the notifications of the agent's rules.
@@ -173,9 +174,9 @@ impl Notify {
 
     /// Tells the channels of every rule that sends the event `news` is, and
     /// returns what there is to report: each notification that wasn't
-    /// delivered, or, once, a configuration that couldn't be read. News that
-    /// is no event (progress, a warning), and an operation the log doesn't
-    /// have, tell nothing.
+    /// delivered, or a configuration or operation log that couldn't be read.
+    /// News that is no event (progress, a warning), and an operation the log
+    /// doesn't have, tell nothing.
     pub async fn tell(&self, news: UiEvent) -> Vec<Report> {
         match News::of(news) {
             Some(news) => self.told(news).await,
@@ -293,8 +294,10 @@ impl Notify {
         let Ok(id) = Uuid::try_parse(&operation) else {
             return Vec::new();
         };
-        let Ok(Some(detail)) = self.operations.get(OperationId::from_uuid(id)).await else {
-            return Vec::new();
+        let detail = match self.operations.get(OperationId::from_uuid(id)).await {
+            Ok(Some(detail)) => detail,
+            Ok(None) => return Vec::new(),
+            Err(_) => return vec![Report::OperationLogUnavailable],
         };
         let record = &detail.record;
         let at = at.parse::<Timestamp>().ok().or(match turn {

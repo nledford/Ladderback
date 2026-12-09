@@ -70,6 +70,15 @@ fn a_notification_not_delivered_is_logged_by_its_code() {
     }
 }
 
+#[test]
+fn an_event_whose_operation_log_cannot_be_read_is_logged_without_store_details() {
+    let line = report_line(&english(), &Report::OperationLogUnavailable);
+    assert_eq!(
+        line,
+        "no notification was sent for an event: the operation log could not be read; check the daemon log and store"
+    );
+}
+
 fn invalid(key: Option<&str>, at: Option<(usize, usize)>) -> ImportError {
     ImportError::Profile(ProfileError::Invalid {
         file: "nas.toml".to_owned(),

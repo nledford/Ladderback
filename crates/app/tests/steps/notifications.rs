@@ -609,6 +609,7 @@ fn reported(agent: &mut Agent, event: String, channel: String, reason: String) {
                 undelivered.reason.reason()
             ),
             Report::ConfigUnavailable(error) => format!("{error:?}"),
+            Report::OperationLogUnavailable => "operation log unavailable".to_owned(),
         })
         .collect();
     assert_eq!(reported, [format!("{event} {channel} {reason}")]);
@@ -629,7 +630,10 @@ fn operation_log_unreadable(agent: &mut Agent) {
 
 #[then("the unreadable operation log is reported")]
 fn operation_log_reported(agent: &mut Agent) {
-    assert_eq!(agent.notifications.reports.len(), 1);
+    assert_eq!(
+        agent.notifications.reports,
+        [Report::OperationLogUnavailable]
+    );
 }
 
 #[then(
