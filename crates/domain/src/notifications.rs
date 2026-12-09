@@ -458,8 +458,16 @@ impl Event {
     /// The event of the machine `machine` keeping the forked recovery of
     /// `hubs`, at when it first saw them, with the code `hub-forked`.
     pub fn hub_forked(machine: Hostname, hubs: &ForkedHubs) -> Self {
-        let _ = (machine, hubs);
-        todo!()
+        Self {
+            codes: vec!["hub-forked"],
+            fork: Some(ForkFacts {
+                hub: hubs.hub,
+                number: hubs.number,
+                other: hubs.other,
+                other_number: hubs.other_number,
+            }),
+            ..Self::of_machine(EventKind::HubForked, machine, hubs.seen_at)
+        }
     }
 
     /// The event of `view` of the hub's Recovery Kit, or of its

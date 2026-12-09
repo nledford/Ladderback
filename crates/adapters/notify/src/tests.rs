@@ -332,6 +332,7 @@ fn each_event_has_a_title_that_says_what_happened() {
             "Machine back online",
             "Hub unreachable",
             "Hub reachable again",
+            "Two hubs recovered from one Recovery Kit",
             "Recovery Kit viewed",
             "Recovery Kit confirmed",
         ]

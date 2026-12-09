@@ -1052,9 +1052,7 @@ mod hub_forked {
     #[tokio::test]
     async fn an_unreadable_configuration_leaves_the_fork_to_tell_and_is_reported_once() {
         let pin = forked(7, 0x51, seen());
-        let Telling {
-            sync, identity, ..
-        } = telling(&pin, &[EventKind::HubForked]).await;
+        let Telling { sync, identity, .. } = telling(&pin, &[EventKind::HubForked]).await;
         let reports: Arc<Mutex<Vec<Report>>> = Arc::default();
         let heard = Arc::clone(&reports);
         let sync = sync.with_hub_alerts(

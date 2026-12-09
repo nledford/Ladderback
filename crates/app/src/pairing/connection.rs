@@ -123,10 +123,8 @@ pub struct Forked {
 /// failure of the connection: the sync tries again at its next look.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ForkMarkFailed {
-    /// Another attempt holds the connection counter: a pairing from the
-    /// page or `hub-status`.
-    InFlight,
-    /// The counter or the pin couldn't be read.
+    /// Another attempt holds the connection counter, a pairing from the
+    /// page or `hub-status`, or the counter or the pin couldn't be read.
     Read(IdentityError),
     /// The pin has no room for the mark.
     Pin(PinRefused),
@@ -804,16 +802,30 @@ impl ConnectToHub {
     /// The fork the pin keeps and hasn't marked told, with its two hubs;
     /// none when the pin can't be read.
     pub async fn fork_to_tell(&self) -> Option<(ForkId, ForkedHubs)> {
-        todo!()
+        self.identity.pin().await.ok().flatten()?.fork_to_tell()
     }
 
     /// Marks `id`, the fork the machine told its rules of, in the pin, read
     /// again while the attempt is held, and only while it still keeps that
     /// fork: a token may have ended it meanwhile, and another fork been
-    /// kept. Says whether the pin changed.
-    pub async fn fork_told(&self, id: ForkId) -> Result<bool, ForkMarkFailed> {
-        let _ = id;
-        todo!()
+    /// kept.
+    pub async fn fork_told(&self, id: ForkId) -> Result<(), ForkMarkFailed> {
+        let attempt = self
+            .identity
+            .begin_attempt()
+            .await
+            .map_err(ForkMarkFailed::Read)?;
+        let Some(mut pin) = self.identity.pin().await.map_err(ForkMarkFailed::Read)? else {
+            return Ok(());
+        };
+        if pin.mark_fork_told(id).map_err(ForkMarkFailed::Pin)? {
+            self.identity
+                .write_pin(&pin)
+                .await
+                .map_err(ForkMarkFailed::Write)?;
+        }
+        drop(attempt);
+        Ok(())
     }
 }
 

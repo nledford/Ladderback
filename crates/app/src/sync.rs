@@ -35,7 +35,7 @@ use crate::machine::MachineStanding;
 use crate::notifications::{Notify, Report};
 use crate::others_snapshots::{ListingsDue, OthersSnapshots};
 use crate::pairing::{
-    AgentChannel, ChannelError, ConnectFailure, ConnectToHub, Connected, HubGrants,
+    AgentChannel, ChannelError, ConnectFailure, ConnectToHub, Connected, ForkMarkFailed, HubGrants,
 };
 use crate::ports::{
     Appended, Clock, ConfigError, ConfigStore, DriveFlush, OperationStore, Outbox, StoreError,
@@ -820,6 +820,10 @@ impl SyncWithHub {
     /// pulse is stale, looking again every [`POLL`], and lets go of the one
     /// it holds once the pulse goes stale, so the hub shows the machine
     /// offline (decision 196).
+    /// After each session, given the machine's rules, it tells them
+    /// `hub.forked` of a fork its pin keeps and hasn't marked told, whether
+    /// the hub approved the machine, holds it pending or refused it
+    /// (decision 215).
     pub async fn run(&self) {
         let mut wait = None;
         // Each streak of failures is logged once, at its first.
@@ -873,6 +877,9 @@ impl SyncWithHub {
             failing = failure.is_some();
             let next = if fresh { PENDING_EVERY } else { backoff(wait) };
             wait = Some(next);
+            // A fork the connection found, or one kept before, is told
+            // between connections too (decision 212).
+            self.tell_fork(&mut holding).await;
             // The loop wakes when the alert falls due, not at the next
             // retry only, which can be 5 minutes later.
             let until_due = self.alert_unreachable(&mut holding).await;
@@ -888,6 +895,9 @@ impl SyncWithHub {
     /// The first answered heartbeat tells the machine's rules
     /// `hub.reachable` when they were told `hub.unreachable`, while the
     /// heartbeats go on (decision 199).
+    /// It tells them `hub.forked` of a fork its pin keeps at its first look
+    /// and every [`GRANTS_EVERY`] after, while the heartbeats go on
+    /// (decision 215).
     async fn hold(
         &self,
         connected: &Connected,
@@ -914,6 +924,8 @@ impl SyncWithHub {
         }
         // Each connection asks for the leases at its first look.
         let mut leased_at = None;
+        // And looks for a fork to tell at its first look.
+        holding.fork_looked = None;
         loop {
             if self.stalled(holding) {
                 return SyncFailure::Stalled;
@@ -931,6 +943,12 @@ impl SyncWithHub {
                 return failure;
             }
             if let Err(failure) = self.answer_held(&mut channel).await {
+                return failure;
+            }
+            if let Err(failure) = self
+                .look_for_fork(&mut channel, &mut beat_at, holding)
+                .await
+            {
                 return failure;
             }
             if self.clock.monotonic() >= beat_at {
@@ -1200,11 +1218,95 @@ impl SyncWithHub {
         holding.contact.until_due(now)
     }
 
+    /// Tells the machine's rules of the fork its pin keeps, on the held
+    /// `channel`, at the connection's first look and every [`GRANTS_EVERY`]
+    /// after: a fork the person gave an address to is found meanwhile. Only
+    /// the telling runs while the heartbeat at `beat_at` goes on, so a rule
+    /// slow to answer holds up no heartbeat; the mark, which holds the
+    /// pairing attempt, runs after it, so no heartbeat's round trip holds
+    /// the attempt (decision 212).
+    async fn look_for_fork(
+        &self,
+        channel: &mut AgentChannel,
+        beat_at: &mut SignedDuration,
+        holding: &mut Holding,
+    ) -> Result<(), SyncFailure> {
+        if self.hub_alerts.is_none() {
+            return Ok(());
+        }
+        let now = self.clock.now();
+        // A clock set back counts as time passed.
+        if holding
+            .fork_looked
+            .is_some_and(|at| now.duration_since(at).abs() < GRANTS_EVERY)
+        {
+            return Ok(());
+        }
+        holding.fork_looked = Some(now);
+        let Some((alerts, id, event)) = self.fork_due(holding).await else {
+            return Ok(());
+        };
+        if let Some(event) = event {
+            let told = self
+                .beating_while(
+                    channel,
+                    beat_at,
+                    holding,
+                    alerts.notify.tell_machines(&[event]),
+                )
+                .await?;
+            if !fork_sent(alerts, holding, id, told) {
+                return Ok(());
+            }
+        }
+        self.mark_fork(holding, id).await;
+        Ok(())
+    }
+
     /// Tells the machine's rules `hub.forked` of the fork its pin keeps,
     /// once, then marks it told in the pin (decision 212).
     async fn tell_fork(&self, holding: &mut Holding) {
-        let _ = holding;
-        todo!()
+        let Some((alerts, id, event)) = self.fork_due(holding).await else {
+            return;
+        };
+        if let Some(event) = event {
+            let told = alerts.notify.tell_machines(&[event]).await;
+            if !fork_sent(alerts, holding, id, told) {
+                return;
+            }
+        }
+        self.mark_fork(holding, id).await;
+    }
+
+    /// The fork the pin keeps and hasn't marked told, while the sync tells
+    /// the machine's rules, with its `hub.forked`; none for a fork told
+    /// since the daemon started, which is only to mark.
+    async fn fork_due(&self, holding: &Holding) -> Option<(&HubAlerts, ForkId, Option<Event>)> {
+        let alerts = self.hub_alerts.as_ref()?;
+        let (id, hubs) = self.connect.fork_to_tell().await?;
+        let event = (holding.fork_told != Some(id))
+            .then(|| Event::hub_forked(self.hostname.clone(), &hubs));
+        Some((alerts, id, event))
+    }
+
+    /// Marks `id` told in the pin. A pin that can't take the mark is
+    /// logged once a fork; the fork stays told in memory meanwhile.
+    async fn mark_fork(&self, holding: &mut Holding, id: ForkId) {
+        match self.connect.fork_told(id).await {
+            // Another attempt holds the counter, or the pin didn't read:
+            // the next look marks it.
+            Ok(()) | Err(ForkMarkFailed::Read(_)) => {}
+            Err(failed) => {
+                if holding.fork_mark_warned != Some(id) {
+                    log::warn!(
+                        "the pin couldn't keep that this machine's rules were told of two hubs \
+                         recovered from one Recovery Kit; a restart tells them once more: \
+                         {failed:?}"
+                    );
+                    holding.fork_mark_warned = Some(id);
+                }
+            }
+        }
     }
 }
 
@@ -1242,6 +1344,29 @@ struct Holding {
     /// When the held connection last looked for a fork to tell, so it
     /// looks again only every [`GRANTS_EVERY`].
     fork_looked: Option<Timestamp>,
+}
+
+/// Takes what telling `hub.forked` of `id` did: what it left to report is
+/// reported when it changed, and once a rule sent it, the fork is told in
+/// `holding`. A fork no rule sends stays to tell, so a rule added later
+/// tells it. Says whether a rule sent it.
+fn fork_sent(
+    alerts: &HubAlerts,
+    holding: &mut Holding,
+    id: ForkId,
+    (sent, reports): (Vec<bool>, Vec<Report>),
+) -> bool {
+    if reports != holding.fork_reports {
+        reports
+            .iter()
+            .for_each(|report| (alerts.report)(report.clone()));
+        holding.fork_reports = reports;
+    }
+    let sent = sent.first() == Some(&true);
+    if sent {
+        holding.fork_told = Some(id);
+    }
+    sent
 }
 
 /// How long to wait after a failed session that followed a wait of
