@@ -51,6 +51,11 @@ const FORK_BESIDE: &str = "fork-beside";
 /// The last fork a token ended: the recovery key the hub the person stopped
 /// was recovered from, then the one it was handed to (decision 212).
 const FORK_ENDED: &str = "fork-ended";
+/// That the machine told its notification rules of the fork it keeps: the
+/// fork's identity, [`ForkId`], as the two recovery keys in ascending
+/// order, then when it was first seen. Read only while it is the kept
+/// fork's; an unreadable value reads as none (decision 212).
+const FORK_TOLD: &str = "fork-told";
 
 /// How long after a token paired this machine its pairing is fresh: while
 /// the hub holds it pending then, it asks again every few seconds, so its
@@ -120,6 +125,8 @@ pub struct HubPin {
     /// The last fork a token ended, as the recovery key the stopped hub was
     /// recovered from and the one it was handed to: never raised again.
     fork_ended: Option<(PublicKey, PublicKey)>,
+    /// The fork the machine told its rules of, from a `fork-told` line.
+    fork_told: Option<ForkId>,
     /// The lines whose names this build doesn't know, in their order.
     unknown: Vec<(String, String)>,
 }
@@ -146,6 +153,17 @@ pub struct ForkedHubs {
     pub other_number: u32,
     pub seen_at: Timestamp,
     pub follows_neither: bool,
+}
+
+/// Which fork a machine kept, as `hub.forked` is told once for it: the
+/// recovery keys the two recoveries handed over to, in ascending order,
+/// and when the machine first saw them. Settling which hub it follows
+/// keeps the same two keys, and two forks seen at one instant differ by
+/// their keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ForkId {
+    keys: (PublicKey, PublicKey),
+    seen_at: Timestamp,
 }
 
 /// Why text isn't a pin this build can read.
@@ -191,6 +209,7 @@ impl HubPin {
             fork_beside: None,
             fork_followed: None,
             fork_ended: None,
+            fork_told: None,
             unknown: Vec::new(),
         }
     }
@@ -268,6 +287,16 @@ impl HubPin {
             let value = format!("{} {}", old.to_hex(), new.to_hex());
             (FORK_ENDED, value)
         });
+        // Only while it marks the fork kept: one left after the fork ended,
+        // or naming another, would mark nothing, and is dropped.
+        let told = self
+            .fork_told
+            .filter(|told| self.fork_id() == Some(*told))
+            .map(|told| {
+                let (low, high) = told.keys;
+                let value = format!("{} {} {}", low.to_hex(), high.to_hex(), told.seen_at);
+                (FORK_TOLD, value)
+            });
         let unknown = self
             .unknown
             .iter()
@@ -281,6 +310,7 @@ impl HubPin {
             .chain(fork)
             .chain(beside)
             .chain(ended)
+            .chain(told)
             .chain(unknown)
             .map(|(name, value)| format!("{name} = {value}\n"))
             .collect()
@@ -445,6 +475,54 @@ impl HubPin {
         })
     }
 
+    /// The identity of the fork the pin keeps, none while it keeps none:
+    /// the fork's recovery key and the other hub's, the one beside it or
+    /// the branch followed, in ascending order, with when it was first
+    /// seen. A `fork` line kept with neither, as one edited by hand, gives
+    /// its own key twice.
+    pub fn fork_id(&self) -> Option<ForkId> {
+        let fork = self.fork()?;
+        let ours = fork.recovery.new_recovery_key;
+        let theirs = self
+            .fork_beside()
+            .map(|beside| beside.new_recovery_key)
+            .or(self.fork_followed.map(|(_, to)| to))
+            .unwrap_or(ours);
+        let keys = if ours.as_bytes() <= theirs.as_bytes() {
+            (ours, theirs)
+        } else {
+            (theirs, ours)
+        };
+        Some(ForkId {
+            keys,
+            seen_at: fork.seen_at,
+        })
+    }
+
+    /// The fork the pin keeps and hasn't marked told, with its two hubs:
+    /// a `fork-told` of another fork counts as none.
+    pub fn fork_to_tell(&self) -> Option<(ForkId, ForkedHubs)> {
+        let id = self.fork_id()?;
+        if self.fork_told == Some(id) {
+            return None;
+        }
+        Some((id, self.forked_hubs()?))
+    }
+
+    /// Marks `id` told, while it is the kept fork's. Says whether the pin
+    /// changed; one that would be written past [`MAX_PIN_BYTES`] is refused
+    /// and kept as it was.
+    pub fn mark_fork_told(&mut self, id: ForkId) -> Result<bool, PinRefused> {
+        if self.fork_id() != Some(id) || self.fork_told == Some(id) {
+            return Ok(false);
+        }
+        self.replace_with(Self {
+            fork_told: Some(id),
+            ..self.clone()
+        })?;
+        Ok(true)
+    }
+
     /// Keeps `recovery`, a forked recovery first seen `at`, unless the pin
     /// keeps one already: the first is kept, as a second changes nothing
     /// the person does. Says whether the pin changed; one that would be
@@ -525,6 +603,7 @@ impl HubPin {
         self.fork_beside = None;
         self.fork_followed = None;
         self.fork_ended = Some(branch(&fork.recovery));
+        self.fork_told = None;
         true
     }
 
@@ -632,6 +711,7 @@ struct Read {
     fork_beside: Option<Box<Recovery>>,
     fork_followed: Option<(PublicKey, PublicKey)>,
     fork_ended: Option<(PublicKey, PublicKey)>,
+    fork_told: Option<ForkId>,
     unknown: Vec<(String, String)>,
 }
 
@@ -673,23 +753,8 @@ impl Read {
             );
             return set(&mut self.followed_from, FOLLOWED_FROM, followed);
         }
-        if name == FORK {
-            let (fork, followed) = kept_fork(value).ok_or(PinRefused::Unreadable { name: FORK })?;
-            set(&mut self.fork, FORK, Box::new(fork))?;
-            self.fork_followed = followed;
-            return Ok(());
-        }
-        if name == FORK_BESIDE {
-            let Some((beside, None)) = Recovery::parse_line(value) else {
-                return Err(PinRefused::Unreadable { name: FORK_BESIDE });
-            };
-            return set(&mut self.fork_beside, FORK_BESIDE, Box::new(beside));
-        }
-        if name == FORK_ENDED {
-            let unreadable = PinRefused::Unreadable { name: FORK_ENDED };
-            let (old, new) = value.split_once(' ').ok_or(unreadable)?;
-            let ended = (key(old).ok_or(unreadable)?, key(new).ok_or(unreadable)?);
-            return set(&mut self.fork_ended, FORK_ENDED, ended);
+        if let Some(read) = self.fork_line(name, value) {
+            return read;
         }
         let Some(known) = KNOWN.into_iter().find(|known| *known == name) else {
             self.unknown.push((name.to_owned(), value.to_owned()));
@@ -718,6 +783,38 @@ impl Read {
         }
     }
 
+    /// Reads a line of the fork the pin keeps, none when `name` isn't one.
+    fn fork_line(&mut self, name: &str, value: &str) -> Option<Result<(), PinRefused>> {
+        let read = match name {
+            FORK => kept_fork(value)
+                .ok_or(PinRefused::Unreadable { name: FORK })
+                .and_then(|(fork, followed)| {
+                    set(&mut self.fork, FORK, Box::new(fork))?;
+                    self.fork_followed = followed;
+                    Ok(())
+                }),
+            FORK_BESIDE => match Recovery::parse_line(value) {
+                Some((beside, None)) => set(&mut self.fork_beside, FORK_BESIDE, Box::new(beside)),
+                _ => Err(PinRefused::Unreadable { name: FORK_BESIDE }),
+            },
+            FORK_TOLD => {
+                // One repeated alert is better than a pin refused whole.
+                self.fork_told = fork_told(value);
+                Ok(())
+            }
+            FORK_ENDED => {
+                let unreadable = PinRefused::Unreadable { name: FORK_ENDED };
+                value
+                    .split_once(' ')
+                    .and_then(|(old, new)| Some((key(old)?, key(new)?)))
+                    .ok_or(unreadable)
+                    .and_then(|ended| set(&mut self.fork_ended, FORK_ENDED, ended))
+            }
+            _ => return None,
+        };
+        Some(read)
+    }
+
     /// The pin the lines gave. A `given-tls` needs a `given-address` other
     /// than the token's: the key is pinned there alone; a `fork-beside`
     /// needs the `fork` it is beside.
@@ -738,6 +835,7 @@ impl Read {
             fork_beside: self.fork_beside,
             fork_followed: self.fork_followed,
             fork_ended: self.fork_ended,
+            fork_told: self.fork_told,
             unknown: self.unknown,
         };
         if pin.given_tls.is_some() && pin.given_of_its_own().is_none() {
@@ -784,6 +882,21 @@ fn kept_fork(value: &str) -> Option<(KeptFork, Option<(PublicKey, PublicKey)>)> 
         seen_at: seen_at.parse().ok()?,
     };
     Some((fork, followed))
+}
+
+/// A `fork-told` line's value: two recovery keys, then when the fork
+/// was first seen; none when it doesn't read.
+fn fork_told(value: &str) -> Option<ForkId> {
+    let mut parts = value.split(' ');
+    let (Some(low), Some(high), Some(seen_at), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return None;
+    };
+    Some(ForkId {
+        keys: (key(low)?, key(high)?),
+        seen_at: seen_at.parse().ok()?,
+    })
 }
 
 /// A recovery's branch: the recovery key it was signed by, then the one it

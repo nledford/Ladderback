@@ -1325,3 +1325,182 @@ fn a_forked_recovery_after_a_token_names_the_number_followed() {
         (key(HUB), 3, key(NEW_HUB), 7)
     );
 }
+
+/// A fork kept after following recovery 4 to `HUB`'s recovery key: the
+/// fork hands over to `CERT`'s.
+fn forked_four(seen: Timestamp) -> HubPin {
+    let mut pin = followed_four();
+    pin.keep_fork(handed_to(9, RECOVERY, CERT, CERT), seen)
+        .unwrap();
+    pin
+}
+
+/// A fork's identity is the two recovery keys it handed over to, in
+/// ascending order, then when it was first seen: the one beside it, the
+/// branch followed, or the fork's own key twice for a `fork` line kept with
+/// neither (decision 212).
+#[test]
+fn a_forks_identity_is_its_two_recovery_keys_in_order_and_when_it_was_seen() {
+    let seen = at("2027-01-15T08:00:00Z");
+    let id = |low: &str, high: &str| ForkId {
+        keys: (key(low), key(high)),
+        seen_at: seen,
+    };
+    assert_eq!(pin().fork_id(), None);
+    // The branch followed: to HUB, beside the fork's CERT.
+    assert_eq!(forked_four(seen).fork_id(), Some(id(CERT, HUB)));
+    // The same, the fork's key the higher of the two.
+    let mut higher = followed_four();
+    higher
+        .keep_fork(handed_to(9, RECOVERY, NEW_HUB, CERT), seen)
+        .unwrap();
+    assert_eq!(higher.fork_id(), Some(id(HUB, NEW_HUB)));
+    // The recovery beside the fork, when it follows neither.
+    let mut neither = pin();
+    neither
+        .keep_fork_beside(
+            handed_to(9, RECOVERY, CERT, CERT),
+            Some(handed_to(3, RECOVERY, NEW_HUB, NEW_HUB)),
+            seen,
+        )
+        .unwrap();
+    assert_eq!(neither.fork_id(), Some(id(CERT, NEW_HUB)));
+    // Neither kept: a `fork` line written by hand.
+    let mut alone = pin();
+    alone
+        .keep_fork(handed_to(9, RECOVERY, CERT, CERT), seen)
+        .unwrap();
+    assert_eq!(alone.fork_id(), Some(id(CERT, CERT)));
+    // Another instant is another fork.
+    assert_ne!(
+        forked_four(at("2027-01-15T08:00:01Z")).fork_id(),
+        Some(id(CERT, HUB))
+    );
+}
+
+/// Settling which of two hubs the machine follows keeps the fork's
+/// identity, whichever it follows, so a settled fork isn't told again.
+#[test]
+fn settling_a_fork_keeps_its_identity() {
+    let seen = at("2027-01-15T08:00:00Z");
+    let fork = handed_to(9, RECOVERY, CERT, CERT);
+    let beside = handed_to(3, RECOVERY, NEW_HUB, NEW_HUB);
+    for followed in [&fork, &beside] {
+        let mut pin = pin();
+        pin.keep_fork_beside(fork.clone(), Some(beside.clone()), seen)
+            .unwrap();
+        let before = pin.fork_id();
+        assert!(before.is_some());
+        pin.settle_fork(std::slice::from_ref(followed));
+        assert_eq!(pin.fork_beside(), None, "settled");
+        assert_eq!(pin.fork_id(), before, "{followed:?}");
+    }
+}
+
+/// `fork-told` is written after the fork, read back, and counts while it
+/// names the fork kept: the fork is then no longer to tell, and marking it
+/// again changes nothing.
+#[test]
+fn a_fork_told_is_written_read_back_and_marked_once() {
+    let seen = at("2027-01-15T08:00:00Z");
+    let mut pin = forked_four(seen);
+    let id = pin.fork_id().unwrap();
+    assert_eq!(pin.fork_to_tell(), Some((id, pin.forked_hubs().unwrap())));
+    assert_eq!(pin.mark_fork_told(id), Ok(true));
+    let text = pin.to_text();
+    assert!(
+        text.ends_with(&format!("fork-told = {CERT} {HUB} 2027-01-15T08:00:00Z\n")),
+        "{text}"
+    );
+    let read = HubPin::parse(&text).unwrap();
+    assert_eq!(read, pin);
+    assert_eq!(read.fork_to_tell(), None);
+    let marked = pin.clone();
+    assert_eq!(pin.mark_fork_told(id), Ok(false), "already told");
+    assert_eq!(pin, marked);
+}
+
+/// Marking another fork than the one kept changes nothing: a token may
+/// have ended the fork read, and another been kept since, at the same
+/// instant.
+#[test]
+fn marking_another_fork_told_changes_nothing() {
+    let seen = at("2027-01-15T08:00:00Z");
+    let mut pin = forked_four(seen);
+    let mut other = followed_four();
+    other
+        .keep_fork(handed_to(8, RECOVERY, NEW_HUB, NEW_HUB), seen)
+        .unwrap();
+    let other = other.fork_id().unwrap();
+    let before = pin.clone();
+    assert_eq!(pin.mark_fork_told(other), Ok(false));
+    assert_eq!(pin, before);
+    assert!(pin.fork_to_tell().is_some());
+    assert_eq!(self::pin().mark_fork_told(other), Ok(false), "no fork kept");
+}
+
+/// A `fork-told` of another fork, of another instant, or with no fork
+/// counts as untold and isn't written back; an unreadable
+/// value reads as none and never refuses the pin.
+#[test]
+fn a_stale_or_unreadable_fork_told_reads_as_untold() {
+    let seen = at("2027-01-15T08:00:00Z");
+    let forked = forked_four(seen).to_text();
+    for value in [
+        format!("{CERT} {NEW_HUB} 2027-01-15T08:00:00Z"),
+        format!("{CERT} {HUB} 2027-01-15T08:00:01Z"),
+    ] {
+        let pin = HubPin::parse(&format!("{forked}fork-told = {value}\n")).unwrap();
+        assert!(pin.fork_to_tell().is_some(), "{value}");
+        assert!(!pin.to_text().contains("fork-told"), "dropped: {value}");
+    }
+    for value in [
+        "nope".to_owned(),
+        format!("{CERT} {HUB}"),
+        format!("{CERT} {HUB} noon"),
+        format!("{CERT} nope 2027-01-15T08:00:00Z"),
+        format!("{CERT} {HUB} 2027-01-15T08:00:00Z extra"),
+    ] {
+        let pin = HubPin::parse(&format!("{forked}fork-told = {value}\n")).unwrap();
+        assert!(pin.fork_to_tell().is_some(), "{value}");
+        assert!(!pin.to_text().contains("fork-told"), "{value}");
+    }
+    let told = format!("fork-told = {CERT} {HUB} 2027-01-15T08:00:00Z\n");
+    let unforked = HubPin::parse(&format!("{}{told}", pin().to_text())).unwrap();
+    assert_eq!(unforked.fork_to_tell(), None);
+    assert_eq!(unforked.to_text(), pin().to_text());
+}
+
+/// A token that ends the fork drops its `fork-told`, so a later fork, even
+/// of the same keys and instant, is told.
+#[test]
+fn ending_a_fork_drops_its_fork_told() {
+    let seen = at("2027-01-15T08:00:00Z");
+    let mut pin = forked_four(seen);
+    let id = pin.fork_id().unwrap();
+    pin.mark_fork_told(id).unwrap();
+    assert!(pin.end_fork());
+    assert!(!pin.to_text().contains("fork-told"));
+    pin.fork_ended = None;
+    pin.keep_fork(handed_to(9, RECOVERY, CERT, CERT), seen)
+        .unwrap();
+    assert_eq!(pin.fork_id(), Some(id));
+    assert!(pin.fork_to_tell().is_some());
+}
+
+/// A pin with a fork, at exactly the most bytes, has no room for the mark:
+/// it is refused and the pin kept as it was.
+#[test]
+fn a_full_pin_refuses_the_mark_and_stays_as_it_was() {
+    let seen = at("2027-01-15T08:00:00Z");
+    let mut text = forked_four(seen).to_text();
+    text.push_str(&"x".repeat(MAX_PIN_BYTES - text.len() - 4));
+    text.push_str(" = \n");
+    assert_eq!(text.len(), MAX_PIN_BYTES);
+    let mut pin = HubPin::parse(&text).unwrap();
+    let id = pin.fork_id().unwrap();
+    let before = pin.clone();
+    assert_eq!(pin.mark_fork_told(id), Err(PinRefused::TooLong));
+    assert_eq!(pin, before);
+    assert!(pin.fork_to_tell().is_some());
+}

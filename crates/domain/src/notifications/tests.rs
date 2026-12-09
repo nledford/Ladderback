@@ -58,6 +58,7 @@ fn backup_event(kind: EventKind, plan_id: Option<&str>) -> Event {
         machine: None,
         holder: None,
         kit_view: None,
+        fork: None,
     }
 }
 
@@ -111,6 +112,7 @@ fn each_event_is_named_as_section_11_names_it_and_read_back_by_that_name() {
             "machine.online",
             "hub.unreachable",
             "hub.reachable",
+            "hub.forked",
             "hub.recovery_kit_viewed",
             "hub.recovery_kit_confirmed",
         ]
@@ -415,6 +417,7 @@ fn a_planned_retry_tells_the_failed_backups_plan_and_code_its_attempt_and_when_i
             machine: None,
             holder: None,
             kit_view: None,
+            fork: None,
         }
     );
 }
@@ -928,6 +931,7 @@ fn paused_maintenance_tells_its_repository_and_since_when_and_no_operation_plan_
             machine: None,
             holder: None,
             kit_view: None,
+            fork: None,
         }
     );
     assert_eq!(
@@ -961,6 +965,7 @@ fn a_missed_run_tells_its_plan_and_when_it_was_to_run_and_pings_fail() {
             machine: None,
             holder: None,
             kit_view: None,
+            fork: None,
         }
     );
     assert_eq!(
@@ -992,6 +997,7 @@ fn a_machine_offline_tells_the_machine_and_since_when_and_no_operation_plan_repo
             machine: Some(machine),
             holder: None,
             kit_view: None,
+            fork: None,
         }
     );
     assert_eq!(
@@ -1047,6 +1053,7 @@ fn a_hub_unreachable_tells_the_machine_and_since_when_and_pings_fail() {
             machine: Some(machine),
             holder: None,
             kit_view: None,
+            fork: None,
         }
     );
     assert_eq!(
@@ -1117,6 +1124,7 @@ fn a_view_of_the_recovery_kit_tells_how_who_and_from_where_and_nothing_else() {
             machine: None,
             holder: None,
             kit_view: Some(view),
+            fork: None,
         }
     );
     assert_eq!(
@@ -1168,6 +1176,7 @@ fn a_refused_claim_names_its_repository_and_holder_and_pings_fail() {
             machine: None,
             holder: Some(nas),
             kit_view: None,
+            fork: None,
         }
     );
     assert_eq!(event.kind.ping(), Ping::Fail);
@@ -1199,10 +1208,58 @@ fn the_hubs_refused_claim_names_the_claimant_the_repository_and_the_holder() {
             machine: Some(laptop.clone()),
             holder: Some(nas),
             kit_view: None,
+            fork: None,
         }
     );
     let template = Template::parse("{machine} {repository} {holder}").unwrap();
     assert_eq!(template.render(&event), "laptop photos nas");
     let shared = Event::machine_claim_rejected(laptop.clone(), repository, None, at());
     assert_eq!((shared.machine, shared.holder), (Some(laptop), None));
+}
+
+/// `hub.forked` tells the machine, when it first saw the two hubs and the
+/// code `hub-forked`, and carries both hubs for its default message alone;
+/// it pings fail (decision 212).
+#[test]
+fn a_hub_forked_tells_the_machine_both_hubs_and_when_it_saw_them_and_pings_fail() {
+    let machine = crate::fleet::Hostname::parse("laptop").unwrap();
+    let key =
+        |byte: u8| crate::fleet::PublicKey::from_hex(&format!("{byte:02x}").repeat(32)).unwrap();
+    let hubs = crate::fleet::ForkedHubs {
+        hub: key(0x11),
+        number: 3,
+        other: key(0x22),
+        other_number: 7,
+        seen_at: at(),
+        follows_neither: false,
+    };
+    let event = Event::hub_forked(machine.clone(), &hubs);
+    assert_eq!(
+        event,
+        Event {
+            kind: EventKind::HubForked,
+            operation: None,
+            plan: None,
+            repository: None,
+            at: at(),
+            codes: vec!["hub-forked"],
+            attempt: None,
+            machine: Some(machine),
+            holder: None,
+            kit_view: None,
+            fork: Some(ForkFacts {
+                hub: key(0x11),
+                number: 3,
+                other: key(0x22),
+                other_number: 7,
+            }),
+        }
+    );
+    assert_eq!(EventKind::parse("hub.forked"), Ok(EventKind::HubForked));
+    assert_eq!(event.kind.ping(), Ping::Fail);
+    let template = Template::parse("{event} {machine} {time} {code}").unwrap();
+    assert_eq!(
+        template.render(&event),
+        "hub.forked laptop 2026-11-12T09:30:00Z hub-forked"
+    );
 }

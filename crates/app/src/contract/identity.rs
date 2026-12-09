@@ -224,8 +224,9 @@ async fn a_pin_is_replaced_whole(identity: &dyn Identity) {
     assert_eq!(identity.pin().await, Ok(Some(second)));
 }
 
-/// A pin that keeps the recovery key it followed from and a forked
-/// recovery reads back with both (decision 212).
+/// A pin that keeps the recovery key it followed from, a forked recovery
+/// and the mark that the fork was told reads back with all three (decision
+/// 212).
 async fn a_pin_keeps_its_recovery_lines(identity: &dyn Identity) {
     let (Some(mut pin), Some((first, second))) = (pin(4), keys()) else {
         return;
@@ -257,6 +258,12 @@ async fn a_pin_keeps_its_recovery_lines(identity: &dyn Identity) {
     };
     let forked = pin.keep_fork(other, seen);
     assert_eq!((followed, forked), (Ok(()), Ok(true)));
+    let id = pin.fork_id();
+    assert!(id.is_some(), "the fork's identity");
+    let Some(id) = id else {
+        return;
+    };
+    assert_eq!(pin.mark_fork_told(id), Ok(true));
     assert_eq!(identity.write_pin(&pin).await, Ok(()));
     let read = identity.pin().await;
     assert_eq!(read, Ok(Some(pin)));
@@ -269,6 +276,11 @@ async fn a_pin_keeps_its_recovery_lines(identity: &dyn Identity) {
     assert!(
         kept.as_ref().and_then(HubPin::fork).is_some(),
         "the forked recovery reads back"
+    );
+    assert_eq!(
+        kept.as_ref().and_then(HubPin::fork_to_tell),
+        None,
+        "the fork told reads back"
     );
 }
 

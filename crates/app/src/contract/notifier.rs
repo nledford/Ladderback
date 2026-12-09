@@ -110,6 +110,7 @@ fn event(kind: EventKind) -> Event {
         machine: None,
         holder: None,
         kit_view: None,
+        fork: None,
     }
 }
 

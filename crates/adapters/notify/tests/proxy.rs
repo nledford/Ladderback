@@ -160,6 +160,7 @@ fn deliver_in_copy(expect: &str) {
                     machine: None,
                     holder: None,
                     kit_view: None,
+                    fork: None,
                 },
                 message: Message::Default,
                 locale: None,

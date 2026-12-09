@@ -448,6 +448,34 @@ fn default_message(localizer: &Localizer, event: &Event) -> String {
                 ("at", instant(event)),
             ],
         ),
+        EventKind::HubForked => {
+            let fork = event.fork;
+            let fingerprint = |key: Option<domain::fleet::PublicKey>| {
+                key.map_or_else(String::new, |key| {
+                    domain::fleet::Fingerprint::of_key(&key).to_string()
+                })
+            };
+            (
+                msg::NOTIFY_HUB_FORKED,
+                vec![
+                    ("machine", MsgArg::Text(machine(event))),
+                    ("since", instant(event)),
+                    ("hub", MsgArg::Text(fingerprint(fork.map(|fork| fork.hub)))),
+                    (
+                        "number",
+                        MsgArg::Count(fork.map_or(0, |fork| u64::from(fork.number))),
+                    ),
+                    (
+                        "other",
+                        MsgArg::Text(fingerprint(fork.map(|fork| fork.other))),
+                    ),
+                    (
+                        "other_number",
+                        MsgArg::Count(fork.map_or(0, |fork| u64::from(fork.other_number))),
+                    ),
+                ],
+            )
+        }
         EventKind::HubRecoveryKitViewed | EventKind::HubRecoveryKitConfirmed => {
             let view = event.kit_view.as_ref();
             let way = view.map_or("command", |view| view.way.name());
@@ -494,6 +522,7 @@ fn title(localizer: &Localizer, kind: EventKind) -> String {
         EventKind::MachineOnline => msg::NOTIFY_TITLE_MACHINE_ONLINE,
         EventKind::HubUnreachable => msg::NOTIFY_TITLE_HUB_UNREACHABLE,
         EventKind::HubReachable => msg::NOTIFY_TITLE_HUB_REACHABLE,
+        EventKind::HubForked => msg::NOTIFY_TITLE_HUB_FORKED,
         EventKind::HubRecoveryKitViewed => msg::NOTIFY_TITLE_HUB_RECOVERY_KIT_VIEWED,
         EventKind::HubRecoveryKitConfirmed => msg::NOTIFY_TITLE_HUB_RECOVERY_KIT_CONFIRMED,
     };

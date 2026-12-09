@@ -23,6 +23,7 @@ fn event(kind: EventKind) -> Event {
         machine: None,
         holder: None,
         kit_view: None,
+        fork: None,
     }
 }
 
@@ -331,6 +332,7 @@ fn each_event_has_a_title_that_says_what_happened() {
             "Machine back online",
             "Hub unreachable",
             "Hub reachable again",
+            "Two hubs recovered from one Recovery Kit",
             "Recovery Kit viewed",
             "Recovery Kit confirmed",
         ]
@@ -633,4 +635,53 @@ fn a_confirmation_of_the_recovery_kit_says_where_by_whom_and_that_the_seed_is_go
     assert_eq!(body["event"], "hub.recovery_kit_confirmed");
     assert_eq!(body["way"], "command");
     assert_eq!(body["user"], "nick");
+}
+
+/// `hub.forked` names the machine, both hubs by key fingerprint and
+/// recovery number, and when the machine first saw them; its title names
+/// nothing of the event, and its webhook body only the event's usual keys
+/// (decision 212).
+#[test]
+fn a_hub_forked_names_both_hubs_and_when_the_machine_saw_them() {
+    use domain::fleet::{Fingerprint, ForkedHubs, PublicKey};
+
+    let localizer = localizer();
+    let key = |byte: u8| PublicKey::from_hex(&format!("{byte:02x}").repeat(32)).expect("a key");
+    let forked = Event::hub_forked(
+        Hostname::parse("laptop").expect("a hostname"),
+        &ForkedHubs {
+            hub: key(0x11),
+            number: 3,
+            other: key(0x22),
+            other_number: 7,
+            seen_at: Timestamp::from_second(1_800_000_000).expect("a time"),
+            follows_neither: false,
+        },
+    );
+    let (hub, other) = (
+        Fingerprint::of_key(&key(0x11)),
+        Fingerprint::of_key(&key(0x22)),
+    );
+    assert_eq!(
+        default_message(&localizer, &forked),
+        format!(
+            "The machine laptop saw on Jan 15, 2027, 8:00\u{202f}AM UTC that two hubs were \
+             recovered from one Recovery Kit: the hub whose key is {hub}, under recovery 3, and \
+             the hub whose key is {other}, under recovery 7. It runs nothing in its repositories \
+             but checks until a token from the hub you keep pairs it again."
+        )
+    );
+    assert_eq!(
+        title(&localizer, EventKind::HubForked),
+        "Two hubs recovered from one Recovery Kit"
+    );
+    let body = webhook_body(&forked, "");
+    assert_eq!(body["event"], "hub.forked");
+    assert_eq!(body["machine"], "laptop");
+    assert_eq!(body["time"], "2027-01-15T08:00:00Z");
+    assert_eq!(body["code"], "hub-forked");
+    assert!(
+        body.get("hub").is_none() && body.get("other").is_none(),
+        "{body}"
+    );
 }

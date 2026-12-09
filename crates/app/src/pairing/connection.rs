@@ -2,11 +2,11 @@ use std::sync::Arc;
 
 use domain::fleet::{
     Accepts, AgentEnvelope, Approval, Binding, BindingKind, Challenge, Connect, EpochSeconds,
-    FIRST_SEQUENCE, Fingerprint, Followed, Hello, Hostname, HubAddress, HubEnvelope, HubPin,
-    HubRoute, MachineFingerprint, MachineIdentifier, MachineZone, Nonce, OutboxPosition, PROTOCOLS,
-    PairAnswer, PayloadDigest, Proof, PublicKey, Recovery, Refused, RouteRefused, RouteSession,
-    SeedFile, SignedMessage, SigningSeed, WelcomeRefused, follow_recoveries, fork_between,
-    hello_kind, welcome_kind,
+    FIRST_SEQUENCE, Fingerprint, Followed, ForkId, ForkedHubs, Hello, Hostname, HubAddress,
+    HubEnvelope, HubPin, HubRoute, MachineFingerprint, MachineIdentifier, MachineZone, Nonce,
+    OutboxPosition, PROTOCOLS, PairAnswer, PayloadDigest, PinRefused, Proof, PublicKey, Recovery,
+    Refused, RouteRefused, RouteSession, SeedFile, SignedMessage, SigningSeed, WelcomeRefused,
+    follow_recoveries, fork_between, hello_kind, welcome_kind,
 };
 use domain::{AgentId, SignedDuration};
 use futures::future::{self, Either};
@@ -117,6 +117,19 @@ pub struct Forked {
     pub number: u32,
     pub other: Recovery,
     pub beside: Option<Recovery>,
+}
+
+/// Why marking a fork told in the pin failed (decision 212). Never a
+/// failure of the connection: the sync tries again at its next look.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ForkMarkFailed {
+    /// Another attempt holds the connection counter, a pairing from the
+    /// page or `hub-status`, or the counter or the pin couldn't be read.
+    Read(IdentityError),
+    /// The pin has no room for the mark.
+    Pin(PinRefused),
+    /// The pin couldn't be written.
+    Write(IdentityError),
 }
 
 impl From<LinkError> for ConnectFailure {
@@ -781,6 +794,35 @@ impl ConnectToHub {
                 Fingerprint::of_key(&forked.other.new_hub_key),
                 forked.other.number,
             );
+        }
+        drop(attempt);
+        Ok(())
+    }
+
+    /// The fork the pin keeps and hasn't marked told, with its two hubs;
+    /// none when the pin can't be read.
+    pub async fn fork_to_tell(&self) -> Option<(ForkId, ForkedHubs)> {
+        self.identity.pin().await.ok().flatten()?.fork_to_tell()
+    }
+
+    /// Marks `id`, the fork the machine told its rules of, in the pin, read
+    /// again while the attempt is held, and only while it still keeps that
+    /// fork: a token may have ended it meanwhile, and another fork been
+    /// kept.
+    pub async fn fork_told(&self, id: ForkId) -> Result<(), ForkMarkFailed> {
+        let attempt = self
+            .identity
+            .begin_attempt()
+            .await
+            .map_err(ForkMarkFailed::Read)?;
+        let Some(mut pin) = self.identity.pin().await.map_err(ForkMarkFailed::Read)? else {
+            return Ok(());
+        };
+        if pin.mark_fork_told(id).map_err(ForkMarkFailed::Pin)? {
+            self.identity
+                .write_pin(&pin)
+                .await
+                .map_err(ForkMarkFailed::Write)?;
         }
         drop(attempt);
         Ok(())
