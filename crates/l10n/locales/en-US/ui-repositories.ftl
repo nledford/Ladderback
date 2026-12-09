@@ -53,7 +53,7 @@ ui-password-command = Read from the output of { $program }
 # What a repository's row says in its Maintenance column when its entry asks this machine to maintain it, that is to forget, prune and check it and adopt history into it (`maintenance = "local"`).
 ui-repository-maintained-here = Maintained from this { -machine }.
 
-# What a repository's row says in its Maintenance column when its entry asks this machine to maintain it, but this paired machine holds no lease on it from its hub, so its maintenance is paused (the Snapshots page says since when).
+# What a repository's row says in its Maintenance column when its entry asks this machine to maintain it, but this paired machine holds no lease on it from its hub, so its maintenance is paused: its claim awaits the person's approval on the hub, the hub has granted no lease yet, or its lease ran out (the Snapshots page says since when; decision 210).
 ui-repository-maintained-here-paused = Maintained from this { -machine }, but paused: it holds no lease on this repository from its { -hub }.
 
 # What a repository's row says in its Maintenance column when its entry asks this machine to maintain it, but this paired machine's hub refused its claim, because another machine maintains or uses the repository (the Snapshots page says which, and the way out; decision 210).

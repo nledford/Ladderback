@@ -555,12 +555,12 @@ pub(crate) fn password_source(
 
 /// The note that says who a configured repository's entry asks to maintain
 /// it (§7.3), in words rather than a color, with its arguments: for this
-/// machine, whether its `standing` is paused, a refused claim, a hold
-/// after leaving a hub, a hold it can't read and a forked recovery apart
-/// from the other reasons, which all leave it without a lease from its
-/// hub; a forked machine keeps its lease (decisions 210, 212 and 213). A
-/// hold names its end in the viewer's zone `zone`, when the daemon wrote
-/// one the page can read.
+/// machine, whether its `standing` is paused, and if so each reason in
+/// words of its own, so a new reason has none until it is given some; a
+/// forked machine keeps its lease, and every other reason leaves it
+/// without one from its hub (decisions 210, 212 and 213). A hold names its
+/// end in the viewer's zone `zone`, when the daemon wrote one the page can
+/// read.
 pub(crate) fn maintainer_note(
     maintenance: RepositoryMaintenanceDto,
     standing: Option<&MaintenanceStandingDto>,
@@ -574,38 +574,49 @@ pub(crate) fn maintainer_note(
         | None => (None, None),
     };
     match maintenance {
-        RepositoryMaintenanceDto::Local
-            if paused == Some(PauseReasonDto::HoldAfterLeavingUnreadable) =>
-        {
-            (msg::UI_REPOSITORY_MAINTAINED_HERE_HOLD_UNREADABLE, vec![])
-        }
-        RepositoryMaintenanceDto::Local if paused == Some(PauseReasonDto::HeldAfterLeaving) => {
-            let until = until.and_then(|until| until.parse::<jiff::Timestamp>().ok());
-            let mut args = vec![(
-                "ending",
-                MsgArg::Text(if until.is_some() { "yes" } else { "no" }.to_owned()),
-            )];
-            if let Some(until) = until {
-                args.push((
-                    "until",
-                    MsgArg::Timestamp {
-                        utc_ms: until.as_millisecond(),
-                        zone: zone.cloned(),
-                    },
-                ));
+        RepositoryMaintenanceDto::Local => match paused {
+            None => (msg::UI_REPOSITORY_MAINTAINED_HERE, vec![]),
+            Some(
+                PauseReasonDto::AwaitingApproval
+                | PauseReasonDto::AwaitingGrant
+                | PauseReasonDto::LeaseExpired,
+            ) => (msg::UI_REPOSITORY_MAINTAINED_HERE_PAUSED, vec![]),
+            Some(PauseReasonDto::Deferred) => (msg::UI_REPOSITORY_MAINTAINED_HERE_DEFERRED, vec![]),
+            Some(PauseReasonDto::LeftOutOfReport) => (
+                msg::UI_REPOSITORY_MAINTAINED_HERE_LEFT_OUT_OF_REPORT,
+                vec![],
+            ),
+            Some(PauseReasonDto::NoRecordedId) => {
+                (msg::UI_REPOSITORY_MAINTAINED_HERE_NO_RECORDED_ID, vec![])
             }
-            (msg::UI_REPOSITORY_MAINTAINED_HERE_HELD, args)
-        }
-        RepositoryMaintenanceDto::Local if paused == Some(PauseReasonDto::Refused) => {
-            (msg::UI_REPOSITORY_MAINTAINED_HERE_REFUSED, vec![])
-        }
-        RepositoryMaintenanceDto::Local if paused == Some(PauseReasonDto::HubForked) => {
-            (msg::UI_REPOSITORY_MAINTAINED_HERE_HUB_FORKED, vec![])
-        }
-        RepositoryMaintenanceDto::Local if paused.is_some() => {
-            (msg::UI_REPOSITORY_MAINTAINED_HERE_PAUSED, vec![])
-        }
-        RepositoryMaintenanceDto::Local => (msg::UI_REPOSITORY_MAINTAINED_HERE, vec![]),
+            Some(PauseReasonDto::ListingFailing) => {
+                (msg::UI_REPOSITORY_MAINTAINED_HERE_LISTING_FAILING, vec![])
+            }
+            Some(PauseReasonDto::Refused) => (msg::UI_REPOSITORY_MAINTAINED_HERE_REFUSED, vec![]),
+            Some(PauseReasonDto::HeldAfterLeaving) => {
+                let until = until.and_then(|until| until.parse::<jiff::Timestamp>().ok());
+                let mut args = vec![(
+                    "ending",
+                    MsgArg::Text(if until.is_some() { "yes" } else { "no" }.to_owned()),
+                )];
+                if let Some(until) = until {
+                    args.push((
+                        "until",
+                        MsgArg::Timestamp {
+                            utc_ms: until.as_millisecond(),
+                            zone: zone.cloned(),
+                        },
+                    ));
+                }
+                (msg::UI_REPOSITORY_MAINTAINED_HERE_HELD, args)
+            }
+            Some(PauseReasonDto::HoldAfterLeavingUnreadable) => {
+                (msg::UI_REPOSITORY_MAINTAINED_HERE_HOLD_UNREADABLE, vec![])
+            }
+            Some(PauseReasonDto::HubForked) => {
+                (msg::UI_REPOSITORY_MAINTAINED_HERE_HUB_FORKED, vec![])
+            }
+        },
         RepositoryMaintenanceDto::Hub => (msg::UI_REPOSITORY_MAINTAINED_BY_HUB, vec![]),
         RepositoryMaintenanceDto::None => (msg::UI_REPOSITORY_MAINTAINED_BY_NOBODY, vec![]),
     }
