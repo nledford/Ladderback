@@ -1551,16 +1551,38 @@ async fn leave_hub(localizer: &Localizer, data_dir: &Path, yes: bool) -> io::Res
     .await;
     store.close().await;
     match left {
-        Ok(()) => {
+        Ok(hold) => {
+            let (until, offset) = written_at(hold.until, &domain::TimeZone::system());
             match fingerprint {
                 Some(fingerprint) => say(
                     localizer,
                     msg::CLI_UNPAIR_DONE,
-                    &[("fingerprint", text(fingerprint))],
+                    &[
+                        ("fingerprint", text(fingerprint)),
+                        ("until", until),
+                        ("offset", offset),
+                    ],
                 )?,
-                None => say(localizer, msg::CLI_UNPAIR_DONE_UNNAMED, &[])?,
+                None => say(
+                    localizer,
+                    msg::CLI_UNPAIR_DONE_UNNAMED,
+                    &[("until", until), ("offset", offset)],
+                )?,
             }
             Ok(ExitCode::SUCCESS)
+        }
+        Err(AgentPairingError::HeldStillPaired { until, cause }) => {
+            let (until, offset) = written_at(until, &domain::TimeZone::system());
+            say(
+                localizer,
+                msg::CLI_UNPAIR_HELD_STILL_PAIRED,
+                &[
+                    ("until", until),
+                    ("offset", offset),
+                    ("detail", text(format!("{cause:?}"))),
+                ],
+            )?;
+            Ok(ExitCode::FAILURE)
         }
         Err(AgentPairingError::Identity(error)) => identity_refused(localizer, &error),
         Err(error) => refused(localizer, &format!("{error:?}")),

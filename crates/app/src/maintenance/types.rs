@@ -192,6 +192,12 @@ impl SlotRefused {
                 }
             }
             Self::NoLease(NoLease::HubRecovering) => TurnRefusal::HubRecovering { alias },
+            Self::NoLease(NoLease::HeldAfterLeaving { until }) => {
+                TurnRefusal::HeldAfterLeaving { alias, until }
+            }
+            Self::NoLease(NoLease::HoldAfterLeavingUnreadable) => {
+                TurnRefusal::HoldAfterLeavingUnreadable { alias }
+            }
             Self::NoLease(_) => TurnRefusal::NoLease { alias },
             Self::PruneHeld => TurnRefusal::PruneHeld { alias },
             Self::Busy { running } => TurnRefusal::Busy { running },

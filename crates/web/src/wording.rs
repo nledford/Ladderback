@@ -398,15 +398,17 @@ pub(crate) fn switch(maintained: bool, alias: &str) -> Switch {
 
 /// The warning that maintenance from this paired machine is paused, and
 /// why (§7.3, decision 210): `reason`, naming in `held_by` the machine whose
-/// lease refused the claim when the hub named one, since `since` as the
-/// daemon writes it (RFC 3339), read in the viewer's zone `zone`. A time the
-/// page can't read is left out, as one the daemon didn't note: the page then
-/// says why without saying since when. The match has no wildcard, so a new
-/// reason can't ship without its words.
+/// lease refused the claim when the hub named one, since `since` and, for a
+/// hold after leaving a hub, until `until`, as the daemon writes them (RFC
+/// 3339), read in the viewer's zone `zone`. A time the page can't read is
+/// left out, as one the daemon didn't note: the page then says why without
+/// saying since when. The match has no wildcard, so a new reason can't ship
+/// without its words.
 pub(crate) fn maintenance_paused(
     reason: PauseReasonDto,
     held_by: Option<&str>,
     since: Option<&str>,
+    until: Option<&str>,
     zone: Option<&IanaZone>,
 ) -> Words {
     let id = match reason {
@@ -419,20 +421,33 @@ pub(crate) fn maintenance_paused(
         PauseReasonDto::NoRecordedId => msg::UI_MAINTENANCE_PAUSED_NO_RECORDED_ID,
         PauseReasonDto::ListingFailing => msg::UI_MAINTENANCE_PAUSED_LISTING_FAILING,
         PauseReasonDto::LeaseExpired => msg::UI_MAINTENANCE_PAUSED_LEASE_EXPIRED,
+        PauseReasonDto::HeldAfterLeaving => msg::UI_MAINTENANCE_PAUSED_HELD_AFTER_LEAVING,
+        PauseReasonDto::HoldAfterLeavingUnreadable => {
+            msg::UI_MAINTENANCE_PAUSED_HOLD_AFTER_LEAVING_UNREADABLE
+        }
     };
+    let instant = |at: &jiff::Timestamp| MsgArg::Timestamp {
+        utc_ms: at.as_millisecond(),
+        zone: zone.cloned(),
+    };
+    let mut args = Vec::new();
+    if reason == PauseReasonDto::HeldAfterLeaving {
+        let until = until.and_then(|until| until.parse::<jiff::Timestamp>().ok());
+        args.push((
+            "ending",
+            MsgArg::Text(if until.is_some() { "yes" } else { "no" }.to_owned()),
+        ));
+        if let Some(until) = &until {
+            args.push(("until", instant(until)));
+        }
+    }
     let since = since.and_then(|since| since.parse::<jiff::Timestamp>().ok());
-    let mut args = vec![(
+    args.push((
         "dated",
         MsgArg::Text(if since.is_some() { "yes" } else { "no" }.to_owned()),
-    )];
-    if let Some(since) = since {
-        args.push((
-            "since",
-            MsgArg::Timestamp {
-                utc_ms: since.as_millisecond(),
-                zone: zone.cloned(),
-            },
-        ));
+    ));
+    if let Some(since) = &since {
+        args.push(("since", instant(since)));
     }
     if let Some(holder) = held_by {
         args.push(("holder", MsgArg::Text(holder.to_owned())));
@@ -538,6 +553,7 @@ mod tests {
                 PauseReasonDto::AwaitingGrant,
                 None,
                 Some("2026-11-01T12:00:00.250Z"),
+                None,
                 Some(&zone)
             ),
             Words {
@@ -555,7 +571,7 @@ mod tests {
             }
         );
         let said = |reason, held_by, since| {
-            let words = maintenance_paused(reason, held_by, since, None);
+            let words = maintenance_paused(reason, held_by, since, None, None);
             text_with(&Localizer::new(&[]), words.id, &words.args)
         };
         let shown = said(
@@ -586,7 +602,7 @@ mod tests {
     #[test]
     fn a_refused_claim_names_its_holder_and_each_reason_is_said_in_words_of_its_own() {
         let said = |reason, held_by| {
-            let words = maintenance_paused(reason, held_by, None, None);
+            let words = maintenance_paused(reason, held_by, None, None, None);
             text_with(&Localizer::new(&[]), words.id, &words.args)
         };
         assert_eq!(
@@ -602,6 +618,8 @@ mod tests {
             PauseReasonDto::NoRecordedId,
             PauseReasonDto::ListingFailing,
             PauseReasonDto::LeaseExpired,
+            PauseReasonDto::HeldAfterLeaving,
+            PauseReasonDto::HoldAfterLeavingUnreadable,
         ];
         let mut texts: Vec<String> = reasons.iter().map(|reason| said(*reason, None)).collect();
         texts.push(said(PauseReasonDto::Refused, Some("Nick's NAS")));
@@ -610,6 +628,59 @@ mod tests {
         texts.dedup();
         assert_eq!(texts.len(), count, "{texts:#?}");
         assert!(texts.iter().all(|text| !text.contains('{')), "{texts:#?}");
+    }
+
+    /// A machine that left its hub says until when it is held, in the
+    /// viewer's zone, and only why when it can't read the time (decision
+    /// 213).
+    #[test]
+    fn a_hold_after_leaving_says_until_when_in_the_viewers_zone() {
+        let zone = IanaZone::try_from("Europe/Berlin".to_owned()).unwrap();
+        let words = maintenance_paused(
+            PauseReasonDto::HeldAfterLeaving,
+            None,
+            Some("2026-11-01T12:00:00Z"),
+            Some("2026-11-08T13:00:00.250Z"),
+            Some(&zone),
+        );
+        assert_eq!(words.id, msg::UI_MAINTENANCE_PAUSED_HELD_AFTER_LEAVING);
+        assert!(
+            words.args.contains(&(
+                "until",
+                MsgArg::Timestamp {
+                    utc_ms: 1_794_142_800_250,
+                    zone: Some(zone),
+                }
+            )),
+            "{:?}",
+            words.args
+        );
+        assert!(
+            words
+                .args
+                .contains(&("ending", MsgArg::Text("yes".to_owned()))),
+            "{:?}",
+            words.args
+        );
+        let unread = maintenance_paused(
+            PauseReasonDto::HeldAfterLeaving,
+            None,
+            None,
+            Some("soon"),
+            None,
+        );
+        assert!(
+            unread
+                .args
+                .contains(&("ending", MsgArg::Text("no".to_owned()))),
+            "{:?}",
+            unread.args
+        );
+        assert!(
+            !unread.args.iter().any(|(name, _)| *name == "until"),
+            "{:?}",
+            unread.args
+        );
     }
 
     fn at(utc_ms: i64) -> MsgArg {

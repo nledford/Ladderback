@@ -334,6 +334,19 @@ impl LeaseCache for PausesUnwritable {
             detail: "read-only".to_owned(),
         })
     }
+
+    async fn hold_after_leaving(
+        &self,
+    ) -> Result<Option<domain::maintenance::HoldAfterLeaving>, StoreError> {
+        Ok(None)
+    }
+
+    async fn leave(
+        &self,
+        hold: &domain::maintenance::HoldAfterLeaving,
+    ) -> Result<domain::maintenance::HoldAfterLeaving, StoreError> {
+        Ok(*hold)
+    }
 }
 
 /// Turns maintenance of `photos` on (`maintain_here`) or off on a machine
@@ -465,6 +478,51 @@ impl LeaseCache for Unreadable {
 
     async fn save_pauses(&self, _leases: &HeldLeases) -> Result<(), StoreError> {
         self.load().await.map(drop)
+    }
+
+    async fn hold_after_leaving(
+        &self,
+    ) -> Result<Option<domain::maintenance::HoldAfterLeaving>, StoreError> {
+        self.load().await.map(|_| None)
+    }
+
+    async fn leave(
+        &self,
+        hold: &domain::maintenance::HoldAfterLeaving,
+    ) -> Result<domain::maintenance::HoldAfterLeaving, StoreError> {
+        self.load().await.map(|_| *hold)
+    }
+}
+
+/// A cache whose leases can't be read, but which reads that the machine
+/// never left a hub.
+struct LeasesUnreadable;
+
+#[async_trait::async_trait]
+impl LeaseCache for LeasesUnreadable {
+    async fn load(&self) -> Result<HeldLeases, StoreError> {
+        Unreadable.load().await
+    }
+
+    async fn save(&self, _leases: &HeldLeases) -> Result<(), StoreError> {
+        Unreadable.load().await.map(drop)
+    }
+
+    async fn save_pauses(&self, _leases: &HeldLeases) -> Result<(), StoreError> {
+        Unreadable.load().await.map(drop)
+    }
+
+    async fn hold_after_leaving(
+        &self,
+    ) -> Result<Option<domain::maintenance::HoldAfterLeaving>, StoreError> {
+        Ok(None)
+    }
+
+    async fn leave(
+        &self,
+        hold: &domain::maintenance::HoldAfterLeaving,
+    ) -> Result<domain::maintenance::HoldAfterLeaving, StoreError> {
+        Unreadable.leave(hold).await
     }
 }
 
@@ -958,6 +1016,25 @@ async fn a_machine_that_isnt_paired_says_nothing_of_where_it_stands() {
     );
 }
 
+/// A paired machine that never left a hub, but whose leases can't be read,
+/// says nothing of where it stands, rather than that nothing is paused: only
+/// an unreadable hold after leaving says so without its leases (decision
+/// 213).
+#[tokio::test]
+async fn a_paired_machine_whose_leases_cant_be_read_says_nothing_of_where_it_stands() {
+    let leases = MaintenanceLeases::new(
+        paired().await,
+        Arc::new(LeasesUnreadable),
+        Arc::new(FakeClock::new(start())),
+    );
+    assert!(
+        leases
+            .standings(&many(1), Some(true), &std::collections::BTreeMap::new())
+            .await
+            .is_empty()
+    );
+}
+
 /// The hub's answer refusing `repo-0` held by `nas`, `repo-1` as shared,
 /// and `repo-2` deferred.
 fn refusing() -> RepoGrants {
@@ -1072,4 +1149,335 @@ async fn a_refusal_no_channel_took_is_told_again() {
     let (notify, notifier) = rules(config.clone()).await;
     assert_eq!(machine.leases.tell_refusals(&config, &notify).await, vec![]);
     assert_eq!(notifier.delivered().len(), 1);
+}
+
+/// The hold of a machine that left its hub at the start.
+fn left() -> domain::maintenance::HoldAfterLeaving {
+    domain::maintenance::HoldAfterLeaving::on_leaving(None, start())
+}
+
+/// A machine that left its hub maintains nothing, on any repository, until
+/// every lease that hub could have granted has run out, then maintains on
+/// its own (I1; decision 213).
+#[tokio::test]
+async fn i1_a_machine_that_left_its_hub_maintains_nothing_until_the_hold_ends() {
+    let machine = machine(Arc::new(InMemoryIdentity::default()));
+    let hold = machine.cache.leave(&left()).await.unwrap();
+    let refused = Err(NoLease::HeldAfterLeaving { until: hold.until });
+    assert_eq!(
+        machine.leases.permits(Some(&repository('a'))).await,
+        refused
+    );
+    assert_eq!(machine.leases.permits(None).await, refused);
+    machine
+        .clock
+        .advance(domain::maintenance::HOLD_AFTER_LEAVING - SignedDuration::from_millis(1));
+    assert_eq!(
+        machine.leases.permits(Some(&repository('a'))).await,
+        refused
+    );
+    machine.clock.advance(SignedDuration::from_millis(1));
+    assert_eq!(
+        machine.leases.permits(Some(&repository('a'))).await,
+        Ok(None)
+    );
+}
+
+/// A new hub's live lease doesn't end the hold: the machine takes it, and
+/// maintains under it only once the hold has run (I1; decision 213).
+#[tokio::test]
+async fn i1_a_new_hubs_grant_doesnt_end_the_hold() {
+    let machine = machine(paired().await);
+    let hold = machine.cache.leave(&left()).await.unwrap();
+    machine
+        .leases
+        .take(&grants(start()), 0, start())
+        .await
+        .unwrap();
+    assert_eq!(
+        machine.leases.permits(Some(&repository('a'))).await,
+        Err(NoLease::HeldAfterLeaving { until: hold.until })
+    );
+    assert_eq!(
+        machine.leases.held().await.unwrap(),
+        [(repository('a'), epoch(1))]
+    );
+}
+
+/// A machine whose cache can't be read can't tell whether it left a hub, so
+/// it maintains nothing, paired or not, as no lease would let it, and says
+/// so on each repository it asks to maintain, rather than that nothing is
+/// paused (I1; decision 213).
+#[tokio::test]
+async fn i1_a_machine_whose_cache_cant_be_read_maintains_nothing_and_says_so() {
+    use domain::maintenance::{MaintenanceStanding, PauseReason};
+
+    let leases = MaintenanceLeases::new(
+        Arc::new(InMemoryIdentity::default()),
+        Arc::new(Unreadable),
+        Arc::new(FakeClock::new(start())),
+    );
+    assert_eq!(
+        leases.permits(Some(&repository('a'))).await,
+        Err(NoLease::HoldAfterLeavingUnreadable)
+    );
+    let standings = leases
+        .standings(&many(1), Some(true), &std::collections::BTreeMap::new())
+        .await;
+    let unreadable = MaintenanceStanding::Paused {
+        reason: PauseReason::HoldAfterLeavingUnreadable,
+        since: None,
+    };
+    assert_eq!(standings.get(&alias("repo-0")), Some(&unreadable));
+    assert_eq!(standings.get(&alias("unopened")), Some(&unreadable));
+    assert_eq!(
+        standings.get(&alias("kept")),
+        Some(&MaintenanceStanding::NotOurs)
+    );
+}
+
+/// A machine that left its hub says each repository it asks to maintain
+/// is held after leaving, since it left and until the hold ends, paired
+/// with a new hub or not, and says nothing more once the hold has run
+/// while it stands alone (decision 213).
+#[tokio::test]
+async fn a_machine_that_left_its_hub_says_its_repositories_are_held() {
+    use domain::maintenance::{MaintenanceStanding, PauseReason};
+
+    let config = many(1);
+    let failing = std::collections::BTreeMap::new();
+    let held = |hold: domain::maintenance::HoldAfterLeaving| MaintenanceStanding::Paused {
+        reason: PauseReason::HeldAfterLeaving { until: hold.until },
+        since: Some(hold.left_at),
+    };
+    for identity in [Arc::new(InMemoryIdentity::default()), paired().await] {
+        let machine = machine(identity);
+        let hold = machine.cache.leave(&left()).await.unwrap();
+        let standings = machine
+            .leases
+            .standings(&config, Some(true), &failing)
+            .await;
+        assert_eq!(standings.get(&alias("repo-0")), Some(&held(hold)));
+        assert_eq!(standings.get(&alias("unopened")), Some(&held(hold)));
+        assert_eq!(
+            standings.get(&alias("kept")),
+            Some(&MaintenanceStanding::NotOurs)
+        );
+    }
+    let machine = machine(Arc::new(InMemoryIdentity::default()));
+    machine.cache.leave(&left()).await.unwrap();
+    machine
+        .clock
+        .advance(domain::maintenance::HOLD_AFTER_LEAVING);
+    assert!(
+        machine
+            .leases
+            .standings(&config, Some(true), &failing)
+            .await
+            .is_empty()
+    );
+}
+
+/// An identity whose pin, read once, is forgotten as the machine leaves its
+/// hub between the reads of `permits`: the hold is kept first, then the pin
+/// goes, as `leave` does.
+struct LeavesWhilePinRead {
+    identity: InMemoryIdentity,
+    cache: Arc<InMemoryLeaseCache>,
+}
+
+#[async_trait::async_trait]
+impl Identity for LeavesWhilePinRead {
+    async fn seed(
+        &self,
+        file: domain::fleet::SeedFile,
+    ) -> Result<Option<domain::fleet::SigningSeed>, IdentityError> {
+        self.identity.seed(file).await
+    }
+
+    async fn keep_seed(
+        &self,
+        file: domain::fleet::SeedFile,
+        seed: domain::fleet::SigningSeed,
+    ) -> Result<domain::fleet::SigningSeed, IdentityError> {
+        self.identity.keep_seed(file, seed).await
+    }
+
+    async fn forget_recovery_seed(&self) -> Result<(), IdentityError> {
+        self.identity.forget_recovery_seed().await
+    }
+
+    async fn recovery_seed_made(&self) -> Result<Option<Timestamp>, IdentityError> {
+        self.identity.recovery_seed_made().await
+    }
+
+    async fn renew_agent_key(&self, seed: domain::fleet::SigningSeed) -> Result<(), IdentityError> {
+        self.identity.renew_agent_key(seed).await
+    }
+
+    async fn recovery_key(&self) -> Result<Option<PublicKey>, IdentityError> {
+        self.identity.recovery_key().await
+    }
+
+    async fn keep_recovery_key(&self, key: PublicKey) -> Result<PublicKey, IdentityError> {
+        self.identity.keep_recovery_key(key).await
+    }
+
+    async fn tls_key(&self) -> Result<Option<domain::fleet::TlsKey>, IdentityError> {
+        self.identity.tls_key().await
+    }
+
+    async fn keep_tls_key(
+        &self,
+        key: domain::fleet::TlsKey,
+    ) -> Result<domain::fleet::TlsKey, IdentityError> {
+        self.identity.keep_tls_key(key).await
+    }
+
+    async fn pin(&self) -> Result<Option<HubPin>, IdentityError> {
+        self.cache.leave(&left()).await.unwrap();
+        self.identity.forget_pin().await?;
+        self.identity.pin().await
+    }
+
+    async fn write_pin(&self, pin: &HubPin) -> Result<(), IdentityError> {
+        self.identity.write_pin(pin).await
+    }
+
+    async fn forget_pin(&self) -> Result<(), IdentityError> {
+        self.identity.forget_pin().await
+    }
+
+    async fn begin_attempt(&self) -> Result<crate::ports::Attempt, IdentityError> {
+        self.identity.begin_attempt().await
+    }
+
+    async fn recoveries(&self) -> Result<domain::fleet::HubRecoveries, IdentityError> {
+        self.identity.recoveries().await
+    }
+
+    async fn write_recoveries(
+        &self,
+        recoveries: &domain::fleet::HubRecoveries,
+    ) -> Result<(), IdentityError> {
+        self.identity.write_recoveries(recoveries).await
+    }
+
+    async fn stage_seed(
+        &self,
+        file: domain::fleet::SeedFile,
+        seed: &domain::fleet::SigningSeed,
+    ) -> Result<(), IdentityError> {
+        self.identity.stage_seed(file, seed).await
+    }
+
+    async fn staged_seed(
+        &self,
+        file: domain::fleet::SeedFile,
+    ) -> Result<Option<domain::fleet::SigningSeed>, IdentityError> {
+        self.identity.staged_seed(file).await
+    }
+
+    async fn promote_seed(&self, file: domain::fleet::SeedFile) -> Result<(), IdentityError> {
+        self.identity.promote_seed(file).await
+    }
+
+    async fn discard_staged_seed(
+        &self,
+        file: domain::fleet::SeedFile,
+    ) -> Result<(), IdentityError> {
+        self.identity.discard_staged_seed(file).await
+    }
+
+    async fn replace_recovery_key(&self, key: PublicKey) -> Result<(), IdentityError> {
+        self.identity.replace_recovery_key(key).await
+    }
+
+    async fn recovery_hold(&self) -> Result<Option<domain::fleet::RecoveryHold>, IdentityError> {
+        self.identity.recovery_hold().await
+    }
+
+    async fn write_recovery_hold(
+        &self,
+        hold: &domain::fleet::RecoveryHold,
+    ) -> Result<(), IdentityError> {
+        self.identity.write_recovery_hold(hold).await
+    }
+}
+
+/// A check that reads no pin because the machine left its hub while it ran
+/// still sees the hold that leaving kept first, so it never maintains
+/// during the hold (I1; decision 213).
+#[tokio::test]
+async fn i1_a_check_racing_unpair_sees_the_hold() {
+    let cache = Arc::new(InMemoryLeaseCache::default());
+    let identity = Arc::try_unwrap(paired().await).unwrap();
+    let leases = MaintenanceLeases::new(
+        Arc::new(LeavesWhilePinRead {
+            identity,
+            cache: cache.clone(),
+        }),
+        cache.clone(),
+        Arc::new(FakeClock::new(start())),
+    );
+    let until = left().until;
+    assert_eq!(
+        leases.permits(Some(&repository('a'))).await,
+        Err(NoLease::HeldAfterLeaving { until })
+    );
+}
+
+/// A machine that left its hub, whose leases can't be read, still says its
+/// repositories are held, rather than nothing (decision 213).
+#[tokio::test]
+async fn a_held_machine_whose_leases_cant_be_read_says_its_repositories_are_held() {
+    use domain::maintenance::{MaintenanceStanding, PauseReason};
+
+    let hold = left();
+    let leases = MaintenanceLeases::new(
+        Arc::new(InMemoryIdentity::default()),
+        Arc::new(HeldLeasesUnreadable(hold)),
+        Arc::new(FakeClock::new(start())),
+    );
+    let standings = leases
+        .standings(&many(1), Some(true), &std::collections::BTreeMap::new())
+        .await;
+    assert_eq!(
+        standings.get(&alias("repo-0")),
+        Some(&MaintenanceStanding::Paused {
+            reason: PauseReason::HeldAfterLeaving { until: hold.until },
+            since: Some(hold.left_at),
+        })
+    );
+}
+
+/// A cache whose leases can't be read, but whose hold after leaving reads.
+struct HeldLeasesUnreadable(domain::maintenance::HoldAfterLeaving);
+
+#[async_trait::async_trait]
+impl LeaseCache for HeldLeasesUnreadable {
+    async fn load(&self) -> Result<HeldLeases, StoreError> {
+        Unreadable.load().await
+    }
+
+    async fn save(&self, _leases: &HeldLeases) -> Result<(), StoreError> {
+        Unreadable.load().await.map(drop)
+    }
+
+    async fn save_pauses(&self, _leases: &HeldLeases) -> Result<(), StoreError> {
+        Unreadable.load().await.map(drop)
+    }
+
+    async fn hold_after_leaving(
+        &self,
+    ) -> Result<Option<domain::maintenance::HoldAfterLeaving>, StoreError> {
+        Ok(Some(self.0))
+    }
+
+    async fn leave(
+        &self,
+        hold: &domain::maintenance::HoldAfterLeaving,
+    ) -> Result<domain::maintenance::HoldAfterLeaving, StoreError> {
+        Ok(*hold)
+    }
 }

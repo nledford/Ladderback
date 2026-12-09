@@ -59,6 +59,17 @@ ui-repository-maintained-here-paused = Maintained from this { -machine }, but pa
 # What a repository's row says in its Maintenance column when its entry asks this machine to maintain it, but this paired machine's hub refused its claim, because another machine maintains or uses the repository (the Snapshots page says which, and the way out; decision 210).
 ui-repository-maintained-here-refused = Maintained from this { -machine }, but paused: its { -hub } refused the claim, because another { -machine } maintains or uses this repository.
 
+# What a repository's row says in its Maintenance column when its entry asks this machine to maintain it, but this machine left its hub with ladderback unpair, so it holds off maintenance until every lease that hub could have granted has run out (the Snapshots page says why; decision 213).
+# $ending (text): "yes" when the row says when the hold ends, "no" when the machine noted no time it can read.
+# $until (instant): when the hold ends, read in the viewer's zone; given only when $ending is "yes".
+ui-repository-maintained-here-held = { $ending ->
+        [yes] Maintained from this { -machine }, but held until { DATETIME($until, dateStyle: "medium", timeStyle: "short") }: it left its { -hub }.
+       *[no] Maintained from this { -machine }, but held: it left its { -hub }.
+    }
+
+# What a repository's row says in its Maintenance column when its entry asks this machine to maintain it, but this machine can't read whether it left a hub and holds off maintenance after leaving it, so it maintains nothing until it can (the Snapshots page says why; decision 213).
+ui-repository-maintained-here-hold-unreadable = Maintained from this { -machine }, but held: it can't tell whether it is held after leaving a { -hub }.
+
 # What a repository's row says in its Maintenance column when its entry leaves it to the hub to maintain (`maintenance = "hub"`), so this machine doesn't. It says what the entry asks, not that the hub maintains it: the hub may not have taken it on.
 ui-repository-maintained-by-hub = Left to the { -hub } to maintain.
 

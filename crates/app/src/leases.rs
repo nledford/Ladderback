@@ -16,8 +16,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use domain::maintenance::{
-    EpochLower, LeaseEpoch, MaintenanceStanding, NoLease, Ownership, PruneHolds, RepoGrants,
-    RepositoryReport, StandingFacts,
+    EpochLower, HeldLeases, LeaseEpoch, MaintenanceStanding, NoLease, Ownership, PruneHolds,
+    RepoGrants, RepositoryReport, StandingFacts,
 };
 use domain::planning::AgentConfig;
 use domain::{RepositoryAlias, RepositoryId, SignedDuration, Timestamp};
@@ -121,7 +121,9 @@ impl MaintenanceLeases {
     /// never repeats (§7.3). A repository whose ID isn't known can't be
     /// granted one, and a pin or a cache that can't be read refuses, as no
     /// lease would. While the hub's recovery hold runs, nothing is
-    /// permitted, paired or not (decision 185).
+    /// permitted, paired or not (decision 185), nor while the hold after
+    /// leaving a hub runs, whatever a new hub granted, or can't be read
+    /// (decision 213).
     pub async fn permits(
         &self,
         repository: Option<&RepositoryId>,
@@ -131,7 +133,18 @@ impl MaintenanceLeases {
             Some(HoldStanding::Unreadable) => return Err(NoLease::HoldUnreadable),
             Some(HoldStanding::None) | None => {}
         }
-        if let Ok(None) = self.identity.pin().await {
+        // The pin is read before the hold: leaving keeps the hold before it
+        // forgets the pin, so a pin read as gone means the hold reads too.
+        let pin = self.identity.pin().await;
+        let left = self
+            .cache
+            .hold_after_leaving()
+            .await
+            .map_err(|_| NoLease::HoldAfterLeavingUnreadable)?;
+        if let Some(until) = left.and_then(|hold| hold.holds(self.now())) {
+            return Err(NoLease::HeldAfterLeaving { until });
+        }
+        if let Ok(None) = pin {
             return Ok(None);
         }
         let repository = repository.ok_or(NoLease::NoneHeld)?;
@@ -215,7 +228,10 @@ impl MaintenanceLeases {
     /// Where this machine stands on maintaining each repository `config`
     /// keeps, now, by alias (decision 210): none while it isn't paired, or
     /// its pin or its cache can't be read, as [`paused`](Self::paused)
-    /// says none. `approved` is whether its hub last said it holds the
+    /// says none, unless the hold after leaving a hub runs or can't be
+    /// read, which it says paired or not, its leases read or not, as
+    /// [`permits`](Self::permits) refuses (decision 213). `approved` is
+    /// whether its hub last said it holds the
     /// machine approved, none before it said; `listing_failing` is since
     /// when each repository's listing has failed, while it does. A
     /// repository past the first
@@ -227,13 +243,19 @@ impl MaintenanceLeases {
         approved: Option<bool>,
         listing_failing: &BTreeMap<RepositoryId, Timestamp>,
     ) -> BTreeMap<RepositoryAlias, MaintenanceStanding> {
-        let Ok(Some(_)) = self.identity.pin().await else {
-            return BTreeMap::new();
-        };
-        let Ok(held) = self.cache.load().await else {
-            return BTreeMap::new();
-        };
         let now = self.now();
+        let left = self.cache.hold_after_leaving().await;
+        let hold_unreadable = left.is_err();
+        let left = left.ok().flatten();
+        let holding = hold_unreadable || left.and_then(|hold| hold.holds(now)).is_some();
+        if !holding && !matches!(self.identity.pin().await, Ok(Some(_))) {
+            return BTreeMap::new();
+        }
+        let held = match self.cache.load().await {
+            Ok(held) => held,
+            Err(_) if holding => HeldLeases::default(),
+            Err(_) => return BTreeMap::new(),
+        };
         let reported: BTreeSet<&RepositoryId> = config
             .repositories()
             .values()
@@ -255,6 +277,8 @@ impl MaintenanceLeases {
                     listing_failing_since: repository
                         .and_then(|id| listing_failing.get(id))
                         .copied(),
+                    held_after_leaving: left,
+                    hold_unreadable,
                 };
                 let standing = MaintenanceStanding::of(&held, repository, &facts, now);
                 (alias.clone(), standing)

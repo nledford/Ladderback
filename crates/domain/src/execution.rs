@@ -332,6 +332,17 @@ pub enum TurnRefusal {
     /// This machine runs a hub in recovery mode, which maintains nothing of
     /// its own, the repository `alias` included (I1; decisions 137 and 207).
     HubRecovering { alias: RepositoryAlias },
+    /// This machine left its hub, and the hold after leaving runs until
+    /// `until`, so it maintains nothing, the repository `alias` included
+    /// (I1; decision 213).
+    HeldAfterLeaving {
+        alias: RepositoryAlias,
+        until: Timestamp,
+    },
+    /// This machine can't read whether it left a hub, so it maintains
+    /// nothing, the repository `alias` included, until it can (I1;
+    /// decision 213).
+    HoldAfterLeavingUnreadable { alias: RepositoryAlias },
     /// The hub holds the prune of the repository `alias` (§7.3, layer 2).
     PruneHeld { alias: RepositoryAlias },
     /// Another maintenance operation, `running`, holds the repository (I7).
@@ -351,6 +362,8 @@ impl TurnRefusal {
             Self::HeldByRemovedMachine { .. } => "maintenance-held-by-removed-machine",
             Self::HubStarting { .. } => "maintenance-hub-starting",
             Self::HubRecovering { .. } => "maintenance-hub-recovering",
+            Self::HeldAfterLeaving { .. } => "maintenance-held-after-leaving",
+            Self::HoldAfterLeavingUnreadable { .. } => "maintenance-hold-after-leaving-unreadable",
             Self::PruneHeld { .. } => "maintenance-prune-held",
             Self::Busy { .. } => "maintenance-busy",
         }

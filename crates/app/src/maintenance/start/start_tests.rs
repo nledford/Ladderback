@@ -222,6 +222,21 @@ async fn i1_the_hubs_recovery_hold_refuses_its_own_maintenance_at_the_start() {
                 alias: demo.clone(),
             },
         ),
+        (
+            NoLease::HeldAfterLeaving {
+                until: Timestamp::from_second(1_800_000_000).unwrap(),
+            },
+            TurnRefusal::HeldAfterLeaving {
+                alias: demo.clone(),
+                until: Timestamp::from_second(1_800_000_000).unwrap(),
+            },
+        ),
+        (
+            NoLease::HoldAfterLeavingUnreadable,
+            TurnRefusal::HoldAfterLeavingUnreadable {
+                alias: demo.clone(),
+            },
+        ),
     ] {
         assert_eq!(
             crate::maintenance::types::SlotRefused::NoLease(why)

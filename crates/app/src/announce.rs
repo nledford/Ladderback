@@ -289,6 +289,9 @@ pub fn turn_refused(refusal: &TurnRefusal) -> (ErrorCode, Vec<(&'static str, Msg
         TurnRefusal::RecoveryHoldUnreadable { alias: name } => {
             alias(ErrorCode::MaintenanceRecoveryHoldUnreadable, name)
         }
+        TurnRefusal::HoldAfterLeavingUnreadable { alias: name } => {
+            alias(ErrorCode::MaintenanceHoldAfterLeavingUnreadable, name)
+        }
         TurnRefusal::HeldByMachine {
             alias: name,
             machine,
@@ -317,6 +320,19 @@ pub fn turn_refused(refusal: &TurnRefusal) -> (ErrorCode, Vec<(&'static str, Msg
         TurnRefusal::HubRecovering { alias: name } => {
             alias(ErrorCode::MaintenanceHubRecovering, name)
         }
+        TurnRefusal::HeldAfterLeaving { alias: name, until } => (
+            ErrorCode::MaintenanceHeldAfterLeaving,
+            vec![
+                ("alias", MsgArg::Text(name.as_str().to_owned())),
+                (
+                    "until",
+                    MsgArg::Timestamp {
+                        utc_ms: until.as_millisecond(),
+                        zone: None,
+                    },
+                ),
+            ],
+        ),
         TurnRefusal::PruneHeld { alias: name } => alias(ErrorCode::MaintenancePruneHeld, name),
         TurnRefusal::Busy { running } => (
             ErrorCode::MaintenanceBusy,
@@ -1084,6 +1100,16 @@ mod tests {
                 ),
             ),
             (
+                F::TurnRefused(TurnRefusal::HoldAfterLeavingUnreadable {
+                    alias: domain::RepositoryAlias::parse("nas").unwrap(),
+                }),
+                ErrorDto::new(
+                    C::MaintenanceHoldAfterLeavingUnreadable,
+                    [("alias", text("nas"))],
+                    None,
+                ),
+            ),
+            (
                 F::TurnRefused(TurnRefusal::HeldByMachine {
                     alias: domain::RepositoryAlias::parse("nas").unwrap(),
                     machine: "laptop".to_owned(),
@@ -1125,6 +1151,26 @@ mod tests {
                     alias: domain::RepositoryAlias::parse("nas").unwrap(),
                 }),
                 ErrorDto::new(C::MaintenanceHubRecovering, [("alias", text("nas"))], None),
+            ),
+            (
+                F::TurnRefused(TurnRefusal::HeldAfterLeaving {
+                    alias: domain::RepositoryAlias::parse("nas").unwrap(),
+                    until: domain::Timestamp::from_millisecond(1_800_000_000_123).unwrap(),
+                }),
+                ErrorDto::new(
+                    C::MaintenanceHeldAfterLeaving,
+                    [
+                        ("alias", text("nas")),
+                        (
+                            "until",
+                            MsgArg::Timestamp {
+                                utc_ms: 1_800_000_000_123,
+                                zone: None,
+                            },
+                        ),
+                    ],
+                    None,
+                ),
             ),
             (
                 F::TurnRefused(TurnRefusal::PruneHeld {

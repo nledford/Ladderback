@@ -4,14 +4,18 @@
 //! `machine_maintenance_paused`): the `LeaseCache` port on the store's own file.
 //! A save replaces both tables in one
 //! transaction, and a save of the pauses replaces the pauses alone, so a load
-//! never sees half of one. Numbers past `i64::MAX` are refused where they
+//! never sees half of one. Leaving a hub empties them all and keeps the hold
+//! after leaving (`machine_hold_after_leaving`) in one transaction, so the
+//! machine never holds a lease of the hub it left without the hold
+//! (decision 213). Numbers past `i64::MAX` are refused where they
 //! enter, on the wire, so each fits its column.
 
 use app::ports::{LeaseCache, StoreError};
 use async_trait::async_trait;
-use domain::fleet::{Hostname, SIGNATURE_BYTES, Signature};
+use domain::fleet::{Hostname, KEY_BYTES, PublicKey, SIGNATURE_BYTES, Signature};
 use domain::maintenance::{
-    EpochFloor, FloorProof, HeldLease, HeldLeases, KeptVerdict, LeaseEpoch, Pause, Verdict,
+    EpochFloor, FloorProof, HeldLease, HeldLeases, HoldAfterLeaving, KeptVerdict, LeaseEpoch,
+    Pause, Verdict,
 };
 use domain::{RepositoryId, Timestamp};
 use sqlx::sqlite::SqliteRow;
@@ -33,6 +37,15 @@ const VERDICTS: &str = "SELECT repo_id, verdict, held_by, told FROM machine_verd
 
 const KEEP_VERDICT: &str =
     "INSERT INTO machine_verdicts (repo_id, verdict, held_by, told) VALUES (?1, ?2, ?3, ?4)";
+
+const HOLD: &str = "SELECT hub_key, left_at, until FROM machine_hold_after_leaving WHERE id = 1";
+
+/// Keeps a hold, unless the one kept ends later: leaving again never
+/// shortens it (I1).
+const KEEP_HOLD: &str = "INSERT INTO machine_hold_after_leaving (id, hub_key, left_at, until) \
+     VALUES (1, ?1, ?2, ?3) \
+     ON CONFLICT (id) DO UPDATE SET hub_key = excluded.hub_key, left_at = excluded.left_at, \
+     until = excluded.until WHERE excluded.until > machine_hold_after_leaving.until";
 
 const KEEP_LEASE: &str = "INSERT INTO machine_leases (repo_id, epoch, ends_at) VALUES (?1, ?2, ?3)";
 
@@ -197,6 +210,57 @@ impl LeaseCache for SqliteStore {
         }
         tx.commit().await.map_err(unavailable)
     }
+
+    async fn hold_after_leaving(&self) -> Result<Option<HoldAfterLeaving>, StoreError> {
+        let _call = self.call().await;
+        let mut conn = self.pool.acquire().await.map_err(unavailable)?;
+        sqlx::query(HOLD)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(unavailable)?
+            .as_ref()
+            .map(hold_of)
+            .transpose()
+    }
+
+    async fn leave(&self, hold: &HoldAfterLeaving) -> Result<HoldAfterLeaving, StoreError> {
+        let _call = self.call().await;
+        let mut conn = self.pool.acquire().await.map_err(unavailable)?;
+        let mut tx = conn
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(unavailable)?;
+        for table in [
+            "DELETE FROM machine_leases",
+            "DELETE FROM machine_epoch_floors",
+            "DELETE FROM machine_verdicts",
+            "DELETE FROM machine_maintenance_paused",
+        ] {
+            sqlx::query(table)
+                .execute(&mut *tx)
+                .await
+                .map_err(unavailable)?;
+        }
+        sqlx::query(KEEP_HOLD)
+            .bind(hold.hub.map(|key| key.as_bytes().to_vec()))
+            .bind(hold.left_at.as_millisecond())
+            .bind(hold.until.as_millisecond())
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        let kept = sqlx::query(HOLD)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(unavailable)
+            .and_then(|row| hold_of(&row))?;
+        tx.commit().await.map_err(unavailable)?;
+        // On macOS the commit's sync can stop in the drive's cache, where
+        // a power cut could lose the hold after the pin's removal reached
+        // the disk: the drive is flushed before the caller forgets the pin
+        // (decision 213).
+        app::ports::DriveFlush::flush(self).await?;
+        Ok(kept)
+    }
 }
 
 /// A number as a column holds it. One past `i64::MAX` never reaches here:
@@ -256,6 +320,28 @@ fn verdict_of(row: &SqliteRow) -> Result<KeptVerdict, StoreError> {
     Ok(KeptVerdict {
         verdict,
         told: row.try_get("told").map_err(unavailable)?,
+    })
+}
+
+fn hold_of(row: &SqliteRow) -> Result<HoldAfterLeaving, StoreError> {
+    let hub: Option<Vec<u8>> = row.try_get("hub_key").map_err(unavailable)?;
+    let hub = hub
+        .map(|bytes| {
+            <[u8; KEY_BYTES]>::try_from(bytes.as_slice())
+                .ok()
+                .and_then(|bytes| PublicKey::from_bytes(bytes).ok())
+                .ok_or_else(|| corrupt("hub_key"))
+        })
+        .transpose()?;
+    let time = |name: &str| {
+        row.try_get(name)
+            .map_err(unavailable)
+            .and_then(|ms| Timestamp::from_millisecond(ms).map_err(|_| corrupt(name)))
+    };
+    Ok(HoldAfterLeaving {
+        left_at: time("left_at")?,
+        until: time("until")?,
+        hub,
     })
 }
 

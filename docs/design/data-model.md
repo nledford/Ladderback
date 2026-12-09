@@ -175,6 +175,8 @@ Each of those caps raises `let_go`, so the page can say how many were let go, an
 
 `0016_machine_verdicts.sql` adds a paired machine's `machine_verdicts`, one row for each claim its hub's last `RepoGrants` didn't grant, keyed by `repo_id`: `verdict` is `refused` or `deferred`, `held_by` the holder's hostname a refusal names (none when another machine uses the repository), and `told` whether the notification rules took the refusal (`repo.claim_rejected`). Each set of grants replaces every row with the leases, and the watch that notes pauses never writes it ([decision 210](decisions/210-a-paired-machine-says-why-its-maintenance-is-paused.md)).
 
+`0017_machine_hold_after_leaving.sql` adds `machine_hold_after_leaving`, one row (`id = 1`) for the hold a machine keeps once it left its hub with `ladderback unpair`: `hub_key` the 32-byte key of the hub left, or none when its pin couldn't be read, and `left_at` and `until` in milliseconds on the machine's clock. Leaving writes it in the transaction that empties `machine_leases`, `machine_epoch_floors`, `machine_verdicts` and `machine_maintenance_paused`, and replaces it only with a hold that ends later; nothing else writes it ([decision 213](decisions/213-a-machine-that-leaves-its-hub-holds-its-maintenance.md)).
+
 **The hub's tables ship in every build,** as the hub does from the MVP's release; a release before it held them empty (§16, decision 122).
 
 The tables:

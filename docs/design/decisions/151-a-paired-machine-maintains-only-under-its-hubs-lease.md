@@ -6,6 +6,8 @@
 
 **Amended by decision 161** (2026-11-24, #1482): a prune asks the daemon at its first delete, after its warm-up and repack, and the daemon checks the lease again, so the consequence below that a prune can run past the hub's hour of grace now holds only for a deletion already begun.
 
+**Amended by [decision 213](213-a-machine-that-leaves-its-hub-holds-its-maintenance.md)** (2026-12-08, #2078): the machine keeps `asked_at + min(expires_at − signed_at, 7 days)`, never more than a lease's life from its request, so a hub that renews to a later expiry it gave while its clock ran fast can't lengthen the lease past what the hold after leaving a hub assumes (I1).
+
 ## Why
 
 §7.3 says an agent maintains only while its lease holds, judged on the hub's time, and that a grant below the highest seen is refused (`epoch-lower`). [Decision 147](147-the-hub-decides-leases-on-each-report.md) decides the leases on the hub. This decision is the machine's side of the wire (§7.2, `ReposSnapshot`, `RepoGrants`, `ReleaseAck`, `Released`), so I1 holds end to end.

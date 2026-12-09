@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use domain::maintenance::HeldLeases;
+use domain::maintenance::{HeldLeases, HoldAfterLeaving};
 
 use super::StoreError;
 
@@ -23,4 +23,14 @@ pub trait LeaseCache: Send + Sync {
     /// pauses never writes back a lease a grant taken meanwhile let go
     /// (I1).
     async fn save_pauses(&self, leases: &HeldLeases) -> Result<(), StoreError>;
+
+    /// The hold the machine keeps since it last left a hub, run out or
+    /// not: none before it left one (decision 213).
+    async fn hold_after_leaving(&self) -> Result<Option<HoldAfterLeaving>, StoreError>;
+
+    /// Leaves the hub, in one step: drops every lease, floor, proof,
+    /// verdict and pause kept, and keeps `hold`, unless the hold kept
+    /// already ends later, so leaving again never shortens it (I1).
+    /// Returns the hold kept.
+    async fn leave(&self, hold: &HoldAfterLeaving) -> Result<HoldAfterLeaving, StoreError>;
 }

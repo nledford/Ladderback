@@ -95,6 +95,10 @@ pub enum MaintenanceStandingDto {
         held_by: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         since: Option<String>,
+        /// When the pause ends, as the hold after leaving a hub says
+        /// (decision 213).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<String>,
     },
     NotOurs,
 }
@@ -102,8 +106,9 @@ pub enum MaintenanceStandingDto {
 /// Why a paired machine's maintenance of a repository is paused (decision
 /// 210): the hub holds the machine pending, hasn't granted a lease yet,
 /// refused the claim or put off its answer; the repository is past the
-/// most one report names; its entry records no ID; listing it fails; or
-/// the machine's lease ran out.
+/// most one report names; its entry records no ID; listing it fails; the
+/// machine's lease ran out; or the machine left its hub, and the hold after
+/// leaving runs, or the machine can't read whether it does (decision 213).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
@@ -116,6 +121,8 @@ pub enum PauseReasonDto {
     NoRecordedId,
     ListingFailing,
     LeaseExpired,
+    HeldAfterLeaving,
+    HoldAfterLeavingUnreadable,
 }
 
 /// Who a repository's entry asks to maintain it, as its `maintenance`

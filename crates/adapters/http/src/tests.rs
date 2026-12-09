@@ -77,6 +77,9 @@ fn refusal_of(repository: &str) -> Option<MaintenanceRefusal> {
         "not-owner" => MaintenanceRefusal::NotOwner,
         "no-lease" => MaintenanceRefusal::NoLease,
         "held" => MaintenanceRefusal::PruneHeld,
+        "left" => MaintenanceRefusal::HeldAfterLeaving {
+            until: domain::Timestamp::from_millisecond(1_800_000_000_123).unwrap(),
+        },
         "busy" => MaintenanceRefusal::Busy {
             running: text("018f0000-0000-7000-8000-000000000003"),
         },
@@ -1331,6 +1334,33 @@ async fn a_held_prune_is_a_conflict_naming_the_repository() {
         json!({
             "code": "maintenance-prune-held",
             "args": {"alias": {"type": "text", "value": "held"}},
+        })
+    );
+}
+
+/// The Prune button of a machine that left its hub, while its hold after
+/// leaving runs, is a conflict naming the repository and when the hold
+/// ends (I1; decision 213).
+#[tokio::test]
+async fn i1_a_prune_while_the_hold_after_leaving_runs_is_a_conflict_saying_until_when() {
+    use serde_json::json;
+    let response = request(
+        ui(),
+        Method::POST,
+        "/api/v1/repositories/left/maintenance",
+        r#"{"kind":"prune"}"#,
+    )
+    .await;
+    let (status, answer) = json_of(response).await;
+    assert_eq!(status.as_u16(), 409);
+    assert_eq!(
+        answer,
+        json!({
+            "code": "maintenance-held-after-leaving",
+            "args": {
+                "alias": {"type": "text", "value": "left"},
+                "until": {"type": "timestamp", "value": {"utc_ms": 1_800_000_000_123_i64}},
+            },
         })
     );
 }

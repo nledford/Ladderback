@@ -6,6 +6,8 @@
 
 **Amended 2026-12-08 (#2078):** between dropping the leases and forgetting the pin, `unpair` empties the machine's outbox, so the next hub gets none of the reports meant for the hub it left, and the machine's next report starts a new epoch. The reports the old hub never acknowledged are lost. A machine that pins no hub empties its outbox as it pairs too, so one that left its hub on an earlier release, which kept them, sends none to the next.
 
+**Amended by [decision 213](213-a-machine-that-leaves-its-hub-holds-its-maintenance.md)** (2026-12-08, #2078): in the step that drops the leases, `unpair` keeps a hold after leaving, and the machine maintains nothing, on any repository, until 7 days and an hour after it left, paired with a new hub or not. It no longer maintains its own repositories at once.
+
 ## Why
 
 - **A replaced hub, or a machine taken out of a fleet, is a likely path**, and deleting `hub-pin` by hand was the only way out. The refusal said `An unexpected error occurred` with the error's debug text, which §8.4 forbids.

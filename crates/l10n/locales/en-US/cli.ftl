@@ -903,10 +903,10 @@ cli-hub-recover-not-a-fingerprint = that isn't a fingerprint, so no seed was rea
 # $seed (text): the fingerprint of the seed's recovery key.
 cli-hub-recover-fingerprint-mismatch = that seed doesn't match the fingerprint given, so nothing was changed: the seed's recovery key is { $seed }. Check the seed and the fingerprint against your Recovery Kit.
 
-# Said after cli-hub-recover-done when the hub was recovered onto an empty data folder from its Recovery Kit. It names the data folder the recovery went into, since the old kit is destroyed only once that is the hub's. The old kit recovered once and no longer does. A machine still paired with the old hub refuses another hub's pairing token, so until such machines can follow this recovery each leaves the old hub first (`ladderback unpair`, with its daemon stopped) and pairs again with a token, after waiting 7 days and an hour from the old hub's stop so no lease it granted still runs (I1); a machine whose repositories are all `maintenance = "hub"` may rejoin at once. The hub grants no lease for 7 days and an hour, while it runs.
+# Said after cli-hub-recover-done when the hub was recovered onto an empty data folder from its Recovery Kit. It names the data folder the recovery went into, since the old kit is destroyed only once that is the hub's. The old kit recovered once and no longer does. A machine still paired with the old hub refuses another hub's pairing token, so until such machines can follow this recovery each leaves the old hub first (`ladderback unpair`, with its daemon stopped) and pairs again with a token; unpair itself holds the machine's maintenance for 7 days and an hour, so no lease the old hub granted still runs when it maintains again (I1, decision 213). The hub grants no lease for 7 days and an hour, while it runs.
 # $path (text): the data folder the recovery went into.
 # The commands are typed as they are: keep them string literals.
-cli-hub-recover-from-kit-done = The { -hub } was recovered into the data folder { $path }. One Recovery Kit recovers a { -hub } once: once you are sure that is the folder the { -hub } runs with, as the user it runs as, and the new kit is kept, destroy the old kit. A { -machine } still paired with the old { -hub } refuses another { -hub }'s pairing token, so on each { -machine }: wait until 7 days and an hour have passed since the old { -hub } stopped, so every lease it granted has run out, then stop { -brand-name }, run { "ladderback unpair" }, and pair it again with a token made on this { -hub } ({ "ladderback pairing-token" }). The { -hub } grants no lease for 7 days and an hour of running, while the old { -hub }'s leases run out; backups go on meanwhile. A { -machine } whose repositories are all set to { "maintenance = \"hub\"" } maintains nothing itself and may rejoin at once.
+cli-hub-recover-from-kit-done = The { -hub } was recovered into the data folder { $path }. One Recovery Kit recovers a { -hub } once: once you are sure that is the folder the { -hub } runs with, as the user it runs as, and the new kit is kept, destroy the old kit. A { -machine } still paired with the old { -hub } refuses another { -hub }'s pairing token, so on each { -machine }: stop { -brand-name }, run { "ladderback unpair" }, which holds its maintenance until every lease the old { -hub } granted has run out, and pair it again with a token made on this { -hub } ({ "ladderback pairing-token" }). The { -hub } grants no lease for 7 days and an hour of running, while the old { -hub }'s leases run out; backups go on meanwhile.
 
 # The { -hub } didn't start because a key file in its data folder holds no key it can use. The file was left as it is, and no new key was made in its place.
 # $file (text): the file's name in the data folder, such as hub-key.
@@ -1047,9 +1047,16 @@ cli-unpair-paired = This { -machine } is paired with the { -hub } at { $address 
 # `ladderback unpair` on a machine whose hub pin is there but can't be read: it still leaves the hub, which it can't name.
 cli-unpair-pin-unreadable = This { -machine } is paired with a { -hub }, but the file that names it can't be read.
 
+# `ladderback unpair` kept the hold after leaving, then failed before it forgot the hub's pin: the machine is held, and still paired, until unpair runs again (#2078).
+# $until (time): when the hold ends, in the person's zone.
+# $offset (text): that zone's offset from UTC at that time, as -05:00.
+# $detail (text): what failed, as the system said it.
+# `ladderback unpair` is the command, typed as it is: keep it a string literal.
+cli-unpair-held-still-paired = This { -machine } maintains nothing until { DATETIME($until, dateStyle: "long", timeStyle: "short") } ({ $offset }), but it couldn't finish leaving its { -hub }, so it is still paired with it: { $detail }. Run { "ladderback unpair" } again.
+
 # `unpair` asks before it changes anything. Printed without the program's name, and the answer follows on the same line.
 # `[y/N]` is what the person types to answer, and only `y` or `Y` says yes: keep it a string literal.
-cli-unpair-confirm = Leave that { -hub }? This { -machine } drops the leases it holds from it and the reports that { -hub } hasn't acknowledged, and maintains its own repositories again. { "[y/N]" }
+cli-unpair-confirm = Leave that { -hub }? This { -machine } drops the leases it holds from it and the reports that { -hub } hasn't acknowledged, and maintains nothing for 7 days and an hour, until every lease that { -hub } granted has run out. { "[y/N]" }
 
 # The person answered anything but `y` to `cli-unpair-confirm`.
 cli-unpair-declined = Not unpaired: this { -machine } is still paired with the { -hub }, and nothing changed.
@@ -1058,14 +1065,18 @@ cli-unpair-declined = Not unpaired: this { -machine } is still paired with the {
 # `ladderback unpair --yes` is the command, typed as it is: keep it a string literal.
 cli-unpair-no-terminal = No terminal to ask on, so this { -machine } is still paired with the { -hub }, and nothing changed. To leave it, run { "ladderback unpair --yes" }.
 
-# `ladderback unpair` dropped the hub's leases and forgot its pin.
+# `ladderback unpair` dropped the hub's leases, kept the hold after leaving and forgot its pin. The machine maintains nothing, on any repository, until every lease that hub could have granted any machine has run out (decision 213).
 # $fingerprint (text): the key fingerprint of the hub the machine left.
+# $until (time): when the hold ends, 7 days and an hour after the machine left, in the person's zone.
+# $offset (text): that zone's offset from UTC at that time, as -05:00.
 # `ladderback pair` is the command, typed as it is: keep it a string literal.
-cli-unpair-done = This { -machine } left the { -hub } whose key is { $fingerprint } and maintains its own repositories again. If that { -hub } still runs, remove this { -machine } in the Machines tab of its Settings page. To pair with a { -hub }, run { "ladderback pair" } with a token made on it.
+cli-unpair-done = This { -machine } left the { -hub } whose key is { $fingerprint } and maintains nothing until { DATETIME($until, dateStyle: "long", timeStyle: "short") } ({ $offset }), when its hold ends; then each repository is maintained as its setting asks again, under a lease from a { -hub } where it needs one. If that { -hub } still runs, remove this { -machine } in the Machines tab of its Settings page. To pair with a { -hub }, run { "ladderback pair" } with a token made on it.
 
-# `ladderback unpair` dropped the hub's leases and forgot a pin it couldn't read.
+# `ladderback unpair` dropped the hub's leases, kept the hold after leaving and forgot a pin it couldn't read (decision 213).
+# $until (time): when the hold ends, 7 days and an hour after the machine left, in the person's zone.
+# $offset (text): that zone's offset from UTC at that time, as -05:00.
 # `ladderback pair` is the command, typed as it is: keep it a string literal.
-cli-unpair-done-unnamed = This { -machine } left its { -hub } and maintains its own repositories again. If that { -hub } still runs, remove this { -machine } in the Machines tab of its Settings page. To pair with a { -hub }, run { "ladderback pair" } with a token made on it.
+cli-unpair-done-unnamed = This { -machine } left its { -hub } and maintains nothing until { DATETIME($until, dateStyle: "long", timeStyle: "short") } ({ $offset }), when its hold ends; then each repository is maintained as its setting asks again, under a lease from a { -hub } where it needs one. If that { -hub } still runs, remove this { -machine } in the Machines tab of its Settings page. To pair with a { -hub }, run { "ladderback pair" } with a token made on it.
 
 ## The help (`--help`): what the program, each command and each option does.
 ## `clap` prints each description after the names a person types, and its
@@ -1169,7 +1180,7 @@ cli-help-hub-status = Check this { -machine }'s link to the { -hub } it paired w
 cli-help-hub-status-hostname = Connect under this hostname instead of the { -machine }'s, as { "pair" } takes it
 
 # What `unpair` does.
-cli-help-unpair = Leave the { -hub } this { -machine } is paired with, while its daemon is stopped: drop the leases it holds from the { -hub } and forget the { -hub }'s key, so it maintains its own repositories again
+cli-help-unpair = Leave the { -hub } this { -machine } is paired with, while its daemon is stopped: drop the leases it holds from the { -hub } and forget the { -hub }'s key; it maintains nothing for 7 days and an hour, until every lease that { -hub } granted has run out
 
 # What `unpair --yes` does.
 cli-help-unpair-yes = Leave without asking, as when there is no terminal to ask on

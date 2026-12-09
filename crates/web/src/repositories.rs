@@ -7,9 +7,9 @@
 use std::collections::BTreeMap;
 
 use api::{
-    ConnectRepositoryDto, ErrorCode, InitRepositoryDto, LocationAlternativeDto, LocationDto,
-    LocationOptionDto, LocationTriedDto, LocationsTestDto, MaintenanceStandingDto, MsgArg,
-    PasswordDto, PasswordSourceDto, PauseReasonDto, RepositoryIdDto, RepositoryInitDto,
+    ConnectRepositoryDto, ErrorCode, IanaZone, InitRepositoryDto, LocationAlternativeDto,
+    LocationDto, LocationOptionDto, LocationTriedDto, LocationsTestDto, MaintenanceStandingDto,
+    MsgArg, PasswordDto, PasswordSourceDto, PauseReasonDto, RepositoryIdDto, RepositoryInitDto,
     RepositoryMaintenanceDto, RepositorySettingsDto, TestRepositoryDto, WarningDto,
 };
 use l10n::{Localizer, MessageId, msg};
@@ -554,28 +554,57 @@ pub(crate) fn password_source(
 }
 
 /// The note that says who a configured repository's entry asks to maintain
-/// it (§7.3), in words rather than a color: for this paired machine, whether
-/// its `standing` is paused, a refused claim apart from the other reasons,
-/// which all leave it without a lease from its hub (decision 210).
+/// it (§7.3), in words rather than a color, with its arguments: for this
+/// machine, whether its `standing` is paused, a refused claim, a hold
+/// after leaving a hub and a hold it can't read apart from the other
+/// reasons, which all leave it
+/// without a lease from its hub (decisions 210 and 213). A hold names its
+/// end in the viewer's zone `zone`, when the daemon wrote one the page can
+/// read.
 pub(crate) fn maintainer_note(
     maintenance: RepositoryMaintenanceDto,
     standing: Option<&MaintenanceStandingDto>,
-) -> MessageId {
-    let paused = match standing {
-        Some(MaintenanceStandingDto::Paused { reason, .. }) => Some(*reason),
+    zone: Option<&IanaZone>,
+) -> (MessageId, Vec<(&'static str, MsgArg)>) {
+    let (paused, until) = match standing {
+        Some(MaintenanceStandingDto::Paused { reason, until, .. }) => {
+            (Some(*reason), until.as_deref())
+        }
         Some(MaintenanceStandingDto::Maintaining { .. } | MaintenanceStandingDto::NotOurs)
-        | None => None,
+        | None => (None, None),
     };
     match maintenance {
+        RepositoryMaintenanceDto::Local
+            if paused == Some(PauseReasonDto::HoldAfterLeavingUnreadable) =>
+        {
+            (msg::UI_REPOSITORY_MAINTAINED_HERE_HOLD_UNREADABLE, vec![])
+        }
+        RepositoryMaintenanceDto::Local if paused == Some(PauseReasonDto::HeldAfterLeaving) => {
+            let until = until.and_then(|until| until.parse::<jiff::Timestamp>().ok());
+            let mut args = vec![(
+                "ending",
+                MsgArg::Text(if until.is_some() { "yes" } else { "no" }.to_owned()),
+            )];
+            if let Some(until) = until {
+                args.push((
+                    "until",
+                    MsgArg::Timestamp {
+                        utc_ms: until.as_millisecond(),
+                        zone: zone.cloned(),
+                    },
+                ));
+            }
+            (msg::UI_REPOSITORY_MAINTAINED_HERE_HELD, args)
+        }
         RepositoryMaintenanceDto::Local if paused == Some(PauseReasonDto::Refused) => {
-            msg::UI_REPOSITORY_MAINTAINED_HERE_REFUSED
+            (msg::UI_REPOSITORY_MAINTAINED_HERE_REFUSED, vec![])
         }
         RepositoryMaintenanceDto::Local if paused.is_some() => {
-            msg::UI_REPOSITORY_MAINTAINED_HERE_PAUSED
+            (msg::UI_REPOSITORY_MAINTAINED_HERE_PAUSED, vec![])
         }
-        RepositoryMaintenanceDto::Local => msg::UI_REPOSITORY_MAINTAINED_HERE,
-        RepositoryMaintenanceDto::Hub => msg::UI_REPOSITORY_MAINTAINED_BY_HUB,
-        RepositoryMaintenanceDto::None => msg::UI_REPOSITORY_MAINTAINED_BY_NOBODY,
+        RepositoryMaintenanceDto::Local => (msg::UI_REPOSITORY_MAINTAINED_HERE, vec![]),
+        RepositoryMaintenanceDto::Hub => (msg::UI_REPOSITORY_MAINTAINED_BY_HUB, vec![]),
+        RepositoryMaintenanceDto::None => (msg::UI_REPOSITORY_MAINTAINED_BY_NOBODY, vec![]),
     }
 }
 
@@ -1379,6 +1408,7 @@ mod tests {
             reason,
             held_by: None,
             since: None,
+            until: None,
         };
         for (maintenance, standing, id) in [
             (
@@ -1414,6 +1444,16 @@ mod tests {
                 msg::UI_REPOSITORY_MAINTAINED_HERE_REFUSED,
             ),
             (
+                RepositoryMaintenanceDto::Local,
+                Some(paused(PauseReasonDto::HeldAfterLeaving)),
+                msg::UI_REPOSITORY_MAINTAINED_HERE_HELD,
+            ),
+            (
+                RepositoryMaintenanceDto::Local,
+                Some(paused(PauseReasonDto::HoldAfterLeavingUnreadable)),
+                msg::UI_REPOSITORY_MAINTAINED_HERE_HOLD_UNREADABLE,
+            ),
+            (
                 RepositoryMaintenanceDto::Hub,
                 None,
                 msg::UI_REPOSITORY_MAINTAINED_BY_HUB,
@@ -1425,11 +1465,74 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                maintainer_note(maintenance, standing.as_ref()),
+                maintainer_note(maintenance, standing.as_ref(), None).0,
                 id,
                 "{maintenance:?} {standing:?}"
             );
         }
+    }
+
+    /// A repository held after this machine left its hub says until when,
+    /// in the viewer's zone, and only that it is held when it can't read
+    /// the time (decision 213).
+    #[test]
+    fn a_held_repositorys_note_says_until_when_in_the_viewers_zone() {
+        let zone = IanaZone::try_from("Europe/Berlin".to_owned()).unwrap();
+        let held = |reason, until: Option<&str>| MaintenanceStandingDto::Paused {
+            reason,
+            held_by: None,
+            since: None,
+            until: until.map(str::to_owned),
+        };
+        let (_, args) = maintainer_note(
+            RepositoryMaintenanceDto::Local,
+            Some(&held(
+                PauseReasonDto::HeldAfterLeaving,
+                Some("2026-11-08T13:00:00.250Z"),
+            )),
+            Some(&zone),
+        );
+        assert_eq!(
+            args,
+            vec![
+                ("ending", MsgArg::Text("yes".to_owned())),
+                (
+                    "until",
+                    MsgArg::Timestamp {
+                        utc_ms: 1_794_142_800_250,
+                        zone: Some(zone.clone()),
+                    }
+                ),
+            ]
+        );
+        for standing in [
+            held(PauseReasonDto::HeldAfterLeaving, Some("soon")),
+            held(PauseReasonDto::HeldAfterLeaving, None),
+        ] {
+            let (_, args) = maintainer_note(
+                RepositoryMaintenanceDto::Local,
+                Some(&standing),
+                Some(&zone),
+            );
+            assert_eq!(
+                args,
+                vec![("ending", MsgArg::Text("no".to_owned()))],
+                "{standing:?}"
+            );
+        }
+        // A hold it can't read names no end, even one the page was sent.
+        let unreadable = held(
+            PauseReasonDto::HoldAfterLeavingUnreadable,
+            Some("2026-11-08T13:00:00Z"),
+        );
+        assert_eq!(
+            maintainer_note(
+                RepositoryMaintenanceDto::Local,
+                Some(&unreadable),
+                Some(&zone)
+            ),
+            (msg::UI_REPOSITORY_MAINTAINED_HERE_HOLD_UNREADABLE, vec![])
+        );
     }
 
     #[test]

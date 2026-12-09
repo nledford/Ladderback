@@ -7,7 +7,7 @@ use domain::fleet::{
     MachineZone, Nonce, Pair, PairAnswer, PairingToken, PinPresence, PublicKey, Refused, SeedFile,
     SignedMessage, SigningSeed, decide_one_hub,
 };
-use domain::maintenance::HeldLeases;
+use domain::maintenance::{HeldLeases, HoldAfterLeaving};
 
 use crate::ports::{
     Attempt, Clock, Identity, IdentityError, LeaseCache, Outbox, Random, RandomUnavailable,
@@ -146,6 +146,13 @@ pub enum AgentPairingError {
     /// or left before: it keeps its pin as it leaves, and pins no new hub
     /// as it pairs, until they are gone (#2078).
     Outbox(StoreError),
+    /// The machine kept the hold after leaving, which ends at `until`, but
+    /// `cause` stopped it before it forgot its pin: it is held, and still
+    /// paired, until `unpair` runs again (#2078).
+    HeldStillPaired {
+        until: domain::Timestamp,
+        cause: Box<AgentPairingError>,
+    },
 }
 
 /// Why the agent stops at the hub's `Challenge`, having sent nothing after
@@ -511,24 +518,44 @@ impl AgentPairing {
     }
 
     /// Leaves the hub this machine pins, as `ladderback unpair` does
-    /// (decision 169): drops every lease, epoch floor and maintenance pause
-    /// it took, then forgets the pin, so the machine stands alone and
-    /// maintains its own repositories again, and a next hub's pauses count
-    /// from its own. The leases go first: a machine that can't drop them
-    /// keeps its pin, so it never stands alone with a lease of the hub it
-    /// left (I1). Then it drops the reports it kept for that hub, so no
-    /// next hub gets them, and its next report starts a new epoch (#2078).
-    /// Done when it pins no hub: a failure keeps the pin, and leaving
-    /// again redoes each step.
-    pub async fn leave(&self) -> Result<(), AgentPairingError> {
-        self.leases.save(&HeldLeases::default()).await?;
-        self.leases.save_pauses(&HeldLeases::default()).await?;
+    /// (decision 169): in one step, drops every lease, epoch floor and
+    /// maintenance pause it took and keeps the hold after leaving, named
+    /// for the hub when its pin can be read, then forgets the pin, so the
+    /// machine stands alone and maintains nothing until every lease that
+    /// hub could have granted has run out (decision 213), and a next hub's
+    /// pauses count from its own. The leases go first: a machine that can't
+    /// drop them keeps its pin, so it never stands alone with a lease of the
+    /// hub it left (I1). Then it drops the reports it kept for that hub, so
+    /// no next hub gets them, and its next report starts a new epoch
+    /// (#2078). Done when it pins no hub: a failure keeps the pin, and one
+    /// after the hold was kept says until when it holds, and
+    /// leaving again redoes each step, never shortening the hold. Returns
+    /// the hold kept.
+    pub async fn leave(&self) -> Result<HoldAfterLeaving, AgentPairingError> {
+        let hub = self
+            .identity
+            .pin()
+            .await
+            .ok()
+            .flatten()
+            .map(|pin| pin.hub_key);
+        let hold = self
+            .leases
+            .leave(&HoldAfterLeaving::on_leaving(hub, self.clock.now()))
+            .await?;
+        let still_paired = |cause| AgentPairingError::HeldStillPaired {
+            until: hold.until,
+            cause: Box::new(cause),
+        };
         self.outbox
             .clear()
             .await
-            .map_err(AgentPairingError::Outbox)?;
-        self.identity.forget_pin().await?;
-        Ok(())
+            .map_err(|error| still_paired(AgentPairingError::Outbox(error)))?;
+        self.identity
+            .forget_pin()
+            .await
+            .map_err(|error| still_paired(AgentPairingError::Identity(error)))?;
+        Ok(hold)
     }
 
     /// The agent key's seed, made the first time the agent pairs.

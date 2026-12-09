@@ -45,6 +45,13 @@ error-maintenance-held-by-machine = The { -machine } { $machine } maintains the 
 # $alias (text): the repository's alias, such as demo.
 error-maintenance-held-by-removed-machine = A { -machine } removed from the { -hub } still holds the lease on the { -repository } { $alias } and may still be maintaining it, so the { -hub } changed nothing in it, and nothing was kept to run later. The { -hub } can maintain it once that lease has run out, at most 7 days and an hour after the { -machine } last renewed it.
 
+# This machine left its hub with ladderback unpair, and holds off all
+# maintenance until every lease that hub could have granted has run out.
+# Nothing was stored or changed.
+# $alias (text): the repository's alias, such as demo.
+# $until (time): when the hold ends, 7 days and an hour after the machine left.
+error-maintenance-held-after-leaving = This { -machine } left its { -hub } and maintains nothing until { $until }, when every lease that { -hub } could have granted has run out, so nothing in the { -repository } { $alias } was changed, and nothing was kept to run later. Ask for it again after that time.
+
 # Maintenance was refused before it started: this machine runs a hub that
 # has just started, and machines that used the repository haven't connected
 # since, so the hub can't tell whether one of them still holds its lease. It
@@ -65,6 +72,12 @@ error-maintenance-hub-starting = { $count ->
 # Nothing was stored or changed.
 # $alias (text): the repository's alias, such as demo.
 error-maintenance-hub-recovering = The { -hub } is in recovery mode and maintains nothing until the recovery ends, so nothing in the { -repository } { $alias } was changed, and nothing was kept to run later. The { -hub }'s page says how to end it.
+
+# This machine can't read, from its database, whether it left a hub with
+# ladderback unpair and still holds off maintenance, so it maintains nothing,
+# paired or not, until it can. Nothing was stored or changed.
+# $alias (text): the repository's alias, such as demo.
+error-maintenance-hold-after-leaving-unreadable = This { -machine } can't read whether it left a { -hub } whose leases may still run, so it maintains nothing: nothing in the { -repository } { $alias } was changed, and nothing was kept to run later. Check that its data folder can be read, then ask for it again.
 
 # A prune was refused before it started: this machine is paired with a hub,
 # and the hub holds the prune, as another machine may be backing up to the

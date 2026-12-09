@@ -697,6 +697,12 @@ pub(super) async fn refusal(
         MaintenanceError::NoLease(domain::maintenance::NoLease::HubRecovering) => {
             MaintenanceRefusal::HubRecovering
         }
+        MaintenanceError::NoLease(domain::maintenance::NoLease::HeldAfterLeaving { until }) => {
+            MaintenanceRefusal::HeldAfterLeaving { until }
+        }
+        MaintenanceError::NoLease(domain::maintenance::NoLease::HoldAfterLeavingUnreadable) => {
+            MaintenanceRefusal::HoldAfterLeavingUnreadable
+        }
         MaintenanceError::NoLease(_) => MaintenanceRefusal::NoLease,
         MaintenanceError::PruneHeld => MaintenanceRefusal::PruneHeld,
         // The configuration is refused as a save of it is (#347).
@@ -1272,6 +1278,18 @@ mod tests {
             (
                 domain::maintenance::NoLease::HubRecovering,
                 MaintenanceRefusal::HubRecovering,
+            ),
+            (
+                domain::maintenance::NoLease::HeldAfterLeaving {
+                    until: domain::Timestamp::from_second(1_800_000_000).unwrap(),
+                },
+                MaintenanceRefusal::HeldAfterLeaving {
+                    until: domain::Timestamp::from_second(1_800_000_000).unwrap(),
+                },
+            ),
+            (
+                domain::maintenance::NoLease::HoldAfterLeavingUnreadable,
+                MaintenanceRefusal::HoldAfterLeavingUnreadable,
             ),
         ] {
             assert_eq!(

@@ -413,6 +413,8 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 | ErrorCode::MaintenanceHubLeaseLapsed
                 | ErrorCode::MaintenanceHubStarting
                 | ErrorCode::MaintenanceHubRecovering
+                | ErrorCode::MaintenanceHeldAfterLeaving
+                | ErrorCode::MaintenanceHoldAfterLeavingUnreadable
                 | ErrorCode::MaintenancePruneHeld
                 | ErrorCode::RetentionKeepsNothing
                 | ErrorCode::MaintenanceKindUnknown

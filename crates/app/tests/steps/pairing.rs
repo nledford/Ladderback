@@ -253,6 +253,8 @@ struct Machine {
     leases: Arc<app::fakes::InMemoryLeaseCache>,
     /// The reports it keeps for its hub, under an epoch named for `n`.
     outbox: Arc<app::fakes::InMemoryOutbox>,
+    /// Its own clock, as it pairs, leaves its hub and judges its leases.
+    clock: Arc<FakeClock>,
 }
 
 impl Machine {
@@ -269,6 +271,7 @@ impl Machine {
             outbox: Arc::new(app::fakes::InMemoryOutbox::new(
                 domain::fleet::OutboxEpoch::from_uuid(Uuid::from_u128(0xe0 + u128::from(n))),
             )),
+            clock: Arc::new(FakeClock::new(paired_at())),
         }
     }
 
@@ -279,7 +282,7 @@ impl Machine {
             Arc::new(SeededRandom::new(self.seed)),
             self.leases.clone(),
             self.outbox.clone(),
-            Arc::new(FakeClock::new(paired_at())),
+            self.clock.clone(),
         )
     }
 
@@ -384,7 +387,7 @@ pub struct PairingWorld {
     /// (`fleet/leaving_a_hub.feature`).
     other_hub: Option<Hub>,
     /// How the first agent's last leaving of its hub ended.
-    left: Option<Result<(), AgentPairingError>>,
+    left: Option<Result<domain::maintenance::HoldAfterLeaving, AgentPairingError>>,
     /// How long each listing the first agent's sync runs before its
     /// sessions takes, when the sync runs them
     /// (`fleet/hub_unreachable_alerts.feature`).

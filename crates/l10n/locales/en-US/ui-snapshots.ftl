@@ -110,6 +110,17 @@ ui-maintenance-paused-lease-expired = { $dated ->
        *[no] Maintenance from this { -machine } is paused, because its lease on this repository ran out, and its { -hub } hasn't renewed it.
     }
 
+# A warning above the maintenance section's buttons when this machine left its hub with ladderback unpair, and holds off all maintenance until every lease that hub could have granted any machine has run out, 7 days and an hour after it left (technical design §7.3, decision 213).
+# $ending (text): "yes" when the page says when the hold ends, "no" when the machine noted no time it can read.
+# $until (instant): when the hold ends, read in the viewer's zone; given only when $ending is "yes".
+ui-maintenance-paused-held-after-leaving = { $ending ->
+        [yes] Maintenance from this { -machine } is held until { DATETIME($until, dateStyle: "medium", timeStyle: "short") }, because it left its { -hub }, and a lease that { -hub } granted may still let another { -machine } maintain this repository until then.
+       *[no] Maintenance from this { -machine } is held, because it left its { -hub }, and a lease that { -hub } granted may still let another { -machine } maintain this repository for up to 7 days and an hour after it left.
+    }
+
+# A warning above the maintenance section's buttons when this machine can't read whether it left a hub whose leases may still run, so it holds off all maintenance until it can (technical design §7.3, decision 213).
+ui-maintenance-paused-hold-after-leaving-unreadable = Maintenance from this { -machine } is held, because it can't read whether it left a { -hub } whose leases may still run. Check that its data folder can be read.
+
 # The button that reviews a forget: the snapshots the plans' retention no longer keeps.
 ui-maintenance-forget = Forget snapshots
 

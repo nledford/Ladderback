@@ -1428,6 +1428,12 @@
                 "state": {
                   "const": "paused",
                   "type": "string"
+                },
+                "until": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -1648,7 +1654,9 @@
             "left-out-of-report",
             "no-recorded-id",
             "listing-failing",
-            "lease-expired"
+            "lease-expired",
+            "held-after-leaving",
+            "hold-after-leaving-unreadable"
           ],
           "type": "string"
         },

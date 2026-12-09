@@ -7,6 +7,8 @@
 - **Forks no longer share a number.** Before, every recovery one recovery key signed carried the next number, so two recoveries from one kit, or one beside an ordinary recovery, both stood at the machine's number plus one. Now they can stand at any two numbers. A fork is therefore a recovery whose rotation verifies under the recovery key a machine followed *from*, but whose new recovery key isn't the one it pinned, at any number. Both forks are signed evidence, and the fork detection (#2023) looks for that, not for a second recovery at the same number. Until it is built the machine refuses such a list as it refuses a bad signature.
 - **The numbers can run out.** The number is a `u32`. A recovery numbered 4294967295 leaves none for the next, so no later recovery can be followed and every machine would pair again with a token. `hub-recover` on an empty data folder refuses a typed number that leaves too little room above it (the bound is set below, amended 2026-12-06).
 
+**Amended by [decision 213](213-a-machine-that-leaves-its-hub-holds-its-maintenance.md)** (2026-12-08, #2078): `unpair` holds a machine's maintenance itself for 7 days and an hour after it leaves, so the guide and `hub-recover`'s message no longer ask the person to wait before unpairing.
+
 ## Why
 
 - **The gap.** `hub-recover` compares the seed with `hub-recovery-key` in the data folder, and [decision 120](120-agent-hub-connection-security.md) assumes the registry survives a lost key. When the disk dies with no backup of the data folder, neither is there, and every machine would pair again with a new token, one at a time, and lose its approval.

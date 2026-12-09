@@ -423,6 +423,17 @@ pub enum ErrorCode {
     /// its own (I1, §7.3; decisions 137 and 207). Nothing in the repository
     /// was changed. The argument `alias` names it.
     MaintenanceHubRecovering,
+    /// This machine left its hub, and the hold after leaving still runs: it
+    /// maintains nothing until the old hub's leases would have run out, 7
+    /// days and an hour after it left (I1, §7.3; decision 213). Nothing in
+    /// the repository was changed. The argument `alias` names it, and
+    /// `until` says when the hold ends.
+    MaintenanceHeldAfterLeaving,
+    /// This machine can't read whether it left a hub, so it can't tell
+    /// whether the hold after leaving runs, and maintains nothing until it
+    /// can (I1, §7.3; decision 213). Nothing in the repository was changed.
+    /// The argument `alias` names it.
+    MaintenanceHoldAfterLeavingUnreadable,
     /// The hub holds the prune: this machine is paired with it, and another
     /// machine may be backing up to the repository, or this machine hasn't
     /// heard from its hub in the last 90 seconds (§7.3, layer 2; §16,
@@ -1754,6 +1765,7 @@ impl ErrorCode {
             | Self::MaintenanceNoLease
             | Self::MaintenanceRecoveryHold
             | Self::MaintenanceRecoveryHoldUnreadable
+            | Self::MaintenanceHoldAfterLeavingUnreadable
             | Self::MaintenanceHeldByRemovedMachine
             | Self::MaintenanceHubRecovering
             | Self::MaintenancePruneHeld => &[ArgSpec {
@@ -1770,6 +1782,18 @@ impl ErrorCode {
                 ArgSpec {
                     name: "machine",
                     kind: ArgKind::Text,
+                    optional: false,
+                },
+            ],
+            Self::MaintenanceHeldAfterLeaving => &[
+                ArgSpec {
+                    name: "alias",
+                    kind: ArgKind::Text,
+                    optional: false,
+                },
+                ArgSpec {
+                    name: "until",
+                    kind: ArgKind::Timestamp,
                     optional: false,
                 },
             ],

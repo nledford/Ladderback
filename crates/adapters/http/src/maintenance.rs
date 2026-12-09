@@ -71,6 +71,13 @@ pub enum MaintenanceRefusal {
     /// This machine runs a hub in recovery mode (I1; decision 207): nothing
     /// was stored or run.
     HubRecovering,
+    /// This machine left its hub, and the hold after leaving runs until
+    /// `until` (I1; decision 213): nothing was stored or run.
+    HeldAfterLeaving { until: domain::Timestamp },
+    /// This machine can't read whether it left a hub, so it can't tell
+    /// whether the hold after leaving runs (I1; decision 213): nothing was
+    /// stored or run.
+    HoldAfterLeavingUnreadable,
     /// This machine is paired with a hub, and the hub holds the prune while
     /// another machine may be backing up to the repository: nothing was
     /// stored or run.
@@ -336,6 +343,12 @@ fn answer(alias: &str, error: MaintenanceRefusal) -> (StatusCode, api::ErrorDto)
             text("alias", alias.to_owned()),
             None,
         ),
+        MaintenanceRefusal::HoldAfterLeavingUnreadable => (
+            StatusCode::CONFLICT,
+            ErrorCode::MaintenanceHoldAfterLeavingUnreadable,
+            text("alias", alias.to_owned()),
+            None,
+        ),
         MaintenanceRefusal::HeldByMachine { machine } => (
             StatusCode::CONFLICT,
             ErrorCode::MaintenanceHeldByMachine,
@@ -365,6 +378,21 @@ fn answer(alias: &str, error: MaintenanceRefusal) -> (StatusCode, api::ErrorDto)
             StatusCode::CONFLICT,
             ErrorCode::MaintenanceHubRecovering,
             text("alias", alias.to_owned()),
+            None,
+        ),
+        MaintenanceRefusal::HeldAfterLeaving { until } => (
+            StatusCode::CONFLICT,
+            ErrorCode::MaintenanceHeldAfterLeaving,
+            vec![
+                ("alias", MsgArg::Text(alias.to_owned())),
+                (
+                    "until",
+                    MsgArg::Timestamp {
+                        utc_ms: until.as_millisecond(),
+                        zone: None,
+                    },
+                ),
+            ],
             None,
         ),
         MaintenanceRefusal::PruneHeld => (

@@ -25,6 +25,8 @@ fn asked() -> StandingFacts {
         approved: Some(true),
         left_out: false,
         listing_failing_since: None,
+        held_after_leaving: None,
+        hold_unreadable: false,
     }
 }
 
@@ -210,5 +212,107 @@ fn a_pause_is_dated_from_the_pause_noted_or_the_lease_that_ran_out() {
             reason: PauseReason::LeaseExpired,
             since: Some(at(-30))
         }
+    );
+}
+
+/// A machine that left its hub at `at(-60)`.
+fn left() -> StandingFacts {
+    StandingFacts {
+        held_after_leaving: Some(crate::maintenance::HoldAfterLeaving::on_leaving(
+            None,
+            at(-60),
+        )),
+        ..asked()
+    }
+}
+
+#[test]
+fn a_hold_after_leaving_comes_before_a_live_lease_and_every_other_reason() {
+    let facts = StandingFacts {
+        approved: Some(false),
+        left_out: true,
+        listing_failing_since: Some(at(-5)),
+        ..left()
+    };
+    let until = facts.held_after_leaving.map(|hold| hold.until);
+    let held = with_verdict(leased_until(60), Verdict::Deferred);
+    for repository in [Some(repository()), None] {
+        assert_eq!(
+            MaintenanceStanding::of(&held, repository.as_ref(), &facts, at(0)),
+            MaintenanceStanding::Paused {
+                reason: PauseReason::HeldAfterLeaving {
+                    until: until.unwrap()
+                },
+                since: Some(at(-60))
+            }
+        );
+    }
+}
+
+#[test]
+fn a_hold_after_leaving_doesnt_make_a_repository_not_asked_of_this_machine_its_own() {
+    let facts = StandingFacts {
+        request: Maintenance::Hub,
+        ..left()
+    };
+    assert_eq!(
+        MaintenanceStanding::of(&leased_until(60), Some(&repository()), &facts, at(0)),
+        MaintenanceStanding::NotOurs
+    );
+}
+
+#[test]
+fn a_hold_after_leaving_that_ran_out_gives_way_to_the_lease() {
+    let facts = left();
+    let until = facts.held_after_leaving.unwrap().until;
+    let held = HeldLeases::from_parts(
+        [(
+            repository(),
+            HeldLease {
+                epoch: epoch(3),
+                ends_at: until + crate::SignedDuration::from_hours(1),
+            },
+        )],
+        [],
+        [],
+    );
+    assert_eq!(
+        MaintenanceStanding::of(&held, Some(&repository()), &facts, until),
+        MaintenanceStanding::Maintaining {
+            epoch: epoch(3),
+            until: until + crate::SignedDuration::from_hours(1)
+        }
+    );
+    assert_eq!(
+        reason(&HeldLeases::default(), &facts),
+        PauseReason::HeldAfterLeaving { until }
+    );
+}
+
+/// A machine that can't read whether it left a hub says so before a live
+/// lease, and before a hold it read, on each repository it asks to
+/// maintain, and only on those (decision 213).
+#[test]
+fn a_hold_that_cant_be_read_comes_before_a_live_lease_on_repositories_asked_of_this_machine() {
+    let facts = StandingFacts {
+        hold_unreadable: true,
+        ..left()
+    };
+    for repository in [Some(repository()), None] {
+        assert_eq!(
+            MaintenanceStanding::of(&leased_until(60), repository.as_ref(), &facts, at(0)),
+            MaintenanceStanding::Paused {
+                reason: PauseReason::HoldAfterLeavingUnreadable,
+                since: None
+            }
+        );
+    }
+    let theirs = StandingFacts {
+        request: Maintenance::Hub,
+        ..facts
+    };
+    assert_eq!(
+        MaintenanceStanding::of(&leased_until(60), Some(&repository()), &theirs, at(0)),
+        MaintenanceStanding::NotOurs
     );
 }
