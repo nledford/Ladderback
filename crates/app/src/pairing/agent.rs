@@ -4,8 +4,8 @@ use std::sync::Arc;
 use domain::AgentId;
 use domain::fleet::{
     Approval, Binding, BindingKind, Challenge, Connect, HANDSHAKES, Hostname, HubPin, KEY_BYTES,
-    MachineZone, Nonce, Pair, PairAnswer, PairingToken, PinPresence, PublicKey, Refused, SeedFile,
-    SignedMessage, SigningSeed, decide_one_hub,
+    MachineZone, Nonce, Pair, PairAnswer, PairingToken, PinPresence, PublicKey, Recovery, Refused,
+    SeedFile, SignedMessage, SigningSeed, decide_one_hub,
 };
 use domain::maintenance::{HeldLeases, HoldAfterLeaving};
 
@@ -79,7 +79,8 @@ impl fmt::Debug for AgentHandshake {
 }
 
 /// What the agent keeps between its `Pair` and the hub's answer, with the
-/// connection attempt whose counter `Pair` carries.
+/// connection attempt whose counter `Pair` carries, and the recoveries the
+/// hub's `Challenge` listed.
 #[derive(Debug)]
 pub struct AwaitingPaired {
     handshake: AgentHandshake,
@@ -87,6 +88,7 @@ pub struct AwaitingPaired {
     hub_nonce: Nonce,
     binding: Binding,
     attempt: Attempt,
+    recoveries: Vec<Recovery>,
 }
 
 /// A pairing the hub accepted: the pin the agent keeps, and its own key,
@@ -328,15 +330,16 @@ impl AgentPairing {
     }
 
     /// Whether this machine may pair with `token`'s hub: it pins none, or
-    /// that one. It pairs with no other until it leaves its own with
-    /// `ladderback unpair` (decision 169), and with none while it serves
-    /// as a hub (I10).
+    /// that one, or, while its pin keeps a forked recovery, either hub of
+    /// it (decision 212). It pairs with no other until it leaves its own
+    /// with `ladderback unpair` (decision 169), and with none while it
+    /// serves as a hub (I10).
     pub async fn pins_no_other(&self, token: &PairingToken) -> Result<(), AgentPairingError> {
         // The pairing would leave this machine paired.
         decide_one_hub(self.serving_as_hub, PinPresence::Paired)
             .map_err(|_| AgentPairingError::ServingAsHub)?;
         match self.identity.pin().await? {
-            Some(pin) if pin.hub_key != *token.hub_key() => {
+            Some(pin) if !pin.pairs_with(token.hub_key()) => {
                 Err(AgentPairingError::PinnedToAnotherHub {
                     pinned: pin.hub_key,
                     token: *token.hub_key(),
@@ -395,6 +398,7 @@ impl AgentPairing {
             hub_nonce: challenge.hub_nonce,
             binding,
             attempt,
+            recoveries: challenge.recoveries.clone(),
         };
         Ok((pair, awaiting))
     }
@@ -407,7 +411,11 @@ impl AgentPairing {
     /// epoch floors before it pins this one: they were another hub's, or
     /// this one's from before the agent lost its pin, whose epochs this
     /// hub's only passed (§7.3, #1481). One that pins this hub already keeps
-    /// them, so they still catch a rewound copy of it (decision 137).
+    /// them, so they still catch a rewound copy of it (decision 137). One
+    /// whose pin keeps a forked recovery, paired by a token from the other
+    /// hub of it, moves to that hub as to a new one (decision 212). The pin
+    /// learns the recovery key its own came from out of the recoveries the
+    /// hub listed, the one session a hub proved the token's key in.
     pub async fn take_answer(
         &self,
         awaiting: AwaitingPaired,
@@ -419,6 +427,7 @@ impl AgentPairing {
             hub_nonce,
             binding,
             attempt,
+            recoveries,
         } = awaiting;
         let hub_key = *handshake.token.hub_key();
         let paired = match answer {
@@ -470,21 +479,31 @@ impl AgentPairing {
                         .give_address(handshake.token.address().clone())
                         .unwrap_or(false);
                 let marked = kept.mark_paired(now).is_ok();
-                if given || marked {
+                // Pairing again with a token from the pinned hub says the
+                // person keeps it, of two hubs recovered from one Recovery
+                // Kit (decision 212).
+                let ended = kept.end_fork();
+                let learned = kept.learn_followed_from(&recoveries).unwrap_or(false);
+                if given || marked || ended || learned {
                     self.identity.write_pin(&kept).await?;
                 }
                 kept
             }
-            Some(other) => {
+            Some(other) if !other.pairs_with(&hub_key) => {
                 return Err(AgentPairingError::PinnedToAnotherHub {
                     pinned: other.hub_key,
                     token: hub_key,
                 });
             }
-            None => {
-                // Forgotten first: a failure here leaves no pin, so the
-                // floors never stay under the new hub's.
+            // No pin, or one whose forked recovery the token's hub is the
+            // other hub of: the person keeps that one, and the machine
+            // moves to it, remembering the hub it leaves (decision 212).
+            before => {
+                // Forgotten first: a failure here leaves the pin as it
+                // was, so the floors never stay under the new hub's. The
+                // pauses go too: a next hub's pauses count from its own.
                 self.leases.save(&HeldLeases::default()).await?;
+                self.leases.save_pauses(&HeldLeases::default()).await?;
                 // A machine that left its hub on a release that kept its
                 // reports sends none of them to this one (#2078).
                 self.outbox
@@ -497,8 +516,12 @@ impl AgentPairing {
                     paired.recovery_key,
                     handshake.token.address().clone(),
                 );
-                // A new pin has room for it.
+                // A new pin has room for these.
                 pin.paired_at = Some(now);
+                pin.learn_followed_from(&recoveries).unwrap_or(false);
+                if let Some(before) = &before {
+                    pin.moved_from(before);
+                }
                 self.identity.write_pin(&pin).await?;
                 pin
             }

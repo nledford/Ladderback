@@ -416,6 +416,7 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 | ErrorCode::MaintenanceHubRecovering
                 | ErrorCode::MaintenanceHeldAfterLeaving
                 | ErrorCode::MaintenanceHoldAfterLeavingUnreadable
+                | ErrorCode::MaintenanceHubForked
                 | ErrorCode::MaintenancePruneHeld
                 | ErrorCode::RetentionKeepsNothing
                 | ErrorCode::MaintenanceKindUnknown
@@ -476,6 +477,7 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 | ErrorCode::HubUnreachable
                 | ErrorCode::HubPinMismatch
                 | ErrorCode::PinnedToAnotherHub
+                | ErrorCode::HubForked
                 | ErrorCode::HubPairedWithAHub
                 | ErrorCode::HubUntrusted
                 | ErrorCode::HubTlsRefused

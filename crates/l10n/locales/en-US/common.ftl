@@ -54,5 +54,8 @@
 }
 
 # The machine that runs with `--hub`: it holds the registry of the machines that pair with it, who owns what, and their history (technical design §3.1).
--hub = hub
+-hub = { $form ->
+   *[one] hub
+    [other] hubs
+}
 

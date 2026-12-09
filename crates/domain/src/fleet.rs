@@ -79,7 +79,7 @@ pub use outbox::{
     release_kind, released_kind, report_kind, repos_kind, starts_new_epoch, withheld_kind,
 };
 pub use own_address::HubOwnAddress;
-pub use pin::{FRESH_PAIRING, HubPin, MAX_PIN_BYTES, PinRefused};
+pub use pin::{FRESH_PAIRING, HubPin, KeptFork, MAX_PIN_BYTES, PinRefused};
 pub use plans::{
     LastRun, LastRunOutcome, MAX_PLANS_REPORTED, MAX_SKIPS_REPORTED, OverdueAt, PlansReport,
     ReportedPlan, ReportedProgress, ReportedSkips, plans_ack_kind, plans_kind, progress_kind,
@@ -96,7 +96,7 @@ pub use reads::{
 pub use recovery::{
     HubRecoveries, MAX_RECOVERIES, MAX_RECOVERIES_BYTES, Recovery, RecoveryRefused,
 };
-pub use recovery_chain::{ChainRefused, Followed, follow_recoveries};
+pub use recovery_chain::{ChainRefused, Followed, follow_recoveries, fork_against, fork_between};
 pub use recovery_hold::{HOLD, HoldRefused, MAX_HOLD_BYTES, RecoveryHold};
 pub use recovery_kit::{
     KIT_GROUP_ASKED_FOR, KIT_IN_BROWSER_FOR, KIT_OPENED_FOR, KitAct, KitGroupAsks, KitOpenings,

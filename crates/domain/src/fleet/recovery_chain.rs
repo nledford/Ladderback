@@ -13,7 +13,7 @@ use super::signed::SignedBytes;
 
 /// What a machine follows of a hub's recoveries: the hub key and the
 /// recovery key the highest recovery above its pin hands over to, under
-/// that recovery's number.
+/// that recovery's number, and the recovery key that signed it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Followed {
     /// The recovery number the machine holds from now on.
@@ -22,6 +22,10 @@ pub struct Followed {
     pub hub_key: PublicKey,
     /// The recovery key the next recovery must be signed by.
     pub recovery_key: PublicKey,
+    /// The recovery key the machine followed from: the one that signed the
+    /// recovery it follows. A second recovery signed by it that hands over
+    /// to another key is a forked recovery (decision 212).
+    pub from: PublicKey,
 }
 
 /// Why a machine follows none of a hub's recoveries, and keeps its pin.
@@ -32,12 +36,8 @@ pub enum ChainRefused {
     /// A number is missing between two recoveries of the list.
     Gap,
     /// A statement isn't signed by the recovery key it must be signed by.
-    ///
-    /// This includes a fork: a recovery whose rotation verifies under the
-    /// recovery key the machine followed *from*, but whose new recovery key
-    /// isn't the one it pinned, at any number. That is signed evidence of a
-    /// second recovery from one Recovery Kit, not a forged signature; slice
-    /// 5f (#2023) splits it into its own refusal.
+    /// A forked recovery is told apart before the chain is followed
+    /// ([`fork_against`]).
     Signature,
 }
 
@@ -110,7 +110,81 @@ pub fn follow_recoveries(
         number: last.number,
         hub_key: last.new_hub_key,
         recovery_key: last.new_recovery_key,
+        from: last.old_recovery_key,
     }))
+}
+
+/// The recovery of `recoveries`, a hub's list, that forks the chain at
+/// `from`, the recovery key the machine followed from to `pinned`, the one
+/// it pins: a recovery `from` signed that hands over to another recovery
+/// key than `pinned`, at any number. Its rotation, checked by `verifies`,
+/// proves that the holder of one Recovery Kit recovered the hub twice, and
+/// its handover, checked too, names the other hub's key; one whose
+/// statements don't both verify proves nothing and is passed over
+/// (decision 212).
+pub fn fork_against<'a>(
+    from: PublicKey,
+    pinned: PublicKey,
+    recoveries: impl IntoIterator<Item = &'a Recovery>,
+    verifies: impl Fn(&PublicKey, &SignedBytes, &Signature) -> bool,
+) -> Option<Recovery> {
+    recoveries
+        .into_iter()
+        .find(|recovery| {
+            recovery.old_recovery_key == from
+                && recovery.new_recovery_key != pinned
+                && signed_by(recovery, &from, &verifies)
+        })
+        .cloned()
+}
+
+/// Whether both of `recovery`'s statements, its rotation and its handover,
+/// were signed by `key`.
+fn signed_by(
+    recovery: &Recovery,
+    key: &PublicKey,
+    verifies: impl Fn(&PublicKey, &SignedBytes, &Signature) -> bool,
+) -> bool {
+    verifies(
+        key,
+        &recovery.rotation().to_bytes(),
+        &recovery.rotation_signature,
+    ) && verifies(
+        key,
+        &recovery.handover().to_bytes(),
+        &recovery.handover_signature,
+    )
+}
+
+/// The recovery of `theirs` that forks it from `ours`, two hubs' lists
+/// that one probe found, each followed from `pinned`, the recovery key the
+/// machine pins: none when both reach one recovery key, or one list holds
+/// the recovery key the other reaches, as an old hub that ran on after an
+/// ordinary recovery does (decision 137). Otherwise the first recovery of
+/// `theirs` that hands over to a key `ours` never reaches, signed by
+/// `pinned` or by a key `ours` reaches, its rotation and handover checked
+/// by `verifies` (decision 212).
+pub fn fork_between(
+    pinned: PublicKey,
+    ours: &[Recovery],
+    theirs: &[Recovery],
+    verifies: impl Fn(&PublicKey, &SignedBytes, &Signature) -> bool,
+) -> Option<Recovery> {
+    let reached = |list: &[Recovery]| list.last().map_or(pinned, |last| last.new_recovery_key);
+    let holds = |list: &[Recovery], key: PublicKey| {
+        key == pinned || list.iter().any(|recovery| recovery.new_recovery_key == key)
+    };
+    if holds(ours, reached(theirs)) || holds(theirs, reached(ours)) {
+        return None;
+    }
+    theirs
+        .iter()
+        .find(|recovery| {
+            !holds(ours, recovery.new_recovery_key)
+                && holds(ours, recovery.old_recovery_key)
+                && signed_by(recovery, &recovery.old_recovery_key, &verifies)
+        })
+        .cloned()
 }
 
 #[cfg(test)]

@@ -43,7 +43,7 @@ pub enum Followed {
     NotAHostname(NotAHostname),
     /// The hub there proved the pinned key and its `Welcome` held: the pin
     /// keeps the address.
-    Kept(Connected),
+    Kept(Box<Connected>),
     /// The hub there no longer knows this machine, or the machine lost its
     /// key: it pairs again, with a token, at that address.
     PairsAgain(ConnectFailure),
@@ -88,7 +88,7 @@ impl ConnectToHub {
 /// What a connection to the hub at the address the person gave came to.
 fn followed(outcome: Result<Connected, ConnectFailure>) -> Followed {
     match outcome {
-        Ok(connected) => Followed::Kept(connected),
+        Ok(connected) => Followed::Kept(Box::new(connected)),
         Err(failure) if failure.pairs_again() => Followed::PairsAgain(failure),
         Err(failure) => Followed::NotKept(failure),
     }
@@ -281,6 +281,22 @@ impl ConnectFailure {
                     detail: Some(refusal.code.as_str().to_owned()),
                 }),
             },
+            Self::Forked(forked) => Unconnected::Refused(Refusal {
+                code: ErrorCode::HubForked,
+                args: vec![
+                    ("hub", text(Fingerprint::of_key(&forked.hub_key))),
+                    ("number", MsgArg::Count(u64::from(forked.number))),
+                    (
+                        "other",
+                        text(Fingerprint::of_key(&forked.other.new_hub_key)),
+                    ),
+                    (
+                        "other_number",
+                        MsgArg::Count(u64::from(forked.other.number)),
+                    ),
+                ],
+                detail: None,
+            }),
             Self::PinFull | Self::Identity(_) | Self::Signing(_) | Self::Random(_) => {
                 Unconnected::Refused(Refusal {
                     code: ErrorCode::Unknown,

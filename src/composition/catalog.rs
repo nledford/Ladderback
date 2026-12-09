@@ -481,6 +481,7 @@ fn told_failure(reason: &FailureReason) -> Option<SnapshotsError> {
         | M::HubRecovering
         | M::HeldAfterLeaving { .. }
         | M::HoldAfterLeavingUnreadable
+        | M::HubForked
         | M::PruneHeld
         | M::UnknownPlan { .. }
         | M::Busy { .. }
@@ -996,6 +997,7 @@ fn standing_dto(
                 PauseReason::HoldAfterLeavingUnreadable => {
                     (api::PauseReasonDto::HoldAfterLeavingUnreadable, None, None)
                 }
+                PauseReason::HubForked => (api::PauseReasonDto::HubForked, None, None),
             };
             api::MaintenanceStandingDto::Paused {
                 reason,

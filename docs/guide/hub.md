@@ -74,6 +74,10 @@ Where no terminal can ask, give the number with `--number 2` and the fingerprint
 
 One Recovery Kit recovers a hub once: once the new kit is stored and confirmed, and the data folder the command named is the hub's, destroy the old one. For 7 days and an hour of running after the recovery, while the old hub's leases run out, the hub grants no lease and Settings shows the time left; backups go on meanwhile.
 
+If two hubs are recovered from one Recovery Kit, as when the old computer comes back and is recovered again, each grants leases of its own, and two machines could maintain one repository. A machine that reaches both, at the address you gave it and its token's, says two hubs were recovered from one Recovery Kit, naming both hubs' key fingerprints. From then on it runs only checks in its repositories, and the repository list and the Snapshots page say why; it keeps its leases, so its hub grants them to no other machine.
+
+Stop the hub you don't keep, then pair each such machine with a pairing token from the hub you keep ([Pairing a machine](#pairing-a-machine)), whichever of the two it was paired with: no `ladderback unpair` first. That ends the pause, and the stopped hub doesn't raise it again. A machine that moves to the other hub this way drops the leases it held from the stopped one and maintains under the new hub's grants alone. A prune or forget already deleting when the machine saw the two hubs runs to its end.
+
 For now, each machine joins the recovered hub as a new one. A machine still paired with the old hub refuses the recovered hub's token, so on each machine: stop its Ladderback, run `ladderback unpair` ([Leaving a hub](#leaving-a-hub)), then pair it with a new pairing token from the recovered hub ([Pairing a machine](#pairing-a-machine)). You can unpair at once: a machine that leaves a hub maintains nothing for 7 days and an hour, until every lease the old hub granted has run out, so no two machines maintain one repository.
 
 ## Pairing a machine

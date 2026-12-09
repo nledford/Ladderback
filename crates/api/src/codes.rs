@@ -434,6 +434,11 @@ pub enum ErrorCode {
     /// can (I1, §7.3; decision 213). Nothing in the repository was changed.
     /// The argument `alias` names it.
     MaintenanceHoldAfterLeavingUnreadable,
+    /// This machine saw two hubs recovered from one Recovery Kit, a forked
+    /// recovery, so it runs nothing but checks until a token pairs it again
+    /// (I1, §7.2; decision 212). Nothing in the repository was changed. The
+    /// argument `alias` names it.
+    MaintenanceHubForked,
     /// The hub holds the prune: this machine is paired with it, and another
     /// machine may be backing up to the repository, or this machine hasn't
     /// heard from its hub in the last 90 seconds (§7.3, layer 2; §16,
@@ -739,6 +744,13 @@ pub enum ErrorCode {
     /// the argument `token`: it pairs with no other hub until it leaves its
     /// own (decision 169). Nothing was sent.
     PinnedToAnotherHub,
+    /// Two hubs were recovered from one Recovery Kit, a forked recovery:
+    /// the hub this machine follows, whose key fingerprint is the argument
+    /// `hub` under the recovery number `number`, and another, whose key
+    /// fingerprint is `other` under `other_number` (decision 212). The
+    /// machine proved itself to neither here, and runs nothing but checks
+    /// until a token pairs it again.
+    HubForked,
     /// A machine paired with a hub can't serve as a hub, and a hub pairs
     /// with no other hub (I10): the daemon didn't start as a hub while this
     /// machine pins one, or `pair` sent nothing while it serves as one. It
@@ -1353,6 +1365,28 @@ impl ErrorCode {
                 kind: ArgKind::Count,
                 optional: false,
             }],
+            Self::HubForked => &[
+                ArgSpec {
+                    name: "hub",
+                    kind: ArgKind::Text,
+                    optional: false,
+                },
+                ArgSpec {
+                    name: "number",
+                    kind: ArgKind::Count,
+                    optional: false,
+                },
+                ArgSpec {
+                    name: "other",
+                    kind: ArgKind::Text,
+                    optional: false,
+                },
+                ArgSpec {
+                    name: "other_number",
+                    kind: ArgKind::Count,
+                    optional: false,
+                },
+            ],
             Self::PinnedToAnotherHub => &[
                 ArgSpec {
                     name: "pinned",
@@ -1772,6 +1806,7 @@ impl ErrorCode {
             | Self::MaintenanceHoldAfterLeavingUnreadable
             | Self::MaintenanceHeldByRemovedMachine
             | Self::MaintenanceHubRecovering
+            | Self::MaintenanceHubForked
             | Self::MaintenancePruneHeld => &[ArgSpec {
                 name: "alias",
                 kind: ArgKind::Text,

@@ -194,6 +194,34 @@ Feature: Recovering the hub with its recovery seed
     When the hub restarts on the same address
     Then the hub soon shows "e2e-laptop" online
 
+  # A second hub recovered from the kit the hub was recovered from is a
+  # forked recovery: the machine shown its address keeps the second
+  # recovery, runs nothing but checks, and keeps its hub (§16, decision 212).
+  @e2e
+  Scenario: A machine shown a second hub recovered from the same kit stops maintaining
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    And the hub's recovery seed is kept from its kit
+    And a machine named "e2e-laptop" paired with the token from its terminal
+    And the machine has the plan "documents" over a real repository
+    And the repository's ID is known
+    And the machine maintains the repository
+    And the hub has stopped
+    And the person approved "e2e-laptop" at the hub's terminal
+    When the hub serves again on the same address
+    And the machine's daemon starts
+    Then the hub soon shows "e2e-laptop" online
+    When the hub stops
+    And the hub's terminal runs the hub-recover command with --out and a new file, the seed on standard input in groups
+    And the hub serves again on the same address
+    Then the hub soon shows "e2e-laptop" online
+    And the machine's hub-pin names the hub's new key and recovery key, under recovery 1
+    When a second hub is recovered onto an empty data folder from the same kit with --number 0, and serves on loopback
+    And the person gives the machine the second hub's loopback address from its terminal
+    Then the machine says two hubs were recovered from one Recovery Kit, naming both hubs' keys
+    And the machine's hub-pin keeps the second hub's recovery, and still names the first hub's key
+    And the machine soon lists "demo" as paused because two hubs were recovered from one Recovery Kit
+
   # A hub whose data folder was last used on another computer is in
   # recovery mode, and hub-recover ends it only once the person says the
   # old hub is stopped or gone: asked at its terminal, or said ahead with

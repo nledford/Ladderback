@@ -127,6 +127,34 @@ async fn i1_a_pin_that_cant_be_read_maintains_nothing() {
     );
 }
 
+/// A pin that can't be read may be one whose forked recovery is the line
+/// it can't read: a live lease then permits a check alone, never a prune
+/// or a forget (I1; decision 212).
+#[tokio::test]
+async fn i1_a_pin_that_cant_be_read_permits_only_checks_under_a_live_lease() {
+    let machine = machine(paired().await);
+    machine
+        .leases
+        .take(&grants(start()), 0, start())
+        .await
+        .unwrap();
+    let unreadable = MaintenanceLeases::new(
+        Arc::new(InMemoryIdentity::unreadable(IdentityError::Damaged {
+            file: KeyFile::HubPin,
+        })),
+        machine.cache.clone(),
+        machine.clock.clone(),
+    );
+    assert_eq!(
+        unreadable.permits(Some(&repository('a'))).await,
+        Err(NoLease::NoneHeld)
+    );
+    assert_eq!(
+        unreadable.permits_check(Some(&repository('a'))).await,
+        Ok(Some(epoch(1)))
+    );
+}
+
 #[tokio::test]
 async fn grants_and_floors_are_kept_and_released() {
     let machine = machine(paired().await);
@@ -1480,4 +1508,149 @@ impl LeaseCache for HeldLeasesUnreadable {
     ) -> Result<domain::maintenance::HoldAfterLeaving, StoreError> {
         Ok(*hold)
     }
+}
+
+/// A paired machine whose pin keeps a forked recovery seen at `seen_at`.
+async fn forked(seen_at: Timestamp) -> Arc<InMemoryIdentity> {
+    let identity = paired().await;
+    let mut pin = identity.pin().await.unwrap().unwrap();
+    let key = |byte| PublicKey::from_bytes([byte; 32]).unwrap();
+    let other = domain::fleet::Recovery {
+        number: 3,
+        made_at: domain::fleet::EpochSeconds::from_seconds(1_800_000_000),
+        old_recovery_key: key(8),
+        new_recovery_key: key(10),
+        new_hub_key: key(11),
+        handover_signature: domain::fleet::Signature::from_bytes([0; 64]).unwrap(),
+        rotation_signature: domain::fleet::Signature::from_bytes([0; 64]).unwrap(),
+    };
+    assert_eq!(pin.keep_fork(other, seen_at), Ok(true));
+    identity.write_pin(&pin).await.unwrap();
+    identity
+}
+
+/// A machine that saw two hubs recovered from one Recovery Kit runs
+/// nothing but checks, and a check still needs its live lease (I1;
+/// decision 212).
+#[tokio::test]
+async fn i1_a_machine_that_saw_a_forked_recovery_runs_only_checks() {
+    let split = machine(forked(start()).await);
+    split
+        .leases
+        .take(&grants(start()), 0, start())
+        .await
+        .unwrap();
+    assert_eq!(
+        split.leases.permits(Some(&repository('a'))).await,
+        Err(NoLease::HubForked)
+    );
+    assert_eq!(
+        split.leases.permits_check(Some(&repository('a'))).await,
+        Ok(Some(epoch(1)))
+    );
+    assert_eq!(
+        split.leases.permits_check(Some(&repository('b'))).await,
+        Err(NoLease::NoneHeld)
+    );
+    // An unforked machine's check is permitted as any run is.
+    let plain = machine_with_lease().await;
+    assert_eq!(
+        plain.leases.permits_check(Some(&repository('a'))).await,
+        Ok(Some(epoch(1)))
+    );
+    assert_eq!(
+        plain.leases.permits_check(Some(&repository('b'))).await,
+        Err(NoLease::NoneHeld)
+    );
+    let unpaired = machine(Arc::new(InMemoryIdentity::default()));
+    assert_eq!(unpaired.leases.permits_check(None).await, Ok(None));
+}
+
+async fn machine_with_lease() -> Machine {
+    let machine = machine(paired().await);
+    machine
+        .leases
+        .take(&grants(start()), 0, start())
+        .await
+        .unwrap();
+    machine
+}
+
+/// A machine that saw two hubs recovered from one Recovery Kit says its
+/// maintenance is paused for it on every repository it maintains, since it
+/// first saw them, its live lease notwithstanding (decision 212).
+#[tokio::test]
+async fn a_machine_that_saw_a_forked_recovery_says_its_maintenance_is_paused_for_it() {
+    use domain::maintenance::{MaintenanceStanding, PauseReason};
+
+    let seen = start().checked_sub(SignedDuration::from_hours(1)).unwrap();
+    let machine = machine(forked(seen).await);
+    machine
+        .leases
+        .take(&grants(start()), 0, start())
+        .await
+        .unwrap();
+    let standings = machine
+        .leases
+        .standings(&many(2), Some(true), &std::collections::BTreeMap::new())
+        .await;
+    let paused = MaintenanceStanding::Paused {
+        reason: PauseReason::HubForked,
+        since: Some(seen),
+    };
+    assert_eq!(standings.get(&alias("repo-0")), Some(&paused));
+    assert_eq!(standings.get(&alias("repo-1")), Some(&paused));
+    assert_eq!(
+        standings.get(&alias("kept")),
+        Some(&MaintenanceStanding::NotOurs)
+    );
+}
+
+/// A forked machine that then left its hub is held after leaving, not
+/// paused for the fork: leaving is the stronger fact, as the machine then
+/// has no hub at all, and the hold refuses even a check, which the fork
+/// alone permits. A hold it can't read refuses as unreadable, fork or not
+/// (I1; decisions 212 and 213).
+#[tokio::test]
+async fn i1_a_forked_machine_that_left_its_hub_is_held_after_leaving() {
+    use domain::maintenance::{MaintenanceStanding, PauseReason};
+
+    let machine = machine(forked(start()).await);
+    machine
+        .leases
+        .take(&grants(start()), 0, start())
+        .await
+        .unwrap();
+    let hold = machine.cache.leave(&left()).await.unwrap();
+    let held = Err(NoLease::HeldAfterLeaving { until: hold.until });
+    assert_eq!(machine.leases.permits(Some(&repository('a'))).await, held);
+    assert_eq!(
+        machine.leases.permits_check(Some(&repository('a'))).await,
+        held
+    );
+    let standings = machine
+        .leases
+        .standings(&many(1), Some(true), &std::collections::BTreeMap::new())
+        .await;
+    assert_eq!(
+        standings.get(&alias("repo-0")),
+        Some(&MaintenanceStanding::Paused {
+            reason: PauseReason::HeldAfterLeaving { until: hold.until },
+            since: Some(hold.left_at),
+        })
+    );
+
+    let unreadable = MaintenanceLeases::new(
+        forked(start()).await,
+        Arc::new(Unreadable),
+        Arc::new(FakeClock::new(start())),
+    );
+    assert_eq!(
+        unreadable.permits(Some(&repository('a'))).await,
+        Err(NoLease::HoldAfterLeavingUnreadable)
+    );
+    assert_eq!(
+        unreadable.permits_check(Some(&repository('a'))).await,
+        Err(NoLease::HoldAfterLeavingUnreadable)
+    );
 }

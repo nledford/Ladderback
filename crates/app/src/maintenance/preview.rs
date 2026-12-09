@@ -72,7 +72,9 @@ impl RunMaintenance {
         // agent is found to maintain the repository.
         let config = self.maintained(alias).await?;
         let (access, secret_warnings) = self.identified(op, &config, alias).await?;
-        self.leased(alias, access.id.as_ref(), Claim::Judge).await?;
+        let reads_only = matches!(kind, MaintenanceKind::Check);
+        self.leased(alias, access.id.as_ref(), Claim::Judge, reads_only)
+            .await?;
         // A scheduled prune the hub holds waits for it rather than ends
         // (decision 184, point 5); the hold is judged again as it takes
         // its slot, as a person's prune's is.
@@ -503,6 +505,7 @@ impl RunMaintenance {
         alias: &RepositoryAlias,
         repository: Option<&RepositoryId>,
         claim: Claim,
+        reads_only: bool,
     ) -> Result<Option<LeaseEpoch>, SlotRefused> {
         let refused = |why: NoLease| {
             let (code, because) = no_lease_because(&why);
@@ -513,6 +516,7 @@ impl RunMaintenance {
             SlotRefused::NoLease(why)
         };
         let paired = match &self.leases {
+            Some(leases) if reads_only => leases.permits_check(repository).await,
             Some(leases) => leases.permits(repository).await,
             None => Ok(None),
         };

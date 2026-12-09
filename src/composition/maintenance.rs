@@ -703,6 +703,9 @@ pub(super) async fn refusal(
         MaintenanceError::NoLease(domain::maintenance::NoLease::HoldAfterLeavingUnreadable) => {
             MaintenanceRefusal::HoldAfterLeavingUnreadable
         }
+        MaintenanceError::NoLease(domain::maintenance::NoLease::HubForked) => {
+            MaintenanceRefusal::HubForked
+        }
         MaintenanceError::NoLease(_) => MaintenanceRefusal::NoLease,
         MaintenanceError::PruneHeld => MaintenanceRefusal::PruneHeld,
         // The configuration is refused as a save of it is (#347).
@@ -1290,6 +1293,10 @@ mod tests {
             (
                 domain::maintenance::NoLease::HoldAfterLeavingUnreadable,
                 MaintenanceRefusal::HoldAfterLeavingUnreadable,
+            ),
+            (
+                domain::maintenance::NoLease::HubForked,
+                MaintenanceRefusal::HubForked,
             ),
         ] {
             assert_eq!(

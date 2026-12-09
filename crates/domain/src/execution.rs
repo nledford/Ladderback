@@ -343,6 +343,10 @@ pub enum TurnRefusal {
     /// nothing, the repository `alias` included, until it can (I1;
     /// decision 213).
     HoldAfterLeavingUnreadable { alias: RepositoryAlias },
+    /// This machine saw two hubs recovered from one Recovery Kit, so it
+    /// runs nothing in the repository `alias` but checks until a token
+    /// pairs it again (I1; decision 212).
+    HubForked { alias: RepositoryAlias },
     /// The hub holds the prune of the repository `alias` (§7.3, layer 2).
     PruneHeld { alias: RepositoryAlias },
     /// Another maintenance operation, `running`, holds the repository (I7).
@@ -364,6 +368,7 @@ impl TurnRefusal {
             Self::HubRecovering { .. } => "maintenance-hub-recovering",
             Self::HeldAfterLeaving { .. } => "maintenance-held-after-leaving",
             Self::HoldAfterLeavingUnreadable { .. } => "maintenance-hold-after-leaving-unreadable",
+            Self::HubForked { .. } => "maintenance-hub-forked",
             Self::PruneHeld { .. } => "maintenance-prune-held",
             Self::Busy { .. } => "maintenance-busy",
         }

@@ -115,7 +115,8 @@ impl RunMaintenance {
         if matches!(job, Job::Prune(_)) {
             self.unheld(&alias, opened).await?;
         }
-        let lease = self.leased(&alias, opened, Claim::Take).await?;
+        let reads_only = matches!(job, Job::Check(_));
+        let lease = self.leased(&alias, opened, Claim::Take, reads_only).await?;
         #[expect(
             clippy::expect_used,
             reason = "the operation is queued, as the run's own and nothing else's, until here"
@@ -202,6 +203,10 @@ pub(super) fn no_lease_because(why: &NoLease) -> (&'static str, &'static str) {
         NoLease::HoldAfterLeavingUnreadable => (
             "maintenance-hold-after-leaving-unreadable",
             "can't read whether it left a hub, and maintains nothing until it can",
+        ),
+        NoLease::HubForked => (
+            "maintenance-hub-forked",
+            "saw two hubs recovered from one Recovery Kit, so it runs nothing but checks until a token pairs it again",
         ),
     }
 }

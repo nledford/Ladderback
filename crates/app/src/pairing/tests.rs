@@ -768,6 +768,52 @@ async fn a_kept_pin_with_no_room_for_when_it_paired_pairs_all_the_same() {
     assert_eq!(identity.pin().await.unwrap(), Some(full));
 }
 
+/// A kept pin too full to say when it paired again, whose forked recovery
+/// a token from the pinned hub ends, is written without the fork: the
+/// person keeps this hub, and a restart doesn't raise the fork again
+/// (decision 212).
+#[tokio::test]
+async fn a_full_pin_whose_fork_a_token_ends_is_written_without_it() {
+    let hub = Hub::new(1);
+    let keys = hub.pairing.keys().await.unwrap();
+    let identity = Arc::new(InMemoryIdentity::default());
+    let mut forked = domain::fleet::HubPin::new(
+        *keys.key(),
+        pinned(),
+        *keys.recovery_key(),
+        HubAddress::parse("https://hub.example:9443").unwrap(),
+    );
+    let blank = Signature::from_bytes([0; 64]).unwrap();
+    let other_key = FakeSigning
+        .public_key(&domain::fleet::SigningSeed::from_bytes([0x45; 32]))
+        .unwrap();
+    let other = domain::fleet::Recovery {
+        number: 1,
+        made_at: domain::fleet::EpochSeconds::from_seconds(1_800_000_100),
+        old_recovery_key: *keys.recovery_key(),
+        new_recovery_key: other_key,
+        new_hub_key: other_key,
+        handover_signature: blank,
+        rotation_signature: blank,
+    };
+    assert_eq!(forked.keep_fork(other, paired_at()), Ok(true));
+    let mut text = forked.to_text();
+    let mut n = 0;
+    while text.len() + 14 <= domain::fleet::MAX_PIN_BYTES {
+        text.push_str(&format!("x{n:07} = 1\n"));
+        n += 1;
+    }
+    let full = domain::fleet::HubPin::parse(&text).unwrap();
+    identity.write_pin(&full).await.unwrap();
+    let token = hub.token(pinned()).await;
+    let paired = pair(&hub, &agent(identity.clone()), token).await.unwrap();
+    assert_eq!(paired.pin.paired_at, None, "no room for when it paired");
+    assert!(paired.pin.fork().is_none());
+    let reloaded = identity.pin().await.unwrap().unwrap();
+    assert!(reloaded.fork().is_none(), "the ended fork stays ended");
+    assert_eq!(reloaded, paired.pin);
+}
+
 /// A kept pin with room for the hub's new address but not for when it
 /// paired too keeps the address, which reaches the hub, and pairs: when
 /// it paired only goes in where there is room after it.
@@ -1500,6 +1546,49 @@ async fn a_machine_leaving_its_hub_drops_that_hubs_pauses() {
     )]);
     cache.save_pauses(&paused).await.unwrap();
     assert!(agent.leave().await.is_ok());
+    assert_eq!(cache.load().await.unwrap().pauses().count(), 0);
+}
+
+/// A token from the other hub of a fork the machine keeps moves it to that
+/// hub, and the pauses of the hub it left go with it, as when it leaves:
+/// the new hub's 14-day alert counts from its own pause (decision 212).
+#[tokio::test]
+async fn a_token_from_the_other_hub_of_a_fork_drops_the_pauses_of_the_hub_left() {
+    let left = Hub::new(1);
+    let other = Hub::new(2);
+    let left_keys = left.pairing.keys().await.unwrap();
+    let other_keys = other.pairing.keys().await.unwrap();
+    let identity = Arc::new(InMemoryIdentity::default());
+    let cache = Arc::new(InMemoryLeaseCache::default());
+    let agent = agent_keeping(identity.clone(), cache.clone());
+    pair(&left, &agent, left.token(pinned()).await)
+        .await
+        .unwrap();
+    let mut forked = identity.pin().await.unwrap().unwrap();
+    let blank = Signature::from_bytes([0; 64]).unwrap();
+    let fork = domain::fleet::Recovery {
+        number: 1,
+        made_at: domain::fleet::EpochSeconds::from_seconds(1_800_000_100),
+        old_recovery_key: *left_keys.recovery_key(),
+        new_recovery_key: *other_keys.recovery_key(),
+        new_hub_key: *other_keys.key(),
+        handover_signature: blank,
+        rotation_signature: blank,
+    };
+    assert_eq!(forked.keep_fork(fork, paired_at()), Ok(true));
+    identity.write_pin(&forked).await.unwrap();
+    let paused = HeldLeases::default().with_pauses([(
+        RepositoryId::parse(&"a".repeat(64)).unwrap(),
+        domain::maintenance::Pause {
+            since: Timestamp::from_second(1_800_000_000).unwrap(),
+            alerted: true,
+        },
+    )]);
+    cache.save_pauses(&paused).await.unwrap();
+    let paired = pair(&other, &agent, other.token(pinned()).await)
+        .await
+        .unwrap();
+    assert_eq!(paired.pin.hub_key, *other_keys.key());
     assert_eq!(cache.load().await.unwrap().pauses().count(), 0);
 }
 

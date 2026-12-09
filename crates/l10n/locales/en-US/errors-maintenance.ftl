@@ -73,6 +73,12 @@ error-maintenance-hub-starting = { $count ->
 # $alias (text): the repository's alias, such as demo.
 error-maintenance-hub-recovering = The { -hub } is in recovery mode and maintains nothing until the recovery ends, so nothing in the { -repository } { $alias } was changed, and nothing was kept to run later. The { -hub }'s page says how to end it.
 
+# A maintenance run was refused: this machine saw two hubs recovered from one
+# Recovery Kit, so it runs nothing but checks until a token pairs it again
+# (decision 212). Nothing was stored or changed.
+# $alias (text): the repository's alias, such as demo.
+error-maintenance-hub-forked = This { -machine } saw two { -hub(form: "other") } recovered from one Recovery Kit, so it runs nothing but checks, and nothing in the { -repository } { $alias } was changed. Stop the { -hub } you don't keep, then pair this { -machine } with a token from the { -hub } you keep.
+
 # This machine can't read, from its database, whether it left a hub with
 # ladderback unpair and still holds off maintenance, so it maintains nothing,
 # paired or not, until it can. Nothing was stored or changed.

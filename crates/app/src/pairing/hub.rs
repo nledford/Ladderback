@@ -182,6 +182,12 @@ impl HubKeys {
         &self.key
     }
 
+    /// The recoveries the hub keeps, oldest first.
+    #[cfg(test)]
+    pub(crate) fn recoveries(&self) -> &[domain::fleet::Recovery] {
+        self.recoveries.as_slice()
+    }
+
     /// The recovery key's public half, which `Paired` gives the agent.
     pub const fn recovery_key(&self) -> &PublicKey {
         &self.recovery_key

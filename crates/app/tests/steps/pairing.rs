@@ -35,6 +35,8 @@ use super::Agent;
 mod dialog;
 #[path = "failure_words.rs"]
 mod failure_words;
+#[path = "forked_recovery.rs"]
+mod forked_recovery;
 #[path = "held_prunes.rs"]
 mod held_prunes;
 #[path = "hub_commands.rs"]
@@ -210,12 +212,18 @@ impl Hub {
     }
 
     async fn restarted_on(&self, identity: Arc<InMemoryIdentity>) -> Self {
+        self.restarted_drawing(identity, 2).await
+    }
+
+    /// [`Self::restarted_on`], drawing its tokens from `seed`, so a hub on
+    /// this registry makes tokens of its own.
+    async fn restarted_drawing(&self, identity: Arc<InMemoryIdentity>, seed: u64) -> Self {
         let pairing = Arc::new(
             HubPairing::new(
                 self.registry.clone(),
                 identity.clone(),
                 Arc::new(FakeSigning),
-                Arc::new(SeededRandom::new(2)),
+                Arc::new(SeededRandom::new(seed)),
                 self.clock.clone(),
                 "0.5.0-hub".to_owned(),
             )
@@ -408,6 +416,9 @@ pub struct PairingWorld {
     /// The first agent following the hub's recovery
     /// (`fleet/pairing.feature`).
     followed: recovery_followed::FollowedWorld,
+    /// The laptop that sees two hubs recovered from one Recovery Kit
+    /// (`fleet/two_hubs_from_one_kit.feature`).
+    fork: forked_recovery::ForkWorld,
     /// The machines the hub's browsers heard start waiting, by machine ID,
     /// each with the token ID it paired with, as the steps read them
     /// (`fleet/pairing_dialog.feature`).

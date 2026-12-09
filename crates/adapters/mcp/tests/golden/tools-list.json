@@ -1656,7 +1656,8 @@
             "listing-failing",
             "lease-expired",
             "held-after-leaving",
-            "hold-after-leaving-unreadable"
+            "hold-after-leaving-unreadable",
+            "hub-forked"
           ],
           "type": "string"
         },

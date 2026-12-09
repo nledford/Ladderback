@@ -84,11 +84,20 @@ fn recovery_from(number: u32, old: PublicKey) -> Recovery {
     recovery_signed(number, old, old)
 }
 
+/// What a machine follows of a chain whose last recovery is `number`,
+/// signed by the recovery key of the one before.
 fn followed(number: u32) -> Option<Followed> {
+    followed_from(number, recovery_key(number - 1))
+}
+
+/// What a machine follows of a list whose last recovery is `number`,
+/// signed by `from`.
+fn followed_from(number: u32, from: PublicKey) -> Option<Followed> {
     Some(Followed {
         number,
         hub_key: hub_key(number),
         recovery_key: recovery_key(number),
+        from,
     })
 }
 
@@ -153,7 +162,7 @@ fn a_machine_follows_a_recovery_numbered_above_the_next_from_the_key_it_pins() {
     // costs a machine at 2 nothing (decisions 120 and 185).
     assert_eq!(
         follow(2, &[recovery_from(5, recovery_key(2))]),
-        Ok(followed(5))
+        Ok(followed_from(5, recovery_key(2)))
     );
     // The chain on from it is followed as any other.
     let recoveries = [recovery_from(5, recovery_key(2)), recovery(6), recovery(7)];
@@ -298,6 +307,132 @@ fn a_machine_at_the_highest_number_follows_nothing() {
     );
 }
 
+/// A recovery numbered `number` from the recovery key `from`, signed by it,
+/// that hands over to keys no other recovery here makes: the second
+/// recovery from one Recovery Kit.
+fn forked(number: u32, from: PublicKey) -> Recovery {
+    let index = u8::try_from(number % 20).unwrap();
+    let mut recovery = Recovery {
+        number,
+        made_at: EpochSeconds::from_seconds(1_800_000_000 + u64::from(number)),
+        old_recovery_key: from,
+        new_recovery_key: key(200 + index),
+        new_hub_key: key(220 + index),
+        handover_signature: blank(),
+        rotation_signature: blank(),
+    };
+    recovery.handover_signature = sign(&from, &recovery.handover().to_bytes());
+    recovery.rotation_signature = sign(&from, &recovery.rotation().to_bytes());
+    recovery
+}
+
+/// The fork a machine that followed recovery 3 from recovery 2's key finds
+/// in `recoveries`.
+fn fork_of_three(recoveries: &[Recovery]) -> Option<Recovery> {
+    fork_against(recovery_key(2), recovery_key(3), recoveries, verifies)
+}
+
+#[test]
+fn a_second_recovery_from_the_key_followed_from_is_a_fork_at_any_number() {
+    // At the machine's own number, below it and above it: the number
+    // proves nothing, the rotation the kit's key signed does.
+    for number in [3, 2, 7] {
+        let other = forked(number, recovery_key(2));
+        assert_eq!(
+            fork_of_three(&[recovery(1), recovery(2), other.clone()]),
+            Some(other),
+            "{number}"
+        );
+    }
+}
+
+#[test]
+fn the_recovery_the_machine_followed_is_no_fork() {
+    assert_eq!(fork_of_three(&chain(1..=3)), None);
+    // Nor are the recoveries after it, signed by later keys.
+    assert_eq!(fork_of_three(&chain(1..=5)), None);
+    assert_eq!(fork_of_three(&[]), None);
+}
+
+#[test]
+fn a_fork_whose_rotation_the_key_followed_from_didnt_sign_is_no_fork() {
+    let mut other = forked(7, recovery_key(2));
+    other.rotation_signature = sign(&key(99), &other.rotation().to_bytes());
+    assert_eq!(fork_of_three(&[other]), None);
+    // Nor one signed by an earlier kit than the one followed from.
+    assert_eq!(fork_of_three(&[forked(7, recovery_key(1))]), None);
+    // Nor one naming the key followed from, signed by another.
+    let mut named = forked(7, recovery_key(2));
+    named.rotation_signature = sign(&recovery_key(1), &named.rotation().to_bytes());
+    assert_eq!(fork_of_three(&[named]), None);
+}
+
+/// A fork's handover names the other hub's key, which the person stops or
+/// keeps by: one whose handover the key followed from didn't sign, as
+/// when someone swapped in another hub key, proves nothing (decision 212).
+#[test]
+fn a_fork_whose_handover_was_tampered_with_is_no_fork() {
+    let mut swapped = forked(7, recovery_key(2));
+    swapped.new_hub_key = key(99);
+    assert_eq!(fork_of_three(std::slice::from_ref(&swapped)), None);
+    assert_eq!(between(&chain(3..=3), &[swapped]), None);
+    let mut resigned = forked(7, recovery_key(2));
+    resigned.handover_signature = sign(&key(99), &resigned.handover().to_bytes());
+    assert_eq!(fork_of_three(std::slice::from_ref(&resigned)), None);
+    assert_eq!(between(&chain(3..=3), &[resigned]), None);
+}
+
+/// What one probe finds of `ours` and `theirs`, both followed from
+/// recovery 2's key.
+fn between(ours: &[Recovery], theirs: &[Recovery]) -> Option<Recovery> {
+    fork_between(recovery_key(2), ours, theirs, verifies)
+}
+
+#[test]
+fn two_hubs_recovered_from_one_kit_are_a_fork_whichever_is_higher() {
+    let other = forked(9, recovery_key(2));
+    assert_eq!(
+        between(&chain(3..=3), std::slice::from_ref(&other)),
+        Some(other.clone())
+    );
+    assert_eq!(
+        between(std::slice::from_ref(&other), &chain(3..=3)),
+        Some(recovery(3))
+    );
+    // Below the other's number too.
+    let low = forked(3, recovery_key(2));
+    assert_eq!(
+        between(&chain(3..=4), std::slice::from_ref(&low)),
+        Some(low)
+    );
+}
+
+#[test]
+fn two_hubs_that_part_after_a_shared_recovery_are_a_fork() {
+    let other = forked(4, recovery_key(3));
+    assert_eq!(
+        between(&chain(3..=4), &[recovery(3), other.clone()]),
+        Some(other)
+    );
+}
+
+#[test]
+fn an_old_hub_that_ran_on_after_a_recovery_is_no_fork() {
+    // One list holds the key the other reaches: the higher number wins.
+    assert_eq!(between(&chain(3..=3), &chain(3..=4)), None);
+    assert_eq!(between(&chain(3..=4), &chain(3..=3)), None);
+    assert_eq!(between(&chain(3..=4), &chain(3..=4)), None);
+}
+
+#[test]
+fn a_fork_between_two_hubs_needs_a_rotation_a_trusted_key_signed() {
+    let mut other = forked(9, recovery_key(2));
+    other.rotation_signature = sign(&key(99), &other.rotation().to_bytes());
+    assert_eq!(between(&chain(3..=3), &[other]), None);
+    // Signed by a key neither the pin nor the other list reaches.
+    assert_eq!(between(&chain(3..=3), &[forked(9, key(98))]), None);
+}
+
 proptest! {
     /// From any point of a chain, a machine follows its last recovery, or
     /// nothing when it holds that one already: by its number, or, paired
@@ -337,8 +472,9 @@ proptest! {
             std::iter::once(recovery_signed(first, recovery_key(number), signer))
                 .chain((first + 1..=last).map(recovery))
                 .collect();
+        let from = if length == 1 { recovery_key(number) } else { recovery_key(last - 1) };
         let expected = if by_pinned {
-            Ok(followed(last))
+            Ok(followed_from(last, from))
         } else {
             Err(ChainRefused::Signature)
         };

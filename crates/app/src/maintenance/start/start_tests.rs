@@ -237,6 +237,12 @@ async fn i1_the_hubs_recovery_hold_refuses_its_own_maintenance_at_the_start() {
                 alias: demo.clone(),
             },
         ),
+        (
+            NoLease::HubForked,
+            TurnRefusal::HubForked {
+                alias: demo.clone(),
+            },
+        ),
     ] {
         assert_eq!(
             crate::maintenance::types::SlotRefused::NoLease(why)
@@ -334,6 +340,136 @@ async fn i1_a_paired_machine_starts_a_run_only_while_it_holds_a_lease() {
         .await
         .expect("the grants are kept");
     assert!(use_case.start(assessed()).await.is_ok(), "the run starts");
+}
+
+/// A machine that saw two hubs recovered from one Recovery Kit assesses
+/// and starts a check under its live lease, and nothing else: a run that
+/// writes is refused as `maintenance-hub-forked` (I1; decision 212).
+#[tokio::test]
+async fn i1_a_machine_that_saw_a_forked_recovery_starts_only_checks() {
+    use domain::fleet::{EpochSeconds, HubAddress, HubPin, PublicKey, Recovery, TokenTls};
+    use domain::maintenance::{Grant, LeaseEpoch, RepoGrants};
+
+    use crate::fakes::{InMemoryIdentity, InMemoryLeaseCache};
+    use crate::ports::Identity as _;
+
+    let configs = Arc::new(InMemoryConfigStore::new());
+    configs
+        .save(&config(Maintenance::Local))
+        .await
+        .expect("the configuration saves");
+    let start = Timestamp::from_second(1_800_000_000).expect("a time");
+    let clock = Arc::new(FakeClock::new(start));
+    let identity = Arc::new(InMemoryIdentity::default());
+    let key = |byte| PublicKey::from_bytes([byte; 32]).expect("a key");
+    let mut pin = HubPin::new(
+        key(7),
+        TokenTls::Ca,
+        key(9),
+        HubAddress::parse("https://hub.example:9898").expect("an address"),
+    );
+    let signature = domain::fleet::Signature::from_bytes([0; 64]).expect("a signature");
+    let other = Recovery {
+        number: 1,
+        made_at: EpochSeconds::from_seconds(1_800_000_000),
+        old_recovery_key: key(9),
+        new_recovery_key: key(10),
+        new_hub_key: key(11),
+        handover_signature: signature,
+        rotation_signature: signature,
+    };
+    assert_eq!(pin.keep_fork(other, start), Ok(true));
+    identity.write_pin(&pin).await.expect("the pin is kept");
+    let leases = Arc::new(crate::leases::MaintenanceLeases::new(
+        identity,
+        Arc::new(InMemoryLeaseCache::default()),
+        clock.clone(),
+    ));
+    leases
+        .take(
+            &RepoGrants {
+                generation: 1,
+                signed_at: start,
+                grants: vec![Grant {
+                    repository: demo_id(),
+                    epoch: LeaseEpoch::new(1).expect("an epoch"),
+                    expires_at: start
+                        .checked_add(SignedDuration::from_hours(7 * 24))
+                        .expect("a time"),
+                    signature,
+                }],
+                refused: Vec::new(),
+                deferred: Vec::new(),
+            },
+            0,
+            start,
+        )
+        .await
+        .expect("the grants are kept");
+    let use_case = RunMaintenance::new(
+        Arc::new(IdentifiesDemo),
+        clock,
+        Arc::new(InMemoryOperationStore::new()),
+        ResolveRepository::new(Arc::new(FakeSecrets::default())),
+        Arc::new(FakeRetention),
+        configs,
+        Arc::default(),
+        AgentId::from_uuid(Uuid::from_u128(1)),
+        "demo-host".to_owned(),
+        Arc::new(FakeSources),
+    )
+    .with_leases(leases);
+    assert!(matches!(
+        use_case
+            .leased(&alias(), Some(&demo_id()), Claim::Take, false)
+            .await,
+        Err(SlotRefused::NoLease(NoLease::HubForked))
+    ));
+    let op = OperationId::from_uuid(Uuid::from_u128(2));
+    let checked = use_case.assess(op, &alias(), MaintenanceKind::Check).await;
+    let pruned = use_case.assess(op, &alias(), MaintenanceKind::Prune).await;
+    assert_eq!(checked.err(), None);
+    assert_eq!(
+        pruned.err(),
+        Some(MaintenanceError::NoLease(NoLease::HubForked))
+    );
+    assert!(use_case.start(assessed()).await.is_ok(), "the check starts");
+}
+
+/// An engine that identifies every repository as [`demo_id`] and lists
+/// no snapshots in it, so an assessment reaches the lease.
+struct IdentifiesDemo;
+
+struct NoControl;
+
+#[async_trait::async_trait]
+impl crate::ports::JobControl for NoControl {
+    async fn stop(&mut self) {}
+}
+
+#[async_trait::async_trait]
+impl crate::ports::Engine for IdentifiesDemo {
+    async fn run(
+        &self,
+        _op: OperationId,
+        job: Job,
+    ) -> Result<crate::ports::RunningJob, crate::ports::EngineError> {
+        use futures::StreamExt as _;
+
+        let result = match job {
+            Job::Identify(_) => crate::ports::EngineResult::Repository { id: demo_id() },
+            Job::Ls(_) => crate::ports::EngineResult::Snapshots(Vec::new()),
+            other => {
+                return Err(crate::ports::EngineError::Unavailable {
+                    detail: format!("an assessment runs no {other:?}"),
+                });
+            }
+        };
+        Ok(crate::ports::RunningJob {
+            events: futures::stream::iter([crate::ports::EngineEvent::Succeeded(result)]).boxed(),
+            control: Box::new(NoControl),
+        })
+    }
 }
 
 /// A prune assessed while its hub held nothing is refused at its
@@ -683,7 +819,7 @@ async fn i1_the_hubs_assessment_claims_nothing_and_its_start_claims_the_lease() 
     let use_case = the_hubs(clock, owners, None);
     assert!(matches!(
         use_case
-            .leased(&alias(), Some(&demo_id()), Claim::Judge)
+            .leased(&alias(), Some(&demo_id()), Claim::Judge, false)
             .await,
         Ok(None)
     ));
@@ -698,7 +834,7 @@ async fn i1_the_hubs_assessment_claims_nothing_and_its_start_claims_the_lease() 
     );
     assert!(matches!(
         use_case
-            .leased(&alias(), Some(&demo_id()), Claim::Take)
+            .leased(&alias(), Some(&demo_id()), Claim::Take, false)
             .await,
         Ok(Some(epoch)) if epoch == LeaseEpoch::FIRST
     ));
@@ -729,7 +865,7 @@ async fn i1_the_hub_refuses_its_own_maintenance_of_a_repository_whose_id_isnt_kn
     for claim in [Claim::Judge, Claim::Take] {
         assert!(
             matches!(
-                use_case.leased(&alias(), None, claim).await,
+                use_case.leased(&alias(), None, claim, false).await,
                 Err(SlotRefused::NoLease(NoLease::NoneHeld))
             ),
             "{claim:?}"
@@ -829,7 +965,7 @@ async fn i1_on_the_hub_a_lease_cache_left_from_a_pairing_doesnt_permit_its_own_m
     for claim in [Claim::Judge, Claim::Take] {
         assert!(
             matches!(
-                &use_case.leased(&alias(), Some(&demo_id()), claim).await,
+                &use_case.leased(&alias(), Some(&demo_id()), claim, false).await,
                 Err(SlotRefused::NoLease(why)) if *why == held
             ),
             "{claim:?}"
@@ -891,7 +1027,9 @@ async fn i1_on_the_hub_a_lease_cache_from_a_pairing_refuses_its_own_maintenance(
     for claim in [Claim::Judge, Claim::Take] {
         assert!(
             matches!(
-                use_case.leased(&alias(), Some(&demo_id()), claim).await,
+                use_case
+                    .leased(&alias(), Some(&demo_id()), claim, false)
+                    .await,
                 Err(SlotRefused::NoLease(NoLease::NoneHeld))
             ),
             "{claim:?}"
@@ -945,7 +1083,7 @@ async fn i1_on_the_hub_a_lease_cache_from_a_pairing_refuses_its_own_maintenance(
     let use_case = the_hubs(clock, hub, Some(leases));
     assert!(matches!(
         use_case
-            .leased(&alias(), Some(&demo_id()), Claim::Take)
+            .leased(&alias(), Some(&demo_id()), Claim::Take, false)
             .await,
         Err(SlotRefused::NoLease(NoLease::RecoveryHold))
     ));
@@ -1010,7 +1148,9 @@ async fn i1_on_the_hub_a_hold_file_that_cant_be_read_refuses_its_own_maintenance
     for claim in [Claim::Judge, Claim::Take] {
         assert!(
             matches!(
-                use_case.leased(&alias(), Some(&demo_id()), claim).await,
+                use_case
+                    .leased(&alias(), Some(&demo_id()), claim, false)
+                    .await,
                 Err(SlotRefused::NoLease(NoLease::HoldUnreadable))
             ),
             "{claim:?}"
@@ -1069,7 +1209,9 @@ async fn i1_on_the_hub_a_registry_that_cant_be_read_refuses_its_own_maintenance(
     for claim in [Claim::Judge, Claim::Take] {
         assert!(
             matches!(
-                use_case.leased(&alias(), Some(&demo_id()), claim).await,
+                use_case
+                    .leased(&alias(), Some(&demo_id()), claim, false)
+                    .await,
                 Err(SlotRefused::Store(_))
             ),
             "{claim:?}"
