@@ -13,7 +13,7 @@ use app::ownership::RepositoryOwners;
 use app::pairing::{
     AgentPairing, AgentPairingError, ConnectFailure, ConnectToHub, Connected, Followed,
     HubModeRefused, HubPairing, HubPairingError, HubStart, NotAHostname, PairFromPage, PairWithHub,
-    PairingAs, Refusal, Unconnected, Unpaired, hostname_or_own,
+    PairingAs, Refusal, Unconnected, Unpaired, forked_after, hostname_or_own,
 };
 use app::ports::{
     AgentRegistry as _, EventBus, Identity as _, IdentityError, Signing as _, StoreError,
@@ -1438,16 +1438,28 @@ async fn connect_to_hub(
             .map_or_else(String::new, |address| address.as_str().to_owned()),
         Ok(None) | Err(_) => String::new(),
     };
-    match connecting(identity, data_dir)
+    let outcome = connecting(Arc::clone(&identity), data_dir)
         .connect(agent_id, hostname, machine_zone())
-        .await
-    {
+        .await;
+    // Two hubs recovered from one Recovery Kit that the pin keeps are said
+    // after the connection, from the pin read again: one this connection
+    // kept isn't in the pin it connected with (decision 212).
+    let (code, failure) = match outcome {
         Ok(connected) => {
             say_connected(localizer, &connected)?;
-            Ok(ExitCode::SUCCESS)
+            (ExitCode::SUCCESS, None)
         }
-        Err(failure) => say_unconnected(localizer, &failure, &address),
+        Err(failure) => (
+            say_unconnected(localizer, &failure, &address)?,
+            Some(failure),
+        ),
+    };
+    if let Ok(Some(pin)) = identity.pin().await
+        && let Some(refusal) = forked_after(failure.as_ref(), &pin)
+    {
+        say_refused(localizer, &refusal)?;
     }
+    Ok(code)
 }
 
 /// `ladderback unpair`: leaves the hub this machine pinned, once the person

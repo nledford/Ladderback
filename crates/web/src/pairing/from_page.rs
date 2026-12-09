@@ -44,8 +44,30 @@ pub(crate) fn fork_said(
     pairing: &MachinePairingDto,
     zone: Option<&IanaZone>,
 ) -> Option<(MessageId, Vec<(&'static str, MsgArg)>)> {
-    let _ = (pairing, zone);
-    todo!()
+    let fork = pairing.fork.as_ref()?;
+    let id = if fork.follows_neither {
+        msg::UI_PAIR_WITH_HUB_FORKED_NEITHER
+    } else {
+        msg::UI_PAIR_WITH_HUB_FORKED
+    };
+    let seen = fork.seen_at.parse::<jiff::Timestamp>().ok();
+    let yes_or_no = |yes: bool| MsgArg::Text(if yes { "yes" } else { "no" }.to_owned());
+    let mut args = vec![
+        ("number", MsgArg::Count(u64::from(fork.number))),
+        ("other_number", MsgArg::Count(u64::from(fork.other_number))),
+        ("neither", yes_or_no(fork.follows_neither)),
+        ("dated", yes_or_no(seen.is_some())),
+    ];
+    if let Some(seen) = seen {
+        args.push((
+            "seen",
+            MsgArg::Timestamp {
+                utc_ms: seen.as_millisecond(),
+                zone: zone.cloned(),
+            },
+        ));
+    }
+    Some((id, args))
 }
 
 /// Whether the tab tells the screen reader of one part of what it shows,
@@ -58,8 +80,7 @@ pub(crate) fn news<'a, K: PartialEq + ?Sized>(
     before: Option<&K>,
     now: Option<&'a K>,
 ) -> Option<&'a K> {
-    let _ = (before, now);
-    todo!()
+    now.filter(|now| before != Some(*now))
 }
 
 /// The words for how a hub's certificate is checked, none at a plain

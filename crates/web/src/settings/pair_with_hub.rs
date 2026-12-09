@@ -18,23 +18,27 @@
 use std::sync::Arc;
 
 use api::{
-    ErrorCode, MACHINE_PAIRING_PATH, MachineHeardDto, MachinePairedDto, MachinePairingDto, MsgArg,
-    PAIRING_PATH, PAIRING_TOKEN_PATH, PairWithHubDto, PairedHubDto, PairingTokenTextDto,
+    ErrorCode, MACHINE_PAIRING_PATH, MachineForkDto, MachineHeardDto, MachinePairedDto,
+    MachinePairingDto, MsgArg, PAIRING_PATH, PAIRING_TOKEN_PATH, PairWithHubDto, PairedHubDto,
+    PairingTokenTextDto,
 };
 use l10n::{Localizer, msg};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use crate::announcer::Politeness;
+use crate::components::alert::rules::AlertTone;
 use crate::components::button::Content;
 use crate::components::text_field::Kind;
 use crate::components::{
-    ACTIONS, Button, Confirmation, Fingerprint, ReviewDialog, StepUp, StepUpField, TextField,
-    Working, dialog_refusal_alert, focus_element, point_at_refusal, refusal_alert, say_refusals,
+    ACTIONS, Alert, Button, Confirmation, Fingerprint, ReviewDialog, StepUp, StepUpField,
+    TextField, Working, dialog_refusal_alert, focus_element, point_at_refusal, refusal_alert,
+    say_refusals,
 };
 use crate::live::say;
 use crate::pairing::from_page::{
-    WAITING_READ_EVERY, certificate_said, pairing_said, step_up_failed_said, still_waiting,
+    WAITING_READ_EVERY, certificate_said, fork_said, news, pairing_said, step_up_failed_said,
+    still_waiting,
 };
 use crate::repositories::Sentence;
 use crate::routes::{refused_sentence, text_with};
@@ -173,21 +177,33 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
     watch(standing, watching, &visit);
     // The page's one live region is the announcer's (§4.5): it says how the
     // pairing stands when that is first read and each time it changes, as
-    // the hub approves the machine.
+    // the hub approves the machine, and the warning of two hubs recovered
+    // from one Recovery Kit, first, when it appears or the fork changes. The
+    // warning leaves the fingerprints to the list below it, so the fork is
+    // known by itself, its keys included, never by its words. A reread that
+    // shows the same says nothing again.
     let said_localizer = Arc::clone(&localizer);
-    Effect::new(move |before: Option<Option<String>>| {
-        let words = standing.with(|standing| {
-            standing
-                .as_ref()
-                .and_then(|pairing| standing_words(&said_localizer, pairing))
-        });
-        if let Some(said) = &words
-            && before.flatten().as_ref() != Some(said)
-        {
-            say(Politeness::Polite, said);
-        }
-        words
-    });
+    let said_viewer = l10n::viewer_zone();
+    Effect::new(
+        move |before: Option<(Option<MachineForkDto>, Option<String>)>| {
+            let (fork_before, words_before) = before.unwrap_or_default();
+            standing.with(|standing| {
+                let pairing = standing.as_ref();
+                let fork = pairing.and_then(|pairing| pairing.fork.clone());
+                let words = pairing.and_then(|pairing| standing_words(&said_localizer, pairing));
+                if news(fork_before.as_ref(), fork.as_ref()).is_some()
+                    && let Some((id, args)) =
+                        pairing.and_then(|pairing| fork_said(pairing, said_viewer.as_ref()))
+                {
+                    say(Politeness::Polite, &text_with(&said_localizer, id, &args));
+                }
+                if let Some(said) = news(words_before.as_deref(), words.as_deref()) {
+                    say(Politeness::Polite, said);
+                }
+                (fork, words)
+            })
+        },
+    );
 
     let read_localizer = Arc::clone(&localizer);
     let read =
@@ -327,6 +343,9 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
     let dialog_localizer = Arc::clone(&localizer);
     let dialog_problem_localizer = Arc::clone(&localizer);
     let standing_localizer = Arc::clone(&localizer);
+    // When two hubs from one Recovery Kit were first seen is read in the
+    // viewer's own zone.
+    let viewer = l10n::viewer_zone();
     let fingerprint_name = t(msg::UI_PAIRING_FINGERPRINT);
     // A token is taken only in a secure context (decision 120): elsewhere
     // the page says why, and offers no field to paste it in.
@@ -356,7 +375,45 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                         .and_then(|pairing| {
                             let localizer = Arc::clone(&standing_localizer);
                             let words = standing_words(&localizer, &pairing)?;
-                            let MachinePairingDto { hub, heard, .. } = pairing;
+                            let forked = fork_said(&pairing, viewer.as_ref());
+                            let MachinePairingDto { hub, heard, fork } = pairing;
+                            let forked = forked
+                                .zip(fork)
+                                .map(|((id, args), fork)| {
+                                    let said = text_with(&localizer, id, &args);
+                                    let first = text_with(
+                                        &localizer,
+                                        msg::UI_PAIR_WITH_HUB_FORKED_HUB,
+                                        &args,
+                                    );
+                                    let second = text_with(
+                                        &localizer,
+                                        msg::UI_PAIR_WITH_HUB_FORKED_OTHER,
+                                        &args,
+                                    );
+                                    // Above how the pairing stands: two hubs from one
+                                    // Recovery Kit, then each by its key fingerprint
+                                    // (decision 212). Not a live region: the page says
+                                    // how the pairing stands through the announcer.
+                                    view! {
+                                        <Alert
+                                            localizer=Arc::clone(&localizer)
+                                            tone=AlertTone::Warning
+                                        >
+                                            {said}
+                                        </Alert>
+                                        <dl>
+                                            <dt>{first.clone()}</dt>
+                                            <dd>
+                                                <Fingerprint value=fork.hub name=first />
+                                            </dd>
+                                            <dt>{second.clone()}</dt>
+                                            <dd>
+                                                <Fingerprint value=fork.other name=second />
+                                            </dd>
+                                        </dl>
+                                    }
+                                });
                             let name = text(&localizer, msg::UI_PAIR_WITH_HUB_MACHINE_FINGERPRINT);
                             let fingerprint = heard
                                 .map(|heard| {
@@ -369,6 +426,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                                 });
                             Some(
                                 view! {
+                                    {forked}
                                     <p>{words}</p>
                                     <dl>
                                         {fingerprint}

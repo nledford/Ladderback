@@ -426,7 +426,23 @@ impl HubPin {
     /// The two hubs of the forked recovery the machine keeps, none while
     /// it keeps none.
     pub fn forked_hubs(&self) -> Option<ForkedHubs> {
-        todo!()
+        let fork = self.fork()?;
+        let (hub, number, follows_neither) = match self.fork_beside() {
+            Some(beside) => (beside.new_hub_key, beside.number, true),
+            None => (
+                self.hub_key,
+                self.followed_number().unwrap_or(self.recovery_number),
+                false,
+            ),
+        };
+        Some(ForkedHubs {
+            hub,
+            number,
+            other: fork.recovery.new_hub_key,
+            other_number: fork.recovery.number,
+            seen_at: fork.seen_at,
+            follows_neither,
+        })
     }
 
     /// Keeps `recovery`, a forked recovery first seen `at`, unless the pin

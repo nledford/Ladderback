@@ -7,7 +7,8 @@
 
 use api::{ErrorCode, MsgArg};
 use domain::fleet::{
-    Fingerprint, Hostname, HubAddress, HubPin, KeyFile, MachineZone, RouteRefused, WelcomeRefused,
+    Fingerprint, Hostname, HubAddress, HubPin, KeyFile, MachineZone, PublicKey, RouteRefused,
+    WelcomeRefused,
 };
 use domain::{AgentId, Timestamp};
 
@@ -118,8 +119,31 @@ impl Refusal {
 /// The forked recovery `pin` keeps, said as `hub-status` says a failure to
 /// connect that found it, `hub-forked` (decision 212); none while it keeps
 /// none.
-pub fn forked(_pin: &HubPin) -> Option<Refusal> {
-    todo!()
+pub fn forked(pin: &HubPin) -> Option<Refusal> {
+    let hubs = pin.forked_hubs()?;
+    Some(forked_refusal(
+        &hubs.hub,
+        hubs.number,
+        &hubs.other,
+        hubs.other_number,
+    ))
+}
+
+/// Two hubs recovered from one Recovery Kit, said by `hub-forked`: the
+/// hub of `hub` under recovery `number`, then the hub of `other` under
+/// recovery `other_number` (decision 212). Every place that says a fork
+/// names it through this, so all name the same two hubs the same way.
+fn forked_refusal(hub: &PublicKey, number: u32, other: &PublicKey, other_number: u32) -> Refusal {
+    Refusal {
+        code: ErrorCode::HubForked,
+        args: vec![
+            ("hub", text(Fingerprint::of_key(hub))),
+            ("number", MsgArg::Count(u64::from(number))),
+            ("other", text(Fingerprint::of_key(other))),
+            ("other_number", MsgArg::Count(u64::from(other_number))),
+        ],
+        detail: None,
+    }
 }
 
 /// How a pairing that failed is said.
@@ -288,22 +312,12 @@ impl ConnectFailure {
                     detail: Some(refusal.code.as_str().to_owned()),
                 }),
             },
-            Self::Forked(forked) => Unconnected::Refused(Refusal {
-                code: ErrorCode::HubForked,
-                args: vec![
-                    ("hub", text(Fingerprint::of_key(&forked.hub_key))),
-                    ("number", MsgArg::Count(u64::from(forked.number))),
-                    (
-                        "other",
-                        text(Fingerprint::of_key(&forked.other.new_hub_key)),
-                    ),
-                    (
-                        "other_number",
-                        MsgArg::Count(u64::from(forked.other.number)),
-                    ),
-                ],
-                detail: None,
-            }),
+            Self::Forked(forked) => Unconnected::Refused(forked_refusal(
+                &forked.hub_key,
+                forked.number,
+                &forked.other.new_hub_key,
+                forked.other.number,
+            )),
             Self::PinFull | Self::Identity(_) | Self::Signing(_) | Self::Random(_) => {
                 Unconnected::Refused(Refusal {
                     code: ErrorCode::Unknown,
@@ -352,12 +366,22 @@ fn text(value: impl std::fmt::Display) -> MsgArg {
 }
 
 /// The forked recovery `pin` keeps, said after a connection that ended in
-/// `failure`, or succeeded when none: none when the failure was the fork
-/// itself, which said it already, so `hub-status` names it once
-/// (decision 212).
+/// `failure`, or succeeded when none: none when the failure named that
+/// same fork, which it said already, so `hub-status` names it once. The
+/// pin keeps the first fork it saw, so a failure naming another is said
+/// with the kept one after it (decision 212).
 pub fn forked_after(failure: Option<&ConnectFailure>, pin: &HubPin) -> Option<Refusal> {
-    let _ = (failure, pin);
-    todo!()
+    let kept = forked(pin)?;
+    let named = match failure {
+        Some(ConnectFailure::Forked(forked)) => Some(forked_refusal(
+            &forked.hub_key,
+            forked.number,
+            &forked.other.new_hub_key,
+            forked.other.number,
+        )),
+        _ => None,
+    };
+    (named.as_ref() != Some(&kept)).then_some(kept)
 }
 
 #[cfg(test)]
