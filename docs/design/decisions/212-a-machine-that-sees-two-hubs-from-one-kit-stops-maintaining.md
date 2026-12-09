@@ -2,6 +2,8 @@
 
 **A forked recovery is two recoveries signed by one recovery key that hand the hub to two different keys: signed evidence that one Recovery Kit was used twice. A machine that sees one keeps the other recovery in its `hub-pin`, runs nothing in its repositories but checks, and keeps proving and renewing its leases, so its hub grants them to no other machine. When one probe finds two hubs that each follow from its pin and part, it follows neither. Only pairing with a token from the hub the person keeps, either hub of the fork, ends the pause, and a fork a token ended is never raised again** (recorded 2026-12-08; #2023, slice 5f-1; the maintainer agreed the plan on #2023).
 
+**Amended 2026-12-09 (#2023, slice 5f-2):** the machine's page and `hub-status` say it too. Settings' "Pair with a hub" tab shows a Warning alert naming both hubs by their key fingerprints and recovery numbers, with when the machine first saw them, or that it follows neither; `hub-status` names a kept fork after it connects, and after any failure but `hub-forked` itself. Both read the pin again after the connection, so a fork kept during it is named.
+
 ## Why
 
 - **Two hubs grant twice.** Each hub recovered from one kit grants leases of its own, so two machines, one on each side, may maintain one repository at once (I1). The hubs never see each other; only a machine that reaches both at its own addresses can tell.
@@ -25,7 +27,7 @@
 
 - **One kit back only.** A machine keeps the one key it followed from, so a fork made from a kit older than that, after two recoveries, isn't detected. It needs a superseded kit used after two later recoveries.
 - **Only machines that see both hubs pause.** A repository held by machines that never reach the other hub may still have two maintainers. A hub that learns of a fork and grants nothing is #2104.
-- **The machine's page and notification rules don't say it yet** (#2023's slices 5f-2 and 5f-3): the repository list, the Snapshots page and `ladderback pair` do. `hub-status` says `hub-forked` only when the machine followed neither of two hubs; a machine that stays connected to its hub says nothing there yet.
+- **The notification rules don't say it yet** (#2023's slice 5f-3): the machine's page, the repository list, the Snapshots page, `ladderback pair` and `hub-status` do.
 - **A deletion already running ends.** A prune or forget already deleting when the fork is recorded runs to its end, as for every other pause reason: a prune checks before its first delete (decision 161), a forget at its start. So does one whose permission was read just before the fork was recorded: the check and the start aren't one step.
 - **`unpair` and a connection don't exclude each other.** `ladderback unpair` forgets the pin without taking the pairing attempt that a connection recording a fork holds, so the two in one process could write the pin back after the machine left. They never run together: `unpair` refuses while the daemon holds the data folder.
 - **A hub of the fork recovered again is refused.** A token from a hub recovered again before the fork ends names a key the pin doesn't know, so it is refused as another hub's, and the refusal says to run `ladderback unpair`, then pair again. The machine stays paused until then, and is then held after leaving for 7 days and an hour (decision 213).
