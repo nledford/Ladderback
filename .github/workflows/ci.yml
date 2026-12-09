@@ -1,5 +1,8 @@
 # Every job runs the same `just` recipes developers and agents run locally.
-# The red-first check is in red-first.yml.
+# The red-first check is in red-first.yml. rerun-never-started.yml reruns a
+# run's failed jobs when GitHub canceled one it never gave a runner (decision
+# 216); it finds this workflow by its name, `CI`, and the aggregate jobs `ui`
+# and `mutants` by theirs.
 #
 # The Actions cache (#727). GitHub keeps 10 GB of it per repository and, past
 # that, evicts the least recently used entries, whatever they are; a cold
