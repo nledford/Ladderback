@@ -15,6 +15,7 @@ import { After, Given, Then, When } from "@cucumber/cucumber";
 
 import { expect } from "../support/expect.ts";
 import { namePattern } from "../support/keyboard.ts";
+import { patienceMs } from "../support/patience.ts";
 import { tearDown } from "../support/teardown.ts";
 import { type BrowserWorld, startServer } from "../support/world.ts";
 import { ownBase } from "./api_tokens.ts";
@@ -160,7 +161,7 @@ Then("the dialog {string} shows the hub's address and the fingerprint of its key
   await expect(dialog).toContainText(hub.base);
   const group = dialog.getByRole("group", { name: namePattern("Hub key fingerprint") });
   await expect(group).toBeVisible();
-  const spoken = (await group.ariaSnapshot()).replace(ISOLATION_MARKS, "");
+  const spoken = (await group.ariaSnapshot({ timeout: patienceMs() })).replace(ISOLATION_MARKS, "");
   const characters = [...spoken.matchAll(/img "(.)"/g)].map((match) => match[1]).join("");
   assert.equal(characters, hub.fingerprint.replaceAll("-", ""));
 });
@@ -181,7 +182,7 @@ Then(
     const [machine] = listed;
     assert.ok(machine);
     const group = section.getByRole("group", { name: namePattern("This machine's key fingerprint") });
-    const spoken = (await group.ariaSnapshot()).replace(ISOLATION_MARKS, "");
+    const spoken = (await group.ariaSnapshot({ timeout: patienceMs() })).replace(ISOLATION_MARKS, "");
     const characters = [...spoken.matchAll(/img "(.)"/g)].map((match) => match[1]).join("");
     assert.equal(characters, machine.fingerprint.replaceAll("-", ""));
   },
@@ -214,3 +215,104 @@ Given("the daemon's answer to the page's pairing is lost on its way back", funct
 Then("the page's alert says {string}", async function (this: BrowserWorld, words: string) {
   await expect(this.page.getByRole("alert").filter({ hasText: words })).toBeVisible();
 });
+
+/** The key fingerprints of the two hubs a scripted answer names. */
+const FORKED_HUB = "7K3Q-M9XD-2RTV-8HFA-QW5N";
+const FORKED_OTHER = "4C2B-PX7M-HD9E-6WQR-1T5A";
+
+/** The daemon answers the page's read of how its pairing stands with a
+ *  machine paired, approved, and keeping two hubs recovered from one
+ *  Recovery Kit: the hub under `number`, then the other under `other`. A
+ *  real fork would need two recoveries of a hub; the daemon's side is
+ *  proven by the use cases and the HTTP test (decision 212). */
+function answersForked(world: BrowserWorld, number: number, other: number, followsNeither: boolean): void {
+  world.contextRoutes.push(async (context) => {
+    await context.route("**/api/v1/pairing/machine", async (route) => {
+      if (route.request().method() !== "GET") {
+        await route.fallback();
+        return;
+      }
+      await route.fulfill({
+        json: {
+          hub: { address: "https://hub.example:9443", fingerprint: FORKED_HUB, certificate: "pinned" },
+          heard: { approved: true, fingerprint: "9Z8Y-7X6W-5V4T-3S2R-1Q0P" },
+          fork: {
+            hub: FORKED_HUB,
+            number,
+            other: FORKED_OTHER,
+            "other-number": other,
+            "seen-at": "2027-01-15T08:00:00Z",
+            "follows-neither": followsNeither,
+          },
+        },
+      });
+    });
+  });
+}
+
+Given(
+  "the daemon says its machine follows the hub under recovery {int} and saw another under recovery {int}, from one Recovery Kit",
+  function (this: BrowserWorld, number: number, other: number) {
+    answersForked(this, number, other, false);
+  },
+);
+
+Given(
+  "the daemon says its machine saw hubs under recoveries {int} and {int} from one Recovery Kit and follows neither",
+  function (this: BrowserWorld, number: number, other: number) {
+    answersForked(this, number, other, true);
+  },
+);
+
+/** The section's Warning alert, as its words read with the isolation marks
+ *  around each argument taken out. An alert is no live region and has no
+ *  role, so its class finds it, as `alert.ts`'s steps do. */
+async function forkWarning(world: BrowserWorld): Promise<string> {
+  const section = world.page.getByRole("region", { name: namePattern("Pair with a hub") });
+  const alert = section.locator(".alert").filter({ has: world.page.getByRole("img", { name: "Warning" }) });
+  await expect(alert).toHaveCount(1);
+  await expect(alert).toBeVisible();
+  return ((await alert.textContent()) ?? "").replace(ISOLATION_MARKS, "");
+}
+
+/** The warning's sentence refers to the fingerprints listed below it and
+ *  holds neither as text: a fingerprint is read only through its labeled
+ *  `Fingerprint` (§4.5). */
+function assertNoFingerprintIn(said: string): void {
+  for (const fingerprint of [FORKED_HUB, FORKED_OTHER]) {
+    assert.ok(!said.includes(fingerprint), `the warning holds ${fingerprint} as text: ${said}`);
+  }
+}
+
+/** The characters `group`'s fingerprint is spoken as. */
+async function spokenFingerprint(world: BrowserWorld, name: string): Promise<string> {
+  const section = world.page.getByRole("region", { name: namePattern("Pair with a hub") });
+  const group = section.getByRole("group", { name: namePattern(name) });
+  const spoken = (await group.ariaSnapshot({ timeout: patienceMs() })).replace(ISOLATION_MARKS, "");
+  return [...spoken.matchAll(/img "(.)"/g)].map((match) => match[1]).join("");
+}
+
+Then(
+  "the page's warning names the key fingerprints of both hubs, {string}, {string} and {string}",
+  async function (this: BrowserWorld, first: string, second: string, way: string) {
+    const said = await forkWarning(this);
+    for (const words of [first, second, way, "listed below"]) {
+      assert.ok(said.includes(words), `the warning doesn't say ${words}: ${said}`);
+    }
+    assertNoFingerprintIn(said);
+    assert.equal(await spokenFingerprint(this, "Key fingerprint of the hub this machine follows"), FORKED_HUB.replaceAll("-", ""));
+    assert.equal(await spokenFingerprint(this, "Key fingerprint of the other hub"), FORKED_OTHER.replaceAll("-", ""));
+  },
+);
+
+Then(
+  "the page's warning says this machine follows neither hub, naming {string} and {string}",
+  async function (this: BrowserWorld, first: string, second: string) {
+    const said = await forkWarning(this);
+    for (const words of ["this machine follows neither hub", first, second, "listed below"]) {
+      assert.ok(said.includes(words), `the warning doesn't say ${words}: ${said}`);
+    }
+    assertNoFingerprintIn(said);
+    assert.equal(await spokenFingerprint(this, "Key fingerprint of one hub"), FORKED_HUB.replaceAll("-", ""));
+  },
+);

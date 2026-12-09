@@ -54,6 +54,7 @@ impl PairingState {
         let pin = self.identity.pin().await?;
         Ok(Some(MachinePairingDto {
             heard: pin.as_ref().and_then(|pin| page.heard().of(&pin.hub_key)),
+            fork: None,
             hub: pin.map(|pin| hub_shown(&pin.address, pin.tls, &pin.hub_key)),
         }))
     }

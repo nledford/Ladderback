@@ -8,14 +8,18 @@
 
 use std::sync::Arc;
 
+use api::MachinePairingDto;
 use app::fakes::{FakeClock, FakeSigning, InMemoryIdentity, LoopbackHubConnector};
 use app::leases::MaintenanceLeases;
-use app::pairing::{ChallengeRefused, ConnectFailure, Unconnected};
+use app::pairing::{
+    ChallengeRefused, ConnectFailure, PairFromPage, PairWithHub, PairingAs, PairingState,
+    Unconnected,
+};
 use app::ports::{AgentRegistry as _, Clock as _, Identity as _, Signing as _};
 use cucumber::{given, then, when};
 use domain::fleet::{
-    EpochSeconds, HubAddress, HubPin, HubRecoveries, PublicKey, Recovery, SeedFile, Signature,
-    SigningSeed,
+    EpochSeconds, Fingerprint, HubAddress, HubPin, HubRecoveries, PublicKey, Recovery, SeedFile,
+    Signature, SigningSeed,
 };
 use domain::maintenance::{Grant, LeaseEpoch, NoLease, RepoGrants};
 use domain::{RepositoryId, SignedDuration, Timestamp};
@@ -38,6 +42,8 @@ pub(super) struct ForkWorld {
     leases: Option<Arc<MaintenanceLeases>>,
     /// The laptop's clock, which its leases are judged on.
     clock: Option<Arc<FakeClock>>,
+    /// How the laptop's page last read its pairing.
+    shown: Option<MachinePairingDto>,
 }
 
 /// A seed no other step draws: `branch` tells the chains apart, `number`
@@ -235,6 +241,30 @@ impl PairingWorld {
         self.laptop_connects().await;
     }
 
+    /// The other hub, recovered from the kit of recovery 2 as `number` and
+    /// then again from its own kit as `number + 1`, answers at the
+    /// laptop's other address, and the laptop connects.
+    async fn other_hub_answers_again(&mut self, number: u32) {
+        let first = other_recovery(number);
+        let again = recovery(
+            number + 1,
+            &other_kit(number),
+            &other_hub(number + 1),
+            &other_kit(number + 1),
+        );
+        let other = self
+            .hub_on(
+                &other_hub(number + 1),
+                &other_kit(number + 1),
+                &[first.clone(), again],
+            )
+            .await;
+        self.fork.other = Some(other);
+        self.fork.other_recovery = Some(first);
+        self.laptop_has_other_address().await;
+        self.laptop_connects().await;
+    }
+
     /// One hub answers with recovery 3 at the token's address and another
     /// with recovery 9 at the other address, and the laptop connects.
     async fn both_hubs_answer(&mut self) {
@@ -265,6 +295,18 @@ impl PairingWorld {
     fn fork_clock(&self) -> &FakeClock {
         self.fork.clock.as_deref().expect("the laptop's clock")
     }
+
+    /// The two hubs the laptop's page last named, failing when it named
+    /// none.
+    fn fork_shown(&self) -> &api::MachineForkDto {
+        let shown = self.fork.shown.as_ref().expect("the page was read");
+        shown.fork.as_ref().expect("the page names two hubs")
+    }
+}
+
+/// A key's fingerprint, as a page shows it.
+fn fingerprint(seed: &SigningSeed) -> String {
+    Fingerprint::of_key(&key_of(seed)).to_string()
 }
 
 #[given("a laptop that followed recovery 3 from the Recovery Kit of recovery 2")]
@@ -370,6 +412,35 @@ async fn both_answered(agent: &mut Agent) {
     agent.pairing.both_hubs_answer().await;
 }
 
+/// One hub answers with recovery 3, the other with recovery 9, both from
+/// the kit of recovery 2, and `again` names the one recovered once more:
+/// 4 after 3, or 10 after 9.
+#[when(
+    regex = r"^one hub answers with recoveries (3(?: and 4)?) and another with recoveries (9(?: and 10)?), both from that kit$"
+)]
+async fn both_answer_one_recovered_again(agent: &mut Agent, one: String, another: String) {
+    let world = &mut agent.pairing;
+    let ours = if one.ends_with('4') {
+        world
+            .hub_on(
+                &own_hub(4),
+                &own_kit(4),
+                &[own_recovery(3), own_recovery(4)],
+            )
+            .await
+    } else {
+        world
+            .hub_on(&own_hub(3), &own_kit(3), &[own_recovery(3)])
+            .await
+    };
+    world.hub = Some(ours);
+    if another.ends_with("10") {
+        world.other_hub_answers_again(9).await;
+    } else {
+        world.other_hub_answers(9).await;
+    }
+}
+
 #[when("its hub answers with recoveries 3 and 4")]
 async fn later_recovery(agent: &mut Agent) {
     let world = &mut agent.pairing;
@@ -468,6 +539,27 @@ fn says_numbers(agent: &mut Agent, ours: u32, theirs: u32) {
         panic!("a forked recovery: {:?}", agent.pairing.connect_failure());
     };
     assert_eq!((forked.number, forked.other.number), (ours, theirs));
+}
+
+/// The failure names each hub by the recovery that made it, whichever
+/// hub the probe heard first.
+#[then(regex = r"^the laptop names the two hubs by the hubs recoveries (\d+) and (\d+) made$")]
+fn names_by_recoveries(agent: &mut Agent, ours: u32, theirs: u32) {
+    let ConnectFailure::Forked(forked) = agent.pairing.connect_failure() else {
+        panic!("a forked recovery: {:?}", agent.pairing.connect_failure());
+    };
+    let mut named = [
+        (forked.number, forked.hub_key),
+        (forked.other.number, forked.other.new_hub_key),
+    ];
+    named.sort_by_key(|(number, _)| *number);
+    assert_eq!(
+        named,
+        [
+            (ours, key_of(&own_hub(ours))),
+            (theirs, key_of(&other_hub(theirs)))
+        ]
+    );
 }
 
 #[when("the laptop connects again")]
@@ -629,4 +721,94 @@ async fn no_longer_paused(agent: &mut Agent, name: String) {
         world.fork_leases().permits(Some(&repository(&name))).await,
         Ok(Some(LeaseEpoch::new(1).expect("an epoch")))
     );
+}
+
+#[given("its own hub stops answering")]
+async fn own_hub_stops(agent: &mut Agent) {
+    let world = &mut agent.pairing;
+    world.only_at = Some(("hub-gone.example", 9443));
+    world.laptop_connects().await;
+    world.connect_failure();
+}
+
+#[when("the person opens the laptop's pairing")]
+async fn opens_pairing(agent: &mut Agent) {
+    let world = &mut agent.pairing;
+    let machine = world.first().clone();
+    let connector = Arc::new(LoopbackHubConnector::unanswered());
+    let page = PairFromPage::new(
+        PairWithHub::new(machine.pairing(), connector),
+        PairingAs {
+            agent_id: Box::new(move || Ok(machine.agent_id)),
+            hostname: Box::new(|| "laptop".to_owned()),
+            zone: None,
+        },
+        Arc::new(|| {}),
+    );
+    let state = PairingState::new(world.first().identity.clone()).with_page(Arc::new(page));
+    world.fork.shown = state.machine().await.expect("the pin reads");
+}
+
+#[then(
+    regex = r"^it says two hubs were recovered from one Recovery Kit: the hub it follows, under recovery (\d+), and the other, under recovery (\d+)$"
+)]
+fn says_both(agent: &mut Agent, ours: u32, theirs: u32) {
+    let shown = agent.pairing.fork_shown();
+    assert_eq!(
+        (
+            shown.hub.as_str(),
+            shown.number,
+            shown.other.as_str(),
+            shown.other_number,
+            shown.follows_neither
+        ),
+        (
+            fingerprint(&own_hub(ours)).as_str(),
+            ours,
+            fingerprint(&other_hub(theirs)).as_str(),
+            theirs,
+            false
+        )
+    );
+}
+
+#[then("it says when the laptop first saw them")]
+fn says_when(agent: &mut Agent) {
+    assert_eq!(agent.pairing.fork_shown().seen_at, paired_at().to_string());
+}
+
+#[then(
+    regex = r"^it says two hubs were recovered from one Recovery Kit, under recoveries (\d+) and (\d+), and that the laptop follows neither$"
+)]
+fn says_neither(agent: &mut Agent, first: u32, second: u32) {
+    let shown = agent.pairing.fork_shown();
+    assert!(shown.follows_neither, "{shown:?}");
+    let mut named = [
+        (shown.hub.clone(), shown.number),
+        (shown.other.clone(), shown.other_number),
+    ];
+    named.sort();
+    let mut expected = [
+        (fingerprint(&own_hub(first)), first),
+        (fingerprint(&other_hub(second)), second),
+    ];
+    expected.sort();
+    assert_eq!(named, expected);
+}
+
+#[then("it says two hubs were recovered from one Recovery Kit")]
+fn says_forked(agent: &mut Agent) {
+    agent.pairing.fork_shown();
+}
+
+#[then("it says nothing of two hubs recovered from one Recovery Kit")]
+fn says_no_fork(agent: &mut Agent) {
+    let shown = agent
+        .pairing
+        .fork
+        .shown
+        .as_ref()
+        .expect("the page was read");
+    assert!(shown.hub.is_some(), "{shown:?}");
+    assert_eq!(shown.fork, None);
 }

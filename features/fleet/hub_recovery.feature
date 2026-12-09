@@ -221,6 +221,11 @@ Feature: Recovering the hub with its recovery seed
     Then the machine says two hubs were recovered from one Recovery Kit, naming both hubs' keys
     And the machine's hub-pin keeps the second hub's recovery, and still names the first hub's key
     And the machine soon lists "demo" as paused because two hubs were recovered from one Recovery Kit
+    When the machine checks its link to the hub from its terminal
+    Then it says it is connected, and that two hubs were recovered from one Recovery Kit, naming both fingerprints and both recovery numbers
+    When the hub stops
+    And the machine checks its link to the hub from its terminal
+    Then it says it didn't reach the hub, and that two hubs were recovered from one Recovery Kit
 
   # A hub whose data folder was last used on another computer is in
   # recovery mode, and hub-recover ends it only once the person says the

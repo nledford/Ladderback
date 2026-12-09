@@ -152,3 +152,36 @@ async fn lists_forked(agent: &mut Agent, repository: String) {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 }
+
+/// What `hub-status` says of two hubs recovered from one Recovery Kit.
+const FORKED: &str = "two hubs were recovered from one Recovery Kit";
+
+#[then(
+    "it says it is connected, and that two hubs were recovered from one Recovery Kit, naming both fingerprints and both recovery numbers"
+)]
+async fn status_says_forked(agent: &mut Agent) {
+    let first = Fingerprint::of_key(&hub_key(&hub_root(agent)).await).to_string();
+    let second = Fingerprint::of_key(&hub_key(&other_hub_root(agent)).await).to_string();
+    let said = said(agent);
+    assert!(said.success, "{said:?}");
+    for expected in [
+        "Connected. The hub approved this machine.",
+        FORKED,
+        first.as_str(),
+        second.as_str(),
+    ] {
+        assert!(said.stderr.contains(expected), "{expected}: {said:?}");
+    }
+    // Both hubs were recovered as recovery 1.
+    let plain = said.stderr.replace(['\u{2068}', '\u{2069}'], "");
+    assert_eq!(plain.matches("under recovery 1").count(), 2, "{said:?}");
+}
+
+#[then("it says it didn't reach the hub, and that two hubs were recovered from one Recovery Kit")]
+fn status_says_unreached_and_forked(agent: &mut Agent) {
+    let said = said(agent);
+    assert!(!said.success, "{said:?}");
+    assert!(!said.stderr.contains("Connected."), "{said:?}");
+    assert!(said.stderr.contains("couldn't reach the hub"), "{said:?}");
+    assert_eq!(said.stderr.matches(FORKED).count(), 1, "{said:?}");
+}

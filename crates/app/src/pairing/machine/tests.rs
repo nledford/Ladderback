@@ -616,3 +616,130 @@ fn a_machine_that_never_paired_is_told_so() {
         Unconnected::NotPaired
     );
 }
+
+/// A kept forked recovery is said as a failure to connect to it is, by
+/// `hub-forked`, naming the hub followed and its number, then the fork's
+/// (decision 212); a pin with none says nothing.
+#[test]
+fn a_kept_forked_recovery_is_said_as_the_failure_it_was_found_by() {
+    let mut pin = HubPin::new(
+        key(7),
+        TokenTls::Ca,
+        key(9),
+        HubAddress::parse(ADDRESS).unwrap(),
+    );
+    pin.recovery_number = 3;
+    assert_eq!(forked(&pin), None);
+    let other = domain::fleet::Recovery {
+        number: 8,
+        made_at: EpochSeconds::from_seconds(1_800_000_000),
+        old_recovery_key: key(2),
+        new_recovery_key: key(4),
+        new_hub_key: key(5),
+        handover_signature: Signature::from_bytes([0; 64]).unwrap(),
+        rotation_signature: Signature::from_bytes([0; 64]).unwrap(),
+    };
+    pin.keep_fork(
+        other.clone(),
+        Timestamp::from_second(1_800_000_000).unwrap(),
+    )
+    .unwrap();
+    let said = Refusal {
+        code: ErrorCode::HubForked,
+        args: vec![
+            (
+                "hub",
+                MsgArg::Text(Fingerprint::of_key(&key(7)).to_string()),
+            ),
+            ("number", MsgArg::Count(3)),
+            (
+                "other",
+                MsgArg::Text(Fingerprint::of_key(&key(5)).to_string()),
+            ),
+            ("other_number", MsgArg::Count(8)),
+        ],
+        detail: None,
+    };
+    assert_eq!(forked(&pin), Some(said.clone()));
+    let failure = ConnectFailure::Forked(Box::new(crate::pairing::connection::Forked {
+        hub_key: key(7),
+        number: 3,
+        other,
+        beside: None,
+    }));
+    assert_eq!(failure.refusal(ADDRESS), said);
+}
+
+/// After a connection, `hub-status` says a kept forked recovery unless the
+/// connection failed on that fork, which said it already: once, never
+/// twice (decision 212).
+#[test]
+fn a_kept_forked_recovery_is_said_after_a_connection_once() {
+    let mut pin = HubPin::new(
+        key(7),
+        TokenTls::Ca,
+        key(9),
+        HubAddress::parse(ADDRESS).unwrap(),
+    );
+    pin.recovery_number = 3;
+    let other = other_recovery();
+    let fork_failure = ConnectFailure::Forked(Box::new(crate::pairing::connection::Forked {
+        hub_key: key(7),
+        number: 3,
+        other: other.clone(),
+        beside: None,
+    }));
+    let other_failure = ConnectFailure::NotPaired;
+    for failure in [None, Some(&other_failure), Some(&fork_failure)] {
+        assert_eq!(
+            forked_after(failure, &pin),
+            None,
+            "no fork kept: {failure:?}"
+        );
+    }
+    pin.keep_fork(other, Timestamp::from_second(1_800_000_000).unwrap())
+        .unwrap();
+    let said = forked(&pin);
+    assert!(said.is_some());
+    assert_eq!(forked_after(None, &pin), said, "after connecting");
+    assert_eq!(
+        forked_after(Some(&other_failure), &pin),
+        said,
+        "after another failure"
+    );
+    assert_eq!(
+        forked_after(Some(&fork_failure), &pin),
+        None,
+        "the failure said it"
+    );
+    // A later probe found another fork: the pin keeps the first, which
+    // the failure didn't name, so it is said too.
+    let another = ConnectFailure::Forked(Box::new(crate::pairing::connection::Forked {
+        hub_key: key(7),
+        number: 3,
+        other: domain::fleet::Recovery {
+            number: 9,
+            new_hub_key: key(6),
+            ..other_recovery()
+        },
+        beside: None,
+    }));
+    assert_eq!(
+        forked_after(Some(&another), &pin),
+        said,
+        "a fork the failure didn't name"
+    );
+}
+
+/// Recovery 8 from the kit of `key(2)`, handing the hub to `key(5)`.
+fn other_recovery() -> domain::fleet::Recovery {
+    domain::fleet::Recovery {
+        number: 8,
+        made_at: EpochSeconds::from_seconds(1_800_000_000),
+        old_recovery_key: key(2),
+        new_recovery_key: key(4),
+        new_hub_key: key(5),
+        handover_signature: Signature::from_bytes([0; 64]).unwrap(),
+        rotation_signature: Signature::from_bytes([0; 64]).unwrap(),
+    }
+}

@@ -65,6 +65,24 @@ Feature: Pairing a machine from its own page
     Then the page's alert names the key fingerprints of both hubs and "ladderback unpair"
     And the page has no accessibility violations
 
+  Scenario: A machine that saw two hubs recovered from one Recovery Kit says so, and the way out is reached by keyboard
+    Given a daemon with sign-in off
+    And the daemon says its machine follows the hub under recovery 3 and saw another under recovery 7, from one Recovery Kit
+    When I open the address "/settings#pair-with-a-hub"
+    Then the page's warning names the key fingerprints of both hubs, "recovery 3", "recovery 7" and "a token from the hub you keep"
+    And the polite region comes to contain "this machine runs nothing in its repositories but checks"
+    And I skip to the content
+    And I press Tab until focus is on the textbox "Pairing token"
+    And the page has no live region but the announcer's
+    And the page has no accessibility violations
+
+  Scenario: A machine that follows neither hub says so
+    Given a daemon with sign-in off
+    And the daemon says its machine saw hubs under recoveries 3 and 9 from one Recovery Kit and follows neither
+    When I open the address "/settings#pair-with-a-hub"
+    Then the page's warning says this machine follows neither hub, naming "recovery 3" and "recovery 9"
+    And the polite region comes to contain "this machine follows neither hub"
+
   Scenario: A page that isn't a secure context takes no token
     Given a daemon with sign-in off
     And the browser doesn't treat the page as a secure context

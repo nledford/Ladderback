@@ -24,6 +24,7 @@ fn a_machine_that_hasnt_paired_is_said_nothing_of() {
     let pairing = MachinePairingDto {
         hub: None,
         heard: None,
+        fork: None,
     };
     assert_eq!(pairing_said(&pairing), None);
 }
@@ -47,6 +48,7 @@ fn a_pairing_says_what_the_hub_said_of_the_machine() {
         let pairing = MachinePairingDto {
             hub: Some(hub()),
             heard: heard(approved, held_as),
+            fork: None,
         };
         assert_eq!(pairing_said(&pairing), Some(said), "{approved} {held_as:?}");
     }
@@ -59,6 +61,7 @@ fn a_pinned_hub_that_said_nothing_yet_is_said_paired() {
     let pairing = MachinePairingDto {
         hub: Some(hub()),
         heard: None,
+        fork: None,
     };
     assert_eq!(pairing_said(&pairing), Some(msg::UI_PAIR_WITH_HUB_UNHEARD));
 }
@@ -76,6 +79,7 @@ fn the_tab_reads_again_only_while_the_machine_may_still_wait() {
         let pairing = MachinePairingDto {
             hub: hub_pinned.then(hub),
             heard: heard.clone(),
+            fork: None,
         };
         assert_eq!(still_waiting(&pairing), waiting, "{hub_pinned} {heard:?}");
     }
@@ -112,4 +116,113 @@ fn a_refused_step_up_says_what_was_wrong_whether_sign_in_is_on_or_off() {
         step_up_failed_said(false),
         msg::UI_PAIR_WITH_HUB_CONFIRMATION_FAILED
     );
+}
+
+/// A pairing that keeps two hubs recovered from one Recovery Kit.
+fn forked(follows_neither: bool, seen_at: &str) -> MachinePairingDto {
+    MachinePairingDto {
+        hub: Some(hub()),
+        heard: heard(true, None),
+        fork: Some(api::MachineForkDto {
+            hub: "7K3Q-M9XD-2RTV-8HFA-QW5N".to_owned(),
+            number: 3,
+            other: "4C2B-PX7M-HD9E-6WQR-1T5A".to_owned(),
+            other_number: 7,
+            seen_at: seen_at.to_owned(),
+            follows_neither,
+        }),
+    }
+}
+
+fn text(value: &str) -> MsgArg {
+    MsgArg::Text(value.to_owned())
+}
+
+/// The warning names the hub followed, or the first of two followed
+/// neither of, by its recovery number, then the other, leaving their
+/// fingerprints to the labeled `Fingerprint`s below it (§4.5), and when the
+/// machine first saw them, as an instant read in the viewer's zone
+/// (decision 212); a pairing with no fork says nothing of one.
+#[test]
+fn two_hubs_from_one_kit_are_named_each_by_its_recovery_number() {
+    let none = MachinePairingDto {
+        fork: None,
+        ..forked(false, "2027-01-15T08:00:00Z")
+    };
+    assert_eq!(fork_said(&none, None), None);
+    let zone = IanaZone::new("Europe/Berlin").unwrap();
+    let seen = MsgArg::Timestamp {
+        utc_ms: 1_800_000_000_000,
+        zone: Some(zone.clone()),
+    };
+    for (follows_neither, id, neither) in [
+        (false, msg::UI_PAIR_WITH_HUB_FORKED, "no"),
+        (true, msg::UI_PAIR_WITH_HUB_FORKED_NEITHER, "yes"),
+    ] {
+        assert_eq!(
+            fork_said(
+                &forked(follows_neither, "2027-01-15T08:00:00Z"),
+                Some(&zone)
+            ),
+            Some((
+                id,
+                vec![
+                    ("number", MsgArg::Count(3)),
+                    ("other_number", MsgArg::Count(7)),
+                    ("neither", text(neither)),
+                    ("dated", text("yes")),
+                    ("seen", seen.clone()),
+                ]
+            ))
+        );
+    }
+}
+
+/// A first sight the page can't read leaves the date out, never a guess.
+#[test]
+fn two_hubs_seen_at_a_time_the_page_cant_read_are_named_undated() {
+    assert_eq!(
+        fork_said(&forked(false, "yesterday"), None),
+        Some((
+            msg::UI_PAIR_WITH_HUB_FORKED,
+            vec![
+                ("number", MsgArg::Count(3)),
+                ("other_number", MsgArg::Count(7)),
+                ("neither", text("no")),
+                ("dated", text("no")),
+            ]
+        ))
+    );
+}
+
+/// The warning and how the pairing stands are told when first shown and
+/// each time their words change, never again on a reread that shows the
+/// same words, and nothing once a part is gone.
+#[test]
+fn what_the_tab_shows_is_told_when_new_or_changed_and_not_on_a_reread() {
+    let fork = "Two hubs were recovered from one Recovery Kit.";
+    assert_eq!(news(None, Some(fork)), Some(fork));
+    assert_eq!(news(Some(fork), Some(fork)), None);
+    assert_eq!(news(Some("Waiting for approval."), Some(fork)), Some(fork));
+    assert_eq!(news(Some(fork), None), None);
+    assert_eq!(news::<str>(None, None), None);
+}
+
+/// Two hubs recovered from one Recovery Kit that differ only in their keys
+/// read the same words, which leave the fingerprints to the list below
+/// them, yet are another fork, told anew; a reread of the same fork isn't.
+#[test]
+fn another_fork_in_the_same_words_is_told_anew() {
+    let first = forked(false, "2027-01-15T08:00:00Z");
+    let mut second = first.clone();
+    if let Some(fork) = second.fork.as_mut() {
+        fork.hub = "2M8K-QW4R-7TPD-3XEH-9N6C".to_owned();
+        fork.other = "5F1J-ZR8V-6YKC-2HBG-8D3W".to_owned();
+    }
+    assert_eq!(fork_said(&first, None), fork_said(&second, None));
+    assert_eq!(
+        news(first.fork.as_ref(), second.fork.as_ref()),
+        second.fork.as_ref()
+    );
+    assert_eq!(news(first.fork.as_ref(), first.fork.as_ref()), None);
 }

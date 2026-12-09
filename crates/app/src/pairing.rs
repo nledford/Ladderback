@@ -34,7 +34,9 @@ pub use hub::{
     time_of,
 };
 pub use hub::{Folder, KitClaim, KitFingerprint, MIN_NUMBERS_LEFT, kit_recovery_number};
-pub use machine::{Followed, NotAHostname, Refusal, Unconnected, Unpaired, hostname_or_own};
+pub use machine::{
+    Followed, NotAHostname, Refusal, Unconnected, Unpaired, forked, forked_after, hostname_or_own,
+};
 pub use page::{PageAsk, PageRefused, PairFromPage, PairingAs, paired_shown};
 pub use session::{
     BINDING_UNAVAILABLE, HubSession, HubStep, OUTBOX_DIVERGED, PROTOCOL_ERROR, SEQUENCE_ERROR,

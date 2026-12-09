@@ -79,6 +79,8 @@ fn standing_after(done: MachinePairedDto) -> MachinePairingDto {
             fingerprint: done.fingerprint,
             held_as: done.held_as,
         }),
+        // A token ends a fork the machine kept (decision 212).
+        fork: None,
     }
 }
 
@@ -354,7 +356,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                         .and_then(|pairing| {
                             let localizer = Arc::clone(&standing_localizer);
                             let words = standing_words(&localizer, &pairing)?;
-                            let MachinePairingDto { hub, heard } = pairing;
+                            let MachinePairingDto { hub, heard, .. } = pairing;
                             let name = text(&localizer, msg::UI_PAIR_WITH_HUB_MACHINE_FINGERPRINT);
                             let fingerprint = heard
                                 .map(|heard| {

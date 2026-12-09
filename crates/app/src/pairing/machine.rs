@@ -7,7 +7,7 @@
 
 use api::{ErrorCode, MsgArg};
 use domain::fleet::{
-    Fingerprint, Hostname, HubAddress, KeyFile, MachineZone, RouteRefused, WelcomeRefused,
+    Fingerprint, Hostname, HubAddress, HubPin, KeyFile, MachineZone, RouteRefused, WelcomeRefused,
 };
 use domain::{AgentId, Timestamp};
 
@@ -113,6 +113,13 @@ impl Refusal {
             detail: None,
         }
     }
+}
+
+/// The forked recovery `pin` keeps, said as `hub-status` says a failure to
+/// connect that found it, `hub-forked` (decision 212); none while it keeps
+/// none.
+pub fn forked(_pin: &HubPin) -> Option<Refusal> {
+    todo!()
 }
 
 /// How a pairing that failed is said.
@@ -342,6 +349,15 @@ fn when(seconds: u64) -> String {
 
 fn text(value: impl std::fmt::Display) -> MsgArg {
     MsgArg::Text(value.to_string())
+}
+
+/// The forked recovery `pin` keeps, said after a connection that ended in
+/// `failure`, or succeeded when none: none when the failure was the fork
+/// itself, which said it already, so `hub-status` names it once
+/// (decision 212).
+pub fn forked_after(failure: Option<&ConnectFailure>, pin: &HubPin) -> Option<Refusal> {
+    let _ = (failure, pin);
+    todo!()
 }
 
 #[cfg(test)]

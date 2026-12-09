@@ -134,6 +134,20 @@ pub struct KeptFork {
     pub seen_at: Timestamp,
 }
 
+/// The two hubs of a forked recovery the machine keeps, as everything that
+/// tells the person names them (decision 212): the hub it follows, or, when
+/// it follows neither, the hub beside the fork, with its recovery's number,
+/// then the fork's hub and number, and when the machine first saw them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ForkedHubs {
+    pub hub: PublicKey,
+    pub number: u32,
+    pub other: PublicKey,
+    pub other_number: u32,
+    pub seen_at: Timestamp,
+    pub follows_neither: bool,
+}
+
 /// Why text isn't a pin this build can read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PinRefused {
@@ -407,6 +421,12 @@ impl HubPin {
     /// followed neither of, while it keeps it.
     pub fn fork_beside(&self) -> Option<&Recovery> {
         self.fork_beside.as_deref()
+    }
+
+    /// The two hubs of the forked recovery the machine keeps, none while
+    /// it keeps none.
+    pub fn forked_hubs(&self) -> Option<ForkedHubs> {
+        todo!()
     }
 
     /// Keeps `recovery`, a forked recovery first seen `at`, unless the pin

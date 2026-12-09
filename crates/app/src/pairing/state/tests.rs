@@ -192,6 +192,7 @@ async fn the_page_shows_the_pinned_hub_and_what_it_said_of_the_machine() {
         Some(MachinePairingDto {
             hub: None,
             heard: None,
+            fork: None,
         })
     );
     identity
@@ -208,6 +209,7 @@ async fn the_page_shows_the_pinned_hub_and_what_it_said_of_the_machine() {
         Some(MachinePairingDto {
             hub: Some(pinned.clone()),
             heard: None,
+            fork: None,
         }),
         "pinned, and nothing heard since the daemon started"
     );
@@ -221,6 +223,7 @@ async fn the_page_shows_the_pinned_hub_and_what_it_said_of_the_machine() {
                 fingerprint: Fingerprint::of_key(&key(4)).to_string(),
                 held_as: Some("old-laptop".to_owned()),
             }),
+            fork: None,
         })
     );
     heard.paired(&heard_from(key(3), true));
@@ -229,7 +232,51 @@ async fn the_page_shows_the_pinned_hub_and_what_it_said_of_the_machine() {
         Some(MachinePairingDto {
             hub: Some(pinned),
             heard: None,
+            fork: None,
         }),
         "what a hub the machine doesn't pin said isn't shown"
     );
+}
+
+/// The page names the two hubs of a forked recovery the pin keeps, by
+/// their key fingerprints and numbers, with when the machine first saw
+/// them (decision 212).
+#[tokio::test]
+async fn the_page_names_the_two_hubs_of_a_forked_recovery() {
+    let identity = Arc::new(InMemoryIdentity::default());
+    let heard = Arc::new(crate::pairing::HeardFromHub::default());
+    let state = PairingState::new(identity.clone()).with_page(page_on(identity.clone(), heard));
+    let mut pin = pin(TokenTls::Ca);
+    pin.recovery_number = 3;
+    let beside = |number, hub| domain::fleet::Recovery {
+        number,
+        made_at: domain::fleet::EpochSeconds::from_seconds(1_800_000_000),
+        old_recovery_key: key(2),
+        new_recovery_key: key(hub),
+        new_hub_key: key(hub),
+        handover_signature: domain::fleet::Signature::from_bytes([0; 64]).expect("a signature"),
+        rotation_signature: domain::fleet::Signature::from_bytes([0; 64]).expect("a signature"),
+    };
+    let seen = domain::Timestamp::from_second(1_800_000_000).expect("a moment");
+    let mut neither = pin.clone();
+    pin.keep_fork(beside(8, 5), seen).expect("room for it");
+    identity.write_pin(&pin).await.expect("the pin is kept");
+    let fork = |hub, number, other, other_number, follows_neither| {
+        Some(api::MachineForkDto {
+            hub: Fingerprint::of_key(&key(hub)).to_string(),
+            number,
+            other: Fingerprint::of_key(&key(other)).to_string(),
+            other_number,
+            seen_at: "2027-01-15T08:00:00Z".to_owned(),
+            follows_neither,
+        })
+    };
+    let read = state.machine().await.expect("an answer").expect("a page");
+    assert_eq!(read.fork, fork(7, 3, 5, 8, false));
+    neither
+        .keep_fork_beside(beside(9, 5), Some(beside(4, 6)), seen)
+        .expect("room for it");
+    identity.write_pin(&neither).await.expect("the pin is kept");
+    let read = state.machine().await.expect("an answer").expect("a page");
+    assert_eq!(read.fork, fork(6, 4, 5, 9, true));
 }

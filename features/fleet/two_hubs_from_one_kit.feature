@@ -105,3 +105,48 @@ Feature: A machine that sees two hubs recovered from one Recovery Kit stops main
     Given a laptop paired with a token to a hub recovered from the kit of recovery 2, and connected once
     When the person gives the laptop the address of another hub, recovered from the same kit as recovery 7
     Then the laptop says its hub came from recovery 3, and the other from recovery 7
+    When the person opens the laptop's pairing
+    Then it says two hubs were recovered from one Recovery Kit: the hub it follows, under recovery 3, and the other, under recovery 7
+
+  Scenario: The machine's page names both hubs of a forked recovery
+    Given a laptop that followed recovery 3 from the Recovery Kit of recovery 2
+    And another hub, recovered from the same kit as recovery 7, answers at the laptop's other address
+    When the person opens the laptop's pairing
+    Then it says two hubs were recovered from one Recovery Kit: the hub it follows, under recovery 3, and the other, under recovery 7
+    And it says when the laptop first saw them
+
+  Scenario: The machine's page says the laptop follows neither of two hubs
+    Given a laptop that holds the recovery key of recovery 2
+    And one hub answered with recovery 3 and another with recovery 9, both from that kit
+    When the person opens the laptop's pairing
+    Then it says two hubs were recovered from one Recovery Kit, under recoveries 3 and 9, and that the laptop follows neither
+
+  Scenario: The machine's page names the forked recovery it kept while its hub doesn't answer
+    Given a laptop that followed recovery 3 from the Recovery Kit of recovery 2
+    And another hub, recovered from the same kit as recovery 7, answers at the laptop's other address
+    And its own hub stops answering
+    When the person opens the laptop's pairing
+    Then it says two hubs were recovered from one Recovery Kit
+
+  Scenario: A token from the hub the person keeps leaves no two hubs on the page
+    Given a laptop that followed recovery 3 from the Recovery Kit of recovery 2
+    And another hub, recovered from the same kit as recovery 7, answers at the laptop's other address
+    When the person opens the laptop's pairing
+    Then it says two hubs were recovered from one Recovery Kit
+    When the laptop pairs again with a token from the hub it follows
+    And the person opens the laptop's pairing
+    Then it says nothing of two hubs recovered from one Recovery Kit
+
+  Scenario Outline: A hub recovered again after two hubs were recovered from one Recovery Kit is named by the recovery that forked
+    Given a laptop that holds the recovery key of recovery 2
+    When one hub answers with recoveries <one> and another with recoveries <another>, both from that kit
+    Then the laptop names the two hubs by the hubs recoveries 3 and 9 made
+    When the person opens the laptop's pairing
+    Then it says two hubs were recovered from one Recovery Kit, under recoveries 3 and 9, and that the laptop follows neither
+
+    # Either hub may be the one the probe heard first, so each is
+    # recovered again in turn.
+    Examples:
+      | one    | another |
+      | 3 and 4 | 9      |
+      | 3      | 9 and 10 |
