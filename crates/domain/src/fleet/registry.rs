@@ -16,6 +16,7 @@ use super::signed::WireName;
 use super::version::MachineVersion;
 use super::zone::MachineZone;
 use crate::AgentId;
+use crate::maintenance::HeardOldHubGone;
 
 /// The most agents that may wait for approval at once; a pairing past it
 /// is refused (`pending-limit`) and leaves the token unspent.
@@ -233,6 +234,10 @@ pub struct ListedAgent {
     /// When the hub last refused a second computer under the agent's ID
     /// (decision 150); none while it never did.
     pub second_machine_at: Option<Timestamp>,
+    /// What the agent said its person said: that the hub it left is gone
+    /// (#2078), with when the hub stops showing it, while it still does;
+    /// none otherwise.
+    pub old_hub_gone: Option<HeardOldHubGone>,
 }
 
 /// The hub's agents, in the order given, each pending one flagged with the
@@ -274,6 +279,7 @@ pub fn list_agents(agents: Vec<AgentRecord>) -> Vec<ListedAgent> {
             record,
             looks_like,
             second_machine_at: None,
+            old_hub_gone: None,
         })
         .collect()
 }

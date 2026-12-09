@@ -81,6 +81,7 @@ pub(super) async fn approve(
                 record,
                 looks_like: None,
                 second_machine_at: None,
+                old_hub_gone: None,
             };
             let at = approved_at(&listed.record);
             axum::Json(agent_dto(&listed, at)).into_response()
@@ -191,5 +192,6 @@ fn agent_dto(listed: &ListedAgent, now: Timestamp) -> api::HubAgentDto {
             last_seen: like.last_seen.to_string(),
         }),
         second_machine_at: listed.second_machine_at.map(|at| at.to_string()),
+        old_hub_gone: None,
     }
 }

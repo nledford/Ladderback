@@ -112,6 +112,11 @@ const PINNED: &[(i64, &str, &str)] = &[
         "machine old hub gone",
         "b456fc0c7c11257a077a363e8229b5ca16c06fb53c8506f8ef5f7ddf03399a27d66400009cad3b86552828cca3626ab7",
     ),
+    (
+        20,
+        "hub old hubs gone",
+        "24eae8916bf65985d2ec3e667949f537220f3540d42c9d61211407187ee7c4a2ed7938061aac5063baba8e2e5497d37f",
+    ),
 ];
 
 /// The migration's file name, as `sqlx::migrate!` reads it: sqlx turns the

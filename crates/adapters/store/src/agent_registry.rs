@@ -12,6 +12,7 @@ use domain::fleet::{
     admits_unused_token, decide_approval, decide_pairing, decide_proof, decide_removal,
     voids_tokens_for_new_key,
 };
+use domain::maintenance::HeardOldHubGone;
 use domain::{AgentId, Timestamp};
 use sqlx::{Connection, SqliteConnection};
 
@@ -496,6 +497,15 @@ impl AgentRegistry for SqliteStore {
             .await
             .map_err(unavailable)?;
         rows.iter().map(row::second_machine).collect()
+    }
+
+    async fn record_old_hub_gone(&self, heard: &HeardOldHubGone) -> Result<bool, StoreError> {
+        let _ = heard;
+        todo!()
+    }
+
+    async fn old_hubs_gone(&self) -> Result<Vec<HeardOldHubGone>, StoreError> {
+        todo!()
     }
 
     async fn forget_machine(&self, agent_id: AgentId) -> Result<bool, StoreError> {

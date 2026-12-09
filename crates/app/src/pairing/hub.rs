@@ -14,6 +14,7 @@ use domain::fleet::{
     progress_kind, release_kind, released_kind, report_kind, repos_kind, starts_new_epoch,
     token_life, welcome_kind, withheld_kind,
 };
+
 use domain::{AgentId, SignedDuration, TimeZoneDatabase, Timestamp};
 
 use super::wire::{

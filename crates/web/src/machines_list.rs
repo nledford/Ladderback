@@ -9,7 +9,9 @@
 //! has waited stay as they were at the press. Resuming drops the copy, so the
 //! latest list shows at once.
 
-use api::{AgentStatusDto, HubAgentDto, LookalikeDto, MsgArg, UiEvent};
+use std::time::Duration;
+
+use api::{AgentStatusDto, HubAgentDto, IanaZone, LookalikeDto, MsgArg, UiEvent};
 use l10n::msg;
 use leptos::prelude::*;
 
@@ -339,6 +341,7 @@ fn reads_the_same(a: &HubAgentDto, b: &HubAgentDto) -> bool {
         seconds_ago: _,
         looks_like,
         second_machine_at,
+        old_hub_gone: _,
     } = a;
     *agent_id == b.machine_id
         && *hostname == b.hostname
@@ -347,6 +350,13 @@ fn reads_the_same(a: &HubAgentDto, b: &HubAgentDto) -> bool {
         && *status == b.status
         && notes_the_same(looks_like.as_ref(), b.looks_like.as_ref())
         && second_machine_at.is_some() == b.second_machine_at.is_some()
+}
+
+/// How long until the first note of an old hub that `agents` show ends,
+/// when the page reads the list again to drop it; none while none shows
+/// (#2078).
+pub(crate) fn read_again_in(agents: &[HubAgentDto]) -> Option<Duration> {
+    todo!("{agents:?} {:?}", Duration::ZERO)
 }
 
 /// Whether two rows' notes name the same machine: the page shows only its
@@ -389,6 +399,18 @@ pub(crate) fn second_computer(row: &HubAgentDto) -> Option<Words> {
             args: vec![hostname],
         },
     })
+}
+
+/// What the row's note says of the hub its machine left, while the hub
+/// shows it (#2078): that the machine's person said that hub, named by its
+/// fingerprint when the machine could say it, is gone for good and that no
+/// other machine still maintains under its leases, when they said so and
+/// when the hold it ended would have run out, both by the machine's clock,
+/// in the `viewer`'s zone. A hold whose end the page can't read reads as one
+/// that couldn't be read. `None` when the machine said nothing, or the hub's
+/// time of the statement can't be read, which no hub sends.
+pub(crate) fn old_hub_gone(row: &HubAgentDto, viewer: Option<&IanaZone>) -> Option<Words> {
+    todo!()
 }
 
 /// The warning above the tables for one machine the hub refused a second
@@ -517,7 +539,8 @@ fn started_waiting(held: &[HubAgentDto], agents: &[HubAgentDto]) -> usize {
 pub(crate) enum Heard {
     /// Nothing its lists show changed.
     Nothing,
-    /// A machine was approved: the lists are read again.
+    /// A machine was approved or removed, or the hub kept something it said
+    /// that its note shows: the lists are read again.
     ReadAgain,
     /// The machine named here started waiting for approval: the lists are
     /// read again, and the page says so politely while it isn't paused.
@@ -553,6 +576,7 @@ mod tests {
             seconds_ago,
             looks_like: None,
             second_machine_at: None,
+            old_hub_gone: None,
         }
     }
 
@@ -797,7 +821,7 @@ mod tests {
             ),
             1
         );
-        let changes: [fn(&mut HubAgentDto); 6] = [
+        let changes: [fn(&mut HubAgentDto); 7] = [
             |row| row.hostname = "demo-laptop-2".to_owned(),
             |row| row.key = "key-other".to_owned(),
             |row| row.fingerprint = "fingerprint-other".to_owned(),
@@ -810,6 +834,14 @@ mod tests {
                 });
             },
             |row| row.second_machine_at = Some("2026-11-21T09:00:00Z".to_owned()),
+            |row| {
+                row.old_hub_gone = Some(api::OldHubGoneDto {
+                    fingerprint: None,
+                    stated_at: "2026-11-01T12:00:00Z".to_owned(),
+                    hold_until: None,
+                    shown_for: 3_600,
+                });
+            },
         ];
         for change in changes {
             let mut changed = laptop.clone();
@@ -863,6 +895,152 @@ mod tests {
         assert_eq!(changes_since(&held, &[flagged.clone()], State::Ready), 0);
         flagged.second_machine_at = None;
         assert_eq!(changes_since(&held, &[flagged], State::Ready), 1);
+    }
+
+    /// The machine `demo-laptop`, whose person said the hub it left, named
+    /// by `fingerprint`, is gone, with the hold it ended running `until`.
+    fn said_gone(fingerprint: Option<&str>, until: Option<&str>) -> HubAgentDto {
+        let mut row = agent("demo-laptop", AgentStatusDto::Approved, 60);
+        row.old_hub_gone = Some(api::OldHubGoneDto {
+            fingerprint: fingerprint.map(str::to_owned),
+            stated_at: "2026-11-01T12:00:00Z".to_owned(),
+            hold_until: until.map(str::to_owned),
+            shown_for: 3_600,
+        });
+        row
+    }
+
+    /// What a machine's person said of its old hub counts as a change only
+    /// when something said changes: not when the hub shows it for less
+    /// time (#2078).
+    #[test]
+    fn a_statement_that_only_aged_is_no_change_and_one_said_otherwise_is() {
+        let said = said_gone(Some("K7QX"), Some("2026-11-08T13:00:00Z"));
+        let held = Held {
+            agents: vec![said.clone()],
+            state: State::Ready,
+        };
+        let mut aged = said.clone();
+        if let Some(statement) = aged.old_hub_gone.as_mut() {
+            statement.shown_for = 60;
+        }
+        assert_eq!(changes_since(&held, &[aged], State::Ready), 0);
+        let changes: [fn(&mut api::OldHubGoneDto); 3] = [
+            |said| said.fingerprint = None,
+            |said| said.stated_at = "2026-11-02T12:00:00Z".to_owned(),
+            |said| said.hold_until = None,
+        ];
+        for change in changes {
+            let mut changed = said.clone();
+            if let Some(statement) = changed.old_hub_gone.as_mut() {
+                change(statement);
+            }
+            assert_eq!(changes_since(&held, &[changed], State::Ready), 1);
+        }
+    }
+
+    /// The page reads the list again when the first note it shows of an old
+    /// hub ends, and not for a row with none (#2078).
+    #[test]
+    fn the_list_is_read_again_when_the_first_old_hub_note_ends() {
+        let none = agent("demo-desktop", AgentStatusDto::Approved, 60);
+        assert_eq!(read_again_in(std::slice::from_ref(&none)), None);
+        let later = said_gone(None, None);
+        let mut sooner = said_gone(None, None);
+        sooner.hostname = "demo-macbook".to_owned();
+        if let Some(statement) = sooner.old_hub_gone.as_mut() {
+            statement.shown_for = 90;
+        }
+        assert_eq!(
+            read_again_in(&[none, later, sooner]),
+            Some(std::time::Duration::from_secs(90))
+        );
+    }
+
+    #[test]
+    fn a_machine_noted_by_the_hub_is_read_again() {
+        let noted = UiEvent::MachineNoted {
+            machine: "agent-demo-laptop".to_owned(),
+        };
+        assert_eq!(heard(&noted), Heard::ReadAgain);
+    }
+
+    const STATED_MS: i64 = 1_793_534_400_000;
+    const UNTIL_MS: i64 = 1_794_142_800_000;
+
+    /// The note's words: the hostname, which of its four sentences, then
+    /// when it was said, the hub's fingerprint and the hold's end, each in
+    /// the viewer's zone, as far as the machine said them.
+    fn gone_words(
+        case: &str,
+        hub: Option<&str>,
+        until: Option<i64>,
+    ) -> Vec<(&'static str, MsgArg)> {
+        let zone = IanaZone::new("Europe/Berlin").ok();
+        let mut args = vec![
+            ("hostname", MsgArg::Text("demo-laptop".to_owned())),
+            ("case", MsgArg::Text(case.to_owned())),
+            (
+                "at",
+                MsgArg::Timestamp {
+                    utc_ms: STATED_MS,
+                    zone: zone.clone(),
+                },
+            ),
+        ];
+        if let Some(hub) = hub {
+            args.push(("hub", MsgArg::Text(hub.to_owned())));
+        }
+        if let Some(utc_ms) = until {
+            args.push(("until", MsgArg::Timestamp { utc_ms, zone }));
+        }
+        args
+    }
+
+    /// The note names the hub by its fingerprint and the hold's end when the
+    /// machine said them, each time by the machine's clock in the viewer's
+    /// zone; an end the page can't read reads as a hold that couldn't be
+    /// read, never as none said.
+    #[test]
+    fn a_machines_old_hub_gone_reads_what_its_person_said() {
+        let zone = IanaZone::new("Europe/Berlin").ok();
+        let hub = "K7QX-2M4P-9RTV-HC3W-8NJD";
+        let until = "2026-11-08T13:00:00Z";
+        for (row, case, named, ends) in [
+            (
+                said_gone(Some(hub), Some(until)),
+                "named-ended",
+                Some(hub),
+                Some(UNTIL_MS),
+            ),
+            (said_gone(Some(hub), None), "named", Some(hub), None),
+            (said_gone(None, Some(until)), "ended", None, Some(UNTIL_MS)),
+            (said_gone(None, None), "neither", None, None),
+            (said_gone(None, Some("next week")), "neither", None, None),
+        ] {
+            let words = old_hub_gone(&row, zone.as_ref());
+            assert_eq!(
+                words.as_ref().map(|words| words.id.as_str()),
+                Some("ui-machines-old-hub-gone"),
+                "{case}"
+            );
+            assert_eq!(
+                words.map(|words| words.args),
+                Some(gone_words(case, named, ends)),
+                "{case}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_machine_whose_person_said_nothing_of_its_old_hub_notes_nothing() {
+        let row = agent("demo-laptop", AgentStatusDto::Approved, 60);
+        assert_eq!(old_hub_gone(&row, None), None);
+        let mut unread = said_gone(None, None);
+        if let Some(said) = unread.old_hub_gone.as_mut() {
+            said.stated_at = "a while ago".to_owned();
+        }
+        assert_eq!(old_hub_gone(&unread, None), None);
     }
 
     /// The machine `demo-laptop`, approved at 10:00:00 and read

@@ -10,9 +10,9 @@ use std::num::NonZeroU64;
 use api::MsgArg;
 use api::sync::{
     AckPayload, AgentApproval, AgentFrame, FloorPayload, GrantPayload, GrantsPayload,
-    HandoverFrame, HelloPayload, HolderFrame, HubFrame, MAX_FRAME_BYTES, OutboxPayload,
-    RecoveryFrame, RefusedPayload, ReleasePayload, ReleasedPayload, RepoPayload, ReportPayload,
-    ReposPayload, WarningCountPayload, WelcomePayload, WithheldPayload,
+    HandoverFrame, HelloPayload, HolderFrame, HubFrame, MAX_FRAME_BYTES, OldHubGonePayload,
+    OutboxPayload, RecoveryFrame, RefusedPayload, ReleasePayload, ReleasedPayload, RepoPayload,
+    ReportPayload, ReposPayload, WarningCountPayload, WelcomePayload, WithheldPayload,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -24,8 +24,8 @@ use domain::fleet::{
     ReportSeq, SIGNATURE_BYTES, Signature, WarningCount, WarningCounts, Welcome, WireName,
 };
 use domain::maintenance::{
-    Grant, LeaseEpoch, MAX_HELD_BY_BYTES, Refusal, RepoGrants, ReportedFloor, RepositoryReport,
-    RepositoryReports,
+    Grant, LeaseEpoch, MAX_HELD_BY_BYTES, OldHubGone, Refusal, RepoGrants, ReportedFloor,
+    RepositoryReport, RepositoryReports,
 };
 use domain::planning::Maintenance;
 use domain::{AgentId, OperationId, RepositoryId, Timestamp, Uuid};
@@ -225,6 +225,7 @@ pub fn hello_payload(hello: &Hello) -> Vec<u8> {
             .accepts
             .as_ref()
             .map(|accepts| accepts.names().map(str::to_owned).collect()),
+        old_hub_gone: hello.old_hub_gone.as_ref().map(old_hub_gone_payload),
     }
     .to_bytes()
 }
@@ -270,7 +271,26 @@ pub fn read_hello(bytes: &[u8]) -> Result<Hello, WireRefused> {
             .map(|names| Accepts::from_names(names.iter().map(String::as_str)))
             .transpose()
             .map_err(|_| WireRefused)?,
+        old_hub_gone: payload
+            .old_hub_gone
+            .and_then(|said| old_hub_gone(&said, payload.clock)),
     })
+}
+
+/// The statement that the hub a machine left is gone, on the wire: its
+/// times in whole seconds, rounded down.
+fn old_hub_gone_payload(said: &OldHubGone) -> OldHubGonePayload {
+    let _ = said;
+    todo!()
+}
+
+/// The statement a `Hello` whose clock read `clock` carries, read where it
+/// enters (#2078): none, and the `Hello` still taken, for a key that
+/// isn't one, a time past what the hub can keep, or one no machine could
+/// have said ([`OldHubGone::heard`]).
+fn old_hub_gone(said: &OldHubGonePayload, clock: u64) -> Option<OldHubGone> {
+    let _ = (said, clock);
+    todo!()
 }
 
 /// The bytes of `welcome`'s payload, which the hub signs.

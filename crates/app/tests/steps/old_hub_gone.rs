@@ -59,6 +59,7 @@ async fn says_gone(world: &mut PairingWorld) {
     world.said_gone = Some(said);
 }
 
+#[given("the person says the hub the agent left is gone")]
 #[when("the person says the hub the agent left is gone")]
 async fn person_says_gone(agent: &mut Agent) {
     says_gone(&mut agent.pairing).await;
@@ -317,4 +318,184 @@ async fn asked_about_every_hub(agent: &mut Agent) {
             hub: None,
         })
     );
+}
+
+/// `at` cut to the whole second, as a `Hello` carries it.
+fn whole_second(at: Timestamp) -> Timestamp {
+    Timestamp::from_second(at.as_second()).unwrap()
+}
+
+/// The statement as the next hub hears it: in whole seconds.
+fn as_heard(said: OldHubGone) -> OldHubGone {
+    OldHubGone {
+        hub: said.hub,
+        stated_at: whole_second(said.stated_at),
+        hold_until: said.hold_until.map(whole_second),
+    }
+}
+
+/// The first agent connects to the other hub, on its own clock, as its
+/// daemon's sync does: its `Hello` tells what its leases keep of its
+/// person's statement when `stating`, and says nothing of one otherwise, as
+/// `ladderback hub-status` doesn't.
+async fn connects_to_other(world: &PairingWorld, stating: bool) {
+    let other = world.other_hub.as_ref().expect("another hub");
+    let machine = world.first().clone();
+    let connect = app::pairing::ConnectToHub::new(
+        machine.identity.clone(),
+        std::sync::Arc::new(app::fakes::FakeSigning),
+        std::sync::Arc::new(app::fakes::SeededRandom::new(machine.seed + 2)),
+        machine.clock.clone(),
+        world.connector_to(other),
+        machine.version.clone(),
+        machine.identifier.clone(),
+    );
+    if !stating {
+        let connected = connect
+            .connect_accepting(
+                machine.agent_id,
+                machine.hostname.clone(),
+                machine.zone.clone(),
+                None,
+                None,
+            )
+            .await;
+        assert!(connected.is_ok(), "{:?}", connected.err());
+        return;
+    }
+    let (leases, _) = world.first_leases();
+    let sync = app::sync::SyncWithHub::new(
+        connect,
+        machine.outbox.clone(),
+        machine.clock.clone(),
+        machine.agent_id,
+        machine.hostname.clone(),
+        machine.zone.clone(),
+    )
+    .with_leases(
+        std::sync::Arc::new(app::fakes::InMemoryConfigStore::new()),
+        std::sync::Arc::new(leases),
+        std::sync::Arc::new(app::fakes::InMemoryOperationStore::new()),
+        std::sync::Arc::new(app::others_snapshots::OthersSnapshots::default()),
+        std::sync::Arc::new(app::fakes::InMemoryDriveFlush::default()),
+    );
+    let synced = sync.sync_once().await;
+    assert!(synced.is_ok(), "{synced:?}");
+}
+
+#[when("the agent connects to the other hub")]
+#[given("the agent connected to the other hub")]
+async fn connects(agent: &mut Agent) {
+    connects_to_other(&agent.pairing, true).await;
+}
+
+#[when("the agent connects to the other hub saying nothing of a previous hub")]
+async fn connects_saying_nothing(agent: &mut Agent) {
+    connects_to_other(&agent.pairing, false).await;
+}
+
+#[given(
+    "an agent whose clock runs a year ahead of the other hub's, that left its hub, and its person said that hub is gone"
+)]
+async fn a_year_ahead_left_and_said(agent: &mut Agent) {
+    paired_asking(agent, "laptop".to_owned(), "photos".to_owned()).await;
+    let first = agent.pairing.first().clone();
+    first.clock.advance(SignedDuration::from_hours(365 * 24));
+    agent.pairing.left = Some(first.pairing().leave().await);
+    says_gone(&mut agent.pairing).await;
+    assert!(
+        matches!(agent.pairing.said_gone(), Said::Ended(_)),
+        "{:?}",
+        agent.pairing.said_gone
+    );
+}
+
+#[when(expr = "{int} days pass on the other hub's clock")]
+fn days_pass_on_other(agent: &mut Agent, days: i64) {
+    let other = agent.pairing.other_hub.as_ref().expect("another hub");
+    other.clock.advance(SignedDuration::from_hours(days * 24));
+}
+
+#[when("another hour passes on the other hub's clock")]
+fn an_hour_passes_on_other(agent: &mut Agent) {
+    let other = agent.pairing.other_hub.as_ref().expect("another hub");
+    other.clock.advance(SignedDuration::from_hours(1));
+}
+
+#[when("7 days and an hour pass on the other hub's clock")]
+fn hold_passes_on_other(agent: &mut Agent) {
+    let other = agent.pairing.other_hub.as_ref().expect("another hub");
+    other.clock.advance(HOLD_AFTER_LEAVING);
+}
+
+/// The other hub's row of the machine `hostname`, as its Machines page
+/// lists it.
+async fn listed_on_other(world: &PairingWorld, hostname: &str) -> domain::fleet::ListedAgent {
+    let other = world.other_hub.as_ref().expect("another hub");
+    let listed = other.pairing.agents().await.unwrap();
+    listed
+        .into_iter()
+        .find(|agent| agent.record.hostname.as_str() == hostname)
+        .unwrap_or_else(|| panic!("the other hub lists {hostname}"))
+}
+
+/// The other hub lists the machine, waiting or approved, with the
+/// statement the agent keeps, as the agent's `Hello` told it: naming the
+/// hub the agent left, or none, when it was said and until when the hold
+/// would have run, each on the agent's clock and in whole seconds.
+#[then(
+    regex = r#"^the other hub (?:still )?lists "([^"]+)" as (waiting|approved), saying its person said its previous hub is gone(?:, naming (that hub|no hub), when, and until when the hold would have run)?$"#
+)]
+async fn other_lists_statement(
+    agent: &mut Agent,
+    hostname: String,
+    standing: String,
+    naming: String,
+) {
+    let world = &agent.pairing;
+    let listed = listed_on_other(world, &hostname).await;
+    match standing.as_str() {
+        "waiting" => assert!(
+            matches!(
+                listed.record.status,
+                domain::fleet::AgentStatus::Pending { .. }
+            ),
+            "{:?}",
+            listed.record.status
+        ),
+        _ => assert!(
+            matches!(
+                listed.record.status,
+                domain::fleet::AgentStatus::Approved { .. }
+            ),
+            "{:?}",
+            listed.record.status
+        ),
+    }
+    let kept = world
+        .statement()
+        .await
+        .expect("the agent keeps a statement");
+    assert_eq!(
+        listed.old_hub_gone.map(|heard| heard.statement),
+        Some(as_heard(kept))
+    );
+    let hold = world.hold();
+    match naming.as_str() {
+        "that hub" => {
+            assert_eq!(kept.hub, Some(*world.hub().keys.key()));
+            assert_eq!(kept.hold_until, Some(hold.until));
+        }
+        "no hub" => {
+            assert_eq!(kept.hub, None);
+            assert_eq!(kept.hold_until, Some(hold.until));
+        }
+        _ => {}
+    }
+}
+
+#[then(expr = "the other hub lists {string} saying nothing of a previous hub")]
+async fn other_lists_nothing(agent: &mut Agent, hostname: String) {
+    let listed = listed_on_other(&agent.pairing, &hostname).await;
+    assert_eq!(listed.old_hub_gone, None);
 }

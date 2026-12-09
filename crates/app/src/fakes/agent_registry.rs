@@ -10,6 +10,7 @@ use domain::fleet::{
     SecondMachine, TokenId, TokenRecord, TokenUse, Tombstone, admits_unused_token, decide_approval,
     decide_pairing, decide_proof, decide_removal, voids_tokens_for_new_key,
 };
+use domain::maintenance::HeardOldHubGone;
 use domain::{AgentId, SignedDuration, Timestamp};
 
 use super::FakeClock;
@@ -55,6 +56,8 @@ struct Kept {
     /// computer was last refused.
     machines: HashMap<AgentId, (Option<MachineFingerprint>, Option<Timestamp>)>,
     tombstones: Vec<Tombstone>,
+    /// Per agent ID, what its machine said of the hub it left (#2078).
+    old_hubs_gone: HashMap<AgentId, HeardOldHubGone>,
 }
 
 impl InMemoryAgentRegistry {
@@ -428,6 +431,15 @@ impl AgentRegistry for InMemoryAgentRegistry {
             .collect())
     }
 
+    async fn record_old_hub_gone(&self, heard: &HeardOldHubGone) -> Result<bool, StoreError> {
+        let _ = heard;
+        todo!()
+    }
+
+    async fn old_hubs_gone(&self) -> Result<Vec<HeardOldHubGone>, StoreError> {
+        todo!()
+    }
+
     async fn forget_machine(&self, agent_id: AgentId) -> Result<bool, StoreError> {
         let mut kept = self.kept();
         kept.machines.remove(&agent_id);
@@ -475,6 +487,7 @@ impl AgentRegistry for InMemoryAgentRegistry {
         if let Ok(tombstone) = &decided {
             kept.agents.retain(|a| a.agent_id != agent_id);
             kept.machines.remove(&agent_id);
+            kept.old_hubs_gone.remove(&agent_id);
             kept.tombstones.retain(|t| t.agent_id != agent_id);
             kept.tombstones.push(tombstone.clone());
         }
@@ -498,6 +511,7 @@ impl AgentRegistry for InMemoryAgentRegistry {
         kept.agents = left;
         for agent in &lapsed {
             kept.machines.remove(&agent.agent_id);
+            kept.old_hubs_gone.remove(&agent.agent_id);
         }
         lapsed.sort_by_key(|a| match a.status {
             AgentStatus::Pending { since } | AgentStatus::Approved { at: since } => since,

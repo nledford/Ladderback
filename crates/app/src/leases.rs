@@ -16,8 +16,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use domain::maintenance::{
-    EpochLower, HeldLeases, LeaseEpoch, MaintenanceStanding, NoLease, Ownership, PruneHolds,
-    RepoGrants, RepositoryReport, StandingFacts,
+    EpochLower, HeldLeases, LeaseEpoch, MaintenanceStanding, NoLease, OldHubGone, Ownership,
+    PruneHolds, RepoGrants, RepositoryReport, StandingFacts,
 };
 use domain::planning::AgentConfig;
 use domain::{RepositoryAlias, RepositoryId, SignedDuration, Timestamp};
@@ -77,6 +77,14 @@ impl MaintenanceLeases {
     pub fn heard_holds(&self, held: Option<Vec<RepositoryId>>) {
         let heard = PruneHolds::heard(held, self.clock.now(), self.clock.monotonic());
         *self.holds.lock().unwrap_or_else(PoisonError::into_inner) = Some(heard);
+    }
+
+    /// The person's statement that the hub this machine left is gone, to
+    /// tell the hub it pins, while it stands on the machine's clock
+    /// (#2078): none when there is none or it no longer stands, and none
+    /// when it can't be read, which is logged by its code alone (I4).
+    pub async fn old_hub_gone(&self) -> Option<OldHubGone> {
+        todo!()
     }
 
     /// Whether the hub holds this machine's prune of `repository`, known by

@@ -236,3 +236,9 @@ fn identity(agent: &AgentRecord) -> String {
 
 #[cfg(test)]
 mod tests;
+
+/// The line for the first time the hub hears `agent` say its person said
+/// the hub it left before is gone (#2078).
+pub(super) fn old_hub_gone(agent: &AgentRecord, said: &domain::maintenance::OldHubGone) -> String {
+    todo!("{agent:?} {said:?}")
+}
