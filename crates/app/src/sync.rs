@@ -877,15 +877,7 @@ impl SyncWithHub {
             failing = failure.is_some();
             let next = if fresh { PENDING_EVERY } else { backoff(wait) };
             wait = Some(next);
-            // A fork the connection found, or one kept before, is told
-            // between connections too (decision 212).
-            self.tell_fork(&mut holding).await;
-            // The loop wakes when the alert falls due, not at the next
-            // retry only, which can be 5 minutes later.
-            let until_due = self.alert_unreachable(&mut holding).await;
-            self.clock
-                .sleep(until_due.map_or(next, |until| until.min(next)))
-                .await;
+            self.after_session(&mut holding, next).await;
         }
     }
 
@@ -1263,9 +1255,21 @@ impl SyncWithHub {
         Ok(())
     }
 
-    /// What follows a session that ended.
-    async fn after_session(&self, _holding: &mut Holding, _next: SignedDuration) {
-        todo!()
+    /// Tells the machine's rules `hub.unreachable` when it is due, then
+    /// waits `next`, or until the alert falls due if sooner, while it tells
+    /// them `hub.forked` of a fork the session found or one kept before
+    /// (decisions 199, 212 and 215). A channel slow to take `hub.forked`
+    /// holds up no alert due now. It holds up the next connection, and a
+    /// `hub.unreachable` that falls due meanwhile or that no rule took, by
+    /// what the telling outlasts the wait: at most one channel's telling,
+    /// its secrets read and its delivery timeout, since the channels are
+    /// told together, once a fork.
+    async fn after_session(&self, holding: &mut Holding, next: SignedDuration) {
+        // The loop wakes when the alert falls due, not at the next retry
+        // only, which can be 5 minutes later.
+        let until_due = self.alert_unreachable(holding).await;
+        let wait = until_due.map_or(next, |until| until.min(next));
+        futures::join!(self.tell_fork(holding), self.clock.sleep(wait));
     }
 
     /// Tells the machine's rules `hub.forked` of the fork its pin keeps,
