@@ -21,6 +21,7 @@ fn event(kind: EventKind) -> Event {
         codes: vec!["operation-failed"],
         attempt: (kind == EventKind::BackupRetrying).then_some(Attempt { number: 2, of: 3 }),
         machine: None,
+        holder: None,
         kit_view: None,
     }
 }
@@ -436,7 +437,8 @@ fn a_refused_claim_names_the_repository_and_its_holder_and_posts_the_holder() {
     let body = webhook_body(&refused, "");
     assert_eq!(body["event"], "repo.claim_rejected");
     assert_eq!(body["repository"], "demo-repo");
-    assert_eq!(body["machine"], "Nick's NAS");
+    assert_eq!(body["holder"], "Nick's NAS");
+    assert_eq!(body.get("machine"), None);
     let shared = Event::claim_rejected(
         RepositoryAlias::parse("demo-repo").expect("an alias"),
         None,
@@ -446,7 +448,36 @@ fn a_refused_claim_names_the_repository_and_its_holder_and_posts_the_holder() {
         default_message(&localizer, &shared),
         "The hub refused this machine's claim to maintain demo-repo: another machine uses it, so only the hub may maintain it. Turn maintenance of demo-repo off here, or leave it to the hub."
     );
-    assert_eq!(webhook_body(&shared, "").get("machine"), None);
+    assert_eq!(webhook_body(&shared, "").get("holder"), None);
+}
+
+#[test]
+fn the_hubs_refused_claim_names_the_claimant_the_repository_and_its_holder() {
+    let localizer = localizer();
+    let laptop = Hostname::parse("demo-laptop").expect("a hostname");
+    let repository = RepositoryAlias::parse("demo-repo").expect("an alias");
+    let at = Timestamp::from_second(1_800_000_000).expect("a time");
+    let refused = Event::machine_claim_rejected(
+        laptop.clone(),
+        repository.clone(),
+        Some(Hostname::parse("Nick's NAS").expect("a hostname")),
+        at,
+    );
+    assert_eq!(
+        default_message(&localizer, &refused),
+        "The hub refused a claim by the machine demo-laptop to maintain demo-repo: Nick's NAS maintains it."
+    );
+    let body = webhook_body(&refused, "");
+    assert_eq!(body["event"], "repo.claim_rejected");
+    assert_eq!(body["repository"], "demo-repo");
+    assert_eq!(body["machine"], "demo-laptop");
+    assert_eq!(body["holder"], "Nick's NAS");
+    let shared = Event::machine_claim_rejected(laptop, repository, None, at);
+    assert_eq!(
+        default_message(&localizer, &shared),
+        "The hub refused a claim by the machine demo-laptop to maintain demo-repo: another machine uses it, so only the hub may maintain it."
+    );
+    assert_eq!(webhook_body(&shared, "").get("holder"), None);
 }
 
 #[test]

@@ -81,7 +81,7 @@ async fn told_once(agent: &mut Agent, event: String, repository: String) {
     let body: serde_json::Value = serde_json::from_str(body).expect("the webhook is posted JSON");
     assert_eq!(body["event"], event.as_str(), "{body}");
     assert_eq!(body["repository"], repository.as_str(), "{body}");
-    assert_eq!(body["machine"], holder.as_str(), "{body}");
+    assert_eq!(body["holder"], holder.as_str(), "{body}");
 }
 
 #[then(expr = "the machine soon lists {string} as paused because the hub maintains it")]

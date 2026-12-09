@@ -69,6 +69,17 @@ notify-repo-claim-rejected = The { -hub } refused this { -machine }'s claim to m
 # $repository (text): the repository's alias, such as nas.
 notify-repo-claim-rejected-shared = The { -hub } refused this { -machine }'s claim to maintain { $repository }: another { -machine } uses it, so only the { -hub } may maintain it. Turn maintenance of { $repository } off here, or leave it to the { -hub }.
 
+# On the hub: the hub refused a paired machine's claim to maintain a repository, because another machine, named, holds its lease (technical design §7.3, decision 210). Told once each time the claim is refused anew.
+# $machine (text): the hostname the claiming machine paired under, such as laptop.
+# $repository (text): the repository's alias on the hub, or the first 8 digits of its ID when the hub has no entry for it, such as nas.
+# $holder (text): the hostname of the machine that holds the repository's lease, such as nas.
+notify-machine-claim-rejected = The { -hub } refused a claim by the { -machine } { $machine } to maintain { $repository }: { $holder } maintains it.
+
+# On the hub: the hub refused a paired machine's claim to maintain a repository, because another machine uses the repository, so only the hub may maintain it (technical design §7.3, decision 210). Told once each time the claim is refused anew.
+# $machine (text): the hostname the claiming machine paired under, such as laptop.
+# $repository (text): the repository's alias on the hub, or the first 8 digits of its ID when the hub has no entry for it, such as nas.
+notify-machine-claim-rejected-shared = The { -hub } refused a claim by the { -machine } { $machine } to maintain { $repository }: another { -machine } uses it, so only the { -hub } may maintain it.
+
 # A machine paired with this hub has been offline for 15 minutes: the hub hasn't heard from it since (technical design §7.2, §11).
 # $machine (text): the hostname the machine paired under, such as laptop.
 # $since (instant): since when the machine is offline, read in UTC; the zone's name follows it.

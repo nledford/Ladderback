@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 
 use async_trait::async_trait;
 use domain::maintenance::{
-    ClaimOutcome, ClaimRefused, HubRecovery, Lease, LeaseEpoch, ProvenFloor, ReleaseRefused,
-    RepositoryOwnership, RepositoryReports, StartWindow,
+    ClaimOutcome, ClaimRefused, HubRecovery, Lease, LeaseEpoch, ProvenFloor, RefusedFor,
+    ReleaseRefused, RepositoryOwnership, RepositoryReports, StartWindow,
 };
 use domain::{AgentId, RepositoryId, Timestamp};
 
@@ -14,6 +14,19 @@ use super::StoreError;
 pub struct ClaimDecision {
     pub repository: RepositoryId,
     pub outcome: ClaimOutcome,
+}
+
+/// A claim refused in a machine's last report, as the hub keeps it
+/// (decision 210): why, whether the hub's notification rules were told of
+/// it, and its number, given when the claim entered the refusal and never
+/// given again, so a refusal entered anew is told of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptRefusal {
+    pub machine: AgentId,
+    pub repository: RepositoryId,
+    pub refused_for: RefusedFor,
+    pub told: bool,
+    pub number: u64,
 }
 
 /// The hub's registry of maintenance owners (technical design §7.3, I1):
@@ -42,6 +55,13 @@ pub trait OwnershipRegistry: Send + Sync {
     /// So is every repository while `elsewhere`, the hub having started on
     /// another machine than the one its data folder records, whatever its
     /// floors: only the recovery handover ends that (decision 137).
+    ///
+    /// Each claim it refuses ([`ClaimOutcome::refused_for`]) is kept with the
+    /// report. One the agent's last report refused too keeps that refusal's
+    /// number and whether it was told; any other enters a refusal under a
+    /// new number, untold. A claim the hub put off for a state of its own
+    /// ([`ClaimOutcome::put_off_by_the_hub`]) keeps the refusal its last
+    /// report kept, as it was (decision 210).
     ///
     /// Of an agent removed since the hub read it, it keeps nothing and
     /// decides nothing: an empty list, no ownership changed.
@@ -100,6 +120,15 @@ pub trait OwnershipRegistry: Send + Sync {
         repository: &RepositoryId,
         epoch: LeaseEpoch,
     ) -> Result<Result<(), ReleaseRefused>, StoreError>;
+
+    /// Every claim the machines' last reports were refused, by machine and
+    /// repository: a removed machine's go with it.
+    async fn refusals(&self) -> Result<Vec<KeptRefusal>, StoreError>;
+
+    /// Marks told each refusal numbered in `told`, as
+    /// [`refusals`](Self::refusals) read it: a refusal since ended, or
+    /// entered anew under another number, is left as it is.
+    async fn refusals_told(&self, told: &[u64]) -> Result<(), StoreError>;
 
     /// The repository's ownership: a new one when no agent ever reported it.
     async fn ownership(&self, repository: &RepositoryId)

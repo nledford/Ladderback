@@ -38,7 +38,8 @@ pub use held::{
 };
 pub use lease::{
     ClaimOutcome, ClaimRefused, LEASE_GRACE, LEASE_LIFE, Lease, LeaseEpoch, REPORT_LIFE,
-    ReleaseRefused, RepositoryOwnership, RepositoryReport, RepositoryReports, report_counts,
+    RefusedFor, ReleaseRefused, RepositoryOwnership, RepositoryReport, RepositoryReports,
+    report_counts,
 };
 pub use leaving::{HOLD_AFTER_LEAVING, HoldAfterLeaving};
 pub use other_hosts::{MAX_NAMED_OTHER_HOSTS, OtherHosts};

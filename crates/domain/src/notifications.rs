@@ -233,8 +233,13 @@ pub struct Event {
     pub codes: Vec<&'static str>,
     /// Which retry a `backup.retrying` tells of.
     pub attempt: Option<Attempt>,
-    /// The machine, by its hostname on the hub, of a machine's event.
+    /// The machine, by its hostname on the hub, of a machine's event, and
+    /// the claimant of the hub's own refused claim (decision 210).
     pub machine: Option<Hostname>,
+    /// The machine that holds the lease of a refused claim's repository,
+    /// by its hostname on the hub: none when another machine uses the
+    /// repository (decision 210).
+    pub holder: Option<Hostname>,
     /// The view of the hub's Recovery Kit a `hub.recovery_kit_viewed`
     /// tells of, or the confirmation a `hub.recovery_kit_confirmed` does.
     pub kit_view: Option<KitView>,
@@ -341,6 +346,7 @@ impl Event {
             codes: Vec::new(),
             attempt: None,
             machine: None,
+            holder: None,
             kit_view: None,
         }
     }
@@ -357,14 +363,14 @@ impl Event {
             codes: Vec::new(),
             attempt: None,
             machine: None,
+            holder: None,
             kit_view: None,
         }
     }
 
     /// The event of the hub's refusal, noted at `at`, of this paired
     /// machine's claim of `repository`, by its alias here: `held_by`, the
-    /// machine the event names, maintains it; none when another machine
-    /// uses it.
+    /// event's holder, maintains it; none when another machine uses it.
     pub fn claim_rejected(
         repository: RepositoryAlias,
         held_by: Option<Hostname>,
@@ -378,8 +384,25 @@ impl Event {
             at,
             codes: Vec::new(),
             attempt: None,
-            machine: held_by,
+            machine: None,
+            holder: held_by,
             kit_view: None,
+        }
+    }
+
+    /// The event of the hub's refusal, told at `at`, of the machine
+    /// `machine`'s claim of `repository`, by the hub's own name for it
+    /// (decision 210): `holder` maintains it; none when another machine
+    /// uses it. Told on the hub, which is why it names the claimant.
+    pub fn machine_claim_rejected(
+        machine: Hostname,
+        repository: RepositoryAlias,
+        holder: Option<Hostname>,
+        at: Timestamp,
+    ) -> Self {
+        Self {
+            machine: Some(machine),
+            ..Self::claim_rejected(repository, holder, at)
         }
     }
 
@@ -423,6 +446,7 @@ impl Event {
             codes: Vec::new(),
             attempt: None,
             machine: None,
+            holder: None,
             kit_view: Some(view),
         }
     }
@@ -438,6 +462,7 @@ impl Event {
             codes: Vec::new(),
             attempt: None,
             machine: Some(machine),
+            holder: None,
             kit_view: None,
         }
     }
@@ -452,6 +477,7 @@ impl Event {
             codes,
             attempt: None,
             machine: None,
+            holder: None,
             kit_view: None,
         }
     }

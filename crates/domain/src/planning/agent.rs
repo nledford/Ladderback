@@ -558,6 +558,19 @@ impl AgentConfig {
             .map(|(alias, _)| alias)
     }
 
+    /// The name the repository `id` goes by here, as a hub names another
+    /// machine's repository (decision 210): the alias of the entry that
+    /// records that ID, else the ID's first 8 digits.
+    pub fn name_of(&self, id: &RepositoryId) -> RepositoryAlias {
+        self.repositories
+            .iter()
+            .find(|(_, entry)| entry.id.as_ref() == Some(id))
+            .map_or_else(
+                || RepositoryAlias::of_short_id(id),
+                |(alias, _)| alias.clone(),
+            )
+    }
+
     /// The configuration with `id`, the repository a job opened, recorded
     /// as the repository ID of the entry `alias` (§6.1, decision 57), the
     /// rest of it as it is. Recorded only while that entry is still `read`,
@@ -1119,6 +1132,17 @@ mod tests {
             None
         );
         assert_eq!(config.alias_of(&location("/srv/elsewhere"), None), None);
+    }
+
+    #[test]
+    fn a_repository_goes_by_the_alias_that_records_its_id_else_its_short_id() {
+        let entries = BTreeMap::from([
+            (alias("cloud"), at("/srv/cloud", None)),
+            (alias("nas"), at("/srv/nas", Some("07"))),
+        ]);
+        let config = config(entries, Vec::new()).unwrap();
+        assert_eq!(config.name_of(&repository_id("07")), alias("nas"));
+        assert_eq!(config.name_of(&repository_id("a8")), alias("a8a8a8a8"));
     }
 
     /// An `opendal:` repository's bucket or root is in its options, and a

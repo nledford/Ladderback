@@ -151,6 +151,44 @@ pub enum ClaimOutcome {
     NoClaim,
 }
 
+impl ClaimOutcome {
+    /// The refusal a machine is shown and told of (`repo.claim_rejected`;
+    /// decision 210): another machine holds the lease, or uses the
+    /// repository. None for a grant, a claim the hub put off, or no claim.
+    pub fn refused_for(&self) -> Option<RefusedFor> {
+        match self {
+            Self::Refused(ClaimRefused::HeldByAnother(holder)) => Some(RefusedFor::HeldBy(*holder)),
+            Self::Refused(ClaimRefused::Shared) => Some(RefusedFor::Shared),
+            Self::Refused(_)
+            | Self::Granted(_)
+            | Self::Renewed(_)
+            | Self::Unrenewed(_)
+            | Self::NoClaim => None,
+        }
+    }
+
+    /// Whether the hub put the claim off for a state of its own: its start
+    /// window, recovery mode or recovery hold. What refused the claim
+    /// before may still hold, so its refusal is kept as it was, told or not
+    /// (decision 210).
+    pub fn put_off_by_the_hub(&self) -> bool {
+        matches!(
+            self,
+            Self::Refused(ClaimRefused::Starting | ClaimRefused::Recovering | ClaimRefused::Held)
+        )
+    }
+}
+
+/// A claim the hub refused while what refuses it holds, as a machine is
+/// shown it (decision 210), as against one it put off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefusedFor {
+    /// This machine holds the repository's lease.
+    HeldBy(AgentId),
+    /// Another machine uses the repository, so only the hub may maintain it.
+    Shared,
+}
+
 /// Why a claim was granted nothing (`repo.claim_rejected`, §11).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClaimRefused {

@@ -7,13 +7,13 @@
 //! milliseconds, and `now` is cut to a millisecond before anything is
 //! decided, so a lease reads back as it was given.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use app::ports::{ClaimDecision, OwnershipRegistry, StoreError};
+use app::ports::{ClaimDecision, KeptRefusal, OwnershipRegistry, StoreError};
 use async_trait::async_trait;
 use domain::maintenance::{
-    ClaimRefused, HubRecovery, Lease, LeaseEpoch, ProvenFloor, ReleaseRefused, RepositoryOwnership,
-    RepositoryReports, StartWindow, held_epoch, report_counts,
+    ClaimRefused, HubRecovery, Lease, LeaseEpoch, ProvenFloor, RefusedFor, ReleaseRefused,
+    RepositoryOwnership, RepositoryReports, StartWindow, held_epoch, report_counts,
 };
 use domain::{AgentId, RepositoryId, Timestamp, Uuid};
 use sqlx::sqlite::SqliteRow;
@@ -31,6 +31,21 @@ const OTHERS_REPORTS: &str =
     "SELECT reported_at FROM ownership_reports WHERE repo_id = ?1 AND machine_id <> ?2";
 
 const USES: &str = "SELECT machine_id, repo_id FROM ownership_reports";
+
+const REFUSALS_BEFORE: &str = "SELECT repo_id, refused, held_by, told, refusal \
+     FROM ownership_reports WHERE machine_id = ?1 AND refused IS NOT NULL";
+
+const KEEP_REFUSAL: &str = "UPDATE ownership_reports \
+     SET refused = ?3, held_by = ?4, told = ?5, refusal = ?6 \
+     WHERE machine_id = ?1 AND repo_id = ?2";
+
+const NEXT_REFUSAL: &str =
+    "UPDATE ownership_refusal_numbers SET last = last + 1 WHERE id = 1 RETURNING last";
+
+const REFUSALS: &str = "SELECT machine_id, repo_id, refused, held_by, told, refusal \
+     FROM ownership_reports WHERE refused IS NOT NULL ORDER BY machine_id, repo_id";
+
+const REFUSAL_TOLD: &str = "UPDATE ownership_reports SET told = 1 WHERE refusal = ?1";
 
 const KEEP_REPORTER: &str =
     "INSERT OR IGNORE INTO repository_reporters (repo_id, machine_id) VALUES (?1, ?2)";
@@ -81,6 +96,10 @@ impl OwnershipRegistry for SqliteStore {
                 keep_floor(&mut tx, floor).await?;
             }
         }
+        // A claim refused again keeps its refusal's number and whether it
+        // was told, and one the hub put off keeps its refusal as it was
+        // (decision 210).
+        let before = refusals_before(&mut tx, &agent_text).await?;
         sqlx::query(FORGET_REPORT)
             .bind(&agent_text)
             .execute(&mut *tx)
@@ -135,6 +154,17 @@ impl OwnershipRegistry for SqliteStore {
                 }
                 outcome
             };
+            let kept = match (outcome.refused_for(), before.get(repo)) {
+                (Some(refused), Some(was)) => Some(Stored::of(refused, was.told, was.refusal)),
+                (Some(refused), None) => {
+                    Some(Stored::of(refused, false, next_refusal(&mut tx).await?))
+                }
+                (None, Some(was)) if outcome.put_off_by_the_hub() => Some(was.clone()),
+                (None, _) => None,
+            };
+            if let Some(kept) = kept {
+                keep_refusal(&mut tx, &agent_text, repo, &kept).await?;
+            }
             decided.push(ClaimDecision {
                 repository: entry.repository.clone(),
                 outcome,
@@ -256,11 +286,153 @@ impl OwnershipRegistry for SqliteStore {
         owner(&mut conn, repository).await
     }
 
+    async fn refusals(&self) -> Result<Vec<KeptRefusal>, StoreError> {
+        let _call = self.call().await;
+        let mut conn = self.pool.acquire().await.map_err(unavailable)?;
+        let rows = sqlx::query(REFUSALS)
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(unavailable)?;
+        rows.iter().map(kept_refusal).collect()
+    }
+
+    async fn refusals_told(&self, told: &[u64]) -> Result<(), StoreError> {
+        let _call = self.call().await;
+        let mut conn = self.pool.acquire().await.map_err(unavailable)?;
+        let mut tx = conn
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(unavailable)?;
+        for number in told {
+            // A number past what a column holds was never given.
+            let Ok(number) = i64::try_from(*number) else {
+                continue;
+            };
+            sqlx::query(REFUSAL_TOLD)
+                .bind(number)
+                .execute(&mut *tx)
+                .await
+                .map_err(unavailable)?;
+        }
+        tx.commit().await.map_err(unavailable)
+    }
+
     async fn reporters(&self, repository: &RepositoryId) -> Result<BTreeSet<AgentId>, StoreError> {
         let _call = self.call().await;
         let mut conn = self.pool.acquire().await.map_err(unavailable)?;
         reporters(&mut conn, repository).await
     }
+}
+
+/// A refusal as its row keeps it.
+#[derive(Clone, Debug)]
+struct Stored {
+    refused: &'static str,
+    held_by: Option<String>,
+    told: bool,
+    refusal: i64,
+}
+
+impl Stored {
+    /// A refusal for `refused`, told or not, numbered `refusal`.
+    fn of(refused: RefusedFor, told: bool, refusal: i64) -> Self {
+        let (refused, held_by) = match refused {
+            RefusedFor::HeldBy(holder) => ("held", Some(agent_id_text(holder))),
+            RefusedFor::Shared => ("shared", None),
+        };
+        Self {
+            refused,
+            held_by,
+            told,
+            refusal,
+        }
+    }
+}
+
+/// The refusals `agent`'s last report kept, by repository.
+async fn refusals_before(
+    conn: &mut SqliteConnection,
+    agent: &str,
+) -> Result<BTreeMap<String, Stored>, StoreError> {
+    let rows = sqlx::query(REFUSALS_BEFORE)
+        .bind(agent)
+        .fetch_all(conn)
+        .await
+        .map_err(unavailable)?;
+    rows.iter()
+        .map(|row| {
+            let refused: String = row.try_get("refused").map_err(unavailable)?;
+            Ok((
+                row.try_get("repo_id").map_err(unavailable)?,
+                Stored {
+                    refused: match refused.as_str() {
+                        "held" => "held",
+                        "shared" => "shared",
+                        _ => return Err(corrupt("refused")),
+                    },
+                    held_by: row.try_get("held_by").map_err(unavailable)?,
+                    told: row.try_get("told").map_err(unavailable)?,
+                    refusal: row.try_get("refusal").map_err(unavailable)?,
+                },
+            ))
+        })
+        .collect()
+}
+
+/// The number the next refusal entered is given.
+async fn next_refusal(conn: &mut SqliteConnection) -> Result<i64, StoreError> {
+    sqlx::query_scalar(NEXT_REFUSAL)
+        .fetch_one(conn)
+        .await
+        .map_err(unavailable)
+}
+
+/// Keeps `kept` as the refusal of `agent`'s claim of `repo` with the report
+/// just taken.
+async fn keep_refusal(
+    conn: &mut SqliteConnection,
+    agent: &str,
+    repo: &str,
+    kept: &Stored,
+) -> Result<(), StoreError> {
+    sqlx::query(KEEP_REFUSAL)
+        .bind(agent)
+        .bind(repo)
+        .bind(kept.refused)
+        .bind(kept.held_by.as_deref())
+        .bind(kept.told)
+        .bind(kept.refusal)
+        .execute(conn)
+        .await
+        .map_err(unavailable)?;
+    Ok(())
+}
+
+/// A refusal as kept.
+fn kept_refusal(row: &SqliteRow) -> Result<KeptRefusal, StoreError> {
+    let machine: String = row.try_get("machine_id").map_err(unavailable)?;
+    let repository: String = row.try_get("repo_id").map_err(unavailable)?;
+    let refused: String = row.try_get("refused").map_err(unavailable)?;
+    let held_by: Option<String> = row.try_get("held_by").map_err(unavailable)?;
+    let refusal: i64 = row.try_get("refusal").map_err(unavailable)?;
+    let refused_for = match (refused.as_str(), held_by) {
+        ("held", Some(holder)) => RefusedFor::HeldBy(
+            Uuid::try_parse(&holder)
+                .map(AgentId::from_uuid)
+                .map_err(|_| corrupt("held_by"))?,
+        ),
+        ("shared", None) => RefusedFor::Shared,
+        _ => return Err(corrupt("refused")),
+    };
+    Ok(KeptRefusal {
+        machine: Uuid::try_parse(&machine)
+            .map(AgentId::from_uuid)
+            .map_err(|_| corrupt("machine_id"))?,
+        repository: RepositoryId::parse(&repository).map_err(|_| corrupt("repo_id"))?,
+        refused_for,
+        told: row.try_get("told").map_err(unavailable)?,
+        number: u64::try_from(refusal).map_err(|_| corrupt("refusal"))?,
+    })
 }
 
 /// Every machine whose reports ever named `repository` or held a lease on

@@ -56,6 +56,7 @@ fn backup_event(kind: EventKind, plan_id: Option<&str>) -> Event {
         codes: Vec::new(),
         attempt: None,
         machine: None,
+        holder: None,
         kit_view: None,
     }
 }
@@ -412,6 +413,7 @@ fn a_planned_retry_tells_the_failed_backups_plan_and_code_its_attempt_and_when_i
             codes: vec!["operation-failed"],
             attempt: Some(attempt),
             machine: None,
+            holder: None,
             kit_view: None,
         }
     );
@@ -838,9 +840,9 @@ mod templates {
 
     #[test]
     fn a_fact_the_event_lacks_is_left_empty() {
-        let template = Template::parse("[{plan}] [{code}]").unwrap();
+        let template = Template::parse("[{plan}] [{code}] [{holder}]").unwrap();
         let event = backup_event(EventKind::BackupSucceeded, None);
-        assert_eq!(template.render(&event), "[] []");
+        assert_eq!(template.render(&event), "[] [] []");
     }
 
     #[test]
@@ -924,6 +926,7 @@ fn paused_maintenance_tells_its_repository_and_since_when_and_no_operation_plan_
             codes: Vec::new(),
             attempt: None,
             machine: None,
+            holder: None,
             kit_view: None,
         }
     );
@@ -956,6 +959,7 @@ fn a_missed_run_tells_its_plan_and_when_it_was_to_run_and_pings_fail() {
             codes: Vec::new(),
             attempt: None,
             machine: None,
+            holder: None,
             kit_view: None,
         }
     );
@@ -986,6 +990,7 @@ fn a_machine_offline_tells_the_machine_and_since_when_and_no_operation_plan_repo
             codes: Vec::new(),
             attempt: None,
             machine: Some(machine),
+            holder: None,
             kit_view: None,
         }
     );
@@ -1040,6 +1045,7 @@ fn a_hub_unreachable_tells_the_machine_and_since_when_and_pings_fail() {
             codes: Vec::new(),
             attempt: None,
             machine: Some(machine),
+            holder: None,
             kit_view: None,
         }
     );
@@ -1109,6 +1115,7 @@ fn a_view_of_the_recovery_kit_tells_how_who_and_from_where_and_nothing_else() {
             codes: Vec::new(),
             attempt: None,
             machine: None,
+            holder: None,
             kit_view: Some(view),
         }
     );
@@ -1141,8 +1148,8 @@ fn a_confirmation_of_the_recovery_kit_is_its_own_event_and_pings_success() {
 }
 
 /// A refused claim names its repository and the machine that holds it,
-/// as the machine the event names, carries no operation, and pings fail
-/// (decision 210).
+/// as its holder, carries no operation and no machine, which only the
+/// hub's event names, and pings fail (decision 210).
 #[test]
 fn a_refused_claim_names_its_repository_and_holder_and_pings_fail() {
     let repository = RepositoryAlias::parse("photos").unwrap();
@@ -1158,12 +1165,44 @@ fn a_refused_claim_names_its_repository_and_holder_and_pings_fail() {
             at: at(),
             codes: Vec::new(),
             attempt: None,
-            machine: Some(nas),
+            machine: None,
+            holder: Some(nas),
             kit_view: None,
         }
     );
     assert_eq!(event.kind.ping(), Ping::Fail);
-    let template = Template::parse("{event} {repository} {machine}").unwrap();
+    let template = Template::parse("{event} {repository} {holder}").unwrap();
     assert_eq!(template.render(&event), "repo.claim_rejected photos nas");
-    assert_eq!(Event::claim_rejected(repository, None, at()).machine, None);
+    assert_eq!(Event::claim_rejected(repository, None, at()).holder, None);
+}
+
+/// The hub's own event of a refused claim names the claimant as its
+/// machine, the repository by the hub's name for it, and the holder
+/// (decision 210).
+#[test]
+fn the_hubs_refused_claim_names_the_claimant_the_repository_and_the_holder() {
+    let repository = RepositoryAlias::parse("photos").unwrap();
+    let laptop = Hostname::parse("laptop").unwrap();
+    let nas = Hostname::parse("nas").unwrap();
+    let event =
+        Event::machine_claim_rejected(laptop.clone(), repository.clone(), Some(nas.clone()), at());
+    assert_eq!(
+        event,
+        Event {
+            kind: EventKind::RepoClaimRejected,
+            operation: None,
+            plan: None,
+            repository: Some(repository.clone()),
+            at: at(),
+            codes: Vec::new(),
+            attempt: None,
+            machine: Some(laptop.clone()),
+            holder: Some(nas),
+            kit_view: None,
+        }
+    );
+    let template = Template::parse("{machine} {repository} {holder}").unwrap();
+    assert_eq!(template.render(&event), "laptop photos nas");
+    let shared = Event::machine_claim_rejected(laptop.clone(), repository, None, at());
+    assert_eq!((shared.machine, shared.holder), (Some(laptop), None));
 }

@@ -38,6 +38,7 @@ mod offline;
 mod presence;
 mod reads;
 mod recover;
+mod refused;
 #[cfg(test)]
 mod tests;
 
