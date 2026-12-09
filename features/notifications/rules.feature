@@ -144,6 +144,14 @@ Feature: Notification rules
       Then no channel is sent anything
       And that the configuration can't be read is reported once for each of the 2 events
 
+    Scenario: An event whose operation log cannot be read is reported
+      Given a webhook channel "ops"
+      And a rule "failures" that sends "backup.failed" to "ops"
+      And the operation log can't be read
+      When the backup of "home" fails
+      Then no channel is sent anything
+      And the unreadable operation log is reported
+
     Scenario: A prune that fails names its repository
       Given an ntfy channel "pager"
       And a rule "maintenance" that sends "prune.failed" to "pager"

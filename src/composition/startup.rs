@@ -1358,6 +1358,7 @@ pub(crate) fn report_line(localizer: &l10n::Localizer, report: &Report) -> Strin
             let message = localizer.error(code, &args, detail.as_deref());
             format!("no notification was sent for an event: {code:?}: {message}")
         }),
+        Report::OperationLogUnavailable => "no notification was sent for an event: the operation log could not be read; check the daemon log and store".to_owned(),
     }
 }
 
