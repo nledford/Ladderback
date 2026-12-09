@@ -954,6 +954,85 @@ mod hub_forked {
         assert_eq!(told.pin().await.fork_to_tell(), None);
     }
 
+    /// A fork told and marked, then a pin keeping the same fork, of the
+    /// same two keys first seen at the same instant, untold, as a token's
+    /// new pin under a clock set back can: the later fork is told too, as
+    /// the pin says (decision 215).
+    #[tokio::test]
+    async fn a_later_fork_of_the_same_keys_and_instant_is_told() {
+        let first = forked(7, 0x51, seen());
+        let told = telling(&first, &[EventKind::HubForked]).await;
+        let mut holding = Holding::default();
+        told.sync.tell_fork(&mut holding).await;
+        assert_eq!(told.sent(), 1);
+        assert_eq!(told.pin().await.fork_to_tell(), None, "marked");
+        let later = forked(7, 0x51, seen());
+        assert_eq!(later.fork_id(), first.fork_id());
+        told.identity.write_pin(&later).await.unwrap();
+        told.sync.tell_fork(&mut holding).await;
+        assert_eq!(told.sent(), 2, "the later fork is told");
+        assert_eq!(told.pin().await.fork_to_tell(), None, "and marked");
+    }
+
+    /// The pin refusing a write, as a read-only file system does.
+    fn unwritable() -> Option<IdentityError> {
+        Some(IdentityError::Unavailable {
+            file: domain::fleet::KeyFile::HubPin,
+            detail: "read-only file system".to_owned(),
+        })
+    }
+
+    /// A fork told whose mark the pin refused, then a pin keeping no fork,
+    /// as a token's: a later fork of the same keys and instant is told,
+    /// since the pin, which keeps no fork, says the one told is gone.
+    #[tokio::test]
+    async fn a_later_fork_after_a_pin_with_none_is_told_though_the_first_mark_failed() {
+        let first = forked(7, 0x51, seen());
+        let told = telling(&first, &[EventKind::HubForked]).await;
+        told.identity.refuse_pin_write(unwritable());
+        let mut holding = Holding::default();
+        told.sync.tell_fork(&mut holding).await;
+        assert_eq!(told.sent(), 1);
+        told.identity.refuse_pin_write(None);
+        let mut ended = first.clone();
+        assert!(ended.end_fork());
+        told.identity.write_pin(&ended).await.unwrap();
+        told.sync.tell_fork(&mut holding).await;
+        assert_eq!(told.sent(), 1, "no fork to tell");
+        let later = forked(7, 0x51, seen());
+        assert_eq!(later.fork_id(), first.fork_id());
+        told.identity.write_pin(&later).await.unwrap();
+        told.sync.tell_fork(&mut holding).await;
+        assert_eq!(told.sent(), 2, "the later fork is told");
+        assert_eq!(told.pin().await.fork_to_tell(), None, "and marked");
+    }
+
+    /// A mark refused, then taken, then a later fork of the same keys and
+    /// instant whose mark is refused too: that refusal is logged, as each
+    /// fork's is (decision 215).
+    #[tokio::test]
+    async fn a_later_fork_whose_mark_is_refused_is_logged_again() {
+        let first = forked(7, 0x51, seen());
+        let told = telling(&first, &[EventKind::HubForked]).await;
+        crate::test_log::capture_the_log();
+        told.identity.refuse_pin_write(unwritable());
+        let mut holding = Holding::default();
+        told.sync.tell_fork(&mut holding).await;
+        assert_eq!(crate::test_log::logged_by("app::sync").len(), 1);
+        told.identity.refuse_pin_write(None);
+        told.sync.tell_fork(&mut holding).await;
+        assert_eq!(told.pin().await.fork_to_tell(), None, "marked");
+        told.identity
+            .write_pin(&forked(7, 0x51, seen()))
+            .await
+            .unwrap();
+        told.identity.refuse_pin_write(unwritable());
+        told.sync.tell_fork(&mut holding).await;
+        assert_eq!(told.sent(), 2, "the later fork is told");
+        let logged = crate::test_log::logged_by("app::sync");
+        assert_eq!(logged.len(), 1, "its refusal is logged: {logged:?}");
+    }
+
     /// Finding 3: a pin at exactly the most bytes can't take the mark: the
     /// fork is told once and the refusal logged once in this process; a
     /// restart tells it once more.
