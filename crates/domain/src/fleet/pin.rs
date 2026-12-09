@@ -51,6 +51,11 @@ const FORK_BESIDE: &str = "fork-beside";
 /// The last fork a token ended: the recovery key the hub the person stopped
 /// was recovered from, then the one it was handed to (decision 212).
 const FORK_ENDED: &str = "fork-ended";
+/// That the machine told its notification rules of the fork it keeps: the
+/// fork's identity, [`ForkId`], as the two recovery keys in ascending
+/// order, then when it was first seen. Read only while it is the kept
+/// fork's; an unreadable value reads as none (decision 212).
+const FORK_TOLD: &str = "fork-told";
 
 /// How long after a token paired this machine its pairing is fresh: while
 /// the hub holds it pending then, it asks again every few seconds, so its
@@ -120,6 +125,8 @@ pub struct HubPin {
     /// The last fork a token ended, as the recovery key the stopped hub was
     /// recovered from and the one it was handed to: never raised again.
     fork_ended: Option<(PublicKey, PublicKey)>,
+    /// The fork the machine told its rules of, from a `fork-told` line.
+    fork_told: Option<ForkId>,
     /// The lines whose names this build doesn't know, in their order.
     unknown: Vec<(String, String)>,
 }
@@ -146,6 +153,17 @@ pub struct ForkedHubs {
     pub other_number: u32,
     pub seen_at: Timestamp,
     pub follows_neither: bool,
+}
+
+/// Which fork a machine kept, as `hub.forked` is told once for it: the
+/// recovery keys the two recoveries handed over to, in ascending order,
+/// and when the machine first saw them. Settling which hub it follows
+/// keeps the same two keys, and two forks seen at one instant differ by
+/// their keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ForkId {
+    keys: (PublicKey, PublicKey),
+    seen_at: Timestamp,
 }
 
 /// Why text isn't a pin this build can read.
@@ -191,6 +209,7 @@ impl HubPin {
             fork_beside: None,
             fork_followed: None,
             fork_ended: None,
+            fork_told: None,
             unknown: Vec::new(),
         }
     }
@@ -445,6 +464,24 @@ impl HubPin {
         })
     }
 
+    /// The identity of the fork the pin keeps, none while it keeps none.
+    pub fn fork_id(&self) -> Option<ForkId> {
+        todo!()
+    }
+
+    /// The fork the pin keeps and hasn't marked told, with its two hubs.
+    pub fn fork_to_tell(&self) -> Option<(ForkId, ForkedHubs)> {
+        todo!()
+    }
+
+    /// Marks `id` told, while it is the kept fork's. Says whether the pin
+    /// changed; one that would be written past [`MAX_PIN_BYTES`] is refused
+    /// and kept as it was.
+    pub fn mark_fork_told(&mut self, id: ForkId) -> Result<bool, PinRefused> {
+        let _ = id;
+        todo!()
+    }
+
     /// Keeps `recovery`, a forked recovery first seen `at`, unless the pin
     /// keeps one already: the first is kept, as a second changes nothing
     /// the person does. Says whether the pin changed; one that would be
@@ -632,6 +669,7 @@ struct Read {
     fork_beside: Option<Box<Recovery>>,
     fork_followed: Option<(PublicKey, PublicKey)>,
     fork_ended: Option<(PublicKey, PublicKey)>,
+    fork_told: Option<ForkId>,
     unknown: Vec<(String, String)>,
 }
 
@@ -738,6 +776,7 @@ impl Read {
             fork_beside: self.fork_beside,
             fork_followed: self.fork_followed,
             fork_ended: self.fork_ended,
+            fork_told: self.fork_told,
             unknown: self.unknown,
         };
         if pin.given_tls.is_some() && pin.given_of_its_own().is_none() {

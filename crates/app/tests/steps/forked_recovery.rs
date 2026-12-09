@@ -44,6 +44,8 @@ pub(super) struct ForkWorld {
     clock: Option<Arc<FakeClock>>,
     /// How the laptop's page last read its pairing.
     shown: Option<MachinePairingDto>,
+    /// Held while the laptop's webhook channel is slow to answer.
+    slow: Option<futures::lock::OwnedMutexGuard<()>>,
 }
 
 /// A seed no other step draws: `branch` tells the chains apart, `number`
@@ -75,6 +77,16 @@ fn other_hub(number: u32) -> SigningSeed {
 
 fn other_kit(number: u32) -> SigningSeed {
     seed(0x52, number)
+}
+
+/// The key of the hub recovery `number` made: 3 and 4 are the hub's own,
+/// the others the other hub's, from the kit of recovery 2.
+fn hub_under(number: u32) -> PublicKey {
+    if number < 7 {
+        key_of(&own_hub(number))
+    } else {
+        key_of(&other_hub(number))
+    }
 }
 
 /// Recovery `number`, both statements signed with `old`, handing the hub
@@ -811,4 +823,298 @@ fn says_no_fork(agent: &mut Agent) {
         .expect("the page was read");
     assert!(shown.hub.is_some(), "{shown:?}");
     assert_eq!(shown.fork, None);
+}
+
+/// What the laptop's own rules were sent, in order.
+fn told(agent: &Agent) -> Vec<app::ports::Notification> {
+    agent
+        .pairing
+        .own_alerts
+        .as_ref()
+        .expect("the laptop has a notification rule")
+        .sent()
+}
+
+/// The `hub.forked` the laptop's rules were sent, in order.
+fn told_forked(agent: &Agent) -> Vec<domain::notifications::Event> {
+    told(agent)
+        .into_iter()
+        .map(|sent| sent.event)
+        .filter(|event| event.kind == domain::notifications::EventKind::HubForked)
+        .collect()
+}
+
+/// The laptop's daemon starts, a restart when it ran: its sync loop
+/// connects with the world's hub at the token's address and, while it
+/// runs, the other hub at the other address, then looks for a fork to
+/// tell (decision 212).
+async fn daemon_starts(agent: &mut Agent) {
+    let world = &agent.pairing;
+    let mut connector = world.connector(world.hub());
+    if let Some(other) = &world.fork.other {
+        connector = connector.with_hub_at(OTHER_HOST, OTHER_PORT, other.pairing.clone());
+    }
+    let side = super::sync_replay::first(agent);
+    side.running = None;
+    side.connector = Arc::new(connector);
+    super::sync_replay::start_syncing(agent, paired_at());
+    looked(agent).await;
+}
+
+/// Waits until the laptop's loop sleeps for no longer than a poll, the
+/// session it opened and the look after it done, or until its rules are
+/// being told while the channel is slow to answer.
+async fn looked(agent: &mut Agent) {
+    let telling = agent
+        .pairing
+        .own_alerts
+        .as_ref()
+        .map(|rules| rules.notifier());
+    let running = super::sync_replay::first(agent)
+        .running
+        .as_ref()
+        .expect("the laptop's daemon runs");
+    for _ in 0..2_000 {
+        let slow = telling
+            .as_ref()
+            .is_some_and(|notifier| notifier.waiting() > 0);
+        if slow
+            || running
+                .clock
+                .until_next_sleeper()
+                .is_some_and(|next| next <= app::sync::POLL)
+        {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    panic!("the laptop's daemon never looked");
+}
+
+/// Another hub, recovered from the kit of recovery 2 as `number`, answers
+/// at the laptop's other address, and the laptop's daemon starts.
+async fn other_answers_the_daemon(agent: &mut Agent, number: u32) {
+    let world = &mut agent.pairing;
+    let recovery = other_recovery(number);
+    let other = world
+        .hub_on(
+            &other_hub(number),
+            &other_kit(number),
+            std::slice::from_ref(&recovery),
+        )
+        .await;
+    world.fork.other = Some(other);
+    world.fork.other_recovery = Some(recovery);
+    world.laptop_has_other_address().await;
+    daemon_starts(agent).await;
+}
+
+#[when(
+    regex = r"^another hub, recovered from the same kit as recovery (\d+), answers while the laptop's daemon runs$"
+)]
+async fn other_answers_running(agent: &mut Agent, number: u32) {
+    other_answers_the_daemon(agent, number).await;
+}
+
+#[given(
+    regex = r"^another hub, recovered from the same kit as recovery (\d+), answered while the laptop's daemon ran$"
+)]
+async fn other_answered_running(agent: &mut Agent, number: u32) {
+    other_answers_the_daemon(agent, number).await;
+}
+
+#[given("the laptop's daemon starts again")]
+#[when("the laptop's daemon starts again")]
+async fn daemon_starts_again(agent: &mut Agent) {
+    daemon_starts(agent).await;
+}
+
+#[then(
+    regex = r#"^the agent's rules were sent "hub.forked" for "([^"]+)", naming the hub under recovery (\d+) and the hub under recovery (\d+)$"#
+)]
+fn told_naming(agent: &mut Agent, hostname: String, number: u32, other_number: u32) {
+    let forked = told_forked(agent);
+    let event = forked.last().expect("a hub.forked");
+    assert_eq!(
+        event.machine.as_ref().map(domain::fleet::Hostname::as_str),
+        Some(hostname.as_str())
+    );
+    assert_eq!(event.codes, ["hub-forked"]);
+    // In the pin's order: the hub followed, then the other.
+    let fork = event.fork.expect("both hubs");
+    assert_eq!(
+        [(fork.hub, fork.number), (fork.other, fork.other_number)],
+        [
+            (hub_under(number), number),
+            (hub_under(other_number), other_number)
+        ]
+    );
+}
+
+#[then(regex = r#"^the agent's rules were sent only one "hub.forked"$"#)]
+fn told_once(agent: &mut Agent) {
+    assert_eq!(told_forked(agent).len(), 1, "{:?}", told(agent));
+}
+
+#[then(
+    regex = r#"^the agent's rules were sent "hub.forked" twice, the second naming recovery (\d+)$"#
+)]
+fn told_twice(agent: &mut Agent, number: u32) {
+    let forked = told_forked(agent);
+    assert_eq!(forked.len(), 2, "{forked:?}");
+    let second = forked.last().and_then(|event| event.fork);
+    assert_eq!(second.map(|fork| fork.other_number), Some(number));
+}
+
+#[given(regex = r#"^the webhook channel "home" is slow to answer$"#)]
+async fn channel_slow(agent: &mut Agent) {
+    let gate = agent
+        .pairing
+        .own_alerts
+        .as_ref()
+        .expect("the laptop has a notification rule")
+        .gate();
+    agent.pairing.fork.slow = Some(gate.lock_owned().await);
+}
+
+#[when(regex = r#"^the webhook channel "home" answers$"#)]
+async fn channel_answers(agent: &mut Agent) {
+    agent.pairing.fork.slow = None;
+    for _ in 0..1_000 {
+        if !told(agent).is_empty() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+}
+
+/// While the slow channel is told, the laptop's heartbeats go on: one every
+/// 30 seconds for `minutes` more minutes, and nothing is sent meanwhile.
+#[then(regex = r"^the laptop's heartbeats go on for (\d+) minutes while its rules are told$")]
+async fn heartbeats_go_on(agent: &mut Agent, minutes: i64) {
+    let heartbeats = |agent: &mut Agent| {
+        super::sync_replay::first(agent)
+            .connector
+            .sent()
+            .iter()
+            .filter(|text| {
+                matches!(
+                    api::sync::AgentFrame::from_text(text),
+                    Ok(api::sync::AgentFrame::Signed { kind, .. }) if kind == "Heartbeat"
+                )
+            })
+            .count()
+    };
+    let before = heartbeats(agent);
+    super::hub_unreachable::minutes_go_by(agent, minutes).await;
+    let after = heartbeats(agent);
+    assert!(told(agent).is_empty(), "the channel answered");
+    assert!(
+        after >= before + usize::try_from(minutes * 2).expect("a count"),
+        "{before} then {after}"
+    );
+}
+
+#[given(
+    regex = r"^another hub, recovered from the same kit as recovery (\d+), answers at an address the laptop wasn't given$"
+)]
+async fn other_answers_ungiven(agent: &mut Agent, number: u32) {
+    let world = &mut agent.pairing;
+    let recovery = other_recovery(number);
+    let other = world
+        .hub_on(
+            &other_hub(number),
+            &other_kit(number),
+            std::slice::from_ref(&recovery),
+        )
+        .await;
+    world.fork.other = Some(other);
+    world.fork.other_recovery = Some(recovery);
+}
+
+/// The laptop's pin is given the other address, where the other hub
+/// answers while it runs, as the person gives it.
+#[given("the laptop is given the other hub's address again")]
+#[when("the laptop is given the other hub's address")]
+async fn given_other_address(agent: &mut Agent) {
+    agent.pairing.laptop_has_other_address().await;
+}
+
+/// The laptop's open links to its hubs drop, as a network that blinked:
+/// it connects again after its first backoff.
+#[when("the laptop's connection to its hub drops")]
+async fn connection_drops(agent: &mut Agent) {
+    super::sync_replay::first(agent)
+        .connector
+        .drop_links()
+        .await;
+}
+
+/// While the slow channel is told, nothing holds the laptop's pairing
+/// attempt: the page's pairing or `hub-status` may take it.
+#[then("a pairing on the laptop isn't refused while its rules are told")]
+async fn pairing_not_refused(agent: &mut Agent) {
+    let notifier = agent
+        .pairing
+        .own_alerts
+        .as_ref()
+        .expect("the laptop has a notification rule")
+        .notifier();
+    assert!(notifier.waiting() > 0, "the rules are being told");
+    let attempt = agent.pairing.first().identity.begin_attempt().await;
+    assert!(attempt.is_ok(), "{attempt:?}");
+}
+
+/// The machine's pin keeps a forked recovery, recovery 7 from its own
+/// recovery key, first seen now, not yet told.
+#[given("the machine's pin keeps two hubs recovered from one Recovery Kit")]
+async fn machine_pin_forked(agent: &mut Agent) {
+    let identity = agent.pairing.first().identity.clone();
+    let mut pin = identity.pin().await.unwrap().expect("a pin");
+    let now = agent.pairing.hub().clock.now();
+    let other = recovery(7, &own_kit(2), &other_hub(7), &other_kit(7));
+    let other = Recovery {
+        old_recovery_key: pin.recovery_key,
+        ..other
+    };
+    assert_eq!(pin.keep_fork(other, now), Ok(true));
+    identity.write_pin(&pin).await.unwrap();
+}
+
+#[given("the agent's configuration can't be read")]
+fn rules_unreadable(agent: &mut Agent) {
+    own_rules(agent).set_unreadable(true);
+}
+
+#[when("the agent's configuration can be read again")]
+fn rules_readable(agent: &mut Agent) {
+    own_rules(agent).set_unreadable(false);
+}
+
+fn own_rules(agent: &Agent) -> &super::offline_alerts::Alerting {
+    agent
+        .pairing
+        .own_alerts
+        .as_ref()
+        .expect("the agent has a notification rule")
+}
+
+/// The laptop's pin follows the hub recovery `number` made, and still keeps
+/// the fork, now as the other hub's.
+#[then(regex = r"^the laptop follows the hub under recovery (\d+) and still keeps the other$")]
+async fn follows_one(agent: &mut Agent, number: u32) {
+    let pin = agent.pairing.laptop_pin().await;
+    assert_eq!(
+        (pin.hub_key, pin.recovery_number),
+        (hub_under(number), number)
+    );
+    assert!(pin.fork().is_some(), "the fork is still kept");
+}
+
+/// The hub at the laptop's token address stops answering, so the laptop
+/// reaches only the hub at its other address.
+#[when(regex = r"^the hub under recovery (\d+) stops answering$")]
+fn hub_under_stops(agent: &mut Agent, number: u32) {
+    assert!(number < 7, "the hub at the token's address");
+    agent.pairing.only_at = Some(("hub-gone.example", 9443));
 }

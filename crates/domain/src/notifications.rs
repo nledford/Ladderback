@@ -24,7 +24,7 @@ pub use template::{MAX_TEMPLATE_BYTES, Template};
 
 use crate::execution::owed::FailureReport;
 use crate::execution::{OperationKind, OperationStatus, Target, WarningKind};
-use crate::fleet::{Hostname, KitAct, KitView};
+use crate::fleet::{ForkedHubs, Hostname, KitAct, KitView, PublicKey};
 use crate::planning::{InvalidValue, ValueKind, Violation, is_relative_program};
 use crate::secrets::SecretRef;
 use crate::{OperationId, PlanId, RepositoryAlias};
@@ -79,6 +79,10 @@ pub enum EventKind {
     /// A machine that alerted its hub unreachable reached it again: told
     /// once per alert.
     HubReachable,
+    /// A machine saw two hubs recovered from one Recovery Kit, a forked
+    /// recovery, told through its own rules (§7.2; §16, decision 212):
+    /// told once per fork it keeps.
+    HubForked,
     /// The hub's Recovery Kit was viewed: on its page, as a download or by
     /// `ladderback recovery-kit` (decision 120, "The recovery key"). Told
     /// once per view, never with the seed.
@@ -108,7 +112,7 @@ pub enum Ping {
 
 impl EventKind {
     /// Every event, in the order rules list them.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::BackupStarted,
         Self::BackupSucceeded,
         Self::BackupWarning,
@@ -125,6 +129,7 @@ impl EventKind {
         Self::MachineOnline,
         Self::HubUnreachable,
         Self::HubReachable,
+        Self::HubForked,
         Self::HubRecoveryKitViewed,
         Self::HubRecoveryKitConfirmed,
     ];
@@ -149,6 +154,7 @@ impl EventKind {
             Self::MachineOnline => "machine.online",
             Self::HubUnreachable => "hub.unreachable",
             Self::HubReachable => "hub.reachable",
+            Self::HubForked => "hub.forked",
             Self::HubRecoveryKitViewed => "hub.recovery_kit_viewed",
             Self::HubRecoveryKitConfirmed => "hub.recovery_kit_confirmed",
         }
@@ -182,6 +188,7 @@ impl EventKind {
             | Self::RepoClaimRejected
             | Self::MachineOffline
             | Self::HubUnreachable
+            | Self::HubForked
             | Self::HubRecoveryKitViewed => Ping::Fail,
         }
     }
@@ -243,6 +250,20 @@ pub struct Event {
     /// The view of the hub's Recovery Kit a `hub.recovery_kit_viewed`
     /// tells of, or the confirmation a `hub.recovery_kit_confirmed` does.
     pub kit_view: Option<KitView>,
+    /// The two hubs of the forked recovery a `hub.forked` tells of, which
+    /// only its default message names.
+    pub fork: Option<ForkFacts>,
+}
+
+/// The two hubs of a forked recovery, as `hub.forked`'s default message
+/// names them: each by its key and the number of the recovery that led to
+/// it. Public facts, never a secret (I4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ForkFacts {
+    pub hub: PublicKey,
+    pub number: u32,
+    pub other: PublicKey,
+    pub other_number: u32,
 }
 
 /// Which of a plan's retries a `backup.retrying` tells of: the `number`th
@@ -348,6 +369,7 @@ impl Event {
             machine: None,
             holder: None,
             kit_view: None,
+            fork: None,
         }
     }
 
@@ -365,6 +387,7 @@ impl Event {
             machine: None,
             holder: None,
             kit_view: None,
+            fork: None,
         }
     }
 
@@ -387,6 +410,7 @@ impl Event {
             machine: None,
             holder: held_by,
             kit_view: None,
+            fork: None,
         }
     }
 
@@ -431,6 +455,13 @@ impl Event {
         Self::of_machine(EventKind::HubReachable, machine, at)
     }
 
+    /// The event of the machine `machine` keeping the forked recovery of
+    /// `hubs`, at when it first saw them, with the code `hub-forked`.
+    pub fn hub_forked(machine: Hostname, hubs: &ForkedHubs) -> Self {
+        let _ = (machine, hubs);
+        todo!()
+    }
+
     /// The event of `view` of the hub's Recovery Kit, or of its
     /// confirmation, at the time it was made.
     pub fn of_kit(view: KitView) -> Self {
@@ -448,6 +479,7 @@ impl Event {
             machine: None,
             holder: None,
             kit_view: Some(view),
+            fork: None,
         }
     }
 
@@ -464,6 +496,7 @@ impl Event {
             machine: Some(machine),
             holder: None,
             kit_view: None,
+            fork: None,
         }
     }
 
@@ -479,6 +512,7 @@ impl Event {
             machine: None,
             holder: None,
             kit_view: None,
+            fork: None,
         }
     }
 }

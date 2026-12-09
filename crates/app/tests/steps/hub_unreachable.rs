@@ -112,7 +112,7 @@ async fn reaches_again(agent: &mut Agent) {
 /// sent at that minute and none later is.
 #[given(regex = r"^(\d+) (?:more )?minutes? (?:go|goes) by on the agent's clock$")]
 #[when(regex = r"^(\d+) (?:more )?minutes? (?:go|goes) by on the agent's clock$")]
-async fn minutes_go_by(agent: &mut Agent, minutes: i64) {
+pub(super) async fn minutes_go_by(agent: &mut Agent, minutes: i64) {
     let running = first(agent)
         .running
         .as_ref()
@@ -201,6 +201,20 @@ fn pinged(agent: &mut Agent, first_ping: String, second_ping: String) {
         .map(|notification| notification.event.kind.ping())
         .collect();
     assert_eq!(pings, [ping(&first_ping), ping(&second_ping)]);
+}
+
+#[then(regex = r#"^the agent's rules pinged only "(start|success|fail)"$"#)]
+fn pinged_only(agent: &mut Agent, only: String) {
+    let pings: Vec<Ping> = sent(agent)
+        .iter()
+        .map(|notification| notification.event.kind.ping())
+        .collect();
+    let expected = match only.as_str() {
+        "start" => Ping::Start,
+        "success" => Ping::Success,
+        _ => Ping::Fail,
+    };
+    assert_eq!(pings, [expected]);
 }
 
 /// `sync`, of `machine` on `clock`, listing the repositories its

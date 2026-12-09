@@ -2,7 +2,8 @@
 //! URL told to fail as told.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 
@@ -14,6 +15,11 @@ use crate::ports::{Notification, Notifier, NotifyError};
 pub struct RecordingNotifier {
     delivered: Mutex<Vec<Notification>>,
     failing: Mutex<HashMap<String, NotifyError>>,
+    /// Each delivery waits for this lock, so a test that holds it keeps
+    /// the channel from answering, as a slow one.
+    gate: Arc<futures::lock::Mutex<()>>,
+    /// How many deliveries wait for the gate now.
+    waiting: AtomicUsize,
 }
 
 impl RecordingNotifier {
@@ -27,6 +33,18 @@ impl RecordingNotifier {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(url.to_owned(), error);
+    }
+
+    /// The lock each delivery waits for: holding it keeps every delivery
+    /// waiting until it is let go.
+    pub fn gate(&self) -> Arc<futures::lock::Mutex<()>> {
+        Arc::clone(&self.gate)
+    }
+
+    /// How many deliveries wait for the gate now, so a test that holds it
+    /// knows a delivery has begun.
+    pub fn waiting(&self) -> usize {
+        self.waiting.load(Ordering::SeqCst)
     }
 
     /// What was delivered, in order.
@@ -45,6 +63,9 @@ impl Notifier for RecordingNotifier {
         if !is_http(url) {
             return Err(NotifyError::InvalidAddress);
         }
+        self.waiting.fetch_add(1, Ordering::SeqCst);
+        drop(self.gate.lock().await);
+        self.waiting.fetch_sub(1, Ordering::SeqCst);
         let failing = self
             .failing
             .lock()

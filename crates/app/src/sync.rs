@@ -18,9 +18,10 @@ use futures::future::{Either, select};
 
 use api::{ErrorCode, ErrorDto, UiEvent, WarningCode};
 use domain::fleet::{
-    AckRefused, AgentReport, Approval, EpochSeconds, FailureDetail, FailureWords, HEARTBEAT_EVERY,
-    Happening, Hostname, HubContact, MAX_OUTBOX_REPORTS, MachineCheck, MachineZone, PairRefusal,
-    PlansReport, ReportedProgress, SEND_WINDOW, WarningCounts, WireName, check_ack,
+    AckRefused, AgentReport, Approval, EpochSeconds, FailureDetail, FailureWords, ForkId,
+    HEARTBEAT_EVERY, Happening, Hostname, HubContact, MAX_OUTBOX_REPORTS, MachineCheck,
+    MachineZone, PairRefusal, PlansReport, ReportedProgress, SEND_WINDOW, WarningCounts, WireName,
+    check_ack,
 };
 use domain::maintenance::RepositoryReports;
 use domain::notifications::Event;
@@ -1198,6 +1199,13 @@ impl SyncWithHub {
         }
         holding.contact.until_due(now)
     }
+
+    /// Tells the machine's rules `hub.forked` of the fork its pin keeps,
+    /// once, then marks it told in the pin (decision 212).
+    async fn tell_fork(&self, holding: &mut Holding) {
+        let _ = holding;
+        todo!()
+    }
 }
 
 /// What the sync loop keeps from one connection to the next.
@@ -1222,6 +1230,18 @@ struct Holding {
     /// What telling `hub.unreachable` last left to report, so a streak of
     /// the same is reported once.
     alert_reports: Vec<Report>,
+    /// The fork a rule was sent `hub.forked` of, kept here first, so a
+    /// pin that can't take the mark tells it at most once a daemon start
+    /// (decision 212).
+    fork_told: Option<ForkId>,
+    /// What telling `hub.forked` last left to report, so a streak of the
+    /// same is reported once.
+    fork_reports: Vec<Report>,
+    /// The fork whose mark the pin refused, said in the log once.
+    fork_mark_warned: Option<ForkId>,
+    /// When the held connection last looked for a fork to tell, so it
+    /// looks again only every [`GRANTS_EVERY`].
+    fork_looked: Option<Timestamp>,
 }
 
 /// How long to wait after a failed session that followed a wait of

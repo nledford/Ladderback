@@ -708,3 +708,372 @@ async fn an_unreadable_configuration_is_reported_once_while_an_alert_stays_due()
         [Report::ConfigUnavailable(config_error())]
     );
 }
+
+mod hub_forked {
+    //! Telling the machine's rules `hub.forked` once of the fork its pin
+    //! keeps, and marking it told there (decision 212).
+
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use domain::fleet::{
+        EpochSeconds, HubAddress, HubPin, MAX_PIN_BYTES, PublicKey, Recovery, Signature, TokenTls,
+    };
+    use domain::notifications::{
+        Channel, ChannelKind, ChannelName, EventKind, Notifications, Rule, RuleName,
+    };
+    use domain::planning::{AgentConfig, AgentSettings, Hooks};
+    use domain::secrets::SecretRef;
+
+    use super::*;
+    use crate::fakes::{
+        FakeSecrets, FakeSigning, InMemoryConfigStore, InMemoryIdentity, InMemoryOperationStore,
+        LoopbackHubConnector, RecordingNotifier, SeededRandom,
+    };
+    use crate::notifications::Notify;
+    use crate::ports::{Identity as _, IdentityError};
+
+    fn key(byte: u8) -> PublicKey {
+        PublicKey::from_hex(&format!("{byte:02x}").repeat(32)).unwrap()
+    }
+
+    /// Recovery `number` from the recovery key `0x31`, handing the hub to
+    /// `hub`'s key and the recovery key to `next`'s.
+    fn recovery(number: u32, hub: u8, next: u8) -> Recovery {
+        Recovery {
+            number,
+            made_at: EpochSeconds::from_seconds(1_800_000_000),
+            old_recovery_key: key(0x31),
+            new_recovery_key: key(next),
+            new_hub_key: key(hub),
+            handover_signature: Signature::from_bytes([0; 64]).unwrap(),
+            rotation_signature: Signature::from_bytes([0; 64]).unwrap(),
+        }
+    }
+
+    /// A pin that followed recovery 3 from `0x31` and keeps the fork of
+    /// recovery `number`, to the hub `hub`, first seen at `seen`.
+    fn forked(number: u32, hub: u8, seen: Timestamp) -> HubPin {
+        let mut pin = HubPin::new(
+            key(0x11),
+            TokenTls::Ca,
+            key(0x31),
+            HubAddress::parse("https://hub.example:9898").unwrap(),
+        );
+        pin.follow(domain::fleet::Followed {
+            number: 3,
+            hub_key: key(0x12),
+            recovery_key: key(0x32),
+            from: key(0x31),
+        })
+        .unwrap();
+        pin.keep_fork(recovery(number, hub, hub), seen).unwrap();
+        pin
+    }
+
+    fn seen() -> Timestamp {
+        Timestamp::from_second(1_800_000_000).unwrap()
+    }
+
+    /// A configuration whose one rule sends `events` to a webhook.
+    fn rules(events: &[EventKind]) -> AgentConfig {
+        let channel = ChannelName::parse("home").unwrap();
+        let notifications = Notifications::new(
+            BTreeMap::from([(
+                channel.clone(),
+                Channel::new(
+                    ChannelKind::Webhook,
+                    SecretRef::Env("DEMO_OPS_URL".to_owned()),
+                    None,
+                )
+                .unwrap(),
+            )]),
+            BTreeMap::from([(
+                RuleName::parse("machines").unwrap(),
+                Rule::new(
+                    events.iter().copied().collect::<BTreeSet<_>>(),
+                    channel,
+                    BTreeSet::new(),
+                    None,
+                )
+                .unwrap(),
+            )]),
+        )
+        .unwrap();
+        AgentConfig::new(
+            AgentSettings::default(),
+            Hooks::default(),
+            BTreeMap::new(),
+            vec![],
+        )
+        .unwrap()
+        .with_notifications(notifications)
+        .unwrap()
+    }
+
+    /// A machine's sync whose pin is `identity`'s, telling its rules, which
+    /// send `hub.forked`, through `notifier`; what telling left to report
+    /// goes to `reports`.
+    struct Telling {
+        sync: SyncWithHub,
+        identity: Arc<InMemoryIdentity>,
+        notifier: Arc<RecordingNotifier>,
+        config: Arc<InMemoryConfigStore>,
+        reports: Arc<Mutex<Vec<Report>>>,
+    }
+
+    async fn telling(pin: &HubPin, events: &[EventKind]) -> Telling {
+        use crate::ports::ConfigStore as _;
+
+        let clock = a_clock();
+        let identity = Arc::new(InMemoryIdentity::default());
+        identity.write_pin(pin).await.unwrap();
+        let connect = ConnectToHub::new(
+            identity.clone(),
+            Arc::new(FakeSigning),
+            Arc::new(SeededRandom::new(77)),
+            clock.clone(),
+            Arc::new(LoopbackHubConnector::unanswered()),
+            "0.9.0-agent".to_owned(),
+            None,
+        );
+        let config = Arc::new(InMemoryConfigStore::new());
+        config.save(&rules(events)).await.unwrap();
+        let secrets = Arc::new(FakeSecrets::new());
+        secrets.set_env("DEMO_OPS_URL", "https://ops.example/hook");
+        let notifier = Arc::new(RecordingNotifier::new());
+        let reports: Arc<Mutex<Vec<Report>>> = Arc::default();
+        let heard = Arc::clone(&reports);
+        let sync = SyncWithHub::new(
+            connect,
+            Arc::new(InMemoryOutbox::new(OutboxEpoch::from_uuid(
+                Uuid::from_u128(3),
+            ))),
+            clock,
+            AgentId::from_uuid(Uuid::from_u128(1)),
+            Hostname::parse("laptop-1").unwrap(),
+            None,
+        )
+        .with_hub_alerts(
+            Arc::new(Notify::new(
+                config.clone(),
+                Arc::new(InMemoryOperationStore::new()),
+                secrets,
+                notifier.clone(),
+            )),
+            Arc::new(move |report| heard.lock().unwrap().push(report)),
+        );
+        Telling {
+            sync,
+            identity,
+            notifier,
+            config,
+            reports,
+        }
+    }
+
+    impl Telling {
+        fn sent(&self) -> usize {
+            self.notifier.delivered().len()
+        }
+
+        async fn pin(&self) -> HubPin {
+            self.identity.pin().await.unwrap().unwrap()
+        }
+    }
+
+    /// The fork is told once, naming the machine, and marked in the pin, so
+    /// the next look, and a restart's, tell nothing.
+    #[tokio::test]
+    async fn a_kept_fork_is_told_once_and_marked_in_the_pin() {
+        let pin = forked(7, 0x51, seen());
+        let id = pin.fork_id().unwrap();
+        let told = telling(&pin, &[EventKind::HubForked]).await;
+        let mut holding = Holding::default();
+        told.sync.tell_fork(&mut holding).await;
+        let delivered = told.notifier.delivered();
+        assert_eq!(delivered.len(), 1);
+        assert!(
+            delivered
+                .first()
+                .is_some_and(|sent| sent.event.kind == EventKind::HubForked
+                    && sent.event.machine == Some(Hostname::parse("laptop-1").unwrap())
+                    && sent.event.fork.is_some()),
+            "{delivered:?}"
+        );
+        assert_eq!(told.pin().await.fork_to_tell(), None, "marked");
+        told.sync.tell_fork(&mut holding).await;
+        told.sync.tell_fork(&mut Holding::default()).await;
+        assert_eq!(told.sent(), 1);
+        assert_eq!(told.pin().await.fork_id(), Some(id));
+    }
+
+    /// A fork no rule sends stays to tell, unmarked; once a rule sends it,
+    /// it is told.
+    #[tokio::test]
+    async fn a_fork_no_rule_sent_stays_to_tell() {
+        use crate::ports::ConfigStore as _;
+
+        let pin = forked(7, 0x51, seen());
+        let told = telling(&pin, &[EventKind::HubUnreachable]).await;
+        let mut holding = Holding::default();
+        told.sync.tell_fork(&mut holding).await;
+        assert_eq!(told.sent(), 0);
+        assert!(told.pin().await.fork_to_tell().is_some(), "unmarked");
+        told.config
+            .save(&rules(&[EventKind::HubForked]))
+            .await
+            .unwrap();
+        told.sync.tell_fork(&mut holding).await;
+        assert_eq!(told.sent(), 1);
+    }
+
+    /// Finding 2: a fork read untold while the channel is slow, then ended
+    /// by a token as another is kept at the same instant, isn't marked by
+    /// the first's telling: the second is told at the next look.
+    #[tokio::test]
+    async fn a_fork_kept_at_the_same_instant_after_the_one_told_is_told_too() {
+        let first = forked(7, 0x51, seen());
+        let told = telling(&first, &[EventKind::HubForked]).await;
+        let mut second = first.clone();
+        assert!(second.end_fork());
+        assert!(second.keep_fork(recovery(8, 0x61, 0x61), seen()).unwrap());
+        assert_ne!(second.fork_id(), first.fork_id());
+        let gate = told.notifier.gate();
+        let closed = gate.lock().await;
+        let mut holding = Holding::default();
+        let identity = Arc::clone(&told.identity);
+        futures::join!(told.sync.tell_fork(&mut holding), async move {
+            identity.write_pin(&second).await.unwrap();
+            drop(closed);
+        });
+        assert_eq!(told.sent(), 1);
+        let pin = told.pin().await;
+        assert!(pin.fork_to_tell().is_some(), "the second is untold");
+        told.sync.tell_fork(&mut holding).await;
+        assert_eq!(told.sent(), 2);
+        assert_eq!(told.pin().await.fork_to_tell(), None);
+    }
+
+    /// Finding 3: a pin at exactly the most bytes can't take the mark: the
+    /// fork is told once and the refusal logged once in this process; a
+    /// restart tells it once more.
+    #[tokio::test]
+    async fn a_pin_with_no_room_for_the_mark_tells_once_a_start_and_logs_once() {
+        let mut text = forked(7, 0x51, seen()).to_text();
+        text.push_str(&"x".repeat(MAX_PIN_BYTES - text.len() - 4));
+        text.push_str(" = \n");
+        let full = HubPin::parse(&text).unwrap();
+        let told = telling(&full, &[EventKind::HubForked]).await;
+        crate::test_log::capture_the_log();
+        let mut holding = Holding::default();
+        told.sync.tell_fork(&mut holding).await;
+        assert_eq!(told.sent(), 1);
+        let logged = crate::test_log::logged_by("app::sync");
+        assert_eq!(logged.len(), 1, "{logged:?}");
+        assert!(
+            logged
+                .first()
+                .is_some_and(|(level, line)| *level == log::Level::Warn
+                    && line.contains("restart tells them once more")),
+            "{logged:?}"
+        );
+        told.sync.tell_fork(&mut holding).await;
+        assert_eq!(told.sent(), 1);
+        assert_eq!(crate::test_log::logged_by("app::sync"), []);
+        assert_eq!(told.pin().await, full, "unchanged");
+        let mut restarted = Holding::default();
+        told.sync.tell_fork(&mut restarted).await;
+        told.sync.tell_fork(&mut restarted).await;
+        assert_eq!(told.sent(), 2);
+        assert_eq!(crate::test_log::logged_by("app::sync").len(), 1);
+    }
+
+    /// A pin that can't be written: told once, logged once, never a failure
+    /// of the sync.
+    #[tokio::test]
+    async fn a_pin_that_cant_be_written_tells_once_and_logs_once() {
+        let pin = forked(7, 0x51, seen());
+        let told = telling(&pin, &[EventKind::HubForked]).await;
+        told.identity
+            .refuse_pin_write(Some(IdentityError::Unavailable {
+                file: domain::fleet::KeyFile::HubPin,
+                detail: "read-only file system".to_owned(),
+            }));
+        crate::test_log::capture_the_log();
+        let mut holding = Holding::default();
+        told.sync.tell_fork(&mut holding).await;
+        told.sync.tell_fork(&mut holding).await;
+        assert_eq!(told.sent(), 1);
+        assert_eq!(crate::test_log::logged_by("app::sync").len(), 1);
+        told.identity.refuse_pin_write(None);
+        told.sync.tell_fork(&mut holding).await;
+        assert_eq!(told.sent(), 1);
+        assert_eq!(told.pin().await.fork_to_tell(), None, "marked at last");
+    }
+
+    /// The mark meeting another attempt in flight sends nothing again, logs
+    /// nothing, and is written at the next look.
+    #[tokio::test]
+    async fn a_mark_that_meets_another_attempt_is_written_at_the_next_look() {
+        let pin = forked(7, 0x51, seen());
+        let told = telling(&pin, &[EventKind::HubForked]).await;
+        crate::test_log::capture_the_log();
+        let held = told.identity.begin_attempt().await.unwrap();
+        let mut holding = Holding::default();
+        told.sync.tell_fork(&mut holding).await;
+        assert_eq!(told.sent(), 1);
+        assert!(told.pin().await.fork_to_tell().is_some(), "not marked yet");
+        drop(held);
+        told.sync.tell_fork(&mut holding).await;
+        assert_eq!(told.sent(), 1);
+        assert_eq!(told.pin().await.fork_to_tell(), None);
+        assert_eq!(crate::test_log::logged_by("app::sync"), []);
+    }
+
+    /// A channel that fails is tried once (decision 74): the fork is marked
+    /// told, and what the failure left to report is reported.
+    #[tokio::test]
+    async fn a_channel_that_fails_is_tried_once_and_the_fork_marked() {
+        let pin = forked(7, 0x51, seen());
+        let told = telling(&pin, &[EventKind::HubForked]).await;
+        told.notifier.fail_at(
+            "https://ops.example/hook",
+            crate::ports::NotifyError::Unreachable,
+        );
+        let mut holding = Holding::default();
+        told.sync.tell_fork(&mut holding).await;
+        told.sync.tell_fork(&mut Holding::default()).await;
+        assert_eq!(told.reports.lock().unwrap().len(), 1);
+        assert_eq!(told.pin().await.fork_to_tell(), None, "marked");
+    }
+
+    /// A configuration that can't be read sends nothing: the fork stays to
+    /// tell, and the configuration is reported once a streak.
+    #[tokio::test]
+    async fn an_unreadable_configuration_leaves_the_fork_to_tell_and_is_reported_once() {
+        let pin = forked(7, 0x51, seen());
+        let Telling {
+            sync, identity, ..
+        } = telling(&pin, &[EventKind::HubForked]).await;
+        let reports: Arc<Mutex<Vec<Report>>> = Arc::default();
+        let heard = Arc::clone(&reports);
+        let sync = sync.with_hub_alerts(
+            Arc::new(Notify::new(
+                Arc::new(super::ConfigUnreadable),
+                Arc::new(InMemoryOperationStore::new()),
+                Arc::new(FakeSecrets::new()),
+                Arc::new(RecordingNotifier::new()),
+            )),
+            Arc::new(move |report| heard.lock().unwrap().push(report)),
+        );
+        let mut holding = Holding::default();
+        sync.tell_fork(&mut holding).await;
+        sync.tell_fork(&mut holding).await;
+        assert_eq!(
+            *reports.lock().unwrap(),
+            [Report::ConfigUnavailable(super::config_error())]
+        );
+        let kept = identity.pin().await.unwrap().unwrap();
+        assert!(kept.fork_to_tell().is_some(), "still to tell");
+    }
+}

@@ -448,6 +448,7 @@ fn default_message(localizer: &Localizer, event: &Event) -> String {
                 ("at", instant(event)),
             ],
         ),
+        EventKind::HubForked => todo!(),
         EventKind::HubRecoveryKitViewed | EventKind::HubRecoveryKitConfirmed => {
             let view = event.kit_view.as_ref();
             let way = view.map_or("command", |view| view.way.name());
@@ -494,6 +495,7 @@ fn title(localizer: &Localizer, kind: EventKind) -> String {
         EventKind::MachineOnline => msg::NOTIFY_TITLE_MACHINE_ONLINE,
         EventKind::HubUnreachable => msg::NOTIFY_TITLE_HUB_UNREACHABLE,
         EventKind::HubReachable => msg::NOTIFY_TITLE_HUB_REACHABLE,
+        EventKind::HubForked => todo!(),
         EventKind::HubRecoveryKitViewed => msg::NOTIFY_TITLE_HUB_RECOVERY_KIT_VIEWED,
         EventKind::HubRecoveryKitConfirmed => msg::NOTIFY_TITLE_HUB_RECOVERY_KIT_CONFIRMED,
     };

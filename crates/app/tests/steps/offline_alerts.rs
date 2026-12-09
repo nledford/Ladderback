@@ -7,18 +7,21 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use app::fakes::{FakeSecrets, InMemoryConfigStore, InMemoryOperationStore, RecordingNotifier};
 use app::notifications::Notify;
 use app::pairing::{MACHINES_WATCHED_EVERY, WatchMachines};
-use app::ports::{Clock as _, ConfigStore, Notification};
+use app::ports::{Clock as _, ConfigError, ConfigStore, Notification, RecordError};
+use async_trait::async_trait;
 use cucumber::{given, then, when};
 use domain::SignedDuration;
 use domain::notifications::{
     Channel, ChannelKind, ChannelName, EventKind, Notifications, Rule, RuleName,
 };
-use domain::planning::{AgentConfig, AgentSettings, Hooks};
+use domain::planning::{AgentConfig, AgentSettings, Hooks, RepositoryConfig};
 use domain::secrets::SecretRef;
+use domain::{RepositoryAlias, RepositoryId};
 
 use super::Agent;
 use super::staying_connected::is_connected;
@@ -27,9 +30,43 @@ use super::sync_replay::{first, keeps_syncing};
 /// The webhook the hub's rule sends to.
 const OPS_URL: &str = "https://ops.example/hook";
 
+/// The rules' configuration, which a step makes unreadable and readable
+/// again.
+#[derive(Default)]
+struct Switchable {
+    inner: InMemoryConfigStore,
+    unreadable: AtomicBool,
+}
+
+#[async_trait]
+impl ConfigStore for Switchable {
+    async fn load(&self) -> Result<AgentConfig, ConfigError> {
+        if self.unreadable.load(Ordering::SeqCst) {
+            return Err(ConfigError::Unavailable {
+                file: "/home/demo/.config/ladderback/config.toml".to_owned(),
+                detail: "permission denied".to_owned(),
+            });
+        }
+        self.inner.load().await
+    }
+
+    async fn save(&self, config: &AgentConfig) -> Result<(), ConfigError> {
+        self.inner.save(config).await
+    }
+
+    async fn record_id(
+        &self,
+        alias: &RepositoryAlias,
+        read: &RepositoryConfig,
+        id: &RepositoryId,
+    ) -> Result<(), RecordError> {
+        self.inner.record_id(alias, read, id).await
+    }
+}
+
 /// The hub's notification rules and what they were sent.
 pub(super) struct Alerting {
-    config: Arc<InMemoryConfigStore>,
+    config: Arc<Switchable>,
     notify: Arc<Notify>,
     notifier: Arc<RecordingNotifier>,
 }
@@ -83,7 +120,7 @@ impl Alerting {
     pub(super) async fn new(events: &str, channel: &str, kind: ChannelKind) -> Self {
         let secrets = Arc::new(FakeSecrets::new());
         secrets.set_env("DEMO_OPS_URL", OPS_URL);
-        let config = Arc::new(InMemoryConfigStore::new());
+        let config = Arc::new(Switchable::default());
         config.save(&rule(events, channel, kind)).await.unwrap();
         let notifier = Arc::new(RecordingNotifier::new());
         let notify = Arc::new(Notify::new(
@@ -104,9 +141,26 @@ impl Alerting {
         Arc::clone(&self.notify)
     }
 
+    /// The lock each delivery waits for: holding it keeps the channel
+    /// from answering, as a slow one.
+    pub(super) fn gate(&self) -> Arc<futures::lock::Mutex<()>> {
+        self.notifier.gate()
+    }
+
+    /// The rules' notifier, which says how many deliveries wait while
+    /// the channel is slow.
+    pub(super) fn notifier(&self) -> Arc<RecordingNotifier> {
+        Arc::clone(&self.notifier)
+    }
+
     /// What the rules were sent, in order.
     pub(super) fn sent(&self) -> Vec<Notification> {
         self.notifier.delivered()
+    }
+
+    /// Whether the rules' configuration can't be read.
+    pub(super) fn set_unreadable(&self, unreadable: bool) {
+        self.config.unreadable.store(unreadable, Ordering::SeqCst);
     }
 
     /// The one rule now sends `events` to the webhook channel `channel`.

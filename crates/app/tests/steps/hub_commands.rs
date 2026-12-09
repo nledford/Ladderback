@@ -441,7 +441,12 @@ async fn syncs(agent: &mut Agent) {
         machine.zone.clone(),
     )
     .with_commands(Arc::new(side.answering()));
-    side.sync = Some(Box::new(sync));
+    // Given the machine's own rules, it tells them what it finds.
+    let sync = match agent.pairing.own_alerts.as_ref() {
+        Some(rules) => sync.with_hub_alerts(rules.notify(), Arc::new(|_| {})),
+        None => sync,
+    };
+    self::side(agent).sync = Some(Box::new(sync));
     agent.pairing.first = Some(machine);
 }
 
@@ -887,3 +892,54 @@ async fn person_told_started(agent: &mut Agent) {
 
 #[path = "hub_reads.rs"]
 mod hub_reads;
+
+/// A person on the hub asks the machine to run `plan` once the machine's
+/// sync is telling its own rules on a channel slow to answer: the hub
+/// hears the answer while the channel still waits, or the step fails
+/// within 5 seconds.
+#[when(
+    expr = "a person on the hub asks the machine to run the plan {string} while its rules are told"
+)]
+async fn person_asks_while_telling(agent: &mut Agent, plan: String) {
+    let ask = person_ask(
+        agent,
+        HubCommand::RunPlan {
+            plan: plan_id(&plan),
+        },
+    );
+    let notifier = agent
+        .pairing
+        .own_alerts
+        .as_ref()
+        .expect("the agent has a notification rule")
+        .notifier();
+    let pairing = agent.pairing.hub().pairing.clone();
+    let side = side(agent);
+    let sync = side.sync.as_ref().expect("the machine syncs with its hub");
+    let asked = async {
+        while notifier.waiting() == 0 {
+            tokio::task::yield_now().await;
+        }
+        pairing.command_asked(ask).await
+    };
+    // On the heap, as the sync is: its future is large.
+    let running = Box::pin(sync.run());
+    let asked = std::pin::pin!(asked);
+    let raced = tokio::time::timeout(std::time::Duration::from_secs(5), select(running, asked));
+    let Either::Right((heard, running)) = raced
+        .await
+        .expect("the hub heard the machine's answer within 5 seconds")
+    else {
+        panic!("the machine's sync with its hub ended");
+    };
+    // Heard while the channel still waits: the sync, still running, is
+    // telling the rules, and they were sent nothing yet.
+    assert!(notifier.waiting() > 0, "the rules are being told");
+    assert!(
+        notifier.delivered().is_empty(),
+        "{:?}",
+        notifier.delivered()
+    );
+    drop(running);
+    side.heard = Some(heard);
+}
