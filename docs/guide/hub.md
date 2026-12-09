@@ -165,6 +165,16 @@ The machine drops the leases it held from that hub and forgets the hub's key. It
 
 The hub isn't told: a hub that still runs lists the machine, and alerts that it is offline, until you remove it on its **Machines** tab, and gives the repositories the machine maintained to no other machine before the leases it held run out. After that, if another of its machines also maintains one of them, two machines do: turn maintenance off on one of them.
 
+### Ending the hold sooner
+
+If the hub the machine left is gone for good, the machine needn't wait out the hold. It is safe when no other machine still maintains under that hub's leases: the hub was lost 7 days and an hour ago or more, every other machine paired with it has left it too, or this machine shares no repository with them. Stop the machine's Ladderback, run `ladderback old-hub-gone`, and start it again. The command names the hub and when the hold would end, and asks you to confirm; with no terminal to ask on, `--yes` answers. The machine maintains again at once. It keeps that you said so, says it in its log at each start until the hold would have ended, and tells the next hub it pairs with.
+
+The command ends the hold only: a machine paired with a new hub still needs that hub's lease to maintain, and a machine with no hub maintains as its maintenance settings ask.
+
+If the machine left more than one hub while held, the hold names none, and you confirm that every hub it left since the hold began is gone. If it can't read the hold, you confirm that every hub it has left is gone.
+
+If you were wrong and the old hub still runs, pair the machine with that hub again: its leases then decide, and the statement is dropped. The next `unpair` drops it too. A machine paired since with a newer hub refuses the old hub's token, so leave the newer hub first, as [Leaving a hub](#leaving-a-hub) says: that starts another hold of 7 days and an hour, which the old hub's lease doesn't end, and the machine maintains nothing until it ends.
+
 ## Upgrading before 1.0
 
 Until 1.0.0, a release may change how machines and the hub talk to each other, as [the README's warning](https://github.com/nledford/Ladderback/blob/main/README.md) says. Such a release raises the minor version, as 0.6 to 0.7, and its entry in [CHANGELOG.md](https://github.com/nledford/Ladderback/blob/main/CHANGELOG.md) lists the change under **Breaking**, with the steps to upgrade, which may be pairing each machine again. Read it before you upgrade the hub or any machine.
