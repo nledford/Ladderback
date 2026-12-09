@@ -23,6 +23,7 @@ import { ScriptedDaemon } from "../support/scripted-daemon.ts";
 import { tearDown } from "../support/teardown.ts";
 import { type BrowserWorld, fixtureRepo, startServer } from "../support/world.ts";
 import { drawnOnItsFill } from "../support/gallery.ts";
+import { alertHolding } from "./alert.ts";
 
 // The scratch repositories' password: the one the `demo-repo` fixture was
 // initialized with. Not a real secret.
@@ -828,6 +829,66 @@ Then("the page reads the history no more while that answer is held back", async 
 When("the daemon gives the answer it held back", async function (this: BrowserWorld) {
   await scripted(this).answerTheHeld();
 });
+
+// A daemon that can't read its operation history refuses each reading of it
+// (#117). Before the page opens, it is the scenario's daemon, holding no
+// operations.
+Given("the daemon cannot read its operation history", function (this: BrowserWorld) {
+  this.scriptedDaemon ??= new ScriptedDaemon();
+  this.scriptedDaemon.refuseReads("operation-log-unavailable");
+});
+
+When("the daemon can read its operation history again", function (this: BrowserWorld) {
+  scripted(this).answerReads();
+});
+
+/** What the page notes of an alert it is watched for. */
+type AlertWatch = { ladderbackAlertWatch?: { hidden: boolean } };
+
+// The answer held back read the history before the refusal the page shows,
+// so it must not take the refusal's place, not even for a moment (#117). A
+// watcher in the page notes any moment no such alert is shown, from before
+// the answer is given until the page has applied it: its response has
+// reached the page whole, and the page has drawn two frames since. That is
+// far sooner than the 2 s the page waits before it reads the history again,
+// whose refusal would bring back an alert the older answer had hidden. The
+// held answer is the one reading answered with the history: every other is
+// refused.
+Then(
+  "the error alert containing {string} stays shown as the daemon gives the answer it held back",
+  async function (this: BrowserWorld, needle: string) {
+    await this.page.evaluate((holding) => {
+      const pattern = new RegExp(holding);
+      const shown = () =>
+        [...document.querySelectorAll(".alert.tone-error")].some(
+          (alert) => alert.checkVisibility() && pattern.test(alert.textContent ?? ""),
+        );
+      const watch = { hidden: !shown() };
+      new MutationObserver(() => {
+        if (!shown()) watch.hidden = true;
+      }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+      (window as unknown as AlertWatch).ladderbackAlertWatch = watch;
+    }, alertHolding(needle));
+    const answered = this.page.waitForResponse(
+      (response) =>
+        response.request().method() === "GET" && new URL(response.url()).pathname === "/api/v1/operations" && response.ok(),
+    );
+    await scripted(this).answerTheHeld();
+    await (await answered).finished();
+    const hidden = await this.page.evaluate(async () => {
+      const task = Promise.withResolvers<void>();
+      setTimeout(task.resolve, 0);
+      await task.promise;
+      for (let frame = 0; frame < 2; frame += 1) {
+        const drawn = Promise.withResolvers<number>();
+        requestAnimationFrame(drawn.resolve);
+        await drawn.promise;
+      }
+      return (window as unknown as AlertWatch).ladderbackAlertWatch?.hidden;
+    });
+    assert.equal(hidden, false, `the error alert containing "${needle}" was hidden as the older answer landed`);
+  },
+);
 
 Given("the daemon queues each backup the page starts", function (this: BrowserWorld) {
   scripted(this).answerStarts();

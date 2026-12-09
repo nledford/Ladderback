@@ -64,6 +64,10 @@ interface RunLog {
 /** A read of an operation's page: of the operation, or of its run's log. */
 export type OperationRead = "operation" | "log";
 
+/** A code of the API's error set that refuses a reading of the history:
+ *  a store the daemon can't read, or a history it can't (#117). */
+export type HistoryRefusal = "store-unavailable" | "operation-log-unavailable";
+
 /** A read of an operation's page held back: what answers it, as the daemon
  *  is then, and what leaves it with no answer. */
 interface HeldRead {
@@ -137,9 +141,11 @@ export class ScriptedDaemon {
   #sessionsEnded = false;
   #readsRefused = 0;
   /** What this daemon does with each reading of the history from now on:
-   *  answers it; refuses it, as a daemon that can't read its store does
-   *  (`refuseReads`); or gives it no answer, as one that has gone (`goAway`). */
+   *  answers it; refuses it with `#refusal`, as a daemon that can't read its
+   *  store or its history does (`refuseReads`); or gives it no answer, as
+   *  one that has gone (`goAway`). */
   #reads: "answered" | "refused" | "unanswered" = "answered";
+  #refusal: HistoryRefusal = "store-unavailable";
   /** Whether the daemon serves a different UI artifact on the next check. */
   #updatedUi = false;
   /** Tells the steps waiting on what the page did of each thing it does. */
@@ -460,7 +466,7 @@ export class ScriptedDaemon {
         return route.fallback();
       }
       if (this.#reads === "refused") {
-        return route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ code: "store-unavailable" }) });
+        return route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ code: this.#refusal }) });
       }
       if (this.#reads === "unanswered") return route.abort("connectionrefused");
       const json = { operations: structuredClone(this.#operations), next: null };
@@ -650,10 +656,17 @@ export class ScriptedDaemon {
     this.#updatedUi = false;
   }
 
-  /** The daemon can't read its store: it refuses each reading of the
-   *  history from now on (503 `store-unavailable`). */
-  refuseReads(): void {
+  /** The daemon can't read its store, or its operation history: it refuses
+   *  each reading of the history from now on with `code` (503). */
+  refuseReads(code: HistoryRefusal = "store-unavailable"): void {
     this.#reads = "refused";
+    this.#refusal = code;
+  }
+
+  /** The daemon answers each reading of the history from now on, as it
+   *  did before `refuseReads`. */
+  answerReads(): void {
+    this.#reads = "answered";
   }
 
   /** The daemon has gone: each reading of the history from now on gets no

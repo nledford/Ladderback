@@ -12,8 +12,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use crate::backend::{
-    Connection, Heard, OperationsState, REREAD_PATIENCE, Rereads, ended, events_url, queued,
-    reconnect_backoff, succeeded,
+    Connection, Heard, HistoryReads, Landed, Next, OperationsState, PageStep, REREAD_PATIENCE,
+    Rereads, Stamp, ended, events_url, queued, reconnect_backoff, succeeded,
 };
 use crate::maintenance::{self, Awaited, Beat, Kind, Pace, Watched};
 use crate::repositories::Sentence;
@@ -791,6 +791,62 @@ pub(crate) fn forget_session() {
     look_again();
 }
 
+/// Words a refusal's error code, its arguments and the daemon's detail, if
+/// it sent one.
+type SayError = Rc<dyn Fn(ErrorCode, &[(String, MsgArg)], Option<&str>) -> Sentence>;
+
+/// The operations page's readings of its history, what the page shows of
+/// its connection in `phase`, and the refusal shown in the table's place, in
+/// the words `say` gives it. `watch`'s fetches and the re-reads share
+/// `reads`, so `HistoryReads` sees every reading start and land, and decides
+/// which of them may change what the page shows.
+#[derive(Clone)]
+struct History {
+    reads: Rc<Cell<HistoryReads>>,
+    phase: RwSignal<Phase>,
+    refused: RwSignal<Option<Sentence>>,
+    say: SayError,
+}
+
+impl History {
+    /// Reads the history at `url` as `got_as` does, stamped as it starts.
+    async fn fetch(
+        &self,
+        url: &str,
+        asked: Asked,
+        patience: Option<Duration>,
+    ) -> (Stamp, Option<Got<OperationsPageDto>>) {
+        let stamp = turn(&self.reads, HistoryReads::start);
+        (stamp, got_as(url, asked, patience).await)
+    }
+
+    /// Shows what `step` says, the refusal being `got`'s.
+    fn show(&self, step: PageStep, got: &Option<Got<OperationsPageDto>>) {
+        match (step, got) {
+            (PageStep::ShowHistory, _) => {
+                self.refused.set(None);
+                self.phase.set(Phase::Ready);
+            }
+            (PageStep::ShowRefusal, Some(Got::Refused(code, args, detail))) => {
+                self.refused
+                    .set(Some((self.say)(*code, args, detail.as_deref())));
+                self.phase.set(Phase::Ready);
+            }
+            (PageStep::ShowUnreachable, _) => self.phase.set(Phase::Unreachable),
+            (PageStep::ShowRefusal | PageStep::Keep, _) => {}
+        }
+    }
+}
+
+/// What `got` is to `HistoryReads`.
+fn landed_of<T>(got: &Option<Got<T>>) -> Landed {
+    match got {
+        Some(Got::Read(_)) => Landed::Read,
+        Some(Got::Refused(..)) => Landed::Refused,
+        None => Landed::Lost,
+    }
+}
+
 /// Reads the operations history from `base` (the page's own origin) into
 /// `state`, then opens the events stream and applies each event to `state`.
 /// When the stream drops, it waits `backend::Connection::wait` and starts
@@ -800,12 +856,15 @@ pub(crate) fn forget_session() {
 /// the person's; every later one is the page's own. A fetch that gets no
 /// answer at any point of the loop leaves the page in `Phase::Unreachable`;
 /// one the daemon refuses, such as a page's own read after the reader closed
-/// Sign in again (§4.5), leaves it ready with the refusal in `refused`, in
-/// the words `say` gives it, until a read gets the history. Either way the
-/// loop keeps trying with the same backoff, so a daemon that comes back is a
-/// page that heals. All of it, the re-reads too, lasts as long as `visit`:
-/// once the reader has left the page, the loop ends at its next await, and
-/// the stream it holds closes (#300). `Connection` decides; this does.
+/// Sign in again (§4.5), or one of a history it can't read (#117), leaves it
+/// ready with the refusal in `refused`, in the words `say` gives it, until a
+/// read gets the history. A fetch whose answer lands after a newer reading
+/// got the history or a refusal changes neither. Either way the loop keeps
+/// trying with the same backoff, so a daemon that comes back is a page that
+/// heals. All of it, the re-reads too, lasts as long as `visit`: once the
+/// reader has left the page, the loop ends at its next await, and the stream
+/// it holds closes (#300).
+/// `Connection` and `HistoryReads` decide; this does.
 pub(crate) fn watch(
     base: &str,
     state: RwSignal<OperationsState>,
@@ -816,14 +875,20 @@ pub(crate) fn watch(
 ) {
     let base = base.to_owned();
     let lasting = visit.clone();
+    // Shared by every round, so a reconnect never runs a second re-read
+    // beside one still out, and a round's fetch and the re-reads of an
+    // earlier round take their stamps from one count.
+    let history = History {
+        reads: Rc::new(Cell::new(HistoryReads::default())),
+        phase,
+        refused,
+        say: Rc::new(say),
+    };
     spawn_local(
         visit
             .clone()
             .during(async move {
                 let mut connection = Connection::default();
-                // Shared by every round, so a reconnect never runs a second re-read
-                // beside one still out.
-                let rereads = Rc::new(Cell::new(Rereads::default()));
                 let url = format!("{base}/api/v1/operations");
                 loop {
                     let asked = if connection.asks_for_the_person() {
@@ -831,23 +896,18 @@ pub(crate) fn watch(
                     } else {
                         Asked::OnItsOwn
                     };
-                    match got_as::<OperationsPageDto>(&url, asked, None).await {
-                        Some(Got::Read(page)) => {
-                            refused.set(None);
-                            phase.set(Phase::Ready);
-                            if connection.builds() {
-                                state
-                                    .set(OperationsState::from_history(page.operations, page.next));
-                            } else {
-                                state.update(|state| state.merge(page));
-                            }
-                            stream(&base, &state, &rereads, &lasting, &mut connection).await;
+                    let (stamp, got) = history.fetch(&url, asked, None).await;
+                    let step = turn(&history.reads, |reads| reads.landed(stamp, landed_of(&got)));
+                    history.show(step, &got);
+                    // An overtaken read still merges: `merge` doesn't depend
+                    // on the order answers arrive in.
+                    if let Some(Got::Read(page)) = got {
+                        if connection.builds() {
+                            state.set(OperationsState::from_history(page.operations, page.next));
+                        } else {
+                            state.update(|state| state.merge(page));
                         }
-                        Some(Got::Refused(code, args, detail)) => {
-                            refused.set(Some(say(code, &args, detail.as_deref())));
-                            phase.set(Phase::Ready);
-                        }
-                        None => phase.set(Phase::Unreachable),
+                        stream(&base, &state, &history, &lasting, &mut connection).await;
                     }
                     sleep(connection.wait()).await;
                 }
@@ -870,7 +930,7 @@ pub(crate) fn watch(
 async fn stream(
     base: &str,
     state: &RwSignal<OperationsState>,
-    rereads: &Rc<Cell<Rereads>>,
+    history: &History,
     visit: &Visit,
     connection: &mut Connection,
 ) {
@@ -878,7 +938,7 @@ async fn stream(
         return;
     };
     if connection.opened() {
-        reread(base, *state, Rc::clone(rereads), visit);
+        reread(base, *state, history.clone(), visit);
     }
     while let Some(Ok(message)) = socket.next().await {
         let Message::Text(text) = message else {
@@ -891,10 +951,10 @@ async fn stream(
             } => {
                 state.update(|state| state.apply_sequenced(&event));
                 if asks {
-                    reread(base, *state, Rc::clone(rereads), visit);
+                    reread(base, *state, history.clone(), visit);
                 }
             }
-            Heard::Resync => reread(base, *state, Rc::clone(rereads), visit),
+            Heard::Resync => reread(base, *state, history.clone(), visit),
             Heard::Nothing => {}
         }
     }
@@ -997,14 +1057,20 @@ pub(crate) fn reread_hub<T: DeserializeOwned + 'static>(
 }
 
 /// Reads the history into `state` again after a run's end or a stream's
-/// opening, as `backend::Rereads` paces it: one read out at a time, one more
-/// after it when another end or opening arrived meanwhile, and a few tries
-/// again, later each time, when a read gets no history in
-/// `REREAD_PATIENCE`. `rereads` is the one `watch` keeps across its
-/// reconnects, so no number of reconnects has more than two reads waiting.
-/// A read lasts no longer than the `visit`.
-fn reread(base: &str, state: RwSignal<OperationsState>, rereads: Rc<Cell<Rereads>>, visit: &Visit) {
-    if !turn(&rereads, Rereads::ask) {
+/// opening, as `backend::HistoryReads` paces it: one read out at a time, one
+/// more after it when another end or opening arrived meanwhile, and a few
+/// tries again, later each time, when a read gets no history in
+/// `REREAD_PATIENCE` or the daemon refuses it. A refusal takes the table's
+/// place, and while it is shown the page reads again every
+/// `REFUSAL_RECHECK` once the tries have run out, until a read gets the
+/// history (#117). An answer, this one's or `watch`'s fetch's, changes
+/// what the page shows unless a newer reading has landed with the history
+/// or a refusal, and a read that gets the history shows it, the page ready.
+/// `history` is the one `watch` keeps across its reconnects, so no number
+/// of reconnects has more than two reads waiting. A read lasts no longer
+/// than the `visit`.
+fn reread(base: &str, state: RwSignal<OperationsState>, history: History, visit: &Visit) {
+    if !turn(&history.reads, HistoryReads::ask) {
         return;
     }
     let url = format!("{base}/api/v1/operations");
@@ -1013,17 +1079,26 @@ fn reread(base: &str, state: RwSignal<OperationsState>, rereads: Rc<Cell<Rereads
             .clone()
             .during(async move {
                 loop {
-                    let read =
-                        read_as::<OperationsPageDto>(&url, Asked::OnItsOwn, Some(REREAD_PATIENCE));
-                    let page = read.await;
-                    let answered = page.is_some();
-                    if let Some(page) = page {
+                    let (stamp, got) = history
+                        .fetch(&url, Asked::OnItsOwn, Some(REREAD_PATIENCE))
+                        .await;
+                    let (step, next) = turn(&history.reads, |reads| {
+                        reads.reread_landed(stamp, landed_of(&got))
+                    });
+                    history.show(step, &got);
+                    if let Some(Got::Read(page)) = got {
                         state.update(|state| state.merge(page));
                     }
-                    match turn(&rereads, |now| now.finish(answered)) {
-                        None => break,
-                        Some(wait) if wait.is_zero() => {}
-                        Some(wait) => sleep(wait).await,
+                    match next {
+                        Next::After(wait) if wait.is_zero() => {}
+                        Next::After(wait) => sleep(wait).await,
+                        Next::Recheck(wait) => {
+                            sleep(wait).await;
+                            if !turn(&history.reads, HistoryReads::recheck) {
+                                break;
+                            }
+                        }
+                        Next::Stop => break,
                     }
                 }
             })
@@ -1031,11 +1106,11 @@ fn reread(base: &str, state: RwSignal<OperationsState>, rereads: Rc<Cell<Rereads
     );
 }
 
-/// Turns the shared `rereads` by `step` and says what the step answered.
-fn turn<T>(rereads: &Cell<Rereads>, step: impl FnOnce(&mut Rereads) -> T) -> T {
-    let mut now = rereads.get();
+/// Turns the shared `reads` by `step` and says what the step answered.
+fn turn<S: Copy, T>(reads: &Cell<S>, step: impl FnOnce(&mut S) -> T) -> T {
+    let mut now = reads.get();
     let answer = step(&mut now);
-    rereads.set(now);
+    reads.set(now);
     answer
 }
 

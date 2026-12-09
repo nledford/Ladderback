@@ -356,6 +356,8 @@ pub enum ErrorCode {
     /// The request names an operation the log has none of. The argument
     /// `operation` names it.
     OperationUnknown,
+    /// The operation history could not be read; the daemon log has the reason.
+    OperationLogUnavailable,
     /// The request asked to cancel an operation that is not running, so
     /// there is nothing to stop. The argument `operation` names it.
     OperationNotRunning,
@@ -1953,6 +1955,7 @@ impl ErrorCode {
             }],
             Self::InvalidBody
             | Self::InvalidJobSpec
+            | Self::OperationLogUnavailable
             | Self::OperationFailed
             | Self::DeadlinePassed
             | Self::EngineUnavailable

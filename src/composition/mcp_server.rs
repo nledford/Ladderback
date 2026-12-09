@@ -556,12 +556,15 @@ impl ::mcp::Backend for InProcess {
             .operations
             .history(plan, after.clone(), Some(limit))
             .await
-            .map_err(|http_adapter::HistoryError::BadCursor| {
-                api::ErrorDto::new(
+            .map_err(|error| match error {
+                http_adapter::HistoryError::BadCursor => api::ErrorDto::new(
                     api::ErrorCode::InvalidCursor,
                     after.map(|cursor| ("cursor", MsgArg::Text(cursor))),
                     None,
-                )
+                ),
+                http_adapter::HistoryError::Unavailable => {
+                    api::ErrorDto::new(api::ErrorCode::OperationLogUnavailable, [], None)
+                }
             })?;
         Ok(api::OperationsPageDto {
             operations: page

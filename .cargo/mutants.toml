@@ -598,6 +598,12 @@ exclude_re = [
     # the function is renamed or gains a second mutant like it.
     'crates/domain/src/fleet/recovery_kit\.rs:\d+:\d+: replace \| with \^ in SeedText::of$',
     'crates/domain/src/fleet/recovery_kit\.rs:\d+:\d+: replace > with >= in SeedText::of$',
+    # `HistoryReads::decide` (#117): an equivalent mutant. `decided` is the
+    # stamp of a reading that already landed, and each reading lands once, so
+    # an answer's stamp never equals it: `<` and `<=` keep the same answers.
+    # Named by its function, so `just lint` brings it back to judge when the
+    # function is renamed or gains a second mutant like it.
+    'crates/web/src/backend\.rs:\d+:\d+: replace < with <= in HistoryReads::decide$',
 ]
 # A mutant that makes a test hang is caught, but slowly; fail fast instead.
 timeout_multiplier = 3.0

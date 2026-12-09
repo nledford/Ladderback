@@ -690,6 +690,44 @@ async fn both_backends_page_the_history_alike_and_refuse_a_cursor_alike() {
     );
 }
 
+// #117: a history the store can't read is refused, never told as an empty
+// page, by both backends alike.
+#[tokio::test]
+async fn both_backends_refuse_alike_a_history_the_store_cant_read() {
+    use sqlx::{ConnectOptions, Connection};
+
+    let scratch = tempfile::tempdir().expect("a scratch dir");
+    let daemon = a_daemon(scratch.path()).await;
+    let mut raw = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(scratch.path().join("data").join("ladderback.db"))
+        .connect()
+        .await
+        .expect("a raw connection to the log");
+    // A status no version writes, past the schema's CHECK, as a later
+    // version could leave it.
+    sqlx::query("PRAGMA ignore_check_constraints = ON")
+        .execute(&mut raw)
+        .await
+        .expect("the CHECKs are ignored");
+    sqlx::query("UPDATE operations SET status = 'future-status'")
+        .execute(&mut raw)
+        .await
+        .expect("the statuses are damaged");
+    raw.close().await.expect("the connection closes");
+    let connect = connected_to(&daemon).await;
+    let in_process = InProcess::over(&daemon.state);
+
+    let refused = in_process
+        .history(None, None, 10)
+        .await
+        .expect_err("an unreadable history is refused");
+    assert_eq!(Err(refused.clone()), connect.history(None, None, 10).await);
+    assert_eq!(
+        serde_json::to_value(&refused).expect("JSON"),
+        serde_json::json!({"code": "operation-log-unavailable"})
+    );
+}
+
 #[tokio::test]
 async fn both_backends_tell_an_operation_alike_and_refuse_one_they_dont_hold_alike() {
     let scratch = tempfile::tempdir().expect("a scratch dir");

@@ -376,6 +376,11 @@ Then(
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/** The pattern of an alert's text that holds `needle`: what the catalog
+ *  filled in is set apart by bidi isolation marks, which may stand between
+ *  any two characters. */
+export const alertHolding = (needle: string): string => [...needle].map(escapeRegExp).join(ISOLATION);
+
 // A page's own message (§4.5, #929): an alert of `tone`, found by its
 // class, as it has no role. What the catalog filled in is set apart by bidi
 // isolation marks, which may stand between any two characters. The alert is
@@ -384,8 +389,7 @@ const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&
 // silences the announcer, it stands inside the dialog's own `role="alert"`
 // (the Dialog contract).
 async function pageShowsAlert(world: BrowserWorld, tone: string, needle: string) {
-  const heard = [...needle].map(escapeRegExp).join(ISOLATION);
-  const alert = world.page.locator(`.alert.tone-${tone}`).filter({ hasText: new RegExp(heard) });
+  const alert = world.page.locator(`.alert.tone-${tone}`).filter({ hasText: new RegExp(alertHolding(needle)) });
   await alert.first().waitFor({ state: "visible", timeout: patienceMs() });
   // Shown means seen: nothing stands over it, such as a menu's panel laid
   // over the page (decision 160). Its middle is checked, or the middle of
@@ -437,8 +441,7 @@ Then("the page shows a warning alert containing {string}", async function (this:
 
 // Nothing the page shows now: an alert drawn with the page is there at once.
 async function pageShowsNoAlert(world: BrowserWorld, tone: string, needle: string) {
-  const heard = [...needle].map(escapeRegExp).join(ISOLATION);
-  const alerts = world.page.locator(`.alert.tone-${tone}`).filter({ hasText: new RegExp(heard) });
+  const alerts = world.page.locator(`.alert.tone-${tone}`).filter({ hasText: new RegExp(alertHolding(needle)) });
   assert.equal(await alerts.count(), 0, `the page shows a ${tone} alert containing "${needle}"`);
 }
 

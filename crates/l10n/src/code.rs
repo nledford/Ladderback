@@ -144,6 +144,7 @@ code_messages!(ERRORS, error_message, ErrorCode {
     InvalidBody => msg::ERROR_INVALID_BODY,
     BodyTooLarge => msg::ERROR_BODY_TOO_LARGE,
     OperationUnknown => msg::ERROR_OPERATION_UNKNOWN,
+    OperationLogUnavailable => msg::ERROR_OPERATION_LOG_UNAVAILABLE,
     OperationNotRunning => msg::ERROR_OPERATION_NOT_RUNNING,
     InvalidCursor => msg::ERROR_INVALID_CURSOR,
     InvalidArguments => msg::ERROR_INVALID_ARGUMENTS,

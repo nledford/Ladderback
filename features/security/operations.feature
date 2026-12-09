@@ -59,6 +59,17 @@ Feature: The operation lifecycle
     When a history page is asked for with the cursor "not-an-operation"
     Then the refusal is typed "invalid-cursor"
 
+  Scenario Outline: An unreadable history page is refused rather than shown empty
+    When the daemon has finished 1 backup of the plan "home"
+    And its history has "<damage>"
+    Then the history page is unavailable
+
+    Examples:
+      | damage                     |
+      | an unknown status          |
+      | a warning with no code     |
+      | a missing operations table |
+
   # The engine says why the backup failed in its own words, which it masks of
   # every secret of the job first (I4); the history carries them with the
   # failure's code, so a page can say why without the daemon's log (#474).
