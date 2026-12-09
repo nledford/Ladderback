@@ -95,7 +95,7 @@ axum = { version = "0.8.9", features = ["ws"] }
 aws-lc-rs = { version = "1.19.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 # The hash of the entry page's inline script, in its content security policy
 # (technical design §10.1).
-base64 = "0.22.1"
+base64 = "0.23.1"
 # The bytes rustic_core's backend trait hands over; `adapters/engine` wraps
 # a backend (technical design §4.1).
 bytes = { version = "1", default-features = false }
@@ -177,7 +177,7 @@ leptos = { version = "0.8.23", features = ["csr"] }
 leptos_router = "0.8"
 log = "0.4.35"
 mime_guess = "2.0.5"
-nix = { version = "0.31.3", default-features = false, features = ["signal"] }
+nix = { version = "0.32.0", default-features = false, features = ["signal"] }
 proc-macro2 = "1.0.107"
 # Property tests (technical design §13.3), a dev-dependency only. `std` alone:
 # the default `fork` and `timeout` features run each case in a child process,
@@ -242,9 +242,8 @@ tar = { version = "0.4.46", default-features = false }
 tempfile = "3.27.0"
 tokio = "1.54.1"
 # The e2e scenarios speak the events WebSocket with this client; no TLS: the
-# daemon listens on loopback. 0.29, not the latest 0.30: the version axum's
-# `ws` uses, so the build has one copy; moves with axum.
-tokio-tungstenite = { version = "0.29.0", default-features = false, features = ["connect", "handshake"] }
+# daemon listens on loopback. Axum's `ws` feature currently uses 0.29.
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "handshake"] }
 # rustls over tokio, with the connection in reach for the exporter (§16,
 # decision 120); its default provider feature stays off.
 tokio-rustls = { version = "0.26.6", default-features = false }
