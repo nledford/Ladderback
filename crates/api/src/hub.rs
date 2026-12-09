@@ -171,8 +171,9 @@ pub struct MachinePairedDto {
 }
 
 /// How this machine's pairing stands, as its page shows it: the hub it
-/// pins, none when it hasn't paired; and what that hub last said of it,
-/// since the daemon started, none before the hub has said anything.
+/// pins, none when it hasn't paired; what that hub last said of it, since
+/// the daemon started, none before the hub has said anything; and the two
+/// hubs recovered from one Recovery Kit it saw, while it keeps them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct MachinePairingDto {
@@ -180,6 +181,24 @@ pub struct MachinePairingDto {
     pub hub: Option<PairedHubDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heard: Option<MachineHeardDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork: Option<MachineForkDto>,
+}
+
+/// Two hubs recovered from one Recovery Kit, as this machine's page names
+/// them (decision 212): the hub it follows, or, when it follows neither,
+/// one of the two, by its key fingerprint in full and the number of the
+/// recovery that made it; the other the same way; when the machine first
+/// saw them (RFC 3339); and whether it follows neither.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct MachineForkDto {
+    pub hub: String,
+    pub number: u32,
+    pub other: String,
+    pub other_number: u32,
+    pub seen_at: String,
+    pub follows_neither: bool,
 }
 
 /// What the pinned hub last said of this machine: whether it holds it

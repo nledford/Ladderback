@@ -1,11 +1,11 @@
 //! What Settings' "Pair with a hub" tab decides, on a machine that pairs
 //! from its own page (§16, decision 193; #1665), host-tested: what it says
-//! of how the machine's pairing stands. `settings/pair_with_hub.rs` is its
-//! glue.
+//! of how the machine's pairing stands, and of two hubs recovered from one
+//! Recovery Kit (decision 212). `settings/pair_with_hub.rs` is its glue.
 
 use std::time::Duration;
 
-use api::{MachinePairingDto, TokenCertificateDto};
+use api::{IanaZone, MachinePairingDto, MsgArg, TokenCertificateDto};
 use l10n::{MessageId, msg};
 
 /// How often the tab reads how the pairing stands while the machine waits
@@ -34,6 +34,53 @@ pub(crate) fn pairing_said(pairing: &MachinePairingDto) -> Option<MessageId> {
             (true, true) => msg::UI_PAIR_WITH_HUB_APPROVED_HELD,
         },
     })
+}
+
+/// What the tab says of two hubs recovered from one Recovery Kit, none
+/// while the machine keeps none: whether it follows one of them or
+/// neither, and every argument the words and the fingerprints' names take,
+/// when the machine first saw them read in the viewer's `zone`.
+pub(crate) fn fork_said(
+    pairing: &MachinePairingDto,
+    zone: Option<&IanaZone>,
+) -> Option<(MessageId, Vec<(&'static str, MsgArg)>)> {
+    let fork = pairing.fork.as_ref()?;
+    let id = if fork.follows_neither {
+        msg::UI_PAIR_WITH_HUB_FORKED_NEITHER
+    } else {
+        msg::UI_PAIR_WITH_HUB_FORKED
+    };
+    let seen = fork.seen_at.parse::<jiff::Timestamp>().ok();
+    let yes_or_no = |yes: bool| MsgArg::Text(if yes { "yes" } else { "no" }.to_owned());
+    let mut args = vec![
+        ("number", MsgArg::Count(u64::from(fork.number))),
+        ("other_number", MsgArg::Count(u64::from(fork.other_number))),
+        ("neither", yes_or_no(fork.follows_neither)),
+        ("dated", yes_or_no(seen.is_some())),
+    ];
+    if let Some(seen) = seen {
+        args.push((
+            "seen",
+            MsgArg::Timestamp {
+                utc_ms: seen.as_millisecond(),
+                zone: zone.cloned(),
+            },
+        ));
+    }
+    Some((id, args))
+}
+
+/// Whether the tab tells the screen reader of one part of what it shows,
+/// known by `now`, after it last showed the part known by `before`: `now`
+/// when it is new or changed, none on a reread that shows the same, or when
+/// the part is gone. A part is known by what it is, not by its words: two
+/// hubs recovered from one Recovery Kit by the fork itself, whose words
+/// leave its fingerprints out.
+pub(crate) fn news<'a, K: PartialEq + ?Sized>(
+    before: Option<&K>,
+    now: Option<&'a K>,
+) -> Option<&'a K> {
+    now.filter(|now| before != Some(*now))
 }
 
 /// The words for how a hub's certificate is checked, none at a plain

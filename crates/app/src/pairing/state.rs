@@ -7,8 +7,8 @@
 
 use std::sync::Arc;
 
-use api::{MachinePairingDto, PairedHubDto, PairingDto, TokenCertificateDto};
-use domain::fleet::{Fingerprint, HubAddress, HubScheme, PublicKey, TokenTls};
+use api::{MachineForkDto, MachinePairingDto, PairedHubDto, PairingDto, TokenCertificateDto};
+use domain::fleet::{Fingerprint, ForkedHubs, HubAddress, HubPin, HubScheme, PublicKey, TokenTls};
 
 use super::page::PairFromPage;
 use crate::ports::{Identity, IdentityError};
@@ -54,6 +54,7 @@ impl PairingState {
         let pin = self.identity.pin().await?;
         Ok(Some(MachinePairingDto {
             heard: pin.as_ref().and_then(|pin| page.heard().of(&pin.hub_key)),
+            fork: pin.as_ref().and_then(HubPin::forked_hubs).map(fork_shown),
             hub: pin.map(|pin| hub_shown(&pin.address, pin.tls, &pin.hub_key)),
         }))
     }
@@ -89,6 +90,20 @@ pub(super) fn hub_shown(address: &HubAddress, tls: TokenTls, hub_key: &PublicKey
         address: address.as_str().to_owned(),
         fingerprint: Fingerprint::of_key(hub_key).to_string(),
         certificate,
+    }
+}
+
+/// Two hubs recovered from one Recovery Kit as the page shows them: each
+/// key by its fingerprint, with its recovery's number, and when the
+/// machine first saw them, in RFC 3339 (decision 212).
+fn fork_shown(hubs: ForkedHubs) -> MachineForkDto {
+    MachineForkDto {
+        hub: Fingerprint::of_key(&hubs.hub).to_string(),
+        number: hubs.number,
+        other: Fingerprint::of_key(&hubs.other).to_string(),
+        other_number: hubs.other_number,
+        seen_at: hubs.seen_at.to_string(),
+        follows_neither: hubs.follows_neither,
     }
 }
 

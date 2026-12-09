@@ -1035,6 +1035,36 @@ ui-pair-with-hub-unheard = Paired. Whether the { -hub } has approved this { -mac
 # The name of this machine's key fingerprint, as the section lists it.
 ui-pair-with-hub-machine-fingerprint = This { -machine }'s key fingerprint
 
+# A warning above how this machine's pairing stands, when it saw two hubs recovered from one Recovery Kit and follows one of them; until one is stopped, it runs nothing in its repositories but checks (technical design §7.2, decision 212).
+# $number (number): the number of the recovery that made the hub this machine follows, whose key fingerprint is listed first below the warning.
+# $other_number (number): the number of the recovery that made the other hub, whose key fingerprint is listed second below the warning.
+# $dated (text): "yes" when the page says when this machine first saw the other hub, "no" when it noted no time it can read.
+# $seen (instant): when this machine first saw the other hub, read in the viewer's zone; given only when $dated is "yes".
+ui-pair-with-hub-forked = { $dated ->
+        [yes] Two { -hub(form: "other") } were recovered from one Recovery Kit: this { -machine } follows the { -hub } under recovery { $number }, and on { DATETIME($seen, dateStyle: "medium") } it saw another, under recovery { $other_number }. Their key fingerprints are listed below. Until one is stopped, each may let a different { -machine } maintain the same { -repository }, so this { -machine } runs nothing in its repositories but checks. Stop the { -hub } you don't keep, then paste a token from the { -hub } you keep below.
+       *[no] Two { -hub(form: "other") } were recovered from one Recovery Kit: this { -machine } follows the { -hub } under recovery { $number }, and it saw another, under recovery { $other_number }. Their key fingerprints are listed below. Until one is stopped, each may let a different { -machine } maintain the same { -repository }, so this { -machine } runs nothing in its repositories but checks. Stop the { -hub } you don't keep, then paste a token from the { -hub } you keep below.
+    }
+
+# A warning above how this machine's pairing stands, when one look at its hub's addresses found two hubs recovered from one Recovery Kit, so it follows neither; until one is stopped, it runs nothing in its repositories but checks (technical design §7.2, decision 212).
+# $number (number): the number of the recovery that made one of the two hubs, whose key fingerprint is listed first below the warning.
+# $other_number (number): the number of the recovery that made the other hub, whose key fingerprint is listed second below the warning.
+# $dated (text): "yes" when the page says when this machine first saw the two hubs, "no" when it noted no time it can read.
+# $seen (instant): when this machine first saw the two hubs, read in the viewer's zone; given only when $dated is "yes".
+ui-pair-with-hub-forked-neither = { $dated ->
+        [yes] Two { -hub(form: "other") } were recovered from one Recovery Kit, and this { -machine } follows neither { -hub }: on { DATETIME($seen, dateStyle: "medium") } it saw one under recovery { $number } and another under recovery { $other_number }. Their key fingerprints are listed below. Until one is stopped, each may let a different { -machine } maintain the same { -repository }, so this { -machine } runs nothing in its repositories but checks. Stop the { -hub } you don't keep, then paste a token from the { -hub } you keep below.
+       *[no] Two { -hub(form: "other") } were recovered from one Recovery Kit, and this { -machine } follows neither { -hub }: it saw one under recovery { $number } and another under recovery { $other_number }. Their key fingerprints are listed below. Until one is stopped, each may let a different { -machine } maintain the same { -repository }, so this { -machine } runs nothing in its repositories but checks. Stop the { -hub } you don't keep, then paste a token from the { -hub } you keep below.
+    }
+
+# The name of the first key fingerprint listed under the warning that two hubs were recovered from one Recovery Kit.
+# $neither (text): "yes" when this machine follows neither hub, so it is one of the two; "no" when it is the hub this machine follows.
+ui-pair-with-hub-forked-hub = { $neither ->
+        [yes] Key fingerprint of one { -hub }
+       *[no] Key fingerprint of the { -hub } this { -machine } follows
+    }
+
+# The name of the second key fingerprint listed under the warning that two hubs were recovered from one Recovery Kit: the other hub's.
+ui-pair-with-hub-forked-other = Key fingerprint of the other { -hub }
+
 # Said when the daemon gave no answer the page reads.
 ui-pair-with-hub-unanswered = { -brand-name } didn't answer, so nothing was paired. Check that its daemon is running, then try again.
 

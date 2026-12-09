@@ -1239,3 +1239,89 @@ fn a_new_pin_remembers_the_branch_followed_when_the_fork_was_kept() {
     neither.follow(recovered_again).unwrap();
     assert_eq!(moved_to_b(&neither).fork_ended, ended);
 }
+
+/// The two hubs of a fork, as everything that tells the person names them:
+/// the hub followed, or the one beside the fork when it follows neither,
+/// then the fork's, and when the machine first saw them (decision 212).
+#[test]
+fn a_forked_recovery_names_the_hub_followed_or_the_one_beside_it_then_the_forks() {
+    let seen = at("2027-01-15T08:00:00Z");
+    let fork = handed_to(7, RECOVERY, CERT, CERT);
+    let hubs = |hub: &str, number, other: &str, other_number, follows_neither| ForkedHubs {
+        hub: key(hub),
+        number,
+        other: key(other),
+        other_number,
+        seen_at: seen,
+        follows_neither,
+    };
+    assert_eq!(pin().forked_hubs(), None);
+    // It follows recovery 4 to NEW_HUB's key.
+    let mut followed = followed_four();
+    followed.keep_fork(fork.clone(), seen).unwrap();
+    assert_eq!(
+        followed.forked_hubs(),
+        Some(hubs(NEW_HUB, 4, CERT, 7, false))
+    );
+    // A later recovery of the hub it follows: its number.
+    let mut later = followed.clone();
+    later
+        .follow(Followed {
+            number: 5,
+            hub_key: key(HUB),
+            recovery_key: key(CERT),
+            from: key(HUB),
+        })
+        .unwrap();
+    assert_eq!(later.forked_hubs(), Some(hubs(HUB, 5, CERT, 7, false)));
+    // A followed-from bound to another key: the pin's own number.
+    let mut stale = followed;
+    stale.recovery_key = key(CERT);
+    stale.recovery_number = 6;
+    assert_eq!(stale.forked_hubs(), Some(hubs(NEW_HUB, 6, CERT, 7, false)));
+    // It follows neither: the hub beside the fork comes first.
+    let beside = handed_to(3, RECOVERY, NEW_HUB, NEW_HUB);
+    let other = handed_to(9, RECOVERY, CERT, CERT);
+    let mut neither = pin();
+    neither
+        .keep_fork_beside(other.clone(), Some(beside), seen)
+        .unwrap();
+    assert_eq!(neither.forked_hubs(), Some(hubs(NEW_HUB, 3, CERT, 9, true)));
+    // It then follows the fork's hub: the other is the one beside it.
+    neither
+        .follow(Followed {
+            number: 9,
+            hub_key: key(CERT),
+            recovery_key: key(CERT),
+            from: key(RECOVERY),
+        })
+        .unwrap();
+    neither.settle_fork(std::slice::from_ref(&other));
+    assert_eq!(
+        neither.forked_hubs(),
+        Some(hubs(CERT, 9, NEW_HUB, 3, false))
+    );
+}
+
+/// A machine paired with a token after a recovery pins recovery number 0
+/// and learns the number it followed from its hub's list: a fork names
+/// that number, never the 0 (decisions 137 and 212).
+#[test]
+fn a_forked_recovery_after_a_token_names_the_number_followed() {
+    let mut pin = pin();
+    assert_eq!(pin.recovery_number, 0);
+    assert!(
+        pin.learn_followed_from(&[handed(3, CERT, RECOVERY)])
+            .unwrap()
+    );
+    pin.keep_fork(
+        handed_to(7, CERT, NEW_HUB, NEW_HUB),
+        at("2027-01-15T08:00:00Z"),
+    )
+    .unwrap();
+    let hubs = pin.forked_hubs().unwrap();
+    assert_eq!(
+        (hubs.hub, hubs.number, hubs.other, hubs.other_number),
+        (key(HUB), 3, key(NEW_HUB), 7)
+    );
+}

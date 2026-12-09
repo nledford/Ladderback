@@ -716,6 +716,50 @@ async fn the_page_reads_how_the_machines_pairing_stands() {
     );
 }
 
+/// The page reads the two hubs of a forked recovery the machine keeps, by
+/// their key fingerprints and numbers, with when it first saw them
+/// (decision 212).
+#[tokio::test]
+async fn the_page_reads_the_two_hubs_of_a_forked_recovery() {
+    let daemon = Daemon::machine(false);
+    let key = |byte| domain::fleet::PublicKey::from_bytes([byte; 32]).unwrap();
+    let mut pin = domain::fleet::HubPin::new(
+        key(7),
+        TokenTls::Ca,
+        key(9),
+        HubAddress::parse(HUB_ADDRESS).unwrap(),
+    );
+    pin.recovery_number = 3;
+    let signature = || domain::fleet::Signature::from_bytes([0; 64]).unwrap();
+    pin.keep_fork(
+        domain::fleet::Recovery {
+            number: 8,
+            made_at: domain::fleet::EpochSeconds::from_seconds(1_800_000_000),
+            old_recovery_key: key(2),
+            new_recovery_key: key(4),
+            new_hub_key: key(5),
+            handover_signature: signature(),
+            rotation_signature: signature(),
+        },
+        Timestamp::from_second(1_800_000_000).unwrap(),
+    )
+    .unwrap();
+    daemon.identity.write_pin(&pin).await.unwrap();
+    let read = daemon.send(standing(LOOPBACK, &[])).await;
+    assert_eq!(read.status(), StatusCode::OK);
+    assert_eq!(
+        json(read).await["fork"],
+        serde_json::json!({
+            "hub": Fingerprint::of_key(&key(7)).to_string(),
+            "number": 3,
+            "other": Fingerprint::of_key(&key(5)).to_string(),
+            "other-number": 8,
+            "seen-at": "2027-01-15T08:00:00Z",
+            "follows-neither": false,
+        })
+    );
+}
+
 /// A daemon whose page can't pair answers the read as an unknown path; and
 /// with sign-in on, only a session reads it.
 #[tokio::test]

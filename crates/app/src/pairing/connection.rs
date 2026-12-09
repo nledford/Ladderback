@@ -717,9 +717,8 @@ impl ConnectToHub {
     /// The forked recovery between `chosen` and `opened`, two connections
     /// one probe opened against `pin`, each following a recovery from its
     /// recovery key: one hub's list forks from the other's (decision 212).
-    /// The fork is told against `chosen`'s hub, and its recovery from the
-    /// same key is kept beside the other, so a token from either hub ends
-    /// it.
+    /// The fork is told against `chosen`'s recovery from the same key, which
+    /// is kept beside the other, so a token from either hub ends it.
     fn forked_between(&self, pin: &HubPin, chosen: &Opened, opened: &Opened) -> Option<Forked> {
         let (Some(ours), Some(_)) = (chosen.followed, opened.followed) else {
             return None;
@@ -736,9 +735,17 @@ impl ConnectToHub {
             .iter()
             .find(|recovery| recovery.old_recovery_key == other.old_recovery_key)
             .cloned();
+        // Named by the recovery that forked when the chosen hub's list
+        // holds it, as the pin's `forked_hubs` names it, so the failure,
+        // the log, the page and `hub-status` name the same two hubs.
+        let (hub_key, number) = beside
+            .as_ref()
+            .map_or((ours.hub_key, ours.number), |beside| {
+                (beside.new_hub_key, beside.number)
+            });
         Some(Forked {
-            hub_key: ours.hub_key,
-            number: ours.number,
+            hub_key,
+            number,
             other,
             beside,
         })
