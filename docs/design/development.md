@@ -371,7 +371,7 @@ A new migration, `migrations/NNNN_<slug>.sql` (data-model.md, "The operation log
 
 ### 13.8 Pull requests and merging
 
-`AGENTS.md` carries the short form of the rules every pull request follows. This section is the full text for a pull request's scope, stacking, titles, hotfixes, break-glass, the required check names, what a docs-only or guide-only pull request runs, what a pull request runs until `1.0.0`, the `Check` jobs' test step limit, CI's pinned Node and runner images, the `release` label, the jobs on the real service managers, the docs site's workflow, the Firefox and WebKit journeys, and screenshots in pull requests.
+`AGENTS.md` carries the short form of the rules every pull request follows. This section is the full text for a pull request's scope, stacking, titles, hotfixes, break-glass, the required check names, the rerun of jobs GitHub never started, what a docs-only or guide-only pull request runs, what a pull request runs until `1.0.0`, the `Check` jobs' test step limit, CI's pinned Node and runner images, the `release` label, the jobs on the real service managers, the docs site's workflow, the Firefox and WebKit journeys, and screenshots in pull requests.
 
 **One behavior per pull request.** A pull request carries one behavior: what a person can now do, or what no longer goes wrong, said in one sentence, its title. Big pull requests get weaker reviews, since a reviewer, human or model, runs out of attention before it runs out of diff; they cost an agent its budget partway; and they hold the merge train longer (2026-12-06: #2034 grew an `unsafe` signal read it later dropped, #2046's first slice split in two after two agents ran out, and #2064's 24 files took a reviewer three runs to report).
 
@@ -420,6 +420,10 @@ A branch that adds a file under `docs/design/decisions/` counts as sharing a fil
 - `Pull request title`
 
 Renaming one of those jobs blocks every merge, so don't, unless the maintainer updates the ruleset at the same time.
+
+**Jobs GitHub never started are rerun.** GitHub sometimes cancels a queued job it found no runner for, 15 to 25 minutes after creating it: the job has no runner name, no steps, and the annotation "The job was not acquired by Runner". When a CI run from this repository (`main`, scheduled or manual, or a same-repository pull request) fails that way, `.github/workflows/rerun-never-started.yml` reruns its failed jobs, as `gh run rerun --failed` would, up to three times, or once if GitHub doesn't start the workflow again for a rerun it made.
+
+The workflow leaves a run alone, saying why in its log, when a newer push canceled the run, a newer run of the branch exists, another job failed for real (a required aggregate only when none of its own shards was dropped), or the run reached attempt 4 ([decision 216](decisions/216-rerun-jobs-github-never-started.md); `scripts/rerun-never-started.ts` decides). The workflow runs from `main`'s copy, so a change to it takes effect once merged. Its job is not a check on any pull request.
 
 **Docs-only and guide-only pull requests.** ci.yml's `Changed paths` job sorts a pull request's paths (`scripts/changed-paths.sh`, tested by `node --test` in `just lint`), and the jobs skip what the paths can't reach. Every required check still reports: a job its own `if` skips counts as passing, and `Check`, a matrix, keeps both legs and skips their steps instead.
 

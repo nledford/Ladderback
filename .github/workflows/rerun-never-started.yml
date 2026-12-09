@@ -1,0 +1,63 @@
+# Reruns the failed jobs of a CI run in which GitHub canceled a job it never
+# gave a runner, at most three times per run, or once if GitHub doesn't start
+# this workflow again for a rerun it made (decision 216, #2114; development.md
+# §13.8). Such a job waits in the queue and ends `cancelled` 15 to 25 minutes
+# later with no runner and no steps; four did on 2026-12-09,
+# all on macOS, and each held `main` or a pull request red until a person
+# reran it. scripts/rerun-never-started.ts decides, and says why it does
+# nothing when it does: a run a newer push canceled, a superseded run, a real
+# failure beside the dropped job, or the cap.
+#
+# `workflow_run` runs this file as it is on `main`, whatever branch the CI run
+# was on, with a token of this repository: a change to it takes effect once
+# merged, and a pull request can't exercise it on itself. Nothing here checks
+# out or runs the CI run's code: the checkout is `main`'s script, and the
+# run's branch name reaches it as an argument, never as shell text. A run from
+# a fork's pull request is left to a person.
+name: Rerun jobs GitHub never started
+
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] -- reads the run's jobs and calls the rerun API; never checks out or runs the run's code
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+# One decision per CI run at a time, never canceled: a second event of the
+# same run (a later attempt) waits, then reads the run as it is.
+concurrency:
+  group: rerun-never-started-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    name: Rerun jobs GitHub never started
+    # Only a failed run can hold a dropped job (GitHub ends that run
+    # `failure`), so a passed or canceled one takes no runner; the script
+    # checks the conclusion again on the run as it is then.
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # to read the run and its jobs, and to rerun its failed jobs
+      checks: read # to read the annotation GitHub puts on a job it dropped
+      contents: read # to check out the script
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The script, and the Node version every workflow uses.
+          sparse-checkout: |
+            scripts/rerun-never-started.ts
+            ui-tests/.nvmrc
+          sparse-checkout-cone-mode: false
+      # Node runs the TypeScript directly, stripping its types.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: ui-tests/.nvmrc
+      - run: node scripts/rerun-never-started.ts "$REPO" "$RUN_ID" "$RUN_ATTEMPT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
