@@ -778,12 +778,14 @@ Then("no live alert on the page contains {string}", async function (this: Browse
   assert.equal(await alerts.count(), 0, `a live alert on the page contains "${needle}"`);
 });
 
-// The daemon says where this paired machine stands on maintaining `alias`
-// (§7.3, decision 210): `standing` is the row's `maintenance-standing`. A
-// paired machine would need a hub of its own, so the list of repositories
-// says it in the daemon's stead, as the daemon writes it: on every read, or,
-// as the daemon does, only once the row says this machine maintains it.
-function saysStanding(world: BrowserWorld, alias: string, standing: Record<string, string>, onceMaintained: boolean) {
+// The daemon says where this paired machine stands on maintaining each
+// repository of `standings`, by alias (§7.3, decision 210): each value is the
+// row's `maintenance-standing`. A paired machine would need a hub of its own,
+// so the list of repositories says it in the daemon's stead, as the daemon
+// writes it: on every read, or, as the daemon does, only once the row says
+// this machine maintains it. One route serves every row: of several routes on
+// one address Playwright runs only the newest, which answers alone.
+function saysStanding(world: BrowserWorld, standings: Map<string, Record<string, string>>, onceMaintained: boolean) {
   world.contextRoutes.push(async (context) => {
     await context.route(
       (url) => url.pathname === "/api/v1/repositories",
@@ -794,7 +796,8 @@ function saysStanding(world: BrowserWorld, alias: string, standing: Record<strin
           repositories: { alias: string; "maintained-here"?: boolean; "maintenance-standing"?: Record<string, string> }[];
         };
         for (const row of body.repositories) {
-          if (row.alias === alias && (!onceMaintained || row["maintained-here"] === true)) {
+          const standing = standings.get(row.alias);
+          if (standing !== undefined && (!onceMaintained || row["maintained-here"] === true)) {
             row["maintenance-standing"] = standing;
           }
         }
@@ -812,7 +815,7 @@ function awaitingGrant(since: string): Record<string, string> {
 Given(
   "the daemon says maintenance of {string} from this machine is paused since {string}",
   function (this: BrowserWorld, alias: string, since: string) {
-    saysStanding(this, alias, awaitingGrant(since), false);
+    saysStanding(this, new Map([[alias, awaitingGrant(since)]]), false);
   },
 );
 
@@ -821,14 +824,29 @@ Given(
 Given(
   "the daemon says maintenance of {string} from this machine is paused since {string} once it maintains it",
   function (this: BrowserWorld, alias: string, since: string) {
-    saysStanding(this, alias, awaitingGrant(since), true);
+    saysStanding(this, new Map([[alias, awaitingGrant(since)]]), true);
   },
 );
 
 Given(
   "the daemon says the hub refused this machine's claim of {string} since {string}, as {string} maintains it",
   function (this: BrowserWorld, alias: string, since: string, holder: string) {
-    saysStanding(this, alias, { state: "paused", reason: "refused", "held-by": holder, since }, false);
+    saysStanding(this, new Map([[alias, { state: "paused", reason: "refused", "held-by": holder, since }]]), false);
+  },
+);
+
+// #2046: each repository's maintenance is paused for the reason its row
+// names, as `PauseReasonDto` writes it, with no time noted.
+Given(
+  "the daemon says maintenance of these repositories from this machine is paused:",
+  function (this: BrowserWorld, rows: { hashes(): Record<string, string>[] }) {
+    const standings = new Map<string, Record<string, string>>();
+    for (const row of rows.hashes()) {
+      const { repository, reason } = row;
+      assert.ok(repository !== undefined && reason !== undefined, "each row names a repository and a reason");
+      standings.set(repository, { state: "paused", reason });
+    }
+    saysStanding(this, standings, false);
   },
 );
 

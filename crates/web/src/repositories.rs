@@ -1433,6 +1433,31 @@ mod tests {
             ),
             (
                 RepositoryMaintenanceDto::Local,
+                Some(paused(PauseReasonDto::AwaitingApproval)),
+                msg::UI_REPOSITORY_MAINTAINED_HERE_PAUSED,
+            ),
+            (
+                RepositoryMaintenanceDto::Local,
+                Some(paused(PauseReasonDto::Deferred)),
+                msg::UI_REPOSITORY_MAINTAINED_HERE_DEFERRED,
+            ),
+            (
+                RepositoryMaintenanceDto::Local,
+                Some(paused(PauseReasonDto::LeftOutOfReport)),
+                msg::UI_REPOSITORY_MAINTAINED_HERE_LEFT_OUT_OF_REPORT,
+            ),
+            (
+                RepositoryMaintenanceDto::Local,
+                Some(paused(PauseReasonDto::NoRecordedId)),
+                msg::UI_REPOSITORY_MAINTAINED_HERE_NO_RECORDED_ID,
+            ),
+            (
+                RepositoryMaintenanceDto::Local,
+                Some(paused(PauseReasonDto::ListingFailing)),
+                msg::UI_REPOSITORY_MAINTAINED_HERE_LISTING_FAILING,
+            ),
+            (
+                RepositoryMaintenanceDto::Local,
                 Some(paused(PauseReasonDto::AwaitingGrant)),
                 msg::UI_REPOSITORY_MAINTAINED_HERE_PAUSED,
             ),

@@ -59,6 +59,18 @@ ui-repository-maintained-here-paused = Maintained from this { -machine }, but pa
 # What a repository's row says in its Maintenance column when its entry asks this machine to maintain it, but this paired machine's hub refused its claim, because another machine maintains or uses the repository (the Snapshots page says which, and the way out; decision 210).
 ui-repository-maintained-here-refused = Maintained from this { -machine }, but paused: its { -hub } refused the claim, because another { -machine } maintains or uses this repository.
 
+# What a repository's row says in its Maintenance column when its entry asks this machine to maintain it, but this paired machine's hub put off its answer to the claim: its start window still holds, or a machine that claims the repository hasn't proved its lease (the Snapshots page says since when; decision 210).
+ui-repository-maintained-here-deferred = Maintained from this { -machine }, but paused: its { -hub } hasn't decided on its claim yet.
+
+# What a repository's row says in its Maintenance column when its entry asks this machine to maintain it, but this paired machine keeps more repositories than one report to its hub names, so the hub never heard its claim on this one (the Snapshots page says since when; decision 210).
+ui-repository-maintained-here-left-out-of-report = Maintained from this { -machine }, but paused: it keeps more repositories than one report to its { -hub } can name, so the { -hub } never heard its claim on this one.
+
+# What a repository's row says in its Maintenance column when its entry asks this machine to maintain it, but the entry records no repository ID, so this paired machine can't ask its hub for a lease on it (the Snapshots page says since when; decision 210).
+ui-repository-maintained-here-no-recorded-id = Maintained from this { -machine }, but paused: its entry records no repository ID, so its { -hub } can't be asked for a lease on it.
+
+# What a repository's row says in its Maintenance column when its entry asks this machine to maintain it, but listing the repository's snapshots fails, so this paired machine can't show its hub that no other machine's snapshots are in it (the Snapshots page says since when; decisions 156 and 210).
+ui-repository-maintained-here-listing-failing = Maintained from this { -machine }, but paused: listing its { -snapshot(form: "other") } fails, so this { -machine } can't show its { -hub } that no other { -machine }'s { -snapshot(form: "other") } are in it.
+
 # What a repository's row says in its Maintenance column when its entry asks this machine to maintain it, but this machine left its hub with ladderback unpair, so it holds off maintenance until every lease that hub could have granted has run out (the Snapshots page says why; decision 213).
 # $ending (text): "yes" when the row says when the hold ends, "no" when the machine noted no time it can read.
 # $until (instant): when the hold ends, read in the viewer's zone; given only when $ending is "yes".
