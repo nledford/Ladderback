@@ -116,6 +116,7 @@ impl Daemon {
                 domain::fleet::OutboxEpoch::from_uuid(domain::Uuid::nil()),
             )),
             clock(),
+            Arc::new(app::fakes::InMemoryDriveFlush::default()),
         );
         let page = PairFromPage::new(
             PairWithHub::new(agent, Arc::clone(&connector) as _),

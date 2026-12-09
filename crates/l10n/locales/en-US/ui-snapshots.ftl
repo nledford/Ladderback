@@ -113,13 +113,15 @@ ui-maintenance-paused-lease-expired = { $dated ->
 # A warning above the maintenance section's buttons when this machine left its hub with ladderback unpair, and holds off all maintenance until every lease that hub could have granted any machine has run out, 7 days and an hour after it left (technical design §7.3, decision 213).
 # $ending (text): "yes" when the page says when the hold ends, "no" when the machine noted no time it can read.
 # $until (instant): when the hold ends, read in the viewer's zone; given only when $ending is "yes".
+# `ladderback old-hub-gone` is the command, typed as it is: keep it a string literal.
 ui-maintenance-paused-held-after-leaving = { $ending ->
-        [yes] Maintenance from this { -machine } is held until { DATETIME($until, dateStyle: "medium", timeStyle: "short") }, because it left its { -hub }, and a lease that { -hub } granted may still let another { -machine } maintain this repository until then.
-       *[no] Maintenance from this { -machine } is held, because it left its { -hub }, and a lease that { -hub } granted may still let another { -machine } maintain this repository for up to 7 days and an hour after it left.
+        [yes] Maintenance from this { -machine } is held until { DATETIME($until, dateStyle: "medium", timeStyle: "short") }, because it left its { -hub }, and a lease that { -hub } granted may still let another { -machine } maintain this repository until then. If that { -hub } is gone for good and no other { -machine } still maintains under its leases, stop this { -machine }'s daemon and run { "ladderback old-hub-gone" }.
+       *[no] Maintenance from this { -machine } is held, because it left its { -hub }, and a lease that { -hub } granted may still let another { -machine } maintain this repository for up to 7 days and an hour after it left. If that { -hub } is gone for good and no other { -machine } still maintains under its leases, stop this { -machine }'s daemon and run { "ladderback old-hub-gone" }.
     }
 
 # A warning above the maintenance section's buttons when this machine can't read whether it left a hub whose leases may still run, so it holds off all maintenance until it can (technical design §7.3, decision 213).
-ui-maintenance-paused-hold-after-leaving-unreadable = Maintenance from this { -machine } is held, because it can't read whether it left a { -hub } whose leases may still run. Check that its data folder can be read.
+# `ladderback old-hub-gone` is the command, typed as it is: keep it a string literal.
+ui-maintenance-paused-hold-after-leaving-unreadable = Maintenance from this { -machine } is held, because it can't read whether it left a { -hub } whose leases may still run. Check that its data folder can be read, or, if the { -hub } it left is gone for good and no other { -machine } still maintains under its leases, stop this { -machine }'s daemon and run { "ladderback old-hub-gone" }.
 
 # A warning above the maintenance section's buttons when this paired machine's maintenance of the repository is paused because it saw two hubs recovered from one Recovery Kit; it runs nothing but checks until a token from the hub the person keeps pairs it (technical design §7.2, decision 212).
 # $dated (text): "yes" when the page says since when maintenance is paused, "no" when the machine noted no time it can read.

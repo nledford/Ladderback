@@ -5,18 +5,35 @@ use domain::maintenance::{HOLD_AFTER_LEAVING, HeldLeases, HoldAfterLeaving};
 use domain::{SignedDuration, Timestamp};
 
 use super::*;
-use crate::fakes::{FakeClock, FakeSigning, InMemoryIdentity, InMemoryLeaseCache, SeededRandom};
+use crate::fakes::{
+    FakeClock, FakeSigning, HoldDamage, InMemoryIdentity, InMemoryLeaseCache, SeededRandom,
+};
 use crate::pairing::tests::{
     EXPORTER, Hub, agent, agent_id, laptop, outbox, pair, paired_at, pinned,
 };
 use crate::pairing::{AgentHandshake, AgentPairingError};
-use crate::ports::{Clock, HoldEnded, Identity, LeaseCache};
+use crate::ports::{Clock, DriveFlush, HoldEnded, Identity, LeaseCache};
 
 /// A machine on `identity` and `leases`, on its own `clock`.
 fn machine(
     identity: Arc<dyn Identity>,
     leases: Arc<dyn LeaseCache>,
     clock: Arc<FakeClock>,
+) -> AgentPairing {
+    machine_on(
+        identity,
+        leases,
+        clock,
+        Arc::new(crate::fakes::InMemoryDriveFlush::default()),
+    )
+}
+
+/// [`machine`], its leases kept on `drive`.
+fn machine_on(
+    identity: Arc<dyn Identity>,
+    leases: Arc<dyn LeaseCache>,
+    clock: Arc<FakeClock>,
+    drive: Arc<dyn DriveFlush>,
 ) -> AgentPairing {
     AgentPairing::new(
         identity,
@@ -25,6 +42,7 @@ fn machine(
         leases,
         Arc::new(outbox()),
         clock,
+        drive,
     )
 }
 
@@ -239,7 +257,7 @@ async fn i1_a_hold_naming_no_hub_ends_naming_none() {
 async fn i1_a_hold_that_cant_be_read_ends_naming_no_hub_and_no_end() {
     let hub = Hub::new(1);
     let (identity, leases, clock) = left(&hub).await;
-    leases.damage_hold();
+    leases.damage_hold(HoldDamage::Whole);
     let gone = machine(identity, leases.clone(), clock.clone());
     let running = running(gone.hold_to_end().await);
     assert_eq!(running.ending(), &HoldEnding::Unreadable);
@@ -254,6 +272,70 @@ async fn i1_a_hold_that_cant_be_read_ends_naming_no_hub_and_no_end() {
 
 /// A cache whose statement can't be read.
 struct StatementUnreadable(InMemoryLeaseCache);
+
+/// A cache whose hold the store can't reach for now, as when the database
+/// is busy: it reads fine once it can.
+struct HoldUnavailable(InMemoryLeaseCache);
+
+fn unavailable() -> StoreError {
+    StoreError::Unavailable {
+        detail: "database is locked".to_owned(),
+    }
+}
+
+#[async_trait::async_trait]
+impl LeaseCache for HoldUnavailable {
+    async fn load(&self) -> Result<HeldLeases, StoreError> {
+        self.0.load().await
+    }
+
+    async fn save(&self, leases: &HeldLeases) -> Result<(), StoreError> {
+        self.0.save(leases).await
+    }
+
+    async fn save_pauses(&self, leases: &HeldLeases) -> Result<(), StoreError> {
+        self.0.save_pauses(leases).await
+    }
+
+    async fn hold_after_leaving(&self) -> Result<Option<HoldAfterLeaving>, StoreError> {
+        Err(unavailable())
+    }
+
+    async fn leave(&self, hold: &HoldAfterLeaving) -> Result<HoldAfterLeaving, StoreError> {
+        self.0.leave(hold).await
+    }
+
+    async fn old_hub_gone(&self) -> Result<Option<OldHubGone>, StoreError> {
+        self.0.old_hub_gone().await
+    }
+
+    async fn end_hold(&self, ending: &HoldEnding, now: Timestamp) -> Result<HoldEnded, StoreError> {
+        self.0.end_hold(ending, now).await
+    }
+
+    async fn drop_old_hub_gone(&self, hub: &PublicKey) -> Result<(), StoreError> {
+        self.0.drop_old_hub_gone(hub).await
+    }
+}
+
+/// A hold the store couldn't reach for now isn't one that can't be read:
+/// nothing ends, and the command runs again.
+#[tokio::test]
+async fn i1_a_hold_the_store_cant_reach_for_now_ends_nothing() {
+    let leases = Arc::new(HoldUnavailable(InMemoryLeaseCache::default()));
+    let clock = Arc::new(FakeClock::new(paired_at()));
+    let hold = leases
+        .leave(&HoldAfterLeaving::on_leaving(None, clock.now()))
+        .await
+        .unwrap();
+    let gone = machine(Arc::new(InMemoryIdentity::default()), leases.clone(), clock);
+    assert_eq!(
+        gone.hold_to_end().await.err(),
+        Some(OldHubGoneRefused::Store(unavailable()))
+    );
+    assert_eq!(leases.0.hold_after_leaving().await.unwrap(), Some(hold));
+    assert_eq!(leases.0.old_hub_gone().await.unwrap(), None);
+}
 
 fn damaged() -> StoreError {
     StoreError::Corrupt {
@@ -618,5 +700,304 @@ async fn pairing_with_the_hub_said_to_be_gone_drops_the_statement_alone() {
     )
     .await
     .unwrap();
+    assert_eq!(leases.old_hub_gone().await.unwrap(), Some(said));
+}
+
+/// A machine that left hub A, paired with hub B and left it too, all
+/// within A's hold: the hold covers both, names neither, and runs from
+/// leaving A. Ending it says so (I1, #2078).
+#[tokio::test]
+async fn i1_a_hold_covering_two_hubs_ends_naming_neither() {
+    let first = Hub::new(1);
+    let (identity, leases, clock) = left(&first).await;
+    let at_first = leases.hold_after_leaving().await.unwrap().unwrap();
+    let next = Hub::new(2);
+    pair(&next, &agent(identity.clone()), next.token(pinned()).await)
+        .await
+        .unwrap();
+    clock.advance(SignedDuration::from_hours(24));
+    let gone = machine(identity, leases.clone(), clock.clone());
+    gone.leave().await.unwrap();
+    let both = HoldAfterLeaving {
+        left_at: at_first.left_at,
+        until: clock.now() + HOLD_AFTER_LEAVING,
+        hub: None,
+    };
+    let running = running(gone.hold_to_end().await);
+    assert_eq!(running.ending(), &HoldEnding::Kept(both));
+    let said = gone.end_hold(running).await.unwrap();
+    assert_eq!(said.hub, None);
+    assert_eq!(said.hold_until, Some(both.until));
+}
+
+/// A hold naming no hub, and the pin of a hub paired with when it began or
+/// before: that is a hub it left, and the machine didn't finish leaving.
+/// One paired with after it began is a later hub (#2078).
+#[tokio::test]
+async fn i1_a_hold_naming_no_hub_and_the_pin_of_a_hub_it_left_is_told_to_unpair_again() {
+    let hub = Hub::new(1);
+    let key = hub_key(&hub).await;
+    let at_pairing = paired_at();
+    for (left_at, paired, refused) in [
+        (at_pairing, Some(at_pairing), true),
+        (
+            at_pairing + SignedDuration::from_millis(1),
+            Some(at_pairing),
+            true,
+        ),
+        (at_pairing, None, true),
+        (
+            at_pairing - SignedDuration::from_millis(1),
+            Some(at_pairing),
+            false,
+        ),
+    ] {
+        let identity = Arc::new(InMemoryIdentity::default());
+        pair(&hub, &agent(identity.clone()), hub.token(pinned()).await)
+            .await
+            .unwrap();
+        let mut pin = identity.pin().await.unwrap().unwrap();
+        pin.paired_at = paired;
+        identity.write_pin(&pin).await.unwrap();
+        let leases = Arc::new(InMemoryLeaseCache::default());
+        let hold = leases
+            .leave(&HoldAfterLeaving::on_leaving(None, left_at))
+            .await
+            .unwrap();
+        let gone = machine(identity, leases.clone(), Arc::new(FakeClock::new(left_at)));
+        let found = gone.hold_to_end().await;
+        if refused {
+            assert_eq!(
+                found.err(),
+                Some(OldHubGoneRefused::StillPaired { hub: key }),
+                "{left_at} {paired:?}"
+            );
+            assert_eq!(kept(&leases).await, (Some(hold), None));
+        } else {
+            assert_eq!(running(found).ending(), &HoldEnding::Kept(hold));
+        }
+    }
+}
+
+/// A hold that can't be read, and a pin: the pin may be of the hub left,
+/// so nothing ends. `unpair` replaces the hold first (#2078).
+#[tokio::test]
+async fn i1_a_hold_that_cant_be_read_with_a_pin_ends_nothing() {
+    let hub = Hub::new(1);
+    let identity = Arc::new(InMemoryIdentity::default());
+    pair(&hub, &agent(identity.clone()), hub.token(pinned()).await)
+        .await
+        .unwrap();
+    let leases = Arc::new(InMemoryLeaseCache::default());
+    let clock = Arc::new(FakeClock::new(paired_at()));
+    leases
+        .leave(&HoldAfterLeaving::on_leaving(None, clock.now()))
+        .await
+        .unwrap();
+    leases.damage_hold(HoldDamage::Whole);
+    let gone = machine(identity, leases.clone(), clock);
+    assert_eq!(
+        gone.hold_to_end().await.err(),
+        Some(OldHubGoneRefused::PairedHoldUnreadable {
+            hub: hub_key(&hub).await
+        })
+    );
+    assert!(leases.hold_after_leaving().await.is_err(), "still damaged");
+    assert_eq!(leases.old_hub_gone().await.unwrap(), None);
+}
+
+/// `unpair` over a hold that can't be read keeps a new one naming no hub
+/// and forgets the pin, so the command can end it (#2078).
+#[tokio::test]
+async fn i1_leaving_over_a_hold_that_cant_be_read_is_the_way_out_of_it() {
+    let hub = Hub::new(1);
+    let identity = Arc::new(InMemoryIdentity::default());
+    pair(&hub, &agent(identity.clone()), hub.token(pinned()).await)
+        .await
+        .unwrap();
+    let leases = Arc::new(InMemoryLeaseCache::default());
+    let clock = Arc::new(FakeClock::new(paired_at()));
+    leases
+        .leave(&HoldAfterLeaving::on_leaving(None, clock.now()))
+        .await
+        .unwrap();
+    leases.damage_hold(HoldDamage::Whole);
+    clock.advance(SignedDuration::from_hours(1));
+    let gone = machine(identity.clone(), leases.clone(), clock.clone());
+    let hold = gone.leave().await.unwrap();
+    assert_eq!(hold, HoldAfterLeaving::on_leaving(None, clock.now()));
+    assert_eq!(identity.pin().await.unwrap(), None);
+    let running = running(gone.hold_to_end().await);
+    assert_eq!(running.ending(), &HoldEnding::Kept(hold));
+}
+
+/// A drive that sees, as it is flushed, what the machine keeps: the
+/// statement, and the hub it pins. It fails each flush while told to.
+struct Watching {
+    leases: Arc<InMemoryLeaseCache>,
+    identity: Arc<InMemoryIdentity>,
+    seen: Mutex<Vec<(Option<OldHubGone>, Option<PublicKey>)>>,
+    fails: bool,
+}
+
+#[async_trait::async_trait]
+impl DriveFlush for Watching {
+    async fn flush(&self) -> Result<(), StoreError> {
+        let statement = self.leases.old_hub_gone().await.unwrap();
+        let pinned = self.identity.pin().await.unwrap().map(|pin| pin.hub_key);
+        self.seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((statement, pinned));
+        if self.fails {
+            return Err(unavailable());
+        }
+        Ok(())
+    }
+}
+
+/// Pairing again with the hub said to be gone flushes the statement's drop
+/// to the drive before it writes the pin, so a power cut never keeps the
+/// statement beside that hub's pin; a flush that fails writes no pin
+/// (#2078).
+#[tokio::test]
+async fn i1_pairing_with_the_hub_said_to_be_gone_flushes_its_drop_before_the_pin() {
+    for fails in [false, true] {
+        let first = Hub::new(1);
+        let (identity, leases, clock) = left(&first).await;
+        let gone = machine(identity.clone(), leases.clone(), clock.clone());
+        gone.end_hold(running(gone.hold_to_end().await))
+            .await
+            .unwrap();
+        let drive = Arc::new(Watching {
+            leases: leases.clone(),
+            identity: identity.clone(),
+            seen: Mutex::new(Vec::new()),
+            fails,
+        });
+        let again = machine_on(identity.clone(), leases.clone(), clock, drive.clone());
+        let paired = pair(&first, &again, first.token(pinned()).await).await;
+        assert_eq!(
+            *drive.seen.lock().unwrap_or_else(PoisonError::into_inner),
+            vec![(None, None)],
+            "flushed once, after the drop and before the pin"
+        );
+        let pinned = identity.pin().await.unwrap().map(|pin| pin.hub_key);
+        if fails {
+            assert!(
+                matches!(paired, Err(AgentPairingError::Leases(_))),
+                "{paired:?}"
+            );
+            assert_eq!(pinned, None, "the pin stays as it was");
+        } else {
+            paired.unwrap();
+            assert_eq!(pinned, Some(hub_key(&first).await));
+        }
+    }
+}
+
+/// A cache whose step of the command, or of pairing again, fails.
+struct StepFails {
+    leases: InMemoryLeaseCache,
+    end: bool,
+    drop: bool,
+}
+
+#[async_trait::async_trait]
+impl LeaseCache for StepFails {
+    async fn load(&self) -> Result<HeldLeases, StoreError> {
+        self.leases.load().await
+    }
+
+    async fn save(&self, leases: &HeldLeases) -> Result<(), StoreError> {
+        self.leases.save(leases).await
+    }
+
+    async fn save_pauses(&self, leases: &HeldLeases) -> Result<(), StoreError> {
+        self.leases.save_pauses(leases).await
+    }
+
+    async fn hold_after_leaving(&self) -> Result<Option<HoldAfterLeaving>, StoreError> {
+        self.leases.hold_after_leaving().await
+    }
+
+    async fn leave(&self, hold: &HoldAfterLeaving) -> Result<HoldAfterLeaving, StoreError> {
+        self.leases.leave(hold).await
+    }
+
+    async fn old_hub_gone(&self) -> Result<Option<OldHubGone>, StoreError> {
+        self.leases.old_hub_gone().await
+    }
+
+    async fn end_hold(&self, ending: &HoldEnding, now: Timestamp) -> Result<HoldEnded, StoreError> {
+        if self.end {
+            return Err(unavailable());
+        }
+        self.leases.end_hold(ending, now).await
+    }
+
+    async fn drop_old_hub_gone(&self, hub: &PublicKey) -> Result<(), StoreError> {
+        if self.drop {
+            return Err(unavailable());
+        }
+        self.leases.drop_old_hub_gone(hub).await
+    }
+}
+
+/// A store that fails to end the hold refuses as the store, and the hold
+/// and the absence of a statement stay as they were.
+#[tokio::test]
+async fn i1_a_store_that_fails_to_end_the_hold_ends_nothing() {
+    let leases = Arc::new(StepFails {
+        leases: InMemoryLeaseCache::default(),
+        end: true,
+        drop: false,
+    });
+    let clock = Arc::new(FakeClock::new(paired_at()));
+    let hold = leases
+        .leave(&HoldAfterLeaving::on_leaving(None, clock.now()))
+        .await
+        .unwrap();
+    let gone = machine(Arc::new(InMemoryIdentity::default()), leases.clone(), clock);
+    let running = running(gone.hold_to_end().await);
+    assert_eq!(
+        gone.end_hold(running).await,
+        Err(OldHubGoneRefused::Store(unavailable()))
+    );
+    assert_eq!(kept(&leases.leases).await, (Some(hold), None));
+}
+
+/// Pairing again with the hub said to be gone, when the statement can't
+/// be dropped: the pairing fails, and no pin of that hub is written beside
+/// the statement, which stays (#2078).
+#[tokio::test]
+async fn i1_pairing_with_the_hub_said_to_be_gone_pins_nothing_when_the_drop_fails() {
+    let first = Hub::new(1);
+    let identity = Arc::new(InMemoryIdentity::default());
+    pair(
+        &first,
+        &agent(identity.clone()),
+        first.token(pinned()).await,
+    )
+    .await
+    .unwrap();
+    let leases = Arc::new(StepFails {
+        leases: InMemoryLeaseCache::default(),
+        end: false,
+        drop: true,
+    });
+    let clock = Arc::new(FakeClock::new(paired_at()));
+    let gone = machine(identity.clone(), leases.clone(), clock);
+    gone.leave().await.unwrap();
+    let said = gone
+        .end_hold(running(gone.hold_to_end().await))
+        .await
+        .unwrap();
+    let paired = pair(&first, &gone, first.token(pinned()).await).await;
+    assert!(
+        matches!(paired, Err(AgentPairingError::Leases(_))),
+        "{paired:?}"
+    );
+    assert_eq!(identity.pin().await.unwrap(), None, "the old pin stays");
     assert_eq!(leases.old_hub_gone().await.unwrap(), Some(said));
 }

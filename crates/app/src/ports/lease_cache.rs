@@ -41,8 +41,10 @@ pub trait LeaseCache: Send + Sync {
     async fn hold_after_leaving(&self) -> Result<Option<HoldAfterLeaving>, StoreError>;
 
     /// Leaves the hub, in one step: drops every lease, floor, proof,
-    /// verdict and pause kept, and keeps `hold`, unless the hold kept
-    /// already ends later, so leaving again never shortens it (I1).
+    /// verdict and pause kept, and keeps `hold` after the hold kept, as
+    /// [`HoldAfterLeaving::after`] says: leaving again never shortens a
+    /// hold that runs, and one that covers two hubs names neither (I1).
+    /// A hold kept that can't be read is replaced by `hold` naming no hub.
     /// Returns the hold kept. The person's statement that the hub left
     /// before is gone goes in the same step: it was about that hub.
     async fn leave(&self, hold: &HoldAfterLeaving) -> Result<HoldAfterLeaving, StoreError>;
@@ -54,9 +56,9 @@ pub trait LeaseCache: Send + Sync {
 
     /// Ends the hold after leaving, as its person says the hub it left is
     /// gone, at `now`: in one step, drops the hold `ending` names, only if
-    /// it is the one kept, its hub, when it left and until when alike, or
-    /// the one kept whatever it is when it can't be read, and keeps the
-    /// statement of it in place of any other.
+    /// it is the one kept, its hub, when it left and until when alike, and
+    /// still runs at `now`, or the one kept whatever it is when it can't be
+    /// read, and keeps the statement of it in place of any other.
     async fn end_hold(&self, ending: &HoldEnding, now: Timestamp) -> Result<HoldEnded, StoreError>;
 
     /// Drops the statement if it names the hub `hub`: the machine pairs

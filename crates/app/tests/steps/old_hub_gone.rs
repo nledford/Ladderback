@@ -6,7 +6,9 @@
 use app::pairing::{HoldToEnd, OldHubGoneRefused};
 use app::ports::{Clock as _, Identity as _, LeaseCache as _};
 use cucumber::{given, then, when};
-use domain::maintenance::{HOLD_AFTER_LEAVING, HoldAfterLeaving, LeaseEpoch, NoLease, OldHubGone};
+use domain::maintenance::{
+    HOLD_AFTER_LEAVING, HoldAfterLeaving, HoldEnding, LeaseEpoch, NoLease, OldHubGone,
+};
 use domain::{SignedDuration, Timestamp};
 
 use super::leaving::{left_asking, other_grants, paired_asking, repository};
@@ -101,7 +103,11 @@ async fn held_still_paired(agent: &mut Agent, hostname: String) {
 )]
 async fn left_unreadable(agent: &mut Agent, alias: String) {
     left_asking(agent, alias).await;
-    agent.pairing.first().leases.damage_hold();
+    agent
+        .pairing
+        .first()
+        .leases
+        .damage_hold(app::fakes::HoldDamage::Whole);
 }
 
 #[given("an agent that left its hub, and its person said that hub is gone")]
@@ -280,4 +286,35 @@ async fn first_never_told(agent: &mut Agent) {
     let pin = world.first().identity.pin().await.unwrap().expect("a pin");
     assert_eq!(pin.hub_key, *world.hub().keys.key());
     assert_eq!(world.statement().await, None);
+}
+
+#[given("a day passes on the agent's clock")]
+fn a_day_passes(agent: &mut Agent) {
+    agent
+        .pairing
+        .first()
+        .clock
+        .advance(SignedDuration::from_hours(24));
+}
+
+/// The hold covers both hubs: it names neither, so the person is asked
+/// about every hub left since it began, as the agent left its first hub,
+/// and it runs to the later end (#2078).
+#[then("the person is asked about every hub the agent left since it left its first hub, a day ago")]
+async fn asked_about_every_hub(agent: &mut Agent) {
+    let world = &agent.pairing;
+    let first = world.first();
+    let now = first.clock.now();
+    let found = first.pairing().hold_to_end().await;
+    let Ok(HoldToEnd::Running(running)) = found else {
+        panic!("a running hold: {found:?}");
+    };
+    assert_eq!(
+        running.ending(),
+        &HoldEnding::Kept(HoldAfterLeaving {
+            left_at: now - SignedDuration::from_hours(24),
+            until: now + HOLD_AFTER_LEAVING,
+            hub: None,
+        })
+    );
 }

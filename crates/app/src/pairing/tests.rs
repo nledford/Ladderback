@@ -89,6 +89,7 @@ pub(super) fn agent_reporting(
         leases,
         outbox,
         Arc::new(FakeClock::new(paired_at())),
+        Arc::new(crate::fakes::InMemoryDriveFlush::default()),
     )
 }
 
@@ -1166,6 +1167,7 @@ async fn a_taken_hostname_names_its_holder() {
             domain::fleet::OutboxEpoch::from_uuid(domain::Uuid::nil()),
         )),
         Arc::new(FakeClock::new(paired_at())),
+        Arc::new(crate::fakes::InMemoryDriveFlush::default()),
     );
     let keys = hub.pairing.keys().await.unwrap();
     let other_id = AgentId::from_uuid(Uuid::from_u128(2));
@@ -1521,9 +1523,11 @@ async fn i1_a_machine_leaving_its_hub_drops_its_leases_and_floors_holds_and_forg
     assert_eq!(identity.pin().await.unwrap(), None);
     assert_eq!(cache.load().await.unwrap(), HeldLeases::default());
     assert_eq!(cache.hold_after_leaving().await.unwrap(), Some(hold));
+    // Leaving again names no hub, so the hold that ends no sooner names
+    // none either: it can't tell which hubs it covers (#2078).
     assert_eq!(
         agent.leave().await,
-        Ok(hold),
+        Ok(HoldAfterLeaving { hub: None, ..hold }),
         "leaving no hub is done, and keeps the hold that ends no sooner"
     );
 }

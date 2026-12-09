@@ -14,8 +14,11 @@ Feature: Saying at the machine's terminal that the hub it left is gone
 
   It ends only the hold it showed. A machine that still pins the hub its
   hold names leaves it first, with `ladderback unpair` again, so that hub
-  is never told it is gone. A hold that can't be read is ended too, naming
-  no hub and no end: there is no other way out of it. A machine with no
+  is never told it is gone. A machine that leaves another hub while its
+  hold still runs keeps one hold, from the first leave to the later end,
+  naming no hub, so the person vouches for every hub it left since. A hold
+  that can't be read is ended too, naming no hub and no end, once the
+  machine pins no hub. A machine with no
   running hold changes nothing and says why. The next `unpair` drops the
   statement, and so does pairing again with the hub it names, which says
   that hub runs.
@@ -40,6 +43,13 @@ Feature: Saying at the machine's terminal that the hub it left is gone
       And the other hub granted the agent a lease on "photos"
       When the person says the hub the agent left is gone
       Then the agent maintains "photos" under the other hub's lease
+
+    Scenario: A hold that covers two hubs asks about every hub left since the first
+      Given an agent that left its hub and asks to maintain "photos"
+      And the agent paired with another hub, which approved it
+      And a day passes on the agent's clock
+      When the agent leaves the other hub
+      Then the person is asked about every hub the agent left since it left its first hub, a day ago
 
     Scenario: A machine that never left a hub has nothing to end
       Given an agent paired under the hostname "laptop"

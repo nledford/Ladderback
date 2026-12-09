@@ -293,6 +293,7 @@ impl Machine {
             self.leases.clone(),
             self.outbox.clone(),
             self.clock.clone(),
+            Arc::new(app::fakes::InMemoryDriveFlush::default()),
         )
     }
 

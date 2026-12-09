@@ -121,3 +121,100 @@ fn a_statement_ending_a_hold_that_cant_be_read_names_no_hub_and_no_end() {
         }
     );
 }
+
+fn other_hub() -> PublicKey {
+    PublicKey::from_bytes([0x22; KEY_BYTES]).unwrap()
+}
+
+#[test]
+fn i1_leaving_another_hub_while_held_covers_both_naming_none() {
+    let earlier = HoldAfterLeaving::on_leaving(Some(hub()), at(0));
+    let again = HoldAfterLeaving::on_leaving(Some(other_hub()), at(86_400));
+    assert_eq!(
+        again.after(Some(earlier)),
+        HoldAfterLeaving {
+            left_at: earlier.left_at,
+            until: again.until,
+            hub: None,
+        }
+    );
+}
+
+#[test]
+fn i1_leaving_while_held_by_a_hold_naming_none_names_none() {
+    let earlier = HoldAfterLeaving::on_leaving(None, at(0));
+    let again = HoldAfterLeaving::on_leaving(Some(hub()), at(60));
+    assert_eq!(again.after(Some(earlier)).hub, None);
+    let named = HoldAfterLeaving::on_leaving(Some(hub()), at(0));
+    let unnamed = HoldAfterLeaving::on_leaving(None, at(60));
+    assert_eq!(unnamed.after(Some(named)).hub, None);
+}
+
+#[test]
+fn leaving_the_same_hub_again_while_held_names_it_from_the_first_leave() {
+    let earlier = HoldAfterLeaving::on_leaving(Some(hub()), at(0));
+    let again = HoldAfterLeaving::on_leaving(Some(hub()), at(60));
+    assert_eq!(
+        again.after(Some(earlier)),
+        HoldAfterLeaving {
+            left_at: earlier.left_at,
+            until: again.until,
+            hub: Some(hub()),
+        }
+    );
+}
+
+/// A clock set back: the hold kept ends later than the new one, and
+/// leaving again never shortens it.
+#[test]
+fn i1_leaving_again_on_a_clock_set_back_keeps_the_later_end() {
+    let earlier = HoldAfterLeaving::on_leaving(Some(hub()), at(3_600));
+    let again = HoldAfterLeaving::on_leaving(Some(hub()), at(0));
+    assert_eq!(
+        again.after(Some(earlier)),
+        HoldAfterLeaving {
+            left_at: again.left_at,
+            until: earlier.until,
+            hub: Some(hub()),
+        }
+    );
+}
+
+#[test]
+fn leaving_once_the_hold_ran_out_keeps_the_new_hold_whole() {
+    let earlier = HoldAfterLeaving::on_leaving(None, at(0));
+    let again = HoldAfterLeaving::on_leaving(Some(hub()), earlier.until);
+    assert_eq!(again.after(Some(earlier)), again);
+    assert_eq!(again.after(None), again);
+}
+
+#[test]
+fn leaving_over_a_hold_that_cant_be_read_names_no_hub() {
+    let again = HoldAfterLeaving::on_leaving(Some(hub()), at(0));
+    assert_eq!(
+        again.over_unreadable(None),
+        HoldAfterLeaving { hub: None, ..again }
+    );
+}
+
+/// A hold whose key can't be read but whose times can is never shortened
+/// by leaving again on a clock set back: it keeps its end and the earlier
+/// start, naming no hub (I1, #2078).
+#[test]
+fn leaving_over_a_hold_whose_times_read_keeps_its_end() {
+    let earlier = HoldAfterLeaving::on_leaving(None, at(3_600));
+    let again = HoldAfterLeaving::on_leaving(Some(hub()), at(0));
+    assert_eq!(
+        again.over_unreadable(Some(earlier)),
+        HoldAfterLeaving {
+            left_at: again.left_at,
+            until: earlier.until,
+            hub: None,
+        }
+    );
+    let later = HoldAfterLeaving::on_leaving(Some(hub()), earlier.until);
+    assert_eq!(
+        later.over_unreadable(Some(earlier)),
+        HoldAfterLeaving { hub: None, ..later }
+    );
+}

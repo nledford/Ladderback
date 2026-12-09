@@ -1117,14 +1117,98 @@ cli-unpair-no-terminal = No terminal to ask on, so this { -machine } is still pa
 # $fingerprint (text): the key fingerprint of the hub the machine left.
 # $until (time): when the hold ends, 7 days and an hour after the machine left, in the person's zone.
 # $offset (text): that zone's offset from UTC at that time, as -05:00.
+# `ladderback old-hub-gone` is the command, typed as it is: keep it a string literal.
 # `ladderback pair` is the command, typed as it is: keep it a string literal.
-cli-unpair-done = This { -machine } left the { -hub } whose key is { $fingerprint } and maintains nothing until { DATETIME($until, dateStyle: "long", timeStyle: "short") } ({ $offset }), when its hold ends; then each repository is maintained as its setting asks again, under a lease from a { -hub } where it needs one. If that { -hub } still runs, remove this { -machine } in the Machines tab of its Settings page. To pair with a { -hub }, run { "ladderback pair" } with a token made on it.
+cli-unpair-done = This { -machine } left the { -hub } whose key is { $fingerprint } and maintains nothing until { DATETIME($until, dateStyle: "long", timeStyle: "short") } ({ $offset }), when its hold ends; then each repository is maintained as its setting asks again, under a lease from a { -hub } where it needs one. If that { -hub } still runs, remove this { -machine } in the Machines tab of its Settings page. If that { -hub } is gone for good and no other { -machine } still maintains under its leases, run { "ladderback old-hub-gone" } to maintain again now. To pair with a { -hub }, run { "ladderback pair" } with a token made on it.
 
 # `ladderback unpair` dropped the hub's leases, kept the hold after leaving and forgot a pin it couldn't read (decision 213).
 # $until (time): when the hold ends, 7 days and an hour after the machine left, in the person's zone.
 # $offset (text): that zone's offset from UTC at that time, as -05:00.
+# `ladderback old-hub-gone` is the command, typed as it is: keep it a string literal.
 # `ladderback pair` is the command, typed as it is: keep it a string literal.
-cli-unpair-done-unnamed = This { -machine } left its { -hub } and maintains nothing until { DATETIME($until, dateStyle: "long", timeStyle: "short") } ({ $offset }), when its hold ends; then each repository is maintained as its setting asks again, under a lease from a { -hub } where it needs one. If that { -hub } still runs, remove this { -machine } in the Machines tab of its Settings page. To pair with a { -hub }, run { "ladderback pair" } with a token made on it.
+cli-unpair-done-unnamed = This { -machine } left its { -hub } and maintains nothing until { DATETIME($until, dateStyle: "long", timeStyle: "short") } ({ $offset }), when its hold ends; then each repository is maintained as its setting asks again, under a lease from a { -hub } where it needs one. If that { -hub } still runs, remove this { -machine } in the Machines tab of its Settings page. If that { -hub } is gone for good and no other { -machine } still maintains under its leases, run { "ladderback old-hub-gone" } to maintain again now. To pair with a { -hub }, run { "ladderback pair" } with a token made on it.
+
+# `ladderback old-hub-gone` while the machine's daemon holds the data folder: the daemon holds the hold after leaving, so it must stop first (#2078).
+# $path (text): the data folder.
+# `ladderback old-hub-gone` is the command, typed as it is: keep it a string literal.
+cli-old-hub-gone-daemon-running = This { -machine }'s daemon is running on the data folder { $path }. Stop the daemon, run { "ladderback old-hub-gone" } again, then start the daemon again as you started it before. Nothing changed.
+
+# `ladderback old-hub-gone` on a machine that never left a hub, or whose hold after leaving was already gone: there is nothing to end, and nothing was kept.
+cli-old-hub-gone-not-held = This { -machine } isn't held after leaving a { -hub }, so there is nothing to end. Nothing changed.
+
+# `ladderback old-hub-gone` on a machine whose hold after leaving ran out already: it maintains again, and nothing was kept.
+# $until (time): when the hold ran out, in the person's zone.
+# $offset (text): that zone's offset from UTC at that time, as -05:00.
+cli-old-hub-gone-ran-out = This { -machine }'s hold after leaving its { -hub } ran out on { DATETIME($until, dateStyle: "long", timeStyle: "short") } ({ $offset }), so it maintains again, and there is nothing to end. Nothing changed.
+
+# `ladderback old-hub-gone` once its person already said the hub it left is gone: the first statement is kept, and nothing changed.
+# $stated (time): when the person said so, in the person's zone.
+# $offset (text): that zone's offset from UTC at that time, as -05:00.
+cli-old-hub-gone-already = This { -machine }'s person already said, on { DATETIME($stated, dateStyle: "long", timeStyle: "short") } ({ $offset }), that the { -hub } it left is gone, which ended its hold. Nothing changed.
+
+# `ladderback old-hub-gone` on a machine that still pins the hub its hold names: unpair kept the hold but didn't finish, so it runs again first.
+# $fingerprint (text): the key fingerprint of that hub.
+# `ladderback unpair` is the command, typed as it is: keep it a string literal.
+cli-old-hub-gone-still-paired = This { -machine } is still paired with the { -hub } whose key is { $fingerprint }, one it left: it didn't finish leaving it. Run { "ladderback unpair" } again first. Nothing changed.
+
+# `ladderback old-hub-gone` on a machine whose hold after leaving can't be read while it still pins a hub, which may be the one it left: unpair replaces the hold, naming no hub, and then the command can end it (#2078).
+# $fingerprint (text): the key fingerprint of the hub the machine pins.
+# `ladderback unpair` and `ladderback old-hub-gone` are commands, typed as they are: keep them string literals.
+cli-old-hub-gone-hold-unreadable-paired = This { -machine } is held after leaving a { -hub }, but it can't read which, and it is still paired with the { -hub } whose key is { $fingerprint }, which may be the one it left. Run { "ladderback unpair" }, then { "ladderback old-hub-gone" } again. Nothing changed.
+
+# `ladderback old-hub-gone` on a machine whose hub pin is there but can't be read, so it can't tell whether it still pins the hub its hold names.
+# `ladderback unpair` is the command, typed as it is: keep it a string literal.
+cli-old-hub-gone-pin-unreadable = This { -machine } keeps a file that names a { -hub }, but it can't be read, so it can't tell whether the { -machine } is still paired with the { -hub } it left. Run { "ladderback unpair" } again first. Nothing changed.
+
+# `ladderback old-hub-gone` can't read whether its person already said the hub it left is gone.
+cli-old-hub-gone-unreadable = This { -machine } can't read whether its person already said the { -hub } it left is gone. Check that its data folder can be read. Nothing changed.
+
+# `ladderback old-hub-gone` names the hold it would end before it asks.
+# $fingerprint (text): the key fingerprint of the hub the machine left.
+# $until (time): when the hold would run out, in the person's zone.
+# $offset (text): that zone's offset from UTC at that time, as -05:00.
+cli-old-hub-gone-held = This { -machine } left the { -hub } whose key is { $fingerprint }, and maintains nothing until { DATETIME($until, dateStyle: "long", timeStyle: "short") } ({ $offset }), when every lease that { -hub } granted has run out.
+
+# `ladderback old-hub-gone` names the hold it would end before it asks, when the hold names no hub: the machine couldn't read its pin as it left, or it left more than one hub since the hold began (#2078).
+# $left (time): when the hold began, as the machine left the first of those hubs, in the person's zone.
+# $left_offset (text): that zone's offset from UTC at that time, as -05:00.
+# $until (time): when the hold would run out, in the person's zone.
+# $offset (text): that zone's offset from UTC at that time, as -05:00.
+cli-old-hub-gone-held-unnamed = This { -machine } left one or more { -hub }s it can't name since { DATETIME($left, dateStyle: "long", timeStyle: "short") } ({ $left_offset }), and maintains nothing until { DATETIME($until, dateStyle: "long", timeStyle: "short") } ({ $offset }), when every lease those { -hub }s granted has run out.
+
+# `ladderback old-hub-gone` before it asks, when the hold after leaving can't be read.
+cli-old-hub-gone-hold-unreadable = This { -machine } is held after leaving a { -hub }, but it can't read which, or until when.
+
+# `old-hub-gone` asks before it changes anything: what the person vouches for (#2078). Printed without the program's name, and the answer follows on the same line.
+cli-old-hub-gone-confirm = Is the { -hub } it left gone for good, and does no other { -machine } still maintain under its leases? That is so when it was lost 7 days and an hour ago or more, when every other { -machine } paired with it has left it too, or when this { -machine } shares no { -repository } with them. If so, this { -machine } maintains again now; it keeps that you said so, and tells the next { -hub } it pairs with. { "[y/N]" }
+
+# `old-hub-gone` asks before it ends a hold that names no hub: the person vouches for every hub the machine left since the hold began, as `cli-old-hub-gone-held-unnamed` says (#2078). Printed without the program's name, and the answer follows on the same line.
+cli-old-hub-gone-confirm-unnamed = Is every { -hub } it left since then gone for good, and does no other { -machine } still maintain under their leases? That is so for each { -hub } when it was lost 7 days and an hour ago or more, when every other { -machine } paired with it has left it too, or when this { -machine } shares no { -repository } with them. If so, this { -machine } maintains again now; it keeps that you said so, and tells the next { -hub } it pairs with. { "[y/N]" }
+
+# `old-hub-gone` asks before it ends a hold it can't read: the hold may cover every hub the machine left, and when it began is unknown, so the person vouches for each of them (#2078). Printed without the program's name, and the answer follows on the same line.
+cli-old-hub-gone-confirm-unreadable = Is every { -hub } it has left gone for good, and does no other { -machine } still maintain under their leases? That is so for each { -hub } when it was lost 7 days and an hour ago or more, when every other { -machine } paired with it has left it too, or when this { -machine } shares no { -repository } with them. If so, this { -machine } maintains again now; it keeps that you said so, and tells the next { -hub } it pairs with. { "[y/N]" }
+
+# The person answered anything but `y` to `cli-old-hub-gone-confirm`, `cli-old-hub-gone-confirm-unnamed` or `cli-old-hub-gone-confirm-unreadable`.
+cli-old-hub-gone-declined = Not ended: this { -machine } is still held, and nothing changed.
+
+# `ladderback old-hub-gone` with no terminal to ask on and no --yes.
+# `ladderback old-hub-gone --yes` is the command, typed as it is: keep it a string literal.
+cli-old-hub-gone-no-terminal = No terminal to ask on, so this { -machine } is still held, and nothing changed. To end its hold, run { "ladderback old-hub-gone --yes" }.
+
+# `ladderback old-hub-gone` ended the hold after leaving and kept the person's statement, naming the hub (decision 213, #2078).
+# $fingerprint (text): the key fingerprint of the hub the machine left.
+# $until (time): when the hold would have run out, in the person's zone.
+# $offset (text): that zone's offset from UTC at that time, as -05:00.
+# `ladderback pair` is the command, typed as it is: keep it a string literal.
+cli-old-hub-gone-done = This { -machine } no longer waits on the { -hub } whose key is { $fingerprint }, whose hold would have run until { DATETIME($until, dateStyle: "long", timeStyle: "short") } ({ $offset }): each repository is maintained as its setting asks again. It keeps that you said that { -hub } is gone, and tells the next { -hub } it pairs with. If that { -hub } still runs after all, pair with it again with { "ladderback pair" }.
+
+# `ladderback old-hub-gone` ended a hold that named no hub, as the machine couldn't read its pin when it left or left more than one hub since it began, and kept the person's statement.
+# $until (time): when the hold would have run out, in the person's zone.
+# $offset (text): that zone's offset from UTC at that time, as -05:00.
+cli-old-hub-gone-done-unnamed = This { -machine } no longer waits on the { -hub }s it left, whose hold would have run until { DATETIME($until, dateStyle: "long", timeStyle: "short") } ({ $offset }): each repository is maintained as its setting asks again. It keeps that you said they are gone, and tells the next { -hub } it pairs with.
+
+# `ladderback old-hub-gone` ended a hold it couldn't read, and kept the person's statement, naming no hub and no end.
+cli-old-hub-gone-done-hold-unreadable = This { -machine } no longer waits on the { -hub } it left: each repository is maintained as its setting asks again. It keeps that you said that { -hub } is gone, and tells the next { -hub } it pairs with.
 
 ## The help (`--help`): what the program, each command and each option does.
 ## `clap` prints each description after the names a person types, and its
@@ -1232,6 +1316,12 @@ cli-help-unpair = Leave the { -hub } this { -machine } is paired with, while its
 
 # What `unpair --yes` does.
 cli-help-unpair-yes = Leave without asking, as when there is no terminal to ask on
+
+# What `old-hub-gone` does.
+cli-help-old-hub-gone = Say the { -hub } this { -machine } left is gone for good, while its daemon is stopped: end its hold after leaving, so it maintains again now, and keep that you said so
+
+# What `old-hub-gone --yes` does.
+cli-help-old-hub-gone-yes = End the hold without asking, as when there is no terminal to ask on
 
 # What `recovery-kit` does. The Recovery Kit holds the hub's recovery seed, its root key.
 cli-help-recovery-kit = Show this { -hub }'s Recovery Kit, the recovery seed that takes the { -hub } back if its key is lost or leaked, on this terminal or in a new file. Each time it is shown, the { -hub } tells your rules

@@ -114,6 +114,7 @@ async fn paired(hub: &Hub, n: u128) -> Arc<InMemoryIdentity> {
         Arc::new(crate::fakes::FakeClock::new(
             domain::Timestamp::from_second(1_800_000_000).unwrap(),
         )),
+        Arc::new(crate::fakes::InMemoryDriveFlush::default()),
     );
     let connector = LoopbackHubConnector::to(hub.pairing.clone());
     PairWithHub::new(pairing, Arc::new(connector))

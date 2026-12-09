@@ -87,6 +87,7 @@ impl World {
                 domain::fleet::OutboxEpoch::from_uuid(domain::Uuid::nil()),
             )),
             clock(),
+            Arc::new(crate::fakes::InMemoryDriveFlush::default()),
         );
         let paired = self.paired.clone();
         PairFromPage::new(
@@ -366,6 +367,7 @@ async fn two_pairings_at_once_pin_one_hub_and_send_the_other_nothing() {
             domain::fleet::OutboxEpoch::from_uuid(domain::Uuid::nil()),
         )),
         clock(),
+        Arc::new(crate::fakes::InMemoryDriveFlush::default()),
     );
     let page = PairFromPage::new(
         PairWithHub::new(

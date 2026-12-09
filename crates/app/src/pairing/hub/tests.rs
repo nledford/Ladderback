@@ -134,6 +134,7 @@ async fn paired_on_a_token(hub: &Hub, n: u128) -> (Arc<InMemoryIdentity>, TokenI
         Arc::new(crate::fakes::FakeClock::new(
             domain::Timestamp::from_second(1_800_000_000).unwrap(),
         )),
+        Arc::new(crate::fakes::InMemoryDriveFlush::default()),
     );
     PairWithHub::new(
         pairing,

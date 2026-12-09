@@ -59,7 +59,7 @@ pub use hooks::{FakeHookRunner, HookCall, Scripted};
 pub use hub_connector::{ANY_KEY_EXPORTER, LOOPBACK_EXPORTER, LoopbackHubConnector};
 pub use identity::InMemoryIdentity;
 pub use kit_views::InMemoryKitViews;
-pub use lease_cache::InMemoryLeaseCache;
+pub use lease_cache::{HoldDamage, InMemoryLeaseCache};
 pub use listing_engine::ListingEngine;
 pub use notifier::RecordingNotifier;
 pub use operation_store::{InMemoryOperationStore, next_owed_id, owing_at};

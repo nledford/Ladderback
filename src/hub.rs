@@ -42,9 +42,11 @@ use crate::confirm::{Question, confirmed};
 use crate::output::{escaped, refusal_line, to_stderr, to_stdout};
 use crate::{finish, say, text};
 
+mod old_hub_gone;
 mod recover;
 mod recovery_kit;
 
+pub(crate) use old_hub_gone::old_hub_gone;
 pub(crate) use recover::{KitGiven, hub_recover};
 pub(crate) use recovery_kit::recovery_kit;
 
@@ -983,6 +985,7 @@ async fn on_the_agent(
         Arc::<SqliteStore>::clone(&store),
         Arc::<SqliteStore>::clone(&store),
         Arc::new(SystemClock),
+        Arc::<SqliteStore>::clone(&store),
     );
     // A hub pairs with no other hub (I10), and a machine that can't tell
     // whether it is one pairs with none either.
@@ -1160,8 +1163,9 @@ pub(crate) fn page_pairing(
         Arc::new(AwsLcSigning),
         Arc::new(OsRandom),
         Arc::<SqliteStore>::clone(&store),
-        store,
+        Arc::<SqliteStore>::clone(&store),
         Arc::new(SystemClock),
+        store,
     );
     let ids = data_dir.to_owned();
     let page = PairFromPage::new(
@@ -1558,6 +1562,7 @@ async fn leave_hub(localizer: &Localizer, data_dir: &Path, yes: bool) -> io::Res
         Arc::<SqliteStore>::clone(&store),
         Arc::<SqliteStore>::clone(&store),
         Arc::new(SystemClock),
+        Arc::<SqliteStore>::clone(&store),
     )
     .leave()
     .await;

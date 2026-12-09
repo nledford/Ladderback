@@ -8,7 +8,9 @@
 //! [`HOLD_AFTER_LEAVING`] from the moment the machine left, on its own
 //! clock. One hold covers the whole machine:
 //! another machine of the old hub's fleet may still hold a lease on a
-//! repository this one never held, nor asked for. Rules only: every time
+//! repository this one never held, nor asked for. Its person may end it
+//! early at the machine's terminal, saying that hub is gone, and the
+//! machine keeps their word ([`OldHubGone`], #2078). Rules only: every time
 //! is passed in.
 
 use super::lease::{LEASE_GRACE, LEASE_LIFE};
@@ -47,6 +49,43 @@ impl HoldAfterLeaving {
     pub fn holds(&self, now: Timestamp) -> Option<Timestamp> {
         (now < self.until).then_some(self.until)
     }
+
+    /// The hold kept once the machine leaves again, as `self` says, over
+    /// the hold `earlier` it kept, if any: `self` whole when no hold
+    /// runs as it leaves. A hold that still runs is never shortened, and
+    /// it now covers every hub left since the first of the two left at:
+    /// it keeps that earlier time, and names the hub only when both name
+    /// the same one, so ending it vouches for every hub left since (I1,
+    /// #2078).
+    #[must_use]
+    pub fn after(self, earlier: Option<Self>) -> Self {
+        match earlier {
+            Some(earlier) if earlier.holds(self.left_at).is_some() => Self {
+                left_at: earlier.left_at.min(self.left_at),
+                until: earlier.until.max(self.until),
+                hub: if earlier.hub == self.hub {
+                    self.hub
+                } else {
+                    None
+                },
+            },
+            _ => self,
+        }
+    }
+
+    /// The hold kept once the machine leaves again over a hold that
+    /// can't be read whole, naming no hub: over `times`, when it began and
+    /// when it ends if those still read, as [`after`](Self::after) keeps
+    /// it, so a clock set back never shortens it (I1); otherwise `self`.
+    /// Safe then, since any earlier hold ran at most [`HOLD_AFTER_LEAVING`]
+    /// from a leave that is past on a clock not set back (#2078).
+    #[must_use]
+    pub fn over_unreadable(self, times: Option<Self>) -> Self {
+        Self {
+            hub: None,
+            ..self.after(times)
+        }
+    }
 }
 
 /// The hold after leaving that a person ends at the machine's terminal,
@@ -78,8 +117,15 @@ pub struct OldHubGone {
 impl OldHubGone {
     /// The statement that ends `ending` at `now`.
     pub fn stated(ending: &HoldEnding, now: Timestamp) -> Self {
-        let _ = (ending, now);
-        todo!()
+        let (hub, hold_until) = match ending {
+            HoldEnding::Kept(hold) => (hold.hub, Some(hold.until)),
+            HoldEnding::Unreadable => (None, None),
+        };
+        Self {
+            hub,
+            stated_at: now,
+            hold_until,
+        }
     }
 
     /// When the statement stops mattering: when the hold it ended would
@@ -87,13 +133,16 @@ impl OldHubGone {
     /// [`HOLD_AFTER_LEAVING`] after it was made, or the last time there
     /// is.
     pub fn end(&self) -> Timestamp {
-        todo!()
+        self.hold_until.unwrap_or_else(|| {
+            self.stated_at
+                .checked_add(HOLD_AFTER_LEAVING)
+                .unwrap_or(Timestamp::MAX)
+        })
     }
 
     /// Whether the statement still stands at `now`.
     pub fn stands(&self, now: Timestamp) -> bool {
-        let _ = now;
-        todo!()
+        now < self.end()
     }
 }
 
