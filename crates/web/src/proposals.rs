@@ -262,8 +262,8 @@ pub(crate) fn rejected_before(review: &ProposalReviewDto) -> Said {
 }
 
 /// The preview visible to the person and the digest approving it would send.
-/// Starting another read clears both until a new answer arrives.
-#[derive(Debug, Default, PartialEq)]
+/// The page clears both when it starts another read.
+#[derive(Debug, PartialEq)]
 pub(crate) struct PreviewState {
     pub(crate) shown: Option<Vec<RepositoryShown>>,
     pub(crate) digest: Option<String>,

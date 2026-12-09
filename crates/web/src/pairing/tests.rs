@@ -19,9 +19,7 @@ fn paired_machine_keeps_its_last_row_and_stops_acting_when_no_longer_waiting() {
         agent("other", AgentStatusDto::Pending),
         agent("one", AgentStatusDto::Pending),
     ];
-    if let Some(row) = paired_row(&pending, "one") {
-        retained = Some(row.clone());
-    }
+    assert!(keep_row(&mut retained, &pending, "one"));
     assert!(paired_waits(&pending, "one"));
     assert!(!paired_gone(
         retained.is_some(),
@@ -34,9 +32,7 @@ fn paired_machine_keeps_its_last_row_and_stops_acting_when_no_longer_waiting() {
         paired_waits(&approved, "one")
     ));
     let removed = vec![agent("other", AgentStatusDto::Pending)];
-    if let Some(row) = paired_row(&removed, "one") {
-        retained = Some(row.clone());
-    }
+    assert!(!keep_row(&mut retained, &removed, "one"));
     assert_eq!(
         retained.as_ref().map(|row| row.fingerprint.as_str()),
         Some("fingerprint-one")

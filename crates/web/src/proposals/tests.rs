@@ -36,16 +36,13 @@ fn review(needs_forget_preview: bool) -> ProposalReviewDto {
 }
 
 #[test]
-fn a_new_forget_read_invalidates_the_previous_preview_and_digest() {
+fn an_answered_preview_offers_approve_only_with_its_digest() {
     let review = review(true);
     let preview = PreviewState::answered(ProposalForgetPreviewDto {
         repositories: Vec::new(),
         digest: Some("old".to_owned()),
     });
     assert!(can_approve(&review, preview.digest.as_deref()));
-    let reading = PreviewState::default();
-    assert_eq!(reading.shown, None);
-    assert!(!can_approve(&review, reading.digest.as_deref()));
     let incomplete = PreviewState::answered(ProposalForgetPreviewDto {
         repositories: Vec::new(),
         digest: None,

@@ -31,7 +31,7 @@ use crate::components::{
 };
 use crate::machines_list::Listed;
 use crate::pairing::{
-    ApprovalRefusal, Paired, approval_refusal, approves_at_once, paired_gone, paired_row,
+    ApprovalRefusal, Paired, approval_refusal, approves_at_once, keep_row, paired_gone,
     paired_waits,
 };
 use crate::repositories::Sentence;
@@ -137,12 +137,9 @@ pub(super) fn PairedMachine(
     let machine = paired.machine.clone();
     let waiting_machine = paired.machine.clone();
     Effect::new(move |_| {
-        let found = listed
+        listed
             .agents
-            .with(|agents| paired_row(agents, &machine).cloned());
-        if found.is_some() {
-            row.set(found);
-        }
+            .with(|agents| row.maybe_update(|row| keep_row(row, agents, &machine)));
     });
     // Whether the latest list still shows the machine waiting: once another
     // page approves, rejects or removes it, Approve and Reject no longer act,

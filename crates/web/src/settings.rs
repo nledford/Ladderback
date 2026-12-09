@@ -179,14 +179,13 @@ fn SettingsTabs(localizer: Arc<Localizer>, hub: bool) -> impl IntoView {
     let ai_agents =
         view! { <AiAgentsSection localizer=Arc::clone(&localizer) on=!off read=ai_agents_read /> };
     sections.push((Section::AiAgents, ai_agents.into_any()));
-    if machine_section(hub) == Section::Agents {
-        let agents = view! { <agents::Agents localizer=Arc::clone(&localizer) on=signed_in /> };
-        sections.push((Section::Agents, agents.into_any()));
+    let machines = machine_section(hub);
+    let machines_panel = if machines == Section::Agents {
+        view! { <agents::Agents localizer=Arc::clone(&localizer) on=signed_in /> }.into_any()
     } else {
-        let pair =
-            view! { <pair_with_hub::PairWithHub localizer=Arc::clone(&localizer) on=!off /> };
-        sections.push((Section::PairWithHub, pair.into_any()));
-    }
+        view! { <pair_with_hub::PairWithHub localizer=Arc::clone(&localizer) on=!off /> }.into_any()
+    };
+    sections.push((machines, machines_panel));
     let restart = view! { <RestartSection localizer=Arc::clone(&localizer) /> };
     let allowlist = view! { <DryRunAllowlistSection localizer=Arc::clone(&localizer) /> };
     sections.push((Section::DryRunAllowlist, allowlist.into_any()));

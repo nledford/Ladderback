@@ -708,9 +708,8 @@ fn ForgetPreview(
         reading.set(true);
         alert.set(None);
         // A preview read before is no longer shown as current.
-        let cleared = PreviewState::default();
-        shown.set(cleared.shown);
-        digest.set(cleared.digest);
+        shown.set(None);
+        digest.set(None);
         shown_any.set(false);
         reply(
             Politeness::Polite,

@@ -318,10 +318,20 @@ pub(crate) struct Paired {
     pub(crate) at: String,
 }
 
-/// The latest row for the paired machine, if it is still listed. If it is
-/// absent the dialog keeps its previous row, including its fingerprint.
-pub(crate) fn paired_row<'a>(agents: &'a [HubAgentDto], machine: &str) -> Option<&'a HubAgentDto> {
-    agents.iter().find(|agent| agent.machine_id == machine)
+/// Keeps `row` the paired machine's latest listing: replaced while the list
+/// holds the machine, and kept, fingerprint included, once it no longer
+/// does, so a rejection, which drops it, leaves the dialog's group whole.
+/// Whether `row` changed.
+pub(crate) fn keep_row(
+    row: &mut Option<HubAgentDto>,
+    agents: &[HubAgentDto],
+    machine: &str,
+) -> bool {
+    let Some(found) = agents.iter().find(|agent| agent.machine_id == machine) else {
+        return false;
+    };
+    *row = Some(found.clone());
+    true
 }
 
 /// Whether the paired machine is still waiting in the latest list.
