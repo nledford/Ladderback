@@ -1280,10 +1280,21 @@ impl SyncWithHub {
 
     /// The fork the pin keeps and hasn't marked told, while the sync tells
     /// the machine's rules, with its `hub.forked`; none for a fork told
-    /// since the daemon started, which is only to mark.
-    async fn fork_due(&self, holding: &Holding) -> Option<(&HubAlerts, ForkId, Option<Event>)> {
+    /// whose mark the pin hasn't taken, which is only to mark. A pin that
+    /// reads and keeps no untold fork of the one told forgets it.
+    async fn fork_due(&self, holding: &mut Holding) -> Option<(&HubAlerts, ForkId, Option<Event>)> {
         let alerts = self.hub_alerts.as_ref()?;
-        let (id, hubs) = self.connect.fork_to_tell().await?;
+        // A pin that doesn't read says nothing of the fork told.
+        let to_tell = self.connect.fork_to_tell().await.ok()?;
+        let id = to_tell.as_ref().map(|(id, _)| *id);
+        // A pin that keeps no untold fork of the one told, none or another
+        // or that one marked, says from now on whether a fork is told, so a
+        // later fork of the same keys and instant is told, and its mark's
+        // refusal logged.
+        if holding.fork_told != id {
+            holding.forget_fork();
+        }
+        let (id, hubs) = to_tell?;
         let event = (holding.fork_told != Some(id))
             .then(|| Event::hub_forked(self.hostname.clone(), &hubs));
         Some((alerts, id, event))
@@ -1293,9 +1304,13 @@ impl SyncWithHub {
     /// logged once a fork; the fork stays told in memory meanwhile.
     async fn mark_fork(&self, holding: &mut Holding, id: ForkId) {
         match self.connect.fork_told(id).await {
+            // The pin keeps the mark, or no longer keeps the fork: it says
+            // from now on whether a fork is told, so a later fork of the
+            // same keys and instant is told, and its mark's refusal logged.
+            Ok(()) => holding.forget_fork(),
             // Another attempt holds the counter, or the pin didn't read:
             // the next look marks it.
-            Ok(()) | Err(ForkMarkFailed::Read(_)) => {}
+            Err(ForkMarkFailed::Read(_)) => {}
             Err(failed) => {
                 if holding.fork_mark_warned != Some(id) {
                     log::warn!(
@@ -1307,6 +1322,15 @@ impl SyncWithHub {
                 }
             }
         }
+    }
+}
+
+impl Holding {
+    /// Leaves it to the pin to say whether a fork is told, and whether its
+    /// mark's refusal was logged.
+    fn forget_fork(&mut self) {
+        self.fork_told = None;
+        self.fork_mark_warned = None;
     }
 }
 
@@ -1332,14 +1356,16 @@ struct Holding {
     /// What telling `hub.unreachable` last left to report, so a streak of
     /// the same is reported once.
     alert_reports: Vec<Report>,
-    /// The fork a rule was sent `hub.forked` of, kept here first, so a
-    /// pin that can't take the mark tells it at most once a daemon start
+    /// The fork a rule was sent `hub.forked` of, kept here until the pin
+    /// takes the mark, or a look sees the pin keep no untold fork of it, so
+    /// a pin that can't take the mark tells it at most once a daemon start
     /// (decision 212).
     fork_told: Option<ForkId>,
     /// What telling `hub.forked` last left to report, so a streak of the
     /// same is reported once.
     fork_reports: Vec<Report>,
-    /// The fork whose mark the pin refused, said in the log once.
+    /// The fork whose mark the pin refused, said in the log once while
+    /// `fork_told` holds it, and forgotten with it.
     fork_mark_warned: Option<ForkId>,
     /// When the held connection last looked for a fork to tell, so it
     /// looks again only every [`GRANTS_EVERY`].

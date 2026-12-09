@@ -822,11 +822,16 @@ mod hub_forked {
     }
 
     async fn telling(pin: &HubPin, events: &[EventKind]) -> Telling {
+        let identity = Arc::new(InMemoryIdentity::default());
+        identity.write_pin(pin).await.unwrap();
+        telling_on(identity, events).await
+    }
+
+    /// [`telling`] on `identity` as it is.
+    async fn telling_on(identity: Arc<InMemoryIdentity>, events: &[EventKind]) -> Telling {
         use crate::ports::ConfigStore as _;
 
         let clock = a_clock();
-        let identity = Arc::new(InMemoryIdentity::default());
-        identity.write_pin(pin).await.unwrap();
         let connect = ConnectToHub::new(
             identity.clone(),
             Arc::new(FakeSigning),
@@ -1031,6 +1036,29 @@ mod hub_forked {
         assert_eq!(told.sent(), 2, "the later fork is told");
         let logged = crate::test_log::logged_by("app::sync");
         assert_eq!(logged.len(), 1, "its refusal is logged: {logged:?}");
+    }
+
+    /// A fork told whose mark the pin refused, then a look whose pin
+    /// doesn't read: the fork stays told in memory, so the next look that
+    /// reads it marks it and sends nothing again.
+    #[tokio::test]
+    async fn a_pin_that_doesnt_read_keeps_the_fork_told() {
+        let pin = forked(7, 0x51, seen());
+        let told = telling(&pin, &[EventKind::HubForked]).await;
+        told.identity.refuse_pin_write(unwritable());
+        let mut holding = Holding::default();
+        told.sync.tell_fork(&mut holding).await;
+        assert_eq!(told.sent(), 1);
+        let unread = telling_on(
+            Arc::new(InMemoryIdentity::unreadable(unwritable().unwrap())),
+            &[EventKind::HubForked],
+        )
+        .await;
+        unread.sync.tell_fork(&mut holding).await;
+        told.identity.refuse_pin_write(None);
+        told.sync.tell_fork(&mut holding).await;
+        assert_eq!(told.sent(), 1, "not told again");
+        assert_eq!(told.pin().await.fork_to_tell(), None, "marked");
     }
 
     /// Finding 3: a pin at exactly the most bytes can't take the mark: the
