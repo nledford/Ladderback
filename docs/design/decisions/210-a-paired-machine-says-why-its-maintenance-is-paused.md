@@ -22,7 +22,6 @@
 
 ## Known limits
 
-- **The hub's card and machine page don't show refused claims yet**: they wait for the second half of slice 1b (#2046).
 - **The approval screen can't list what will pause** (item 4), since the hub keeps no pending machine's report, and **a listing while pending** (item 5) stays as it is: both wait for slice 3.
 
 ## Amended: the hub tells a refused claim (2026-12-08, #2046, slice 1b)
@@ -36,3 +35,12 @@
 - **Migration `0018_ownership_verdicts.sql`** adds `refused`, `held_by`, `told` and `refusal` to `ownership_reports`, and the table `ownership_refusal_numbers`.
 
 Known limits: a refusal whose holder was removed from the hub since names no holder, so its message reads as the `shared` one; and a refusal told whose marking failed in the store is marked at the next watch without being told again, but a hub that stops before that tells it again after its start.
+
+## Amended: the hub shows a machine's refused claims (2026-12-09, #2046, slice 1b)
+
+**The hub's dashboard answers, with each machine, the claims of its last report the hub refused (`refused-claims`): the repository by the hub's own alias for it, else the first 8 digits of its ID, and why. A machine's card counts them under the term Maintenance ("2 claims refused"), only when there is one, and its page gives a warning for each, naming the machine that holds the lease, or saying other machines use the repository, and the way out on the machine itself.** This replaces the known limit that they showed only on the machine.
+
+- **A removed holder keeps its lease.** Removing a machine from the hub doesn't end its lease, since it may still be pruning until it next connects (I1). A claim it holds names no holder; the page says a machine removed from the hub holds the lease, until when while it binds (its end plus the hour of grace), and reads the machines again then. Once that lease no longer binds, or passed to another machine, the page says what held when the machine last reported, which stays true until its next report. It never tells the person to remove the holder again.
+- **Told when decided.** The hub tells its browsers `machine-claims` after each report whose transaction may set, keep or clear a refusal, recovery mode and the recovery hold included, before the answer is signed and even when a step after the transaction fails; the dashboard and the machine page read the machines again on it. Like every machine event, it reaches a session or a browser with sign-in off, never a token or an AI agent.
+- **Short IDs when the configuration can't be read.** A hub whose `config.toml` can't be read names each repository by its short ID rather than hiding its machines.
+- **Not attention.** A refused claim doesn't make its machine need attention (decision 198): its backups run. Choosing who maintains a repository from the hub is #1445, the later way out.

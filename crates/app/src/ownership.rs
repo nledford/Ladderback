@@ -260,6 +260,12 @@ impl RepositoryOwners {
         Ok(refusals)
     }
 
+    /// Every claim the machines' last reports were refused, told or not
+    /// (decision 210).
+    pub(crate) async fn refusals(&self) -> Result<Vec<KeptRefusal>, StoreError> {
+        self.owners.refusals().await
+    }
+
     /// Marks told each refusal numbered in `told`.
     pub(crate) async fn refusals_told(&self, told: &[u64]) -> Result<(), StoreError> {
         self.owners.refusals_told(told).await
@@ -278,6 +284,20 @@ impl RepositoryOwners {
             .agent(agent)
             .await?
             .map(|record| record.hostname))
+    }
+
+    /// The lease that binds `repository` at `now`, if any (decision 210).
+    pub(crate) async fn binding_lease(
+        &self,
+        repository: &RepositoryId,
+        now: Timestamp,
+    ) -> Result<Option<Lease>, StoreError> {
+        Ok(self
+            .owners
+            .ownership(repository)
+            .await?
+            .binding(now)
+            .copied())
     }
 
     /// Whether the hub is in recovery mode (decision 137): it started on

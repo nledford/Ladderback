@@ -30,7 +30,10 @@ use app::machine::Standing;
 use app::notifications::Notify;
 use app::others_snapshots::{ListingsDue, NoteListings, OthersSnapshots};
 use app::ownership::{Granting, RecoveryEnd, Reported, RepositoryOwners};
-use app::pairing::{AgentPairing, HubKeys, HubPairing, HubRecovery, proven_floors, signed_grants};
+use app::pairing::{
+    AgentPairing, HubKeys, HubPairing, HubRecovery, RefusedBecause, RefusedClaim, proven_floors,
+    signed_grants,
+};
 use app::ports::{
     ClaimDecision, Clock, ConfigStore, Engine, EngineEvent, Identity, Job, MachineError,
     OwnershipRegistry, RepositoryAccess, SnapshotSummary,
@@ -2646,4 +2649,114 @@ fn hub_sent_times(world: &mut Agent, channel: String, event: String, times: usiz
 #[then(expr = "the hub's channel {string} was sent {string} once")]
 fn hub_sent_one(world: &mut Agent, channel: String, event: String) {
     hub_sent_times(world, channel, event, 1);
+}
+
+/// The hub's configuration keeps an entry for `repository`, which names it
+/// on the hub's dashboard (decision 210).
+#[given(expr = "the hub keeps {string}")]
+async fn hub_keeps(world: &mut Agent, repository: String) {
+    let id = world.ownership.repository(&repository);
+    let config = Arc::new(InMemoryConfigStore::new());
+    config
+        .save(&hub_config(&repository, id))
+        .await
+        .expect("the configuration saves");
+    world.ownership.hub_config = Some(config);
+}
+
+/// The claims the hub's dashboard lists refused to `machine`, read as the
+/// daemon serving as the hub reads them, with its configuration when it
+/// keeps one.
+async fn dashboard_refused(world: &Agent, machine: &str) -> Vec<RefusedClaim> {
+    let pairing = hub_pairing(world);
+    let pairing = match &world.ownership.hub_config {
+        Some(config) => pairing.with_config(config.clone()),
+        None => pairing,
+    };
+    let agent = world.ownership.machine(machine);
+    pairing
+        .machines_read()
+        .await
+        .expect("the hub reads its machines")
+        .machines
+        .into_iter()
+        .find(|shown| shown.record.agent_id == agent)
+        .expect("the dashboard lists the machine")
+        .refused
+}
+
+#[then(
+    expr = "the hub's dashboard lists the claim of {string} on {string} refused, held by {string}"
+)]
+async fn dashboard_held_by(world: &mut Agent, machine: String, repository: String, holder: String) {
+    assert_eq!(
+        dashboard_refused(world, &machine).await,
+        [RefusedClaim {
+            repository: RepositoryAlias::parse(&repository).unwrap(),
+            why: RefusedBecause::HeldBy(Hostname::parse(&holder).unwrap()),
+        }]
+    );
+}
+
+#[then(expr = "the hub's dashboard lists no refused claim of {string}")]
+async fn dashboard_none(world: &mut Agent, machine: String) {
+    assert_eq!(dashboard_refused(world, &machine).await, []);
+}
+
+#[then(
+    expr = "the hub's dashboard lists the claim of {string} on the short ID of {string} refused, as another machine uses it"
+)]
+async fn dashboard_shared(world: &mut Agent, machine: String, repository: String) {
+    let id = world.ownership.repository(&repository);
+    assert_eq!(
+        dashboard_refused(world, &machine).await,
+        [RefusedClaim {
+            repository: RepositoryAlias::of_short_id(&id),
+            why: RefusedBecause::Shared,
+        }]
+    );
+}
+
+/// The lease `holder` holds on `repository`, as the hub keeps it.
+async fn lease_of(world: &mut Agent, holder: &str, repository: &str) -> Lease {
+    let id = world.ownership.repository(repository);
+    let lease = world
+        .ownership
+        .owners
+        .ownership(&id)
+        .await
+        .expect("the registry answers")
+        .lease
+        .expect("a lease on the repository");
+    assert_eq!(lease.holder, world.ownership.machine(holder));
+    lease
+}
+
+#[then(
+    expr = "the hub's dashboard lists the claim of {string} on the short ID of {string} refused, held by a removed machine until the end of the lease of {string}"
+)]
+async fn dashboard_held_by_removed(
+    world: &mut Agent,
+    machine: String,
+    repository: String,
+    holder: String,
+) {
+    let until = lease_of(world, &holder, &repository).await.binds_until();
+    let id = world.ownership.repository(&repository);
+    assert_eq!(
+        dashboard_refused(world, &machine).await,
+        [RefusedClaim {
+            repository: RepositoryAlias::of_short_id(&id),
+            why: RefusedBecause::HeldByRemoved { until: Some(until) },
+        }]
+    );
+}
+
+/// The hub's clock, and every machine's, reaches the instant the lease
+/// `holder` held on `repository` stops binding.
+#[when(expr = "the lease {string} held on {string} runs out")]
+async fn lease_runs_out(world: &mut Agent, holder: String, repository: String) {
+    let until = lease_of(world, &holder, &repository).await.binds_until();
+    let left = until.duration_since(world.ownership.clock.now());
+    world.ownership.pass(left);
 }

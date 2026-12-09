@@ -74,6 +74,33 @@ fn a_lease_binds_until_the_grace_past_its_expiry() {
     );
 }
 
+/// A lease binds at each instant before it stops binding, and at none
+/// from then on; past the last time there is, it saturates there.
+#[test]
+fn a_lease_stops_binding_when_its_grace_ends() {
+    let lease = Lease {
+        holder: agent(1),
+        epoch: LeaseEpoch::FIRST,
+        expires_at: at(0),
+    };
+    let until = lease.binds_until();
+    assert_eq!(until, plus(at(0), LEASE_GRACE));
+    for now in [
+        at(-1),
+        at(0),
+        plus(until, SignedDuration::from_nanos(-1)),
+        until,
+        plus(until, SignedDuration::from_nanos(1)),
+    ] {
+        assert_eq!(lease.binds(now), now < until, "at {now}");
+    }
+    let last = Lease {
+        expires_at: Timestamp::MAX,
+        ..lease
+    };
+    assert_eq!(last.binds_until(), Timestamp::MAX);
+}
+
 #[test]
 fn a_report_counts_for_its_life() {
     let end = plus(at(0), REPORT_LIFE);

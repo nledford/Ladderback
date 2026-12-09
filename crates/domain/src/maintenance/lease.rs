@@ -75,6 +75,15 @@ impl Lease {
     pub fn binds(&self, now: Timestamp) -> bool {
         before_end(self.expires_at, LEASE_GRACE, now)
     }
+
+    /// When the hub stops counting the lease: [`LEASE_GRACE`] past its
+    /// expiry, so it [`binds`](Self::binds) at every instant before;
+    /// the last time there is when that lies past it (decision 210).
+    pub fn binds_until(&self) -> Timestamp {
+        self.expires_at
+            .checked_add(LEASE_GRACE)
+            .unwrap_or(Timestamp::MAX)
+    }
 }
 
 /// What an agent reports of one repository it uses (§7.2, `ReposSnapshot`):

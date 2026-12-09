@@ -69,6 +69,28 @@ ui-dashboard-dropped =
        *[other] The { -hub } let go of { $count } of this { -machine }'s oldest reports to keep within its limit, so older operations may be missing.
     }
 
+# A warning on a machine's page for a claim to maintain a repository the hub refused it, as another machine's lease holds the repository (decision 210), and the way out.
+# $repository (string): the hub's name for the repository, or its short ID.
+# $holder (string): the hostname of the machine that holds the repository's lease.
+# $hostname (string): this machine's hostname.
+ui-machine-claim-refused-held = The { -hub } refused this { -machine }'s claim to maintain { $repository }: { $holder } maintains it. Stop maintaining it from { $hostname }, or set its maintenance to { "hub" } there.
+
+# A warning on a machine's page for a claim to maintain a repository the hub refused it, as the lease of a machine removed from the hub since still holds the repository (decision 210): the hub keeps that lease until it runs out, as the removed machine may still be maintaining the repository.
+# $repository (string): the hub's name for the repository, or its short ID.
+# $hostname (string): this machine's hostname.
+# $until (instant): when the lease runs out.
+ui-machine-claim-refused-held-removed = The { -hub } refused this { -machine }'s claim to maintain { $repository }: a { -machine } removed from the { -hub } still holds its lease, until { DATETIME($until, dateStyle: "medium", timeStyle: "short") }, as it may still be maintaining it. The claim can be granted once that lease runs out, or stop maintaining it from { $hostname }.
+
+# The same warning when the hub gives no time the lease runs out, as it no longer binds or passed to another machine since this machine last reported (decision 210): so it says what held when the machine last reported.
+# $repository (string): the hub's name for the repository, or its short ID.
+# $hostname (string): this machine's hostname.
+ui-machine-claim-refused-held-removed-undated = When this { -machine } last reported, the { -hub } refused its claim to maintain { $repository }: a { -machine } removed from the { -hub } held its lease, which the { -hub } keeps until it runs out, as that { -machine } may still be maintaining it. The claim can be granted once that lease runs out, or stop maintaining it from { $hostname }.
+
+# A warning on a machine's page for a claim to maintain a repository the hub refused it, as other machines use the repository, so only the hub may maintain it (decision 210), and the way out.
+# $repository (string): the hub's name for the repository, or its short ID.
+# $hostname (string): this machine's hostname.
+ui-machine-claim-refused-shared = The { -hub } refused this { -machine }'s claim to maintain { $repository }: another { -machine } uses it, so only the { -hub } may maintain it. Stop maintaining it from { $hostname }, or set its maintenance to { "hub" } there.
+
 # The caption of a machine's table of operations.
 # $hostname (string): the machine's name.
 ui-dashboard-operations = Latest operations of { $hostname }
@@ -362,6 +384,17 @@ ui-machine-card-plan-count-some-scheduled = { $count }, { $scheduled } scheduled
 
 # A card's plans before its machine reported them.
 ui-machine-card-plans-unreported = Not reported yet
+
+# The term of a card's fact of how many of its machine's claims to maintain a repository the hub refused (decision 210); shown only when it refused one.
+ui-machine-card-maintenance = Maintenance
+
+# How many of a card's machine's claims to maintain a repository the hub refused (decision 210).
+# $count (number): how many, at least one.
+ui-machine-card-claims-refused =
+    { $count ->
+        [one] 1 claim refused
+       *[other] { $count } claims refused
+    }
 
 # The term of a card's version of Ladderback: the version its machine runs, as its latest Hello gave it (#1707).
 ui-machine-card-version = Version

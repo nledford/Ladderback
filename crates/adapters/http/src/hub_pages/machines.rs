@@ -1,7 +1,7 @@
 //! The hub's dashboard of approved machines, their operations and plans
 //! (#2075).
 
-use app::pairing::{Machine, progress_dto, time_of};
+use app::pairing::{Machine, RefusedBecause, RefusedClaim, progress_dto, time_of};
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use domain::execution::skipped::SkipReason;
@@ -100,6 +100,31 @@ fn machine_dto(machine: &Machine) -> api::HubMachineDto {
             })
             .collect(),
         coverage: Some(app::status::coverage_dto(&machine.coverage)),
+        refused_claims: machine.refused.iter().map(refused_claim_dto).collect(),
+    }
+}
+
+/// A refused claim as the dashboard shows it (decision 210): the holder by
+/// its full hostname, or, removed since, until when its lease binds.
+fn refused_claim_dto(claim: &RefusedClaim) -> api::RefusedClaimDto {
+    let (reason, holder, until) = match &claim.why {
+        RefusedBecause::HeldBy(holder) => (
+            api::RefusedClaimReasonDto::Held,
+            Some(holder.as_str().to_owned()),
+            None,
+        ),
+        RefusedBecause::HeldByRemoved { until } => (
+            api::RefusedClaimReasonDto::Held,
+            None,
+            until.map(|until| until.to_string()),
+        ),
+        RefusedBecause::Shared => (api::RefusedClaimReasonDto::Shared, None, None),
+    };
+    api::RefusedClaimDto {
+        repository: claim.repository.as_str().to_owned(),
+        reason,
+        holder,
+        until,
     }
 }
 

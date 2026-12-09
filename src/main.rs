@@ -977,7 +977,10 @@ fn run_daemon(
         let pairing = hub::hub_pairing(&data_dir, Arc::clone(&operation_log.store), owners)
             // It tells the page's browsers of its machines as they pair, are
             // approved and report (#569).
-            .with_events(Arc::clone(&state.events));
+            .with_events(Arc::clone(&state.events))
+            // Its dashboard names a refused claim's repository by this
+            // machine's own alias for it (decision 210).
+            .with_config(background.config());
         // The hub's keys are made now, on its first start, and read after
         // that, so a key file it can't read stops the start here rather than
         // the first machine or token that needs it (decision 120). A start

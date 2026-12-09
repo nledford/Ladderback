@@ -9,8 +9,11 @@ Feature: A paired machine says why it doesn't maintain a repository it asks to
   fails. When the hub refuses a claim the machine tells its notification
   rules, once, with `repo.claim_rejected`, naming the machine that holds
   the lease (§16, decision 210). The hub tells its own rules of each
-  refused claim once too, naming the machine that made it; a repository
-  goes by the hub's own alias for it, else its short ID.
+  refused claim once too, naming the machine that made it, and its
+  dashboard lists each machine's refused claims, naming the machine that
+  holds the lease; a repository goes by the hub's own alias for it, else
+  its short ID. The hub keeps the lease of a machine it removed until it
+  runs out, as that machine may still be maintaining the repository.
 
   Background:
     Given a hub that approved the machines "laptop" and "nas"
@@ -116,3 +119,38 @@ Feature: A paired machine says why it doesn't maintain a repository it asks to
     And "laptop" claims the repository "photos", which holds another machine's snapshots, and hears the hub's answer
     And the hub watches its machines for refused claims
     Then the hub's channel "desk" was sent "repo.claim_rejected" once
+
+  Scenario: The hub's dashboard lists a machine's claim it refused, naming the machine that holds it
+    Given "nas" claims the repository "photos" and hears the hub's grants
+    And the hub keeps "photos"
+    And "laptop" asks to maintain "photos"
+    When "laptop" claims the repository "photos" and hears the hub's grants
+    Then the hub's dashboard lists the claim of "laptop" on "photos" refused, held by "nas"
+    And the hub's dashboard lists no refused claim of "nas"
+
+  Scenario: The hub's dashboard names a repository it keeps no entry for by its short ID, and says when another machine uses it
+    Given "laptop" asks to maintain "photos"
+    And "nas" reported the repository "photos" without claiming it
+    When "laptop" claims the repository "photos", which holds another machine's snapshots, and hears the hub's answer
+    Then the hub's dashboard lists the claim of "laptop" on the short ID of "photos" refused, as another machine uses it
+
+  Scenario: A claim the hub grants later leaves the hub's dashboard
+    Given "nas" claims the repository "photos" and hears the hub's grants
+    And the hub keeps "photos"
+    And "laptop" asks to maintain "photos"
+    When "laptop" claims the repository "photos" and hears the hub's grants
+    Then the hub's dashboard lists the claim of "laptop" on "photos" refused, held by "nas"
+    When "nas" stops using "photos" and the hub acknowledges its release
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    Then the hub's dashboard lists no refused claim of "laptop"
+
+  Scenario: A claim refused by a machine removed since says that machine holds the lease until it runs out
+    Given "nas" claims the repository "photos" and hears the hub's grants
+    And "laptop" asks to maintain "photos"
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    When "nas" is removed from the hub
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    Then the hub's dashboard lists the claim of "laptop" on the short ID of "photos" refused, held by a removed machine until the end of the lease of "nas"
+    When the lease "nas" held on "photos" runs out
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    Then the hub's dashboard lists no refused claim of "laptop"

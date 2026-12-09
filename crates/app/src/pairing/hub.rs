@@ -23,8 +23,8 @@ use super::wire::{
 use crate::access::Access;
 use crate::ownership::{Granting, RecoveryEnd, RepositoryOwners};
 use crate::ports::{
-    Added, AgentRegistry, Clock, EventBus, Identity, IdentityError, KitViews, KitViewsError,
-    Random, RandomUnavailable, ReportInbox, Signing, SigningError, StoreError,
+    Added, AgentRegistry, Clock, ConfigStore, EventBus, Identity, IdentityError, KitViews,
+    KitViewsError, Random, RandomUnavailable, ReportInbox, Signing, SigningError, StoreError,
 };
 
 mod commands;
@@ -61,6 +61,7 @@ pub use recover::{
     Folder, HubRecovery, KitClaim, KitFingerprint, MIN_NUMBERS_LEFT, MachineRecorded,
     RecoverRefused, Recovered, kit_recovery_number,
 };
+pub use refused::{RefusedBecause, RefusedClaim};
 
 /// The hub's side of pairing: its keys, its tokens, and its answers to an
 /// agent's `Connect` and `Pair`.
@@ -82,6 +83,10 @@ pub struct HubPairing {
     /// it counts an agent's `ReposSnapshot` and `ReleaseAck` and answers
     /// neither.
     owners: Option<Arc<RepositoryOwners>>,
+    /// The hub's own configuration, which names the repositories its
+    /// dashboard shows refused claims on: with none, each goes by its
+    /// short ID (decision 210).
+    config: Option<Arc<dyn ConfigStore>>,
     /// The agents whose oldest reports the hub let go of past the cap since
     /// it started: it warns of each once.
     warned_full: Mutex<HashSet<AgentId>>,
@@ -294,6 +299,7 @@ impl HubPairing {
             access: None,
             inbox: None,
             owners: None,
+            config: None,
             warned_full: Mutex::default(),
             warned_behind: Mutex::default(),
             events: None,
@@ -347,6 +353,15 @@ impl HubPairing {
     #[must_use]
     pub fn with_owners(mut self, owners: Arc<RepositoryOwners>) -> Self {
         self.owners = Some(owners);
+        self
+    }
+
+    /// This pairing naming each repository its dashboard shows a refused
+    /// claim on by the alias `config`, the hub's own configuration, gives
+    /// it (decision 210).
+    #[must_use]
+    pub fn with_config(mut self, config: Arc<dyn ConfigStore>) -> Self {
+        self.config = Some(config);
         self
     }
 
@@ -1125,7 +1140,17 @@ impl HubPairing {
             &reports,
             self.clock.now(),
         );
-        match owners.grant(agent, &reports, &proven).await? {
+        let granting = owners.grant(agent, &reports, &proven).await;
+        // Decision 210: told before the answer is signed or sent, and even
+        // when a step after the report's transaction fails, since that
+        // transaction may have changed the claims it refused; only a
+        // machine not approved had nothing stored. An error before the
+        // transaction tells too: a page reads its machines again for
+        // nothing.
+        if !matches!(granting, Ok(Granting::NotApproved)) {
+            self.tell_claims(agent).await;
+        }
+        match granting? {
             Granting::Leases {
                 generation,
                 signed_at,
@@ -1144,13 +1169,15 @@ impl HubPairing {
                 Ok(Ok(Some((grants_kind(), grants_payload(&grants)))))
             }
             Granting::Held => {
-                let mut warned = self
-                    .warned_held
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
-                if !*warned {
-                    *warned = true;
-                    log::warn!("{}", logged::held(agent));
+                {
+                    let mut warned = self
+                        .warned_held
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    if !*warned {
+                        *warned = true;
+                        log::warn!("{}", logged::held(agent));
+                    }
                 }
                 Ok(Ok(Some((withheld_kind(), withheld_payload()))))
             }
@@ -1160,6 +1187,15 @@ impl HubPairing {
             }
             Granting::NotApproved => Ok(Err(MessageRefused::Unexpected)),
         }
+    }
+
+    /// Tells the browsers `agent`'s refused claims may have changed, as
+    /// its report's transaction ran (decision 210).
+    async fn tell_claims(&self, agent: AgentId) {
+        self.tell(api::UiEvent::MachineClaims {
+            machine: agent.as_uuid().to_string(),
+        })
+        .await;
     }
 
     /// Whether the hub is in recovery mode; a hub that keeps no owners

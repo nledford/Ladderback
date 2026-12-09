@@ -164,7 +164,94 @@ async fn the_page_shows_each_approved_machine_with_its_latest_operations() {
                 last_good_backup: None,
                 review_at: time(1_800_000_300),
             }),
+            refused_claims: Vec::new(),
         }]
+    );
+}
+
+/// `agent`'s report claiming each of `claims`, a repository's digit and
+/// whether it holds another machine's snapshots, decided at the hub's now.
+async fn claims(daemon: &Daemon, agent: AgentId, claims: &[(char, bool)]) {
+    use app::ports::OwnershipRegistry as _;
+    use domain::maintenance::{RepositoryReport, RepositoryReports, StartWindow};
+
+    let reports = claims.iter().map(|(digit, shared)| RepositoryReport {
+        repository: domain::RepositoryId::parse(&digit.to_string().repeat(64)).unwrap(),
+        request: domain::planning::Maintenance::Local,
+        holds_other_agents_snapshots: *shared,
+        floor: None,
+    });
+    daemon
+        .owners
+        .report(
+            agent,
+            &RepositoryReports::new(reports),
+            &[],
+            now(),
+            &StartWindow::new([], []),
+            false,
+        )
+        .await
+        .unwrap();
+}
+
+/// The dashboard's route names each claim the hub refused a machine, in
+/// order of its repository's name: one another machine holds names it by
+/// its full hostname; one a machine removed since holds names none and says
+/// when its lease stops binding; one other machines use names none. A
+/// machine refused nothing leaves `refused-claims` out (decision 210).
+#[tokio::test]
+async fn the_dashboard_names_each_claim_the_hub_refused_a_machine() {
+    let daemon = Daemon::hub(false);
+    let earlier = Timestamp::from_second(1_799_999_400).unwrap();
+    let laptop = agent(1, "macbook", true, earlier);
+    let nas = agent(2, "nas-in-the-closet-of-the-study", true, earlier);
+    daemon.registry.hold(laptop.clone());
+    daemon.registry.hold(nas.clone());
+    // A machine the hub removed since, which no record names.
+    let removed = AgentId::from_uuid(Uuid::from_bytes([3; 16]));
+    claims(&daemon, nas.agent_id, &[('a', false)]).await;
+    claims(&daemon, removed, &[('c', false)]).await;
+    claims(
+        &daemon,
+        laptop.agent_id,
+        &[('a', false), ('b', true), ('c', false)],
+    )
+    .await;
+    let response = daemon
+        .send(build(
+            Method::GET,
+            api::HUB_DASHBOARD_PATH,
+            LOOPBACK,
+            &[],
+            "",
+        ))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let shown = json(response).await;
+    let until = now()
+        .checked_add(domain::maintenance::LEASE_LIFE)
+        .and_then(|end| end.checked_add(domain::maintenance::LEASE_GRACE))
+        .unwrap();
+    assert_eq!(
+        shown["machines"][0]["refused-claims"],
+        serde_json::json!([
+            {
+                "repository": "aaaaaaaa",
+                "reason": "held",
+                "holder": "nas-in-the-closet-of-the-study",
+            },
+            { "repository": "bbbbbbbb", "reason": "shared" },
+            { "repository": "cccccccc", "reason": "held", "until": until.to_string() },
+        ])
+    );
+    assert_eq!(
+        shown["machines"][1]["hostname"],
+        "nas-in-the-closet-of-the-study"
+    );
+    assert!(
+        shown["machines"][1].get("refused-claims").is_none(),
+        "{shown}"
     );
 }
 

@@ -24,6 +24,7 @@ fn machine(hostname: &str, last_seen: &str) -> HubMachineDto {
         progress: None,
         accepts: Vec::new(),
         coverage: Some(covered()),
+        refused_claims: Vec::new(),
     }
 }
 

@@ -29,7 +29,9 @@ use crate::components::{
     ACTIONS, AWAITED, Alert, Button, Column, Name, Progress, Sentences, State, StatusBadge, Table,
     first_load, focus_element, paced, say_when_shown, sentence_view,
 };
-use crate::dashboard::{connection_line, no_plans, not_found, outcome_badge, progress_reading};
+use crate::dashboard::{
+    connection_line, no_plans, not_found, outcome_badge, progress_reading, refused_claim_words,
+};
 use crate::dashboard_page::{
     pause_control, say_own_unread, shared_fleet, shown_instant, tell_news,
 };
@@ -255,6 +257,32 @@ fn machine_section(
             })
         }
     };
+    // Decision 210: one warning for each claim the hub refused, after the
+    // reports it let go of, read again as the hub decides its claims.
+    let refused = {
+        let localizer = Arc::clone(localizer);
+        let hostname = hostname.clone();
+        let viewer = viewer.clone();
+        move || {
+            machine.with(|machine| {
+                machine.as_ref().map_or_else(Vec::new, |machine| {
+                    machine
+                        .refused_claims
+                        .iter()
+                        .map(|claim| {
+                            let words = refused_claim_words(claim, &hostname, viewer.as_ref());
+                            let words = text_with(&localizer, words.id, &words.args);
+                            view! {
+                                <Alert localizer=Arc::clone(&localizer) tone=AlertTone::Warning>
+                                    {words}
+                                </Alert>
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+        }
+    };
     let caption = text_with(
         localizer,
         msg::UI_DASHBOARD_OPERATIONS,
@@ -335,6 +363,7 @@ fn machine_section(
     view! {
         <p>{last_connected}</p>
         {dropped}
+        {refused}
         {progress}
         <h2 id=OPERATIONS_HEADING_ID tabindex="-1">
             {caption}

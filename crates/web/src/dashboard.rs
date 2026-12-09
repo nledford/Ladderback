@@ -11,8 +11,8 @@
 use api::{
     AgainstHubDto, AttentionDto, HubMachineDto, HubMachinesDto, IanaZone, MachineDto,
     MachineOperationDto, MachineOutcomeDto, MachinePlanDto, MachinePlanRunDto, MachinePlansDto,
-    MachineProgressDto, MachineVersionDto, MsgArg, ScheduledMaintenanceDto, SkipReasonDto,
-    StatusDto, UiEvent,
+    MachineProgressDto, MachineVersionDto, MsgArg, RefusedClaimDto, RefusedClaimReasonDto,
+    ScheduledMaintenanceDto, SkipReasonDto, StatusDto, UiEvent,
 };
 use l10n::{MessageId, msg};
 use leptos::prelude::*;
@@ -315,7 +315,7 @@ pub(crate) fn not_found(state: State, found: bool, own_unread: bool) -> bool {
 /// Whether `event` asks the dashboard to read its machines again: a
 /// machine was approved or removed, came online or went offline, or the
 /// hub took one of a machine's reports, its plans or its running
-/// operation's progress.
+/// operation's progress, or decided its claims (decision 210).
 pub(crate) fn reads_again(event: &UiEvent) -> bool {
     matches!(
         event,
@@ -326,6 +326,7 @@ pub(crate) fn reads_again(event: &UiEvent) -> bool {
             | UiEvent::MachineReported { .. }
             | UiEvent::MachinePlans { .. }
             | UiEvent::MachineProgress { .. }
+            | UiEvent::MachineClaims { .. }
     )
 }
 
@@ -419,6 +420,7 @@ fn reads_the_same(a: &HubMachineDto, b: &HubMachineDto) -> bool {
         progress,
         accepts,
         coverage,
+        refused_claims,
     } = a;
     *machine_id == b.machine_id
         && *hostname == b.hostname
@@ -431,6 +433,7 @@ fn reads_the_same(a: &HubMachineDto, b: &HubMachineDto) -> bool {
         && *plans == b.plans
         && *progress == b.progress
         && *accepts == b.accepts
+        && *refused_claims == b.refused_claims
         && shown(coverage.as_ref()) == shown(b.coverage.as_ref())
 }
 
@@ -601,6 +604,55 @@ pub(crate) struct CardFacts {
     /// it reported them.
     pub(crate) plans: Option<PlanCount>,
     pub(crate) attention: Option<Attention>,
+    /// How many of its claims the hub refused (decision 210); none when it
+    /// refused none, so the card leaves the fact out.
+    pub(crate) refused: Option<u64>,
+}
+
+/// What a machine's page says of `claim`, a claim the hub refused the
+/// machine `hostname` (decision 210): who holds the repository, a machine
+/// removed since with its lease's end in the `viewer`'s zone while that
+/// lease binds, or that other machines use it; and the way out.
+pub(crate) fn refused_claim_words(
+    claim: &RefusedClaimDto,
+    hostname: &str,
+    viewer: Option<&IanaZone>,
+) -> Words {
+    let text = |value: &str| MsgArg::Text(value.to_owned());
+    let repository = ("repository", text(&claim.repository));
+    let on = ("hostname", text(hostname));
+    match (claim.reason, claim.holder.as_deref()) {
+        (RefusedClaimReasonDto::Held, Some(holder)) => Words {
+            id: msg::UI_MACHINE_CLAIM_REFUSED_HELD,
+            args: vec![repository, ("holder", text(holder)), on],
+        },
+        (RefusedClaimReasonDto::Held, None) => match claim.until.as_deref().and_then(millis) {
+            Some(utc_ms) => Words {
+                id: msg::UI_MACHINE_CLAIM_REFUSED_HELD_REMOVED,
+                args: vec![
+                    repository,
+                    on,
+                    (
+                        "until",
+                        MsgArg::Timestamp {
+                            utc_ms,
+                            zone: viewer.cloned(),
+                        },
+                    ),
+                ],
+            },
+            // No lease of it binds any more, or another's does: say what
+            // held when the machine last reported.
+            None => Words {
+                id: msg::UI_MACHINE_CLAIM_REFUSED_HELD_REMOVED_UNDATED,
+                args: vec![repository, on],
+            },
+        },
+        (RefusedClaimReasonDto::Shared, _) => Words {
+            id: msg::UI_MACHINE_CLAIM_REFUSED_SHARED,
+            args: vec![repository, on],
+        },
+    }
 }
 
 /// How many plans a card's machine has, those it left out of its report
@@ -738,13 +790,23 @@ pub(crate) fn review_in<'a>(
     Some(std::time::Duration::from_millis(wait).min(REVIEW_AT_MOST))
 }
 
-/// When the hub's answer `read` asks to be read again (`review_in`).
+/// When the hub's answer `read` asks to be read again (`review_in`): at a
+/// verdict's `review-at`, or when the lease of a machine removed since,
+/// which holds a refused claim, stops binding (decision 210).
 pub(crate) fn machines_review(read: &HubMachinesDto) -> Option<std::time::Duration> {
     review_in(
         read.read_at.as_deref(),
-        read.machines
-            .iter()
-            .filter_map(|machine| machine.coverage.as_ref()?.review_at.as_deref()),
+        read.machines.iter().flat_map(|machine| {
+            let review = machine
+                .coverage
+                .as_ref()
+                .and_then(|c| c.review_at.as_deref());
+            let ends = machine
+                .refused_claims
+                .iter()
+                .filter_map(|claim| claim.until.as_deref());
+            review.into_iter().chain(ends)
+        }),
     )
 }
 
@@ -857,6 +919,9 @@ pub(crate) fn card_facts(machine: &HubMachineDto, now_ms: i64) -> CardFacts {
             scheduled: scheduled(listed),
         }),
         attention: attention_of(machine),
+        refused: u64::try_from(machine.refused_claims.len())
+            .ok()
+            .filter(|count| *count > 0),
     }
 }
 
@@ -1268,6 +1333,7 @@ pub(crate) fn own_machine(
         progress,
         accepts: Vec::new(),
         coverage: status.coverage.clone(),
+        refused_claims: Vec::new(),
     })
 }
 

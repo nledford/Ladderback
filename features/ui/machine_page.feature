@@ -57,6 +57,19 @@ Feature: A machine's page on the hub
     And the page says "The hub let go of 3 of this machine's oldest reports to keep within its limit, so older operations may be missing."
     And the page has no accessibility violations
 
+  Scenario: A machine's page names each claim the hub refused it, who holds it, and the way out
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And a machine named "demo-desktop" is approved on the hub
+    And the hub refused the claim of "demo-laptop" on the repository "a", held by "demo-desktop"
+    And the hub refused the claim of "demo-laptop" on the repository "b", which another machine uses
+    And the hub refused the claim of "demo-laptop" on the repository "c", held by a machine removed since
+    When I open the page of the machine "demo-laptop"
+    Then the page shows a warning alert containing "The hub refused this machine's claim to maintain aaaaaaaa: demo-desktop maintains it. Stop maintaining it from demo-laptop, or set its maintenance to hub there."
+    And the page shows a warning alert containing "The hub refused this machine's claim to maintain bbbbbbbb: another machine uses it, so only the hub may maintain it. Stop maintaining it from demo-laptop, or set its maintenance to hub there."
+    And the page shows a warning alert containing "When this machine last reported, the hub refused its claim to maintain cccccccc: a machine removed from the hub held its lease, which the hub keeps until it runs out, as that machine may still be maintaining it. The claim can be granted once that lease runs out, or stop maintaining it from demo-laptop."
+    And the page has no accessibility violations
+
   Scenario: A failed run's Log says its log is on the machine while the machine is offline, and the keyboard opens it and goes back to the run
     Given a hub with sign-in off
     And a machine named "demo-laptop" is approved on the hub

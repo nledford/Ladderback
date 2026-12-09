@@ -260,3 +260,45 @@ fn a_read_answered_after_the_next_run_fell_due_is_not_followed_by_another() {
     assert!(!due.falls(&NextRun::WasDue(at(0))), "the opening read");
     assert!(due.falls(&NextRun::WasDue(at(30))), "fell due since");
 }
+
+/// A claim held by a machine removed since reads the machines again when
+/// that machine's lease stops binding (decision 210), so the page drops
+/// the date it gave; the earliest of it and every verdict's `review-at`.
+#[test]
+fn the_page_reads_again_when_a_removed_holders_lease_stops_binding() {
+    let refusing = |until: Option<i64>| HubMachineDto {
+        refused_claims: vec![api::RefusedClaimDto {
+            repository: "photos".to_owned(),
+            reason: api::RefusedClaimReasonDto::Held,
+            holder: None,
+            until: until.map(at),
+        }],
+        ..machine("demo-laptop", AT)
+    };
+    let reviewed = |minutes: i64| HubMachineDto {
+        coverage: Some(api::CoverageDto {
+            attention: None,
+            last_good_backup: None,
+            review_at: Some(at(minutes)),
+        }),
+        ..machine("demo-desktop", AT)
+    };
+    let read = |machines: Vec<HubMachineDto>| HubMachinesDto {
+        machines,
+        read_at: Some(at(-10)),
+    };
+    let minutes = |n: u64| Some(std::time::Duration::from_secs(n * 60));
+    assert_eq!(
+        machines_review(&read(vec![refusing(Some(20))])),
+        minutes(30)
+    );
+    assert_eq!(
+        machines_review(&read(vec![reviewed(5), refusing(Some(20))])),
+        minutes(15)
+    );
+    assert_eq!(
+        machines_review(&read(vec![reviewed(5), refusing(Some(2))])),
+        minutes(12)
+    );
+    assert_eq!(machines_review(&read(vec![refusing(None)])), None);
+}
