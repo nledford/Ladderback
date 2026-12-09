@@ -55,6 +55,30 @@ fn summary(id: &str, scheduled: bool, next_run: Option<&str>) -> PlanSummaryDto 
 }
 
 #[test]
+fn only_the_latest_form_opening_answer_is_accepted_in_either_response_order() {
+    let mut opening = FormOpening::default();
+    let change = opening.next();
+    let add = opening.next();
+    assert!(!FormOpening::accepts(Some(opening), change));
+    assert!(FormOpening::accepts(Some(opening), add));
+    assert!(FormOpening::accepts(Some(opening), add));
+    assert!(!FormOpening::accepts(Some(opening), change));
+
+    let another_change = opening.next();
+    assert!(!FormOpening::accepts(Some(opening), add));
+    assert!(FormOpening::accepts(Some(opening), another_change));
+    assert!(!FormOpening::accepts(None, another_change));
+}
+
+#[test]
+fn deleting_a_plan_closes_only_its_own_open_form() {
+    assert!(closes_deleted_form(Some("home"), "home"));
+    assert!(!closes_deleted_form(Some("work"), "home"));
+    // No form, a new form, and a disposed page have no matching plan ID.
+    assert!(!closes_deleted_form(None, "home"));
+}
+
+#[test]
 fn the_form_of_a_plan_shows_each_setting_it_has_a_field_for() {
     let form = PlanForm::of(&plan(home()));
     assert_eq!(form.text(Field::Name), "home");

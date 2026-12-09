@@ -17,15 +17,17 @@ mod standing;
 pub(crate) use end::{End, Outcome};
 pub(crate) use follow::{Awaited, Beat, Pace, Watched};
 pub(crate) use groups::{
-    Owner, Shown, Stuck, adopt_orphaned, orphaned_stuck, shown, unmanaged_stuck,
+    Owner, Shown, Stuck, adopt_orphaned, adoption_targets, orphaned_stuck, shown, unmanaged_stuck,
 };
 pub(crate) use panel::{Effect, Panel, Refusal, Run, Step, Told};
 pub(crate) use request::{
     Kind, adoption, cancel_path, groups_path, maintainer_path, operation_path, preview_path,
-    request, start_path, started_run, unreachable_after,
+    request, start_path, started_run, switch_request, unreachable_after,
 };
 pub(crate) use review::{Confirm, Fact, Review, Rows, Wait};
-pub(crate) use standing::Standing;
+pub(crate) use standing::{
+    ListRefusal, Pickable, Standing, intro, list_refusal, remember, visible,
+};
 
 #[cfg(test)]
 mod tests;

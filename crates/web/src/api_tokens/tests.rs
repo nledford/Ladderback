@@ -40,6 +40,32 @@ fn said(id: MessageId, args: &[(&'static str, MsgArg)]) -> String {
 }
 
 #[test]
+fn changing_permissions_distinguishes_password_refusals_other_failures_and_answers() {
+    let args = vec![("name".to_owned(), MsgArg::Text("value".to_owned()))];
+    let detail = Some("detail");
+    assert_eq!(
+        change_answer(Some(Err((ErrorCode::CurrentPasswordWrong, &args, detail)))),
+        ChangeAnswer::PasswordWrong(&args, detail)
+    );
+    assert_eq!(
+        change_answer(Some(Err((ErrorCode::ApiTokensUnavailable, &args, detail)))),
+        ChangeAnswer::Refused(ErrorCode::ApiTokensUnavailable, &args, detail)
+    );
+    let permissions = starts_backups();
+    let body = serde_json::to_string(&permissions).unwrap();
+    assert_eq!(
+        change_answer(Some(Ok(&body))),
+        ChangeAnswer::Saved(permissions)
+    );
+    assert_eq!(
+        change_answer(Some(Ok("not json"))),
+        ChangeAnswer::Unanswered
+    );
+    assert_eq!(change_answer(Some(Ok("null"))), ChangeAnswer::Unanswered);
+    assert_eq!(change_answer(None), ChangeAnswer::Unanswered);
+}
+
+#[test]
 fn a_form_without_a_label_or_a_permission_lacks_both_in_the_page_s_order() {
     assert_eq!(
         form("", PermissionsDto::default()).missing(),

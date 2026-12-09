@@ -15,7 +15,7 @@ use crate::components::alert::rules::AlertTone;
 use crate::components::{Alert, RadioGroup};
 use crate::live::reply;
 use crate::page;
-use crate::page_width::{GROUP, HEADING_ID, PageWidth, options};
+use crate::page_width::{Choice, GROUP, HEADING_ID, PageWidth, choose, options};
 use crate::text;
 
 /// The section: a radio group of Narrow and Full width, the one in effect
@@ -38,16 +38,17 @@ pub(super) fn PageWidthSection(
     Effect::new(move |_| {
         let wanted = PageWidth::from_kept(Some(chosen.get()));
         let current = width.get_untracked();
-        if wanted == current {
-            return;
-        }
-        if page::keep_page_width(wanted.to_keep()) {
-            refused.set(false);
-            width.set(wanted);
-        } else {
-            refused.set(true);
-            reply(Politeness::Assertive, &said);
-            chosen.set(current.value());
+        match choose(current, wanted, page::keep_page_width) {
+            Choice::Unchanged => {}
+            Choice::Applied(width_to_apply) => {
+                refused.set(false);
+                width.set(width_to_apply);
+            }
+            Choice::Refused(previous) => {
+                refused.set(true);
+                reply(Politeness::Assertive, &said);
+                chosen.set(previous.value());
+            }
         }
     });
     let choices = options(

@@ -26,7 +26,7 @@ use crate::components::{
 };
 use crate::daemon_log::level_name;
 use crate::live::reply;
-use crate::operations::first_read::FirstRead;
+use crate::operations::first_read::{self, FirstRead};
 use crate::operations::run_log::{self, LogNote};
 use crate::operations::{self, Name};
 use crate::operations_page::badge_of;
@@ -331,7 +331,7 @@ fn RunLog(localizer: Arc<Localizer>, id: String, opened: RwSignal<u64>) -> impl 
                 if phase.try_get_untracked().is_none() {
                     return;
                 }
-                if got.is_some() || before.is_some() || !sent.again(opened.get_untracked()) {
+                if !first_read::retry_log(sent, before, got.is_some(), || opened.get_untracked()) {
                     break got;
                 }
             };
@@ -377,10 +377,11 @@ fn RunLog(localizer: Arc<Localizer>, id: String, opened: RwSignal<u64>) -> impl 
     // answers; a later page's stays the button's to ask again.
     Effect::new(move |seen: Option<()>| {
         opened.track();
-        if seen.is_some()
-            && !read_once.get_untracked()
-            && phase.get_untracked() == Phase::Unreachable
-        {
+        if first_read::reopen_log(
+            seen.is_some(),
+            || read_once.get_untracked(),
+            || phase.get_untracked() == Phase::Unreachable,
+        ) {
             read_page.run(None);
         }
     });

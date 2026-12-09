@@ -9,8 +9,8 @@ use std::collections::HashSet;
 
 use api::{
     ApproveProposalDto, ErrorCode, ErrorDto, ForgetPlanDto, ForgetSideDto, MsgArg, PlanSettingDto,
-    ProposalDto, ProposalReviewDto, ProposalStatusDto, RejectProposalDto, RepositoryForgetDto,
-    SnapshotDto, SummaryLineDto,
+    ProposalDto, ProposalForgetPreviewDto, ProposalReviewDto, ProposalStatusDto, RejectProposalDto,
+    RepositoryForgetDto, SnapshotDto, SummaryLineDto,
 };
 use l10n::{MessageId, msg};
 
@@ -259,6 +259,23 @@ pub(crate) fn rejected_before(review: &ProposalReviewDto) -> Said {
         msg::UI_PROPOSAL_REJECTED_BEFORE,
         vec![("count", MsgArg::Count(review.rejected))],
     )
+}
+
+/// The preview visible to the person and the digest approving it would send.
+/// Starting another read clears both until a new answer arrives.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct PreviewState {
+    pub(crate) shown: Option<Vec<RepositoryShown>>,
+    pub(crate) digest: Option<String>,
+}
+
+impl PreviewState {
+    pub(crate) fn answered(preview: ProposalForgetPreviewDto) -> Self {
+        Self {
+            shown: Some(preview.repositories.iter().map(repository_shown).collect()),
+            digest: preview.digest,
+        }
+    }
 }
 
 /// Whether the page offers Approve for `review`, with the digest of the

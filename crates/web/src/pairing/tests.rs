@@ -1,6 +1,53 @@
 use super::*;
 
 #[test]
+fn paired_machine_keeps_its_last_row_and_stops_acting_when_no_longer_waiting() {
+    let agent = |id: &str, status| HubAgentDto {
+        machine_id: id.to_owned(),
+        hostname: id.to_owned(),
+        key: format!("key-{id}"),
+        fingerprint: format!("fingerprint-{id}"),
+        status,
+        since: "2026-11-21T10:00:00Z".to_owned(),
+        seconds_ago: 0,
+        looks_like: None,
+        second_machine_at: None,
+    };
+    let mut retained = None;
+    assert!(!paired_gone(retained.is_some(), paired_waits(&[], "one")));
+    let pending = vec![
+        agent("other", AgentStatusDto::Pending),
+        agent("one", AgentStatusDto::Pending),
+    ];
+    if let Some(row) = paired_row(&pending, "one") {
+        retained = Some(row.clone());
+    }
+    assert!(paired_waits(&pending, "one"));
+    assert!(!paired_gone(
+        retained.is_some(),
+        paired_waits(&pending, "one")
+    ));
+    let approved = vec![agent("one", AgentStatusDto::Approved)];
+    assert!(!paired_waits(&approved, "one"));
+    assert!(paired_gone(
+        retained.is_some(),
+        paired_waits(&approved, "one")
+    ));
+    let removed = vec![agent("other", AgentStatusDto::Pending)];
+    if let Some(row) = paired_row(&removed, "one") {
+        retained = Some(row.clone());
+    }
+    assert_eq!(
+        retained.as_ref().map(|row| row.fingerprint.as_str()),
+        Some("fingerprint-one")
+    );
+    assert!(paired_gone(
+        retained.is_some(),
+        paired_waits(&removed, "one")
+    ));
+}
+
+#[test]
 fn a_loopback_address_is_warned_of_as_one_another_machine_cant_reach() {
     for address in [
         "http://127.0.0.1:9898",

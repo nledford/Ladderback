@@ -150,3 +150,14 @@ fn the_history_area_shows_a_wait_a_read_an_absence_or_an_empty_repository() {
         }
     }
 }
+
+#[test]
+fn adoption_targets_are_offered_only_by_the_maintaining_agent() {
+    let targets = vec!["home".to_owned(), "work".to_owned()];
+    assert_eq!(
+        adoption_targets(true, &targets).collect::<Vec<_>>(),
+        vec![(0, &targets[0]), (1, &targets[1])]
+    );
+    assert!(adoption_targets(false, &targets).next().is_none());
+    assert!(adoption_targets(true, &[]).next().is_none());
+}

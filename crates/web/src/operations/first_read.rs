@@ -29,5 +29,28 @@ impl FirstRead {
     }
 }
 
+/// Whether a log read is sent again immediately after its answer. Only a
+/// failed first page can consume an opening that came while it was out;
+/// failures of older pages remain the reader's to retry.
+pub(crate) fn retry_log(
+    sent: FirstRead,
+    before: Option<u64>,
+    answered: bool,
+    openings: impl FnOnce() -> u64,
+) -> bool {
+    !answered && before.is_none() && sent.again(openings())
+}
+
+/// Whether a stream opening asks for the first log page again. Once any
+/// page has been read, an unreachable older page remains the reader's to
+/// retry. The effect's initial observation is not an opening.
+pub(crate) fn reopen_log(
+    seen: bool,
+    read_once: impl FnOnce() -> bool,
+    unreachable: impl FnOnce() -> bool,
+) -> bool {
+    seen && !read_once() && unreachable()
+}
+
 #[cfg(test)]
 mod tests;
