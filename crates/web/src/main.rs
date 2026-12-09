@@ -129,6 +129,9 @@ mod plans_page;
 mod proposals;
 // The "Pending changes" page's DOM glue; `proposals.rs` decides for it.
 mod proposals_page;
+// The hub's recovery hold as the Machines tab says it, decided on the
+// host; `settings/machines.rs` is its glue.
+mod recovery_hold;
 // What the restart section of Settings offers, says and waits for, decided
 // on the host; `settings.rs` is its glue.
 mod restart;
