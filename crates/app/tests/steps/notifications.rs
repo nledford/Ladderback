@@ -622,6 +622,16 @@ fn config_reported(agent: &mut Agent, events: usize) {
     );
 }
 
+#[given("the operation log can't be read")]
+fn operation_log_unreadable(agent: &mut Agent) {
+    agent.notifications.operations.fails_to_get();
+}
+
+#[then("the unreadable operation log is reported")]
+fn operation_log_reported(agent: &mut Agent) {
+    assert_eq!(agent.notifications.reports.len(), 1);
+}
+
 #[then(
     expr = "the configuration is refused because the rule {string} sends to no channel {string}"
 )]
