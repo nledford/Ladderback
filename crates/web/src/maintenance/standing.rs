@@ -4,7 +4,9 @@
 use api::{MaintainedRepositoryDto, MaintenanceStandingDto, RepositoryMaintenanceDto};
 use l10n::{MessageId, msg};
 
-/// A repository's remembered maintenance state and its latest standing.
+/// A repository to pick: its alias, whether this agent maintains it, where
+/// this paired machine stands on maintaining it, and who its entry asks to
+/// maintain it.
 pub(crate) type Pickable = (
     String,
     bool,

@@ -53,12 +53,18 @@
 # chosen tab's, sends the list, create and revoke requests, opens and closes
 # the two dialogs, clears a new token's text when its dialog is left, and
 # writes the text to the clipboard. Which section a fragment names, which tab
-# shown a changed fragment chooses, each section's own and what each panel
-# holds are `settings_tabs.rs`'s; what the form lacks, the request it sends,
-# which field a refusal is about, how a scope and a last use read and the
-# words of each button and dialog are `api_tokens.rs`'s, both mutated on the
-# host; the `@ui` scenarios of `features/ui/settings.feature` and
-# `features/security/api_tokens.feature` run the glue in Chromium.
+# shown a changed fragment chooses, each section's own, what each panel
+# holds, which sections the session offers (`offers_sign_in`) and which
+# machine section the daemon gets (`machine_section`) are `settings_tabs.rs`'s;
+# what the form lacks, the request it sends, which field a refusal is about,
+# what a permissions change's answer means (`change_answer`), how a scope and
+# a last use read and the words of each button and dialog are
+# `api_tokens.rs`'s, both mutated on the host. Still decided in the glue
+# (#739): which token's row takes the saved permissions, and the restart
+# section's handling of its offer, ask and cancel answers and whether a
+# refusal is the pending one (`RestartSection`). The `@ui` scenarios of
+# `features/ui/settings.feature` and `features/security/api_tokens.feature`
+# run the glue in Chromium.
 #
 # `crates/web/src/settings/password.rs` is the DOM glue of Settings' admin
 # password section (security §10.1, decision 70): it holds the form's
@@ -80,7 +86,9 @@
 # shows, the plan a form sends, the plan a new form starts from, which field
 # a refusal is about and in whose words, which ID a save's answer names,
 # whether a saved plan still waits for its next run and how often and how
-# long it is read again, and the words of each button, announcement and
+# long it is read again, that only the latest form opening is shown
+# (`FormOpening`), that deleting a plan closes only its own form
+# (`closes_deleted_form`), and the words of each button, announcement and
 # dialog are `plans.rs`'s, mutated on the host; the `@ui` scenarios of
 # `features/ui/plans.feature` run the glue in Chromium.
 #
@@ -135,24 +143,26 @@
 # `maintenance::Panel` and `stats::StatsPanel` decide (`Page::act`:
 # say it, open or close the review, read the history again, wait for the run,
 # move focus); and drawing the elements, which includes leaving out what has
-# nothing to say (an unmanaged group's paths when it has none, the sentence
-# that no plan could adopt it when it has no plan to offer, and the
-# maintenance and adoption buttons of a repository the daemon says this agent
-# does not maintain, with the sentence that says why in their place); and
+# nothing to say (an unmanaged group's paths when it has none, and the
+# sentence that no plan could adopt it when it has no plan to offer); and
 # reading the offset of the viewer's clock from the browser's `Date`
-# (`viewer_offset`, which `formatting.rs` tests in `just test-wasm`). The
-# maintenance journeys of `features/ui/maintenance.feature` and the stats
-# journeys of `features/ui/stats.feature` check it in Chromium. Everything
-# the page
-# decides is decided on the host and mutated there: the request and the review
-# of a preview, the rows, the adoptions, what shows of the history, what the
-# page holds while a request is out or a run goes on and what it does next,
-# the refusals that read the history again, whether the daemon is called
-# unreachable, and the pace and patience of the wait for a run
-# (`maintenance.rs` and its modules in `maintenance/`), the message and
-# arguments of every sentence
-# (`wording.rs`), and the stats' rows, when they were taken and what the
-# section holds and says while a read is out (`stats.rs`).
+# (`viewer_offset`, which `formatting.rs` tests in `just test-wasm`). It also
+# still decides when the page's heading calls the daemon unreachable while
+# the repositories are read (`gone`, the pace check and `cut_off`), to move
+# to the host under #739. The maintenance journeys of
+# `features/ui/maintenance.feature` and the stats journeys of
+# `features/ui/stats.feature` check it in Chromium. Everything else the page
+# decides is decided on the host and mutated there: the request and the
+# review of a preview, the rows, the adoptions and which repositories offer
+# them (`maintenance::adoption_targets`), which maintenance details, buttons
+# and sentences show for a repository this agent does or doesn't maintain
+# (`maintenance::visible`, `intro`), the switch's request, what the page holds
+# while a request is out or a run goes on and what it does next, the
+# refusals that read the history again, and the pace and patience of the
+# wait for a run (`maintenance.rs` and its modules in `maintenance/`), the
+# message and arguments of every sentence (`wording.rs`), and the stats'
+# rows, when they were taken and what the section holds and says while a
+# read is out (`stats.rs`).
 #
 # `crates/web/src/snapshot_page.rs` is the DOM glue of a snapshot's page
 # (§4.4): it reads the alias and snapshot from the address, sends each read of
@@ -199,8 +209,12 @@
 # `features/ui/approving_machines.feature`), sends the approval and says its
 # answer. What a read changes and whether the tab still waits for its first
 # answer, what the tables show while live updates are paused, what waits and
-# what the resume says are `crates/web/src/machines_list.rs`'s, tested
-# on the host and gated. What the step-up asks and how it is checked, which
+# what the resume says are `crates/web/src/machines_list.rs`'s, and what the
+# recovery hold's line says and when a later read announces it are
+# `crates/web/src/recovery_hold.rs`'s, both tested on the host and gated.
+# Still decided in the glue (#739): whether a read announces a newly refused
+# second computer (the `read` closure's gate). What the step-up asks and how
+# it is checked, which
 # agent a key approves and each refusal's code are the hub's, tested on the
 # host (`crates/adapters/http/src/hub_pages/tests/`, `crates/app/src/pairing/`
 # and the acceptance scenarios of
@@ -241,7 +255,9 @@
 # `crates/web/src/operations.rs`, its badge by
 # `crates/web/src/operations_page.rs`, which note the Log section shows and
 # the words of each line's time by `crates/web/src/operations/run_log.rs`,
-# whether a first read that reached no daemon is sent again at once by
+# whether a first read that reached no daemon is sent again at once
+# (`retry_log`) and whether a failed first read is sent again when the page
+# is shown again (`reopen_log`) by
 # `crates/web/src/operations/first_read.rs`, and that the route leaves its
 # title to the page by `crates/web/src/routes.rs`; the daemon's paging and
 # caps are `domain`'s and the store's. The `@ui` scenarios of
