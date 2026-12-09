@@ -20,6 +20,15 @@ pub(crate) fn still_waiting(pairing: &MachinePairingDto) -> bool {
     pairing.hub.is_some() && pairing.heard.as_ref().is_none_or(|heard| !heard.approved)
 }
 
+/// Whether to read again after a read: a successful read replaces the
+/// previous standing, while a failed read leaves it unchanged.
+pub(crate) fn read_again(
+    read: Option<&MachinePairingDto>,
+    previous: Option<&MachinePairingDto>,
+) -> bool {
+    read.or(previous).is_some_and(still_waiting)
+}
+
 /// What the tab says of how the machine's pairing stands, none before it
 /// paired: approved or waiting, under another hostname or its own, or that
 /// the hub hasn't said anything since the daemon started.

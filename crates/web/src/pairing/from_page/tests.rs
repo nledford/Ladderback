@@ -85,6 +85,28 @@ fn the_tab_reads_again_only_while_the_machine_may_still_wait() {
     }
 }
 
+/// A failed read retains the last standing; a successful one supersedes it.
+#[test]
+fn polling_follows_the_latest_successful_read() {
+    let waiting = MachinePairingDto {
+        hub: Some(hub()),
+        heard: heard(false, None),
+        fork: None,
+    };
+    let approved = MachinePairingDto {
+        hub: Some(hub()),
+        heard: heard(true, None),
+        fork: None,
+    };
+    assert!(!read_again(None, None));
+    assert!(read_again(None, Some(&waiting)));
+    assert!(!read_again(None, Some(&approved)));
+    assert!(!read_again(Some(&approved), None));
+    assert!(read_again(Some(&waiting), None));
+    assert!(!read_again(Some(&approved), Some(&waiting)));
+    assert!(read_again(Some(&waiting), Some(&approved)));
+}
+
 /// The review says how the hub's certificate is checked, and that a plain
 /// `http://` address has none.
 #[test]

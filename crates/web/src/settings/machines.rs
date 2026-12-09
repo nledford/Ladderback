@@ -165,25 +165,6 @@ pub(super) fn of_machine(localizer: &Localizer, id: l10n::MessageId, hostname: &
     )
 }
 
-/// Lands one read's answer in `listed`, or its lack of one: an answer
-/// replaces the rows, and no answer keeps them, or says the hub didn't
-/// answer while none has. Whether the tab still waits for its first answer.
-fn land(listed: Listed, read: Option<HubAgentsDto>) -> bool {
-    if let Some(read) = read {
-        let _ = listed.agents.try_set(read.machines);
-        let _ = listed.state.try_set(State::Ready);
-        return false;
-    }
-    let waiting = matches!(
-        listed.state.try_get_untracked(),
-        Some(State::Loading | State::Unreachable)
-    );
-    if waiting {
-        let _ = listed.state.try_set(State::Unreachable);
-    }
-    waiting
-}
-
 /// Reads the list into `listed`, paced by `rereads` (`ws::reread_hub`). A
 /// read that brings in a refused second computer the tables didn't show is
 /// said politely, unless the tables are paused, whose resume says it, or it
@@ -195,13 +176,13 @@ fn read(listed: Listed, rereads: StoredValue<Rereads>, visit: &Visit, localizer:
         rereads,
         visit,
         (READ_PATIENCE, ASK_AGAIN),
-        move |read| {
+        move |read: Option<HubAgentsDto>| {
             let answered = read.is_some();
             let before = (listed.state.try_get_untracked() == Some(State::Ready)
                 && !listed.paused_untracked())
             .then(|| listed.agents.try_get_untracked())
             .flatten();
-            let waiting = land(listed, read);
+            let waiting = listed.land(read.map(|read| read.machines));
             if answered {
                 let owed = rereads.try_with_value(Rereads::owes).unwrap_or(false);
                 listed.answered(owed);

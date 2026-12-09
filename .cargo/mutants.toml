@@ -197,9 +197,9 @@
 # says politely that a machine started waiting, opens the review, refuses an
 # empty step-up without asking the hub (decision 193; an `@ui` scenario of
 # `features/ui/approving_machines.feature`), sends the approval and says its
-# answer. What the tables show while live updates are
-# paused, what waits and what the resume says are
-# `crates/web/src/machines_list.rs`'s, tested
+# answer. What a read changes and whether the tab still waits for its first
+# answer, what the tables show while live updates are paused, what waits and
+# what the resume says are `crates/web/src/machines_list.rs`'s, tested
 # on the host and gated. What the step-up asks and how it is checked, which
 # agent a key approves and each refusal's code are the hub's, tested on the
 # host (`crates/adapters/http/src/hub_pages/tests/`, `crates/app/src/pairing/`
@@ -320,8 +320,8 @@
 # pairing, keeps the token the review showed, places a refusal in the field
 # or the dialog, and reads how the pairing stands while the tab is open.
 # What it says of the pairing, of the hub's certificate and of a refused
-# step-up, and when it reads again, are `pairing/from_page.rs`'s, mutated on
-# the host; the daemon's answers are tested in
+# step-up, and whether a successful or failed read calls for another, are
+# `pairing/from_page.rs`'s, mutated on the host; the daemon's answers are tested in
 # `crates/adapters/http/src/machine_pairing/tests.rs`. The `@ui` scenarios of
 # `features/ui/pairing_from_the_machines_page.feature` run the glue in
 # Chromium.

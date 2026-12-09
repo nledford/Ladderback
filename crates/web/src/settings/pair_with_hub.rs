@@ -37,8 +37,8 @@ use crate::components::{
 };
 use crate::live::say;
 use crate::pairing::from_page::{
-    WAITING_READ_EVERY, certificate_said, fork_said, news, pairing_said, step_up_failed_said,
-    still_waiting,
+    WAITING_READ_EVERY, certificate_said, fork_said, news, pairing_said, read_again,
+    step_up_failed_said,
 };
 use crate::repositories::Sentence;
 use crate::routes::{refused_sentence, text_with};
@@ -125,15 +125,14 @@ fn watch(
                     let read = ws::poll::<MachinePairingDto>(&url, READ_PATIENCE).await;
                     let waiting = match read {
                         Some(read) => {
-                            let waiting = still_waiting(&read);
+                            let waiting = read_again(Some(&read), None);
                             if standing.try_set(Some(read)).is_some() {
                                 return;
                             }
                             waiting
                         }
                         None => {
-                            standing
-                                .try_with_untracked(|now| now.as_ref().is_some_and(still_waiting))
+                            standing.try_with_untracked(|now| read_again(None, now.as_ref()))
                                 == Some(true)
                         }
                     };
