@@ -96,13 +96,13 @@ jobs:
       # The toolchain and the wasm32 target rust-toolchain.toml names.
       - run: rustup toolchain install
       # Trunk's pre-build hook installs Tailwind with npm (crates/web/Trunk.toml).
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ui-tests/.nvmrc
       # Check the exact offered languages in the commit being packaged.
       - name: Check release translations
         run: node scripts/translations.ts check
-      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: just,trunk
       # dist builds with `cargo auditable build` (dist-workspace.toml), so the
@@ -110,7 +110,7 @@ jobs:
       # the SHA-256 install-action's manifest records for it; `fallback: none`,
       # so a release missing from that manifest fails the step rather than
       # installing an unchecked build with cargo-binstall.
-      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-auditable@0.7.7
           fallback: none

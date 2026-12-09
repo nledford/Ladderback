@@ -341,7 +341,7 @@ jobs:
       # ui-tests/.nvmrc, which a pull request of its own bumps (development.md
       # §13.8).
       - if: matrix.skip != 'true' && runner.os == 'Linux'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ui-tests/.nvmrc
           package-manager-cache: false
@@ -356,7 +356,7 @@ jobs:
           test -n "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - if: matrix.skip != 'true' && runner.os == 'Linux'
-        uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: mdbook@${{ steps.mdbook.outputs.version }}
       # `just docs-site`'s three lines, for a docs-only pull request.
@@ -387,7 +387,7 @@ jobs:
         if: matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
         run: echo "version=$(just --evaluate leptosfmt_version)" >> "$GITHUB_OUTPUT"
       - if: matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
-        uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: leptosfmt@${{ steps.leptosfmt.outputs.version }}
       # cargo-mutants at the version the Justfile pins (its
@@ -397,7 +397,7 @@ jobs:
         if: matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
         run: echo "version=$(just --evaluate cargo_mutants_version)" >> "$GITHUB_OUTPUT"
       - if: matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
-        uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-mutants@${{ steps.cargo-mutants.outputs.version }}
       # The rustic CLI the profile golden tests compare against (§6.2): the
@@ -483,7 +483,7 @@ jobs:
         with:
           tools: just,trunk
       # The web UI's Tailwind build and precompression run on Node.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ui-tests/.nvmrc
           package-manager-cache: false
@@ -546,11 +546,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ui-tests/.nvmrc
           package-manager-cache: false
-      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: just
       - uses: $/.github/actions/npm-ci
@@ -694,11 +694,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ui-tests/.nvmrc
           package-manager-cache: false
-      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: just
       - uses: $/.github/actions/npm-ci
@@ -764,7 +764,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ui-tests/.nvmrc
           package-manager-cache: false
@@ -797,13 +797,13 @@ jobs:
         with:
           generation: v1-wasm
           tools: just
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ui-tests/.nvmrc
           package-manager-cache: false
       - id: wasm-bindgen
         run: echo "version=$(just _wasm-bindgen-version)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
       - run: just test-wasm
@@ -822,7 +822,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: just,zizmor
       # Not in install-action's list: the official release, checked against
@@ -931,7 +931,7 @@ jobs:
       # `just test-release` asks scripts/release-test-packages.ts for the
       # packages, their features and the leak check, with the Node every job
       # sets up (ui-tests/.nvmrc).
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ui-tests/.nvmrc
           package-manager-cache: false
@@ -975,7 +975,7 @@ jobs:
       # nothing is installed, so no cache. It runs even when `just deny`
       # failed, so a RustSec advisory doesn't hide an npm one.
       - if: ${{ !cancelled() }}
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ui-tests/.nvmrc
           package-manager-cache: false
@@ -1044,7 +1044,7 @@ jobs:
       # `cargo_mutants_version` line says why); `just mutants` refuses another.
       - id: cargo-mutants
         run: echo "version=$(just --evaluate cargo_mutants_version)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-mutants@${{ steps.cargo-mutants.outputs.version }}
       # Two mutants at a time: each builds in its own copy of the tree, and the
@@ -1132,7 +1132,7 @@ jobs:
       # cargo-mutants at the version the Justfile pins, as in `mutants-shard`.
       - id: cargo-mutants
         run: echo "version=$(just --evaluate cargo_mutants_version)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-mutants@${{ steps.cargo-mutants.outputs.version }}
       - id: mutants
@@ -1249,7 +1249,7 @@ jobs:
       # cargo-mutants at the version the Justfile pins, as in `mutants-shard`.
       - id: cargo-mutants
         run: echo "version=$(just --evaluate cargo_mutants_version)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-mutants@${{ steps.cargo-mutants.outputs.version }}
       - id: mutants
