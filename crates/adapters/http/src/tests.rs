@@ -6,6 +6,7 @@ mod panics;
 use std::collections::HashMap;
 
 use axum::http::Request;
+use futures::StreamExt;
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
