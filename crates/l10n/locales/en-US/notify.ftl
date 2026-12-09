@@ -100,6 +100,15 @@ notify-hub-unreachable = The { -machine } { $machine } hasn't reached its { -hub
 # $at (instant): when the machine reached its hub again, read in UTC; the zone's name follows it.
 notify-hub-reachable = The { -machine } { $machine } reached its { -hub } again at { DATETIME($at) } { DATETIME($at, timeZoneName: "short") }.
 
+# This machine saw two hubs recovered from one Recovery Kit, a forked recovery; the machine sends this itself, through its own rules, once (technical design §7.2, §11; decision 212).
+# $machine (text): this machine's hostname, such as laptop.
+# $since (instant): when the machine first saw the two hubs, read in UTC; the zone's name follows it.
+# $hub (text): the key fingerprint of the hub this machine follows, or of the one it reached first when it follows neither.
+# $number (number): the number of the recovery that led to that hub's key.
+# $other (text): the key fingerprint of the other hub.
+# $other_number (number): the other hub's recovery number.
+notify-hub-forked = The { -machine } { $machine } saw on { DATETIME($since) } { DATETIME($since, timeZoneName: "short") } that two { -hub(form: "other") } were recovered from one Recovery Kit: the { -hub } whose key is { $hub }, under recovery { $number }, and the { -hub } whose key is { $other }, under recovery { $other_number }. It runs nothing in its repositories but checks until a token from the { -hub } you keep pairs it again.
+
 # The hub's Recovery Kit, which holds its recovery seed, was viewed (technical design §11; decision 120). The seed is never in the message.
 # $way (text): how it was viewed: page, download or command.
 # $user (text): who viewed it: admin, for the signed-in admin, or the name of the operating-system user who ran the command.
@@ -173,6 +182,9 @@ notify-title-hub-unreachable = Hub unreachable
 
 # The title of a notification that this machine, which said it couldn't reach its hub, reached it again.
 notify-title-hub-reachable = Hub reachable again
+
+# The title of a notification that this machine saw two hubs recovered from one Recovery Kit.
+notify-title-hub-forked = Two hubs recovered from one Recovery Kit
 
 # The title of a notification that the hub's Recovery Kit was viewed.
 notify-title-hub-recovery-kit-viewed = Recovery Kit viewed
