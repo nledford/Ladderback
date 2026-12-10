@@ -115,3 +115,9 @@ fn any_answer_even_a_refusal_says_the_daemon_is_reachable_and_silence_says_not()
     assert!(!unreachable_after(true));
     assert!(unreachable_after(false));
 }
+
+#[test]
+fn switching_asks_for_the_opposite_of_the_state_when_the_dialog_opened() {
+    assert!(!switch_request(true).maintain_here);
+    assert!(switch_request(false).maintain_here);
+}

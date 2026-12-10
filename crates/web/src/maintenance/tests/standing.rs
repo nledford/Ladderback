@@ -2,6 +2,7 @@
 //! §4.4; decision 184).
 
 use api::MaintainedRepositoryDto;
+use l10n::msg;
 
 use super::*;
 
@@ -51,4 +52,66 @@ fn an_older_answer_arriving_first_is_dropped_too() {
     assert_eq!(standing.shown, None);
     standing.looked(newer, "nas", vec![maintained("nas")]);
     assert_eq!(standing.shown, Some(maintained("nas")));
+}
+
+#[test]
+fn a_refused_first_list_shows_an_error_but_a_later_refusal_keeps_the_list() {
+    assert_eq!(list_refusal(true), ListRefusal::Show);
+    assert_eq!(list_refusal(false), ListRefusal::Keep);
+}
+
+#[test]
+fn remembering_a_switch_changes_only_that_repository_and_keeps_its_standing() {
+    use api::{MaintenanceStandingDto as StandingDto, RepositoryMaintenanceDto as Owner};
+
+    let mut rows = Some(vec![
+        (
+            "nas".to_owned(),
+            false,
+            Some(StandingDto::NotOurs),
+            Owner::Hub,
+        ),
+        ("usb".to_owned(), true, None, Owner::Local),
+    ]);
+    remember(&mut rows, "nas", true);
+    assert_eq!(
+        rows.as_ref().unwrap()[0],
+        (
+            "nas".to_owned(),
+            true,
+            Some(StandingDto::NotOurs),
+            Owner::Local
+        )
+    );
+    assert_eq!(
+        rows.as_ref().unwrap()[1],
+        ("usb".to_owned(), true, None, Owner::Local)
+    );
+    remember(&mut rows, "nas", false);
+    assert_eq!(
+        rows.as_ref().unwrap()[0],
+        (
+            "nas".to_owned(),
+            false,
+            Some(StandingDto::NotOurs),
+            Owner::None
+        )
+    );
+    remember(&mut rows, "missing", true);
+    assert_eq!(
+        rows.as_ref().unwrap()[1],
+        ("usb".to_owned(), true, None, Owner::Local)
+    );
+    let mut absent = None;
+    remember(&mut absent, "nas", true);
+    assert!(absent.is_none());
+}
+
+#[test]
+fn maintenance_details_and_introduction_follow_the_current_owner() {
+    assert_eq!(intro(true), msg::UI_MAINTENANCE_BODY);
+    assert_eq!(intro(false), msg::UI_MAINTENANCE_ELSEWHERE);
+    assert_eq!(visible(true, Some("last check")), Some("last check"));
+    assert_eq!(visible(false, Some("last check")), None);
+    assert_eq!(visible(true, None::<&str>), None);
 }

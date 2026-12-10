@@ -36,6 +36,28 @@ fn review(needs_forget_preview: bool) -> ProposalReviewDto {
 }
 
 #[test]
+fn an_answered_preview_offers_approve_only_with_its_digest() {
+    let review = review(true);
+    let preview = PreviewState::answered(ProposalForgetPreviewDto {
+        repositories: Vec::new(),
+        digest: Some("old".to_owned()),
+    });
+    assert!(can_approve(&review, preview.digest.as_deref()));
+    let incomplete = PreviewState::answered(ProposalForgetPreviewDto {
+        repositories: Vec::new(),
+        digest: None,
+    });
+    assert_eq!(incomplete.shown, Some(Vec::new()));
+    assert!(!can_approve(&review, incomplete.digest.as_deref()));
+    let complete = PreviewState::answered(ProposalForgetPreviewDto {
+        repositories: Vec::new(),
+        digest: Some("new".to_owned()),
+    });
+    assert!(can_approve(&review, complete.digest.as_deref()));
+    assert_eq!(complete.digest.as_deref(), Some("new"));
+}
+
+#[test]
 fn the_page_lists_only_the_pending_proposals_in_the_daemons_order() {
     let listed = pending(vec![
         proposal("newest", ProposalStatusDto::Pending, None),

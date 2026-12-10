@@ -53,6 +53,24 @@ impl Listed {
         }
     }
 
+    /// Lands a read, keeping the last rows when the hub did not answer.
+    /// Returns whether the tab still waits for its first answer.
+    pub(crate) fn land(self, read: Option<Vec<HubAgentDto>>) -> bool {
+        let state = if read.is_none() {
+            self.state.try_get_untracked()
+        } else {
+            None
+        };
+        let (next, waiting) = read_state(state, read.is_some());
+        if let Some(agents) = read {
+            let _ = self.agents.try_set(agents);
+        }
+        if let Some(next) = next {
+            let _ = self.state.try_set(next);
+        }
+        waiting
+    }
+
     /// Holds the lists as they are now. Lists already paused keep the copy
     /// they took then.
     pub(crate) fn pause(self) {
@@ -249,6 +267,18 @@ impl Listed {
                 })
                 .unwrap_or_default()
         })
+    }
+}
+
+/// The state to set after a read, if any, and whether to keep waiting for
+/// the first answer. A disposed state is left alone.
+fn read_state(state: Option<State>, answered: bool) -> (Option<State>, bool) {
+    if answered {
+        (Some(State::Ready), false)
+    } else if matches!(state, Some(State::Loading | State::Unreachable)) {
+        (Some(State::Unreachable), true)
+    } else {
+        (None, false)
     }
 }
 
@@ -590,6 +620,47 @@ mod tests {
     /// The words' text, isolation marks aside.
     fn said(words: &Words) -> String {
         text_with(&Localizer::new(&[]), words.id, &words.args).replace(['\u{2066}', '\u{2069}'], "")
+    }
+
+    #[test]
+    fn unanswered_reads_wait_only_until_a_first_answer() {
+        for state in [State::Loading, State::Unreachable, State::Ready] {
+            let old = agent("old", AgentStatusDto::Pending, 5);
+            let listed = listed(vec![old.clone()]);
+            listed.state.set(state);
+            let waiting = listed.land(None);
+            assert_eq!(waiting, state != State::Ready);
+            assert_eq!(
+                listed.state.get_untracked(),
+                if state == State::Ready {
+                    State::Ready
+                } else {
+                    State::Unreachable
+                }
+            );
+            assert_eq!(listed.agents.get_untracked(), vec![old]);
+        }
+    }
+
+    #[test]
+    fn answered_reads_replace_rows_and_stop_waiting_in_every_state() {
+        for state in [State::Loading, State::Unreachable, State::Ready] {
+            let listed = listed(vec![agent("old", AgentStatusDto::Pending, 5)]);
+            listed.state.set(state);
+            let new = agent("new", AgentStatusDto::Approved, 1);
+            assert!(!listed.land(Some(vec![new.clone()])));
+            assert_eq!(listed.state.get_untracked(), State::Ready);
+            assert_eq!(listed.agents.get_untracked(), vec![new]);
+        }
+    }
+
+    #[test]
+    fn reads_after_the_list_is_disposed_do_not_wait() {
+        let owner = Owner::new();
+        let listed = owner.with(Listed::new);
+        owner.cleanup();
+        assert!(!listed.land(None));
+        assert!(!listed.land(Some(vec![agent("new", AgentStatusDto::Pending, 1)])));
     }
 
     #[test]

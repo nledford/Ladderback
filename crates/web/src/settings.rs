@@ -64,11 +64,11 @@ use leptos_router::hooks::use_url;
 
 use crate::announcer::Politeness;
 use crate::api_tokens::{
-    CREATE_ID, CREATED_BODY_ID, Field, Form, HEADING_ID, LABEL_MAX_CHARS, LastUsed, ListReads,
-    REVOKE_BODY_ID, ROWS, Said, TOKENS_PATH, TokenForm, change_id, change_label, change_path,
-    change_request, change_title, changed, chosen_of, created, created_body, error_of, field_of,
-    granted_of, list_refusal_tone, new_token, permissions_from, problems_of, revoke_id,
-    revoke_label, revoke_path, revoke_title, revoked,
+    CREATE_ID, CREATED_BODY_ID, ChangeAnswer, Field, Form, HEADING_ID, LABEL_MAX_CHARS, LastUsed,
+    ListReads, REVOKE_BODY_ID, ROWS, Said, TOKENS_PATH, TokenForm, change_answer, change_id,
+    change_label, change_path, change_request, change_title, changed, chosen_of, created,
+    created_body, error_of, field_of, granted_of, list_refusal_tone, new_token, permissions_from,
+    problems_of, revoke_id, revoke_label, revoke_path, revoke_title, revoked,
 };
 use crate::components::ACTIONS;
 use crate::components::alert::rules::AlertTone;
@@ -91,7 +91,7 @@ use crate::restart::{
 };
 use crate::routes::{PAGE_HEADING_ID, PageHeading, instant, refused_sentence, text_with};
 use crate::session::{Standing, waiting_password, waiting_tone};
-use crate::settings_tabs::{Section, tab_named};
+use crate::settings_tabs::{Section, machine_section, offers_sign_in, tab_named};
 use crate::variants::{Rem, Size, Tone};
 use crate::ws::{self, Got, Phase, Posted};
 use crate::{page, text};
@@ -164,7 +164,7 @@ fn SettingsTabs(localizer: Arc<Localizer>, hub: bool) -> impl IntoView {
         let panel = view! { <PageWidthSection localizer=Arc::clone(&localizer) width=width /> };
         sections.push((Section::PageWidth, panel.into_any()));
     }
-    if matches!(standing, Some(Standing::Off | Standing::SignedIn)) {
+    if offers_sign_in(standing) {
         let password =
             view! { <AdminPassword localizer=Arc::clone(&localizer) on=!off waiting=waiting /> };
         let signing_in = view! { <SignInSection localizer=Arc::clone(&localizer) on=!off /> };
@@ -179,14 +179,13 @@ fn SettingsTabs(localizer: Arc<Localizer>, hub: bool) -> impl IntoView {
     let ai_agents =
         view! { <AiAgentsSection localizer=Arc::clone(&localizer) on=!off read=ai_agents_read /> };
     sections.push((Section::AiAgents, ai_agents.into_any()));
-    if hub {
-        let agents = view! { <agents::Agents localizer=Arc::clone(&localizer) on=signed_in /> };
-        sections.push((Section::Agents, agents.into_any()));
+    let machines = machine_section(hub);
+    let machines_panel = if machines == Section::Agents {
+        view! { <agents::Agents localizer=Arc::clone(&localizer) on=signed_in /> }.into_any()
     } else {
-        let pair =
-            view! { <pair_with_hub::PairWithHub localizer=Arc::clone(&localizer) on=!off /> };
-        sections.push((Section::PairWithHub, pair.into_any()));
-    }
+        view! { <pair_with_hub::PairWithHub localizer=Arc::clone(&localizer) on=!off /> }.into_any()
+    };
+    sections.push((machines, machines_panel));
     let restart = view! { <RestartSection localizer=Arc::clone(&localizer) /> };
     let allowlist = view! { <DryRunAllowlistSection localizer=Arc::clone(&localizer) /> };
     sections.push((Section::DryRunAllowlist, allowlist.into_any()));
@@ -598,40 +597,41 @@ fn ApiTokens(localizer: Arc<Localizer>) -> impl IntoView {
             if changing.busy.try_get_untracked().is_none() {
                 return;
             }
-            let wrong = match &answer {
-                Some(Posted::Refused(code @ ErrorCode::CurrentPasswordWrong, args, detail)) => {
-                    Some(refused_sentence(&localizer, *code, args, detail.as_deref()).plain())
+            let answer = change_answer(answer.as_ref().map(|answer| match answer {
+                Posted::Done(body) => Ok(body.as_str()),
+                Posted::Refused(code, args, detail) => {
+                    Err((*code, args.as_slice(), detail.as_deref()))
                 }
+            }));
+            let wrong = match &answer {
+                ChangeAnswer::PasswordWrong(args, detail) => Some(
+                    refused_sentence(&localizer, ErrorCode::CurrentPasswordWrong, args, *detail)
+                        .plain(),
+                ),
                 _ => None,
             };
-            let refused = wrong.is_some();
             show_answer(changing.password_error, wrong).await;
-            if refused {
-                changing.busy.try_set(false);
-                return;
-            }
-            let kept = match answer {
-                Some(Posted::Done(answer)) => serde_json::from_str::<PermissionsDto>(&answer).ok(),
-                Some(Posted::Refused(code, args, detail)) => {
+            let permissions = match answer {
+                ChangeAnswer::PasswordWrong(..) => {
+                    changing.busy.try_set(false);
+                    return;
+                }
+                ChangeAnswer::Refused(code, args, detail) => {
                     changing.busy.set(false);
-                    changing.error.set(Some(refused_sentence(
-                        &localizer,
-                        code,
-                        &args,
-                        detail.as_deref(),
+                    changing
+                        .error
+                        .set(Some(refused_sentence(&localizer, code, args, detail)));
+                    return;
+                }
+                ChangeAnswer::Unanswered => {
+                    changing.busy.set(false);
+                    changing.error.set(Some(Sentence::new(
+                        &text(&localizer, msg::UI_SESSION_UNREACHABLE),
+                        None,
                     )));
                     return;
                 }
-                None => None,
-            };
-            let Some(permissions) = kept else {
-                // No answer, or not the one the route gives.
-                changing.busy.set(false);
-                changing.error.set(Some(Sentence::new(
-                    &text(&localizer, msg::UI_SESSION_UNREACHABLE),
-                    None,
-                )));
-                return;
+                ChangeAnswer::Saved(permissions) => permissions,
             };
             changing.password.set(String::new());
             tokens.update(|tokens| {

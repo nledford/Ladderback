@@ -81,6 +81,30 @@ impl PageWidth {
     }
 }
 
+/// The effect of a choice, after attempting to keep a changed width.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Choice {
+    Unchanged,
+    Applied(PageWidth),
+    Refused(PageWidth),
+}
+
+/// Keep a changed choice before applying it; a refusal restores the current
+/// width in the radio group. An unchanged choice does not touch storage.
+pub(crate) fn choose(
+    current: PageWidth,
+    wanted: PageWidth,
+    keep: impl FnOnce(Option<&'static str>) -> bool,
+) -> Choice {
+    if wanted == current {
+        Choice::Unchanged
+    } else if keep(wanted.to_keep()) {
+        Choice::Applied(wanted)
+    } else {
+        Choice::Refused(current)
+    }
+}
+
 /// Narrow's value.
 const NARROW: &str = "narrow";
 
@@ -99,6 +123,30 @@ pub(crate) fn options(narrow: String, full: String) -> Vec<(&'static str, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_width_changes_only_when_the_browser_keeps_it() {
+        assert_eq!(
+            choose(PageWidth::Narrow, PageWidth::Full, |value| {
+                assert_eq!(value, Some("full"));
+                true
+            }),
+            Choice::Applied(PageWidth::Full)
+        );
+        assert_eq!(
+            choose(PageWidth::Full, PageWidth::Narrow, |value| {
+                assert_eq!(value, None);
+                false
+            }),
+            Choice::Refused(PageWidth::Full)
+        );
+        assert_eq!(
+            choose(PageWidth::Full, PageWidth::Full, |_| {
+                panic!("an unchanged choice must not write storage")
+            }),
+            Choice::Unchanged
+        );
+    }
 
     #[test]
     fn narrow_comes_first_then_full_width_each_under_its_value() {

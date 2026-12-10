@@ -6,6 +6,21 @@
 use l10n::{MessageId, msg};
 
 use crate::components::tabs::Holds;
+use crate::session::Standing;
+
+/// Whether the session offers the password and sign-in sections.
+pub(crate) fn offers_sign_in(standing: Option<Standing>) -> bool {
+    matches!(standing, Some(Standing::Off | Standing::SignedIn))
+}
+
+/// Which machine section belongs to this daemon.
+pub(crate) fn machine_section(hub: bool) -> Section {
+    if hub {
+        Section::Agents
+    } else {
+        Section::PairWithHub
+    }
+}
 
 /// A section of Settings, each a tab of its own, in the order the tabs
 /// stand.
@@ -146,6 +161,22 @@ mod tests {
     use super::*;
     use crate::routes::text_with;
     use l10n::Localizer;
+
+    #[test]
+    fn available_sections_follow_the_session_and_daemon() {
+        for (standing, offered) in [
+            (None, false),
+            (Some(Standing::Asking), false),
+            (Some(Standing::Off), true),
+            (Some(Standing::SignedOut), false),
+            (Some(Standing::SignedIn), true),
+            (Some(Standing::Unread), false),
+        ] {
+            assert_eq!(offers_sign_in(standing), offered);
+        }
+        assert_eq!(machine_section(true), Section::Agents);
+        assert_eq!(machine_section(false), Section::PairWithHub);
+    }
 
     // The rows of the `@ui` outline "A section's address opens Settings at
     // its tab" (features/ui/settings.feature) but one, which stays as the

@@ -96,6 +96,13 @@ pub(crate) fn maintainer_path(alias: &str) -> String {
     format!("/api/v1/repositories/{alias}/maintainer")
 }
 
+/// The switch asks for the opposite of the state captured when it opened.
+pub(crate) fn switch_request(maintained: bool) -> api::MaintainerDto {
+    api::MaintainerDto {
+        maintain_here: !maintained,
+    }
+}
+
 /// The route that reads a run's operation: its status says how far it is.
 pub(crate) fn operation_path(operation: &str) -> String {
     format!("/api/v1/operations/{operation}")

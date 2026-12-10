@@ -1,7 +1,62 @@
 //! The repository as the status summary tells it, while this agent
 //! maintains it (technical design §4.4; decision 184).
 
-use api::MaintainedRepositoryDto;
+use api::{MaintainedRepositoryDto, MaintenanceStandingDto, RepositoryMaintenanceDto};
+use l10n::{MessageId, msg};
+
+/// A repository to pick: its alias, whether this agent maintains it, where
+/// this paired machine stands on maintaining it, and who its entry asks to
+/// maintain it.
+pub(crate) type Pickable = (
+    String,
+    bool,
+    Option<MaintenanceStandingDto>,
+    RepositoryMaintenanceDto,
+);
+
+/// What a refusal does to the list already shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ListRefusal {
+    Show,
+    Keep,
+}
+
+/// Only an initial refusal replaces the absent list with an error.
+pub(crate) fn list_refusal(first: bool) -> ListRefusal {
+    if first {
+        ListRefusal::Show
+    } else {
+        ListRefusal::Keep
+    }
+}
+
+/// Remember the switch immediately, without disturbing the last standing.
+pub(crate) fn remember(rows: &mut Option<Vec<Pickable>>, alias: &str, maintained: bool) {
+    for row in rows.iter_mut().flatten() {
+        if row.0 == alias {
+            row.1 = maintained;
+            row.3 = if maintained {
+                RepositoryMaintenanceDto::Local
+            } else {
+                RepositoryMaintenanceDto::None
+            };
+        }
+    }
+}
+
+/// The introduction reflects who maintains the repository.
+pub(crate) fn intro(maintained: bool) -> MessageId {
+    if maintained {
+        msg::UI_MAINTENANCE_BODY
+    } else {
+        msg::UI_MAINTENANCE_ELSEWHERE
+    }
+}
+
+/// Maintenance details are visible only while this agent maintains it.
+pub(crate) fn visible<T>(maintained: bool, value: Option<T>) -> Option<T> {
+    if maintained { value } else { None }
+}
 
 /// The repository as the status summary read last tells it, while this
 /// agent maintains it: its last check and its scheduled runs skipped at

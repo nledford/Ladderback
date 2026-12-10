@@ -16,7 +16,8 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use api::{
-    ErrorCode, MsgArg, PAIRING_TOKENS_PATH, TokenCertificateDto, UiEvent, UnusedPairingTokenDto,
+    AgentStatusDto, ErrorCode, HubAgentDto, MsgArg, PAIRING_TOKENS_PATH, TokenCertificateDto,
+    UiEvent, UnusedPairingTokenDto,
 };
 use l10n::{Localizer, MessageId, msg};
 
@@ -315,6 +316,34 @@ pub(crate) struct Paired {
     pub(crate) machine: String,
     pub(crate) hostname: String,
     pub(crate) at: String,
+}
+
+/// Keeps `row` the paired machine's latest listing: replaced while the list
+/// holds the machine, and kept, fingerprint included, once it no longer
+/// does, so a rejection, which drops it, leaves the dialog's group whole.
+/// Whether `row` changed.
+pub(crate) fn keep_row(
+    row: &mut Option<HubAgentDto>,
+    agents: &[HubAgentDto],
+    machine: &str,
+) -> bool {
+    let Some(found) = agents.iter().find(|agent| agent.machine_id == machine) else {
+        return false;
+    };
+    *row = Some(found.clone());
+    true
+}
+
+/// Whether the paired machine is still waiting in the latest list.
+pub(crate) fn paired_waits(agents: &[HubAgentDto], machine: &str) -> bool {
+    agents
+        .iter()
+        .any(|agent| agent.machine_id == machine && agent.status == AgentStatusDto::Pending)
+}
+
+/// A machine is gone only after a row has been seen and it no longer waits.
+pub(crate) fn paired_gone(seen: bool, waits: bool) -> bool {
+    seen && !waits
 }
 
 /// The machine the hub's `event` says paired with a token and waits, which

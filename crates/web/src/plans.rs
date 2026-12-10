@@ -61,6 +61,26 @@ pub(crate) const NEXT_RUN_TRIES: u32 = 10;
 /// after which the list is left as it was last read.
 pub(crate) const READ_PATIENCE: Duration = Duration::from_secs(5);
 
+/// The most recent request to open a form. A disposed page accepts no answer.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FormOpening(u64);
+
+impl FormOpening {
+    pub(crate) fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(1);
+        self.0
+    }
+
+    pub(crate) fn accepts(latest: Option<Self>, press: u64) -> bool {
+        latest.is_some_and(|latest| latest.0 == press)
+    }
+}
+
+/// A delete closes only the form editing the plan that was deleted.
+pub(crate) fn closes_deleted_form(open_id: Option<&str>, deleted_id: &str) -> bool {
+    open_id == Some(deleted_id)
+}
+
 /// What a field takes, and so how its text is read and written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {

@@ -15,8 +15,8 @@ use std::sync::Arc;
 
 use api::{
     MaintenancePreviewDto, MaintenanceRequestDto, MaintenanceStandingDto, MsgArg, OrphanedGroupDto,
-    PlanGroupDto, RepositoriesDto, RepositoryMaintenanceDto, RepositoryStatsDto, SnapshotDto,
-    SnapshotGroupsDto, StatsReadingDto, StatusDto, UnmanagedGroupDto, WarningDto,
+    PlanGroupDto, RepositoriesDto, RepositoryStatsDto, SnapshotDto, SnapshotGroupsDto,
+    StatsReadingDto, StatusDto, UnmanagedGroupDto, WarningDto,
 };
 use l10n::{Localizer, MessageId, msg};
 use lepticons_data::LucideGlyph;
@@ -39,8 +39,8 @@ use crate::components::{
 };
 use crate::live::{reply, say};
 use crate::maintenance::{
-    self, Kind, Owner, Panel, Refusal, Review, Rows, Shown, Standing, Step, Told, shown,
-    unreachable_after,
+    self, Kind, ListRefusal, Owner, Panel, Pickable, Refusal, Review, Rows, Shown, Standing, Step,
+    Told, shown, unreachable_after,
 };
 use crate::repositories::{Sentence, repository_notes, restic_warning};
 use crate::routes::{
@@ -516,9 +516,7 @@ impl Page {
         self.switch_refused.set(None);
         let alias = self.alias.get_value();
         let url = self.url(maintenance::maintainer_path(&alias));
-        let request = api::MaintainerDto {
-            maintain_here: !maintained,
-        };
+        let request = maintenance::switch_request(maintained);
         spawn_local(async move {
             let answer = ws::put(&url, &request).await;
             if !self.alive() {
@@ -529,8 +527,8 @@ impl Page {
             match answer {
                 Some(Posted::Done(_)) => {
                     self.switch_open.set(false);
-                    self.maintained.set(!maintained);
-                    self.remember.run((alias.clone(), !maintained));
+                    self.maintained.set(request.maintain_here);
+                    self.remember.run((alias.clone(), request.maintain_here));
                     let done = wording::switch(maintained, &alias).done;
                     reply(Politeness::Polite, &self.words(&done));
                     // What the history offers to adopt follows who maintains
@@ -603,7 +601,9 @@ pub(crate) fn Snapshots(localizer: Arc<Localizer>) -> impl IntoView {
                             .collect(),
                     ));
                 }
-                Some(Got::Refused(code, args, detail)) if first => {
+                Some(Got::Refused(code, args, detail))
+                    if maintenance::list_refusal(first) == ListRefusal::Show =>
+                {
                     unreachable.set(unreachable_after(true));
                     refused.set(Some(refused_sentence(
                         &refused_localizer,
@@ -625,18 +625,7 @@ pub(crate) fn Snapshots(localizer: Arc<Localizer>) -> impl IntoView {
     // follows at once. The list is read again for the pause the change began
     // or ended (#1671).
     let remember = Callback::new(move |(alias, maintained): (String, bool)| {
-        repositories.update(|rows| {
-            for row in rows.iter_mut().flatten() {
-                if row.0 == alias {
-                    row.1 = maintained;
-                    row.3 = if maintained {
-                        RepositoryMaintenanceDto::Local
-                    } else {
-                        RepositoryMaintenanceDto::None
-                    };
-                }
-            }
-        });
+        repositories.update(|rows| maintenance::remember(rows, &alias, maintained));
         read_list.run(false);
     });
     let picker = Arc::clone(&localizer);
@@ -711,16 +700,6 @@ pub(crate) fn Snapshots(localizer: Arc<Localizer>) -> impl IntoView {
     }
 }
 
-/// A repository to pick: its alias, whether this agent maintains it, where
-/// this paired machine stands on maintaining it, and who its entry asks to
-/// maintain it.
-type Pickable = (
-    String,
-    bool,
-    Option<MaintenanceStandingDto>,
-    RepositoryMaintenanceDto,
-);
-
 /// One repository: its maintenance, its history by owner and the review of
 /// whatever is asked. It is made anew for each repository picked, and reads
 /// its history again each time its repository is picked. A repository this
@@ -749,13 +728,7 @@ fn Repository(
         &[("alias", MsgArg::Text(alias.clone()))],
     );
     let stats_heading = page.text(msg::UI_STATS_HEADING, &[("alias", MsgArg::Text(alias))]);
-    let intro = move || {
-        page.plain(if page.maintained.get() {
-            msg::UI_MAINTENANCE_BODY
-        } else {
-            msg::UI_MAINTENANCE_ELSEWHERE
-        })
-    };
+    let intro = move || page.plain(maintenance::intro(page.maintained.get()));
     // Why maintenance from this paired machine is paused, and since when
     // (§7.3, decision 210), as the list read last says, read in the
     // viewer's zone.
@@ -786,7 +759,7 @@ fn Repository(
         }))
     };
     let paused_alert = move || {
-        paused().filter(|_| page.maintained.get()).map(|words| {
+        maintenance::visible(page.maintained.get(), paused()).map(|words| {
             view! {
                 <Alert localizer=page.localizer.get_value() tone=AlertTone::Warning>
                     {page.words(&words)}
@@ -817,11 +790,8 @@ fn Repository(
             .collect::<Vec<_>>()
     };
     let last_check = move || {
-        if !page.maintained.get() {
-            return None;
-        }
         let told = page.standing.with(|standing| {
-            standing.shown.as_ref().map(|standing| {
+            maintenance::visible(page.maintained.get(), standing.shown.as_ref()).map(|standing| {
                 page.viewer.with_value(|zone| {
                     wording::last_check(standing.last_check.as_ref(), zone.as_ref())
                 })
@@ -830,13 +800,10 @@ fn Repository(
         (!told.is_empty()).then(|| paragraphs(told))
     };
     let skipped_alerts = move || {
-        if !page.maintained.get() {
-            return Vec::new();
-        }
+        let maintained = page.maintained.get();
         let told: Vec<Vec<Words>> = page.standing.with(|standing| {
-            standing
-                .shown
-                .iter()
+            maintenance::visible(maintained, standing.shown.as_ref())
+                .into_iter()
                 .flat_map(|standing| standing.skipped_in_a_row.iter())
                 .map(|row| {
                     page.viewer
@@ -1314,11 +1281,7 @@ fn orphaned_group_view(page: Page, index: usize, group: OrphanedGroupDto) -> imp
     let heading = page.words(&wording::owner(Owner::of(&group)));
     let caption = page.words(&wording::owner_caption(Owner::of(&group)));
     let rows = Rows::of(group.count, group.snapshots.len());
-    let adoptions = group
-        .adopt_into
-        .iter()
-        .enumerate()
-        .filter(|_| page.maintained.get())
+    let adoptions = maintenance::adoption_targets(page.maintained.get(), &group.adopt_into)
         .filter_map(|(target, into)| {
             wording::adopt_orphaned(&group, into).map(|adoption| {
                 adoption_view(page, format!("adopt-orphaned-{index}-{target}"), adoption)
@@ -1379,11 +1342,7 @@ fn unmanaged_group_view(page: Page, index: usize, group: UnmanagedGroupDto) -> i
         }
     });
     let rows = Rows::of(group.count, group.snapshots.len());
-    let adoptions = group
-        .adopt_into
-        .iter()
-        .enumerate()
-        .filter(|_| page.maintained.get())
+    let adoptions = maintenance::adoption_targets(page.maintained.get(), &group.adopt_into)
         .map(|(target, into)| {
             let adoption = wording::adopt_unmanaged(&group, into);
             adoption_view(page, format!("adopt-unmanaged-{index}-{target}"), adoption)

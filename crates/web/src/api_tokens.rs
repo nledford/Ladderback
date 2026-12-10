@@ -538,6 +538,33 @@ pub(crate) fn change_request(
     }
 }
 
+/// The result of changing a token's permissions. Refusals retain the
+/// daemon's arguments and detail so the page can render them in its language.
+#[derive(Debug, PartialEq)]
+pub(crate) enum ChangeAnswer<'a> {
+    Saved(PermissionsDto),
+    PasswordWrong(&'a [(String, MsgArg)], Option<&'a str>),
+    Refused(ErrorCode, &'a [(String, MsgArg)], Option<&'a str>),
+    Unanswered,
+}
+
+type ChangeRefusal<'a> = (ErrorCode, &'a [(String, MsgArg)], Option<&'a str>);
+
+pub(crate) fn change_answer<'a>(
+    answer: Option<Result<&'a str, ChangeRefusal<'a>>>,
+) -> ChangeAnswer<'a> {
+    match answer {
+        Some(Ok(body)) => serde_json::from_str(body)
+            .map(ChangeAnswer::Saved)
+            .unwrap_or(ChangeAnswer::Unanswered),
+        Some(Err((ErrorCode::CurrentPasswordWrong, args, detail))) => {
+            ChangeAnswer::PasswordWrong(args, detail)
+        }
+        Some(Err((code, args, detail))) => ChangeAnswer::Refused(code, args, detail),
+        None => ChangeAnswer::Unanswered,
+    }
+}
+
 /// The reads of the token list, numbered as each starts, so an answer that
 /// holds the list as it was before is dropped: that of a read a newer one
 /// overtook, or of one still unanswered when a token's permissions

@@ -77,6 +77,15 @@ pub(crate) fn unmanaged_stuck(group: &UnmanagedGroupDto) -> bool {
     group.adopt_into.is_empty()
 }
 
+/// Adoption is offered only while this agent maintains the repository.
+/// Keep the original indices for the controls' stable IDs.
+pub(crate) fn adoption_targets(
+    maintained: bool,
+    targets: &[String],
+) -> impl Iterator<Item = (usize, &String)> {
+    targets.iter().enumerate().filter(move |_| maintained)
+}
+
 /// What the area of the repository's history shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Shown {

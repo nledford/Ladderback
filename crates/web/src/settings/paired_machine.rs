@@ -17,8 +17,7 @@
 use std::sync::Arc;
 
 use api::{
-    AgentStatusDto, ApproveAgentDto, HubAgentDto, RemoveAgentDto, machine_approval_path,
-    machine_rejection_path,
+    ApproveAgentDto, HubAgentDto, RemoveAgentDto, machine_approval_path, machine_rejection_path,
 };
 use l10n::{Localizer, msg};
 use leptos::prelude::*;
@@ -31,7 +30,10 @@ use crate::components::{
     ACTIONS, Alert, Button, Fingerprint, StepUp, StepUpField, dialog_refusal_alert, focus_element,
 };
 use crate::machines_list::Listed;
-use crate::pairing::{ApprovalRefusal, Paired, approval_refusal, approves_at_once};
+use crate::pairing::{
+    ApprovalRefusal, Paired, approval_refusal, approves_at_once, keep_row, paired_gone,
+    paired_waits,
+};
 use crate::repositories::Sentence;
 use crate::routes::refused_sentence;
 use crate::text;
@@ -135,27 +137,19 @@ pub(super) fn PairedMachine(
     let machine = paired.machine.clone();
     let waiting_machine = paired.machine.clone();
     Effect::new(move |_| {
-        let found = listed.agents.with(|agents| {
-            agents
-                .iter()
-                .find(|agent| agent.machine_id == machine)
-                .cloned()
-        });
-        if found.is_some() {
-            row.set(found);
-        }
+        listed
+            .agents
+            .with(|agents| row.maybe_update(|row| keep_row(row, agents, &machine)));
     });
     // Whether the latest list still shows the machine waiting: once another
     // page approves, rejects or removes it, Approve and Reject no longer act,
     // and the group keeps its fingerprint and says why.
     let waits = Memo::new(move |_| {
-        listed.agents.with(|agents| {
-            agents.iter().any(|agent| {
-                agent.machine_id == waiting_machine && agent.status == AgentStatusDto::Pending
-            })
-        })
+        listed
+            .agents
+            .with(|agents| paired_waits(agents, &waiting_machine))
     });
-    let gone = Signal::derive(move || row.with(Option::is_some) && !waits.get());
+    let gone = Signal::derive(move || paired_gone(row.with(Option::is_some), waits.get()));
     let gone_said = Signal::derive(move || gone.get().then(|| STATUS_ID.to_owned()));
     let group = Group {
         step: RwSignal::new(Step::Choice),

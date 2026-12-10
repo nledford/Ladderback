@@ -31,10 +31,9 @@ use crate::components::{first_load, paced};
 use crate::live::reply;
 use crate::plans::Said;
 use crate::proposals::{
-    ForgetListing, PROPOSALS_PATH, RepositoryShown, applied, approval, approve_path, can_approve,
-    field_error, forget_preview_path, heading, pending, reason_label, reject_path, rejected,
-    rejected_before, rejection, repository_shown, review_id, review_label, review_path,
-    summary_line,
+    ForgetListing, PROPOSALS_PATH, PreviewState, RepositoryShown, applied, approval, approve_path,
+    can_approve, field_error, forget_preview_path, heading, pending, reason_label, reject_path,
+    rejected, rejected_before, rejection, review_id, review_label, review_path, summary_line,
 };
 use crate::repositories::Sentence;
 use crate::restore::Asks;
@@ -740,11 +739,11 @@ fn ForgetPreview(
             };
             match read {
                 Some(preview) => {
-                    shown.set(Some(
-                        preview.repositories.iter().map(repository_shown).collect(),
-                    ));
+                    let preview = PreviewState::answered(preview);
+                    let any = preview.shown.is_some();
+                    shown.set(preview.shown);
                     digest.set(preview.digest);
-                    shown_any.set(true);
+                    shown_any.set(any);
                     reply(
                         Politeness::Polite,
                         &text(&localizer, msg::UI_PROPOSAL_FORGET_HEADING),

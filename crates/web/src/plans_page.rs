@@ -28,11 +28,11 @@ use crate::components::{
 };
 use crate::live::reply;
 use crate::plans::{
-    ADD_ID, DELETE_BODY_ID, FORM_HEADING_ID, Field, Kind, LEAVES_OUT_ID, NEXT_RUN_EVERY,
-    NEXT_RUN_TRIES, PLANS_PATH, PlanForm, READ_PATIENCE, REPOSITORIES_PATH, Said, awaits_next_run,
-    change_id, change_label, delete_id, delete_label, delete_successor, delete_title, deleted,
-    error_of, form_change_heading, hint_of, new_plan, plan_path, problems_of, refusal_of, saved,
-    saved_id,
+    ADD_ID, DELETE_BODY_ID, FORM_HEADING_ID, Field, FormOpening, Kind, LEAVES_OUT_ID,
+    NEXT_RUN_EVERY, NEXT_RUN_TRIES, PLANS_PATH, PlanForm, READ_PATIENCE, REPOSITORIES_PATH, Said,
+    awaits_next_run, change_id, change_label, closes_deleted_form, delete_id, delete_label,
+    delete_successor, delete_title, deleted, error_of, form_change_heading, hint_of, new_plan,
+    plan_path, problems_of, refusal_of, saved, saved_id,
 };
 use crate::repositories::Sentence;
 use crate::routes::{
@@ -165,12 +165,13 @@ pub(crate) fn Plans(localizer: Arc<Localizer>) -> impl IntoView {
     // Each press of a Change button or of Add a plan opens a form once its
     // read is answered; only the latest press's answer opens one, so a slow
     // answer to an earlier press never replaces a form already in use.
-    let opening = StoredValue::new(0_u64);
+    let opening = StoredValue::new(FormOpening::default());
     let next_opening = move || {
-        opening.update_value(|latest| *latest = latest.wrapping_add(1));
-        opening.get_value()
+        let mut press = 0;
+        opening.update_value(|latest| press = latest.next());
+        press
     };
-    let still_latest = move |press: u64| opening.try_get_value() == Some(press);
+    let still_latest = move |press| FormOpening::accepts(opening.try_get_value(), press);
     let change_localizer = Arc::clone(&localizer);
     let change = Callback::new(move |id: String| {
         not_opened.set(None);
@@ -268,8 +269,10 @@ pub(crate) fn Plans(localizer: Arc<Localizer>) -> impl IntoView {
                     recover_focus(PAGE_HEADING_ID);
                     let on_it = editing
                         .try_with_untracked(|open| {
-                            open.as_ref()
-                                .is_some_and(|open| open.id.as_deref() == Some(id.as_str()))
+                            closes_deleted_form(
+                                open.as_ref().and_then(|open| open.id.as_deref()),
+                                &id,
+                            )
                         })
                         .unwrap_or(false);
                     if on_it {
