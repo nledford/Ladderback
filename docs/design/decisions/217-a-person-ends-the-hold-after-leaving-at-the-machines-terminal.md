@@ -2,6 +2,8 @@
 
 **`ladderback old-hub-gone`, run at the machine's terminal while its daemon is stopped, ends the hold after leaving at once, once the person confirms that the hub the machine left is gone for good and that no other machine still maintains under its leases. In the same transaction it keeps their statement: the key of the hub the hold named, when they said it and when the hold would have run out. The daemon says the statement in its log at each start while it stands, and the next hub the machine pairs with is told it** (recorded 2026-12-09; #2078, slice 3).
 
+**Amended 2026-12-10 ([decision 218](218-the-next-hub-honors-a-machines-hold-after-leaving.md), #2078):** a statement the next hub hears in a `Hello` that carries no hold ends the hold that hub keeps for the machine.
+
 ## Why
 
 - **The hold is right when the old hub may still run, and a week lost when it doesn't.** [Decision 213](213-a-machine-that-leaves-its-hub-holds-its-maintenance.md) holds the whole machine because it can't tell. The person often can: the hub was lost 7 days and an hour ago or more, every other machine of its fleet left it too (each is then held itself), or this machine shares no repository with them. They vouch for it, as `hub-recover` asks them to vouch that the old hub is stopped.

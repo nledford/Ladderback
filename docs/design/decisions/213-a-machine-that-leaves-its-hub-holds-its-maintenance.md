@@ -4,6 +4,8 @@
 
 **Amended 2026-12-09 ([decision 217](217-a-person-ends-the-hold-after-leaving-at-the-machines-terminal.md), #2078):** `ladderback old-hub-gone` ends the hold at once, at the machine's terminal, once the person says the hub it left is gone and no other machine maintains under its leases. It also ends a hold that can't be read, which had no way out but a restore.
 
+**Amended 2026-12-10 ([decision 218](218-the-next-hub-honors-a-machines-hold-after-leaving.md), #2078):** the next hub now honors the hold. The machine's `Hello` tells it how much of the hold is left, and that hub maintains nothing of its own on the repositories the machine reports until the hold ends on its own clock.
+
 ## Why
 
 - **Unpairing opened an I1 window.** A machine that left its hub maintained its `local` repositories at once, while a lease the hub granted another machine could still run for up to 7 days, an hour more past its expiry while the hub counts it. Until now the guide and `hub-recover`'s message asked the person to wait that long before unpairing, which nothing enforced.
