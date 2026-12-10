@@ -112,6 +112,7 @@ fn the_page_pairs_only_where_its_pairing_was_given() {
         Arc::new(FakeClock::new(
             domain::Timestamp::from_second(1_800_000_000).expect("a moment"),
         )),
+        Arc::new(crate::fakes::InMemoryDriveFlush::default()),
     );
     let page = Arc::new(PairFromPage::new(
         PairWithHub::new(agent, Arc::new(LoopbackHubConnector::unanswered())),
@@ -142,6 +143,7 @@ fn page_on(
         Arc::new(FakeClock::new(
             domain::Timestamp::from_second(1_800_000_000).expect("a moment"),
         )),
+        Arc::new(crate::fakes::InMemoryDriveFlush::default()),
     );
     Arc::new(
         PairFromPage::new(

@@ -781,6 +781,7 @@ async fn state_over(
         .await,
     );
     let held = maintenance_leases(data_dir, &log.store, Arc::clone(&hold));
+    log_old_hub_gone(log.store.as_ref()).await;
     let leases = Some(Arc::clone(&held));
     let notify = notify_over(
         bus.as_ref(),
@@ -1204,6 +1205,41 @@ fn maintenance_leases(
         )
         .with_hold(hold),
     )
+}
+
+/// Says in the log, at each start while it stands, that this machine's
+/// person said the hub it left is gone, which ended its hold after leaving
+/// (§7.3, I1; decision 213, #2078): their word, kept where whoever reads
+/// the log sees it. A statement that can't be read is said too, and
+/// changes nothing here.
+async fn log_old_hub_gone(store: &SqliteStore) {
+    use app::ports::LeaseCache as _;
+    match store.old_hub_gone().await {
+        Ok(Some(statement)) if statement.stands(SystemClock.now()) => {
+            let hub = statement.hub.map_or_else(
+                || "a hub it can't name".to_owned(),
+                |hub| {
+                    format!(
+                        "the hub whose key is {}",
+                        domain::fleet::Fingerprint::of_key(&hub)
+                    )
+                },
+            );
+            let until = statement.hold_until.map_or_else(
+                || "an end it couldn't read".to_owned(),
+                |until| until.to_string(),
+            );
+            log::warn!(
+                "this machine's person said the hub it left is gone, at {}: {hub}; that ended a hold after leaving that would have run until {until}",
+                statement.stated_at
+            );
+        }
+        Ok(_) => {}
+        Err(error) => log::warn!(
+            "can't read whether this machine's person said the hub it left is gone ({})",
+            error.code()
+        ),
+    }
 }
 
 /// Where this machine stands, from the check at start of whether its data

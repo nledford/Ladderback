@@ -570,6 +570,22 @@ impl LeaseCache for CanceledDuringCheck {
     ) -> Result<domain::maintenance::HoldAfterLeaving, StoreError> {
         self.kept.leave(hold).await
     }
+
+    async fn old_hub_gone(&self) -> Result<Option<domain::maintenance::OldHubGone>, StoreError> {
+        Ok(None)
+    }
+
+    async fn end_hold(
+        &self,
+        _: &domain::maintenance::HoldEnding,
+        _: domain::Timestamp,
+    ) -> Result<app::ports::HoldEnded, StoreError> {
+        Ok(app::ports::HoldEnded::NotKept)
+    }
+
+    async fn drop_old_hub_gone(&self, _: &domain::fleet::PublicKey) -> Result<(), StoreError> {
+        Ok(())
+    }
 }
 
 struct Nothing;

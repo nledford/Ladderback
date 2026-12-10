@@ -1,6 +1,11 @@
 //! Tests of the handshake: an agent's proof, its welcome or refusal, its computer's fingerprint and the hub's addresses.
 
 use super::*;
+use api::UiEvent;
+use domain::maintenance::OldHubGone;
+use futures::StreamExt as _;
+
+use crate::ports::EventBus as _;
 
 /// A paired agent proves itself and is told the hub holds it pending; the
 /// hub keeps the counter of this connection and when it saw the agent
@@ -522,9 +527,10 @@ async fn a_hello_carries_this_computers_fingerprint_under_the_agents_id() {
 }
 
 /// A second computer under one agent's ID, as a copied data folder makes,
-/// is refused with a signed `identity-conflict`, keeps neither its reports
-/// nor its zone on the hub, and is flagged and warned of once; the first
-/// computer is taken as before (I1, I6; decision 150).
+/// is refused with a signed `identity-conflict`, keeps neither its reports,
+/// its zone nor its statement that the hub it left is gone on the hub, and
+/// is flagged and warned of once; the first computer is taken as before
+/// (I1, I6; decisions 150 and 217).
 #[tokio::test]
 async fn a_second_computer_under_one_id_is_refused_and_the_first_kept() {
     let hub = hub(1);
@@ -532,22 +538,31 @@ async fn a_second_computer_under_one_id_is_refused_and_the_first_kept() {
     let waiting = hub.registry.agent(agent_id(1)).await.unwrap().unwrap();
     hub.pairing.approve(&waiting).await.unwrap().unwrap();
     let copy = copied(&identity).await;
-    let connect = |identity: &Arc<InMemoryIdentity>, n: u128, zone: Option<MachineZone>| {
+    let connect = |identity: &Arc<InMemoryIdentity>,
+                   n: u128,
+                   zone: Option<MachineZone>,
+                   statement: Option<OldHubGone>| {
         let connector = Arc::new(LoopbackHubConnector::to(hub.pairing.clone()));
         let identity = identity.clone();
         async move {
             connecting_on(identity, connector, Some(identifier(n)))
-                .connect(agent_id(1), hostname(1), zone)
+                .connect_stating(agent_id(1), hostname(1), zone, None, None, statement)
                 .await
+                .map(|(connected, _)| connected)
         }
     };
-    let first = connect(&identity, 1, None).await.unwrap();
+    let first = connect(&identity, 1, None, None).await.unwrap();
     assert_eq!(first.approval, Approval::Approved);
     crate::test_log::capture_the_log();
     let berlin = MachineZone::parse("Europe/Berlin").ok();
+    let statement = OldHubGone {
+        hub: None,
+        stated_at: Timestamp::from_second(1_800_000_000).unwrap(),
+        hold_until: None,
+    };
     for _ in 0..2 {
         hub.clock.advance(SignedDuration::from_secs(60));
-        let failure = connect(&copy, 2, berlin.clone()).await;
+        let failure = connect(&copy, 2, berlin.clone(), Some(statement)).await;
         let Err(ConnectFailure::Refused(refused)) = failure else {
             panic!("{failure:?}");
         };
@@ -556,11 +571,20 @@ async fn a_second_computer_under_one_id_is_refused_and_the_first_kept() {
     }
     let held = hub.registry.agent(agent_id(1)).await.unwrap().unwrap();
     assert_eq!(held.zone, None, "the copy's zone isn't kept");
+    assert!(
+        hub.registry.old_hubs_gone().await.unwrap().is_empty(),
+        "the copy's statement isn't kept"
+    );
     let listed = hub.pairing.agents().await.unwrap();
     assert_eq!(listed[0].second_machine_at, Some(hub.clock.now()));
-    let again = connect(&identity, 1, None).await.unwrap();
+    assert_eq!(listed[0].old_hub_gone, None);
+    let again = connect(&identity, 1, None, None).await.unwrap();
     assert_eq!(again.approval, Approval::Approved, "the first is taken");
     let logged = crate::test_log::logged_by("app::pairing");
+    assert!(
+        !logged.iter().any(|(_, line)| line.contains("is gone")),
+        "{logged:?}"
+    );
     let warned: Vec<_> = logged
         .iter()
         .filter(|(level, line)| *level == log::Level::Warn && line.contains("second computer"))
@@ -575,6 +599,111 @@ async fn a_second_computer_under_one_id_is_refused_and_the_first_kept() {
             .1
             .contains(&format!("pairing-token --forget-computer {}", hostname(1))),
         "the line names the way back: {warned:?}"
+    );
+}
+
+/// The hub logs a statement that the hub a machine left is gone the first
+/// time it hears it, not again at each connection, and once more for
+/// another statement (#2078).
+#[tokio::test]
+async fn a_statement_is_logged_once_and_another_logged_again() {
+    let hub = hub(1);
+    let identity = paired(&hub, 1).await;
+    let said = |seconds: i64| OldHubGone {
+        hub: None,
+        stated_at: Timestamp::from_second(seconds).unwrap(),
+        hold_until: None,
+    };
+    crate::test_log::capture_the_log();
+    for statement in [
+        said(1_800_000_000),
+        said(1_800_000_000),
+        said(1_800_000_010),
+    ] {
+        hub.clock.advance(SignedDuration::from_secs(60));
+        let connector = Arc::new(LoopbackHubConnector::to(hub.pairing.clone()));
+        connecting(identity.clone(), connector)
+            .connect_stating(agent_id(1), hostname(1), None, None, None, Some(statement))
+            .await
+            .unwrap();
+    }
+    let logged = crate::test_log::logged_by("app::pairing");
+    let told: Vec<_> = logged
+        .iter()
+        .filter(|(level, line)| *level == log::Level::Info && line.contains("is gone"))
+        .collect();
+    assert_eq!(told.len(), 2, "{logged:?}");
+    assert!(told[0].1.contains("at 2027-01-15T08:00:00Z"), "{told:?}");
+    assert!(told[1].1.contains("at 2027-01-15T08:00:10Z"), "{told:?}");
+}
+
+/// A statement that names the hub hearing it as the one gone is neither
+/// kept nor logged: a hub isn't told it is gone (#2078).
+#[tokio::test]
+async fn a_statement_naming_the_hub_hearing_it_keeps_nothing() {
+    let hub = hub(1);
+    let identity = paired(&hub, 1).await;
+    let keys = hub.pairing.keys().await.unwrap();
+    let statement = OldHubGone {
+        hub: Some(*keys.key()),
+        stated_at: Timestamp::from_second(1_800_000_000).unwrap(),
+        hold_until: None,
+    };
+    crate::test_log::capture_the_log();
+    hub.clock.advance(SignedDuration::from_secs(60));
+    let connector = Arc::new(LoopbackHubConnector::to(hub.pairing.clone()));
+    connecting(identity, connector)
+        .connect_stating(agent_id(1), hostname(1), None, None, None, Some(statement))
+        .await
+        .unwrap();
+    assert!(hub.registry.old_hubs_gone().await.unwrap().is_empty());
+    assert_eq!(hub.pairing.agents().await.unwrap()[0].old_hub_gone, None);
+    let logged = crate::test_log::logged_by("app::pairing");
+    assert!(
+        !logged.iter().any(|(_, line)| line.contains("is gone")),
+        "{logged:?}"
+    );
+}
+
+/// The browsers are told of a statement the hub keeps, so a page listing
+/// its machines reads them again; not of one heard again, nor of one
+/// naming the hub hearing it (#2078).
+#[tokio::test]
+async fn a_new_statement_is_told_to_the_browsers_and_one_heard_again_is_not() {
+    let bus = Arc::new(crate::event_bus::BroadcastEventBus::new());
+    let hub = hub_with(1, |pairing| pairing.with_events(bus.clone()));
+    let mut events = bus.subscribe().await;
+    let identity = paired(&hub, 1).await;
+    let own = *hub.pairing.keys().await.unwrap().key();
+    let said = |hub: Option<PublicKey>, seconds: i64| OldHubGone {
+        hub,
+        stated_at: Timestamp::from_second(seconds).unwrap(),
+        hold_until: None,
+    };
+    for statement in [
+        said(None, 1_800_000_000),
+        said(None, 1_800_000_000),
+        said(Some(own), 1_800_000_010),
+        said(None, 1_800_000_020),
+    ] {
+        hub.clock.advance(SignedDuration::from_secs(60));
+        let connector = Arc::new(LoopbackHubConnector::to(hub.pairing.clone()));
+        connecting(identity.clone(), connector)
+            .connect_stating(agent_id(1), hostname(1), None, None, None, Some(statement))
+            .await
+            .unwrap();
+    }
+    let noted = UiEvent::MachineNoted {
+        machine: agent_id(1).as_uuid().to_string(),
+    };
+    let mut told = Vec::new();
+    while let Some(Some(event)) = futures::FutureExt::now_or_never(events.next()) {
+        told.push(event);
+    }
+    assert_eq!(
+        told.iter().filter(|event| **event == noted).count(),
+        2,
+        "{told:?}"
     );
 }
 

@@ -69,12 +69,15 @@ pub(super) fn agent(identity: Arc<InMemoryIdentity>) -> AgentPairing {
 }
 
 /// An agent whose leases and epoch floors are in `leases`.
-fn agent_keeping(identity: Arc<InMemoryIdentity>, leases: Arc<dyn LeaseCache>) -> AgentPairing {
+pub(super) fn agent_keeping(
+    identity: Arc<InMemoryIdentity>,
+    leases: Arc<dyn LeaseCache>,
+) -> AgentPairing {
     agent_reporting(identity, leases, Arc::new(outbox()))
 }
 
 /// An agent whose leases are in `leases` and reports in `outbox`.
-fn agent_reporting(
+pub(super) fn agent_reporting(
     identity: Arc<InMemoryIdentity>,
     leases: Arc<dyn LeaseCache>,
     outbox: Arc<dyn Outbox>,
@@ -86,10 +89,11 @@ fn agent_reporting(
         leases,
         outbox,
         Arc::new(FakeClock::new(paired_at())),
+        Arc::new(crate::fakes::InMemoryDriveFlush::default()),
     )
 }
 
-fn outbox() -> InMemoryOutbox {
+pub(super) fn outbox() -> InMemoryOutbox {
     InMemoryOutbox::new(OutboxEpoch::from_uuid(Uuid::nil()))
 }
 
@@ -108,7 +112,7 @@ pub(super) fn laptop() -> Hostname {
 
 /// Runs a pairing from `Connect` to the hub's answer, and answers the
 /// agent's result.
-async fn pair(
+pub(super) async fn pair(
     hub: &Hub,
     agent: &AgentPairing,
     token: PairingToken,
@@ -1163,6 +1167,7 @@ async fn a_taken_hostname_names_its_holder() {
             domain::fleet::OutboxEpoch::from_uuid(domain::Uuid::nil()),
         )),
         Arc::new(FakeClock::new(paired_at())),
+        Arc::new(crate::fakes::InMemoryDriveFlush::default()),
     );
     let keys = hub.pairing.keys().await.unwrap();
     let other_id = AgentId::from_uuid(Uuid::from_u128(2));
@@ -1383,6 +1388,22 @@ impl LeaseCache for Unwritable {
             detail: "read-only".to_owned(),
         })
     }
+
+    async fn old_hub_gone(&self) -> Result<Option<domain::maintenance::OldHubGone>, StoreError> {
+        Ok(None)
+    }
+
+    async fn end_hold(
+        &self,
+        _: &domain::maintenance::HoldEnding,
+        _: domain::Timestamp,
+    ) -> Result<crate::ports::HoldEnded, StoreError> {
+        Ok(crate::ports::HoldEnded::NotKept)
+    }
+
+    async fn drop_old_hub_gone(&self, _: &domain::fleet::PublicKey) -> Result<(), StoreError> {
+        Ok(())
+    }
 }
 
 /// A machine that can't forget the old hub's floors pins no new hub, so
@@ -1502,9 +1523,11 @@ async fn i1_a_machine_leaving_its_hub_drops_its_leases_and_floors_holds_and_forg
     assert_eq!(identity.pin().await.unwrap(), None);
     assert_eq!(cache.load().await.unwrap(), HeldLeases::default());
     assert_eq!(cache.hold_after_leaving().await.unwrap(), Some(hold));
+    // Leaving again names no hub, so the hold that ends no sooner names
+    // none either: it can't tell which hubs it covers (#2078).
     assert_eq!(
         agent.leave().await,
-        Ok(hold),
+        Ok(HoldAfterLeaving { hub: None, ..hold }),
         "leaving no hub is done, and keeps the hold that ends no sooner"
     );
 }

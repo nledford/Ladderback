@@ -29,13 +29,13 @@ use domain::{RepositoryAlias, RepositoryId, SignedDuration, Timestamp};
 use super::sync_replay::first as first_side;
 use super::{Agent, Hub, PairingWorld};
 
-fn repository() -> RepositoryId {
+pub(super) fn repository() -> RepositoryId {
     RepositoryId::parse(&"a".repeat(64)).unwrap()
 }
 
 impl PairingWorld {
     /// The first agent's maintenance leases, judged on its own clock.
-    fn first_leases(&self) -> (MaintenanceLeases, Arc<InMemoryLeaseCache>) {
+    pub(super) fn first_leases(&self) -> (MaintenanceLeases, Arc<InMemoryLeaseCache>) {
         let first = self.first();
         let leases = MaintenanceLeases::new(
             first.identity.clone(),
@@ -46,7 +46,7 @@ impl PairingWorld {
     }
 
     /// The hold the first agent kept as it last left its hub.
-    fn hold(&self) -> HoldAfterLeaving {
+    pub(super) fn hold(&self) -> HoldAfterLeaving {
         match &self.left {
             Some(Ok(hold)) => *hold,
             other => panic!("the agent left its hub: {other:?}"),
@@ -54,7 +54,7 @@ impl PairingWorld {
     }
 
     /// The first agent's time now, plus 7 days and an hour.
-    fn hold_from_now(&self) -> Timestamp {
+    pub(super) fn hold_from_now(&self) -> Timestamp {
         self.first()
             .clock
             .now()
@@ -247,7 +247,7 @@ async fn maintains_nothing(agent: &mut Agent) {
 #[given(
     regex = r#"^an agent paired under the hostname "([^"]+)" that asks to maintain "([^"]+)"$"#
 )]
-async fn paired_asking(agent: &mut Agent, hostname: String, alias: String) {
+pub(super) async fn paired_asking(agent: &mut Agent, hostname: String, alias: String) {
     super::paired_under(agent, hostname, String::new()).await;
     assert_eq!(
         agent.pairing.standing(&alias).await,
@@ -331,11 +331,12 @@ async fn prune_refused(agent: &mut Agent, alias: String, saying: String) {
 }
 
 #[given(expr = "an agent that left its hub and asks to maintain {string}")]
-async fn left_asking(agent: &mut Agent, alias: String) {
+pub(super) async fn left_asking(agent: &mut Agent, alias: String) {
     paired_asking(agent, "laptop".to_owned(), alias).await;
     left(agent).await;
 }
 
+#[given("7 days and an hour pass")]
 #[when("7 days and an hour pass")]
 fn hold_passes(agent: &mut Agent) {
     agent.pairing.first().clock.advance(HOLD_AFTER_LEAVING);
@@ -360,7 +361,7 @@ async fn paired_with_other(agent: &mut Agent) {
 }
 
 #[when(expr = "the other hub grants the agent a lease on {string}")]
-async fn other_grants(agent: &mut Agent, _alias: String) {
+pub(super) async fn other_grants(agent: &mut Agent, _alias: String) {
     let world = &agent.pairing;
     assert!(world.other_hub.is_some(), "another hub");
     let ends_at = world

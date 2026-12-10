@@ -13,7 +13,7 @@ use crate::components::button::Content;
 use crate::components::link::rules::Destination;
 use crate::components::{
     Align, Button, ChangeMarks, Column, ColumnsChoice, Cue, Footer, MarkAllSeen, Name, RadioGroup,
-    Sentences, Sort, SortKey, State, Table,
+    RowNote, Sentences, Sort, SortKey, State, Table,
 };
 use crate::routes::text_with;
 use crate::text;
@@ -33,29 +33,33 @@ pub(super) fn TableDemo(localizer: Arc<Localizer>) -> impl IntoView {
     }
 }
 
-/// A folder of the table demo: neutral demo data.
+/// A folder of the table demo: neutral demo data, and whether a note stands
+/// under its row in the narrow and right-to-left tables.
 #[derive(Clone, Debug, PartialEq)]
 struct DemoFolder {
     name: String,
     size: u64,
     changed_ms: i64,
     files: u64,
+    noted: bool,
 }
 
 /// The table demo: a choice of what the table shows, then a table of demo
 /// folders sortable by each column, with a total and a row action that
 /// changes its row, then the same table in a narrow frame, which scrolls
-/// with each row's header pinned at its start, and right to left.
+/// with each row's header pinned at its start, and right to left, each with
+/// a note under the photos' row.
 fn demo_table(localizer: Arc<Localizer>) -> impl IntoView {
     let t = {
         let localizer = Arc::clone(&localizer);
         move |id| text(&localizer, id)
     };
-    let folder = |name, size, changed_ms, files| DemoFolder {
+    let folder = |name, size, changed_ms, files, noted| DemoFolder {
         name: t(name),
         size,
         changed_ms,
         files,
+        noted,
     };
     let data = RwSignal::new(vec![
         folder(
@@ -63,24 +67,28 @@ fn demo_table(localizer: Arc<Localizer>) -> impl IntoView {
             4_509_715_660,
             1_791_072_000_000,
             1204,
+            true,
         ),
         folder(
             msg::UI_GALLERY_TABLE_MUSIC,
             13_529_146_982,
             1_787_270_400_000,
             12,
+            false,
         ),
         folder(
             msg::UI_GALLERY_TABLE_DOCUMENTS,
             859_832_320,
             1_793_577_600_000,
             312,
+            false,
         ),
         folder(
             msg::UI_GALLERY_TABLE_NOTES,
             1_572_864,
             1_794_441_600_000,
             12,
+            false,
         ),
     ]);
     let chosen = RwSignal::new("rows");
@@ -174,6 +182,7 @@ fn demo_table(localizer: Arc<Localizer>) -> impl IntoView {
                 rows=data
                 key=|row: &DemoFolder| row.name.clone()
                 state=State::Ready
+                row_note=folder_note(&localizer)
                 sentences=sentences()
             />
         </div>
@@ -185,10 +194,35 @@ fn demo_table(localizer: Arc<Localizer>) -> impl IntoView {
                 rows=data
                 key=|row: &DemoFolder| row.name.clone()
                 state=State::Ready
+                row_note=folder_note(&localizer)
                 sentences=sentences()
             />
         </div>
     }
+}
+
+/// The note under a folder's row in the narrow and right-to-left tables: a
+/// sentence too long for any column, which names its folder first. Isolated
+/// (`<bdi>`), as the demo's values are, so its English reads in order in the
+/// right-to-left frame.
+fn folder_note(localizer: &Arc<Localizer>) -> RowNote<DemoFolder> {
+    let words = Arc::clone(localizer);
+    RowNote::new(
+        |row: &DemoFolder| row.noted,
+        move |row: Signal<DemoFolder>| {
+            let words = Arc::clone(&words);
+            let note = move || {
+                row.with(|row| {
+                    text_with(
+                        &words,
+                        msg::UI_GALLERY_TABLE_NOTE,
+                        &[("folder", MsgArg::Text(row.name.clone()))],
+                    )
+                })
+            };
+            view! { <bdi>{note}</bdi> }.into_any()
+        },
+    )
 }
 
 /// The demo folders' columns: the name, the row's header, its size and the

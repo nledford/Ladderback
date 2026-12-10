@@ -375,6 +375,22 @@ impl LeaseCache for PausesUnwritable {
     ) -> Result<domain::maintenance::HoldAfterLeaving, StoreError> {
         Ok(*hold)
     }
+
+    async fn old_hub_gone(&self) -> Result<Option<domain::maintenance::OldHubGone>, StoreError> {
+        Ok(None)
+    }
+
+    async fn end_hold(
+        &self,
+        _: &domain::maintenance::HoldEnding,
+        _: domain::Timestamp,
+    ) -> Result<crate::ports::HoldEnded, StoreError> {
+        Ok(crate::ports::HoldEnded::NotKept)
+    }
+
+    async fn drop_old_hub_gone(&self, _: &domain::fleet::PublicKey) -> Result<(), StoreError> {
+        Ok(())
+    }
 }
 
 /// Turns maintenance of `photos` on (`maintain_here`) or off on a machine
@@ -520,6 +536,22 @@ impl LeaseCache for Unreadable {
     ) -> Result<domain::maintenance::HoldAfterLeaving, StoreError> {
         self.load().await.map(|_| *hold)
     }
+
+    async fn old_hub_gone(&self) -> Result<Option<domain::maintenance::OldHubGone>, StoreError> {
+        Ok(None)
+    }
+
+    async fn end_hold(
+        &self,
+        _: &domain::maintenance::HoldEnding,
+        _: domain::Timestamp,
+    ) -> Result<crate::ports::HoldEnded, StoreError> {
+        Ok(crate::ports::HoldEnded::NotKept)
+    }
+
+    async fn drop_old_hub_gone(&self, _: &domain::fleet::PublicKey) -> Result<(), StoreError> {
+        Ok(())
+    }
 }
 
 /// A cache whose leases can't be read, but which reads that the machine
@@ -551,6 +583,22 @@ impl LeaseCache for LeasesUnreadable {
         hold: &domain::maintenance::HoldAfterLeaving,
     ) -> Result<domain::maintenance::HoldAfterLeaving, StoreError> {
         Unreadable.leave(hold).await
+    }
+
+    async fn old_hub_gone(&self) -> Result<Option<domain::maintenance::OldHubGone>, StoreError> {
+        Ok(None)
+    }
+
+    async fn end_hold(
+        &self,
+        _: &domain::maintenance::HoldEnding,
+        _: domain::Timestamp,
+    ) -> Result<crate::ports::HoldEnded, StoreError> {
+        Ok(crate::ports::HoldEnded::NotKept)
+    }
+
+    async fn drop_old_hub_gone(&self, _: &domain::fleet::PublicKey) -> Result<(), StoreError> {
+        Ok(())
     }
 }
 
@@ -1508,6 +1556,22 @@ impl LeaseCache for HeldLeasesUnreadable {
     ) -> Result<domain::maintenance::HoldAfterLeaving, StoreError> {
         Ok(*hold)
     }
+
+    async fn old_hub_gone(&self) -> Result<Option<domain::maintenance::OldHubGone>, StoreError> {
+        Ok(None)
+    }
+
+    async fn end_hold(
+        &self,
+        _: &domain::maintenance::HoldEnding,
+        _: domain::Timestamp,
+    ) -> Result<crate::ports::HoldEnded, StoreError> {
+        Ok(crate::ports::HoldEnded::NotKept)
+    }
+
+    async fn drop_old_hub_gone(&self, _: &domain::fleet::PublicKey) -> Result<(), StoreError> {
+        Ok(())
+    }
 }
 
 /// A paired machine whose pin keeps a forked recovery seen at `seen_at`.
@@ -1653,4 +1717,107 @@ async fn i1_a_forked_machine_that_left_its_hub_is_held_after_leaving() {
         unreadable.permits_check(Some(&repository('a'))).await,
         Err(NoLease::HoldAfterLeavingUnreadable)
     );
+}
+
+/// The statement that the hub left is gone is told the hub only while it
+/// stands on the machine's clock: until the hold it ended would have run
+/// out, and not at that moment (#2078).
+#[tokio::test]
+async fn the_statement_is_told_only_while_it_stands_on_the_machines_clock() {
+    use domain::maintenance::{HOLD_AFTER_LEAVING, HoldAfterLeaving, HoldEnding, OldHubGone};
+    let machine = machine(paired().await);
+    assert_eq!(machine.leases.old_hub_gone().await, None);
+    let hub = PublicKey::from_bytes([7; 32]).unwrap();
+    let hold = machine
+        .cache
+        .leave(&HoldAfterLeaving::on_leaving(Some(hub), start()))
+        .await
+        .unwrap();
+    let ending = HoldEnding::Kept(hold);
+    machine.cache.end_hold(&ending, start()).await.unwrap();
+    let stated = OldHubGone::stated(&ending, start());
+    assert_eq!(machine.leases.old_hub_gone().await, Some(stated));
+    machine.clock.advance(
+        HOLD_AFTER_LEAVING
+            .checked_sub(SignedDuration::from_secs(1))
+            .unwrap(),
+    );
+    assert_eq!(machine.leases.old_hub_gone().await, Some(stated));
+    machine.clock.advance(SignedDuration::from_secs(1));
+    assert_eq!(machine.leases.old_hub_gone().await, None);
+}
+
+/// A statement that can't be read is told the hub as none, and the log
+/// says so by the error's code alone (I4, #2078).
+#[tokio::test]
+async fn a_statement_that_cant_be_read_is_told_as_none_and_logged() {
+    let error = StoreError::Unavailable {
+        detail: "canary-secret-value".to_owned(),
+    };
+    let leases = MaintenanceLeases::new(
+        paired().await,
+        Arc::new(StatementUnreadable),
+        Arc::new(FakeClock::new(start())),
+    );
+    crate::test_log::capture_the_log();
+    assert_eq!(leases.old_hub_gone().await, None);
+    assert_eq!(
+        logged(),
+        vec![(
+            log::Level::Warn,
+            format!(
+                "the hub isn't told the hub this machine left is gone: that statement can't be read ({})",
+                error.code()
+            )
+        )]
+    );
+}
+
+/// A cache whose statement that the hub left is gone can't be read.
+struct StatementUnreadable;
+
+#[async_trait::async_trait]
+impl LeaseCache for StatementUnreadable {
+    async fn load(&self) -> Result<HeldLeases, StoreError> {
+        Ok(HeldLeases::default())
+    }
+
+    async fn save(&self, _leases: &HeldLeases) -> Result<(), StoreError> {
+        Ok(())
+    }
+
+    async fn save_pauses(&self, _leases: &HeldLeases) -> Result<(), StoreError> {
+        Ok(())
+    }
+
+    async fn hold_after_leaving(
+        &self,
+    ) -> Result<Option<domain::maintenance::HoldAfterLeaving>, StoreError> {
+        Ok(None)
+    }
+
+    async fn leave(
+        &self,
+        hold: &domain::maintenance::HoldAfterLeaving,
+    ) -> Result<domain::maintenance::HoldAfterLeaving, StoreError> {
+        Ok(*hold)
+    }
+
+    async fn old_hub_gone(&self) -> Result<Option<domain::maintenance::OldHubGone>, StoreError> {
+        Err(StoreError::Unavailable {
+            detail: "canary-secret-value".to_owned(),
+        })
+    }
+
+    async fn end_hold(
+        &self,
+        _: &domain::maintenance::HoldEnding,
+        _: domain::Timestamp,
+    ) -> Result<crate::ports::HoldEnded, StoreError> {
+        Ok(crate::ports::HoldEnded::NotKept)
+    }
+
+    async fn drop_old_hub_gone(&self, _: &domain::fleet::PublicKey) -> Result<(), StoreError> {
+        Ok(())
+    }
 }

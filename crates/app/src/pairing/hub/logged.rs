@@ -9,6 +9,7 @@ use domain::fleet::{
     AgentRecord, AgentStatus, Fingerprint, MAX_REPORTS_HELD, PairRequest, Pairing, ReportSeq,
     Tombstone,
 };
+use domain::maintenance::OldHubGone;
 use domain::{AgentId, RepositoryId};
 
 /// The line for each time the hub tells `agent` to start a new epoch: the
@@ -236,3 +237,20 @@ fn identity(agent: &AgentRecord) -> String {
 
 #[cfg(test)]
 mod tests;
+
+/// The line for the first time the hub hears `agent` say its person said
+/// the hub it left before is gone (#2078): their word, not proof, with when
+/// they said it on the machine's clock and the key of the hub it names.
+pub(super) fn old_hub_gone(agent: &AgentRecord, said: &OldHubGone) -> String {
+    let hub = said.hub.as_ref().map_or_else(
+        || "a hub it couldn't name".to_owned(),
+        |key| format!("the hub with key {}", Fingerprint::of_key(key)),
+    );
+    format!(
+        "{} ({}) says its person said at {}, by its clock, that {hub}, which it left, is gone \
+         for good and that no other machine still maintains under that hub's leases",
+        machine(agent),
+        identity(agent),
+        said.stated_at,
+    )
+}

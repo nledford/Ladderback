@@ -202,6 +202,10 @@ ui-gallery-table-files = { $count }
 # $folder (text): the folder's name.
 ui-gallery-table-add-file = Add a file to { $folder }
 
+# A note under a demo folder's row in the narrow and right-to-left table demos: a line across the table, its words too long for any column. It names its folder first.
+# $folder (text): the folder's name.
+ui-gallery-table-note = { $folder } is copied to a second drive each night, so a file added to it today reaches that drive by tomorrow morning.
+
 # The button in the table demo's Name header that sorts the rows by name.
 ui-gallery-table-sort-name = Sort by name
 

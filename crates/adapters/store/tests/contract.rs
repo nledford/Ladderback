@@ -381,6 +381,32 @@ impl contract::lease_cache::LeaseCacheHarness for SqliteFiles {
     async fn reopened(&self) -> Arc<dyn app::ports::LeaseCache> {
         Arc::new(self.last_store().await)
     }
+
+    async fn damage_hold(&self, damage: app::fakes::HoldDamage) {
+        // A key of 31 bytes, past the schema's CHECKs, as damage leaves
+        // it; and, damaged whole, an end past any time.
+        let path = self
+            .0
+            .lock()
+            .unwrap()
+            .last()
+            .expect("a store was opened")
+            .path();
+        let mut conn = raw_connection(&path).await;
+        sqlx::query("PRAGMA ignore_check_constraints = ON")
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        let update = match damage {
+            app::fakes::HoldDamage::Key => {
+                "UPDATE machine_hold_after_leaving SET hub_key = zeroblob(31)"
+            }
+            app::fakes::HoldDamage::Whole => {
+                "UPDATE machine_hold_after_leaving SET hub_key = zeroblob(31), until = 9223372036854775807"
+            }
+        };
+        sqlx::query(update).execute(&mut conn).await.unwrap();
+    }
 }
 
 #[tokio::test]

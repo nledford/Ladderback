@@ -381,7 +381,8 @@ pub struct LookalikeDto {
 /// wrong still shows it right; while it waits, the agent its hostname looks
 /// like; and when the hub last refused a second computer that connected
 /// under its agent ID (RFC 3339), until a person has the hub forget the
-/// computer it took.
+/// computer it took; and, while the hub shows it, what the machine's person
+/// said of the hub it left (#2078).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct HubAgentDto {
@@ -396,6 +397,27 @@ pub struct HubAgentDto {
     pub looks_like: Option<LookalikeDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub second_machine_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_hub_gone: Option<OldHubGoneDto>,
+}
+
+/// What a machine's person said at its terminal (`ladderback
+/// old-hub-gone`), as its hub heard it (#2078): the fingerprint of the hub
+/// the machine left, when the machine couldn't say none; when they said it
+/// that hub is gone for good; and when the hold it ended would have run
+/// out, none for a hold that couldn't be read. Both times are the machine's
+/// clock's (RFC 3339): their word, not proof. `shown-for` is how many more
+/// seconds, from this answer and rounded up, the hub shows it by its own
+/// clock: a page that shows it reads the list again then.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct OldHubGoneDto {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    pub stated_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold_until: Option<String>,
+    pub shown_for: u64,
 }
 
 /// The agents the hub has registered, oldest first.

@@ -41,7 +41,7 @@ pub use lease::{
     RefusedFor, ReleaseRefused, RepositoryOwnership, RepositoryReport, RepositoryReports,
     report_counts,
 };
-pub use leaving::{HOLD_AFTER_LEAVING, HoldAfterLeaving};
+pub use leaving::{HOLD_AFTER_LEAVING, HeardOldHubGone, HoldAfterLeaving, HoldEnding, OldHubGone};
 pub use other_hosts::{MAX_NAMED_OTHER_HOSTS, OtherHosts};
 pub use others_snapshots::{LISTING_LASTS, OtherAgentsSnapshots, listing_stands};
 pub use prune_guard::{

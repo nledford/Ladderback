@@ -749,6 +749,7 @@ impl OwnershipWorld {
             Arc::new(app::fakes::FakeClock::new(
                 domain::Timestamp::from_second(1_800_000_000).unwrap(),
             )),
+            Arc::new(app::fakes::InMemoryDriveFlush::default()),
         );
         let token = hub
             .pairing

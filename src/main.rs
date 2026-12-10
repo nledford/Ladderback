@@ -135,6 +135,10 @@ enum Command {
         #[arg(long)]
         yes: bool,
     },
+    OldHubGone {
+        #[arg(long)]
+        yes: bool,
+    },
     RecoveryKit {
         #[arg(long, value_name = "PATH")]
         out: Option<std::path::PathBuf>,
@@ -303,6 +307,8 @@ fn description(path: &str, argument: Option<&str>) -> Option<MessageId> {
         ("hub-status", Some("hostname")) => msg::CLI_HELP_HUB_STATUS_HOSTNAME,
         ("unpair", None) => msg::CLI_HELP_UNPAIR,
         ("unpair", Some("yes")) => msg::CLI_HELP_UNPAIR_YES,
+        ("old-hub-gone", None) => msg::CLI_HELP_OLD_HUB_GONE,
+        ("old-hub-gone", Some("yes")) => msg::CLI_HELP_OLD_HUB_GONE_YES,
         ("recovery-kit", None) => msg::CLI_HELP_RECOVERY_KIT,
         ("recovery-kit", Some("out")) => msg::CLI_HELP_RECOVERY_KIT_OUT,
         ("recovery-kit", Some("confirm")) => msg::CLI_HELP_RECOVERY_KIT_CONFIRM,
@@ -389,6 +395,7 @@ fn main() -> ExitCode {
         ),
         Command::HubStatus { hostname } => hub::hub_status(hostname),
         Command::Unpair { yes } => hub::unpair(yes),
+        Command::OldHubGone { yes } => hub::old_hub_gone(yes),
         Command::RecoveryKit { out, confirm } => hub::recovery_kit(out, confirm, plain),
         Command::HubRecover {
             out,

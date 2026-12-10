@@ -2,6 +2,8 @@
 
 **`ladderback unpair` keeps a hold after leaving in the same transaction that drops the hub's leases, epoch floors, verdicts and pauses: until 7 days and an hour after the machine left, on its own clock, it maintains nothing, on any repository, paired with a new hub or not. One hold covers the whole machine and names the hub left when its pin can be read. Leaving again keeps whichever hold ends later. Every maintenance gate refuses while it runs (`maintenance-held-after-leaving`, naming when it ends), and the repository list and the Snapshots page show each repository the machine asks to maintain as held after leaving, until that time** (recorded 2026-12-08; #2078, slice 2).
 
+**Amended 2026-12-09 ([decision 217](217-a-person-ends-the-hold-after-leaving-at-the-machines-terminal.md), #2078):** `ladderback old-hub-gone` ends the hold at once, at the machine's terminal, once the person says the hub it left is gone and no other machine maintains under its leases. It also ends a hold that can't be read, which had no way out but a restore.
+
 ## Why
 
 - **Unpairing opened an I1 window.** A machine that left its hub maintained its `local` repositories at once, while a lease the hub granted another machine could still run for up to 7 days, an hour more past its expiry while the hub counts it. Until now the guide and `hub-recover`'s message asked the person to wait that long before unpairing, which nothing enforced.

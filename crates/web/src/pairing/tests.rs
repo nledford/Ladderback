@@ -12,6 +12,7 @@ fn paired_machine_keeps_its_last_row_and_stops_acting_when_no_longer_waiting() {
         seconds_ago: 0,
         looks_like: None,
         second_machine_at: None,
+        old_hub_gone: None,
     };
     let mut retained = None;
     assert!(!paired_gone(retained.is_some(), paired_waits(&[], "one")));

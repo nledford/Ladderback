@@ -310,6 +310,7 @@ async fn pair_with(daemon: &Daemon, token: &str, n: u8, hostname: &str) -> Agent
             domain::fleet::OutboxEpoch::from_uuid(domain::Uuid::nil()),
         )),
         clock(),
+        Arc::new(app::fakes::InMemoryDriveFlush::default()),
     );
     app::pairing::PairWithHub::new(
         pairing,

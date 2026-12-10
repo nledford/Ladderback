@@ -704,6 +704,19 @@ ui-machines-second-computer = The { -hub } refused another computer as { $hostna
 # $hostname (text): the machine's hostname.
 ui-machines-second-computer-untimed = The { -hub } refused another computer as { $hostname }. Its warning above the tables says what to do.
 
+# The note on a machine whose person said at its terminal (ladderback old-hub-gone) that the hub it left is gone for good, which ended its hold after leaving (#2078). The next hub shows it for up to 7 days and an hour after first hearing it. It is the person's word, not proof, so it says whose it is; both times are the machine's clock's.
+# $hostname (text): the machine's hostname.
+# $case (text): "named-ended" when the machine named the hub and the hold's end, "named" for the hub alone, "ended" for the end alone, "neither" otherwise.
+# $at (instant): when the person said so, read in the viewer's zone.
+# $hub (text): the old hub's key fingerprint; given only when $case is "named-ended" or "named".
+# $until (instant): when the hold would have run out, read in the viewer's zone; given only when $case is "named-ended" or "ended".
+ui-machines-old-hub-gone = { $case ->
+        [named-ended] { $hostname } says its person said on { DATETIME($at, dateStyle: "medium", timeStyle: "short") } that its previous { -hub }, { $hub }, is gone for good and that no other { -machine } still maintains under that { -hub }'s leases, which ended a hold that would have run until { DATETIME($until, dateStyle: "medium", timeStyle: "short") }. Both times are by { $hostname }'s clock.
+        [named] { $hostname } says its person said on { DATETIME($at, dateStyle: "medium", timeStyle: "short") } that its previous { -hub }, { $hub }, is gone for good and that no other { -machine } still maintains under that { -hub }'s leases, which ended a hold after leaving that couldn't be read. The time is by { $hostname }'s clock.
+        [ended] { $hostname } says its person said on { DATETIME($at, dateStyle: "medium", timeStyle: "short") } that its previous { -hub } is gone for good and that no other { -machine } still maintains under that { -hub }'s leases, which ended a hold that would have run until { DATETIME($until, dateStyle: "medium", timeStyle: "short") }. Both times are by { $hostname }'s clock.
+       *[neither] { $hostname } says its person said on { DATETIME($at, dateStyle: "medium", timeStyle: "short") } that its previous { -hub } is gone for good and that no other { -machine } still maintains under that { -hub }'s leases, which ended a hold after leaving that couldn't be read. The time is by { $hostname }'s clock.
+    }
+
 # The warning above the Machines tab's tables, one for each such machine: that it stays until the command has run (only forgetting the computer the hub took clears it), then the two ways back, a new machine ID on the refused computer when it is the copy, or, when it should keep the ID, forgetting at the hub the computer it took. The command follows the colon, on its own line, as it is typed.
 # $hostname (text): the machine's hostname.
 ui-machines-second-computer-ways-back = The { -hub } refused another computer as { $hostname }. This warning stays until the command below has run, whichever way back is taken. If the refused computer is the copy, take a new machine ID on its start page, restart { -brand-name } and pair it again. If it should keep this ID, stop { -brand-name } on the computer the { -hub } took or give that one a new ID, then stop the { -hub }'s daemon and run this at the { -hub }'s terminal:

@@ -4,7 +4,12 @@ use domain::fleet::{
 };
 use domain::{AgentId, Timestamp, Uuid};
 
-use super::{approved as approved_line, connected, lapsed, paired, recovered, recovering, removed};
+use domain::maintenance::OldHubGone;
+
+use super::{
+    approved as approved_line, connected, lapsed, old_hub_gone, paired, recovered, recovering,
+    removed,
+};
 
 fn key(byte: u8) -> PublicKey {
     PublicKey::from_bytes([byte; 32]).expect("a key")
@@ -229,4 +234,37 @@ fn recovery_mode_is_named_as_it_starts_and_as_a_person_ends_it() {
         "a person confirmed the old hub is stopped or gone: recovery mode ended, and each \
          repository's epochs continue above the floors its machines proved"
     );
+}
+
+/// A statement that the hub a machine left is gone names the machine,
+/// escaped, its agent ID and key, when it was said by the machine's clock,
+/// and the hub it names by its key's fingerprint, or that it couldn't name
+/// one (#2078).
+#[test]
+fn a_statement_names_the_machine_when_it_was_said_and_the_hub_it_left() {
+    let request = request("Nick's \"Mac\"");
+    let agent = record(&request, approved());
+    let fingerprint = Fingerprint::of_key(&request.agent_key);
+    let said = OldHubGone {
+        hub: Some(key(0x44)),
+        stated_at: Timestamp::from_second(1_800_000_000).expect("a time"),
+        hold_until: None,
+    };
+    let old_hub = Fingerprint::of_key(&key(0x44));
+    assert_eq!(
+        old_hub_gone(&agent, &said),
+        format!(
+            "machine \"Nick\\'s \\\"Mac\\\"\" (agent 01900000-0000-7000-8000-000000000001 with key \
+             {fingerprint}) says its person said at 2027-01-15T08:00:00Z, by its clock, that the \
+             hub with key {old_hub}, which it left, is gone for good and that no other machine \
+             still maintains under that hub's leases"
+        )
+    );
+    let unnamed = old_hub_gone(&agent, &OldHubGone { hub: None, ..said });
+    assert!(
+        unnamed.contains("that a hub it couldn't name, which it left, is gone"),
+        "{unnamed}"
+    );
+    let pairing_key = Fingerprint::of_key(&request.pairing_key);
+    assert!(!unnamed.contains(&pairing_key.to_string()), "{unnamed}");
 }

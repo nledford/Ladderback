@@ -14,6 +14,7 @@ use super::outbox::OutboxPosition;
 use super::registry::AgentStatus;
 use super::signed::{EpochSeconds, Handshakes, WireName};
 use super::zone::MachineZone;
+use crate::maintenance::OldHubGone;
 
 /// The sync protocols one side speaks: every one from `lowest` to
 /// `highest`.
@@ -142,6 +143,10 @@ pub struct Hello {
     /// The commands the machine takes from its hub (decision 176); none
     /// from a build before them, which takes none.
     pub accepts: Option<Accepts>,
+    /// The person's statement, at the machine's terminal, that the hub it
+    /// left is gone, while it stands (#2078); none when there is none, from
+    /// a build before it, or when what was sent can't be one.
+    pub old_hub_gone: Option<OldHubGone>,
 }
 
 /// The hub's answer to `Hello`.

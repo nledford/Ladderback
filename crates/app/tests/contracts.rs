@@ -1679,6 +1679,15 @@ impl contract::lease_cache::LeaseCacheHarness for InMemoryLeases {
     async fn reopened(&self) -> Arc<dyn app::ports::LeaseCache> {
         self.0.lock().unwrap().clone().expect("a cache was opened")
     }
+
+    async fn damage_hold(&self, damage: app::fakes::HoldDamage) {
+        self.0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .expect("a cache was opened")
+            .damage_hold(damage);
+    }
 }
 
 #[tokio::test]

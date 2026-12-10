@@ -16,7 +16,8 @@
 //! `features/fleet/recovery_kit.feature` and
 //! `features/fleet/one_hub_per_machine.feature`, and
 //! `features/fleet/claim_rejected.feature`, and the forked recovery of
-//! `features/fleet/hub_recovery.feature`.
+//! `features/fleet/hub_recovery.feature`, and the `@e2e` scenarios of
+//! `features/fleet/old_hub_gone.feature`.
 
 use std::io::Write as _;
 use std::net::SocketAddr;
@@ -40,6 +41,7 @@ mod leaving;
 mod machine_page;
 mod machine_terminal;
 mod new_tls_key;
+mod old_hub_gone;
 mod one_hub;
 mod recovery_hold;
 mod recovery_kit;

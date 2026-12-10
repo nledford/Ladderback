@@ -10,8 +10,8 @@ use domain::fleet::{
 use domain::maintenance::{HeldLeases, HoldAfterLeaving};
 
 use crate::ports::{
-    Attempt, Clock, Identity, IdentityError, LeaseCache, Outbox, Random, RandomUnavailable,
-    Signing, SigningError, StoreError,
+    Attempt, Clock, DriveFlush, Identity, IdentityError, LeaseCache, Outbox, Random,
+    RandomUnavailable, Signing, SigningError, StoreError,
 };
 
 /// The agent's side of pairing: it checks the hub against the token before
@@ -19,13 +19,16 @@ use crate::ports::{
 /// with when it paired on `clock`. A machine serving as a hub pairs with
 /// no hub (I10).
 pub struct AgentPairing {
-    identity: Arc<dyn Identity>,
+    pub(super) identity: Arc<dyn Identity>,
     signing: Arc<dyn Signing>,
     random: Arc<dyn Random>,
-    leases: Arc<dyn LeaseCache>,
+    pub(super) leases: Arc<dyn LeaseCache>,
     /// The reports kept for the hub, dropped as the machine leaves it.
     outbox: Arc<dyn Outbox>,
-    clock: Arc<dyn Clock>,
+    pub(super) clock: Arc<dyn Clock>,
+    /// The drive the leases are kept on, flushed before a pin is written
+    /// that depends on what they dropped.
+    drive: Arc<dyn DriveFlush>,
     serving_as_hub: bool,
 }
 
@@ -283,6 +286,7 @@ impl AgentPairing {
         leases: Arc<dyn LeaseCache>,
         outbox: Arc<dyn Outbox>,
         clock: Arc<dyn Clock>,
+        drive: Arc<dyn DriveFlush>,
     ) -> Self {
         Self {
             identity,
@@ -291,6 +295,7 @@ impl AgentPairing {
             leases,
             outbox,
             clock,
+            drive,
             serving_as_hub: false,
         }
     }
@@ -504,6 +509,14 @@ impl AgentPairing {
                 // pauses go too: a next hub's pauses count from its own.
                 self.leases.save(&HeldLeases::default()).await?;
                 self.leases.save_pauses(&HeldLeases::default()).await?;
+                // The hub its person said is gone answered: it isn't, and
+                // is never told it is (#2078).
+                self.leases.drop_old_hub_gone(&hub_key).await?;
+                // On macOS the drop's commit can stop in the drive's
+                // cache, where a power cut could lose it after the pin
+                // reached the disk, and that hub be told it is gone: the
+                // drive is flushed first, as `leave` does for the hold.
+                self.drive.flush().await?;
                 // A machine that left its hub on a release that kept its
                 // reports sends none of them to this one (#2078).
                 self.outbox

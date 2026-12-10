@@ -439,6 +439,7 @@ async fn answering_machine(
         Arc::new(app::fakes::FakeClock::new(
             domain::Timestamp::from_second(1_800_000_000).unwrap(),
         )),
+        Arc::new(app::fakes::InMemoryDriveFlush::default()),
     );
     PairWithHub::new(machine, connector.clone())
         .pair(token, agent, hostname.clone(), None)

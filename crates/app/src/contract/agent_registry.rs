@@ -13,6 +13,7 @@ use domain::fleet::{
     PENDING_LIMIT, PairRefusal, PairRequest, Pairing, ProofRefusal, ProofRequest, PublicKey,
     RemovalRefused, SecondMachine, TokenRecord, TokenUse, Tombstone,
 };
+use domain::maintenance::{HeardOldHubGone, OldHubGone};
 use domain::{AgentId, Timestamp, Uuid};
 
 use crate::ports::{Added, AgentRegistry};
@@ -32,6 +33,7 @@ pub async fn run(harness: &dyn AgentRegistryHarness) {
     tokens_and_pairings(harness).await;
     proofs_approvals_and_machines(harness).await;
     removals_and_lapses(harness).await;
+    statements_heard(harness).await;
 }
 
 async fn removals_and_lapses(harness: &dyn AgentRegistryHarness) {
@@ -1582,5 +1584,362 @@ async fn lapsed_pending_agents_are_dropped_without_a_tombstone(harness: &dyn Age
             "dropping lapsed agents"
         ),
         Some(vec![])
+    );
+}
+
+async fn statements_heard(harness: &dyn AgentRegistryHarness) {
+    a_statement_heard_is_kept_with_when_it_stops_showing_and_outlives_the_hub(harness).await;
+    hearing_a_statement_again_moves_nothing_and_another_replaces_it(harness).await;
+    a_statement_from_a_clock_a_year_ahead_is_kept_as_said(harness).await;
+    a_statement_under_an_id_not_held_keeps_nothing(harness).await;
+    removing_or_rejecting_a_machine_drops_its_statement(harness).await;
+    a_lapsed_machine_drops_its_statement(harness).await;
+    a_lapsed_machine_pairing_again_shows_no_old_statement(harness).await;
+    statements_are_listed_oldest_agent_first(harness).await;
+}
+
+/// The statement that the hub a machine left is gone, naming that hub's
+/// key `key(hub)` or none, made at `stated` and ending a hold that would
+/// have run until `until`, or one that couldn't be read.
+fn said(hub: Option<u8>, stated: Timestamp, until: Option<Timestamp>) -> Option<OldHubGone> {
+    Some(OldHubGone {
+        hub: match hub {
+            Some(byte) => Some(key(byte)?),
+            None => None,
+        },
+        stated_at: stated,
+        hold_until: until,
+    })
+}
+
+async fn record_heard(
+    registry: &dyn AgentRegistry,
+    agent_id: AgentId,
+    statement: OldHubGone,
+    shown_until: Timestamp,
+) -> Option<bool> {
+    ok(
+        registry
+            .record_old_hub_gone(&HeardOldHubGone {
+                agent_id,
+                statement,
+                shown_until,
+            })
+            .await,
+        "recording a statement",
+    )
+}
+
+async fn heard(registry: &dyn AgentRegistry) -> Vec<HeardOldHubGone> {
+    ok(registry.old_hubs_gone().await, "listing the statements").unwrap_or_default()
+}
+
+/// `at(seconds)` and `millis` more, as a `Hello` never sends but a hub
+/// keeps.
+fn at_ms(seconds: i64, millis: i64) -> Timestamp {
+    at(seconds) + domain::SignedDuration::from_millis(millis)
+}
+
+/// `at` and `nanos` nanoseconds more: a time below the millisecond, as a
+/// hub's own clock reads, which the registry keeps to the millisecond.
+fn and_nanos(at: Timestamp, nanos: i64) -> Timestamp {
+    at + domain::SignedDuration::from_nanos(nanos)
+}
+
+/// A statement a machine's `Hello` carried is kept, with when the hub stops
+/// showing it, to the millisecond, through a restart, and changes no record
+/// of the machine; one said in the same millisecond is the same statement
+/// (#2078).
+async fn a_statement_heard_is_kept_with_when_it_stops_showing_and_outlives_the_hub(
+    harness: &dyn AgentRegistryHarness,
+) {
+    let (Some((registry, agent)), Some(statement), Some(same_millisecond)) = (
+        one_paired(harness).await,
+        said(
+            Some(0x31),
+            and_nanos(at(20), 250_000),
+            Some(and_nanos(at(3_620), 750_000)),
+        ),
+        said(
+            Some(0x31),
+            and_nanos(at(20), 900_000),
+            Some(and_nanos(at(3_620), 750_000)),
+        ),
+    ) else {
+        return;
+    };
+    assert!(heard(registry.as_ref()).await.is_empty());
+    let before = agents(registry.as_ref()).await;
+    assert_eq!(
+        record_heard(
+            registry.as_ref(),
+            agent,
+            statement,
+            and_nanos(at_ms(3_630, 250), 400_000)
+        )
+        .await,
+        Some(true)
+    );
+    let kept = vec![HeardOldHubGone {
+        agent_id: agent,
+        statement: OldHubGone {
+            stated_at: at(20),
+            hold_until: Some(at(3_620)),
+            ..statement
+        },
+        shown_until: at_ms(3_630, 250),
+    }];
+    assert_eq!(heard(registry.as_ref()).await, kept);
+    assert_eq!(
+        record_heard(registry.as_ref(), agent, same_millisecond, at(9_000)).await,
+        Some(false),
+        "said in the same millisecond"
+    );
+    assert_eq!(heard(registry.as_ref()).await, kept);
+    assert_eq!(agents(registry.as_ref()).await, before, "no record changes");
+    assert_eq!(heard(harness.reopened().await.as_ref()).await, kept);
+}
+
+/// The same statement heard again, when the hub's clock moved on, moves
+/// nothing: the note stands no longer for being said again. Another
+/// statement replaces the one kept whole, its hub and its end none
+/// included: one said at the same time but naming another hub, or another
+/// end, is another statement, as two said within one second of the wire
+/// are (#2078).
+async fn hearing_a_statement_again_moves_nothing_and_another_replaces_it(
+    harness: &dyn AgentRegistryHarness,
+) {
+    let (
+        Some((registry, agent)),
+        Some(first),
+        Some(other_hub),
+        Some(no_hub),
+        Some(other_end),
+        Some(no_end),
+        Some(later),
+    ) = (
+        one_paired(harness).await,
+        said(Some(0x31), at(20), Some(at(3_620))),
+        said(Some(0x32), at(20), Some(at(3_620))),
+        said(None, at(20), Some(at(3_620))),
+        said(None, at(20), Some(at(3_600))),
+        said(None, at(20), None),
+        said(None, at(40), None),
+    )
+    else {
+        return;
+    };
+    record_heard(registry.as_ref(), agent, first, at(1_000)).await;
+    assert_eq!(
+        record_heard(registry.as_ref(), agent, first, at(5_000)).await,
+        Some(false)
+    );
+    assert_eq!(
+        heard(registry.as_ref()).await,
+        vec![HeardOldHubGone {
+            agent_id: agent,
+            statement: first,
+            shown_until: at(1_000),
+        }]
+    );
+    for (shown, statement) in [
+        (2_000, other_hub),
+        (3_000, no_hub),
+        (4_000, other_end),
+        (6_000, no_end),
+        (900, later),
+    ] {
+        assert_eq!(
+            record_heard(registry.as_ref(), agent, statement, at(shown)).await,
+            Some(true),
+            "{statement:?}"
+        );
+        let replaced = vec![HeardOldHubGone {
+            agent_id: agent,
+            statement,
+            shown_until: at(shown),
+        }];
+        assert_eq!(heard(registry.as_ref()).await, replaced);
+        assert_eq!(heard(harness.reopened().await.as_ref()).await, replaced);
+    }
+}
+
+/// A machine whose clock runs a year ahead of the hub's is kept as it said
+/// it, its times on its own clock, and the hub stops showing it when the
+/// hub said, on the hub's (#2078).
+async fn a_statement_from_a_clock_a_year_ahead_is_kept_as_said(harness: &dyn AgentRegistryHarness) {
+    let year = 365 * 24 * 3_600;
+    let (Some((registry, agent)), Some(statement)) = (
+        one_paired(harness).await,
+        said(Some(0x31), at(year), Some(at(year + 3_600))),
+    ) else {
+        return;
+    };
+    record_heard(registry.as_ref(), agent, statement, at(3_620)).await;
+    assert_eq!(
+        heard(harness.reopened().await.as_ref()).await,
+        vec![HeardOldHubGone {
+            agent_id: agent,
+            statement,
+            shown_until: at(3_620),
+        }]
+    );
+}
+
+/// A statement under an ID the registry doesn't hold keeps nothing.
+async fn a_statement_under_an_id_not_held_keeps_nothing(harness: &dyn AgentRegistryHarness) {
+    let (Some((registry, _)), Some(statement)) = (
+        one_paired(harness).await,
+        said(Some(0x31), at(20), Some(at(3_620))),
+    ) else {
+        return;
+    };
+    let before = agents(registry.as_ref()).await;
+    assert_eq!(
+        record_heard(registry.as_ref(), agent_id(9), statement, at(3_620)).await,
+        Some(false)
+    );
+    assert!(heard(registry.as_ref()).await.is_empty());
+    assert_eq!(agents(registry.as_ref()).await, before);
+}
+
+/// Removing a machine, or rejecting it while it waits, drops its
+/// statement with it; another machine's stays (#2078).
+async fn removing_or_rejecting_a_machine_drops_its_statement(harness: &dyn AgentRegistryHarness) {
+    let (Some(first), Some(second), Some(third), Some(removed), Some(rejected), Some(kept)) = (
+        token(1, 0),
+        token(2, 0),
+        token(3, 0),
+        request(1, 1, "laptop"),
+        request(2, 2, "desktop"),
+        request(3, 3, "tablet"),
+    ) else {
+        return;
+    };
+    let Some(statement) = said(Some(0x31), at(20), Some(at(3_620))) else {
+        return;
+    };
+    let registry = harness.empty().await;
+    for token in [&first, &second, &third] {
+        add(registry.as_ref(), token).await;
+    }
+    for request in [&removed, &rejected, &kept] {
+        pair(registry.as_ref(), request, at(10)).await;
+        record_heard(registry.as_ref(), request.agent_id, statement, at(3_620)).await;
+    }
+    approve(registry.as_ref(), &removed, at(15)).await;
+    assert!(matches!(
+        remove(registry.as_ref(), &removed, at(20)).await,
+        Some(Ok(_))
+    ));
+    assert!(matches!(
+        leave(registry.as_ref(), &rejected, Leaving::Rejected, at(20)).await,
+        Some(Ok(_))
+    ));
+    let left = vec![HeardOldHubGone {
+        agent_id: kept.agent_id,
+        statement,
+        shown_until: at(3_620),
+    }];
+    assert_eq!(heard(registry.as_ref()).await, left);
+    assert_eq!(heard(harness.reopened().await.as_ref()).await, left);
+}
+
+/// A waiting machine dropped as lapsed drops its statement with it.
+async fn a_lapsed_machine_drops_its_statement(harness: &dyn AgentRegistryHarness) {
+    let (Some(token), Some(request), Some(statement)) = (
+        token(1, 0),
+        request(1, 1, "laptop"),
+        said(Some(0x31), at(20), Some(at(3_620))),
+    ) else {
+        return;
+    };
+    let registry = harness.empty().await;
+    add(registry.as_ref(), &token).await;
+    pair(registry.as_ref(), &request, at(10)).await;
+    record_heard(registry.as_ref(), request.agent_id, statement, at(3_620)).await;
+    let dropped = ok(
+        registry.drop_lapsed(at(10) + PENDING_LIFE).await,
+        "dropping lapsed agents",
+    )
+    .unwrap_or_default();
+    assert_eq!(dropped.len(), 1, "{dropped:?}");
+    assert!(heard(registry.as_ref()).await.is_empty());
+}
+
+/// A waiting machine dropped as lapsed that pairs again under its ID shows
+/// none of what it said before (#2078).
+async fn a_lapsed_machine_pairing_again_shows_no_old_statement(harness: &dyn AgentRegistryHarness) {
+    let (Some(first), Some(second), Some(request), Some(statement)) = (
+        token(1, 0),
+        token(2, 0),
+        request(1, 1, "laptop"),
+        said(Some(0x31), at(20), Some(at(3_620))),
+    ) else {
+        return;
+    };
+    let registry = harness.empty().await;
+    add(registry.as_ref(), &first).await;
+    pair(registry.as_ref(), &request, at(10)).await;
+    record_heard(registry.as_ref(), request.agent_id, statement, at(3_620)).await;
+    let lapsed = at(10) + PENDING_LIFE;
+    ok(registry.drop_lapsed(lapsed).await, "dropping lapsed agents");
+    let again = PairRequest {
+        pairing_key: second.pairing_key,
+        ..request
+    };
+    add(
+        registry.as_ref(),
+        &TokenRecord {
+            made_at: lapsed,
+            expires_at: lapsed + domain::SignedDuration::from_secs(900),
+            ..second
+        },
+    )
+    .await;
+    let paired = pair(registry.as_ref(), &again, lapsed).await;
+    assert!(matches!(paired, Some(Ok(Pairing::New(_)))), "{paired:?}");
+    assert!(heard(registry.as_ref()).await.is_empty());
+    assert!(heard(harness.reopened().await.as_ref()).await.is_empty());
+}
+
+/// The statements are listed oldest agent first, whichever was heard
+/// first.
+async fn statements_are_listed_oldest_agent_first(harness: &dyn AgentRegistryHarness) {
+    let (Some(first), Some(second), Some(older), Some(newer)) = (
+        token(1, 0),
+        token(2, 0),
+        request(1, 1, "laptop"),
+        request(2, 2, "desktop"),
+    ) else {
+        return;
+    };
+    let (Some(one), Some(two)) = (
+        said(Some(0x31), at(20), Some(at(3_620))),
+        said(None, at(30), None),
+    ) else {
+        return;
+    };
+    let registry = harness.empty().await;
+    add(registry.as_ref(), &first).await;
+    add(registry.as_ref(), &second).await;
+    pair(registry.as_ref(), &older, at(10)).await;
+    pair(registry.as_ref(), &newer, at(11)).await;
+    record_heard(registry.as_ref(), newer.agent_id, two, at(900)).await;
+    record_heard(registry.as_ref(), older.agent_id, one, at(800)).await;
+    assert_eq!(
+        heard(registry.as_ref()).await,
+        vec![
+            HeardOldHubGone {
+                agent_id: older.agent_id,
+                statement: one,
+                shown_until: at(800),
+            },
+            HeardOldHubGone {
+                agent_id: newer.agent_id,
+                statement: two,
+                shown_until: at(900),
+            },
+        ]
     );
 }

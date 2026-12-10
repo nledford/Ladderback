@@ -60,7 +60,7 @@ async fn pairs_as_it_is(agent: &mut Agent, hostname: String) {
 }
 
 #[when("the person unpairs the machine from its terminal with --yes")]
-async fn unpairs(agent: &mut Agent) {
+pub(super) async fn unpairs(agent: &mut Agent) {
     let started = domain::Timestamp::now();
     let said = on_machine(agent, &["unpair", "--yes"], None).await;
     agent.pairing_terminal.unpaired = Some((started, domain::Timestamp::now()));

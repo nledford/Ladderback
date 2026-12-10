@@ -276,6 +276,7 @@ async fn a_link_the_agent_drops_ends_its_session_on_the_hub(harness: &dyn HubCon
                 domain::fleet::OutboxEpoch::from_uuid(domain::Uuid::nil()),
             )),
             clock.clone(),
+            Arc::new(crate::fakes::InMemoryDriveFlush::default()),
         ),
         connector.clone(),
     )
