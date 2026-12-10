@@ -291,15 +291,15 @@ impl OwnershipRegistry for SqliteStore {
         Ok(heard)
     }
 
-    async fn end_hold_after_leaving(&self, agent: AgentId) -> Result<(), StoreError> {
+    async fn end_hold_after_leaving(&self, agent: AgentId) -> Result<bool, StoreError> {
         let _call = self.call().await;
         let mut conn = self.pool.acquire().await.map_err(unavailable)?;
-        sqlx::query(END_HOLD)
+        let ended = sqlx::query(END_HOLD)
             .bind(agent_id_text(agent))
             .execute(&mut *conn)
             .await
             .map_err(unavailable)?;
-        Ok(())
+        Ok(ended.rows_affected() > 0)
     }
 
     async fn holds_after_leaving(

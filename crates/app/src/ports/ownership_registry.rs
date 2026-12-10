@@ -121,8 +121,8 @@ pub trait OwnershipRegistry: Send + Sync {
 
     /// Ends the hold after leaving kept for `agent`, as its person said
     /// the hub it left is gone (#2078). Ending one no longer kept changes
-    /// nothing.
-    async fn end_hold_after_leaving(&self, agent: AgentId) -> Result<(), StoreError>;
+    /// nothing. Whether one was kept to end.
+    async fn end_hold_after_leaving(&self, agent: AgentId) -> Result<bool, StoreError>;
 
     /// Every hold after leaving that still runs at `now`, by machine, each
     /// awaited while its machine is approved and hasn't reported since it

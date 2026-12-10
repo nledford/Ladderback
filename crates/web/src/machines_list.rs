@@ -282,8 +282,15 @@ impl Listed {
     /// [`newly_noted`] says them. None when the lists aren't paused or the
     /// copy listed no machine yet.
     pub(crate) fn noted_while_paused(self, viewer: Option<&IanaZone>) -> Vec<Words> {
-        let _ = viewer;
-        todo!()
+        self.held.with_untracked(|held| {
+            held.as_ref()
+                .filter(|held| held.state == State::Ready)
+                .map(|held| {
+                    self.agents
+                        .with_untracked(|agents| newly_noted(&held.agents, agents, viewer))
+                })
+                .unwrap_or_default()
+        })
     }
 }
 
@@ -345,7 +352,8 @@ fn mark_approved(agents: &mut [HubAgentDto], agent_id: &str) {
 /// which the page doesn't show and an approval made on the page moves. When
 /// the hub last refused a second computer reads as a time too, as a wait
 /// does, so only whether it refused one counts. What a machine's person
-/// said of the hub it left counts whole: it moves only when said again.
+/// said of the hub it left counts whole: it moves only when said again. A
+/// hold after leaving counts by its end, not by how long it still runs.
 fn reads_the_same(a: &HubAgentDto, b: &HubAgentDto) -> bool {
     let HubAgentDto {
         machine_id: agent_id,
@@ -358,7 +366,7 @@ fn reads_the_same(a: &HubAgentDto, b: &HubAgentDto) -> bool {
         looks_like,
         second_machine_at,
         old_hub_gone,
-        held_after_leaving: _,
+        held_after_leaving,
     } = a;
     *agent_id == b.machine_id
         && *hostname == b.hostname
@@ -368,6 +376,8 @@ fn reads_the_same(a: &HubAgentDto, b: &HubAgentDto) -> bool {
         && notes_the_same(looks_like.as_ref(), b.looks_like.as_ref())
         && second_machine_at.is_some() == b.second_machine_at.is_some()
         && said_the_same(old_hub_gone.as_ref(), b.old_hub_gone.as_ref())
+        && held_after_leaving.as_ref().map(|held| &held.until)
+            == b.held_after_leaving.as_ref().map(|held| &held.until)
 }
 
 /// Whether two rows say the same of a machine's old hub: how long the hub
@@ -389,14 +399,17 @@ fn said_the_same(a: Option<&OldHubGoneDto>, b: Option<&OldHubGoneDto>) -> bool {
     }
 }
 
-/// How long until the first note of an old hub that `agents` show ends,
-/// when the page reads the list again to drop it; none while none shows
-/// (#2078).
+/// How long until the first note that `agents` show ends, an old hub's or
+/// a hold after leaving, when the page reads the list again to drop it;
+/// none while none shows (#2078).
 pub(crate) fn read_again_in(agents: &[HubAgentDto]) -> Option<Duration> {
     agents
         .iter()
-        .filter_map(|row| row.old_hub_gone.as_ref())
-        .map(|said| said.shown_for)
+        .flat_map(|row| {
+            let said = row.old_hub_gone.as_ref().map(|said| said.shown_for);
+            let held = row.held_after_leaving.as_ref().map(|held| held.held_for);
+            said.into_iter().chain(held)
+        })
         .min()
         .map(Duration::from_secs)
 }
@@ -485,10 +498,27 @@ pub(crate) fn old_hub_gone(row: &HubAgentDto, viewer: Option<&IanaZone>) -> Opti
     })
 }
 
-/// What the row's note says of the hold after leaving its machine told
-/// the hub of, while it runs (#2078).
-pub(crate) fn held_after_leaving(_row: &HubAgentDto, _viewer: Option<&IanaZone>) -> Option<Words> {
-    todo!()
+/// What the row's note says of the hold after leaving its machine told the
+/// hub of, while it runs (#2078): that the machine left its previous hub
+/// and is held until when, by the hub's clock in the `viewer`'s zone, and
+/// what the hub doesn't maintain until then. `None` when no hold runs, or
+/// its end can't be read, which no hub sends.
+pub(crate) fn held_after_leaving(row: &HubAgentDto, viewer: Option<&IanaZone>) -> Option<Words> {
+    let held = row.held_after_leaving.as_ref()?;
+    let utc_ms = held.until.parse::<jiff::Timestamp>().ok()?.as_millisecond();
+    Some(Words {
+        id: msg::UI_MACHINES_HELD_AFTER_LEAVING,
+        args: vec![
+            ("hostname", MsgArg::Text(row.hostname.clone())),
+            (
+                "until",
+                MsgArg::Timestamp {
+                    utc_ms,
+                    zone: viewer.cloned(),
+                },
+            ),
+        ],
+    })
 }
 
 /// The warning above the tables for one machine the hub refused a second
@@ -586,8 +616,24 @@ pub(crate) fn newly_noted(
     now: &[HubAgentDto],
     viewer: Option<&IanaZone>,
 ) -> Vec<Words> {
-    let _ = (before, now, viewer);
-    todo!()
+    let mut said = Vec::new();
+    for row in now {
+        let was = before.iter().find(|was| was.machine_id == row.machine_id);
+        let statement = was.and_then(|was| was.old_hub_gone.as_ref());
+        if row.old_hub_gone.is_some()
+            && !said_the_same(statement, row.old_hub_gone.as_ref())
+            && let Some(words) = old_hub_gone(row, viewer)
+        {
+            said.push(words);
+        }
+        if row.held_after_leaving.is_some()
+            && was.is_none_or(|was| was.held_after_leaving.is_none())
+            && let Some(words) = held_after_leaving(row, viewer)
+        {
+            said.push(words);
+        }
+    }
+    said
 }
 
 /// How many changes `agents` and `state` hold that `held` doesn't: each
@@ -1665,7 +1711,11 @@ mod tests {
         let quiet = agent("demo-laptop", AgentStatusDto::Pending, 60);
         let both = stated(held("2026-11-08T13:00:00Z", 3_600), "2026-11-08T10:00:00Z");
         assert_eq!(
-            newly_noted(std::slice::from_ref(&quiet), std::slice::from_ref(&both), None),
+            newly_noted(
+                std::slice::from_ref(&quiet),
+                std::slice::from_ref(&both),
+                None
+            ),
             [
                 old_hub_gone(&both, None).unwrap(),
                 held_after_leaving(&both, None).unwrap()
@@ -1673,16 +1723,28 @@ mod tests {
         );
         let ran_on = stated(held("2026-11-08T13:01:00Z", 3_000), "2026-11-08T10:00:00Z");
         assert_eq!(
-            newly_noted(std::slice::from_ref(&both), std::slice::from_ref(&ran_on), None),
+            newly_noted(
+                std::slice::from_ref(&both),
+                std::slice::from_ref(&ran_on),
+                None
+            ),
             []
         );
         let said_again = stated(held("2026-11-08T13:00:00Z", 3_600), "2026-11-08T11:00:00Z");
         assert_eq!(
-            newly_noted(std::slice::from_ref(&both), std::slice::from_ref(&said_again), None),
+            newly_noted(
+                std::slice::from_ref(&both),
+                std::slice::from_ref(&said_again),
+                None
+            ),
             [old_hub_gone(&said_again, None).unwrap()]
         );
         assert_eq!(
-            newly_noted(std::slice::from_ref(&both), std::slice::from_ref(&quiet), None),
+            newly_noted(
+                std::slice::from_ref(&both),
+                std::slice::from_ref(&quiet),
+                None
+            ),
             []
         );
     }

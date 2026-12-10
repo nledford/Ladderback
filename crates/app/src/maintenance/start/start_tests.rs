@@ -759,7 +759,7 @@ impl crate::ports::OwnershipRegistry for Unreadable {
     async fn end_hold_after_leaving(
         &self,
         _agent: AgentId,
-    ) -> Result<(), crate::ports::StoreError> {
+    ) -> Result<bool, crate::ports::StoreError> {
         Err(locked())
     }
 

@@ -19,7 +19,7 @@
 //! at once after an approval. Between reads, the hub's events say when a
 //! machine starts waiting for approval, is approved or is removed (#569):
 //! each reads the list again, and a machine that starts waiting is said
-//! politely while the tables aren't paused. "Pause live updates" holds both
+//! politely while the tables aren't paused, as is a note a read newly brings,\n//! an old hub's or a hold after leaving (#2078). "Pause live updates" holds both
 //! tables still, and the unused pairing tokens' list below the token form
 //! (A3, decision 65); what they show while paused, and what the resume
 //! says, is `machines_list.rs`'s and `pairing/unused.rs`'s. The same stream
@@ -59,8 +59,8 @@ use crate::components::{
 };
 use crate::live::{reply, say};
 use crate::machines_list::{
-    Heard, Listed, WaysBack, heard, newly_refused, old_hub_gone, read_again_in, second_computer,
-    shown_ms, ways_back,
+    Heard, Listed, WaysBack, heard, held_after_leaving, newly_noted, newly_refused, old_hub_gone,
+    read_again_in, second_computer, shown_ms, ways_back,
 };
 use crate::pairing::unused::UnusedTokens;
 use crate::pairing::{Paired, paired};
@@ -72,6 +72,7 @@ use crate::routes::{refused_sentence, text_with};
 use crate::text;
 use crate::variants::{Rem, Size, Tone};
 use crate::visit::Visit;
+use crate::wording::Words;
 use crate::ws::{self, Posted};
 
 /// The waiting machines' heading, which names their table and takes focus
@@ -192,6 +193,8 @@ fn read(listed: Listed, rereads: StoredValue<Rereads>, visit: &Visit, localizer:
             if let Some(before) = before {
                 let now = listed.agents.try_get_untracked().unwrap_or_default();
                 say_refused(&localizer, newly_refused(&before, &now));
+                let viewer = l10n::viewer_zone();
+                say_noted(&localizer, newly_noted(&before, &now, viewer.as_ref()));
             }
             waiting
         },
@@ -204,6 +207,18 @@ fn say_refused(localizer: &Localizer, hostnames: Vec<String>) {
     for hostname in hostnames {
         let words = of_machine(localizer, msg::UI_MACHINES_SECOND_COMPUTER_SAID, &hostname);
         say(Politeness::Polite, &words);
+    }
+}
+
+/// Says politely, one by one, each note a read newly brought, an old hub's
+/// or a hold after leaving, as its row says it: a row's note is no live
+/// region (A3, #2078).
+fn say_noted(localizer: &Localizer, notes: Vec<Words>) {
+    for words in notes {
+        say(
+            Politeness::Polite,
+            &text_with(localizer, words.id, &words.args),
+        );
     }
 }
 
@@ -309,6 +324,11 @@ pub(crate) fn Machines(
     let resume_localizer = Arc::clone(&localizer);
     let on_resume = Callback::new(move |()| {
         say_refused(&resume_localizer, listed.refused_while_paused());
+        let viewer = l10n::viewer_zone();
+        say_noted(
+            &resume_localizer,
+            listed.noted_while_paused(viewer.as_ref()),
+        );
         tokens.resume();
         let words = listed.resume();
         text_with(&resume_localizer, words.id, &words.args)
@@ -470,7 +490,7 @@ pub(crate) fn Machines(
 
     let (waiting_header, waiting_columns) = waiting_columns(&localizer, choose, choose_leave);
     let (approved_header, approved_columns) = approved_columns(&localizer, choose_leave);
-    let (waiting_note, approved_note) = (old_hub_note(&localizer), old_hub_note(&localizer));
+    let (waiting_note, approved_note) = (leaving_note(&localizer), leaving_note(&localizer));
     let review_localizer = Arc::clone(&localizer);
     let leave_review_localizer = Arc::clone(&localizer);
     let link_localizer = Arc::clone(&localizer);
@@ -1091,23 +1111,31 @@ fn note_column(localizer: &Arc<Localizer>) -> Column<HubAgentDto> {
     )
 }
 
-/// The note under a machine's row of what its person said of the hub it
-/// left, its times in the viewer's zone (#2078): a sentence too long for
-/// the Note column, which would stand it a word to a line, so it reads
-/// across the table instead. It names the machine first. Each read of the
-/// list draws it again: it holds no control.
-fn old_hub_note(localizer: &Arc<Localizer>) -> RowNote<HubAgentDto> {
+/// The note under a machine's row of the hub it left (#2078), each a
+/// paragraph, its times in the viewer's zone: what its person said of that
+/// hub, and the hold after leaving it told this hub of, while it runs.
+/// Sentences too long for the Note column, which would stand them a word
+/// to a line, so they read across the table instead. Each names the
+/// machine first. Each read of the list draws them again: they hold no
+/// control.
+fn leaving_note(localizer: &Arc<Localizer>) -> RowNote<HubAgentDto> {
     let notes = Arc::clone(localizer);
     let viewer = Arc::new(l10n::viewer_zone());
     RowNote::new(
-        |row: &HubAgentDto| row.old_hub_gone.is_some(),
+        |row: &HubAgentDto| row.old_hub_gone.is_some() || row.held_after_leaving.is_some(),
         move |row: Signal<HubAgentDto>| {
             let notes = Arc::clone(&notes);
             let viewer = Arc::clone(&viewer);
             (move || {
                 row.with(|row| {
-                    old_hub_gone(row, (*viewer).as_ref())
-                        .map(|words| text_with(&notes, words.id, &words.args))
+                    let viewer = (*viewer).as_ref();
+                    let paragraph =
+                        |words: Words| view! { <p>{text_with(&notes, words.id, &words.args)}</p> };
+                    let said = old_hub_gone(row, viewer).map(paragraph);
+                    let held = held_after_leaving(row, viewer).map(paragraph);
+                    // As in the Note column: the gap sets the paragraphs
+                    // apart, not their own margins.
+                    view! { <div class="flex flex-col gap-2 [&>p]:my-0">{said}{held}</div> }
                 })
             })
             .into_any()

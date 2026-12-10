@@ -738,7 +738,9 @@ impl HubPairing {
     /// flagged with the agent its hostname looks like (decision 120,
     /// "Hostnames"), which the pending row shows (decision 121), and each
     /// with when the hub last refused a second computer under its ID
-    /// (decision 150).
+    /// (decision 150), what its person said of the hub it left while the
+    /// hub shows it, and when the hold after leaving it told the hub of
+    /// ends while it runs (#2078).
     pub async fn agents(&self) -> Result<Vec<ListedAgent>, HubPairingError> {
         let mut listed = list_agents(self.registered().await?);
         for second in self.registry.second_machines().await? {
@@ -759,73 +761,98 @@ impl HubPairing {
                 agent.old_hub_gone = Some(heard);
             }
         }
+        if let Some(owners) = &self.owners {
+            for held in owners.holds_after_leaving(now).await? {
+                if let Some(agent) = listed
+                    .iter_mut()
+                    .find(|listed| listed.record.agent_id == held.agent_id)
+                {
+                    agent.held_after_leaving = Some(held.until);
+                }
+            }
+        }
         Ok(listed)
+    }
+
+    /// When the hold after leaving `agent` told the hub of ends, while it
+    /// runs, as [`agents`](Self::agents) lists it (#2078); none on a hub
+    /// that keeps no owners.
+    pub async fn held_after_leaving(
+        &self,
+        agent: AgentId,
+    ) -> Result<Option<Timestamp>, HubPairingError> {
+        let Some(owners) = &self.owners else {
+            return Ok(None);
+        };
+        Ok(owners
+            .holds_after_leaving(self.clock.now())
+            .await?
+            .into_iter()
+            .find(|held| held.agent_id == agent)
+            .map(|held| held.until))
     }
 
     /// Keeps `statement`, which `agent`'s `Hello`, sent when its clock read
     /// `clock`, carried: that the hub it left is gone (#2078). The hub shows
     /// it until [`OldHubGone::shown_until`] from now, on its own clock, and
-    /// logs it and tells the browsers the first time it hears it; hearing it
-    /// again moves nothing.
+    /// logs it the first time it hears it; hearing it again moves nothing.
+    /// Whether it was new, which the browsers are to be told.
     async fn hear_old_hub_gone(
         &self,
         agent: &AgentRecord,
         statement: OldHubGone,
         clock: EpochSeconds,
-    ) -> Result<(), HubPairingError> {
+    ) -> Result<bool, HubPairingError> {
         let now = self.clock.now();
         // `read_hello` reads a statement only from a `Hello` whose clock reads.
         let Some(clock) = clock.timestamp() else {
-            return Ok(());
+            return Ok(false);
         };
         let heard = HeardOldHubGone {
             agent_id: agent.agent_id,
             statement,
             shown_until: statement.shown_until(now, clock),
         };
-        if self.registry.record_old_hub_gone(&heard).await? {
+        let new = self.registry.record_old_hub_gone(&heard).await?;
+        if new {
             log::info!("{}", logged::old_hub_gone(agent, &statement));
-            self.tell(api::UiEvent::MachineNoted {
-                machine: agent.agent_id.as_uuid().to_string(),
-            })
-            .await;
         }
-        Ok(())
+        Ok(new)
     }
 
     /// Keeps `held`, the hold after leaving `agent`'s `Hello` carried, so
-    /// the hub's own maintenance honors it, logging it and telling the
-    /// browsers when it begins (#2078). One naming this hub as the one left
-    /// is ignored: the machine left this hub, whose leases it knows. A
-    /// `Hello` that carries none but a statement, `gone`, that the hub the
-    /// machine left is gone ends the one kept; one that carries both keeps
-    /// it, the safe way. A hub that keeps no owners keeps nothing.
+    /// the hub's own maintenance honors it, logging it when it begins
+    /// (#2078). One naming this hub as the one left is ignored: the machine
+    /// left this hub, whose leases it knows. A `Hello` that carries none but
+    /// a statement, `gone`, that the hub the machine left is gone ends the
+    /// one kept; one that carries both keeps it, the safe way. A hub that
+    /// keeps no owners keeps nothing. Whether what the hub keeps changed: a
+    /// hold begun, one whose end moved later or one ended, which the
+    /// browsers are to be told.
     async fn hear_hold(
         &self,
         agent: &AgentRecord,
         held: Option<ReportedHold>,
         gone: bool,
         key: PublicKey,
-    ) -> Result<(), HubPairingError> {
+    ) -> Result<bool, HubPairingError> {
         let Some(owners) = &self.owners else {
-            return Ok(());
+            return Ok(false);
         };
-        match held {
-            Some(held) if held.hub() == Some(key) => {}
-            Some(held) => {
-                if owners.hear_hold(agent.agent_id, held).await? == Heard::New {
+        Ok(match held {
+            Some(held) if held.hub() == Some(key) => false,
+            Some(held) => match owners.hear_hold(agent.agent_id, held).await? {
+                Heard::New => {
                     let until = held.until(self.clock.now());
                     log::info!("{}", logged::held_after_leaving(agent, until));
-                    self.tell(api::UiEvent::MachineNoted {
-                        machine: agent.agent_id.as_uuid().to_string(),
-                    })
-                    .await;
+                    true
                 }
-            }
+                Heard::Extended => true,
+                Heard::Unchanged => false,
+            },
             None if gone => owners.end_hold(agent.agent_id).await?,
-            None => {}
-        }
-        Ok(())
+            None => false,
+        })
     }
 
     /// The hub's answer to a paired agent's `proof`: the agent's record,
@@ -967,16 +994,26 @@ impl HubPairing {
         let statement = read
             .old_hub_gone
             .filter(|statement| statement.hub != Some(keys.key));
-        if let Some(statement) = statement {
-            self.hear_old_hub_gone(agent, statement, read.clock).await?;
+        let said = match statement {
+            Some(statement) => self.hear_old_hub_gone(agent, statement, read.clock).await?,
+            None => false,
+        };
+        let held = self
+            .hear_hold(
+                agent,
+                read.held_after_leaving,
+                statement.is_some(),
+                keys.key,
+            )
+            .await?;
+        // Told once both are kept, so a page that reads the list then finds
+        // the hold as it now stands, an ended one gone (#2078).
+        if said || held {
+            self.tell(api::UiEvent::MachineNoted {
+                machine: agent.agent_id.as_uuid().to_string(),
+            })
+            .await;
         }
-        self.hear_hold(
-            agent,
-            read.held_after_leaving,
-            statement.is_some(),
-            keys.key,
-        )
-        .await?;
         // The outbox numbers its reports again from an older place when the
         // hub took its next place, or found at a place it took a report
         // other than the one it took there (decision 177).

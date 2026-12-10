@@ -373,3 +373,25 @@ async fn the_hub_lists_a_held_machine_with_its_holds_end_while_it_runs() {
         [(agent_id(1), None), (agent_id(2), None)]
     );
 }
+
+/// The hub tells when the hold after leaving one machine told it of ends,
+/// as its list does, while it runs; for another machine, or once the hold
+/// has run, none (#2078).
+#[tokio::test]
+async fn the_hub_tells_one_machines_holds_end_while_it_runs() {
+    let owning = owning(1);
+    let identity = paired(&owning.hub, 1).await;
+    let _other = paired(&owning.hub, 2).await;
+    connects(&owning.hub, &identity, held(THREE_DAYS, None)).await;
+    let until = after(owning.hub.clock.now(), THREE_DAYS);
+    let pairing = &owning.hub.pairing;
+    assert_eq!(
+        pairing.held_after_leaving(agent_id(1)).await.unwrap(),
+        Some(until)
+    );
+    assert_eq!(pairing.held_after_leaving(agent_id(2)).await.unwrap(), None);
+    owning.hub.clock.advance(SignedDuration::from_secs(
+        i64::try_from(THREE_DAYS).unwrap(),
+    ));
+    assert_eq!(pairing.held_after_leaving(agent_id(1)).await.unwrap(), None);
+}

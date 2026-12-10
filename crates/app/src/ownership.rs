@@ -16,8 +16,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use domain::fleet::{GENERATION, Hostname};
 use domain::maintenance::{
-    ClaimOutcome, ClaimRefused, Heard, Lease, LeaseEpoch, NoLease, ProvenFloor, ReleaseRefused,
-    ReportedHold, RepositoryReports, StartWindow, Verdict,
+    ClaimOutcome, ClaimRefused, Heard, HeardHoldAfterLeaving, Lease, LeaseEpoch, NoLease,
+    ProvenFloor, ReleaseRefused, ReportedHold, RepositoryReports, StartWindow, Verdict,
 };
 use domain::planning::Maintenance;
 use domain::{AgentId, RepositoryId, SignedDuration, Timestamp};
@@ -496,10 +496,20 @@ impl RepositoryOwners {
     /// the hub it left is gone (#2078). The drive is flushed before this
     /// returns, whether or not a hold was still kept to end, so a power
     /// cut doesn't bring back a hold the machine was told had ended, even
-    /// one whose first flush failed.
-    pub async fn end_hold(&self, agent: AgentId) -> Result<(), StoreError> {
-        self.owners.end_hold_after_leaving(agent).await?;
-        self.drive.flush().await
+    /// one whose first flush failed. Whether a hold was kept to end.
+    pub async fn end_hold(&self, agent: AgentId) -> Result<bool, StoreError> {
+        let ended = self.owners.end_hold_after_leaving(agent).await?;
+        self.drive.flush().await?;
+        Ok(ended)
+    }
+
+    /// Every hold after leaving the hub keeps that still runs at `now`, by
+    /// machine, as its Machines page lists them (#2078).
+    pub async fn holds_after_leaving(
+        &self,
+        now: Timestamp,
+    ) -> Result<Vec<HeardHoldAfterLeaving>, StoreError> {
+        self.owners.holds_after_leaving(now).await
     }
 
     /// Whether [`claim_own`](Self::claim_own) would grant the hub
