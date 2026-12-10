@@ -1706,12 +1706,9 @@ impl contract::ownership_registry::OwnershipRegistryHarness for InMemoryOwners {
     }
 
     async fn pend(&self, agent: domain::AgentId) {
-        self.opened().1.hold(suite_machine(
-            agent,
-            domain::fleet::AgentStatus::Pending {
-                since: domain::Timestamp::UNIX_EPOCH,
-            },
-        ));
+        self.opened()
+            .1
+            .hold_pending(agent, domain::Timestamp::UNIX_EPOCH);
     }
 }
 

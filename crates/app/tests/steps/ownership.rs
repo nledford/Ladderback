@@ -2329,7 +2329,7 @@ fn hub_refused_held_after_leaving(
 
 /// What a machine that left its previous hub with `ladderback unpair`
 /// tells the hub it pairs with next: how long its hold after leaving still
-/// runs, naming no hub (#2078).
+/// runs, naming no hub, read as its `Hello` enters the hub, capped (#2078).
 #[given(
     expr = "{string} told the hub it is held after leaving its previous hub for {int} more day(s)"
 )]
@@ -2338,16 +2338,11 @@ fn hub_refused_held_after_leaving(
 )]
 async fn tells_held_after_leaving(world: &mut Agent, machine: String, days: u64) {
     let agent_id = world.ownership.machine(&machine);
+    let held = ReportedHold::heard(days * 24 * 60 * 60, None).expect("a hold of a day or more");
     world
         .ownership
         .hub
-        .hear_hold(
-            agent_id,
-            ReportedHold {
-                held_for_secs: days * 24 * 60 * 60,
-                hub: None,
-            },
-        )
+        .hear_hold(agent_id, held)
         .await
         .expect("the hub keeps the hold");
 }

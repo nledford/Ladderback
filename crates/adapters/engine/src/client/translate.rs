@@ -365,6 +365,7 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 | ErrorCode::MaintenanceHeldAfterLeaving
                 | ErrorCode::MaintenanceHoldAfterLeavingUnreadable
                 | ErrorCode::MaintenanceHubForked
+                | ErrorCode::MaintenanceHeldForMachineThatLeft
                 | ErrorCode::MaintenancePruneHeld
                 | ErrorCode::RetentionKeepsNothing
                 | ErrorCode::MaintenanceKindUnknown

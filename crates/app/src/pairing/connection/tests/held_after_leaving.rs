@@ -64,10 +64,7 @@ const THREE_DAYS: u64 = 3 * 24 * 3600;
 fn held(seconds: u64, hub: Option<PublicKey>) -> AfterLeaving {
     AfterLeaving {
         old_hub_gone: None,
-        held: Some(ReportedHold {
-            held_for_secs: seconds,
-            hub,
-        }),
+        held: ReportedHold::heard(seconds, hub),
     }
 }
 
@@ -218,10 +215,11 @@ async fn a_statement_without_a_hold_ends_it_and_one_with_a_hold_keeps_it() {
 }
 
 /// A new hold is logged and told to the browsers once; one heard again is
-/// neither, and its drive is flushed only when the end kept moved: later,
-/// not the same nor earlier (#2078).
+/// neither, and its drive is flushed each time it is heard, the end kept
+/// moved or not, so a hold whose earlier flush failed is on the drive
+/// before the `Welcome` (#2078).
 #[tokio::test]
-async fn a_new_hold_is_logged_and_told_once_and_flushed_whenever_its_end_moves() {
+async fn a_new_hold_is_logged_and_told_once_and_flushed_whenever_heard() {
     let owning = owning(1);
     let mut events = owning.bus.subscribe().await;
     let identity = paired(&owning.hub, 1).await;
@@ -233,11 +231,7 @@ async fn a_new_hold_is_logged_and_told_once_and_flushed_whenever_its_end_moves()
     connects(&owning.hub, &identity, held(THREE_DAYS, None)).await;
     assert_eq!(owning.drive.flushed(), flushed + 2, "a later end");
     connects(&owning.hub, &identity, held(24 * 3600, None)).await;
-    assert_eq!(
-        owning.drive.flushed(),
-        flushed + 2,
-        "an earlier end changes nothing"
-    );
+    assert_eq!(owning.drive.flushed(), flushed + 3, "an earlier end");
     let logged = crate::test_log::logged_by("app::pairing");
     let told: Vec<_> = logged
         .iter()

@@ -770,6 +770,15 @@ impl crate::ports::OwnershipRegistry for Unreadable {
         Err(locked())
     }
 
+    async fn hold_after_leaving_over(
+        &self,
+        _hub: AgentId,
+        _repository: &RepositoryId,
+        _now: Timestamp,
+    ) -> Result<Option<domain::maintenance::HeardHoldAfterLeaving>, crate::ports::StoreError> {
+        Err(locked())
+    }
+
     async fn recovery(&self) -> Result<domain::maintenance::HubRecovery, crate::ports::StoreError> {
         self.0.recovery().await
     }

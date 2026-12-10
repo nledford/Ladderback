@@ -199,6 +199,13 @@ impl SlotRefused {
                 TurnRefusal::HoldAfterLeavingUnreadable { alias }
             }
             Self::NoLease(NoLease::HubForked) => TurnRefusal::HubForked { alias },
+            Self::NoLease(NoLease::HeldForMachineThatLeft { machine, until }) => {
+                TurnRefusal::HeldForMachineThatLeft {
+                    alias,
+                    machine,
+                    until,
+                }
+            }
             Self::NoLease(_) => TurnRefusal::NoLease { alias },
             Self::PruneHeld => TurnRefusal::PruneHeld { alias },
             Self::Busy { running } => TurnRefusal::Busy { running },

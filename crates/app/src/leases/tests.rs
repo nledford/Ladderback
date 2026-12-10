@@ -1789,18 +1789,12 @@ async fn a_running_hold_is_told_as_the_whole_seconds_left_naming_its_hub() {
     let whole = u64::try_from(HOLD_AFTER_LEAVING.as_secs()).unwrap();
     assert_eq!(
         machine.leases.reported_hold().await,
-        Some(ReportedHold {
-            held_for_secs: whole,
-            hub: Some(hub),
-        })
+        ReportedHold::heard(whole, Some(hub))
     );
     machine.clock.advance(SignedDuration::from_millis(1_500));
     assert_eq!(
         machine.leases.reported_hold().await,
-        Some(ReportedHold {
-            held_for_secs: whole - 1,
-            hub: Some(hub),
-        })
+        ReportedHold::heard(whole - 1, Some(hub))
     );
 }
 
@@ -1816,10 +1810,7 @@ async fn a_hold_that_ran_out_is_told_as_none() {
         .advance(HOLD_AFTER_LEAVING - SignedDuration::from_millis(1));
     assert_eq!(
         machine.leases.reported_hold().await,
-        Some(ReportedHold {
-            held_for_secs: 1,
-            hub: None,
-        })
+        ReportedHold::heard(1, None)
     );
     machine.clock.advance(SignedDuration::from_millis(1));
     assert_eq!(machine.leases.reported_hold().await, None);
@@ -1855,10 +1846,7 @@ async fn i1_a_hold_that_cant_be_read_is_told_whole_naming_no_hub_and_logged_by_i
     crate::test_log::capture_the_log();
     assert_eq!(
         leases.reported_hold().await,
-        Some(ReportedHold {
-            held_for_secs: u64::try_from(HOLD_AFTER_LEAVING.as_secs()).unwrap(),
-            hub: None,
-        })
+        ReportedHold::heard(u64::try_from(HOLD_AFTER_LEAVING.as_secs()).unwrap(), None)
     );
     let code = StoreError::Unavailable {
         detail: String::new(),

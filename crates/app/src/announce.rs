@@ -334,7 +334,24 @@ pub fn turn_refused(refusal: &TurnRefusal) -> (ErrorCode, Vec<(&'static str, Msg
             ],
         ),
         TurnRefusal::HubForked { alias: name } => alias(ErrorCode::MaintenanceHubForked, name),
-        TurnRefusal::HeldForMachineThatLeft { .. } => todo!(),
+        TurnRefusal::HeldForMachineThatLeft {
+            alias: name,
+            machine,
+            until,
+        } => {
+            let mut args = vec![("alias", MsgArg::Text(name.as_str().to_owned()))];
+            if let Some(machine) = machine {
+                args.push(("machine", MsgArg::Text(machine.clone())));
+            }
+            args.push((
+                "until",
+                MsgArg::Timestamp {
+                    utc_ms: until.as_millisecond(),
+                    zone: None,
+                },
+            ));
+            (ErrorCode::MaintenanceHeldForMachineThatLeft, args)
+        }
         TurnRefusal::PruneHeld { alias: name } => alias(ErrorCode::MaintenancePruneHeld, name),
         TurnRefusal::Busy { running } => (
             ErrorCode::MaintenanceBusy,

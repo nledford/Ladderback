@@ -431,6 +431,13 @@ pub(crate) fn decode_failure(
                 until: timestamp(&args, "until")?,
             }))
         }
+        "maintenance-held-for-machine-that-left" => Ok(FailureReason::TurnRefused(
+            TurnRefusal::HeldForMachineThatLeft {
+                alias: alias(&args)?,
+                machine: optional_text(&args, "machine")?,
+                until: timestamp(&args, "until")?,
+            },
+        )),
         "maintenance-hold-after-leaving-unreadable" => Ok(FailureReason::TurnRefused(
             TurnRefusal::HoldAfterLeavingUnreadable {
                 alias: alias(&args)?,
@@ -634,6 +641,15 @@ fn text(args: &[(String, MsgArg)], name: &str) -> Result<String, BadColumn> {
     }
 }
 
+/// The text argument `name`, which the failure may leave out.
+fn optional_text(args: &[(String, MsgArg)], name: &str) -> Result<Option<String>, BadColumn> {
+    match argument(args, name) {
+        None => Ok(None),
+        Some(MsgArg::Text(text)) => Ok(Some(text.clone())),
+        Some(_) => Err(bad("error_args", format!("{name} is not text"))),
+    }
+}
+
 /// What a refused turn keeps: the repository's alias it was asked under, or
 /// the operation that held the repository, as the start's refusal names it.
 fn turn_refusal_args(refusal: &TurnRefusal) -> Vec<(&'static str, MsgArg)> {
@@ -673,7 +689,24 @@ fn turn_refusal_args(refusal: &TurnRefusal) -> Vec<(&'static str, MsgArg)> {
                 },
             ),
         ],
-        TurnRefusal::HeldForMachineThatLeft { .. } => todo!(),
+        TurnRefusal::HeldForMachineThatLeft {
+            alias,
+            machine,
+            until,
+        } => {
+            let mut args = vec![("alias", MsgArg::Text(alias.as_str().to_owned()))];
+            if let Some(machine) = machine {
+                args.push(("machine", MsgArg::Text(machine.clone())));
+            }
+            args.push((
+                "until",
+                MsgArg::Timestamp {
+                    utc_ms: until.as_millisecond(),
+                    zone: None,
+                },
+            ));
+            args
+        }
         TurnRefusal::Busy { running } => vec![(
             "operation",
             MsgArg::Text(running.as_uuid().hyphenated().to_string()),

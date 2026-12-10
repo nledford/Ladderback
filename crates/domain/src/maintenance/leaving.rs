@@ -54,11 +54,14 @@ impl HoldAfterLeaving {
 
     /// The hold as the machine's `Hello` tells the hub it pins at `now`,
     /// on its own clock (#2078): what is left of it in whole seconds,
-    /// rounded up, so the hub holds at least as long, and the hub it
-    /// names; none once it has run out.
+    /// rounded up, so the hub holds at least as long, capped as the hub
+    /// caps it ([`ReportedHold::heard`]), and the hub it names; none once
+    /// it has run out.
     pub fn reported(&self, now: Timestamp) -> Option<ReportedHold> {
-        let _ = now;
-        todo!()
+        let left = self.holds(now)?.duration_since(now);
+        let nanos = u128::try_from(left.as_nanos()).ok()?;
+        let secs = u64::try_from(nanos.div_ceil(1_000_000_000)).unwrap_or(u64::MAX);
+        ReportedHold::heard(secs, self.hub)
     }
 
     /// The hold kept once the machine leaves again, as `self` says, over
@@ -225,10 +228,12 @@ impl HeardOldHubGone {
 /// A hold after leaving as a machine's `Hello` tells its next hub
 /// (#2078): how long it still runs, in whole seconds, so the two clocks
 /// never have to agree, and the key of the hub it left, when it names one.
+/// Made only by [`ReportedHold::heard`], so it never runs for 0 seconds or
+/// longer than [`HOLD_AFTER_LEAVING`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReportedHold {
-    pub held_for_secs: u64,
-    pub hub: Option<PublicKey>,
+    held_for_secs: u64,
+    hub: Option<PublicKey>,
 }
 
 impl ReportedHold {
@@ -237,15 +242,30 @@ impl ReportedHold {
     /// runs longer; never refused for being too long, so the `Hello` is
     /// taken either way.
     pub fn heard(held_for_secs: u64, hub: Option<PublicKey>) -> Option<Self> {
-        let _ = (held_for_secs, hub);
-        todo!()
+        (held_for_secs > 0).then(|| Self {
+            held_for_secs: held_for_secs.min(HOLD_AFTER_LEAVING.as_secs().unsigned_abs()),
+            hub,
+        })
+    }
+
+    /// How long the hold still runs, in whole seconds: at least 1, and at
+    /// most [`HOLD_AFTER_LEAVING`].
+    pub fn held_for_secs(&self) -> u64 {
+        self.held_for_secs
+    }
+
+    /// The key of the hub the machine left, when it names one.
+    pub fn hub(&self) -> Option<PublicKey> {
+        self.hub
     }
 
     /// When the hold ends on a hub whose clock reads `hub_now`: that long
     /// after it, or the last time there is.
     pub fn until(&self, hub_now: Timestamp) -> Timestamp {
-        let _ = hub_now;
-        todo!()
+        i64::try_from(self.held_for_secs)
+            .ok()
+            .and_then(|secs| hub_now.checked_add(SignedDuration::from_secs(secs)).ok())
+            .unwrap_or(Timestamp::MAX)
     }
 }
 
@@ -276,8 +296,7 @@ pub struct HeardHoldAfterLeaving {
 impl HeardHoldAfterLeaving {
     /// Whether the hold still runs at `now`, the hub's clock.
     pub fn holds(&self, now: Timestamp) -> bool {
-        let _ = now;
-        todo!()
+        now < self.until
     }
 }
 
@@ -291,8 +310,15 @@ pub fn latest_among(
     claimant: AgentId,
     now: Timestamp,
 ) -> Option<HeardHoldAfterLeaving> {
-    let _ = (holds, reporters, claimant, now);
-    todo!()
+    holds
+        .iter()
+        .filter(|hold| {
+            hold.agent_id != claimant
+                && hold.holds(now)
+                && (hold.awaited || reporters.contains(&hold.agent_id))
+        })
+        .max_by_key(|hold| hold.until)
+        .copied()
 }
 
 #[cfg(test)]

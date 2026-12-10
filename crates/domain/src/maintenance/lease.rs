@@ -390,7 +390,12 @@ impl RepositoryOwnership {
         hub: AgentId,
         now: Timestamp,
     ) -> Result<Lease, ClaimRefused> {
-        let _ = held;
+        if let Some(held) = held {
+            return Err(ClaimRefused::HeldAfterLeaving {
+                machine: held.agent_id,
+                until: held.until,
+            });
+        }
         match self.binding(now).copied() {
             Some(lease) if lease.holder != hub => Err(ClaimRefused::HeldByAnother(lease.holder)),
             Some(lease) => Ok(self.renew(lease, now)),

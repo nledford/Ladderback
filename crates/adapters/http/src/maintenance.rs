@@ -81,6 +81,14 @@ pub enum MaintenanceRefusal {
     /// This machine saw two hubs recovered from one Recovery Kit (I1;
     /// decision 212): nothing was stored or run.
     HubForked,
+    /// This machine runs a hub, and a machine held after leaving its
+    /// previous hub, `machine` by hostname when the hub knows it, may share
+    /// the repository with that hub's other machines until `until` (I1;
+    /// decision 218): nothing was stored or run.
+    HeldForMachineThatLeft {
+        machine: Option<String>,
+        until: domain::Timestamp,
+    },
     /// This machine is paired with a hub, and the hub holds the prune while
     /// another machine may be backing up to the repository: nothing was
     /// stored or run.
@@ -404,6 +412,25 @@ fn answer(alias: &str, error: MaintenanceRefusal) -> (StatusCode, api::ErrorDto)
             text("alias", alias.to_owned()),
             None,
         ),
+        MaintenanceRefusal::HeldForMachineThatLeft { machine, until } => {
+            let mut args = vec![("alias", MsgArg::Text(alias.to_owned()))];
+            if let Some(machine) = machine {
+                args.push(("machine", MsgArg::Text(machine)));
+            }
+            args.push((
+                "until",
+                MsgArg::Timestamp {
+                    utc_ms: until.as_millisecond(),
+                    zone: None,
+                },
+            ));
+            (
+                StatusCode::CONFLICT,
+                ErrorCode::MaintenanceHeldForMachineThatLeft,
+                args,
+                None,
+            )
+        }
         MaintenanceRefusal::PruneHeld => (
             StatusCode::CONFLICT,
             ErrorCode::MaintenancePruneHeld,

@@ -288,8 +288,10 @@ pub fn read_hello(bytes: &[u8]) -> Result<Hello, WireRefused> {
 
 /// The hold after leaving a machine tells its next hub, on the wire.
 fn held_after_leaving_payload(held: &ReportedHold) -> HeldAfterLeavingPayload {
-    let _ = held;
-    todo!()
+    HeldAfterLeavingPayload {
+        held_for_secs: held.held_for_secs(),
+        hub_key: held.hub().as_ref().map(|key| encoded(key.as_bytes())),
+    }
 }
 
 /// The hold after leaving a `Hello` carries, read where it enters
@@ -297,8 +299,10 @@ fn held_after_leaving_payload(held: &ReportedHold) -> HeldAfterLeavingPayload {
 /// naming no hub for a key that isn't one, the `Hello` taken in every case
 /// ([`ReportedHold::heard`]).
 fn held_after_leaving(said: &HeldAfterLeavingPayload) -> Option<ReportedHold> {
-    let _ = said;
-    todo!()
+    ReportedHold::heard(
+        said.held_for_secs,
+        said.hub_key.as_deref().and_then(|text| key(text).ok()),
+    )
 }
 
 /// The statement that the hub a machine left is gone, on the wire: its

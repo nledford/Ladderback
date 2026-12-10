@@ -173,10 +173,6 @@ struct Opened {
     presented: Option<(HubAddress, Fingerprint)>,
 }
 
-/// What the agent's `Hello` says of the machine: its hostname, its machine
-/// zone, none when its zone has no IANA name, and where its outbox stands,
-/// none when the connection carries no reports or the outbox holds none
-/// yet.
 /// What a machine's `Hello` tells its hub of the hub it left (#2078).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AfterLeaving {
@@ -187,6 +183,10 @@ pub struct AfterLeaving {
     pub held: Option<domain::maintenance::ReportedHold>,
 }
 
+/// What the agent's `Hello` says of the machine: its hostname, its machine
+/// zone, none when its zone has no IANA name, and where its outbox stands,
+/// none when the connection carries no reports or the outbox holds none
+/// yet.
 struct Introduction {
     hostname: Hostname,
     zone: Option<MachineZone>,
@@ -194,9 +194,8 @@ struct Introduction {
     /// The commands it takes from its hub; none said when the caller takes
     /// none (decision 176).
     accepts: Option<Accepts>,
-    /// The person's statement that the hub the machine left is gone
-    /// (#2078).
-    old_hub_gone: Option<OldHubGone>,
+    /// What it tells of the hub the machine left (#2078).
+    leaving: AfterLeaving,
 }
 
 impl ConnectToHub {
@@ -293,10 +292,6 @@ impl ConnectToHub {
         accepts: Option<Accepts>,
         leaving: AfterLeaving,
     ) -> Result<(Connected, AgentChannel), ConnectFailure> {
-        let AfterLeaving {
-            old_hub_gone,
-            held: _,
-        } = leaving;
         let (pin, seed) = self.paired().await?;
         let mut first = None;
         let mut chosen: Option<Opened> = None;
@@ -349,7 +344,7 @@ impl ConnectToHub {
                 zone,
                 outbox,
                 accepts,
-                old_hub_gone,
+                leaving,
             },
             None,
         )
@@ -379,7 +374,7 @@ impl ConnectToHub {
                 zone,
                 outbox: None,
                 accepts: None,
-                old_hub_gone: None,
+                leaving: AfterLeaving::default(),
             },
             Some(address),
         )
@@ -581,8 +576,8 @@ impl ConnectToHub {
                 .map(|identifier| MachineFingerprint::of(agent_id, identifier)),
             outbox: introduction.outbox,
             accepts: introduction.accepts,
-            old_hub_gone: introduction.old_hub_gone,
-            held_after_leaving: None,
+            old_hub_gone: introduction.leaving.old_hub_gone,
+            held_after_leaving: introduction.leaving.held,
         };
         let payload = hello_payload(&hello);
         let kind = hello_kind();

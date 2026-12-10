@@ -568,3 +568,48 @@ async fn i1_a_hold_after_leaving_whose_end_cant_be_read_is_replaced_by_the_next(
         "granted at the new end"
     );
 }
+
+/// An end below the times the hub reads is a fault too, not an end long
+/// past: the SQLite store refuses the hub's own claim and the holds read
+/// rather than drop the hold unread (I1; #2078, plan D12).
+#[tokio::test]
+async fn i1_a_hold_after_leaving_whose_end_is_below_any_time_isnt_taken_as_ended() {
+    use app::ports::OwnershipRegistry as _;
+    use domain::maintenance::{Heard, StartWindow};
+
+    let files = SqliteFiles::default();
+    let store = files
+        .new_store_knowing(contract::ownership_registry::machines())
+        .await;
+    let laptop = domain::AgentId::from_uuid(domain::Uuid::from_u128(1));
+    let hub = domain::AgentId::from_uuid(domain::Uuid::from_u128(100));
+    let photos = domain::RepositoryId::parse(&"a".repeat(64)).unwrap();
+    let at = |seconds: i64| domain::Timestamp::from_second(1_800_000_000 + seconds).unwrap();
+    assert_eq!(
+        store
+            .hear_hold_after_leaving(laptop, at(100), at(0))
+            .await
+            .unwrap(),
+        Heard::New
+    );
+    let path = files.0.lock().unwrap().last().expect("a store").path();
+    let mut raw = raw_connection(&path).await;
+    sqlx::query("UPDATE hub_holds_after_leaving SET until = ?1 WHERE machine_id = ?2")
+        .bind(i64::MIN)
+        .bind(laptop.as_uuid().to_string())
+        .execute(&mut raw)
+        .await
+        .expect("the end is made unreadable");
+    let claimed = store
+        .claim_own(hub, &photos, at(10), &StartWindow::default(), false)
+        .await;
+    assert!(
+        matches!(claimed, Err(app::ports::StoreError::Corrupt { .. })),
+        "{claimed:?}"
+    );
+    let read = store.holds_after_leaving(at(10)).await;
+    assert!(
+        matches!(read, Err(app::ports::StoreError::Corrupt { .. })),
+        "{read:?}"
+    );
+}

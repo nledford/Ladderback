@@ -10,7 +10,7 @@ use domain::fleet::{
     Tombstone,
 };
 use domain::maintenance::OldHubGone;
-use domain::{AgentId, RepositoryId};
+use domain::{AgentId, RepositoryId, Timestamp};
 
 /// The line for each time the hub tells `agent` to start a new epoch: the
 /// hub took the place its outbox gives next already, as when its database
@@ -252,5 +252,19 @@ pub(super) fn old_hub_gone(agent: &AgentRecord, said: &OldHubGone) -> String {
         machine(agent),
         identity(agent),
         said.stated_at,
+    )
+}
+
+/// The line for the first time the hub hears `agent` say it is held after
+/// leaving its previous hub (#2078): until `until`, on this hub's clock,
+/// the hub maintains none of the repositories the machine reported, nor
+/// any until it reports.
+pub(super) fn held_after_leaving(agent: &AgentRecord, until: Timestamp) -> String {
+    format!(
+        "{} ({}) says it is held after leaving its previous hub, whose other machines may still \
+         maintain under that hub's leases: until {until}, by this hub's clock, this hub maintains \
+         none of the repositories the machine reported, nor any before its next report",
+        machine(agent),
+        identity(agent),
     )
 }

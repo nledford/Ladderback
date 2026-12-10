@@ -243,13 +243,16 @@ impl RepositoryOwners {
             ClaimRefused::HeldByAnother(holder) => Verdict::Refused {
                 held_by: self.hostname(holder).await?,
             },
-            ClaimRefused::Shared => Verdict::Refused { held_by: None },
+            // Other machines use the repository: a machine still held after
+            // leaving its previous hub reported it (#2078).
+            ClaimRefused::Shared | ClaimRefused::HeldAfterLeaving { .. } => {
+                Verdict::Refused { held_by: None }
+            }
             ClaimRefused::Starting
             | ClaimRefused::Unproven
             | ClaimRefused::EpochsSpent
             | ClaimRefused::Recovering
             | ClaimRefused::Held => Verdict::Deferred,
-            ClaimRefused::HeldAfterLeaving { .. } => todo!(),
         })
     }
 
@@ -450,7 +453,12 @@ impl RepositoryOwners {
             Err(ClaimRefused::Starting) => Err(self.starting(repository, &window).await?),
             Err(ClaimRefused::Recovering) => Err(NoLease::HubRecovering),
             Err(ClaimRefused::Held) => Err(NoLease::RecoveryHold),
-            Err(ClaimRefused::HeldAfterLeaving { .. }) => todo!(),
+            Err(ClaimRefused::HeldAfterLeaving { machine, until }) => {
+                Err(NoLease::HeldForMachineThatLeft {
+                    machine: self.known_as(machine).await?,
+                    until,
+                })
+            }
             Err(
                 refused @ (ClaimRefused::Shared
                 | ClaimRefused::Unproven
@@ -468,20 +476,28 @@ impl RepositoryOwners {
 
     /// Keeps that `agent`, which left its previous hub, is held after
     /// leaving as its `Hello` told: until `held` from the hub's now, the
-    /// later end winning (#2078). When the end kept changed, the drive
-    /// is flushed before this returns, so a `Welcome` signed after it
-    /// never answers a hold a power cut could take back. What hearing it
-    /// did.
+    /// later end winning (#2078). The drive is flushed before this
+    /// returns, whether or not the end kept changed, so a `Welcome` signed
+    /// after it never answers a hold a power cut could take back, even one
+    /// whose first flush failed. What hearing it did.
     pub async fn hear_hold(&self, agent: AgentId, held: ReportedHold) -> Result<Heard, StoreError> {
-        let _ = (agent, held);
-        todo!()
+        let now = self.clock.now();
+        let heard = self
+            .owners
+            .hear_hold_after_leaving(agent, held.until(now), now)
+            .await?;
+        self.drive.flush().await?;
+        Ok(heard)
     }
 
     /// Ends the hold after leaving kept for `agent`, as its person said
-    /// the hub it left is gone (#2078).
+    /// the hub it left is gone (#2078). The drive is flushed before this
+    /// returns, whether or not a hold was still kept to end, so a power
+    /// cut doesn't bring back a hold the machine was told had ended, even
+    /// one whose first flush failed.
     pub async fn end_hold(&self, agent: AgentId) -> Result<(), StoreError> {
-        let _ = agent;
-        todo!()
+        self.owners.end_hold_after_leaving(agent).await?;
+        self.drive.flush().await
     }
 
     /// Whether [`claim_own`](Self::claim_own) would grant the hub
@@ -512,10 +528,12 @@ impl RepositoryOwners {
 
     /// Whether the hub's own maintenance may run on `repository` now,
     /// judged without claiming it: the epoch of the hub's own lease when it
-    /// holds one, `None` when no lease binds, and refused, naming the
-    /// holder, while another machine's binds, or while the hub is in
-    /// recovery mode. A prune asks it at its first delete, as a machine
-    /// asks of its lease, renewing nothing (decision 161).
+    /// holds one, `None` when no lease binds, and refused while the hub is
+    /// in recovery mode, while a machine whose reports named the
+    /// repository, or one approved that hasn't reported since, is held
+    /// after leaving its previous hub (#2078), or while another machine's
+    /// lease binds, naming it. A prune asks it at its first delete, as a
+    /// machine asks of its lease, renewing nothing (decision 161).
     pub async fn own_lease(
         &self,
         hub: AgentId,
@@ -524,8 +542,23 @@ impl RepositoryOwners {
         if self.recovering().await? {
             return Ok(Err(NoLease::HubRecovering));
         }
+        let now = self.clock.now();
+        // The holds and the repository's reporters are read together, in
+        // one step: read apart, a held machine's `Hello` and its report
+        // could both land between the two reads, and neither read would
+        // show its hold (I1).
+        if let Some(held) = self
+            .owners
+            .hold_after_leaving_over(hub, repository, now)
+            .await?
+        {
+            return Ok(Err(NoLease::HeldForMachineThatLeft {
+                machine: self.known_as(held.agent_id).await?,
+                until: held.until,
+            }));
+        }
         let ownership = self.owners.ownership(repository).await?;
-        Ok(match ownership.binding(self.clock.now()) {
+        Ok(match ownership.binding(now) {
             None => Ok(None),
             Some(lease) if lease.holder == hub => Ok(Some(lease.epoch)),
             Some(lease) => Err(self.held_by(lease.holder).await?),
@@ -556,17 +589,24 @@ impl RepositoryOwners {
         let reporters = self.owners.reporters(repository).await?;
         let mut machines = Vec::new();
         for agent in window.awaited_by_hub(&reporters) {
-            let hostname = match self.agents.agent(agent).await? {
-                Some(record) => Some(record.hostname),
-                None => self
-                    .agents
-                    .tombstone(agent)
-                    .await?
-                    .map(|kept| kept.hostname),
-            };
-            machines.extend(hostname.map(|hostname| hostname.as_str().to_owned()));
+            machines.extend(self.known_as(agent).await?);
         }
         Ok(NoLease::HubStarting { machines })
+    }
+
+    /// The hostname of the machine `agent`, a machine removed since named
+    /// by the hostname its tombstone keeps; none when the hub has no record
+    /// of it.
+    async fn known_as(&self, agent: AgentId) -> Result<Option<String>, StoreError> {
+        let hostname = match self.agents.agent(agent).await? {
+            Some(record) => Some(record.hostname),
+            None => self
+                .agents
+                .tombstone(agent)
+                .await?
+                .map(|kept| kept.hostname),
+        };
+        Ok(hostname.map(|hostname| hostname.as_str().to_owned()))
     }
 
     /// Ends the lease `agent` holds on `repository` at `epoch`, at its

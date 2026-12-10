@@ -186,13 +186,7 @@ async fn i1_the_hubs_own_prune_deletes_nothing_while_a_machine_that_reported_it_
         .await
         .expect("the report is stored");
     owners
-        .hear_hold(
-            laptop,
-            ReportedHold {
-                held_for_secs: 3 * 24 * 3600,
-                hub: None,
-            },
-        )
+        .hear_hold(laptop, ReportedHold::heard(3 * 24 * 3600, None).unwrap())
         .await
         .expect("the hold is kept");
     let finished = RunMaintenance::new(

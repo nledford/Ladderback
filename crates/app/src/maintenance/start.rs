@@ -208,7 +208,10 @@ pub(super) fn no_lease_because(why: &NoLease) -> (&'static str, &'static str) {
             "maintenance-hub-forked",
             "saw two hubs recovered from one Recovery Kit, so it runs nothing but checks until a token pairs it again",
         ),
-        NoLease::HeldForMachineThatLeft { .. } => todo!(),
+        NoLease::HeldForMachineThatLeft { .. } => (
+            "maintenance-held-for-machine-that-left",
+            "runs the hub, and a machine held after leaving its previous hub, whose other machines may still maintain the repository, reported it or hasn't reported to this hub yet",
+        ),
     }
 }
 

@@ -406,6 +406,18 @@ fn a_hold_is_reported_as_the_seconds_left_rounded_up_and_none_once_it_ran_out() 
         Some(1),
         "a millisecond left is told as a second"
     );
+    assert_eq!(
+        hold.reported(hold.until - SignedDuration::from_nanos(1))
+            .map(|told| told.held_for_secs),
+        Some(1),
+        "less than a millisecond left is told as a second, not as none"
+    );
+    assert_eq!(
+        hold.reported(at(0) - SignedDuration::from_hours(24))
+            .map(|told| told.held_for_secs),
+        Some(whole),
+        "a clock set back never tells more than the hold after leaving"
+    );
     assert_eq!(hold.reported(hold.until), None);
     assert_eq!(
         hold.reported(hold.until + SignedDuration::from_hours(1)),
@@ -446,6 +458,19 @@ fn a_reported_hold_is_none_at_0_and_capped_to_the_hold_after_leaving() {
             "{longer}"
         );
     }
+}
+
+/// What a `Hello` encodes of a hold is what was heard: the seconds left
+/// and the hub it names, so the next hub keeps the right end and knows
+/// which hub the machine left (#2078).
+#[test]
+fn a_reported_hold_tells_the_seconds_and_the_hub_it_was_heard_with() {
+    let told = ReportedHold::heard(3_600, Some(other_hub())).unwrap();
+    assert_eq!(told.held_for_secs(), 3_600);
+    assert_eq!(told.hub(), Some(other_hub()));
+    let unnamed = ReportedHold::heard(7, None).unwrap();
+    assert_eq!(unnamed.held_for_secs(), 7);
+    assert_eq!(unnamed.hub(), None);
 }
 
 /// A hub keeps a reported hold until that long after its own clock's now,

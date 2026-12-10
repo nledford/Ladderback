@@ -1607,6 +1607,7 @@ async fn the_holds_after_leaving(harness: &dyn OwnershipRegistryHarness) {
     i1_the_hubs_own_claim_is_refused_while_a_reporters_hold_runs(harness).await;
     a_hold_refuses_only_what_its_machine_reported_and_only_until_its_end(harness).await;
     the_hubs_own_claim_names_the_hold_that_ends_last(harness).await;
+    the_hold_over_a_repository_is_the_one_the_hubs_own_claim_names(harness).await;
     an_ended_hold_refuses_nothing(harness).await;
     i1_until_a_held_approved_machine_reports_the_hub_claims_nothing(harness).await;
     a_pending_or_removed_machines_unreported_hold_refuses_nothing_else(harness).await;
@@ -1639,6 +1640,22 @@ async fn holds(
     ok(
         registry.holds_after_leaving(now?).await,
         "the holds after leaving",
+    )
+}
+
+/// The hold that keeps `claimant` from maintaining the repository `digit`
+/// at `now`, read without claiming.
+async fn hold_over(
+    registry: &dyn OwnershipRegistry,
+    claimant: AgentId,
+    digit: char,
+    now: Option<Timestamp>,
+) -> Option<Option<HeardHoldAfterLeaving>> {
+    ok(
+        registry
+            .hold_after_leaving_over(claimant, &repository(digit)?, now?)
+            .await,
+        "the hold over a repository",
     )
 }
 
@@ -1839,15 +1856,77 @@ async fn the_hubs_own_claim_names_the_hold_that_ends_last(harness: &dyn Ownershi
     }
 }
 
+/// The hold over a repository, read without claiming, is the one the hub's
+/// own claim would be refused for: of a machine that reported it or is
+/// awaited, the one that ends last, never the claimant's own, and none once
+/// each has run. Reading it claims nothing.
+async fn the_hold_over_a_repository_is_the_one_the_hubs_own_claim_names(
+    harness: &dyn OwnershipRegistryHarness,
+) {
+    let registry = harness.empty().await;
+    let registry = registry.as_ref();
+    report(registry, agent(1), &[entry('a', Maintenance::None)], at(0)).await;
+    held_reporting(registry, agent(2), &['b'], at(100), at(0)).await;
+    assert_eq!(
+        hold_over(registry, the_hub(), 'a', at(10)).await,
+        Some(None),
+        "a machine that never reported the repository holds nothing of it"
+    );
+    assert_eq!(
+        hold_over(registry, the_hub(), 'b', at(10)).await,
+        hold(agent(2), at(100), false).map(Some)
+    );
+    assert_eq!(
+        hold_over(registry, agent(2), 'b', at(10)).await,
+        Some(None),
+        "never the claimant's own"
+    );
+    assert_eq!(
+        hold_over(registry, the_hub(), 'b', at(100)).await,
+        Some(None),
+        "it has run at its end"
+    );
+    assert_eq!(
+        hear(registry, agent(1), at(200), at(1)).await,
+        Some(Heard::New)
+    );
+    for digit in ['a', 'b', 'c'] {
+        assert_eq!(
+            hold_over(registry, the_hub(), digit, at(10)).await,
+            hold(agent(1), at(200), true).map(Some),
+            "an awaited hold, ending last, over {digit}"
+        );
+    }
+    report(registry, agent(1), &[], at(20)).await;
+    assert_eq!(
+        hold_over(registry, the_hub(), 'c', at(30)).await,
+        Some(None),
+        "once it reported, a repository no one reported"
+    );
+    assert_eq!(
+        hold_over(registry, the_hub(), 'a', at(30)).await,
+        hold(agent(1), at(200), false).map(Some),
+        "what it ever reported stays held"
+    );
+    assert_eq!(
+        ownership(registry, 'b').await,
+        repository('b').map(RepositoryOwnership::new),
+        "nothing was claimed"
+    );
+}
+
 /// A hold ended, as the machine's person said the hub it left is gone,
-/// refuses nothing: the hub's own claim is decided as before.
+/// refuses nothing: the hub's own claim is decided as before. Ending it
+/// again changes nothing.
 async fn an_ended_hold_refuses_nothing(harness: &dyn OwnershipRegistryHarness) {
     let registry = harness.empty().await;
     held_reporting(registry.as_ref(), agent(1), &['a'], at(100), at(0)).await;
-    ok(
-        registry.end_hold_after_leaving(agent(1)).await,
-        "the hold ended",
-    );
+    for what in ["the hold ended", "the hold ended again"] {
+        assert_eq!(
+            ok(registry.end_hold_after_leaving(agent(1)).await, what),
+            Some(())
+        );
+    }
     assert_eq!(holds(registry.as_ref(), at(10)).await, Some(Vec::new()));
     assert_eq!(
         claim_own(registry.as_ref(), 'a', at(10)).await,

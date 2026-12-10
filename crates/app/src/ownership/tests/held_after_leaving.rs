@@ -1,3 +1,4 @@
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Mutex, PoisonError};
 
 use domain::maintenance::{Heard, HeardHoldAfterLeaving, ReportedHold};
@@ -8,10 +9,7 @@ use crate::ports::DriveFlush;
 const THREE_DAYS: u64 = 3 * 24 * 3600;
 
 fn three_days() -> ReportedHold {
-    ReportedHold {
-        held_for_secs: THREE_DAYS,
-        hub: None,
-    }
+    ReportedHold::heard(THREE_DAYS, None).unwrap()
 }
 
 fn days_from(now: Timestamp, days: i64) -> Timestamp {
@@ -226,11 +224,12 @@ async fn an_ended_hold_lets_the_hub_maintain_again() {
 }
 
 /// The hub's registry in memory as a power cut finds it: what it held at
-/// its last flush, and nothing written since.
+/// its last flush, and nothing written since. A flush fails while
+/// `failing` is set.
 struct PowerCut {
     live: Mutex<Arc<InMemoryOwnershipRegistry>>,
     durable: Mutex<Arc<InMemoryOwnershipRegistry>>,
-    flushed: Mutex<usize>,
+    failing: AtomicBool,
 }
 
 impl PowerCut {
@@ -239,7 +238,7 @@ impl PowerCut {
         Self {
             live: Mutex::new(Arc::new(registry)),
             durable: Mutex::new(durable),
-            flushed: Mutex::new(0),
+            failing: AtomicBool::new(false),
         }
     }
 
@@ -260,18 +259,18 @@ impl PowerCut {
             .backup();
         *self.live.lock().unwrap_or_else(PoisonError::into_inner) = Arc::new(durable);
     }
-
-    fn flushed(&self) -> usize {
-        *self.flushed.lock().unwrap_or_else(PoisonError::into_inner)
-    }
 }
 
 #[async_trait]
 impl DriveFlush for PowerCut {
     async fn flush(&self) -> Result<(), StoreError> {
+        if self.failing.swap(false, Ordering::SeqCst) {
+            return Err(StoreError::Unavailable {
+                detail: "the drive didn't flush".to_owned(),
+            });
+        }
         let copy = self.live().backup();
         *self.durable.lock().unwrap_or_else(PoisonError::into_inner) = Arc::new(copy);
-        *self.flushed.lock().unwrap_or_else(PoisonError::into_inner) += 1;
         Ok(())
     }
 }
@@ -325,6 +324,17 @@ impl OwnershipRegistry for PowerCut {
         self.live().holds_after_leaving(now).await
     }
 
+    async fn hold_after_leaving_over(
+        &self,
+        hub: AgentId,
+        repository: &RepositoryId,
+        now: Timestamp,
+    ) -> Result<Option<HeardHoldAfterLeaving>, StoreError> {
+        self.live()
+            .hold_after_leaving_over(hub, repository, now)
+            .await
+    }
+
     async fn reporters(
         &self,
         repository: &RepositoryId,
@@ -371,8 +381,7 @@ impl OwnershipRegistry for PowerCut {
 
 /// A hold, new or moved later, is on the drive before hearing it returns,
 /// so the `Welcome` signed after it never answers a hold a power cut takes
-/// back; a hold heard again with no later end flushes nothing (I1, #2078,
-/// plan H4).
+/// back (I1, #2078, plan H4).
 #[tokio::test]
 async fn i1_a_new_or_extended_hold_is_flushed_before_it_is_answered() {
     let clock = clock();
@@ -419,37 +428,140 @@ async fn i1_a_new_or_extended_hold_is_flushed_before_it_is_answered() {
         }),
         "an extension outlives the power cut"
     );
-
-    let flushed = drive.flushed();
-    assert_eq!(
-        hub.hear_hold(
-            laptop,
-            ReportedHold {
-                held_for_secs: 60,
-                hub: None,
-            }
-        )
-        .await
-        .unwrap(),
-        Heard::Unchanged
-    );
-    assert_eq!(drive.flushed(), flushed, "nothing moved, nothing flushed");
 }
 
-/// A registry whose first read of a repository's reporters, as an
-/// assessment makes it, first runs a held machine's `Hello` and its report
-/// of that repository, as a sync that lands between the assessment's reads
-/// does.
-struct SyncBetweenReads {
+/// A hold whose flush failed is flushed when it is heard again, even with
+/// no later end, so the `Welcome` signed after the retry never answers a
+/// hold a power cut takes back (I1, #2078, plan H4).
+#[tokio::test]
+async fn i1_a_hold_whose_flush_failed_is_flushed_when_heard_again() {
+    let clock = clock();
+    let agents = Arc::new(InMemoryAgentRegistry::new());
+    let laptop = machine(&agents, 1, clock.now());
+    let drive = Arc::new(PowerCut::new(
+        InMemoryOwnershipRegistry::new().with_agents(agents.clone()),
+    ));
+    let hub = RepositoryOwners::new(agents.clone(), drive.clone(), clock.clone(), drive.clone());
+    hub.open().await.unwrap();
+    hub.report(laptop, &reports(Maintenance::Hub), &[])
+        .await
+        .unwrap();
+    drive.failing.store(true, Ordering::SeqCst);
+    assert!(hub.hear_hold(laptop, three_days()).await.is_err());
+    assert_eq!(
+        hub.hear_hold(laptop, three_days()).await.unwrap(),
+        Heard::Unchanged
+    );
+    drive.power_cut();
+    assert_eq!(
+        hub.claim_own(the_hub(), &photos()).await.unwrap(),
+        Err(NoLease::HeldForMachineThatLeft {
+            machine: Some("machine-1".to_owned()),
+            until: days_from(clock.now(), 3),
+        }),
+        "the hold heard again outlives the power cut"
+    );
+}
+
+/// An ended hold is off the drive before ending it returns, so a power cut
+/// doesn't bring back a hold the machine was told had ended (#2078, plan
+/// H4).
+#[tokio::test]
+async fn an_ended_hold_is_flushed_before_it_is_answered() {
+    let clock = clock();
+    let agents = Arc::new(InMemoryAgentRegistry::new());
+    let laptop = machine(&agents, 1, clock.now());
+    let drive = Arc::new(PowerCut::new(
+        InMemoryOwnershipRegistry::new().with_agents(agents.clone()),
+    ));
+    let hub = RepositoryOwners::new(agents.clone(), drive.clone(), clock.clone(), drive.clone());
+    hub.open().await.unwrap();
+    hub.report(laptop, &reports(Maintenance::Hub), &[])
+        .await
+        .unwrap();
+    hub.hear_hold(laptop, three_days()).await.unwrap();
+    hub.end_hold(laptop).await.unwrap();
+    drive.power_cut();
+    assert_eq!(
+        hub.claim_own(the_hub(), &photos()).await.unwrap(),
+        Ok(LeaseEpoch::FIRST),
+        "the ended hold stays ended after the power cut"
+    );
+}
+
+/// An ending whose flush failed is flushed when it is said again, though
+/// the registry no longer keeps the hold, so the retried statement is never
+/// answered with an ending a power cut takes back (#2078, plan H4).
+#[tokio::test]
+async fn an_ending_whose_flush_failed_is_flushed_when_said_again() {
+    let clock = clock();
+    let agents = Arc::new(InMemoryAgentRegistry::new());
+    let laptop = machine(&agents, 1, clock.now());
+    let drive = Arc::new(PowerCut::new(
+        InMemoryOwnershipRegistry::new().with_agents(agents.clone()),
+    ));
+    let hub = RepositoryOwners::new(agents.clone(), drive.clone(), clock.clone(), drive.clone());
+    hub.open().await.unwrap();
+    hub.report(laptop, &reports(Maintenance::Hub), &[])
+        .await
+        .unwrap();
+    hub.hear_hold(laptop, three_days()).await.unwrap();
+    drive.failing.store(true, Ordering::SeqCst);
+    assert!(hub.end_hold(laptop).await.is_err());
+    hub.end_hold(laptop).await.unwrap();
+    drive.power_cut();
+    assert_eq!(
+        hub.claim_own(the_hub(), &photos()).await.unwrap(),
+        Ok(LeaseEpoch::FIRST),
+        "the hold ended again stays ended after the power cut"
+    );
+}
+
+/// A registry where a held machine's whole sync, its `Hello` and then its
+/// report of the repository, lands just before the last read a prune's
+/// first delete decides on, once `armed`: the second of the holds and the
+/// reporters read apart, whichever is read first, or the one read of both
+/// together.
+struct SyncBeforeLastRead {
     registry: InMemoryOwnershipRegistry,
     laptop: AgentId,
     until: Timestamp,
     now: Timestamp,
-    ran: AtomicBool,
+    armed: AtomicBool,
+    apart: AtomicUsize,
+}
+
+impl SyncBeforeLastRead {
+    /// The machine's `Hello`, then its report.
+    async fn sync(&self) -> Result<(), StoreError> {
+        self.registry
+            .hear_hold_after_leaving(self.laptop, self.until, self.now)
+            .await?;
+        self.registry
+            .report(
+                self.laptop,
+                &reports(Maintenance::Hub),
+                &[],
+                self.now,
+                &StartWindow::default(),
+                false,
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Lands the sync before the second of the holds and the reporters
+    /// read apart.
+    async fn read_apart(&self) -> Result<(), StoreError> {
+        if self.armed.load(Ordering::SeqCst) && self.apart.fetch_add(1, Ordering::SeqCst) == 1 {
+            self.sync().await?;
+        }
+        Ok(())
+    }
 }
 
 #[async_trait]
-impl OwnershipRegistry for SyncBetweenReads {
+impl OwnershipRegistry for SyncBeforeLastRead {
     async fn report(
         &self,
         agent: AgentId,
@@ -496,28 +608,29 @@ impl OwnershipRegistry for SyncBetweenReads {
         &self,
         now: Timestamp,
     ) -> Result<Vec<HeardHoldAfterLeaving>, StoreError> {
+        self.read_apart().await?;
         self.registry.holds_after_leaving(now).await
+    }
+
+    async fn hold_after_leaving_over(
+        &self,
+        hub: AgentId,
+        repository: &RepositoryId,
+        now: Timestamp,
+    ) -> Result<Option<HeardHoldAfterLeaving>, StoreError> {
+        if self.armed.swap(false, Ordering::SeqCst) {
+            self.sync().await?;
+        }
+        self.registry
+            .hold_after_leaving_over(hub, repository, now)
+            .await
     }
 
     async fn reporters(
         &self,
         repository: &RepositoryId,
     ) -> Result<std::collections::BTreeSet<AgentId>, StoreError> {
-        if !self.ran.swap(true, Ordering::SeqCst) {
-            self.registry
-                .hear_hold_after_leaving(self.laptop, self.until, self.now)
-                .await?;
-            self.registry
-                .report(
-                    self.laptop,
-                    &reports(Maintenance::Hub),
-                    &[],
-                    self.now,
-                    &StartWindow::default(),
-                    false,
-                )
-                .await?;
-        }
+        self.read_apart().await?;
         self.registry.reporters(repository).await
     }
 
@@ -558,32 +671,36 @@ impl OwnershipRegistry for SyncBetweenReads {
     }
 }
 
-/// An assessment reads a repository's reporters before the holds, the
-/// reverse of the order a held machine's sync writes them in, so a
-/// reporter it sees has its hold seen: a sync landing between its reads
-/// still refuses it (I1, #2078; plan §6).
+/// A prune's first delete decides on the holds and the repository's
+/// reporters read together, in one step: a held machine's whole sync
+/// landing just before the last read it decides on still refuses it. Read
+/// apart, in either order, the sync could land between the two reads, the
+/// hold read before its `Hello` or its reporter before its report, and
+/// neither read would show the hold (I1, #2078; plan §6).
 #[tokio::test]
-async fn i1_an_assessment_reads_the_reporters_before_the_holds() {
+async fn i1_a_first_delete_reads_the_holds_and_the_reporters_together() {
     let clock = clock();
     let agents = Arc::new(InMemoryAgentRegistry::new());
     let laptop = machine(&agents, 1, clock.now());
     let until = days_from(clock.now(), 3);
-    let registry = Arc::new(SyncBetweenReads {
+    let registry = Arc::new(SyncBeforeLastRead {
         registry: InMemoryOwnershipRegistry::new().with_agents(agents.clone()),
         laptop,
         until,
         now: clock.now(),
-        ran: AtomicBool::new(false),
+        armed: AtomicBool::new(false),
+        apart: AtomicUsize::new(0),
     });
     let hub = RepositoryOwners::new(
         agents,
-        registry,
+        registry.clone(),
         clock.clone(),
         Arc::new(InMemoryDriveFlush::default()),
     );
     hub.open().await.unwrap();
+    registry.armed.store(true, Ordering::SeqCst);
     assert_eq!(
-        hub.would_claim(the_hub(), &photos()).await.unwrap(),
+        hub.own_lease(the_hub(), &photos()).await.unwrap(),
         Err(NoLease::HeldForMachineThatLeft {
             machine: Some("machine-1".to_owned()),
             until,

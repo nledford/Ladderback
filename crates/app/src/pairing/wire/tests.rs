@@ -959,10 +959,7 @@ fn the_largest_hello_with_a_statement_and_a_hold_fits_a_frame() {
             stated_at: last,
             hold_until: Some(last),
         }),
-        held_after_leaving: Some(ReportedHold {
-            held_for_secs: hold_seconds(),
-            hub: Some(key(0x32)),
-        }),
+        held_after_leaving: ReportedHold::heard(hold_seconds(), Some(key(0x32))),
     };
     let payload = hello_payload(&largest);
     let text = String::from_utf8(payload.clone()).unwrap();
@@ -1756,14 +1753,8 @@ fn the_hold_after_leaving_travels_in_a_hello() {
     use domain::maintenance::ReportedHold;
 
     for held in [
-        ReportedHold {
-            held_for_secs: 3_600,
-            hub: Some(key(0x11)),
-        },
-        ReportedHold {
-            held_for_secs: hold_seconds(),
-            hub: None,
-        },
+        ReportedHold::heard(3_600, Some(key(0x11))).unwrap(),
+        ReportedHold::heard(hold_seconds(), None).unwrap(),
     ] {
         let told = Hello {
             held_after_leaving: Some(held),
@@ -1774,10 +1765,7 @@ fn the_hold_after_leaving_travels_in_a_hello() {
         assert_eq!(read_hello(payload.as_bytes()), Ok(told), "{payload}");
     }
     let named = String::from_utf8(hello_payload(&Hello {
-        held_after_leaving: Some(ReportedHold {
-            held_for_secs: 3_600,
-            hub: Some(key(0x11)),
-        }),
+        held_after_leaving: ReportedHold::heard(3_600, Some(key(0x11))),
         ..hello()
     }))
     .unwrap();
@@ -1807,18 +1795,12 @@ fn a_hold_in_a_hello_is_none_at_0_and_capped_to_the_hold_after_leaving() {
     assert_eq!(hold_heard(r#"{"held_for_secs":0}"#), None);
     assert_eq!(
         hold_heard(r#"{"held_for_secs":1}"#),
-        Some(ReportedHold {
-            held_for_secs: 1,
-            hub: None,
-        })
+        ReportedHold::heard(1, None)
     );
     for longer in [hold_seconds() + 1, u64::MAX] {
         assert_eq!(
             hold_heard(&format!(r#"{{"held_for_secs":{longer}}}"#)),
-            Some(ReportedHold {
-                held_for_secs: hold_seconds(),
-                hub: None,
-            }),
+            ReportedHold::heard(hold_seconds(), None),
             "{longer}"
         );
     }
@@ -1833,10 +1815,7 @@ fn a_hold_whose_key_isnt_32_bytes_is_kept_naming_no_hub() {
     let with_key = |text: String| format!(r#"{{"held_for_secs":60,"hub_key":"{text}"}}"#);
     assert_eq!(
         hold_heard(&with_key(encoded(&[0x11; KEY_BYTES]))),
-        Some(ReportedHold {
-            held_for_secs: 60,
-            hub: Some(key(0x11)),
-        })
+        ReportedHold::heard(60, Some(key(0x11)))
     );
     for bad in [
         encoded(&[0x11; KEY_BYTES - 1]),
@@ -1845,10 +1824,7 @@ fn a_hold_whose_key_isnt_32_bytes_is_kept_naming_no_hub() {
     ] {
         assert_eq!(
             hold_heard(&with_key(bad.clone())),
-            Some(ReportedHold {
-                held_for_secs: 60,
-                hub: None,
-            }),
+            ReportedHold::heard(60, None),
             "{bad}"
         );
     }
@@ -1872,9 +1848,6 @@ fn a_hold_with_a_millisecond_left_travels_as_1_second() {
     };
     assert_eq!(
         read_hello(&hello_payload(&told)).map(|hello| hello.held_after_leaving),
-        Ok(Some(domain::maintenance::ReportedHold {
-            held_for_secs: 1,
-            hub: None,
-        }))
+        Ok(ReportedHold::heard(1, None))
     );
 }

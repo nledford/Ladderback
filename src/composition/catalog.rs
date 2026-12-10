@@ -482,6 +482,7 @@ fn told_failure(reason: &FailureReason) -> Option<SnapshotsError> {
         | M::HeldAfterLeaving { .. }
         | M::HoldAfterLeavingUnreadable
         | M::HubForked
+        | M::HeldForMachineThatLeft { .. }
         | M::PruneHeld
         | M::UnknownPlan { .. }
         | M::Busy { .. }

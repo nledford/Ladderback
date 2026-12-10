@@ -63,6 +63,11 @@ pub trait OwnershipRegistry: Send + Sync {
     /// ([`ClaimOutcome::put_off_by_the_hub`]) keeps the refusal its last
     /// report kept, as it was (decision 210).
     ///
+    /// In the same step, it ends the hub's wait for the agent's first
+    /// report since its hold after leaving began, if one is kept, whatever
+    /// the report names, an empty one included
+    /// ([`holds_after_leaving`](Self::holds_after_leaving), #2078).
+    ///
     /// Of an agent removed since the hub read it, it keeps nothing and
     /// decides nothing: an empty list, no ownership changed.
     async fn report(
@@ -109,7 +114,8 @@ pub trait OwnershipRegistry: Send + Sync {
     ) -> Result<Heard, StoreError>;
 
     /// Ends the hold after leaving kept for `agent`, as its person said
-    /// the hub it left is gone (#2078).
+    /// the hub it left is gone (#2078). Ending one no longer kept changes
+    /// nothing.
     async fn end_hold_after_leaving(&self, agent: AgentId) -> Result<(), StoreError>;
 
     /// Every hold after leaving that still runs at `now`, by machine, each
@@ -122,6 +128,22 @@ pub trait OwnershipRegistry: Send + Sync {
         &self,
         now: Timestamp,
     ) -> Result<Vec<HeardHoldAfterLeaving>, StoreError>;
+
+    /// The hold after leaving that keeps `hub` from maintaining
+    /// `repository` at `now`, if one does (#2078): of the
+    /// [`holds_after_leaving`](Self::holds_after_leaving) and the
+    /// repository's [`reporters`](Self::reporters), read together in one
+    /// step, the one [`latest_among`](domain::maintenance::latest_among)
+    /// picks. Read apart, a held machine's `Hello` and its report could
+    /// both land between the two reads, and neither would show its hold
+    /// (I1). It decides as [`claim_own`](Self::claim_own) does, writing
+    /// nothing.
+    async fn hold_after_leaving_over(
+        &self,
+        hub: AgentId,
+        repository: &RepositoryId,
+        now: Timestamp,
+    ) -> Result<Option<HeardHoldAfterLeaving>, StoreError>;
 
     /// Every agent whose report ever named `repository`, whatever it asked
     /// for: those the hub's own claim on it may wait for after the hub's

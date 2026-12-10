@@ -14,7 +14,7 @@ use domain::fleet::{
     progress_kind, release_kind, released_kind, report_kind, repos_kind, starts_new_epoch,
     token_life, welcome_kind, withheld_kind,
 };
-use domain::maintenance::{HeardOldHubGone, OldHubGone};
+use domain::maintenance::{Heard, HeardOldHubGone, OldHubGone, ReportedHold};
 use domain::{AgentId, SignedDuration, TimeZoneDatabase, Timestamp};
 
 use super::wire::{
@@ -793,6 +793,41 @@ impl HubPairing {
         Ok(())
     }
 
+    /// Keeps `held`, the hold after leaving `agent`'s `Hello` carried, so
+    /// the hub's own maintenance honors it, logging it and telling the
+    /// browsers when it begins (#2078). One naming this hub as the one left
+    /// is ignored: the machine left this hub, whose leases it knows. A
+    /// `Hello` that carries none but a statement, `gone`, that the hub the
+    /// machine left is gone ends the one kept; one that carries both keeps
+    /// it, the safe way. A hub that keeps no owners keeps nothing.
+    async fn hear_hold(
+        &self,
+        agent: &AgentRecord,
+        held: Option<ReportedHold>,
+        gone: bool,
+        key: PublicKey,
+    ) -> Result<(), HubPairingError> {
+        let Some(owners) = &self.owners else {
+            return Ok(());
+        };
+        match held {
+            Some(held) if held.hub() == Some(key) => {}
+            Some(held) => {
+                if owners.hear_hold(agent.agent_id, held).await? == Heard::New {
+                    let until = held.until(self.clock.now());
+                    log::info!("{}", logged::held_after_leaving(agent, until));
+                    self.tell(api::UiEvent::MachineNoted {
+                        machine: agent.agent_id.as_uuid().to_string(),
+                    })
+                    .await;
+                }
+            }
+            None if gone => owners.end_hold(agent.agent_id).await?,
+            None => {}
+        }
+        Ok(())
+    }
+
     /// The hub's answer to a paired agent's `proof`: the agent's record,
     /// seen now with the greater counter, when the proof holds under the
     /// key it registered for a binding kind it paired with; a signed
@@ -929,12 +964,19 @@ impl HubPairing {
         }
         // A statement naming this hub as the one gone isn't heard: a hub
         // isn't told it is gone (#2078).
-        if let Some(statement) = read
+        let statement = read
             .old_hub_gone
-            .filter(|statement| statement.hub != Some(keys.key))
-        {
+            .filter(|statement| statement.hub != Some(keys.key));
+        if let Some(statement) = statement {
             self.hear_old_hub_gone(agent, statement, read.clock).await?;
         }
+        self.hear_hold(
+            agent,
+            read.held_after_leaving,
+            statement.is_some(),
+            keys.key,
+        )
+        .await?;
         // The outbox numbers its reports again from an older place when the
         // hub took its next place, or found at a place it took a report
         // other than the one it took there (decision 177).
