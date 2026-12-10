@@ -485,6 +485,24 @@ mod tests {
     }
 
     #[test]
+    fn a_day_or_month_name_or_an_l_where_it_doesnt_belong_is_not_a_cron_expression() {
+        for text in [
+            // A month's name in the day-of-week field, a day's in the minutes.
+            "0 0 * * jan",
+            "mon * * * *",
+            // "L" in the day-of-week field says the last of which weekday.
+            "0 0 1 * L",
+            "0 0 * * 1,L",
+        ] {
+            assert_eq!(
+                CronExpression::parse(text),
+                Err(InvalidValue::new(ValueKind::Cron, text)),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_cron_expression_is_at_most_512_bytes() {
         let padded = |bytes: usize| format!("{:<bytes$}", "0 * * * *");
         let widest = padded(512);
@@ -764,6 +782,19 @@ mod tests {
         assert_eq!(
             next("0 0 L * *", "2028-02-01T00:00Z", "UTC"),
             at("2028-02-29T00:00Z")
+        );
+    }
+
+    #[test]
+    fn a_day_of_week_range_from_sunday_to_sunday_runs_on_sundays_only() {
+        // 2026-06-08 is a Monday.
+        assert_eq!(
+            next("0 3 * * SUN-SUN", "2026-06-08T03:00Z", "UTC"),
+            at("2026-06-14T03:00Z")
+        );
+        assert_eq!(
+            next("0 3 * * SUN-SUN", "2026-06-14T03:00Z", "UTC"),
+            at("2026-06-21T03:00Z")
         );
     }
 

@@ -147,6 +147,17 @@ Feature: An agent's configuration
         | trusted-proxy    | unix:                  |
         | proxy-socket     | ladderback.sock        |
 
+    Scenario Outline: A cron expression with a name or an "L" where it doesn't belong is refused
+      When the cron "<expression>" is read
+      Then the value is refused as cron
+
+      Examples:
+        | expression  |
+        | 0 0 * * jan |
+        | mon * * * * |
+        | 0 0 1 * L   |
+        | 0 0 * * 1,L |
+
     Scenario Outline: A value at the edge of what is allowed is accepted
       When the <kind> "<value>" is read
       Then the value is accepted as <kind>
