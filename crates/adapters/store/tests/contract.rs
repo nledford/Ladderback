@@ -613,3 +613,109 @@ async fn i1_a_hold_after_leaving_whose_end_is_below_any_time_isnt_taken_as_ended
         "{read:?}"
     );
 }
+
+/// Another machine's report fails whole while a hold after leaving's end
+/// can't be read, granting nothing, until the held machine's next `Hello`
+/// replaces the end; the claim is then refused for the new hold (I1;
+/// #2078).
+#[tokio::test]
+async fn i1_a_report_fails_while_a_hold_after_leavings_end_cant_be_read() {
+    use app::ports::OwnershipRegistry as _;
+    use domain::maintenance::{
+        ClaimOutcome, ClaimRefused, Heard, RepositoryReport, RepositoryReports, StartWindow,
+    };
+    use domain::planning::Maintenance;
+
+    let files = SqliteFiles::default();
+    let store = files
+        .new_store_knowing(contract::ownership_registry::machines())
+        .await;
+    let laptop = domain::AgentId::from_uuid(domain::Uuid::from_u128(1));
+    let desktop = domain::AgentId::from_uuid(domain::Uuid::from_u128(2));
+    let photos = domain::RepositoryId::parse(&"a".repeat(64)).unwrap();
+    let at = |seconds: i64| domain::Timestamp::from_second(1_800_000_000 + seconds).unwrap();
+    let naming = |request| {
+        RepositoryReports::new(vec![RepositoryReport {
+            repository: photos.clone(),
+            request,
+            holds_other_agents_snapshots: false,
+            floor: None,
+        }])
+    };
+    assert_eq!(
+        store
+            .hear_hold_after_leaving(laptop, at(100), at(0))
+            .await
+            .unwrap(),
+        Heard::New
+    );
+    let path = files.0.lock().unwrap().last().expect("a store").path();
+    let mut raw = raw_connection(&path).await;
+    sqlx::query("UPDATE hub_holds_after_leaving SET until = ?1 WHERE machine_id = ?2")
+        .bind(i64::MAX)
+        .bind(laptop.as_uuid().to_string())
+        .execute(&mut raw)
+        .await
+        .expect("the end is made unreadable");
+    let claimed = store
+        .report(
+            desktop,
+            &naming(Maintenance::Local),
+            &[],
+            at(10),
+            &StartWindow::default(),
+            false,
+        )
+        .await;
+    assert!(
+        matches!(claimed, Err(app::ports::StoreError::Corrupt { .. })),
+        "{claimed:?}"
+    );
+    assert_eq!(
+        store.ownership(&photos).await.unwrap().lease,
+        None,
+        "no lease is written"
+    );
+    assert_eq!(
+        store
+            .hear_hold_after_leaving(laptop, at(200), at(20))
+            .await
+            .unwrap(),
+        Heard::New,
+        "an end that can't be read is replaced"
+    );
+    store
+        .report(
+            laptop,
+            &naming(Maintenance::Hub),
+            &[],
+            at(30),
+            &StartWindow::default(),
+            false,
+        )
+        .await
+        .unwrap();
+    let refused = store
+        .report(
+            desktop,
+            &naming(Maintenance::Local),
+            &[],
+            at(40),
+            &StartWindow::default(),
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        refused
+            .into_iter()
+            .map(|decision| decision.outcome)
+            .collect::<Vec<_>>(),
+        vec![ClaimOutcome::Refused(ClaimRefused::HeldAfterLeaving {
+            machine: laptop,
+            until: at(200)
+        })],
+        "refused for the new hold"
+    );
+    assert_eq!(store.ownership(&photos).await.unwrap().lease, None);
+}

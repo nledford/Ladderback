@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use domain::maintenance::{
     ClaimRefused, Heard, HeardHoldAfterLeaving, HubRecovery, Lease, LeaseEpoch, Others,
     ProvenFloor, RefusedFor, ReleaseRefused, RepositoryOwnership, RepositoryReports, StartWindow,
-    held_epoch, latest_among, report_counts,
+    held_epoch, held_over, latest_among, report_counts,
 };
 use domain::{AgentId, RepositoryId, Timestamp, Uuid};
 use sqlx::sqlite::SqliteRow;
@@ -117,6 +117,10 @@ impl OwnershipRegistry for SqliteStore {
             .execute(&mut *tx)
             .await
             .map_err(unavailable)?;
+        // The holds after leaving are read in the report's transaction, as
+        // each repository's reporters are below, so a held machine's
+        // `Hello` or report can't land between the reads (#2078).
+        let holds = holds_after_leaving(&mut tx, now).await?;
         let mut recovery = recovery(&mut tx).await?;
         // Elsewhere, every repository is decided as in recovery mode, and
         // no floor is kept for it (decision 137).
@@ -171,6 +175,7 @@ impl OwnershipRegistry for SqliteStore {
                 recovery.decide(entry.request)
             } else {
                 let before = owner(&mut tx, &entry.repository).await?;
+                let reporters = reporters(&mut tx, &entry.repository).await?;
                 let mut after = before.clone();
                 let outcome = after.claim_proving(
                     window,
@@ -178,7 +183,7 @@ impl OwnershipRegistry for SqliteStore {
                     entry.request,
                     Others {
                         shared: entry.shared(others_report),
-                        held: None,
+                        held: held_over(&holds, &reporters, agent, now),
                     },
                     held_epoch(proven, &entry.repository),
                     now,

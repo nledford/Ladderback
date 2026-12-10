@@ -163,11 +163,14 @@ pub enum ClaimOutcome {
 impl ClaimOutcome {
     /// The refusal a machine is shown and told of (`repo.claim_rejected`;
     /// decision 210): another machine holds the lease, or uses the
-    /// repository. None for a grant, a claim the hub put off, or no claim.
+    /// repository, as a machine held after leaving that reported it does
+    /// (#2078). None for a grant, a claim the hub put off, or no claim.
     pub fn refused_for(&self) -> Option<RefusedFor> {
         match self {
             Self::Refused(ClaimRefused::HeldByAnother(holder)) => Some(RefusedFor::HeldBy(*holder)),
-            Self::Refused(ClaimRefused::Shared) => Some(RefusedFor::Shared),
+            Self::Refused(ClaimRefused::Shared | ClaimRefused::HeldAfterLeaving { .. }) => {
+                Some(RefusedFor::Shared)
+            }
             Self::Refused(_)
             | Self::Granted(_)
             | Self::Renewed(_)
@@ -372,11 +375,23 @@ impl RepositoryOwnership {
         if request != Maintenance::Local {
             return ClaimOutcome::NoClaim;
         }
-        match self.binding(now) {
-            Some(lease) if lease.holder == agent && held != Some(lease.epoch) => {
+        let reported = match others.held {
+            Some(HeldOver::Reported { machine, until }) => {
+                Some(ClaimRefused::HeldAfterLeaving { machine, until })
+            }
+            Some(HeldOver::Awaited) | None => None,
+        };
+        match (self.binding(now), reported) {
+            (Some(lease), Some(refused)) if lease.holder == agent => ClaimOutcome::Refused(refused),
+            (Some(lease), _) if lease.holder == agent && held != Some(lease.epoch) => {
                 ClaimOutcome::Refused(ClaimRefused::Unproven)
             }
-            None if window.holds(&self.repository) => ClaimOutcome::Refused(ClaimRefused::Starting),
+            (None, _)
+                if window.holds(&self.repository) || others.held == Some(HeldOver::Awaited) =>
+            {
+                ClaimOutcome::Refused(ClaimRefused::Starting)
+            }
+            (None, Some(refused)) => ClaimOutcome::Refused(refused),
             _ => self.claim(agent, request, others.shared, now),
         }
     }

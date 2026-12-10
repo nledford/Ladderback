@@ -66,7 +66,13 @@ pub trait OwnershipRegistry: Send + Sync {
     /// In the same step, it ends the hub's wait for the agent's first
     /// report since its hold after leaving began, if one is kept, whatever
     /// the report names, an empty one included
-    /// ([`holds_after_leaving`](Self::holds_after_leaving), #2078).
+    /// ([`holds_after_leaving`](Self::holds_after_leaving), #2078). Then
+    /// it decides each claim with what the other machines' holds after
+    /// leaving that run say of the repository, given its reporters
+    /// (`domain::maintenance::held_over`), both read in that step: a claim
+    /// on what a held machine ever reported is refused for its hold, the
+    /// claimant's own lease left binding, and while an approved held
+    /// machine hasn't reported, a claim with no lease binding is put off.
     ///
     /// Of an agent removed since the hub read it, it keeps nothing and
     /// decides nothing: an empty list, no ownership changed.

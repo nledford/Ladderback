@@ -237,14 +237,16 @@ impl RepositoryOwners {
     /// The verdict a machine is told of a claim refused for `refused`
     /// (decision 210): refused, naming the holder by its hostname, the hub
     /// by its own and a removed machine by none, or naming none when other
-    /// machines use the repository; deferred while the hub can't decide.
+    /// machines use the repository, a machine held after leaving that
+    /// reported it among them (#2078); deferred while the hub can't decide.
     async fn verdict(&self, refused: ClaimRefused) -> Result<Verdict, StoreError> {
         Ok(match refused {
             ClaimRefused::HeldByAnother(holder) => Verdict::Refused {
                 held_by: self.hostname(holder).await?,
             },
             // Other machines use the repository: a machine still held after
-            // leaving its previous hub reported it (#2078).
+            // leaving its previous hub reported it, so its hold refuses
+            // another machine's claim (#2078).
             ClaimRefused::Shared | ClaimRefused::HeldAfterLeaving { .. } => {
                 Verdict::Refused { held_by: None }
             }

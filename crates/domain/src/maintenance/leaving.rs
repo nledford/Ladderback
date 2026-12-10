@@ -345,8 +345,22 @@ pub fn held_over(
     claimant: AgentId,
     now: Timestamp,
 ) -> Option<HeldOver> {
-    let _ = (holds, reporters, claimant, now);
-    todo!()
+    let mut running = holds
+        .iter()
+        .filter(|hold| hold.agent_id != claimant && hold.holds(now));
+    let reported = running
+        .clone()
+        .filter(|hold| reporters.contains(&hold.agent_id))
+        .max_by_key(|hold| hold.until);
+    match reported {
+        Some(hold) => Some(HeldOver::Reported {
+            machine: hold.agent_id,
+            until: hold.until,
+        }),
+        None => running
+            .any(|hold| hold.awaited)
+            .then_some(HeldOver::Awaited),
+    }
 }
 
 #[cfg(test)]
