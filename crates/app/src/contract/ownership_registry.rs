@@ -1614,6 +1614,9 @@ async fn the_holds_after_leaving(harness: &dyn OwnershipRegistryHarness) {
     a_held_machines_own_claim_is_decided_as_before(harness).await;
     i1_a_removed_machines_hold_still_refuses_what_it_reported(harness).await;
     holds_after_leaving_outlive_the_hub(harness).await;
+    i1_a_machines_claim_on_what_a_held_machine_reported_is_refused_for_the_hold(harness).await;
+    i1_until_a_held_approved_machine_reports_a_machines_claim_is_put_off(harness).await;
+    i1_a_lease_granted_before_the_hold_is_refused_to_its_holder_and_kept_binding(harness).await;
 }
 
 /// What hearing `agent`'s hold until `until`, at `now`, did.
@@ -2050,5 +2053,118 @@ async fn holds_after_leaving_outlive_the_hub(harness: &dyn OwnershipRegistryHarn
     assert_eq!(
         claim_own(reopened.as_ref(), 'a', at(10)).await,
         held_for(agent(1), at(100))
+    );
+}
+
+/// A machine's claim refused for `machine`'s hold until `until`.
+fn refused_for(machine: AgentId, until: Option<Timestamp>) -> Option<ClaimOutcome> {
+    Some(ClaimOutcome::Refused(ClaimRefused::HeldAfterLeaving {
+        machine,
+        until: until?,
+    }))
+}
+
+/// While a machine that reported a repository is held after leaving,
+/// another machine's claim on it is refused for that hold, kept as a
+/// refusal for another machine using it, even once the held machine's
+/// reports no longer name it; no epoch is given until the hold ends
+/// (I1, #2078).
+async fn i1_a_machines_claim_on_what_a_held_machine_reported_is_refused_for_the_hold(
+    harness: &dyn OwnershipRegistryHarness,
+) {
+    let registry = harness.empty().await;
+    let registry = registry.as_ref();
+    held_reporting(registry, agent(1), &['a'], at(100), at(0)).await;
+    report(registry, agent(1), &[], at(5)).await;
+    assert_eq!(
+        claim(registry, agent(2), 'a', at(10)).await,
+        refused_for(agent(1), at(100))
+    );
+    assert_eq!(
+        ownership(registry, 'a').await,
+        repository('a').map(RepositoryOwnership::new),
+        "no epoch was given"
+    );
+    assert_eq!(
+        refusals(registry).await,
+        refusal(agent(2), 'a', RefusedFor::Shared, false).map(|seen| vec![seen])
+    );
+    assert_eq!(
+        claim(registry, agent(2), 'a', at(100)).await,
+        lease(agent(2), 1, at(100)).map(ClaimOutcome::Granted),
+        "granted once the hold has run"
+    );
+}
+
+/// While an approved machine held after leaving hasn't reported, another
+/// machine's claim with no lease binding is put off, and a holder that
+/// proves its lease is renewed; the held machine's report, an empty one
+/// included, ends that. A pending machine's hold puts off nothing (I1,
+/// #2078).
+async fn i1_until_a_held_approved_machine_reports_a_machines_claim_is_put_off(
+    harness: &dyn OwnershipRegistryHarness,
+) {
+    let registry = harness.empty().await;
+    let registry = registry.as_ref();
+    claim(registry, agent(2), 'c', at(0)).await;
+    assert_eq!(
+        hear(registry, agent(1), at(100), at(1)).await,
+        Some(Heard::New)
+    );
+    assert_eq!(
+        claim(registry, agent(2), 'b', at(10)).await,
+        Some(ClaimOutcome::Refused(ClaimRefused::Starting))
+    );
+    assert_eq!(
+        ownership(registry, 'b').await,
+        repository('b').map(RepositoryOwnership::new),
+        "no epoch was given"
+    );
+    assert_eq!(
+        claim(registry, agent(2), 'c', at(10)).await,
+        lease(agent(2), 1, at(10)).map(ClaimOutcome::Renewed)
+    );
+    report(registry, agent(1), &[], at(20)).await;
+    assert_eq!(
+        claim(registry, agent(2), 'b', at(30)).await,
+        lease(agent(2), 1, at(30)).map(ClaimOutcome::Granted)
+    );
+
+    let registry = harness.empty().await;
+    harness.pend(agent(3)).await;
+    assert_eq!(
+        hear(registry.as_ref(), agent(3), at(100), at(0)).await,
+        Some(Heard::New)
+    );
+    assert_eq!(
+        claim(registry.as_ref(), agent(2), 'b', at(10)).await,
+        lease(agent(2), 1, at(10)).map(ClaimOutcome::Granted),
+        "a pending machine isn't awaited"
+    );
+}
+
+/// A lease granted before the hub heard the hold of a machine that reports
+/// the repository is refused to its holder, which proves it, so the hub's
+/// answer leaves it out; the registry keeps it binding until it runs out,
+/// so a third machine's claim is refused naming its holder (I1, #2078).
+async fn i1_a_lease_granted_before_the_hold_is_refused_to_its_holder_and_kept_binding(
+    harness: &dyn OwnershipRegistryHarness,
+) {
+    let registry = harness.empty().await;
+    let registry = registry.as_ref();
+    claim(registry, agent(2), 'a', at(0)).await;
+    held_reporting(registry, agent(1), &['a'], at(100), at(1)).await;
+    assert_eq!(
+        claim(registry, agent(2), 'a', at(10)).await,
+        refused_for(agent(1), at(100))
+    );
+    assert_eq!(
+        ownership(registry, 'a').await.and_then(|kept| kept.lease),
+        lease(agent(2), 1, at(0)),
+        "the lease runs out as it was"
+    );
+    assert_eq!(
+        claim(registry, agent(3), 'a', at(11)).await,
+        Some(ClaimOutcome::Refused(ClaimRefused::HeldByAnother(agent(2))))
     );
 }

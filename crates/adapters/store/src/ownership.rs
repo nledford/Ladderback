@@ -13,9 +13,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use app::ports::{ClaimDecision, KeptRefusal, OwnershipRegistry, StoreError};
 use async_trait::async_trait;
 use domain::maintenance::{
-    ClaimRefused, Heard, HeardHoldAfterLeaving, HubRecovery, Lease, LeaseEpoch, ProvenFloor,
-    RefusedFor, ReleaseRefused, RepositoryOwnership, RepositoryReports, StartWindow, held_epoch,
-    latest_among, report_counts,
+    ClaimRefused, Heard, HeardHoldAfterLeaving, HubRecovery, Lease, LeaseEpoch, Others,
+    ProvenFloor, RefusedFor, ReleaseRefused, RepositoryOwnership, RepositoryReports, StartWindow,
+    held_epoch, latest_among, report_counts,
 };
 use domain::{AgentId, RepositoryId, Timestamp, Uuid};
 use sqlx::sqlite::SqliteRow;
@@ -176,7 +176,10 @@ impl OwnershipRegistry for SqliteStore {
                     window,
                     agent,
                     entry.request,
-                    entry.shared(others_report),
+                    Others {
+                        shared: entry.shared(others_report),
+                        held: None,
+                    },
                     held_epoch(proven, &entry.repository),
                     now,
                 );

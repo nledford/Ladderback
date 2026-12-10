@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
-use super::{HeardHoldAfterLeaving, ReportedFloor, StartWindow};
+use super::{HeardHoldAfterLeaving, HeldOver, ReportedFloor, StartWindow};
 use crate::planning::Maintenance;
 use crate::{AgentId, RepositoryId, SignedDuration, Timestamp};
 
@@ -229,12 +229,25 @@ pub enum ClaimRefused {
     /// the dead hub granted has lapsed first. Nothing ends it early, not the
     /// start window nor a person's confirmation (§7.3, decision 185).
     Held,
-    /// The hub's own claim, while `machine`, which left its previous hub,
-    /// is held after leaving until `until` on the hub's clock, and either
-    /// reported the repository or hasn't reported since the hold began:
-    /// that hub's other machines may still maintain it under its leases
-    /// (§7.3, I1; #2078).
+    /// The claim, while `machine`, which left its previous hub, is held
+    /// after leaving until `until` on the hub's clock: that hub's other
+    /// machines may still maintain the repository under its leases (§7.3,
+    /// I1; #2078). The hub's own claim is refused so while the machine
+    /// either reported the repository or hasn't reported since the hold
+    /// began; another machine's, while the machine reported it, and a
+    /// machine is shown it as another machine using the repository.
     HeldAfterLeaving { machine: AgentId, until: Timestamp },
+}
+
+/// What the hub knows of other machines' use of a repository one machine
+/// claims (§7.3).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Others {
+    /// Another machine uses it ([`RepositoryReport::shared`]).
+    pub shared: bool,
+    /// What the holds after leaving that run say of it
+    /// ([`held_over`](super::held_over), #2078).
+    pub held: Option<HeldOver>,
 }
 
 /// A release refused: the agent holds no lease of that epoch, so nothing
@@ -338,12 +351,21 @@ impl RepositoryOwnership {
     /// repository: while `window` holds the repository, a claim with no
     /// lease binding is refused; at any time, the holder's lease is renewed
     /// only when it proved that lease's epoch (decision 194).
+    ///
+    /// `others` says whether other machines use the repository, and what
+    /// the holds after leaving that run say of it (#2078): while a held
+    /// machine's report named it, a claim is refused for that hold, the
+    /// claimant's own binding lease included, so the hub's answer leaves
+    /// the lease out and its holder lets it go, while the registry keeps it
+    /// binding until it runs out; while an approved held machine hasn't
+    /// reported, a claim with no lease binding is refused as in the start
+    /// window.
     pub fn claim_proving(
         &mut self,
         window: &StartWindow,
         agent: AgentId,
         request: Maintenance,
-        shared: bool,
+        others: Others,
         held: Option<LeaseEpoch>,
         now: Timestamp,
     ) -> ClaimOutcome {
@@ -355,7 +377,7 @@ impl RepositoryOwnership {
                 ClaimOutcome::Refused(ClaimRefused::Unproven)
             }
             None if window.holds(&self.repository) => ClaimOutcome::Refused(ClaimRefused::Starting),
-            _ => self.claim(agent, request, shared, now),
+            _ => self.claim(agent, request, others.shared, now),
         }
     }
 

@@ -557,3 +557,74 @@ fn the_hold_that_refuses_a_claim_is_the_latest_of_a_reporter_or_an_awaited_machi
         "the claimant's own hold doesn't refuse it"
     );
 }
+
+/// Of the holds the hub keeps, what holds another machine's claim on a
+/// repository: the latest that runs of a machine other than the claimant
+/// that reported it; failing that, whether the hub awaits a held machine's
+/// report (#2078).
+#[test]
+fn what_holds_another_machines_claim_is_a_reporters_latest_hold_or_an_awaited_machine() {
+    let claimant = machine(100);
+    let reporters = BTreeSet::from([machine(1), machine(2), claimant]);
+    let now = at(0);
+    let reported = |hold: HeardHoldAfterLeaving| {
+        Some(HeldOver::Reported {
+            machine: hold.agent_id,
+            until: hold.until,
+        })
+    };
+    assert_eq!(held_over(&[], &reporters, claimant, now), None);
+    let first = kept(1, at(50), false);
+    let later = kept(2, at(80), false);
+    assert_eq!(
+        held_over(&[first, later], &reporters, claimant, now),
+        reported(later)
+    );
+    assert_eq!(
+        held_over(&[later, first], &reporters, claimant, now),
+        reported(later),
+        "whatever their order"
+    );
+    assert_eq!(
+        held_over(&[first, later], &reporters, claimant, at(50)),
+        reported(later)
+    );
+    assert_eq!(
+        held_over(&[first, later], &reporters, claimant, at(80)),
+        None,
+        "neither runs at its end"
+    );
+    let elsewhere = kept(3, at(90), false);
+    assert_eq!(
+        held_over(&[elsewhere], &reporters, claimant, now),
+        None,
+        "a machine that never reported the repository, and was heard since, holds nothing of it"
+    );
+    let awaited = kept(3, at(90), true);
+    assert_eq!(
+        held_over(&[awaited], &reporters, claimant, now),
+        Some(HeldOver::Awaited)
+    );
+    assert_eq!(
+        held_over(&[awaited], &reporters, claimant, at(90)),
+        None,
+        "an awaited hold that has run"
+    );
+    assert_eq!(
+        held_over(&[awaited, first], &reporters, claimant, now),
+        reported(first),
+        "a reporter's hold comes first, even one ending sooner"
+    );
+    let awaited_reporter = kept(1, at(50), true);
+    assert_eq!(
+        held_over(&[awaited_reporter], &reporters, claimant, now),
+        reported(awaited_reporter),
+        "a reporter the hub awaits again"
+    );
+    let own = kept(100, at(99), true);
+    assert_eq!(
+        held_over(&[own], &reporters, claimant, now),
+        None,
+        "the claimant's own hold doesn't hold it"
+    );
+}

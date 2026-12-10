@@ -49,8 +49,8 @@ use domain::fleet::{
 };
 use domain::maintenance::{
     ClaimOutcome, ClaimRefused, EpochLower, Lease, LeaseEpoch, MaintenanceStanding, NoLease,
-    PauseReason, ProvenFloor, ReleaseRefused, RepoGrants, ReportedHold, RepositoryOwnership,
-    RepositoryReport, RepositoryReports,
+    PauseReason, ProvenFloor, RefusedFor, ReleaseRefused, RepoGrants, ReportedHold,
+    RepositoryOwnership, RepositoryReport, RepositoryReports,
 };
 use domain::notifications::{
     Channel, ChannelKind, ChannelName, EventKind, Notifications, Rule, RuleName,
@@ -2356,6 +2356,53 @@ async fn tells_old_hub_gone(world: &mut Agent, machine: String) {
         .end_hold(agent_id)
         .await
         .expect("the hub ends the hold");
+}
+
+/// `machine` reports that it uses no repository.
+#[when(expr = "{string} reports no repository")]
+async fn reports_nothing(world: &mut Agent, machine: String) {
+    world.ownership.report(&machine, Vec::new()).await;
+}
+
+/// The hub put the claim off, as in its start window: it grants no new
+/// lease while it can't know which repositories a held machine uses
+/// (#2078).
+#[then(expr = "the claim of {string} was put off")]
+fn put_off(world: &mut Agent, machine: String) {
+    let outcome = world.ownership.outcome(&machine);
+    assert_eq!(outcome, ClaimOutcome::Refused(ClaimRefused::Starting));
+    assert!(outcome.put_off_by_the_hub());
+}
+
+/// The claim was refused for the hold of `held`, which reported the
+/// repository, ending `days` days from now on the hub's clock; a machine
+/// is shown it as another machine using the repository (#2078).
+#[then(
+    expr = "the claim of {string} was refused because {string} is held after leaving its previous hub, for {int} more days"
+)]
+fn refused_held_after_leaving(world: &mut Agent, machine: String, held: String, days: i64) {
+    let outcome = world.ownership.outcome(&machine);
+    let until = world
+        .ownership
+        .clock
+        .now()
+        .checked_add(SignedDuration::from_hours(24 * days))
+        .unwrap();
+    assert_eq!(
+        outcome,
+        ClaimOutcome::Refused(ClaimRefused::HeldAfterLeaving {
+            machine: world.ownership.machine(&held),
+            until,
+        })
+    );
+    assert_eq!(outcome.refused_for(), Some(RefusedFor::Shared));
+}
+
+/// The hub's registry still counts the lease, whatever its holder was
+/// told: no other machine is granted the repository while it binds.
+#[then(expr = "the hub still counts the lease of {string} on {string} at epoch {int}")]
+async fn still_counts(world: &mut Agent, machine: String, repository: String, number: u64) {
+    holds_at_epoch(world, machine, repository, number).await;
 }
 
 #[then(expr = "the hub's {word} of {string} started")]

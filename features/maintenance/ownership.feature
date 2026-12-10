@@ -704,9 +704,13 @@ Feature: The hub gives each repository at most one maintenance owner
     may still maintain its repositories under that hub's leases. It tells
     the hub it pairs with next how long its hold still runs, and that hub
     maintains nothing the machine reports until then, by its own clock, or
-    until the machine's person says the hub it left is gone. Until the
-    machine reports, the hub can't know which repositories it uses, so it
-    maintains nothing of its own (§7.3, I1; #2078).
+    until the machine's person says the hub it left is gone. Nor does it
+    grant another machine a repository the held machine ever reported,
+    refusing the claim as one another machine uses, and a lease it granted
+    there before it heard the hold is left out of its next answer, so its
+    holder lets it go. Until the machine reports, the hub can't know which
+    repositories it uses, so it maintains nothing of its own and grants no
+    new lease (§7.3, I1; #2078).
 
     Scenario: The hub doesn't maintain a repository a machine held after leaving reports
       Given "laptop" reported the repository "photos" without claiming it
@@ -792,3 +796,28 @@ Feature: The hub gives each repository at most one maintenance owner
       And "laptop" reports the repository "photos" without claiming it
       And the hub starts a check of "photos"
       Then the hub's check of "photos" was refused because "laptop" is held after leaving its previous hub, for 3 more days
+
+    Scenario: A repository the machine stopped reporting stays held from other machines
+      Given "laptop" reported the repository "photos" without claiming it
+      And "laptop" told the hub it is held after leaving its previous hub for 3 more days
+      When "laptop" reports no repository
+      And "nas" claims the repository "photos"
+      Then the claim of "nas" was refused because "laptop" is held after leaving its previous hub, for 3 more days
+
+    Scenario: Until a held machine reports, another machine's claim is put off
+      Given "laptop" reported the repository "music" without claiming it
+      When "laptop" tells the hub it is held after leaving its previous hub for 3 more days
+      And "nas" claims the repository "photos"
+      Then the claim of "nas" was put off
+      When "laptop" reports the repository "music" without claiming it
+      And "nas" claims the repository "photos"
+      Then "nas" holds the lease on "photos" at epoch 1, for 7 days from now
+
+    Scenario: A machine granted the repository before the hub heard the hold lets its lease go
+      Given "nas" claims the repository "photos" and hears the hub's grants
+      And "laptop" reported the repository "photos" without claiming it
+      When "laptop" tells the hub it is held after leaving its previous hub for 3 more days
+      And "laptop" reports the repository "photos" without claiming it
+      And "nas" claims the repository "photos" and hears the hub's grants
+      Then "nas" may not maintain "photos", because it holds no lease on it
+      And the hub still counts the lease of "nas" on "photos" at epoch 1

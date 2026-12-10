@@ -4,9 +4,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use async_trait::async_trait;
 use domain::fleet::AgentStatus;
 use domain::maintenance::{
-    ClaimRefused, Heard, HeardHoldAfterLeaving, HubRecovery, Lease, LeaseEpoch, ProvenFloor,
-    RefusedFor, ReleaseRefused, RepositoryOwnership, RepositoryReport, RepositoryReports,
-    StartWindow, held_epoch, latest_among, report_counts,
+    ClaimRefused, Heard, HeardHoldAfterLeaving, HubRecovery, Lease, LeaseEpoch, Others,
+    ProvenFloor, RefusedFor, ReleaseRefused, RepositoryOwnership, RepositoryReport,
+    RepositoryReports, StartWindow, held_epoch, latest_among, report_counts,
 };
 use domain::{AgentId, RepositoryId, Timestamp};
 
@@ -200,7 +200,10 @@ impl OwnershipRegistry for InMemoryOwnershipRegistry {
                         window,
                         agent,
                         entry.request,
-                        entry.shared(others_report),
+                        Others {
+                            shared: entry.shared(others_report),
+                            held: None,
+                        },
                         held_epoch(proven, &entry.repository),
                         now,
                     );

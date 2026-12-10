@@ -223,6 +223,47 @@ async fn an_ended_hold_lets_the_hub_maintain_again() {
     );
 }
 
+/// Another machine's claim on a repository a held machine reported is
+/// answered as refused because another machine uses it, naming none, and
+/// a lease it holds there, granted before the hub heard the hold and
+/// proved, is left out of the answer, so it lets it go (Q2, Q12; I1,
+/// #2078).
+#[tokio::test]
+async fn i1_another_machines_claim_on_what_a_held_machine_reported_is_answered_as_shared() {
+    let clock = clock();
+    let agents = Arc::new(InMemoryAgentRegistry::new());
+    let (hub, _) = hub_asking(&agents, &clock);
+    hub.open().await.unwrap();
+    // Approved since the start, so the start window waits for neither.
+    let laptop = machine(&agents, 1, clock.now());
+    let nas = machine(&agents, 2, clock.now());
+    let granted = given(
+        hub.grant(nas, &reports(Maintenance::Local), &[])
+            .await
+            .unwrap(),
+    );
+    let [(_, lease)] = granted.as_slice() else {
+        panic!("the nas is granted photos: {granted:?}");
+    };
+    let proved = [proof(nas, &photos(), *lease)];
+    hub.report(laptop, &reports(Maintenance::Hub), &[])
+        .await
+        .unwrap();
+    hub.hear_hold(laptop, three_days()).await.unwrap();
+    hub.report(laptop, &reports(Maintenance::Hub), &[])
+        .await
+        .unwrap();
+    let answer = hub
+        .grant(nas, &reports(Maintenance::Local), &proved)
+        .await
+        .unwrap();
+    assert_eq!(given(answer.clone()), vec![], "the lease is left out");
+    assert_eq!(
+        verdicts(answer),
+        vec![(photos(), Verdict::Refused { held_by: None })]
+    );
+}
+
 /// The hub's registry in memory as a power cut finds it: what it held at
 /// its last flush, and nothing written since. A flush fails while
 /// `failing` is set.

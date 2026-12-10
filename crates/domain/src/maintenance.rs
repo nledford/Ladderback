@@ -37,13 +37,13 @@ pub use held::{
     PAUSE_ALERT_AFTER, Pause, RepoGrants, named_machines,
 };
 pub use lease::{
-    ClaimOutcome, ClaimRefused, LEASE_GRACE, LEASE_LIFE, Lease, LeaseEpoch, REPORT_LIFE,
+    ClaimOutcome, ClaimRefused, LEASE_GRACE, LEASE_LIFE, Lease, LeaseEpoch, Others, REPORT_LIFE,
     RefusedFor, ReleaseRefused, RepositoryOwnership, RepositoryReport, RepositoryReports,
     report_counts,
 };
 pub use leaving::{
-    HOLD_AFTER_LEAVING, Heard, HeardHoldAfterLeaving, HeardOldHubGone, HoldAfterLeaving,
-    HoldEnding, OldHubGone, ReportedHold, latest_among,
+    HOLD_AFTER_LEAVING, Heard, HeardHoldAfterLeaving, HeardOldHubGone, HeldOver, HoldAfterLeaving,
+    HoldEnding, OldHubGone, ReportedHold, held_over, latest_among,
 };
 pub use other_hosts::{MAX_NAMED_OTHER_HOSTS, OtherHosts};
 pub use others_snapshots::{LISTING_LASTS, OtherAgentsSnapshots, listing_stands};
