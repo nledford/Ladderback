@@ -321,5 +321,47 @@ pub fn latest_among(
         .copied()
 }
 
+/// What the holds after leaving that run say of another machine's claim on
+/// one repository, on the hub (#2078).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeldOver {
+    /// An approved machine held after leaving hasn't reported since its
+    /// hold began, so the hub can't know whether it uses the repository:
+    /// no lease is granted on it, as in the start window.
+    Awaited,
+    /// `machine`, which reported the repository, is held after leaving
+    /// until `until`, the latest of such holds: another machine uses the
+    /// repository, and a lease the claimant holds on it is let go.
+    Reported { machine: AgentId, until: Timestamp },
+}
+
+/// What the holds among `holds` that run at `now` say of `claimant`'s
+/// claim on a repository whose reports named `reporters` (#2078): of the
+/// machines other than the claimant, the latest hold of one that reported
+/// it; failing that, whether the hub awaits one's first report.
+pub fn held_over(
+    holds: &[HeardHoldAfterLeaving],
+    reporters: &BTreeSet<AgentId>,
+    claimant: AgentId,
+    now: Timestamp,
+) -> Option<HeldOver> {
+    let mut running = holds
+        .iter()
+        .filter(|hold| hold.agent_id != claimant && hold.holds(now));
+    let reported = running
+        .clone()
+        .filter(|hold| reporters.contains(&hold.agent_id))
+        .max_by_key(|hold| hold.until);
+    match reported {
+        Some(hold) => Some(HeldOver::Reported {
+            machine: hold.agent_id,
+            until: hold.until,
+        }),
+        None => running
+            .any(|hold| hold.awaited)
+            .then_some(HeldOver::Awaited),
+    }
+}
+
 #[cfg(test)]
 mod tests;

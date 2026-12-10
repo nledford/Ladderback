@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
-use super::{HeardHoldAfterLeaving, ReportedFloor, StartWindow};
+use super::{HeardHoldAfterLeaving, HeldOver, ReportedFloor, StartWindow};
 use crate::planning::Maintenance;
 use crate::{AgentId, RepositoryId, SignedDuration, Timestamp};
 
@@ -163,11 +163,14 @@ pub enum ClaimOutcome {
 impl ClaimOutcome {
     /// The refusal a machine is shown and told of (`repo.claim_rejected`;
     /// decision 210): another machine holds the lease, or uses the
-    /// repository. None for a grant, a claim the hub put off, or no claim.
+    /// repository, as a machine held after leaving that reported it does
+    /// (#2078). None for a grant, a claim the hub put off, or no claim.
     pub fn refused_for(&self) -> Option<RefusedFor> {
         match self {
             Self::Refused(ClaimRefused::HeldByAnother(holder)) => Some(RefusedFor::HeldBy(*holder)),
-            Self::Refused(ClaimRefused::Shared) => Some(RefusedFor::Shared),
+            Self::Refused(ClaimRefused::Shared | ClaimRefused::HeldAfterLeaving { .. }) => {
+                Some(RefusedFor::Shared)
+            }
             Self::Refused(_)
             | Self::Granted(_)
             | Self::Renewed(_)
@@ -229,12 +232,25 @@ pub enum ClaimRefused {
     /// the dead hub granted has lapsed first. Nothing ends it early, not the
     /// start window nor a person's confirmation (§7.3, decision 185).
     Held,
-    /// The hub's own claim, while `machine`, which left its previous hub,
-    /// is held after leaving until `until` on the hub's clock, and either
-    /// reported the repository or hasn't reported since the hold began:
-    /// that hub's other machines may still maintain it under its leases
-    /// (§7.3, I1; #2078).
+    /// The claim, while `machine`, which left its previous hub, is held
+    /// after leaving until `until` on the hub's clock: that hub's other
+    /// machines may still maintain the repository under its leases (§7.3,
+    /// I1; #2078). The hub's own claim is refused so while the machine
+    /// either reported the repository or hasn't reported since the hold
+    /// began; another machine's, while the machine reported it, and a
+    /// machine is shown it as another machine using the repository.
     HeldAfterLeaving { machine: AgentId, until: Timestamp },
+}
+
+/// What the hub knows of other machines' use of a repository one machine
+/// claims (§7.3).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Others {
+    /// Another machine uses it ([`RepositoryReport::shared`]).
+    pub shared: bool,
+    /// What the holds after leaving that run say of it
+    /// ([`held_over`](super::held_over), #2078).
+    pub held: Option<HeldOver>,
 }
 
 /// A release refused: the agent holds no lease of that epoch, so nothing
@@ -338,24 +354,45 @@ impl RepositoryOwnership {
     /// repository: while `window` holds the repository, a claim with no
     /// lease binding is refused; at any time, the holder's lease is renewed
     /// only when it proved that lease's epoch (decision 194).
+    ///
+    /// `others` says whether other machines use the repository, and what
+    /// the holds after leaving that run say of it (#2078): while a held
+    /// machine's report named it, a claim is refused for that hold, the
+    /// claimant's own binding lease included, so the hub's answer leaves
+    /// the lease out and its holder lets it go, while the registry keeps it
+    /// binding until it runs out; while an approved held machine hasn't
+    /// reported, a claim with no lease binding is refused as in the start
+    /// window.
     pub fn claim_proving(
         &mut self,
         window: &StartWindow,
         agent: AgentId,
         request: Maintenance,
-        shared: bool,
+        others: Others,
         held: Option<LeaseEpoch>,
         now: Timestamp,
     ) -> ClaimOutcome {
         if request != Maintenance::Local {
             return ClaimOutcome::NoClaim;
         }
-        match self.binding(now) {
-            Some(lease) if lease.holder == agent && held != Some(lease.epoch) => {
+        let reported = match others.held {
+            Some(HeldOver::Reported { machine, until }) => {
+                Some(ClaimRefused::HeldAfterLeaving { machine, until })
+            }
+            Some(HeldOver::Awaited) | None => None,
+        };
+        match (self.binding(now), reported) {
+            (Some(lease), Some(refused)) if lease.holder == agent => ClaimOutcome::Refused(refused),
+            (Some(lease), _) if lease.holder == agent && held != Some(lease.epoch) => {
                 ClaimOutcome::Refused(ClaimRefused::Unproven)
             }
-            None if window.holds(&self.repository) => ClaimOutcome::Refused(ClaimRefused::Starting),
-            _ => self.claim(agent, request, shared, now),
+            (None, _)
+                if window.holds(&self.repository) || others.held == Some(HeldOver::Awaited) =>
+            {
+                ClaimOutcome::Refused(ClaimRefused::Starting)
+            }
+            (None, Some(refused)) => ClaimOutcome::Refused(refused),
+            _ => self.claim(agent, request, others.shared, now),
         }
     }
 

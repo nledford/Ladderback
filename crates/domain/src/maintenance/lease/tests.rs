@@ -376,7 +376,7 @@ fn the_start_window_grants_nobody_a_repository_with_no_lease_binding() {
             &holding_a(),
             agent(1),
             Maintenance::Local,
-            false,
+            sharing(false),
             None,
             at(0)
         ),
@@ -384,7 +384,14 @@ fn the_start_window_grants_nobody_a_repository_with_no_lease_binding() {
     );
     assert_eq!(free, RepositoryOwnership::new(repository('a')));
     assert_eq!(
-        free.claim_proving(&holding_a(), agent(1), Maintenance::Hub, false, None, at(0)),
+        free.claim_proving(
+            &holding_a(),
+            agent(1),
+            Maintenance::Hub,
+            sharing(false),
+            None,
+            at(0)
+        ),
         ClaimOutcome::NoClaim,
         "a report that claims nothing is refused nothing"
     );
@@ -398,7 +405,7 @@ fn the_start_window_grants_nobody_a_repository_with_no_lease_binding() {
                 &holding_a(),
                 agent(claimant),
                 Maintenance::Local,
-                false,
+                sharing(false),
                 Some(epoch(3)),
                 end
             ),
@@ -419,7 +426,14 @@ fn a_repository_the_start_window_doesnt_hold_is_decided_as_ever() {
     assert!(window.holds(&repository('a')));
     let mut ownership = RepositoryOwnership::new(repository('b'));
     assert_eq!(
-        ownership.claim_proving(&window, agent(1), Maintenance::Local, false, None, at(0)),
+        ownership.claim_proving(
+            &window,
+            agent(1),
+            Maintenance::Local,
+            sharing(false),
+            None,
+            at(0)
+        ),
         ClaimOutcome::Granted(Lease {
             holder: agent(1),
             epoch: LeaseEpoch::FIRST,
@@ -445,7 +459,7 @@ fn a_holder_that_proves_its_lease_is_renewed_in_the_start_window_and_after_it() 
                 &window,
                 agent(1),
                 Maintenance::Local,
-                false,
+                sharing(false),
                 Some(epoch(3)),
                 at(100)
             ),
@@ -463,7 +477,7 @@ fn a_holder_that_proves_its_lease_is_renewed_in_the_start_window_and_after_it() 
             &no_window(),
             agent(1),
             Maintenance::Local,
-            true,
+            sharing(true),
             Some(epoch(3)),
             at(100)
         ),
@@ -493,7 +507,7 @@ fn a_holder_that_doesnt_prove_the_leases_epoch_is_refused_at_any_time() {
                         &window,
                         agent(1),
                         Maintenance::Local,
-                        shared,
+                        sharing(shared),
                         proved,
                         at(100)
                     ),
@@ -510,7 +524,7 @@ fn a_holder_that_doesnt_prove_the_leases_epoch_is_refused_at_any_time() {
             &no_window(),
             agent(1),
             Maintenance::Hub,
-            false,
+            sharing(false),
             None,
             at(100)
         ),
@@ -531,7 +545,7 @@ fn a_claim_on_anothers_lease_or_on_no_lease_is_decided_as_before() {
                 &no_window(),
                 agent(2),
                 Maintenance::Local,
-                false,
+                sharing(false),
                 proved,
                 at(100)
             ),
@@ -542,17 +556,188 @@ fn a_claim_on_anothers_lease_or_on_no_lease_is_decided_as_before() {
     let end = plus(plus(at(0), LEASE_LIFE), LEASE_GRACE);
     let mut lapsed = held(1, 5, at(0));
     assert_eq!(
-        lapsed.claim_proving(&holding_a(), agent(1), Maintenance::Local, false, None, end),
+        lapsed.claim_proving(
+            &holding_a(),
+            agent(1),
+            Maintenance::Local,
+            sharing(false),
+            None,
+            end
+        ),
         ClaimOutcome::Refused(ClaimRefused::Starting)
     );
     assert_eq!(
-        lapsed.claim_proving(&no_window(), agent(1), Maintenance::Local, false, None, end),
+        lapsed.claim_proving(
+            &no_window(),
+            agent(1),
+            Maintenance::Local,
+            sharing(false),
+            None,
+            end
+        ),
         ClaimOutcome::Granted(Lease {
             holder: agent(1),
             epoch: epoch(6),
             expires_at: plus(end, LEASE_LIFE),
         })
     );
+}
+
+/// Whether another machine uses the repository, with no hold after leaving.
+fn sharing(shared: bool) -> Others {
+    Others { shared, held: None }
+}
+
+/// Agent 9, which reported the repository, is held after leaving until
+/// `at(500)`.
+fn held_reporting() -> Others {
+    Others {
+        shared: false,
+        held: Some(HeldOver::Reported {
+            machine: agent(9),
+            until: at(500),
+        }),
+    }
+}
+
+/// An approved machine held after leaving hasn't reported yet.
+fn awaited() -> Others {
+    Others {
+        shared: false,
+        held: Some(HeldOver::Awaited),
+    }
+}
+
+fn refused_for_the_hold() -> ClaimOutcome {
+    ClaimOutcome::Refused(ClaimRefused::HeldAfterLeaving {
+        machine: agent(9),
+        until: at(500),
+    })
+}
+
+/// While a machine held after leaving reported the repository, another
+/// machine's claim with no lease binding is refused for that hold, and no
+/// epoch is given; the start window still puts it off first (I1, #2078).
+#[test]
+fn i1_a_claim_on_a_repository_a_held_machine_reported_is_refused_for_the_hold() {
+    let mut free = RepositoryOwnership::new(repository('a'));
+    assert_eq!(
+        free.claim_proving(
+            &no_window(),
+            agent(1),
+            Maintenance::Local,
+            held_reporting(),
+            None,
+            at(0)
+        ),
+        refused_for_the_hold()
+    );
+    assert_eq!(free, RepositoryOwnership::new(repository('a')));
+    assert_eq!(
+        free.claim_proving(
+            &holding_a(),
+            agent(1),
+            Maintenance::Local,
+            held_reporting(),
+            None,
+            at(0)
+        ),
+        ClaimOutcome::Refused(ClaimRefused::Starting)
+    );
+    assert_eq!(
+        free.claim_proving(
+            &no_window(),
+            agent(1),
+            Maintenance::Hub,
+            held_reporting(),
+            None,
+            at(0)
+        ),
+        ClaimOutcome::NoClaim,
+        "a report that claims nothing is refused nothing"
+    );
+}
+
+/// A lease granted before the hub heard the hold is refused to its holder,
+/// proved or not, so the hub's answer leaves it out and the holder lets it
+/// go; the registry keeps it as it was, binding until it runs out, so
+/// another machine's claim is still refused naming its holder (I1, #2078).
+#[test]
+fn i1_a_lease_granted_before_the_hub_heard_the_hold_is_refused_to_its_holder_and_kept() {
+    for proved in [Some(epoch(3)), None] {
+        let mut ownership = held(1, 3, at(0));
+        let before = ownership.clone();
+        assert_eq!(
+            ownership.claim_proving(
+                &no_window(),
+                agent(1),
+                Maintenance::Local,
+                held_reporting(),
+                proved,
+                at(100)
+            ),
+            refused_for_the_hold(),
+            "proved {proved:?}"
+        );
+        assert_eq!(ownership, before, "the lease runs out as it was");
+    }
+    let mut ownership = held(1, 3, at(0));
+    assert_eq!(
+        ownership.claim_proving(
+            &no_window(),
+            agent(2),
+            Maintenance::Local,
+            held_reporting(),
+            None,
+            at(100)
+        ),
+        ClaimOutcome::Refused(ClaimRefused::HeldByAnother(agent(1)))
+    );
+}
+
+/// While an approved machine held after leaving hasn't reported, a claim
+/// with no lease binding is put off as in the start window, and no epoch
+/// is given; a holder that proves its lease is renewed (I1, #2078).
+#[test]
+fn i1_until_a_held_machine_reports_no_lease_is_granted_and_a_proven_one_is_renewed() {
+    let mut free = RepositoryOwnership::new(repository('a'));
+    assert_eq!(
+        free.claim_proving(
+            &no_window(),
+            agent(1),
+            Maintenance::Local,
+            awaited(),
+            None,
+            at(0)
+        ),
+        ClaimOutcome::Refused(ClaimRefused::Starting)
+    );
+    assert_eq!(free, RepositoryOwnership::new(repository('a')));
+    let mut ownership = held(1, 3, at(0));
+    assert_eq!(
+        ownership.claim_proving(
+            &no_window(),
+            agent(1),
+            Maintenance::Local,
+            awaited(),
+            Some(epoch(3)),
+            at(100)
+        ),
+        ClaimOutcome::Renewed(Lease {
+            holder: agent(1),
+            epoch: epoch(3),
+            expires_at: plus(at(100), LEASE_LIFE),
+        })
+    );
+}
+
+/// A claim refused for a hold after leaving is shown as another machine
+/// using the repository, and isn't one the hub put off (#2078).
+#[test]
+fn a_claim_refused_for_a_hold_after_leaving_is_shown_as_shared() {
+    let refused = refused_for_the_hold();
+    assert_eq!(refused.refused_for(), Some(RefusedFor::Shared));
+    assert!(!refused.put_off_by_the_hub());
 }
 
 /// The hub's own machine ID, which no machine has.

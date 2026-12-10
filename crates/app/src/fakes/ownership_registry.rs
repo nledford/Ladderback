@@ -4,9 +4,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use async_trait::async_trait;
 use domain::fleet::AgentStatus;
 use domain::maintenance::{
-    ClaimRefused, Heard, HeardHoldAfterLeaving, HubRecovery, Lease, LeaseEpoch, ProvenFloor,
-    RefusedFor, ReleaseRefused, RepositoryOwnership, RepositoryReport, RepositoryReports,
-    StartWindow, held_epoch, latest_among, report_counts,
+    ClaimRefused, Heard, HeardHoldAfterLeaving, HubRecovery, Lease, LeaseEpoch, Others,
+    ProvenFloor, RefusedFor, ReleaseRefused, RepositoryOwnership, RepositoryReport,
+    RepositoryReports, StartWindow, held_epoch, held_over, latest_among, report_counts,
 };
 use domain::{AgentId, RepositoryId, Timestamp};
 
@@ -146,7 +146,16 @@ impl OwnershipRegistry for InMemoryOwnershipRegistry {
         window: &StartWindow,
         elsewhere: bool,
     ) -> Result<Vec<ClaimDecision>, StoreError> {
+        // The approved machines are read first, as `claim_own` reads them;
+        // the holds after leaving and the reporters under the one lock.
+        let approved = self.agents.approved().await?;
         let mut kept = self.kept();
+        // The agent's report ends the hub's wait for it, its hold after
+        // leaving's (#2078).
+        if let Some(hold) = kept.holds.get_mut(&agent) {
+            hold.reported = true;
+        }
+        let held_after_leaving = kept.holds(&approved, now);
         let Kept {
             owners,
             reports: taken,
@@ -154,13 +163,8 @@ impl OwnershipRegistry for InMemoryOwnershipRegistry {
             recovery,
             refusals,
             last_refusal,
-            holds,
+            ..
         } = &mut *kept;
-        // The agent's report ends the hub's wait for it, its hold after
-        // leaving's (#2078).
-        if let Some(hold) = holds.get_mut(&agent) {
-            hold.reported = true;
-        }
         // Elsewhere, every repository is decided as in recovery mode, and
         // no floor is kept for it.
         let heard = if elsewhere { &[][..] } else { proven };
@@ -178,6 +182,7 @@ impl OwnershipRegistry for InMemoryOwnershipRegistry {
                 .or_default()
                 .insert(agent);
         }
+        let none = BTreeSet::new();
         let decided: Vec<ClaimDecision> = reports
             .entries()
             .iter()
@@ -200,7 +205,15 @@ impl OwnershipRegistry for InMemoryOwnershipRegistry {
                         window,
                         agent,
                         entry.request,
-                        entry.shared(others_report),
+                        Others {
+                            shared: entry.shared(others_report),
+                            held: held_over(
+                                &held_after_leaving,
+                                reporters.get(&entry.repository).unwrap_or(&none),
+                                agent,
+                                now,
+                            ),
+                        },
                         held_epoch(proven, &entry.repository),
                         now,
                     );
