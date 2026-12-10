@@ -40,6 +40,16 @@ Feature: Notification rules
     When the daemon runs a backup of the plan "home"
     Then the ntfy topic is told the default message under the title "Ɓaaƈķuuƥ ƒaaiŀeeḓ", tagged "backup.failed"
 
+  @e2e
+  Scenario: A failed backup notification is written in Japanese
+    Given an ntfy topic listening on loopback that the rule "failures" sends "backup.failed" to
+    And the agent's locale is "ja"
+    And Ladderback is serving on loopback with the plan "home"
+    And the plan's before hook says "canary-hook-output" and exits 3, with on-failure error
+    When the daemon runs a backup of the plan "home"
+    Then the ntfy topic is told "home のバックアップに失敗しました（hook-failed）。" under the title "バックアップに失敗しました", tagged "backup.failed"
+    And nothing the ntfy topic is told shows its URL or "canary-hook-output"
+
   Rule: Each rule sends the events it names, for the plans it names, to its channel
 
     Background:
