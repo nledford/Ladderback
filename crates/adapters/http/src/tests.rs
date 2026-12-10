@@ -82,6 +82,14 @@ fn refusal_of(repository: &str) -> Option<MaintenanceRefusal> {
         "left" => MaintenanceRefusal::HeldAfterLeaving {
             until: domain::Timestamp::from_millisecond(1_800_000_000_123).unwrap(),
         },
+        "laptop-left" => MaintenanceRefusal::HeldForMachineThatLeft {
+            machine: Some(text("laptop")),
+            until: domain::Timestamp::from_millisecond(1_800_000_000_123).unwrap(),
+        },
+        "unnamed-left" => MaintenanceRefusal::HeldForMachineThatLeft {
+            machine: None,
+            until: domain::Timestamp::from_millisecond(1_800_000_000_123).unwrap(),
+        },
         "busy" => MaintenanceRefusal::Busy {
             running: text("018f0000-0000-7000-8000-000000000003"),
         },
@@ -1365,6 +1373,48 @@ async fn i1_a_prune_while_the_hold_after_leaving_runs_is_a_conflict_saying_until
             },
         })
     );
+}
+
+/// The hub's own Prune button, while a machine that left its previous hub
+/// is held after leaving, is a conflict naming the repository, when the
+/// hold ends and the held machine by hostname, which it leaves out when
+/// the hub knows none (I1; decision 218).
+#[tokio::test]
+async fn i1_the_hubs_prune_while_a_machine_that_left_is_held_is_a_conflict_naming_it() {
+    use serde_json::json;
+    let until = json!({"type": "timestamp", "value": {"utc_ms": 1_800_000_000_123_i64}});
+    for (alias, args) in [
+        (
+            "laptop-left",
+            json!({
+                "alias": {"type": "text", "value": "laptop-left"},
+                "machine": {"type": "text", "value": "laptop"},
+                "until": until,
+            }),
+        ),
+        (
+            "unnamed-left",
+            json!({
+                "alias": {"type": "text", "value": "unnamed-left"},
+                "until": until,
+            }),
+        ),
+    ] {
+        let response = request(
+            ui(),
+            Method::POST,
+            &format!("/api/v1/repositories/{alias}/maintenance"),
+            r#"{"kind":"prune"}"#,
+        )
+        .await;
+        let (status, answer) = json_of(response).await;
+        assert_eq!(status.as_u16(), 409, "{alias}");
+        assert_eq!(
+            answer,
+            json!({"code": "maintenance-held-for-machine-that-left", "args": args}),
+            "{alias}"
+        );
+    }
 }
 
 #[tokio::test]

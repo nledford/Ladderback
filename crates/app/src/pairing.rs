@@ -22,7 +22,9 @@ pub use agent::{
 };
 pub use channel::{AgentChannel, ChannelError, HubGrants};
 pub use client::{PairFailure, PairWithHub};
-pub use connection::{ConnectFailure, ConnectToHub, Connected, ForkMarkFailed, Forked};
+pub use connection::{
+    AfterLeaving, ConnectFailure, ConnectToHub, Connected, ForkMarkFailed, Forked,
+};
 pub use heard::HeardFromHub;
 pub use hub::{
     AgentsListed, ApprovalAsk, CloseConnection, CommandAsk, CommandAskRefused, CommandQueue,

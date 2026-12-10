@@ -1,23 +1,48 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
+use domain::fleet::AgentStatus;
 use domain::maintenance::{
-    ClaimRefused, HubRecovery, Lease, LeaseEpoch, ProvenFloor, RefusedFor, ReleaseRefused,
-    RepositoryOwnership, RepositoryReport, RepositoryReports, StartWindow, held_epoch,
-    report_counts,
+    ClaimRefused, Heard, HeardHoldAfterLeaving, HubRecovery, Lease, LeaseEpoch, ProvenFloor,
+    RefusedFor, ReleaseRefused, RepositoryOwnership, RepositoryReport, RepositoryReports,
+    StartWindow, held_epoch, latest_among, report_counts,
 };
 use domain::{AgentId, RepositoryId, Timestamp};
 
-use crate::ports::{ClaimDecision, KeptRefusal, OwnershipRegistry, StoreError};
+use crate::ports::{AgentRegistry, ClaimDecision, KeptRefusal, OwnershipRegistry, StoreError};
 
 /// The hub's registry of maintenance owners in memory, for use-case tests
 /// and acceptance scenarios: one instance stands for one database. One lock
 /// covers a whole report, so reports that race are decided one after the
 /// other, as the store's transactions are.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct InMemoryOwnershipRegistry {
     kept: Mutex<Kept>,
+    agents: Agents,
+}
+
+/// The registry of machines a hub's own registry reads whether a machine
+/// is approved from, as the store joins its machines; none, and no
+/// machine is approved.
+#[derive(Clone, Default)]
+struct Agents(Option<Arc<dyn AgentRegistry>>);
+
+impl Agents {
+    /// The machines a person has approved, as the agent registry reads
+    /// now.
+    async fn approved(&self) -> Result<BTreeSet<AgentId>, StoreError> {
+        let Some(agents) = &self.0 else {
+            return Ok(BTreeSet::new());
+        };
+        Ok(agents
+            .agents()
+            .await?
+            .into_iter()
+            .filter(|agent| matches!(agent.status, AgentStatus::Approved { .. }))
+            .map(|agent| agent.agent_id)
+            .collect())
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -34,6 +59,32 @@ struct Kept {
     refusals: BTreeMap<(AgentId, RepositoryId), Refusal>,
     /// The number the last refusal entered was given.
     last_refusal: u64,
+    /// Each machine's hold after leaving, as heard: when it ends, on the
+    /// hub's clock, and whether the machine reported since it began.
+    holds: BTreeMap<AgentId, HoldKept>,
+}
+
+/// A hold after leaving as kept.
+#[derive(Clone, Copy, Debug)]
+struct HoldKept {
+    until: Timestamp,
+    reported: bool,
+}
+
+impl Kept {
+    /// Every hold that runs at `now`, each awaited while its machine is
+    /// among `approved` and hasn't reported since it began.
+    fn holds(&self, approved: &BTreeSet<AgentId>, now: Timestamp) -> Vec<HeardHoldAfterLeaving> {
+        self.holds
+            .iter()
+            .map(|(agent, hold)| HeardHoldAfterLeaving {
+                agent_id: *agent,
+                until: hold.until,
+                awaited: !hold.reported && approved.contains(agent),
+            })
+            .filter(|hold| hold.holds(now))
+            .collect()
+    }
 }
 
 /// A refusal as kept: why, whether it was told, and its number.
@@ -49,6 +100,17 @@ impl InMemoryOwnershipRegistry {
         Self::default()
     }
 
+    /// The registry as it asks `agents` whether a machine is approved, as
+    /// the store reads its machines: only an approved machine's hold after
+    /// leaving awaits its report (#2078).
+    #[must_use]
+    pub fn with_agents(self, agents: Arc<dyn AgentRegistry>) -> Self {
+        Self {
+            agents: Agents(Some(agents)),
+            ..self
+        }
+    }
+
     fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -58,6 +120,7 @@ impl InMemoryOwnershipRegistry {
     pub fn backup(&self) -> Self {
         Self {
             kept: Mutex::new(self.kept().clone()),
+            agents: self.agents.clone(),
         }
     }
 
@@ -91,7 +154,13 @@ impl OwnershipRegistry for InMemoryOwnershipRegistry {
             recovery,
             refusals,
             last_refusal,
+            holds,
         } = &mut *kept;
+        // The agent's report ends the hub's wait for it, its hold after
+        // leaving's (#2078).
+        if let Some(hold) = holds.get_mut(&agent) {
+            hold.reported = true;
+        }
         // Elsewhere, every repository is decided as in recovery mode, and
         // no floor is kept for it.
         let heard = if elsewhere { &[][..] } else { proven };
@@ -182,18 +251,80 @@ impl OwnershipRegistry for InMemoryOwnershipRegistry {
         window: &StartWindow,
         elsewhere: bool,
     ) -> Result<Result<Lease, ClaimRefused>, StoreError> {
+        // The approved machines are read first, as the store reads them in
+        // the claim's own transaction.
+        let approved = self.agents.approved().await?;
         let mut kept = self.kept();
         if elsewhere || kept.recovery.is_on() {
             return Ok(Err(ClaimRefused::Recovering));
         }
+        let held_after_leaving = kept.holds(&approved, now);
         let Kept {
             owners, reporters, ..
         } = &mut *kept;
         let reporters = reporters.get(repository).cloned().unwrap_or_default();
+        let held = latest_among(&held_after_leaving, &reporters, hub, now);
         Ok(owners
             .entry(repository.clone())
             .or_insert_with(|| RepositoryOwnership::new(repository.clone()))
-            .claim_by_hub(window, &reporters, hub, now))
+            .claim_by_hub(window, &reporters, held, hub, now))
+    }
+
+    async fn hear_hold_after_leaving(
+        &self,
+        agent: AgentId,
+        until: Timestamp,
+        now: Timestamp,
+    ) -> Result<Heard, StoreError> {
+        let mut kept = self.kept();
+        let running = kept
+            .holds
+            .get(&agent)
+            .map(|hold| hold.until)
+            .filter(|end| now < *end);
+        let (heard, kept_until) = match running {
+            Some(end) if until > end => (Heard::Extended, until),
+            Some(end) => (Heard::Unchanged, end),
+            None => (Heard::New, until),
+        };
+        let hold = kept.holds.entry(agent).or_insert(HoldKept {
+            until,
+            reported: false,
+        });
+        hold.until = kept_until;
+        if heard == Heard::New {
+            hold.reported = false;
+        }
+        Ok(heard)
+    }
+
+    async fn end_hold_after_leaving(&self, agent: AgentId) -> Result<(), StoreError> {
+        self.kept().holds.remove(&agent);
+        Ok(())
+    }
+
+    async fn holds_after_leaving(
+        &self,
+        now: Timestamp,
+    ) -> Result<Vec<HeardHoldAfterLeaving>, StoreError> {
+        let approved = self.agents.approved().await?;
+        Ok(self.kept().holds(&approved, now))
+    }
+
+    async fn hold_after_leaving_over(
+        &self,
+        hub: AgentId,
+        repository: &RepositoryId,
+        now: Timestamp,
+    ) -> Result<Option<HeardHoldAfterLeaving>, StoreError> {
+        // The approved machines are read first, as `claim_own` reads them;
+        // the holds and the reporters under the one lock.
+        let approved = self.agents.approved().await?;
+        let kept = self.kept();
+        let holds = kept.holds(&approved, now);
+        let none = BTreeSet::new();
+        let reporters = kept.reporters.get(repository).unwrap_or(&none);
+        Ok(latest_among(&holds, reporters, hub, now))
     }
 
     async fn reporters(&self, repository: &RepositoryId) -> Result<BTreeSet<AgentId>, StoreError> {

@@ -10,9 +10,10 @@ use std::num::NonZeroU64;
 use api::MsgArg;
 use api::sync::{
     AckPayload, AgentApproval, AgentFrame, FloorPayload, GrantPayload, GrantsPayload,
-    HandoverFrame, HelloPayload, HolderFrame, HubFrame, MAX_FRAME_BYTES, OldHubGonePayload,
-    OutboxPayload, RecoveryFrame, RefusedPayload, ReleasePayload, ReleasedPayload, RepoPayload,
-    ReportPayload, ReposPayload, WarningCountPayload, WelcomePayload, WithheldPayload,
+    HandoverFrame, HeldAfterLeavingPayload, HelloPayload, HolderFrame, HubFrame, MAX_FRAME_BYTES,
+    OldHubGonePayload, OutboxPayload, RecoveryFrame, RefusedPayload, ReleasePayload,
+    ReleasedPayload, RepoPayload, ReportPayload, ReposPayload, WarningCountPayload, WelcomePayload,
+    WithheldPayload,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -25,7 +26,7 @@ use domain::fleet::{
 };
 use domain::maintenance::{
     Grant, LeaseEpoch, MAX_HELD_BY_BYTES, OldHubGone, Refusal, RepoGrants, ReportedFloor,
-    RepositoryReport, RepositoryReports,
+    ReportedHold, RepositoryReport, RepositoryReports,
 };
 use domain::planning::Maintenance;
 use domain::{AgentId, OperationId, RepositoryId, Timestamp, Uuid};
@@ -226,6 +227,10 @@ pub fn hello_payload(hello: &Hello) -> Vec<u8> {
             .as_ref()
             .map(|accepts| accepts.names().map(str::to_owned).collect()),
         old_hub_gone: hello.old_hub_gone.as_ref().map(old_hub_gone_payload),
+        held_after_leaving: hello
+            .held_after_leaving
+            .as_ref()
+            .map(held_after_leaving_payload),
     }
     .to_bytes()
 }
@@ -274,7 +279,30 @@ pub fn read_hello(bytes: &[u8]) -> Result<Hello, WireRefused> {
         old_hub_gone: payload
             .old_hub_gone
             .and_then(|said| old_hub_gone(&said, payload.clock)),
+        held_after_leaving: payload
+            .held_after_leaving
+            .as_ref()
+            .and_then(held_after_leaving),
     })
+}
+
+/// The hold after leaving a machine tells its next hub, on the wire.
+fn held_after_leaving_payload(held: &ReportedHold) -> HeldAfterLeavingPayload {
+    HeldAfterLeavingPayload {
+        held_for_secs: held.held_for_secs(),
+        hub_key: held.hub().as_ref().map(|key| encoded(key.as_bytes())),
+    }
+}
+
+/// The hold after leaving a `Hello` carries, read where it enters
+/// (#2078): none for 0 seconds, capped to the hold after leaving, and
+/// naming no hub for a key that isn't one, the `Hello` taken in every case
+/// ([`ReportedHold::heard`]).
+fn held_after_leaving(said: &HeldAfterLeavingPayload) -> Option<ReportedHold> {
+    ReportedHold::heard(
+        said.held_for_secs,
+        said.hub_key.as_deref().and_then(|text| key(text).ok()),
+    )
 }
 
 /// The statement that the hub a machine left is gone, on the wire: its

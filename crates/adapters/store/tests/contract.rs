@@ -360,6 +360,22 @@ impl contract::ownership_registry::OwnershipRegistryHarness for SqliteFiles {
             .await
             .expect("the machine is removed");
     }
+
+    async fn pend(&self, agent: domain::AgentId) {
+        let path = self
+            .0
+            .lock()
+            .unwrap()
+            .last()
+            .expect("a store was opened")
+            .path();
+        let mut raw = raw_connection(&path).await;
+        sqlx::query("UPDATE machines SET status = 'pending' WHERE id = ?")
+            .bind(agent.as_uuid().to_string())
+            .execute(&mut raw)
+            .await
+            .expect("the machine waits for approval");
+    }
 }
 
 #[tokio::test]
@@ -482,4 +498,118 @@ async fn sqlite_store_meets_the_command_ledger_contract() {
         contract::command_ledger::run(&SqliteFiles::default()),
     )
     .await;
+}
+
+/// The SQLite store keeps a hold after leaving whose end can't be read as
+/// a fault, refusing the hub's own claim rather than granting it, until the
+/// machine's next `Hello` replaces the end, which then counts as a new hold
+/// (I1; #2078, plan D12).
+#[tokio::test]
+async fn i1_a_hold_after_leaving_whose_end_cant_be_read_is_replaced_by_the_next() {
+    use app::ports::OwnershipRegistry as _;
+    use domain::maintenance::{ClaimRefused, Heard, StartWindow};
+
+    let files = SqliteFiles::default();
+    let store = files
+        .new_store_knowing(contract::ownership_registry::machines())
+        .await;
+    let laptop = domain::AgentId::from_uuid(domain::Uuid::from_u128(1));
+    let hub = domain::AgentId::from_uuid(domain::Uuid::from_u128(100));
+    let photos = domain::RepositoryId::parse(&"a".repeat(64)).unwrap();
+    let at = |seconds: i64| domain::Timestamp::from_second(1_800_000_000 + seconds).unwrap();
+    assert_eq!(
+        store
+            .hear_hold_after_leaving(laptop, at(100), at(0))
+            .await
+            .unwrap(),
+        Heard::New
+    );
+    let path = files.0.lock().unwrap().last().expect("a store").path();
+    let mut raw = raw_connection(&path).await;
+    sqlx::query("UPDATE hub_holds_after_leaving SET until = ?1 WHERE machine_id = ?2")
+        .bind(i64::MAX)
+        .bind(laptop.as_uuid().to_string())
+        .execute(&mut raw)
+        .await
+        .expect("the end is made unreadable");
+    let claimed = store
+        .claim_own(hub, &photos, at(10), &StartWindow::default(), false)
+        .await;
+    assert!(
+        matches!(claimed, Err(app::ports::StoreError::Corrupt { .. })),
+        "{claimed:?}"
+    );
+    assert_eq!(
+        store
+            .hear_hold_after_leaving(laptop, at(200), at(20))
+            .await
+            .unwrap(),
+        Heard::New,
+        "an end that can't be read is replaced"
+    );
+    let refused = store
+        .claim_own(hub, &photos, at(30), &StartWindow::default(), false)
+        .await
+        .unwrap();
+    assert_eq!(
+        refused,
+        Err(ClaimRefused::HeldAfterLeaving {
+            machine: laptop,
+            until: at(200)
+        }),
+        "the new hold awaits the machine's report, so it refuses every repository"
+    );
+    assert!(
+        store
+            .claim_own(hub, &photos, at(200), &StartWindow::default(), false)
+            .await
+            .unwrap()
+            .is_ok(),
+        "granted at the new end"
+    );
+}
+
+/// An end below the times the hub reads is a fault too, not an end long
+/// past: the SQLite store refuses the hub's own claim and the holds read
+/// rather than drop the hold unread (I1; #2078, plan D12).
+#[tokio::test]
+async fn i1_a_hold_after_leaving_whose_end_is_below_any_time_isnt_taken_as_ended() {
+    use app::ports::OwnershipRegistry as _;
+    use domain::maintenance::{Heard, StartWindow};
+
+    let files = SqliteFiles::default();
+    let store = files
+        .new_store_knowing(contract::ownership_registry::machines())
+        .await;
+    let laptop = domain::AgentId::from_uuid(domain::Uuid::from_u128(1));
+    let hub = domain::AgentId::from_uuid(domain::Uuid::from_u128(100));
+    let photos = domain::RepositoryId::parse(&"a".repeat(64)).unwrap();
+    let at = |seconds: i64| domain::Timestamp::from_second(1_800_000_000 + seconds).unwrap();
+    assert_eq!(
+        store
+            .hear_hold_after_leaving(laptop, at(100), at(0))
+            .await
+            .unwrap(),
+        Heard::New
+    );
+    let path = files.0.lock().unwrap().last().expect("a store").path();
+    let mut raw = raw_connection(&path).await;
+    sqlx::query("UPDATE hub_holds_after_leaving SET until = ?1 WHERE machine_id = ?2")
+        .bind(i64::MIN)
+        .bind(laptop.as_uuid().to_string())
+        .execute(&mut raw)
+        .await
+        .expect("the end is made unreadable");
+    let claimed = store
+        .claim_own(hub, &photos, at(10), &StartWindow::default(), false)
+        .await;
+    assert!(
+        matches!(claimed, Err(app::ports::StoreError::Corrupt { .. })),
+        "{claimed:?}"
+    );
+    let read = store.holds_after_leaving(at(10)).await;
+    assert!(
+        matches!(read, Err(app::ports::StoreError::Corrupt { .. })),
+        "{read:?}"
+    );
 }

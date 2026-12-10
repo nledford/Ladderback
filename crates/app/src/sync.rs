@@ -587,9 +587,12 @@ impl SyncWithHub {
             Some(answer) => Some(answer.accepts().await),
             None => None,
         };
-        let old_hub_gone = match &self.leases {
-            Some(leasing) => leasing.leases.old_hub_gone().await,
-            None => None,
+        let leaving = match &self.leases {
+            Some(leasing) => crate::pairing::AfterLeaving {
+                old_hub_gone: leasing.leases.old_hub_gone().await,
+                held: leasing.leases.reported_hold().await,
+            },
+            None => crate::pairing::AfterLeaving::default(),
         };
         let connected = self
             .connect
@@ -599,7 +602,7 @@ impl SyncWithHub {
                 self.zone.clone(),
                 stated,
                 accepts,
-                old_hub_gone,
+                leaving,
             )
             .await;
         if let Some(standing) = &self.standing {

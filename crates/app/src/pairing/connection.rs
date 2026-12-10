@@ -173,6 +173,16 @@ struct Opened {
     presented: Option<(HubAddress, Fingerprint)>,
 }
 
+/// What a machine's `Hello` tells its hub of the hub it left (#2078).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AfterLeaving {
+    /// The person's statement that the hub it left is gone, while it
+    /// stands.
+    pub old_hub_gone: Option<OldHubGone>,
+    /// The machine's hold after leaving, while it runs.
+    pub held: Option<domain::maintenance::ReportedHold>,
+}
+
 /// What the agent's `Hello` says of the machine: its hostname, its machine
 /// zone, none when its zone has no IANA name, and where its outbox stands,
 /// none when the connection carries no reports or the outbox holds none
@@ -184,9 +194,8 @@ struct Introduction {
     /// The commands it takes from its hub; none said when the caller takes
     /// none (decision 176).
     accepts: Option<Accepts>,
-    /// The person's statement that the hub the machine left is gone
-    /// (#2078).
-    old_hub_gone: Option<OldHubGone>,
+    /// What it tells of the hub the machine left (#2078).
+    leaving: AfterLeaving,
 }
 
 impl ConnectToHub {
@@ -259,13 +268,21 @@ impl ConnectToHub {
         outbox: Option<OutboxPosition>,
         accepts: Option<Accepts>,
     ) -> Result<(Connected, AgentChannel), ConnectFailure> {
-        self.connect_stating(agent_id, hostname, zone, outbox, accepts, None)
-            .await
+        self.connect_stating(
+            agent_id,
+            hostname,
+            zone,
+            outbox,
+            accepts,
+            AfterLeaving::default(),
+        )
+        .await
     }
 
-    /// [`Self::connect_accepting`], its `Hello` carrying `old_hub_gone`,
-    /// the person's statement that the hub the machine left is gone, so the
-    /// hub it pins now shows it (#2078).
+    /// [`Self::connect_accepting`], its `Hello` carrying what `leaving`
+    /// says of the hub the machine left: the person's statement that it is
+    /// gone, so the hub it pins now shows it, and the hold after leaving
+    /// it, so that hub honors it (#2078).
     pub async fn connect_stating(
         &self,
         agent_id: AgentId,
@@ -273,7 +290,7 @@ impl ConnectToHub {
         zone: Option<MachineZone>,
         outbox: Option<OutboxPosition>,
         accepts: Option<Accepts>,
-        old_hub_gone: Option<OldHubGone>,
+        leaving: AfterLeaving,
     ) -> Result<(Connected, AgentChannel), ConnectFailure> {
         let (pin, seed) = self.paired().await?;
         let mut first = None;
@@ -327,7 +344,7 @@ impl ConnectToHub {
                 zone,
                 outbox,
                 accepts,
-                old_hub_gone,
+                leaving,
             },
             None,
         )
@@ -357,7 +374,7 @@ impl ConnectToHub {
                 zone,
                 outbox: None,
                 accepts: None,
-                old_hub_gone: None,
+                leaving: AfterLeaving::default(),
             },
             Some(address),
         )
@@ -559,7 +576,8 @@ impl ConnectToHub {
                 .map(|identifier| MachineFingerprint::of(agent_id, identifier)),
             outbox: introduction.outbox,
             accepts: introduction.accepts,
-            old_hub_gone: introduction.old_hub_gone,
+            old_hub_gone: introduction.leaving.old_hub_gone,
+            held_after_leaving: introduction.leaving.held,
         };
         let payload = hello_payload(&hello);
         let kind = hello_kind();

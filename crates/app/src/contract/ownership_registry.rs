@@ -10,9 +10,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use domain::maintenance::{
-    ClaimOutcome, ClaimRefused, LEASE_GRACE, LEASE_LIFE, Lease, LeaseEpoch, ProvenFloor,
-    REPORT_LIFE, RefusedFor, ReleaseRefused, RepositoryOwnership, RepositoryReport,
-    RepositoryReports, START_WINDOW, StartWindow,
+    ClaimOutcome, ClaimRefused, Heard, HeardHoldAfterLeaving, LEASE_GRACE, LEASE_LIFE, Lease,
+    LeaseEpoch, ProvenFloor, REPORT_LIFE, RefusedFor, ReleaseRefused, RepositoryOwnership,
+    RepositoryReport, RepositoryReports, START_WINDOW, StartWindow,
 };
 use domain::planning::Maintenance;
 use domain::{AgentId, RepositoryId, SignedDuration, Timestamp, Uuid};
@@ -31,6 +31,10 @@ pub trait OwnershipRegistryHarness: Send + Sync {
     /// Removes the machine `agent` from the hub, as a person removing it
     /// on the Machines tab does, in the registry `empty` last gave.
     async fn remove(&self, agent: AgentId);
+    /// Makes the machine `agent`, approved in the registry `empty` last
+    /// gave, wait for approval again, as a machine that paired and wasn't
+    /// approved yet waits.
+    async fn pend(&self, agent: AgentId);
 }
 
 pub async fn run(harness: &dyn OwnershipRegistryHarness) {
@@ -57,6 +61,7 @@ pub async fn run(harness: &dyn OwnershipRegistryHarness) {
     a_hub_on_another_machine_keeps_no_floor_it_hears(harness).await;
     the_hubs_own_claims(harness).await;
     the_refusals_kept(harness).await;
+    the_holds_after_leaving(harness).await;
 }
 
 /// The refusals the machines' last reports were given, and whether the
@@ -1591,4 +1596,459 @@ async fn a_removed_machines_refusals_are_forgotten(harness: &dyn OwnershipRegist
     claim(registry.as_ref(), agent(2), 'a', at(1)).await;
     harness.remove(agent(2)).await;
     assert_eq!(refusals(registry.as_ref()).await, Some(Vec::new()));
+}
+
+/// The holds after leaving the hub keeps: a machine that left its previous
+/// hub keeps the hub from maintaining what it reported until its hold ends,
+/// and from maintaining anything until it reports (§7.3, I1; #2078).
+async fn the_holds_after_leaving(harness: &dyn OwnershipRegistryHarness) {
+    a_hold_heard_again_is_never_shortened(harness).await;
+    a_new_hold_awaits_its_machines_report_and_a_later_end_doesnt(harness).await;
+    i1_the_hubs_own_claim_is_refused_while_a_reporters_hold_runs(harness).await;
+    a_hold_refuses_only_what_its_machine_reported_and_only_until_its_end(harness).await;
+    the_hubs_own_claim_names_the_hold_that_ends_last(harness).await;
+    the_hold_over_a_repository_is_the_one_the_hubs_own_claim_names(harness).await;
+    an_ended_hold_refuses_nothing(harness).await;
+    i1_until_a_held_approved_machine_reports_the_hub_claims_nothing(harness).await;
+    a_pending_or_removed_machines_unreported_hold_refuses_nothing_else(harness).await;
+    a_held_machines_own_claim_is_decided_as_before(harness).await;
+    i1_a_removed_machines_hold_still_refuses_what_it_reported(harness).await;
+    holds_after_leaving_outlive_the_hub(harness).await;
+}
+
+/// What hearing `agent`'s hold until `until`, at `now`, did.
+async fn hear(
+    registry: &dyn OwnershipRegistry,
+    agent: AgentId,
+    until: Option<Timestamp>,
+    now: Option<Timestamp>,
+) -> Option<Heard> {
+    let (Some(until), Some(now)) = (until, now) else {
+        return None;
+    };
+    ok(
+        registry.hear_hold_after_leaving(agent, until, now).await,
+        "a hold heard",
+    )
+}
+
+/// Every hold `registry` keeps that runs at `now`.
+async fn holds(
+    registry: &dyn OwnershipRegistry,
+    now: Option<Timestamp>,
+) -> Option<Vec<HeardHoldAfterLeaving>> {
+    ok(
+        registry.holds_after_leaving(now?).await,
+        "the holds after leaving",
+    )
+}
+
+/// The hold that keeps `claimant` from maintaining the repository `digit`
+/// at `now`, read without claiming.
+async fn hold_over(
+    registry: &dyn OwnershipRegistry,
+    claimant: AgentId,
+    digit: char,
+    now: Option<Timestamp>,
+) -> Option<Option<HeardHoldAfterLeaving>> {
+    ok(
+        registry
+            .hold_after_leaving_over(claimant, &repository(digit)?, now?)
+            .await,
+        "the hold over a repository",
+    )
+}
+
+fn hold(
+    agent_id: AgentId,
+    until: Option<Timestamp>,
+    awaited: bool,
+) -> Option<HeardHoldAfterLeaving> {
+    Some(HeardHoldAfterLeaving {
+        agent_id,
+        until: until?,
+        awaited,
+    })
+}
+
+/// The hub's own claim refused for `machine`'s hold until `until`.
+fn held_for(machine: AgentId, until: Option<Timestamp>) -> Option<Result<Lease, ClaimRefused>> {
+    Some(Err(ClaimRefused::HeldAfterLeaving {
+        machine,
+        until: until?,
+    }))
+}
+
+/// `agent` reports the repositories `digits` without claiming them, and
+/// is told its hold until `until` at `now`, and reports them again, as its
+/// `Hello` and its first `ReposSnapshot` since do.
+async fn held_reporting(
+    registry: &dyn OwnershipRegistry,
+    agent: AgentId,
+    digits: &[char],
+    until: Option<Timestamp>,
+    now: Option<Timestamp>,
+) {
+    let entries: Vec<_> = digits
+        .iter()
+        .map(|digit| entry(*digit, Maintenance::None))
+        .collect();
+    report(registry, agent, &entries, now).await;
+    assert_eq!(hear(registry, agent, until, now).await, Some(Heard::New));
+    report(registry, agent, &entries, now).await;
+}
+
+/// A hold is new the first time, and again once it has run; heard again,
+/// the later end wins and an earlier one changes nothing.
+async fn a_hold_heard_again_is_never_shortened(harness: &dyn OwnershipRegistryHarness) {
+    let registry = harness.empty().await;
+    let registry = registry.as_ref();
+    assert_eq!(
+        hear(registry, agent(1), at(100), at(0)).await,
+        Some(Heard::New)
+    );
+    assert_eq!(
+        hear(registry, agent(1), at(100), at(1)).await,
+        Some(Heard::Unchanged)
+    );
+    assert_eq!(
+        hear(registry, agent(1), at(50), at(2)).await,
+        Some(Heard::Unchanged),
+        "an earlier end changes nothing"
+    );
+    assert_eq!(
+        holds(registry, at(3)).await,
+        hold(agent(1), at(100), true).map(|kept| vec![kept])
+    );
+    assert_eq!(
+        hear(registry, agent(1), at(200), at(4)).await,
+        Some(Heard::Extended)
+    );
+    assert_eq!(
+        holds(registry, at(5)).await,
+        hold(agent(1), at(200), true).map(|kept| vec![kept])
+    );
+    assert_eq!(holds(registry, at(200)).await, Some(Vec::new()), "it ran");
+    assert_eq!(
+        hear(registry, agent(1), at(300), at(200)).await,
+        Some(Heard::New),
+        "a hold heard once the last ran is new"
+    );
+}
+
+/// A new hold awaits its machine's report, and a later end doesn't wait for
+/// it again; a hold heard once the last ran awaits it again.
+async fn a_new_hold_awaits_its_machines_report_and_a_later_end_doesnt(
+    harness: &dyn OwnershipRegistryHarness,
+) {
+    let registry = harness.empty().await;
+    let registry = registry.as_ref();
+    assert_eq!(
+        hear(registry, agent(1), at(200), at(4)).await,
+        Some(Heard::New)
+    );
+    report(registry, agent(1), &[], at(6)).await;
+    assert_eq!(
+        holds(registry, at(7)).await,
+        hold(agent(1), at(200), false).map(|kept| vec![kept]),
+        "its report ends the wait"
+    );
+    assert_eq!(
+        hear(registry, agent(1), at(300), at(8)).await,
+        Some(Heard::Extended)
+    );
+    assert_eq!(
+        holds(registry, at(9)).await,
+        hold(agent(1), at(300), false).map(|kept| vec![kept]),
+        "a later end doesn't wait for its report again"
+    );
+    assert_eq!(holds(registry, at(300)).await, Some(Vec::new()), "it ran");
+    assert_eq!(
+        hear(registry, agent(1), at(400), at(300)).await,
+        Some(Heard::New),
+        "a hold heard once the last ran is new"
+    );
+    assert_eq!(
+        holds(registry, at(301)).await,
+        hold(agent(1), at(400), true).map(|kept| vec![kept]),
+        "and awaits its machine's report again"
+    );
+}
+
+/// While a machine that reported the repository is held after leaving, the
+/// hub's own claim is refused naming it and the hold's end, whether no
+/// lease binds or the hub's own does; neither is changed (I1).
+async fn i1_the_hubs_own_claim_is_refused_while_a_reporters_hold_runs(
+    harness: &dyn OwnershipRegistryHarness,
+) {
+    let registry = harness.empty().await;
+    held_reporting(registry.as_ref(), agent(1), &['a'], at(100), at(0)).await;
+    assert_eq!(
+        claim_own(registry.as_ref(), 'a', at(10)).await,
+        held_for(agent(1), at(100))
+    );
+    assert_eq!(
+        ownership(registry.as_ref(), 'a').await,
+        repository('a').map(RepositoryOwnership::new),
+        "no epoch was given"
+    );
+
+    let registry = harness.empty().await;
+    let own = lease(the_hub(), 1, at(0));
+    assert_eq!(claim_own(registry.as_ref(), 'a', at(0)).await, own.map(Ok));
+    held_reporting(registry.as_ref(), agent(1), &['a'], at(100), at(1)).await;
+    assert_eq!(
+        claim_own(registry.as_ref(), 'a', at(10)).await,
+        held_for(agent(1), at(100))
+    );
+    assert_eq!(
+        ownership(registry.as_ref(), 'a')
+            .await
+            .and_then(|kept| kept.lease),
+        own,
+        "the hub's own lease isn't renewed"
+    );
+}
+
+/// A hold refuses the hub's own claim only on what its machine reported,
+/// once that machine has reported since it began, and only until its end
+/// on the hub's clock.
+async fn a_hold_refuses_only_what_its_machine_reported_and_only_until_its_end(
+    harness: &dyn OwnershipRegistryHarness,
+) {
+    let registry = harness.empty().await;
+    report(
+        registry.as_ref(),
+        agent(1),
+        &[entry('a', Maintenance::None)],
+        at(0),
+    )
+    .await;
+    held_reporting(registry.as_ref(), agent(2), &['b'], at(100), at(0)).await;
+    assert_eq!(
+        claim_own(registry.as_ref(), 'a', at(10)).await,
+        lease(the_hub(), 1, at(10)).map(Ok),
+        "a machine that never reported the repository holds nothing of it"
+    );
+    let just_before = at(100).and_then(|end| after(end, SignedDuration::from_millis(-1)));
+    assert_eq!(
+        claim_own(registry.as_ref(), 'b', just_before).await,
+        held_for(agent(2), at(100))
+    );
+    assert_eq!(
+        claim_own(registry.as_ref(), 'b', at(100)).await,
+        lease(the_hub(), 1, at(100)).map(Ok),
+        "the hold has run at its end"
+    );
+}
+
+/// Of two holds that refuse the hub's own claim, it names the one that ends
+/// last.
+async fn the_hubs_own_claim_names_the_hold_that_ends_last(harness: &dyn OwnershipRegistryHarness) {
+    let registry = harness.empty().await;
+    held_reporting(registry.as_ref(), agent(1), &['a'], at(100), at(0)).await;
+    held_reporting(registry.as_ref(), agent(2), &['a'], at(200), at(0)).await;
+    for now in [at(10), at(150)] {
+        assert_eq!(
+            claim_own(registry.as_ref(), 'a', now).await,
+            held_for(agent(2), at(200))
+        );
+    }
+}
+
+/// The hold over a repository, read without claiming, is the one the hub's
+/// own claim would be refused for: of a machine that reported it or is
+/// awaited, the one that ends last, never the claimant's own, and none once
+/// each has run. Reading it claims nothing.
+async fn the_hold_over_a_repository_is_the_one_the_hubs_own_claim_names(
+    harness: &dyn OwnershipRegistryHarness,
+) {
+    let registry = harness.empty().await;
+    let registry = registry.as_ref();
+    report(registry, agent(1), &[entry('a', Maintenance::None)], at(0)).await;
+    held_reporting(registry, agent(2), &['b'], at(100), at(0)).await;
+    assert_eq!(
+        hold_over(registry, the_hub(), 'a', at(10)).await,
+        Some(None),
+        "a machine that never reported the repository holds nothing of it"
+    );
+    assert_eq!(
+        hold_over(registry, the_hub(), 'b', at(10)).await,
+        hold(agent(2), at(100), false).map(Some)
+    );
+    assert_eq!(
+        hold_over(registry, agent(2), 'b', at(10)).await,
+        Some(None),
+        "never the claimant's own"
+    );
+    assert_eq!(
+        hold_over(registry, the_hub(), 'b', at(100)).await,
+        Some(None),
+        "it has run at its end"
+    );
+    assert_eq!(
+        hear(registry, agent(1), at(200), at(1)).await,
+        Some(Heard::New)
+    );
+    for digit in ['a', 'b', 'c'] {
+        assert_eq!(
+            hold_over(registry, the_hub(), digit, at(10)).await,
+            hold(agent(1), at(200), true).map(Some),
+            "an awaited hold, ending last, over {digit}"
+        );
+    }
+    report(registry, agent(1), &[], at(20)).await;
+    assert_eq!(
+        hold_over(registry, the_hub(), 'c', at(30)).await,
+        Some(None),
+        "once it reported, a repository no one reported"
+    );
+    assert_eq!(
+        hold_over(registry, the_hub(), 'a', at(30)).await,
+        hold(agent(1), at(200), false).map(Some),
+        "what it ever reported stays held"
+    );
+    assert_eq!(
+        ownership(registry, 'b').await,
+        repository('b').map(RepositoryOwnership::new),
+        "nothing was claimed"
+    );
+}
+
+/// A hold ended, as the machine's person said the hub it left is gone,
+/// refuses nothing: the hub's own claim is decided as before. Ending it
+/// again changes nothing.
+async fn an_ended_hold_refuses_nothing(harness: &dyn OwnershipRegistryHarness) {
+    let registry = harness.empty().await;
+    held_reporting(registry.as_ref(), agent(1), &['a'], at(100), at(0)).await;
+    for what in ["the hold ended", "the hold ended again"] {
+        assert_eq!(
+            ok(registry.end_hold_after_leaving(agent(1)).await, what),
+            Some(())
+        );
+    }
+    assert_eq!(holds(registry.as_ref(), at(10)).await, Some(Vec::new()));
+    assert_eq!(
+        claim_own(registry.as_ref(), 'a', at(10)).await,
+        lease(the_hub(), 1, at(10)).map(Ok)
+    );
+}
+
+/// Until an approved machine held after leaving reports, the hub can't know
+/// which repositories it uses, so its own claim on every repository is
+/// refused, naming that machine; once it reports, even nothing, only what
+/// it ever reported stays held (I1).
+async fn i1_until_a_held_approved_machine_reports_the_hub_claims_nothing(
+    harness: &dyn OwnershipRegistryHarness,
+) {
+    let registry = harness.empty().await;
+    report(
+        registry.as_ref(),
+        agent(1),
+        &[entry('a', Maintenance::None)],
+        at(0),
+    )
+    .await;
+    assert_eq!(
+        hear(registry.as_ref(), agent(1), at(100), at(1)).await,
+        Some(Heard::New)
+    );
+    assert_eq!(
+        claim_own(registry.as_ref(), 'b', at(10)).await,
+        held_for(agent(1), at(100)),
+        "a repository it never reported"
+    );
+    assert_eq!(
+        ownership(registry.as_ref(), 'b').await,
+        repository('b').map(RepositoryOwnership::new),
+        "no epoch was given"
+    );
+    report(registry.as_ref(), agent(1), &[], at(20)).await;
+    assert_eq!(
+        claim_own(registry.as_ref(), 'b', at(30)).await,
+        lease(the_hub(), 1, at(30)).map(Ok)
+    );
+    assert_eq!(
+        claim_own(registry.as_ref(), 'a', at(30)).await,
+        held_for(agent(1), at(100)),
+        "what it ever reported stays held"
+    );
+}
+
+/// The unreported hold of a machine waiting for approval, or removed,
+/// refuses nothing it didn't report: the hub doesn't wait for a machine it
+/// doesn't take reports from.
+async fn a_pending_or_removed_machines_unreported_hold_refuses_nothing_else(
+    harness: &dyn OwnershipRegistryHarness,
+) {
+    let registry = harness.empty().await;
+    harness.pend(agent(3)).await;
+    assert_eq!(
+        hear(registry.as_ref(), agent(3), at(100), at(0)).await,
+        Some(Heard::New)
+    );
+    assert_eq!(
+        holds(registry.as_ref(), at(1)).await,
+        hold(agent(3), at(100), false).map(|kept| vec![kept]),
+        "a pending machine isn't awaited"
+    );
+    assert_eq!(
+        claim_own(registry.as_ref(), 'b', at(10)).await,
+        lease(the_hub(), 1, at(10)).map(Ok)
+    );
+
+    let registry = harness.empty().await;
+    assert_eq!(
+        hear(registry.as_ref(), agent(4), at(100), at(0)).await,
+        Some(Heard::New)
+    );
+    harness.remove(agent(4)).await;
+    assert_eq!(
+        claim_own(registry.as_ref(), 'b', at(10)).await,
+        lease(the_hub(), 1, at(10)).map(Ok)
+    );
+}
+
+/// The held machine's own claim is decided as before: what keeps it from
+/// maintaining is its own hold, on the machine.
+async fn a_held_machines_own_claim_is_decided_as_before(harness: &dyn OwnershipRegistryHarness) {
+    let registry = harness.empty().await;
+    assert_eq!(
+        hear(registry.as_ref(), agent(1), at(100), at(0)).await,
+        Some(Heard::New)
+    );
+    assert_eq!(
+        claim(registry.as_ref(), agent(1), 'a', at(1)).await,
+        lease(agent(1), 1, at(1)).map(ClaimOutcome::Granted)
+    );
+}
+
+/// Removing a held machine doesn't end its hold on what it reported: it
+/// still refuses the hub's own claim until it ends (I1).
+async fn i1_a_removed_machines_hold_still_refuses_what_it_reported(
+    harness: &dyn OwnershipRegistryHarness,
+) {
+    let registry = harness.empty().await;
+    held_reporting(registry.as_ref(), agent(1), &['a'], at(100), at(0)).await;
+    harness.remove(agent(1)).await;
+    assert_eq!(
+        claim_own(registry.as_ref(), 'a', at(10)).await,
+        held_for(agent(1), at(100))
+    );
+}
+
+/// A hold outlives the hub: opened again, the registry keeps it and still
+/// refuses the hub's own claim.
+async fn holds_after_leaving_outlive_the_hub(harness: &dyn OwnershipRegistryHarness) {
+    let registry = harness.empty().await;
+    held_reporting(registry.as_ref(), agent(1), &['a'], at(100), at(0)).await;
+    let reopened = harness.reopened().await;
+    assert_eq!(
+        holds(reopened.as_ref(), at(10)).await,
+        hold(agent(1), at(100), false).map(|kept| vec![kept])
+    );
+    assert_eq!(
+        claim_own(reopened.as_ref(), 'a', at(10)).await,
+        held_for(agent(1), at(100))
+    );
 }

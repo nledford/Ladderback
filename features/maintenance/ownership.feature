@@ -697,3 +697,98 @@ Feature: The hub gives each repository at most one maintenance owner
     And 30 minutes pass on the hub
     And the hub stops without writing the time its recovery hold ran, and starts again
     Then the hub's recovery hold has 121 hours left
+
+  Rule: The hub honors a machine's hold after leaving its previous hub
+    A machine that left its previous hub with `ladderback unpair` is held
+    after leaving for 7 days and an hour, while that hub's other machines
+    may still maintain its repositories under that hub's leases. It tells
+    the hub it pairs with next how long its hold still runs, and that hub
+    maintains nothing the machine reports until then, by its own clock, or
+    until the machine's person says the hub it left is gone. Until the
+    machine reports, the hub can't know which repositories it uses, so it
+    maintains nothing of its own (§7.3, I1; #2078).
+
+    Scenario: The hub doesn't maintain a repository a machine held after leaving reports
+      Given "laptop" reported the repository "photos" without claiming it
+      And the hub asks to maintain "photos" itself
+      When "laptop" tells the hub it is held after leaving its previous hub for 3 more days
+      And "laptop" reports the repository "photos" without claiming it
+      And the hub starts a check of "photos"
+      Then the hub's check of "photos" was refused because "laptop" is held after leaving its previous hub, for 3 more days
+
+    Scenario: Until a held machine reports, the hub maintains nothing of its own
+      Given "laptop" reported the repository "music" without claiming it
+      And the hub asks to maintain "photos" itself
+      When "laptop" tells the hub it is held after leaving its previous hub for 3 more days
+      And the hub starts a check of "photos"
+      Then the hub's check of "photos" was refused because "laptop" is held after leaving its previous hub, for 3 more days
+      When "laptop" reports the repository "music" without claiming it
+      And the hub starts a check of "photos"
+      Then the hub's check of "photos" started
+
+    Scenario: The hub stops renewing its own lease once it hears the hold
+      Given the hub asks to maintain "photos" itself
+      And the hub starts a check of "photos"
+      And "laptop" reported the repository "photos" without claiming it
+      When "laptop" tells the hub it is held after leaving its previous hub for 3 more days
+      And "laptop" reports the repository "photos" without claiming it
+      And the hub starts a check of "photos"
+      Then the hub's check of "photos" was refused because "laptop" is held after leaving its previous hub, for 3 more days
+
+    Scenario: The hub maintains the repository once the hold has run, by its own clock
+      Given "laptop" reported the repository "photos" without claiming it
+      And the hub asks to maintain "photos" itself
+      And "laptop" told the hub it is held after leaving its previous hub for 3 more days
+      And "laptop" reported the repository "photos" without claiming it
+      When 3 days less 1 second pass on the hub
+      And the hub starts a check of "photos"
+      Then the hub's check of "photos" was refused because "laptop" is held after leaving its previous hub, for 1 more second
+      When 1 second passes on the hub
+      And the hub starts a check of "photos"
+      Then the hub's check of "photos" started
+
+    Scenario: A hold heard again is never shortened
+      Given "laptop" reported the repository "photos" without claiming it
+      And the hub asks to maintain "photos" itself
+      And "laptop" told the hub it is held after leaving its previous hub for 3 more days
+      And "laptop" reported the repository "photos" without claiming it
+      When "laptop" tells the hub it is held after leaving its previous hub for 1 more day
+      And 2 days pass on the hub
+      And the hub starts a check of "photos"
+      Then the hub's check of "photos" was refused because "laptop" is held after leaving its previous hub, for 1 more day
+
+    Scenario: No machine holds the hub longer than the old hub's leases could run
+      Given "laptop" reported the repository "photos" without claiming it
+      And the hub asks to maintain "photos" itself
+      And "laptop" told the hub it is held after leaving its previous hub for 30 more days
+      And "laptop" reported the repository "photos" without claiming it
+      When 7 days and 1 hour pass on the hub
+      And the hub starts a check of "photos"
+      Then the hub's check of "photos" started
+
+    Scenario: The hub maintains at once when the machine's person says its old hub is gone
+      Given "laptop" reported the repository "photos" without claiming it
+      And the hub asks to maintain "photos" itself
+      And "laptop" told the hub it is held after leaving its previous hub for 3 more days
+      And "laptop" reported the repository "photos" without claiming it
+      When "laptop" tells the hub its person said its previous hub is gone
+      And the hub starts a check of "photos"
+      Then the hub's check of "photos" started
+
+    Scenario: Removing the machine doesn't end its hold on what it reported
+      Given "laptop" reported the repository "photos" without claiming it
+      And the hub asks to maintain "photos" itself
+      And "laptop" told the hub it is held after leaving its previous hub for 3 more days
+      And "laptop" reported the repository "photos" without claiming it
+      When "laptop" is removed from the hub
+      And the hub starts a check of "photos"
+      Then the hub's check of "photos" was refused because "laptop" is held after leaving its previous hub, for 3 more days
+
+    Scenario: The hold outlives the hub's restart
+      Given "laptop" reported the repository "photos" without claiming it
+      And the hub asks to maintain "photos" itself
+      And "laptop" told the hub it is held after leaving its previous hub for 3 more days
+      When the hub restarts
+      And "laptop" reports the repository "photos" without claiming it
+      And the hub starts a check of "photos"
+      Then the hub's check of "photos" was refused because "laptop" is held after leaving its previous hub, for 3 more days

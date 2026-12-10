@@ -1,17 +1,22 @@
 //! Steps for the untagged scenarios of `features/fleet/old_hub_gone.feature`:
 //! the person says, at the machine's terminal, that the hub it left is
-//! gone, which ends the hold after leaving and keeps their statement
-//! (§7.3, I1; §16, decision 213; #2078).
+//! gone, which ends the hold after leaving and keeps their statement, and
+//! the hub the machine pins next honors the hold while it runs (§7.3, I1;
+//! §16, decision 213; #2078).
+
+use std::sync::Arc;
 
 use app::pairing::{HoldToEnd, OldHubGoneRefused};
-use app::ports::{Clock as _, Identity as _, LeaseCache as _};
+use app::ports::{
+    Clock as _, ConfigStore as _, Identity as _, LeaseCache as _, OwnershipRegistry as _,
+};
 use cucumber::{given, then, when};
 use domain::maintenance::{
     HOLD_AFTER_LEAVING, HoldAfterLeaving, HoldEnding, LeaseEpoch, NoLease, OldHubGone,
 };
-use domain::{SignedDuration, Timestamp};
+use domain::{AgentId, RepositoryAlias, RepositoryId, SignedDuration, Timestamp, Uuid};
 
-use super::leaving::{left_asking, other_grants, paired_asking, repository};
+use super::leaving::{asking, left_asking, other_grants, paired_asking, repository};
 use super::{Agent, PairingWorld};
 
 /// How the person's saying that the hub the agent left is gone ended.
@@ -336,15 +341,17 @@ fn as_heard(said: OldHubGone) -> OldHubGone {
 
 /// The first agent connects to the other hub, on its own clock, as its
 /// daemon's sync does: its `Hello` tells what its leases keep of its
-/// person's statement when `stating`, and says nothing of one otherwise, as
-/// `ladderback hub-status` doesn't.
+/// person's statement and of its hold after leaving when `stating`, and
+/// says nothing of either otherwise, as `ladderback hub-status` doesn't. Its
+/// configuration asks to maintain "photos" here, so an approved agent
+/// reports it.
 async fn connects_to_other(world: &PairingWorld, stating: bool) {
     let other = world.other_hub.as_ref().expect("another hub");
     let machine = world.first().clone();
     let connect = app::pairing::ConnectToHub::new(
         machine.identity.clone(),
-        std::sync::Arc::new(app::fakes::FakeSigning),
-        std::sync::Arc::new(app::fakes::SeededRandom::new(machine.seed + 2)),
+        Arc::new(app::fakes::FakeSigning),
+        Arc::new(app::fakes::SeededRandom::new(machine.seed + 2)),
         machine.clock.clone(),
         world.connector_to(other),
         machine.version.clone(),
@@ -363,6 +370,11 @@ async fn connects_to_other(world: &PairingWorld, stating: bool) {
         assert!(connected.is_ok(), "{:?}", connected.err());
         return;
     }
+    let config = Arc::new(app::fakes::InMemoryConfigStore::new());
+    config
+        .save(&asking(&RepositoryAlias::parse("photos").unwrap()))
+        .await
+        .unwrap();
     let (leases, _) = world.first_leases();
     let sync = app::sync::SyncWithHub::new(
         connect,
@@ -373,11 +385,11 @@ async fn connects_to_other(world: &PairingWorld, stating: bool) {
         machine.zone.clone(),
     )
     .with_leases(
-        std::sync::Arc::new(app::fakes::InMemoryConfigStore::new()),
-        std::sync::Arc::new(leases),
-        std::sync::Arc::new(app::fakes::InMemoryOperationStore::new()),
-        std::sync::Arc::new(app::others_snapshots::OthersSnapshots::default()),
-        std::sync::Arc::new(app::fakes::InMemoryDriveFlush::default()),
+        config,
+        Arc::new(leases),
+        Arc::new(app::fakes::InMemoryOperationStore::new()),
+        Arc::new(app::others_snapshots::OthersSnapshots::default()),
+        Arc::new(app::fakes::InMemoryDriveFlush::default()),
     );
     let synced = sync.sync_once().await;
     assert!(synced.is_ok(), "{synced:?}");
@@ -398,16 +410,24 @@ async fn connects_saying_nothing(agent: &mut Agent) {
     "an agent whose clock runs a year ahead of the other hub's, that left its hub, and its person said that hub is gone"
 )]
 async fn a_year_ahead_left_and_said(agent: &mut Agent) {
-    paired_asking(agent, "laptop".to_owned(), "photos".to_owned()).await;
-    let first = agent.pairing.first().clone();
-    first.clock.advance(SignedDuration::from_hours(365 * 24));
-    agent.pairing.left = Some(first.pairing().leave().await);
+    a_year_ahead_left(agent, "photos".to_owned()).await;
     says_gone(&mut agent.pairing).await;
     assert!(
         matches!(agent.pairing.said_gone(), Said::Ended(_)),
         "{:?}",
         agent.pairing.said_gone
     );
+}
+
+#[given(
+    expr = "an agent whose clock runs a year ahead of the other hub's, that left its hub and asks to maintain {string}"
+)]
+async fn a_year_ahead_left(agent: &mut Agent, alias: String) {
+    paired_asking(agent, "laptop".to_owned(), alias).await;
+    let first = agent.pairing.first().clone();
+    first.clock.advance(SignedDuration::from_hours(365 * 24));
+    agent.pairing.left = Some(first.pairing().leave().await);
+    agent.pairing.hold();
 }
 
 #[when(expr = "{int} days pass on the other hub's clock")]
@@ -498,4 +518,73 @@ async fn other_lists_statement(
 async fn other_lists_nothing(agent: &mut Agent, hostname: String) {
     let listed = listed_on_other(&agent.pairing, &hostname).await;
     assert_eq!(listed.old_hub_gone, None);
+}
+
+/// The other hub's own machine ID, which its own maintenance claims under.
+fn other_hub_machine() -> AgentId {
+    AgentId::from_uuid(Uuid::from_u128(0xb0b))
+}
+
+/// The repository the alias names: "photos" is the one the agent reports.
+fn named(alias: &str) -> RepositoryId {
+    match alias {
+        "photos" => repository(),
+        _ => RepositoryId::parse(&"b".repeat(64)).unwrap(),
+    }
+}
+
+/// Whether the other hub's own maintenance of `alias` may start now, as its
+/// assessment judges it, claiming nothing.
+async fn others_own(world: &PairingWorld, alias: &str) -> Result<Option<LeaseEpoch>, NoLease> {
+    let other = world.other_hub.as_ref().expect("another hub");
+    let owners = other.owners.as_ref().expect("the other hub decides owners");
+    owners
+        .use_case
+        .would_claim(other_hub_machine(), &named(alias))
+        .await
+        .unwrap()
+}
+
+/// The hub asks to maintain the repository itself, and nothing refuses it
+/// before the agent connects.
+#[given(expr = "the other hub asks to maintain {string} itself")]
+async fn other_asks_to_maintain(agent: &mut Agent, alias: String) {
+    assert_eq!(others_own(&agent.pairing, &alias).await, Ok(None));
+}
+
+#[then(expr = "the other hub's own maintenance of {string} is permitted")]
+async fn others_own_permitted(agent: &mut Agent, alias: String) {
+    assert_eq!(others_own(&agent.pairing, &alias).await, Ok(None));
+}
+
+/// The other hub's own maintenance is refused, naming the held machine and
+/// the end of its hold as the hub keeps it: 7 days and an hour from the
+/// hub's now when the scenario says so, by the hub's own clock whatever
+/// the machine's reads.
+#[then(
+    regex = r#"^the other hub's own maintenance of "([^"]+)" is refused because "([^"]+)" is held after leaving(, for 7 days and an hour)?$"#
+)]
+async fn others_own_refused(agent: &mut Agent, alias: String, machine: String, whole: String) {
+    let world = &agent.pairing;
+    let other = world.other_hub.as_ref().expect("another hub");
+    let now = other.clock.now();
+    let owners = other.owners.as_ref().expect("the other hub decides owners");
+    let kept = owners
+        .registry
+        .holds_after_leaving(now)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|held| held.agent_id == world.first().agent_id)
+        .expect("the other hub keeps the agent's hold");
+    if !whole.is_empty() {
+        assert_eq!(kept.until, now.checked_add(HOLD_AFTER_LEAVING).unwrap());
+    }
+    assert_eq!(
+        others_own(world, &alias).await,
+        Err(NoLease::HeldForMachineThatLeft {
+            machine: Some(machine),
+            until: kept.until,
+        })
+    );
 }

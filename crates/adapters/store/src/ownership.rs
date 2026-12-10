@@ -1,6 +1,7 @@
 //! The hub's registry of maintenance owners (technical design §7.3, I1;
-//! tables `repository_owners`, `ownership_reports`, `repository_reporters`
-//! and `hub_recovery_floors`): the `OwnershipRegistry` port on the store's
+//! tables `repository_owners`, `ownership_reports`, `repository_reporters`,
+//! `hub_recovery_floors` and `hub_holds_after_leaving`): the
+//! `OwnershipRegistry` port on the store's
 //! own file. A whole report, with the floors it proved, is decided in one
 //! `BEGIN IMMEDIATE` transaction, so of claims that race, the first to
 //! write is granted and the others see its lease. Times are kept in
@@ -12,8 +13,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use app::ports::{ClaimDecision, KeptRefusal, OwnershipRegistry, StoreError};
 use async_trait::async_trait;
 use domain::maintenance::{
-    ClaimRefused, HubRecovery, Lease, LeaseEpoch, ProvenFloor, RefusedFor, ReleaseRefused,
-    RepositoryOwnership, RepositoryReports, StartWindow, held_epoch, report_counts,
+    ClaimRefused, Heard, HeardHoldAfterLeaving, HubRecovery, Lease, LeaseEpoch, ProvenFloor,
+    RefusedFor, ReleaseRefused, RepositoryOwnership, RepositoryReports, StartWindow, held_epoch,
+    latest_among, report_counts,
 };
 use domain::{AgentId, RepositoryId, Timestamp, Uuid};
 use sqlx::sqlite::SqliteRow;
@@ -67,6 +69,28 @@ const KEEP_FLOOR: &str = "INSERT INTO hub_recovery_floors \
      ON CONFLICT (repo_id) DO UPDATE SET holder = excluded.holder, epoch = excluded.epoch, \
      expires_at = excluded.expires_at, held = excluded.held";
 
+const HOLD_AFTER_LEAVING: &str = "SELECT until FROM hub_holds_after_leaving WHERE machine_id = ?1";
+
+/// A new hold, or one replacing an end that ran out or can't be read: the
+/// hub awaits the machine's next report.
+const KEEP_NEW_HOLD: &str = "INSERT INTO hub_holds_after_leaving (machine_id, until, reported) \
+     VALUES (?1, ?2, 0) \
+     ON CONFLICT (machine_id) DO UPDATE SET until = excluded.until, reported = 0";
+
+const EXTEND_HOLD: &str = "UPDATE hub_holds_after_leaving SET until = ?2 WHERE machine_id = ?1";
+
+const END_HOLD: &str = "DELETE FROM hub_holds_after_leaving WHERE machine_id = ?1";
+
+const HOLD_REPORTED: &str = "UPDATE hub_holds_after_leaving SET reported = 1 WHERE machine_id = ?1";
+
+/// Every hold kept, with whether its machine is approved now: a removed
+/// machine has no row in `machines`, so it isn't (D8, D11). Which still
+/// run is decided once each end is read, so an end that doesn't read
+/// fails rather than being taken as past (D12).
+const HOLDS_AFTER_LEAVING: &str = "SELECT h.machine_id, h.until, h.reported, \
+     m.status IS 'approved' AS approved \
+     FROM hub_holds_after_leaving h LEFT JOIN machines m ON m.id = h.machine_id";
+
 #[async_trait]
 impl OwnershipRegistry for SqliteStore {
     async fn report(
@@ -84,6 +108,13 @@ impl OwnershipRegistry for SqliteStore {
         let mut conn = self.pool.acquire().await.map_err(unavailable)?;
         let mut tx = conn
             .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(unavailable)?;
+        // The agent's report ends the hub's wait for it, its hold after
+        // leaving's, whatever it names (#2078, D11).
+        sqlx::query(HOLD_REPORTED)
+            .bind(&agent_text)
+            .execute(&mut *tx)
             .await
             .map_err(unavailable)?;
         let mut recovery = recovery(&mut tx).await?;
@@ -196,13 +227,99 @@ impl OwnershipRegistry for SqliteStore {
         }
         let before = owner(&mut tx, repository).await?;
         let reporters = reporters(&mut tx, repository).await?;
+        let holds = holds_after_leaving(&mut tx, now).await?;
+        let held = latest_among(&holds, &reporters, hub, now);
         let mut after = before.clone();
-        let decided = after.claim_by_hub(window, &reporters, hub, now);
+        let decided = after.claim_by_hub(window, &reporters, held, hub, now);
         if after != before {
             keep(&mut tx, &after).await?;
         }
         tx.commit().await.map_err(unavailable)?;
         Ok(decided)
+    }
+
+    async fn hear_hold_after_leaving(
+        &self,
+        agent: AgentId,
+        until: Timestamp,
+        now: Timestamp,
+    ) -> Result<Heard, StoreError> {
+        let now = Timestamp::from_millisecond(now.as_millisecond()).unwrap_or(now);
+        let until = until.as_millisecond();
+        let agent_text = agent_id_text(agent);
+        let _call = self.call().await;
+        let mut conn = self.pool.acquire().await.map_err(unavailable)?;
+        let mut tx = conn
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(unavailable)?;
+        let kept = sqlx::query(HOLD_AFTER_LEAVING)
+            .bind(&agent_text)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        // An end that can't be read is replaced, as one that ran out is,
+        // rather than kept for good (D12).
+        let running = kept
+            .and_then(|row| time_of(&row, "until").ok())
+            .filter(|end| now < *end);
+        let heard = match running {
+            Some(end) if until > end.as_millisecond() => Heard::Extended,
+            Some(_) => Heard::Unchanged,
+            None => Heard::New,
+        };
+        let write = match heard {
+            Heard::New => KEEP_NEW_HOLD,
+            Heard::Extended => EXTEND_HOLD,
+            Heard::Unchanged => return Ok(heard),
+        };
+        sqlx::query(write)
+            .bind(&agent_text)
+            .bind(until)
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(heard)
+    }
+
+    async fn end_hold_after_leaving(&self, agent: AgentId) -> Result<(), StoreError> {
+        let _call = self.call().await;
+        let mut conn = self.pool.acquire().await.map_err(unavailable)?;
+        sqlx::query(END_HOLD)
+            .bind(agent_id_text(agent))
+            .execute(&mut *conn)
+            .await
+            .map_err(unavailable)?;
+        Ok(())
+    }
+
+    async fn holds_after_leaving(
+        &self,
+        now: Timestamp,
+    ) -> Result<Vec<HeardHoldAfterLeaving>, StoreError> {
+        let now = Timestamp::from_millisecond(now.as_millisecond()).unwrap_or(now);
+        let _call = self.call().await;
+        let mut conn = self.pool.acquire().await.map_err(unavailable)?;
+        holds_after_leaving(&mut conn, now).await
+    }
+
+    async fn hold_after_leaving_over(
+        &self,
+        hub: AgentId,
+        repository: &RepositoryId,
+        now: Timestamp,
+    ) -> Result<Option<HeardHoldAfterLeaving>, StoreError> {
+        let now = Timestamp::from_millisecond(now.as_millisecond()).unwrap_or(now);
+        let _call = self.call().await;
+        let mut conn = self.pool.acquire().await.map_err(unavailable)?;
+        // One transaction, so both reads see the same committed state: a
+        // held machine's `Hello` and its report can't land between them.
+        let mut tx = conn.begin().await.map_err(unavailable)?;
+        let reporters = reporters(&mut tx, repository).await?;
+        let holds = holds_after_leaving(&mut tx, now).await?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(latest_among(&holds, &reporters, hub, now))
     }
 
     async fn recovery(&self) -> Result<HubRecovery, StoreError> {
@@ -454,6 +571,37 @@ async fn reporters(
                 .map_err(|_| corrupt("machine_id"))
         })
         .collect()
+}
+
+/// Every hold after leaving that runs at `now`, each awaited while its
+/// machine is approved and hasn't reported since it began. A row that
+/// doesn't read is a fault, so a claim decided on it fails closed (I1):
+/// every row is read before those ended are left out.
+async fn holds_after_leaving(
+    conn: &mut SqliteConnection,
+    now: Timestamp,
+) -> Result<Vec<HeardHoldAfterLeaving>, StoreError> {
+    let rows = sqlx::query(HOLDS_AFTER_LEAVING)
+        .fetch_all(conn)
+        .await
+        .map_err(unavailable)?;
+    let mut running = Vec::new();
+    for row in &rows {
+        let agent: String = row.try_get("machine_id").map_err(unavailable)?;
+        let reported: bool = row.try_get("reported").map_err(unavailable)?;
+        let approved: bool = row.try_get("approved").map_err(unavailable)?;
+        let hold = HeardHoldAfterLeaving {
+            agent_id: Uuid::try_parse(&agent)
+                .map(AgentId::from_uuid)
+                .map_err(|_| corrupt("machine_id"))?,
+            until: time_of(row, "until")?,
+            awaited: !reported && approved,
+        };
+        if now < hold.until {
+            running.push(hold);
+        }
+    }
+    Ok(running)
 }
 
 /// The ownership kept of `repository`, or a new one when none is.

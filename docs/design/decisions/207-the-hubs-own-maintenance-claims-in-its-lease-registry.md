@@ -2,6 +2,8 @@
 
 **The hub's own forget, prune, check and adoption of a repository it asks to maintain itself (`local`) claims a lease on it in the registry where the hub decides machines' claims, in the same step, and runs only under that lease. While a paired machine's lease binds, an hour past its expiry included, the hub's run is refused before anything is stored, naming the machine (`maintenance-held-by-machine`). While the hub's own lease binds, a machine's claim is refused as held by another, as for any holder. A prune judges the hub's lease again at its first delete, renewing nothing** (recorded 2026-12-05; #2027, from #2026's review, finding M2).
 
+**Amended 2026-12-10 ([decision 218](218-the-next-hub-honors-a-machines-hold-after-leaving.md), #2078):** the hub's own claim, assessment and first delete are refused, as `maintenance-held-for-machine-that-left`, while a machine whose reports named the repository is held after leaving its previous hub, and on every repository while an approved machine so held hasn't reported since the hold began.
+
 ## Why
 
 - **Two owners at once.** Before this, the hub's own maintenance read only its configuration and `MaintenanceLeases`, which answers "no lease needed" on a machine that isn't paired, and a hub isn't. Nothing read `RepositoryOwners`. So a hub whose configuration asked `local` for a repository a paired machine held a live lease on ran its prune beside the machine's: two maintenance owners, which I1 forbids.

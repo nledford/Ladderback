@@ -334,6 +334,24 @@ pub fn turn_refused(refusal: &TurnRefusal) -> (ErrorCode, Vec<(&'static str, Msg
             ],
         ),
         TurnRefusal::HubForked { alias: name } => alias(ErrorCode::MaintenanceHubForked, name),
+        TurnRefusal::HeldForMachineThatLeft {
+            alias: name,
+            machine,
+            until,
+        } => {
+            let mut args = vec![("alias", MsgArg::Text(name.as_str().to_owned()))];
+            if let Some(machine) = machine {
+                args.push(("machine", MsgArg::Text(machine.clone())));
+            }
+            args.push((
+                "until",
+                MsgArg::Timestamp {
+                    utc_ms: until.as_millisecond(),
+                    zone: None,
+                },
+            ));
+            (ErrorCode::MaintenanceHeldForMachineThatLeft, args)
+        }
         TurnRefusal::PruneHeld { alias: name } => alias(ErrorCode::MaintenancePruneHeld, name),
         TurnRefusal::Busy { running } => (
             ErrorCode::MaintenanceBusy,
@@ -460,6 +478,41 @@ mod tests {
     use super::*;
 
     const ID: &str = "00000000-0000-0000-0000-000000000001";
+
+    /// A turn refused while a machine that left its previous hub is held
+    /// after leaving names the repository, the machine when the hub knows
+    /// its hostname, and when the hold ends (#2078).
+    #[test]
+    fn a_turn_refused_for_a_machine_held_after_leaving_names_it_and_the_end() {
+        let alias = domain::RepositoryAlias::parse("nas").unwrap();
+        let until = Timestamp::from_millisecond(1_800_000_000_123).unwrap();
+        let at = MsgArg::Timestamp {
+            utc_ms: 1_800_000_000_123,
+            zone: None,
+        };
+        for (machine, named) in [(Some("laptop".to_owned()), true), (None, false)] {
+            let (code, args) = turn_refused(&TurnRefusal::HeldForMachineThatLeft {
+                alias: alias.clone(),
+                machine,
+                until,
+            });
+            assert_eq!(
+                serde_json::to_value(code).unwrap(),
+                "maintenance-held-for-machine-that-left"
+            );
+            assert!(
+                args.contains(&("alias", MsgArg::Text("nas".to_owned()))),
+                "{args:?}"
+            );
+            assert!(args.contains(&("until", at.clone())), "{args:?}");
+            assert_eq!(
+                args.contains(&("machine", MsgArg::Text("laptop".to_owned()))),
+                named,
+                "{args:?}"
+            );
+            assert_eq!(args.len(), if named { 3 } else { 2 }, "{args:?}");
+        }
+    }
 
     fn t(seconds: i64) -> Timestamp {
         Timestamp::from_second(1_800_000_000 + seconds).expect("the demo time is valid")

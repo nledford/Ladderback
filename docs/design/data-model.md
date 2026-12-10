@@ -183,6 +183,8 @@ Each of those caps raises `let_go`, so the page can say how many were let go, an
 
 `0020_hub_old_hubs_gone.sql` adds `hub_old_hubs_gone`, on a hub, one row per paired machine whose `Hello` said its person stated that the hub it left is gone (#2078): `machine_id`, dropped with the machine (`ON DELETE CASCADE`), so removing, rejecting or a lapse drops it; `hub_key`, `stated_at` and `hold_until` as the machine said them, in milliseconds on its clock; and `shown_until`, when this hub stops showing it, in milliseconds on the hub's own clock. A `Hello` with the `stated_at` already kept changes nothing; another replaces the row.
 
+`0021_hub_holds_after_leaving.sql` adds `hub_holds_after_leaving`, on a hub, one row per machine whose `Hello` said it is held after leaving its previous hub (#2078): `machine_id`, with no foreign key, so a removed machine still holds what it reported until the end; `until`, when the hold ends, in milliseconds on the hub's own clock, the later end heard winning; and `reported`, `0` from when a hold begins until the machine's next report, which sets it `1` in its own transaction. While an approved machine's hold runs unreported, the hub claims none of its own repositories. An end that has run out, or doesn't read, is replaced by the next one heard, which begins a hold again. A statement that the hub it left is gone deletes the row.
+
 **The hub's tables ship in every build,** as the hub does from the MVP's release; a release before it held them empty (§16, decision 122).
 
 The tables:

@@ -394,6 +394,39 @@ impl OwnershipRegistry for MarkingFailsOnce {
             .await
     }
 
+    async fn hear_hold_after_leaving(
+        &self,
+        agent: AgentId,
+        until: Timestamp,
+        now: Timestamp,
+    ) -> Result<domain::maintenance::Heard, StoreError> {
+        self.registry
+            .hear_hold_after_leaving(agent, until, now)
+            .await
+    }
+
+    async fn end_hold_after_leaving(&self, agent: AgentId) -> Result<(), StoreError> {
+        self.registry.end_hold_after_leaving(agent).await
+    }
+
+    async fn holds_after_leaving(
+        &self,
+        now: Timestamp,
+    ) -> Result<Vec<domain::maintenance::HeardHoldAfterLeaving>, StoreError> {
+        self.registry.holds_after_leaving(now).await
+    }
+
+    async fn hold_after_leaving_over(
+        &self,
+        hub: AgentId,
+        repository: &RepositoryId,
+        now: Timestamp,
+    ) -> Result<Option<domain::maintenance::HeardHoldAfterLeaving>, StoreError> {
+        self.registry
+            .hold_after_leaving_over(hub, repository, now)
+            .await
+    }
+
     async fn recovery(&self) -> Result<HubRecovery, StoreError> {
         self.registry.recovery().await
     }

@@ -235,6 +235,7 @@ code_messages!(ERRORS, error_message, ErrorCode {
     MaintenanceHeldAfterLeaving => msg::ERROR_MAINTENANCE_HELD_AFTER_LEAVING,
     MaintenanceHoldAfterLeavingUnreadable => msg::ERROR_MAINTENANCE_HOLD_AFTER_LEAVING_UNREADABLE,
     MaintenanceHubForked => msg::ERROR_MAINTENANCE_HUB_FORKED,
+    MaintenanceHeldForMachineThatLeft => msg::ERROR_MAINTENANCE_HELD_FOR_MACHINE_THAT_LEFT,
     MaintenancePruneHeld => msg::ERROR_MAINTENANCE_PRUNE_HELD,
     MaintenanceLeaseLapsed => msg::ERROR_MAINTENANCE_LEASE_LAPSED,
     MaintenanceHubLeaseLapsed => msg::ERROR_MAINTENANCE_HUB_LEASE_LAPSED,

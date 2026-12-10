@@ -197,6 +197,11 @@ pub struct HelloPayload {
     /// and from a build before it, which an older hub reads past.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub old_hub_gone: Option<OldHubGonePayload>,
+    /// The machine's hold after leaving its previous hub, while it runs
+    /// (#2078); absent when there is none, and from a build before it,
+    /// which an older hub reads past.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_after_leaving: Option<HeldAfterLeavingPayload>,
 }
 
 /// The person's statement that the hub a machine left is gone, in its
@@ -212,6 +217,18 @@ pub struct OldHubGonePayload {
     pub stated_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hold_until: Option<u64>,
+}
+
+/// The machine's hold after leaving its previous hub, in its `Hello`:
+/// `held_for_secs` how long it still runs by the machine's clock, in whole
+/// seconds rounded up, so the two clocks never have to agree; `hub_key`
+/// the unpadded base64url of the left hub's 32-byte key, absent when the
+/// hold names none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldAfterLeavingPayload {
+    pub held_for_secs: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub_key: Option<String>,
 }
 
 /// Where an agent's outbox stands, in its `Hello`: `epoch` is the outbox's

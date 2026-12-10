@@ -706,6 +706,10 @@ pub(super) async fn refusal(
         MaintenanceError::NoLease(domain::maintenance::NoLease::HubForked) => {
             MaintenanceRefusal::HubForked
         }
+        MaintenanceError::NoLease(domain::maintenance::NoLease::HeldForMachineThatLeft {
+            machine,
+            until,
+        }) => MaintenanceRefusal::HeldForMachineThatLeft { machine, until },
         MaintenanceError::NoLease(_) => MaintenanceRefusal::NoLease,
         MaintenanceError::PruneHeld => MaintenanceRefusal::PruneHeld,
         // The configuration is refused as a save of it is (#347).
@@ -1297,6 +1301,16 @@ mod tests {
             (
                 domain::maintenance::NoLease::HubForked,
                 MaintenanceRefusal::HubForked,
+            ),
+            (
+                domain::maintenance::NoLease::HeldForMachineThatLeft {
+                    machine: Some("laptop".to_owned()),
+                    until: domain::Timestamp::from_second(1_800_000_000).unwrap(),
+                },
+                MaintenanceRefusal::HeldForMachineThatLeft {
+                    machine: Some("laptop".to_owned()),
+                    until: domain::Timestamp::from_second(1_800_000_000).unwrap(),
+                },
             ),
         ] {
             assert_eq!(

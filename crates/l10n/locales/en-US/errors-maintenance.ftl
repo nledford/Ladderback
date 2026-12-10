@@ -53,6 +53,22 @@ error-maintenance-held-by-removed-machine = A { -machine } removed from the { -h
 # `ladderback old-hub-gone` is the command, typed as it is: keep it a string literal.
 error-maintenance-held-after-leaving = This { -machine } left its { -hub } and maintains nothing until { $until }, when every lease that { -hub } could have granted has run out, so nothing in the { -repository } { $alias } was changed, and nothing was kept to run later. Ask for it again after that time, or, if that { -hub } is gone for good and no other { -machine } still maintains under its leases, stop this { -machine }'s daemon and run { "ladderback old-hub-gone" }.
 
+# Maintenance was refused before it started: this machine runs a hub, and a
+# machine paired with it left its previous hub, whose other machines may
+# still maintain the repository under that hub's leases. The held machine
+# reported the repository, or hasn't yet told this hub which repositories it
+# uses, so the hub's own maintenance waits until the hold ends, or until the
+# person at that machine runs ladderback old-hub-gone there and the machine
+# connects to this hub again. Nothing was stored or changed.
+# $alias (text): the repository's alias, such as demo.
+# $until (time): when the hold ends, on the hub's clock.
+# $machine (text): the held machine's hostname. The sender leaves it out when the hub knows none, and the program then supplies the text none.
+# `ladderback old-hub-gone` is the command, typed as it is: keep it a string literal.
+error-maintenance-held-for-machine-that-left = { $machine ->
+    [none] A { -machine } that left its previous { -hub } is held until { $until }, and that { -hub }'s other { -machine(form: "other") } may still maintain the { -repository } { $alias } under its leases: the held { -machine } has used it, or hasn't yet told this { -hub } what it uses. So this { -hub } changed nothing in it, and nothing was kept to run later. Ask for it again after that time, or once the person at that { -machine } has run { "ladderback old-hub-gone" } there, to say the { -hub } it left is gone, and it has connected to this { -hub } since.
+   *[other] The { -machine } { $machine } left its previous { -hub } and is held until { $until }, and that { -hub }'s other { -machine(form: "other") } may still maintain the { -repository } { $alias } under its leases: { $machine } has used it, or hasn't yet told this { -hub } what it uses. So this { -hub } changed nothing in it, and nothing was kept to run later. Ask for it again after that time, or once the person at { $machine } has run { "ladderback old-hub-gone" } there, to say the { -hub } it left is gone, and { $machine } has connected to this { -hub } since.
+  }
+
 # Maintenance was refused before it started: this machine runs a hub that
 # has just started, and machines that used the repository haven't connected
 # since, so the hub can't tell whether one of them still holds its lease. It

@@ -441,6 +441,16 @@ pub enum ErrorCode {
     /// (I1, §7.2; decision 212). Nothing in the repository was changed. The
     /// argument `alias` names it.
     MaintenanceHubForked,
+    /// This machine runs a hub, and a machine that left its previous hub is
+    /// held after leaving: it reported the repository, or hasn't reported
+    /// since the hold was heard, and that hub's other machines may still
+    /// maintain it under its leases, so the hub's own maintenance waits
+    /// until the hold ends on the hub's clock, or the machine's person says
+    /// the hub it left is gone (I1, §7.3; decision 218). Nothing in the
+    /// repository was changed. The argument `alias` names it, `until` says
+    /// when the hold ends, and `machine` names the held machine by its
+    /// hostname, left out when the hub knows none.
+    MaintenanceHeldForMachineThatLeft,
     /// The hub holds the prune: this machine is paired with it, and another
     /// machine may be backing up to the repository, or this machine hasn't
     /// heard from its hub in the last 90 seconds (§7.3, layer 2; §16,
@@ -1836,6 +1846,23 @@ impl ErrorCode {
                     name: "until",
                     kind: ArgKind::Timestamp,
                     optional: false,
+                },
+            ],
+            Self::MaintenanceHeldForMachineThatLeft => &[
+                ArgSpec {
+                    name: "alias",
+                    kind: ArgKind::Text,
+                    optional: false,
+                },
+                ArgSpec {
+                    name: "until",
+                    kind: ArgKind::Timestamp,
+                    optional: false,
+                },
+                ArgSpec {
+                    name: "machine",
+                    kind: ArgKind::Text,
+                    optional: true,
                 },
             ],
             Self::MaintenanceHubStarting => &[

@@ -76,7 +76,7 @@ impl PairingWorld {
 }
 
 /// A configuration that asks to maintain the repository `alias` here.
-fn asking(alias: &RepositoryAlias) -> AgentConfig {
+pub(super) fn asking(alias: &RepositoryAlias) -> AgentConfig {
     let entry = RepositoryConfig {
         locations: Default::default(),
         id: Some(repository()),
@@ -155,6 +155,19 @@ async fn pairs_with_another_hub_approved(agent: &mut Agent) {
     pairs_with_another_hub(agent).await;
     let world = &agent.pairing;
     assert!(matches!(world.outcome, Some(Ok(_))), "{:?}", world.outcome);
+    other_approves(agent).await;
+}
+
+#[given("the agent paired with another hub")]
+async fn paired_with_other_waiting(agent: &mut Agent) {
+    pairs_with_another_hub(agent).await;
+    let world = &agent.pairing;
+    assert!(matches!(world.outcome, Some(Ok(_))), "{:?}", world.outcome);
+}
+
+#[when("the other hub approves the agent")]
+async fn other_approves(agent: &mut Agent) {
+    let world = &agent.pairing;
     let other = world.other_hub.as_ref().expect("another hub");
     let id = world.first().agent_id;
     let waiting = other.registry.agent(id).await.unwrap().unwrap();

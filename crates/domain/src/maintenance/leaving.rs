@@ -13,6 +13,8 @@
 //! machine keeps their word ([`OldHubGone`], #2078). Rules only: every time
 //! is passed in.
 
+use std::collections::BTreeSet;
+
 use super::lease::{LEASE_GRACE, LEASE_LIFE};
 use crate::fleet::PublicKey;
 use crate::{AgentId, SignedDuration, Timestamp};
@@ -48,6 +50,18 @@ impl HoldAfterLeaving {
     /// When the hold ends, while it still runs at `now`.
     pub fn holds(&self, now: Timestamp) -> Option<Timestamp> {
         (now < self.until).then_some(self.until)
+    }
+
+    /// The hold as the machine's `Hello` tells the hub it pins at `now`,
+    /// on its own clock (#2078): what is left of it in whole seconds,
+    /// rounded up, so the hub holds at least as long, capped as the hub
+    /// caps it ([`ReportedHold::heard`]), and the hub it names; none once
+    /// it has run out.
+    pub fn reported(&self, now: Timestamp) -> Option<ReportedHold> {
+        let left = self.holds(now)?.duration_since(now);
+        let nanos = u128::try_from(left.as_nanos()).ok()?;
+        let secs = u64::try_from(nanos.div_ceil(1_000_000_000)).unwrap_or(u64::MAX);
+        ReportedHold::heard(secs, self.hub)
     }
 
     /// The hold kept once the machine leaves again, as `self` says, over
@@ -209,6 +223,102 @@ impl HeardOldHubGone {
     pub fn shown(&self, now: Timestamp) -> bool {
         now < self.shown_until
     }
+}
+
+/// A hold after leaving as a machine's `Hello` tells its next hub
+/// (#2078): how long it still runs, in whole seconds, so the two clocks
+/// never have to agree, and the key of the hub it left, when it names one.
+/// Made only by [`ReportedHold::heard`], so it never runs for 0 seconds or
+/// longer than [`HOLD_AFTER_LEAVING`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReportedHold {
+    held_for_secs: u64,
+    hub: Option<PublicKey>,
+}
+
+impl ReportedHold {
+    /// The hold a `Hello` carries, read where it enters: none for 0
+    /// seconds, and capped to [`HOLD_AFTER_LEAVING`], since no hub's lease
+    /// runs longer; never refused for being too long, so the `Hello` is
+    /// taken either way.
+    pub fn heard(held_for_secs: u64, hub: Option<PublicKey>) -> Option<Self> {
+        (held_for_secs > 0).then(|| Self {
+            held_for_secs: held_for_secs.min(HOLD_AFTER_LEAVING.as_secs().unsigned_abs()),
+            hub,
+        })
+    }
+
+    /// How long the hold still runs, in whole seconds: at least 1, and at
+    /// most [`HOLD_AFTER_LEAVING`].
+    pub fn held_for_secs(&self) -> u64 {
+        self.held_for_secs
+    }
+
+    /// The key of the hub the machine left, when it names one.
+    pub fn hub(&self) -> Option<PublicKey> {
+        self.hub
+    }
+
+    /// When the hold ends on a hub whose clock reads `hub_now`: that long
+    /// after it, or the last time there is.
+    pub fn until(&self, hub_now: Timestamp) -> Timestamp {
+        i64::try_from(self.held_for_secs)
+            .ok()
+            .and_then(|secs| hub_now.checked_add(SignedDuration::from_secs(secs)).ok())
+            .unwrap_or(Timestamp::MAX)
+    }
+}
+
+/// What hearing a hold after leaving did to the end a hub keeps for that
+/// machine (#2078).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Heard {
+    /// No hold ran for it, or the end kept couldn't be read: this one is
+    /// kept, and the hub waits for the machine's next report.
+    New,
+    /// A hold ran, and this one ends later: the later end is kept.
+    Extended,
+    /// A hold ran that ends as late or later: nothing changed.
+    Unchanged,
+}
+
+/// A hold after leaving as the hub keeps it, on its own clock (#2078): the
+/// machine's ID, when the hold ends, and whether the hub still awaits the
+/// machine's first report since the hold began, the machine being
+/// approved, so it can't yet know which repositories that machine uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeardHoldAfterLeaving {
+    pub agent_id: AgentId,
+    pub until: Timestamp,
+    pub awaited: bool,
+}
+
+impl HeardHoldAfterLeaving {
+    /// Whether the hold still runs at `now`, the hub's clock.
+    pub fn holds(&self, now: Timestamp) -> bool {
+        now < self.until
+    }
+}
+
+/// The hold among `holds` that refuses `claimant`'s claim on a repository
+/// whose reports named `reporters`, at `now` (#2078): of every hold that
+/// runs then, of a machine other than the claimant, that machine having
+/// reported the repository or being awaited, the one that ends last.
+pub fn latest_among(
+    holds: &[HeardHoldAfterLeaving],
+    reporters: &BTreeSet<AgentId>,
+    claimant: AgentId,
+    now: Timestamp,
+) -> Option<HeardHoldAfterLeaving> {
+    holds
+        .iter()
+        .filter(|hold| {
+            hold.agent_id != claimant
+                && hold.holds(now)
+                && (hold.awaited || reporters.contains(&hold.agent_id))
+        })
+        .max_by_key(|hold| hold.until)
+        .copied()
 }
 
 #[cfg(test)]
