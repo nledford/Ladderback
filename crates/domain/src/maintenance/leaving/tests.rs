@@ -378,3 +378,157 @@ fn a_heard_statement_is_shown_until_its_moment_and_not_at_it() {
     assert!(!heard.shown(at(3_600)));
     assert!(!heard.shown(at(7_200)));
 }
+
+/// What is left of a hold, as a machine's `Hello` tells its next hub, is
+/// counted in whole seconds rounded up, so the hub never holds a part of a
+/// second less than the machine; a hold that has run out, or runs out at
+/// that moment, is told as none (#2078).
+#[test]
+fn a_hold_is_reported_as_the_seconds_left_rounded_up_and_none_once_it_ran_out() {
+    let hold = HoldAfterLeaving::on_leaving(Some(hub()), at(0));
+    let whole = u64::try_from(HOLD_AFTER_LEAVING.as_secs()).unwrap();
+    assert_eq!(
+        hold.reported(at(0)),
+        Some(ReportedHold {
+            held_for_secs: whole,
+            hub: Some(hub()),
+        })
+    );
+    let a_bit_later = at(0) + SignedDuration::from_millis(1);
+    assert_eq!(
+        hold.reported(a_bit_later).map(|told| told.held_for_secs),
+        Some(whole),
+        "a part of a second counts as a whole one"
+    );
+    assert_eq!(
+        hold.reported(hold.until - SignedDuration::from_millis(1))
+            .map(|told| told.held_for_secs),
+        Some(1),
+        "a millisecond left is told as a second"
+    );
+    assert_eq!(hold.reported(hold.until), None);
+    assert_eq!(
+        hold.reported(hold.until + SignedDuration::from_hours(1)),
+        None
+    );
+    let unnamed = HoldAfterLeaving::on_leaving(None, at(0));
+    assert_eq!(unnamed.reported(at(0)).and_then(|told| told.hub), None);
+}
+
+/// A hold a `Hello` carries is read where it enters: 0 seconds is none,
+/// and anything longer than the hold after leaving runs, the largest
+/// number there is included, is cut to it, never refused (#2078).
+#[test]
+fn a_reported_hold_is_none_at_0_and_capped_to_the_hold_after_leaving() {
+    let whole = u64::try_from(HOLD_AFTER_LEAVING.as_secs()).unwrap();
+    assert_eq!(ReportedHold::heard(0, Some(hub())), None);
+    assert_eq!(
+        ReportedHold::heard(1, Some(hub())),
+        Some(ReportedHold {
+            held_for_secs: 1,
+            hub: Some(hub()),
+        })
+    );
+    assert_eq!(
+        ReportedHold::heard(whole, None),
+        Some(ReportedHold {
+            held_for_secs: whole,
+            hub: None,
+        })
+    );
+    for longer in [whole + 1, 30 * 24 * 3600, u64::MAX] {
+        assert_eq!(
+            ReportedHold::heard(longer, Some(hub())),
+            Some(ReportedHold {
+                held_for_secs: whole,
+                hub: Some(hub()),
+            }),
+            "{longer}"
+        );
+    }
+}
+
+/// A hub keeps a reported hold until that long after its own clock's now,
+/// and at the end of time keeps it there, never panicking (#2078).
+#[test]
+fn a_reported_hold_ends_that_long_after_the_hubs_now_and_saturates_at_the_end_of_time() {
+    let told = ReportedHold {
+        held_for_secs: 3 * 24 * 3600,
+        hub: None,
+    };
+    assert_eq!(told.until(at(10)), at(10 + 3 * 24 * 3600));
+    assert_eq!(told.until(Timestamp::MAX), Timestamp::MAX);
+    let near_the_end = Timestamp::MAX - SignedDuration::from_secs(5);
+    assert_eq!(told.until(near_the_end), Timestamp::MAX);
+}
+
+fn machine(n: u128) -> AgentId {
+    AgentId::from_uuid(crate::Uuid::from_u128(n))
+}
+
+fn kept(n: u128, until: Timestamp, awaited: bool) -> HeardHoldAfterLeaving {
+    HeardHoldAfterLeaving {
+        agent_id: machine(n),
+        until,
+        awaited,
+    }
+}
+
+/// A hold the hub keeps runs until its end on the hub's clock, and not at
+/// it (#2078).
+#[test]
+fn a_kept_hold_runs_until_its_end_and_not_at_it() {
+    let hold = kept(1, at(100), false);
+    assert!(hold.holds(at(0)));
+    assert!(hold.holds(at(100) - SignedDuration::from_millis(1)));
+    assert!(!hold.holds(at(100)));
+}
+
+/// Of the holds the hub keeps, the one that refuses a claim is the latest
+/// that runs of a machine other than the claimant that reported the
+/// repository, or that the hub still awaits a report from (#2078).
+#[test]
+fn the_hold_that_refuses_a_claim_is_the_latest_of_a_reporter_or_an_awaited_machine() {
+    let claimant = machine(100);
+    let reporters = BTreeSet::from([machine(1), machine(2), claimant]);
+    let now = at(0);
+    assert_eq!(latest_among(&[], &reporters, claimant, now), None);
+    let first = kept(1, at(50), false);
+    let later = kept(2, at(80), false);
+    assert_eq!(
+        latest_among(&[first, later], &reporters, claimant, now),
+        Some(later)
+    );
+    assert_eq!(
+        latest_among(&[later, first], &reporters, claimant, now),
+        Some(later),
+        "whatever their order"
+    );
+    assert_eq!(
+        latest_among(&[first, later], &reporters, claimant, at(50)),
+        Some(later)
+    );
+    assert_eq!(
+        latest_among(&[first, later], &reporters, claimant, at(80)),
+        None,
+        "neither runs at its end"
+    );
+    let elsewhere = kept(3, at(90), false);
+    assert_eq!(
+        latest_among(&[first, elsewhere], &reporters, claimant, now),
+        Some(first),
+        "a machine that never reported the repository, and was heard since, holds nothing of it"
+    );
+    let awaited = kept(3, at(90), true);
+    assert_eq!(
+        latest_among(&[first, awaited], &reporters, claimant, now),
+        Some(awaited),
+        "a machine the hub awaits a report from holds every repository"
+    );
+    let own = kept(100, at(99), true);
+    assert_eq!(
+        latest_among(&[own], &reporters, claimant, now),
+        None,
+        "the claimant's own hold doesn't refuse it"
+    );
+}

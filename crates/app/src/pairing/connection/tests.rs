@@ -3,6 +3,7 @@ mod claim_answers;
 mod forged_answers;
 mod grants;
 mod handshake;
+mod held_after_leaving;
 mod held_connection;
 mod hub_commands;
 mod leases;

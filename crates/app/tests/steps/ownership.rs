@@ -49,8 +49,8 @@ use domain::fleet::{
 };
 use domain::maintenance::{
     ClaimOutcome, ClaimRefused, EpochLower, Lease, LeaseEpoch, MaintenanceStanding, NoLease,
-    PauseReason, ProvenFloor, ReleaseRefused, RepoGrants, RepositoryOwnership, RepositoryReport,
-    RepositoryReports,
+    PauseReason, ProvenFloor, ReleaseRefused, RepoGrants, ReportedHold, RepositoryOwnership,
+    RepositoryReport, RepositoryReports,
 };
 use domain::notifications::{
     Channel, ChannelKind, ChannelName, EventKind, Notifications, Rule, RuleName,
@@ -191,7 +191,7 @@ impl Default for OwnershipWorld {
             Timestamp::from_second(1_800_000_000).unwrap(),
         ));
         let agents = Arc::new(InMemoryAgentRegistry::new());
-        let owners = Arc::new(InMemoryOwnershipRegistry::new());
+        let owners = Arc::new(InMemoryOwnershipRegistry::new().with_agents(agents.clone()));
         let computer = Arc::new(FakeThisMachine::new(Some("hub")).with_recorded("hub"));
         let hold_files = Arc::new(InMemoryIdentity::default());
         let (hub, hold) = started(&agents, &owners, &clock, computer.as_ref(), &hold_files)
@@ -2101,6 +2101,18 @@ fn a_second_passes(world: &mut Agent) {
     world.ownership.pass(SignedDuration::from_secs(1));
 }
 
+#[when("3 days less 1 second pass on the hub")]
+fn three_days_less_a_second(world: &mut Agent) {
+    world
+        .ownership
+        .pass(SignedDuration::from_hours(72) - SignedDuration::from_secs(1));
+}
+
+#[when("7 days and 1 hour pass on the hub")]
+fn seven_days_and_an_hour(world: &mut Agent) {
+    world.ownership.pass(SignedDuration::from_hours(7 * 24 + 1));
+}
+
 #[when("30 minutes pass on the hub")]
 fn half_an_hour_passes(world: &mut Agent) {
     world.ownership.pass(SignedDuration::from_mins(30));
@@ -2282,6 +2294,73 @@ fn hub_refused_held(world: &mut Agent, _kind: String, _repository: String, holde
             NoLease::HeldBy { machine: holder }
         )))
     );
+}
+
+/// The hub's own maintenance waits while a machine that left its previous
+/// hub is held after leaving, for as long as that hold still runs by the
+/// hub's clock (#2078).
+#[then(
+    expr = "the hub's {word} of {string} was refused because {string} is held after leaving its previous hub, for {int} more {word}"
+)]
+fn hub_refused_held_after_leaving(
+    world: &mut Agent,
+    _kind: String,
+    _repository: String,
+    machine: String,
+    count: i64,
+    unit: String,
+) {
+    let left = match unit.as_str() {
+        "day" | "days" => SignedDuration::from_hours(24 * count),
+        "second" | "seconds" => SignedDuration::from_secs(count),
+        other => panic!("no hold runs for {count} more {other}"),
+    };
+    let until = world.ownership.clock.now().checked_add(left).unwrap();
+    assert_eq!(
+        world.ownership.hub_started,
+        Some(Err(app::maintenance::MaintenanceError::NoLease(
+            NoLease::HeldForMachineThatLeft {
+                machine: Some(machine),
+                until,
+            }
+        )))
+    );
+}
+
+/// What a machine that left its previous hub with `ladderback unpair`
+/// tells the hub it pairs with next: how long its hold after leaving still
+/// runs, naming no hub (#2078).
+#[given(
+    expr = "{string} told the hub it is held after leaving its previous hub for {int} more day(s)"
+)]
+#[when(
+    expr = "{string} tells the hub it is held after leaving its previous hub for {int} more day(s)"
+)]
+async fn tells_held_after_leaving(world: &mut Agent, machine: String, days: u64) {
+    let agent_id = world.ownership.machine(&machine);
+    world
+        .ownership
+        .hub
+        .hear_hold(
+            agent_id,
+            ReportedHold {
+                held_for_secs: days * 24 * 60 * 60,
+                hub: None,
+            },
+        )
+        .await
+        .expect("the hub keeps the hold");
+}
+
+#[when(expr = "{string} tells the hub its person said its previous hub is gone")]
+async fn tells_old_hub_gone(world: &mut Agent, machine: String) {
+    let agent_id = world.ownership.machine(&machine);
+    world
+        .ownership
+        .hub
+        .end_hold(agent_id)
+        .await
+        .expect("the hub ends the hold");
 }
 
 #[then(expr = "the hub's {word} of {string} started")]

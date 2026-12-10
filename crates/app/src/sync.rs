@@ -599,7 +599,10 @@ impl SyncWithHub {
                 self.zone.clone(),
                 stated,
                 accepts,
-                old_hub_gone,
+                crate::pairing::AfterLeaving {
+                    old_hub_gone,
+                    held: None,
+                },
             )
             .await;
         if let Some(standing) = &self.standing {

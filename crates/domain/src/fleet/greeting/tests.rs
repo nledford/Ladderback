@@ -17,6 +17,7 @@ fn hello(protocols: Protocols) -> Hello {
         outbox: None,
         accepts: None,
         old_hub_gone: None,
+        held_after_leaving: None,
     }
 }
 

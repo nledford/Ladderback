@@ -482,6 +482,7 @@ fn hello() -> Hello {
         outbox: None,
         accepts: None,
         old_hub_gone: None,
+        held_after_leaving: None,
     }
 }
 
@@ -930,15 +931,15 @@ fn a_statement_made_after_its_hello_reads_as_no_statement() {
 }
 
 /// The largest `Hello` this build sends, a statement with a hub and both
-/// times at the last second there is included, fits a frame, signed and
-/// encoded (#2078).
+/// times at the last second there is, and the longest hold after leaving
+/// naming a hub, included, fits a frame, signed and encoded (#2078).
 #[test]
-fn the_largest_hello_with_a_statement_fits_a_frame() {
+fn the_largest_hello_with_a_statement_and_a_hold_fits_a_frame() {
     use domain::fleet::{
         Accepts, AgentEnvelope, MAX_HOSTNAME_BYTES, MAX_ZONE_BYTES, MachineFingerprint,
         OutboxEpoch, OutboxPosition, ReportSeq,
     };
-    use domain::maintenance::OldHubGone;
+    use domain::maintenance::{OldHubGone, ReportedHold};
 
     let last = domain::Timestamp::from_second(domain::Timestamp::MAX.as_second()).unwrap();
     let largest = Hello {
@@ -958,14 +959,15 @@ fn the_largest_hello_with_a_statement_fits_a_frame() {
             stated_at: last,
             hold_until: Some(last),
         }),
+        held_after_leaving: Some(ReportedHold {
+            held_for_secs: hold_seconds(),
+            hub: Some(key(0x32)),
+        }),
     };
     let payload = hello_payload(&largest);
-    assert!(
-        String::from_utf8(payload.clone())
-            .unwrap()
-            .contains("old_hub_gone"),
-        "the statement is sent"
-    );
+    let text = String::from_utf8(payload.clone()).unwrap();
+    assert!(text.contains("old_hub_gone"), "the statement is sent");
+    assert!(text.contains("held_after_leaving"), "the hold is sent");
     let sent = agent_envelope_frame(&AgentEnvelope {
         kind: domain::fleet::hello_kind(),
         seq: u64::MAX,
@@ -1732,4 +1734,147 @@ fn an_answer_without_its_verdicts_is_refused() {
         "a".repeat(64)
     );
     assert_eq!(read_grants(bad_holder.as_bytes()), Err(WireRefused));
+}
+
+/// The hold a `Hello` carrying `held` in JSON says, after asserting the
+/// `Hello` itself is taken: what was sent can't refuse it (#2078).
+fn hold_heard(held: &str) -> Option<domain::maintenance::ReportedHold> {
+    let payload = format!(
+        r#"{{"machine_version":"x","hostname":"nas","protocols":[1,1],"clock":{T},"held_after_leaving":{held}}}"#
+    );
+    let read = read_hello(payload.as_bytes());
+    assert!(read.is_ok(), "the Hello is taken: {held}");
+    read.ok().and_then(|hello| hello.held_after_leaving)
+}
+
+/// A `Hello` carries the machine's hold after leaving as the seconds it
+/// still runs and the hub it names, or none, and leaves it out when there
+/// is none, so an older hub reads past it and an older `Hello` reads as
+/// holding none (#2078).
+#[test]
+fn the_hold_after_leaving_travels_in_a_hello() {
+    use domain::maintenance::ReportedHold;
+
+    for held in [
+        ReportedHold {
+            held_for_secs: 3_600,
+            hub: Some(key(0x11)),
+        },
+        ReportedHold {
+            held_for_secs: hold_seconds(),
+            hub: None,
+        },
+    ] {
+        let told = Hello {
+            held_after_leaving: Some(held),
+            ..hello()
+        };
+        let payload = String::from_utf8(hello_payload(&told)).unwrap();
+        assert!(payload.contains(r#""held_after_leaving":{"#), "{payload}");
+        assert_eq!(read_hello(payload.as_bytes()), Ok(told), "{payload}");
+    }
+    let named = String::from_utf8(hello_payload(&Hello {
+        held_after_leaving: Some(ReportedHold {
+            held_for_secs: 3_600,
+            hub: Some(key(0x11)),
+        }),
+        ..hello()
+    }))
+    .unwrap();
+    assert!(
+        named.contains(&format!(
+            r#""held_after_leaving":{{"held_for_secs":3600,"hub_key":"{}"}}"#,
+            encoded(&[0x11; KEY_BYTES])
+        )),
+        "{named}"
+    );
+    let plain = String::from_utf8(hello_payload(&hello())).unwrap();
+    assert!(!plain.contains("held_after_leaving"), "{plain}");
+    let older = br#"{"machine_version":"0.8.0","hostname":"nas","protocols":[1,1],"clock":1}"#;
+    assert_eq!(
+        read_hello(older).map(|hello| hello.held_after_leaving),
+        Ok(None)
+    );
+}
+
+/// A hold of 0 seconds reads as none, and one longer than the hold after
+/// leaving runs, the largest number there is included, is cut to it, the
+/// `Hello` taken either way (#2078).
+#[test]
+fn a_hold_in_a_hello_is_none_at_0_and_capped_to_the_hold_after_leaving() {
+    use domain::maintenance::ReportedHold;
+
+    assert_eq!(hold_heard(r#"{"held_for_secs":0}"#), None);
+    assert_eq!(
+        hold_heard(r#"{"held_for_secs":1}"#),
+        Some(ReportedHold {
+            held_for_secs: 1,
+            hub: None,
+        })
+    );
+    for longer in [hold_seconds() + 1, u64::MAX] {
+        assert_eq!(
+            hold_heard(&format!(r#"{{"held_for_secs":{longer}}}"#)),
+            Some(ReportedHold {
+                held_for_secs: hold_seconds(),
+                hub: None,
+            }),
+            "{longer}"
+        );
+    }
+}
+
+/// A hub key that isn't 32 bytes keeps the hold, naming no hub, so a
+/// machine's hold is never dropped for its key (#2078).
+#[test]
+fn a_hold_whose_key_isnt_32_bytes_is_kept_naming_no_hub() {
+    use domain::maintenance::ReportedHold;
+
+    let with_key = |text: String| format!(r#"{{"held_for_secs":60,"hub_key":"{text}"}}"#);
+    assert_eq!(
+        hold_heard(&with_key(encoded(&[0x11; KEY_BYTES]))),
+        Some(ReportedHold {
+            held_for_secs: 60,
+            hub: Some(key(0x11)),
+        })
+    );
+    for bad in [
+        encoded(&[0x11; KEY_BYTES - 1]),
+        encoded(&[0x11; KEY_BYTES + 1]),
+        "!".repeat(43),
+    ] {
+        assert_eq!(
+            hold_heard(&with_key(bad.clone())),
+            Some(ReportedHold {
+                held_for_secs: 60,
+                hub: None,
+            }),
+            "{bad}"
+        );
+    }
+}
+
+/// A hold with a millisecond left travels as a whole second, so the hub
+/// holds at least as long as the machine (#2078).
+#[test]
+fn a_hold_with_a_millisecond_left_travels_as_1_second() {
+    use domain::maintenance::HoldAfterLeaving;
+
+    let now = at_second(T);
+    let hold = HoldAfterLeaving {
+        left_at: now,
+        until: now + domain::SignedDuration::from_millis(1),
+        hub: None,
+    };
+    let told = Hello {
+        held_after_leaving: hold.reported(now),
+        ..hello()
+    };
+    assert_eq!(
+        read_hello(&hello_payload(&told)).map(|hello| hello.held_after_leaving),
+        Ok(Some(domain::maintenance::ReportedHold {
+            held_for_secs: 1,
+            hub: None,
+        }))
+    );
 }

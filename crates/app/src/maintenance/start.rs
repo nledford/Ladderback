@@ -208,6 +208,7 @@ pub(super) fn no_lease_because(why: &NoLease) -> (&'static str, &'static str) {
             "maintenance-hub-forked",
             "saw two hubs recovered from one Recovery Kit, so it runs nothing but checks until a token pairs it again",
         ),
+        NoLease::HeldForMachineThatLeft { .. } => todo!(),
     }
 }
 

@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use domain::maintenance::{
     EpochLower, HeldLeases, LeaseEpoch, MaintenanceStanding, NoLease, OldHubGone, Ownership,
-    PruneHolds, RepoGrants, RepositoryReport, StandingFacts,
+    PruneHolds, RepoGrants, ReportedHold, RepositoryReport, StandingFacts,
 };
 use domain::planning::AgentConfig;
 use domain::{RepositoryAlias, RepositoryId, SignedDuration, Timestamp};
@@ -77,6 +77,16 @@ impl MaintenanceLeases {
     pub fn heard_holds(&self, held: Option<Vec<RepositoryId>>) {
         let heard = PruneHolds::heard(held, self.clock.now(), self.clock.monotonic());
         *self.holds.lock().unwrap_or_else(PoisonError::into_inner) = Some(heard);
+    }
+
+    /// The hold after leaving this machine keeps, to tell the hub it pins,
+    /// while it runs on the machine's clock (#2078): what is left of it and
+    /// the hub it names. A hold that can't be read is told as the whole
+    /// [`HOLD_AFTER_LEAVING`](domain::maintenance::HOLD_AFTER_LEAVING),
+    /// naming no hub, its read failure logged by its code alone (I4); none
+    /// when there is none, or it has run out.
+    pub async fn reported_hold(&self) -> Option<ReportedHold> {
+        todo!()
     }
 
     /// The person's statement that the hub this machine left is gone, to

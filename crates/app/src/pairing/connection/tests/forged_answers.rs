@@ -317,6 +317,7 @@ async fn the_hub_welcomes_only_a_proved_agents_first_hello() {
             outbox: None,
             accepts: None,
             old_hub_gone: None,
+            held_after_leaving: None,
         });
         let signed = SignedMessage::AgentMessage {
             hub_key: *keys.key(),

@@ -73,6 +73,28 @@ impl OwnershipRegistry for FailingReport {
             .await
     }
 
+    async fn hear_hold_after_leaving(
+        &self,
+        agent: AgentId,
+        until: Timestamp,
+        now: Timestamp,
+    ) -> Result<domain::maintenance::Heard, StoreError> {
+        self.registry
+            .hear_hold_after_leaving(agent, until, now)
+            .await
+    }
+
+    async fn end_hold_after_leaving(&self, agent: AgentId) -> Result<(), StoreError> {
+        self.registry.end_hold_after_leaving(agent).await
+    }
+
+    async fn holds_after_leaving(
+        &self,
+        now: Timestamp,
+    ) -> Result<Vec<domain::maintenance::HeardHoldAfterLeaving>, StoreError> {
+        self.registry.holds_after_leaving(now).await
+    }
+
     async fn recovery(&self) -> Result<domain::maintenance::HubRecovery, StoreError> {
         self.registry.recovery().await
     }
@@ -852,3 +874,7 @@ async fn a_claim_the_hub_cant_decide_yet_is_deferred() {
         vec![(photos(), Verdict::Deferred)]
     );
 }
+
+/// The hub's own maintenance while a machine that left its previous hub is
+/// held after leaving (#2078).
+mod held_after_leaving;

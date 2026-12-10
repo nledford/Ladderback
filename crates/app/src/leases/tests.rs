@@ -1773,6 +1773,107 @@ async fn a_statement_that_cant_be_read_is_told_as_none_and_logged() {
     );
 }
 
+/// The hold after leaving is told the hub, while it runs on the machine's
+/// clock, as what is left of it in whole seconds, rounded up so the hub
+/// never keeps it shorter, naming the hub it left (#2078).
+#[tokio::test]
+async fn a_running_hold_is_told_as_the_whole_seconds_left_naming_its_hub() {
+    use domain::maintenance::{HOLD_AFTER_LEAVING, HoldAfterLeaving, ReportedHold};
+    let machine = machine(Arc::new(InMemoryIdentity::default()));
+    let hub = PublicKey::from_bytes([7; 32]).unwrap();
+    machine
+        .cache
+        .leave(&HoldAfterLeaving::on_leaving(Some(hub), start()))
+        .await
+        .unwrap();
+    let whole = u64::try_from(HOLD_AFTER_LEAVING.as_secs()).unwrap();
+    assert_eq!(
+        machine.leases.reported_hold().await,
+        Some(ReportedHold {
+            held_for_secs: whole,
+            hub: Some(hub),
+        })
+    );
+    machine.clock.advance(SignedDuration::from_millis(1_500));
+    assert_eq!(
+        machine.leases.reported_hold().await,
+        Some(ReportedHold {
+            held_for_secs: whole - 1,
+            hub: Some(hub),
+        })
+    );
+}
+
+/// A hold is told until it runs out on the machine's clock, a millisecond
+/// left as a whole second, and not at its end (#2078).
+#[tokio::test]
+async fn a_hold_that_ran_out_is_told_as_none() {
+    use domain::maintenance::{HOLD_AFTER_LEAVING, ReportedHold};
+    let machine = machine(Arc::new(InMemoryIdentity::default()));
+    machine.cache.leave(&left()).await.unwrap();
+    machine
+        .clock
+        .advance(HOLD_AFTER_LEAVING - SignedDuration::from_millis(1));
+    assert_eq!(
+        machine.leases.reported_hold().await,
+        Some(ReportedHold {
+            held_for_secs: 1,
+            hub: None,
+        })
+    );
+    machine.clock.advance(SignedDuration::from_millis(1));
+    assert_eq!(machine.leases.reported_hold().await, None);
+}
+
+/// A machine that never left a hub, or whose hold a statement ended, tells
+/// none (#2078).
+#[tokio::test]
+async fn no_hold_is_told_as_none() {
+    use domain::maintenance::HoldEnding;
+    let machine = machine(paired().await);
+    assert_eq!(machine.leases.reported_hold().await, None);
+    let hold = machine.cache.leave(&left()).await.unwrap();
+    machine
+        .cache
+        .end_hold(&HoldEnding::Kept(hold), start())
+        .await
+        .unwrap();
+    assert_eq!(machine.leases.reported_hold().await, None);
+}
+
+/// A hold that can't be read is told as the whole hold, naming no hub, so
+/// the next hub holds as long as any lease could run; the log names the
+/// error by its code alone (I1, I4, #2078).
+#[tokio::test]
+async fn i1_a_hold_that_cant_be_read_is_told_whole_naming_no_hub_and_logged_by_its_code() {
+    use domain::maintenance::{HOLD_AFTER_LEAVING, ReportedHold};
+    let leases = MaintenanceLeases::new(
+        paired().await,
+        Arc::new(Unreadable),
+        Arc::new(FakeClock::new(start())),
+    );
+    crate::test_log::capture_the_log();
+    assert_eq!(
+        leases.reported_hold().await,
+        Some(ReportedHold {
+            held_for_secs: u64::try_from(HOLD_AFTER_LEAVING.as_secs()).unwrap(),
+            hub: None,
+        })
+    );
+    let code = StoreError::Unavailable {
+        detail: String::new(),
+    }
+    .code();
+    let lines = logged();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines
+            .iter()
+            .all(|(_, line)| line.contains(code) && !line.contains("demo-canary-detail")),
+        "{lines:?}"
+    );
+}
+
 /// A cache whose statement that the hub left is gone can't be read.
 struct StatementUnreadable;
 

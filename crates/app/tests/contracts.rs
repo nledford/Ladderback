@@ -1628,33 +1628,90 @@ async fn in_memory_report_inbox_meets_the_report_inbox_contract() {
 }
 
 /// The hub's registry of maintenance owners in memory, kept for `reopened`
-/// as with the outbox.
+/// as with the outbox, and the machines it asks whether one is approved,
+/// the suite's machines approved in each new one.
 #[derive(Default)]
-struct InMemoryOwners(Mutex<Option<Arc<app::fakes::InMemoryOwnershipRegistry>>>);
+struct InMemoryOwners(Mutex<Option<OpenedOwners>>);
+
+/// A registry of maintenance owners in memory, and its machines.
+type OpenedOwners = (
+    Arc<app::fakes::InMemoryOwnershipRegistry>,
+    Arc<app::fakes::InMemoryAgentRegistry>,
+);
+
+impl InMemoryOwners {
+    fn opened(&self) -> OpenedOwners {
+        self.0
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("a registry was opened")
+    }
+}
+
+/// The record of the suite's machine `agent`, in `status`.
+fn suite_machine(
+    agent: domain::AgentId,
+    status: domain::fleet::AgentStatus,
+) -> domain::fleet::AgentRecord {
+    let n = u8::try_from(agent.as_uuid().as_u128()).unwrap();
+    domain::fleet::AgentRecord {
+        agent_id: agent,
+        key: domain::fleet::PublicKey::from_bytes([n; 32]).unwrap(),
+        hostname: domain::fleet::Hostname::parse(&format!("machine-{n}")).unwrap(),
+        status,
+        counter: 1,
+        last_seen: domain::Timestamp::UNIX_EPOCH,
+        zone: None,
+        version: None,
+    }
+}
 
 #[async_trait]
 impl contract::ownership_registry::OwnershipRegistryHarness for InMemoryOwners {
     async fn empty(&self) -> Arc<dyn app::ports::OwnershipRegistry> {
-        let registry = Arc::new(app::fakes::InMemoryOwnershipRegistry::new());
-        *self.0.lock().unwrap() = Some(Arc::clone(&registry));
+        let agents = Arc::new(app::fakes::InMemoryAgentRegistry::new());
+        for agent in contract::ownership_registry::machines() {
+            agents.hold(suite_machine(
+                agent,
+                domain::fleet::AgentStatus::Approved {
+                    at: domain::Timestamp::UNIX_EPOCH,
+                },
+            ));
+        }
+        let registry =
+            Arc::new(app::fakes::InMemoryOwnershipRegistry::new().with_agents(agents.clone()));
+        *self.0.lock().unwrap() = Some((Arc::clone(&registry), agents));
         registry
     }
 
     async fn reopened(&self) -> Arc<dyn app::ports::OwnershipRegistry> {
-        self.0
-            .lock()
-            .unwrap()
-            .clone()
-            .expect("a registry was opened")
+        self.opened().0
     }
 
     async fn remove(&self, agent: domain::AgentId) {
-        self.0
-            .lock()
-            .unwrap()
-            .clone()
-            .expect("a registry was opened")
-            .forget(agent);
+        let (registry, agents) = self.opened();
+        registry.forget(agent);
+        let n = u8::try_from(agent.as_uuid().as_u128()).unwrap();
+        let removed = app::ports::AgentRegistry::remove(
+            agents.as_ref(),
+            agent,
+            domain::fleet::PublicKey::from_bytes([n; 32]).unwrap(),
+            domain::fleet::Leaving::Removed,
+            domain::Timestamp::UNIX_EPOCH,
+        )
+        .await
+        .expect("the registry answers");
+        assert!(removed.is_ok(), "{removed:?}");
+    }
+
+    async fn pend(&self, agent: domain::AgentId) {
+        self.opened().1.hold(suite_machine(
+            agent,
+            domain::fleet::AgentStatus::Pending {
+                since: domain::Timestamp::UNIX_EPOCH,
+            },
+        ));
     }
 }
 

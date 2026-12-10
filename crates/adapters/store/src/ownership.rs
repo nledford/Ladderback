@@ -12,8 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use app::ports::{ClaimDecision, KeptRefusal, OwnershipRegistry, StoreError};
 use async_trait::async_trait;
 use domain::maintenance::{
-    ClaimRefused, HubRecovery, Lease, LeaseEpoch, ProvenFloor, RefusedFor, ReleaseRefused,
-    RepositoryOwnership, RepositoryReports, StartWindow, held_epoch, report_counts,
+    ClaimRefused, Heard, HeardHoldAfterLeaving, HubRecovery, Lease, LeaseEpoch, ProvenFloor,
+    RefusedFor, ReleaseRefused, RepositoryOwnership, RepositoryReports, StartWindow, held_epoch,
+    report_counts,
 };
 use domain::{AgentId, RepositoryId, Timestamp, Uuid};
 use sqlx::sqlite::SqliteRow;
@@ -197,12 +198,35 @@ impl OwnershipRegistry for SqliteStore {
         let before = owner(&mut tx, repository).await?;
         let reporters = reporters(&mut tx, repository).await?;
         let mut after = before.clone();
-        let decided = after.claim_by_hub(window, &reporters, hub, now);
+        let decided = after.claim_by_hub(window, &reporters, None, hub, now);
         if after != before {
             keep(&mut tx, &after).await?;
         }
         tx.commit().await.map_err(unavailable)?;
         Ok(decided)
+    }
+
+    async fn hear_hold_after_leaving(
+        &self,
+        agent: AgentId,
+        until: Timestamp,
+        now: Timestamp,
+    ) -> Result<Heard, StoreError> {
+        let _ = (agent, until, now);
+        todo!()
+    }
+
+    async fn end_hold_after_leaving(&self, agent: AgentId) -> Result<(), StoreError> {
+        let _ = agent;
+        todo!()
+    }
+
+    async fn holds_after_leaving(
+        &self,
+        now: Timestamp,
+    ) -> Result<Vec<HeardHoldAfterLeaving>, StoreError> {
+        let _ = now;
+        todo!()
     }
 
     async fn recovery(&self) -> Result<HubRecovery, StoreError> {

@@ -577,7 +577,7 @@ fn the_hubs_own_claim_is_granted_a_free_repository_at_the_next_epoch() {
         expires_at: plus(at(0), LEASE_LIFE),
     };
     assert_eq!(
-        free.claim_by_hub(&no_window(), &unreported(), the_hub(), at(0)),
+        free.claim_by_hub(&no_window(), &unreported(), None, the_hub(), at(0)),
         Ok(first)
     );
     assert_eq!(free.lease, Some(first));
@@ -585,7 +585,7 @@ fn the_hubs_own_claim_is_granted_a_free_repository_at_the_next_epoch() {
 
     let mut released = held(1, 3, at(0));
     released.lease = None;
-    let granted = released.claim_by_hub(&no_window(), &unreported(), the_hub(), at(5));
+    let granted = released.claim_by_hub(&no_window(), &unreported(), None, the_hub(), at(5));
     assert_eq!(
         granted.map(|lease| lease.epoch),
         Ok(epoch(4)),
@@ -604,7 +604,7 @@ fn i1_the_hubs_own_claim_is_refused_while_a_machines_lease_binds() {
         let mut ownership = held(1, 3, at(0));
         let before = ownership.clone();
         assert_eq!(
-            ownership.claim_by_hub(&no_window(), &unreported(), the_hub(), now),
+            ownership.claim_by_hub(&no_window(), &unreported(), None, the_hub(), now),
             Err(ClaimRefused::HeldByAnother(agent(1))),
             "refused at {now}"
         );
@@ -612,7 +612,7 @@ fn i1_the_hubs_own_claim_is_refused_while_a_machines_lease_binds() {
     }
     let mut lapsed = held(1, 3, at(0));
     assert_eq!(
-        lapsed.claim_by_hub(&no_window(), &unreported(), the_hub(), end),
+        lapsed.claim_by_hub(&no_window(), &unreported(), None, the_hub(), end),
         Ok(Lease {
             holder: the_hub(),
             epoch: epoch(4),
@@ -629,7 +629,7 @@ fn the_hubs_own_lease_is_renewed_never_earlier() {
     let mut ownership = held(100, 2, at(0));
     let later = plus(at(0), SignedDuration::from_hours(24));
     assert_eq!(
-        ownership.claim_by_hub(&no_window(), &unreported(), the_hub(), later),
+        ownership.claim_by_hub(&no_window(), &unreported(), None, the_hub(), later),
         Ok(Lease {
             holder: the_hub(),
             epoch: epoch(2),
@@ -638,7 +638,7 @@ fn the_hubs_own_lease_is_renewed_never_earlier() {
     );
     let set_back = plus(at(0), SignedDuration::from_hours(-48));
     assert_eq!(
-        ownership.claim_by_hub(&no_window(), &unreported(), the_hub(), set_back),
+        ownership.claim_by_hub(&no_window(), &unreported(), None, the_hub(), set_back),
         Ok(Lease {
             holder: the_hub(),
             epoch: epoch(2),
@@ -659,14 +659,14 @@ fn the_hubs_own_claim_waits_for_the_start_window_and_its_own_lease_is_renewed() 
     let reporters = BTreeSet::from([agent(9)]);
     let mut free = RepositoryOwnership::new(repository('a'));
     assert_eq!(
-        free.claim_by_hub(&holding_a(), &reporters, the_hub(), at(0)),
+        free.claim_by_hub(&holding_a(), &reporters, None, the_hub(), at(0)),
         Err(ClaimRefused::Starting)
     );
     assert_eq!(free, RepositoryOwnership::new(repository('a')));
 
     let mut own = held(100, 2, at(0));
     assert_eq!(
-        own.claim_by_hub(&holding_a(), &reporters, the_hub(), at(10)),
+        own.claim_by_hub(&holding_a(), &reporters, None, the_hub(), at(10)),
         Ok(Lease {
             holder: the_hub(),
             epoch: epoch(2),
@@ -678,7 +678,7 @@ fn the_hubs_own_claim_waits_for_the_start_window_and_its_own_lease_is_renewed() 
     let mut heard = RepositoryOwnership::new(repository('a'));
     assert!(
         heard
-            .claim_by_hub(&window, &reporters, the_hub(), at(0))
+            .claim_by_hub(&window, &reporters, None, the_hub(), at(0))
             .is_ok(),
         "granted once the machine that used it has reported"
     );
@@ -694,14 +694,14 @@ fn the_hubs_own_claim_on_a_repository_no_awaited_machine_reported_is_granted_at_
     assert!(window.holds(&repository('a')), "machines' claims wait");
     let mut free = RepositoryOwnership::new(repository('a'));
     assert!(
-        free.claim_by_hub(&window, &unreported(), the_hub(), at(0))
+        free.claim_by_hub(&window, &unreported(), None, the_hub(), at(0))
             .is_ok(),
         "no machine reported it"
     );
     let mut heard_only = RepositoryOwnership::new(repository('a'));
     assert!(
         heard_only
-            .claim_by_hub(&window, &BTreeSet::from([agent(7)]), the_hub(), at(0))
+            .claim_by_hub(&window, &BTreeSet::from([agent(7)]), None, the_hub(), at(0))
             .is_ok(),
         "its one reporter isn't awaited"
     );
@@ -718,7 +718,7 @@ fn the_hubs_own_claim_is_refused_once_every_epoch_is_given() {
     };
     let before = spent.clone();
     assert_eq!(
-        spent.claim_by_hub(&no_window(), &unreported(), the_hub(), at(0)),
+        spent.claim_by_hub(&no_window(), &unreported(), None, the_hub(), at(0)),
         Err(ClaimRefused::EpochsSpent)
     );
     assert_eq!(spent, before);
@@ -788,4 +788,100 @@ fn only_the_hubs_start_recovery_and_hold_put_a_claim_off_for_the_hub_itself() {
     ] {
         assert!(!other.put_off_by_the_hub(), "{other:?}");
     }
+}
+
+/// The hold after leaving of the machine `n`, until `until` on the hub's
+/// clock.
+fn held_after_leaving(n: u128, until: Timestamp) -> Option<HeardHoldAfterLeaving> {
+    Some(HeardHoldAfterLeaving {
+        agent_id: agent(n),
+        until,
+        awaited: false,
+    })
+}
+
+/// While a machine that left its previous hub is held after leaving, the
+/// hub's own claim is refused naming it and the hold's end, before
+/// anything else is judged: with no lease binding, nothing is granted and
+/// no epoch given (I1, #2078).
+#[test]
+fn i1_the_hubs_own_claim_is_refused_while_a_machine_is_held_after_leaving() {
+    let mut free = RepositoryOwnership::new(repository('a'));
+    assert_eq!(
+        free.claim_by_hub(
+            &no_window(),
+            &BTreeSet::from([agent(9)]),
+            held_after_leaving(9, at(100)),
+            the_hub(),
+            at(0)
+        ),
+        Err(ClaimRefused::HeldAfterLeaving {
+            machine: agent(9),
+            until: at(100)
+        })
+    );
+    assert_eq!(
+        free,
+        RepositoryOwnership::new(repository('a')),
+        "no epoch given"
+    );
+}
+
+/// The hold refuses the hub's own claim while its own lease binds, which
+/// isn't renewed, so it runs out unless the hold ends first (I1, #2078).
+#[test]
+fn i1_the_hubs_own_lease_isnt_renewed_while_a_machine_is_held_after_leaving() {
+    let mut own = held(100, 2, at(0));
+    let before = own.clone();
+    assert_eq!(
+        own.claim_by_hub(
+            &no_window(),
+            &BTreeSet::from([agent(9)]),
+            held_after_leaving(9, at(100)),
+            the_hub(),
+            at(10)
+        ),
+        Err(ClaimRefused::HeldAfterLeaving {
+            machine: agent(9),
+            until: at(100)
+        })
+    );
+    assert_eq!(own, before, "the hub's own lease isn't renewed");
+}
+
+/// The hold is judged before another machine's lease and before the start
+/// window: the hub is told of the hold, and nothing changes (#2078).
+#[test]
+fn the_hold_after_leaving_is_judged_before_another_machines_lease_and_the_start_window() {
+    let mut another = held(1, 3, at(0));
+    let before = another.clone();
+    assert_eq!(
+        another.claim_by_hub(
+            &no_window(),
+            &BTreeSet::from([agent(9)]),
+            held_after_leaving(9, at(100)),
+            the_hub(),
+            at(1)
+        ),
+        Err(ClaimRefused::HeldAfterLeaving {
+            machine: agent(9),
+            until: at(100)
+        })
+    );
+    assert_eq!(another, before);
+
+    let mut waiting = RepositoryOwnership::new(repository('a'));
+    assert_eq!(
+        waiting.claim_by_hub(
+            &holding_a(),
+            &BTreeSet::from([agent(9)]),
+            held_after_leaving(9, at(100)),
+            the_hub(),
+            at(0)
+        ),
+        Err(ClaimRefused::HeldAfterLeaving {
+            machine: agent(9),
+            until: at(100)
+        })
+    );
 }

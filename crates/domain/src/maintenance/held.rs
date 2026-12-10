@@ -148,6 +148,16 @@ pub enum NoLease {
     /// recovery: it runs nothing but checks, though it keeps renewing its
     /// leases, until a token pairs it again (decision 212).
     HubForked,
+    /// The hub's own maintenance, while a machine that left its previous
+    /// hub is held after leaving until `until` on the hub's clock, and
+    /// reported the repository or hasn't reported since: that hub's other
+    /// machines may still maintain it under its leases (§7.3, I1; #2078).
+    /// `machine` is its hostname, a removed machine's as its tombstone
+    /// keeps it, or none.
+    HeldForMachineThatLeft {
+        machine: Option<String>,
+        until: Timestamp,
+    },
 }
 
 /// How many machines a message says a hub waits for, by name: the rest

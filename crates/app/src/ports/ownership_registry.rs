@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 
 use async_trait::async_trait;
 use domain::maintenance::{
-    ClaimOutcome, ClaimRefused, HubRecovery, Lease, LeaseEpoch, ProvenFloor, RefusedFor,
-    ReleaseRefused, RepositoryOwnership, RepositoryReports, StartWindow,
+    ClaimOutcome, ClaimRefused, Heard, HeardHoldAfterLeaving, HubRecovery, Lease, LeaseEpoch,
+    ProvenFloor, RefusedFor, ReleaseRefused, RepositoryOwnership, RepositoryReports, StartWindow,
 };
 use domain::{AgentId, RepositoryId, Timestamp};
 
@@ -92,6 +92,36 @@ pub trait OwnershipRegistry: Send + Sync {
         window: &StartWindow,
         elsewhere: bool,
     ) -> Result<Result<Lease, ClaimRefused>, StoreError>;
+
+    /// Keeps that `agent`, which left its previous hub, is held after
+    /// leaving until `until` on the hub's clock, as its `Hello` said at
+    /// `now` (#2078), in one step: the later of `until` and the end kept
+    /// wins, so hearing it again never shortens it. With no hold running
+    /// for the agent at `now`, or an end kept that can't be read, `until`
+    /// is kept and the hub awaits the agent's next report ([`Heard::New`]).
+    /// [`report`](Self::report) ends that wait for its agent, in its own
+    /// step. A removed agent's hold is kept too.
+    async fn hear_hold_after_leaving(
+        &self,
+        agent: AgentId,
+        until: Timestamp,
+        now: Timestamp,
+    ) -> Result<Heard, StoreError>;
+
+    /// Ends the hold after leaving kept for `agent`, as its person said
+    /// the hub it left is gone (#2078).
+    async fn end_hold_after_leaving(&self, agent: AgentId) -> Result<(), StoreError>;
+
+    /// Every hold after leaving that still runs at `now`, by machine, each
+    /// awaited while its machine is approved and hasn't reported since it
+    /// began (#2078). [`claim_own`](Self::claim_own) reads them in its own
+    /// step, and refuses the hub's claim on a repository while one of a
+    /// machine whose reports named it, or an awaited one, runs
+    /// ([`latest_among`](domain::maintenance::latest_among)).
+    async fn holds_after_leaving(
+        &self,
+        now: Timestamp,
+    ) -> Result<Vec<HeardHoldAfterLeaving>, StoreError>;
 
     /// Every agent whose report ever named `repository`, whatever it asked
     /// for: those the hub's own claim on it may wait for after the hub's

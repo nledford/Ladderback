@@ -177,6 +177,16 @@ struct Opened {
 /// zone, none when its zone has no IANA name, and where its outbox stands,
 /// none when the connection carries no reports or the outbox holds none
 /// yet.
+/// What a machine's `Hello` tells its hub of the hub it left (#2078).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AfterLeaving {
+    /// The person's statement that the hub it left is gone, while it
+    /// stands.
+    pub old_hub_gone: Option<OldHubGone>,
+    /// The machine's hold after leaving, while it runs.
+    pub held: Option<domain::maintenance::ReportedHold>,
+}
+
 struct Introduction {
     hostname: Hostname,
     zone: Option<MachineZone>,
@@ -259,13 +269,21 @@ impl ConnectToHub {
         outbox: Option<OutboxPosition>,
         accepts: Option<Accepts>,
     ) -> Result<(Connected, AgentChannel), ConnectFailure> {
-        self.connect_stating(agent_id, hostname, zone, outbox, accepts, None)
-            .await
+        self.connect_stating(
+            agent_id,
+            hostname,
+            zone,
+            outbox,
+            accepts,
+            AfterLeaving::default(),
+        )
+        .await
     }
 
-    /// [`Self::connect_accepting`], its `Hello` carrying `old_hub_gone`,
-    /// the person's statement that the hub the machine left is gone, so the
-    /// hub it pins now shows it (#2078).
+    /// [`Self::connect_accepting`], its `Hello` carrying what `leaving`
+    /// says of the hub the machine left: the person's statement that it is
+    /// gone, so the hub it pins now shows it, and the hold after leaving
+    /// it, so that hub honors it (#2078).
     pub async fn connect_stating(
         &self,
         agent_id: AgentId,
@@ -273,8 +291,12 @@ impl ConnectToHub {
         zone: Option<MachineZone>,
         outbox: Option<OutboxPosition>,
         accepts: Option<Accepts>,
-        old_hub_gone: Option<OldHubGone>,
+        leaving: AfterLeaving,
     ) -> Result<(Connected, AgentChannel), ConnectFailure> {
+        let AfterLeaving {
+            old_hub_gone,
+            held: _,
+        } = leaving;
         let (pin, seed) = self.paired().await?;
         let mut first = None;
         let mut chosen: Option<Opened> = None;
@@ -560,6 +582,7 @@ impl ConnectToHub {
             outbox: introduction.outbox,
             accepts: introduction.accepts,
             old_hub_gone: introduction.old_hub_gone,
+            held_after_leaving: None,
         };
         let payload = hello_payload(&hello);
         let kind = hello_kind();

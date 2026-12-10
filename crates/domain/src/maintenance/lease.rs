@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
-use super::{ReportedFloor, StartWindow};
+use super::{HeardHoldAfterLeaving, ReportedFloor, StartWindow};
 use crate::planning::Maintenance;
 use crate::{AgentId, RepositoryId, SignedDuration, Timestamp};
 
@@ -229,6 +229,12 @@ pub enum ClaimRefused {
     /// the dead hub granted has lapsed first. Nothing ends it early, not the
     /// start window nor a person's confirmation (§7.3, decision 185).
     Held,
+    /// The hub's own claim, while `machine`, which left its previous hub,
+    /// is held after leaving until `until` on the hub's clock, and either
+    /// reported the repository or hasn't reported since the hold began:
+    /// that hub's other machines may still maintain it under its leases
+    /// (§7.3, I1; #2078).
+    HeldAfterLeaving { machine: AgentId, until: Timestamp },
 }
 
 /// A release refused: the agent holds no lease of that epoch, so nothing
@@ -366,6 +372,12 @@ impl RepositoryOwnership {
     /// ([`StartWindow::awaited_by_hub`]); otherwise the hub is granted a new
     /// lease at the next epoch (decision 207).
     ///
+    /// Before any of that, while `held`, the hold after leaving of a
+    /// machine that reported the repository or hasn't reported since it
+    /// began ([`latest_among`](super::latest_among)), the claim is refused
+    /// naming that machine and the hold's end, and nothing changes: no
+    /// lease is granted or renewed, whoever's binds (#2078).
+    ///
     /// Unlike a machine's claim, it isn't refused because other machines
     /// use the repository, as the hub is the owner several machines share
     /// (§7.3, "Owner"), and it proves nothing, as the registry is the hub's
@@ -374,9 +386,11 @@ impl RepositoryOwnership {
         &mut self,
         window: &StartWindow,
         reporters: &BTreeSet<AgentId>,
+        held: Option<HeardHoldAfterLeaving>,
         hub: AgentId,
         now: Timestamp,
     ) -> Result<Lease, ClaimRefused> {
+        let _ = held;
         match self.binding(now).copied() {
             Some(lease) if lease.holder != hub => Err(ClaimRefused::HeldByAnother(lease.holder)),
             Some(lease) => Ok(self.renew(lease, now)),

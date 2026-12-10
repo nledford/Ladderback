@@ -347,6 +347,15 @@ pub enum TurnRefusal {
     /// runs nothing in the repository `alias` but checks until a token
     /// pairs it again (I1; decision 212).
     HubForked { alias: RepositoryAlias },
+    /// This machine runs the hub, and a machine that left its previous hub
+    /// is held after leaving until `until`, on the hub's clock, while that
+    /// hub's other machines may still maintain the repository `alias`;
+    /// `machine` is its hostname, or none (I1; #2078).
+    HeldForMachineThatLeft {
+        alias: RepositoryAlias,
+        machine: Option<String>,
+        until: Timestamp,
+    },
     /// The hub holds the prune of the repository `alias` (§7.3, layer 2).
     PruneHeld { alias: RepositoryAlias },
     /// Another maintenance operation, `running`, holds the repository (I7).
@@ -369,6 +378,7 @@ impl TurnRefusal {
             Self::HeldAfterLeaving { .. } => "maintenance-held-after-leaving",
             Self::HoldAfterLeavingUnreadable { .. } => "maintenance-hold-after-leaving-unreadable",
             Self::HubForked { .. } => "maintenance-hub-forked",
+            Self::HeldForMachineThatLeft { .. } => "maintenance-held-for-machine-that-left",
             Self::PruneHeld { .. } => "maintenance-prune-held",
             Self::Busy { .. } => "maintenance-busy",
         }

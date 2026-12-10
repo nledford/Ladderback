@@ -546,7 +546,17 @@ async fn a_second_computer_under_one_id_is_refused_and_the_first_kept() {
         let identity = identity.clone();
         async move {
             connecting_on(identity, connector, Some(identifier(n)))
-                .connect_stating(agent_id(1), hostname(1), zone, None, None, statement)
+                .connect_stating(
+                    agent_id(1),
+                    hostname(1),
+                    zone,
+                    None,
+                    None,
+                    AfterLeaving {
+                        old_hub_gone: statement,
+                        held: None,
+                    },
+                )
                 .await
                 .map(|(connected, _)| connected)
         }
@@ -623,7 +633,17 @@ async fn a_statement_is_logged_once_and_another_logged_again() {
         hub.clock.advance(SignedDuration::from_secs(60));
         let connector = Arc::new(LoopbackHubConnector::to(hub.pairing.clone()));
         connecting(identity.clone(), connector)
-            .connect_stating(agent_id(1), hostname(1), None, None, None, Some(statement))
+            .connect_stating(
+                agent_id(1),
+                hostname(1),
+                None,
+                None,
+                None,
+                AfterLeaving {
+                    old_hub_gone: Some(statement),
+                    held: None,
+                },
+            )
             .await
             .unwrap();
     }
@@ -653,7 +673,17 @@ async fn a_statement_naming_the_hub_hearing_it_keeps_nothing() {
     hub.clock.advance(SignedDuration::from_secs(60));
     let connector = Arc::new(LoopbackHubConnector::to(hub.pairing.clone()));
     connecting(identity, connector)
-        .connect_stating(agent_id(1), hostname(1), None, None, None, Some(statement))
+        .connect_stating(
+            agent_id(1),
+            hostname(1),
+            None,
+            None,
+            None,
+            AfterLeaving {
+                old_hub_gone: Some(statement),
+                held: None,
+            },
+        )
         .await
         .unwrap();
     assert!(hub.registry.old_hubs_gone().await.unwrap().is_empty());
@@ -689,7 +719,17 @@ async fn a_new_statement_is_told_to_the_browsers_and_one_heard_again_is_not() {
         hub.clock.advance(SignedDuration::from_secs(60));
         let connector = Arc::new(LoopbackHubConnector::to(hub.pairing.clone()));
         connecting(identity.clone(), connector)
-            .connect_stating(agent_id(1), hostname(1), None, None, None, Some(statement))
+            .connect_stating(
+                agent_id(1),
+                hostname(1),
+                None,
+                None,
+                None,
+                AfterLeaving {
+                    old_hub_gone: Some(statement),
+                    held: None,
+                },
+            )
             .await
             .unwrap();
     }

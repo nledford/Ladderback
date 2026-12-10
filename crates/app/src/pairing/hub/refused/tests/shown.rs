@@ -376,6 +376,28 @@ impl OwnershipRegistry for RemovedBetweenReads {
             .await
     }
 
+    async fn hear_hold_after_leaving(
+        &self,
+        agent: AgentId,
+        until: Timestamp,
+        now: Timestamp,
+    ) -> Result<domain::maintenance::Heard, StoreError> {
+        self.registry
+            .hear_hold_after_leaving(agent, until, now)
+            .await
+    }
+
+    async fn end_hold_after_leaving(&self, agent: AgentId) -> Result<(), StoreError> {
+        self.registry.end_hold_after_leaving(agent).await
+    }
+
+    async fn holds_after_leaving(
+        &self,
+        now: Timestamp,
+    ) -> Result<Vec<domain::maintenance::HeardHoldAfterLeaving>, StoreError> {
+        self.registry.holds_after_leaving(now).await
+    }
+
     async fn recovery(&self) -> Result<HubRecovery, StoreError> {
         self.registry.recovery().await
     }
@@ -559,6 +581,28 @@ impl OwnershipRegistry for CountedOwnership {
         self.registry
             .claim_own(hub, repository, now, window, elsewhere)
             .await
+    }
+
+    async fn hear_hold_after_leaving(
+        &self,
+        agent: AgentId,
+        until: Timestamp,
+        now: Timestamp,
+    ) -> Result<domain::maintenance::Heard, StoreError> {
+        self.registry
+            .hear_hold_after_leaving(agent, until, now)
+            .await
+    }
+
+    async fn end_hold_after_leaving(&self, agent: AgentId) -> Result<(), StoreError> {
+        self.registry.end_hold_after_leaving(agent).await
+    }
+
+    async fn holds_after_leaving(
+        &self,
+        now: Timestamp,
+    ) -> Result<Vec<domain::maintenance::HeardHoldAfterLeaving>, StoreError> {
+        self.registry.holds_after_leaving(now).await
     }
 
     async fn recovery(&self) -> Result<HubRecovery, StoreError> {

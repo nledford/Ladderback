@@ -16,8 +16,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use domain::fleet::{GENERATION, Hostname};
 use domain::maintenance::{
-    ClaimOutcome, ClaimRefused, Lease, LeaseEpoch, NoLease, ProvenFloor, ReleaseRefused,
-    RepositoryReports, StartWindow, Verdict,
+    ClaimOutcome, ClaimRefused, Heard, Lease, LeaseEpoch, NoLease, ProvenFloor, ReleaseRefused,
+    ReportedHold, RepositoryReports, StartWindow, Verdict,
 };
 use domain::planning::Maintenance;
 use domain::{AgentId, RepositoryId, SignedDuration, Timestamp};
@@ -249,6 +249,7 @@ impl RepositoryOwners {
             | ClaimRefused::EpochsSpent
             | ClaimRefused::Recovering
             | ClaimRefused::Held => Verdict::Deferred,
+            ClaimRefused::HeldAfterLeaving { .. } => todo!(),
         })
     }
 
@@ -449,6 +450,7 @@ impl RepositoryOwners {
             Err(ClaimRefused::Starting) => Err(self.starting(repository, &window).await?),
             Err(ClaimRefused::Recovering) => Err(NoLease::HubRecovering),
             Err(ClaimRefused::Held) => Err(NoLease::RecoveryHold),
+            Err(ClaimRefused::HeldAfterLeaving { .. }) => todo!(),
             Err(
                 refused @ (ClaimRefused::Shared
                 | ClaimRefused::Unproven
@@ -462,6 +464,24 @@ impl RepositoryOwners {
                 });
             }
         })
+    }
+
+    /// Keeps that `agent`, which left its previous hub, is held after
+    /// leaving as its `Hello` told: until `held` from the hub's now, the
+    /// later end winning (#2078). When the end kept changed, the drive
+    /// is flushed before this returns, so a `Welcome` signed after it
+    /// never answers a hold a power cut could take back. What hearing it
+    /// did.
+    pub async fn hear_hold(&self, agent: AgentId, held: ReportedHold) -> Result<Heard, StoreError> {
+        let _ = (agent, held);
+        todo!()
+    }
+
+    /// Ends the hold after leaving kept for `agent`, as its person said
+    /// the hub it left is gone (#2078).
+    pub async fn end_hold(&self, agent: AgentId) -> Result<(), StoreError> {
+        let _ = agent;
+        todo!()
     }
 
     /// Whether [`claim_own`](Self::claim_own) would grant the hub

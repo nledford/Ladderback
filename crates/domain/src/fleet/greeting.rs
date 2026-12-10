@@ -14,7 +14,7 @@ use super::outbox::OutboxPosition;
 use super::registry::AgentStatus;
 use super::signed::{EpochSeconds, Handshakes, WireName};
 use super::zone::MachineZone;
-use crate::maintenance::OldHubGone;
+use crate::maintenance::{OldHubGone, ReportedHold};
 
 /// The sync protocols one side speaks: every one from `lowest` to
 /// `highest`.
@@ -147,6 +147,10 @@ pub struct Hello {
     /// left is gone, while it stands (#2078); none when there is none, from
     /// a build before it, or when what was sent can't be one.
     pub old_hub_gone: Option<OldHubGone>,
+    /// The machine's hold after leaving its previous hub, while it runs
+    /// (#2078): how long it still runs and the hub it names; none when
+    /// there is none, from a build before it, or for 0 seconds.
+    pub held_after_leaving: Option<ReportedHold>,
 }
 
 /// The hub's answer to `Hello`.

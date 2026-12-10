@@ -3,9 +3,9 @@ use std::sync::{Mutex, PoisonError};
 
 use async_trait::async_trait;
 use domain::maintenance::{
-    ClaimRefused, HubRecovery, Lease, LeaseEpoch, ProvenFloor, RefusedFor, ReleaseRefused,
-    RepositoryOwnership, RepositoryReport, RepositoryReports, StartWindow, held_epoch,
-    report_counts,
+    ClaimRefused, Heard, HeardHoldAfterLeaving, HubRecovery, Lease, LeaseEpoch, ProvenFloor,
+    RefusedFor, ReleaseRefused, RepositoryOwnership, RepositoryReport, RepositoryReports,
+    StartWindow, held_epoch, report_counts,
 };
 use domain::{AgentId, RepositoryId, Timestamp};
 
@@ -47,6 +47,15 @@ struct Refusal {
 impl InMemoryOwnershipRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The registry as it asks `agents` whether a machine is approved, as
+    /// the store reads its machines: only an approved machine's hold after
+    /// leaving awaits its report (#2078).
+    #[must_use]
+    pub fn with_agents(self, agents: std::sync::Arc<dyn crate::ports::AgentRegistry>) -> Self {
+        let _ = agents;
+        self
     }
 
     fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
@@ -193,7 +202,30 @@ impl OwnershipRegistry for InMemoryOwnershipRegistry {
         Ok(owners
             .entry(repository.clone())
             .or_insert_with(|| RepositoryOwnership::new(repository.clone()))
-            .claim_by_hub(window, &reporters, hub, now))
+            .claim_by_hub(window, &reporters, None, hub, now))
+    }
+
+    async fn hear_hold_after_leaving(
+        &self,
+        agent: AgentId,
+        until: Timestamp,
+        now: Timestamp,
+    ) -> Result<Heard, StoreError> {
+        let _ = (agent, until, now);
+        todo!()
+    }
+
+    async fn end_hold_after_leaving(&self, agent: AgentId) -> Result<(), StoreError> {
+        let _ = agent;
+        todo!()
+    }
+
+    async fn holds_after_leaving(
+        &self,
+        now: Timestamp,
+    ) -> Result<Vec<HeardHoldAfterLeaving>, StoreError> {
+        let _ = now;
+        todo!()
     }
 
     async fn reporters(&self, repository: &RepositoryId) -> Result<BTreeSet<AgentId>, StoreError> {

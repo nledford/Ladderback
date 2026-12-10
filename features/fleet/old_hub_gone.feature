@@ -34,6 +34,13 @@ Feature: Saying at the machine's terminal that the hub it left is gone
   nothing. A connection that says nothing of it, as `ladderback hub-status`
   makes, leaves what the hub was told.
 
+  While the hold runs, the machine tells the hub it pins next, in the same
+  first message, how long the hold still runs. That hub keeps the end by
+  its own clock and maintains none of the repositories the machine
+  reports, nor any at all until the machine has first reported, until the
+  hold ends or the person says the hub the machine left is gone. A hub
+  isn't held by a machine that left that same hub.
+
   Rule: Saying the hub it left is gone ends the hold after leaving
 
     Scenario: A machine whose person says its old hub is gone maintains again at once
@@ -182,3 +189,56 @@ Feature: Saying at the machine's terminal that the hub it left is gone
       And the agent connected to the other hub
       When the agent connects to the other hub saying nothing of a previous hub
       Then the other hub still lists "laptop" as approved, saying its person said its previous hub is gone
+
+  Rule: The next hub honors the hold
+
+    Scenario: The next hub doesn't maintain what a held machine reports
+      Given an agent that left its hub and asks to maintain "photos"
+      And the agent paired with another hub, which approved it
+      And the other hub asks to maintain "photos" itself
+      When the agent connects to the other hub
+      Then the other hub's own maintenance of "photos" is refused because "laptop" is held after leaving, for 7 days and an hour
+
+    Scenario: A machine approved while held holds the next hub until it reports
+      Given an agent that left its hub and asks to maintain "photos"
+      And the agent paired with another hub
+      And the other hub asks to maintain "music" itself
+      And the agent connected to the other hub
+      When the other hub approves the agent
+      Then the other hub's own maintenance of "music" is refused because "laptop" is held after leaving, for 7 days and an hour
+      When the agent connects to the other hub
+      Then the other hub's own maintenance of "music" is permitted
+
+    Scenario: A machine whose clock runs a year ahead holds the next hub no longer
+      Given an agent whose clock runs a year ahead of the other hub's, that left its hub and asks to maintain "photos"
+      And the agent paired with another hub, which approved it
+      And the other hub asks to maintain "photos" itself
+      When the agent connects to the other hub
+      Then the other hub's own maintenance of "photos" is refused because "laptop" is held after leaving, for 7 days and an hour
+      When 7 days and an hour pass on the other hub's clock
+      Then the other hub's own maintenance of "photos" is permitted
+
+    Scenario: Saying the old hub is gone frees the next hub at the next connection
+      Given an agent that left its hub and asks to maintain "photos"
+      And the agent paired with another hub, which approved it
+      And the other hub asks to maintain "photos" itself
+      When the agent connects to the other hub
+      Then the other hub's own maintenance of "photos" is refused because "laptop" is held after leaving
+      When the person says the hub the agent left is gone
+      And the agent connects to the other hub
+      Then the other hub's own maintenance of "photos" is permitted
+
+    Scenario: A connection that says nothing of a hold leaves it as it was
+      Given an agent that left its hub and asks to maintain "photos"
+      And the agent paired with another hub, which approved it
+      And the other hub asks to maintain "photos" itself
+      And the agent connected to the other hub
+      When the agent connects to the other hub saying nothing of a previous hub
+      Then the other hub's own maintenance of "photos" is refused because "laptop" is held after leaving
+
+    Scenario: A hold the machine can't read holds the next hub too
+      Given an agent that left its hub, whose hold can't be read, and asks to maintain "photos"
+      And the agent paired with another hub, which approved it
+      And the other hub asks to maintain "photos" itself
+      When the agent connects to the other hub
+      Then the other hub's own maintenance of "photos" is refused because "laptop" is held after leaving, for 7 days and an hour

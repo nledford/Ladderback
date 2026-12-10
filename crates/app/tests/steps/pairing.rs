@@ -99,6 +99,16 @@ struct Hub {
     heard: Arc<std::sync::Mutex<futures::stream::BoxStream<'static, api::UiEvent>>>,
     /// The views of its Recovery Kit.
     kit_views: Arc<app::fakes::InMemoryKitViews>,
+    /// Who maintains each repository its machines report, and the registry
+    /// it keeps them in: none on a hub started again on its registry.
+    owners: Option<HubOwners>,
+}
+
+/// A hub's side of repository ownership, and the registry it keeps.
+#[derive(Clone)]
+struct HubOwners {
+    use_case: Arc<RepositoryOwners>,
+    registry: Arc<InMemoryOwnershipRegistry>,
 }
 
 impl Hub {
@@ -135,13 +145,18 @@ impl Hub {
             clock.clone(),
             version.to_owned(),
         )
-        .with_inbox(inbox.clone())
-        .with_owners(Arc::new(RepositoryOwners::new(
-            registry.clone(),
-            Arc::new(InMemoryOwnershipRegistry::new()),
-            clock.clone(),
-            Arc::new(app::fakes::InMemoryDriveFlush::default()),
-        )));
+        .with_inbox(inbox.clone());
+        let ownership = Arc::new(InMemoryOwnershipRegistry::new().with_agents(registry.clone()));
+        let owners = HubOwners {
+            use_case: Arc::new(RepositoryOwners::new(
+                registry.clone(),
+                ownership.clone(),
+                clock.clone(),
+                Arc::new(app::fakes::InMemoryDriveFlush::default()),
+            )),
+            registry: ownership,
+        };
+        let pairing = pairing.with_owners(owners.use_case.clone());
         let events = Arc::new(app::event_bus::BroadcastEventBus::new());
         let heard = Arc::new(std::sync::Mutex::new(
             app::ports::EventBus::subscribe(&*events).await,
@@ -165,6 +180,7 @@ impl Hub {
             events,
             heard,
             kit_views,
+            owners: Some(owners),
         }
     }
 
@@ -244,6 +260,7 @@ impl Hub {
             events: self.events.clone(),
             heard: self.heard.clone(),
             kit_views: self.kit_views.clone(),
+            owners: None,
         }
     }
 }

@@ -253,6 +253,34 @@ async fn i1_the_hubs_recovery_hold_refuses_its_own_maintenance_at_the_start() {
     }
 }
 
+/// The hub's own maintenance refused while a machine that left its
+/// previous hub is held after leaving is logged under the code its
+/// refusal answers, and a run that waited for its turn ends with that
+/// refusal, naming the machine or none (#2078).
+#[test]
+fn a_refusal_for_a_machine_held_after_leaving_is_logged_and_ends_a_waiting_run_under_its_code() {
+    let until = Timestamp::from_second(1_800_000_000).expect("a time");
+    let demo = alias();
+    for machine in [Some("laptop".to_owned()), None] {
+        let why = NoLease::HeldForMachineThatLeft {
+            machine: machine.clone(),
+            until,
+        };
+        let refusal = TurnRefusal::HeldForMachineThatLeft {
+            alias: demo.clone(),
+            machine,
+            until,
+        };
+        assert_eq!(no_lease_because(&why).0, refusal.code());
+        assert_eq!(
+            crate::maintenance::types::SlotRefused::NoLease(why)
+                .failure(&demo)
+                .ok(),
+            Some(domain::execution::FailureReason::TurnRefused(refusal))
+        );
+    }
+}
+
 /// A start on a machine paired with a hub is refused, nothing stored,
 /// until the machine holds a live lease on the repository the job
 /// opens, and the refusal is logged with why (I1, §7.3).
@@ -716,6 +744,29 @@ impl crate::ports::OwnershipRegistry for Unreadable {
         Result<domain::maintenance::Lease, domain::maintenance::ClaimRefused>,
         crate::ports::StoreError,
     > {
+        Err(locked())
+    }
+
+    async fn hear_hold_after_leaving(
+        &self,
+        _agent: AgentId,
+        _until: Timestamp,
+        _now: Timestamp,
+    ) -> Result<domain::maintenance::Heard, crate::ports::StoreError> {
+        Err(locked())
+    }
+
+    async fn end_hold_after_leaving(
+        &self,
+        _agent: AgentId,
+    ) -> Result<(), crate::ports::StoreError> {
+        Err(locked())
+    }
+
+    async fn holds_after_leaving(
+        &self,
+        _now: Timestamp,
+    ) -> Result<Vec<domain::maintenance::HeardHoldAfterLeaving>, crate::ports::StoreError> {
         Err(locked())
     }
 

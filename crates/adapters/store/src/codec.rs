@@ -673,6 +673,7 @@ fn turn_refusal_args(refusal: &TurnRefusal) -> Vec<(&'static str, MsgArg)> {
                 },
             ),
         ],
+        TurnRefusal::HeldForMachineThatLeft { .. } => todo!(),
         TurnRefusal::Busy { running } => vec![(
             "operation",
             MsgArg::Text(running.as_uuid().hyphenated().to_string()),
@@ -1112,6 +1113,37 @@ mod tests {
             let reason = FailureReason::TurnRefused(refusal);
             let columns = encode_failure(&reason).expect("the failure encodes");
             assert_eq!((columns.code, columns.args.as_str()), (code, args));
+            assert_eq!(columns.detail, None);
+            assert_eq!(round_trip(&reason), reason);
+        }
+    }
+
+    /// The hub's own maintenance refused for a machine held after leaving
+    /// its previous hub keeps the alias, the machine's hostname when it is
+    /// named, and the hold's end, and reads back as it was (#2078).
+    #[test]
+    fn a_turn_refused_for_a_machine_that_left_round_trips() {
+        let until = domain::Timestamp::from_millisecond(1_800_000_000_123).unwrap();
+        for (machine, args) in [
+            (
+                Some("laptop".to_owned()),
+                r#"[["alias",{"type":"text","value":"nas"}],["machine",{"type":"text","value":"laptop"}],["until",{"type":"timestamp","value":{"utc_ms":1800000000123}}]]"#,
+            ),
+            (
+                None,
+                r#"[["alias",{"type":"text","value":"nas"}],["until",{"type":"timestamp","value":{"utc_ms":1800000000123}}]]"#,
+            ),
+        ] {
+            let reason = FailureReason::TurnRefused(TurnRefusal::HeldForMachineThatLeft {
+                alias: RepositoryAlias::parse("nas").unwrap(),
+                machine,
+                until,
+            });
+            let columns = encode_failure(&reason).expect("the failure encodes");
+            assert_eq!(
+                (columns.code, columns.args.as_str()),
+                ("maintenance-held-for-machine-that-left", args)
+            );
             assert_eq!(columns.detail, None);
             assert_eq!(round_trip(&reason), reason);
         }
