@@ -1,0 +1,20 @@
+# The en-US text each message of this catalog was translated from: its ID
+# and the SHA-256 of that text (technical design §8.4, decision 101).
+# Written by `just accept-translations` when a translation is accepted
+# after review; don't edit it by hand.
+-api-token 9579ebbdd100b8acb524f9091650c3e323623a4d31b517bf523f6f7b07791d0f
+-brand-name 9433c986b68439141c320f5d246471564c3609fb11a72d84a9d58d951babd254
+-dry-run-allowlist 619ec5c24906d84bab4d2bc78b4b317cb727f4afbd35d10c35b2752d61bb7e4c
+-full-disk-access 1cb6cff0db189ba4bc828a810cbbb266ac8a8b586e84fc1fa341a5441db0de63
+-hub 8129c855aa1d7bf14251ace97f9121bd21c048ccc6638f52ea707c9235cedb10
+-index b4d8a7f91ce53cf50400a93d08ee9ea7bf6e6c13b7b4459ce6709e0265a5a214
+-machine 586c9b5d23246ebd0d6b3bde062f47c646586288bf83ce27c2eeb85052c749e9
+-pack d993cc0b08fc7262333b6edf206dcc260dc64ec9f4e7f0d808fff8a76ba956d8
+-recent-log 4c6bc4303715af07e2703bd7125bac502426af2262ebf8a6d85597718d8e6145
+-repository f5afc75ea074f4092951c724511e156166567378b250046764fa2da5256851e0
+-snapshot 0c10013ff7c866eef3e07604ec7c6f9f97b35102d10ad89cf0ee43b48ebdd460
+ui-language-browser 9074cb7b34f35057aa93038f4d7cfa0c53307f213a86cd533b104aff1b416f54
+ui-language-heading 482f567ba24a40b4650b9045cd26d7975fddb9f71cf7d3ba702cb77eaaf2e1fe
+ui-language-legend 93677c3653578b5a9c4d9c14f368d611aa40fb884dbbda601ffd34dd41be8701
+ui-language-name a50d6b38bd5a93ea20b7c77ad0fe4d5b4ffd306c4283bffe6312cdeb3dcf96ce
+ui-language-save 3b281d802b850a5483c08738ba15a82546e8295e9e507b530682e304bb0b642c

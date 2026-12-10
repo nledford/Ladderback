@@ -273,7 +273,7 @@ fn the_chain_lists_the_preferred_locales_first_and_ends_with_en_us() {
 
 #[test]
 fn the_embedded_catalogs_answer_for_any_preference() {
-    let localizer = Localizer::new(&[tag("de-DE"), tag("ja")]);
+    let localizer = Localizer::new(&[tag("de-DE"), tag("fr")]);
     assert_eq!(localizer.locales(), [tag("en-US")]);
     let shown = localizer.message(
         id("cli-listening"),

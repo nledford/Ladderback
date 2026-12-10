@@ -20,6 +20,7 @@ Feature: Choosing the language of the web UI
     Then the group "Show Ladderback in" offers the radios, in order:
       | The browser's languages |
       | English                 |
+      | 日本語                  |
       | Eƞɠŀişħ                 |
       | Ǝuƃʅısɥ                 |
     And the radio "The browser's languages" of the group "Show Ladderback in" is checked
@@ -48,8 +49,15 @@ Feature: Choosing the language of the web UI
     Examples:
       | name    | language | direction |
       | English | en-US    | ltr       |
+      | 日本語  | ja       | ltr       |
       | Eƞɠŀişħ | en-XA    | ltr       |
       | Ǝuƃʅısɥ | ar       | rtl       |
+
+  Scenario: Japanese can be selected for review in a development build
+    When I open the address "/settings?locale=ja"
+    Then the page language is "ja"
+    And the text direction is "ltr"
+    And the page shows the section heading "言語"
 
   Scenario: A language chosen by keyboard alone shows the page in it, now and after a reload
     When I open the address "/settings"

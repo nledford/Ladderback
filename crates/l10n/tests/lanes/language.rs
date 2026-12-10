@@ -28,6 +28,30 @@ fn a_page_in_american_english_declares_en_us_and_runs_left_to_right() {
     assert_eq!(localizer.direction(), Direction::Ltr);
 }
 
+#[cfg(feature = "pseudo")]
+#[test]
+fn japanese_is_available_for_review_with_english_fallback() {
+    let localizer = Localizer::new(&[tag("ja")]);
+    assert_eq!(localizer.language(), tag("ja"));
+    assert_eq!(localizer.direction(), Direction::Ltr);
+    assert_eq!(
+        localizer.message(l10n::msg::UI_LANGUAGE_NAME, &[]).text(),
+        "日本語"
+    );
+    assert_eq!(
+        localizer
+            .message(l10n::msg::UI_LANGUAGE_HEADING, &[])
+            .text(),
+        "言語"
+    );
+    assert_eq!(
+        localizer
+            .message(l10n::msg::UI_LANGUAGE_NOT_KEPT, &[])
+            .text(),
+        "This browser didn't keep the language. Its settings may stop sites from keeping anything."
+    );
+}
+
 #[test]
 fn a_page_declares_the_first_locale_it_is_shown_in() {
     let catalogs = [catalog("en-US"), catalog("de")];
