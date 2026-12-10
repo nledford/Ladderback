@@ -71,6 +71,18 @@ async fn a_daemon_started_again_sees_the_same_password_as_before() {
 }
 
 #[tokio::test]
+async fn an_argon2_0_5_hash_still_verifies() {
+    // Produced by argon2 0.5.3 with the default parameters and a fixed salt.
+    let hash = "$argon2id$v=19$m=19456,t=2,p=1$ZGVtby1zYWx0LTE2Ynl0ZQ$\
+                j3scPqV4JyGo/fQWC65cDoUB8U/lrmtLSFuj7r2wEG0";
+    let data = tempfile::tempdir().unwrap();
+    write_hash(&data.path().join(FILE), hash).unwrap();
+    let kept = FileAdminPassword::in_data_dir(data.path());
+    assert_eq!(kept.verify(&password("demo-admin-pass")).await, Ok(true));
+    assert_eq!(kept.verify(&password("wrong-admin-pass")).await, Ok(false));
+}
+
+#[tokio::test]
 async fn the_fingerprint_is_of_the_hash_s_salt() {
     // The salt is drawn anew by each `set-password`, so it tells passwords
     // apart; it is no secret, so its SHA-256 tells nothing of the password.
@@ -80,14 +92,9 @@ async fn the_fingerprint_is_of_the_hash_s_salt() {
                 C3Ssyc5K5ZJ3V4EWRuAyQCm7AaRtPXV1SwuFt4cQwpY";
     write_hash(&data.path().join(FILE), hash).unwrap();
     // SHA-256 of "ZGVtby1zYWx0LTE2Ynl0ZQ", its first 8 bytes big-endian.
-    let expected = {
-        use sha2::{Digest as _, Sha256};
-        let digest = Sha256::digest(b"ZGVtby1zYWx0LTE2Ynl0ZQ");
-        u64::from_be_bytes(digest[..8].try_into().unwrap())
-    };
     assert_eq!(
         kept.fingerprint().map(PasswordFingerprint::value),
-        Ok(expected)
+        Ok(0x7ef4_621f_05c1_5875)
     );
 }
 
@@ -99,7 +106,14 @@ async fn only_an_argon2id_hash_is_kept_never_the_password() {
     kept.set(&password("demo-admin-pass")).await.unwrap();
     assert!(kept.is_set().unwrap());
     let text = std::fs::read_to_string(data.path().join(FILE)).unwrap();
-    assert!(text.starts_with("$argon2id$"), "{text}");
+    // The parameters security §10.1 states (about 19 MiB, two passes, one
+    // lane), so a dependency bump that changes argon2's defaults fails here.
+    let salt = text.strip_prefix("$argon2id$v=19$m=19456,t=2,p=1$");
+    assert_eq!(
+        salt.and_then(|rest| rest.split('$').next()).map(str::len),
+        Some(22),
+        "{text}"
+    );
     assert!(!text.contains("demo-admin-pass"));
     assert!(!data.path().join("admin-password.partial").exists());
 }

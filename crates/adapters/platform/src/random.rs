@@ -4,7 +4,6 @@ use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use app::ports::{Random, RandomUnavailable};
-use argon2::password_hash::rand_core::{OsRng, RngCore};
 use domain::access::TOKEN_BYTES;
 use domain::execution::next_run::RandomDraw;
 
@@ -29,9 +28,7 @@ impl Random for OsRandom {
 
     fn token(&self) -> Result<[u8; TOKEN_BYTES], RandomUnavailable> {
         let mut bytes = [0; TOKEN_BYTES];
-        OsRng
-            .try_fill_bytes(&mut bytes)
-            .map_err(|error| RandomUnavailable(error.to_string()))?;
+        getrandom::fill(&mut bytes).map_err(|error| RandomUnavailable(error.to_string()))?;
         Ok(bytes)
     }
 }

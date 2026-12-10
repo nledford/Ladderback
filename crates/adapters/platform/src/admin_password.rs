@@ -9,8 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
 use app::ports::{AdminPassword, AdminPasswordError};
-use argon2::password_hash::rand_core::{OsRng, RngCore};
-use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash};
 use argon2::{Algorithm, Argon2};
 use async_trait::async_trait;
 use domain::access::{Password, PasswordFingerprint};
@@ -166,7 +165,7 @@ fn salt_fingerprint(hash: &str) -> Result<PasswordFingerprint, AdminPasswordErro
         .ok_or_else(|| {
             AdminPasswordError::Unreadable("the password hash has no salt".to_owned())
         })?;
-    let digest: [u8; 32] = Sha256::digest(salt.as_str().as_bytes()).into();
+    let digest: [u8; 32] = Sha256::digest(salt.to_salt_string().as_ref().as_bytes()).into();
     let [a, b, c, d, e, f, g, h, ..] = digest;
     Ok(PasswordFingerprint::new(u64::from_be_bytes([
         a, b, c, d, e, f, g, h,
@@ -219,7 +218,7 @@ impl AdminPassword for FileAdminPassword {
                 .map_err(|error| AdminPasswordError::Unreadable(error.to_string()))?;
             match Argon2::default().verify_password(attempt.expose().as_bytes(), &parsed) {
                 Ok(()) => Ok(true),
-                Err(argon2::password_hash::Error::Password) => Ok(false),
+                Err(argon2::password_hash::Error::PasswordInvalid) => Ok(false),
                 Err(error) => Err(AdminPasswordError::Unreadable(error.to_string())),
             }
         })
@@ -229,11 +228,8 @@ impl AdminPassword for FileAdminPassword {
 
     async fn set(&self, password: &Password) -> Result<(), AdminPasswordError> {
         let unwritable = |text: String| AdminPasswordError::Unwritable(text);
-        let mut salt = [0u8; 16];
-        OsRng
-            .try_fill_bytes(&mut salt)
+        let salt = argon2::password_hash::try_generate_salt()
             .map_err(|error| unwritable(error.to_string()))?;
-        let salt = SaltString::encode_b64(&salt).map_err(|error| unwritable(error.to_string()))?;
         let password = password.clone();
         let path = self.path.clone();
         let permit = Arc::clone(&self.hashing)
@@ -243,7 +239,7 @@ impl AdminPassword for FileAdminPassword {
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let hash = Argon2::default()
-                .hash_password(password.expose().as_bytes(), &salt)
+                .hash_password_with_salt(password.expose().as_bytes(), &salt)
                 .map_err(|error| unwritable(error.to_string()))?
                 .to_string();
             write_hash(&path, &hash).map_err(|error| unwritable(error.to_string()))
