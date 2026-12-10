@@ -800,9 +800,13 @@ impl ConnectToHub {
     }
 
     /// The fork the pin keeps and hasn't marked told, with its two hubs;
-    /// none when the pin can't be read.
-    pub async fn fork_to_tell(&self) -> Option<(ForkId, ForkedHubs)> {
-        self.identity.pin().await.ok().flatten()?.fork_to_tell()
+    /// none when it keeps none, or keeps one marked told.
+    pub async fn fork_to_tell(&self) -> Result<Option<(ForkId, ForkedHubs)>, IdentityError> {
+        Ok(self
+            .identity
+            .pin()
+            .await?
+            .and_then(|pin| pin.fork_to_tell()))
     }
 
     /// Marks `id`, the fork the machine told its rules of, in the pin, read

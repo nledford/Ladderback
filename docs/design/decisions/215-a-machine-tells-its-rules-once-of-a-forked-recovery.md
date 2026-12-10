@@ -16,7 +16,7 @@ A forked recovery pauses every deletion on the machine until a person stops one 
 ## Consequences
 
 - The machine looks for a fork to tell after each session that ends, at a held connection's first look and every 15 minutes while it holds. It tells it whether its hub approved it, holds it pending or refused it: unlike `hub.unreachable`, the fork is the machine's own finding, not its hub's answer.
-- A pin that can't take the mark is logged once per fork and daemon start; the fork is kept in memory as told, so it is told once more at each daemon start until the pin takes it.
+- A pin that can't take the mark is logged once per fork and daemon start; the fork is kept in memory as told until the pin takes the mark, or a look sees the pin keep no untold fork of it, so it is told once more at each daemon start until then. A later fork of the same keys and instant is then told, its refused mark logged again.
 
 ## Known limits
 
@@ -24,3 +24,4 @@ A forked recovery pauses every deletion on the machine until a person stops one 
 - **One repeat after a crash** between telling the rules and writing the mark, or after a macOS power cut: the pin is written with `fsync`, not `F_FULLFSYNC` (#2135).
 - **One repeat when the hub connection fails while a channel is slow**: the failure ends the telling on the held connection before a rule's answer is taken, and the look after the session tells the rules again.
 - **Up to 15 minutes late for a fork kept while a connection holds**, as when the person gives the machine another hub's address: the held connection looks again only every 15 minutes.
+- **A later fork of the same keys and instant marked untold** when the pin keeps it before the earlier fork's mark is taken, while that fork is being told or its mark is refused: the pin names a fork by its keys and instant only. It needs a fork kept again at the same second, which `fork-ended` refuses on the same pin.
