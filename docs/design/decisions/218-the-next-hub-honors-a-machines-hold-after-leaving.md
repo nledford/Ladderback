@@ -23,11 +23,25 @@
 
 ## Known limits
 
-- **Only the hub's own maintenance is held here.** Another machine's claim is decided as before: refused as shared while the held machine's reports named the repository within 7 days.
 - **The hub learns only of repositories the machine reports,** at most 9 per report. A repository it starts using after this session's report waits for its next one (#2045).
 - **A run the hub started before it heard of the hold runs to its end.** A prune stops at its first delete.
 - **A clock set forward on the hub ends the hold early.**
 - **A data folder restored from before the hub heard of the hold** drops what it kept: the hub behaves as before this decision until the machine's next `Hello`, as decision 207's restore from an old backup.
 - **A statement ending a hold isn't logged by the hub as ending it.** The hub can't tell whether a statement ended a hold, and logging each would repeat at every sync while it stands; the statement itself is logged once when first heard (decision 217).
 - **Every machine of the fleet must run this release:** an older machine tells no hold, and an older hub ignores one.
-- **A row whose machine ID can't be read fails the hub's claims** until a person mends the database. One whose end can't be read, beyond the times the hub reads either way, fails them until the machine's next `Hello` replaces it.
+- **A row whose machine ID can't be read fails the hub's claims, every machine's report and so its sync** until a person mends the database. One whose end can't be read, beyond the times the hub reads either way, fails them until the machine's next `Hello` replaces it.
+
+## Amended: other machines' claims (2026-12-10, #2078, slice 4a-2)
+
+The hold now keeps other machines from the repositories too, as the hub's own maintenance is kept from them; slice 4a-1 left their claims decided as before.
+
+- **Refused while the hold runs.** Another machine's claim on a repository the held machine's reports ever named is refused for that hold, and the machine is shown it as another machine using the repository, as a shared repository's claim (maintainer's choice). No lease is granted until the hold ends. The held machine's own claims are decided as before.
+- **A lease granted before the hub heard the hold is withdrawn** (maintainer's choice). Its claim is refused too, proved or not, so the hub's next answer leaves the lease out and its holder lets it go: an online holder stops at its next sync. The registry keeps the lease binding until it runs out, so no other machine is granted the repository meanwhile; once the hold ends, its claim is decided as [decision 194](194-a-holder-renews-only-the-lease-it-proves-it-holds.md) decides one whose holder no longer proves its lease.
+- **Until the held machine reports** (maintainer's choice), another machine's claim on a repository no lease binds is put off, as in the start window, keeping its earlier refusal; a holder that proves its lease is renewed.
+- **Decided in the report's transaction.** The holds and each repository's reporters are read in the transaction that decides the report, so a held machine's `Hello` or report can't land between the reads.
+
+**Known limits:**
+
+- A holder that can't reach the hub isn't told; it keeps maintaining until its lease's expiry, as any holder cut off from its hub does.
+- While the hub is in recovery mode or its recovery hold runs, its answers withhold every grant (`GrantsWithheld`) rather than leave one lease out, so a holder keeps a lease granted before the hold until it runs out.
+- A run the holder already started, a prune past its first delete, goes on to its end.
