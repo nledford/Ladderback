@@ -212,7 +212,13 @@ fn waiting(
     let env = std::fs::read(format!("/proc/{pid}/environ"));
     #[cfg(not(target_os = "linux"))]
     let env = shown(&["-E", "-o", "command="]);
-    if child.try_wait().expect("the command's status").is_some() {
+    // A command already exiting still runs to `try_wait` for a moment
+    // after the kernel has dropped its arguments (`[ladderback]` on
+    // Linux), so one that shows no command is given a moment to end; a
+    // command that hides its arguments and keeps running still fails.
+    if child.try_wait().expect("the command's status").is_some()
+        || (!args.contains("hub-recover") && ends_soon(child))
+    {
         return None;
     }
     assert!(args.contains("hub-recover"), "ps shows the command: {args}");
@@ -233,6 +239,18 @@ fn waiting(
         );
         Some((vec![args], Some(vec![env])))
     }
+}
+
+/// Whether `child` ends within two seconds.
+fn ends_soon(child: &mut std::process::Child) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while std::time::Instant::now() < deadline {
+        if child.try_wait().expect("the command's status").is_some() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    false
 }
 
 /// `--out` and the new file the kit is asked into, kept for the steps after.
