@@ -701,6 +701,31 @@ pub(crate) mod hub {
         "WHERE second_machine_at IS NOT NULL ORDER BY rowid"
     );
 
+    /// Keeps what a machine said in its `Hello`: that the hub it left is
+    /// gone (#2078), for an agent the hub holds, unless the one kept is the
+    /// same statement: said at the same time, naming the same hub and the
+    /// same end. Parameters: the agent ID, the hub key or NULL,
+    /// when it was said, when the hold would have run out or NULL, when the
+    /// hub stops showing it; times in Unix milliseconds.
+    pub(crate) const RECORD_OLD_HUB_GONE: &str = concat!(
+        "INSERT INTO hub_old_hubs_gone ",
+        "(machine_id, hub_key, stated_at, hold_until, shown_until) ",
+        "SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM machines WHERE id = ?1) ",
+        "ON CONFLICT (machine_id) DO UPDATE SET hub_key = excluded.hub_key, ",
+        "stated_at = excluded.stated_at, hold_until = excluded.hold_until, ",
+        "shown_until = excluded.shown_until ",
+        "WHERE hub_old_hubs_gone.stated_at <> excluded.stated_at ",
+        "OR hub_old_hubs_gone.hub_key IS NOT excluded.hub_key ",
+        "OR hub_old_hubs_gone.hold_until IS NOT excluded.hold_until"
+    );
+
+    /// Every statement kept that the hub a machine left is gone, oldest
+    /// agent first.
+    pub(crate) const OLD_HUBS_GONE: &str = concat!(
+        "SELECT g.machine_id AS id, g.hub_key, g.stated_at, g.hold_until, g.shown_until ",
+        "FROM hub_old_hubs_gone g JOIN machines m ON m.id = g.machine_id ORDER BY m.rowid"
+    );
+
     /// Forgets the machine fingerprint held under an agent ID, and its last
     /// refusal. Parameter: the agent ID.
     pub(crate) const FORGET_MACHINE: &str =

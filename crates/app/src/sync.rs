@@ -587,14 +587,19 @@ impl SyncWithHub {
             Some(answer) => Some(answer.accepts().await),
             None => None,
         };
+        let old_hub_gone = match &self.leases {
+            Some(leasing) => leasing.leases.old_hub_gone().await,
+            None => None,
+        };
         let connected = self
             .connect
-            .connect_accepting(
+            .connect_stating(
                 self.agent_id,
                 self.hostname.clone(),
                 self.zone.clone(),
                 stated,
                 accepts,
+                old_hub_gone,
             )
             .await;
         if let Some(standing) = &self.standing {

@@ -4,6 +4,7 @@ use domain::fleet::{
     MachineVersion, MachineZone, PairRefusal, PairRequest, Pairing, ProofRefusal, ProofRequest,
     Proved, PublicKey, RemovalRefused, SecondMachine, TokenId, TokenRecord, Tombstone,
 };
+use domain::maintenance::HeardOldHubGone;
 use domain::{AgentId, Timestamp};
 
 use super::{Added, StoreError};
@@ -120,6 +121,19 @@ pub trait AgentRegistry: Send + Sync {
     /// Every agent under whose ID a second computer was refused, oldest
     /// agent first, with when the last one was.
     async fn second_machines(&self) -> Result<Vec<SecondMachine>, StoreError>;
+
+    /// Keeps `heard`, the statement the `Hello` of the agent registered
+    /// under its ID carried that the hub that machine left is gone, with
+    /// when the hub stops showing it, unless it holds that same statement
+    /// for that agent, said at the same time, to the millisecond, naming the
+    /// same hub and the same end: hearing one statement again moves
+    /// nothing, and another replaces it whole (#2078). `true` when it
+    /// kept it; an ID it doesn't hold keeps nothing.
+    async fn record_old_hub_gone(&self, heard: &HeardOldHubGone) -> Result<bool, StoreError>;
+
+    /// Every statement it keeps that the hub a machine left is gone, shown
+    /// or not, oldest agent first (#2078).
+    async fn old_hubs_gone(&self) -> Result<Vec<HeardOldHubGone>, StoreError>;
 
     /// Forgets the machine fingerprint held under `agent_id`, and when a
     /// second computer was last refused under it, so the next fingerprint a

@@ -82,8 +82,8 @@ pub use step_up_field::{StepUp, StepUpField};
 pub(crate) use step_up_field::{point_at_refusal, show_answer};
 pub use steps::{Reached, Steps, StepsName};
 pub use table::{
-    Align, ChangeMarks, Column, ColumnsChoice, Cue, Footer, MarkAllSeen, Name, Sentences, Sort,
-    SortKey, State, Table,
+    Align, ChangeMarks, Column, ColumnsChoice, Cue, Footer, MarkAllSeen, Name, RowNote, Sentences,
+    Sort, SortKey, State, Table,
 };
 pub use tabs::{Tab, Tabs};
 pub use text_field::TextField;
@@ -684,11 +684,13 @@ pub(crate) fn focused_within(container: &web_sys::Node) -> Option<web_sys::HtmlE
 
 /// Hands focus to the element with the ID `to` when the item of the keyed
 /// list `container` that holds it leaves as the items the list shows, by
-/// key, `shown`, become `next` (`table::rules::row_leaves`). `item` is the
-/// items' tag: `tr` in a table's body, `li` in a list. Called just before the
-/// list changes, while that item still stands and still holds focus: a keyed
-/// list takes an item off the page before the item's cleanups run, so a
-/// handoff made later finds focus already fallen (#2052, #2067).
+/// key, `shown`, become `next` (`table::rules::row_leaves`). `item` selects
+/// the items among the list's children: `tr:not([data-row-note])` in a
+/// table's body, whose rows' notes are rows of their own but no items, `li`
+/// in a list. Called just before the list changes, while that item still
+/// stands and still holds focus: a keyed list takes an item off the page
+/// before the item's cleanups run, so a handoff made later finds focus
+/// already fallen (#2052, #2067).
 pub(crate) fn hand_focus_off_leaving_item<K: PartialEq>(
     container: &web_sys::Element,
     item: &str,
@@ -702,15 +704,17 @@ pub(crate) fn hand_focus_off_leaving_item<K: PartialEq>(
     else {
         return;
     };
-    let items = container.children();
-    let Ok(drawn) = usize::try_from(items.length()) else {
-        return;
-    };
-    let at = (0..items.length()).position(|at| {
-        items
-            .item(at)
-            .is_some_and(|candidate| candidate.is_same_node(Some(&leaving)))
-    });
+    let children = container.children();
+    let (mut drawn, mut at) = (0_usize, None);
+    for candidate in (0..children.length())
+        .filter_map(|at| children.item(at))
+        .filter(|candidate| candidate.matches(item).unwrap_or(false))
+    {
+        if candidate.is_same_node(Some(&leaving)) {
+            at = Some(drawn);
+        }
+        drawn = drawn.saturating_add(1);
+    }
     if at.is_some_and(|at| table::rules::row_leaves(shown, drawn, at, next)) {
         focus_element(to);
     }

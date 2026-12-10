@@ -15,7 +15,7 @@
 
 use super::lease::{LEASE_GRACE, LEASE_LIFE};
 use crate::fleet::PublicKey;
-use crate::{SignedDuration, Timestamp};
+use crate::{AgentId, SignedDuration, Timestamp};
 
 /// How long the hold after leaving runs: a lease's life and the hour the
 /// hub still counts it past its expiry.
@@ -143,6 +143,71 @@ impl OldHubGone {
     /// Whether the statement still stands at `now`.
     pub fn stands(&self, now: Timestamp) -> bool {
         now < self.end()
+    }
+
+    /// The statement a machine's `Hello` tells its hub, read where it
+    /// enters (#2078): the hub it names, when its person said so and when
+    /// the hold would have run out, on the machine's clock, which read
+    /// `clock` as it sent the `Hello`. None for one no machine could have
+    /// kept: a hold that ended before it was said, or more than
+    /// [`HOLD_AFTER_LEAVING`] after, or said after the `Hello` that carries
+    /// it. The hub takes the `Hello` either way.
+    pub fn heard(
+        hub: Option<PublicKey>,
+        stated_at: Timestamp,
+        hold_until: Option<Timestamp>,
+        clock: Timestamp,
+    ) -> Option<Self> {
+        if stated_at > clock {
+            return None;
+        }
+        if let Some(until) = hold_until {
+            let latest = stated_at
+                .checked_add(HOLD_AFTER_LEAVING)
+                .unwrap_or(Timestamp::MAX);
+            if until < stated_at || until > latest {
+                return None;
+            }
+        }
+        Some(Self {
+            hub,
+            stated_at,
+            hold_until,
+        })
+    }
+
+    /// When a hub that first heard the statement at `hub_now`, its own
+    /// clock, in a `Hello` whose clock read `clock`, stops showing it: as
+    /// long after `hub_now` as the statement still stood then by the
+    /// machine's clock, never less than none nor more than
+    /// [`HOLD_AFTER_LEAVING`], so a machine clock set ahead or behind
+    /// stretches nothing; or the last time there is.
+    pub fn shown_until(&self, hub_now: Timestamp, clock: Timestamp) -> Timestamp {
+        let longest = hub_now
+            .checked_add(HOLD_AFTER_LEAVING)
+            .unwrap_or(Timestamp::MAX);
+        let left = self
+            .end()
+            .duration_since(clock)
+            .clamp(SignedDuration::ZERO, HOLD_AFTER_LEAVING);
+        hub_now.checked_add(left).unwrap_or(longest)
+    }
+}
+
+/// What a hub keeps of the statement a machine's `Hello` told it: the
+/// machine's ID, the statement as the machine said it, on its clock, and
+/// when the hub stops showing it, on the hub's own (#2078).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeardOldHubGone {
+    pub agent_id: AgentId,
+    pub statement: OldHubGone,
+    pub shown_until: Timestamp,
+}
+
+impl HeardOldHubGone {
+    /// Whether the hub still shows the statement at `now`, its own clock.
+    pub fn shown(&self, now: Timestamp) -> bool {
+        now < self.shown_until
     }
 }
 

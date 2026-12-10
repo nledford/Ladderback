@@ -238,34 +238,90 @@ Then(
   },
 );
 
+// Text that wraps within the frame's visible width: each of its lines lies
+// inside it, wherever the frame has scrolled to, so the frame's clip cuts
+// off none of its words. `box` holds the text; `what` names it.
+async function wrapsWithinFrame(box: Locator, what: string): Promise<void> {
+  const found = await box.evaluate((el, what) => {
+    const frame = el.closest('[role="region"]');
+    if (frame === null) return { problem: `${what} is in no frame` };
+    if (frame.scrollWidth <= frame.clientWidth + 1) return { problem: "the table is no wider than its frame" };
+    const start = frame.getBoundingClientRect().left + frame.clientLeft;
+    const end = start + frame.clientWidth;
+    const words = document.createRange();
+    words.selectNodeContents(el);
+    const lines = [...words.getClientRects()].filter((line) => line.width > 0);
+    if (lines.length === 0) return { problem: `${what} shows no words` };
+    const cut = lines.find((line) => line.left < start - 0.5 || line.right > end + 0.5);
+    return {
+      problem:
+        cut === undefined
+          ? null
+          : `a line of "${el.textContent}" stands at ${Math.round(cut.left)}..${Math.round(cut.right)}px in a frame showing ${Math.round(start)}..${Math.round(end)}px`,
+    };
+  }, what);
+  assert.equal(found.problem, null, found.problem ?? "");
+}
+
 // A caption is page text, not table data (The 320 Rule, #1695): where the
 // columns are wider than the frame, its lines still lie inside the frame's
-// visible width, wrapped there and kept at its start as the frame scrolls,
-// so the frame's clip cuts off none of its words.
+// visible width, wrapped there and kept at its start as the frame scrolls.
 Then(
   "the caption of the table {string} wraps within its frame, every word of it in view",
   async function (this: BrowserWorld, name: string) {
     const caption = table(this.page, name).locator("caption");
     await expect(caption).toHaveText(name);
-    const found = await caption.evaluate((el) => {
-      const frame = el.closest('[role="region"]');
-      if (frame === null) return { problem: "the caption is in no frame" };
-      if (frame.scrollWidth <= frame.clientWidth + 1) return { problem: "the table is no wider than its frame" };
-      const start = frame.getBoundingClientRect().left + frame.clientLeft;
-      const end = start + frame.clientWidth;
-      const words = document.createRange();
-      words.selectNodeContents(el);
-      const lines = [...words.getClientRects()].filter((line) => line.width > 0);
-      if (lines.length === 0) return { problem: "the caption shows no words" };
-      const cut = lines.find((line) => line.left < start - 0.5 || line.right > end + 0.5);
-      return {
-        problem:
-          cut === undefined
-            ? null
-            : `a line of "${el.textContent}" stands at ${Math.round(cut.left)}..${Math.round(cut.right)}px in a frame showing ${Math.round(start)}..${Math.round(end)}px`,
-      };
-    });
-    assert.equal(found.problem, null, found.problem ?? "");
+    await wrapsWithinFrame(caption, "the caption");
+  },
+);
+
+/** The cell of the note under the row `row` (its header's words) of the
+ *  table `name`, and that row's header: the note is the row after it, one
+ *  with no header of its own. */
+async function noteUnder(page: Page, name: string, row: string): Promise<{ note: Locator; header: Locator }> {
+  const rows = await table(page, name).getByRole("row").all();
+  for (const [at, line] of rows.entries()) {
+    const header = line.getByRole("rowheader", { name: row, exact: true });
+    if ((await header.count()) === 0) continue;
+    const next = rows[at + 1];
+    assert.ok(
+      next !== undefined && (await next.getByRole("rowheader").count()) === 0,
+      `no note stands under the row "${row}" of the table "${name}"`,
+    );
+    return { note: next.getByRole("cell"), header };
+  }
+  assert.fail(`the table "${name}" has no row "${row}"`);
+}
+
+Then(
+  "the note under the row {string} of the table {string} says {string}",
+  async function (this: BrowserWorld, row: string, name: string, words: string) {
+    await expect(table(this.page, name)).toBeVisible();
+    const { note } = await noteUnder(this.page, name, row);
+    await expect(note).toHaveText(namePattern(words));
+  },
+);
+
+// The note's cell names the row's header among its headers, so a screen
+// reader that reads them says whose note it is.
+Then(
+  "the note under the row {string} of the table {string} names the row's header as its own",
+  async function (this: BrowserWorld, row: string, name: string) {
+    const { note, header } = await noteUnder(this.page, name, row);
+    const id = await header.getAttribute("id");
+    assert.ok(id !== null && id !== "", `the row header "${row}" has no id a note could name`);
+    const headers = ((await note.getAttribute("headers")) ?? "").split(/\s+/);
+    assert.ok(headers.includes(id), `the note under "${row}" names the headers "${headers.join(" ")}", not "${id}"`);
+  },
+);
+
+// A row's note is words about its row too long for any column (#2078): its
+// lines lie inside the frame's visible width, as a caption's do.
+Then(
+  "the note under the row {string} of the table {string} wraps within its frame, every word of it in view",
+  async function (this: BrowserWorld, row: string, name: string) {
+    const { note } = await noteUnder(this.page, name, row);
+    await wrapsWithinFrame(note, `the note under "${row}"`);
   },
 );
 

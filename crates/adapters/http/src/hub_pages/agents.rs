@@ -81,6 +81,7 @@ pub(super) async fn approve(
                 record,
                 looks_like: None,
                 second_machine_at: None,
+                old_hub_gone: None,
             };
             let at = approved_at(&listed.record);
             axum::Json(agent_dto(&listed, at)).into_response()
@@ -168,6 +169,19 @@ fn approved_at(record: &AgentRecord) -> Timestamp {
     }
 }
 
+/// How many more seconds after `now` the hub shows a statement it shows
+/// until `until`, rounded up, so a page that reads the list again then no
+/// longer finds it (#2078); none once it ended.
+fn shown_for(until: Timestamp, now: Timestamp) -> u64 {
+    let left = now.duration_until(until);
+    let whole = u64::try_from(left.as_secs()).unwrap_or(0);
+    if left.subsec_nanos() > 0 {
+        whole.saturating_add(1)
+    } else {
+        whole
+    }
+}
+
 /// The agent as the page lists it, `now` the time the list was read.
 fn agent_dto(listed: &ListedAgent, now: Timestamp) -> api::HubAgentDto {
     let record = &listed.record;
@@ -191,5 +205,17 @@ fn agent_dto(listed: &ListedAgent, now: Timestamp) -> api::HubAgentDto {
             last_seen: like.last_seen.to_string(),
         }),
         second_machine_at: listed.second_machine_at.map(|at| at.to_string()),
+        old_hub_gone: listed.old_hub_gone.as_ref().map(|heard| {
+            let said = &heard.statement;
+            api::OldHubGoneDto {
+                fingerprint: said
+                    .hub
+                    .as_ref()
+                    .map(|hub| Fingerprint::of_key(hub).to_string()),
+                stated_at: said.stated_at.to_string(),
+                hold_until: said.hold_until.map(|until| until.to_string()),
+                shown_for: shown_for(heard.shown_until, now),
+            }
+        }),
     }
 }

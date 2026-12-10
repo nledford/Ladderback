@@ -192,6 +192,26 @@ pub struct HelloPayload {
     /// the hub reads as taking none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accepts: Option<Vec<String>>,
+    /// The person's statement, at the machine's terminal, that the hub it
+    /// left is gone, while it stands (#2078); absent when there is none,
+    /// and from a build before it, which an older hub reads past.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_hub_gone: Option<OldHubGonePayload>,
+}
+
+/// The person's statement that the hub a machine left is gone, in its
+/// `Hello`: `hub_key` the unpadded base64url of that hub's 32-byte key,
+/// absent when the hold named none; `stated_at` when they said so and
+/// `hold_until` when the hold would have run out, absent for a hold that
+/// couldn't be read, both in seconds since the Unix epoch on the machine's
+/// clock.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OldHubGonePayload {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub_key: Option<String>,
+    pub stated_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold_until: Option<u64>,
 }
 
 /// Where an agent's outbox stands, in its `Hello`: `epoch` is the outbox's

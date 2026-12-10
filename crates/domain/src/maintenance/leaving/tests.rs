@@ -218,3 +218,163 @@ fn leaving_over_a_hold_whose_times_read_keeps_its_end() {
         HoldAfterLeaving { hub: None, ..later }
     );
 }
+
+fn ms(millis: i64) -> SignedDuration {
+    SignedDuration::from_millis(millis)
+}
+
+/// A statement made `stated` seconds after the tests' moment, ending a
+/// hold that would have run until `until`, naming the tests' hub.
+fn said(stated: i64, until: Option<i64>) -> OldHubGone {
+    OldHubGone {
+        hub: Some(hub()),
+        stated_at: at(stated),
+        hold_until: until.map(at),
+    }
+}
+
+/// How long the hold runs, in whole seconds.
+fn hold_seconds() -> i64 {
+    HOLD_AFTER_LEAVING.as_secs()
+}
+
+/// What a `Hello` says is taken as said, the hub it names or none, while
+/// the hold ends from the moment it was said to the hold's length after
+/// it, and nothing was said after the `Hello`'s own clock (#2078).
+#[test]
+fn a_statement_heard_within_its_bounds_is_taken_as_said() {
+    for (hub, until) in [
+        (Some(hub()), Some(at(0))),
+        (None, Some(at(hold_seconds()))),
+        (Some(hub()), None),
+    ] {
+        assert_eq!(
+            OldHubGone::heard(hub, at(0), until, at(0)),
+            Some(OldHubGone {
+                hub,
+                stated_at: at(0),
+                hold_until: until,
+            })
+        );
+    }
+}
+
+#[test]
+fn a_hold_said_to_end_before_it_was_said_is_heard_as_none() {
+    assert!(OldHubGone::heard(None, at(0), Some(at(0)), at(10)).is_some());
+    assert_eq!(
+        OldHubGone::heard(None, at(0), Some(at(0) - ms(1)), at(10)),
+        None
+    );
+}
+
+#[test]
+fn a_hold_said_to_end_past_its_length_after_it_was_said_is_heard_as_none() {
+    let longest = at(hold_seconds());
+    assert!(OldHubGone::heard(Some(hub()), at(0), Some(longest), at(10)).is_some());
+    assert_eq!(
+        OldHubGone::heard(Some(hub()), at(0), Some(longest + ms(1)), at(10)),
+        None
+    );
+}
+
+#[test]
+fn a_statement_said_after_its_hello_is_heard_as_none() {
+    assert!(OldHubGone::heard(None, at(10), None, at(10)).is_some());
+    assert_eq!(OldHubGone::heard(None, at(10) + ms(1), None, at(10)), None);
+}
+
+/// A statement said at the end of time, whose hold's length after it runs
+/// past it, is heard as said, and never panics (#2078).
+#[test]
+fn a_statement_at_the_end_of_time_never_panics() {
+    let late = Timestamp::MAX - ms(1_000);
+    assert!(OldHubGone::heard(None, late, Some(Timestamp::MAX), Timestamp::MAX).is_some());
+    assert!(OldHubGone::heard(None, late, None, Timestamp::MAX).is_some());
+    let first = Timestamp::MAX - HOLD_AFTER_LEAVING;
+    assert!(OldHubGone::heard(None, first, Some(Timestamp::MAX), Timestamp::MAX).is_some());
+}
+
+/// The hub shows the statement for as long after it first heard it as it
+/// still stood by the machine's clock as its `Hello` was sent, so how far
+/// apart the two clocks are changes nothing (#2078).
+#[test]
+fn the_hub_shows_a_statement_as_long_as_it_still_stood_by_the_machines_clock() {
+    let hub_now = Timestamp::from_second(1_900_000_000).unwrap();
+    let statement = said(0, Some(3_600));
+    assert_eq!(
+        statement.shown_until(hub_now, at(600)),
+        hub_now + SignedDuration::from_secs(3_000)
+    );
+    let unread = said(0, None);
+    assert_eq!(
+        unread.shown_until(hub_now, at(600)),
+        hub_now + HOLD_AFTER_LEAVING - SignedDuration::from_secs(600)
+    );
+}
+
+/// A statement whose hold already ran out by the machine's clock as its
+/// `Hello` was sent is shown no longer than the moment it is heard.
+#[test]
+fn a_statement_past_its_end_by_the_machines_clock_is_shown_no_longer() {
+    let hub_now = Timestamp::from_second(1_900_000_000).unwrap();
+    assert_eq!(
+        said(0, Some(3_600)).shown_until(hub_now, at(3_600)),
+        hub_now
+    );
+    assert_eq!(
+        said(0, Some(3_600)).shown_until(hub_now, at(7_200)),
+        hub_now
+    );
+}
+
+/// A machine whose clock runs a year ahead of the hub's, said at its
+/// `Hello`'s clock, is shown no longer than the hold's length after the
+/// hub heard it: never by a year (I1 accountability, #2078).
+#[test]
+fn a_machine_clock_a_year_ahead_stretches_nothing() {
+    let hub_now = at(0);
+    let year = 365 * 24 * 3_600;
+    let ahead = said(year, Some(year + hold_seconds()));
+    assert_eq!(
+        ahead.shown_until(hub_now, at(year)),
+        hub_now + HOLD_AFTER_LEAVING
+    );
+    let unread = said(year, None);
+    assert_eq!(
+        unread.shown_until(hub_now, at(year)),
+        hub_now + HOLD_AFTER_LEAVING
+    );
+    let behind = said(0, Some(hold_seconds()));
+    assert_eq!(
+        behind.shown_until(hub_now, at(-year)),
+        hub_now + HOLD_AFTER_LEAVING,
+        "a Hello clock behind the statement stretches it no further"
+    );
+}
+
+/// A hub whose clock is near the end of time shows the statement until
+/// the end of time, and never panics.
+#[test]
+fn a_hub_clock_near_the_end_of_time_shows_it_until_then() {
+    let statement = said(0, Some(3_600));
+    assert_eq!(
+        statement.shown_until(Timestamp::MAX - ms(1), at(0)),
+        Timestamp::MAX
+    );
+}
+
+/// The hub shows a statement it heard until the moment it said, and not at
+/// it.
+#[test]
+fn a_heard_statement_is_shown_until_its_moment_and_not_at_it() {
+    let heard = HeardOldHubGone {
+        agent_id: AgentId::from_uuid(crate::Uuid::from_u128(1)),
+        statement: said(0, Some(3_600)),
+        shown_until: at(3_600),
+    };
+    assert!(heard.shown(at(0)));
+    assert!(heard.shown(at(3_600) - ms(1)));
+    assert!(!heard.shown(at(3_600)));
+    assert!(!heard.shown(at(7_200)));
+}

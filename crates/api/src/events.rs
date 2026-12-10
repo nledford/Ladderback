@@ -171,6 +171,12 @@ pub enum UiEvent {
     /// (decision 210). A page that shows the machine's refused claims
     /// reads them again on hearing it.
     MachineClaims { machine: String },
+    /// The hub kept something the machine `machine` said that its row's
+    /// note on the hub's list shows: that its person said its old hub is
+    /// gone (#2078). Told only when the hub keeps a new statement, never
+    /// when it hears one again. A page that lists the hub's machines reads
+    /// them again on hearing it.
+    MachineNoted { machine: String },
     /// A proposal's status changed (decision 89, point 14): facts only,
     /// never its rationale, its changes or its proposer's label. A page
     /// that shows proposals reads them again on hearing it.

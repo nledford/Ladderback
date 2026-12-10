@@ -915,6 +915,14 @@ table.data-table .cell-end .sort-header {
   justify-content: flex-end;
 }
 
+/* A row with a note under it (`RowNote`) and its note read as one: the rule
+   under each row is drawn under the note, not between them. Custom CSS, as
+   the rule is the base `th, td` rule's, which a utility, in Tailwind's
+   layer, can't take away. */
+table.data-table tr[data-noted] > :is(th, td) {
+  border-block-end: none;
+}
+
 /* Each row's header stays at the frame's start as it scrolls, so a reader
    scrolled sideways still sees whose row it is, and the corner header above
    them stays with them. Their fill is the page's, so the cells scrolled

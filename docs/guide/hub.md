@@ -167,7 +167,7 @@ The hub isn't told: a hub that still runs lists the machine, and alerts that it 
 
 ### Ending the hold sooner
 
-If the hub the machine left is gone for good, the machine needn't wait out the hold. It is safe when no other machine still maintains under that hub's leases: the hub was lost 7 days and an hour ago or more, every other machine paired with it has left it too, or this machine shares no repository with them. Stop the machine's Ladderback, run `ladderback old-hub-gone`, and start it again. The command names the hub and when the hold would end, and asks you to confirm; with no terminal to ask on, `--yes` answers. The machine maintains again at once. It keeps that you said so, says it in its log at each start until the hold would have ended, and tells the next hub it pairs with.
+If the hub the machine left is gone for good, the machine needn't wait out the hold. It is safe when no other machine still maintains under that hub's leases: the hub was lost 7 days and an hour ago or more, every other machine paired with it has left it too, or this machine shares no repository with them. Stop the machine's Ladderback, run `ladderback old-hub-gone`, and start it again. The command names the hub and when the hold would end, and asks you to confirm; with no terminal to ask on, `--yes` answers. It maintains again at once, keeps that you said so, says so in its log at each start until the hold would have ended, and tells the next hub it pairs with, whose Settings → Machines shows it in that machine's note for up to 7 days and an hour after each statement.
 
 The command ends the hold only: a machine paired with a new hub still needs that hub's lease to maintain, and a machine with no hub maintains as its maintenance settings ask.
 

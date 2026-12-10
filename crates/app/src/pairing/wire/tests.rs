@@ -481,6 +481,7 @@ fn hello() -> Hello {
         machine: None,
         outbox: None,
         accepts: None,
+        old_hub_gone: None,
     }
 }
 
@@ -724,6 +725,258 @@ fn a_welcome_says_new_epoch_only_when_the_hub_tells_one() {
     assert_eq!(
         read_welcome(plain.as_bytes()).map(|w| w.new_epoch),
         Ok(false)
+    );
+}
+
+/// Seconds after the Unix epoch at the tests' moment.
+const T: u64 = 1_800_000_000;
+
+/// How long the hold after leaving runs, in seconds.
+fn hold_seconds() -> u64 {
+    u64::try_from(domain::maintenance::HOLD_AFTER_LEAVING.as_secs()).unwrap()
+}
+
+fn at_second(seconds: u64) -> domain::Timestamp {
+    domain::Timestamp::from_second(i64::try_from(seconds).unwrap()).unwrap()
+}
+
+/// The statement of `old_hub_gone` as a `Hello` carries it, in JSON.
+fn statement(hub_key: Option<String>, stated_at: u64, hold_until: Option<u64>) -> String {
+    serde_json::to_string(&api::sync::OldHubGonePayload {
+        hub_key,
+        stated_at,
+        hold_until,
+    })
+    .unwrap()
+}
+
+/// The statement the hub reads of a `Hello` whose clock read `clock` and
+/// which carries `statement`, after asserting the `Hello` itself is taken:
+/// what was sent can't refuse it (#2078, as #1707's version can't).
+fn heard(statement: &str, clock: u64) -> Option<domain::maintenance::OldHubGone> {
+    let payload = format!(
+        r#"{{"machine_version":"x","hostname":"nas","protocols":[1,1],"clock":{clock},"old_hub_gone":{statement}}}"#
+    );
+    let read = read_hello(payload.as_bytes());
+    assert!(read.is_ok(), "the Hello is taken: {statement}");
+    read.ok().and_then(|hello| hello.old_hub_gone)
+}
+
+/// A `Hello` carries the person's statement that the hub the machine left
+/// is gone, naming that hub or none, and the end of the hold or none, and
+/// leaves it out when there is none, so an older hub reads it as before and
+/// an older `Hello` reads as saying none (#2078).
+#[test]
+fn the_statement_that_the_old_hub_is_gone_travels_in_a_hello() {
+    use domain::maintenance::OldHubGone;
+
+    for said in [
+        OldHubGone {
+            hub: Some(key(0x11)),
+            stated_at: at_second(T),
+            hold_until: Some(at_second(T + 3_600)),
+        },
+        OldHubGone {
+            hub: None,
+            stated_at: at_second(T),
+            hold_until: Some(at_second(T + 3_600)),
+        },
+        OldHubGone {
+            hub: None,
+            stated_at: at_second(T),
+            hold_until: None,
+        },
+    ] {
+        let told = Hello {
+            clock: EpochSeconds::from_seconds(T + 1),
+            old_hub_gone: Some(said),
+            ..hello()
+        };
+        let payload = String::from_utf8(hello_payload(&told)).unwrap();
+        assert!(payload.contains(r#""old_hub_gone":{"#), "{payload}");
+        assert_eq!(read_hello(payload.as_bytes()), Ok(told), "{payload}");
+    }
+    let named = String::from_utf8(hello_payload(&Hello {
+        clock: EpochSeconds::from_seconds(T + 1),
+        old_hub_gone: Some(OldHubGone {
+            hub: Some(key(0x11)),
+            stated_at: at_second(T),
+            hold_until: Some(at_second(T + 3_600)),
+        }),
+        ..hello()
+    }))
+    .unwrap();
+    assert!(
+        named.contains(&format!(
+            r#""old_hub_gone":{{"hub_key":"{}","stated_at":{T},"hold_until":{}}}"#,
+            encoded(&[0x11; KEY_BYTES]),
+            T + 3_600
+        )),
+        "{named}"
+    );
+    let plain = String::from_utf8(hello_payload(&hello())).unwrap();
+    assert!(!plain.contains("old_hub_gone"), "{plain}");
+    let older = br#"{"machine_version":"0.8.0","hostname":"nas","protocols":[1,1],"clock":1}"#;
+    assert_eq!(read_hello(older).map(|hello| hello.old_hub_gone), Ok(None));
+}
+
+/// A statement made as the machine left, both times with a part of a
+/// second, travels in whole seconds rounded down, so a hold that runs its
+/// whole length from then still reads, and nothing is said after the
+/// `Hello`'s own clock (#2078).
+#[test]
+fn a_statement_said_as_the_machine_left_travels_in_whole_seconds_rounded_down() {
+    use domain::maintenance::{HoldAfterLeaving, HoldEnding, OldHubGone};
+
+    let left_at = at_second(T)
+        .checked_add(domain::SignedDuration::from_millis(999))
+        .unwrap();
+    let hold = HoldAfterLeaving::on_leaving(Some(key(0x11)), left_at);
+    let said = OldHubGone::stated(&HoldEnding::Kept(hold), left_at);
+    let told = Hello {
+        clock: EpochSeconds::from_seconds(T),
+        old_hub_gone: Some(said),
+        ..hello()
+    };
+    assert_eq!(
+        read_hello(&hello_payload(&told)).map(|hello| hello.old_hub_gone),
+        Ok(Some(OldHubGone {
+            hub: Some(key(0x11)),
+            stated_at: at_second(T),
+            hold_until: Some(at_second(T + hold_seconds())),
+        }))
+    );
+}
+
+/// A hub key that isn't 32 bytes reads as no statement, and the `Hello` is
+/// taken (#2078).
+#[test]
+fn a_key_not_32_bytes_reads_as_no_statement() {
+    let with_key = |bytes: &[u8]| statement(Some(encoded(bytes)), T, Some(T + 3_600));
+    assert_eq!(
+        heard(&with_key(&[0x11; KEY_BYTES]), T).and_then(|said| said.hub),
+        Some(key(0x11))
+    );
+    assert_eq!(heard(&with_key(&[0x11; KEY_BYTES - 1]), T), None);
+    assert_eq!(heard(&with_key(&[0x11; KEY_BYTES + 1]), T), None);
+    assert_eq!(heard(&statement(Some("!".repeat(43)), T, None), T), None);
+}
+
+/// A time past what a timestamp holds, or past what the hub's store can
+/// keep, reads as no statement and never panics; the last second there is
+/// still reads (#2078).
+#[test]
+fn a_time_past_the_last_there_is_reads_as_no_statement() {
+    let last = u64::try_from(domain::Timestamp::MAX.as_second()).unwrap();
+    let first = last - hold_seconds();
+    assert_eq!(
+        heard(&statement(None, first, Some(last)), last),
+        Some(domain::maintenance::OldHubGone {
+            hub: None,
+            stated_at: at_second(first),
+            hold_until: Some(at_second(last)),
+        })
+    );
+    for (stated_at, hold_until, clock) in [
+        (u64::MAX, None, last),
+        (i64::MAX as u64, None, last),
+        (last + 1, None, last + 1),
+        (first, Some(last + 1), last),
+        (first, Some(u64::MAX), last),
+        (first, None, u64::MAX),
+        (first, None, i64::MAX as u64),
+    ] {
+        assert_eq!(
+            heard(&statement(None, stated_at, hold_until), clock),
+            None,
+            "{stated_at} {hold_until:?} {clock}"
+        );
+    }
+}
+
+/// A hold that ended before the statement reads as no statement; one that
+/// ends as it is made still reads (#2078).
+#[test]
+fn a_hold_ending_before_it_was_said_reads_as_no_statement() {
+    assert!(heard(&statement(None, T, Some(T)), T).is_some());
+    assert_eq!(heard(&statement(None, T, Some(T - 1)), T), None);
+}
+
+/// A hold ending more than the hold's length after the statement reads as
+/// no statement, none naming the hub sent included; one ending that long
+/// after still reads (#2078).
+#[test]
+fn a_hold_ending_more_than_its_length_after_it_was_said_reads_as_no_statement() {
+    let longest = T + hold_seconds();
+    assert!(heard(&statement(None, T, Some(longest)), T).is_some());
+    assert_eq!(heard(&statement(None, T, Some(longest + 1)), T), None);
+    assert_eq!(
+        heard(
+            &statement(Some(encoded(&[0x11; KEY_BYTES])), T, Some(longest + 1)),
+            T
+        ),
+        None
+    );
+}
+
+/// A statement made after the `Hello` that carries it, by the `Hello`'s own
+/// clock, reads as no statement; one made as it was sent still reads
+/// (#2078).
+#[test]
+fn a_statement_made_after_its_hello_reads_as_no_statement() {
+    assert!(heard(&statement(None, T, None), T).is_some());
+    assert_eq!(heard(&statement(None, T + 1, None), T), None);
+    assert_eq!(heard(&statement(None, T + 1, Some(T + 2)), T), None);
+}
+
+/// The largest `Hello` this build sends, a statement with a hub and both
+/// times at the last second there is included, fits a frame, signed and
+/// encoded (#2078).
+#[test]
+fn the_largest_hello_with_a_statement_fits_a_frame() {
+    use domain::fleet::{
+        Accepts, AgentEnvelope, MAX_HOSTNAME_BYTES, MAX_ZONE_BYTES, MachineFingerprint,
+        OutboxEpoch, OutboxPosition, ReportSeq,
+    };
+    use domain::maintenance::OldHubGone;
+
+    let last = domain::Timestamp::from_second(domain::Timestamp::MAX.as_second()).unwrap();
+    let largest = Hello {
+        agent_version: "9".repeat(domain::fleet::MAX_VERSION_BYTES),
+        hostname: Hostname::parse(&"a".repeat(MAX_HOSTNAME_BYTES)).unwrap(),
+        protocols: domain::fleet::PROTOCOLS,
+        clock: EpochSeconds::from_timestamp(last).unwrap(),
+        zone: Some(MachineZone::parse(&"a".repeat(MAX_ZONE_BYTES)).unwrap()),
+        machine: Some(MachineFingerprint::from_hex(&"f".repeat(64)).unwrap()),
+        outbox: Some(OutboxPosition {
+            epoch: OutboxEpoch::from_uuid(Uuid::max()),
+            next: ReportSeq::new(i64::MAX as u64).unwrap(),
+        }),
+        accepts: Some(Accepts::all()),
+        old_hub_gone: Some(OldHubGone {
+            hub: Some(key(0x31)),
+            stated_at: last,
+            hold_until: Some(last),
+        }),
+    };
+    let payload = hello_payload(&largest);
+    assert!(
+        String::from_utf8(payload.clone())
+            .unwrap()
+            .contains("old_hub_gone"),
+        "the statement is sent"
+    );
+    let sent = agent_envelope_frame(&AgentEnvelope {
+        kind: domain::fleet::hello_kind(),
+        seq: u64::MAX,
+        payload,
+        signature: signature(7),
+    })
+    .to_text();
+    assert!(
+        sent.len() <= MAX_FRAME_BYTES,
+        "the largest Hello takes {} bytes",
+        sent.len()
     );
 }
 

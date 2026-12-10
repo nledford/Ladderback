@@ -3,7 +3,8 @@
 use super::*;
 
 #[tokio::test]
-async fn the_page_lists_each_agent_with_its_key_its_wait_its_lookalike_and_a_second_computer() {
+async fn the_page_lists_each_agent_with_its_key_its_wait_its_lookalike_a_second_computer_and_its_old_hub_gone()
+ {
     let daemon = Daemon::hub(false);
     let earlier = Timestamp::from_second(1_799_999_400).unwrap();
     let approved = agent(1, "macbook", true, earlier);
@@ -19,6 +20,30 @@ async fn the_page_lists_each_agent_with_its_key_its_wait_its_lookalike_and_a_sec
             .check_machine(waiting.agent_id, Some(&fingerprint), earlier)
             .await
             .unwrap();
+    }
+    // The approved machine's person said the hub it left, named, is gone;
+    // the waiting one's said so of a hold that couldn't be read (#2078).
+    let left = domain::fleet::PublicKey::from_bytes([0x31; 32]).unwrap();
+    let stated_at = Timestamp::from_second(1_799_990_000).unwrap();
+    let hold_until = Timestamp::from_second(1_800_090_000).unwrap();
+    // Shown 100,000 seconds more from the list's read, and a quarter of a
+    // second more, which the page is told as one.
+    let shown_until = Timestamp::from_second(1_800_100_000).unwrap();
+    let a_moment_more = Timestamp::from_millisecond(1_800_000_000_250).unwrap();
+    for (agent, hub, until, shown_until) in [
+        (&approved, Some(left), Some(hold_until), shown_until),
+        (&waiting, None, None, a_moment_more),
+    ] {
+        let heard = domain::maintenance::HeardOldHubGone {
+            agent_id: agent.agent_id,
+            statement: domain::maintenance::OldHubGone {
+                hub,
+                stated_at,
+                hold_until: until,
+            },
+            shown_until,
+        };
+        assert!(daemon.registry.record_old_hub_gone(&heard).await.unwrap());
     }
     let response = daemon
         .send(build(
@@ -41,6 +66,7 @@ async fn the_page_lists_each_agent_with_its_key_its_wait_its_lookalike_and_a_sec
         seconds_ago: 600,
         looks_like,
         second_machine_at: None,
+        old_hub_gone: None,
     };
     let mut flagged = expected(
         &waiting,
@@ -52,13 +78,20 @@ async fn the_page_lists_each_agent_with_its_key_its_wait_its_lookalike_and_a_sec
         }),
     );
     flagged.second_machine_at = Some(earlier.to_string());
-    assert_eq!(
-        listed.machines,
-        [
-            expected(&approved, api::AgentStatusDto::Approved, None),
-            flagged,
-        ]
-    );
+    flagged.old_hub_gone = Some(api::OldHubGoneDto {
+        fingerprint: None,
+        stated_at: stated_at.to_string(),
+        hold_until: None,
+        shown_for: 1,
+    });
+    let mut said = expected(&approved, api::AgentStatusDto::Approved, None);
+    said.old_hub_gone = Some(api::OldHubGoneDto {
+        fingerprint: Some(Fingerprint::of_key(&left).to_string()),
+        stated_at: stated_at.to_string(),
+        hold_until: Some(hold_until.to_string()),
+        shown_for: 100_000,
+    });
+    assert_eq!(listed.machines, [said, flagged]);
 }
 
 /// The dashboard's route: each approved machine with its latest

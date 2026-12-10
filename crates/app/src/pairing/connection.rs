@@ -8,6 +8,7 @@ use domain::fleet::{
     Refused, RouteRefused, RouteSession, SeedFile, SignedMessage, SigningSeed, WelcomeRefused,
     follow_recoveries, fork_between, hello_kind, welcome_kind,
 };
+use domain::maintenance::OldHubGone;
 use domain::{AgentId, SignedDuration};
 use futures::future::{self, Either};
 
@@ -183,6 +184,9 @@ struct Introduction {
     /// The commands it takes from its hub; none said when the caller takes
     /// none (decision 176).
     accepts: Option<Accepts>,
+    /// The person's statement that the hub the machine left is gone
+    /// (#2078).
+    old_hub_gone: Option<OldHubGone>,
 }
 
 impl ConnectToHub {
@@ -255,6 +259,22 @@ impl ConnectToHub {
         outbox: Option<OutboxPosition>,
         accepts: Option<Accepts>,
     ) -> Result<(Connected, AgentChannel), ConnectFailure> {
+        self.connect_stating(agent_id, hostname, zone, outbox, accepts, None)
+            .await
+    }
+
+    /// [`Self::connect_accepting`], its `Hello` carrying `old_hub_gone`,
+    /// the person's statement that the hub the machine left is gone, so the
+    /// hub it pins now shows it (#2078).
+    pub async fn connect_stating(
+        &self,
+        agent_id: AgentId,
+        hostname: Hostname,
+        zone: Option<MachineZone>,
+        outbox: Option<OutboxPosition>,
+        accepts: Option<Accepts>,
+        old_hub_gone: Option<OldHubGone>,
+    ) -> Result<(Connected, AgentChannel), ConnectFailure> {
         let (pin, seed) = self.paired().await?;
         let mut first = None;
         let mut chosen: Option<Opened> = None;
@@ -307,6 +327,7 @@ impl ConnectToHub {
                 zone,
                 outbox,
                 accepts,
+                old_hub_gone,
             },
             None,
         )
@@ -336,6 +357,7 @@ impl ConnectToHub {
                 zone,
                 outbox: None,
                 accepts: None,
+                old_hub_gone: None,
             },
             Some(address),
         )
@@ -537,6 +559,7 @@ impl ConnectToHub {
                 .map(|identifier| MachineFingerprint::of(agent_id, identifier)),
             outbox: introduction.outbox,
             accepts: introduction.accepts,
+            old_hub_gone: introduction.old_hub_gone,
         };
         let payload = hello_payload(&hello);
         let kind = hello_kind();

@@ -185,6 +185,7 @@ fn the_events_of_the_hubs_machines_name_the_machine() {
         serde_json::json!({"type": "machine-reported", "machine": "m", "operation": "op", "outcome": "running"}),
         serde_json::json!({"type": "machine-plans", "machine": "m"}),
         serde_json::json!({"type": "machine-claims", "machine": "m"}),
+        serde_json::json!({"type": "machine-noted", "machine": "m"}),
         serde_json::json!({"type": "machine-progress", "machine": "m", "progress": progress}),
     ] {
         let event = from_value::<UiEvent>(wire.clone()).unwrap();
