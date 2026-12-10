@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use domain::SnapshotId;
 use domain::Timestamp;
 use domain::maintenance::Snapshot;
-use domain::planning::{KeepCount, RetentionPolicy};
+use domain::planning::{KeepCount, KeepWithin, RetentionPolicy};
 use engine::{RusticRetention, WorkerEngine};
 use rustic_core::{BackupOptions, PathList, SnapshotOptions};
 
@@ -61,15 +61,15 @@ impl RetentionHarness for ScratchRepositories {
         let paths = PathList::from_iter([scratch.source()]).sanitize().unwrap();
         // From 2026-01-01, a day apart: each snapshot's time is set rather
         // than waited for, so no two share one.
-        let first = jiff::Timestamp::from_second(1_767_225_600).unwrap();
+        let first = rustic_core::jiff::Timestamp::from_second(1_767_225_600).unwrap();
         for number in 0..count {
             write_file(
                 scratch.source().join("a.txt"),
                 format!("content {number}").as_bytes(),
             );
             let days = i64::try_from(number).unwrap();
-            let time = (first + jiff::SignedDuration::from_hours(24 * days))
-                .to_zoned(jiff::tz::TimeZone::UTC);
+            let time = (first + rustic_core::jiff::SignedDuration::from_hours(24 * days))
+                .to_zoned(rustic_core::jiff::tz::TimeZone::UTC);
             repo.backup(
                 &BackupOptions::default(),
                 &paths,
@@ -95,6 +95,30 @@ impl RetentionHarness for ScratchRepositories {
 #[tokio::test]
 async fn rustic_retention_meets_the_retention_contract() {
     run(&ScratchRepositories::default()).await;
+}
+
+#[tokio::test]
+async fn a_mixed_keep_within_window_keeps_the_same_snapshots() {
+    let harness = ScratchRepositories::default();
+    let repository = harness.repository(5).await;
+    let policy = RetentionPolicy {
+        // 1 day 36 hours reaches the snapshot two days old; 1 day alone
+        // (the hours dropped) wouldn't, so the hours must carry over.
+        keep_within: Some(KeepWithin::parse("1 day 36 hours").unwrap()),
+        ..RetentionPolicy::default()
+    };
+    let mut removed = repository
+        .retention
+        .removes(&repository.access, &policy, &repository.snapshots)
+        .await
+        .unwrap();
+    let mut expected = vec![
+        repository.snapshots[3].id.clone(),
+        repository.snapshots[4].id.clone(),
+    ];
+    removed.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    expected.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    assert_eq!(removed, expected);
 }
 
 #[tokio::test]

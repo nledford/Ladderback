@@ -71,7 +71,7 @@ pub(crate) fn entry(node: &Node) -> EntryResult {
         display: DisplayName::new(&node.name().to_string_lossy()),
         kind,
         size: (kind == EntryKind::File).then_some(node.meta.size),
-        modified: node.meta.mtime,
+        modified: node.meta.mtime.map(crate::timestamp_from_rustic),
     }
 }
 

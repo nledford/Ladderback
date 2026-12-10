@@ -22,8 +22,8 @@ use std::time::SystemTime;
 use domain::execution::plan_tags::PlanTags;
 use domain::planning::Hostname;
 use domain::{AgentId, PlanId};
-use jiff::Zoned;
 use rustic_backend::BackendOptions;
+use rustic_core::jiff::{self, Zoned};
 use rustic_core::repofile::{RusticTime, SnapshotFile};
 use rustic_core::{
     BackupOptions, ConfigOptions, Credentials, IndexedIdsStatus, KeyOptions, ParentOptions,

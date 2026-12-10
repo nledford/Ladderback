@@ -10,7 +10,7 @@ use domain::execution::plan_tags::{PlanTags, UserTag};
 use domain::planning::{DataRead, Hostname};
 use domain::snapshot::SnapshotRef;
 use domain::{RepositoryId, SignedDuration, SnapshotId};
-use jiff::Span;
+use rustic_core::jiff::{SignedDuration as RusticDuration, Span};
 use rustic_core::repofile::{SnapshotFile, SnapshotId as RusticSnapshotId, StringList};
 use rustic_core::{
     BackupOptions, CheckOptions, CheckResults, Excludes, LocalSourceFilterOptions, PruneOptions,
@@ -65,7 +65,7 @@ pub(crate) fn snapshot_ref(snapshot: &SnapshotFile) -> Result<SnapshotRef, JobEr
     paths.sort();
     Ok(SnapshotRef {
         id: snapshot_id(&snapshot.id)?,
-        time: snapshot.time.timestamp(),
+        time: crate::timestamp_from_rustic(snapshot.time.timestamp()),
         host: snapshot.hostname.clone(),
         label: snapshot.label.clone(),
         paths,
@@ -111,8 +111,12 @@ pub(crate) fn backup_result(
 /// ([`KeepDelete`]).
 pub(crate) fn prune_options(keep_delete: SignedDuration) -> Result<PruneOptions, JobError> {
     let keep_delete = KeepDelete::new(keep_delete).map_err(|error| invalid_spec(&error))?;
-    let keep_marked = Span::try_from(keep_delete.get())
-        .map_err(|error| JobError::failed(format!("keep_delete is out of range: {error}")))?;
+    let duration = keep_delete.get();
+    let keep_marked = Span::try_from(RusticDuration::new(
+        duration.as_secs(),
+        duration.subsec_nanos(),
+    ))
+    .map_err(|error| JobError::failed(format!("keep_delete is out of range: {error}")))?;
     Ok(PruneOptions::default()
         .keep_marked(keep_marked)
         .instant_delete(false)
@@ -316,7 +320,7 @@ mod tests {
     use std::assert_matches;
 
     use domain::Timestamp;
-    use jiff::tz::TimeZone;
+    use rustic_core::jiff::{Timestamp as RusticTimestamp, tz::TimeZone};
     use rustic_core::repofile::{SnapshotId as RusticSnapshotId, SnapshotSummary, StringList};
 
     use super::*;
@@ -368,7 +372,7 @@ mod tests {
     fn snapshot() -> SnapshotFile {
         SnapshotFile {
             id: rustic_id("ab"),
-            time: Timestamp::from_second(1_800_000_123)
+            time: RusticTimestamp::from_second(1_800_000_123)
                 .unwrap()
                 .to_zoned(TimeZone::UTC),
             hostname: "laptop".to_owned(),

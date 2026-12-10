@@ -98,7 +98,7 @@ pub(crate) fn snapshot_result(snapshot: &SnapshotFile) -> Result<SnapshotResult,
     );
     Ok(SnapshotResult {
         id: snapshot_id(&snapshot.id)?,
-        time: snapshot.time.timestamp(),
+        time: crate::timestamp_from_rustic(snapshot.time.timestamp()),
         offset_seconds: clock_offset(&snapshot.time),
         hostname: cut(&snapshot.hostname).0,
         label: cut(&snapshot.label).0,
@@ -111,7 +111,7 @@ pub(crate) fn snapshot_result(snapshot: &SnapshotFile) -> Result<SnapshotResult,
 
 /// The offset of the clock that took a snapshot, in seconds east of UTC:
 /// the one its time was recorded with (§3.1, §16 decision 56).
-fn clock_offset(time: &jiff::Zoned) -> i32 {
+fn clock_offset(time: &rustic_core::jiff::Zoned) -> i32 {
     time.offset().seconds()
 }
 
@@ -416,16 +416,21 @@ mod tests {
             ("2026-11-10T00:30:00+13:00[+13:00]", 13 * 3600),
             ("2026-11-11T05:30:00+00:00[+00:00]", 0),
             ("2026-11-11T11:15:00+05:45[+05:45]", 5 * 3600 + 45 * 60),
+            ("1969-12-31T23:59:59.123456789+00:00[+00:00]", 0),
             ("2026-11-01T00:30:00-05:00[America/Chicago]", -5 * 3600),
         ] {
-            let time: jiff::Zoned = recorded.parse().expect("a recorded time");
+            let time: rustic_core::jiff::Zoned = recorded.parse().expect("a recorded time");
             let snapshot = SnapshotFile {
                 time: time.clone(),
                 ..SnapshotFile::default()
             };
             let result = snapshot_result(&snapshot).expect("converts");
             assert_eq!(result.offset_seconds, seconds, "{recorded}");
-            assert_eq!(result.time, time.timestamp(), "{recorded}");
+            assert_eq!(
+                result.time.as_nanosecond(),
+                time.timestamp().as_nanosecond(),
+                "{recorded}"
+            );
         }
     }
 
@@ -479,9 +484,9 @@ mod tests {
     #[test]
     fn a_listing_is_sent_newest_first_and_counted() {
         let at = |second: i64| SnapshotFile {
-            time: jiff::Timestamp::from_second(second)
+            time: rustic_core::jiff::Timestamp::from_second(second)
                 .expect("a time")
-                .to_zoned(jiff::tz::TimeZone::UTC),
+                .to_zoned(rustic_core::jiff::tz::TimeZone::UTC),
             ..SnapshotFile::default()
         };
         let mut times = Vec::new();

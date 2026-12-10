@@ -237,7 +237,7 @@ fn a_plan_whose_files_shrink_loses_them_and_each_entry_is_dated_by_the_run_that_
     "#;
     build(declaration, scratch.path());
 
-    let at = |time: &str| SystemTime::from(time.parse::<jiff::Timestamp>().unwrap());
+    let at = |time: &str| SystemTime::try_from(time.parse::<jiff::Timestamp>().unwrap()).unwrap();
     let (first, second) = (at("2026-08-01T02:00:00Z"), at("2026-08-02T02:00:00Z"));
     // The second run keeps the sizes of the files it keeps, rewrites one of
     // them, and removes the two past its count, which changes their folder.

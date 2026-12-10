@@ -253,18 +253,19 @@ fn an_instant_no_calendar_can_show_is_written_as_its_count_in_every_locale() {
 #[test]
 fn the_last_instant_a_calendar_can_show_is_written_and_the_next_is_not() {
     let localizer = speaking("en-US");
-    // `jiff` takes milliseconds up to the last whole second of its range, so
-    // the 999 milliseconds after it, which `Timestamp::MAX` has, are not an
-    // instant to write.
+    // Keep the established last whole second as the calendar's upper bound,
+    // even though Jiff also represents the 999 milliseconds after it.
     let last = jiff::Timestamp::MAX.as_second() * 1000;
     assert_eq!(
         instant(&localizer, "at", last, None),
         "at Dec 30, 9999, 10:00\u{202f}PM"
     );
-    assert_eq!(
-        instant(&localizer, "at", last + 1, None),
-        format!("at {}", last + 1)
-    );
+    for outside in [last + 1, last + 999] {
+        assert_eq!(
+            instant(&localizer, "at", outside, None),
+            format!("at {outside}")
+        );
+    }
     let first = jiff::Timestamp::MIN.as_millisecond();
     let shown = instant(&localizer, "at", first, None);
     assert!(shown.starts_with("at Jan 2, "), "{shown}");

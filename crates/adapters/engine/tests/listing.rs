@@ -5,8 +5,8 @@
 mod support;
 
 use app::ports::{EngineResult, Job, SnapshotSummary};
-use jiff::{Timestamp, tz::TimeZone};
 use rustic_core::StringList;
+use rustic_core::jiff::{Timestamp, tz::TimeZone};
 use rustic_core::repofile::SnapshotFile;
 use support::*;
 

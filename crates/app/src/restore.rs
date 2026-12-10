@@ -222,11 +222,7 @@ impl Restores {
         let target = match request.folder() {
             Some(parent) => {
                 let host = self.host_of(op, access.clone(), request.snapshot()).await?;
-                let at = self
-                    .clock
-                    .now()
-                    .to_zoned(self.setup.zone.clone())
-                    .datetime();
+                let at = self.setup.zone.to_datetime(self.clock.now());
                 let mut folder = PathBuf::from(parent.as_str());
                 folder.push(restore_folder_name(&host, request.snapshot(), at));
                 RestoreTarget::NewFolder(folder.to_string_lossy().into_owned())

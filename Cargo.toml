@@ -158,7 +158,9 @@ intl-memoizer = "0.5.3"
 # `tzdata`). `jiff` reads the system's copy first and uses the bundled one only
 # when it finds none; on wasm it bundles by default, and this keeps that from
 # depending on the default (technical design §3.2, §16 decision 29).
-jiff = { version = "0.2.40", features = ["serde", "tzdb-bundle-always"] }
+jiff = { version = "1.1.1", features = ["serde", "tzdb-bundle-always"] }
+# Croner 4 and rustic_core 0.14 still use Jiff 0.2 at their boundaries.
+jiff02 = { package = "jiff", version = "0.2.40", features = ["tzdb-bundle-always"] }
 # The browser's `Intl`, which `l10n`'s `browser-intl` feature writes the web UI's
 # numbers and instants with (technical design §8.4).
 js-sys = "0.3.107"
