@@ -311,9 +311,8 @@ impl OwnershipRegistry for InMemoryOwnershipRegistry {
         Ok(heard)
     }
 
-    async fn end_hold_after_leaving(&self, agent: AgentId) -> Result<(), StoreError> {
-        self.kept().holds.remove(&agent);
-        Ok(())
+    async fn end_hold_after_leaving(&self, agent: AgentId) -> Result<bool, StoreError> {
+        Ok(self.kept().holds.remove(&agent).is_some())
     }
 
     async fn holds_after_leaving(

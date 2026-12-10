@@ -1,7 +1,8 @@
 // Steps of a machine whose person said, at its terminal, that the hub it
 // left is gone (features/ui/old_hub_gone.feature; #2078): the hub's list of
-// machines, given that statement for some of them, and what each machine's
-// row on the Machines tab says, with the note under it. A machine that left
+// machines, given that statement or a hold after leaving for some of them,
+// and what each machine's row on the Machines tab says, with the note under
+// it. A machine that left
 // another hub can't be staged from the one computer a journey runs on, so
 // the hub's own answer is given the statement on its way to the page, as a
 // refused second computer is (second_computer_refused.ts), and the hub's
@@ -26,10 +27,18 @@ interface Said {
   "shown-for": number;
 }
 
-/** What the hub lists of each machine's person, by hostname, and the
- *  page's events streams, for one journey. */
+/** A hold after leaving as the hub's list gives it. */
+interface Held {
+  until: string;
+  "held-for": number;
+}
+
+/** What the hub lists of each machine's person and each machine's hold
+ *  after leaving, by hostname, and the page's events streams, for one
+ *  journey. */
 interface Hub {
   given: Map<string, Said>;
+  held: Map<string, Held>;
   streams: Set<WebSocketRoute>;
   told: number;
 }
@@ -48,8 +57,8 @@ function say(world: BrowserWorld, hostname: string, said: Said): void {
 function hub(world: BrowserWorld): Hub {
   const known = hubs.get(world);
   if (known !== undefined) return known;
-  const made: Hub = { given: new Map(), streams: new Set(), told: 0 };
-  const { given, streams } = made;
+  const made: Hub = { given: new Map(), held: new Map(), streams: new Set(), told: 0 };
+  const { given, held, streams } = made;
   hubs.set(world, made);
   world.contextRoutes.push(async (context) => {
     await context.routeWebSocket(
@@ -69,10 +78,14 @@ function hub(world: BrowserWorld): Hub {
         return;
       }
       const answer = await route.fetch();
-      const body = (await answer.json()) as { machines?: Array<{ hostname: string; "old-hub-gone"?: Said }> };
+      const body = (await answer.json()) as {
+        machines?: Array<{ hostname: string; "old-hub-gone"?: Said; "held-after-leaving"?: Held }>;
+      };
       for (const agent of body.machines ?? []) {
         const statement = given.get(agent.hostname);
         if (statement !== undefined) agent["old-hub-gone"] = statement;
+        const hold = held.get(agent.hostname);
+        if (hold !== undefined) agent["held-after-leaving"] = hold;
       }
       await route.fulfill({ response: answer, json: body });
     });
@@ -91,6 +104,15 @@ Given(
   "the person at {string} said on {string} that a hold that couldn't be read is gone, which the hub shows for {int} seconds more",
   function (this: BrowserWorld, hostname: string, at: string, seconds: number) {
     say(this, hostname, { "stated-at": at, "shown-for": seconds });
+  },
+);
+
+// The hub keeps the hold after leaving the machine told it of, which it
+// lists for an hour more.
+Given(
+  "the hub holds {string} after leaving its previous hub until {string}",
+  function (this: BrowserWorld, hostname: string, until: string) {
+    hub(this).held.set(hostname, { until, "held-for": AN_HOUR });
   },
 );
 

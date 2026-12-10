@@ -238,6 +238,10 @@ pub struct ListedAgent {
     /// (#2078), with when the hub stops showing it, while it still does;
     /// none otherwise.
     pub old_hub_gone: Option<HeardOldHubGone>,
+    /// When the hold after leaving the agent's `Hello` told the hub of
+    /// ends, on the hub's clock, while it still runs (#2078); none
+    /// otherwise.
+    pub held_after_leaving: Option<Timestamp>,
 }
 
 /// The hub's agents, in the order given, each pending one flagged with the
@@ -280,6 +284,7 @@ pub fn list_agents(agents: Vec<AgentRecord>) -> Vec<ListedAgent> {
             looks_like,
             second_machine_at: None,
             old_hub_gone: None,
+            held_after_leaving: None,
         })
         .collect()
 }

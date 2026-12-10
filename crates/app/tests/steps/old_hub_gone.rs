@@ -520,6 +520,32 @@ async fn other_lists_nothing(agent: &mut Agent, hostname: String) {
     assert_eq!(listed.old_hub_gone, None);
 }
 
+/// The other hub lists the machine, waiting or approved, held after
+/// leaving until 7 days and an hour from the hub's now, by its own clock.
+#[then(
+    regex = r#"^the other hub lists "([^"]+)" as (waiting|approved), held after leaving its previous hub for 7 days and an hour$"#
+)]
+async fn other_lists_held(agent: &mut Agent, hostname: String, standing: String) {
+    let world = &agent.pairing;
+    let listed = listed_on_other(world, &hostname).await;
+    let pending = matches!(
+        listed.record.status,
+        domain::fleet::AgentStatus::Pending { .. }
+    );
+    assert_eq!(pending, standing == "waiting", "{:?}", listed.record.status);
+    let other = world.other_hub.as_ref().expect("another hub");
+    assert_eq!(
+        listed.held_after_leaving,
+        Some(other.clock.now().checked_add(HOLD_AFTER_LEAVING).unwrap())
+    );
+}
+
+#[then(expr = "the other hub lists {string} saying nothing of a hold")]
+async fn other_lists_no_hold(agent: &mut Agent, hostname: String) {
+    let listed = listed_on_other(&agent.pairing, &hostname).await;
+    assert_eq!(listed.held_after_leaving, None);
+}
+
 /// The other hub's own machine ID, which its own maintenance claims under.
 fn other_hub_machine() -> AgentId {
     AgentId::from_uuid(Uuid::from_u128(0xb0b))

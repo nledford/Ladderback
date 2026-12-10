@@ -17,7 +17,55 @@ struct Owning {
     hub: Hub,
     owners: Arc<InMemoryOwnershipRegistry>,
     drive: Arc<InMemoryDriveFlush>,
-    bus: Arc<crate::event_bus::BroadcastEventBus>,
+    bus: Arc<ReadingBus>,
+}
+
+/// A bus that, each time it is told a machine was noted, reads how many
+/// holds the hub lists at that moment, as a page told it would.
+struct ReadingBus {
+    inner: crate::event_bus::BroadcastEventBus,
+    owners: Arc<InMemoryOwnershipRegistry>,
+    clock: Arc<FakeClock>,
+    listed: std::sync::Mutex<Vec<usize>>,
+}
+
+impl ReadingBus {
+    /// The number of holds listed at each `MachineNoted` told so far.
+    fn listed(&self) -> Vec<usize> {
+        self.listed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+}
+
+#[async_trait]
+impl crate::ports::EventBus for ReadingBus {
+    async fn publish(&self, event: UiEvent) {
+        if matches!(event, UiEvent::MachineNoted { .. }) {
+            let holds = self
+                .owners
+                .holds_after_leaving(self.clock.now())
+                .await
+                .unwrap();
+            self.listed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(holds.len());
+        }
+        self.inner.publish(event).await;
+    }
+
+    async fn subscribe_from(
+        &self,
+        after: Option<api::EventCursor>,
+    ) -> crate::ports::EventSubscription {
+        self.inner.subscribe_from(after).await
+    }
+
+    async fn subscribe(&self) -> futures::stream::BoxStream<'static, UiEvent> {
+        self.inner.subscribe().await
+    }
 }
 
 fn owning(seed: u64) -> Owning {
@@ -28,7 +76,12 @@ fn owning(seed: u64) -> Owning {
     ));
     let owners = Arc::new(InMemoryOwnershipRegistry::new().with_agents(registry.clone()));
     let drive = Arc::new(InMemoryDriveFlush::default());
-    let bus = Arc::new(crate::event_bus::BroadcastEventBus::new());
+    let bus = Arc::new(ReadingBus {
+        inner: crate::event_bus::BroadcastEventBus::new(),
+        owners: owners.clone(),
+        clock: clock.clone(),
+        listed: std::sync::Mutex::default(),
+    });
     let pairing = Arc::new(
         HubPairing::new(
             registry.clone(),
@@ -214,12 +267,12 @@ async fn a_statement_without_a_hold_ends_it_and_one_with_a_hold_keeps_it() {
     assert_eq!(kept(&owning).await, [], "the statement alone ends it");
 }
 
-/// A new hold is logged and told to the browsers once; one heard again is
-/// neither, and its drive is flushed each time it is heard, the end kept
+/// A new hold is logged once and told to the browsers, and so is a later
+/// end, which moves what the page shows; an earlier end is neither. Its drive is flushed each time it is heard, the end kept
 /// moved or not, so a hold whose earlier flush failed is on the drive
 /// before the `Welcome` (#2078).
 #[tokio::test]
-async fn a_new_hold_is_logged_and_told_once_and_flushed_whenever_heard() {
+async fn a_new_hold_is_logged_once_told_with_each_later_end_and_flushed() {
     let owning = owning(1);
     let mut events = owning.bus.subscribe().await;
     let identity = paired(&owning.hub, 1).await;
@@ -252,7 +305,93 @@ async fn a_new_hold_is_logged_and_told_once_and_flushed_whenever_heard() {
     }
     assert_eq!(
         heard.iter().filter(|event| **event == noted).count(),
-        1,
-        "{heard:?}"
+        2,
+        "a new hold and a later end: {heard:?}"
     );
+}
+
+/// A `Hello` carrying a new statement and a new hold tells the browsers
+/// once; one carrying the same statement and no hold ends the hold and tells
+/// them again, though the statement was already kept, after the hold is
+/// gone, so a page reading the list then shows none (#2078).
+#[tokio::test]
+async fn ending_a_hold_tells_the_browsers_once_it_is_gone() {
+    let owning = owning(1);
+    let identity = paired(&owning.hub, 1).await;
+    let statement = OldHubGone {
+        hub: None,
+        stated_at: Timestamp::from_second(1_800_000_000).unwrap(),
+        hold_until: None,
+    };
+    connects(
+        &owning.hub,
+        &identity,
+        AfterLeaving {
+            old_hub_gone: Some(statement),
+            ..held(THREE_DAYS, None)
+        },
+    )
+    .await;
+    assert_eq!(owning.bus.listed(), [1], "both new: told once");
+    connects(
+        &owning.hub,
+        &identity,
+        AfterLeaving {
+            old_hub_gone: Some(statement),
+            held: None,
+        },
+    )
+    .await;
+    assert_eq!(owning.bus.listed(), [1, 0], "told after the hold ended");
+}
+
+/// The hub lists each machine whose hold after leaving it keeps with when
+/// that hold ends, on its own clock, while it runs, and a machine with
+/// none with nothing; once the hold has run, it lists none (#2078).
+#[tokio::test]
+async fn the_hub_lists_a_held_machine_with_its_holds_end_while_it_runs() {
+    let owning = owning(1);
+    let identity = paired(&owning.hub, 1).await;
+    let _other = paired(&owning.hub, 2).await;
+    connects(&owning.hub, &identity, held(THREE_DAYS, None)).await;
+    let until = after(owning.hub.clock.now(), THREE_DAYS);
+    let listed = |agents: Vec<domain::fleet::ListedAgent>| {
+        agents
+            .into_iter()
+            .map(|agent| (agent.record.agent_id, agent.held_after_leaving))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        listed(owning.hub.pairing.agents().await.unwrap()),
+        [(agent_id(1), Some(until)), (agent_id(2), None)]
+    );
+    owning.hub.clock.advance(SignedDuration::from_secs(
+        i64::try_from(THREE_DAYS).unwrap(),
+    ));
+    assert_eq!(
+        listed(owning.hub.pairing.agents().await.unwrap()),
+        [(agent_id(1), None), (agent_id(2), None)]
+    );
+}
+
+/// The hub tells when the hold after leaving one machine told it of ends,
+/// as its list does, while it runs; for another machine, or once the hold
+/// has run, none (#2078).
+#[tokio::test]
+async fn the_hub_tells_one_machines_holds_end_while_it_runs() {
+    let owning = owning(1);
+    let identity = paired(&owning.hub, 1).await;
+    let _other = paired(&owning.hub, 2).await;
+    connects(&owning.hub, &identity, held(THREE_DAYS, None)).await;
+    let until = after(owning.hub.clock.now(), THREE_DAYS);
+    let pairing = &owning.hub.pairing;
+    assert_eq!(
+        pairing.held_after_leaving(agent_id(1)).await.unwrap(),
+        Some(until)
+    );
+    assert_eq!(pairing.held_after_leaving(agent_id(2)).await.unwrap(), None);
+    owning.hub.clock.advance(SignedDuration::from_secs(
+        i64::try_from(THREE_DAYS).unwrap(),
+    ));
+    assert_eq!(pairing.held_after_leaving(agent_id(1)).await.unwrap(), None);
 }

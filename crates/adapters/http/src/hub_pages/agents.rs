@@ -77,11 +77,23 @@ pub(super) async fn approve(
     };
     match pairing.approve_asked(ask).await {
         Ok(Ok(record)) => {
+            // The approval stands whether or not its hold reads; one that
+            // doesn't is left out of the answer, as the list then fails.
+            let held_after_leaving = pairing
+                .held_after_leaving(record.agent_id)
+                .await
+                .unwrap_or_else(|error| {
+                    log::warn!(
+                        "the approved machine's hold after leaving can't be read: {error:?}"
+                    );
+                    None
+                });
             let listed = ListedAgent {
                 record,
                 looks_like: None,
                 second_machine_at: None,
                 old_hub_gone: None,
+                held_after_leaving,
             };
             let at = approved_at(&listed.record);
             axum::Json(agent_dto(&listed, at)).into_response()
@@ -169,9 +181,9 @@ fn approved_at(record: &AgentRecord) -> Timestamp {
     }
 }
 
-/// How many more seconds after `now` the hub shows a statement it shows
-/// until `until`, rounded up, so a page that reads the list again then no
-/// longer finds it (#2078); none once it ended.
+/// How many more seconds after `now` the hub shows a note it shows until
+/// `until`, a statement or a hold, rounded up, so a page that reads the
+/// list again then no longer finds it (#2078); none once it ended.
 fn shown_for(until: Timestamp, now: Timestamp) -> u64 {
     let left = now.duration_until(until);
     let whole = u64::try_from(left.as_secs()).unwrap_or(0);
@@ -217,5 +229,11 @@ fn agent_dto(listed: &ListedAgent, now: Timestamp) -> api::HubAgentDto {
                 shown_for: shown_for(heard.shown_until, now),
             }
         }),
+        held_after_leaving: listed
+            .held_after_leaving
+            .map(|until| api::HeldAfterLeavingDto {
+                until: until.to_string(),
+                held_for: shown_for(until, now),
+            }),
     }
 }

@@ -354,7 +354,7 @@ impl OwnershipRegistry for PowerCut {
         self.live().hear_hold_after_leaving(agent, until, now).await
     }
 
-    async fn end_hold_after_leaving(&self, agent: AgentId) -> Result<(), StoreError> {
+    async fn end_hold_after_leaving(&self, agent: AgentId) -> Result<bool, StoreError> {
         self.live().end_hold_after_leaving(agent).await
     }
 
@@ -641,7 +641,7 @@ impl OwnershipRegistry for SyncBeforeLastRead {
             .await
     }
 
-    async fn end_hold_after_leaving(&self, agent: AgentId) -> Result<(), StoreError> {
+    async fn end_hold_after_leaving(&self, agent: AgentId) -> Result<bool, StoreError> {
         self.registry.end_hold_after_leaving(agent).await
     }
 

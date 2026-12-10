@@ -405,7 +405,7 @@ impl OwnershipRegistry for MarkingFailsOnce {
             .await
     }
 
-    async fn end_hold_after_leaving(&self, agent: AgentId) -> Result<(), StoreError> {
+    async fn end_hold_after_leaving(&self, agent: AgentId) -> Result<bool, StoreError> {
         self.registry.end_hold_after_leaving(agent).await
     }
 

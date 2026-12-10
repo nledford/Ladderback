@@ -1920,14 +1920,14 @@ async fn the_hold_over_a_repository_is_the_one_the_hubs_own_claim_names(
 
 /// A hold ended, as the machine's person said the hub it left is gone,
 /// refuses nothing: the hub's own claim is decided as before. Ending it
-/// again changes nothing.
+/// again changes nothing, and says no hold was kept to end.
 async fn an_ended_hold_refuses_nothing(harness: &dyn OwnershipRegistryHarness) {
     let registry = harness.empty().await;
     held_reporting(registry.as_ref(), agent(1), &['a'], at(100), at(0)).await;
-    for what in ["the hold ended", "the hold ended again"] {
+    for (what, kept) in [("the hold ended", true), ("the hold ended again", false)] {
         assert_eq!(
             ok(registry.end_hold_after_leaving(agent(1)).await, what),
-            Some(())
+            Some(kept)
         );
     }
     assert_eq!(holds(registry.as_ref(), at(10)).await, Some(Vec::new()));

@@ -717,6 +717,11 @@ ui-machines-old-hub-gone = { $case ->
        *[neither] { $hostname } says its person said on { DATETIME($at, dateStyle: "medium", timeStyle: "short") } that its previous { -hub } is gone for good and that no other { -machine } still maintains under that { -hub }'s leases, which ended a hold after leaving that couldn't be read. The time is by { $hostname }'s clock.
     }
 
+# The note on a machine that left its previous hub (ladderback unpair) and told this hub, the next it paired with, that its hold after leaving still runs (#2078). Until the hold ends, by this hub's clock, the hub doesn't maintain a repository the machine's reports to it named, nor any repository while the machine is approved and hasn't reported to it yet. Shown under the machine's row, waiting or approved.
+# $hostname (text): the machine's hostname.
+# $until (instant): when the hold ends, by this hub's clock, read in the viewer's zone.
+ui-machines-held-after-leaving = { $hostname } left its previous { -hub } and is held after leaving until { DATETIME($until, dateStyle: "medium", timeStyle: "short") }, as that { -hub }'s other { -machine(form: "other") } may still maintain under its leases. Until then, this { -hub } doesn't maintain a { -repository } that { $hostname }'s reports to it have named, nor any while { $hostname } is approved and hasn't reported to it yet. The time is by this { -hub }'s clock.
+
 # The warning above the Machines tab's tables, one for each such machine: that it stays until the command has run (only forgetting the computer the hub took clears it), then the two ways back, a new machine ID on the refused computer when it is the copy, or, when it should keep the ID, forgetting at the hub the computer it took. The command follows the colon, on its own line, as it is typed.
 # $hostname (text): the machine's hostname.
 ui-machines-second-computer-ways-back = The { -hub } refused another computer as { $hostname }. This warning stays until the command below has run, whichever way back is taken. If the refused computer is the copy, take a new machine ID on its start page, restart { -brand-name } and pair it again. If it should keep this ID, stop { -brand-name } on the computer the { -hub } took or give that one a new ID, then stop the { -hub }'s daemon and run this at the { -hub }'s terminal:
