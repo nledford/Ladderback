@@ -38,8 +38,10 @@ Feature: Saying at the machine's terminal that the hub it left is gone
   first message, how long the hold still runs. That hub keeps the end by
   its own clock and maintains none of the repositories the machine
   reports, nor any at all until the machine has first reported, until the
-  hold ends or the person says the hub the machine left is gone. A hub
-  isn't held by a machine that left that same hub.
+  hold ends or the person says the hub the machine left is gone. Its
+  Settings → Machines lists the machine, waiting for approval or approved,
+  as held after leaving until then, by the hub's own clock. A hub isn't
+  held by a machine that left that same hub.
 
   Rule: Saying the hub it left is gone ends the hold after leaving
 
@@ -242,3 +244,22 @@ Feature: Saying at the machine's terminal that the hub it left is gone
       And the other hub asks to maintain "photos" itself
       When the agent connects to the other hub
       Then the other hub's own maintenance of "photos" is refused because "laptop" is held after leaving, for 7 days and an hour
+
+    Scenario Outline: The next hub lists a held machine, and until when
+      Given an agent that left its hub and asks to maintain "photos"
+      And the agent paired with another hub<approval>
+      When the agent connects to the other hub
+      Then the other hub lists "laptop" as <status>, held after leaving its previous hub for 7 days and an hour
+
+      Examples:
+        | approval            | status   |
+        |                     | waiting  |
+        | , which approved it | approved |
+
+    Scenario: The next hub stops listing the hold once it ends, by its own clock
+      Given an agent that left its hub and asks to maintain "photos"
+      And the agent paired with another hub, which approved it
+      And the agent connected to the other hub
+      Then the other hub lists "laptop" as approved, held after leaving its previous hub for 7 days and an hour
+      When 7 days and an hour pass on the other hub's clock
+      Then the other hub lists "laptop" saying nothing of a hold

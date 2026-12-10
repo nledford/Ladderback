@@ -382,7 +382,8 @@ pub struct LookalikeDto {
 /// like; and when the hub last refused a second computer that connected
 /// under its agent ID (RFC 3339), until a person has the hub forget the
 /// computer it took; and, while the hub shows it, what the machine's person
-/// said of the hub it left (#2078).
+/// said of the hub it left (#2078); and, while it runs, the hold after
+/// leaving the machine told the hub of.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct HubAgentDto {
@@ -399,6 +400,21 @@ pub struct HubAgentDto {
     pub second_machine_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub old_hub_gone: Option<OldHubGoneDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_after_leaving: Option<HeldAfterLeavingDto>,
+}
+
+/// The hold after leaving a machine told its next hub of, as that hub keeps
+/// it (#2078): when it ends, on the hub's clock (RFC 3339), and how many
+/// more seconds that is from this answer, rounded up: a page that shows it
+/// reads the list again then. Until it ends the hub maintains none of the
+/// repositories the machine reports, nor any while the machine is approved
+/// and hasn't reported since.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct HeldAfterLeavingDto {
+    pub until: String,
+    pub held_for: u64,
 }
 
 /// What a machine's person said at its terminal (`ladderback

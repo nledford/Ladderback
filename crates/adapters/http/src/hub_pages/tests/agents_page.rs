@@ -67,6 +67,7 @@ async fn the_page_lists_each_agent_with_its_key_its_wait_its_lookalike_a_second_
         looks_like,
         second_machine_at: None,
         old_hub_gone: None,
+        held_after_leaving: None,
     };
     let mut flagged = expected(
         &waiting,
@@ -92,6 +93,57 @@ async fn the_page_lists_each_agent_with_its_key_its_wait_its_lookalike_a_second_
         shown_for: 100_000,
     });
     assert_eq!(listed.machines, [said, flagged]);
+}
+
+/// A machine held after leaving its previous hub is listed with when its
+/// hold ends, on the hub's clock, and how many more seconds that is from
+/// the list's read, a part of a second told as a whole one; a machine with
+/// no hold running isn't (#2078).
+#[tokio::test]
+async fn the_page_lists_a_machine_held_after_leaving_and_until_when() {
+    use app::ports::OwnershipRegistry as _;
+    let daemon = Daemon::hub(false);
+    let earlier = Timestamp::from_second(1_799_999_400).unwrap();
+    let held = agent(1, "laptop", false, earlier);
+    daemon.registry.hold(held.clone());
+    daemon.registry.hold(agent(2, "desktop", true, earlier));
+    let now = Timestamp::from_second(1_800_000_000).unwrap();
+    let until = Timestamp::from_millisecond(1_800_003_600_250).unwrap();
+    daemon
+        .owners
+        .hear_hold_after_leaving(held.agent_id, until, now)
+        .await
+        .unwrap();
+    let response = daemon
+        .send(build(
+            Method::GET,
+            api::HUB_MACHINES_PATH,
+            LOOPBACK,
+            &[],
+            "",
+        ))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let listed: api::HubAgentsDto = serde_json::from_value(json(response).await).unwrap();
+    let mut holds: Vec<_> = listed
+        .machines
+        .into_iter()
+        .map(|machine| (machine.hostname, machine.held_after_leaving))
+        .collect();
+    holds.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        holds,
+        [
+            ("desktop".to_owned(), None),
+            (
+                "laptop".to_owned(),
+                Some(api::HeldAfterLeavingDto {
+                    until: until.to_string(),
+                    held_for: 3_601,
+                })
+            ),
+        ]
+    );
 }
 
 /// The dashboard's route: each approved machine with its latest

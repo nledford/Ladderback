@@ -343,3 +343,34 @@ async fn the_password_that_made_a_token_approves_its_machine_in_that_session_alo
     let kept = daemon.registry.agent(waiting.agent_id).await.unwrap();
     assert!(kept.is_some_and(|kept| !kept.is_pending()));
 }
+
+/// Approving a machine held after leaving its previous hub answers it with
+/// its hold and when that ends, as the list does, the hold running on
+/// after the approval (#2078).
+#[tokio::test]
+async fn approving_a_held_machine_answers_it_with_its_hold() {
+    use app::ports::OwnershipRegistry as _;
+    let daemon = Daemon::hub(false);
+    let waiting = agent(2, "laptop", false, now());
+    // The hub key is made while no agent is registered, as on a real hub.
+    let fingerprint = daemon.fingerprint().await;
+    daemon.registry.hold(waiting.clone());
+    let until = Timestamp::from_second(1_800_003_600).unwrap();
+    daemon
+        .owners
+        .hear_hold_after_leaving(waiting.agent_id, until, now())
+        .await
+        .unwrap();
+    let response = daemon
+        .send(approve(LOOPBACK, &[], &waiting, &fingerprint))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let answered: api::HubAgentDto = serde_json::from_value(json(response).await).unwrap();
+    assert_eq!(
+        answered.held_after_leaving,
+        Some(api::HeldAfterLeavingDto {
+            until: until.to_string(),
+            held_for: 3_600,
+        })
+    );
+}

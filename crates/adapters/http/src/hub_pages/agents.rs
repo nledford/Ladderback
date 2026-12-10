@@ -82,6 +82,7 @@ pub(super) async fn approve(
                 looks_like: None,
                 second_machine_at: None,
                 old_hub_gone: None,
+                held_after_leaving: None,
             };
             let at = approved_at(&listed.record);
             axum::Json(agent_dto(&listed, at)).into_response()
@@ -217,5 +218,6 @@ fn agent_dto(listed: &ListedAgent, now: Timestamp) -> api::HubAgentDto {
                 shown_for: shown_for(heard.shown_until, now),
             }
         }),
+        held_after_leaving: None,
     }
 }

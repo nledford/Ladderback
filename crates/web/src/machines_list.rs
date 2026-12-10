@@ -276,6 +276,15 @@ impl Listed {
                 .unwrap_or_default()
         })
     }
+
+    /// What the resume says of the notes a read that answered while the
+    /// lists were paused brought that the copy didn't show (#2078), as
+    /// [`newly_noted`] says them. None when the lists aren't paused or the
+    /// copy listed no machine yet.
+    pub(crate) fn noted_while_paused(self, viewer: Option<&IanaZone>) -> Vec<Words> {
+        let _ = viewer;
+        todo!()
+    }
 }
 
 /// The state to set after a read, if any, and whether to keep waiting for
@@ -349,6 +358,7 @@ fn reads_the_same(a: &HubAgentDto, b: &HubAgentDto) -> bool {
         looks_like,
         second_machine_at,
         old_hub_gone,
+        held_after_leaving: _,
     } = a;
     *agent_id == b.machine_id
         && *hostname == b.hostname
@@ -475,6 +485,12 @@ pub(crate) fn old_hub_gone(row: &HubAgentDto, viewer: Option<&IanaZone>) -> Opti
     })
 }
 
+/// What the row's note says of the hold after leaving its machine told
+/// the hub of, while it runs (#2078).
+pub(crate) fn held_after_leaving(_row: &HubAgentDto, _viewer: Option<&IanaZone>) -> Option<Words> {
+    todo!()
+}
+
 /// The warning above the tables for one machine the hub refused a second
 /// computer for: its words, which name the machine and end where the
 /// command is to be typed, and that command's words, each kept whole on a
@@ -559,6 +575,21 @@ pub(crate) fn newly_refused(before: &[HubAgentDto], now: &[HubAgentDto]) -> Vec<
         .collect()
 }
 
+/// What a read says of the notes of `now` that `before` didn't show
+/// (#2078, A3): for each machine in its order, its old hub's note when its
+/// person's statement is new to the page, then its hold after leaving when
+/// the machine newly is held, each as the row's note says it, its times in
+/// the `viewer`'s zone. A note that only ran on, or a hold whose end only
+/// moved, says nothing.
+pub(crate) fn newly_noted(
+    before: &[HubAgentDto],
+    now: &[HubAgentDto],
+    viewer: Option<&IanaZone>,
+) -> Vec<Words> {
+    let _ = (before, now, viewer);
+    todo!()
+}
+
 /// How many changes `agents` and `state` hold that `held` doesn't: each
 /// machine whose row reads otherwise or went, each that came, and one when
 /// whether a read has answered changed.
@@ -641,6 +672,7 @@ mod tests {
             looks_like: None,
             second_machine_at: None,
             old_hub_gone: None,
+            held_after_leaving: None,
         }
     }
 
@@ -1107,6 +1139,85 @@ mod tests {
         assert_eq!(old_hub_gone(&unread, None), None);
     }
 
+    /// The machine `demo-laptop`, held after leaving its previous hub until
+    /// `until` by the hub's clock, `held_for` seconds after the list's read.
+    fn held(until: &str, held_for: u64) -> HubAgentDto {
+        let mut row = agent("demo-laptop", AgentStatusDto::Pending, 60);
+        row.held_after_leaving = Some(api::HeldAfterLeavingDto {
+            until: until.to_owned(),
+            held_for,
+        });
+        row
+    }
+
+    /// A hold that only ran on is no change to count, and one whose end
+    /// moved is (#2078).
+    #[test]
+    fn a_hold_that_only_ran_on_is_no_change_and_one_ending_otherwise_is() {
+        let kept = held("2026-11-08T13:00:00Z", 3_600);
+        let before = Held {
+            agents: vec![kept],
+            state: State::Ready,
+        };
+        let ran_on = held("2026-11-08T13:00:00Z", 60);
+        assert_eq!(changes_since(&before, &[ran_on], State::Ready), 0);
+        let extended = held("2026-11-09T13:00:00Z", 90_000);
+        assert_eq!(changes_since(&before, &[extended], State::Ready), 1);
+        let ended = agent("demo-laptop", AgentStatusDto::Pending, 60);
+        assert_eq!(changes_since(&before, &[ended], State::Ready), 1);
+    }
+
+    /// The page reads the list again when the first note it shows ends,
+    /// a hold's or an old hub's, whichever ends sooner (#2078).
+    #[test]
+    fn the_list_is_read_again_when_the_first_hold_or_old_hub_note_ends() {
+        let mut said = said_gone(None, None);
+        said.hostname = "demo-macbook".to_owned();
+        let hold = held("2026-11-08T13:00:00Z", 90);
+        assert_eq!(
+            read_again_in(&[said.clone(), hold]),
+            Some(std::time::Duration::from_secs(90))
+        );
+        let later = held("2026-11-08T13:00:00Z", 7_200);
+        assert_eq!(
+            read_again_in(&[said, later.clone()]),
+            Some(std::time::Duration::from_secs(3_600))
+        );
+        assert_eq!(
+            read_again_in(std::slice::from_ref(&later)),
+            Some(std::time::Duration::from_secs(7_200))
+        );
+    }
+
+    /// The note names the machine and when its hold ends, by the hub's
+    /// clock in the viewer's zone; a machine with no hold notes none, and
+    /// neither does an end the page can't read, which no hub sends.
+    #[test]
+    fn a_held_machine_reads_until_when() {
+        let zone = IanaZone::new("Europe/Berlin").ok();
+        let words = held_after_leaving(&held("2026-11-08T13:00:00Z", 60), zone.as_ref());
+        assert_eq!(
+            words.as_ref().map(|words| words.id.as_str()),
+            Some("ui-machines-held-after-leaving")
+        );
+        assert_eq!(
+            words.map(|words| words.args),
+            Some(vec![
+                ("hostname", MsgArg::Text("demo-laptop".to_owned())),
+                (
+                    "until",
+                    MsgArg::Timestamp {
+                        utc_ms: UNTIL_MS,
+                        zone,
+                    }
+                ),
+            ])
+        );
+        let free = agent("demo-laptop", AgentStatusDto::Pending, 60);
+        assert_eq!(held_after_leaving(&free, None), None);
+        assert_eq!(held_after_leaving(&held("next week", 60), None), None);
+    }
+
     /// The machine `demo-laptop`, approved at 10:00:00 and read
     /// `seconds_ago` later, under whose ID the hub last refused a second
     /// computer `at`.
@@ -1532,5 +1643,70 @@ mod tests {
                 "The hub refused another computer as demo-desktop 30 min 0 s ago. {POINTER}"
             ))
         );
+    }
+
+    /// The machine `demo-laptop`'s person said its previous hub is gone, at
+    /// `at`.
+    fn stated(mut row: HubAgentDto, at: &str) -> HubAgentDto {
+        row.old_hub_gone = Some(api::OldHubGoneDto {
+            fingerprint: None,
+            stated_at: at.to_owned(),
+            hold_until: None,
+            shown_for: 3_600,
+        });
+        row
+    }
+
+    /// A read says a hold or an old hub's note the page didn't show, as the
+    /// row's note says it, once: not one that only ran on, a hold whose end
+    /// only moved, or a note that went (#2078, A3).
+    #[test]
+    fn a_read_says_only_the_notes_it_newly_shows() {
+        let quiet = agent("demo-laptop", AgentStatusDto::Pending, 60);
+        let both = stated(held("2026-11-08T13:00:00Z", 3_600), "2026-11-08T10:00:00Z");
+        assert_eq!(
+            newly_noted(std::slice::from_ref(&quiet), std::slice::from_ref(&both), None),
+            [
+                old_hub_gone(&both, None).unwrap(),
+                held_after_leaving(&both, None).unwrap()
+            ]
+        );
+        let ran_on = stated(held("2026-11-08T13:01:00Z", 3_000), "2026-11-08T10:00:00Z");
+        assert_eq!(
+            newly_noted(std::slice::from_ref(&both), std::slice::from_ref(&ran_on), None),
+            []
+        );
+        let said_again = stated(held("2026-11-08T13:00:00Z", 3_600), "2026-11-08T11:00:00Z");
+        assert_eq!(
+            newly_noted(std::slice::from_ref(&both), std::slice::from_ref(&said_again), None),
+            [old_hub_gone(&said_again, None).unwrap()]
+        );
+        assert_eq!(
+            newly_noted(std::slice::from_ref(&both), std::slice::from_ref(&quiet), None),
+            []
+        );
+    }
+
+    /// The resume says each note a read brought while the lists were
+    /// paused; lists that aren't paused, or a copy taken before any read
+    /// answered, say none (#2078, A3).
+    #[test]
+    fn a_note_while_paused_is_told_on_resume() {
+        let quiet = agent("demo-laptop", AgentStatusDto::Pending, 60);
+        let now = held("2026-11-08T13:00:00Z", 3_600);
+        let listed = listed(vec![quiet.clone()]);
+        assert!(listed.noted_while_paused(None).is_empty());
+        listed.pause();
+        listed.agents.set(vec![now.clone()]);
+        assert_eq!(
+            listed.noted_while_paused(None),
+            [held_after_leaving(&now, None).unwrap()]
+        );
+
+        let early = Listed::new();
+        early.pause();
+        early.agents.set(vec![now]);
+        early.state.set(State::Ready);
+        assert!(early.noted_while_paused(None).is_empty());
     }
 }
