@@ -101,7 +101,7 @@ bytes = { version = "1", default-features = false }
 clap = { version = "4.6.7", features = ["derive"] }
 # Time goes through `jiff` alone (decision 22): `croner`'s default `chrono`
 # feature stays off, and `just architecture` bans `chrono` from `domain`.
-croner = { version = "4.0.3", default-features = false, features = ["jiff"] }
+croner = { version = "5.0.1", default-features = false, features = ["jiff"] }
 cucumber = "0.23.0"
 # The session bus, on Linux, for `secrets` alone. It reads the D-Bus error
 # inside a Secret Service failure by name, to tell no session bus or no daemon
@@ -157,10 +157,10 @@ intl-memoizer = "0.5.3"
 # build, for a host with no system database (a container image without
 # `tzdata`). `jiff` reads the system's copy first and uses the bundled one only
 # when it finds none; on wasm it bundles by default, and this keeps that from
-# depending on the default (technical design §3.2, §16 decision 29).
+# depending on the default (technical design §3.2, §16 decision 29). Our own
+# crates depend on Jiff 1 alone; rustic_core 0.14 still uses Jiff 0.2, which
+# `adapters/engine` reaches only through `rustic_core::jiff`.
 jiff = { version = "1.1.1", features = ["serde", "tzdb-bundle-always"] }
-# Croner 4 and rustic_core 0.14 still use Jiff 0.2 at their boundaries.
-jiff02 = { package = "jiff", version = "0.2.40", features = ["tzdb-bundle-always"] }
 # The browser's `Intl`, which `l10n`'s `browser-intl` feature writes the web UI's
 # numbers and instants with (technical design §8.4).
 js-sys = "0.3.107"

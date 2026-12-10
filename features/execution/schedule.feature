@@ -17,6 +17,13 @@ Feature: When a plan runs next
     When the plan's run starts at "2026-06-10 03:00+02:00"
     Then the plan's next run is at "2026-06-11 03:00+02:00"
 
+  Scenario: A day-of-week range from Sunday to Sunday runs on Sundays only
+    Given a plan scheduled "0 3 * * SUN-SUN" in the time zone "UTC"
+    When the plan's run starts at "2026-06-08 03:00+00:00"
+    Then the plan's next run is at "2026-06-14 03:00+00:00"
+    When the plan's run starts at "2026-06-14 03:00+00:00"
+    Then the plan's next run is at "2026-06-21 03:00+00:00"
+
   Scenario: A plan on an interval runs that long after its last run started
     Given a plan that runs every "6h"
     When the plan's run starts at "2026-06-10 03:17:20+00:00"

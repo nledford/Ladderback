@@ -26,7 +26,6 @@ disallowed-methods = [
     { path = "std::time::Instant::now", reason = "use the Clock port" },
     { path = "jiff::Timestamp::now", reason = "use the Clock port", allow-invalid = true },
     { path = "jiff::ZonedDateTime::now", reason = "use the Clock port", allow-invalid = true },
-    { path = "jiff::Zoned::now", reason = "use the Clock port (Jiff 0.2; clippy names a crate by its real name, so `jiff::` also matches the `jiff02` alias)", allow-invalid = true },
     { path = "uuid::Uuid::now_v7", reason = "use the Random port", allow-invalid = true },
     { path = "uuid::Uuid::new_v4", reason = "use the Random port", allow-invalid = true },
     { path = "std::thread::sleep", reason = "use the Clock port" },

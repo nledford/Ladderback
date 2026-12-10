@@ -36,7 +36,7 @@ impl CronExpression {
         let cron = parser().parse(text).map_err(|_| refused())?;
         // A leap year, so that `0 0 29 2 *` has a next moment; the search
         // gives up at a year of croner's choosing, and that is a refusal.
-        let from = jiff02::civil::date(2024, 1, 1).at(0, 0, 0, 0);
+        let from = jiff::civil::date(2024, 1, 1).at(0, 0, 0, 0);
         cron.find_next_occurrence(&from, true)
             .map(|_| Self(text.to_owned()))
             .map_err(|_| refused())
@@ -67,29 +67,9 @@ impl CronExpression {
             Some(end) => (end, true),
             None => (wall, false),
         };
-        let from = jiff02::civil::DateTime::new(
-            from.year(),
-            from.month(),
-            from.day(),
-            from.hour(),
-            from.minute(),
-            from.second(),
-            from.subsec_nanosecond(),
-        )
-        .map_err(|_| NoNextRun)?;
         let moment = cron
             .find_next_occurrence(&from, inclusive)
             .map_err(|_| NoNextRun)?;
-        let moment = DateTime::new(
-            moment.year(),
-            moment.month(),
-            moment.day(),
-            moment.hour(),
-            moment.minute(),
-            moment.second(),
-            moment.subsec_nanosecond(),
-        )
-        .map_err(|_| NoNextRun)?;
         first_instant(zone, moment)
     }
 }
@@ -485,6 +465,24 @@ mod tests {
     }
 
     #[test]
+    fn a_day_or_month_name_or_an_l_where_it_doesnt_belong_is_not_a_cron_expression() {
+        for text in [
+            // A month's name in the day-of-week field, a day's in the minutes.
+            "0 0 * * jan",
+            "mon * * * *",
+            // "L" in the day-of-week field says the last of which weekday.
+            "0 0 1 * L",
+            "0 0 * * 1,L",
+        ] {
+            assert_eq!(
+                CronExpression::parse(text),
+                Err(InvalidValue::new(ValueKind::Cron, text)),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_cron_expression_is_at_most_512_bytes() {
         let padded = |bytes: usize| format!("{:<bytes$}", "0 * * * *");
         let widest = padded(512);
@@ -764,6 +762,19 @@ mod tests {
         assert_eq!(
             next("0 0 L * *", "2028-02-01T00:00Z", "UTC"),
             at("2028-02-29T00:00Z")
+        );
+    }
+
+    #[test]
+    fn a_day_of_week_range_from_sunday_to_sunday_runs_on_sundays_only() {
+        // 2026-06-08 is a Monday.
+        assert_eq!(
+            next("0 3 * * SUN-SUN", "2026-06-08T03:00Z", "UTC"),
+            at("2026-06-14T03:00Z")
+        );
+        assert_eq!(
+            next("0 3 * * SUN-SUN", "2026-06-14T03:00Z", "UTC"),
+            at("2026-06-21T03:00Z")
         );
     }
 
