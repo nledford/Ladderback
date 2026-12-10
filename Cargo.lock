@@ -147,7 +147,7 @@ dependencies = [
  "api",
  "app",
  "async-trait",
- "base64 0.22.1",
+ "base64 0.23.1",
  "cucumber",
  "domain",
  "futures",
@@ -486,7 +486,7 @@ dependencies = [
  "sha1 0.10.7",
  "sync_wrapper",
  "tokio",
- "tokio-tungstenite",
+ "tokio-tungstenite 0.29.0",
  "tower",
  "tower-layer",
  "tower-service",
@@ -1707,7 +1707,7 @@ dependencies = [
 name = "domain"
 version = "0.8.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "croner",
  "jiff 0.2.46",
  "proptest",
@@ -1791,14 +1791,14 @@ dependencies = [
  "api",
  "app",
  "async-trait",
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytes",
  "domain",
  "engine",
  "futures",
  "jiff 0.2.46",
  "log",
- "nix 0.31.4",
+ "nix 0.32.0",
  "reqwest",
  "rustic_backend",
  "rustic_core",
@@ -2506,7 +2506,7 @@ dependencies = [
  "async-trait",
  "domain",
  "log",
- "nix 0.31.4",
+ "nix 0.32.0",
  "spawn-gate",
  "tempfile",
  "testkit",
@@ -2549,7 +2549,7 @@ dependencies = [
  "app",
  "async-trait",
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "domain",
  "futures",
  "http-body-util",
@@ -2557,7 +2557,7 @@ dependencies = [
  "hyper-util",
  "log",
  "mime_guess",
- "nix 0.31.4",
+ "nix 0.32.0",
  "rust-embed",
  "serde",
  "serde_json",
@@ -2566,7 +2566,7 @@ dependencies = [
  "tempfile",
  "testkit",
  "tokio",
- "tokio-tungstenite",
+ "tokio-tungstenite 0.30.0",
  "tower",
  "tower-http 0.7.1",
  "uuid",
@@ -3422,7 +3422,7 @@ dependencies = [
  "l10n",
  "log",
  "mcp",
- "nix 0.31.4",
+ "nix 0.32.0",
  "notify-adapter",
  "platform",
  "releases-adapter",
@@ -3441,7 +3441,7 @@ dependencies = [
  "testkit",
  "tls-adapter",
  "tokio",
- "tokio-tungstenite",
+ "tokio-tungstenite 0.30.0",
  "toml",
  "uuid",
  "zeroize",
@@ -3904,18 +3904,6 @@ dependencies = [
 
 [[package]]
 name = "nix"
-version = "0.31.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2bc81ce8148d3b4f3274da811f11cdd824ae661ee4ef732cdb229825cf5be7f7"
-dependencies = [
- "bitflags",
- "cfg-if",
- "cfg_aliases",
- "libc",
-]
-
-[[package]]
-name = "nix"
 version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
@@ -3969,7 +3957,7 @@ dependencies = [
  "api",
  "app",
  "async-trait",
- "base64 0.22.1",
+ "base64 0.23.1",
  "domain",
  "l10n",
  "reqwest",
@@ -5132,11 +5120,11 @@ dependencies = [
  "app",
  "argon2",
  "async-trait",
- "base64 0.22.1",
+ "base64 0.23.1",
  "dbus",
  "domain",
  "hostname",
- "nix 0.31.4",
+ "nix 0.32.0",
  "serde_json",
  "sha2 0.10.9",
  "shell-words",
@@ -6426,7 +6414,7 @@ dependencies = [
  "dbus-secret-service",
  "domain",
  "keyring",
- "nix 0.31.4",
+ "nix 0.32.0",
  "spawn-gate",
  "tempfile",
  "testkit",
@@ -7376,7 +7364,7 @@ dependencies = [
 name = "testkit"
 version = "0.8.0"
 dependencies = [
- "nix 0.31.4",
+ "nix 0.32.0",
  "spawn-gate",
  "tokio",
 ]
@@ -7517,7 +7505,7 @@ dependencies = [
  "rustls-platform-verifier",
  "tokio",
  "tokio-rustls",
- "tokio-tungstenite",
+ "tokio-tungstenite 0.30.0",
 ]
 
 [[package]]
@@ -7587,7 +7575,19 @@ dependencies = [
  "futures-util",
  "log",
  "tokio",
- "tungstenite",
+ "tungstenite 0.29.0",
+]
+
+[[package]]
+name = "tokio-tungstenite"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "17a073bfed563fa236697a068031408a93cd9522e08abf9933ead3e73411bd71"
+dependencies = [
+ "futures-util",
+ "log",
+ "tokio",
+ "tungstenite 0.30.0",
 ]
 
 [[package]]
@@ -7784,6 +7784,22 @@ dependencies = [
  "log",
  "rand 0.9.5",
  "sha1 0.10.7",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "tungstenite"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e48ac77174b19c110a50ab2128b24215ac9cb40e0e12e093fb602d175c569d22"
+dependencies = [
+ "bytes",
+ "data-encoding",
+ "http",
+ "httparse",
+ "log",
+ "rand 0.10.4",
+ "sha1 0.11.0",
  "thiserror 2.0.21",
 ]
 
