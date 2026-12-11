@@ -87,6 +87,7 @@ async fn an_approval_moves_the_machine_into_the_registry_with_its_kind(
             approved: Ok(IntakeApproved {
                 record: record.clone(),
                 kind: BindingKind::TlsExporter,
+                machine: laptop.machine,
             }),
             dropped: Vec::new(),
         })

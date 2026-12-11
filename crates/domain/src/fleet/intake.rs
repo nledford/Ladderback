@@ -19,7 +19,7 @@ use super::hostname::Hostname;
 use super::keys::PublicKey;
 use super::machine::{MachineCheck, MachineFingerprint};
 use super::registry::{
-    AgentRecord, ApprovalRefused, HostnameKey, PENDING_LIFE, PairRefusal, Tombstone,
+    AgentRecord, AgentStatus, ApprovalRefused, HostnameKey, PENDING_LIFE, PairRefusal, Tombstone,
 };
 use super::signed::WireName;
 use crate::AgentId;
@@ -338,7 +338,9 @@ pub fn intake_flags(entries: &[IntakeEntry], registered: &[AgentRecord]) -> Vec<
 pub struct IntakeApprovalView<'a> {
     /// The entries waiting.
     pub entries: &'a [IntakeEntry],
-    /// The agents the registry holds, pending or approved.
+    /// The agents the registry holds, pending or approved: at least any
+    /// under the approved machine's agent ID or with its hostname's
+    /// [`HostnameKey`].
     pub agents: &'a [AgentRecord],
     /// The tombstone kept under the approved machine's agent ID.
     pub tombstone: Option<&'a Tombstone>,
@@ -347,13 +349,17 @@ pub struct IntakeApprovalView<'a> {
     pub key_tombstone: Option<&'a Tombstone>,
 }
 
-/// A waiting machine a person approved: the agent it becomes, and the
-/// binding kind of the connection it entered on, the one it may connect
-/// with from then on, since it spent no token (decision 185).
+/// A waiting machine a person approved: the agent it becomes, the binding
+/// kind of the connection it entered on, the one it may connect with from
+/// then on, since it spent no token (decision 185), and the computer the
+/// entry held, which the registry takes under the machine ID in the same
+/// step, so a copy of its data folder on another computer stays the
+/// second computer it was while it waited (decision 150).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IntakeApproved {
     pub record: AgentRecord,
     pub kind: BindingKind,
+    pub machine: Option<MachineFingerprint>,
 }
 
 /// What a person's approval of a waiting machine does: the approval, or
@@ -384,8 +390,60 @@ pub fn decide_intake_approval(
     key: &PublicKey,
     now: Timestamp,
 ) -> IntakeApproval {
-    let _ = (view, agent_id, key, now);
-    todo!()
+    let refused = |refusal, dropped| IntakeApproval {
+        approved: Err(refusal),
+        dropped,
+    };
+    let waiting = || view.entries.iter().filter(|entry| !entry.lapsed_at(now));
+    let Some(entry) = waiting().find(|entry| entry.agent_id == agent_id && entry.key == *key)
+    else {
+        return refused(ApprovalRefused::Unknown, Vec::new());
+    };
+    // The registry and the tombstones first, as `decide_pairing` reads
+    // them: an entry under an ID the registry holds now, or that a person
+    // removed, can never be approved, so it is dropped.
+    if view.agents.iter().any(|agent| agent.agent_id == agent_id)
+        || view.tombstone.is_some()
+        || view.key_tombstone.is_some()
+    {
+        return refused(ApprovalRefused::Unknown, vec![entry.clone()]);
+    }
+    let name = entry.hostname_key();
+    if let Some(holder) = view
+        .agents
+        .iter()
+        .find(|agent| HostnameKey::of(&agent.hostname) == name)
+    {
+        return refused(
+            ApprovalRefused::HostnameTaken {
+                holder: holder.hostname.clone(),
+                last_seen: holder.last_seen,
+            },
+            Vec::new(),
+        );
+    }
+    let dropped = waiting()
+        .filter(|other| other.agent_id != agent_id || other.key != *key)
+        .filter(|other| other.agent_id == agent_id || other.hostname_key() == name)
+        .cloned()
+        .collect();
+    IntakeApproval {
+        approved: Ok(IntakeApproved {
+            record: AgentRecord {
+                agent_id,
+                key: *key,
+                hostname: entry.hostname.clone(),
+                status: AgentStatus::Approved { at: now },
+                counter: entry.counter,
+                last_seen: entry.last_seen,
+                zone: None,
+                version: None,
+            },
+            kind: entry.kind,
+            machine: entry.machine,
+        }),
+        dropped,
+    }
 }
 
 #[cfg(test)]

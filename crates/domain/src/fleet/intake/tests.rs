@@ -655,6 +655,7 @@ fn an_approved_machine_becomes_an_agent_approved_now_with_the_kind_it_came_on() 
         kind: BindingKind::None,
         counter: 7,
         last_seen: at(-10),
+        machine: Some(machine(0xa1)),
         ..named(0, -60, "laptop")
     };
     let entries = [laptop.clone()];
@@ -679,6 +680,7 @@ fn an_approved_machine_becomes_an_agent_approved_now_with_the_kind_it_came_on() 
                     version: None,
                 },
                 kind: BindingKind::None,
+                machine: Some(machine(0xa1)),
             }),
             dropped: Vec::new(),
         }
