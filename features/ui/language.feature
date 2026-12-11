@@ -30,6 +30,14 @@ Feature: Choosing the language of the web UI
     When I open the address "/settings"
     Then the group "Show Ladderback in" is described by "Kept in this browser. Saving reloads the page, which clears anything else Settings is showing. With the browser's languages, Ladderback uses the first of them it offers, and American English if it offers none."
 
+  Scenario: The language choice explains saving and fallback in Japanese
+    Given a viewport of 320 by 640 pixels
+    When I open the address "/settings?locale=ja"
+    Then the group "Ladderback の表示言語" is described by "このブラウザーに保存されます。保存するとページが再読み込みされ、設定画面に表示されているほかの内容は消えます。ブラウザーの言語を選んだ場合、Ladderback が対応する最初の言語を使い、対応する言語がなければアメリカ英語を使います。"
+    And the page doesn't scroll sideways
+    And no text is clipped
+    And the page has no accessibility violations
+
   Scenario Outline: Settings' Language section, its hint included, is transformed in a pseudolocale
     "English" is the one text left as it is, marked as American English.
 

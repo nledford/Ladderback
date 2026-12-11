@@ -46,9 +46,9 @@ fn japanese_is_available_for_review_with_english_fallback() {
     );
     assert_eq!(
         localizer
-            .message(l10n::msg::UI_LANGUAGE_NOT_KEPT, &[])
+            .message(l10n::msg::UI_SIGNING_IN_HEADING, &[])
             .text(),
-        "This browser didn't keep the language. Its settings may stop sites from keeping anything."
+        "Signing in"
     );
 }
 
