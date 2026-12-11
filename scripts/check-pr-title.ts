@@ -8,6 +8,9 @@
 // Exits 0 when the title is valid, 1 with the reasons on standard error
 // otherwise, 2 when called without exactly one title.
 
+import { realpathSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+
 // The types release-plz.toml's `commit_parsers` know: feat, fix, perf and
 // revert reach the changelog; the others are skipped by name. A type outside
 // this list would be neither.
@@ -39,22 +42,32 @@ export function problems(title: string): string[] {
   if (/\(#\d+\)$/.test(subject)) {
     found.push('the subject ends with "(#N)": GitHub adds the pull request number when it squashes');
   }
+  // #2123 and #2124 reached main's history, and so the changelog, with "(stacked
+  // on #2121)" in their subjects: a stack is named in the description instead.
+  if (/stacked on #\d+/i.test(subject)) {
+    found.push(
+      'the subject says "stacked on #N": name the stack in the description\'s first line, not the title, since the title becomes the changelog line',
+    );
+  }
   return found;
 }
 
-const args = process.argv.slice(2);
-if (args.length !== 1 || args[0] === undefined) {
-  process.stderr.write('usage: node scripts/check-pr-title.ts "<title>"\n');
-  process.exit(2);
-}
-const title = args[0];
-const found = problems(title);
-if (found.length === 0) {
-  process.stdout.write(`ok: ${JSON.stringify(title)}\n`);
-} else {
-  process.stderr.write(`error: the pull request title ${JSON.stringify(title)} is not a Conventional Commit:\n`);
-  for (const problem of found) {
-    process.stderr.write(`  - ${problem}\n`);
+// Run as a script, not imported (the real path: `import.meta.url` is one).
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  const args = process.argv.slice(2);
+  if (args.length !== 1 || args[0] === undefined) {
+    process.stderr.write('usage: node scripts/check-pr-title.ts "<title>"\n');
+    process.exit(2);
   }
-  process.exit(1);
+  const title = args[0];
+  const found = problems(title);
+  if (found.length === 0) {
+    process.stdout.write(`ok: ${JSON.stringify(title)}\n`);
+  } else {
+    process.stderr.write(`error: the pull request title ${JSON.stringify(title)} is not a Conventional Commit:\n`);
+    for (const problem of found) {
+      process.stderr.write(`  - ${problem}\n`);
+    }
+    process.exit(1);
+  }
 }
