@@ -8,14 +8,16 @@
 //! live here; the registry's port keeps the entries and applies a decision
 //! in the step that read them.
 
+use std::collections::HashMap;
 use std::fmt;
+use std::str::FromStr;
 
 use jiff::Timestamp;
 
 use super::handshake::BindingKind;
 use super::hostname::Hostname;
 use super::keys::PublicKey;
-use super::machine::MachineFingerprint;
+use super::machine::{MachineCheck, MachineFingerprint};
 use super::registry::{AgentRecord, HostnameKey, PENDING_LIFE, Tombstone};
 use crate::AgentId;
 use crate::access::Client;
@@ -47,15 +49,35 @@ pub struct InvalidIntakeFrom;
 impl IntakeFrom {
     /// The address `text` names, as [`IntakeFrom`]'s `Display` writes it.
     pub fn parse(text: &str) -> Result<Self, InvalidIntakeFrom> {
-        let _ = text;
-        todo!()
+        if text == "proxied" {
+            return Ok(Self::Proxied);
+        }
+        match text.split_once(':').ok_or(InvalidIntakeFrom)? {
+            ("v4", digits) => decimal(digits).map(|n| Self::Client(Client::V4(n))),
+            ("v6", digits) => decimal(digits).map(|n| Self::Client(Client::V6Network(n))),
+            _ => Err(InvalidIntakeFrom),
+        }
     }
+}
+
+/// The number `digits` spells in canonical decimal: digits alone, with no
+/// sign and no leading zero, so each number has one spelling.
+fn decimal<N: FromStr>(digits: &str) -> Result<N, InvalidIntakeFrom> {
+    let canonical =
+        digits == "0" || (!digits.starts_with('0') && digits.bytes().all(|b| b.is_ascii_digit()));
+    if !canonical {
+        return Err(InvalidIntakeFrom);
+    }
+    digits.parse().map_err(|_| InvalidIntakeFrom)
 }
 
 impl fmt::Display for IntakeFrom {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let _ = f;
-        todo!()
+        match self {
+            Self::Client(Client::V4(n)) => write!(f, "v4:{n}"),
+            Self::Client(Client::V6Network(n)) => write!(f, "v6:{n}"),
+            Self::Proxied => f.write_str("proxied"),
+        }
     }
 }
 
@@ -91,8 +113,7 @@ impl IntakeEntry {
     /// Whether the entry waited [`PENDING_LIFE`] or longer at `now`: a
     /// lapsed entry is dropped.
     pub fn lapsed_at(&self, now: Timestamp) -> bool {
-        let _ = (now, PENDING_LIFE);
-        todo!()
+        now.duration_since(self.entered_at) >= PENDING_LIFE
     }
 }
 
@@ -137,6 +158,11 @@ pub enum IntakeRefusal {
     /// Another computer than the one waiting under the machine ID and key,
     /// as a copied data folder makes (decision 150).
     SecondComputer,
+    /// An entry the hub can't read waits under the machine ID and key: the
+    /// hub can't tell the machine from a copy by the fingerprint it holds,
+    /// so it refuses as it refuses a second computer, until that entry
+    /// lapses.
+    Unreadable,
     /// The registry holds the machine ID: an approval, or a token pairing,
     /// landed since the machine's proof was read.
     Registered,
@@ -147,13 +173,17 @@ pub enum IntakeRefusal {
 }
 
 /// What the hub holds that bears on one intake, read in the step that
-/// applies the decision.
+/// applies the decision. A second computer is told from the fingerprint
+/// the waiting entry holds, so the view needs no machine check of its own.
 #[derive(Clone, Copy, Debug)]
 pub struct IntakeView<'a> {
     /// The entries waiting.
     pub entries: &'a [IntakeEntry],
     /// How many stored entries couldn't be read: each holds a place.
     pub unreadable: usize,
+    /// Whether one of the entries that couldn't be read is under the
+    /// request's agent ID and key.
+    pub unreadable_own: bool,
     /// Whether the registry holds the request's agent ID.
     pub registered: bool,
     /// The tombstone kept under the request's agent ID.
@@ -162,14 +192,68 @@ pub struct IntakeView<'a> {
     pub key_tombstone: Option<&'a Tombstone>,
 }
 
-/// The decision a waiting machine's `Hello` gets at `now` (decision 185).
+/// The decision a waiting machine's `Hello` gets at `now` (decision 185),
+/// its checks in [`decide_pairing`](super::registry::decide_pairing)'s
+/// order: the registry, the tombstone under the ID, a tombstone of the key
+/// under any ID, then an entry it can't read under the ID and key, a
+/// second computer under a waiting ID and key (decision 150), and the
+/// bounds last, so a machine already waiting keeps
+/// its place in a full list. Lapsed entries hold no place.
 pub fn decide_intake(
     view: &IntakeView<'_>,
     request: &IntakeRequest,
     now: Timestamp,
 ) -> Result<Intake, IntakeRefusal> {
-    let _ = (view, request, now);
-    todo!()
+    if view.registered {
+        return Err(IntakeRefusal::Registered);
+    }
+    if let Some(tombstone) = view.tombstone {
+        return Err(IntakeRefusal::Removed {
+            this_key: tombstone.key == request.key,
+        });
+    }
+    if view.key_tombstone.is_some() {
+        return Err(IntakeRefusal::Removed { this_key: false });
+    }
+    // Its own row unread, the machine would take its place over with a
+    // fingerprint never compared (decision 150), so it is refused, and
+    // never told the list is full for its own row.
+    if view.unreadable_own {
+        return Err(IntakeRefusal::Unreadable);
+    }
+    let waiting = || view.entries.iter().filter(|entry| !entry.lapsed_at(now));
+    if let Some(entry) =
+        waiting().find(|entry| entry.agent_id == request.agent_id && entry.key == request.key)
+    {
+        if !MachineCheck::of(entry.machine.as_ref(), request.machine.as_ref()).takes() {
+            return Err(IntakeRefusal::SecondComputer);
+        }
+        // The first fingerprint heard under the ID and key is the one the
+        // entry holds from then on, as the registry claims one (decision
+        // 150).
+        return Ok(Intake::Again(IntakeEntry {
+            counter: entry.counter.max(request.counter),
+            last_seen: now,
+            machine: entry.machine.or(request.machine),
+            ..entry.clone()
+        }));
+    }
+    if waiting().count().saturating_add(view.unreadable) >= INTAKE_LIMIT
+        || waiting().filter(|entry| entry.from == request.from).count() >= INTAKE_PER_ADDRESS
+    {
+        return Err(IntakeRefusal::Full);
+    }
+    Ok(Intake::Entered(IntakeEntry {
+        agent_id: request.agent_id,
+        key: request.key,
+        hostname: request.hostname.clone(),
+        kind: request.kind,
+        from: request.from,
+        counter: request.counter,
+        entered_at: now,
+        last_seen: now,
+        machine: request.machine,
+    }))
 }
 
 /// The entries the intake holds, as read: those it could read, oldest
@@ -194,8 +278,29 @@ pub struct IntakeFlags {
 /// The flags of each of `entries`, in order, beside the other entries and
 /// `registered`, the agents the registry holds.
 pub fn intake_flags(entries: &[IntakeEntry], registered: &[AgentRecord]) -> Vec<IntakeFlags> {
-    let _ = (entries, registered);
-    todo!()
+    let names: Vec<HostnameKey> = entries.iter().map(IntakeEntry::hostname_key).collect();
+    let mut by_name: HashMap<&HostnameKey, usize> = HashMap::new();
+    for name in &names {
+        let count = by_name.entry(name).or_default();
+        *count = count.saturating_add(1);
+    }
+    let held: Vec<HostnameKey> = registered
+        .iter()
+        .map(|record| HostnameKey::of(&record.hostname))
+        .collect();
+    let mut by_id: HashMap<AgentId, usize> = HashMap::new();
+    for entry in entries {
+        let count = by_id.entry(entry.agent_id).or_default();
+        *count = count.saturating_add(1);
+    }
+    entries
+        .iter()
+        .zip(&names)
+        .map(|(entry, name)| IntakeFlags {
+            shares_name: by_name.get(name).is_some_and(|count| *count > 1) || held.contains(name),
+            shares_id: by_id.get(&entry.agent_id).is_some_and(|count| *count > 1),
+        })
+        .collect()
 }
 
 #[cfg(test)]

@@ -729,6 +729,11 @@ pub enum ErrorCode {
     /// As many agents as the hub allows wait for approval already. The
     /// token stays good.
     PendingLimit,
+    /// The hub, rebuilt from its Recovery Kit, already holds as many
+    /// machines waiting after the recovery as it allows, or as many from
+    /// this machine's address: the machine tries again on its backoff, and
+    /// never pairs again for it (decision 185).
+    WaitingListFull,
     /// The hub removed this machine, or a person rejected it while it
     /// waited: it refuses its connections and an ordinary token under its
     /// ID. The machine keeps backing up and runs no maintenance.
@@ -2049,6 +2054,7 @@ impl ErrorCode {
             | Self::HubProofInvalid
             | Self::ProofRefused
             | Self::PendingLimit
+            | Self::WaitingListFull
             | Self::MachineRemoved
             | Self::MachineKeyRemoved
             | Self::BindingUnavailable

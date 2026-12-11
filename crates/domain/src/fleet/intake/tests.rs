@@ -68,6 +68,7 @@ fn view(entries: &[IntakeEntry]) -> IntakeView<'_> {
     IntakeView {
         entries,
         unreadable: 0,
+        unreadable_own: false,
         registered: false,
         tombstone: None,
         key_tombstone: None,
@@ -174,6 +175,33 @@ fn the_list_is_full_at_twenty_unreadable_rows_counted() {
     assert_eq!(
         decide_intake(&one_unreadable, &request(), at(0)),
         Err(IntakeRefusal::Full)
+    );
+}
+
+/// An entry the hub can't read under the machine's own ID and key is
+/// refused, full list or not: the hub can't tell the machine from a copy
+/// by a fingerprint it can't read, so it never takes the place over, and
+/// the machine isn't told the list is full because of its own row.
+#[test]
+fn an_unreadable_entry_under_its_own_id_and_key_refuses_the_machine() {
+    let nineteen = entries(19);
+    let own_in_a_full_list = IntakeView {
+        unreadable: 1,
+        unreadable_own: true,
+        ..view(&nineteen)
+    };
+    assert_eq!(
+        decide_intake(&own_in_a_full_list, &request(), at(0)),
+        Err(IntakeRefusal::Unreadable)
+    );
+    let own_alone = IntakeView {
+        unreadable: 1,
+        unreadable_own: true,
+        ..view(&[])
+    };
+    assert_eq!(
+        decide_intake(&own_alone, &request(), at(0)),
+        Err(IntakeRefusal::Unreadable)
     );
 }
 
@@ -285,6 +313,29 @@ fn a_second_computer_under_a_waiting_id_and_key_is_refused() {
     ));
 }
 
+/// An entry that told no fingerprint keeps the first one it tells, and a
+/// computer with another is then refused as a second computer.
+#[test]
+fn an_entry_keeps_the_first_fingerprint_it_is_told() {
+    let untold = [IntakeEntry {
+        agent_id: request().agent_id,
+        key: request().key,
+        machine: None,
+        ..entry(0, -60, request().from)
+    }];
+    let told = decide_intake(&view(&untold), &request(), at(0)).unwrap();
+    assert_eq!(told.entry().machine, request().machine);
+    let held = [told.entry().clone()];
+    let copy = IntakeRequest {
+        machine: Some(machine(0xb2)),
+        ..request()
+    };
+    assert_eq!(
+        decide_intake(&view(&held), &copy, at(0)),
+        Err(IntakeRefusal::SecondComputer)
+    );
+}
+
 /// Two machines under one ID with keys of their own both wait: the second
 /// isn't a copy of the first, and the person tells them apart by key.
 #[test]
@@ -378,6 +429,16 @@ fn the_checks_come_in_pairings_order() {
     };
     assert_eq!(
         decide_intake(&removed_and_full, &request(), at(0)),
+        Err(IntakeRefusal::Removed { this_key: true })
+    );
+    let removed_and_unreadable = IntakeView {
+        tombstone: Some(&same),
+        unreadable: 1,
+        unreadable_own: true,
+        ..view(&[])
+    };
+    assert_eq!(
+        decide_intake(&removed_and_unreadable, &request(), at(0)),
         Err(IntakeRefusal::Removed { this_key: true })
     );
     assert_eq!(

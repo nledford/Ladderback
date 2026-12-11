@@ -222,6 +222,7 @@ fn a_refusal_names_its_error_code() {
         ("hub-key-mismatch", ErrorCode::HubKeyMismatch),
         ("proof-refused", ErrorCode::ProofRefused),
         ("pending-limit", ErrorCode::PendingLimit),
+        ("waiting-list-full", ErrorCode::WaitingListFull),
         ("machine-removed", ErrorCode::MachineRemoved),
         ("machine-key-removed", ErrorCode::MachineKeyRemoved),
         ("binding-unavailable", ErrorCode::BindingUnavailable),

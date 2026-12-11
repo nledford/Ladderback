@@ -566,6 +566,7 @@ pub fn refusal_code(code: &str) -> ErrorCode {
             | ErrorCode::HubKeyMismatch
             | ErrorCode::ProofRefused
             | ErrorCode::PendingLimit
+            | ErrorCode::WaitingListFull
             | ErrorCode::MachineRemoved
             | ErrorCode::MachineKeyRemoved
             | ErrorCode::BindingUnavailable
