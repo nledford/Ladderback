@@ -19,8 +19,9 @@ use domain::fleet::{HubPin, OutboxEpoch, WelcomeRefused};
 use domain::maintenance::{Lease, LeaseEpoch};
 use domain::{RepositoryId, SignedDuration, Timestamp, Uuid};
 
+use super::following::NEW_ADDRESS;
 use super::sync_replay::Running;
-use super::{Agent, Hub, NEW_ADDRESS, PairingWorld};
+use super::{Agent, Hub, PairingWorld};
 
 /// What the recovery scenarios keep between steps.
 #[derive(Default)]
