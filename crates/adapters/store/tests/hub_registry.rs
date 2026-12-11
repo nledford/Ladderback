@@ -7,8 +7,8 @@ mod support;
 
 use app::ports::{AgentRegistry, StoreError};
 use domain::fleet::{
-    AgentRecord, AgentStatus, BindingKind, Hostname, KEY_BYTES, PublicKey, SMALL_ORDER_KEYS,
-    TokenRecord, TokenUse,
+    AgentRecord, AgentStatus, BindingKind, Hostname, IntakeFrom, IntakeRefusal, IntakeRequest,
+    KEY_BYTES, PENDING_LIFE, PublicKey, SMALL_ORDER_KEYS, TokenRecord, TokenUse,
 };
 use domain::{AgentId, Uuid};
 use sqlx::SqliteConnection;
@@ -299,4 +299,48 @@ async fn a_read_only_open_refuses_a_database_a_newer_version_wrote() {
         before,
         "the refused database is left as it was"
     );
+}
+
+/// A take drops the entries of the intake that lapsed before it decides,
+/// a row it can't read among them, and keeps the drop when it refuses the
+/// machine, so the table never holds what lapsed once a machine comes
+/// (§16, decision 185).
+#[tokio::test]
+async fn a_take_drops_what_lapsed_even_when_it_refuses() {
+    let scratch = Scratch::new();
+    let store = scratch.open().await;
+    let mut raw = scratch.raw().await;
+    insert_agent(&mut raw, "00000000000000000001").await;
+    sqlx::query(
+        "INSERT INTO hub_intake (machine_id, pubkey, hostname, hostname_key, kind, address, \
+         counter, entered_at, last_seen) VALUES ('00000000-0000-0000-0000-000000000002', ?, \
+         'nas', 'nas', 1, 'junk', '00000000000000000000', ?, ?)",
+    )
+    .bind([3_u8; KEY_BYTES].as_slice())
+    .bind(ms(0))
+    .bind(ms(0))
+    .execute(&mut raw)
+    .await
+    .expect("the lapsing entry is written");
+    let registered = IntakeRequest {
+        agent_id: AgentId::from_uuid(Uuid::from_u128(1)),
+        key: good_key(9),
+        hostname: Hostname::parse("Laptop").expect("a hostname"),
+        kind: BindingKind::TlsExporter,
+        from: IntakeFrom::Proxied,
+        counter: 2,
+        machine: None,
+    };
+
+    let taken = store.take_intake(&registered, at(0) + PENDING_LIFE).await;
+
+    assert_eq!(
+        taken.map(|taken| (taken.lapsed.unreadable, taken.decided)),
+        Ok((1, Err(IntakeRefusal::Registered)))
+    );
+    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM hub_intake")
+        .fetch_one(&mut raw)
+        .await
+        .expect("the intake is counted");
+    assert_eq!(left, 0, "the lapsed entry is dropped");
 }

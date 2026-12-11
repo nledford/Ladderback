@@ -5,8 +5,9 @@
 
 use app::ports::StoreError;
 use domain::fleet::{
-    AgentRecord, AgentStatus, BindingKind, Hostname, KEY_BYTES, MachineFingerprint, MachineVersion,
-    MachineZone, PublicKey, SecondMachine, TokenRecord, TokenUse, Tombstone,
+    AgentRecord, AgentStatus, BindingKind, Hostname, IntakeEntry, IntakeFrom, KEY_BYTES,
+    MachineFingerprint, MachineVersion, MachineZone, PublicKey, SecondMachine, TokenRecord,
+    TokenUse, Tombstone,
 };
 use domain::maintenance::{HeardOldHubGone, OldHubGone};
 use domain::{AgentId, Uuid};
@@ -72,6 +73,40 @@ impl Reader<'_> {
         Hostname::parse(&text)
             .map_err(|_| self.corrupt("hostname", format!("{} is not a hostname", shown(&text))))
     }
+
+    /// The `kind` column, a binding kind byte this build knows.
+    fn kind(&self) -> Result<BindingKind, StoreError> {
+        let kind = self
+            .integer("kind")?
+            .ok_or_else(|| self.corrupt("kind", "is NULL"))?;
+        u8::try_from(kind)
+            .ok()
+            .and_then(BindingKind::from_byte)
+            .ok_or_else(|| self.corrupt("kind", format!("{kind} is not a binding kind")))
+    }
+
+    /// The `counter` column, [`COUNTER_DIGITS`] decimal digits.
+    fn counter(&self) -> Result<u64, StoreError> {
+        let text = self.required_text("counter")?;
+        (text.len() == COUNTER_DIGITS && text.bytes().all(|byte| byte.is_ascii_digit()))
+            .then(|| text.parse::<u64>().ok())
+            .flatten()
+            .ok_or_else(|| self.corrupt("counter", format!("{} is not a counter", shown(&text))))
+    }
+
+    /// The `machine` column: a machine fingerprint, or none (decision 150).
+    fn machine(&self) -> Result<Option<MachineFingerprint>, StoreError> {
+        self.text("machine")?
+            .map(|text| {
+                MachineFingerprint::from_hex(&text).map_err(|_| {
+                    self.corrupt(
+                        "machine",
+                        format!("{} is not a machine fingerprint", shown(&text)),
+                    )
+                })
+            })
+            .transpose()
+    }
 }
 
 /// A row of `pairing_tokens`.
@@ -82,13 +117,7 @@ pub(crate) fn pairing_token(row: &SqliteRow) -> Result<TokenRecord, StoreError> 
     };
     let pairing_key = reader.required_key("pairing_key")?;
     reader.scope = format!("pairing token {}", pairing_key.to_hex());
-    let kind = reader
-        .integer("kind")?
-        .ok_or_else(|| reader.corrupt("kind", "is NULL"))?;
-    let kind = u8::try_from(kind)
-        .ok()
-        .and_then(BindingKind::from_byte)
-        .ok_or_else(|| reader.corrupt("kind", format!("{kind} is not a binding kind")))?;
+    let kind = reader.kind()?;
     let state_text = reader.required_text("state")?;
     let agent_id = reader.agent_id("used_machine_id")?;
     let agent_key = reader.key("used_machine_key")?;
@@ -166,17 +195,7 @@ pub(crate) fn agent(row: &SqliteRow) -> Result<AgentRecord, StoreError> {
             ));
         }
     };
-    let counter_text = reader.required_text("counter")?;
-    let counter = (counter_text.len() == COUNTER_DIGITS
-        && counter_text.bytes().all(|byte| byte.is_ascii_digit()))
-    .then(|| counter_text.parse::<u64>().ok())
-    .flatten()
-    .ok_or_else(|| {
-        reader.corrupt(
-            "counter",
-            format!("{} is not a counter", shown(&counter_text)),
-        )
-    })?;
+    let counter = reader.counter()?;
     let zone = reader
         .text("zone")?
         .map(|text| {
@@ -207,21 +226,39 @@ pub(crate) fn agent(row: &SqliteRow) -> Result<AgentRecord, StoreError> {
 /// The `machine` column of a row of `agents`: the fingerprint the hub took
 /// under the agent's ID, or none (decision 150).
 pub(crate) fn held_machine(row: &SqliteRow) -> Result<Option<MachineFingerprint>, StoreError> {
-    let reader = Reader {
+    Reader {
         row,
         scope: "an agent's machine".to_owned(),
+    }
+    .machine()
+}
+
+/// A row of `hub_intake`: a machine waiting after a recovery (decision
+/// 185). The intake skips and counts a row this fails on, rather than
+/// failing on it.
+pub(crate) fn intake_entry(row: &SqliteRow) -> Result<IntakeEntry, StoreError> {
+    let mut reader = Reader {
+        row,
+        scope: "a waiting machine".to_owned(),
     };
-    reader
-        .text("machine")?
-        .map(|text| {
-            MachineFingerprint::from_hex(&text).map_err(|_| {
-                reader.corrupt(
-                    "machine",
-                    format!("{} is not a machine fingerprint", shown(&text)),
-                )
-            })
-        })
-        .transpose()
+    let agent_id = reader
+        .agent_id("machine_id")?
+        .ok_or_else(|| reader.corrupt("machine_id", "is NULL"))?;
+    reader.scope = format!("waiting machine {}", agent_id_text(agent_id));
+    let address = reader.required_text("address")?;
+    let from = IntakeFrom::parse(&address)
+        .map_err(|_| reader.corrupt("address", format!("{} is not an address", shown(&address))))?;
+    Ok(IntakeEntry {
+        agent_id,
+        key: reader.required_key("pubkey")?,
+        hostname: reader.hostname()?,
+        kind: reader.kind()?,
+        from,
+        counter: reader.counter()?,
+        entered_at: reader.required_time("entered_at")?,
+        last_seen: reader.required_time("last_seen")?,
+        machine: reader.machine()?,
+    })
 }
 
 /// A row of `agents` under whose ID a second computer was refused: its ID

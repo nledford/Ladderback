@@ -278,18 +278,58 @@ impl contract::agent_registry::AgentRegistryHarness for SqliteFiles {
     async fn reopened(&self) -> Arc<dyn app::ports::AgentRegistry> {
         Arc::new(self.last_store().await)
     }
+    /// A row of `hub_intake` in the last store opened that this build can't
+    /// read: its address names no bucket, though every `CHECK` holds.
     async fn plant_unreadable_intake(&self, entered_at: domain::Timestamp) {
-        let _ = entered_at;
-        todo!()
+        self.plant_intake_row(
+            "ffffffff-ffff-4fff-bfff-ffffffffffff",
+            &[0xee; 32],
+            entered_at,
+        )
+        .await;
     }
+
     async fn plant_unreadable_intake_under(
         &self,
         agent_id: domain::AgentId,
         key: domain::fleet::PublicKey,
         entered_at: domain::Timestamp,
     ) {
-        let _ = (agent_id, key, entered_at);
-        todo!()
+        let id = agent_id.as_uuid().hyphenated().to_string();
+        self.plant_intake_row(&id, key.as_bytes(), entered_at).await;
+    }
+}
+
+impl SqliteFiles {
+    /// A row of `hub_intake` under `machine_id` and `pubkey` in the last
+    /// store opened that this build can't read: its address names no
+    /// bucket, though every `CHECK` holds.
+    async fn plant_intake_row(
+        &self,
+        machine_id: &str,
+        pubkey: &[u8],
+        entered_at: domain::Timestamp,
+    ) {
+        let path = self
+            .0
+            .lock()
+            .unwrap()
+            .last()
+            .expect("a store was opened")
+            .path();
+        let mut raw = raw_connection(&path).await;
+        sqlx::query(
+            "INSERT INTO hub_intake (machine_id, pubkey, hostname, hostname_key, kind, address, \
+             counter, entered_at, last_seen) VALUES (?, ?, 'planted', 'planted', 1, 'junk', \
+             '00000000000000000000', ?, ?)",
+        )
+        .bind(machine_id)
+        .bind(pubkey)
+        .bind(entered_at.as_millisecond())
+        .bind(entered_at.as_millisecond())
+        .execute(&mut raw)
+        .await
+        .expect("the unreadable entry is planted");
     }
 }
 

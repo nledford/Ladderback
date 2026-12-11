@@ -5,15 +5,16 @@
 use app::ports::{Added, AgentRegistry, IntakeTaken, StoreError};
 use async_trait::async_trait;
 use domain::fleet::{
-    AgentRecord, AgentStatus, ApprovalRefused, BindingKind, Fingerprint, HostnameKey, IntakeRead,
-    IntakeRequest, KEY_BYTES, Leaving, MachineCheck, MachineFingerprint, MachineVersion,
-    MachineZone, PENDING_LIFE, PairRefusal, PairRequest, Pairing, PairingView, ProofRefusal,
-    ProofRequest, ProofView, Proved, PublicKey, RemovalRefused, SecondMachine, TokenId,
-    TokenRecord, TokenUse, Tombstone, admits_unused_token, decide_approval, decide_pairing,
-    decide_proof, decide_removal, voids_tokens_for_new_key,
+    AgentRecord, AgentStatus, ApprovalRefused, BindingKind, Fingerprint, HostnameKey, IntakeEntry,
+    IntakeRead, IntakeRequest, IntakeView, KEY_BYTES, Leaving, MachineCheck, MachineFingerprint,
+    MachineVersion, MachineZone, PENDING_LIFE, PairRefusal, PairRequest, Pairing, PairingView,
+    ProofRefusal, ProofRequest, ProofView, Proved, PublicKey, RemovalRefused, SecondMachine,
+    TokenId, TokenRecord, TokenUse, Tombstone, admits_unused_token, decide_approval, decide_intake,
+    decide_pairing, decide_proof, decide_removal, voids_tokens_for_new_key,
 };
 use domain::maintenance::HeardOldHubGone;
 use domain::{AgentId, Timestamp};
+use sqlx::sqlite::SqliteRow;
 use sqlx::{Connection, SqliteConnection};
 
 use crate::sql::hub as sql;
@@ -142,6 +143,46 @@ async fn write_agent(
         .bind(agent.version.as_ref().map(MachineVersion::as_str));
     let query = if new { query } else { query.bind(id.as_str()) };
     query.execute(&mut *tx).await.map_err(unavailable)?;
+    Ok(())
+}
+
+/// The moment, in Unix milliseconds, at or before which an entry of the
+/// intake began waiting if it lapsed at `now` ([`IntakeEntry::lapsed_at`]).
+fn intake_cutoff(now: Timestamp) -> i64 {
+    now.checked_sub(PENDING_LIFE)
+        .map_or(i64::MIN, |cutoff| cutoff.as_millisecond())
+}
+
+/// Rows of `hub_intake` as read: the entries that decode, in order, and
+/// how many don't, which are skipped rather than failed on, so a row this
+/// build can't read never stops the intake (plan review 1).
+fn intake_read(rows: &[SqliteRow]) -> IntakeRead {
+    let mut read = IntakeRead::default();
+    for found in rows {
+        match row::intake_entry(found) {
+            Ok(entry) => read.entries.push(entry),
+            Err(_) => read.unreadable = read.unreadable.saturating_add(1),
+        }
+    }
+    read
+}
+
+/// Keeps `entry` over any row under its agent ID and key.
+async fn keep_intake(tx: &mut SqliteConnection, entry: &IntakeEntry) -> Result<(), StoreError> {
+    sqlx::query(sql::KEEP_INTAKE)
+        .bind(row::agent_id_text(entry.agent_id))
+        .bind(entry.key.as_bytes().as_slice())
+        .bind(entry.hostname.as_str())
+        .bind(entry.hostname_key().as_str())
+        .bind(i64::from(entry.kind.byte()))
+        .bind(entry.from.to_string())
+        .bind(row::counter_text(entry.counter))
+        .bind(entry.entered_at.as_millisecond())
+        .bind(entry.last_seen.as_millisecond())
+        .bind(entry.machine.as_ref().map(MachineFingerprint::to_hex))
+        .execute(&mut *tx)
+        .await
+        .map_err(unavailable)?;
     Ok(())
 }
 
@@ -333,6 +374,14 @@ impl AgentRegistry for SqliteStore {
                 return Ok(decided);
             }
         }
+        // A machine waiting after a recovery under this ID, whatever its
+        // key, waits no longer: the token paired it (decision 185). By ID
+        // alone, so no row of the intake is read.
+        sqlx::query(sql::DROP_INTAKE_OF)
+            .bind(row::agent_id_text(request.agent_id))
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
         tx.commit().await.map_err(unavailable)?;
         Ok(decided)
     }
@@ -655,17 +704,88 @@ impl AgentRegistry for SqliteStore {
         Ok(used)
     }
 
+    /// One transaction, the write lock taken up front, so the lapse, the
+    /// reads of the registry and its tombstones, the count and the keeping
+    /// are one step: the rows read as lapsed are the rows dropped, of takes
+    /// racing for the last place one is kept, and a pairing, approval or
+    /// removal committed since the machine's proof is seen. A refusal keeps
+    /// the lapse alone.
     async fn take_intake(
         &self,
         request: &IntakeRequest,
         now: Timestamp,
     ) -> Result<IntakeTaken, StoreError> {
-        let _ = (request, now);
-        todo!()
+        let now = to_the_millisecond(now);
+        let cutoff = intake_cutoff(now);
+        let _call = self.call().await;
+        let mut conn = self.pool.acquire().await.map_err(unavailable)?;
+        let mut tx = conn
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(unavailable)?;
+        let lapsed = sqlx::query(sql::LAPSED_INTAKE)
+            .bind(cutoff)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        sqlx::query(sql::DROP_LAPSED_INTAKE)
+            .bind(cutoff)
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        let registered: bool = sqlx::query_scalar(sql::AGENT_REGISTERED)
+            .bind(row::agent_id_text(request.agent_id))
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        let tombstone = tombstone(&mut tx, request.agent_id).await?;
+        let key_tombstone = key_tombstone(&mut tx, &request.key).await?;
+        let rows = sqlx::query(sql::INTAKE_SINCE)
+            .bind(cutoff)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        let read = intake_read(&rows);
+        let held_under: bool = sqlx::query_scalar(sql::INTAKE_HELD_UNDER)
+            .bind(row::agent_id_text(request.agent_id))
+            .bind(request.key.as_bytes().as_slice())
+            .bind(cutoff)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        // A row under the request's ID and key that isn't among those read
+        // is one it couldn't read.
+        let unreadable_own = held_under
+            && !read
+                .entries
+                .iter()
+                .any(|entry| entry.agent_id == request.agent_id && entry.key == request.key);
+        let view = IntakeView {
+            entries: &read.entries,
+            unreadable: read.unreadable,
+            unreadable_own,
+            registered,
+            tombstone: tombstone.as_ref(),
+            key_tombstone: key_tombstone.as_ref(),
+        };
+        let decided = decide_intake(&view, request, now);
+        if let Ok(intake) = &decided {
+            keep_intake(&mut tx, intake.entry()).await?;
+        }
+        tx.commit().await.map_err(unavailable)?;
+        Ok(IntakeTaken {
+            lapsed: intake_read(&lapsed),
+            decided,
+        })
     }
 
     async fn intake(&self, now: Timestamp) -> Result<IntakeRead, StoreError> {
-        let _ = now;
-        todo!()
+        let _call = self.call().await;
+        let rows = sqlx::query(sql::INTAKE_SINCE)
+            .bind(intake_cutoff(now))
+            .fetch_all(&self.pool)
+            .await
+            .map_err(unavailable)?;
+        Ok(intake_read(&rows))
     }
 }

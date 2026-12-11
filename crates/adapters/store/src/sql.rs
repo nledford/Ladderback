@@ -757,11 +757,71 @@ pub(crate) mod hub {
     pub(crate) const LAPSED_AGENTS: &str =
         select_agents!(" WHERE status = 'pending' AND status_at <= ? ORDER BY status_at, rowid");
 
-    /// Whether the registry was ever used: an agent, a tombstone or a
-    /// spent token (decision 185, "What counts as empty").
+    /// Whether the registry was ever used: an agent, a tombstone, a spent
+    /// token or a machine waiting after a recovery, its row read or not
+    /// (decision 185, "What counts as empty").
     pub(crate) const REGISTRY_USED: &str = concat!(
         "SELECT EXISTS (SELECT 1 FROM machines) ",
         "OR EXISTS (SELECT 1 FROM machine_tombstones) ",
-        "OR EXISTS (SELECT 1 FROM pairing_tokens WHERE state = 'used')"
+        "OR EXISTS (SELECT 1 FROM pairing_tokens WHERE state = 'used') ",
+        "OR EXISTS (SELECT 1 FROM hub_intake)"
+    );
+
+    /// A `SELECT` of the columns `row::intake_entry` reads from
+    /// `hub_intake`, followed by `clause`s.
+    macro_rules! select_intake {
+        ($($clause:literal),+ $(,)?) => {
+            concat!(
+                "SELECT machine_id, pubkey, hostname, kind, address, counter, entered_at, ",
+                "last_seen, machine FROM hub_intake",
+                $($clause),+
+            )
+        };
+    }
+
+    /// The machines that began waiting after a moment, oldest first.
+    /// Parameter: the moment, in Unix milliseconds.
+    pub(crate) const INTAKE_SINCE: &str =
+        select_intake!(" WHERE entered_at > ? ORDER BY entered_at, rowid");
+
+    /// The machines that began waiting at a moment or before, oldest first.
+    /// Parameter: the moment, in Unix milliseconds.
+    pub(crate) const LAPSED_INTAKE: &str =
+        select_intake!(" WHERE entered_at <= ? ORDER BY entered_at, rowid");
+
+    /// Drops the machines that began waiting at a moment or before, by
+    /// `entered_at` alone, so a row that can't be read lapses too.
+    /// Parameter: the moment, in Unix milliseconds.
+    pub(crate) const DROP_LAPSED_INTAKE: &str = "DELETE FROM hub_intake WHERE entered_at <= ?";
+
+    /// Whether a machine that began waiting after a moment is kept under an
+    /// agent ID and key, its row read or not. Parameters, in order: the
+    /// agent ID, the key, the moment, in Unix milliseconds.
+    pub(crate) const INTAKE_HELD_UNDER: &str = concat!(
+        "SELECT EXISTS (SELECT 1 FROM hub_intake WHERE machine_id = ? AND pubkey = ? ",
+        "AND entered_at > ?)"
+    );
+
+    /// Drops every machine waiting under an agent ID, whatever its key,
+    /// with no row read. Parameter: the agent ID.
+    pub(crate) const DROP_INTAKE_OF: &str = "DELETE FROM hub_intake WHERE machine_id = ?";
+
+    /// Whether the registry holds an agent ID. Parameter: the ID.
+    pub(crate) const AGENT_REGISTERED: &str = "SELECT EXISTS (SELECT 1 FROM machines WHERE id = ?)";
+
+    /// Keeps a waiting machine's entry, over the row kept under its ID and
+    /// key, which the intake read before it decided to keep it again; a
+    /// row under them it couldn't read refuses the machine, so none is
+    /// overwritten here. Parameters, in order: `machine_id`, `pubkey`, `hostname`,
+    /// `hostname_key`, `kind`, `address`, `counter`, `entered_at`,
+    /// `last_seen`, `machine`.
+    pub(crate) const KEEP_INTAKE: &str = concat!(
+        "INSERT INTO hub_intake (machine_id, pubkey, hostname, hostname_key, kind, address, ",
+        "counter, entered_at, last_seen, machine) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ",
+        "ON CONFLICT (machine_id, pubkey) DO UPDATE SET hostname = excluded.hostname, ",
+        "hostname_key = excluded.hostname_key, kind = excluded.kind, ",
+        "address = excluded.address, counter = excluded.counter, ",
+        "entered_at = excluded.entered_at, last_seen = excluded.last_seen, ",
+        "machine = excluded.machine"
     );
 }
