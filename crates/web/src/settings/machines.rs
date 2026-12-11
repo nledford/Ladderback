@@ -59,8 +59,8 @@ use crate::components::{
 };
 use crate::live::{reply, say};
 use crate::machines_list::{
-    Heard, Listed, WaysBack, heard, held_after_leaving, newly_noted, newly_refused, old_hub_gone,
-    read_again_in, second_computer, shown_ms, ways_back,
+    Heard, Listed, WaysBack, heard, held_after_leaving, in_viewer_zone, newly_noted, newly_refused,
+    old_hub_gone, read_again_in, second_computer, shown_ms, ways_back,
 };
 use crate::pairing::unused::UnusedTokens;
 use crate::pairing::{Paired, paired};
@@ -407,6 +407,7 @@ pub(crate) fn Machines(
                     focus_element(STEP_UP_ID);
                 }
                 Some(Posted::Refused(code, args, detail)) => {
+                    let args = in_viewer_zone(args, l10n::viewer_zone().as_ref());
                     problem.set(Some(refused_sentence(
                         &localizer,
                         code,
@@ -561,7 +562,7 @@ pub(crate) fn Machines(
             row_header=waiting_header
             columns=waiting_columns
             rows=listed.of(AgentStatusDto::Pending)
-            key=|row: &HubAgentDto| row.machine_id.clone()
+            key=|row: &HubAgentDto| (row.machine_id.clone(), row.key.clone())
             row_focus_fallback=WAITING_HEADING_ID
             row_note=waiting_note
             state=listed.shown_state()
@@ -579,7 +580,7 @@ pub(crate) fn Machines(
             row_header=approved_header
             columns=approved_columns
             rows=listed.of(AgentStatusDto::Approved)
-            key=|row: &HubAgentDto| row.machine_id.clone()
+            key=|row: &HubAgentDto| (row.machine_id.clone(), row.key.clone())
             row_focus_fallback=APPROVED_HEADING_ID
             row_note=approved_note
             state=listed.shown_state()
