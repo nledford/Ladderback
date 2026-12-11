@@ -261,7 +261,7 @@ async fn maintains_nothing(agent: &mut Agent) {
     regex = r#"^an agent paired under the hostname "([^"]+)" that asks to maintain "([^"]+)"$"#
 )]
 pub(super) async fn paired_asking(agent: &mut Agent, hostname: String, alias: String) {
-    super::paired_under(agent, hostname, String::new()).await;
+    super::common::paired_under(agent, hostname, String::new()).await;
     assert_eq!(
         agent.pairing.standing(&alias).await,
         MaintenanceStanding::Paused {

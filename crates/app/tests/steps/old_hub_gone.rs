@@ -91,7 +91,7 @@ async fn left_unnamed(agent: &mut Agent, alias: String) {
     expr = "an agent paired under the hostname {string} that kept its hold but couldn't forget its pin"
 )]
 async fn held_still_paired(agent: &mut Agent, hostname: String) {
-    super::paired_under(agent, hostname, String::new()).await;
+    super::common::paired_under(agent, hostname, String::new()).await;
     let world = &mut agent.pairing;
     let first = world.first().clone();
     let hub = first.identity.pin().await.unwrap().map(|pin| pin.hub_key);
