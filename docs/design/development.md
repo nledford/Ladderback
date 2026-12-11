@@ -170,6 +170,12 @@ Feature: Restores from the hub
     And no files are written on "laptop"
 ```
 
+**Known CI traps of the scenarios.** Keyed by what you see; AGENTS.md keeps one line for each.
+
+- **"Temporary failure resolving 'security.ubuntu.com'", then "install-browser: apt failed; trying once more in 30 s"** in a `UI journeys` job or the red-first job: the runner couldn't reach Ubuntu's package servers. The browsers' system packages come from a cache (`.github/actions/browser`), so this happens only when the cache misses, after a new runner image or Playwright version, and after Quad9 and one retry have failed too. Nothing in the change causes it; rerun the failed jobs once it clears (`gh run rerun <run-id> --failed`).
+- **Version scenarios expect `Version …+<sha>` of a commit made during the run** (`version.feature`, `update_notice.feature`, `daemon_log.feature`; some wait out the whole 30 s step limit): the binary carries the commit it was built from, but the steps read the checkout's live git state (#590). Don't commit or edit tracked files while `just test-ui` runs; rerun without.
+- **A layout scenario passes on macOS and fails on CI by a few pixels, or a line wraps** (the header's one-line and height checks): CI's Linux fonts are wider than macOS's. Leave real margin, measured with the text about 5% wider (or in a Linux container with DejaVu Sans, CI's font); never raise the scenario's limit.
+
 ### 13.3 Test levels by ring
 
 Each ring of the architecture is tested at its own level:
