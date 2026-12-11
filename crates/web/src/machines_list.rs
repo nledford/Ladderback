@@ -511,6 +511,37 @@ fn notes_the_same(a: Option<&LookalikeDto>, b: Option<&LookalikeDto>) -> bool {
     }
 }
 
+/// What the review of approving `row` says first. A machine waiting after
+/// a recovery (decision 185) wasn't paired here and never ran
+/// `ladderback pair`, so its review names what it does show: its Pair with
+/// a hub tab and `ladderback hub-status`.
+pub(crate) fn review_body(row: &HubAgentDto) -> l10n::MessageId {
+    if row.recovered {
+        msg::UI_MACHINES_REVIEW_BODY_RECOVERED
+    } else {
+        msg::UI_MACHINES_REVIEW_BODY
+    }
+}
+
+/// What the review of rejecting `row` while it waits says first. A machine
+/// waiting after a recovery leaves no record when rejected, so it may wait
+/// again while the recovery hold runs (decision 185).
+pub(crate) fn reject_body(row: &HubAgentDto) -> l10n::MessageId {
+    if row.recovered {
+        msg::UI_MACHINES_REJECT_BODY_RECOVERED
+    } else {
+        msg::UI_MACHINES_REJECT_BODY
+    }
+}
+
+/// The id of `row`'s button that does `action`, where focus returns when
+/// its review is dismissed. Two machines may wait under one machine ID with
+/// two keys, so the id takes both: each review returns to its own row's
+/// button, and no id repeats on the page.
+pub(crate) fn row_control_id(action: &str, row: &HubAgentDto) -> String {
+    format!("machines-{action}-{}-{}", row.machine_id, row.key)
+}
+
 /// What the row's note says of the second computer the hub last refused
 /// under its machine ID (decision 150): that the hub refused it, how long
 /// ago, and that the ways back are in the warning about the machine above
@@ -1390,6 +1421,23 @@ mod tests {
                 ),
             ]
         );
+        let shown = crate::routes::refusal(
+            &Localizer::new(&[]),
+            api::ErrorCode::WaitingNameTaken,
+            args.get(..2).unwrap_or_default(),
+            None,
+        )
+        .replace(['\u{2066}', '\u{2069}'], "");
+        for said in [
+            "already has a machine named demo-laptop, last seen",
+            "2026",
+            "reject this one",
+            "remove demo-laptop on this page first, then approve this one",
+        ] {
+            assert!(shown.contains(said), "{said}: {shown}");
+        }
+        assert!(!shown.contains(&UNTIL_MS.to_string()), "{shown}");
+        assert!(!shown.contains("--hostname"), "{shown}");
     }
 
     /// The note names the machine and when its hold ends, by the hub's
@@ -2160,5 +2208,34 @@ mod tests {
         early.agents.set(vec![now]);
         early.state.set(State::Ready);
         assert!(early.noted_while_paused(None).is_empty());
+    }
+
+    #[test]
+    fn a_recovered_machine_is_reviewed_by_what_it_shows_not_by_a_pairing() {
+        let mut row = agent("laptop", AgentStatusDto::Pending, 5);
+        assert_eq!(review_body(&row), msg::UI_MACHINES_REVIEW_BODY);
+        assert_eq!(reject_body(&row), msg::UI_MACHINES_REJECT_BODY);
+        row.recovered = true;
+        assert_eq!(review_body(&row), msg::UI_MACHINES_REVIEW_BODY_RECOVERED);
+        assert_eq!(reject_body(&row), msg::UI_MACHINES_REJECT_BODY_RECOVERED);
+    }
+
+    #[test]
+    fn two_rows_under_one_machine_id_get_distinct_control_ids() {
+        let first = agent("laptop", AgentStatusDto::Pending, 5);
+        let mut second = first.clone();
+        second.key = "key-other".to_owned();
+        assert_ne!(
+            row_control_id("approve", &first),
+            row_control_id("approve", &second)
+        );
+        assert_ne!(
+            row_control_id("approve", &first),
+            row_control_id("leave", &first)
+        );
+        assert_eq!(
+            row_control_id("approve", &first),
+            row_control_id("approve", &first.clone())
+        );
     }
 }

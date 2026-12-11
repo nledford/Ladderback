@@ -428,21 +428,37 @@ async fn a_machine_waiting_after_a_recovery_is_approved_by_its_machine_id_and_ke
     assert_eq!(daemon.registry.intake(now()).await.unwrap().entries, []);
 }
 
-/// A waiting machine whose name a registered machine holds is refused
-/// `hostname-taken` on the page, naming that machine, and stays waiting.
+/// A waiting machine whose name a registered machine holds is refused on
+/// the page with `waiting-name-taken`, a code of its own, not pairing's
+/// `hostname-taken`: it names the machine holding the name, with when the
+/// hub last heard from it as an instant the page writes as it writes its
+/// other times, and the waiting machine stays waiting.
 #[tokio::test]
 async fn approving_a_waiting_machine_whose_name_is_taken_is_refused_naming_the_holder() {
     let daemon = Daemon::hub(false);
     let fingerprint = daemon.fingerprint().await;
-    daemon.registry.hold(agent(1, "Laptop", true, now()));
+    let holder = agent(1, "Laptop", true, now());
+    daemon.registry.hold(holder.clone());
     let waiting = waiting_after_recovery(&daemon, 2, "laptop", now()).await;
     let response = daemon
         .send(approve(LOOPBACK, &[], &waiting, &fingerprint))
         .await;
     assert_eq!(response.status(), StatusCode::CONFLICT);
-    let body = json(response).await;
-    assert_eq!(body["code"], "hostname-taken", "{body}");
-    assert!(body.to_string().contains("Laptop"), "{body}");
+    let body: api::ErrorDto = serde_json::from_value(json(response).await).unwrap();
+    assert_eq!(body.code, api::ErrorCode::WaitingNameTaken, "{body:?}");
+    assert_eq!(
+        body.args,
+        std::collections::BTreeMap::from([
+            ("holder".to_owned(), api::MsgArg::Text("Laptop".to_owned())),
+            (
+                "last_seen".to_owned(),
+                api::MsgArg::Timestamp {
+                    utc_ms: holder.last_seen.as_millisecond(),
+                    zone: None,
+                }
+            ),
+        ])
+    );
     let still = daemon.registry.intake(now()).await.unwrap();
     assert_eq!(still.entries.len(), 1);
 }

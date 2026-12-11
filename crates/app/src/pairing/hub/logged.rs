@@ -265,6 +265,63 @@ pub(super) fn unreadable_lapsed(count: usize) -> Option<String> {
     })
 }
 
+/// The line for `count` entries of machines waiting after the recovery
+/// that the hub couldn't read when it listed them: none for none. Each
+/// still holds a place until it lapses.
+pub(super) fn unreadable_listed(count: usize) -> Option<String> {
+    (count > 0).then(|| {
+        format!(
+            "the hub can't read {count} entries of machines waiting after its recovery: it \
+             lists them as nothing, and each holds a place among the waiting until it lapses, 7 \
+             days after it began waiting"
+        )
+    })
+}
+
+/// The line for `entry`, a machine waiting after the hub's recovery that a
+/// person's approval dropped: `approved`, the machine approved under its
+/// name or its machine ID, or none when the approval of `entry` itself was
+/// refused because its machine ID is registered, or a person removed its ID
+/// or its key on this hub (decision 185).
+pub(super) fn dropped_waiting(entry: &IntakeEntry, approved: Option<&AgentRecord>) -> String {
+    let because = approved.map_or_else(
+        || {
+            "its machine ID is registered, or a person removed its machine ID or its key on \
+             this hub"
+                .to_owned()
+        },
+        |agent| {
+            format!(
+                "a person approved {} ({}) under its name or its machine ID",
+                machine(agent),
+                identity(agent),
+            )
+        },
+    );
+    format!(
+        "machine \"{}\" (agent {} with key {}) no longer waits after the hub's recovery: \
+         {because}",
+        entry.hostname.as_str().escape_debug(),
+        entry.agent_id.as_uuid(),
+        Fingerprint::of_key(&entry.key),
+    )
+}
+
+/// The line for `entry`, a machine waiting after the hub's recovery that a
+/// person rejected or removed: it is dropped with no tombstone, so it
+/// waits again at its next connection while the recovery hold runs
+/// (decision 185).
+pub(super) fn rejected_waiting(entry: &IntakeEntry) -> String {
+    format!(
+        "machine \"{}\" (agent {} with key {}) was rejected or removed while it waited after \
+         the hub's recovery: the hub dropped it and keeps no tombstone, so it waits again at its \
+         next connection while the recovery hold runs",
+        entry.hostname.as_str().escape_debug(),
+        entry.agent_id.as_uuid(),
+        Fingerprint::of_key(&entry.key),
+    )
+}
+
 /// The line for the first time the hub refuses a second computer under the
 /// machine ID and key of a machine waiting after its recovery, as a copied
 /// data folder makes (decision 150), named as the waiting machine is.

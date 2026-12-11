@@ -742,6 +742,10 @@ ui-machines-review-title = Approve { $hostname }?
 # $hostname (text): the machine's hostname.
 ui-machines-review-body = Approve only a { -machine } you paired. Compare this fingerprint with the one { "ladderback pair" } shows on { $hostname }: once approved, it can sync with this { -hub }.
 
+# What the review says first of a machine waiting after this hub was recovered from its Recovery Kit: it wasn't paired here, so it shows its fingerprint on its own Settings, in its "Pair with a hub" tab, and in `ladderback hub-status`.
+# $hostname (text): the machine's hostname.
+ui-machines-review-body-recovered = { $hostname } came back by itself after this { -hub } was rebuilt from its Recovery Kit, with no pairing token, so nothing vouches for it: a device on your network can copy a { -machine }'s name and machine ID. Approve it only if this fingerprint is the one { $hostname } shows on its Settings, in its Pair with a { -hub } tab, or the one { "ladderback hub-status" } prints there. Once approved, it can sync with this { -hub }.
+
 # The warning in the review when the machine's hostname looks like another machine's.
 # $hostname (text): the other machine's hostname.
 ui-machines-review-lookalike = This hostname looks like { $hostname }, another { -machine } of this { -hub }. Check that it is the { -machine } you paired.
@@ -776,6 +780,10 @@ ui-machines-remove-title = Remove { $hostname }?
 # What the review of rejecting a waiting machine says first. A paired machine maintains only under its hub's lease, so a rejected one runs no maintenance.
 # $hostname (text): the machine's hostname.
 ui-machines-reject-body = { $hostname } stops waiting and can't sync with this { -hub }, or pair with it again under its ID. It keeps backing up and runs no maintenance.
+
+# What the review of rejecting a machine waiting after a recovery says first. The hub keeps no record of a rejected one, so it may wait again while the recovery hold runs.
+# $hostname (text): the machine's hostname.
+ui-machines-reject-body-recovered = { $hostname } leaves the list of { -machine(form: "other") } waiting for approval. The { -hub } keeps no record of it, so while the recovery hold runs it may connect and wait again; reject it again then. It keeps backing up and runs no maintenance.
 
 # What the review of removing an approved machine says first. A paired machine maintains only under its hub's lease, so a removed one stops maintaining.
 # $hostname (text): the machine's hostname.

@@ -12,8 +12,9 @@ use app::leases::MaintenanceLeases;
 use app::ownership::RepositoryOwners;
 use app::pairing::{
     AgentPairing, AgentPairingError, ConnectFailure, ConnectToHub, Connected, Followed,
-    HubModeRefused, HubPairing, HubPairingError, HubStart, NotAHostname, PairFromPage, PairWithHub,
-    PairingAs, Refusal, Unconnected, Unpaired, forked_after, hostname_or_own,
+    HubModeRefused, HubPairing, HubPairingError, HubStart, NamedForApproval, NotAHostname,
+    PairFromPage, PairWithHub, PairingAs, Refusal, Unconnected, Unpaired, forked_after,
+    hostname_or_own,
 };
 use app::ports::{
     AgentRegistry as _, EventBus, Identity as _, IdentityError, Signing as _, StoreError,
@@ -670,7 +671,10 @@ const APPROVE: Question = Question {
 /// `pairing-token --approve`: names the machine with its agent ID and key
 /// fingerprint, for the person to compare with that machine's screen, and
 /// once they confirm approves it as named (decision 120, "Pending
-/// approval").
+/// approval"): the one machine waiting after a recovery under the name,
+/// even beside an approved machine holding it, or else a registered
+/// agent; a name two waiting machines share, or one waiting and a pending
+/// machine share, is refused (decision 185).
 async fn approve(
     localizer: &Localizer,
     pairing: &HubPairing,
@@ -678,14 +682,22 @@ async fn approve(
     yes: bool,
 ) -> io::Result<ExitCode> {
     let found = match Hostname::parse(hostname) {
-        Ok(name) => match pairing.agent_named(&name).await {
+        Ok(name) => match pairing.named_for_approval(&name).await {
             Ok(found) => found,
             Err(error) => return hub_refused(localizer, &error),
         },
-        Err(_) => None,
+        Err(_) => NamedForApproval::Nobody,
     };
-    let Some(agent) = found else {
-        return approval_refused(localizer, ApprovalRefused::Unknown, hostname);
+    let agent = match found {
+        NamedForApproval::One(agent) => agent,
+        NamedForApproval::Nobody => {
+            return approval_refused(localizer, ApprovalRefused::Unknown, hostname);
+        }
+        NamedForApproval::Shared => {
+            let (message, args) = shared_name_refusal(hostname);
+            say(localizer, message, &args)?;
+            return Ok(ExitCode::FAILURE);
+        }
     };
     let name = agent.hostname.to_string();
     if !agent.is_pending() {
@@ -770,23 +782,27 @@ fn approval_refusal(
     refused: &ApprovalRefused,
     hostname: &str,
 ) -> (MessageId, Vec<(&'static str, MsgArg)>) {
-    let _ = (refused, hostname);
-    todo!()
+    let message = match refused {
+        ApprovalRefused::Unknown => msg::CLI_PAIRING_TOKEN_APPROVE_UNKNOWN,
+        ApprovalRefused::AlreadyApproved => msg::CLI_PAIRING_TOKEN_APPROVE_ALREADY,
+        ApprovalRefused::HostnameTaken { holder, .. } => {
+            return (
+                msg::CLI_PAIRING_TOKEN_APPROVE_HOSTNAME_TAKEN,
+                vec![("hostname", text(hostname)), ("holder", text(holder))],
+            );
+        }
+    };
+    (message, vec![("hostname", text(hostname))])
 }
 
 /// What `pairing-token --approve` says when two or more machines wait
 /// under `hostname` after a recovery: only the hub's page, which shows each
 /// one's machine ID and key, tells them apart (§5, Q7).
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the red test: commit; --approve says it once it is built"
-    )
-)]
 fn shared_name_refusal(hostname: &str) -> (MessageId, Vec<(&'static str, MsgArg)>) {
-    let _ = hostname;
-    todo!()
+    (
+        msg::CLI_PAIRING_TOKEN_APPROVE_SHARED,
+        vec![("hostname", text(hostname))],
+    )
 }
 
 fn hub_refused(localizer: &Localizer, error: &HubPairingError) -> io::Result<ExitCode> {

@@ -4,7 +4,7 @@
 //! and key; an approval drops the others under its name or ID, and a
 //! rejection keeps no tombstone.
 
-use domain::fleet::{IntakeFlags, Removal, RemovalRefused};
+use domain::fleet::{ApprovalRefused, IntakeFlags, Removal, RemovalRefused};
 
 use super::*;
 use crate::pairing::{NamedForApproval, RemovalAsk};
@@ -167,6 +167,7 @@ async fn a_rejection_or_removal_of_a_waiting_machine_drops_it_with_no_tombstone(
         hub.pairing.remove_asked(other_key).await,
         Ok(Err(RemovalRefused::Unknown))
     );
+    crate::test_log::capture_the_log();
     for (n, leaving) in [(1, Leaving::Rejected), (2, Leaving::Removed)] {
         let ask = RemovalAsk {
             agent_id: agent_id(u128::from(n)),
@@ -181,6 +182,15 @@ async fn a_rejection_or_removal_of_a_waiting_machine_drops_it_with_no_tombstone(
         assert_eq!(
             (entry.agent_id, entry.key),
             (agent_id(u128::from(n)), agent_key(&machine_seed(n)))
+        );
+        let id = entry.agent_id.as_uuid().to_string();
+        let fingerprint = domain::fleet::Fingerprint::of_key(&entry.key).to_string();
+        let lines = logged(log::Level::Info);
+        assert!(
+            lines.iter().any(|line| line.contains(&id)
+                && line.contains(&fingerprint)
+                && line.contains("keeps no tombstone")),
+            "the rejection is logged: {lines:?}"
         );
         assert_eq!(
             hub.registry
@@ -283,4 +293,108 @@ async fn a_name_at_the_terminal_finds_one_machine_or_says_it_is_shared() {
         panic!("the registered desktop");
     };
     assert_eq!(desktop.agent_id, agent_id(6));
+    // A machine waits under the approved desktop's name: the name finds
+    // it, and its approval is refused naming the desktop.
+    waits_as(&hub, 7, "Desktop").await;
+    let NamedForApproval::One(waiting) = named("desktop").await else {
+        panic!("the machine waiting under the approved desktop's name");
+    };
+    assert_eq!(
+        (waiting.agent_id, waiting.key, waiting.is_pending()),
+        (agent_id(7), agent_key(&machine_seed(7)), true)
+    );
+    let refused = hub.pairing.approve(&waiting).await.unwrap();
+    assert!(
+        matches!(
+            &refused,
+            Err(ApprovalRefused::HostnameTaken { holder, .. }) if holder.as_str() == "desktop"
+        ),
+        "{refused:?}"
+    );
+    // A pending machine holds the name alone, then a machine waits under
+    // it too: the terminal can't tell which the person means.
+    hub.registry.hold(AgentRecord {
+        hostname: Hostname::parse("server").unwrap(),
+        status: AgentStatus::Pending { since: now },
+        ..row(8)
+    });
+    let NamedForApproval::One(server) = named("server").await else {
+        panic!("the pending server");
+    };
+    assert_eq!(server.agent_id, agent_id(8));
+    waits_as(&hub, 9, "server").await;
+    assert_eq!(named("server").await, NamedForApproval::Shared);
+}
+
+/// The hub warns of the entries it can't read as it lists the waiting
+/// machines once for each count: a page reading the list again and again
+/// warns no more until the count changes.
+#[tokio::test]
+async fn unreadable_entries_are_warned_of_once_for_each_count() {
+    let (hub, _) = waiting_hub().await;
+    let now = hub.clock.now();
+    hub.registry.plant_unreadable_intake(now);
+    crate::test_log::capture_the_log();
+    let warned = || {
+        logged(log::Level::Warn)
+            .into_iter()
+            .filter(|line| line.contains("can't read"))
+            .collect::<Vec<_>>()
+    };
+    hub.pairing.agents().await.unwrap();
+    hub.pairing.agents().await.unwrap();
+    hub.pairing.pending().await.unwrap();
+    let once = warned();
+    assert!(
+        matches!(once.as_slice(), [line] if line.contains("can't read 1 entries")),
+        "{once:?}"
+    );
+    hub.registry.plant_unreadable_intake(now);
+    hub.pairing.agents().await.unwrap();
+    hub.pairing.agents().await.unwrap();
+    let again = warned();
+    assert!(
+        matches!(again.as_slice(), [line] if line.contains("can't read 2 entries")),
+        "{again:?}"
+    );
+}
+
+/// A machine waiting under the machine ID of a pending machine registered
+/// under another key and name, as a pairing landing between its proof and
+/// its entry leaves it: approving it by its name approves nothing, drops
+/// it, and leaves the registered machine as it was.
+#[tokio::test]
+async fn approving_a_waiting_machine_never_approves_another_key_under_its_id() {
+    let (hub, _) = waiting_hub().await;
+    waits_as(&hub, 1, "laptop").await;
+    let desktop = AgentRecord {
+        key: agent_key(&machine_seed(5)),
+        hostname: Hostname::parse("desktop").unwrap(),
+        status: AgentStatus::Pending {
+            since: hub.clock.now(),
+        },
+        ..row(1)
+    };
+    hub.registry.hold(desktop.clone());
+    let NamedForApproval::One(laptop) = hub
+        .pairing
+        .named_for_approval(&Hostname::parse("laptop").unwrap())
+        .await
+        .unwrap()
+    else {
+        panic!("the laptop waits alone under its name");
+    };
+    assert_eq!(laptop.key, agent_key(&machine_seed(1)));
+    assert_eq!(
+        hub.pairing.approve(&laptop).await,
+        Ok(Err(ApprovalRefused::Unknown))
+    );
+    assert_eq!(
+        hub.registry.agent(agent_id(1)).await.unwrap(),
+        Some(desktop)
+    );
+    assert_eq!(
+        hub.registry.intake(hub.clock.now()).await.unwrap().entries,
+        []
+    );
 }

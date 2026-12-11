@@ -201,6 +201,17 @@ pub(super) fn removed(tombstone: &Tombstone) -> UiEvent {
     }
 }
 
+/// What the browsers hear of `entry`, a machine waiting after the hub's
+/// recovery that a person rejected or removed at `at`: that it left, as a
+/// removed agent did (decision 185).
+pub(super) fn dropped(entry: &IntakeEntry, at: Timestamp) -> UiEvent {
+    UiEvent::MachineRemoved {
+        machine: entry.agent_id.as_uuid().to_string(),
+        hostname: entry.hostname.to_string(),
+        at: at.to_string(),
+    }
+}
+
 /// What the browsers hear of `report`, taken from `agent`.
 pub(super) fn reported(agent: AgentId, report: &AgentReport) -> UiEvent {
     UiEvent::MachineReported {

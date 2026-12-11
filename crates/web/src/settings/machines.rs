@@ -60,7 +60,8 @@ use crate::components::{
 use crate::live::{reply, say};
 use crate::machines_list::{
     Heard, Listed, WaysBack, heard, held_after_leaving, in_viewer_zone, newly_noted, newly_refused,
-    old_hub_gone, read_again_in, second_computer, shown_ms, ways_back,
+    old_hub_gone, read_again_in, reject_body, review_body, row_control_id, second_computer,
+    shown_ms, ways_back,
 };
 use crate::pairing::unused::UnusedTokens;
 use crate::pairing::{Paired, paired};
@@ -108,16 +109,16 @@ const RECOVERY_BODY_ID: &str = "machines-recovery-body";
 /// That review's step-up field.
 const RECOVERY_STEP_UP_ID: &str = "machines-recovery-confirmation";
 
-/// The id of the button that approves the agent `agent_id`, where focus
-/// returns when its review is dismissed.
-fn approve_id(agent_id: &str) -> String {
-    format!("machines-approve-{agent_id}")
+/// The id of `row`'s Approve button, where focus returns when its review
+/// is dismissed.
+fn approve_id(row: &HubAgentDto) -> String {
+    row_control_id("approve", row)
 }
 
-/// The id of the button that rejects or removes the agent `agent_id`, where
-/// focus returns when its review is dismissed.
-fn leave_id(agent_id: &str) -> String {
-    format!("machines-leave-{agent_id}")
+/// The id of `row`'s Reject or Remove button, where focus returns when its
+/// review is dismissed.
+fn leave_id(row: &HubAgentDto) -> String {
+    row_control_id("leave", row)
 }
 
 /// What rejecting a waiting machine, or removing an approved one, says, the
@@ -135,12 +136,12 @@ struct LeaveWords {
 }
 
 impl LeaveWords {
-    fn of(status: &AgentStatusDto) -> Self {
-        match status {
+    fn of(row: &HubAgentDto) -> Self {
+        match row.status {
             AgentStatusDto::Pending => Self {
                 button: msg::UI_MACHINES_REJECT,
                 title: msg::UI_MACHINES_REJECT_TITLE,
-                body: msg::UI_MACHINES_REJECT_BODY,
+                body: reject_body(row),
                 working: msg::UI_MACHINES_REJECTING,
                 done: msg::UI_MACHINES_REJECTED,
                 heading: WAITING_HEADING_ID,
@@ -452,7 +453,7 @@ pub(crate) fn Machines(
         leave_busy.set(true);
         let localizer = Arc::clone(&leave_localizer);
         spawn_local(async move {
-            let words = LeaveWords::of(&agent.status);
+            let words = LeaveWords::of(&agent);
             let url = format!("{}{}", ws::origin(), (words.path)(&agent.machine_id));
             let answer = ws::post(&url, &ask).await;
             if leave_busy.try_set(false).is_some() {
@@ -852,9 +853,9 @@ fn review(localizer: &Arc<Localizer>, agent: HubAgentDto, review: Review) -> imp
     });
     let title = of_machine(localizer, msg::UI_MACHINES_REVIEW_TITLE, hostname);
     let label = of_machine(localizer, msg::UI_MACHINES_APPROVE, hostname);
-    let body = of_machine(localizer, msg::UI_MACHINES_REVIEW_BODY, hostname);
+    let body = of_machine(localizer, review_body(&agent), hostname);
     let fingerprint_name = of_machine(localizer, msg::UI_MACHINES_FINGERPRINT, hostname);
-    let returns_to = approve_id(&agent.machine_id);
+    let returns_to = approve_id(&agent);
     let working = Working {
         active: review.busy.into(),
         status: of_machine(localizer, msg::UI_MACHINES_APPROVING, hostname),
@@ -913,7 +914,7 @@ fn leave_review(
     review: LeaveReview,
 ) -> impl IntoView + use<> {
     let hostname = &agent.hostname;
-    let words = LeaveWords::of(&agent.status);
+    let words = LeaveWords::of(&agent);
     let working = Working {
         active: review.busy.into(),
         status: of_machine(localizer, words.working, hostname),
@@ -932,7 +933,7 @@ fn leave_review(
                 tone: Tone::Error,
                 action: review.leave,
             })
-            returns_to=leave_id(&agent.machine_id)
+            returns_to=leave_id(&agent)
             described_by=LEAVE_BODY_ID.to_owned()
             working=working
             fallback=words.heading.to_owned()
@@ -955,24 +956,12 @@ fn leave_button(
     row: Signal<HubAgentDto>,
     choose: Callback<HubAgentDto>,
 ) -> AnyView {
-    let (hostname, agent_id, words) = row.with_untracked(|row| {
-        (
-            row.hostname.clone(),
-            row.machine_id.clone(),
-            LeaveWords::of(&row.status),
-        )
-    });
+    let (hostname, id, words) =
+        row.with_untracked(|row| (row.hostname.clone(), leave_id(row), LeaveWords::of(row)));
     let label = of_machine(localizer, words.button, &hostname);
     let press = Callback::new(move |()| choose.run(row.get_untracked()));
-    view! {
-        <Button
-            id=leave_id(&agent_id)
-            content=Content::Text(label.into())
-            size=Size::Small
-            on_press=press
-        />
-    }
-    .into_any()
+    view! { <Button id=id content=Content::Text(label.into()) size=Size::Small on_press=press /> }
+        .into_any()
 }
 
 /// A cell of the row's hostname.
@@ -1165,15 +1154,14 @@ fn waiting_columns(
             // Drawn once, so a read of the list every few seconds never
             // replaces the button focus is on; focus goes to the heading as
             // its row leaves the table (the table's `row_focus_fallback`).
-            let (hostname, agent_id) =
-                row.with_untracked(|row| (row.hostname.clone(), row.machine_id.clone()));
+            let (hostname, id) = row.with_untracked(|row| (row.hostname.clone(), approve_id(row)));
             let label = of_machine(&labels, msg::UI_MACHINES_APPROVE, &hostname);
             let press = Callback::new(move |()| choose.run(row.get_untracked()));
             let reject = leave_button(&labels, row, leave);
             view! {
                 <div class=ACTIONS>
                     <Button
-                        id=approve_id(&agent_id)
+                        id=id
                         content=Content::Text(label.into())
                         size=Size::Small
                         on_press=press

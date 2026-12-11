@@ -169,6 +169,7 @@ code_messages!(ERRORS, error_message, ErrorCode {
     TokenMalformed => msg::ERROR_TOKEN_MALFORMED,
     TokenUnsupported => msg::ERROR_TOKEN_UNSUPPORTED,
     HostnameTaken => msg::ERROR_HOSTNAME_TAKEN,
+    WaitingNameTaken => msg::ERROR_WAITING_NAME_TAKEN,
     MachineKeyMismatch => msg::ERROR_MACHINE_KEY_MISMATCH,
     HubKeyMismatch => msg::ERROR_HUB_KEY_MISMATCH,
     HubProofInvalid => msg::ERROR_HUB_PROOF_INVALID,
