@@ -142,6 +142,7 @@ impl HubPairing {
                     Ok(ProofAnswer::Refused(refused)) => {
                         HubStep::Last(answer_frame(&PairAnswer::Refused(refused)))
                     }
+                    Ok(ProofAnswer::Waiting(_)) => todo!(),
                     Err(error) => HubStep::Fail(error),
                 }
             }

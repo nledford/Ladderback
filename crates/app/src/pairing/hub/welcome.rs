@@ -8,9 +8,9 @@
 use std::sync::PoisonError;
 
 use domain::fleet::{
-    AgentEnvelope, AgentRecord, Approval, EpochSeconds, FIRST_SEQUENCE, HubEnvelope, ListedAgent,
-    MachineCheck, MachineVersion, PayloadDigest, PublicKey, SignedMessage, Welcome, hello_kind,
-    list_agents, starts_new_epoch, welcome_kind,
+    AgentEnvelope, AgentRecord, Approval, EpochSeconds, FIRST_SEQUENCE, HubEnvelope, IntakeFrom,
+    ListedAgent, MachineCheck, MachineVersion, PayloadDigest, PublicKey, SignedMessage, Welcome,
+    hello_kind, list_agents, starts_new_epoch, welcome_kind,
 };
 use domain::maintenance::{Heard, HeardOldHubGone, OldHubGone, ReportedHold};
 use domain::{AgentId, Timestamp};
@@ -285,6 +285,27 @@ impl HubPairing {
             },
             outbox_stated: read.outbox.is_some(),
         }))
+    }
+
+    /// The hub's answer to `hello`, the first message of a machine waiting
+    /// after a recovery from the Recovery Kit, whose proof held under `key`
+    /// on a connection from `from` (§16, decision 185): checked as
+    /// [`welcome`](Self::welcome) checks a `Hello`, then taken to the
+    /// intake while the hold still runs, and answered with a signed
+    /// `Welcome` that says it waits; a signed refusal when the intake is
+    /// full, holds another computer under its ID and key, or a person
+    /// removed it; and no answer when the registry took its ID meanwhile.
+    /// Nothing else its `Hello` says is kept.
+    pub async fn welcome_waiting(
+        &self,
+        keys: &HubKeys,
+        handshake: &HubHandshake,
+        key: PublicKey,
+        from: IntakeFrom,
+        hello: &AgentEnvelope,
+    ) -> Result<Result<HelloAnswer, MessageRefused>, HubPairingError> {
+        let _ = (keys, handshake, key, from, hello);
+        todo!()
     }
 
     /// Warns, once per agent while the hub runs, that it refused a second

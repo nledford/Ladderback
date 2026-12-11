@@ -150,6 +150,10 @@ pub enum ProofAnswer {
     Proved(AgentRecord),
     /// The proof was refused, signed.
     Refused(Refused),
+    /// The proof holds under the key the machine sent, a machine the
+    /// registry doesn't know, while the hub's recovery from its Recovery
+    /// Kit holds: its `Hello` is taken to the intake (§16, decision 185).
+    Waiting(PublicKey),
 }
 
 /// Why the hub takes no message from a proved agent. Each closes the

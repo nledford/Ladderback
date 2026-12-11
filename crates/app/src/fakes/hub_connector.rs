@@ -196,6 +196,32 @@ impl LoopbackHubConnector {
         }
     }
 
+    /// This connector, its links reaching the hub from `from`: the client
+    /// address the hub's built-in TLS sees, or a proxy's (§16, decision
+    /// 185).
+    pub fn from_address(self, from: domain::fleet::IntakeFrom) -> Self {
+        let _ = from;
+        todo!()
+    }
+
+    /// From now on, each machine's `Hello` waits before it reaches the hub,
+    /// once the hub took its proof, until [`Self::release_hellos`]: as a
+    /// `Hello` slow on the network, while another connection changes what
+    /// the hub holds (§16, decision 185).
+    pub fn hold_hellos(&self) {
+        todo!()
+    }
+
+    /// Waits until a `Hello` is held.
+    pub async fn hello_held(&self) {
+        todo!()
+    }
+
+    /// The held `Hello`s reach the hub, and none is held after.
+    pub fn release_hellos(&self) {
+        todo!()
+    }
+
     /// A connector on whose routes nothing answers.
     pub fn unanswered() -> Self {
         Self {

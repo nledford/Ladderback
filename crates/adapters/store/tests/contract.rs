@@ -278,6 +278,10 @@ impl contract::agent_registry::AgentRegistryHarness for SqliteFiles {
     async fn reopened(&self) -> Arc<dyn app::ports::AgentRegistry> {
         Arc::new(self.last_store().await)
     }
+    async fn plant_unreadable_intake(&self, entered_at: domain::Timestamp) {
+        let _ = entered_at;
+        todo!()
+    }
 }
 
 #[tokio::test]

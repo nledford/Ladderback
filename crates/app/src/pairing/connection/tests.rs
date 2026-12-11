@@ -6,6 +6,7 @@ mod handshake;
 mod held_after_leaving;
 mod held_connection;
 mod hub_commands;
+mod intake;
 mod leases;
 mod recovery;
 mod repin;

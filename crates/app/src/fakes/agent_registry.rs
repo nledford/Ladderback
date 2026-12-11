@@ -4,11 +4,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use domain::fleet::{
-    AgentRecord, AgentStatus, ApprovalRefused, BindingKind, Fingerprint, HostnameKey, Leaving,
-    MachineCheck, MachineFingerprint, MachineVersion, MachineZone, PairRefusal, PairRequest,
-    Pairing, PairingView, ProofRefusal, ProofRequest, ProofView, Proved, PublicKey, RemovalRefused,
-    SecondMachine, TokenId, TokenRecord, TokenUse, Tombstone, admits_unused_token, decide_approval,
-    decide_pairing, decide_proof, decide_removal, voids_tokens_for_new_key,
+    AgentRecord, AgentStatus, ApprovalRefused, BindingKind, Fingerprint, HostnameKey, Intake,
+    IntakeRead, IntakeRefusal, IntakeRequest, Leaving, MachineCheck, MachineFingerprint,
+    MachineVersion, MachineZone, PairRefusal, PairRequest, Pairing, PairingView, ProofRefusal,
+    ProofRequest, ProofView, Proved, PublicKey, RemovalRefused, SecondMachine, TokenId,
+    TokenRecord, TokenUse, Tombstone, admits_unused_token, decide_approval, decide_pairing,
+    decide_proof, decide_removal, voids_tokens_for_new_key,
 };
 use domain::maintenance::{HeardOldHubGone, OldHubGone};
 use domain::{AgentId, SignedDuration, Timestamp};
@@ -83,6 +84,14 @@ impl InMemoryAgentRegistry {
                 agent.status = AgentStatus::Pending { since };
             }
         }
+    }
+
+    /// The registry holds an entry of the intake that can't be read, which
+    /// began waiting at `entered_at`, as a damaged database holds one: it
+    /// holds a place and lapses, and is never answered (plan review 1).
+    pub fn plant_unreadable_intake(&self, entered_at: Timestamp) {
+        let _ = entered_at;
+        todo!()
     }
 
     /// Keeping a token takes `by` from now on: `clock`, the hub's, moves on
@@ -557,5 +566,24 @@ impl AgentRegistry for InMemoryAgentRegistry {
                 .tokens
                 .iter()
                 .any(|token| matches!(token.state, TokenUse::Used { .. })))
+    }
+
+    async fn take_intake(
+        &self,
+        request: &IntakeRequest,
+        now: Timestamp,
+    ) -> Result<Result<Intake, IntakeRefusal>, StoreError> {
+        let _ = (request, now);
+        todo!()
+    }
+
+    async fn intake(&self, now: Timestamp) -> Result<IntakeRead, StoreError> {
+        let _ = now;
+        todo!()
+    }
+
+    async fn drop_lapsed_intake(&self, now: Timestamp) -> Result<IntakeRead, StoreError> {
+        let _ = now;
+        todo!()
     }
 }

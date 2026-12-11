@@ -5,12 +5,12 @@
 use app::ports::{Added, AgentRegistry, StoreError};
 use async_trait::async_trait;
 use domain::fleet::{
-    AgentRecord, AgentStatus, ApprovalRefused, BindingKind, Fingerprint, HostnameKey, KEY_BYTES,
-    Leaving, MachineCheck, MachineFingerprint, MachineVersion, MachineZone, PENDING_LIFE,
-    PairRefusal, PairRequest, Pairing, PairingView, ProofRefusal, ProofRequest, ProofView, Proved,
-    PublicKey, RemovalRefused, SecondMachine, TokenId, TokenRecord, TokenUse, Tombstone,
-    admits_unused_token, decide_approval, decide_pairing, decide_proof, decide_removal,
-    voids_tokens_for_new_key,
+    AgentRecord, AgentStatus, ApprovalRefused, BindingKind, Fingerprint, HostnameKey, Intake,
+    IntakeRead, IntakeRefusal, IntakeRequest, KEY_BYTES, Leaving, MachineCheck, MachineFingerprint,
+    MachineVersion, MachineZone, PENDING_LIFE, PairRefusal, PairRequest, Pairing, PairingView,
+    ProofRefusal, ProofRequest, ProofView, Proved, PublicKey, RemovalRefused, SecondMachine,
+    TokenId, TokenRecord, TokenUse, Tombstone, admits_unused_token, decide_approval,
+    decide_pairing, decide_proof, decide_removal, voids_tokens_for_new_key,
 };
 use domain::maintenance::HeardOldHubGone;
 use domain::{AgentId, Timestamp};
@@ -653,5 +653,24 @@ impl AgentRegistry for SqliteStore {
             .await
             .map_err(unavailable)?;
         Ok(used)
+    }
+
+    async fn take_intake(
+        &self,
+        request: &IntakeRequest,
+        now: Timestamp,
+    ) -> Result<Result<Intake, IntakeRefusal>, StoreError> {
+        let _ = (request, now);
+        todo!()
+    }
+
+    async fn intake(&self, now: Timestamp) -> Result<IntakeRead, StoreError> {
+        let _ = now;
+        todo!()
+    }
+
+    async fn drop_lapsed_intake(&self, now: Timestamp) -> Result<IntakeRead, StoreError> {
+        let _ = now;
+        todo!()
     }
 }
