@@ -233,6 +233,13 @@ fn waiting(
     }
     #[cfg(not(target_os = "linux"))]
     {
+        // The command can end between the two reads: macOS then shows the
+        // exiting process as `(ladderback)`, with no environment, so one
+        // that shows none is given a moment to end, as above; one that
+        // keeps running with its environment hidden still fails.
+        if !env.contains("LC_ALL=C") && ends_soon(child) {
+            return None;
+        }
         assert!(
             env.contains("LC_ALL=C"),
             "the system shows the command's environment: {env}"
