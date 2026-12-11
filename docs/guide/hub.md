@@ -78,7 +78,9 @@ If two hubs are recovered from one Recovery Kit, as when the old computer comes 
 
 Stop the hub you don't keep, then pair each such machine with a pairing token from the hub you keep ([Pairing a machine](#pairing-a-machine)), whichever of the two it was paired with: no `ladderback unpair` first. That ends the pause, and the stopped hub doesn't raise it again. A machine that moves to the other hub this way drops the leases it held from the stopped one and maintains under the new hub's grants alone. A prune or forget already deleting when the machine saw the two hubs runs to its end.
 
-For now, each machine joins the recovered hub as a new one. A machine still paired with the old hub refuses the recovered hub's token, so on each machine: stop its Ladderback, run `ladderback unpair` ([Leaving a hub](#leaving-a-hub)), then pair it with a new pairing token from the recovered hub ([Pairing a machine](#pairing-a-machine)). You can unpair at once: a machine that leaves a hub maintains nothing for 7 days and an hour, until every lease the old hub granted has run out, so no two machines maintain one repository.
+Each machine that followed the old hub connects to the recovered one by itself and waits for approval under its own machine ID and key, with no pairing token. On the hub, approve each one whose key fingerprint matches the one on its own page, and reject any other. At most 20 wait at once, 4 from one address; a machine turned away tries again by itself. A machine that waited 7 days unapproved waits again at its next connection while the recovery hold runs, and pairs with a token after it.
+
+A machine that can't follow, as one that missed the old hub's last recovery, leaves the old hub instead: stop its Ladderback, run `ladderback unpair` ([Leaving a hub](#leaving-a-hub)), then pair it with a new pairing token from the recovered hub ([Pairing a machine](#pairing-a-machine)). You can unpair at once: a machine that leaves a hub maintains nothing for 7 days and an hour, until every lease the old hub granted has run out, so no two machines maintain one repository.
 
 ## Pairing a machine
 
