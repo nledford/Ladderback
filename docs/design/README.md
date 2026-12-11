@@ -34,9 +34,9 @@ The design is split by topic. A `§N` or `§N.N` mentioned anywhere in the repos
   - [6.1 Source of truth](scheduling-and-config.md#61-source-of-truth)
   - [6.2 Importing rustic profiles](scheduling-and-config.md#62-importing-rustic-profiles)
 - [7. Multiple computers](multi-machine.md#7-multiple-computers)
-  - [7.1 Pairing and identity](multi-machine.md#71-pairing-and-identity)
-  - [7.2 Sync protocol (`/sync/v1`, WebSocket, JSON, versioned)](multi-machine.md#72-sync-protocol-syncv1-websocket-json-versioned)
-  - [7.3 Repository maintenance: exactly one owner](multi-machine.md#73-repository-maintenance-exactly-one-owner)
+  - [7.1 Pairing and identity](multi-machine/pairing.md#71-pairing-and-identity)
+  - [7.2 Sync protocol (`/sync/v1`, WebSocket, JSON, versioned)](multi-machine/sync-protocol.md#72-sync-protocol-syncv1-websocket-json-versioned), with its parts in files of their own under `multi-machine/`
+  - [7.3 Repository maintenance: exactly one owner](multi-machine/maintenance.md#73-repository-maintenance-exactly-one-owner), with its parts in files of their own under `multi-machine/`
 - [8. Technology choices](technology.md#8-technology-choices)
   - [8.1 Frontend: Leptos CSR with an explicit REST API](technology.md#81-frontend-leptos-csr-with-an-explicit-rest-api)
   - [8.2 Backend crates](technology.md#82-backend-crates)
