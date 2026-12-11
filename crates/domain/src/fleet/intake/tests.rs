@@ -624,3 +624,228 @@ fn each_refusal_names_the_code_the_machine_is_told() {
     );
     assert_eq!(code(IntakeRefusal::Registered), None);
 }
+
+/// The machine `n` waiting from `entered`, named `hostname`.
+fn named(n: u8, entered: i64, hostname: &str) -> IntakeEntry {
+    IntakeEntry {
+        hostname: name(hostname),
+        ..entry(n, entered, IntakeFrom::Proxied)
+    }
+}
+
+fn approval_view<'a>(
+    entries: &'a [IntakeEntry],
+    agents: &'a [AgentRecord],
+) -> IntakeApprovalView<'a> {
+    IntakeApprovalView {
+        entries,
+        agents,
+        tombstone: None,
+        key_tombstone: None,
+    }
+}
+
+/// A waiting machine a person approves becomes an agent approved now,
+/// under its own machine ID, key and hostname, keeping its counter and
+/// when the hub last heard from it, with the binding kind it entered on:
+/// it spent no token, so that kind is the one it may connect with.
+#[test]
+fn an_approved_machine_becomes_an_agent_approved_now_with_the_kind_it_came_on() {
+    let laptop = IntakeEntry {
+        kind: BindingKind::None,
+        counter: 7,
+        last_seen: at(-10),
+        ..named(0, -60, "laptop")
+    };
+    let entries = [laptop.clone()];
+    let decided = decide_intake_approval(
+        &approval_view(&entries, &[]),
+        laptop.agent_id,
+        &laptop.key,
+        at(0),
+    );
+    assert_eq!(
+        decided,
+        IntakeApproval {
+            approved: Ok(IntakeApproved {
+                record: AgentRecord {
+                    agent_id: laptop.agent_id,
+                    key: laptop.key,
+                    hostname: name("laptop"),
+                    status: AgentStatus::Approved { at: at(0) },
+                    counter: 7,
+                    last_seen: at(-10),
+                    zone: None,
+                    version: None,
+                },
+                kind: BindingKind::None,
+            }),
+            dropped: Vec::new(),
+        }
+    );
+    let Ok(approved) = &decided.approved else {
+        panic!("approved: {decided:?}");
+    };
+    // Its first connection as an approved agent is logged once (#1342).
+    assert!(approved.record.unseen_since_approval());
+}
+
+/// Approving one machine drops every other waiting under its hostname, by
+/// its hostname key, or under its machine ID with another key, so at most
+/// one is approved under each; a machine under neither stays.
+#[test]
+fn an_approval_drops_the_others_under_its_name_or_its_machine_id() {
+    let laptop = named(0, -60, "laptop");
+    let stranger = named(1, -50, "Laptop");
+    let twin = IntakeEntry {
+        agent_id: laptop.agent_id,
+        ..named(2, -40, "elsewhere")
+    };
+    let nas = named(3, -30, "nas");
+    let entries = [laptop.clone(), stranger.clone(), twin.clone(), nas];
+    let decided = decide_intake_approval(
+        &approval_view(&entries, &[]),
+        laptop.agent_id,
+        &laptop.key,
+        at(0),
+    );
+    assert!(decided.approved.is_ok(), "{decided:?}");
+    assert_eq!(decided.dropped, [stranger, twin]);
+}
+
+/// An approval under a key the person didn't compare, or a machine ID
+/// nothing waits under, approves nothing and drops nothing.
+#[test]
+fn an_approval_under_another_key_or_id_approves_nothing() {
+    let laptop = named(0, -60, "laptop");
+    let twin = IntakeEntry {
+        agent_id: laptop.agent_id,
+        ..named(2, -40, "elsewhere")
+    };
+    let entries = [laptop.clone(), twin];
+    for (agent_id, held) in [(laptop.agent_id, key(9)), (id(9), laptop.key)] {
+        assert_eq!(
+            decide_intake_approval(&approval_view(&entries, &[]), agent_id, &held, at(0)),
+            IntakeApproval {
+                approved: Err(ApprovalRefused::Unknown),
+                dropped: Vec::new(),
+            }
+        );
+    }
+}
+
+/// An entry that lapsed is approved no more, from the moment it has
+/// waited [`PENDING_LIFE`]; a millisecond before, it is.
+#[test]
+fn a_lapsed_entry_approves_nothing() {
+    let life = PENDING_LIFE.as_secs();
+    let edge = named(0, -life, "laptop");
+    let entries = [edge.clone()];
+    let view = approval_view(&entries, &[]);
+    assert_eq!(
+        decide_intake_approval(&view, edge.agent_id, &edge.key, at(0)).approved,
+        Err(ApprovalRefused::Unknown)
+    );
+    let before = at(0) - SignedDuration::from_millis(1);
+    assert!(
+        decide_intake_approval(&view, edge.agent_id, &edge.key, before)
+            .approved
+            .is_ok()
+    );
+}
+
+/// A machine ID the registry holds now, as a token pairing makes it, or
+/// one a person removed on this hub, or a key a person removed under any
+/// ID, approves nothing: the entry is dropped with the refusal, never
+/// approved over the registry or a tombstone.
+#[test]
+fn a_registered_or_removed_id_or_key_approves_nothing_and_drops_the_entry() {
+    let laptop = named(0, -60, "laptop");
+    let nas = named(1, -60, "nas");
+    let entries = [laptop.clone(), nas];
+    let registered = [AgentRecord {
+        agent_id: laptop.agent_id,
+        ..record(0, "desktop")
+    }];
+    let refused = IntakeApproval {
+        approved: Err(ApprovalRefused::Unknown),
+        dropped: vec![laptop.clone()],
+    };
+    assert_eq!(
+        decide_intake_approval(
+            &approval_view(&entries, &registered),
+            laptop.agent_id,
+            &laptop.key,
+            at(0)
+        ),
+        refused
+    );
+    let by_id = tombstone(100, key(9));
+    let by_key = tombstone(7, laptop.key);
+    for (under_id, of_key) in [(Some(&by_id), None), (None, Some(&by_key))] {
+        let view = IntakeApprovalView {
+            tombstone: under_id,
+            key_tombstone: of_key,
+            ..approval_view(&entries, &[])
+        };
+        assert_eq!(
+            decide_intake_approval(&view, laptop.agent_id, &laptop.key, at(0)),
+            refused
+        );
+    }
+}
+
+/// A waiting machine whose hostname a registered agent holds, by its
+/// hostname key, is refused `hostname-taken` naming that agent, and stays
+/// waiting, flagged, for the person to remove one of the two (§5, Q3).
+#[test]
+fn a_name_a_registered_machine_holds_refuses_the_approval_and_keeps_the_entry() {
+    let laptop = named(0, -60, "laptop");
+    let entries = [laptop.clone()];
+    let registered = [record(500, "elsewhere"), record(501, "LAPTOP")];
+    assert_eq!(
+        decide_intake_approval(
+            &approval_view(&entries, &registered),
+            laptop.agent_id,
+            &laptop.key,
+            at(0)
+        ),
+        IntakeApproval {
+            approved: Err(ApprovalRefused::HostnameTaken {
+                holder: name("LAPTOP"),
+                last_seen: at(-50),
+            }),
+            dropped: Vec::new(),
+        }
+    );
+}
+
+/// The registry and the tombstones are read before the hostname: an
+/// entry under a registered or removed ID is dropped even when its name is
+/// taken too.
+#[test]
+fn the_approval_checks_the_id_and_key_before_the_name() {
+    let laptop = named(0, -60, "laptop");
+    let entries = [laptop.clone()];
+    let registered = [AgentRecord {
+        agent_id: laptop.agent_id,
+        ..record(0, "laptop")
+    }];
+    let decided = decide_intake_approval(
+        &approval_view(&entries, &registered),
+        laptop.agent_id,
+        &laptop.key,
+        at(0),
+    );
+    assert_eq!(decided.approved, Err(ApprovalRefused::Unknown));
+    assert_eq!(decided.dropped, std::slice::from_ref(&laptop));
+    let removed = tombstone(100, laptop.key);
+    let holder = [record(500, "laptop")];
+    let view = IntakeApprovalView {
+        tombstone: Some(&removed),
+        ..approval_view(&entries, &holder)
+    };
+    let decided = decide_intake_approval(&view, laptop.agent_id, &laptop.key, at(0));
+    assert_eq!(decided.approved, Err(ApprovalRefused::Unknown));
+    assert_eq!(decided.dropped, [laptop]);
+}

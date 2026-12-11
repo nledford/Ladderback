@@ -198,6 +198,76 @@ async fn approves_unknown_on_page(agent: &mut Agent) {
     .await;
 }
 
+/// The machine ID the old hub listed the machine under, before the hub was
+/// rebuilt.
+pub(super) fn listed_id(agent: &Agent) -> &str {
+    agent
+        .pairing_terminal
+        .listed_id
+        .as_deref()
+        .expect("the old hub listed the machine")
+}
+
+/// The hub rebuilt on an empty data folder lists the machine once its
+/// daemon has followed the recovery and connected: waiting after the
+/// recovery, under the machine ID the old hub listed it under and the key
+/// the machine showed when it paired, and no token was made (decision 185).
+/// It waits under the name its computer gives: the name it paired under
+/// was the old hub's alone.
+#[then(
+    "the hub soon lists the machine waiting after the recovery, under its own machine ID and the key it showed"
+)]
+async fn soon_lists_waiting_after_recovery(agent: &mut Agent) {
+    let started = std::time::Instant::now();
+    let within = super::staying_connected::SHOWN_WITHIN;
+    let mut last = None;
+    while started.elapsed() < within {
+        let listed = listed_machines(agent).await;
+        if let Some(machine) = listed
+            .machines
+            .iter()
+            .find(|machine| machine.machine_id == listed_id(agent))
+        {
+            assert!(machine.recovered, "{listed:?}");
+            assert_eq!(machine.status, api::AgentStatusDto::Pending);
+            assert_eq!(machine.fingerprint, machine_key(agent));
+            // The name its `Hello` carries: its computer's own.
+            assert_eq!(machine.hostname, platform::hostname(), "{listed:?}");
+            assert_eq!(listed.machines.len(), 1, "{listed:?}");
+            return;
+        }
+        last = Some(listed);
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    panic!("the hub didn't list the machine waiting within {within:?}: {last:?}");
+}
+
+#[when(
+    "the person approves the waiting machine on the hub's page, confirming with the hub key's fingerprint"
+)]
+async fn approves_waiting_on_page(agent: &mut Agent) {
+    let confirmation = read_hub_key(agent).await.fingerprint;
+    let listed = listed_machines(agent).await;
+    let machine = listed
+        .machines
+        .into_iter()
+        .find(|machine| machine.machine_id == listed_id(agent))
+        .expect("the page lists the waiting machine");
+    page_approves(agent, &machine.machine_id, machine.key, confirmation).await;
+}
+
+#[then("the hub's page lists the machine approved, no longer waiting after the recovery")]
+async fn lists_approved_after_recovery(agent: &mut Agent) {
+    let listed = listed_machines(agent).await;
+    let [machine] = listed.machines.as_slice() else {
+        panic!("one machine: {listed:?}");
+    };
+    assert_eq!(machine.machine_id, listed_id(agent));
+    assert_eq!(machine.status, api::AgentStatusDto::Approved);
+    assert!(!machine.recovered, "{listed:?}");
+    assert_eq!(machine.fingerprint, machine_key(agent));
+}
+
 #[then(expr = "the hub answers that {string} is approved")]
 fn answers_approved(agent: &mut Agent, hostname: String) {
     let (status, body) = page_answer(agent);

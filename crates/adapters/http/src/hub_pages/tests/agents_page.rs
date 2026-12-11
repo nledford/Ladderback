@@ -68,6 +68,9 @@ async fn the_page_lists_each_agent_with_its_key_its_wait_its_lookalike_a_second_
         second_machine_at: None,
         old_hub_gone: None,
         held_after_leaving: None,
+        recovered: false,
+        shares_name: false,
+        shares_id: false,
     };
     let mut flagged = expected(
         &waiting,
@@ -517,4 +520,90 @@ fn a_machines_runs_skipped_in_a_row_read_with_its_plans() {
             ),
         ]
     );
+}
+
+/// The page lists each machine waiting after a recovery beside the
+/// registered ones, waiting since it was taken in, marked as recovered and
+/// flagged when it shares its name with another machine, waiting or
+/// registered, or its machine ID with another waiting machine.
+#[tokio::test]
+async fn the_page_lists_the_machines_waiting_after_a_recovery_flagged() {
+    let daemon = Daemon::hub(false);
+    let earlier = Timestamp::from_second(1_799_999_400).unwrap();
+    let nas = agent(1, "nas", true, earlier);
+    daemon.registry.hold(nas.clone());
+    let laptop = agent(2, "laptop", false, earlier);
+    let stranger = agent(3, "Laptop", false, earlier);
+    let twin = AgentRecord {
+        agent_id: laptop.agent_id,
+        ..agent(4, "elsewhere", false, earlier)
+    };
+    let named_as_nas = agent(5, "NAS", false, earlier);
+    for record in [&laptop, &stranger, &twin, &named_as_nas] {
+        let taken = daemon
+            .registry
+            .take_intake(
+                &domain::fleet::IntakeRequest {
+                    agent_id: record.agent_id,
+                    key: record.key,
+                    hostname: record.hostname.clone(),
+                    kind: domain::fleet::BindingKind::TlsExporter,
+                    from: domain::fleet::IntakeFrom::Proxied,
+                    counter: 1,
+                    machine: None,
+                },
+                earlier,
+            )
+            .await
+            .unwrap();
+        assert!(taken.decided.is_ok(), "{taken:?}");
+    }
+    let response = daemon
+        .send(build(
+            Method::GET,
+            api::HUB_MACHINES_PATH,
+            LOOPBACK,
+            &[],
+            "",
+        ))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let listed: api::HubAgentsDto = serde_json::from_value(json(response).await).unwrap();
+    let rows: Vec<(String, String, bool, bool, bool)> = listed
+        .machines
+        .iter()
+        .map(|row| {
+            (
+                row.hostname.clone(),
+                row.key.clone(),
+                row.recovered,
+                row.shares_name,
+                row.shares_id,
+            )
+        })
+        .collect();
+    let row = |record: &AgentRecord, recovered, name, id| {
+        (
+            record.hostname.as_str().to_owned(),
+            record.key.to_hex(),
+            recovered,
+            name,
+            id,
+        )
+    };
+    assert_eq!(
+        rows,
+        [
+            row(&nas, false, false, false),
+            row(&laptop, true, true, true),
+            row(&stranger, true, true, false),
+            row(&twin, true, false, true),
+            row(&named_as_nas, true, true, false),
+        ]
+    );
+    let waiting = listed.machines.get(1).expect("the laptop's row");
+    assert_eq!(waiting.status, api::AgentStatusDto::Pending);
+    assert_eq!(waiting.machine_id, laptop.agent_id.as_uuid().to_string());
+    assert_eq!(waiting.since, earlier.to_string());
+    assert_eq!(waiting.seconds_ago, 600);
 }

@@ -41,6 +41,7 @@ mod removal;
 mod tests;
 mod welcome;
 
+pub use approval::NamedForApproval;
 pub use commands::{CommandAsk, CommandAskRefused};
 pub use dialog::{
     AgentsListed, ApprovalAsk, MadeToken, RecoveryAsk, RemovalAsk, TokenAsk, TokenAskRefused,

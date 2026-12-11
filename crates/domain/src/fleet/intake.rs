@@ -18,7 +18,9 @@ use super::handshake::BindingKind;
 use super::hostname::Hostname;
 use super::keys::PublicKey;
 use super::machine::{MachineCheck, MachineFingerprint};
-use super::registry::{AgentRecord, HostnameKey, PENDING_LIFE, PairRefusal, Tombstone};
+use super::registry::{
+    AgentRecord, ApprovalRefused, HostnameKey, PENDING_LIFE, PairRefusal, Tombstone,
+};
 use super::signed::WireName;
 use crate::AgentId;
 use crate::access::Client;
@@ -328,6 +330,62 @@ pub fn intake_flags(entries: &[IntakeEntry], registered: &[AgentRecord]) -> Vec<
             shares_id: by_id.get(&entry.agent_id).is_some_and(|count| *count > 1),
         })
         .collect()
+}
+
+/// What the hub holds that bears on a person's approval of one waiting
+/// machine, read in the step that applies the decision.
+#[derive(Clone, Copy, Debug)]
+pub struct IntakeApprovalView<'a> {
+    /// The entries waiting.
+    pub entries: &'a [IntakeEntry],
+    /// The agents the registry holds, pending or approved.
+    pub agents: &'a [AgentRecord],
+    /// The tombstone kept under the approved machine's agent ID.
+    pub tombstone: Option<&'a Tombstone>,
+    /// A tombstone kept with the approved machine's key, under any agent
+    /// ID.
+    pub key_tombstone: Option<&'a Tombstone>,
+}
+
+/// A waiting machine a person approved: the agent it becomes, and the
+/// binding kind of the connection it entered on, the one it may connect
+/// with from then on, since it spent no token (decision 185).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IntakeApproved {
+    pub record: AgentRecord,
+    pub kind: BindingKind,
+}
+
+/// What a person's approval of a waiting machine does: the approval, or
+/// why it approves nothing, and the entries it drops, which the hub logs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IntakeApproval {
+    pub approved: Result<IntakeApproved, ApprovalRefused>,
+    /// The entries the decision drops: on an approval, every other entry
+    /// under its machine ID or its hostname; on a refusal because the
+    /// machine ID is registered or a person removed the ID or the key on
+    /// this hub, the entry itself; none otherwise.
+    pub dropped: Vec<IntakeEntry>,
+}
+
+/// The decision a person's approval of the machine waiting under
+/// `agent_id` and `key`, the key they compared, gets at `now` (decision
+/// 185): it becomes an approved agent at `now`, keeping its hostname,
+/// counter and when the hub last heard from it, and every other entry
+/// under its machine ID or its hostname is dropped, so at most one is
+/// approved under each. Refused `Unknown` when no entry that hasn't
+/// lapsed waits under that ID and key, or when the registry holds the ID
+/// or a person removed the ID or the key on this hub, which drops the
+/// entry; refused `HostnameTaken` when a registered agent holds its
+/// hostname, the entry waiting on.
+pub fn decide_intake_approval(
+    view: &IntakeApprovalView<'_>,
+    agent_id: AgentId,
+    key: &PublicKey,
+    now: Timestamp,
+) -> IntakeApproval {
+    let _ = (view, agent_id, key, now);
+    todo!()
 }
 
 #[cfg(test)]

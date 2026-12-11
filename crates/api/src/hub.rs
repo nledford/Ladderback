@@ -383,7 +383,11 @@ pub struct LookalikeDto {
 /// under its agent ID (RFC 3339), until a person has the hub forget the
 /// computer it took; and, while the hub shows it, what the machine's person
 /// said of the hub it left (#2078); and, while it runs, the hold after
-/// leaving the machine told the hub of.
+/// leaving the machine told the hub of. A machine waiting after a recovery
+/// from the Recovery Kit is `recovered`, waiting under its own machine ID
+/// and key with no token, and flagged when another waiting machine, or a
+/// registered one, `shares-name` with it, or another waiting machine
+/// `shares-id` with it (§16, decision 185).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct HubAgentDto {
@@ -402,6 +406,12 @@ pub struct HubAgentDto {
     pub old_hub_gone: Option<OldHubGoneDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_after_leaving: Option<HeldAfterLeavingDto>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recovered: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shares_name: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shares_id: bool,
 }
 
 /// The hold after leaving a machine told its next hub of, as that hub keeps

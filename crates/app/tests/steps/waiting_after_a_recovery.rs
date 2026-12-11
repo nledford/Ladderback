@@ -8,23 +8,34 @@
 
 use std::sync::Arc;
 
+use api::UiEvent;
+use app::access::Access;
 use app::fakes::{
-    FakeSigning, FakeThisMachine, InMemoryAgentRegistry, InMemoryDriveFlush,
-    InMemoryOwnershipRegistry, InMemoryReportInbox, LoopbackHubConnector, SeededRandom,
+    FakeSigning, FakeThisMachine, InMemoryAdminPassword, InMemoryAgentRegistry,
+    InMemoryApiTokenStore, InMemoryDriveFlush, InMemoryOwnershipRegistry, InMemoryReportInbox,
+    InMemorySessionStore, LoopbackHubConnector, SeededRandom,
 };
-use app::ownership::RepositoryOwners;
-use app::pairing::{AfterLeaving, ConnectFailure, Connected, HubPairing, HubRecovery, Unconnected};
+use app::ownership::{Reported, RepositoryOwners};
+use app::pairing::{
+    AfterLeaving, ApprovalAsk, ConnectFailure, Connected, HubPairing, HubRecovery,
+    NamedForApproval, RemovalAsk, TokenAskRefused, Unconnected,
+};
+use app::ports::ClaimDecision;
 use app::ports::{AgentRegistry as _, Clock as _, Identity as _, IdentityError, Signing as _};
 use app::recovery_hold::{CountedHold, HoldStanding};
 use cucumber::{given, then, when};
 use domain::access::Client;
+use domain::access::step_up::StepUpConfirmation;
 use domain::fleet::{
-    Approval, BindingKind, HOLD, IntakeFlags, IntakeFrom, IntakeRequest, KeyFile, Leaving,
-    MachineIdentifier, OsUserName, PENDING_LIFE, PairRequest, PublicKey, RecoveryHold, SeedFile,
-    SigningSeed, intake_flags,
+    AgentRecord, AgentStatus, Approval, ApprovalRefused, BindingKind, HOLD, Hostname, IntakeFlags,
+    IntakeFrom, IntakeRequest, KeyFile, Leaving, ListedAgent, MachineIdentifier, OsUserName,
+    PENDING_LIFE, PairRequest, PublicKey, RecoveryHold, Removal, SeedFile, SigningSeed,
 };
-use domain::maintenance::{OldHubGone, ReportedHold};
-use domain::{AgentId, SignedDuration, Timestamp, Uuid};
+use domain::maintenance::{
+    ClaimOutcome, ClaimRefused, OldHubGone, ReportedHold, RepositoryReport, RepositoryReports,
+};
+use domain::planning::Maintenance;
+use domain::{AgentId, RepositoryId, SignedDuration, Timestamp, Uuid};
 
 use super::{Agent, Hub, HubOwners, Machine, PairingWorld, paired_at};
 
@@ -39,7 +50,16 @@ pub(super) struct IntakeWorld {
     entered: Option<Timestamp>,
     /// The laptop's connection whose `Hello` is held, and its connector.
     held: Option<(Arc<LoopbackHubConnector>, Connecting)>,
+    /// What the rebuilt hub answered the last approval a person asked for.
+    approved: Option<Result<Result<AgentRecord, ApprovalRefused>, TokenAskRefused>>,
+    /// What the rebuilt hub decided of the laptop's last report.
+    reported: Option<Reported>,
+    /// The machine the rebuilt hub's terminal found under a name.
+    named: Option<NamedForApproval>,
 }
+
+/// The admin password of the rebuilt hub, which a person's step-up gives.
+const PASSWORD: &str = "demo-admin-pass";
 
 /// A connection running on a task of its own.
 type Connecting = tokio::task::JoinHandle<Result<Connected, ConnectFailure>>;
@@ -97,6 +117,13 @@ async fn serve(hub: &Hub, registry: Arc<InMemoryAgentRegistry>) -> Hub {
     );
     use_case.open().await.expect("the owners open");
     let inbox = Arc::new(InMemoryReportInbox::default());
+    let access = Arc::new(Access::new(
+        Arc::new(InMemoryAdminPassword::with(PASSWORD)),
+        Arc::new(SeededRandom::new(3)),
+        hub.clock.clone(),
+        Arc::new(InMemoryApiTokenStore::new()),
+        Arc::new(InMemorySessionStore::new()),
+    ));
     let pairing = Arc::new(
         HubPairing::new(
             registry.clone(),
@@ -109,7 +136,8 @@ async fn serve(hub: &Hub, registry: Arc<InMemoryAgentRegistry>) -> Hub {
         .with_inbox(inbox.clone())
         .with_events(hub.events.clone())
         .with_kit_views(hub.kit_views.clone())
-        .with_owners(use_case.clone()),
+        .with_owners(use_case.clone())
+        .with_access(access),
     );
     let keys = pairing.keys().await.expect("the hub's keys");
     Hub {
@@ -757,13 +785,13 @@ async fn one_laptop_named(agent: &mut Agent, name: String) {
     assert!(entry.last_seen > entry.entered_at);
 }
 
-/// The flags of the machines waiting, in the order they began waiting.
+/// The flags the rebuilt hub's page shows on the machines waiting after the
+/// recovery, in the order they began waiting.
 async fn flags(world: &PairingWorld) -> Vec<IntakeFlags> {
-    let hub = world.hub();
-    let read = hub.registry.intake(hub.clock.now()).await.unwrap();
-    assert_eq!(read.entries.len(), 2, "{read:?}");
-    let registered = hub.registry.agents().await.unwrap();
-    intake_flags(&read.entries, &registered)
+    let listed = world.listed().await;
+    let flags: Vec<IntakeFlags> = listed.iter().filter_map(|agent| agent.intake).collect();
+    assert_eq!(flags.len(), 2, "{listed:?}");
+    flags
 }
 
 #[then("both wait, each flagged as sharing its name")]
@@ -867,4 +895,344 @@ async fn token_still_pairs(agent: &mut Agent) {
             .unwrap()
             .is_some()
     );
+}
+
+impl PairingWorld {
+    /// The machines the rebuilt hub's page lists: the registered ones, then
+    /// those waiting after the recovery.
+    async fn listed(&self) -> Vec<ListedAgent> {
+        self.hub()
+            .pairing
+            .agents()
+            .await
+            .expect("the hub lists its machines")
+    }
+
+    /// A person approves `agent_id` under `key` on the rebuilt hub's page,
+    /// confirming with the admin password, and the hub's answer is kept.
+    async fn approve_on_page(&mut self, agent_id: AgentId, key: PublicKey) {
+        let ask = ApprovalAsk {
+            agent_id,
+            agent_key: key,
+            peer: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            beyond_loopback: false,
+            confirmation: StepUpConfirmation::parse(PASSWORD.to_owned()).ok(),
+            session: None,
+        };
+        self.intake.approved = Some(self.hub().pairing.approve_asked(ask).await);
+    }
+
+    /// The laptop approved on the rebuilt hub by its machine ID and key.
+    async fn approve_laptop(&mut self) {
+        let laptop = self.first().clone();
+        let key = Self::key_held(&laptop).await;
+        self.approve_on_page(laptop.agent_id, key).await;
+    }
+
+    /// The laptop's record in the rebuilt hub's registry, approved.
+    async fn laptop_registered_approved(&self) -> AgentRecord {
+        let laptop = self.first();
+        let key = Self::key_held(laptop).await;
+        let hub = self.hub();
+        let record = hub
+            .registry
+            .agent(laptop.agent_id)
+            .await
+            .unwrap()
+            .expect("the rebuilt hub registered the laptop");
+        assert_eq!(record.key, key);
+        assert!(
+            matches!(record.status, AgentStatus::Approved { .. }),
+            "{record:?}"
+        );
+        record
+    }
+}
+
+#[given("the laptop and the stranger wait after the recovery")]
+async fn laptop_and_stranger_wait(agent: &mut Agent) {
+    laptop_and_stranger(agent).await;
+}
+
+#[given("the laptop was approved from the intake on the rebuilt hub")]
+async fn laptop_approved_from_intake(agent: &mut Agent) {
+    let world = &mut agent.pairing;
+    world.laptop_waits().await;
+    world.approve_laptop().await;
+    assert!(
+        matches!(world.intake.approved, Some(Ok(Ok(_)))),
+        "{:?}",
+        world.intake.approved
+    );
+}
+
+#[given("the laptop waits after the recovery, as the rebuilt hub's page lists it")]
+async fn laptop_waits_listed(agent: &mut Agent) {
+    let world = &mut agent.pairing;
+    world.laptop_waits().await;
+    let laptop = world.first().clone();
+    let listed = world.listed().await;
+    let [row] = listed.as_slice() else {
+        panic!("one machine listed: {listed:?}");
+    };
+    assert_eq!(row.record.agent_id, laptop.agent_id);
+    assert!(row.record.is_pending(), "{row:?}");
+    assert_eq!(
+        row.intake,
+        Some(IntakeFlags {
+            shares_name: false,
+            shares_id: false
+        })
+    );
+}
+
+#[when(
+    "a person approves the laptop on the rebuilt hub's page by its machine ID and key, confirming with the admin password"
+)]
+async fn approves_laptop(agent: &mut Agent) {
+    agent.pairing.approve_laptop().await;
+}
+
+#[when(
+    "a person approves the laptop's machine ID on the rebuilt hub's page with another key, confirming with the admin password"
+)]
+async fn approves_laptop_other_key(agent: &mut Agent) {
+    let world = &mut agent.pairing;
+    let id = world.first().agent_id;
+    world
+        .approve_on_page(id, key_of(&SigningSeed::from_bytes([0x5a; 32])))
+        .await;
+}
+
+#[when("the laptop asks the rebuilt hub to maintain a repository")]
+async fn laptop_claims(agent: &mut Agent) {
+    let world = &mut agent.pairing;
+    let laptop = world.first().agent_id;
+    let reports = RepositoryReports::new(vec![RepositoryReport {
+        repository: RepositoryId::parse(&"1".repeat(64)).unwrap(),
+        request: Maintenance::Local,
+        holds_other_agents_snapshots: false,
+        floor: None,
+    }]);
+    let owners = world.hub().owners.as_ref().expect("the hub's owners");
+    let reported = owners
+        .use_case
+        .report(laptop, &reports, &[])
+        .await
+        .expect("the registry answers");
+    world.intake.reported = Some(reported);
+}
+
+#[when("a person rejects the laptop on the rebuilt hub's page")]
+async fn rejects_laptop(agent: &mut Agent) {
+    let world = &mut agent.pairing;
+    let laptop = world.first().clone();
+    let key = PairingWorld::key_held(&laptop).await;
+    let removed = world
+        .hub()
+        .pairing
+        .remove_asked(RemovalAsk {
+            agent_id: laptop.agent_id,
+            agent_key: key,
+            leaving: Leaving::Rejected,
+            beyond_loopback: false,
+        })
+        .await;
+    match removed {
+        Ok(Ok(Removal::Dropped(entry))) => {
+            assert_eq!((entry.agent_id, entry.key), (laptop.agent_id, key));
+        }
+        other => panic!("the laptop's entry wasn't dropped: {other:?}"),
+    }
+}
+
+#[when("the laptop pairs with a token made on the rebuilt hub")]
+async fn laptop_pairs_with_token(agent: &mut Agent) {
+    let world = &agent.pairing;
+    let laptop = world.first().clone();
+    let key = PairingWorld::key_held(&laptop).await;
+    world.laptop_paired_on_rebuilt(&laptop, key).await;
+}
+
+#[when(
+    expr = "the person names {string} to approve at the rebuilt hub's terminal, and confirms its machine ID and key"
+)]
+async fn terminal_approves(agent: &mut Agent, name: String) {
+    let world = &mut agent.pairing;
+    let hub = world.hub();
+    let named = hub
+        .pairing
+        .named_for_approval(&Hostname::parse(&name).unwrap())
+        .await
+        .expect("the hub reads its machines");
+    let NamedForApproval::One(record) = named else {
+        panic!("one machine named {name}: {named:?}");
+    };
+    let laptop = world.first();
+    assert_eq!(
+        (record.agent_id, record.key),
+        (laptop.agent_id, PairingWorld::key_held(laptop).await)
+    );
+    world.intake.approved = Some(Ok(hub
+        .pairing
+        .approve(&record)
+        .await
+        .expect("the hub approves")));
+}
+
+#[when(expr = "the person names {string} to approve at the rebuilt hub's terminal")]
+async fn terminal_names(agent: &mut Agent, name: String) {
+    let world = &mut agent.pairing;
+    let named = world
+        .hub()
+        .pairing
+        .named_for_approval(&Hostname::parse(&name).unwrap())
+        .await
+        .expect("the hub reads its machines");
+    world.intake.named = Some(named);
+}
+
+#[then(
+    "the laptop is approved on the rebuilt hub, and the hub's browsers are told so as of any approval"
+)]
+async fn laptop_approved_and_told(agent: &mut Agent) {
+    let world = &agent.pairing;
+    let record = world.laptop_registered_approved().await;
+    assert!(
+        matches!(&world.intake.approved, Some(Ok(Ok(approved))) if *approved == record),
+        "{:?}",
+        world.intake.approved
+    );
+    assert_eq!(world.waiting().await, []);
+    let heard = Arc::clone(&world.hub().heard);
+    let mut stream = heard.lock().unwrap();
+    let mut told = false;
+    while let Some(Some(event)) =
+        futures::FutureExt::now_or_never(futures::StreamExt::next(&mut *stream))
+    {
+        if let UiEvent::MachineApproved {
+            machine, hostname, ..
+        } = event
+        {
+            told |= machine == record.agent_id.as_uuid().to_string()
+                && hostname == record.hostname.as_str();
+        }
+    }
+    assert!(told, "the browsers weren't told the laptop was approved");
+}
+
+#[then(
+    "the laptop's next connection to the rebuilt hub is told it is approved, and no pairing token was made"
+)]
+async fn laptop_next_connection_approved(agent: &mut Agent) {
+    let world = &mut agent.pairing;
+    let laptop = world.first().clone();
+    world.connect_from(&laptop, Some(address(1))).await;
+    match world.last() {
+        Ok(connected) => assert_eq!(connected.approval, Approval::Approved),
+        Err(failure) => panic!("the laptop didn't connect: {failure:?}"),
+    }
+    let hub = world.hub();
+    assert_eq!(
+        hub.registry.unused_tokens(hub.clock.now()).await.unwrap(),
+        []
+    );
+}
+
+#[then("the rebuilt hub refuses the claim because its recovery hold runs")]
+fn claim_refused_held(agent: &mut Agent) {
+    match &agent.pairing.intake.reported {
+        Some(Reported::Decided(decided)) => match decided.as_slice() {
+            [ClaimDecision { outcome, .. }] => {
+                assert_eq!(*outcome, ClaimOutcome::Refused(ClaimRefused::Held));
+            }
+            other => panic!("one decision: {other:?}"),
+        },
+        other => panic!("the laptop's report wasn't decided: {other:?}"),
+    }
+}
+
+#[then("the rebuilt hub's page lists the laptop approved, and the stranger no longer waits")]
+async fn laptop_approved_stranger_dropped(agent: &mut Agent) {
+    let world = &agent.pairing;
+    let record = world.laptop_registered_approved().await;
+    let listed = world.listed().await;
+    let [row] = listed.as_slice() else {
+        panic!("only the laptop is listed: {listed:?}");
+    };
+    assert_eq!(row.record, record);
+    assert_eq!(row.intake, None);
+    assert_eq!(world.waiting().await, []);
+}
+
+#[then("the rebuilt hub approves nothing, because no such machine waits")]
+async fn approves_nothing(agent: &mut Agent) {
+    let world = &agent.pairing;
+    assert!(
+        matches!(
+            world.intake.approved,
+            Some(Ok(Err(ApprovalRefused::Unknown)))
+        ),
+        "{:?}",
+        world.intake.approved
+    );
+    let hub = world.hub();
+    assert_eq!(hub.registry.agents().await.unwrap(), []);
+}
+
+#[then("the rebuilt hub's page lists only the laptop, waiting after the recovery")]
+async fn lists_only_laptop_waiting(agent: &mut Agent) {
+    let world = &agent.pairing;
+    let laptop = world.first();
+    let key = PairingWorld::key_held(laptop).await;
+    let listed = world.listed().await;
+    let [row] = listed.as_slice() else {
+        panic!("one machine listed: {listed:?}");
+    };
+    assert_eq!(
+        (row.record.agent_id, row.record.key),
+        (laptop.agent_id, key)
+    );
+    assert!(row.record.is_pending(), "{row:?}");
+    assert!(row.intake.is_some(), "{row:?}");
+}
+
+#[then("the rebuilt hub dropped the laptop's entry and keeps no tombstone of it")]
+async fn dropped_without_tombstone(agent: &mut Agent) {
+    let world = &agent.pairing;
+    let laptop = world.first();
+    assert_eq!(world.waiting().await, []);
+    let hub = world.hub();
+    assert_eq!(hub.registry.tombstone(laptop.agent_id).await.unwrap(), None);
+}
+
+#[then("the rebuilt hub's page lists the laptop once, waiting under that token")]
+async fn listed_once_under_token(agent: &mut Agent) {
+    let world = &agent.pairing;
+    let laptop = world.first();
+    let listed = world.listed().await;
+    let [row] = listed.as_slice() else {
+        panic!("one machine listed: {listed:?}");
+    };
+    assert_eq!(row.record.agent_id, laptop.agent_id);
+    assert!(row.record.is_pending(), "{row:?}");
+    assert_eq!(row.intake, None, "{row:?}");
+    assert_eq!(world.waiting().await, []);
+}
+
+#[then("the laptop is approved on the rebuilt hub")]
+async fn laptop_approved(agent: &mut Agent) {
+    let world = &agent.pairing;
+    let record = world.laptop_registered_approved().await;
+    assert!(
+        matches!(&world.intake.approved, Some(Ok(Ok(approved))) if *approved == record),
+        "{:?}",
+        world.intake.approved
+    );
+    assert_eq!(world.waiting().await, []);
+}
+
+#[then("the rebuilt hub's terminal refuses, as two machines wait under that name")]
+fn terminal_refuses_shared(agent: &mut Agent) {
+    assert_eq!(agent.pairing.intake.named, Some(NamedForApproval::Shared));
 }

@@ -11,6 +11,7 @@ use unicode_normalization::UnicodeNormalization as _;
 use super::fingerprint::TokenId;
 use super::handshake::BindingKind;
 use super::hostname::Hostname;
+use super::intake::{IntakeEntry, IntakeFlags};
 use super::keys::PublicKey;
 use super::signed::WireName;
 use super::version::MachineVersion;
@@ -242,6 +243,10 @@ pub struct ListedAgent {
     /// ends, on the hub's clock, while it still runs (#2078); none
     /// otherwise.
     pub held_after_leaving: Option<Timestamp>,
+    /// For a machine waiting after a recovery from the Recovery Kit, not
+    /// an agent the registry holds, what the hub flags on its row
+    /// (decision 185); none for a registered agent.
+    pub intake: Option<IntakeFlags>,
 }
 
 /// The hub's agents, in the order given, each pending one flagged with the
@@ -285,6 +290,7 @@ pub fn list_agents(agents: Vec<AgentRecord>) -> Vec<ListedAgent> {
             second_machine_at: None,
             old_hub_gone: None,
             held_after_leaving: None,
+            intake: None,
         })
         .collect()
 }
@@ -348,6 +354,16 @@ pub fn decide_removal(
         key: record.key,
         removed_at: now,
     })
+}
+
+/// What a person's removal or rejection left: the tombstone of an agent the
+/// registry held, or the entry of a machine waiting after a recovery,
+/// dropped with no tombstone, so a stranger that took a real machine's ID
+/// can't lock the real one out (decision 185).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Removal {
+    Tombstoned(Tombstone),
+    Dropped(IntakeEntry),
 }
 
 /// What has become of a pairing token.
@@ -661,13 +677,21 @@ pub struct Proved {
 
 /// Why a person's approval of an agent changed nothing (decision 120,
 /// "Pending approval").
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ApprovalRefused {
     /// No agent is registered under the ID with the key the person
     /// compared: it never paired, was dropped, or holds another key now.
     Unknown,
     /// The agent is approved already: an agent is approved once.
     AlreadyApproved,
+    /// A machine waiting after a recovery has the hostname of an agent the
+    /// registry holds, `holder` as registered and last seen at
+    /// `last_seen`: it stays waiting, flagged, until a person removes one
+    /// of the two (decision 185).
+    HostnameTaken {
+        holder: Hostname,
+        last_seen: Timestamp,
+    },
 }
 
 /// The decision a person's approval of the agent under `agent_key` gets at

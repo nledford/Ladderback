@@ -1,9 +1,9 @@
 use async_trait::async_trait;
 use domain::fleet::{
-    AgentRecord, ApprovalRefused, Fingerprint, Intake, IntakeRead, IntakeRefusal, IntakeRequest,
-    Leaving, MachineCheck, MachineFingerprint, MachineVersion, MachineZone, PairRefusal,
-    PairRequest, Pairing, ProofRefusal, ProofRequest, Proved, PublicKey, RemovalRefused,
-    SecondMachine, TokenId, TokenRecord, Tombstone,
+    AgentRecord, ApprovalRefused, Fingerprint, Intake, IntakeApproval, IntakeEntry, IntakeRead,
+    IntakeRefusal, IntakeRequest, Leaving, MachineCheck, MachineFingerprint, MachineVersion,
+    MachineZone, PairRefusal, PairRequest, Pairing, ProofRefusal, ProofRequest, Proved, PublicKey,
+    RemovalRefused, SecondMachine, TokenId, TokenRecord, Tombstone,
 };
 use domain::maintenance::HeardOldHubGone;
 use domain::{AgentId, Timestamp};
@@ -71,7 +71,9 @@ pub trait AgentRegistry: Send + Sync {
 
     /// Decides `request` with [`domain::fleet::decide_proof`] on the
     /// records it holds at `now`, the binding kinds being those of the
-    /// tokens spent on the request's agent ID and key, and keeps the record
+    /// tokens spent on the request's agent ID and key, with the kind of a
+    /// machine approved from the intake after a recovery, which spent
+    /// none (decision 185), and keeps the record
     /// it answers, in one step: whether the proof is the agent's first
     /// since its approval is read from the record that step decided on. A
     /// refusal changes nothing.
@@ -211,6 +213,34 @@ pub trait AgentRegistry: Send + Sync {
     /// oldest first, and how many stored entries it couldn't read, which
     /// it skips rather than fails on.
     async fn intake(&self, now: Timestamp) -> Result<IntakeRead, StoreError>;
+
+    /// Approves the machine waiting after a recovery under `agent_id` with
+    /// `key`, the key the person compared, at `now`, with
+    /// [`domain::fleet::decide_intake_approval`] on the entries that
+    /// haven't lapsed, the registered agents and the tombstones under the
+    /// ID and of the key, all read in the same step that applies it: the
+    /// agent is kept approved with the binding kind it entered on, which
+    /// [`take_proof`](Self::take_proof) then accepts, and the entries the
+    /// decision drops are deleted with the approved one. Of two approvals
+    /// at once, one approves and the other is refused `Unknown`; a removal
+    /// kept before the step is seen. A refusal deletes only what it drops.
+    async fn approve_intake(
+        &self,
+        agent_id: AgentId,
+        key: PublicKey,
+        now: Timestamp,
+    ) -> Result<IntakeApproval, StoreError>;
+
+    /// Deletes the machine waiting after a recovery under `agent_id` with
+    /// `key`, the key the person saw, keeping no tombstone (decision 185),
+    /// and answers the entry it deleted; none when no entry that hasn't
+    /// lapsed at `now` waits under that ID and key, which changes nothing.
+    async fn reject_intake(
+        &self,
+        agent_id: AgentId,
+        key: PublicKey,
+        now: Timestamp,
+    ) -> Result<Option<IntakeEntry>, StoreError>;
 }
 
 /// What [`AgentRegistry::take_intake`] did in its one step: the entries

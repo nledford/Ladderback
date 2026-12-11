@@ -94,6 +94,7 @@ pub(super) async fn approve(
                 second_machine_at: None,
                 old_hub_gone: None,
                 held_after_leaving,
+                intake: None,
             };
             let at = approved_at(&listed.record);
             axum::Json(agent_dto(&listed, at)).into_response()
@@ -104,6 +105,7 @@ pub(super) async fn approve(
         Ok(Err(ApprovalRefused::AlreadyApproved)) => {
             crate::refused(StatusCode::CONFLICT, ErrorCode::MachineApprovedAlready)
         }
+        Ok(Err(ApprovalRefused::HostnameTaken { .. })) => todo!(),
         Err(refused) => ask_refusal(refused),
     }
 }
@@ -235,5 +237,8 @@ fn agent_dto(listed: &ListedAgent, now: Timestamp) -> api::HubAgentDto {
                 until: until.to_string(),
                 held_for: shown_for(until, now),
             }),
+        recovered: false,
+        shares_name: false,
+        shares_id: false,
     }
 }

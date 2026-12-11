@@ -155,11 +155,15 @@ impl Listed {
         })
     }
 
-    /// Shows `agent_id` approved at once, in the copy too: the approval
-    /// answers the reader's own press, so its row leaves the waiting table
-    /// before the review closes, paused or not, and focus goes to the
-    /// heading, not the page.
-    pub(crate) fn approved(self, agent_id: &str) {
+    /// Shows the machine `agent_id` under `key` approved at once, in the
+    /// copy too: the approval answers the reader's own press, so its row
+    /// leaves the waiting table before the review closes, paused or not,
+    /// and focus goes to the heading, not the page. Another row under the
+    /// same machine ID, as two machines waiting after a recovery may be,
+    /// stays as it was; the rows the hub drops with an approval of one
+    /// waiting after a recovery show as the read it asks for finds them.
+    pub(crate) fn approved(self, agent_id: &str, key: &str) {
+        let _ = key;
         self.agents.update(|agents| mark_approved(agents, agent_id));
         if self.held.with_untracked(Option::is_some) {
             self.held.update(|held| {
@@ -170,10 +174,12 @@ impl Listed {
         }
     }
 
-    /// Drops `agent_id` at once, from the copy too: the rejection or the
-    /// removal answers the reader's own press, so its row leaves its table
-    /// before the review closes, paused or not.
-    pub(crate) fn removed(self, agent_id: &str) {
+    /// Drops the machine `agent_id` under `key` at once, from the copy
+    /// too: the rejection or the removal answers the reader's own press, so
+    /// its row leaves its table before the review closes, paused or not.
+    /// Another row under the same machine ID stays.
+    pub(crate) fn removed(self, agent_id: &str, key: &str) {
+        let _ = key;
         let keep = |agent: &HubAgentDto| agent.machine_id != agent_id;
         self.agents.update(|agents| agents.retain(keep));
         if self.held.with_untracked(Option::is_some) {
@@ -185,12 +191,13 @@ impl Listed {
         }
     }
 
-    /// The hub refused the page's approval or rejection of `agent_id`: the
-    /// reader is asked for a read, and the read that answers it shows the
-    /// row as it finds it ([`Self::refused`]). Every read goes through the
-    /// reader, one at a time, so no answer read before a removal lands after
-    /// it and brings the machine back.
-    pub(crate) fn read_after_refusal(self, agent_id: &str) {
+    /// The hub refused the page's approval or rejection of the machine
+    /// `agent_id` under `key`: the reader is asked for a read, and the read
+    /// that answers it shows that row as it finds it ([`Self::refused`]).
+    /// Every read goes through the reader, one at a time, so no answer read
+    /// before a removal lands after it and brings the machine back.
+    pub(crate) fn read_after_refusal(self, agent_id: &str, key: &str) {
+        let _ = key;
         self.refusals.try_update_value(|ids| {
             if !ids.iter().any(|id| id == agent_id) {
                 ids.push(agent_id.to_owned());
@@ -367,6 +374,9 @@ fn reads_the_same(a: &HubAgentDto, b: &HubAgentDto) -> bool {
         second_machine_at,
         old_hub_gone,
         held_after_leaving,
+        recovered,
+        shares_name,
+        shares_id,
     } = a;
     *agent_id == b.machine_id
         && *hostname == b.hostname
@@ -378,6 +388,9 @@ fn reads_the_same(a: &HubAgentDto, b: &HubAgentDto) -> bool {
         && said_the_same(old_hub_gone.as_ref(), b.old_hub_gone.as_ref())
         && held_after_leaving.as_ref().map(|held| &held.until)
             == b.held_after_leaving.as_ref().map(|held| &held.until)
+        && *recovered == b.recovered
+        && *shares_name == b.shares_name
+        && *shares_id == b.shares_id
 }
 
 /// Whether two rows say the same of a machine's old hub: how long the hub
@@ -719,6 +732,9 @@ mod tests {
             second_machine_at: None,
             old_hub_gone: None,
             held_after_leaving: None,
+            recovered: false,
+            shares_name: false,
+            shares_id: false,
         }
     }
 
@@ -1435,7 +1451,7 @@ mod tests {
         // demo-desktop started to wait.
         let mut repaired = agent("demo-laptop", AgentStatusDto::Pending, 1);
         repaired.key = "key-again".to_owned();
-        listed.read_after_refusal("agent-demo-laptop");
+        listed.read_after_refusal("agent-demo-laptop", "key-demo-laptop");
         listed.agents.set(vec![
             repaired.clone(),
             agent("demo-desktop", AgentStatusDto::Pending, 1),
@@ -1446,7 +1462,7 @@ mod tests {
             shown,
             [repaired, agent("demo-mini", AgentStatusDto::Pending, 5)]
         );
-        listed.read_after_refusal("agent-demo-mini");
+        listed.read_after_refusal("agent-demo-mini", "key-demo-mini");
         listed.answered(false);
         assert_eq!(hostnames(listed, AgentStatusDto::Pending), ["demo-laptop"]);
         assert!(listed.paused());
@@ -1456,7 +1472,7 @@ mod tests {
     #[test]
     fn a_refusal_while_not_paused_changes_nothing() {
         let listed = listed(vec![agent("demo-laptop", AgentStatusDto::Pending, 5)]);
-        listed.read_after_refusal("agent-demo-laptop");
+        listed.read_after_refusal("agent-demo-laptop", "key-demo-laptop");
         listed.answered(false);
         assert!(!listed.paused());
         assert_eq!(hostnames(listed, AgentStatusDto::Pending), ["demo-laptop"]);
@@ -1469,7 +1485,7 @@ mod tests {
     fn a_refusal_waits_for_the_read_it_asked_for() {
         let listed = listed(vec![agent("demo-laptop", AgentStatusDto::Pending, 5)]);
         listed.pause();
-        listed.read_after_refusal("agent-demo-laptop");
+        listed.read_after_refusal("agent-demo-laptop", "key-demo-laptop");
         listed.agents.set(Vec::new());
         listed.answered(true);
         assert_eq!(hostnames(listed, AgentStatusDto::Pending), ["demo-laptop"]);
@@ -1492,8 +1508,8 @@ mod tests {
             agent("demo-mini", AgentStatusDto::Pending, 5),
         ]);
         listed.pause();
-        listed.read_after_refusal("agent-demo-laptop");
-        listed.read_after_refusal("agent-demo-mini");
+        listed.read_after_refusal("agent-demo-laptop", "key-demo-laptop");
+        listed.read_after_refusal("agent-demo-mini", "key-demo-mini");
         let mut repaired = agent("demo-laptop", AgentStatusDto::Pending, 1);
         repaired.key = "key-again".to_owned();
         listed.agents.set(vec![repaired.clone()]);
@@ -1516,9 +1532,9 @@ mod tests {
         });
         assert_eq!(reader.get_untracked(), 1);
         assert_eq!(reader.get_untracked(), 1);
-        listed.read_after_refusal("agent-demo-laptop");
+        listed.read_after_refusal("agent-demo-laptop", "key-demo-laptop");
         assert_eq!(reader.get_untracked(), 2);
-        listed.read_after_refusal("agent-demo-laptop");
+        listed.read_after_refusal("agent-demo-laptop", "key-demo-laptop");
         assert_eq!(reader.get_untracked(), 3);
     }
 
@@ -1547,11 +1563,11 @@ mod tests {
         let listed = owner.with(|| {
             let listed = listed(vec![agent("demo-laptop", AgentStatusDto::Pending, 5)]);
             listed.pause();
-            listed.read_after_refusal("agent-demo-laptop");
+            listed.read_after_refusal("agent-demo-laptop", "key-demo-laptop");
             listed
         });
         owner.cleanup();
-        listed.read_after_refusal("agent-demo-laptop");
+        listed.read_after_refusal("agent-demo-laptop", "key-demo-laptop");
         listed.answered(false);
     }
 
@@ -1573,14 +1589,14 @@ mod tests {
             agent("demo-laptop", AgentStatusDto::Pending, 5),
             agent("demo-desktop", AgentStatusDto::Pending, 5),
         ]);
-        listed.approved("agent-demo-laptop");
+        listed.approved("agent-demo-laptop", "key-demo-laptop");
         assert_eq!(hostnames(listed, AgentStatusDto::Pending), ["demo-desktop"]);
         let approved = listed.of(AgentStatusDto::Approved).get_untracked();
         assert_eq!(approved.len(), 1);
         assert_eq!(approved.first().map(|agent| agent.seconds_ago), Some(0));
 
         listed.pause();
-        listed.approved("agent-demo-desktop");
+        listed.approved("agent-demo-desktop", "key-demo-desktop");
         assert!(hostnames(listed, AgentStatusDto::Pending).is_empty());
         assert_eq!(
             hostnames(listed, AgentStatusDto::Approved),
@@ -1598,7 +1614,7 @@ mod tests {
             agent("demo-desktop", AgentStatusDto::Approved, 5),
             agent("demo-macbook", AgentStatusDto::Approved, 5),
         ]);
-        listed.removed("agent-demo-laptop");
+        listed.removed("agent-demo-laptop", "key-demo-laptop");
         assert!(hostnames(listed, AgentStatusDto::Pending).is_empty());
         assert_eq!(
             hostnames(listed, AgentStatusDto::Approved),
@@ -1606,7 +1622,7 @@ mod tests {
         );
 
         listed.pause();
-        listed.removed("agent-demo-desktop");
+        listed.removed("agent-demo-desktop", "key-demo-desktop");
         assert_eq!(
             hostnames(listed, AgentStatusDto::Approved),
             ["demo-macbook"]
@@ -1616,6 +1632,160 @@ mod tests {
             hostnames(listed, AgentStatusDto::Approved),
             ["demo-macbook"]
         );
+    }
+
+    /// A machine waiting after a recovery under `id` and `key`, named
+    /// `hostname`, flagged as sharing its machine ID.
+    fn recovered(hostname: &str, id: &str, key: &str) -> HubAgentDto {
+        let mut row = agent(hostname, AgentStatusDto::Pending, 5);
+        row.machine_id = id.to_owned();
+        key.clone_into(&mut row.key);
+        row.recovered = true;
+        row.shares_id = true;
+        row
+    }
+
+    /// The rows of `status` the page shows, by machine ID and key.
+    fn ids_and_keys(listed: Listed, status: AgentStatusDto) -> Vec<(String, String)> {
+        listed
+            .of(status)
+            .get_untracked()
+            .into_iter()
+            .map(|row| (row.machine_id, row.key))
+            .collect()
+    }
+
+    fn pair(id: &str, key: &str) -> (String, String) {
+        (id.to_owned(), key.to_owned())
+    }
+
+    /// Two machines waiting after a recovery under one machine ID: a
+    /// rejection of one drops that row alone, paused or not, never the
+    /// other under the same ID.
+    #[test]
+    fn a_rejection_drops_only_the_row_under_its_id_and_key() {
+        let listed = listed(vec![
+            recovered("demo-laptop", "agent-twin", "key-laptop"),
+            recovered("demo-copy", "agent-twin", "key-copy"),
+            recovered("demo-nas", "agent-nas", "key-nas"),
+        ]);
+        listed.removed("agent-twin", "key-copy");
+        assert_eq!(
+            ids_and_keys(listed, AgentStatusDto::Pending),
+            [
+                pair("agent-twin", "key-laptop"),
+                pair("agent-nas", "key-nas")
+            ]
+        );
+        listed.pause();
+        listed.removed("agent-twin", "key-laptop");
+        assert_eq!(
+            ids_and_keys(listed, AgentStatusDto::Pending),
+            [pair("agent-nas", "key-nas")]
+        );
+        listed.resume();
+        assert_eq!(
+            ids_and_keys(listed, AgentStatusDto::Pending),
+            [pair("agent-nas", "key-nas")]
+        );
+    }
+
+    /// Two machines waiting under one machine ID: an approval of one marks
+    /// that row alone approved, and asks the reader for a read, since the
+    /// hub drops the others under its ID or its name with it.
+    #[test]
+    fn an_approval_marks_only_the_row_under_its_id_and_key_and_asks_a_read() {
+        let listed = listed(vec![
+            recovered("demo-laptop", "agent-twin", "key-laptop"),
+            recovered("demo-copy", "agent-twin", "key-copy"),
+        ]);
+        let runs = AtomicUsize::new(0);
+        let reader = Memo::new(move |_| {
+            listed.track_asked();
+            runs.fetch_add(1, Ordering::Relaxed) + 1
+        });
+        assert_eq!(reader.get_untracked(), 1);
+        listed.approved("agent-twin", "key-laptop");
+        assert_eq!(
+            ids_and_keys(listed, AgentStatusDto::Approved),
+            [pair("agent-twin", "key-laptop")]
+        );
+        assert_eq!(
+            ids_and_keys(listed, AgentStatusDto::Pending),
+            [pair("agent-twin", "key-copy")]
+        );
+        assert_eq!(reader.get_untracked(), 2, "a read is asked");
+    }
+
+    /// Paused, an approval of a machine waiting after a recovery shows in
+    /// the copy at once, and the read it asks for drops from the copy the
+    /// rows the hub dropped with it: the other under its machine ID, and
+    /// one flagged as sharing its name. A row under neither stays as the
+    /// copy holds it.
+    #[test]
+    fn a_paused_approval_drops_from_the_copy_the_rows_the_hub_dropped_with_it() {
+        let mut stranger = recovered("demo-laptop", "agent-stranger", "key-stranger");
+        stranger.shares_id = false;
+        stranger.shares_name = true;
+        let mut nas = recovered("demo-nas", "agent-nas", "key-nas");
+        nas.shares_id = false;
+        let laptop = recovered("demo-laptop", "agent-twin", "key-laptop");
+        let listed = listed(vec![
+            laptop.clone(),
+            recovered("demo-copy", "agent-twin", "key-copy"),
+            stranger,
+            nas.clone(),
+        ]);
+        listed.pause();
+        listed.approved("agent-twin", "key-laptop");
+        let mut approved = laptop;
+        approved.status = AgentStatusDto::Approved;
+        approved.shares_id = false;
+        let mut aged = nas.clone();
+        aged.seconds_ago = 60;
+        listed.agents.set(vec![approved, aged]);
+        listed.answered(false);
+        assert_eq!(
+            ids_and_keys(listed, AgentStatusDto::Approved),
+            [pair("agent-twin", "key-laptop")]
+        );
+        assert_eq!(
+            listed.of(AgentStatusDto::Pending).get_untracked(),
+            [nas],
+            "the NAS stays as the copy held it"
+        );
+        assert!(listed.paused());
+    }
+
+    /// A refusal of one of two machines under one machine ID, paused, shows
+    /// that row as the hub lists it under its ID and key, never the other
+    /// row's key or name over it; the other row stays as the copy holds
+    /// it.
+    #[test]
+    fn a_refusal_shows_only_the_row_under_its_id_and_key() {
+        let laptop = recovered("demo-laptop", "agent-twin", "key-laptop");
+        let copy = recovered("demo-copy", "agent-twin", "key-copy");
+        let listed = listed(vec![laptop.clone(), copy.clone()]);
+        listed.pause();
+        listed.read_after_refusal("agent-twin", "key-copy");
+        let mut copy_now = copy;
+        copy_now.shares_name = true;
+        copy_now.seconds_ago = 60;
+        let mut laptop_now = laptop.clone();
+        laptop_now.seconds_ago = 60;
+        laptop_now.shares_name = true;
+        listed.agents.set(vec![laptop_now, copy_now.clone()]);
+        listed.answered(false);
+        assert_eq!(
+            listed.of(AgentStatusDto::Pending).get_untracked(),
+            [laptop.clone(), copy_now]
+        );
+        // The copy rejected meanwhile on another tab: it leaves the copy,
+        // the laptop under the same ID stays.
+        listed.read_after_refusal("agent-twin", "key-copy");
+        listed.agents.set(vec![laptop.clone()]);
+        listed.answered(false);
+        assert_eq!(listed.of(AgentStatusDto::Pending).get_untracked(), [laptop]);
     }
 
     /// The machine `hostname`, approved, flagged for a second computer the
@@ -1680,7 +1850,7 @@ mod tests {
         desktop.second_machine_at = Some("2026-11-21T10:30:00Z".to_owned());
         let listed = listed(vec![desktop]);
         listed.pause();
-        listed.approved("agent-demo-desktop");
+        listed.approved("agent-demo-desktop", "key-demo-desktop");
         let approved = listed.of(AgentStatusDto::Approved).get_untracked();
         let note = approved.first().and_then(second_computer);
         assert_eq!(

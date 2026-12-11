@@ -789,6 +789,44 @@ async fn recovers_from_the_kit(agent: &mut Agent) {
     hub_recover(agent, args, Input::Text(format!("{seed}\n"))).await;
 }
 
+/// The hub's own kit, as the hub never recovered: recovery number 0 and
+/// the fingerprint of the recovery key its seed makes.
+#[when(
+    "the hub stops, its data folder is replaced with an empty one, and the hub's terminal runs the hub-recover command with --yes, --number 0, the kit's --fingerprint, --out and a new file, the seed on standard input in groups"
+)]
+async fn rebuilt_on_an_empty_folder(agent: &mut Agent) {
+    let listed = super::hub_page::listed_machines(agent).await;
+    let [machine] = listed.machines.as_slice() else {
+        panic!("one machine: {listed:?}");
+    };
+    agent.pairing_terminal.listed_id = Some(machine.machine_id.clone());
+    // Dropping the daemon ends it and waits for it.
+    agent.pairing_terminal.hub = None;
+    let data = data_dir(agent);
+    std::fs::remove_dir_all(&data).expect("the hub's data folder removed");
+    std::fs::create_dir_all(&data).expect("an empty data folder");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700))
+            .expect("the data folder's mode");
+    }
+    let (seed, _) = the_seed(agent).await;
+    let read = SeedText::read(&seed).expect("the kit's seed");
+    let fingerprint = Fingerprint::of_key(&AwsLcSigning.public_key(&read).expect("its key"));
+    let mut args = vec![
+        "--yes".to_owned(),
+        "--number".to_owned(),
+        "0".to_owned(),
+        "--fingerprint".to_owned(),
+        fingerprint.to_string(),
+    ];
+    args.extend(out_args(agent));
+    hub_recover(agent, args, Input::Text(format!("{seed}\n"))).await;
+    let recovered = said(agent);
+    assert!(recovered.success, "{recovered:?}");
+}
+
 #[when(
     "the hub's terminal runs the hub-recover command with --yes, --number 2, --out and a new file, the seed on standard input in groups"
 )]

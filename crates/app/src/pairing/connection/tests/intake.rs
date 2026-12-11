@@ -1045,3 +1045,5 @@ async fn a_waiting_machines_session_ends_at_its_welcome() {
         "closed unanswered: {step:?}"
     );
 }
+
+mod approval;

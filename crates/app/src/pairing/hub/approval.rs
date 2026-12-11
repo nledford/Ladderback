@@ -11,6 +11,20 @@ use domain::{AgentId, SignedDuration};
 use super::{HubKeys, HubPairing, HubPairingError, fleet, logged};
 use crate::ports::Added;
 
+/// The machine a hostname names for an approval at the hub's terminal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NamedForApproval {
+    /// No agent is registered and no machine waits under the hostname.
+    Nobody,
+    /// The agent registered under it, pending or approved, or the one
+    /// machine waiting under it after a recovery, as the agent it would
+    /// become, pending since it began waiting.
+    One(AgentRecord),
+    /// Two or more machines wait under it after a recovery: they are told
+    /// apart only on the hub's page.
+    Shared,
+}
+
 impl HubPairing {
     /// A pairing token for `address`, of `tls`'s kind, living `life` or 15
     /// minutes. The hub keeps its pairing key's public half, never the
@@ -89,6 +103,20 @@ impl HubPairing {
             .await?
             .into_iter()
             .find(|agent| agent.hostname_key() == key))
+    }
+
+    /// The machine a person at the hub's terminal names by `hostname` to
+    /// approve it (`ladderback pairing-token --approve`): the agent
+    /// registered under it, pending or approved, else the one machine
+    /// waiting after a recovery under it, as the agent it waits to become;
+    /// two waiting under it are refused, since only the hub's page shows
+    /// the machine ID and key that tell them apart (§5, Q7).
+    pub async fn named_for_approval(
+        &self,
+        hostname: &Hostname,
+    ) -> Result<NamedForApproval, HubPairingError> {
+        let _ = hostname;
+        todo!()
     }
 
     /// A person approves `agent`, as they compared it: its agent ID and

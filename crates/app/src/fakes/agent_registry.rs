@@ -685,4 +685,24 @@ impl AgentRegistry for InMemoryAgentRegistry {
                 .count(),
         })
     }
+
+    async fn approve_intake(
+        &self,
+        agent_id: AgentId,
+        key: PublicKey,
+        now: Timestamp,
+    ) -> Result<domain::fleet::IntakeApproval, StoreError> {
+        let _ = (agent_id, key, now);
+        todo!()
+    }
+
+    async fn reject_intake(
+        &self,
+        agent_id: AgentId,
+        key: PublicKey,
+        now: Timestamp,
+    ) -> Result<Option<IntakeEntry>, StoreError> {
+        let _ = (agent_id, key, now);
+        todo!()
+    }
 }

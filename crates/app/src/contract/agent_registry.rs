@@ -19,6 +19,7 @@ use domain::{AgentId, Timestamp, Uuid};
 use crate::ports::{Added, AgentRegistry};
 
 mod intake;
+mod intake_approval;
 
 /// Opens a registry: a new, empty one, or the one before opened again on
 /// the same place.
@@ -50,6 +51,7 @@ pub async fn run(harness: &dyn AgentRegistryHarness) {
     removals_and_lapses(harness).await;
     statements_heard(harness).await;
     intake::intake(harness).await;
+    intake_approval::intake_approval(harness).await;
 }
 
 async fn removals_and_lapses(harness: &dyn AgentRegistryHarness) {

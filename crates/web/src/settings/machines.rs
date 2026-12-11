@@ -392,7 +392,7 @@ pub(crate) fn Machines(
             }
             match answer {
                 Some(Posted::Done(_)) => {
-                    listed.approved(&agent.machine_id);
+                    listed.approved(&agent.machine_id, &agent.key);
                     let words = of_machine(&localizer, msg::UI_MACHINES_APPROVED, &agent.hostname);
                     // Said through the announcer: the line below is set
                     // while the modal still makes it inert, so it changes
@@ -417,7 +417,7 @@ pub(crate) fn Machines(
                     // tab approved it, or it paired again under a new key.
                     // The refusal answers the reader, so that row shows as
                     // the read it asks for finds it, even while paused.
-                    listed.read_after_refusal(&agent.machine_id);
+                    listed.read_after_refusal(&agent.machine_id, &agent.key);
                 }
                 None => problem.set(Some(Sentence::new(
                     &text(&localizer, msg::UI_PAIRING_UNANSWERED),
@@ -460,7 +460,7 @@ pub(crate) fn Machines(
             }
             match answer {
                 Some(Posted::Done(_)) => {
-                    listed.removed(&agent.machine_id);
+                    listed.removed(&agent.machine_id, &agent.key);
                     let said_now = of_machine(&localizer, words.done, &agent.hostname);
                     // Said through the announcer, as an approval is.
                     reply(Politeness::Polite, &said_now);
@@ -478,7 +478,7 @@ pub(crate) fn Machines(
                     // Another tab removed it or approved it, or it paired
                     // again under a new key: the row shows as the read it
                     // asks for finds it.
-                    listed.read_after_refusal(&agent.machine_id);
+                    listed.read_after_refusal(&agent.machine_id, &agent.key);
                 }
                 None => leave_problem.set(Some(Sentence::new(
                     &text(&localizer, msg::UI_PAIRING_UNANSWERED),

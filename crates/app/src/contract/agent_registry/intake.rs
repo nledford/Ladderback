@@ -37,7 +37,7 @@ pub(super) async fn intake(harness: &dyn AgentRegistryHarness) {
 
 /// Machine `n`, key `key(150 + n)`, named `name`, connecting from the
 /// IPv4 address numbered `from`.
-fn waiting(n: u8, name: &str, from: u32) -> Option<IntakeRequest> {
+pub(super) fn waiting(n: u8, name: &str, from: u32) -> Option<IntakeRequest> {
     Some(IntakeRequest {
         agent_id: agent_id(u128::from(n)),
         key: key(n.wrapping_add(150))?,
@@ -49,7 +49,7 @@ fn waiting(n: u8, name: &str, from: u32) -> Option<IntakeRequest> {
     })
 }
 
-async fn take(
+pub(super) async fn take(
     registry: &dyn AgentRegistry,
     request: &IntakeRequest,
     now: Timestamp,
@@ -71,12 +71,12 @@ async fn taken(
     )
 }
 
-async fn listed(registry: &dyn AgentRegistry, now: Timestamp) -> IntakeRead {
+pub(super) async fn listed(registry: &dyn AgentRegistry, now: Timestamp) -> IntakeRead {
     ok(registry.intake(now).await, "listing the intake").unwrap_or_default()
 }
 
 /// The entry `request` makes at `now`.
-fn entered(request: &IntakeRequest, now: Timestamp) -> IntakeEntry {
+pub(super) fn entered(request: &IntakeRequest, now: Timestamp) -> IntakeEntry {
     IntakeEntry {
         agent_id: request.agent_id,
         key: request.key,

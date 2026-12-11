@@ -4,7 +4,7 @@
 //! as a second computer (decision 150).
 
 use domain::AgentId;
-use domain::fleet::{AgentRecord, Leaving, PublicKey, RemovalRefused, Tombstone};
+use domain::fleet::{AgentRecord, Leaving, PublicKey, Removal, RemovalRefused};
 
 use super::{HubPairing, HubPairingError, fleet, logged};
 
@@ -19,7 +19,7 @@ impl HubPairing {
         agent_id: AgentId,
         agent_key: PublicKey,
         leaving: Leaving,
-    ) -> Result<Result<Tombstone, RemovalRefused>, HubPairingError> {
+    ) -> Result<Result<Removal, RemovalRefused>, HubPairingError> {
         // Held as a watch of the machines is, so a watch reads the machine
         // as approved and due no alert, or as removed.
         let _telling = self.presence.telling.lock().await;
@@ -32,7 +32,7 @@ impl HubPairing {
             self.let_go(agent_id);
             self.tell(fleet::removed(tombstone)).await;
         }
-        Ok(removed)
+        Ok(removed.map(Removal::Tombstoned))
     }
 
     /// A person at the hub forgets the computer it took under `agent`'s ID,

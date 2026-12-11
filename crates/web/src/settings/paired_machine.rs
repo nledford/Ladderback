@@ -112,9 +112,9 @@ impl Group {
     /// shown as the read it asks of the Machines tab's reader finds it,
     /// since another tab may have approved or rejected it, or it paired
     /// again under a new key.
-    fn refused(self, listed: Listed, machine: &str, sentence: Sentence) {
+    fn refused(self, listed: Listed, machine: &str, key: &str, sentence: Sentence) {
         self.problem.set(Some(sentence));
-        listed.read_after_refusal(machine);
+        listed.read_after_refusal(machine, key);
     }
 }
 
@@ -195,7 +195,7 @@ pub(super) fn PairedMachine(
             }
             match answer {
                 Some(Posted::Done(_)) => {
-                    listed.approved(&agent.machine_id);
+                    listed.approved(&agent.machine_id, &agent.key);
                     group.done(of_machine(
                         &localizer,
                         msg::UI_MACHINES_APPROVED,
@@ -217,7 +217,7 @@ pub(super) fn PairedMachine(
                         ApprovalRefusal::Said => {
                             let sentence =
                                 refused_sentence(&localizer, code, &args, detail.as_deref());
-                            group.refused(listed, &agent.machine_id, sentence);
+                            group.refused(listed, &agent.machine_id, &agent.key, sentence);
                         }
                     }
                 }
@@ -281,7 +281,7 @@ pub(super) fn PairedMachine(
             }
             match answer {
                 Some(Posted::Done(_)) => {
-                    listed.removed(&agent.machine_id);
+                    listed.removed(&agent.machine_id, &agent.key);
                     group.done(of_machine(
                         &localizer,
                         msg::UI_MACHINES_REJECTED,
@@ -290,7 +290,7 @@ pub(super) fn PairedMachine(
                 }
                 Some(Posted::Refused(code, args, detail)) => {
                     let sentence = refused_sentence(&localizer, code, &args, detail.as_deref());
-                    group.refused(listed, &agent.machine_id, sentence);
+                    group.refused(listed, &agent.machine_id, &agent.key, sentence);
                 }
                 None => group.problem.set(Some(Sentence::new(
                     &text(&localizer, msg::UI_PAIRING_UNANSWERED),

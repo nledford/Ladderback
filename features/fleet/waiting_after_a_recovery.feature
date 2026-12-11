@@ -113,3 +113,54 @@ Feature: A hub rebuilt from its Recovery Kit takes its machines back waiting
     When a NAS that followed the recovery handover connects to the rebuilt hub
     Then it is refused proof-refused, and is told to pair again with a token
     And no machine waits on the rebuilt hub
+
+  # A person approves or rejects a waiting machine one at a time, by its
+  # machine ID and the key they compared with the machine's own page,
+  # behind a fresh step-up: no token was made, so no same-sitting approval
+  # stands for it (decision 185).
+
+  Scenario: A person approves a waiting machine, and it syncs with no pairing token
+    Given the laptop waits after the recovery
+    When a person approves the laptop on the rebuilt hub's page by its machine ID and key, confirming with the admin password
+    Then the laptop is approved on the rebuilt hub, and the hub's browsers are told so as of any approval
+    And the laptop's next connection to the rebuilt hub is told it is approved, and no pairing token was made
+
+  Scenario: An approved machine is still granted nothing while the hold runs
+    Given the laptop was approved from the intake on the rebuilt hub
+    When the laptop asks the rebuilt hub to maintain a repository
+    Then the rebuilt hub refuses the claim because its recovery hold runs
+
+  Scenario: Approving a machine drops the others under its name or its machine ID
+    Given a stranger that followed the recovery handover naming itself "laptop"
+    And the laptop and the stranger wait after the recovery
+    When a person approves the laptop on the rebuilt hub's page by its machine ID and key, confirming with the admin password
+    Then the rebuilt hub's page lists the laptop approved, and the stranger no longer waits
+
+  Scenario: Approving under a key the person didn't compare approves nothing
+    Given the laptop waits after the recovery
+    When a person approves the laptop's machine ID on the rebuilt hub's page with another key, confirming with the admin password
+    Then the rebuilt hub approves nothing, because no such machine waits
+    And the rebuilt hub's page lists only the laptop, waiting after the recovery
+
+  Scenario: A rejected machine leaves no tombstone, and waits again when it reconnects
+    Given the laptop waits after the recovery
+    When a person rejects the laptop on the rebuilt hub's page
+    Then the rebuilt hub dropped the laptop's entry and keeps no tombstone of it
+    When the laptop connects to the rebuilt hub
+    Then the laptop is told it waits for approval on the rebuilt hub
+
+  Scenario: A waiting machine that pairs with a token no longer waits
+    Given the laptop waits after the recovery, as the rebuilt hub's page lists it
+    When the laptop pairs with a token made on the rebuilt hub
+    Then the rebuilt hub's page lists the laptop once, waiting under that token
+
+  Scenario: A waiting machine is approved at the hub's terminal
+    Given the laptop waits after the recovery
+    When the person names "laptop" to approve at the rebuilt hub's terminal, and confirms its machine ID and key
+    Then the laptop is approved on the rebuilt hub
+
+  Scenario: At the terminal, a name two waiting machines share is refused
+    Given a stranger that followed the recovery handover naming itself "laptop"
+    And the laptop and the stranger wait after the recovery
+    When the person names "laptop" to approve at the rebuilt hub's terminal
+    Then the rebuilt hub's terminal refuses, as two machines wait under that name
