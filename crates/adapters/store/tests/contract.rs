@@ -319,7 +319,11 @@ impl contract::agent_registry::AgentRegistryHarness for SqliteFiles {
         .bind(agent.agent_id.as_uuid().hyphenated().to_string())
         .bind(agent.key.as_bytes().as_slice())
         .bind(agent.hostname.as_str())
-        .bind(domain::fleet::HostnameKey::of(&agent.hostname).as_str().to_owned())
+        .bind(
+            domain::fleet::HostnameKey::of(&agent.hostname)
+                .as_str()
+                .to_owned(),
+        )
         .bind(status)
         .bind(status_at.as_millisecond())
         .bind(format!("{:020}", agent.counter))

@@ -5,11 +5,12 @@
 use app::ports::{Added, AgentRegistry, IntakeTaken, StoreError};
 use async_trait::async_trait;
 use domain::fleet::{
-    AgentRecord, AgentStatus, ApprovalRefused, BindingKind, Fingerprint, HostnameKey, IntakeEntry,
-    IntakeRead, IntakeRequest, IntakeView, KEY_BYTES, Leaving, MachineCheck, MachineFingerprint,
-    MachineVersion, MachineZone, PENDING_LIFE, PairRefusal, PairRequest, Pairing, PairingView,
-    ProofRefusal, ProofRequest, ProofView, Proved, PublicKey, RemovalRefused, SecondMachine,
-    TokenId, TokenRecord, TokenUse, Tombstone, admits_unused_token, decide_approval, decide_intake,
+    AgentRecord, AgentStatus, ApprovalRefused, BindingKind, Fingerprint, HostnameKey,
+    IntakeApproval, IntakeApprovalView, IntakeEntry, IntakeRead, IntakeRequest, IntakeView,
+    KEY_BYTES, Leaving, MachineCheck, MachineFingerprint, MachineVersion, MachineZone,
+    PENDING_LIFE, PairRefusal, PairRequest, Pairing, PairingView, ProofRefusal, ProofRequest,
+    ProofView, Proved, PublicKey, RemovalRefused, SecondMachine, TokenId, TokenRecord, TokenUse,
+    Tombstone, admits_unused_token, decide_approval, decide_intake, decide_intake_approval,
     decide_pairing, decide_proof, decide_removal, voids_tokens_for_new_key,
 };
 use domain::maintenance::HeardOldHubGone;
@@ -423,15 +424,23 @@ impl AgentRegistry for SqliteStore {
             .map_err(unavailable)?;
         let record = agent(&mut tx, sql::AGENT, id.clone()).await?;
         let spent = sqlx::query(sql::SPENT_TOKENS)
-            .bind(id)
+            .bind(id.as_str())
             .bind(request.agent_key.as_bytes().as_slice())
             .fetch_all(&mut *tx)
             .await
             .map_err(unavailable)?;
-        let kinds = spent
+        let mut kinds = spent
             .iter()
             .map(|found| row::pairing_token(found).map(|token| token.kind))
             .collect::<Result<Vec<BindingKind>, StoreError>>()?;
+        // A machine approved from the intake spent no token: the kind it
+        // came on is kept beside the tokens' (decision 185).
+        let binding = sqlx::query(sql::MACHINE_BINDING)
+            .bind(id.as_str())
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        kinds.extend(binding.as_ref().map(row::machine_binding).transpose()?);
         let view = ProofView {
             record: record.as_ref(),
             kinds: &kinds,
@@ -794,18 +803,106 @@ impl AgentRegistry for SqliteStore {
         agent_id: AgentId,
         key: PublicKey,
         now: Timestamp,
-    ) -> Result<domain::fleet::IntakeApproval, StoreError> {
-        let _ = (agent_id, key, now);
-        todo!()
+    ) -> Result<IntakeApproval, StoreError> {
+        let now = to_the_millisecond(now);
+        let id = row::agent_id_text(agent_id);
+        let _call = self.call().await;
+        let mut conn = self.pool.acquire().await.map_err(unavailable)?;
+        let mut tx = conn
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(unavailable)?;
+        let rows = sqlx::query(sql::INTAKE_SINCE)
+            .bind(intake_cutoff(now))
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        let read = intake_read(&rows);
+        // The agents the decision weighs: the one under the ID, and the one
+        // holding the waiting machine's hostname.
+        let name = read
+            .entries
+            .iter()
+            .find(|entry| entry.agent_id == agent_id && entry.key == key)
+            .map(IntakeEntry::hostname_key);
+        let mut agents = Vec::new();
+        agents.extend(agent(&mut tx, sql::AGENT, id.clone()).await?);
+        if let Some(name) = name {
+            agents.extend(agent(&mut tx, sql::AGENT_BY_HOSTNAME, name.as_str().to_owned()).await?);
+        }
+        let tombstone = tombstone(&mut tx, agent_id).await?;
+        let key_tombstone = key_tombstone(&mut tx, &key).await?;
+        let view = IntakeApprovalView {
+            entries: &read.entries,
+            agents: &agents,
+            tombstone: tombstone.as_ref(),
+            key_tombstone: key_tombstone.as_ref(),
+        };
+        let decided = decide_intake_approval(&view, agent_id, &key, now);
+        let approved = decided.approved.as_ref().ok();
+        let gone = approved
+            .map(|approved| (approved.record.agent_id, approved.record.key))
+            .into_iter()
+            .chain(
+                decided
+                    .dropped
+                    .iter()
+                    .map(|entry| (entry.agent_id, entry.key)),
+            );
+        for (agent_id, key) in gone {
+            sqlx::query(sql::DROP_INTAKE_ENTRY)
+                .bind(row::agent_id_text(agent_id))
+                .bind(key.as_bytes().as_slice())
+                .execute(&mut *tx)
+                .await
+                .map_err(unavailable)?;
+        }
+        if let Some(approved) = approved {
+            write_agent(&mut tx, &approved.record, true).await?;
+            sqlx::query(sql::KEEP_MACHINE_BINDING)
+                .bind(id.as_str())
+                .bind(i64::from(approved.kind.byte()))
+                .execute(&mut *tx)
+                .await
+                .map_err(unavailable)?;
+            // The computer the entry held, taken in the same step, so a
+            // copy refused while it waited is refused once it is approved.
+            if let Some(machine) = &approved.machine {
+                sqlx::query(sql::CLAIM_MACHINE)
+                    .bind(machine.to_hex())
+                    .bind(id.as_str())
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(unavailable)?;
+            }
+        }
+        tx.commit().await.map_err(unavailable)?;
+        Ok(decided)
     }
 
+    /// One transaction, so an entry that can't be read is left as it was:
+    /// the rejection fails rather than deleting what it can't answer.
     async fn reject_intake(
         &self,
         agent_id: AgentId,
         key: PublicKey,
         now: Timestamp,
     ) -> Result<Option<IntakeEntry>, StoreError> {
-        let _ = (agent_id, key, now);
-        todo!()
+        let _call = self.call().await;
+        let mut conn = self.pool.acquire().await.map_err(unavailable)?;
+        let mut tx = conn
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(unavailable)?;
+        let found = sqlx::query(sql::REJECT_INTAKE)
+            .bind(row::agent_id_text(agent_id))
+            .bind(key.as_bytes().as_slice())
+            .bind(intake_cutoff(now))
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        let rejected = found.as_ref().map(row::intake_entry).transpose()?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(rejected)
     }
 }
