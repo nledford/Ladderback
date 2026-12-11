@@ -77,6 +77,15 @@ async fn runs(agent: &mut Agent, command_line: String) {
     run(agent, &args).await;
 }
 
+#[then(expr = "the help includes {string}")]
+fn help_includes(agent: &mut Agent, text: String) {
+    let stdout = &ran(agent).stdout;
+    assert!(
+        stdout.contains(&text),
+        "the help {stdout:?} does not include {text:?}"
+    );
+}
+
 /// The entries of a help that are the parser's own, not Ladderback's: they
 /// stay English (technical design §8.4).
 const PARSERS_OWN: [&str; 3] = ["-h, --help", "-V, --version", "help"];
