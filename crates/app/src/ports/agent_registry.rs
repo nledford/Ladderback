@@ -190,28 +190,35 @@ pub trait AgentRegistry: Send + Sync {
     /// Decides `request`, a waiting machine's `Hello` after a recovery from
     /// the Recovery Kit, with [`domain::fleet::decide_intake`] on what it
     /// holds at `now`, and applies the decision, in one step: entries that
-    /// lapsed at `now` are dropped first, then the agent registered under
-    /// the request's ID, the tombstone under that ID and one holding its
-    /// key under any ID are read, and the entries are counted, those it
-    /// can't read among them, so of takes racing for the last place one is
+    /// lapsed at `now` are dropped first, by when they began waiting alone,
+    /// so an entry it can't read lapses too; then the agent registered
+    /// under the request's ID, the tombstone under that ID and one holding
+    /// its key under any ID are read, and the entries are counted, those it
+    /// can't read among them, and whether one of those is under the
+    /// request's ID and key, so of takes racing for the last place one is
     /// kept, and a removal kept after the machine's proof was read is seen
-    /// (§16, decision 185). A refusal changes nothing but the lapse.
+    /// (§16, decision 185). A refusal changes nothing but the lapse. Only
+    /// the intake's paths lapse its entries: a registered machine's proof,
+    /// a token pairing and the registry's own lapse never read the intake
+    /// (plan review 1).
     async fn take_intake(
         &self,
         request: &IntakeRequest,
         now: Timestamp,
-    ) -> Result<Result<Intake, IntakeRefusal>, StoreError>;
+    ) -> Result<IntakeTaken, StoreError>;
 
     /// The machines waiting after a recovery that haven't lapsed at `now`,
     /// oldest first, and how many stored entries it couldn't read, which
     /// it skips rather than fails on.
     async fn intake(&self, now: Timestamp) -> Result<IntakeRead, StoreError>;
+}
 
-    /// Drops every entry of the intake that lapsed at `now`, by when it
-    /// began waiting alone, so an entry it can't read lapses too, and
-    /// answers those it could read, oldest first, with how many it
-    /// couldn't. Only the intake's paths call it: a registered machine's
-    /// proof, a token pairing and the registry's own lapse never read the
-    /// intake (plan review 1).
-    async fn drop_lapsed_intake(&self, now: Timestamp) -> Result<IntakeRead, StoreError>;
+/// What [`AgentRegistry::take_intake`] did in its one step: the entries
+/// that lapsed and were dropped, those it could read oldest first, with how
+/// many it couldn't, so the hub logs them; and the decision on the
+/// request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IntakeTaken {
+    pub lapsed: IntakeRead,
+    pub decided: Result<Intake, IntakeRefusal>,
 }

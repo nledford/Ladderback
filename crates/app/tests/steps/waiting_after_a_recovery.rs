@@ -422,7 +422,8 @@ async fn laptop_began_waiting(agent: &mut Agent) {
             hub.clock.now() - PENDING_LIFE,
         )
         .await
-        .unwrap();
+        .unwrap()
+        .decided;
     assert!(taken.is_ok(), "{taken:?}");
 }
 
@@ -469,7 +470,8 @@ async fn machines_wait_first_lapsing(agent: &mut Agent, count: u32) {
                 entered,
             )
             .await
-            .unwrap();
+            .unwrap()
+            .decided;
         assert!(taken.is_ok(), "{taken:?}");
     }
 }

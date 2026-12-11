@@ -16,18 +16,20 @@ use super::{
     AgentRegistryHarness, add, agent_id, agents, approve, at, hostname, key, machine, ok, pair,
     remove, request, token, used,
 };
-use crate::ports::AgentRegistry;
+use crate::ports::{AgentRegistry, IntakeTaken};
 
 pub(super) async fn intake(harness: &dyn AgentRegistryHarness) {
     a_machine_waits_apart_from_the_registry_and_outlives_the_hub(harness).await;
     the_same_machine_again_keeps_its_place(harness).await;
     a_second_computer_under_a_waiting_id_and_key_is_refused(harness).await;
+    the_same_machine_again_leaves_the_others_under_its_id_or_key_as_they_were(harness).await;
     racing_takes_for_the_last_place_keep_one(harness).await;
     lapsed_entries_hold_no_place_and_are_dropped(harness).await;
     a_registered_id_is_not_taken(harness).await;
     a_removed_id_or_key_does_not_wait(harness).await;
     the_intake_is_listed_oldest_first_without_the_lapsed(harness).await;
     an_unreadable_entry_holds_a_place_until_it_lapses(harness).await;
+    an_unreadable_entry_under_its_own_id_and_key_refuses_the_machine(harness).await;
     an_unreadable_entry_leaves_the_registry_as_it_was(harness).await;
     a_token_pairing_drops_the_entries_under_its_id(harness).await;
     a_waiting_machine_makes_the_registry_used(harness).await;
@@ -52,6 +54,17 @@ async fn take(
     request: &IntakeRequest,
     now: Timestamp,
 ) -> Option<Result<Intake, IntakeRefusal>> {
+    taken(registry, request, now)
+        .await
+        .map(|taken| taken.decided)
+}
+
+/// What the take of `request` at `now` did: what lapsed, and its decision.
+async fn taken(
+    registry: &dyn AgentRegistry,
+    request: &IntakeRequest,
+    now: Timestamp,
+) -> Option<IntakeTaken> {
     ok(
         registry.take_intake(request, now).await,
         "taking a machine in",
@@ -168,6 +181,55 @@ async fn a_second_computer_under_a_waiting_id_and_key_is_refused(
     );
 }
 
+/// The same machine again changes its own entry alone: another machine
+/// waiting under its ID with another key, and one under another ID with
+/// its key, stay as they entered.
+async fn the_same_machine_again_leaves_the_others_under_its_id_or_key_as_they_were(
+    harness: &dyn AgentRegistryHarness,
+) {
+    let (Some(laptop), Some(other_key), Some(other_name), Some(twin_name)) = (
+        waiting(1, "laptop", 1),
+        key(77),
+        hostname("stranger"),
+        hostname("twin"),
+    ) else {
+        return;
+    };
+    let stranger = IntakeRequest {
+        key: other_key,
+        hostname: other_name,
+        machine: machine(9),
+        ..laptop.clone()
+    };
+    let twin = IntakeRequest {
+        agent_id: agent_id(2),
+        hostname: twin_name,
+        machine: machine(8),
+        ..laptop.clone()
+    };
+    let registry = harness.empty().await;
+    take(registry.as_ref(), &laptop, at(10)).await;
+    take(registry.as_ref(), &stranger, at(11)).await;
+    take(registry.as_ref(), &twin, at(12)).await;
+    let raised = IntakeRequest {
+        counter: 90,
+        ..laptop.clone()
+    };
+    let again = IntakeEntry {
+        counter: 90,
+        last_seen: at(30),
+        ..entered(&laptop, at(10))
+    };
+    assert_eq!(
+        take(registry.as_ref(), &raised, at(30)).await,
+        Some(Ok(Intake::Again(again.clone())))
+    );
+    assert_eq!(
+        listed(registry.as_ref(), at(30)).await.entries,
+        [again, entered(&stranger, at(11)), entered(&twin, at(12))]
+    );
+}
+
 /// Of machines racing for the last place, one is kept and the others are
 /// turned away: the count and the keeping are one step.
 async fn racing_takes_for_the_last_place_keep_one(harness: &dyn AgentRegistryHarness) {
@@ -191,11 +253,27 @@ async fn racing_takes_for_the_last_place_keep_one(harness: &dyn AgentRegistryHar
     let results = futures::future::join_all(takes).await;
     let kept = results
         .iter()
-        .filter(|result| matches!(result, Ok(Ok(Intake::Entered(_)))))
+        .filter(|result| {
+            matches!(
+                result,
+                Ok(IntakeTaken {
+                    decided: Ok(Intake::Entered(_)),
+                    ..
+                })
+            )
+        })
         .count();
     let full = results
         .iter()
-        .filter(|result| matches!(result, Ok(Err(IntakeRefusal::Full))))
+        .filter(|result| {
+            matches!(
+                result,
+                Ok(IntakeTaken {
+                    decided: Err(IntakeRefusal::Full),
+                    ..
+                })
+            )
+        })
         .count();
     assert_eq!((kept, full), (1, racers.len() - 1), "{results:?}");
     assert_eq!(
@@ -204,8 +282,8 @@ async fn racing_takes_for_the_last_place_keep_one(harness: &dyn AgentRegistryHar
     );
 }
 
-/// Entries that lapsed hold no place: the take drops them, and the lapse
-/// answers the entries it dropped, oldest first, not a moment early.
+/// Entries that lapsed hold no place: the take drops them first, not a
+/// moment early, and answers the entries it dropped, oldest first.
 async fn lapsed_entries_hold_no_place_and_are_dropped(harness: &dyn AgentRegistryHarness) {
     let Ok(limit) = u8::try_from(INTAKE_LIMIT) else {
         return;
@@ -226,34 +304,34 @@ async fn lapsed_entries_hold_no_place_and_are_dropped(harness: &dyn AgentRegistr
     }
     let just_before = at(0) + PENDING_LIFE - SignedDuration::from_millis(1);
     assert_eq!(
-        take(registry.as_ref(), &late, just_before).await,
-        Some(Err(IntakeRefusal::Full))
+        taken(registry.as_ref(), &late, just_before).await,
+        Some(IntakeTaken {
+            lapsed: IntakeRead::default(),
+            decided: Err(IntakeRefusal::Full),
+        })
     );
+    let lapse = at(1) + PENDING_LIFE;
     assert_eq!(
-        ok(
-            registry.drop_lapsed_intake(just_before).await,
-            "dropping lapsed entries"
-        ),
-        Some(IntakeRead::default())
-    );
-    let dropped = ok(
-        registry.drop_lapsed_intake(at(1) + PENDING_LIFE).await,
-        "dropping lapsed entries",
-    );
-    assert_eq!(
-        dropped,
-        Some(IntakeRead {
-            entries: vec![entered(&early_one, at(0)), entered(&later_one, at(1))],
-            unreadable: 0,
+        taken(registry.as_ref(), &late, lapse).await,
+        Some(IntakeTaken {
+            lapsed: IntakeRead {
+                entries: vec![entered(&early_one, at(0)), entered(&later_one, at(1))],
+                unreadable: 0,
+            },
+            decided: Ok(Intake::Entered(entered(&late, lapse))),
         }),
         "oldest first"
     );
     assert_eq!(
-        listed(registry.as_ref(), at(1) + PENDING_LIFE)
+        listed(registry.as_ref(), lapse).await.entries.len(),
+        INTAKE_LIMIT - 1
+    );
+    assert_eq!(
+        taken(registry.as_ref(), &late, lapse)
             .await
-            .entries
-            .len(),
-        INTAKE_LIMIT - 2
+            .map(|taken| taken.lapsed),
+        Some(IntakeRead::default()),
+        "a lapse is answered once"
     );
     let registry = harness.empty().await;
     for one in &full {
@@ -385,6 +463,22 @@ async fn the_intake_is_listed_oldest_first_without_the_lapsed(harness: &dyn Agen
             unreadable: 1,
         }
     );
+    let lapse = at(25) + PENDING_LIFE;
+    assert_eq!(
+        listed(registry.as_ref(), lapse - SignedDuration::from_millis(1))
+            .await
+            .unreadable,
+        1,
+        "a moment before it lapses"
+    );
+    assert_eq!(
+        listed(registry.as_ref(), lapse).await,
+        IntakeRead {
+            entries: vec![entered(&newest, at(30))],
+            unreadable: 0,
+        },
+        "listed without the lapsed, though none was dropped"
+    );
 }
 
 /// An entry that can't be read holds its place toward the bound, never
@@ -413,25 +507,86 @@ async fn an_unreadable_entry_holds_a_place_until_it_lapses(harness: &dyn AgentRe
         Some(Err(IntakeRefusal::Full)),
         "the unreadable entry holds the twentieth place"
     );
-    let dropped = ok(
-        registry.drop_lapsed_intake(at(0) + PENDING_LIFE).await,
-        "dropping lapsed entries",
-    );
+    let lapse = at(0) + PENDING_LIFE;
     assert_eq!(
-        dropped.map(|read| read.entries),
-        Some(vec![]),
-        "an entry it can't read is dropped unread"
+        taken(registry.as_ref(), last, lapse).await,
+        Some(IntakeTaken {
+            lapsed: IntakeRead {
+                entries: vec![],
+                unreadable: 1,
+            },
+            decided: Ok(Intake::Entered(entered(last, lapse))),
+        }),
+        "an entry it can't read is dropped unread, and frees its place"
     );
-    assert_eq!(
-        listed(registry.as_ref(), at(0) + PENDING_LIFE)
-            .await
-            .unreadable,
-        0
-    );
+    assert_eq!(listed(registry.as_ref(), lapse).await.unreadable, 0);
+}
+
+/// An entry that can't be read under the machine's own ID and key refuses
+/// that machine until it lapses, and is never replaced by it: the hub
+/// can't tell the machine from a copy by a fingerprint it can't read. The
+/// machine isn't told the list is full for its own row, which still holds
+/// a place for the others.
+async fn an_unreadable_entry_under_its_own_id_and_key_refuses_the_machine(
+    harness: &dyn AgentRegistryHarness,
+) {
+    let Ok(before) = u8::try_from(INTAKE_LIMIT - 1) else {
+        return;
+    };
+    let others: Vec<IntakeRequest> = (1..=before)
+        .filter_map(|n| waiting(n, &format!("machine-{n}"), u32::from(n)))
+        .collect();
+    let (Some(laptop), Some(late), Some(other_key), Some(other_name)) = (
+        waiting(50, "laptop", 50),
+        waiting(60, "late", 60),
+        key(77),
+        hostname("stranger"),
+    ) else {
+        return;
+    };
+    // Another machine waits under the laptop's ID with a key of its own.
+    let stranger = IntakeRequest {
+        key: other_key,
+        hostname: other_name,
+        ..laptop.clone()
+    };
+    let registry = harness.empty().await;
+    harness
+        .plant_unreadable_intake_under(laptop.agent_id, laptop.key, at(0))
+        .await;
     assert!(matches!(
-        take(registry.as_ref(), last, at(0) + PENDING_LIFE).await,
+        take(registry.as_ref(), &stranger, at(1)).await,
         Some(Ok(Intake::Entered(_)))
     ));
+    assert_eq!(
+        take(registry.as_ref(), &laptop, at(5)).await,
+        Some(Err(IntakeRefusal::Unreadable)),
+        "in a list with room"
+    );
+    for one in others.iter().skip(1) {
+        take(registry.as_ref(), one, at(10)).await;
+    }
+    assert_eq!(
+        take(registry.as_ref(), &laptop, at(20)).await,
+        Some(Err(IntakeRefusal::Unreadable)),
+        "not full for its own row"
+    );
+    assert_eq!(
+        take(registry.as_ref(), &late, at(20)).await,
+        Some(Err(IntakeRefusal::Full)),
+        "its row holds a place for the others"
+    );
+    assert_eq!(
+        listed(registry.as_ref(), at(20)).await.unreadable,
+        1,
+        "its row isn't replaced"
+    );
+    let lapse = at(0) + PENDING_LIFE;
+    assert_eq!(
+        take(registry.as_ref(), &laptop, lapse).await,
+        Some(Ok(Intake::Entered(entered(&laptop, lapse)))),
+        "once its row lapsed"
+    );
 }
 
 /// An entry that can't be read, lapsed or not, leaves a registered

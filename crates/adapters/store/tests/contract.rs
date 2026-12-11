@@ -282,6 +282,15 @@ impl contract::agent_registry::AgentRegistryHarness for SqliteFiles {
         let _ = entered_at;
         todo!()
     }
+    async fn plant_unreadable_intake_under(
+        &self,
+        agent_id: domain::AgentId,
+        key: domain::fleet::PublicKey,
+        entered_at: domain::Timestamp,
+    ) {
+        let _ = (agent_id, key, entered_at);
+        todo!()
+    }
 }
 
 #[tokio::test]

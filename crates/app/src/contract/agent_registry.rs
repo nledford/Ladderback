@@ -33,6 +33,15 @@ pub trait AgentRegistryHarness: Send + Sync {
     /// of the intake that can't be read, which began waiting at
     /// `entered_at`, as a damaged database holds (plan review 1).
     async fn plant_unreadable_intake(&self, entered_at: Timestamp);
+    /// [`plant_unreadable_intake`](Self::plant_unreadable_intake), the
+    /// entry kept under `agent_id` and `key`, as a damaged row of a machine
+    /// waiting holds them.
+    async fn plant_unreadable_intake_under(
+        &self,
+        agent_id: AgentId,
+        key: PublicKey,
+        entered_at: Timestamp,
+    );
 }
 
 pub async fn run(harness: &dyn AgentRegistryHarness) {

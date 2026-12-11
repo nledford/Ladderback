@@ -505,7 +505,8 @@ async fn a_full_intake_answers_a_signed_refusal_of_its_own() {
                 now,
             )
             .await
-            .unwrap();
+            .unwrap()
+            .decided;
         assert!(taken.is_ok(), "{taken:?}");
     }
     let proving = Proving::opened(&hub, agent_id(1), 1).await;

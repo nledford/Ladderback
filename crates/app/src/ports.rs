@@ -44,7 +44,7 @@ mod tls_keys;
 mod walk;
 
 pub use admin_password::{AdminPassword, AdminPasswordError};
-pub use agent_registry::AgentRegistry;
+pub use agent_registry::{AgentRegistry, IntakeTaken};
 pub use api_token_store::{Added, ApiTokenStore, PermissionsSet};
 pub use change_codec::{ChangeCodec, CodecError};
 pub use clock::Clock;
