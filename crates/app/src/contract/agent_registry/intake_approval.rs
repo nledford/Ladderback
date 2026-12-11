@@ -7,14 +7,15 @@
 
 use domain::fleet::{
     AgentRecord, AgentStatus, ApprovalRefused, BindingKind, IntakeApproval, IntakeApproved,
-    IntakeEntry, IntakeFrom, IntakeRead, IntakeRequest, PENDING_LIFE, ProofRefusal, ProofRequest,
-    PublicKey,
+    IntakeEntry, IntakeFrom, IntakeRead, IntakeRequest, Leaving, MachineCheck, PENDING_LIFE,
+    ProofRefusal, ProofRequest, PublicKey,
 };
 use domain::{AgentId, Timestamp};
 
 use super::intake::{entered, listed, take, waiting};
 use super::{
-    AgentRegistryHarness, add, agents, approve, at, hostname, key, ok, pair, remove, request, token,
+    AgentRegistryHarness, add, agents, approve, at, check, hostname, key, machine, ok, pair,
+    remove, request, token,
 };
 use crate::ports::AgentRegistry;
 
@@ -27,6 +28,11 @@ pub(super) async fn intake_approval(harness: &dyn AgentRegistryHarness) {
     a_removed_key_refuses_the_approval_and_drops_the_entry(harness).await;
     a_registered_name_refuses_the_approval_and_keeps_the_entry(harness).await;
     a_rejection_deletes_the_entry_and_keeps_no_tombstone(harness).await;
+    an_approval_keeps_the_computer_the_entry_held(harness).await;
+    an_approval_leaves_another_id_under_the_same_key_waiting(harness).await;
+    an_id_registered_or_removed_since_the_entry_approves_nothing_and_drops_it(harness).await;
+    a_rejection_of_an_entry_that_cant_be_read_fails_and_keeps_it(harness).await;
+    a_rejection_ignores_unreadable_entries_under_another_id_or_key(harness).await;
 }
 
 async fn approve_intake(
@@ -311,19 +317,27 @@ async fn a_removed_key_refuses_the_approval_and_drops_the_entry(
 }
 
 /// A waiting machine whose hostname a registered agent holds is refused
-/// `hostname-taken`, naming that agent, and stays waiting.
+/// `hostname-taken`, naming that agent, and stays waiting; the name
+/// weighed is its own, not that of another machine waiting under its
+/// machine ID before it.
 async fn a_registered_name_refuses_the_approval_and_keeps_the_entry(
     harness: &dyn AgentRegistryHarness,
 ) {
-    let (Some(spent), Some(paired), Some(laptop), Some(holder)) = (
+    let (Some(spent), Some(paired), Some(laptop), Some(twin), Some(holder)) = (
         token(1, 0),
         request(7, 1, "laptop"),
         waiting(1, "LAPTOP", 1),
+        waiting(3, "elsewhere", 3),
         hostname("laptop"),
     ) else {
         return;
     };
+    let twin = IntakeRequest {
+        agent_id: laptop.agent_id,
+        ..twin
+    };
     let registry = harness.empty().await;
+    take(registry.as_ref(), &twin, at(0)).await;
     take(registry.as_ref(), &laptop, at(1)).await;
     add(registry.as_ref(), &spent).await;
     pair(registry.as_ref(), &paired, at(2)).await;
@@ -340,7 +354,173 @@ async fn a_registered_name_refuses_the_approval_and_keeps_the_entry(
     );
     assert_eq!(
         listed(registry.as_ref(), at(10)).await.entries,
-        [entered(&laptop, at(1))]
+        [entered(&twin, at(0)), entered(&laptop, at(1))]
+    );
+}
+
+/// An approval keeps the computer the waiting machine's entry held under
+/// its machine ID: a copy of its data folder on another computer is the
+/// second computer from the approval on, before any other connection, and
+/// after a restart too, while the machine's own computer is the same one
+/// (decision 150).
+async fn an_approval_keeps_the_computer_the_entry_held(harness: &dyn AgentRegistryHarness) {
+    let (Some(laptop), Some(copy)) = (waiting(1, "laptop", 1), machine(99)) else {
+        return;
+    };
+    assert!(laptop.machine.is_some_and(|own| own != copy));
+    let registry = harness.empty().await;
+    take(registry.as_ref(), &laptop, at(10)).await;
+    let approval = approve_intake(registry.as_ref(), &laptop, at(20)).await;
+    assert!(
+        approval.is_some_and(|approval| approval.approved.is_ok()),
+        "approved"
+    );
+    assert_eq!(
+        check(registry.as_ref(), laptop.agent_id, Some(&copy), at(21)).await,
+        Some(Some(MachineCheck::Second)),
+        "the copy, first to connect"
+    );
+    let reopened = harness.reopened().await;
+    assert_eq!(
+        check(reopened.as_ref(), laptop.agent_id, Some(&copy), at(22)).await,
+        Some(Some(MachineCheck::Second)),
+        "the copy, after a restart"
+    );
+    assert_eq!(
+        check(
+            reopened.as_ref(),
+            laptop.agent_id,
+            laptop.machine.as_ref(),
+            at(23)
+        )
+        .await,
+        Some(Some(MachineCheck::Same)),
+        "its own computer"
+    );
+}
+
+/// An approval drops nothing waiting under another machine ID and another
+/// name, even under the approved machine's key: it stays waiting.
+async fn an_approval_leaves_another_id_under_the_same_key_waiting(
+    harness: &dyn AgentRegistryHarness,
+) {
+    let (Some(laptop), Some(nas)) = (waiting(1, "laptop", 1), waiting(2, "nas", 2)) else {
+        return;
+    };
+    let nas = IntakeRequest {
+        key: laptop.key,
+        ..nas
+    };
+    let registry = harness.empty().await;
+    take(registry.as_ref(), &laptop, at(1)).await;
+    take(registry.as_ref(), &nas, at(2)).await;
+    let approval = approve_intake(registry.as_ref(), &laptop, at(10)).await;
+    assert_eq!(
+        approval.map(|approval| (approval.approved.is_ok(), approval.dropped)),
+        Some((true, Vec::new()))
+    );
+    assert_eq!(
+        listed(registry.as_ref(), at(10)).await.entries,
+        [entered(&nas, at(2))]
+    );
+}
+
+/// An entry whose machine ID the registry came to hold after it began
+/// waiting, or that a person removed since, approves nothing and is
+/// dropped, both read in the approval's own step; the agent under the ID
+/// stays as it was.
+async fn an_id_registered_or_removed_since_the_entry_approves_nothing_and_drops_it(
+    harness: &dyn AgentRegistryHarness,
+) {
+    for removed in [false, true] {
+        let (Some(laptop), Some(other), Some(desktop)) =
+            (waiting(1, "laptop", 1), key(77), hostname("desktop"))
+        else {
+            return;
+        };
+        let held = AgentRecord {
+            agent_id: laptop.agent_id,
+            key: other,
+            hostname: desktop,
+            status: AgentStatus::Pending { since: at(2) },
+            counter: 0,
+            last_seen: at(2),
+            zone: None,
+            version: None,
+        };
+        let registry = harness.empty().await;
+        take(registry.as_ref(), &laptop, at(1)).await;
+        harness.plant_agent(&held).await;
+        if removed {
+            let removal = ok(
+                registry
+                    .remove(held.agent_id, held.key, Leaving::Removed, at(3))
+                    .await,
+                "removing",
+            );
+            assert!(matches!(removal, Some(Ok(_))), "removed: {removal:?}");
+        }
+        assert_eq!(
+            approve_intake(registry.as_ref(), &laptop, at(10)).await,
+            Some(IntakeApproval {
+                approved: Err(ApprovalRefused::Unknown),
+                dropped: vec![entered(&laptop, at(1))],
+            }),
+            "removed: {removed}"
+        );
+        assert_eq!(
+            listed(registry.as_ref(), at(10)).await,
+            IntakeRead::default()
+        );
+        let expected = if removed { Vec::new() } else { vec![held] };
+        assert_eq!(agents(registry.as_ref()).await, expected);
+    }
+}
+
+/// A rejection of a machine whose own entry the hub can't read fails and
+/// leaves that entry as it was, after a restart too: the hub never
+/// deletes what it can't answer.
+async fn a_rejection_of_an_entry_that_cant_be_read_fails_and_keeps_it(
+    harness: &dyn AgentRegistryHarness,
+) {
+    let Some(laptop) = waiting(1, "laptop", 1) else {
+        return;
+    };
+    let registry = harness.empty().await;
+    harness
+        .plant_unreadable_intake_under(laptop.agent_id, laptop.key, at(1))
+        .await;
+    let rejected = registry
+        .reject_intake(laptop.agent_id, laptop.key, at(10))
+        .await;
+    assert!(rejected.is_err(), "{rejected:?}");
+    assert_eq!(listed(registry.as_ref(), at(10)).await.unreadable, 1);
+    let reopened = harness.reopened().await;
+    assert_eq!(listed(reopened.as_ref(), at(10)).await.unreadable, 1);
+}
+
+/// An entry the hub can't read fails a rejection only under the rejected
+/// machine's own ID and key: one under its ID with another key, or under
+/// another ID with its key, leaves the rejection to delete the entry.
+async fn a_rejection_ignores_unreadable_entries_under_another_id_or_key(
+    harness: &dyn AgentRegistryHarness,
+) {
+    let (Some(laptop), Some(nas), Some(other_key)) =
+        (waiting(1, "laptop", 1), waiting(2, "nas", 2), key(77))
+    else {
+        return;
+    };
+    let registry = harness.empty().await;
+    take(registry.as_ref(), &laptop, at(1)).await;
+    harness
+        .plant_unreadable_intake_under(laptop.agent_id, other_key, at(1))
+        .await;
+    harness
+        .plant_unreadable_intake_under(nas.agent_id, laptop.key, at(1))
+        .await;
+    assert_eq!(
+        reject_intake(registry.as_ref(), laptop.agent_id, laptop.key, at(10)).await,
+        Some(Some(entered(&laptop, at(1))))
     );
 }
 

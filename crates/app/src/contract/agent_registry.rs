@@ -43,6 +43,11 @@ pub trait AgentRegistryHarness: Send + Sync {
         key: PublicKey,
         entered_at: Timestamp,
     );
+    /// Keeps `agent` in the registry [`empty`](Self::empty) last gave,
+    /// leaving the intake as it is: a pairing that landed between a waiting
+    /// machine's entry and its approval, as no write through the port
+    /// leaves it, since a pairing drops the entries under its machine ID.
+    async fn plant_agent(&self, agent: &AgentRecord);
 }
 
 pub async fn run(harness: &dyn AgentRegistryHarness) {
