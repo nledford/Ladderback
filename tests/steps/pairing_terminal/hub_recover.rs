@@ -831,7 +831,7 @@ async fn refused_naming_the_folder(agent: &mut Agent) {
 }
 
 #[then(
-    "the command says one kit recovers once, names the hub's data folder, and says each machine leaves the old hub before it pairs again"
+    "the command says one kit recovers once, names the hub's data folder, and says each machine that follows the recovery waits for approval, with no token"
 )]
 async fn says_one_kit_recovers_once(agent: &mut Agent) {
     let folder = data_dir(agent).display().to_string();
@@ -841,14 +841,22 @@ async fn says_one_kit_recovers_once(agent: &mut Agent) {
         "recovers a hub once",
         "destroy the old kit",
         folder.as_str(),
-        "ladderback unpair",
-        "ladderback pairing-token",
+        // A machine that follows comes back waiting, with no token, and a
+        // person compares its key fingerprint (decision 185).
+        "waits for approval under its own machine ID and key, with no pairing token",
+        "key fingerprint",
         "7 days and an hour",
-        // Unpair holds the machine until no old lease still runs (I1, decision 213).
-        "holds its maintenance until every lease",
     ] {
         assert!(said.stderr.contains(expected), "{expected}: {said:?}");
     }
+    // Leaving the old hub is the way only for a machine that can't follow:
+    // advised to every machine, it would cost each a week of maintenance
+    // for nothing.
+    assert!(
+        said.stderr
+            .contains("Only a machine that can't follow, as one that missed"),
+        "{said:?}"
+    );
 }
 
 #[then(

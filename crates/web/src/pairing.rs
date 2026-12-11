@@ -347,13 +347,15 @@ pub(crate) fn paired_gone(seen: bool, waits: bool) -> bool {
 }
 
 /// The machine the hub's `event` says paired with a token and waits, which
-/// may have used a token the list shows: none for any other event.
+/// may have used a token the list shows: none for any other event, nor for
+/// a machine waiting after the hub's recovery, which used no token
+/// (decision 185).
 pub(crate) fn paired(event: &UiEvent) -> Option<Paired> {
     match event {
         UiEvent::MachinePending {
             machine,
             hostname,
-            token,
+            token: Some(token),
             at,
         } => Some(Paired {
             token: token.clone(),

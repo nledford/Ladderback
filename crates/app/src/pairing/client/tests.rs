@@ -72,7 +72,13 @@ impl HubLink for LoopLink {
         let text = frame.to_text();
         self.tap.sent.lock().unwrap().push(text.clone());
         if self.session.is_none() {
-            self.session = Some(self.hub.pairing.session(self.exporter).await.unwrap());
+            self.session = Some(
+                self.hub
+                    .pairing
+                    .session(self.exporter, domain::fleet::IntakeFrom::Proxied)
+                    .await
+                    .unwrap(),
+            );
         }
         let session = self.session.as_mut().unwrap();
         let read = AgentFrame::from_text(&text).unwrap();

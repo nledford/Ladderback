@@ -512,7 +512,7 @@ fn pending(token: &str) -> UiEvent {
     UiEvent::MachinePending {
         machine: "m1".to_owned(),
         hostname: "laptop".to_owned(),
-        token: token.to_owned(),
+        token: Some(token.to_owned()),
         at: "2026-12-01T10:00:00Z".to_owned(),
     }
 }
@@ -542,6 +542,21 @@ fn a_machine_that_starts_waiting_is_heard_with_the_token_it_paired_with() {
             machine,
             hostname,
             at
+        }),
+        None
+    );
+}
+
+/// A machine that waits after the hub's recovery from its Recovery Kit
+/// used no token, so no pairing dialog follows it (decision 185).
+#[test]
+fn no_dialog_follows_a_machine_waiting_after_a_recovery() {
+    assert_eq!(
+        paired(&UiEvent::MachinePending {
+            machine: "m1".to_owned(),
+            hostname: "laptop".to_owned(),
+            token: None,
+            at: "2026-12-01T10:00:00Z".to_owned(),
         }),
         None
     );

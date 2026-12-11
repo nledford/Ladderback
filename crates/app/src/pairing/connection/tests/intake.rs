@@ -226,6 +226,7 @@ impl Proving {
                 &self.keys,
                 &self.handshake,
                 agent_key(seed),
+                40,
                 from,
                 &self.hello(hello, 1, hello_kind(), seed),
             )
@@ -411,6 +412,7 @@ async fn a_waiting_machines_hello_is_checked_as_any_hello() {
                     &proving.keys,
                     &proving.handshake,
                     agent_key(&seed),
+                    40,
                     from(1),
                     &envelope,
                 )
@@ -510,6 +512,7 @@ async fn a_full_intake_answers_a_signed_refusal_of_its_own() {
         assert!(taken.is_ok(), "{taken:?}");
     }
     let proving = Proving::opened(&hub, agent_id(1), 1).await;
+    crate::test_log::capture_the_log();
     let refused = refused(
         proving
             .welcome_waiting(&hub, &seed, from(1), &hello(1))
@@ -517,6 +520,98 @@ async fn a_full_intake_answers_a_signed_refusal_of_its_own() {
     );
     assert_eq!(refused.code.as_str(), "waiting-list-full");
     assert!(proving.holds(&refused));
+    assert_eq!(
+        warned(),
+        [] as [String; 0],
+        "no second computer is warned of"
+    );
+}
+
+/// A machine refused because the intake is full tries again by itself, on
+/// its sync's backoff, and waits once a place is free, as the refusal's
+/// text tells it.
+#[tokio::test]
+async fn a_machine_refused_for_a_full_intake_waits_by_itself_once_a_place_is_free() {
+    let old = hub(1);
+    let identity = paired(&old, 1).await;
+    let (hub, _) = rebuilt(&old, true, Hold::Running).await;
+    // Twenty machines wait, each a minute short of its lapse.
+    let began = hub.clock.now() - domain::fleet::PENDING_LIFE + SignedDuration::from_mins(1);
+    for n in 0..INTAKE_LIMIT {
+        let n = u8::try_from(n).unwrap();
+        let taken = hub
+            .registry
+            .take_intake(
+                &IntakeRequest {
+                    agent_id: agent_id(100 + u128::from(n)),
+                    key: agent_key(&SigningSeed::from_bytes([0x90 + n; KEY_BYTES])),
+                    hostname: hostname(100 + u128::from(n)),
+                    kind: BindingKind::TlsExporter,
+                    from: from(100 + n),
+                    counter: 1,
+                    machine: None,
+                },
+                began,
+            )
+            .await
+            .unwrap()
+            .decided;
+        assert!(taken.is_ok(), "{taken:?}");
+    }
+    let connector = Arc::new(LoopbackHubConnector::to(hub.pairing.clone()));
+    let machine_clock = Arc::new(FakeClock::new(hub.clock.now()));
+    let sync = crate::sync::SyncWithHub::new(
+        connecting(identity, connector.clone()),
+        Arc::new(crate::fakes::InMemoryOutbox::new(
+            domain::fleet::OutboxEpoch::from_uuid(Uuid::from_u128(0xe1)),
+        )),
+        machine_clock.clone(),
+        agent_id(1),
+        hostname(1),
+        None,
+    );
+    let waits = || async {
+        hub.registry
+            .intake(hub.clock.now())
+            .await
+            .unwrap()
+            .entries
+            .iter()
+            .any(|entry| entry.agent_id == agent_id(1))
+    };
+    let watched = async {
+        while sent_of(&connector, &hello_kind()).is_empty() {
+            tokio::task::yield_now().await;
+        }
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            !waits().await,
+            "the first Hello is refused: the list is full"
+        );
+        // The others lapse: a place is free.
+        hub.clock.advance(SignedDuration::from_mins(1));
+        for _ in 0..200 {
+            if waits().await {
+                return sent_of(&connector, &hello_kind()).len();
+            }
+            machine_clock.advance(crate::sync::LONGEST_BACKOFF);
+            tokio::task::yield_now().await;
+        }
+        0
+    };
+    let running = std::pin::pin!(sync.run());
+    let watched = std::pin::pin!(watched);
+    let outcome = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        futures::future::select(running, watched),
+    )
+    .await;
+    let Ok(futures::future::Either::Right((hellos, _))) = outcome else {
+        panic!("the sync loop ended or timed out");
+    };
+    assert!(hellos >= 2, "it waits after trying again: {hellos} Hellos");
 }
 
 /// A removal kept between a waiting machine's proof and its `Hello` is
@@ -617,6 +712,229 @@ async fn the_hold_ending_between_the_proof_and_the_hello_refuses_the_proof() {
     );
 }
 
+/// The fingerprint of computer `n`.
+fn computer(n: u8) -> domain::fleet::MachineFingerprint {
+    domain::fleet::MachineFingerprint::from_hex(&format!("{n:02x}").repeat(KEY_BYTES)).unwrap()
+}
+
+/// A `Hello` of machine `n` from computer `on`.
+fn hello_on(n: u8, on: u8) -> domain::fleet::Hello {
+    domain::fleet::Hello {
+        machine: Some(computer(on)),
+        ..hello(n)
+    }
+}
+
+/// The lines the hub's pairing warned since this was last asked.
+fn warned() -> Vec<String> {
+    crate::test_log::logged_by("app::pairing")
+        .into_iter()
+        .filter(|(level, _)| *level == log::Level::Warn)
+        .map(|(_, line)| line)
+        .collect()
+}
+
+/// Machine `n`'s `Hello`, from computer `on`, answered on a connection of
+/// its own, numbered `nonce`.
+async fn waits(
+    hub: &Hub,
+    n: u8,
+    on: u8,
+    nonce: u8,
+) -> (Proving, Result<HelloAnswer, MessageRefused>) {
+    let proving = Proving::opened(hub, agent_id(u128::from(n)), nonce).await;
+    let answer = proving
+        .welcome_waiting(hub, &machine_seed(n), from(n), &hello_on(n, on))
+        .await;
+    (proving, answer)
+}
+
+/// Entries that lapsed are dropped by the take of the next waiting
+/// machine's `Hello` and logged once: each it could read by its name, and
+/// a count of those it couldn't.
+#[tokio::test]
+async fn lapsed_entries_are_dropped_by_the_next_take_and_logged_once() {
+    let (hub, _) = waiting_hub().await;
+    let began = hub.clock.now() - domain::fleet::PENDING_LIFE;
+    let taken = hub
+        .registry
+        .take_intake(
+            &IntakeRequest {
+                agent_id: agent_id(2),
+                key: agent_key(&machine_seed(2)),
+                hostname: hostname(2),
+                kind: BindingKind::TlsExporter,
+                from: from(2),
+                counter: 1,
+                machine: None,
+            },
+            began,
+        )
+        .await
+        .unwrap()
+        .decided;
+    assert!(taken.is_ok(), "{taken:?}");
+    hub.registry.plant_unreadable_intake(began);
+    crate::test_log::capture_the_log();
+    let (_, answer) = waits(&hub, 1, 1, 1).await;
+    assert!(
+        matches!(answer, Ok(HelloAnswer::Welcome { .. })),
+        "{answer:?}"
+    );
+    let logged = crate::test_log::logged_by("app::pairing");
+    let lapsed: Vec<&(log::Level, String)> = logged
+        .iter()
+        .filter(|(_, line)| line.contains("waited 7 days") || line.contains("lapsed entries"))
+        .collect();
+    let [(log::Level::Info, named), (log::Level::Warn, counted)] = lapsed.as_slice() else {
+        panic!("one line for each kind: {logged:?}");
+    };
+    assert!(
+        named.contains(&agent_id(2).as_uuid().to_string()),
+        "{named}"
+    );
+    assert!(counted.starts_with("the hub dropped 1 lapsed"), "{counted}");
+    let read = hub.registry.intake(hub.clock.now()).await.unwrap();
+    assert_eq!((read.entries.len(), read.unreadable), (1, 0));
+    let (_, answer) = waits(&hub, 1, 1, 2).await;
+    assert!(
+        matches!(answer, Ok(HelloAnswer::Welcome { .. })),
+        "{answer:?}"
+    );
+    assert!(
+        !crate::test_log::logged_by("app::pairing")
+            .iter()
+            .any(|(_, line)| line.contains("waited 7 days") || line.contains("lapsed entries")),
+        "logged once"
+    );
+}
+
+/// A machine is announced to the browsers and logged as waiting when it
+/// enters the intake, not again each time it reconnects while it waits.
+#[tokio::test]
+async fn a_waiting_machine_is_told_once_not_at_each_reconnect() {
+    let (hub, told) = waiting_hub().await;
+    crate::test_log::capture_the_log();
+    for nonce in 1..=3 {
+        let (_, answer) = waits(&hub, 1, 1, nonce).await;
+        assert!(
+            matches!(answer, Ok(HelloAnswer::Welcome { .. })),
+            "{answer:?}"
+        );
+    }
+    let pending = told
+        .taken()
+        .into_iter()
+        .filter(|event| matches!(event, api::UiEvent::MachinePending { .. }))
+        .count();
+    assert_eq!(pending, 1);
+    let waiting = crate::test_log::logged_by("app::pairing")
+        .into_iter()
+        .filter(|(_, line)| line.contains("waits for approval after the hub's recovery"))
+        .count();
+    assert_eq!(waiting, 1);
+}
+
+/// A second computer under a waiting machine's ID and key is refused each
+/// time, signed, and warned of once.
+#[tokio::test]
+async fn a_second_computer_under_a_waiting_machine_is_warned_of_once() {
+    let (hub, _) = waiting_hub().await;
+    let (_, answer) = waits(&hub, 1, 1, 1).await;
+    assert!(
+        matches!(answer, Ok(HelloAnswer::Welcome { .. })),
+        "{answer:?}"
+    );
+    crate::test_log::capture_the_log();
+    for nonce in 2..=3 {
+        let (proving, answer) = waits(&hub, 1, 2, nonce).await;
+        let refused = refused(answer);
+        assert_eq!(refused.code.as_str(), "identity-conflict");
+        assert!(proving.holds(&refused));
+    }
+    let warned = warned();
+    let [line] = warned.as_slice() else {
+        panic!("warned once: {warned:?}");
+    };
+    assert!(
+        line.contains("another computer waits for approval"),
+        "{line}"
+    );
+}
+
+/// A copy refused while its machine waited leaves the warning a copy of
+/// the machine gets once the hub registered it: the two refusals are
+/// warned of apart.
+#[tokio::test]
+async fn a_copy_refused_while_waiting_leaves_the_warning_of_one_refused_once_registered() {
+    let (hub, _) = waiting_hub().await;
+    let (_, answer) = waits(&hub, 1, 1, 1).await;
+    assert!(
+        matches!(answer, Ok(HelloAnswer::Welcome { .. })),
+        "{answer:?}"
+    );
+    crate::test_log::capture_the_log();
+    let (_, answer) = waits(&hub, 1, 2, 2).await;
+    assert_eq!(refused(answer).code.as_str(), "identity-conflict");
+    assert_eq!(warned().len(), 1, "the waiting copy is warned of");
+    // Paired with a token under the same machine ID: its connections take
+    // the registry's path, which takes the computer that comes first and
+    // refuses the copy.
+    let identity = paired(&hub, 1).await;
+    let seed = identity.seed(SeedFile::AgentKey).await.unwrap().unwrap();
+    crate::test_log::capture_the_log();
+    for (on, nonce) in [(1, 3), (2, 4)] {
+        let proving = Proving::opened(&hub, agent_id(1), nonce).await;
+        let answer = proving.prove(&hub, &seed, &seed).await;
+        let ProofAnswer::Proved(record) = answer else {
+            panic!("the approved machine proves itself: {answer:?}");
+        };
+        let answer = hub
+            .pairing
+            .welcome(
+                &proving.keys,
+                &proving.handshake,
+                &record,
+                &proving.hello(&hello_on(1, on), 1, hello_kind(), &seed),
+            )
+            .await
+            .unwrap();
+        let taken = matches!(answer, Ok(HelloAnswer::Welcome { .. }));
+        assert_eq!(taken, on == 1, "{answer:?}");
+    }
+    let warned = warned();
+    let [line] = warned.as_slice() else {
+        panic!("the registered copy is warned of: {warned:?}");
+    };
+    assert!(line.contains("the hub took another computer"), "{line}");
+}
+
+/// A machine whose own waiting entry the hub can't read is refused, signed,
+/// as a second computer is, and a warning names it once, without its key
+/// or where it connected from.
+#[tokio::test]
+async fn a_machine_whose_own_entry_cant_be_read_is_refused_and_warned_of_once() {
+    let (hub, _) = waiting_hub().await;
+    hub.registry.plant_unreadable_intake_under(
+        agent_id(1),
+        agent_key(&machine_seed(1)),
+        hub.clock.now(),
+    );
+    crate::test_log::capture_the_log();
+    for nonce in 1..=2 {
+        let (proving, answer) = waits(&hub, 1, 1, nonce).await;
+        let refused = refused(answer);
+        assert_eq!(refused.code.as_str(), "identity-conflict");
+        assert!(proving.holds(&refused));
+    }
+    let warned = warned();
+    let [line] = warned.as_slice() else {
+        panic!("warned once: {warned:?}");
+    };
+    assert!(line.contains("can't read the entry"), "{line}");
+    assert!(line.contains(&agent_id(1).as_uuid().to_string()), "{line}");
+}
+
 /// An intake entry that can't be read, lapsed, never stops a registered
 /// machine's connection nor a token pairing (plan review 1).
 #[tokio::test]
@@ -632,4 +950,98 @@ async fn an_unreadable_lapsed_entry_stops_no_registered_machine() {
     assert!(connected.is_ok(), "{connected:?}");
     paired(&hub, 2).await;
     assert_eq!(hub.registry.agents().await.unwrap().len(), 2);
+}
+
+/// A waiting machine's connection, as the hub's transport steps it: its
+/// `Connect` is challenged, its proof is taken with nothing sent back, its
+/// `Hello` is answered with a signed `Welcome` that ends the session, so no
+/// command or report can follow (I1, I9), and the entry counts where the
+/// connection came from. A machine registered between its proof and its
+/// `Hello` is closed unanswered.
+#[tokio::test]
+async fn a_waiting_machines_session_ends_at_its_welcome() {
+    use crate::pairing::wire::{agent_envelope_frame, connect_frame, proof_frame};
+    use crate::pairing::{HubStep, PROTOCOL_ERROR};
+
+    let seed = machine_seed(1);
+    let (hub, _) = waiting_hub().await;
+    // Steps `id`'s `Connect` and proof on a session from `from`: the
+    // session and the connection as the machine then holds it.
+    let proved = |id: AgentId, from: IntakeFrom| {
+        let hub = &hub;
+        let seed = &seed;
+        async move {
+            let opened = Proving::opened(hub, id, 7).await;
+            let mut session = hub
+                .pairing
+                .session(Some(LOOPBACK_EXPORTER), from)
+                .await
+                .unwrap();
+            let step = hub
+                .pairing
+                .step(&mut session, &connect_frame(&opened.connect))
+                .await;
+            let HubStep::Reply(frame) = step else {
+                panic!("a challenge: {step:?}");
+            };
+            let Ok(HubMessage::Challenge(challenge)) = hub_message(&frame) else {
+                panic!("a challenge: {frame:?}");
+            };
+            let proving = Proving {
+                challenge,
+                ..opened
+            };
+            let step = hub
+                .pairing
+                .step(&mut session, &proof_frame(&proving.proof(seed, seed)))
+                .await;
+            assert!(matches!(step, HubStep::Wait), "{step:?}");
+            (session, proving)
+        }
+    };
+    let (mut session, proving) = proved(agent_id(1), from(5)).await;
+    let first = proving.hello(&hello(1), 1, hello_kind(), &seed);
+    let step = hub
+        .pairing
+        .step(&mut session, &agent_envelope_frame(&first))
+        .await;
+    let HubStep::Last(HubFrame::Signed { kind, .. }) = &step else {
+        panic!("a last, signed Welcome: {step:?}");
+    };
+    assert_eq!(kind, "Welcome");
+    assert_eq!(session.syncing_agent(), None);
+    let next = proving.hello(&hello(1), 2, hello_kind(), &seed);
+    assert!(matches!(
+        hub.pairing
+            .step(&mut session, &agent_envelope_frame(&next))
+            .await,
+        HubStep::Close(PROTOCOL_ERROR)
+    ));
+    let read = hub.registry.intake(hub.clock.now()).await.unwrap();
+    let [entry] = read.entries.as_slice() else {
+        panic!("one machine waits: {read:?}");
+    };
+    assert_eq!((entry.agent_id, entry.from), (agent_id(1), from(5)));
+
+    let (mut session, proving) = proved(agent_id(2), from(6)).await;
+    let now = hub.clock.now();
+    hub.registry.hold(AgentRecord {
+        agent_id: agent_id(2),
+        key: agent_key(&seed),
+        hostname: hostname(2),
+        status: AgentStatus::Pending { since: now },
+        counter: 1,
+        last_seen: now,
+        zone: None,
+        version: None,
+    });
+    let first = proving.hello(&hello(2), 1, hello_kind(), &seed);
+    let step = hub
+        .pairing
+        .step(&mut session, &agent_envelope_frame(&first))
+        .await;
+    assert!(
+        matches!(step, HubStep::Close(PROTOCOL_ERROR)),
+        "closed unanswered: {step:?}"
+    );
 }

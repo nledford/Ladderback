@@ -5,7 +5,10 @@ use std::task::{Poll, Waker};
 
 use api::sync::{AgentFrame, HubFrame, MAX_FRAME_BYTES};
 use async_trait::async_trait;
-use domain::fleet::{Fingerprint, HubRoute, KEY_BYTES, RouteSession, SILENCE_LIMIT, WireName};
+use domain::access::Client;
+use domain::fleet::{
+    Fingerprint, HubRoute, IntakeFrom, KEY_BYTES, RouteSession, SILENCE_LIMIT, WireName,
+};
 use domain::{AgentId, SignedDuration};
 
 use futures::StreamExt as _;
@@ -31,6 +34,8 @@ pub const ANY_KEY_EXPORTER: [u8; KEY_BYTES] = [0xdd; KEY_BYTES];
 pub struct LoopbackHubConnector {
     hub: Option<Arc<HubPairing>>,
     hub_binds: bool,
+    /// Where the hub sees each link come from, when the test set it.
+    from: Option<IntakeFrom>,
     /// The one host and port the hub answers on, when it answers on one.
     only: Option<(String, u16)>,
     /// Another hub and the host and port it answers on in the hub's place.
@@ -92,6 +97,30 @@ struct Tap {
     /// the middle: the hub's session is another than the agent's, so the
     /// hub binds its proof to the exporter of a pinned link.
     relaying: AtomicBool,
+    /// Whether each machine's `Hello` waits before it reaches the hub, how
+    /// many have waited, and who waits on them.
+    hellos: Mutex<HelloGate>,
+}
+
+/// The `Hello`s held on their way to the hub, as on a slow network.
+#[derive(Default)]
+struct HelloGate {
+    /// Whether a `Hello` sent now waits.
+    holding: bool,
+    /// How many `Hello`s have waited.
+    held: usize,
+    /// The sends whose `Hello` waits, each woken once they are let go.
+    sends: Vec<Waker>,
+    /// The tests waiting for a `Hello` to be held.
+    watching: Vec<Waker>,
+}
+
+/// Adds `waker` to `wakers` unless it would wake the same task as one
+/// there already.
+fn keep_waker(wakers: &mut Vec<Waker>, waker: &Waker) {
+    if !wakers.iter().any(|kept| kept.will_wake(waker)) {
+        wakers.push(waker.clone());
+    }
 }
 
 impl Tap {
@@ -123,6 +152,39 @@ impl Tap {
                 Poll::Pending
             } else {
                 Poll::Ready(())
+            }
+        })
+    }
+
+    /// Ready once a `Hello` sent now may reach the hub: at once unless the
+    /// `Hello`s are held, and otherwise once they are let go, counted as
+    /// held and the tests watching for one woken.
+    fn hello_let_go(&self) -> impl Future<Output = ()> + '_ {
+        let mut counted = false;
+        futures::future::poll_fn(move |context| {
+            let (watching, ready) = {
+                let mut gate = self.hellos.lock().unwrap_or_else(PoisonError::into_inner);
+                if gate.holding {
+                    keep_waker(&mut gate.sends, context.waker());
+                    let watching = if counted {
+                        Vec::new()
+                    } else {
+                        counted = true;
+                        gate.held = gate.held.saturating_add(1);
+                        std::mem::take(&mut gate.watching)
+                    };
+                    (watching, false)
+                } else {
+                    (Vec::new(), true)
+                }
+            };
+            for waker in watching {
+                waker.wake();
+            }
+            if ready {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
             }
         })
     }
@@ -189,6 +251,7 @@ impl LoopbackHubConnector {
         Self {
             hub: Some(hub),
             hub_binds: true,
+            from: None,
             only: None,
             other: None,
             silent: None,
@@ -199,9 +262,10 @@ impl LoopbackHubConnector {
     /// This connector, its links reaching the hub from `from`: the client
     /// address the hub's built-in TLS sees, or a proxy's (§16, decision
     /// 185).
-    pub fn from_address(self, from: domain::fleet::IntakeFrom) -> Self {
-        let _ = from;
-        todo!()
+    #[must_use]
+    pub fn from_address(mut self, from: IntakeFrom) -> Self {
+        self.from = Some(from);
+        self
     }
 
     /// From now on, each machine's `Hello` waits before it reaches the hub,
@@ -209,17 +273,48 @@ impl LoopbackHubConnector {
     /// `Hello` slow on the network, while another connection changes what
     /// the hub holds (§16, decision 185).
     pub fn hold_hellos(&self) {
-        todo!()
+        let mut gate = self
+            .tap
+            .hellos
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        gate.holding = true;
+        // A new hold counts only the `Hello`s held from now on.
+        gate.held = 0;
     }
 
-    /// Waits until a `Hello` is held.
+    /// Waits until a `Hello` is held since the `Hello`s were last held.
     pub async fn hello_held(&self) {
-        todo!()
+        futures::future::poll_fn(|context| {
+            let mut gate = self
+                .tap
+                .hellos
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if gate.held > 0 {
+                Poll::Ready(())
+            } else {
+                keep_waker(&mut gate.watching, context.waker());
+                Poll::Pending
+            }
+        })
+        .await;
     }
 
     /// The held `Hello`s reach the hub, and none is held after.
     pub fn release_hellos(&self) {
-        todo!()
+        let sends = {
+            let mut gate = self
+                .tap
+                .hellos
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            gate.holding = false;
+            std::mem::take(&mut gate.sends)
+        };
+        for waker in sends {
+            waker.wake();
+        }
     }
 
     /// A connector on whose routes nothing answers.
@@ -227,6 +322,7 @@ impl LoopbackHubConnector {
         Self {
             hub: None,
             hub_binds: true,
+            from: None,
             only: None,
             other: None,
             silent: None,
@@ -521,7 +617,15 @@ impl LoopbackHubConnector {
         {
             return Err(LinkError::PinMismatch);
         }
-        let session = hub.session(hub_sees.filter(|_| self.hub_binds)).await.ok();
+        let hub_sees = hub_sees.filter(|_| self.hub_binds);
+        // Over the hub's own TLS it sees the machine's address, here
+        // loopback's; behind a proxy, only that it was proxied.
+        let from = self.from.unwrap_or(if hub_sees.is_some() {
+            IntakeFrom::Client(Client::of(std::net::Ipv4Addr::LOCALHOST.into()))
+        } else {
+            IntakeFrom::Proxied
+        });
+        let session = hub.session(hub_sees, from).await.ok();
         let held = Arc::new(Held {
             connection: NEXT_CONNECTION.fetch_add(1, Ordering::SeqCst),
             hub: hub.clone(),
@@ -717,6 +821,16 @@ impl HubLink for LoopLink {
                 return Ok(());
             }
         };
+        if matches!(&read, AgentFrame::Signed { kind, .. } if kind == "Hello") {
+            self.tap.hello_let_go().await;
+            // Links cut while it was held: it never reaches the hub. The
+            // field is read, not `closed()`, as `session` borrows the link.
+            if self.held.closed.load(Ordering::SeqCst) {
+                return Err(LinkError::Closed {
+                    reason: self.reason.clone(),
+                });
+            }
+        }
         // A connection goes live at its first message after the `Welcome`
         // that the hub takes, as the hub's transport has it.
         let syncing = session.syncing_agent();
@@ -1003,6 +1117,96 @@ mod tests {
         fn wake(self: Arc<Self>) {
             self.0.fetch_add(1, Ordering::SeqCst);
         }
+    }
+
+    /// A `Hello` from agent 1, whose signature the hub never gets to check.
+    fn hello() -> AgentFrame {
+        AgentFrame::Signed {
+            kind: "Hello".to_owned(),
+            seq: 1,
+            payload: "A".repeat(40),
+            signature: "A".repeat(86),
+        }
+    }
+
+    /// A `Hello` held on its way while the links are cut never reaches the
+    /// hub once let go: its send finds the link closed.
+    #[tokio::test]
+    async fn a_hello_held_while_the_links_are_cut_finds_its_link_closed() {
+        let connector = LoopbackHubConnector::to(hub(Arc::new(FakeClock::new(start()))));
+        let mut link = connector.connect(&route()).await.unwrap();
+        connector.hold_hellos();
+        let hello = hello();
+        let mut context = std::task::Context::from_waker(Waker::noop());
+        let mut send = std::pin::pin!(link.send(&hello));
+        assert!(send.as_mut().poll(&mut context).is_pending(), "held");
+        connector.cut_links();
+        connector.release_hellos();
+        assert_eq!(
+            send.as_mut().poll(&mut context),
+            Poll::Ready(Err(LinkError::Closed { reason: None }))
+        );
+    }
+
+    /// A send held on its way, and a test waiting for a `Hello` to be held,
+    /// are each woken once there is something to see: a task that is never
+    /// woken would wait forever.
+    #[tokio::test]
+    async fn a_held_hello_wakes_whoever_waits_on_it() {
+        let connector = LoopbackHubConnector::to(hub(Arc::new(FakeClock::new(start()))));
+        let mut link = connector.connect(&route()).await.unwrap();
+        connector.hold_hellos();
+        let watcher = Arc::new(Woken::default());
+        let watching = Waker::from(Arc::clone(&watcher));
+        let mut held = std::pin::pin!(connector.hello_held());
+        assert!(
+            held.as_mut()
+                .poll(&mut std::task::Context::from_waker(&watching))
+                .is_pending(),
+            "nothing held yet"
+        );
+        let sender = Arc::new(Woken::default());
+        let sending = Waker::from(Arc::clone(&sender));
+        let hello = hello();
+        let mut send = std::pin::pin!(link.send(&hello));
+        assert!(
+            send.as_mut()
+                .poll(&mut std::task::Context::from_waker(&sending))
+                .is_pending(),
+            "held"
+        );
+        assert!(watcher.0.load(Ordering::SeqCst) > 0, "the watcher is woken");
+        connector.release_hellos();
+        assert!(sender.0.load(Ordering::SeqCst) > 0, "the send is woken");
+    }
+
+    /// Once its `Hello`s are held again, the connector waits for a `Hello`
+    /// held from then on, not one held before.
+    #[tokio::test]
+    async fn a_hello_held_before_counts_for_no_later_hold() {
+        let connector = LoopbackHubConnector::to(hub(Arc::new(FakeClock::new(start()))));
+        let mut link = connector.connect(&route()).await.unwrap();
+        connector.hold_hellos();
+        let hello = hello();
+        let mut context = std::task::Context::from_waker(Waker::noop());
+        {
+            let mut send = std::pin::pin!(link.send(&hello));
+            assert!(send.as_mut().poll(&mut context).is_pending(), "held");
+            assert!(
+                std::pin::pin!(connector.hello_held())
+                    .poll(&mut context)
+                    .is_ready()
+            );
+            connector.release_hellos();
+            assert!(send.as_mut().poll(&mut context).is_ready());
+        }
+        connector.hold_hellos();
+        assert!(
+            std::pin::pin!(connector.hello_held())
+                .poll(&mut context)
+                .is_pending(),
+            "no Hello held since"
+        );
     }
 
     /// A read waits while the hub's answers are held, whatever already

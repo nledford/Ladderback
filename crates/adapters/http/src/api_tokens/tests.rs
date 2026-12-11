@@ -2405,7 +2405,7 @@ fn machine_events() -> [api::UiEvent; 8] {
         api::UiEvent::MachinePending {
             machine: agent.clone(),
             hostname: "laptop".to_owned(),
-            token: "3F9A8B21".to_owned(),
+            token: Some("3F9A8B21".to_owned()),
             at: at.clone(),
         },
         api::UiEvent::MachineApproved {

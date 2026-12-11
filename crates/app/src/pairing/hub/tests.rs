@@ -364,7 +364,7 @@ async fn a_machine_that_pairs_and_is_approved_is_told() {
         [UiEvent::MachinePending {
             machine: agent_id(1).as_uuid().to_string(),
             hostname: "laptop-1".to_owned(),
-            token: token.to_string(),
+            token: Some(token.to_string()),
             at: now(),
         }]
     );

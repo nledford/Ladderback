@@ -6,8 +6,8 @@
 //! outbox numbered again from an older place (#1387).
 
 use domain::fleet::{
-    AgentRecord, AgentStatus, Fingerprint, MAX_REPORTS_HELD, PairRequest, Pairing, ReportSeq,
-    Tombstone,
+    AgentRecord, AgentStatus, Fingerprint, IntakeEntry, IntakeRequest, MAX_REPORTS_HELD,
+    PairRequest, Pairing, ReportSeq, Tombstone,
 };
 use domain::maintenance::OldHubGone;
 use domain::{AgentId, RepositoryId, Timestamp};
@@ -220,6 +220,82 @@ pub(super) fn forgot_machine(agent: &AgentRecord) -> String {
          next one to connect",
         machine(agent),
         identity(agent),
+    )
+}
+
+/// The line for `entry`, a machine the hub took in to wait for approval
+/// after its recovery from the Recovery Kit (decision 185), named as a
+/// pairing names it, so a person compares its key fingerprint with the one
+/// the machine's own page shows before approving it. Where it connected
+/// from stays out.
+pub(super) fn waiting_after_recovery(entry: &IntakeEntry) -> String {
+    format!(
+        "machine \"{}\" waits for approval after the hub's recovery from its Recovery Kit, as \
+         agent {} with key {}; it used no pairing token, so approve it only once its key \
+         fingerprint matches the one its own page shows",
+        entry.hostname.as_str().escape_debug(),
+        entry.agent_id.as_uuid(),
+        Fingerprint::of_key(&entry.key),
+    )
+}
+
+/// The line for `entry`, dropped because nobody approved it within 7 days
+/// of its wait after the recovery: while the hub's recovery hold runs it
+/// waits again at its next connection, and after that it pairs again with
+/// a token.
+pub(super) fn waiting_lapsed(entry: &IntakeEntry) -> String {
+    format!(
+        "machine \"{}\" (agent {} with key {}) waited 7 days after the hub's recovery and \
+         nobody approved it, so the hub dropped it; while the recovery hold runs it waits again \
+         at its next connection, and after that it pairs again with a token",
+        entry.hostname.as_str().escape_debug(),
+        entry.agent_id.as_uuid(),
+        Fingerprint::of_key(&entry.key),
+    )
+}
+
+/// The line for `count` entries of machines waiting after the recovery
+/// that the hub couldn't read and dropped as they lapsed: none for none.
+pub(super) fn unreadable_lapsed(count: usize) -> Option<String> {
+    (count > 0).then(|| {
+        format!(
+            "the hub dropped {count} lapsed entries of machines waiting after its recovery that \
+             it couldn't read"
+        )
+    })
+}
+
+/// The line for the first time the hub refuses a second computer under the
+/// machine ID and key of a machine waiting after its recovery, as a copied
+/// data folder makes (decision 150), named as the waiting machine is.
+pub(super) fn second_waiting(request: &IntakeRequest) -> String {
+    format!(
+        "refused a second computer connecting as machine \"{}\" (agent {} with key {}): another \
+         computer waits for approval under this machine ID and key after the hub's recovery, as \
+         when a data folder is copied; the next refusals aren't logged. If the computer refused \
+         is a copy, take a new machine ID on its start page and pair it with a token. If it is \
+         the one that should keep the ID, reject the waiting one on the hub's page, and this one \
+         waits in its place at its next connection",
+        request.hostname.as_str().escape_debug(),
+        request.agent_id.as_uuid(),
+        Fingerprint::of_key(&request.key),
+    )
+}
+
+/// The line for the first time the hub refuses `request`, a machine whose
+/// own entry waiting after the hub's recovery it can't read (decision
+/// 185): it can't tell the machine from a copy by a fingerprint it can't
+/// read. Named by hostname and agent ID; the key and where it connected
+/// from stay out.
+pub(super) fn unreadable_waiting(request: &IntakeRequest) -> String {
+    format!(
+        "refused machine \"{}\" (agent {}): the hub can't read the entry it keeps for this \
+         machine ID and key, waiting for approval after the hub's recovery, so it can't tell \
+         this computer from a copy of its data folder; it is refused until that entry lapses, 7 \
+         days after it began waiting, and then waits again at its next connection while the \
+         recovery hold runs; the next refusals aren't logged",
+        request.hostname.as_str().escape_debug(),
+        request.agent_id.as_uuid(),
     )
 }
 

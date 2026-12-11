@@ -1,6 +1,6 @@
 use api::sync::{AgentFrame, HubFrame};
 use domain::AgentId;
-use domain::fleet::{Accepts, AgentRecord, KEY_BYTES, WireName};
+use domain::fleet::{Accepts, AgentRecord, IntakeFrom, KEY_BYTES, PublicKey, WireName};
 
 use super::hub::{
     HelloAnswer, HubHandshake, HubKeys, HubPairing, HubPairingError, MessageRefused, ProofAnswer,
@@ -36,6 +36,9 @@ pub const OUTBOX_DIVERGED: &str = "outbox-diverged";
 pub struct HubSession {
     keys: HubKeys,
     exporter: Option<[u8; KEY_BYTES]>,
+    /// Where the connection came from, as the intake counts it (§16,
+    /// decision 185).
+    from: IntakeFrom,
     stage: Stage,
 }
 
@@ -71,6 +74,11 @@ enum Stage {
     Challenged(HubHandshake),
     /// The agent proved itself as `AgentRecord`: the hub waits for `Hello`.
     Proved(HubHandshake, AgentRecord),
+    /// A machine the registry doesn't know proved, with this counter, that
+    /// it holds this key, while the hub's recovery from its Recovery Kit
+    /// holds: the hub waits for `Hello` to take it in to wait (§16,
+    /// decision 185).
+    Waiting(HubHandshake, PublicKey, u64),
     /// The hub welcomed an approved agent and takes its signed messages.
     Syncing(Box<Syncing>),
     /// The hub answered the last message it takes.
@@ -94,15 +102,19 @@ pub enum HubStep {
 
 impl HubPairing {
     /// A session on a connection whose `tls-exporter` value is `exporter`,
-    /// `None` on any but the hub's own TLS. The hub's keys are read once
-    /// per connection; they were made at the hub's start ([`Self::start`]).
+    /// `None` on any but the hub's own TLS, from `from`, which the intake
+    /// counts machines waiting after a recovery by. The hub's keys are read
+    /// once per connection; they were made at the hub's start
+    /// ([`Self::start`]).
     pub async fn session(
         &self,
         exporter: Option<[u8; KEY_BYTES]>,
+        from: IntakeFrom,
     ) -> Result<HubSession, HubPairingError> {
         Ok(HubSession {
             keys: self.keys().await?,
             exporter,
+            from,
             stage: Stage::Opened,
         })
     }
@@ -142,7 +154,34 @@ impl HubPairing {
                     Ok(ProofAnswer::Refused(refused)) => {
                         HubStep::Last(answer_frame(&PairAnswer::Refused(refused)))
                     }
-                    Ok(ProofAnswer::Waiting(_)) => todo!(),
+                    Ok(ProofAnswer::Waiting(key)) => {
+                        session.stage = Stage::Waiting(handshake, key, proof.counter);
+                        HubStep::Wait
+                    }
+                    Err(error) => HubStep::Fail(error),
+                }
+            }
+            // A waiting machine's session ends at its `Welcome`: it is sent
+            // no command and none of its reports is taken (I1, I9).
+            (AgentMessage::Signed(hello), Stage::Waiting(handshake, key, counter)) => {
+                match self
+                    .welcome_waiting(
+                        &session.keys,
+                        &handshake,
+                        key,
+                        counter,
+                        session.from,
+                        &hello,
+                    )
+                    .await
+                {
+                    Ok(Ok(HelloAnswer::Welcome { envelope, .. })) => {
+                        HubStep::Last(hub_envelope_frame(&envelope))
+                    }
+                    Ok(Ok(HelloAnswer::Refused(refused))) => {
+                        HubStep::Last(answer_frame(&PairAnswer::Refused(refused)))
+                    }
+                    Ok(Err(refused)) => HubStep::Close(close_reason(refused)),
                     Err(error) => HubStep::Fail(error),
                 }
             }

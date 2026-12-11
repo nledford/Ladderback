@@ -1055,3 +1055,143 @@ async fn a_command_the_hub_sends_doesnt_keep_a_silent_connection() {
     assert!(!shown_online(&pairing, agent, 100).await);
     tokio::time::resume();
 }
+
+/// A machine paired with a hub, then the hub recovered from its kit onto an
+/// empty registry with its recovery hold running and served on loopback,
+/// by `serve_on`, as the hub's built-in TLS or a proxy hands connections
+/// on: where the hub's intake says the machine connected from once it
+/// waits there (§16, decision 185).
+async fn waiting_from<F, S>(serve_on: F) -> domain::fleet::IntakeFrom
+where
+    F: FnOnce(SyncHub) -> S,
+    S: std::future::Future<Output = String>,
+{
+    use app::fakes::{
+        FakeThisMachine, InMemoryDriveFlush, InMemoryKitViews, InMemoryOwnershipRegistry,
+    };
+    use app::ownership::RepositoryOwners;
+    use app::pairing::{AgentPairing, ConnectToHub, HubRecovery, PairWithHub};
+    use app::ports::{AgentRegistry as _, Clock as _};
+    use app::recovery_hold::CountedHold;
+    use domain::fleet::{
+        Approval, Hostname, HubAddress, OsUserName, RecoveryHold, SeedFile, TokenTls,
+    };
+    use domain::{AgentId, Uuid};
+
+    let clock = Arc::new(FakeClock::new(
+        Timestamp::from_second(1_800_000_000).unwrap(),
+    ));
+    let identity = Arc::new(InMemoryIdentity::default());
+    let old = Arc::new(HubPairing::new(
+        Arc::new(InMemoryAgentRegistry::new()),
+        identity.clone(),
+        Arc::new(FakeSigning),
+        Arc::new(SeededRandom::new(5)),
+        clock.clone(),
+        "0.0.0-test".to_owned(),
+    ));
+    let address = serve(&SyncHub::serving(old.clone())).await;
+    let keys = old.keys().await.unwrap();
+    let at = HubAddress::parse(&format!("http://{address}")).unwrap();
+    let token = old.make_token(&keys, at, TokenTls::Ca, None).await.unwrap();
+    let agent = AgentId::from_uuid(Uuid::from_u128(1));
+    let hostname = Hostname::parse("laptop").unwrap();
+    let machine = Arc::new(InMemoryIdentity::default());
+    let pairing = AgentPairing::new(
+        machine.clone(),
+        Arc::new(FakeSigning),
+        Arc::new(SeededRandom::new(9)),
+        Arc::new(app::fakes::InMemoryLeaseCache::default()),
+        Arc::new(app::fakes::InMemoryOutbox::new(
+            domain::fleet::OutboxEpoch::from_uuid(Uuid::nil()),
+        )),
+        clock.clone(),
+        Arc::new(InMemoryDriveFlush::default()),
+    );
+    PairWithHub::new(pairing, Arc::new(Plain::to(address)))
+        .pair(token, agent, hostname.clone(), None)
+        .await
+        .unwrap();
+
+    let seed = identity
+        .seed(SeedFile::RecoverySeed)
+        .await
+        .unwrap()
+        .expect("the hub's recovery seed");
+    HubRecovery::new(
+        identity.clone(),
+        Arc::new(FakeSigning),
+        clock.clone(),
+        Arc::new(InMemoryKitViews::default()),
+        Arc::new(SeededRandom::new(55)),
+        Arc::new(FakeThisMachine::new(Some("hub")).with_recorded("hub")),
+    )
+    .recover(seed, OsUserName::parse("nick").unwrap())
+    .await
+    .unwrap();
+    identity
+        .write_recovery_hold(&RecoveryHold::new(clock.now()))
+        .await
+        .unwrap();
+    let registry = Arc::new(InMemoryAgentRegistry::new());
+    let owners = RepositoryOwners::new(
+        registry.clone(),
+        Arc::new(InMemoryOwnershipRegistry::new().with_agents(registry.clone())),
+        clock.clone(),
+        Arc::new(InMemoryDriveFlush::default()),
+    )
+    .with_hold(Arc::new(
+        CountedHold::read(identity.clone(), clock.clone()).await,
+    ));
+    owners.open().await.unwrap();
+    let rebuilt = Arc::new(
+        HubPairing::new(
+            registry.clone(),
+            identity,
+            Arc::new(FakeSigning),
+            Arc::new(SeededRandom::new(31)),
+            clock.clone(),
+            "0.0.0-test".to_owned(),
+        )
+        .with_owners(Arc::new(owners)),
+    );
+    let address = serve_on(SyncHub::serving(rebuilt)).await;
+    let connected = ConnectToHub::new(
+        machine,
+        Arc::new(FakeSigning),
+        Arc::new(SeededRandom::new(77)),
+        clock.clone(),
+        Arc::new(Plain::to(address)),
+        "0.0.0-agent".to_owned(),
+        None,
+    )
+    .connect(agent, hostname, None)
+    .await
+    .unwrap();
+    assert_eq!(connected.approval, Approval::Pending);
+    let read = registry.intake(clock.now()).await.unwrap();
+    let [entry] = read.entries.as_slice() else {
+        panic!("one machine waits: {read:?}");
+    };
+    entry.from
+}
+
+/// A machine waiting after the hub's recovery is counted by the address
+/// its connection came from over the hub's built-in TLS, and as proxied
+/// behind a proxy, whose address every connection shares (§16, decision
+/// 185).
+#[tokio::test]
+async fn a_waiting_machine_is_counted_by_the_address_it_connected_from() {
+    use domain::access::Client;
+    use domain::fleet::IntakeFrom;
+
+    let peer = "192.0.2.7:50000".parse().unwrap();
+    assert_eq!(
+        waiting_from(|hub| async move { serve_over_tls(&hub, peer).await }).await,
+        IntakeFrom::Client(Client::V4(0xc000_0207))
+    );
+    assert_eq!(
+        waiting_from(|hub| async move { serve(&hub).await }).await,
+        IntakeFrom::Proxied
+    );
+}

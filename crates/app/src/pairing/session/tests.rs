@@ -29,7 +29,11 @@ async fn a_connect_is_challenged_and_a_pair_answered() {
         .connect(token, agent_id(), laptop(), None)
         .await
         .unwrap();
-    let mut session = hub.pairing.session(None).await.unwrap();
+    let mut session = hub
+        .pairing
+        .session(None, domain::fleet::IntakeFrom::Proxied)
+        .await
+        .unwrap();
     let step = hub
         .pairing
         .step(&mut session, &connect_frame(&connect))
@@ -70,16 +74,28 @@ async fn a_message_out_of_turn_closes_the_connection() {
         .await
         .unwrap();
 
-    let mut session = hub.pairing.session(None).await.unwrap();
+    let mut session = hub
+        .pairing
+        .session(None, domain::fleet::IntakeFrom::Proxied)
+        .await
+        .unwrap();
     let step = hub.pairing.step(&mut session, &pair_frame(&pair)).await;
     assert!(matches!(step, HubStep::Close(PROTOCOL_ERROR)), "{step:?}");
 
-    let mut session = hub.pairing.session(None).await.unwrap();
+    let mut session = hub
+        .pairing
+        .session(None, domain::fleet::IntakeFrom::Proxied)
+        .await
+        .unwrap();
     hub.pairing.step(&mut session, &connect_of(0)).await;
     let step = hub.pairing.step(&mut session, &connect_of(0)).await;
     assert!(matches!(step, HubStep::Close(PROTOCOL_ERROR)), "{step:?}");
 
-    let mut session = hub.pairing.session(None).await.unwrap();
+    let mut session = hub
+        .pairing
+        .session(None, domain::fleet::IntakeFrom::Proxied)
+        .await
+        .unwrap();
     let AgentFrame::Connect {
         machine_nonce: agent_nonce,
         binding_kind,
@@ -103,13 +119,21 @@ async fn a_message_out_of_turn_closes_the_connection() {
 #[tokio::test]
 async fn the_hub_binds_only_where_its_own_tls_is() {
     let hub = Hub::new(1);
-    let mut session = hub.pairing.session(None).await.unwrap();
+    let mut session = hub
+        .pairing
+        .session(None, domain::fleet::IntakeFrom::Proxied)
+        .await
+        .unwrap();
     let step = hub.pairing.step(&mut session, &connect_of(1)).await;
     assert!(
         matches!(step, HubStep::Close(BINDING_UNAVAILABLE)),
         "{step:?}"
     );
-    let mut session = hub.pairing.session(Some(EXPORTER)).await.unwrap();
+    let mut session = hub
+        .pairing
+        .session(Some(EXPORTER), domain::fleet::IntakeFrom::Proxied)
+        .await
+        .unwrap();
     let step = hub.pairing.step(&mut session, &connect_of(1)).await;
     assert!(
         matches!(step, HubStep::Reply(HubFrame::Challenge { .. })),

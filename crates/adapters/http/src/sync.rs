@@ -123,7 +123,7 @@ mod served {
     use axum::extract::{ConnectInfo, Extension};
     use axum::routing::get;
     use domain::AgentId;
-    use domain::fleet::{Fingerprint, HubOwnAddress, KEY_BYTES, SILENCE_LIMIT};
+    use domain::fleet::{Fingerprint, HubOwnAddress, IntakeFrom, KEY_BYTES, SILENCE_LIMIT};
     use futures::StreamExt as _;
     use futures::future::Either;
     use tokio::sync::Notify;
@@ -362,7 +362,7 @@ mod served {
             let handshake = tokio::select! {
                 handshake = tokio::time::timeout(
                     self.bounds.handshake_within,
-                    self.converse(&mut socket, exporter),
+                    self.converse(&mut socket, exporter, IntakeFrom::of(from)),
                 ) => handshake.unwrap_or(Handshake::Ended(End::Dropped)),
                 () = evicted.notified() => Handshake::Ended(End::Dropped),
             };
@@ -448,16 +448,20 @@ mod served {
                 .retain(|open| open.id != id);
         }
 
+        /// The handshake on a connection from `from`, which the hub's
+        /// intake after a recovery counts machines by (§16, decision 185).
         async fn converse(
             &self,
             socket: &mut WebSocket,
             exporter: Option<[u8; KEY_BYTES]>,
+            from: IntakeFrom,
         ) -> Handshake {
             // The first bound counts from the connection's admission, so
             // reading the hub's keys is within it.
             let first_by = tokio::time::Instant::now() + self.bounds.connect_within;
             let mut session =
-                match tokio::time::timeout_at(first_by, self.pairing.session(exporter)).await {
+                match tokio::time::timeout_at(first_by, self.pairing.session(exporter, from)).await
+                {
                     Ok(Ok(session)) => session,
                     Ok(Err(error)) => {
                         log::warn!("/sync/v1: the hub's keys couldn't be read: {error:?}");

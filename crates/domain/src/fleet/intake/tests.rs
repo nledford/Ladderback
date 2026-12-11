@@ -518,6 +518,15 @@ fn addresses_count_by_client() {
     );
 }
 
+/// A connection whose address the hub sees counts by its client; one whose
+/// address it doesn't, behind a proxy, counts in the proxy's one bucket.
+#[test]
+fn a_connection_counts_by_its_address_or_as_proxied() {
+    let peer = "::ffff:192.0.2.1".parse::<IpAddr>().unwrap();
+    assert_eq!(IntakeFrom::of(Some(peer)), address("192.0.2.1"));
+    assert_eq!(IntakeFrom::of(None), IntakeFrom::Proxied);
+}
+
 /// Two waiting machines under one name, by its hostname key, are both
 /// flagged, and so are two under one machine ID; a machine alone is not.
 #[test]
@@ -583,4 +592,35 @@ fn a_name_a_registered_machine_holds_is_flagged() {
             IntakeFlags::default(),
         ]
     );
+}
+
+/// Each refusal of the intake is told to the machine by the code it acts
+/// on: a full list as one of its own, which never says to pair again; a
+/// second computer as decision 150 has it; a removal as a proof under the
+/// removed ID or key is told. A machine registered since its proof is told
+/// nothing.
+#[test]
+fn each_refusal_names_the_code_the_machine_is_told() {
+    let code = |refusal: IntakeRefusal| refusal.code().map(|code| code.as_str().to_owned());
+    assert_eq!(
+        code(IntakeRefusal::Full).as_deref(),
+        Some("waiting-list-full")
+    );
+    assert_eq!(
+        code(IntakeRefusal::SecondComputer).as_deref(),
+        Some("identity-conflict")
+    );
+    assert_eq!(
+        code(IntakeRefusal::Unreadable).as_deref(),
+        Some("identity-conflict")
+    );
+    assert_eq!(
+        code(IntakeRefusal::Removed { this_key: true }).as_deref(),
+        Some("machine-removed")
+    );
+    assert_eq!(
+        code(IntakeRefusal::Removed { this_key: false }).as_deref(),
+        Some("proof-refused")
+    );
+    assert_eq!(code(IntakeRefusal::Registered), None);
 }

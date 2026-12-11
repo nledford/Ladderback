@@ -1,6 +1,6 @@
 use domain::fleet::{
-    AgentRecord, AgentStatus, BindingKind, Fingerprint, Hostname, PairRequest, Pairing, PublicKey,
-    TokenTls, Tombstone,
+    AgentRecord, AgentStatus, BindingKind, Fingerprint, Hostname, IntakeEntry, IntakeFrom,
+    IntakeRequest, PairRequest, Pairing, PublicKey, TokenTls, Tombstone,
 };
 use domain::{AgentId, Timestamp, Uuid};
 
@@ -8,7 +8,8 @@ use domain::maintenance::OldHubGone;
 
 use super::{
     approved as approved_line, connected, lapsed, old_hub_gone, paired, recovered, recovering,
-    removed,
+    removed, second_waiting, unreadable_lapsed, unreadable_waiting, waiting_after_recovery,
+    waiting_lapsed,
 };
 
 fn key(byte: u8) -> PublicKey {
@@ -267,4 +268,95 @@ fn a_statement_names_the_machine_when_it_was_said_and_the_hub_it_left() {
     );
     let pairing_key = Fingerprint::of_key(&request.pairing_key);
     assert!(!unnamed.contains(&pairing_key.to_string()), "{unnamed}");
+}
+
+/// A machine waiting after the hub's recovery is named as a pairing names
+/// it, by hostname, agent ID and key fingerprint, so a person matches it
+/// with the machine's own page before approving it; where it connected
+/// from stays out.
+#[test]
+fn a_machine_waiting_after_a_recovery_is_named_by_hostname_agent_id_and_key() {
+    let request = request("e2e-laptop");
+    let at = Timestamp::from_second(1_800_000_000).expect("a time");
+    let from = IntakeFrom::Client(domain::access::Client::V4(3_221_225_985));
+    let entry = IntakeEntry {
+        agent_id: request.agent_id,
+        key: request.agent_key,
+        hostname: request.hostname.clone(),
+        kind: request.kind,
+        from,
+        counter: 1,
+        entered_at: at,
+        last_seen: at,
+        machine: None,
+    };
+    let asked = IntakeRequest {
+        agent_id: entry.agent_id,
+        key: entry.key,
+        hostname: entry.hostname.clone(),
+        kind: entry.kind,
+        from,
+        counter: 1,
+        machine: None,
+    };
+    let fingerprint = Fingerprint::of_key(&request.agent_key);
+    for line in [
+        waiting_after_recovery(&entry),
+        waiting_lapsed(&entry),
+        second_waiting(&asked),
+    ] {
+        for named in [
+            "machine \"e2e-laptop\"".to_owned(),
+            format!("agent 01900000-0000-7000-8000-000000000001 with key {fingerprint}"),
+        ] {
+            assert!(line.contains(&named), "{named}: {line}");
+        }
+        assert!(!line.contains("3221225985"), "{line}");
+    }
+    assert!(
+        waiting_after_recovery(&entry).contains("used no pairing token"),
+        "{}",
+        waiting_after_recovery(&entry)
+    );
+}
+
+/// A machine refused for its own waiting entry the hub can't read is named
+/// by hostname and agent ID, with why and until when; its key and where it
+/// connected from stay out.
+#[test]
+fn a_machine_refused_for_its_unreadable_entry_is_named_without_its_key() {
+    let request = request("e2e-laptop");
+    let asked = IntakeRequest {
+        agent_id: request.agent_id,
+        key: request.agent_key,
+        hostname: request.hostname.clone(),
+        kind: request.kind,
+        from: IntakeFrom::Client(domain::access::Client::V4(3_221_225_985)),
+        counter: 1,
+        machine: None,
+    };
+    let line = unreadable_waiting(&asked);
+    for named in [
+        "machine \"e2e-laptop\" (agent 01900000-0000-7000-8000-000000000001)",
+        "can't read the entry",
+        "until that entry lapses",
+    ] {
+        assert!(line.contains(named), "{named}: {line}");
+    }
+    let fingerprint = Fingerprint::of_key(&request.agent_key).to_string();
+    assert!(!line.contains(&fingerprint), "{line}");
+    assert!(!line.contains("3221225985"), "{line}");
+}
+
+/// Entries that couldn't be read are logged by their count, once some
+/// lapsed, and not at all when none did.
+#[test]
+fn lapsed_entries_that_couldnt_be_read_are_counted_when_there_are_some() {
+    assert_eq!(unreadable_lapsed(0), None);
+    let line = unreadable_lapsed(2).expect("a line for two");
+    assert!(
+        line.starts_with("the hub dropped 2 lapsed entries"),
+        "{line}"
+    );
+    assert!(unreadable_lapsed(1).is_some());
 }

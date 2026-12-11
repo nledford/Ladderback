@@ -180,6 +180,9 @@ fn the_events_of_the_hubs_machines_name_the_machine() {
         serde_json::json!({"type": "machine-online", "machine": "m", "at": "t"}),
         serde_json::json!({"type": "machine-offline", "machine": "m", "at": "t"}),
         serde_json::json!({"type": "machine-pending", "machine": "m", "hostname": "h", "token": "3F9A8B21", "at": "t"}),
+        // A machine waiting after a recovery from the kit used no token
+        // (decision 185).
+        serde_json::json!({"type": "machine-pending", "machine": "m", "hostname": "h", "at": "t"}),
         serde_json::json!({"type": "machine-approved", "machine": "m", "hostname": "h", "at": "t"}),
         serde_json::json!({"type": "machine-removed", "machine": "m", "hostname": "h", "at": "t"}),
         serde_json::json!({"type": "machine-reported", "machine": "m", "operation": "op", "outcome": "running"}),

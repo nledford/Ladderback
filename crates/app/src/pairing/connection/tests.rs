@@ -585,7 +585,10 @@ impl HubConnector for Watching {
     async fn connect(&self, _: &HubRoute) -> Result<Box<dyn HubLink>, LinkError> {
         let hub = self.hub.clone().expect("a hub to watch");
         Ok(Box::new(WatchingLink {
-            session: hub.session(Some(LOOPBACK_EXPORTER)).await.unwrap(),
+            session: hub
+                .session(Some(LOOPBACK_EXPORTER), domain::fleet::IntakeFrom::Proxied)
+                .await
+                .unwrap(),
             hub,
             answers: std::collections::VecDeque::new(),
             syncing: self.syncing.clone(),

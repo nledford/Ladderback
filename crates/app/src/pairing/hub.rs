@@ -95,9 +95,10 @@ pub struct HubPairing {
     /// Where the hub tells its browsers that a machine started waiting,
     /// was approved or reported (#569).
     events: Option<Arc<dyn EventBus>>,
-    /// The agents under whose ID the hub refused a second computer since
-    /// it started: it warns of each once (decision 150).
-    warned_second: Mutex<HashSet<AgentId>>,
+    /// The machine IDs under which the hub refused a computer since it
+    /// started, and why: it warns of each once for each reason (decisions
+    /// 150 and 185).
+    warned_refused: Mutex<HashSet<(Warned, AgentId)>>,
     /// Whether the hub warned it is in recovery mode since it entered it.
     warned_recovering: Mutex<bool>,
     /// Whether the hub warned, since its start, that its recovery hold
@@ -139,8 +140,24 @@ pub enum HelloAnswer {
         outbox_stated: bool,
     },
     /// A signed refusal: another computer holds the agent's ID (decision
-    /// 150).
+    /// 150); or, to a machine waiting after a recovery, the intake is full
+    /// or a person removed it (decision 185).
     Refused(Refused),
+}
+
+/// Why the hub refused a computer under a machine ID, as it warns of each
+/// once: the warnings of a registered machine and of one waiting after a
+/// recovery are apart, so a copy refused while the machine waited leaves
+/// the warning of a copy refused once it is approved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Warned {
+    /// A second computer under a registered agent's ID (decision 150).
+    SecondComputer,
+    /// A second computer under a waiting machine's ID and key (decision
+    /// 185).
+    SecondWaiting,
+    /// A machine whose own waiting entry the hub can't read (decision 185).
+    UnreadableWaiting,
 }
 
 /// The hub's answer to an agent's proof.
@@ -306,7 +323,7 @@ impl HubPairing {
             warned_full: Mutex::default(),
             warned_behind: Mutex::default(),
             events: None,
-            warned_second: Mutex::default(),
+            warned_refused: Mutex::default(),
             warned_recovering: Mutex::default(),
             warned_held: Mutex::default(),
             granting: futures::lock::Mutex::new(()),
@@ -472,6 +489,19 @@ impl HubPairing {
             log::info!("{}", logged::lapsed(&agent));
         }
         Ok(())
+    }
+
+    /// Whether a machine the registry doesn't know may wait for approval
+    /// under its own machine ID and key: while the recovery hold runs on a
+    /// hub that keeps a recovery, as one recovered from its Recovery Kit
+    /// does (§16, decision 185). A hold without a recovery is a recovery
+    /// cut short, which no machine can follow, and one the hub can't read
+    /// can't tell it was recovered from a kit: neither opens it.
+    fn intake_open(&self, keys: &HubKeys) -> bool {
+        matches!(
+            self.hold(),
+            crate::recovery_hold::HoldStanding::Running { .. }
+        ) && !keys.recoveries.as_slice().is_empty()
     }
 
     /// Every agent the registry holds once the lapsed ones are dropped.

@@ -500,7 +500,12 @@ impl PairingWorld {
         {
             let mut stream = heard.lock().unwrap();
             while let Some(Some(event)) = stream.next().now_or_never() {
-                if let UiEvent::MachinePending { machine, token, .. } = event {
+                if let UiEvent::MachinePending {
+                    machine,
+                    token: Some(token),
+                    ..
+                } = event
+                {
                     self.heard_waiting.push((machine, token));
                 }
             }

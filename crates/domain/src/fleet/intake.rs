@@ -18,7 +18,8 @@ use super::handshake::BindingKind;
 use super::hostname::Hostname;
 use super::keys::PublicKey;
 use super::machine::{MachineCheck, MachineFingerprint};
-use super::registry::{AgentRecord, HostnameKey, PENDING_LIFE, Tombstone};
+use super::registry::{AgentRecord, HostnameKey, PENDING_LIFE, PairRefusal, Tombstone};
+use super::signed::WireName;
 use crate::AgentId;
 use crate::access::Client;
 
@@ -47,6 +48,13 @@ pub enum IntakeFrom {
 pub struct InvalidIntakeFrom;
 
 impl IntakeFrom {
+    /// Where a connection from `peer` counts: its own client when the hub
+    /// sees its address, over its built-in TLS, and the proxy's one bucket
+    /// when it sees none.
+    pub fn of(peer: Option<std::net::IpAddr>) -> Self {
+        peer.map_or(Self::Proxied, |address| Self::Client(Client::of(address)))
+    }
+
     /// The address `text` names, as [`IntakeFrom`]'s `Display` writes it.
     pub fn parse(text: &str) -> Result<Self, InvalidIntakeFrom> {
         if text == "proxied" {
@@ -170,6 +178,25 @@ pub enum IntakeRefusal {
     /// held the key under any ID, and the hub keeps its tombstone.
     /// `this_key` when the tombstone under the ID holds the presented key.
     Removed { this_key: bool },
+}
+
+impl IntakeRefusal {
+    /// The code of the signed refusal the machine is told: decision 150's
+    /// for a second computer, pairing's for a removed machine, as a proof
+    /// under a removed ID or key is refused (decision 154), and
+    /// `waiting-list-full` for a full list, which says the machine tries
+    /// again, never that it pairs again. None for a machine registered
+    /// since its proof: the hub closes unanswered, and the machine's next
+    /// connection takes the registry's path.
+    pub fn code(self) -> Option<WireName> {
+        match self {
+            Self::Full => Some(WireName::known("waiting-list-full")),
+            Self::SecondComputer | Self::Unreadable => Some(MachineCheck::refusal()),
+            Self::Removed { this_key: true } => Some(PairRefusal::AgentRemoved.code()),
+            Self::Removed { this_key: false } => Some(PairRefusal::ProofRefused.code()),
+            Self::Registered => None,
+        }
+    }
 }
 
 /// What the hub holds that bears on one intake, read in the step that
