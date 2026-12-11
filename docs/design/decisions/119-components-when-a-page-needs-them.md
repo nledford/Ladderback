@@ -14,6 +14,8 @@
 
 M10 is split three ways, and M11 moves before `1.0.0` at users' request. `0.13.0` takes M15, "API and CI stability", the `1.0.0` gates (#2048, #1868, #1744, #1747), so the API settles before the tray reads it and the docs describe it; `0.14.0` takes M11, "Menu bar and tray icon", with desktop notifications (#1359) and without the hub's tray (#1361) or pausing (#1357), which wait for 1.4.0; `0.15.0` takes M16, "Documentation", the docs site and its generated references; `0.16.0` takes M10, now "Polish". `1.0.0` follows M10. M10's low-priority issues that are neither an accessibility gap nor a visible bug move to "Version 1.1.0".
 
+**Amended 2026-12-11 (the maintainer):** a new milestone, M17 "Repository integrity", comes first after `0.9.0`, as `0.10.0`; each later release moves down one (M13 `0.11.0`, M12 `0.12.0`, M14 `0.13.0`, M15 `0.14.0`, M11 `0.15.0`, M16 `0.16.0`, M10 `0.17.0`). It takes #2165, #2167, #2168, #2172 and #2173 from M13, and the maintainer-record spike (#2047). The reason is the shared repository damaged on 2026-12-11 (#2168): a prune stopped partway hid live data from every read, and nothing in Ladderback showed it. M14's automatic forget and M12's hub-managed maintenance make prune run more often, so finding, refusing and repairing a damaged repository comes before both. #2172's decision amends I5 and the v1 command scope for its guarded repair.
+
 ## The rule
 
 - **M3b keeps the moves.** It finishes the components the pages already use, moves the pages onto them (#929, #930, #886, #840, #942, #989), the narrow or full-width page (#933), Settings as tabs (#935), the gallery and docs split (#975, #977) and the move to Tailwind (#931). Then it is released, as `0.5.0` (operations.md §12.1).

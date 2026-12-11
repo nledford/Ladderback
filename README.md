@@ -126,7 +126,7 @@ An AI agent whose API token has the Configuration permission can propose adding,
 
 Ladderback 0.8.0 holds milestones M0 to M5 and the MVP: backups run on their schedules, repositories are checked and pruned on theirs, snapshots can be browsed, restored and downloaded in the web UI, AI agents have a guide of their own, and machines pair with a hub that shows each of them as a card on one dashboard. A milestone is done when its acceptance scenarios pass, including keyboard-only and screen-reader checks for the UI. [CHANGELOG.md](CHANGELOG.md) has what each release brought, and each [milestone's page](https://github.com/nledford/Ladderback/milestones) its issues.
 
-The work comes in three phases: first the [MVP: Ready for real-world testing](https://github.com/nledford/Ladderback/milestone/12), what you need to use Ladderback for real and start testing it, released in 0.6.0; then the milestones before 1.0.0: M5 in 0.8.0, M8 and M9 in 0.9.0, M13 in 0.10.0, M12 in 0.11.0, M14 in 0.12.0, M15 in 0.13.0, M11 in 0.14.0, M16 in 0.15.0 and M10 in 0.16.0; and [after 1.0.0](https://github.com/nledford/Ladderback/milestone/13), M6, M7, and smaller improvements and rare edge cases.
+The work comes in three phases: first the [MVP: Ready for real-world testing](https://github.com/nledford/Ladderback/milestone/12), what you need to use Ladderback for real and start testing it, released in 0.6.0; then the milestones before 1.0.0: M5 in 0.8.0, M8 and M9 in 0.9.0, M17 in 0.10.0, M13 in 0.11.0, M12 in 0.12.0, M14 in 0.13.0, M15 in 0.14.0, M11 in 0.15.0, M16 in 0.16.0 and M10 in 0.17.0; and [after 1.0.0](https://github.com/nledford/Ladderback/milestone/13), M6, M7, and smaller improvements and rare edge cases.
 
 - [x] **M0: Skeleton.** Workspace, CI, test tooling (acceptance scenarios, mutation testing, browser tests with accessibility checks) and an embedded web UI shell.
 - [x] **M1a: Engine.** Backups through `rustic_core` in an isolated worker process, with live progress, warnings, cancellation and deadlines.
@@ -141,15 +141,16 @@ The work comes in three phases: first the [MVP: Ready for real-world testing](ht
 - [ ] **M7: Japanese.** The first language after English, with a language choice in the web UI. After 1.0.0, released once its review is done.
 - [ ] **M8: Hub, visibility.** The rest after the MVP: a page for each machine and a Back up menu on a paired machine's card (the cards are in 0.7.0), failures shown with their reasons, alerts when the hub goes down, and pairing tokens listed and revoked while the hub runs. Podman, sync tested across releases and signed release checksums come after 1.0.0.
 - [ ] **M9: Hub, pairing and recovery.** Pairing set up in the web UI, recovering the fleet when the hub's machine is lost, attaching a machine that has run on its own for months, and leaving a hub safely. Released with M8 in 0.9.0.
-- [ ] **M10: Polish.** A run condition for metered networks, long tables, and the web UI's fixes. In 0.16.0, the last release before 1.0.0. Charts come after 1.0.0.
-- [ ] **M11: Menu bar and tray icon.** Backup status at a glance in the macOS menu bar and the Linux tray, with Back up now, start at login, and a desktop notification when a backup fails and when it recovers. In 0.14.0. The hub's tray, with every machine's state, comes after 1.0.0.
-- [ ] **M12: Hub, managed maintenance and restore.** A repository's owner chosen on the hub, so that a repository several machines back up to is maintained by exactly one; maintenance managed from the hub; opt-in restores from the hub; hub mode set up in Settings. In 0.11.0.
-- [ ] **M13: Safety and upgrades.** Notifications set up in Settings, warnings for a lost password, an unplugged disk or a lost machine, database rebuild, what changed after an update, and moving machines between hubs. In 0.10.0.
-- [ ] **M14: Set and forget.** The Recommended plan with automatic forget, a first-launch guide, a plain schedule choice, and an overview start page. In 0.12.0.
-- [ ] **M15: API and CI stability.** One paging contract for every list in the REST API, and the checks 1.0.0 needs. In 0.13.0.
-- [ ] **M16: Documentation.** The user docs site, with references for the configuration, the CLI, the API and the error codes. In 0.15.0.
+- [ ] **M10: Polish.** A run condition for metered networks, long tables, and the web UI's fixes. In 0.17.0, the last release before 1.0.0. Charts come after 1.0.0.
+- [ ] **M11: Menu bar and tray icon.** Backup status at a glance in the macOS menu bar and the Linux tray, with Back up now, start at login, and a desktop notification when a backup fails and when it recovers. In 0.15.0. The hub's tray, with every machine's state, comes after 1.0.0.
+- [ ] **M12: Hub, managed maintenance and restore.** A repository's owner chosen on the hub, so that a repository several machines back up to is maintained by exactly one; maintenance managed from the hub; opt-in restores from the hub; hub mode set up in Settings. In 0.12.0.
+- [ ] **M13: Safety and upgrades.** Notifications set up in Settings, warnings for a lost password, an unplugged disk or a lost machine, database rebuild, what changed after an update, and moving machines between hubs. In 0.11.0.
+- [ ] **M14: Set and forget.** The Recommended plan with automatic forget, a first-launch guide, a plain schedule choice, and an overview start page. In 0.13.0.
+- [ ] **M15: API and CI stability.** One paging contract for every list in the REST API, and the checks 1.0.0 needs. In 0.14.0.
+- [ ] **M16: Documentation.** The user docs site, with references for the configuration, the CLI, the API and the error codes. In 0.16.0.
+- [ ] **M17: Repository integrity.** A repository whose index lost data is shown as damaged rather than as a green run; prune refuses it; a prune stopped partway is found and finished; a guarded repair run by Ladderback; and taking over a repository restic managed. In 0.10.0.
 
-Not planned for v1: Windows, multiple users, and rustic's `copy`, `merge`, `rewrite`, `repair`, `webdav` and `mount` commands (use the CLI).
+Not planned for v1: Windows, multiple users, and rustic's `copy`, `merge`, `rewrite`, `webdav` and `mount` commands (use the CLI). Repair comes only as M17's guarded repair of a damaged repository.
 
 ## Documentation
 
