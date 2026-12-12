@@ -39,8 +39,21 @@ pub(crate) enum Finding {
 /// fields don't read as rustic 0.14 writes them goes in rustic's words,
 /// without the advice.
 pub(crate) fn finding(found: &(impl Debug + Display)) -> Finding {
-    let _ = (found, sized, missing, pack);
-    todo!()
+    let debug = format!("{found:?}");
+    let variant = debug.split([' ', '{', '(']).next().unwrap_or_default();
+    let worded = match variant {
+        "PackNotReferenced" | "HotPackNotReferenced" => return Finding::Unindexed,
+        "PackSizeMismatchIndex" => sized(&debug, false),
+        "HotPackSizeMismatchIndex" => sized(&debug, true),
+        "NoPack" => missing(&debug, false),
+        "NoHotPack" => missing(&debug, true),
+        "PackTimeNotSet" => pack(&debug).map(|pack| PackFinding::TimeUnset { pack }),
+        _ => None,
+    };
+    worded.map_or_else(
+        || Finding::Passed(without_advice(&found.to_string())),
+        Finding::Worded,
+    )
 }
 
 /// A pack the storage holds at another size than the index lists, read
@@ -130,9 +143,39 @@ pub(crate) struct CheckReport {
 /// it goes in rustic's words, without the advice, at the level reported,
 /// so a level rustic raises is never lowered.
 pub(crate) fn check_report<L: Debug, F: Debug + Display>(findings: &[(L, F)]) -> CheckReport {
-    let _ = (findings, without_advice);
-    let _ = |level: &L| finding_code(level);
-    todo!()
+    let mut errors = Vec::new();
+    let mut rest = Vec::new();
+    let mut unindexed = 0_u64;
+    for (level, found) in findings {
+        let code = finding_code(level);
+        let is_error = code == WarningCode::CheckError;
+        let sent = match finding(found) {
+            Finding::Unindexed if !is_error => {
+                unindexed = unindexed.saturating_add(1);
+                continue;
+            }
+            Finding::Worded(worded) if worded.is_error() == is_error => {
+                (worded.code(), worded.detail())
+            }
+            Finding::Passed(words) => (code, words),
+            Finding::Unindexed | Finding::Worded(_) => (code, without_advice(&found.to_string())),
+        };
+        if is_error {
+            errors.push(sent);
+        } else {
+            rest.push(sent);
+        }
+    }
+    let note = (unindexed > 0).then(|| {
+        let note = PackFinding::Unindexed { count: unindexed };
+        (note.code(), note.detail())
+    });
+    let count = |sent: &[(WarningCode, String)]| u64::try_from(sent.len()).unwrap_or(u64::MAX);
+    CheckReport {
+        errors: count(&errors),
+        warnings: count(&rest).saturating_add(u64::from(note.is_some())),
+        sent: errors.into_iter().chain(note).chain(rest).collect(),
+    }
 }
 
 #[cfg(test)]

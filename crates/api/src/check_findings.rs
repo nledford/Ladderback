@@ -76,14 +76,17 @@ pub enum PackFinding {
 impl PackFinding {
     /// The warning code the finding travels under.
     pub fn code(&self) -> WarningCode {
-        let _ = (PackMark::word, PackMark::parse, Self::what);
-        todo!()
+        match self {
+            Self::Unindexed { .. } => WarningCode::CheckPacksUnindexed,
+            Self::Mismatch { .. } => WarningCode::CheckIndexMismatch,
+            Self::TimeUnset { .. } => WarningCode::CheckPackTimeUnset,
+        }
     }
 
     /// Whether rustic reports the finding at its error level: the level the
     /// finding's code is counted and listed at.
     pub fn is_error(&self) -> bool {
-        todo!()
+        !matches!(self, Self::Unindexed { .. })
     }
 
     /// What a mismatch is, as its message's `what` reads it.
@@ -102,22 +105,88 @@ impl PackFinding {
     /// and `mark` are the arguments of the same names; `<pack>` for a pack
     /// marked without a time.
     pub fn detail(&self) -> String {
-        todo!()
+        match self {
+            Self::Unindexed { count } => count.to_string(),
+            Self::Mismatch {
+                hot,
+                mark,
+                pack,
+                listed,
+                found,
+            } => {
+                let what = Self::what(*hot, *found);
+                let mark = mark.word();
+                match found {
+                    Some(found) => format!("{what} {mark} {pack} {listed} {found}"),
+                    None => format!("{what} {mark} {pack} {listed}"),
+                }
+            }
+            Self::TimeUnset { pack } => pack.clone(),
+        }
     }
 
     /// The finding a warning of `code` carries in `detail`, as
     /// [`PackFinding::detail`] writes it; `None` for another code or a
     /// detail that isn't one, such as one a secret's mask changed.
     pub fn parse(code: WarningCode, detail: &str) -> Option<PackFinding> {
-        let _ = (code, detail, number, short_pack_id);
-        todo!()
+        let mut words = detail.split(' ');
+        let finding = match code {
+            WarningCode::CheckPacksUnindexed => Self::Unindexed {
+                count: number(words.next()?)?,
+            },
+            WarningCode::CheckIndexMismatch => {
+                let (hot, sized) = match words.next()? {
+                    "size" => (false, true),
+                    "hot-size" => (true, true),
+                    "missing" => (false, false),
+                    "hot-missing" => (true, false),
+                    _ => return None,
+                };
+                let mark = PackMark::parse(words.next()?)?;
+                let pack = short_pack_id(words.next()?)?;
+                let listed = number(words.next()?)?;
+                let found = if sized {
+                    Some(number(words.next()?)?)
+                } else {
+                    None
+                };
+                Self::Mismatch {
+                    hot,
+                    mark,
+                    pack,
+                    listed,
+                    found,
+                }
+            }
+            WarningCode::CheckPackTimeUnset => Self::TimeUnset {
+                pack: short_pack_id(words.next()?)?,
+            },
+            _ => return None,
+        };
+        words.next().is_none().then_some(finding)
     }
 
     /// The arguments of the finding's message, named as
     /// [`WarningCode::args`] declares them. Sizes are exact counts of bytes,
     /// so two sizes that differ never read the same.
     pub fn args(&self) -> Vec<(&'static str, MsgArg)> {
-        todo!()
+        match self {
+            Self::Unindexed { count } => vec![("count", MsgArg::Count(*count))],
+            Self::Mismatch {
+                hot,
+                mark,
+                pack,
+                listed,
+                found,
+            } => vec![
+                ("what", MsgArg::Text(Self::what(*hot, *found).to_owned())),
+                ("mark", MsgArg::Text(mark.word().to_owned())),
+                ("pack", MsgArg::Text(pack.clone())),
+                ("listed", MsgArg::Count(*listed)),
+                ("found", MsgArg::Count(found.unwrap_or(0))),
+            ],
+            Self::TimeUnset { pack } => vec![("pack", MsgArg::Text(pack.clone()))],
+        }
     }
 }
 

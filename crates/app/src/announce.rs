@@ -126,8 +126,8 @@ pub fn warning_args(warning: &Warning) -> Vec<MsgArg> {
         WarningKind::CheckPacksUnindexed
         | WarningKind::CheckIndexMismatch
         | WarningKind::CheckPackTimeUnset => {
-            let _ = PackFinding::parse;
-            todo!()
+            PackFinding::parse(warning_code(warning.kind), &warning.detail)
+                .map_or_default(|finding| finding.args().into_iter().map(|(_, arg)| arg).collect())
         }
         WarningKind::SecretFileReadable
         | WarningKind::SecretFileWritable

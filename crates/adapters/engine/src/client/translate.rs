@@ -488,8 +488,26 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
 /// every other finding is. No event or record of it then lacks the
 /// arguments its code's message needs.
 fn facts_or_level(warning: Warning) -> Warning {
-    let _ = PackFinding::parse;
-    warning
+    let (code, level) = match warning.kind {
+        WarningKind::CheckPacksUnindexed => {
+            (WarningCode::CheckPacksUnindexed, WarningKind::CheckWarning)
+        }
+        WarningKind::CheckIndexMismatch => {
+            (WarningCode::CheckIndexMismatch, WarningKind::CheckError)
+        }
+        WarningKind::CheckPackTimeUnset => {
+            (WarningCode::CheckPackTimeUnset, WarningKind::CheckError)
+        }
+        _ => return warning,
+    };
+    if PackFinding::parse(code, &warning.detail).is_some() {
+        warning
+    } else {
+        Warning {
+            kind: level,
+            ..warning
+        }
+    }
 }
 
 #[cfg(test)]

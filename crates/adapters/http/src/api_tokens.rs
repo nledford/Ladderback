@@ -83,7 +83,9 @@ pub fn warning_shown(
     permissions: Permissions,
     warning: api::OperationWarningDto,
 ) -> api::OperationWarningDto {
-    if permissions.grants(Permission::SnapshotContents) {
+    if permissions.grants(Permission::SnapshotContents)
+        || api::PackFinding::parse(warning.code, &warning.detail).is_some()
+    {
         return warning;
     }
     api::OperationWarningDto {

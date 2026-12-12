@@ -111,8 +111,22 @@ impl Finding {
     /// finding in the words recorded, not as a message missing its
     /// arguments.
     fn of(code: WarningCode, error: bool, detail: &str) -> Finding {
-        let _ = (code, error, detail, PackFinding::parse);
-        todo!()
+        match PackFinding::parse(code, detail) {
+            Some(worded) => Finding {
+                code,
+                args: worded.args(),
+                detail: None,
+            },
+            None => Finding {
+                code: if error {
+                    WarningCode::CheckError
+                } else {
+                    WarningCode::CheckWarning
+                },
+                args: Vec::new(),
+                detail: Some(detail.to_owned()),
+            },
+        }
     }
 }
 
