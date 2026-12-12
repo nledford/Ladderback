@@ -34,17 +34,45 @@ impl ReportPlan {
     /// first, then `hub`, then `none`, each by ID. A configuration never
     /// keeps two entries of one ID (decision 49), so each comes once.
     pub fn of(config: &AgentConfig, most: usize) -> Self {
-        todo!()
+        let mut ordered: Vec<(RepositoryId, Maintenance)> = config
+            .repositories()
+            .values()
+            .filter_map(|entry| Some((entry.id.clone()?, entry.maintenance)))
+            .collect();
+        ordered.sort_by(|(id, request), (other_id, other)| {
+            rank(*request)
+                .cmp(&rank(*other))
+                .then_with(|| id.cmp(other_id))
+        });
+        let left_out = ordered
+            .split_off(most.min(ordered.len()))
+            .into_iter()
+            .map(|(repository, _)| repository)
+            .collect();
+        Self {
+            reported: ordered,
+            left_out,
+        }
     }
 
     /// The repositories the report names, in order, with what each asks.
     pub fn reported(&self) -> &[(RepositoryId, Maintenance)] {
-        todo!()
+        &self.reported
     }
 
     /// Whether the report leaves `repository` out.
     pub fn leaves_out(&self, repository: &RepositoryId) -> bool {
-        todo!()
+        self.left_out.contains(repository)
+    }
+}
+
+/// Where a request comes in a report: a claim first, then the hub's, then
+/// nobody's.
+fn rank(request: Maintenance) -> u8 {
+    match request {
+        Maintenance::Local => 0,
+        Maintenance::Hub => 1,
+        Maintenance::None => 2,
     }
 }
 
