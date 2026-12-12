@@ -315,7 +315,8 @@ pub(crate) fn not_found(state: State, found: bool, own_unread: bool) -> bool {
 /// Whether `event` asks the dashboard to read its machines again: a
 /// machine was approved or removed, came online or went offline, or the
 /// hub took one of a machine's reports, its plans or its running
-/// operation's progress, or decided its claims (decision 210).
+/// operation's progress, or decided its claims (decision 210), or a
+/// machine's refused connection started, changed or cleared (#2031).
 pub(crate) fn reads_again(event: &UiEvent) -> bool {
     matches!(
         event,
@@ -327,6 +328,7 @@ pub(crate) fn reads_again(event: &UiEvent) -> bool {
             | UiEvent::MachinePlans { .. }
             | UiEvent::MachineProgress { .. }
             | UiEvent::MachineClaims { .. }
+            | UiEvent::MachineRefused { .. }
     )
 }
 

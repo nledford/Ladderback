@@ -202,10 +202,10 @@ impl HubPairing {
                     Ok(answer) => {
                         // Its `Pair` read and was taken: the builds read
                         // each other's frames (#2031).
-                        if matches!(answer, PairAnswer::Paired(_)) {
-                            if let Some(agent) = session.machine {
-                                self.no_longer_refused(agent).await;
-                            }
+                        if matches!(answer, PairAnswer::Paired(_))
+                            && let Some(agent) = session.machine
+                        {
+                            self.no_longer_refused(agent).await;
                         }
                         HubStep::Last(answer_frame(&answer))
                     }

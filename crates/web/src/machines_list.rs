@@ -1008,8 +1008,9 @@ fn started_waiting(held: &[HubAgentDto], agents: &[HubAgentDto]) -> usize {
 pub(crate) enum Heard {
     /// Nothing its lists show changed.
     Nothing,
-    /// A machine was approved or removed, or the hub kept something it said
-    /// that its note shows: the lists are read again.
+    /// A machine was approved or removed, the hub kept something it said
+    /// that its note shows, or its refused connection changed (#2031): the
+    /// lists are read again.
     ReadAgain,
     /// The machine named here started waiting for approval: the lists are
     /// read again, and the page says so politely while it isn't paused.
@@ -1022,7 +1023,8 @@ pub(crate) fn heard(event: &UiEvent) -> Heard {
         UiEvent::MachinePending { hostname, .. } => Heard::Waiting(hostname.clone()),
         UiEvent::MachineApproved { .. }
         | UiEvent::MachineRemoved { .. }
-        | UiEvent::MachineNoted { .. } => Heard::ReadAgain,
+        | UiEvent::MachineNoted { .. }
+        | UiEvent::MachineRefused { .. } => Heard::ReadAgain,
         _ => Heard::Nothing,
     }
 }
@@ -1099,6 +1101,11 @@ mod tests {
             at: at(),
         };
         assert_eq!(heard(&removed), Heard::ReadAgain);
+        // #2031: a refusal that starts, changes or clears shows on the row.
+        let refused = UiEvent::MachineRefused {
+            machine: "agent-demo-laptop".to_owned(),
+        };
+        assert_eq!(heard(&refused), Heard::ReadAgain);
         for other in [
             UiEvent::MachineReported {
                 machine: "agent-demo-laptop".to_owned(),

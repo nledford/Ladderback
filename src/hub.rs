@@ -1699,6 +1699,12 @@ fn read_pasted() -> io::Result<String> {
     }
 }
 
+/// This machine's build as its pairing `Connect` names it (#2031): none
+/// when it doesn't read as a version.
+fn own_build() -> Option<domain::fleet::MachineVersion> {
+    domain::fleet::MachineVersion::parse(crate::build_info::SHOWN.as_str()).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2229,10 +2235,4 @@ mod tests {
             "a config.toml that can't be used"
         );
     }
-}
-
-/// This machine's build as its pairing `Connect` names it (#2031): none
-/// when it doesn't read as a version.
-fn own_build() -> Option<domain::fleet::MachineVersion> {
-    domain::fleet::MachineVersion::parse(crate::build_info::SHOWN.as_str()).ok()
 }

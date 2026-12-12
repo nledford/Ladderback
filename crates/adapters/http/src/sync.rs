@@ -119,7 +119,9 @@ mod served {
         OutgoingCommand,
     };
     use axum::Router;
-    use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade, close_code};
+    use axum::extract::ws::{
+        CloseFrame, Message, Utf8Bytes, WebSocket, WebSocketUpgrade, close_code,
+    };
     use axum::extract::{ConnectInfo, Extension};
     use axum::routing::get;
     use domain::AgentId;
@@ -346,10 +348,11 @@ mod served {
 
     /// What the agent sent next.
     enum Next {
-        /// A frame, with its text, which an unreadable step reads again.
-        Frame(AgentFrame, String),
+        /// A frame, with its text, which an unreadable step reads again:
+        /// shared with the socket's message, not copied.
+        Frame(AgentFrame, Utf8Bytes),
         /// Text that doesn't read as a frame of this build.
-        Unreadable(String),
+        Unreadable(Utf8Bytes),
         Gone,
     }
 
@@ -573,7 +576,9 @@ mod served {
             let (frame, text) = match read {
                 Next::Frame(frame, text) => (frame, text),
                 Next::Unreadable(text) => {
-                    return Some(End::Refused(self.pairing.unreadable(session, &text).await));
+                    return Some(End::Refused(
+                        self.pairing.unreadable(session, text.as_str()).await,
+                    ));
                 }
                 Next::Gone => return Some(End::Dropped),
             };
@@ -589,9 +594,9 @@ mod served {
                     Some(End::Answered)
                 }
                 HubStep::Close(reason) => Some(End::Refused(reason)),
-                HubStep::Unreadable => {
-                    Some(End::Refused(self.pairing.unreadable(session, &text).await))
-                }
+                HubStep::Unreadable => Some(End::Refused(
+                    self.pairing.unreadable(session, text.as_str()).await,
+                )),
                 HubStep::Fail(error) => {
                     log::warn!("/sync/v1: the hub couldn't take a step: {error:?}");
                     Some(End::Dropped)
@@ -607,11 +612,11 @@ mod served {
             return match socket.recv().await {
                 Some(Ok(Message::Text(text))) if text.len() > bound => Next::Gone,
                 Some(Ok(Message::Text(text))) => match AgentFrame::from_text(text.as_str()) {
-                    Ok(frame) => Next::Frame(frame, text.as_str().to_owned()),
-                    Err(_) => Next::Unreadable(text.as_str().to_owned()),
+                    Ok(frame) => Next::Frame(frame, text),
+                    Err(_) => Next::Unreadable(text),
                 },
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
-                Some(Ok(Message::Binary(_))) => Next::Unreadable(String::new()),
+                Some(Ok(Message::Binary(_))) => Next::Unreadable(Utf8Bytes::default()),
                 Some(Ok(Message::Close(_)) | Err(_)) | None => Next::Gone,
             };
         }

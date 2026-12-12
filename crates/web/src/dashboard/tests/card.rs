@@ -642,3 +642,82 @@ fn refused_claims_that_changed_read_as_a_change_and_their_event_reads_again() {
         machine: "agent-demo-a".to_owned(),
     }));
 }
+
+/// A machine whose connection the hub started or stopped refusing reads as
+/// changed while the dashboard is paused, the hub's word of it reads the
+/// machines again, and the card says it (#2031).
+#[test]
+fn a_refused_connection_reads_as_a_change_and_its_event_reads_again() {
+    let held = vec![machine("demo-a", AT)];
+    let refusing = HubMachineDto {
+        refused_connection: Some(refused_connection(
+            api::RefusedOlderDto::Machine,
+            Some("0.6.0"),
+        )),
+        ..machine("demo-a", AT)
+    };
+    assert_eq!(changes_since(&held, std::slice::from_ref(&refusing)), 1);
+    assert!(card_facts(&refusing, 0).connection_refused);
+    assert!(!card_facts(&held[0], 0).connection_refused);
+    assert!(reads_again(&UiEvent::MachineRefused {
+        machine: "agent-demo-a".to_owned(),
+    }));
+}
+
+fn refused_connection(
+    older: api::RefusedOlderDto,
+    machine: Option<&str>,
+) -> api::RefusedConnectionDto {
+    api::RefusedConnectionDto {
+        at: AT.to_owned(),
+        hub_version: Some("0.7.0".to_owned()),
+        machine_version: machine.map(str::to_owned),
+        older,
+    }
+}
+
+/// What the hub's pages say of a refused connection names both builds and
+/// the side to upgrade, for each side; a machine that named no build is
+/// older than the check, whatever the hub decided (#2031).
+#[test]
+fn a_refused_connection_says_which_side_to_upgrade() {
+    use api::RefusedOlderDto::{AnotherBuild, BeforeTheCheck, Hub, Machine};
+
+    let said = |older, machine| {
+        let words = crate::dashboard::refused_connection_words(
+            "demo-a",
+            &refused_connection(older, machine),
+        );
+        (words.id, format!("{:?}", words.args))
+    };
+    let args = |machine: &str| {
+        format!(
+            "{:?}",
+            vec![
+                ("hostname", MsgArg::Text("demo-a".to_owned())),
+                ("machine", MsgArg::Text(machine.to_owned())),
+                ("hub", MsgArg::Text("0.7.0".to_owned())),
+            ]
+        )
+    };
+    assert_eq!(
+        said(Machine, Some("0.6.0")),
+        (msg::UI_MACHINE_REFUSED_MACHINE_OLDER, args("0.6.0"))
+    );
+    assert_eq!(
+        said(Hub, Some("0.8.0")),
+        (msg::UI_MACHINE_REFUSED_HUB_OLDER, args("0.8.0"))
+    );
+    assert_eq!(
+        said(AnotherBuild, Some("0.7.0+a1b2c3d")),
+        (msg::UI_MACHINE_REFUSED_ANOTHER_BUILD, args("0.7.0+a1b2c3d"))
+    );
+    assert_eq!(
+        said(BeforeTheCheck, None),
+        (msg::UI_MACHINE_REFUSED_BEFORE_THE_CHECK, args(""))
+    );
+    assert_eq!(
+        said(AnotherBuild, None),
+        (msg::UI_MACHINE_REFUSED_BEFORE_THE_CHECK, args(""))
+    );
+}

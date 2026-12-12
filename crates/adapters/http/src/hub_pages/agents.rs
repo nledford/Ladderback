@@ -88,13 +88,14 @@ pub(super) async fn approve(
                     );
                     None
                 });
+            let refused_connection = pairing.refused_connection(record.agent_id);
             let listed = ListedAgent {
                 record,
                 looks_like: None,
                 second_machine_at: None,
                 old_hub_gone: None,
                 held_after_leaving,
-                refused_connection: None,
+                refused_connection,
                 intake: None,
             };
             let at = approved_at(&listed.record);
