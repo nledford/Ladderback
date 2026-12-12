@@ -687,8 +687,9 @@ fn fewest_apart<'a>(
 
 /// The notes in `row`'s Note column, in order: that it came back after the
 /// recovery, that it shares its machine ID or its name, the machine its
-/// hostname looks like, and the second computer the hub refused under its
-/// ID (decision 150).
+/// hostname looks like, the second computer the hub refused under its ID
+/// (decision 150), and the builds that don't read each other's messages
+/// (#2031).
 pub(crate) fn row_notes(row: &HubAgentDto) -> Vec<Words> {
     let bare = |id| Words { id, args: vec![] };
     [
@@ -700,6 +701,9 @@ pub(crate) fn row_notes(row: &HubAgentDto) -> Vec<Words> {
             args: vec![("hostname", MsgArg::Text(like.hostname.clone()))],
         }),
         second_computer(row),
+        row.refused_connection
+            .as_ref()
+            .map(|refused| crate::dashboard::refused_connection_words(&row.hostname, refused)),
     ]
     .into_iter()
     .flatten()

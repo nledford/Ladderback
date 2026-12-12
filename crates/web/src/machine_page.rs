@@ -257,6 +257,28 @@ fn machine_section(
             })
         }
     };
+    // #2031: the hub refuses the machine's connections, so no report of it
+    // comes; first, as it stands above every other fact of it.
+    let connection = {
+        let localizer = Arc::clone(localizer);
+        let hostname = hostname.clone();
+        move || {
+            machine.with(|machine| {
+                machine
+                    .as_ref()
+                    .and_then(|machine| machine.refused_connection.as_ref())
+                    .map(|refused| {
+                        let words = crate::dashboard::refused_connection_words(&hostname, refused);
+                        let words = text_with(&localizer, words.id, &words.args);
+                        view! {
+                            <Alert localizer=Arc::clone(&localizer) tone=AlertTone::Error>
+                                {words}
+                            </Alert>
+                        }
+                    })
+            })
+        }
+    };
     // Decision 210: one warning for each claim the hub refused, after the
     // reports it let go of, read again as the hub decides its claims.
     let refused = {
@@ -363,6 +385,7 @@ fn machine_section(
     view! {
         <p>{last_connected}</p>
         {dropped}
+        {connection}
         {refused}
         {progress}
         <h2 id=OPERATIONS_HEADING_ID tabindex="-1">

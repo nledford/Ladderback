@@ -609,6 +609,38 @@ pub(crate) struct CardFacts {
     /// How many of its claims the hub refused (decision 210); none when it
     /// refused none, so the card leaves the fact out.
     pub(crate) refused: Option<u64>,
+    /// Whether the hub refuses its machine's connections because their
+    /// builds don't read each other's messages (#2031).
+    pub(crate) connection_refused: bool,
+}
+
+/// What the hub's pages say of `refused`, a connection of the machine
+/// `hostname` the hub refused because their builds don't read each other's
+/// messages (#2031): both builds, and which side to upgrade. A side that
+/// named no build is said as older than the check.
+pub(crate) fn refused_connection_words(
+    hostname: &str,
+    refused: &api::RefusedConnectionDto,
+) -> Words {
+    use api::RefusedOlderDto;
+    let hub = refused.hub_version.clone().unwrap_or_default();
+    let machine = refused.machine_version.clone().unwrap_or_default();
+    let id = match (refused.older, refused.machine_version.is_some()) {
+        (RefusedOlderDto::BeforeTheCheck, _) | (_, false) => {
+            msg::UI_MACHINE_REFUSED_BEFORE_THE_CHECK
+        }
+        (RefusedOlderDto::Machine, true) => msg::UI_MACHINE_REFUSED_MACHINE_OLDER,
+        (RefusedOlderDto::Hub, true) => msg::UI_MACHINE_REFUSED_HUB_OLDER,
+        (RefusedOlderDto::AnotherBuild, true) => msg::UI_MACHINE_REFUSED_ANOTHER_BUILD,
+    };
+    Words {
+        id,
+        args: vec![
+            ("hostname", MsgArg::Text(hostname.to_owned())),
+            ("machine", MsgArg::Text(machine)),
+            ("hub", MsgArg::Text(hub)),
+        ],
+    }
 }
 
 /// What a machine's page says of `claim`, a claim the hub refused the
@@ -924,6 +956,7 @@ pub(crate) fn card_facts(machine: &HubMachineDto, now_ms: i64) -> CardFacts {
         refused: u64::try_from(machine.refused_claims.len())
             .ok()
             .filter(|count| *count > 0),
+        connection_refused: machine.refused_connection.is_some(),
     }
 }
 

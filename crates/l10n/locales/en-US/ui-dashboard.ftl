@@ -422,3 +422,32 @@ ui-machine-card-back-up = Back up { $hostname }
 # $plan (string): the plan's ID.
 ui-machine-card-backing-up = Backing up { $plan }
 
+
+# The term of a card's fact that the hub refuses its machine's connections because their builds don't read each other's messages (#2031); shown only then.
+ui-machine-card-connection = Connection
+
+# The value of that fact.
+ui-machine-card-connection-refused = Refused
+
+# What the hub's pages say of a machine whose connections the hub refuses because their builds don't read each other's messages (#2031), when the machine runs the older release.
+# $hostname (text): the machine's hostname.
+# $machine (text): the machine's version of Ladderback, as written.
+# $hub (text): the hub's version, as written.
+ui-machine-refused-machine-older = The { -hub } refuses { $hostname }'s connections: it runs { -brand-name } { $machine }, older than the { -hub }'s { $hub }. Upgrade { $hostname } to { $hub }.
+
+# The same, when the hub runs the older release.
+# $hostname (text): the machine's hostname.
+# $machine (text): the machine's version.
+# $hub (text): the hub's version.
+ui-machine-refused-hub-older = The { -hub } refuses { $hostname }'s connections: it runs { -brand-name } { $machine }, newer than the { -hub }'s { $hub }. Upgrade the { -hub } to { $machine }.
+
+# The same, when both run one release in different builds, or a version that doesn't read as one.
+# $hostname (text): the machine's hostname.
+# $machine (text): the machine's version.
+# $hub (text): the hub's version.
+ui-machine-refused-another-build = The { -hub } refuses { $hostname }'s connections: it runs { -brand-name } { $machine } and the { -hub } runs { $hub }, builds that don't read each other's messages. Run one build on both.
+
+# The same, when the machine named no version: it is older than the check that names one.
+# $hostname (text): the machine's hostname.
+# $hub (text): the hub's version.
+ui-machine-refused-before-the-check = The { -hub } refuses { $hostname }'s connections: it runs a release of { -brand-name } older than the { -hub }'s { $hub }. Upgrade { $hostname } to { $hub }.
