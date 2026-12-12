@@ -1039,7 +1039,7 @@ mod tests {
             machine_id: "00000000-0000-0000-0000-000000000001".to_owned(),
             machine_nonce: "A".repeat(43),
             binding_kind: 0,
-            version: None,
+            machine_version: None,
         }
     }
 

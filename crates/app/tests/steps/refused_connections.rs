@@ -46,7 +46,7 @@ async fn send_unreadable(
             "machine_id": machine_id,
             "machine_nonce": "A".repeat(43),
             "binding_kind": "tls-exporter-2",
-            "version": version,
+            "machine_version": version,
         })
         .to_string();
         pairing.unreadable(&mut session, &text).await
@@ -55,7 +55,7 @@ async fn send_unreadable(
             machine_id,
             machine_nonce: "A".repeat(43),
             binding_kind: 0,
-            version,
+            machine_version: version,
         };
         let step = pairing.step(&mut session, &connect).await;
         assert!(

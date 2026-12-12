@@ -37,7 +37,7 @@ async fn sends_unreadable_proof(agent: &mut Agent, hostname: String, version: St
         machine_id: machine,
         machine_nonce: "A".repeat(43),
         binding_kind: 0,
-        version: Some(version),
+        machine_version: Some(version),
     };
     socket
         .send(Message::text(connect.to_text()))

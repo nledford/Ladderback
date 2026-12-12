@@ -79,7 +79,7 @@ pub fn connect_frame(connect: &Connect, version: Option<&MachineVersion>) -> Age
         machine_id: connect.agent_id.as_uuid().hyphenated().to_string(),
         machine_nonce: encoded(connect.agent_nonce.as_bytes()),
         binding_kind: connect.binding_kind.byte(),
-        version: version.map(|version| version.as_str().to_owned()),
+        machine_version: version.map(|version| version.as_str().to_owned()),
     }
 }
 
@@ -105,7 +105,7 @@ pub fn challenge_frame(challenge: &Challenge, version: Option<&MachineVersion>) 
         // Ordinary rotation isn't built, so a hub has no handover to send.
         handovers: Vec::new(),
         recoveries: recovery_frames(&challenge.recoveries),
-        version: version.map(|version| version.as_str().to_owned()),
+        hub_version: version.map(|version| version.as_str().to_owned()),
     }
 }
 

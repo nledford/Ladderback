@@ -116,7 +116,7 @@ async fn a_message_out_of_turn_closes_the_connection() {
         machine_id: "not-a-uuid".to_owned(),
         machine_nonce: agent_nonce,
         binding_kind,
-        version: None,
+        machine_version: None,
     };
     // A frame that doesn't read is the transport's to close (#2031).
     let step = hub.pairing.step(&mut session, &unreadable).await;

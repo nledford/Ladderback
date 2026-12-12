@@ -34,6 +34,12 @@ impl HubPairing {
     /// the registry holds `agent`; nothing of a machine ID it doesn't. The
     /// first refusal of a streak is logged.
     pub(in crate::pairing) async fn refused(&self, agent: AgentId, mismatch: VersionMismatch) {
+        // A live connection of the machine proves its build and the hub's
+        // read each other's frames: a refusal under its ID then came from
+        // another device naming it, unauthenticated (decision 182).
+        if self.is_online(agent) {
+            return;
+        }
         match self.registry.agent(agent).await {
             Ok(Some(_)) => {}
             Ok(None) => return,

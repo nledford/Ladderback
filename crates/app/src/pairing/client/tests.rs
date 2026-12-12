@@ -261,7 +261,7 @@ async fn a_hub_answering_out_of_turn_is_a_dropped_connection() {
         hub_proof: String::new(),
         handovers: Vec::new(),
         recoveries: Vec::new(),
-        version: None,
+        hub_version: None,
     };
     for frame in [out_of_turn, unreadable] {
         let identity = Arc::new(InMemoryIdentity::default());

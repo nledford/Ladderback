@@ -79,3 +79,99 @@ async fn a_removed_machines_report_closes_protocol_error_and_is_not_kept() {
     );
     assert_eq!(leasing.hub.pairing.refused_connection(agent_id(1)), None);
 }
+
+/// A forged refusal of a machine whose connection has its `Welcome` but
+/// isn't live yet is recorded, as nothing proves it yet, and cleared by
+/// the first message that connection signs (#2031).
+#[tokio::test]
+async fn a_refusal_recorded_before_a_connection_goes_live_clears_at_its_first_message() {
+    let leasing = super::leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    let hub = &leasing.hub;
+    let (_, mut channel) = connecting(
+        leasing.identity.clone(),
+        Arc::new(LoopbackHubConnector::to(hub.pairing.clone())),
+    )
+    .connect_channel(agent_id(1), hostname(1), None, None)
+    .await
+    .unwrap();
+    assert!(!hub.pairing.is_online(agent_id(1)));
+    forge_refusal(hub).await;
+    assert!(hub.pairing.refused_connection(agent_id(1)).is_some());
+    channel.send_heartbeat(None).await.unwrap();
+    channel.receive_heartbeat_ack().await.unwrap();
+    assert_eq!(hub.pairing.refused_connection(agent_id(1)), None);
+}
+
+/// Another device names machine 1 in a `Connect` with a build of its
+/// choosing, then sends a frame the hub can't read.
+async fn forge_refusal(hub: &Hub) {
+    use domain::fleet::IntakeFrom;
+
+    let mut forged = hub
+        .pairing
+        .session(None, IntakeFrom::Proxied)
+        .await
+        .unwrap();
+    let connect = AgentFrame::Connect {
+        machine_id: agent_id(1).as_uuid().hyphenated().to_string(),
+        machine_nonce: "A".repeat(43),
+        binding_kind: 0,
+        machine_version: Some("99.0.0-from-evil-example".to_owned()),
+    };
+    assert!(matches!(
+        hub.pairing.step(&mut forged, &connect).await,
+        crate::pairing::HubStep::Reply(_)
+    ));
+    let closed = hub
+        .pairing
+        .unreadable(&mut forged, r#"{"type":"proof"}"#)
+        .await;
+    assert_eq!(closed.as_str(), "version-mismatch 0.5.0-hub");
+}
+
+/// A device on the network that names an online machine's ID in a
+/// `Connect`, with a build of its choosing, then sends a frame the hub
+/// can't read leaves no refusal on that machine: its live connection proves
+/// the two builds read each other's frames (#2031; decision 182).
+#[tokio::test]
+async fn a_forged_refusal_of_an_online_machine_is_not_kept() {
+    use domain::fleet::IntakeFrom;
+
+    let leasing = super::leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    let hub = &leasing.hub;
+    let (_, mut channel) = connecting(
+        leasing.identity.clone(),
+        Arc::new(LoopbackHubConnector::to(hub.pairing.clone())),
+    )
+    .connect_channel(agent_id(1), hostname(1), None, None)
+    .await
+    .unwrap();
+    channel.send_heartbeat(None).await.unwrap();
+    channel.receive_heartbeat_ack().await.unwrap();
+    assert!(hub.pairing.is_online(agent_id(1)));
+
+    let mut forged = hub
+        .pairing
+        .session(None, IntakeFrom::Proxied)
+        .await
+        .unwrap();
+    let connect = AgentFrame::Connect {
+        machine_id: agent_id(1).as_uuid().hyphenated().to_string(),
+        machine_nonce: "A".repeat(43),
+        binding_kind: 0,
+        machine_version: Some("99.0.0-from-evil-example".to_owned()),
+    };
+    assert!(matches!(
+        hub.pairing.step(&mut forged, &connect).await,
+        crate::pairing::HubStep::Reply(_)
+    ));
+    let closed = hub
+        .pairing
+        .unreadable(&mut forged, r#"{"type":"proof"}"#)
+        .await;
+    assert_eq!(closed.as_str(), "version-mismatch 0.5.0-hub");
+    assert_eq!(hub.pairing.refused_connection(agent_id(1)), None);
+    channel.send_heartbeat(None).await.unwrap();
+    channel.receive_heartbeat_ack().await.unwrap();
+    assert_eq!(hub.pairing.refused_connection(agent_id(1)), None);
+}

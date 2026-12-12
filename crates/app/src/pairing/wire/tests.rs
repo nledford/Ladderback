@@ -147,7 +147,7 @@ fn a_challenges_recoveries_are_read_strictly() {
             hub_proof: encoded(signature(0x77).as_bytes()),
             handovers: Vec::new(),
             recoveries: vec![good.clone(), bad.clone()],
-            version: None,
+            hub_version: None,
         };
         assert_eq!(hub_message(&frame), Err(WireRefused), "{bad:?}");
     }
@@ -179,7 +179,7 @@ fn a_challenges_handovers_are_read_strictly() {
         hub_proof: hub_proof.clone(),
         handovers,
         recoveries: recoveries.clone(),
-        version: None,
+        hub_version: None,
     };
     let good = HandoverFrame {
         old_key: encoded(key(0x21).as_bytes()),
@@ -458,7 +458,7 @@ fn a_refusal_with_a_field_out_of_shape_is_refused() {
             hub_proof: signature,
             handovers: Vec::new(),
             recoveries: Vec::new(),
-            version: None,
+            hub_version: None,
         },
     ] {
         assert_eq!(hub_message(&frame), Err(WireRefused), "{frame:?}");

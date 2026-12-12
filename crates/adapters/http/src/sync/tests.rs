@@ -60,7 +60,7 @@ fn connect(binding_kind: u8) -> Message {
             machine_id: "00000000-0000-0000-0000-000000000001".to_owned(),
             machine_nonce: "A".repeat(43),
             binding_kind,
-            version: None,
+            machine_version: None,
         }
         .to_text(),
     )
@@ -167,7 +167,7 @@ async fn unreadable_proof_after(version: &str) -> String {
         machine_id: "00000000-0000-0000-0000-000000000001".to_owned(),
         machine_nonce: "A".repeat(43),
         binding_kind: 0,
-        version: Some(version.to_owned()),
+        machine_version: Some(version.to_owned()),
     };
     socket.send(Message::text(connect.to_text())).await.unwrap();
     let challenge = next(&mut socket).await;

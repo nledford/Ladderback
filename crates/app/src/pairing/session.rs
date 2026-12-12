@@ -180,7 +180,7 @@ impl HubPairing {
             (AgentMessage::Connect(connect), Stage::Opened) => {
                 session.machine = Some(connect.agent_id);
                 if let AgentFrame::Connect {
-                    version: Some(version),
+                    machine_version: Some(version),
                     ..
                 } = frame
                 {
@@ -283,6 +283,10 @@ impl HubPairing {
                     .await
                 {
                     Ok(Ok(answer)) => {
+                        // A refusal recorded under its ID while it was
+                        // online came from another device: each message it
+                        // signs here clears it (#2031).
+                        self.no_longer_refused(syncing.agent_id()).await;
                         session.stage = Stage::Syncing(syncing);
                         answer.map_or(HubStep::Wait, |answer| {
                             HubStep::Reply(hub_envelope_frame(&answer))
