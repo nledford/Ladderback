@@ -16,4 +16,18 @@ Findings travel as warnings rather than as a list in the result, so no one messa
 
 Seven of rustic 0.14's `CheckError` findings tell the person to run a command that I5 forbids on a repository Ladderback maintains. Six end "To repair: 'rustic repair index'", and `PackTimeNotSet` ends "Run prune to correct this!". An error of rustic_core's written out whole inside a finding can say "try to run `rustic check`" too, and links to rustic's documentation. The worker sends every finding in rustic's words without that advice (`api::without_advice`): it cuts what follows "To repair:", keeps only the message of an error of rustic_core's, and drops any sentence that names rustic or restic or says to run something.
 
-Levels and counts are unchanged, one warning per finding. An operation's detail applies the same cut when it is read, because checks recorded before this change still hold the advice; no migration rewrites them. Tests pin the six templates against rustic_core in a real repository. Ladderback's own wording of these findings is a later change.
+Levels and counts are unchanged, one warning per finding. An operation's detail applies the same cut when it is read, because checks recorded before this change still hold the advice; no migration rewrites them. Tests pin the six templates against rustic_core in a real repository.
+
+## Amended: findings that advise a command, in Ladderback's words (2026-12-12, #2180)
+
+Once the advice is cut, rustic's words for those seven findings no longer say what to do, so the worker words them itself. It tells each one by its `Debug` form, because rustic_core keeps `CheckError` in a private module. rustic's encryption is private too, so a test can't make `PackTimeNotSet` in a real repository: a stand-in pins its `Debug` form instead.
+
+Each worded finding is folded or worded only at the level rustic 0.14 reports it at. At another level it is sent in rustic's words, without the advice, at that level, so Ladderback never lowers a level rustic raises.
+
+Packs no index lists (`PackNotReferenced`, `HotPackNotReferenced`) become one warning per check, `check-packs-unindexed`, with their count. A backup that is still running adds them to the index when it ends. A prune tidies away the ones a stopped backup left, and it waits before deleting them. The result counts the note as one warning. Nothing ranks below a warning, and any warning still makes the run succeeded-with-warnings. So the note is a warning, not information.
+
+A pack the index and the storage disagree about (`PackSizeMismatchIndex`, `HotPackSizeMismatchIndex`, `NoPack`, `NoHotPack`) becomes `check-index-mismatch`, an error. Its detail holds the facts: the kind, the pack's mark, its short ID and the exact bytes. The sizes are exact so that two sizes that differ never read as the same. The message sends the person to the disk or the service and to a second check, and says not to repair the index with another program. A pack marked for deletion is the exception. A prune has already decided no snapshot needs it, and rustic's prune doesn't check a marked pack's size or presence. So that message says no snapshot needs the pack unless the check found data missing too.
+
+`PackTimeNotSet` becomes `check-pack-time-unset`, still an error: the next prune sets the missing time.
+
+When a secret's mask changes a worded finding's facts so they no longer parse, the daemon keeps that finding at its level, in the masked words. An event or a record then never lacks the arguments its code's message needs. The facts name no file, so a program without Snapshot contents sees them.
