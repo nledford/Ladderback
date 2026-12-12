@@ -131,12 +131,15 @@ pub(crate) fn unfailed_status_from_text(text: &str) -> Option<OperationStatus> {
 /// Every kind of warning but [`WarningKind::Other`], the table the
 /// `op_warnings.code` column is read through, each by the code the domain
 /// writes for it ([`WarningKind::code`]).
-const WARNING_KINDS: [WarningKind; 12] = [
+const WARNING_KINDS: [WarningKind; 15] = [
     WarningKind::SourceUnreadable,
     WarningKind::Hook,
     WarningKind::MaintenancePartial,
     WarningKind::CheckWarning,
     WarningKind::CheckError,
+    WarningKind::CheckPacksUnindexed,
+    WarningKind::CheckIndexMismatch,
+    WarningKind::CheckPackTimeUnset,
     WarningKind::OtherHosts,
     WarningKind::LocationSkipped,
     WarningKind::SecretFileReadable,
@@ -932,6 +935,9 @@ mod tests {
             WarningKind::MaintenancePartial => "maintenance-partial",
             WarningKind::CheckWarning => "check-warning",
             WarningKind::CheckError => "check-error",
+            WarningKind::CheckPacksUnindexed => "check-packs-unindexed",
+            WarningKind::CheckIndexMismatch => "check-index-mismatch",
+            WarningKind::CheckPackTimeUnset => "check-pack-time-unset",
             WarningKind::OtherHosts => "maintenance-other-hosts",
             WarningKind::LocationSkipped => "location-skipped",
             WarningKind::SecretFileReadable => "secret-file-readable",

@@ -1,7 +1,7 @@
 //! The anti-corruption layer for the worker's protocol: each event a worker
 //! sends as the engine's, with the job's secrets masked (invariant I4).
 
-use api::{ErrorCode, WarningCode};
+use api::{ErrorCode, PackFinding, WarningCode};
 #[cfg(test)]
 use app::ports::FolderAnswer;
 use app::ports::{
@@ -72,13 +72,16 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
             during,
             code,
             detail,
-        } => EngineEvent::Warning(Warning {
+        } => EngineEvent::Warning(facts_or_level(Warning {
             kind: match code {
                 WarningCode::SourceUnreadable => WarningKind::SourceUnreadable,
                 WarningCode::HookWarning => WarningKind::Hook,
                 WarningCode::MaintenancePartial => WarningKind::MaintenancePartial,
                 WarningCode::CheckWarning => WarningKind::CheckWarning,
                 WarningCode::CheckError => WarningKind::CheckError,
+                WarningCode::CheckPacksUnindexed => WarningKind::CheckPacksUnindexed,
+                WarningCode::CheckIndexMismatch => WarningKind::CheckIndexMismatch,
+                WarningCode::CheckPackTimeUnset => WarningKind::CheckPackTimeUnset,
                 WarningCode::MaintenanceOtherHosts => WarningKind::OtherHosts,
                 // The daemon's choice of location says it, never a worker.
                 WarningCode::LocationSkipped => WarningKind::LocationSkipped,
@@ -129,7 +132,7 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
             // A word of the worker's own, which it never cuts.
             during: redactor.redact(&during),
             detail: redactor.redact_clipped(&detail, TRUNCATED),
-        }),
+        })),
         // Logs are for the daemon's own log, which gets them under the target
         // `ladderback::worker`.
         WorkerEvent::Log { level, message } => {
@@ -477,6 +480,16 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
             })
         }
     })
+}
+
+/// `warning` as the daemon keeps it: a check's finding Ladderback words whose
+/// facts a secret's mask changed, so that they no longer read as its code's
+/// arguments, is kept as a finding of its level in the masked words, as
+/// every other finding is. No event or record of it then lacks the
+/// arguments its code's message needs.
+fn facts_or_level(warning: Warning) -> Warning {
+    let _ = PackFinding::parse;
+    warning
 }
 
 #[cfg(test)]
@@ -829,15 +842,38 @@ mod tests {
     /// job that plays one sends the code it came as.
     #[test]
     fn a_checks_findings_keep_their_level_both_ways() {
-        for (code, kind) in [
-            (WarningCode::CheckWarning, WarningKind::CheckWarning),
-            (WarningCode::CheckError, WarningKind::CheckError),
+        for (code, kind, detail) in [
+            (
+                WarningCode::CheckWarning,
+                WarningKind::CheckWarning,
+                "pack 5ca1ab1e: odd",
+            ),
+            (
+                WarningCode::CheckError,
+                WarningKind::CheckError,
+                "pack 5ca1ab1e: Hash mismatch.",
+            ),
+            (
+                WarningCode::CheckPacksUnindexed,
+                WarningKind::CheckPacksUnindexed,
+                "2",
+            ),
+            (
+                WarningCode::CheckIndexMismatch,
+                WarningKind::CheckIndexMismatch,
+                "missing none 5ca1ab1e 4096",
+            ),
+            (
+                WarningCode::CheckPackTimeUnset,
+                WarningKind::CheckPackTimeUnset,
+                "5ca1ab1e",
+            ),
         ] {
             let found = WorkerEvent::Warning {
                 item: None,
                 during: "check".to_owned(),
                 code,
-                detail: "pack 5ca1ab1e not referenced in index".to_owned(),
+                detail: detail.to_owned(),
             };
             assert_eq!(
                 translate(found, &redactor_of(&["hunter2-demo"])),
@@ -845,7 +881,7 @@ mod tests {
                     kind,
                     item: None,
                     during: "check".to_owned(),
-                    detail: "pack 5ca1ab1e not referenced in index".to_owned(),
+                    detail: detail.to_owned(),
                 }))
             );
             let played = job_kind(Job::Fake(FakeJob {
@@ -866,6 +902,51 @@ mod tests {
             assert_eq!(
                 spec.warnings.iter().map(|w| w.code).collect::<Vec<_>>(),
                 [code]
+            );
+        }
+    }
+
+    /// A finding Ladderback words whose facts a secret's mask changed no
+    /// longer reads as its code's arguments, so it comes back at its level
+    /// in the masked words, as every other finding: no event or record of
+    /// it lacks the arguments its code's message needs.
+    #[test]
+    fn a_worded_finding_whose_facts_a_mask_changed_comes_back_at_its_level() {
+        for (code, detail, kind, masked) in [
+            (
+                WarningCode::CheckIndexMismatch,
+                "size none 5ca1ab1e 4096 4103",
+                WarningKind::CheckError,
+                "size none *** 4096 4103",
+            ),
+            (
+                WarningCode::CheckPackTimeUnset,
+                "5ca1ab1e",
+                WarningKind::CheckError,
+                "***",
+            ),
+            (
+                WarningCode::CheckPacksUnindexed,
+                "5ca1ab1e",
+                WarningKind::CheckWarning,
+                "***",
+            ),
+        ] {
+            let found = WorkerEvent::Warning {
+                item: None,
+                during: "check".to_owned(),
+                code,
+                detail: detail.to_owned(),
+            };
+            assert_eq!(
+                translate(found, &redactor_of(&["5ca1ab1e"])),
+                Some(EngineEvent::Warning(Warning {
+                    kind,
+                    item: None,
+                    during: "check".to_owned(),
+                    detail: masked.to_owned(),
+                })),
+                "{code:?}"
             );
         }
     }

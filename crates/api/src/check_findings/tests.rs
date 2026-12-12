@@ -1,5 +1,179 @@
 use super::*;
 
+fn mismatch(hot: bool, mark: PackMark, found: Option<u64>) -> PackFinding {
+    PackFinding::Mismatch {
+        hot,
+        mark,
+        pack: "5ca1ab1e".to_owned(),
+        listed: 4096,
+        found,
+    }
+}
+
+const CODES: [WarningCode; 5] = [
+    WarningCode::CheckWarning,
+    WarningCode::CheckError,
+    WarningCode::CheckPacksUnindexed,
+    WarningCode::CheckIndexMismatch,
+    WarningCode::CheckPackTimeUnset,
+];
+
+/// Each finding reads back from the detail it writes, under its code,
+/// and from no other code.
+#[test]
+fn a_finding_reads_back_from_its_detail_under_its_code_only() {
+    for finding in [
+        PackFinding::Unindexed { count: 40 },
+        mismatch(false, PackMark::None, Some(5000)),
+        mismatch(true, PackMark::Delete, Some(0)),
+        mismatch(false, PackMark::Recover, None),
+        mismatch(true, PackMark::None, None),
+        PackFinding::Mismatch {
+            hot: false,
+            mark: PackMark::Delete,
+            pack: "09afcafe".to_owned(),
+            listed: 0,
+            found: Some(u64::MAX),
+        },
+        PackFinding::TimeUnset {
+            pack: "5ca1ab1e".to_owned(),
+        },
+    ] {
+        let detail = finding.detail();
+        assert_eq!(
+            PackFinding::parse(finding.code(), &detail),
+            Some(finding.clone()),
+            "{detail}"
+        );
+        for other in CODES.into_iter().filter(|code| *code != finding.code()) {
+            assert_eq!(PackFinding::parse(other, &detail), None, "{other:?}");
+        }
+    }
+}
+
+#[test]
+fn each_finding_travels_under_its_own_code_at_rustics_level() {
+    let unindexed = PackFinding::Unindexed { count: 1 };
+    assert_eq!(unindexed.code(), WarningCode::CheckPacksUnindexed);
+    assert!(!unindexed.is_error());
+    let mismatched = mismatch(true, PackMark::None, None);
+    assert_eq!(mismatched.code(), WarningCode::CheckIndexMismatch);
+    assert!(mismatched.is_error());
+    let unset = PackFinding::TimeUnset {
+        pack: "5ca1ab1e".to_owned(),
+    };
+    assert_eq!(unset.code(), WarningCode::CheckPackTimeUnset);
+    assert!(unset.is_error());
+}
+
+/// The detail is the facts alone: nothing a person reads but the numbers,
+/// the kind, the mark and the pack's short ID.
+#[test]
+fn a_findings_detail_is_its_facts() {
+    assert_eq!(PackFinding::Unindexed { count: 40 }.detail(), "40");
+    assert_eq!(
+        mismatch(false, PackMark::None, Some(5000)).detail(),
+        "size none 5ca1ab1e 4096 5000"
+    );
+    assert_eq!(
+        mismatch(true, PackMark::Delete, Some(5000)).detail(),
+        "hot-size delete 5ca1ab1e 4096 5000"
+    );
+    assert_eq!(
+        mismatch(false, PackMark::Recover, None).detail(),
+        "missing recover 5ca1ab1e 4096"
+    );
+    assert_eq!(
+        mismatch(true, PackMark::None, None).detail(),
+        "hot-missing none 5ca1ab1e 4096"
+    );
+    assert_eq!(
+        PackFinding::TimeUnset {
+            pack: "5ca1ab1e".to_owned()
+        }
+        .detail(),
+        "5ca1ab1e"
+    );
+}
+
+/// A detail comes from the operation log or the wire: one that isn't a
+/// finding's, such as one a secret's mask changed, is none.
+#[test]
+fn a_detail_that_isnt_a_findings_is_none() {
+    let unindexed = WarningCode::CheckPacksUnindexed;
+    let mismatched = WarningCode::CheckIndexMismatch;
+    let unset = WarningCode::CheckPackTimeUnset;
+    for (code, detail) in [
+        (unindexed, ""),
+        (unindexed, "forty"),
+        (unindexed, "-1"),
+        (unindexed, "+40"),
+        (unindexed, "40 41"),
+        (unindexed, "18446744073709551616"),
+        (mismatched, "size none 5ca1ab1e 4096"),
+        (mismatched, "size none 5ca1ab1e 4096 5000 6000"),
+        (mismatched, "missing none 5ca1ab1e 4096 5000"),
+        (mismatched, "missing none 5ca1ab1e"),
+        (mismatched, "missing none 5ca1ab1e +4096"),
+        (mismatched, "missing 5ca1ab1e 4096"),
+        (mismatched, "missing marked 5ca1ab1e 4096"),
+        (mismatched, "gone none 5ca1ab1e 4096"),
+        (mismatched, "missing none *** 4096"),
+        (mismatched, "missing none 5ca1ab1 4096"),
+        (mismatched, "missing none 5ca1ab1e0 4096"),
+        (mismatched, "missing none 5CA1AB1E 4096"),
+        (mismatched, "missing none 5ca1ab1g 4096"),
+        (mismatched, "missing none 5ca1ab1e 4k"),
+        (mismatched, "size none 5ca1ab1e 4096 lots"),
+        (mismatched, "missing none 5ca1ab1é 4096"),
+        (unset, ""),
+        (unset, "***"),
+        (unset, "5ca1ab1e 4096"),
+    ] {
+        assert_eq!(
+            PackFinding::parse(code, detail),
+            None,
+            "{code:?} {detail:?}"
+        );
+    }
+}
+
+#[test]
+fn a_findings_arguments_are_what_its_message_reads_with_sizes_exact() {
+    assert_eq!(
+        PackFinding::Unindexed { count: 40 }.args(),
+        [("count", MsgArg::Count(40))]
+    );
+    let text = |s: &str| MsgArg::Text(s.to_owned());
+    assert_eq!(
+        mismatch(true, PackMark::Delete, Some(4103)).args(),
+        [
+            ("what", text("hot-size")),
+            ("mark", text("delete")),
+            ("pack", text("5ca1ab1e")),
+            ("listed", MsgArg::Count(4096)),
+            ("found", MsgArg::Count(4103)),
+        ]
+    );
+    assert_eq!(
+        mismatch(false, PackMark::None, None).args(),
+        [
+            ("what", text("missing")),
+            ("mark", text("none")),
+            ("pack", text("5ca1ab1e")),
+            ("listed", MsgArg::Count(4096)),
+            ("found", MsgArg::Count(0)),
+        ]
+    );
+    assert_eq!(
+        PackFinding::TimeUnset {
+            pack: "5ca1ab1e".to_owned()
+        }
+        .args(),
+        [("pack", text("5ca1ab1e"))]
+    );
+}
+
 #[test]
 fn advice_to_run_a_command_is_left_out_of_rustics_words() {
     for (text, kept) in [

@@ -572,6 +572,20 @@ pub enum WarningKind {
     /// snapshot may not restore whole. What rustic reports at its error
     /// level, worded as [`Self::CheckWarning`].
     CheckError,
+    /// A check found packs no index lists, which a backup that is still
+    /// running adds to the index when it ends, and a prune tidies away when
+    /// a backup that stopped left them (#2180): one per check, however many.
+    /// `during` is `check` and `detail` their count.
+    CheckPacksUnindexed,
+    /// A check found a pack that the repository's index and its storage
+    /// disagree about (#2180): an error of the check, worded by Ladderback.
+    /// `during` is `check` and `detail` the facts its message reads, as the
+    /// wire's `check-index-mismatch` writes them, never rustic's words.
+    CheckIndexMismatch,
+    /// A check found a pack the index marks without the time it was marked,
+    /// which the next prune sets (#2180): an error of the check, worded by
+    /// Ladderback. `during` is `check` and `detail` the pack's short ID.
+    CheckPackTimeUnset,
     /// A forget, an adoption or a prune ran on a repository maintained here
     /// that holds snapshots from other hosts, any of which may maintain it
     /// too (I1, §7.3). `during` is the run (`forget`, `adopt` or `prune`)
@@ -627,6 +641,9 @@ impl WarningKind {
             Self::MaintenancePartial => "maintenance-partial",
             Self::CheckWarning => "check-warning",
             Self::CheckError => "check-error",
+            Self::CheckPacksUnindexed => "check-packs-unindexed",
+            Self::CheckIndexMismatch => "check-index-mismatch",
+            Self::CheckPackTimeUnset => "check-pack-time-unset",
             Self::OtherHosts => "maintenance-other-hosts",
             Self::LocationSkipped => "location-skipped",
             Self::SecretFileReadable => "secret-file-readable",

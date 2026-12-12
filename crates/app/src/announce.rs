@@ -7,7 +7,7 @@
 //! engine's own start and end are no news: only the run knows when the log
 //! has them.
 
-use api::{ErrorCode, ErrorDto, MsgArg, UiEvent, WarningCode, WarningCount};
+use api::{ErrorCode, ErrorDto, MsgArg, PackFinding, UiEvent, WarningCode, WarningCount};
 use domain::execution::refusal::SettingRefusal;
 use domain::execution::{
     FailureReason, HookEnd, HookPlace, Operation, OperationStatus, TurnRefusal, Warning,
@@ -103,6 +103,9 @@ pub fn warning_code(kind: WarningKind) -> WarningCode {
         WarningKind::MaintenancePartial => WarningCode::MaintenancePartial,
         WarningKind::CheckWarning => WarningCode::CheckWarning,
         WarningKind::CheckError => WarningCode::CheckError,
+        WarningKind::CheckPacksUnindexed => WarningCode::CheckPacksUnindexed,
+        WarningKind::CheckIndexMismatch => WarningCode::CheckIndexMismatch,
+        WarningKind::CheckPackTimeUnset => WarningCode::CheckPackTimeUnset,
         WarningKind::OtherHosts => WarningCode::MaintenanceOtherHosts,
         WarningKind::LocationSkipped => WarningCode::LocationSkipped,
         WarningKind::SecretFileReadable => WarningCode::SecretFileReadable,
@@ -115,10 +118,17 @@ pub fn warning_code(kind: WarningKind) -> WarningCode {
 }
 
 /// The arguments a warning's message takes, as a page gets them: the path
-/// and mode of a secret file others can read or change (#386, #1137),
-/// otherwise the item the warning names, if any.
+/// and mode of a secret file others can read or change (#386, #1137), the
+/// facts of a check's finding that Ladderback words (#2180), otherwise the
+/// item the warning names, if any.
 pub fn warning_args(warning: &Warning) -> Vec<MsgArg> {
     match warning.kind {
+        WarningKind::CheckPacksUnindexed
+        | WarningKind::CheckIndexMismatch
+        | WarningKind::CheckPackTimeUnset => {
+            let _ = PackFinding::parse;
+            todo!()
+        }
         WarningKind::SecretFileReadable
         | WarningKind::SecretFileWritable
         | WarningKind::PriorityNotLowered => warning
@@ -609,6 +619,9 @@ mod tests {
             WarningKind::MaintenancePartial,
             WarningKind::CheckWarning,
             WarningKind::CheckError,
+            WarningKind::CheckPacksUnindexed,
+            WarningKind::CheckIndexMismatch,
+            WarningKind::CheckPackTimeUnset,
             WarningKind::OtherHosts,
             WarningKind::LocationSkipped,
             WarningKind::SecretFileReadable,
@@ -664,6 +677,51 @@ mod tests {
         );
         assert_eq!(
             warning_args(&warning(WarningKind::Hook, None, "exit 3")),
+            []
+        );
+        assert_eq!(
+            warning_args(&warning(WarningKind::CheckPacksUnindexed, None, "40")),
+            [MsgArg::Count(40)]
+        );
+        assert_eq!(
+            warning_args(&warning(
+                WarningKind::CheckIndexMismatch,
+                None,
+                "hot-size none 5ca1ab1e 4096 5000"
+            )),
+            [
+                text("hot-size"),
+                text("none"),
+                text("5ca1ab1e"),
+                MsgArg::Count(4096),
+                MsgArg::Count(5000)
+            ]
+        );
+        assert_eq!(
+            warning_args(&warning(
+                WarningKind::CheckIndexMismatch,
+                None,
+                "missing delete 5ca1ab1e 4096"
+            )),
+            [
+                text("missing"),
+                text("delete"),
+                text("5ca1ab1e"),
+                MsgArg::Count(4096),
+                MsgArg::Count(0)
+            ]
+        );
+        assert_eq!(
+            warning_args(&warning(WarningKind::CheckPackTimeUnset, None, "5ca1ab1e")),
+            [text("5ca1ab1e")]
+        );
+        // A stored detail that isn't the facts gives no arguments to misread.
+        assert_eq!(
+            warning_args(&warning(
+                WarningKind::CheckIndexMismatch,
+                None,
+                "missing none *** 4096"
+            )),
             []
         );
     }

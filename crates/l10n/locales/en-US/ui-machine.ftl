@@ -93,6 +93,21 @@ ui-machine-warnings-check-error = { $count ->
    *[other] { $count } errors found by the check
 }
 # $count (number): how many warnings of this kind.
+ui-machine-warnings-check-packs-unindexed = { $count ->
+    [one] { $count } note of packs no index lists, found by the check
+   *[other] { $count } notes of packs no index lists, found by the check
+}
+# $count (number): how many warnings of this kind.
+ui-machine-warnings-check-pack-time-unset = { $count ->
+    [one] { $count } pack marked without a time, found by the check
+   *[other] { $count } packs marked without a time, found by the check
+}
+# $count (number): how many warnings of this kind.
+ui-machine-warnings-check-index-mismatch = { $count ->
+    [one] { $count } pack the index and the repository disagree about, found by the check
+   *[other] { $count } packs the index and the repository disagree about, found by the check
+}
+# $count (number): how many warnings of this kind.
 ui-machine-warnings-maintenance-other-hosts = { $count ->
     [one] { $count } warning about other machines' snapshots
    *[other] { $count } warnings about other machines' snapshots

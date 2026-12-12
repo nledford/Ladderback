@@ -264,6 +264,11 @@ pub struct OperationWarningDto {
     /// a program without the permission Snapshot contents. For some codes it
     /// is a closed reason code instead, never the system's words: for
     /// `priority-not-lowered`, `refused`, `timed-out` or `tool-missing`. For
+    /// a check's findings Ladderback words, `check-packs-unindexed`,
+    /// `check-index-mismatch` and `check-pack-time-unset`, it is the
+    /// finding's facts as `PackFinding::detail` writes them (`40`;
+    /// `size none 5ca1ab1e 4096 4103`; `5ca1ab1e`), which name no file and
+    /// are shown to every program that may read the operation. For
     /// `check-warning` and `check-error` it is rustic's words without any
     /// advice to run a command (`without_advice`).
     pub detail: String,

@@ -76,7 +76,9 @@ pub(crate) fn every() -> Permissions {
 
 /// What `permissions` may see of `warning`: a program without Snapshot
 /// contents sees neither its item nor the engine's own words, either of
-/// which can name a file (decision 127).
+/// which can name a file (decision 127). The facts of a check's finding
+/// Ladderback words (a count, a pack's short ID, sizes) name no file, and
+/// are shown whenever they read as those facts and nothing else.
 pub fn warning_shown(
     permissions: Permissions,
     warning: api::OperationWarningDto,

@@ -2552,3 +2552,44 @@ async fn a_machines_claims_reach_a_session_and_a_browser_with_sign_in_off_only()
     assert_eq!(next_type(&mut tokened).await, "proposal-changed");
     assert_eq!(next_type(&mut ai_agent).await, "proposal-changed");
 }
+
+/// The facts of a check's finding Ladderback words name no file, so a
+/// program without Snapshot contents sees them; rustic's words, which can
+/// name a file, and a detail that isn't the facts alone, it doesn't.
+#[test]
+fn a_checks_worded_findings_facts_are_shown_without_snapshot_contents() {
+    let found = |code, detail: &str| api::OperationWarningDto {
+        code,
+        item: None,
+        during: "check".to_owned(),
+        detail: detail.to_owned(),
+    };
+    for (code, detail) in [
+        (api::WarningCode::CheckPacksUnindexed, "40"),
+        (
+            api::WarningCode::CheckIndexMismatch,
+            "size none 5ca1ab1e 4096 4103",
+        ),
+        (api::WarningCode::CheckPackTimeUnset, "5ca1ab1e"),
+    ] {
+        assert_eq!(
+            warning_shown(Permissions::NONE, found(code, detail)).detail,
+            detail
+        );
+    }
+    for (code, detail) in [
+        (
+            api::WarningCode::CheckError,
+            "file \"/home/demo/tax-2026.pdf\" blob 0dd0dd0d is missing in index",
+        ),
+        (
+            api::WarningCode::CheckPacksUnindexed,
+            "40 /home/demo/tax-2026.pdf",
+        ),
+    ] {
+        assert_eq!(
+            warning_shown(Permissions::NONE, found(code, detail)).detail,
+            ""
+        );
+    }
+}

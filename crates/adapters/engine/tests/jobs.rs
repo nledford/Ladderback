@@ -412,51 +412,6 @@ fn count(found: &[&Warning], kind: WarningKind) -> u64 {
     found.iter().filter(|w| w.kind == kind).count() as u64
 }
 
-/// A repository with one snapshot and a pack file no index lists, as a
-/// backup killed before it saved its index leaves: its ID starts `abababab`.
-async fn with_a_stray_pack(scratch: &Scratch, location: &Location, engine: &engine::WorkerEngine) {
-    location.init();
-    write_file(scratch.source().join("a.txt"), b"hello");
-    run_to_end(
-        engine,
-        backup_job(location, &scratch.source(), "daily", HOUR),
-    )
-    .await;
-    let stray = scratch
-        .repo_dir()
-        .join("data")
-        .join("ab")
-        .join("ab".repeat(32));
-    write_file(&stray, b"not a pack");
-}
-
-#[tokio::test]
-async fn a_check_reports_each_thing_it_found_as_a_warning_in_rustics_words() {
-    let scratch = Scratch::new();
-    let location = scratch.local();
-    let engine = engine();
-    with_a_stray_pack(&scratch, &location, &engine).await;
-    let events = run_to_end(&engine, check_job(&location, DataRead::Structure)).await;
-    let EngineResult::Check(summary) = succeeded(&events) else {
-        panic!("not a check result: {events:?}");
-    };
-    let found = warnings(&events);
-    assert!(
-        found.iter().all(|w| w.kind == WarningKind::CheckWarning
-            && w.during == "check"
-            && w.item.is_none()),
-        "{found:?}"
-    );
-    assert_eq!(count(&found, WarningKind::CheckWarning), summary.warnings);
-    assert_eq!(summary.errors, 0, "{summary:?}");
-    assert!(
-        found
-            .iter()
-            .any(|w| w.detail.contains("abababab") && w.detail.contains("not referenced in index")),
-        "{found:?}"
-    );
-}
-
 #[tokio::test]
 async fn a_check_that_finds_damage_reports_each_error_and_still_ends() {
     let scratch = Scratch::new();
@@ -481,7 +436,10 @@ async fn a_check_that_finds_damage_reports_each_error_and_still_ends() {
     };
     assert!(summary.errors >= 1, "{summary:?}");
     let found = warnings(&events);
-    assert_eq!(count(&found, WarningKind::CheckError), summary.errors);
+    assert_eq!(
+        count(&found, WarningKind::CheckError) + count(&found, WarningKind::CheckIndexMismatch),
+        summary.errors
+    );
     assert_eq!(count(&found, WarningKind::CheckWarning), summary.warnings);
     assert_eq!(
         found.len() as u64,
@@ -494,22 +452,49 @@ async fn a_check_that_finds_damage_reports_each_error_and_still_ends() {
 async fn what_a_check_found_hides_the_jobs_secrets() {
     let scratch = Scratch::new();
     let location = scratch.local();
+    location.init();
+    write_file(scratch.source().join("a.txt"), b"hello");
     let engine = engine();
-    with_a_stray_pack(&scratch, &location, &engine).await;
+    run_to_end(
+        &engine,
+        backup_job(&location, &scratch.source(), "daily", HOUR),
+    )
+    .await;
+    // A pack longer than the index lists it, whose ID's short form, which
+    // the finding names, is the job's secret.
+    let pack = fs::read_dir(scratch.repo_dir().join("data"))
+        .unwrap()
+        .flat_map(|folder| fs::read_dir(folder.unwrap().path()).unwrap())
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let secret = pack
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .get(..8)
+        .unwrap()
+        .to_owned();
+    let mut bytes = fs::read(&pack).unwrap();
+    bytes.push(0);
+    fs::write(&pack, bytes).unwrap();
     let mut job = check_job(&location, DataRead::Structure);
     let Job::Check(check) = &mut job else {
         panic!("not a check job");
     };
-    check.repository.secrets = vec![SecretValue::new("abababab")];
+    check.repository.secrets = vec![SecretValue::new(&secret)];
     let events = run_to_end(&engine, job).await;
     succeeded(&events);
     let found = warnings(&events);
     assert!(
-        found.iter().any(|w| w.detail.contains("pack ***")),
+        found
+            .iter()
+            .any(|w| w.kind == WarningKind::CheckError && w.detail.contains("size none ***")),
         "{found:?}"
     );
     assert!(
-        !format!("{events:?}").contains("abababab"),
+        !format!("{events:?}").contains(&secret),
         "a secret leaked: {events:?}"
     );
 }

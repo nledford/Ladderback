@@ -694,3 +694,69 @@ fn a_password_a_locked_keyring_could_not_keep_says_it_is_locked_and_how_to_unloc
         }
     }
 }
+
+/// The text of a check's finding Ladderback words, in English, from its
+/// facts as the worker sends them (#2180).
+fn finding_text(finding: &api::PackFinding) -> String {
+    let shown = english().warning(finding.code(), &finding.args(), None);
+    assert!(
+        shown.problems().is_empty(),
+        "{finding:?}: {:?}",
+        shown.problems()
+    );
+    shown.text().to_owned()
+}
+
+/// Each kind of mismatch and each mark has its own sentence, and sizes are
+/// exact bytes, so a pack a few bytes longer than the index lists never
+/// reads as the size it lists: a key misspelled on either side falls to
+/// another kind's sentence and fails here.
+#[test]
+fn each_finding_ladderback_words_renders_its_own_sentence_with_exact_sizes() {
+    let mismatch = |what: (bool, Option<u64>), mark| api::PackFinding::Mismatch {
+        hot: what.0,
+        mark,
+        pack: "5ca1ab1e".to_owned(),
+        listed: 4096,
+        found: what.1,
+    };
+    let kinds = [
+        (false, Some(4103)),
+        (true, Some(4103)),
+        (false, None),
+        (true, None),
+    ];
+    let mut seen = BTreeSet::new();
+    for kind in kinds {
+        let live = finding_text(&mismatch(kind, api::PackMark::None));
+        assert!(live.contains("5ca1ab1e"), "{live}");
+        assert!(live.contains("4,096 bytes"), "{live}");
+        if kind.1.is_some() {
+            assert!(live.contains("4,103 bytes"), "{live}");
+        }
+        assert!(live.contains("may not restore whole"), "{live}");
+        assert!(seen.insert(live.clone()), "{live} said for two kinds");
+        let deleted = finding_text(&mismatch(kind, api::PackMark::Delete));
+        assert!(deleted.contains("marks it for deletion"), "{deleted}");
+        assert!(!deleted.contains("may not restore whole"), "{deleted}");
+        assert!(seen.insert(deleted.clone()), "{deleted} said twice");
+        assert_eq!(
+            finding_text(&mismatch(kind, api::PackMark::Recover)),
+            live,
+            "a pack marked to recover holds data a snapshot needs"
+        );
+    }
+    for count in [1, 40] {
+        let note = finding_text(&api::PackFinding::Unindexed { count });
+        assert!(note.contains(&count.to_string()), "{note}");
+        assert!(note.contains("when it ends"), "{note}");
+        assert!(!note.contains("next prune removes"), "{note}");
+    }
+    let unset = finding_text(&api::PackFinding::TimeUnset {
+        pack: "5ca1ab1e".to_owned(),
+    });
+    assert!(
+        unset.contains("5ca1ab1e") && unset.contains("next prune"),
+        "{unset}"
+    );
+}

@@ -216,7 +216,8 @@ fn some_findings() -> Findings {
     Findings {
         listed: vec![Finding {
             code: WarningCode::CheckWarning,
-            detail: "pack 5ca1ab1e not referenced in index.".to_owned(),
+            args: Vec::new(),
+            detail: Some("pack 5ca1ab1e: No time is set!".to_owned()),
         }],
         more: 3,
     }

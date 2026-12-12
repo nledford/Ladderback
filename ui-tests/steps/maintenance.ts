@@ -24,10 +24,6 @@ const ALIAS = "demo";
 // The ID the stray pack is given: one no index lists.
 const STRAY_PACK = "5ca1ab1e".repeat(8);
 
-// How rustic names that pack in its words: by the first 8 hex digits of its
-// ID, as its own `check` prints it.
-const STRAY_PACK_NAMED = STRAY_PACK.slice(0, 8);
-
 // A backup, a forget or a prune of the tiny source ends in a moment, even in
 // a debug build, and the page shows what came of it a moment later: the
 // steps wait for both until the step's limit (#1104).
@@ -338,6 +334,17 @@ Given(
     await copyFile(path.join(pack.parentPath, pack.name), path.join(folder, STRAY_PACK));
   },
 );
+
+// A pack the storage holds at another size than the index lists: one of the
+// repository's packs, with 7 bytes more at its end.
+Given("a pack of the repository is 7 bytes longer than the index lists it", async function (this: BrowserWorld) {
+  assert.ok(this.ownServer, "this scenario's daemon was never started");
+  const data = path.join(this.ownServer.scratch, "repo", "data");
+  const pack = (await readdir(data, { recursive: true, withFileTypes: true })).find((entry) => entry.isFile());
+  assert.ok(pack, "the repository holds no pack");
+  const file = path.join(pack.parentPath, pack.name);
+  await writeFile(file, Buffer.concat([await readFile(file), Buffer.from("7 bytes")]));
+});
 
 // The demo plan is the config's last table: cut it off, and the repository is
 // one no plan backs up to.
@@ -682,15 +689,19 @@ Then("the main content shows a line containing {string}", async function (this: 
   await this.page.getByRole("main").getByText(text).first().waitFor({ state: "visible", timeout: patienceMs() });
 });
 
-// What the check found is in rustic's words, which name the pack; they are
-// English whatever the language of the page, and the page marks them so (§4.5).
-Then("the main content names the pack no index lists in the engine's words, marked as English", async function (this: BrowserWorld) {
-  await this.page
-    .getByRole("main")
-    .locator('[lang="en"]')
-    .filter({ hasText: STRAY_PACK_NAMED })
-    .first()
-    .waitFor({ state: "visible", timeout: patienceMs() });
+// No finding the check lists sends the person to another program, or to a
+// command that repairs or prunes the repository from outside Ladderback (I5,
+// #2180). The page's own note on who maintains the repository names restic,
+// so only the findings, the main content's list items, are read; the steps
+// before it waited for them to be shown.
+Then("the main content names no other program and no repair command", async function (this: BrowserWorld) {
+  const findings = await this.page.getByRole("main").getByRole("listitem").allInnerTexts();
+  assert.ok(findings.length > 0, "the check lists no finding");
+  for (const finding of findings.map((text) => text.toLowerCase())) {
+    for (const named of ["rustic", "restic", "repair index", "run prune", "to repair"]) {
+      assert.ok(!finding.includes(named), `a finding names "${named}": ${finding}`);
+    }
+  }
 });
 
 // What the sender of a refusal says in its own words, the engine's or the
