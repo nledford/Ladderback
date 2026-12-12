@@ -112,6 +112,7 @@ impl HubPairing {
                 .zip(hub_version.as_ref())
                 .and_then(|(version, hub)| version.against(hub));
             let online = self.is_online(record.agent_id);
+            let refused_connection = self.refused_connection(record.agent_id);
             machines.push(Machine {
                 coverage: covered(&record, online, plans.as_ref(), now),
                 online,
@@ -125,7 +126,7 @@ impl HubPairing {
                 plans,
                 against_hub,
                 refused,
-                refused_connection: None,
+                refused_connection,
             });
         }
         Ok(MachinesRead { machines, at: now })

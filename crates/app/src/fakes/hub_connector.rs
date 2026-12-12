@@ -882,6 +882,10 @@ impl HubLink for LoopLink {
                 self.close(None).await;
             }
             HubStep::Close(reason) => self.close(Some(reason.as_str())).await,
+            HubStep::Unreadable => {
+                let reason = self.hub.unreadable(session, &text).await;
+                self.close(Some(reason.as_str())).await;
+            }
             HubStep::Fail(_) => self.close(None).await,
         }
         Ok(())

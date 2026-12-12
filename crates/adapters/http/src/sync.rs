@@ -116,7 +116,7 @@ mod served {
     use api::sync::{AgentFrame, MAX_FRAME_BYTES, MAX_HANDSHAKE_FRAME_BYTES, PATH};
     use app::pairing::{
         CloseConnection, CloseReason, CommandQueue, HubPairing, HubSession, HubStep,
-        OutgoingCommand, PROTOCOL_ERROR,
+        OutgoingCommand,
     };
     use axum::Router;
     use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade, close_code};
@@ -346,8 +346,10 @@ mod served {
 
     /// What the agent sent next.
     enum Next {
-        Frame(AgentFrame),
-        Unreadable,
+        /// A frame, with its text, which an unreadable step reads again.
+        Frame(AgentFrame, String),
+        /// Text that doesn't read as a frame of this build.
+        Unreadable(String),
         Gone,
     }
 
@@ -568,9 +570,11 @@ mod served {
             session: &mut HubSession,
             read: Next,
         ) -> Option<End> {
-            let frame = match read {
-                Next::Frame(frame) => frame,
-                Next::Unreadable => return Some(End::Refused(PROTOCOL_ERROR.into())),
+            let (frame, text) = match read {
+                Next::Frame(frame, text) => (frame, text),
+                Next::Unreadable(text) => {
+                    return Some(End::Refused(self.pairing.unreadable(session, &text).await));
+                }
                 Next::Gone => return Some(End::Dropped),
             };
             match self.pairing.step(session, &frame).await {
@@ -585,6 +589,9 @@ mod served {
                     Some(End::Answered)
                 }
                 HubStep::Close(reason) => Some(End::Refused(reason)),
+                HubStep::Unreadable => {
+                    Some(End::Refused(self.pairing.unreadable(session, &text).await))
+                }
                 HubStep::Fail(error) => {
                     log::warn!("/sync/v1: the hub couldn't take a step: {error:?}");
                     Some(End::Dropped)
@@ -600,11 +607,11 @@ mod served {
             return match socket.recv().await {
                 Some(Ok(Message::Text(text))) if text.len() > bound => Next::Gone,
                 Some(Ok(Message::Text(text))) => match AgentFrame::from_text(text.as_str()) {
-                    Ok(frame) => Next::Frame(frame),
-                    Err(_) => Next::Unreadable,
+                    Ok(frame) => Next::Frame(frame, text.as_str().to_owned()),
+                    Err(_) => Next::Unreadable(text.as_str().to_owned()),
                 },
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
-                Some(Ok(Message::Binary(_))) => Next::Unreadable,
+                Some(Ok(Message::Binary(_))) => Next::Unreadable(String::new()),
                 Some(Ok(Message::Close(_)) | Err(_)) | None => Next::Gone,
             };
         }

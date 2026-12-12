@@ -72,7 +72,8 @@ impl PairWithHub {
             .connect(token, agent_id, hostname, zone)
             .await?;
         let mut link = self.connector.connect(&route).await?;
-        link.send(&connect_frame(&connect)).await?;
+        // Pairing names no build: the pairing's own refusals are signed.
+        link.send(&connect_frame(&connect, None)).await?;
         let HubMessage::Challenge(challenge) = read(link.receive().await?)? else {
             return Err(PairFailure::OutOfTurn);
         };

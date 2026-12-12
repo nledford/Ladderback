@@ -624,6 +624,13 @@ impl HubLink for WatchingLink {
                 HubStep::Close(reason) => {
                     self.closes.lock().unwrap().push(reason.as_str().to_owned())
                 }
+                HubStep::Unreadable => {
+                    let reason = self
+                        .hub
+                        .unreadable(&mut self.session, &frame.to_text())
+                        .await;
+                    self.closes.lock().unwrap().push(reason.as_str().to_owned());
+                }
                 HubStep::Wait | HubStep::Fail(_) => {}
             }
         }

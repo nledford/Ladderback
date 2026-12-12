@@ -20,9 +20,9 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use domain::fleet::{
     Accepts, Ack, AgentEnvelope, AgentReport, Approval, BindingKind, Challenge, Connect,
     EpochSeconds, FailureDetail, FailureWords, Handshakes, Happening, Hello, Holder, Hostname,
-    HubEnvelope, KEY_BYTES, MAX_RECOVERIES, MachineFingerprint, MachineZone, Nonce, OutboxEpoch,
-    OutboxPosition, Pair, PairAnswer, Paired, Proof, Protocols, PublicKey, Recovery, Refused,
-    ReportSeq, SIGNATURE_BYTES, Signature, WarningCount, WarningCounts, Welcome, WireName,
+    HubEnvelope, KEY_BYTES, MAX_RECOVERIES, MachineFingerprint, MachineVersion, MachineZone, Nonce,
+    OutboxEpoch, OutboxPosition, Pair, PairAnswer, Paired, Proof, Protocols, PublicKey, Recovery,
+    Refused, ReportSeq, SIGNATURE_BYTES, Signature, WarningCount, WarningCounts, Welcome, WireName,
 };
 use domain::maintenance::{
     Grant, LeaseEpoch, MAX_HELD_BY_BYTES, OldHubGone, Refusal, RepoGrants, ReportedFloor,
@@ -72,12 +72,14 @@ pub enum HubMessage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WireRefused;
 
-pub fn connect_frame(connect: &Connect) -> AgentFrame {
+/// `version` is the agent's build, which the hub names when a frame of the
+/// agent's doesn't read (#2031); none where it isn't known.
+pub fn connect_frame(connect: &Connect, version: Option<&MachineVersion>) -> AgentFrame {
     AgentFrame::Connect {
         machine_id: connect.agent_id.as_uuid().hyphenated().to_string(),
         machine_nonce: encoded(connect.agent_nonce.as_bytes()),
         binding_kind: connect.binding_kind.byte(),
-        version: None,
+        version: version.map(|version| version.as_str().to_owned()),
     }
 }
 
@@ -93,7 +95,8 @@ pub fn pair_frame(pair: &Pair) -> AgentFrame {
     }
 }
 
-pub fn challenge_frame(challenge: &Challenge) -> HubFrame {
+/// `version` is the hub's build (#2031).
+pub fn challenge_frame(challenge: &Challenge, version: Option<&MachineVersion>) -> HubFrame {
     HubFrame::Challenge {
         hub_nonce: encoded(challenge.hub_nonce.as_bytes()),
         hub_key: encoded(challenge.hub_key.as_bytes()),
@@ -102,7 +105,7 @@ pub fn challenge_frame(challenge: &Challenge) -> HubFrame {
         // Ordinary rotation isn't built, so a hub has no handover to send.
         handovers: Vec::new(),
         recoveries: recovery_frames(&challenge.recoveries),
-        version: None,
+        version: version.map(|version| version.as_str().to_owned()),
     }
 }
 

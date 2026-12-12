@@ -41,6 +41,9 @@ impl HubPairing {
         let registered = self.registered().await?;
         let flags = intake_flags(&waiting, &registered);
         let mut listed = list_agents(registered);
+        for agent in &mut listed {
+            agent.refused_connection = self.refused_connection(agent.record.agent_id);
+        }
         for second in self.registry.second_machines().await? {
             if let Some(agent) = listed
                 .iter_mut()
@@ -341,7 +344,7 @@ impl HubPairing {
                 // may not be the one the registry holds, so it is closed
                 // unanswered, never told to pair again.
                 let Some(code) = refusal.code() else {
-                    return Ok(Err(MessageRefused::Unexpected));
+                    return Ok(Err(MessageRefused::NotTaken));
                 };
                 let refused = self.signed_refusal(keys, handshake, code, None)?;
                 return Ok(Ok(HelloAnswer::Refused(refused)));

@@ -15,11 +15,14 @@ fn closes(step: &HubStep, reason: &str) -> bool {
 }
 
 fn connect_of(kind: u8) -> AgentFrame {
-    connect_frame(&Connect {
-        agent_id: agent_id(),
-        agent_nonce: Nonce::from_bytes([3; KEY_BYTES]),
-        binding_kind: BindingKind::from_byte(kind).unwrap(),
-    })
+    connect_frame(
+        &Connect {
+            agent_id: agent_id(),
+            agent_nonce: Nonce::from_bytes([3; KEY_BYTES]),
+            binding_kind: BindingKind::from_byte(kind).unwrap(),
+        },
+        None,
+    )
 }
 
 /// The agent's `Connect` gets the hub's `Challenge`, and its `Pair` gets
@@ -41,7 +44,7 @@ async fn a_connect_is_challenged_and_a_pair_answered() {
         .unwrap();
     let step = hub
         .pairing
-        .step(&mut session, &connect_frame(&connect))
+        .step(&mut session, &connect_frame(&connect, None))
         .await;
     assert!(
         matches!(step, HubStep::Reply(HubFrame::Challenge { .. })),
@@ -115,8 +118,9 @@ async fn a_message_out_of_turn_closes_the_connection() {
         binding_kind,
         version: None,
     };
+    // A frame that doesn't read is the transport's to close (#2031).
     let step = hub.pairing.step(&mut session, &unreadable).await;
-    assert!(closes(&step, PROTOCOL_ERROR), "{step:?}");
+    assert!(matches!(step, HubStep::Unreadable), "{step:?}");
     assert!(hub.registry.agents().await.unwrap().is_empty());
 }
 

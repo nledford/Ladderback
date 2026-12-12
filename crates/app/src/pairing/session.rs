@@ -1,7 +1,8 @@
-use api::sync::{AgentFrame, HubFrame};
+use api::sync::{AgentFrame, ConnectHead, HubFrame};
 use domain::AgentId;
 use domain::fleet::{
-    Accepts, AgentRecord, IntakeFrom, KEY_BYTES, MachineVersion, PublicKey, WireName,
+    Accepts, AgentRecord, IntakeFrom, KEY_BYTES, MachineVersion, PublicKey, VersionMismatch,
+    WireName,
 };
 
 use super::hub::{
@@ -46,8 +47,10 @@ pub struct CloseReason(String);
 impl CloseReason {
     /// `version-mismatch`, naming `hub`'s build when it has one.
     pub(super) fn version_mismatch(hub: Option<&MachineVersion>) -> Self {
-        let _ = hub;
-        todo!()
+        match hub {
+            Some(hub) => Self(format!("{VERSION_MISMATCH} {}", hub.as_str())),
+            None => Self(VERSION_MISMATCH.to_owned()),
+        }
     }
 
     pub fn as_str(&self) -> &str {
@@ -135,6 +138,9 @@ pub enum HubStep {
     Last(HubFrame),
     /// Close with this reason, unanswered.
     Close(CloseReason),
+    /// The agent's frame didn't read as this build's: the transport closes
+    /// with what [`HubPairing::unreadable`] decides (#2031).
+    Unreadable,
     /// Close: the hub couldn't take the step. The transport logs the error.
     Fail(HubPairingError),
 }
@@ -167,7 +173,7 @@ impl HubPairing {
     /// `Hello`, and a closed connection for a message out of turn.
     pub async fn step(&self, session: &mut HubSession, frame: &AgentFrame) -> HubStep {
         let Ok(message) = agent_message(frame) else {
-            return HubStep::Close(PROTOCOL_ERROR.into());
+            return HubStep::Unreadable;
         };
         let stage = std::mem::replace(&mut session.stage, Stage::Done);
         match (message, stage) {
@@ -183,7 +189,7 @@ impl HubPairing {
                 match self.challenge(&session.keys, &connect, session.exporter) {
                     Ok((challenge, handshake)) => {
                         session.stage = Stage::Challenged(handshake);
-                        HubStep::Reply(challenge_frame(&challenge))
+                        HubStep::Reply(challenge_frame(&challenge, self.own_version().as_ref()))
                     }
                     Err(HubPairingError::BindingUnavailable) => {
                         HubStep::Close(BINDING_UNAVAILABLE.into())
@@ -228,12 +234,13 @@ impl HubPairing {
                     .await
                 {
                     Ok(Ok(HelloAnswer::Welcome { envelope, .. })) => {
+                        session.welcomed = true;
                         HubStep::Last(hub_envelope_frame(&envelope))
                     }
                     Ok(Ok(HelloAnswer::Refused(refused))) => {
                         HubStep::Last(answer_frame(&PairAnswer::Refused(refused)))
                     }
-                    Ok(Err(refused)) => HubStep::Close(close_reason(refused).into()),
+                    Ok(Err(refused)) => closed(refused),
                     Err(error) => HubStep::Fail(error),
                 }
             }
@@ -249,6 +256,10 @@ impl HubPairing {
                         envelope,
                         outbox_stated,
                     })) => {
+                        // Past the handshake, waiting or approved: no
+                        // longer refused (#2031).
+                        session.welcomed = true;
+                        self.no_longer_refused(agent.agent_id).await;
                         // Read again: the `Welcome` read it whole, so it
                         // reads.
                         let accepts = read_hello(&hello.payload)
@@ -262,7 +273,7 @@ impl HubPairing {
                             None => HubStep::Last(hub_envelope_frame(&envelope)),
                         }
                     }
-                    Ok(Err(refused)) => HubStep::Close(close_reason(refused).into()),
+                    Ok(Err(refused)) => closed(refused),
                     Err(error) => HubStep::Fail(error),
                 }
             }
@@ -277,12 +288,45 @@ impl HubPairing {
                             HubStep::Reply(hub_envelope_frame(&answer))
                         })
                     }
-                    Ok(Err(refused)) => HubStep::Close(close_reason(refused).into()),
+                    Ok(Err(refused)) => closed(refused),
                     Err(error) => HubStep::Fail(error),
                 }
             }
             _ => HubStep::Close(PROTOCOL_ERROR.into()),
         }
+    }
+
+    /// How the hub closes `session` on a frame that doesn't read as this
+    /// build's, whose text is `text`: `version-mismatch` naming the hub's
+    /// build when the machine's `Connect` named another build or none, and
+    /// `protocol-error` when it named the hub's own, as then the frame is a
+    /// fault, not a skew. A first frame that doesn't read is read leniently
+    /// for its machine ID and build. Before the `Welcome`, the hub keeps
+    /// the refusal of a machine it registered (#2031).
+    pub async fn unreadable(&self, session: &mut HubSession, text: &str) -> CloseReason {
+        if matches!(session.stage, Stage::Opened)
+            && let Some(head) = ConnectHead::from_text(text)
+        {
+            session.machine = head
+                .machine_id
+                .and_then(|id| domain::Uuid::try_parse(&id).ok())
+                .map(AgentId::from_uuid);
+            session.machine_version = head
+                .version
+                .and_then(|version| MachineVersion::parse(&version).ok());
+        }
+        session.stage = Stage::Done;
+        let hub = self.own_version();
+        let Some(mismatch) = VersionMismatch::between(hub.clone(), session.machine_version.clone())
+        else {
+            return PROTOCOL_ERROR.into();
+        };
+        if !session.welcomed
+            && let Some(agent) = session.machine
+        {
+            self.refused(agent, mismatch).await;
+        }
+        CloseReason::version_mismatch(hub.as_ref())
     }
 
     /// The hub's command of `kind` holding `payload` to the agent it syncs
@@ -308,12 +352,16 @@ impl HubPairing {
     }
 }
 
-/// How the hub closes on a signed message it refuses.
-const fn close_reason(refused: MessageRefused) -> &'static str {
+/// How the hub closes on a signed message it refuses: one it can't read
+/// is the transport's to decide (#2031).
+fn closed(refused: MessageRefused) -> HubStep {
     match refused {
-        MessageRefused::Unexpected => PROTOCOL_ERROR,
-        MessageRefused::Unsigned | MessageRefused::OutOfSequence => SEQUENCE_ERROR,
-        MessageRefused::Diverged => OUTBOX_DIVERGED,
+        MessageRefused::Unexpected => HubStep::Unreadable,
+        MessageRefused::NotTaken => HubStep::Close(PROTOCOL_ERROR.into()),
+        MessageRefused::Unsigned | MessageRefused::OutOfSequence => {
+            HubStep::Close(SEQUENCE_ERROR.into())
+        }
+        MessageRefused::Diverged => HubStep::Close(OUTBOX_DIVERGED.into()),
     }
 }
 

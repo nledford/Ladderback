@@ -125,6 +125,7 @@ where
                 let _ = socket.close(Some(frame)).await;
                 break;
             }
+            HubStep::Unreadable => panic!("the hub couldn't read {text}"),
             HubStep::Fail(error) => panic!("the hub failed: {error:?}"),
         }
     }

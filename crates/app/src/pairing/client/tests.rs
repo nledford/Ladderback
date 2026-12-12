@@ -86,6 +86,10 @@ impl HubLink for LoopLink {
             HubStep::Reply(frame) | HubStep::Last(frame) => self.inbox.push_back(frame.to_text()),
             HubStep::Wait => {}
             HubStep::Close(reason) => self.closed = Some(reason.as_str().to_owned()),
+            HubStep::Unreadable => {
+                let reason = self.hub.pairing.unreadable(session, &text).await;
+                self.closed = Some(reason.as_str().to_owned());
+            }
             HubStep::Fail(error) => panic!("the hub failed: {error:?}"),
         }
         Ok(())

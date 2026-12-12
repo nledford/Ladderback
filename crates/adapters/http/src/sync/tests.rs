@@ -143,14 +143,19 @@ async fn a_connect_binding_to_tls_closes_binding_unavailable_here() {
 }
 
 #[tokio::test]
-async fn a_frame_that_isnt_one_closes_protocol_error() {
+/// A first frame that isn't one names no build: the machine is older than
+/// the check, so the hub names its own (#2031).
+async fn a_frame_that_isnt_one_closes_version_mismatch() {
     let address = serve(&SyncHub::serving(pairing())).await;
     let mut socket = open(&address).await;
     socket
         .send(Message::text("{\"type\":\"hello\"}"))
         .await
         .unwrap();
-    assert_eq!(closed_with(&mut socket).await, PROTOCOL_ERROR);
+    assert_eq!(
+        closed_with(&mut socket).await,
+        "version-mismatch 0.0.0-test"
+    );
 }
 
 /// A `Connect` naming `version`, then a `Proof` without `machine_key`, as a
@@ -479,7 +484,10 @@ async fn over_built_in_tls_a_fifth_connection_from_one_address_evicts_its_oldest
     let mut sockets = five_answered(&address).await;
     assert_eq!(closed_with(&mut sockets[0]).await, "");
     sockets[1].send(Message::text("not a frame")).await.unwrap();
-    assert_eq!(closed_with(&mut sockets[1]).await, PROTOCOL_ERROR);
+    assert_eq!(
+        closed_with(&mut sockets[1]).await,
+        "version-mismatch 0.0.0-test"
+    );
 }
 
 /// Behind a proxy every connection has the proxy's address, so only the
@@ -489,7 +497,10 @@ async fn behind_a_proxy_a_fifth_connection_evicts_none() {
     let address = serve(&SyncHub::serving(pairing())).await;
     let mut sockets = five_answered(&address).await;
     sockets[0].send(Message::text("not a frame")).await.unwrap();
-    assert_eq!(closed_with(&mut sockets[0]).await, PROTOCOL_ERROR);
+    assert_eq!(
+        closed_with(&mut sockets[0]).await,
+        "version-mismatch 0.0.0-test"
+    );
 }
 
 /// `serve` without `--hub` answers 404 under `/sync/`, as a release does.

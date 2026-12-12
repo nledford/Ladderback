@@ -7,7 +7,7 @@
 
 use domain::fleet::{
     AgentRecord, AgentStatus, Fingerprint, IntakeEntry, IntakeRequest, MAX_REPORTS_HELD,
-    PairRequest, Pairing, ReportSeq, Tombstone,
+    MachineVersion, Older, PairRequest, Pairing, ReportSeq, Tombstone, VersionMismatch,
 };
 use domain::maintenance::OldHubGone;
 use domain::{AgentId, RepositoryId, Timestamp};
@@ -399,5 +399,30 @@ pub(super) fn held_after_leaving(agent: &AgentRecord, until: Timestamp) -> Strin
          none of the repositories the machine reported, nor any before its next report",
         machine(agent),
         identity(agent),
+    )
+}
+
+/// The line for the first connection of `agent` the hub refuses because
+/// their builds don't read each other's frames (#2031), naming both builds
+/// and which side to upgrade; the next refusals until one of its
+/// connections gets past the handshake aren't logged.
+pub(super) fn refused_connection(agent: AgentId, mismatch: &VersionMismatch) -> String {
+    let named = |version: Option<&MachineVersion>| {
+        version.map_or_else(
+            || "a build older than this check".to_owned(),
+            |version| version.as_str().escape_debug().to_string(),
+        )
+    };
+    let upgrade = match mismatch.older() {
+        Older::Machine | Older::BeforeTheCheck => "upgrade the machine to the hub's build",
+        Older::Hub => "upgrade the hub to the machine's build",
+        Older::AnotherBuild => "run one build on both",
+    };
+    format!(
+        "refused the connection of machine {}: it runs {} and the hub runs {}, which don't read \
+         each other's messages; {upgrade}. The next refusals aren't logged",
+        agent.as_uuid(),
+        named(mismatch.machine.as_ref()),
+        named(mismatch.hub.as_ref()),
     )
 }

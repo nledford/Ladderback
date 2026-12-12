@@ -37,6 +37,7 @@ impl HubPairing {
             Ok(tombstone) => {
                 log::info!("{}", logged::removed(&tombstone));
                 self.let_go(agent_id);
+                self.forget_refused(agent_id);
                 self.tell(fleet::removed(&tombstone)).await;
                 Ok(Ok(Removal::Tombstoned(tombstone)))
             }
