@@ -505,8 +505,10 @@ pub(crate) fn prune_plan(ctx: &Context, job: &PruneJobSpec) -> Result<Done, JobE
 
 /// Checks the repository. A check that ran to its end succeeded, whatever it
 /// found: each finding goes to the daemon as a warning of its level in
-/// rustic's own words (`emit` masks the job's secrets in them and cuts a long
-/// one), the errors first, and the result counts them by level.
+/// rustic's own words without any advice to run a command, which I5 forbids
+/// on a repository Ladderback maintains ([`api::without_advice`]; `emit`
+/// masks the job's secrets in them and cuts a long one), the errors first,
+/// and the result counts them by level.
 pub(crate) fn check(ctx: &Context, job: &CheckJobSpec) -> Result<Done, JobError> {
     let repository = open(ctx, &job.repo)?;
     let id = repository_id(&repository)?;
@@ -517,7 +519,7 @@ pub(crate) fn check(ctx: &Context, job: &CheckJobSpec) -> Result<Done, JobError>
             item: None,
             during: "check".to_owned(),
             code,
-            detail: finding.to_string(),
+            detail: api::without_advice(&finding.to_string()),
         })?;
     }
     Ok(Done::Result(OpResult::Check(check_result(

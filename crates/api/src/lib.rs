@@ -14,6 +14,7 @@
 )]
 
 mod access;
+mod check_findings;
 mod codes;
 mod events;
 mod execution;
@@ -31,6 +32,7 @@ mod tests;
 mod updates;
 
 pub use access::*;
+pub use check_findings::*;
 pub use codes::*;
 pub use events::*;
 pub use execution::*;
