@@ -8,35 +8,143 @@
 //! check that found data missing scans the index files to tell the two
 //! apart.
 //!
-//! The scan folds each index file as it is read, keeping only the blobs
-//! marked packs list: for each, its ID, the pack that lists it and whether
-//! it is a tree, 48 bytes, plus 32 bytes for each marked pack.
+//! A later prune keeps one listing of each pack, the earliest by its mark's
+//! time, an unmarked one before any (rustic_core 0.14, `prune.rs:593-605`),
+//! and brings back only what that listing lists. So a blob awaits recovery
+//! only where the listing prune keeps of its pack is marked and lists it.
+//!
+//! The scan folds each index file as it is read, keeping each pack listing's
+//! pack, time and mark, 64 bytes, and each blob a marked listing lists, 48
+//! bytes; what it keeps afterwards is 72 bytes for each blob a listing
+//! prune keeps lists.
 
 use std::fmt::Display;
 
-use rustic_core::repofile::{BlobType, IndexFile};
+use rustic_core::jiff::Timestamp;
+use rustic_core::repofile::{BlobType, IndexFile, IndexPack};
 use rustic_core::{Id, Open, Repository};
 
-/// A blob a marked pack lists.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Marked {
+/// One index file's listing of a pack.
+#[derive(Clone, Copy, Debug)]
+struct Listing {
+    pack: Id,
+    time: Option<Timestamp>,
+    marked: bool,
+}
+
+/// A blob a marked listing lists, while the index files are read.
+#[derive(Clone, Copy, Debug)]
+struct Listed {
     blob: Id,
-    /// Where in [`IndexScan::packs`] the pack that lists it is.
-    pack: usize,
+    /// Where in the listings its listing is.
+    listing: usize,
     tree: bool,
 }
 
-/// The blobs the index lists in packs a prune marked, with the packs that
-/// list them.
+/// A blob a marked listing that prune keeps lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Kept {
+    blob: Id,
+    pack: Id,
+    tree: bool,
+}
+
+/// The blobs the index lists in marked packs that a later prune keeps
+/// marked, and so can bring back, with those packs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct IndexScan {
-    /// Every blob a marked pack lists, sorted by its ID; a blob two marked
-    /// packs list is there twice.
-    marked: Vec<Marked>,
-    /// The marked packs, once for each listing.
-    packs: Vec<Id>,
+    /// Sorted by blob, then pack, each pair once.
+    kept: Vec<Kept>,
     /// How many index files couldn't be read, and why the first couldn't.
     unread: Option<(u64, String)>,
+}
+
+/// The index files, as they are folded.
+#[derive(Default)]
+struct Fold {
+    listings: Vec<Listing>,
+    listed: Vec<Listed>,
+    unread: Option<(u64, String)>,
+}
+
+impl Fold {
+    fn add(&mut self, pack: &IndexPack, marked: bool) {
+        let listing = self.listings.len();
+        self.listings.push(Listing {
+            pack: *pack.id,
+            time: pack.time,
+            marked,
+        });
+        if marked {
+            self.listed.extend(pack.blobs.iter().map(|blob| Listed {
+                blob: *blob.id,
+                listing,
+                tree: blob.tpe == BlobType::Tree,
+            }));
+        }
+    }
+
+    /// The blobs prune brings back: for each pack, the listings it may keep
+    /// are those of the earliest time, an unmarked one's `None` first; it
+    /// keeps one of them, whichever it sorts first. A blob counts only where
+    /// every one of them is marked and lists it, so a tie never promises
+    /// what prune may drop.
+    fn finish(self) -> IndexScan {
+        let Fold {
+            listings,
+            mut listed,
+            unread,
+        } = self;
+        let mut order: Vec<usize> = (0..listings.len()).collect();
+        let key = |at: &usize| {
+            listings
+                .get(*at)
+                .map(|listing| (listing.pack, listing.time))
+        };
+        order.sort_unstable_by_key(key);
+        // For each listing prune may keep, how many it chooses among; 0 for
+        // any other.
+        let mut choices = vec![0_usize; listings.len()];
+        for group in
+            order.chunk_by(|a, b| key(a).map(|(pack, _)| pack) == key(b).map(|(pack, _)| pack))
+        {
+            let earliest: Vec<usize> = group
+                .iter()
+                .copied()
+                .take_while(|at| {
+                    key(at).map(|(_, time)| time)
+                        == group.first().and_then(key).map(|(_, time)| time)
+                })
+                .collect();
+            let all_marked = earliest
+                .iter()
+                .all(|at| listings.get(*at).is_some_and(|listing| listing.marked));
+            if all_marked {
+                for at in &earliest {
+                    if let Some(choice) = choices.get_mut(*at) {
+                        *choice = earliest.len();
+                    }
+                }
+            }
+        }
+        listed.retain(|blob| choices.get(blob.listing).is_some_and(|choice| *choice > 0));
+        let pack_of = |blob: &Listed| listings.get(blob.listing).map(|listing| listing.pack);
+        listed.sort_unstable_by_key(|blob| (blob.blob, pack_of(blob)));
+        let mut kept = Vec::new();
+        for same in listed.chunk_by(|a, b| a.blob == b.blob && pack_of(a) == pack_of(b)) {
+            let (Some(first), Some(pack)) = (same.first(), same.first().and_then(pack_of)) else {
+                continue;
+            };
+            if choices.get(first.listing) == Some(&same.len()) {
+                kept.push(Kept {
+                    blob: first.blob,
+                    pack,
+                    tree: same.iter().any(|blob| blob.tree),
+                });
+            }
+        }
+        IndexScan { kept, unread }
+    }
 }
 
 impl IndexScan {
@@ -50,40 +158,28 @@ impl IndexScan {
         }
     }
 
-    /// The scan of `files`, folded one at a time. rustic reads a blob
-    /// through any listing of it in a pack an index file doesn't mark, so
-    /// what a marked pack lists is kept blob by blob, whatever another file
-    /// lists for the same pack: a blob rustic reads is never reported
-    /// missing, and its being kept here changes nothing.
+    /// The scan of `files`, folded one at a time.
     pub(crate) fn of<E: Display>(
         files: impl IntoIterator<Item = Result<IndexFile, E>>,
     ) -> IndexScan {
-        let mut scan = IndexScan::default();
+        let mut fold = Fold::default();
         for file in files {
             match file {
                 Ok(file) => {
-                    for pack in file
-                        .packs_to_delete
-                        .into_iter()
-                        .chain(file.packs_to_recover)
-                    {
-                        let at = scan.packs.len();
-                        scan.packs.push(*pack.id);
-                        scan.marked.extend(pack.blobs.iter().map(|blob| Marked {
-                            blob: *blob.id,
-                            pack: at,
-                            tree: blob.tpe == BlobType::Tree,
-                        }));
+                    for pack in &file.packs {
+                        fold.add(pack, false);
+                    }
+                    for pack in file.packs_to_delete.iter().chain(&file.packs_to_recover) {
+                        fold.add(pack, true);
                     }
                 }
                 Err(error) => {
-                    let (count, _) = scan.unread.get_or_insert_with(|| (0, error.to_string()));
+                    let (count, _) = fold.unread.get_or_insert_with(|| (0, error.to_string()));
                     *count = count.saturating_add(1);
                 }
             }
         }
-        scan.marked.sort_unstable_by_key(|marked| marked.blob);
-        scan
+        fold.finish()
     }
 
     /// How many index files couldn't be read, and why the first couldn't.
@@ -93,51 +189,50 @@ impl IndexScan {
             .map(|(count, first)| (*count, first.as_str()))
     }
 
-    /// The marked packs that list the blob `id`.
+    /// The marked packs prune keeps that list the blob `id`.
     pub(crate) fn holders(&self, id: Id) -> impl Iterator<Item = &Id> {
-        let start = self.marked.partition_point(|marked| marked.blob < id);
-        self.marked
+        let start = self.kept.partition_point(|kept| kept.blob < id);
+        self.kept
             .get(start..)
             .unwrap_or_default()
             .iter()
-            .take_while(move |marked| marked.blob == id)
-            .filter_map(|marked| self.packs.get(marked.pack))
+            .take_while(move |kept| kept.blob == id)
+            .map(|kept| &kept.pack)
     }
 
-    /// The marked packs that list a tree whose ID rustic writes as `short`,
-    /// its first 8 hex digits. Another tree whose ID starts alike is found
-    /// too: about one in 2³² for each marked tree.
+    /// The marked packs prune keeps that list a tree whose ID rustic writes
+    /// as `short`, its first 8 hex digits. Another tree whose ID starts
+    /// alike is found too: about one in 2³² for each marked tree.
     pub(crate) fn tree_holders<'a>(&'a self, short: &'a str) -> impl Iterator<Item = &'a Id> {
         let start = format!("{short:0<64}")
             .parse::<Id>()
-            .map_or(self.marked.len(), |lowest| {
-                self.marked.partition_point(|marked| marked.blob < lowest)
+            .map_or(self.kept.len(), |lowest| {
+                self.kept.partition_point(|kept| kept.blob < lowest)
             });
-        self.marked
+        self.kept
             .get(start..)
             .unwrap_or_default()
             .iter()
-            .take_while(move |marked| marked.blob.to_string() == short)
-            .filter(|marked| marked.tree)
-            .filter_map(|marked| self.packs.get(marked.pack))
+            .take_while(move |kept| kept.blob.to_string() == short)
+            .filter(|kept| kept.tree)
+            .map(|kept| &kept.pack)
     }
 
-    /// A scan whose marked packs list exactly `listed`: each blob's full
-    /// ID, its pack's full ID and whether it is a tree.
+    /// A scan whose marked packs prune keeps list exactly `listed`: each
+    /// blob's full ID, its pack's full ID and whether it is a tree.
     #[cfg(test)]
     pub(crate) fn marking(listed: &[(&str, &str, bool)]) -> IndexScan {
         let id = |hex: &str| hex.parse::<Id>().unwrap();
-        let mut scan = IndexScan::default();
-        for (blob, pack, tree) in listed {
-            scan.marked.push(Marked {
+        let mut kept: Vec<Kept> = listed
+            .iter()
+            .map(|(blob, pack, tree)| Kept {
                 blob: id(blob),
-                pack: scan.packs.len(),
+                pack: id(pack),
                 tree: *tree,
-            });
-            scan.packs.push(id(pack));
-        }
-        scan.marked.sort_unstable_by_key(|marked| marked.blob);
-        scan
+            })
+            .collect();
+        kept.sort_unstable_by_key(|kept| (kept.blob, kept.pack));
+        IndexScan { kept, unread: None }
     }
 }
 
@@ -207,17 +302,67 @@ mod tests {
         assert_eq!(scan.unread(), None);
     }
 
-    /// rustic reads blob by blob: a pack one file lists live with `A` and
-    /// another marked with `B` gives rustic `A` only, so `B` is still held
-    /// by the marked listing (#2165, review Kimi 1).
+    /// A marked pack's listing with the time a prune marked it.
+    fn at(mut pack: Value, time: &str) -> Value {
+        pack["time"] = json!(time);
+        pack
+    }
+
+    /// Prune keeps a pack's unmarked listing over any marked one, so a blob
+    /// only the marked listing lists is lost to the next prune, not brought
+    /// back. A real pack's listings list the same blobs; listings that
+    /// differ come only from a damaged index (#2165, review Kimi 1 and its
+    /// second review).
     #[test]
-    fn a_marked_listing_keeps_the_blobs_a_live_listing_of_its_pack_lacks() {
+    fn a_blob_only_a_marked_listing_lists_of_a_pack_also_listed_live_is_lost() {
         let scan = IndexScan::of([
-            file(vec![], vec![pack(0x02, &[0x0b])], vec![]),
+            file(
+                vec![],
+                vec![at(pack(0x02, &[0x0b]), "2026-12-01T00:00:00Z")],
+                vec![],
+            ),
             file(vec![pack(0x02, &[0x0a])], vec![], vec![]),
         ]);
-        assert_eq!(holders(&scan, 0x0b), [id(0x02)]);
+        assert_eq!(holders(&scan, 0x0b), []);
         assert_eq!(holders(&scan, 0x0a), []);
+    }
+
+    /// Of two marked listings of one pack, prune keeps the one marked
+    /// earlier, and brings back what that one lists alone.
+    #[test]
+    fn of_two_marked_listings_prune_keeps_the_earlier() {
+        let scan = IndexScan::of([
+            file(
+                vec![],
+                vec![at(pack(0x02, &[0x0b, 0x0c]), "2026-12-02T00:00:00Z")],
+                vec![],
+            ),
+            file(
+                vec![],
+                vec![],
+                vec![at(pack(0x02, &[0x0a, 0x0c]), "2026-12-01T00:00:00Z")],
+            ),
+        ]);
+        assert_eq!(holders(&scan, 0x0a), [id(0x02)]);
+        assert_eq!(holders(&scan, 0x0c), [id(0x02)]);
+        assert_eq!(holders(&scan, 0x0b), []);
+    }
+
+    /// Listings of one time are a tie prune breaks either way: a blob counts
+    /// only when every one of them lists it, and an unmarked one among them
+    /// may win, so then none does.
+    #[test]
+    fn a_tie_promises_only_what_every_listing_prune_may_keep_lists() {
+        let time = "2026-12-01T00:00:00Z";
+        let scan = IndexScan::of([
+            file(vec![], vec![at(pack(0x02, &[0x0a, 0x0b]), time)], vec![]),
+            file(vec![], vec![at(pack(0x02, &[0x0a]), time)], vec![]),
+            file(vec![], vec![at(pack(0x03, &[0x0d]), time)], vec![]),
+            file(vec![at(pack(0x03, &[0x0e]), time)], vec![], vec![]),
+        ]);
+        assert_eq!(holders(&scan, 0x0a), [id(0x02)]);
+        assert_eq!(holders(&scan, 0x0b), []);
+        assert_eq!(holders(&scan, 0x0d), []);
     }
 
     /// rustic writes a tree's ID in its errors by its first 8 hex digits;
@@ -249,5 +394,38 @@ mod tests {
         ]);
         assert_eq!(scan.unread(), Some((2, "first")));
         assert_eq!(holders(&scan, 0x22), [id(0x02)]);
+    }
+
+    /// A repository's index file that can't be decrypted is counted and
+    /// left out by the read, never a failure: the scan runs after rustic's
+    /// own read of the same files, which could have read it (#2165, review
+    /// Kimi, second review).
+    #[test]
+    fn the_read_leaves_out_and_counts_an_index_file_it_cant_decrypt() {
+        use rustic_backend::BackendOptions;
+        use rustic_core::{ConfigOptions, Credentials, KeyOptions, RepositoryOptions};
+
+        let folder = tempfile::tempdir().unwrap();
+        let backends = BackendOptions::default()
+            .repository(folder.path().to_string_lossy().into_owned())
+            .to_backends()
+            .unwrap();
+        let repository = Repository::new(&RepositoryOptions::default().no_cache(true), &backends)
+            .unwrap()
+            .init(
+                &Credentials::password("canary-not-a-secret"),
+                &KeyOptions::default(),
+                &ConfigOptions::default(),
+            )
+            .unwrap();
+        assert_eq!(IndexScan::read(&repository), IndexScan::default());
+        let index = folder.path().join("index");
+        std::fs::create_dir_all(&index).unwrap();
+        std::fs::write(index.join(hex(0x0f)), b"not an index file").unwrap();
+
+        let scan = IndexScan::read(&repository);
+
+        assert_eq!(scan.unread().map(|(count, _)| count), Some(1));
+        assert_eq!(scan.kept, []);
     }
 }

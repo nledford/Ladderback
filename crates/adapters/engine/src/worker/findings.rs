@@ -271,66 +271,77 @@ pub(crate) struct CheckReport {
 }
 
 /// The data snapshots use that the index the check walked doesn't list,
-/// each piece once, in the order found, with rustic's words for it.
-#[derive(Default)]
+/// counted by kind, each piece once, with rustic's words for the first of
+/// each kind: never a message for every piece, however many rustic found.
 struct Gaps {
-    found: Vec<(Missing, String)>,
-    /// The full IDs of the trees found, which the tree that stopped the
-    /// walk repeats by its short ID.
+    /// The marked packs prune keeps, from the scan, once something is
+    /// missing.
+    scan: IndexScan,
+    /// The cold half's packs the storage doesn't hold as the index lists.
+    gone: BTreeSet<Id>,
+    /// The full IDs of the trees and the data counted.
     trees: BTreeSet<Id>,
     data: BTreeSet<Id>,
+    /// The short IDs of the trees that stopped the walk counted.
+    stopped: BTreeSet<String>,
+    incomplete: Tally,
+    awaiting: Tally,
 }
 
 /// How many pieces of data of one kind, and rustic's words for the first.
 type Tally = (u64, Option<String>);
 
 impl Gaps {
-    /// Keeps `missing`, which rustic found in `words`, unless it was kept
-    /// already: rustic names a tree two folders hold, or a blob two files
-    /// hold, once for each, and the tree that stopped its walk again, by its
-    /// short ID, after its full ID. A short ID repeats only a tree's.
-    fn add(&mut self, missing: Missing, words: String) {
-        let new = match &missing {
-            Missing::Tree(id) => self.trees.insert(*id),
-            Missing::Data(id) => self.data.insert(*id),
-            Missing::Stopped(short) => {
-                !self.trees.iter().any(|tree| tree.to_string() == *short)
-                    && !self.found.iter().any(|(kept, _)| *kept == missing)
-            }
-        };
-        if new {
-            self.found.push((missing, words));
+    fn new(scan: IndexScan, gone: BTreeSet<Id>) -> Gaps {
+        Gaps {
+            scan,
+            gone,
+            trees: BTreeSet::new(),
+            data: BTreeSet::new(),
+            stopped: BTreeSet::new(),
+            incomplete: (0, None),
+            awaiting: (0, None),
         }
     }
 
-    /// Each piece of data as no index file lists it or as awaiting
-    /// recovery. It awaits recovery when a marked pack lists it that the
-    /// storage still holds: one `gone` from the storage holds nothing a
-    /// prune can bring back. `scan` is read only when something is missing.
-    fn tally(self, scan: impl FnOnce() -> IndexScan, gone: &BTreeSet<Id>) -> (Tally, Tally) {
-        let mut incomplete: Tally = (0, None);
-        let mut awaiting: Tally = (0, None);
-        if self.found.is_empty() {
-            return (incomplete, awaiting);
+    /// Counts `missing`, which rustic found in `words`, unless it was
+    /// counted already: rustic names a tree two folders hold, or a blob two
+    /// files hold, once for each, and the tree that stopped its walk again,
+    /// by its short ID, after its full ID. A short ID repeats only a tree's.
+    /// It awaits recovery when a marked pack that prune keeps lists it and
+    /// the storage still holds that pack; a pack `gone` brings nothing back.
+    fn add(&mut self, missing: &Missing, words: impl FnOnce() -> String) {
+        let new = match missing {
+            Missing::Tree(id) => self.trees.insert(*id),
+            Missing::Data(id) => self.data.insert(*id),
+            Missing::Stopped(short) => {
+                let lowest = format!("{short:0<64}").parse::<Id>().ok();
+                let repeats = lowest.is_some_and(|lowest| {
+                    self.trees
+                        .range(lowest..)
+                        .next()
+                        .is_some_and(|tree| tree.to_string() == *short)
+                });
+                !repeats && self.stopped.insert(short.clone())
+            }
+        };
+        if !new {
+            return;
         }
-        let scan = scan();
-        for (missing, words) in self.found {
-            let held = |mut packs: Box<dyn Iterator<Item = &Id> + '_>| {
-                packs.any(|pack| !gone.contains(pack))
-            };
-            let recoverable = match &missing {
-                Missing::Tree(id) | Missing::Data(id) => held(Box::new(scan.holders(*id))),
-                Missing::Stopped(short) => held(Box::new(scan.tree_holders(short))),
-            };
-            let (count, first) = if recoverable {
-                &mut awaiting
-            } else {
-                &mut incomplete
-            };
-            *count = count.saturating_add(1);
-            first.get_or_insert(words);
+        let held = |pack: &Id| !self.gone.contains(pack);
+        let recoverable = match missing {
+            Missing::Tree(id) | Missing::Data(id) => self.scan.holders(*id).any(held),
+            Missing::Stopped(short) => self.scan.tree_holders(short).any(held),
+        };
+        let (count, first) = if recoverable {
+            &mut self.awaiting
+        } else {
+            &mut self.incomplete
+        };
+        *count = count.saturating_add(1);
+        if first.is_none() {
+            *first = Some(words());
         }
-        (incomplete, awaiting)
     }
 }
 
@@ -362,25 +373,38 @@ fn summaries(incomplete: &Tally, awaiting: &Tally) -> Vec<(WarningCode, String)>
 /// Data a snapshot uses that the index doesn't list is folded into one
 /// warning for each kind, sent before everything else: `scan`, run only
 /// when there is such data, tells data no index file lists from data only
-/// marked packs hold (#2165). The error that stopped the walk through the
-/// trees is sent as well, in rustic's words, since it says the walk
-/// stopped.
+/// marked packs hold (#2165). The findings are read twice: first for the
+/// packs gone from storage and whether any data is missing, then to send
+/// them. The error that stopped the walk through the trees is sent as well,
+/// in rustic's words, since it says the walk stopped.
 pub(crate) fn check_report<L: Debug, F: Debug + Display>(
     findings: &[(L, F)],
     scan: impl FnOnce() -> IndexScan,
 ) -> CheckReport {
+    let mut gone = BTreeSet::new();
+    let mut any_missing = false;
+    for (level, found) in findings {
+        let debug = format!("{found:?}");
+        gone.extend(pack_gone(&debug));
+        any_missing |= finding_code(level) == WarningCode::CheckError
+            && matches!(finding_of(&debug, found), Finding::NotInIndex(_));
+    }
+    let mut gaps = Gaps::new(
+        if any_missing {
+            scan()
+        } else {
+            IndexScan::default()
+        },
+        gone,
+    );
     let mut errors = Vec::new();
     let mut rest = Vec::new();
     let mut unindexed = 0_u64;
-    let mut gaps = Gaps::default();
-    let mut gone = BTreeSet::new();
     let mut trees_walked = true;
     for (level, found) in findings {
         let code = finding_code(level);
         let is_error = code == WarningCode::CheckError;
-        let debug = format!("{found:?}");
-        gone.extend(pack_gone(&debug));
-        let found_as = finding_of(&debug, found);
+        let found_as = finding_of(&format!("{found:?}"), found);
         if matches!(
             found_as,
             Finding::NotInIndex(Missing::Stopped(_)) | Finding::WalkStopped(_)
@@ -393,13 +417,11 @@ pub(crate) fn check_report<L: Debug, F: Debug + Display>(
                 continue;
             }
             Finding::NotInIndex(missing) if is_error => {
-                let words = without_advice(&found.to_string());
-                let stopped = matches!(missing, Missing::Stopped(_));
-                gaps.add(missing, words.clone());
-                if !stopped {
+                gaps.add(&missing, || without_advice(&found.to_string()));
+                if !matches!(missing, Missing::Stopped(_)) {
                     continue;
                 }
-                (code, words)
+                (code, without_advice(&found.to_string()))
             }
             Finding::WalkStopped(words) => (code, words),
             Finding::Worded(worded) if worded.is_error() == is_error => {
@@ -421,8 +443,7 @@ pub(crate) fn check_report<L: Debug, F: Debug + Display>(
         (note.code(), note.detail())
     });
     let count = |sent: &[(WarningCode, String)]| u64::try_from(sent.len()).unwrap_or(u64::MAX);
-    let (incomplete, awaiting) = gaps.tally(scan, &gone);
-    let summaries = summaries(&incomplete, &awaiting);
+    let summaries = summaries(&gaps.incomplete, &gaps.awaiting);
     CheckReport {
         errors: count(&errors).saturating_add(count(&summaries)),
         warnings: count(&rest).saturating_add(u64::from(note.is_some())),
@@ -432,8 +453,8 @@ pub(crate) fn check_report<L: Debug, F: Debug + Display>(
             .chain(note)
             .chain(rest)
             .collect(),
-        index_incomplete: incomplete.0,
-        awaiting_recovery: awaiting.0,
+        index_incomplete: gaps.incomplete.0,
+        awaiting_recovery: gaps.awaiting.0,
         trees_walked,
     }
 }
@@ -1139,6 +1160,29 @@ mod tests {
         assert_eq!((report.index_incomplete, report.awaiting_recovery), (1, 1));
         let report = check_report(&found, IndexScan::default);
         assert_eq!((report.index_incomplete, report.awaiting_recovery), (2, 0));
+    }
+
+    /// However many pieces of data are missing, rustic's words are kept
+    /// for the first of each kind alone (#2165, review Kimi, second review).
+    #[test]
+    fn missing_data_keeps_one_message_for_each_kind_however_many() {
+        let scan = IndexScan::marking(&[(DATA, PACK, false)]);
+        let mut gaps = Gaps::new(scan, BTreeSet::new());
+        let mut worded = 0;
+        for n in 0..10_000_u32 {
+            let hex = format!("{n:064x}");
+            gaps.add(&Missing::Data(id(&hex)), || {
+                worded += 1;
+                format!("piece {n}")
+            });
+        }
+        gaps.add(&Missing::Data(id(DATA)), || {
+            worded += 1;
+            "marked".to_owned()
+        });
+        assert_eq!(worded, 2);
+        assert_eq!(gaps.incomplete, (10_000, Some("piece 0".to_owned())));
+        assert_eq!(gaps.awaiting, (1, Some("marked".to_owned())));
     }
 
     /// Two trees whose IDs share their first 8 digits are two pieces of

@@ -214,7 +214,14 @@ async fn data_only_marked_packs_gone_from_storage_hold_is_an_incomplete_index() 
     }
     assert!(!marked.is_empty(), "the prune marked packs");
     for pack in &marked {
-        fs::remove_file(scratch.repo_dir().join("data").join(pack.get(..2).unwrap()).join(pack)).unwrap();
+        fs::remove_file(
+            scratch
+                .repo_dir()
+                .join("data")
+                .join(pack.get(..2).unwrap())
+                .join(pack),
+        )
+        .unwrap();
     }
 
     let (warnings, summary) = checked(&location).await;
