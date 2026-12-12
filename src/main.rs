@@ -190,6 +190,15 @@ enum Command {
         #[arg(long, hide = true, value_parser = engine::job::priority_arg::parse)]
         priority: Option<domain::planning::Lowering>,
     },
+    // Guards a child the daemon starts: stops the child's process group
+    // once the daemon is gone (§16, decision 219). Started by the daemon,
+    // with its arguments read by the guard itself, `--v1` first; hidden as
+    // `worker` is.
+    #[command(hide = true)]
+    Guard {
+        #[arg(hide = true, num_args = 0.., allow_hyphen_values = true, trailing_var_arg = true)]
+        arguments: Vec<std::ffi::OsString>,
+    },
 }
 
 // What `ladderback mcp` does instead of serving. Not a doc comment: `clap`
@@ -435,6 +444,7 @@ fn main() -> ExitCode {
             call: None,
             ..
         } => serve_mcp(McpMode::of(connect, token_file, scratch), plain),
+        Command::Guard { arguments } => ExitCode::from(lifeline::guard::run(arguments)),
         Command::Worker { priority } => {
             // Before it reads its job, which carries the secrets (decision
             // 98). The kernel set the dumpable flag again when it started.

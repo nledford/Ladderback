@@ -421,6 +421,9 @@ engine.workspace = true
 futures.workspace = true
 http-adapter.workspace = true
 interop.workspace = true
+# `ladderback guard`, which the daemon starts beside a child (§16,
+# decision 219).
+lifeline.workspace = true
 # The daemon formats numbers and instants with ICU4X; the web UI's `l10n` has
 # no `icu` feature, so a browser never downloads the locale data.
 l10n = { workspace = true, features = ["icu"] }

@@ -3388,6 +3388,7 @@ dependencies = [
  "http-adapter",
  "interop",
  "l10n",
+ "lifeline",
  "log",
  "mcp",
  "nix 0.32.0",
