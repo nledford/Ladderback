@@ -29,6 +29,11 @@ pub(super) struct Hub {
 
 impl Hub {
     pub(super) fn new(seed: u64) -> Self {
+        Self::running(seed, "0.0.0-test")
+    }
+
+    /// A hub of the build `version`.
+    pub(super) fn running(seed: u64, version: &str) -> Self {
         let registry = Arc::new(InMemoryAgentRegistry::new());
         let identity = Arc::new(InMemoryIdentity::default());
         let clock = Arc::new(FakeClock::new(
@@ -40,7 +45,7 @@ impl Hub {
             Arc::new(FakeSigning),
             Arc::new(SeededRandom::new(seed)),
             clock.clone(),
-            "0.0.0-test".to_owned(),
+            version.to_owned(),
         );
         Self {
             registry,

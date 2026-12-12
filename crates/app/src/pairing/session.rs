@@ -189,7 +189,7 @@ impl HubPairing {
                 match self.challenge(&session.keys, &connect, session.exporter) {
                     Ok((challenge, handshake)) => {
                         session.stage = Stage::Challenged(handshake);
-                        HubStep::Reply(challenge_frame(&challenge, self.own_version().as_ref()))
+                        HubStep::Reply(challenge_frame(&challenge, self.own_release().as_ref()))
                     }
                     Err(HubPairingError::BindingUnavailable) => {
                         HubStep::Close(BINDING_UNAVAILABLE.into())
@@ -199,7 +199,16 @@ impl HubPairing {
             }
             (AgentMessage::Pair(pair), Stage::Challenged(handshake)) => {
                 match self.pair(&session.keys, &handshake, &pair).await {
-                    Ok(answer) => HubStep::Last(answer_frame(&answer)),
+                    Ok(answer) => {
+                        // Its `Pair` read and was taken: the builds read
+                        // each other's frames (#2031).
+                        if matches!(answer, PairAnswer::Paired(_)) {
+                            if let Some(agent) = session.machine {
+                                self.no_longer_refused(agent).await;
+                            }
+                        }
+                        HubStep::Last(answer_frame(&answer))
+                    }
                     Err(error) => HubStep::Fail(error),
                 }
             }
@@ -330,7 +339,7 @@ impl HubPairing {
         {
             self.refused(agent, mismatch).await;
         }
-        CloseReason::version_mismatch(hub.as_ref())
+        CloseReason::version_mismatch(self.own_release().as_ref())
     }
 
     /// The hub's command of `kind` holding `payload` to the agent it syncs

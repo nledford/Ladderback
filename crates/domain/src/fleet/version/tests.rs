@@ -125,3 +125,16 @@ fn a_version_that_isnt_semver_stands_nowhere_against_another() {
         assert_eq!(against("0.6.0", text), None, "against {text}");
     }
 }
+
+/// What a peer that hasn't proved itself is told of a build: its release,
+/// without the commit or whether it had changes (#2031; web-ui.md).
+#[test]
+fn a_release_drops_the_build_metadata() {
+    assert_eq!(version("0.7.0+3f937cf.dirty").release().as_str(), "0.7.0");
+    assert_eq!(
+        version("0.7.0-rc.1+3f937cf").release().as_str(),
+        "0.7.0-rc.1"
+    );
+    assert_eq!(version("0.7.0").release().as_str(), "0.7.0");
+    assert_eq!(version("+3f937cf").release().as_str(), "+3f937cf");
+}

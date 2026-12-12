@@ -42,7 +42,7 @@ Feature: The hub says when it refuses a machine's connection, and why
     And an agent paired with a hub
     And a person approved the agent on the hub
     When the agent, running Ladderback "0.7.0+a1b2c3d", sends its hub a proof the hub can't read
-    Then the hub closes the connection with "version-mismatch 0.7.0+3f937cf"
+    Then the hub closes the connection with "version-mismatch 0.7.0"
     And the hub shows the agent's connection refused, its build "0.7.0+a1b2c3d" another build of the hub's "0.7.0+3f937cf"
 
   Scenario: A frame the hub can't read from the hub's own build is a fault, and nothing is kept

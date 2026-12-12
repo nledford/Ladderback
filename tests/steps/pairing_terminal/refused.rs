@@ -105,6 +105,11 @@ async fn page_shows_refused(agent: &mut Agent, hostname: String, version: String
         .refused_connection
         .unwrap_or_else(|| panic!("{hostname} isn't shown refused: {body}"));
     assert_eq!(refused.machine_version.as_deref(), Some(version.as_str()));
-    assert_eq!(refused.hub_version.as_deref(), Some(hub.as_str()));
+    // The close named the hub's release; its page names its whole build.
+    let shown = refused.hub_version.unwrap_or_default();
+    assert!(
+        shown.starts_with(hub.as_str()),
+        "{shown:?} isn't of {hub:?}"
+    );
     assert_eq!(refused.older, api::RefusedOlderDto::Machine);
 }

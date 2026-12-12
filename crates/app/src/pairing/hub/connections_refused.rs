@@ -20,6 +20,13 @@ impl HubPairing {
         MachineVersion::parse(&self.version).ok()
     }
 
+    /// What a peer that hasn't proved itself is told of the hub's build:
+    /// its release, without the commit or whether it had changes, as a
+    /// page before sign-in is (#2031; web-ui.md).
+    pub(in crate::pairing) fn own_release(&self) -> Option<MachineVersion> {
+        self.own_version().map(|version| version.release())
+    }
+
     /// The connection of `agent` the hub last refused while it said who it
     /// was, until one of its connections gets past the handshake.
     pub fn refused_connection(&self, agent: AgentId) -> Option<RefusedConnection> {
@@ -53,16 +60,19 @@ impl HubPairing {
             mismatch,
         };
         let line = super::logged::refused_connection(agent, &refused.mismatch);
-        let first = self
+        let before = self
             .refused_connections
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(agent, refused)
-            .is_none();
-        if first {
+            .insert(agent, refused.clone());
+        if before.is_none() {
             log::warn!("{line}");
         }
-        self.tell(refused_event(agent)).await;
+        // Told when the refusal starts or its builds change, never at each
+        // attempt of a machine that retries.
+        if before.map(|before| before.mismatch) != Some(refused.mismatch) {
+            self.tell(refused_event(agent)).await;
+        }
     }
 
     /// Forgets the refused connection of `agent`, whom a person removed:

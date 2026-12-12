@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use domain::AgentId;
-use domain::fleet::{Hostname, HubRoute, MachineZone, PairingToken, RouteRefused};
+use domain::fleet::{Hostname, HubRoute, MachineVersion, MachineZone, PairingToken, RouteRefused};
 
 use super::agent::{AgentPairing, AgentPairingError, PairedHub};
 use super::wire::{HubMessage, connect_frame, hub_message, pair_frame};
@@ -13,6 +13,9 @@ use crate::ports::{HubConnector, LinkError};
 pub struct PairWithHub {
     pairing: AgentPairing,
     connector: Arc<dyn HubConnector>,
+    /// The machine's build, which its `Connect` names, so a hub that can't
+    /// read its `Pair` says which side to upgrade (#2031).
+    version: Option<MachineVersion>,
 }
 
 /// Why `pair` didn't pair. None carries anything of the token (I4).
@@ -42,7 +45,18 @@ impl From<AgentPairingError> for PairFailure {
 
 impl PairWithHub {
     pub fn new(pairing: AgentPairing, connector: Arc<dyn HubConnector>) -> Self {
-        Self { pairing, connector }
+        Self {
+            pairing,
+            connector,
+            version: None,
+        }
+    }
+
+    /// This client, naming `version` as the machine's build: none when
+    /// its build doesn't read as a version.
+    #[must_use]
+    pub fn with_version(self, version: Option<MachineVersion>) -> Self {
+        Self { version, ..self }
     }
 
     /// What `pair` checks of `token` before anything is sent: the route to
@@ -72,8 +86,8 @@ impl PairWithHub {
             .connect(token, agent_id, hostname, zone)
             .await?;
         let mut link = self.connector.connect(&route).await?;
-        // Pairing names no build: the pairing's own refusals are signed.
-        link.send(&connect_frame(&connect, None)).await?;
+        link.send(&connect_frame(&connect, self.version.as_ref()))
+            .await?;
         let HubMessage::Challenge(challenge) = read(link.receive().await?)? else {
             return Err(PairFailure::OutOfTurn);
         };

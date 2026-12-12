@@ -446,7 +446,9 @@ fn the_largest_challenge_fits_a_frame() {
 fn a_connect_that_does_not_read_still_names_its_machine_and_build() {
     let head = |text: &str| ConnectHead::from_text(text);
     assert_eq!(
-        head(r#"{"type":"connect","machine_id":"m","binding_kind":"later","machine_version":"0.8.0"}"#),
+        head(
+            r#"{"type":"connect","machine_id":"m","binding_kind":"later","machine_version":"0.8.0"}"#
+        ),
         Some(ConnectHead {
             machine_id: Some("m".to_owned()),
             version: Some("0.8.0".to_owned()),
