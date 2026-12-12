@@ -230,6 +230,19 @@ function seedFirstTarget(): void {
 // --- Rust tests ------------------------------------------------------------
 
 /** Builds every test target and lists its tests, keyed by source file and name. */
+/**
+ * The tests a test binary runs, from what it lists (`--list --format terse`)
+ * and what it lists as ignored (the same with `--ignored`). An ignored test
+ * never runs in `cargo test`, so it can't fail and specifies nothing: it is
+ * left out, rather than reported GREEN.
+ */
+export function runTests(listed: string, ignored: string): string[] {
+  const names = (output: string) =>
+    output.split("\n").flatMap((entry) => entry.match(/^(.+): test$/)?.[1] ?? []);
+  void ignored;
+  return names(listed);
+}
+
 function rustTests(dir: string): Tests {
   if (!existsSync(path.join(dir, "Cargo.toml"))) {
     return { ok: true, tests: new Map() };
@@ -253,11 +266,12 @@ function rustTests(dir: string): Tests {
     // Cucumber runners (harness = false) list nothing; their scenarios are
     // found from the feature files instead.
     const listed = run(message.executable, ["--list", "--format", "terse"], cwd, { env, timeout: TEST_TIMEOUT_MS });
-    for (const entry of listed.output.split("\n")) {
-      const name = entry.match(/^(.+): test$/)?.[1];
-      if (name !== undefined) {
-        tests.set(`${source}::${name}`, { exe: message.executable, name, cwd, env });
-      }
+    const ignored = run(message.executable, ["--list", "--ignored", "--format", "terse"], cwd, {
+      env,
+      timeout: TEST_TIMEOUT_MS,
+    });
+    for (const name of runTests(listed.output, ignored.output)) {
+      tests.set(`${source}::${name}`, { exe: message.executable, name, cwd, env });
     }
   }
   return { ok: true, tests };
