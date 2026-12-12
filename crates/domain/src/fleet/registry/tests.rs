@@ -172,6 +172,7 @@ fn a_pending_lookalike_is_flagged_with_the_agent_it_looks_like() {
                 second_machine_at: None,
                 old_hub_gone: None,
                 held_after_leaving: None,
+                refused_connection: None,
                 intake: None,
             },
             ListedAgent {
@@ -184,6 +185,7 @@ fn a_pending_lookalike_is_flagged_with_the_agent_it_looks_like() {
                 second_machine_at: None,
                 old_hub_gone: None,
                 held_after_leaving: None,
+                refused_connection: None,
                 intake: None,
             },
             ListedAgent {
@@ -192,6 +194,7 @@ fn a_pending_lookalike_is_flagged_with_the_agent_it_looks_like() {
                 second_machine_at: None,
                 old_hub_gone: None,
                 held_after_leaving: None,
+                refused_connection: None,
                 intake: None,
             },
         ]

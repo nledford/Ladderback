@@ -2,6 +2,8 @@
 
 **Handshake 1, at `/sync/v1`, changes in place and gains two required fields: `Challenge.recoveries`, the hub's kept `recovery-handover` and `recovery-rotation` statements, at most 8, an empty list when there are none; and `Proof.machine_key`, the machine's public key, which the machine proof's signed bytes already hold. No `/sync/v2` and no handshake 2 are built. Before 1.0 every protocol and API stays at version 1 and changes in place, a change that breaks older instances included; from 1.0 the versioning rules apply as written** (recorded 2026-12-03, the maintainer's rule of 2026-12-03; #1468, part of #1466; §7.2). It supersedes [decision 188](188-handshake-2-adds-a-machines-key-to-its-proof.md), which was never built.
 
+**Amended 2026-12-12 ([decision 219](219-a-hub-says-when-it-refuses-a-machines-connection.md), #2031):** a frame the hub can't read closes `version-mismatch` and the hub's release unless the machine's `Connect` named the hub's own build.
+
 ## Why
 
 - **Recovery has to reach a machine.** A machine follows a recovery from its pinned recovery key ([decision 120](120-agent-hub-connection-security.md), "Rotation, recovery and the handover chain"), so it needs the hub's recovery statements before it checks the hub key. The `Challenge` that shipped in 0.6.0 carries none. A hub recovered onto an empty disk needs a machine's key to hold it pending ([decision 185](185-a-hub-recovered-onto-an-empty-disk-takes-its-machines-back-pending.md)), and the `Proof` that shipped carries none either.
@@ -20,7 +22,7 @@
 
 ## Upgrading
 
-- **The hub first, then its machines,** as the upgrade notes already say. Both must run the release that builds this decision. An upgraded hub can't read an older machine's `Proof`, which lacks `machine_key`, and closes the connection with `protocol-error`; that machine says it couldn't connect and keeps backing up locally ([decision 88](88-hub-and-agent-version-compatibility.md), item 6) until it is upgraded.
+- **The hub first, then its machines,** as the upgrade notes already say. Both must run the release that builds this decision. An upgraded hub can't read an older machine's `Proof`, which lacks `machine_key`, and closes the connection with `protocol-error` (since [decision 219](219-a-hub-says-when-it-refuses-a-machines-connection.md), `version-mismatch` and the hub's release); that machine says it couldn't connect and keeps backing up locally ([decision 88](88-hub-and-agent-version-compatibility.md), item 6) until it is upgraded.
 - **A machine upgraded first** can't read an older hub's `Challenge`, which lacks `recoveries`. It closes before `Proof`, sending nothing, and keeps backing up locally until the hub is upgraded.
 - **No compatibility path is kept,** in either direction. Nothing stored changes here: the pin, the registry and the key files keep their form. Should an existing instance ever need data changed for this, a custom script updates it, as the maintainer's rule has it.
 

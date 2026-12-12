@@ -443,6 +443,7 @@ fn reads_the_same(a: &HubAgentDto, b: &HubAgentDto) -> bool {
         second_machine_at,
         old_hub_gone,
         held_after_leaving,
+        refused_connection,
         recovered,
         shares_name,
         shares_id,
@@ -457,6 +458,7 @@ fn reads_the_same(a: &HubAgentDto, b: &HubAgentDto) -> bool {
         && said_the_same(old_hub_gone.as_ref(), b.old_hub_gone.as_ref())
         && held_after_leaving.as_ref().map(|held| &held.until)
             == b.held_after_leaving.as_ref().map(|held| &held.until)
+        && *refused_connection == b.refused_connection
         && *recovered == b.recovered
         && *shares_name == b.shares_name
         && *shares_id == b.shares_id
@@ -685,8 +687,9 @@ fn fewest_apart<'a>(
 
 /// The notes in `row`'s Note column, in order: that it came back after the
 /// recovery, that it shares its machine ID or its name, the machine its
-/// hostname looks like, and the second computer the hub refused under its
-/// ID (decision 150).
+/// hostname looks like, the second computer the hub refused under its ID
+/// (decision 150), and the builds that don't read each other's messages
+/// (#2031).
 pub(crate) fn row_notes(row: &HubAgentDto) -> Vec<Words> {
     let bare = |id| Words { id, args: vec![] };
     [
@@ -698,6 +701,9 @@ pub(crate) fn row_notes(row: &HubAgentDto) -> Vec<Words> {
             args: vec![("hostname", MsgArg::Text(like.hostname.clone()))],
         }),
         second_computer(row),
+        row.refused_connection
+            .as_ref()
+            .map(|refused| crate::dashboard::refused_connection_words(&row.hostname, refused)),
     ]
     .into_iter()
     .flatten()
@@ -1002,8 +1008,9 @@ fn started_waiting(held: &[HubAgentDto], agents: &[HubAgentDto]) -> usize {
 pub(crate) enum Heard {
     /// Nothing its lists show changed.
     Nothing,
-    /// A machine was approved or removed, or the hub kept something it said
-    /// that its note shows: the lists are read again.
+    /// A machine was approved or removed, the hub kept something it said
+    /// that its note shows, or its refused connection changed (#2031): the
+    /// lists are read again.
     ReadAgain,
     /// The machine named here started waiting for approval: the lists are
     /// read again, and the page says so politely while it isn't paused.
@@ -1016,7 +1023,8 @@ pub(crate) fn heard(event: &UiEvent) -> Heard {
         UiEvent::MachinePending { hostname, .. } => Heard::Waiting(hostname.clone()),
         UiEvent::MachineApproved { .. }
         | UiEvent::MachineRemoved { .. }
-        | UiEvent::MachineNoted { .. } => Heard::ReadAgain,
+        | UiEvent::MachineNoted { .. }
+        | UiEvent::MachineRefused { .. } => Heard::ReadAgain,
         _ => Heard::Nothing,
     }
 }
@@ -1044,6 +1052,7 @@ mod tests {
             second_machine_at: None,
             old_hub_gone: None,
             held_after_leaving: None,
+            refused_connection: None,
             recovered: false,
             shares_name: false,
             shares_id: false,
@@ -1092,6 +1101,11 @@ mod tests {
             at: at(),
         };
         assert_eq!(heard(&removed), Heard::ReadAgain);
+        // #2031: a refusal that starts, changes or clears shows on the row.
+        let refused = UiEvent::MachineRefused {
+            machine: "agent-demo-laptop".to_owned(),
+        };
+        assert_eq!(heard(&refused), Heard::ReadAgain);
         for other in [
             UiEvent::MachineReported {
                 machine: "agent-demo-laptop".to_owned(),

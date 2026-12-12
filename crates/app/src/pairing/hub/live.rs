@@ -79,7 +79,10 @@ impl HubPairing {
         agent: AgentId,
         payload: &[u8],
     ) -> Result<Answered, HubPairingError> {
-        let (Some(inbox), Ok(plans)) = (&self.inbox, read_plans(payload)) else {
+        let Some(inbox) = &self.inbox else {
+            return Ok(Err(MessageRefused::NotTaken));
+        };
+        let Ok(plans) = read_plans(payload) else {
             return Ok(Err(MessageRefused::Unexpected));
         };
         inbox.keep_plans(agent, &plans).await?;
@@ -97,7 +100,10 @@ impl HubPairing {
         agent: AgentId,
         payload: &[u8],
     ) -> Result<Answered, HubPairingError> {
-        let (Some(inbox), Ok(progress)) = (&self.inbox, read_progress(payload)) else {
+        let Some(inbox) = &self.inbox else {
+            return Ok(Err(MessageRefused::NotTaken));
+        };
+        let Ok(progress) = read_progress(payload) else {
             return Ok(Err(MessageRefused::Unexpected));
         };
         inbox.keep_progress(agent, &progress).await?;

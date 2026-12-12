@@ -979,7 +979,7 @@ async fn a_waiting_machines_session_ends_at_its_welcome() {
                 .unwrap();
             let step = hub
                 .pairing
-                .step(&mut session, &connect_frame(&opened.connect))
+                .step(&mut session, &connect_frame(&opened.connect, None))
                 .await;
             let HubStep::Reply(frame) = step else {
                 panic!("a challenge: {step:?}");
@@ -1015,7 +1015,7 @@ async fn a_waiting_machines_session_ends_at_its_welcome() {
         hub.pairing
             .step(&mut session, &agent_envelope_frame(&next))
             .await,
-        HubStep::Close(PROTOCOL_ERROR)
+        HubStep::Close(reason) if reason.as_str() == PROTOCOL_ERROR
     ));
     let read = hub.registry.intake(hub.clock.now()).await.unwrap();
     let [entry] = read.entries.as_slice() else {
@@ -1040,10 +1040,14 @@ async fn a_waiting_machines_session_ends_at_its_welcome() {
         .pairing
         .step(&mut session, &agent_envelope_frame(&first))
         .await;
+    // The hub read the `Hello` and knows why it won't take it: a refusal,
+    // not a skew, so it closes `protocol-error` and records nothing
+    // (#2031).
     assert!(
-        matches!(step, HubStep::Close(PROTOCOL_ERROR)),
+        matches!(&step, HubStep::Close(reason) if reason.as_str() == PROTOCOL_ERROR),
         "closed unanswered: {step:?}"
     );
+    assert_eq!(hub.pairing.refused_connection(agent_id(2)), None);
 }
 
 mod approval;

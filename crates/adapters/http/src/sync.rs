@@ -115,11 +115,13 @@ mod served {
 
     use api::sync::{AgentFrame, MAX_FRAME_BYTES, MAX_HANDSHAKE_FRAME_BYTES, PATH};
     use app::pairing::{
-        CloseConnection, CommandQueue, HubPairing, HubSession, HubStep, OutgoingCommand,
-        PROTOCOL_ERROR,
+        CloseConnection, CloseReason, CommandQueue, HubPairing, HubSession, HubStep,
+        OutgoingCommand,
     };
     use axum::Router;
-    use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade, close_code};
+    use axum::extract::ws::{
+        CloseFrame, Message, Utf8Bytes, WebSocket, WebSocketUpgrade, close_code,
+    };
     use axum::extract::{ConnectInfo, Extension};
     use axum::routing::get;
     use domain::AgentId;
@@ -330,7 +332,7 @@ mod served {
         /// The pairing was answered.
         Answered,
         /// Closed with this reason, unanswered.
-        Refused(&'static str),
+        Refused(CloseReason),
         /// Closed with no reason: the agent left, the time ran out, it was
         /// evicted, a newer connection of the agent replaced it, or the hub
         /// couldn't take a step.
@@ -346,8 +348,11 @@ mod served {
 
     /// What the agent sent next.
     enum Next {
-        Frame(AgentFrame),
-        Unreadable,
+        /// A frame, with its text, which an unreadable step reads again:
+        /// shared with the socket's message, not copied.
+        Frame(AgentFrame, Utf8Bytes),
+        /// Text that doesn't read as a frame of this build.
+        Unreadable(Utf8Bytes),
         Gone,
     }
 
@@ -391,9 +396,9 @@ mod served {
                 }
             };
             let (code, reason) = match end {
-                End::Answered => (close_code::NORMAL, ""),
-                End::Refused(reason) => (close_code::POLICY, reason),
-                End::Dropped => (close_code::POLICY, ""),
+                End::Answered => (close_code::NORMAL, String::new()),
+                End::Refused(reason) => (close_code::POLICY, reason.as_str().to_owned()),
+                End::Dropped => (close_code::POLICY, String::new()),
             };
             let close = CloseFrame {
                 code,
@@ -568,9 +573,13 @@ mod served {
             session: &mut HubSession,
             read: Next,
         ) -> Option<End> {
-            let frame = match read {
-                Next::Frame(frame) => frame,
-                Next::Unreadable => return Some(End::Refused(PROTOCOL_ERROR)),
+            let (frame, text) = match read {
+                Next::Frame(frame, text) => (frame, text),
+                Next::Unreadable(text) => {
+                    return Some(End::Refused(
+                        self.pairing.unreadable(session, text.as_str()).await,
+                    ));
+                }
                 Next::Gone => return Some(End::Dropped),
             };
             match self.pairing.step(session, &frame).await {
@@ -585,6 +594,9 @@ mod served {
                     Some(End::Answered)
                 }
                 HubStep::Close(reason) => Some(End::Refused(reason)),
+                HubStep::Unreadable => Some(End::Refused(
+                    self.pairing.unreadable(session, text.as_str()).await,
+                )),
                 HubStep::Fail(error) => {
                     log::warn!("/sync/v1: the hub couldn't take a step: {error:?}");
                     Some(End::Dropped)
@@ -600,11 +612,11 @@ mod served {
             return match socket.recv().await {
                 Some(Ok(Message::Text(text))) if text.len() > bound => Next::Gone,
                 Some(Ok(Message::Text(text))) => match AgentFrame::from_text(text.as_str()) {
-                    Ok(frame) => Next::Frame(frame),
-                    Err(_) => Next::Unreadable,
+                    Ok(frame) => Next::Frame(frame, text),
+                    Err(_) => Next::Unreadable(text),
                 },
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
-                Some(Ok(Message::Binary(_))) => Next::Unreadable,
+                Some(Ok(Message::Binary(_))) => Next::Unreadable(Utf8Bytes::default()),
                 Some(Ok(Message::Close(_)) | Err(_)) | None => Next::Gone,
             };
         }

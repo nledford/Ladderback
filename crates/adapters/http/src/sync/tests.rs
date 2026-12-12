@@ -60,6 +60,7 @@ fn connect(binding_kind: u8) -> Message {
             machine_id: "00000000-0000-0000-0000-000000000001".to_owned(),
             machine_nonce: "A".repeat(43),
             binding_kind,
+            machine_version: None,
         }
         .to_text(),
     )
@@ -142,14 +143,57 @@ async fn a_connect_binding_to_tls_closes_binding_unavailable_here() {
 }
 
 #[tokio::test]
-async fn a_frame_that_isnt_one_closes_protocol_error() {
+/// A first frame that isn't one names no build: the machine is older than
+/// the check, so the hub names its own (#2031).
+async fn a_frame_that_isnt_one_closes_version_mismatch() {
     let address = serve(&SyncHub::serving(pairing())).await;
     let mut socket = open(&address).await;
     socket
         .send(Message::text("{\"type\":\"hello\"}"))
         .await
         .unwrap();
-    assert_eq!(closed_with(&mut socket).await, PROTOCOL_ERROR);
+    assert_eq!(
+        closed_with(&mut socket).await,
+        "version-mismatch 0.0.0-test"
+    );
+}
+
+/// A `Connect` naming `version`, then a `Proof` without `machine_key`, as a
+/// build before decision 203 sends it; the hub's close reason.
+async fn unreadable_proof_after(version: &str) -> String {
+    let address = serve(&SyncHub::serving(pairing())).await;
+    let mut socket = open(&address).await;
+    let connect = AgentFrame::Connect {
+        machine_id: "00000000-0000-0000-0000-000000000001".to_owned(),
+        machine_nonce: "A".repeat(43),
+        binding_kind: 0,
+        machine_version: Some(version.to_owned()),
+    };
+    socket.send(Message::text(connect.to_text())).await.unwrap();
+    let challenge = next(&mut socket).await;
+    assert!(
+        matches!(&challenge, Some(Message::Text(text)) if text.contains("challenge")),
+        "{challenge:?}"
+    );
+    socket
+        .send(Message::text(
+            r#"{"type":"proof","counter":1,"machine_proof":"AAAA"}"#,
+        ))
+        .await
+        .unwrap();
+    closed_with(&mut socket).await
+}
+
+/// A frame the hub can't read from a machine whose `Connect` named another
+/// build closes `version-mismatch` with the hub's build; from one that
+/// named the hub's own, `protocol-error` (#2031).
+#[tokio::test]
+async fn a_frame_the_hub_cant_read_closes_naming_the_hubs_build_unless_the_builds_match() {
+    assert_eq!(
+        unreadable_proof_after("0.0.0-older").await,
+        "version-mismatch 0.0.0-test"
+    );
+    assert_eq!(unreadable_proof_after("0.0.0-test").await, PROTOCOL_ERROR);
 }
 
 /// A frame over the handshake's bound ends the connection before it is read
@@ -440,7 +484,10 @@ async fn over_built_in_tls_a_fifth_connection_from_one_address_evicts_its_oldest
     let mut sockets = five_answered(&address).await;
     assert_eq!(closed_with(&mut sockets[0]).await, "");
     sockets[1].send(Message::text("not a frame")).await.unwrap();
-    assert_eq!(closed_with(&mut sockets[1]).await, PROTOCOL_ERROR);
+    assert_eq!(
+        closed_with(&mut sockets[1]).await,
+        "version-mismatch 0.0.0-test"
+    );
 }
 
 /// Behind a proxy every connection has the proxy's address, so only the
@@ -450,7 +497,10 @@ async fn behind_a_proxy_a_fifth_connection_evicts_none() {
     let address = serve(&SyncHub::serving(pairing())).await;
     let mut sockets = five_answered(&address).await;
     sockets[0].send(Message::text("not a frame")).await.unwrap();
-    assert_eq!(closed_with(&mut sockets[0]).await, PROTOCOL_ERROR);
+    assert_eq!(
+        closed_with(&mut sockets[0]).await,
+        "version-mismatch 0.0.0-test"
+    );
 }
 
 /// `serve` without `--hub` answers 404 under `/sync/`, as a release does.

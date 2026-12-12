@@ -38,6 +38,18 @@ impl MachineVersion {
         &self.0
     }
 
+    /// The release this build is of: the version without its build
+    /// metadata (`+commit`, `.dirty`), which a peer that hasn't proved
+    /// itself is told in its place (#2031). A version that is all build
+    /// metadata is kept whole.
+    #[must_use]
+    pub fn release(&self) -> Self {
+        match self.0.split_once('+') {
+            Some((release, _)) if !release.is_empty() => Self(release.to_owned()),
+            _ => self.clone(),
+        }
+    }
+
     /// How this version stands against `other` by SemVer precedence, as
     /// the update notice orders releases: the release, then its
     /// pre-release, with build metadata ignored, so two builds of one

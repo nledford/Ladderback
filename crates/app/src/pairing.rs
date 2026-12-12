@@ -43,7 +43,8 @@ pub use machine::{
 pub use old_hub_gone::{HoldToEnd, OldHubGoneRefused, RunningHold};
 pub use page::{PageAsk, PageRefused, PairFromPage, PairingAs, paired_shown};
 pub use session::{
-    BINDING_UNAVAILABLE, HubSession, HubStep, OUTBOX_DIVERGED, PROTOCOL_ERROR, SEQUENCE_ERROR,
+    BINDING_UNAVAILABLE, CloseReason, HubSession, HubStep, OUTBOX_DIVERGED, PROTOCOL_ERROR,
+    SEQUENCE_ERROR, VERSION_MISMATCH,
 };
 pub use state::PairingState;
 pub use wire::{MAX_REPORTED_REPOSITORIES, ReadPage};

@@ -409,6 +409,11 @@ pub struct HubAgentDto {
     pub old_hub_gone: Option<OldHubGoneDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_after_leaving: Option<HeldAfterLeavingDto>,
+    /// Its connection the hub last refused because their builds don't
+    /// read each other's frames, until one gets past the handshake
+    /// (#2031).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused_connection: Option<RefusedConnectionDto>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub recovered: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -555,6 +560,39 @@ pub struct HubMachineDto {
     /// (decision 210); left out when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refused_claims: Vec<RefusedClaimDto>,
+    /// Its connection the hub last refused because their builds don't
+    /// read each other's frames, until one of its connections gets past
+    /// the handshake (#2031); left out when there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused_connection: Option<RefusedConnectionDto>,
+}
+
+/// A machine's connection the hub refused because their builds don't read
+/// each other's frames (#2031): when, on the hub's clock (RFC 3339), the
+/// hub's build and the machine's, each as written and left out when it
+/// named none, and which side runs the older release.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct RefusedConnectionDto {
+    pub at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine_version: Option<String>,
+    pub older: RefusedOlderDto,
+}
+
+/// Which side of a refused connection runs the older build, so which a
+/// person upgrades: the machine, the hub, neither by release (two builds
+/// of one release, or a version that doesn't read as SemVer), or the
+/// machine, which named no build because it is older than the check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RefusedOlderDto {
+    Machine,
+    Hub,
+    AnotherBuild,
+    BeforeTheCheck,
 }
 
 /// A machine's claim the hub refused (decision 210): the repository by the

@@ -88,12 +88,14 @@ pub(super) async fn approve(
                     );
                     None
                 });
+            let refused_connection = pairing.refused_connection(record.agent_id);
             let listed = ListedAgent {
                 record,
                 looks_like: None,
                 second_machine_at: None,
                 old_hub_gone: None,
                 held_after_leaving,
+                refused_connection,
                 intake: None,
             };
             let at = approved_at(&listed.record);
@@ -256,6 +258,10 @@ fn agent_dto(listed: &ListedAgent, now: Timestamp) -> api::HubAgentDto {
                 until: until.to_string(),
                 held_for: shown_for(until, now),
             }),
+        refused_connection: listed
+            .refused_connection
+            .as_ref()
+            .map(super::machines::refused_connection_dto),
         recovered: listed.intake.is_some(),
         shares_name: listed
             .intake

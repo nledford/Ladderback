@@ -169,6 +169,7 @@ pub(crate) fn event_shown(
             | api::UiEvent::MachineProgress { .. }
             | api::UiEvent::MachineClaims { .. }
             | api::UiEvent::MachineNoted { .. }
+            | api::UiEvent::MachineRefused { .. }
     );
     (machines || !of_machines).then(|| contents_shown(permissions, event))
 }

@@ -373,3 +373,41 @@ fn listed_entries_that_couldnt_be_read_are_counted_when_there_are_some() {
     }
     assert!(unreadable_listed(1).is_some());
 }
+
+/// The line a refused connection is logged with names the machine and both
+/// builds, and says which side to upgrade (#2031).
+#[test]
+fn a_refused_connection_names_both_builds_and_the_side_to_upgrade() {
+    use domain::fleet::{MachineVersion, VersionMismatch};
+
+    let agent = AgentId::from_uuid(Uuid::from_u128(0x0190_0000_0000_7000_8000_0000_0000_0001));
+    let version = |text: &str| Some(MachineVersion::parse(text).expect("a version"));
+    let line = |machine: Option<MachineVersion>, hub: &str| {
+        super::refused_connection(
+            agent,
+            &VersionMismatch {
+                hub: version(hub),
+                machine,
+            },
+        )
+    };
+    let machine_older = line(version("0.6.0"), "0.7.0");
+    assert_eq!(
+        machine_older,
+        "refused the connection of machine 01900000-0000-7000-8000-000000000001: it runs 0.6.0 \
+         and the hub runs 0.7.0, which don't read each other's messages; upgrade the machine to \
+         the hub's build. The next refusals aren't logged"
+    );
+    assert!(line(None, "0.7.0").contains(
+        "it runs a build older than this check and the hub runs 0.7.0, which don't read each \
+         other's messages; upgrade the machine to the hub's build."
+    ));
+    assert!(
+        line(version("0.8.0"), "0.7.0")
+            .contains("it runs 0.8.0 and the hub runs 0.7.0, which don't read each other's messages; upgrade the hub to the machine's build.")
+    );
+    assert!(
+        line(version("0.7.0+a1b2c3d"), "0.7.0+3f937cf")
+            .contains("it runs 0.7.0+a1b2c3d and the hub runs 0.7.0+3f937cf, which don't read each other's messages; run one build on both.")
+    );
+}

@@ -62,6 +62,7 @@ fn connect(link: &dyn HubLink) -> AgentFrame {
         machine_id: "00000000-0000-0000-0000-000000000001".to_owned(),
         machine_nonce: "A".repeat(43),
         binding_kind: u8::from(link.exporter().is_some()),
+        machine_version: None,
     }
 }
 

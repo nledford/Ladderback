@@ -497,3 +497,36 @@ async fn rejecting_or_removing_a_waiting_machine_drops_it_and_keeps_no_tombstone
         (StatusCode::NOT_FOUND, "machine-unknown".to_owned())
     );
 }
+
+/// Approving a machine whose connection the hub refuses answers it with
+/// that refusal, as the list does (#2031).
+#[tokio::test]
+async fn approving_a_refused_machine_answers_it_with_its_refusal() {
+    let daemon = Daemon::hub(false);
+    let waiting = agent(2, "laptop", false, now());
+    let fingerprint = daemon.fingerprint().await;
+    daemon.registry.hold(waiting.clone());
+    let pairing = daemon.pairing.clone().unwrap();
+    let mut session = pairing
+        .session(None, domain::fleet::IntakeFrom::Proxied)
+        .await
+        .unwrap();
+    let connect = api::sync::AgentFrame::Connect {
+        machine_id: waiting.agent_id.as_uuid().hyphenated().to_string(),
+        machine_nonce: "A".repeat(43),
+        binding_kind: 0,
+        machine_version: Some("0.4.0".to_owned()),
+    };
+    pairing.step(&mut session, &connect).await;
+    pairing
+        .unreadable(&mut session, r#"{"type":"proof"}"#)
+        .await;
+    let response = daemon
+        .send(approve(LOOPBACK, &[], &waiting, &fingerprint))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let answered: api::HubAgentDto = serde_json::from_value(json(response).await).unwrap();
+    let refused = answered.refused_connection.expect("the refusal");
+    assert_eq!(refused.machine_version.as_deref(), Some("0.4.0"));
+    assert_eq!(refused.older, api::RefusedOlderDto::Machine);
+}

@@ -37,7 +37,7 @@ struct LoopLink {
     tap: Arc<Wiretap>,
     session: Option<crate::pairing::HubSession>,
     inbox: VecDeque<String>,
-    closed: Option<&'static str>,
+    closed: Option<String>,
 }
 
 #[async_trait]
@@ -85,7 +85,11 @@ impl HubLink for LoopLink {
         match self.hub.pairing.step(session, &read).await {
             HubStep::Reply(frame) | HubStep::Last(frame) => self.inbox.push_back(frame.to_text()),
             HubStep::Wait => {}
-            HubStep::Close(reason) => self.closed = Some(reason),
+            HubStep::Close(reason) => self.closed = Some(reason.as_str().to_owned()),
+            HubStep::Unreadable => {
+                let reason = self.hub.pairing.unreadable(session, &text).await;
+                self.closed = Some(reason.as_str().to_owned());
+            }
             HubStep::Fail(error) => panic!("the hub failed: {error:?}"),
         }
         Ok(())
@@ -95,7 +99,7 @@ impl HubLink for LoopLink {
         match self.inbox.pop_front() {
             Some(text) => HubFrame::from_text(&text).map_err(|_| LinkError::Unreadable),
             None => Err(LinkError::Closed {
-                reason: self.closed.map(str::to_owned),
+                reason: self.closed.clone(),
             }),
         }
     }
@@ -257,6 +261,7 @@ async fn a_hub_answering_out_of_turn_is_a_dropped_connection() {
         hub_proof: String::new(),
         handovers: Vec::new(),
         recoveries: Vec::new(),
+        hub_version: None,
     };
     for frame in [out_of_turn, unreadable] {
         let identity = Arc::new(InMemoryIdentity::default());
@@ -297,4 +302,29 @@ async fn a_machine_pinned_to_another_hub_never_connects() {
         "{failure:?}"
     );
     assert_eq!(setup.tap.routes.lock().unwrap().len(), routes_before);
+}
+
+/// Pairing names the machine's build in its `Connect`, so a hub that
+/// can't read its `Pair` says which side to upgrade (#2031).
+#[tokio::test]
+async fn pairing_names_the_machines_build() {
+    let mut setup = setup(None);
+    setup.client = setup
+        .client
+        .with_version(domain::fleet::MachineVersion::parse("0.8.0").ok());
+    let token = setup.hub.token(TokenTls::Ca).await;
+    setup
+        .client
+        .pair(token, agent_id(), laptop(), None)
+        .await
+        .unwrap();
+    let sent = setup.tap.sent.lock().unwrap();
+    let first = AgentFrame::from_text(sent.first().unwrap()).unwrap();
+    let AgentFrame::Connect {
+        machine_version, ..
+    } = first
+    else {
+        panic!("{first:?}");
+    };
+    assert_eq!(machine_version.as_deref(), Some("0.8.0"));
 }

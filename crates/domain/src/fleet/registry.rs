@@ -245,6 +245,10 @@ pub struct ListedAgent {
     /// ends, on the hub's clock, while it still runs (#2078); none
     /// otherwise.
     pub held_after_leaving: Option<Timestamp>,
+    /// The agent's connection the hub last refused while it said who it
+    /// was, until one of its connections gets past the handshake (#2031);
+    /// none otherwise.
+    pub refused_connection: Option<super::RefusedConnection>,
     /// For a machine waiting after a recovery from the Recovery Kit, not
     /// an agent the registry holds, what the hub flags on its row
     /// (decision 185); none for a registered agent.
@@ -292,6 +296,7 @@ pub fn list_agents(agents: Vec<AgentRecord>) -> Vec<ListedAgent> {
             second_machine_at: None,
             old_hub_gone: None,
             held_after_leaving: None,
+            refused_connection: None,
             intake: None,
         })
         .collect()

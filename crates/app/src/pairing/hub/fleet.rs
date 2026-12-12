@@ -11,8 +11,8 @@ use api::{MachineOutcomeDto, UiEvent};
 use domain::fleet::{
     Accepts, AgentRecord, AgentReport, AgentStatus, Coverage, CoveredMachine, CoveredPlan,
     Happening, IntakeEntry, MachineVersion, OPERATIONS_SHOWN, Pairing, PlansReport, REPORTS_READ,
-    ReportedOperation, ReportedProgress, TokenId, Tombstone, coverage, latest_operations,
-    progress_shown,
+    RefusedConnection, ReportedOperation, ReportedProgress, TokenId, Tombstone, coverage,
+    latest_operations, progress_shown,
 };
 use domain::{AgentId, Timestamp};
 
@@ -44,6 +44,9 @@ pub struct Machine {
     /// The claims of its last report of its repositories the hub refused
     /// (decision 210), in order of their repository's name.
     pub refused: Vec<super::RefusedClaim>,
+    /// Its connection the hub last refused while it said who it was, until
+    /// one of its connections gets past the handshake (#2031).
+    pub refused_connection: Option<RefusedConnection>,
 }
 
 /// The approved machines, and the instant the hub read them, on its
@@ -109,6 +112,7 @@ impl HubPairing {
                 .zip(hub_version.as_ref())
                 .and_then(|(version, hub)| version.against(hub));
             let online = self.is_online(record.agent_id);
+            let refused_connection = self.refused_connection(record.agent_id);
             machines.push(Machine {
                 coverage: covered(&record, online, plans.as_ref(), now),
                 online,
@@ -122,6 +126,7 @@ impl HubPairing {
                 plans,
                 against_hub,
                 refused,
+                refused_connection,
             });
         }
         Ok(MachinesRead { machines, at: now })

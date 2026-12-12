@@ -19,7 +19,7 @@ impl HubPairing {
     /// a recovery: that one is dropped with no tombstone, so a stranger that
     /// took a real machine's ID can't lock it out, logged, and the browsers
     /// are told it left (decision 185); it holds no live connection.
-    pub(super) async fn remove_now(
+    pub(in crate::pairing) async fn remove_now(
         &self,
         agent_id: AgentId,
         agent_key: PublicKey,
@@ -37,6 +37,7 @@ impl HubPairing {
             Ok(tombstone) => {
                 log::info!("{}", logged::removed(&tombstone));
                 self.let_go(agent_id);
+                let _ = self.forget_refused(agent_id);
                 self.tell(fleet::removed(&tombstone)).await;
                 Ok(Ok(Removal::Tombstoned(tombstone)))
             }

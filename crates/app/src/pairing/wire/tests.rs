@@ -72,7 +72,10 @@ fn refused() -> PairAnswer {
 #[test]
 fn each_message_reads_back_from_its_frame() {
     for (frame, message) in [
-        (connect_frame(&connect()), AgentMessage::Connect(connect())),
+        (
+            connect_frame(&connect(), None),
+            AgentMessage::Connect(connect()),
+        ),
         (pair_frame(&pair()), AgentMessage::Pair(pair())),
     ] {
         let read = AgentFrame::from_text(&frame.to_text()).unwrap();
@@ -86,7 +89,7 @@ fn each_message_reads_back_from_its_frame() {
     });
     for (frame, message) in [
         (
-            challenge_frame(&challenge()),
+            challenge_frame(&challenge(), None),
             HubMessage::Challenge(challenge()),
         ),
         (answer_frame(&paired), HubMessage::Answer(paired.clone())),
@@ -110,17 +113,17 @@ fn a_challenges_recoveries_are_read_strictly() {
     let one = challenge().recoveries[0].clone();
     let eight = with(vec![one.clone(); MAX_RECOVERIES]);
     assert_eq!(
-        hub_message(&challenge_frame(&eight)),
+        hub_message(&challenge_frame(&eight, None)),
         Ok(HubMessage::Challenge(eight.clone()))
     );
     let none = with(Vec::new());
     assert_eq!(
-        hub_message(&challenge_frame(&none)),
+        hub_message(&challenge_frame(&none, None)),
         Ok(HubMessage::Challenge(none))
     );
-    let nine = challenge_frame(&with(vec![one; MAX_RECOVERIES + 1]));
+    let nine = challenge_frame(&with(vec![one; MAX_RECOVERIES + 1]), None);
     assert_eq!(hub_message(&nine), Err(WireRefused));
-    let HubFrame::Challenge { recoveries, .. } = challenge_frame(&eight) else {
+    let HubFrame::Challenge { recoveries, .. } = challenge_frame(&eight, None) else {
         panic!("a challenge's frame");
     };
     let good = recoveries[0].clone();
@@ -144,6 +147,7 @@ fn a_challenges_recoveries_are_read_strictly() {
             hub_proof: encoded(signature(0x77).as_bytes()),
             handovers: Vec::new(),
             recoveries: vec![good.clone(), bad.clone()],
+            hub_version: None,
         };
         assert_eq!(hub_message(&frame), Err(WireRefused), "{bad:?}");
     }
@@ -162,7 +166,8 @@ fn a_challenges_handovers_are_read_strictly() {
         hub_proof,
         handovers,
         recoveries,
-    } = challenge_frame(&challenge())
+        ..
+    } = challenge_frame(&challenge(), None)
     else {
         panic!("a challenge's frame");
     };
@@ -174,6 +179,7 @@ fn a_challenges_handovers_are_read_strictly() {
         hub_proof: hub_proof.clone(),
         handovers,
         recoveries: recoveries.clone(),
+        hub_version: None,
     };
     let good = HandoverFrame {
         old_key: encoded(key(0x21).as_bytes()),
@@ -312,7 +318,8 @@ fn a_frame_holds_its_fields_as_the_wire_defines_them() {
         machine_id: agent_id,
         machine_nonce: agent_nonce,
         binding_kind,
-    } = connect_frame(&connect())
+        ..
+    } = connect_frame(&connect(), None)
     else {
         panic!("not a Connect");
     };
@@ -333,7 +340,7 @@ fn a_frame_holds_its_fields_as_the_wire_defines_them() {
 }
 
 fn connect_with(change: impl FnOnce(&mut AgentFrame)) -> AgentFrame {
-    let mut frame = connect_frame(&connect());
+    let mut frame = connect_frame(&connect(), None);
     change(&mut frame);
     frame
 }
@@ -451,6 +458,7 @@ fn a_refusal_with_a_field_out_of_shape_is_refused() {
             hub_proof: signature,
             handovers: Vec::new(),
             recoveries: Vec::new(),
+            hub_version: None,
         },
     ] {
         assert_eq!(hub_message(&frame), Err(WireRefused), "{frame:?}");

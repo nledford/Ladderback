@@ -209,6 +209,7 @@ impl OperationsState {
             | UiEvent::MachineProgress { .. }
             | UiEvent::MachineClaims { .. }
             | UiEvent::MachineNoted { .. }
+            | UiEvent::MachineRefused { .. }
             | UiEvent::BackupRetrying { .. }
             | UiEvent::BackupMissed { .. }
             | UiEvent::OperationCanceled { .. }
@@ -574,6 +575,7 @@ fn operation_of(event: &UiEvent) -> Option<&str> {
         | UiEvent::MachineProgress { .. }
         | UiEvent::MachineClaims { .. }
         | UiEvent::MachineNoted { .. }
+        | UiEvent::MachineRefused { .. }
         | UiEvent::ProposalChanged { .. }
         | UiEvent::BackupMissed { .. } => None,
     }

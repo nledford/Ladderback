@@ -81,6 +81,13 @@ fn card_fact_list(
             )),
         )
     });
+    // #2031: first after the last backup, as it stops every backup's report.
+    let connection = facts.connection_refused.then(|| {
+        fact(
+            msg::UI_MACHINE_CARD_CONNECTION,
+            FactValue::Words(t(msg::UI_MACHINE_CARD_CONNECTION_REFUSED)),
+        )
+    });
     let rest = [
         fact(msg::UI_MACHINE_CARD_NEXT_RUN, next),
         fact(msg::UI_MACHINE_CARD_PLANS, FactValue::Words(plans)),
@@ -94,6 +101,7 @@ fn card_fact_list(
         },
     )];
     std::iter::once(fact(msg::UI_MACHINE_CARD_LAST_BACKUP, backup))
+        .chain(connection)
         .chain(last_run)
         .chain(rest)
         .chain(refused)

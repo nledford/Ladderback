@@ -6,6 +6,7 @@ fn a_connect_is_json_named_by_its_type() {
         machine_id: "0194f6a2-0000-7000-8000-000000000001".into(),
         machine_nonce: "AAAA".into(),
         binding_kind: 1,
+        machine_version: None,
     };
     assert_eq!(
         frame.to_text(),
@@ -90,6 +91,7 @@ fn every_frame_reads_back_as_written() {
             hub_proof: "p".into(),
             handovers: Vec::new(),
             recoveries: Vec::new(),
+            hub_version: None,
         },
         HubFrame::Challenge {
             hub_nonce: "n".into(),
@@ -111,6 +113,7 @@ fn every_frame_reads_back_as_written() {
                 handover_signature: "hs".into(),
                 rotation_signature: "rs".into(),
             }],
+            hub_version: None,
         },
         HubFrame::Paired {
             recovery_key: "r".into(),
@@ -157,6 +160,7 @@ fn a_field_this_build_does_not_know_is_ignored() {
             hub_proof: "p".into(),
             handovers: Vec::new(),
             recoveries: Vec::new(),
+            hub_version: None,
         })
     );
 }
@@ -429,8 +433,38 @@ fn the_largest_challenge_fits_a_frame() {
             };
             8
         ],
+        hub_version: None,
     };
     let bytes = challenge.to_text().len();
     assert!(bytes <= MAX_HANDSHAKE_FRAME_BYTES, "{bytes} bytes");
     assert!(bytes > MAX_FRAME_BYTES, "{bytes} bytes");
+}
+
+/// A first frame of a shape this build can't read still says which machine
+/// sent it and which build it runs, when it names them as text (#2031).
+#[test]
+fn a_connect_that_does_not_read_still_names_its_machine_and_build() {
+    let head = |text: &str| ConnectHead::from_text(text);
+    assert_eq!(
+        head(
+            r#"{"type":"connect","machine_id":"m","binding_kind":"later","machine_version":"0.8.0"}"#
+        ),
+        Some(ConnectHead {
+            machine_id: Some("m".to_owned()),
+            version: Some("0.8.0".to_owned()),
+        })
+    );
+    assert_eq!(
+        head(r#"{"type":"connect","machine_id":7,"machine_version":["0.8.0"]}"#),
+        Some(ConnectHead::default()),
+        "a field that isn't text is left out"
+    );
+    for text in [
+        r#"{"type":"proof","machine_id":"m","machine_version":"0.8.0"}"#,
+        r#"{"machine_id":"m","machine_version":"0.8.0"}"#,
+        r#"["connect"]"#,
+        "not json",
+    ] {
+        assert_eq!(head(text), None, "{text}");
+    }
 }

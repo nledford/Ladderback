@@ -881,7 +881,11 @@ impl HubLink for LoopLink {
                 self.inbox.push_back(delivered);
                 self.close(None).await;
             }
-            HubStep::Close(reason) => self.close(Some(reason)).await,
+            HubStep::Close(reason) => self.close(Some(reason.as_str())).await,
+            HubStep::Unreadable => {
+                let reason = self.hub.unreadable(session, &text).await;
+                self.close(Some(reason.as_str())).await;
+            }
             HubStep::Fail(_) => self.close(None).await,
         }
         Ok(())
@@ -1035,6 +1039,7 @@ mod tests {
             machine_id: "00000000-0000-0000-0000-000000000001".to_owned(),
             machine_nonce: "A".repeat(43),
             binding_kind: 0,
+            machine_version: None,
         }
     }
 

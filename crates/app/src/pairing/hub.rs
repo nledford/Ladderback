@@ -24,6 +24,7 @@ use crate::ports::{
 
 mod approval;
 mod commands;
+mod connections_refused;
 mod dialog;
 mod fleet;
 mod kit;
@@ -131,6 +132,10 @@ pub struct HubPairing {
     /// Download for a while: kept in memory, so a restart lets them go and
     /// the page asks for the password again.
     kit_openings: Mutex<KitOpenings>,
+    /// The connections the hub refused of its registered machines, by
+    /// machine, until one gets past the handshake (#2031).
+    refused_connections:
+        Mutex<std::collections::BTreeMap<AgentId, domain::fleet::RefusedConnection>>,
 }
 
 /// The hub's answer to a proved agent's `Hello`.
@@ -186,9 +191,14 @@ pub enum MessageRefused {
     Unsigned,
     /// Not the sequence number the hub expects next.
     OutOfSequence,
-    /// A kind the hub doesn't take here, or a payload that isn't the
-    /// kind's.
+    /// A payload that doesn't read as its kind's, or a first message that
+    /// isn't a `Hello`: as from a build whose frames the hub can't read, so
+    /// the transport closes it by the builds (#2031).
     Unexpected,
+    /// A message the hub read and won't take: from a machine removed or
+    /// registered since its proof, or of a kind this hub keeps nothing of.
+    /// The hub closes `protocol-error` and records nothing (#2031).
+    NotTaken,
     /// A report at a place the hub took that isn't the report it took
     /// there, from an agent whose `Hello` stated its outbox: the hub
     /// acknowledges nothing, so the agent keeps the report, and the agent's
@@ -339,6 +349,7 @@ impl HubPairing {
             kit_views: None,
             kit_groups: Mutex::default(),
             kit_openings: Mutex::default(),
+            refused_connections: Mutex::default(),
         }
     }
 
@@ -668,7 +679,10 @@ impl HubPairing {
         payload: &[u8],
         now: Timestamp,
     ) -> Result<Answered, HubPairingError> {
-        let (Some(inbox), Ok(entry)) = (&self.inbox, read_report(payload)) else {
+        let Some(inbox) = &self.inbox else {
+            return Ok(Err(MessageRefused::NotTaken));
+        };
+        let Ok(entry) = read_report(payload) else {
             return Ok(Err(MessageRefused::Unexpected));
         };
         let taken = inbox.ingest(agent, &entry, now).await?;
@@ -763,7 +777,7 @@ impl HubPairing {
                 self.warn_recovering(agent);
                 Ok(Ok(Some((withheld_kind(), withheld_payload()))))
             }
-            Granting::NotApproved => Ok(Err(MessageRefused::Unexpected)),
+            Granting::NotApproved => Ok(Err(MessageRefused::NotTaken)),
         }
     }
 

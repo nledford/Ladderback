@@ -1044,6 +1044,7 @@ async fn on_the_agent(
     let address = token.address().as_str().to_owned();
     let asked = hostname.clone();
     let outcome = PairWithHub::new(pairing, Arc::new(connector))
+        .with_version(own_build())
         .pair(token, agent_id, hostname, machine_zone())
         .await;
     store.close().await;
@@ -1209,7 +1210,7 @@ pub(crate) fn page_pairing(
     );
     let ids = data_dir.to_owned();
     let page = PairFromPage::new(
-        PairWithHub::new(pairing, Arc::new(WebSocketHubConnector::new())),
+        PairWithHub::new(pairing, Arc::new(WebSocketHubConnector::new())).with_version(own_build()),
         PairingAs {
             agent_id: Box::new(move || {
                 platform::agent_id::load_or_create(&ids).map_err(|error| error.to_string())
@@ -1696,6 +1697,12 @@ fn read_pasted() -> io::Result<String> {
             return Ok(pasted);
         }
     }
+}
+
+/// This machine's build as its pairing `Connect` names it (#2031): none
+/// when it doesn't read as a version.
+fn own_build() -> Option<domain::fleet::MachineVersion> {
+    domain::fleet::MachineVersion::parse(crate::build_info::SHOWN.as_str()).ok()
 }
 
 #[cfg(test)]

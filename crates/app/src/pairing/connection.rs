@@ -474,7 +474,9 @@ impl ConnectToHub {
         connect: Connect,
         presented: Option<(HubAddress, Fingerprint)>,
     ) -> Result<Opened, ConnectFailure> {
-        link.send(&connect_frame(&connect)).await?;
+        let version = domain::fleet::MachineVersion::parse(&self.version).ok();
+        link.send(&connect_frame(&connect, version.as_ref()))
+            .await?;
         let HubMessage::Challenge(challenge) = read(link.receive().await?)? else {
             return Err(ConnectFailure::OutOfTurn);
         };
