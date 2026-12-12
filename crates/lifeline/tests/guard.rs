@@ -227,6 +227,18 @@ fn the_release_byte_ends_the_guard_and_signals_nothing() {
     let _ = member.wait();
 }
 
+/// On Linux the guard is named so that `pkill ladderback` and `killall
+/// ladderback`, which match the daemon by its name, leave it running.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_guard_is_named_so_that_pkill_ladderback_spares_it() {
+    let (mut guard, mut lifeline) = guard(0);
+    let name = std::fs::read_to_string(format!("/proc/{}/comm", guard.id())).unwrap();
+    lifeline.write_all(b"R").unwrap();
+    let _ = ended_within(&mut guard, SLACK);
+    assert_eq!(name, "lb-lifeline\n");
+}
+
 /// Any byte but the release byte stops the group.
 #[test]
 fn any_other_byte_stops_the_group() {

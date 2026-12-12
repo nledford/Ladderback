@@ -89,9 +89,12 @@ mod unix {
         if getpgrp() != getpid() {
             return REFUSED;
         }
-        // Not matched by `pkill ladderback`, which looks at this name.
+        // A name without "ladderback" in it, so `pkill ladderback` and
+        // `killall ladderback`, which match the daemon by its name, leave
+        // the guard to stop what the daemon started. Only Linux lets a
+        // process name itself; macOS takes the name from the executable.
         #[cfg(target_os = "linux")]
-        let _ = nix::sys::prctl::set_name(c"ladderback-gd");
+        let _ = nix::sys::prctl::set_name(c"lb-lifeline");
         for signal in [
             signal_hook::consts::SIGTERM,
             signal_hook::consts::SIGINT,
