@@ -76,6 +76,33 @@ warning-check-warning = The check found something in the repository to tidy. Unl
 warning-check-error = The check found an error in the repository or in reading it, so a snapshot that needs the part it concerns may not restore whole. Check the disk or the service the repository is on, then check the repository again.
     .with-detail = The check found an error in the repository or in reading it, so a snapshot that needs the part it concerns may not restore whole. Check the disk or the service the repository is on, then check the repository again. What it found: { $detail }
 
+# A check found packs (files of the repository's data) that no index lists. A backup still running during the check adds them to the index when it ends; a prune tidies away those a backup that stopped left. Said once per check, with their number.
+# $count (count): how many packs no index lists.
+warning-check-packs-unindexed = { $count ->
+    [one] The check found { $count } { -pack } that no { -index } lists. Unless the check also found an error, no { -snapshot }'s data is in it: a backup that is still running adds it to the { -index } when it ends, and a prune tidies it away if a backup that stopped left it.
+   *[other] The check found { $count } { -pack(form: "other") } that no { -index } lists. Unless the check also found an error, no { -snapshot }'s data is in them: a backup that is still running adds them to the { -index } when it ends, and a prune tidies away those a backup that stopped left.
+  }
+
+# A check found a pack (a file of the repository's data) that the repository's index and its storage disagree about: the storage holds it at another size, or doesn't hold it. In a hot/cold repository, the hot half is the small part kept for fast reads. The message must not name a command of another program to repair the index: the repository is maintained by this program.
+# $what (text): size, missing, hot-size or hot-missing: which of these it is, and whether in the hot half.
+# $mark (text): delete when the index marks the pack for deletion (a prune decided no snapshot needs it), none or recover otherwise.
+# $pack (text): the pack's ID, 8 hex digits. Keep it as it is.
+# $listed (count): the exact number of bytes the index lists for the pack.
+# $found (count): the exact number of bytes the storage holds; read only for size and hot-size.
+warning-check-index-mismatch = { $what ->
+    [size] The { -index } lists { -pack } { $pack } at { $listed } bytes, but the repository holds it at { $found } bytes.
+    [hot-size] The { -index } lists { -pack } { $pack } at { $listed } bytes, but the repository's hot half holds it at { $found } bytes.
+    [hot-missing] The { -index } lists { -pack } { $pack } of { $listed } bytes, but the repository's hot half doesn't hold it.
+   *[missing] The { -index } lists { -pack } { $pack } of { $listed } bytes, but the repository doesn't hold it.
+  } { $mark ->
+    [delete] The { -index } marks it for deletion: unless the check also found data missing, no { -snapshot } needs it.
+   *[other] A { -snapshot } whose data is in it may not restore whole. Check the disk or the service the repository is on, then check the repository again. Don't repair the { -index } with another program while { -brand-name } maintains the repository.
+  }
+
+# A check found a pack (a file of the repository's data) that the index marks, for deletion or to bring back, without the time it was marked. A prune waits a while after marking a pack before deleting it, and measures that wait from this time.
+# $pack (text): the pack's ID, 8 hex digits. Keep it as it is.
+warning-check-pack-time-unset = The { -index } marks { -pack } { $pack } without the time it was marked. Nothing is lost: the next prune of the repository sets the time, and the wait before the { -pack } can be deleted starts then.
+
 # A repository this program maintains itself (forgets and prunes from this machine) holds snapshots that other machines made. Any of them may maintain it too, which the program cannot tell.
 # $count (count): how many other hosts there are.
 # $hosts (text): the names of the first five of them, separated by commas. Keep them as they are.

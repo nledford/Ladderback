@@ -1139,6 +1139,28 @@ pub enum WarningCode {
     /// so a snapshot may not restore whole. The warning's detail is rustic's
     /// own words.
     CheckError,
+    /// A check found packs no index lists, which a backup that is still
+    /// running adds to the index when it ends and a prune tidies away when a
+    /// backup that stopped left them: one warning per check, whatever their
+    /// number (#2180; §16, decision 51). The argument `count` is how many;
+    /// the warning's detail carries it ([`PackFinding`](crate::PackFinding)).
+    CheckPacksUnindexed,
+    /// A check found a pack that the repository's index and its storage
+    /// disagree about: the storage holds it at another size, or doesn't hold
+    /// it (#2180; §16, decision 51). A check-error, worded by Ladderback and
+    /// not by rustic. The arguments are `what` (`size`, `missing`,
+    /// `hot-size` or `hot-missing`), `mark`, how the index marks the pack
+    /// (`none`, `delete` or `recover`), `pack`, the pack's ID in its short
+    /// form, `listed`, the bytes the index lists, and `found`, the bytes the
+    /// storage holds (0 for a pack it doesn't hold); the warning's detail
+    /// carries them ([`PackFinding`](crate::PackFinding)).
+    CheckIndexMismatch,
+    /// A check found a pack the index marks without the time it was marked,
+    /// which the next prune sets (#2180; §16, decision 51). A check-error,
+    /// worded by Ladderback. The argument `pack` is the pack's ID in its
+    /// short form; the warning's detail carries it
+    /// ([`PackFinding`](crate::PackFinding)).
+    CheckPackTimeUnset,
     /// A repository maintained here holds snapshots from other hosts, any of
     /// which may maintain it too, which can't be detected without a hub (I1,
     /// §7.3). Said on its groups and the review of a forget, an adoption or
@@ -2163,6 +2185,43 @@ impl WarningCode {
                     optional: true,
                 },
             ],
+            Self::CheckPacksUnindexed => &[ArgSpec {
+                name: "count",
+                kind: ArgKind::Count,
+                optional: false,
+            }],
+            Self::CheckIndexMismatch => &[
+                ArgSpec {
+                    name: "what",
+                    kind: ArgKind::Text,
+                    optional: false,
+                },
+                ArgSpec {
+                    name: "mark",
+                    kind: ArgKind::Text,
+                    optional: false,
+                },
+                ArgSpec {
+                    name: "pack",
+                    kind: ArgKind::Text,
+                    optional: false,
+                },
+                ArgSpec {
+                    name: "listed",
+                    kind: ArgKind::Count,
+                    optional: false,
+                },
+                ArgSpec {
+                    name: "found",
+                    kind: ArgKind::Count,
+                    optional: false,
+                },
+            ],
+            Self::CheckPackTimeUnset => &[ArgSpec {
+                name: "pack",
+                kind: ArgKind::Text,
+                optional: false,
+            }],
             Self::MaintenanceOtherHosts => &[
                 ArgSpec {
                     name: "count",

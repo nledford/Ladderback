@@ -29,13 +29,6 @@ use super::{Agent, blocking};
 /// The alias the serving step gives the scenario's repository.
 const ALIAS: &str = "demo";
 
-/// The ID the stray pack is given: one no index lists.
-const STRAY_PACK: &str = "5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e";
-
-/// How rustic names that pack in its words: by the first 8 hex digits of
-/// its ID, as its own `check` prints it.
-const STRAY_PACK_NAMED: &str = "5ca1ab1e";
-
 /// What the maintenance scenarios keep between steps.
 #[derive(Default)]
 pub struct MaintenanceE2e {
@@ -297,21 +290,23 @@ async fn daemon_forgot(agent: &mut Agent, keep: i64) {
 }
 
 /// A backup killed before it saved its index has written packs that no index
-/// lists. A copy of a pack of the repository, under an ID of its own, is one.
+/// lists. A copy of a pack of the repository, under an ID of its own, is one;
+/// the `n`th is named by the hex digit `n` repeated.
 #[given(
-    "a backup killed before it saved its index left a pack in the repository that no index lists"
+    expr = "a backup killed before it saved its index left {int} packs in the repository that no index lists"
 )]
-async fn killed_backup_left_a_pack(agent: &mut Agent) {
+async fn killed_backup_left_packs(agent: &mut Agent, count: u8) {
     let root = agent.backup.repository.clone().expect("a repository");
     blocking(move || {
         let mut names = BTreeSet::new();
         walk(&root.join("data"), "data", &mut names);
         let pack = names.first().expect("the repository holds a pack to copy");
-        let folder = root
-            .join("data")
-            .join(STRAY_PACK.get(..2).expect("a pack name"));
-        std::fs::create_dir_all(&folder).expect("the pack's folder");
-        std::fs::copy(root.join(pack), folder.join(STRAY_PACK)).expect("the pack is copied");
+        for n in 1..=count {
+            let id = format!("{n:x}").repeat(64);
+            let folder = root.join("data").join(id.get(..2).expect("a pack name"));
+            std::fs::create_dir_all(&folder).expect("the pack's folder");
+            std::fs::copy(root.join(pack), folder.join(&id)).expect("the pack is copied");
+        }
     })
     .await;
 }
@@ -648,26 +643,19 @@ async fn check_ended_with_warnings(agent: &mut Agent, warnings: u64) {
     );
 }
 
-#[then("the check's warnings name the pack no index lists, in rustic's words")]
-async fn check_warnings_name_the_pack(agent: &mut Agent) {
+/// The worker folds the packs no index lists into one note, counting them
+/// (#2180).
+#[then(expr = "the check's one warning counts {int} packs no index lists")]
+async fn check_counts_unindexed_packs(agent: &mut Agent, count: u64) {
     let detail = operation_detail(agent, &started(agent)).await;
-    let naming: Vec<_> = detail
-        .warnings
-        .iter()
-        .filter(|warning| warning.detail.contains(STRAY_PACK_NAMED))
-        .collect();
+    let [warning] = detail.warnings.as_slice() else {
+        panic!("the check's warnings: {:?}", detail.warnings);
+    };
+    assert_eq!(warning.code, WarningCode::CheckPacksUnindexed);
+    assert_eq!(warning.during, "check");
     assert_eq!(
-        naming.len(),
-        1,
-        "the check's warnings: {:?}",
-        detail.warnings
-    );
-    assert_eq!(naming[0].code, WarningCode::CheckWarning);
-    assert_eq!(naming[0].during, "check");
-    assert!(
-        naming[0].detail.contains("not referenced in index"),
-        "rustic's own words: {}",
-        naming[0].detail
+        api::PackFinding::parse(warning.code, &warning.detail),
+        Some(api::PackFinding::Unindexed { count })
     );
 }
 

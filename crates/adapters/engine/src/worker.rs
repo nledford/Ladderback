@@ -18,6 +18,7 @@ mod dump;
 mod events;
 mod fake;
 mod find;
+mod findings;
 mod jobs;
 mod listing;
 mod logging;

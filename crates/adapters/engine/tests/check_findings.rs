@@ -3,9 +3,9 @@
 //! `rustic repair index`, which I5 forbids on a repository Ladderback
 //! maintains. Each test here makes one of the six in a real repository, pins
 //! rustic's own words for it, so a rustic that rewords or renames one fails
-//! here, and checks that the worker sends those words without the advice.
-//! The repositories are made by the worker and `rustic_core` in scratch
-//! folders.
+//! here, and checks that the worker sends Ladderback's words and facts
+//! instead. The repositories are made by the worker and `rustic_core` in
+//! scratch folders.
 
 mod support;
 
@@ -143,15 +143,9 @@ fn check_warning(kind: WarningKind, detail: String) -> Warning {
     }
 }
 
-/// rustic's words for a finding, `template`, as the worker sends them:
-/// without the advice it ends with.
-fn without_the_advice(template: &str) -> String {
-    template.strip_suffix(ADVICE).unwrap().trim_end().to_owned()
-}
-
-/// rustic's `PackNotReferenced`, a warning for each pack.
+/// rustic's `PackNotReferenced`, reported by the worker as one counted note.
 #[tokio::test]
-async fn packs_no_index_lists_are_sent_without_the_advice() {
+async fn packs_no_index_lists_are_one_counted_note() {
     let scratch = Scratch::new();
     let location = scratch.local();
     backed_up(&scratch, &location).await;
@@ -159,26 +153,26 @@ async fn packs_no_index_lists_are_sent_without_the_advice() {
     let second = stray_pack(&scratch.repo_dir(), "cd");
 
     let words = rustics_words(&location);
-    let mut sent = Vec::new();
     for id in [&first, &second] {
         let template =
             format!("pack {id} not referenced in index. Can be a parallel backup job. {ADVICE}");
         assert!(words.contains(&template), "{template} not in {words:?}");
-        sent.push(check_warning(
-            WarningKind::CheckWarning,
-            without_the_advice(&template),
-        ));
     }
 
     let (warnings, counted) = checked(&location, DataRead::Structure).await;
-    assert_eq!(warnings, sent);
-    assert_eq!(counted, (0, 2), "errors and warnings");
-    assert_names_no_command(&warnings);
+    assert_eq!(
+        warnings,
+        [check_warning(
+            WarningKind::CheckPacksUnindexed,
+            "2".to_owned()
+        )]
+    );
+    assert_eq!(counted, (0, 1), "errors and warnings");
 }
 
-/// rustic's `HotPackNotReferenced`.
+/// rustic's `HotPackNotReferenced`, counted into the same one note.
 #[tokio::test]
-async fn hot_packs_no_index_lists_are_sent_without_the_advice() {
+async fn hot_packs_no_index_lists_are_one_counted_note() {
     let scratch = Scratch::new();
     let location = scratch.hot_cold();
     backed_up(&scratch, &location).await;
@@ -193,16 +187,16 @@ async fn hot_packs_no_index_lists_are_sent_without_the_advice() {
     assert_eq!(
         warnings,
         [check_warning(
-            WarningKind::CheckWarning,
-            without_the_advice(&template)
+            WarningKind::CheckPacksUnindexed,
+            "1".to_owned()
         )]
     );
     assert_eq!(counted, (0, 1), "errors and warnings");
 }
 
-/// rustic's `PackSizeMismatchIndex`, sent without the advice.
+/// rustic's `PackSizeMismatchIndex`, sent as its facts.
 #[tokio::test]
-async fn a_pack_the_storage_holds_at_another_size_is_sent_without_the_advice() {
+async fn a_pack_the_storage_holds_at_another_size_is_sent_as_its_facts() {
     let scratch = Scratch::new();
     let location = scratch.local();
     backed_up(&scratch, &location).await;
@@ -220,17 +214,17 @@ async fn a_pack_the_storage_holds_at_another_size_is_sent_without_the_advice() {
     let (warnings, _) = checked(&location, DataRead::Structure).await;
     assert!(
         warnings.contains(&check_warning(
-            WarningKind::CheckError,
-            without_the_advice(&template)
+            WarningKind::CheckIndexMismatch,
+            format!("size none {id} {listed} {found}")
         )),
         "{warnings:?}"
     );
     assert_names_no_command(&warnings);
 }
 
-/// rustic's `HotPackSizeMismatchIndex`, sent without the advice.
+/// rustic's `HotPackSizeMismatchIndex`, sent as its facts.
 #[tokio::test]
-async fn a_hot_pack_the_storage_holds_at_another_size_is_sent_without_the_advice() {
+async fn a_hot_pack_the_storage_holds_at_another_size_is_sent_as_its_facts() {
     let scratch = Scratch::new();
     let location = scratch.hot_cold();
     backed_up(&scratch, &location).await;
@@ -248,17 +242,17 @@ async fn a_hot_pack_the_storage_holds_at_another_size_is_sent_without_the_advice
     let (warnings, _) = checked(&location, DataRead::Structure).await;
     assert!(
         warnings.contains(&check_warning(
-            WarningKind::CheckError,
-            without_the_advice(&template)
+            WarningKind::CheckIndexMismatch,
+            format!("hot-size none {id} {listed} {found}")
         )),
         "{warnings:?}"
     );
     assert_names_no_command(&warnings);
 }
 
-/// rustic's `NoPack`, sent without the advice.
+/// rustic's `NoPack`, sent as its facts.
 #[tokio::test]
-async fn a_pack_the_storage_doesnt_hold_is_sent_without_the_advice() {
+async fn a_pack_the_storage_doesnt_hold_is_sent_as_its_facts() {
     let scratch = Scratch::new();
     let location = scratch.local();
     backed_up(&scratch, &location).await;
@@ -275,17 +269,17 @@ async fn a_pack_the_storage_doesnt_hold_is_sent_without_the_advice() {
     let (warnings, _) = checked(&location, DataRead::Structure).await;
     assert!(
         warnings.contains(&check_warning(
-            WarningKind::CheckError,
-            without_the_advice(&template)
+            WarningKind::CheckIndexMismatch,
+            format!("missing none {id} {listed}")
         )),
         "{warnings:?}"
     );
     assert_names_no_command(&warnings);
 }
 
-/// rustic's `NoHotPack`, sent without the advice.
+/// rustic's `NoHotPack`, sent as its facts.
 #[tokio::test]
-async fn a_hot_pack_the_storage_doesnt_hold_is_sent_without_the_advice() {
+async fn a_hot_pack_the_storage_doesnt_hold_is_sent_as_its_facts() {
     let scratch = Scratch::new();
     let location = scratch.hot_cold();
     backed_up(&scratch, &location).await;
@@ -302,8 +296,8 @@ async fn a_hot_pack_the_storage_doesnt_hold_is_sent_without_the_advice() {
     let (warnings, _) = checked(&location, DataRead::Structure).await;
     assert!(
         warnings.contains(&check_warning(
-            WarningKind::CheckError,
-            without_the_advice(&template)
+            WarningKind::CheckIndexMismatch,
+            format!("hot-missing none {id} {listed}")
         )),
         "{warnings:?}"
     );
@@ -312,7 +306,7 @@ async fn a_hot_pack_the_storage_doesnt_hold_is_sent_without_the_advice() {
 
 /// Whatever a check finds, in a repository that lost every pack and one
 /// whose packs' contents changed, read whole: no finding sends a person to
-/// a command.
+/// a command, whether Ladderback words it or passes rustic's words on.
 #[tokio::test]
 async fn no_finding_of_a_damaged_repository_names_a_command() {
     let scratch = Scratch::new();

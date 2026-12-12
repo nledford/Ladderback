@@ -987,9 +987,9 @@ fn Repository(
                             .into_iter()
                             .map(|found| {
                                 let shown = localizer
-                                    .warning(found.code, &[], Some(&found.detail))
+                                    .warning(found.code, &found.args, found.detail.as_deref())
                                     .into_text();
-                                let sentence = Sentence::new(&shown, Some(&found.detail));
+                                let sentence = Sentence::new(&shown, found.detail.as_deref());
                                 view! { <li>{sentence_view(sentence)}</li> }
                             })
                             .collect::<Vec<_>>();

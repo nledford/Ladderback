@@ -18,11 +18,11 @@ use rustic_core::{
 use super::browse;
 use super::cancel::CancellableSource;
 use super::convert::{
-    JobError, backup_options, backup_result, check_options, check_result, errors_first,
-    prune_options, prune_plan_result, prune_result, snapshot_host, snapshot_id, snapshot_ref,
-    snapshot_tags,
+    JobError, backup_options, backup_result, check_options, check_result, prune_options,
+    prune_plan_result, prune_result, snapshot_host, snapshot_id, snapshot_ref, snapshot_tags,
 };
 use super::find::{self, Child, Root, Trees};
+use super::findings::check_report;
 use super::listing;
 use super::repository::{self as location, new_repository, open, open_to_prune, repository_id};
 use super::{Context, Done};
@@ -504,25 +504,24 @@ pub(crate) fn prune_plan(ctx: &Context, job: &PruneJobSpec) -> Result<Done, JobE
 }
 
 /// Checks the repository. A check that ran to its end succeeded, whatever it
-/// found: each finding goes to the daemon as a warning of its level in
-/// rustic's own words without any advice to run a command, which I5 forbids
-/// on a repository Ladderback maintains ([`api::without_advice`]; `emit`
-/// masks the job's secrets in them and cuts a long one), the errors first,
-/// and the result counts them by level.
+/// found: its findings go to the daemon as warnings, the errors first, as
+/// [`check_report`] sends them (`emit` masks the job's secrets in them and
+/// cuts a long one), and the result counts them as it does.
 pub(crate) fn check(ctx: &Context, job: &CheckJobSpec) -> Result<Done, JobError> {
     let repository = open(ctx, &job.repo)?;
     let id = repository_id(&repository)?;
     ctx.start(None, Some(&id))?;
     let results = repository.check(check_options(job.read))?;
-    for (code, finding) in errors_first(&results.0) {
+    let report = check_report(&results.0);
+    for (code, detail) in &report.sent {
         ctx.events.emit(&WorkerEvent::Warning {
             item: None,
             during: "check".to_owned(),
-            code,
-            detail: api::without_advice(&finding.to_string()),
+            code: *code,
+            detail: detail.clone(),
         })?;
     }
     Ok(Done::Result(OpResult::Check(check_result(
-        id, job.read, &results,
+        id, job.read, &report,
     ))))
 }

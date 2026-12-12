@@ -13,10 +13,11 @@ use domain::{RepositoryId, SignedDuration, SnapshotId};
 use rustic_core::jiff::{SignedDuration as RusticDuration, Span};
 use rustic_core::repofile::{SnapshotFile, SnapshotId as RusticSnapshotId, StringList};
 use rustic_core::{
-    BackupOptions, CheckOptions, CheckResults, Excludes, LocalSourceFilterOptions, PruneOptions,
-    PruneStats, ReadSubsetOption, RusticError,
+    BackupOptions, CheckOptions, Excludes, LocalSourceFilterOptions, PruneOptions, PruneStats,
+    ReadSubsetOption, RusticError,
 };
 
+use super::findings::CheckReport;
 use crate::job::{BackupResult, CheckResult, PrunePlanResult, PruneResult, SourceFilterSpec};
 
 /// How a job ended badly.
@@ -258,26 +259,17 @@ pub(crate) fn finding_code(level: &impl std::fmt::Debug) -> WarningCode {
     }
 }
 
-/// What a finished check found, counted by level as [`finding_code`] tells
-/// them.
+/// What a finished check found, counted as its `report` counts it.
 pub(crate) fn check_result(
     repository: RepositoryId,
     read: DataRead,
-    results: &CheckResults,
+    report: &CheckReport,
 ) -> CheckResult {
-    let (mut errors, mut warnings) = (0_u64, 0_u64);
-    for (level, _) in &results.0 {
-        if finding_code(level) == WarningCode::CheckWarning {
-            warnings = warnings.saturating_add(1);
-        } else {
-            errors = errors.saturating_add(1);
-        }
-    }
     CheckResult {
         repository,
         read,
-        errors,
-        warnings,
+        errors: report.errors,
+        warnings: report.warnings,
     }
 }
 
@@ -297,24 +289,6 @@ pub(crate) fn check_options(read: DataRead) -> CheckOptions {
         .read_data_subset(subset)
 }
 
-/// A check's findings, each with its warning code: the errors first, then the
-/// rest, each in the order rustic found them. An operation keeps only its
-/// first warnings (§4.1), and rustic finds the packs to tidy before the damage
-/// in the trees, so a check that found more than that would otherwise keep
-/// none of the errors it counts.
-pub(crate) fn errors_first<L: std::fmt::Debug, F>(
-    findings: &[(L, F)],
-) -> impl Iterator<Item = (WarningCode, &F)> {
-    let coded = findings
-        .iter()
-        .map(|(level, finding)| (finding_code(level), finding));
-    let errors = coded
-        .clone()
-        .filter(|(code, _)| *code == WarningCode::CheckError);
-    let rest = coded.filter(|(code, _)| *code != WarningCode::CheckError);
-    errors.chain(rest)
-}
-
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
@@ -324,34 +298,6 @@ mod tests {
     use rustic_core::repofile::{SnapshotId as RusticSnapshotId, SnapshotSummary, StringList};
 
     use super::*;
-
-    #[derive(Debug)]
-    enum Level {
-        Warn,
-        Error,
-    }
-
-    #[test]
-    fn a_checks_errors_come_before_what_it_found_to_tidy_each_in_the_order_found() {
-        let found = [
-            (Level::Warn, "a"),
-            (Level::Error, "b"),
-            (Level::Warn, "c"),
-            (Level::Error, "d"),
-        ];
-        let sent: Vec<_> = errors_first(&found)
-            .map(|(code, finding)| (code, *finding))
-            .collect();
-        assert_eq!(
-            sent,
-            [
-                (WarningCode::CheckError, "b"),
-                (WarningCode::CheckError, "d"),
-                (WarningCode::CheckWarning, "a"),
-                (WarningCode::CheckWarning, "c"),
-            ]
-        );
-    }
 
     fn repository() -> RepositoryId {
         RepositoryId::parse(&"cd".repeat(32)).unwrap()
