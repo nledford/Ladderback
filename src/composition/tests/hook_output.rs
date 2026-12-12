@@ -171,7 +171,7 @@ async fn what_hooks_printing_secrets_left(
         agent_id: AgentId::from_uuid(Uuid::from_u128(1)),
         engine: scripted,
         locations: None,
-        retention: Arc::new(engine::RusticRetention),
+        retention: Arc::new(engine::RusticRetention::new(crate::tests::lifeline_guard())),
         store: Arc::new(app::fakes::InMemoryOperationStore::new()),
         registry: Arc::new(CancelRegistry::new()),
         hooks: kept.clone(),

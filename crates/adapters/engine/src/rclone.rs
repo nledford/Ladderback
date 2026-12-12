@@ -17,7 +17,9 @@
 //! hasn't by then is killed, with its process group on Unix, and reaped,
 //! and the open fails (#326, decision 206). Dropping a retention read stops
 //! its servers the same way, and each REST request has a bounded timeout
-//! and no REST retries (#346).
+//! and no REST retries (#346). On Unix that group is the one a lifeline
+//! guard leads, started first, which kills it if this process dies without
+//! stopping it (§16, decision 219).
 
 use std::collections::BTreeMap;
 #[cfg(unix)]
@@ -285,7 +287,7 @@ impl Serving<'_> {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
-        let mut server = Rclone::spawn(&mut command, self.read_servers, |error| {
+        let mut server = Rclone::spawn(&mut command, self.read_servers, self.deadline, |error| {
             RusticError::with_source(ErrorKind::ExternalCommand, NOT_STARTED, error)
         })?;
         let output = BufReader::new(server.take(|child| child.stderr.take()).ok_or_else(|| {
@@ -460,17 +462,36 @@ impl WriteBackend for Served {
     }
 }
 
-type ServerChild = Mutex<Option<Child>>;
+/// A started `rclone` and, on Unix, the guard whose process group it is
+/// in (§16, decision 219).
+struct Server {
+    child: Child,
+    #[cfg(unix)]
+    guard: lifeline::Guarded,
+}
 
-/// The async read owns the guard, and the blocking evaluation owns the
-/// registry. A drop kills the servers, with their process groups on Unix,
-/// without waiting for their exit or for the blocking evaluation that will
-/// reap them.
+impl Server {
+    /// Waits for the killed `rclone` to end, then lets go of its guard,
+    /// whose group is dead by now: the guard is reaped last, so its ID,
+    /// which names the group, isn't reused while anyone could signal it.
+    fn wait(mut self) -> std::io::Result<ExitStatus> {
+        self.child.wait()
+    }
+}
+
+type ServerChild = Mutex<Option<Server>>;
+
+/// The async read owns this guard, and the blocking evaluation owns the
+/// registry. A drop kills the servers, with the process groups of their
+/// lifeline guards on Unix, without waiting for their exit or for the
+/// blocking evaluation that will reap them.
 pub(crate) struct StopRead(ReadServers);
 
 impl StopRead {
-    pub(crate) fn new() -> (Self, ReadServers) {
-        let servers = ReadServers::default();
+    /// A read's servers, each started behind a guard `guard` starts, and
+    /// what stops them.
+    pub(crate) fn new(guard: Arc<Guard>) -> (Self, ReadServers) {
+        let servers = ReadServers::new(guard);
         (Self(servers.clone()), servers)
     }
 }
@@ -504,22 +525,36 @@ pub(crate) struct ReadServers {
     // None means the caller dropped the read. Weak handles keep process
     // ownership and reaping with the evaluation.
     children: Arc<Mutex<Option<Vec<Weak<ServerChild>>>>>,
-}
-
-impl Default for ReadServers {
-    fn default() -> Self {
-        Self {
-            children: Arc::new(Mutex::new(Some(Vec::new()))),
-        }
-    }
+    /// What starts each server's guard.
+    #[cfg_attr(not(unix), expect(dead_code, reason = "no guard starts off Unix"))]
+    guard: Arc<Guard>,
 }
 
 impl ReadServers {
     /// The servers of one read, none yet, each to be started behind a
     /// guard `guard` starts.
     pub(crate) fn new(guard: Arc<Guard>) -> Self {
-        let _ = guard;
-        todo!()
+        Self {
+            children: Arc::new(Mutex::new(Some(Vec::new()))),
+            guard,
+        }
+    }
+
+    /// Starts a guard, ready by `deadline`, for a server to start in the
+    /// group it leads (§16, decision 219): under the gate as any start is,
+    /// and waited for outside it. Its grace is none: rclone holds nothing
+    /// a SIGTERM would let it put right.
+    #[cfg(unix)]
+    fn guard(
+        &self,
+        deadline: Deadline,
+        error: &impl Fn(std::io::Error) -> Box<RusticError>,
+    ) -> RusticResult<lifeline::Guarded> {
+        let starting = spawn_gate::hold_with(|held| {
+            self.may_start()?;
+            self.guard.spawn(held, Duration::ZERO).map_err(error)
+        })?;
+        starting.ready(deadline.left()).map_err(error)
     }
 
     fn spawn(
@@ -528,13 +563,19 @@ impl ReadServers {
         error: impl FnOnce(std::io::Error) -> Box<RusticError>,
     ) -> RusticResult<Child> {
         spawn_gate::hold(|| {
-            self.check_running()?;
-            #[cfg(unix)]
-            if ACTIVE.closed() {
-                return Err(stopping());
-            }
+            self.may_start()?;
             command.spawn().map_err(error)
         })
+    }
+
+    /// Fails once the read is dropped, or once the process is stopping.
+    fn may_start(&self) -> RusticResult<()> {
+        self.check_running()?;
+        #[cfg(unix)]
+        if ACTIVE.closed() {
+            return Err(stopping());
+        }
+        Ok(())
     }
 
     fn check_running(&self) -> RusticResult<()> {
@@ -558,7 +599,9 @@ impl ReadServers {
 
 /// The process groups of the retention commands this process has started
 /// and not yet stopped, until shutdown closes them: then `None`, and no
-/// command starts any more.
+/// command starts any more. Each is the group of a command's lifeline
+/// guard, named by the guard's ID, which no other process can take while
+/// the guard is unreaped.
 #[cfg(unix)]
 struct Groups(Mutex<Option<BTreeSet<u32>>>);
 
@@ -586,24 +629,20 @@ impl Groups {
     fn close(&self) {
         if let Some(groups) = self.lock().take() {
             for id in groups {
-                let _ = kill_group(id);
+                kill_group(id);
             }
         }
     }
 
-    /// Kills `child`'s group, and takes its ID out of the registry before
-    /// letting go of it, so no caller can reap the child while a sweep may
-    /// still signal its ID. A group that can't be signaled falls back to
-    /// the child alone.
-    fn kill(&self, child: &mut Child) {
+    /// Kills `server`'s group, its guard included, and takes the group out
+    /// of the registry before letting go of it, so no caller can reap the
+    /// guard while a sweep may still signal its ID.
+    fn kill(&self, server: &Server) {
         let mut groups = self.lock();
-        let id = child.id();
-        let signaled = kill_group(id);
+        let id = server.guard.group();
+        kill_group(id);
         if let Some(groups) = groups.as_mut() {
             let _ = groups.remove(&id);
-        }
-        if !signaled {
-            let _ = child.kill();
         }
     }
 }
@@ -625,16 +664,17 @@ fn stopping() -> Box<RusticError> {
     )
 }
 
-/// Kills `child`, with its process group on Unix.
-fn kill(child: &mut Child) {
+/// Kills `server`, with its guard's process group on Unix.
+fn kill(server: &mut Server) {
     #[cfg(unix)]
-    ACTIVE.kill(child);
+    ACTIVE.kill(server);
     #[cfg(not(unix))]
-    let _ = child.kill();
+    let _ = server.child.kill();
 }
 
 /// A started `rclone` and the thread reading its output. Dropping it kills
-/// it, with its process group on Unix, reaps it and joins the reader: what
+/// it, with its guard's process group on Unix, reaps it, then lets go of
+/// the guard, and joins the reader: what
 /// it writes while it stops is logged before the drop returns, inside
 /// whatever masking the caller holds (I4), as rustic's own backend does.
 struct Rclone {
@@ -643,21 +683,39 @@ struct Rclone {
 }
 
 impl Rclone {
-    /// Starts `command`, as the leader of a process group of its own on
-    /// Unix, unless the read is dropped or the process is stopping, and
-    /// registers it with both; `error` says why it couldn't start.
+    /// Starts `command`, on Unix in the process group of a lifeline guard
+    /// started first and ready by `deadline`, which stops it if this
+    /// process dies (§16, decision 219), unless the read is dropped or the
+    /// process is stopping, and registers it with both; `error` says why it
+    /// couldn't start. Without a guard, it doesn't start.
     fn spawn(
         command: &mut Command,
         read_servers: &ReadServers,
-        error: impl FnOnce(std::io::Error) -> Box<RusticError>,
+        deadline: Deadline,
+        error: impl Fn(std::io::Error) -> Box<RusticError>,
     ) -> RusticResult<Self> {
         #[cfg(unix)]
-        {
+        let server = {
             use std::os::unix::process::CommandExt;
-            let _ = command.process_group(0);
-        }
+            let guard = read_servers.guard(deadline, &error)?;
+            let group = i32::try_from(guard.group())
+                .map_err(|group| error(std::io::Error::other(group)))?;
+            let _ = command.process_group(group);
+            // Failed, the guard is dropped, which kills its group.
+            Server {
+                child: read_servers.spawn(command, &error)?,
+                guard,
+            }
+        };
+        #[cfg(not(unix))]
+        let server = {
+            let _ = deadline;
+            Server {
+                child: read_servers.spawn(command, error)?,
+            }
+        };
         let rclone = Self {
-            child: Arc::new(Mutex::new(Some(read_servers.spawn(command, error)?))),
+            child: Arc::new(Mutex::new(Some(server))),
             reader: None,
         };
         // Shutdown doesn't wait for a start, which can stall in its `exec`:
@@ -676,7 +734,7 @@ impl Rclone {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
-            .map(Child::id);
+            .map(|server| server.guard.group());
         if id.is_some_and(|id| groups.register(id)) {
             Ok(())
         } else {
@@ -685,15 +743,23 @@ impl Rclone {
     }
 
     /// The group its guard leads.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn group(&self) -> Option<u32> {
-        todo!()
+        self.child
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|server| server.guard.group())
     }
 
     /// Its process ID.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn pid(&self) -> Option<u32> {
-        todo!()
+        self.child
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|server| server.child.id())
     }
 
     /// One of its pipes, taken from the child.
@@ -702,22 +768,21 @@ impl Rclone {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_mut()
-            .and_then(pipe)
+            .and_then(|server| pipe(&mut server.child))
     }
 
-    /// Kills it, with its process group on Unix, and reaps it, unless that
-    /// was done already. The group leaves the registry under the child's
-    /// lock and before the reap, so no sweep signals the ID once it can be
-    /// reused; the wait is outside the lock, so a dropped read never waits
-    /// for it. Signaled before any wait, even when the leader has exited:
-    /// its unreaped ID still names its group.
+    /// Kills it, with its guard's process group on Unix, and reaps it,
+    /// then lets go of the guard, unless that was done already. The group
+    /// leaves the registry under the server's lock and before the guard is
+    /// let go of, so no sweep signals the ID once it can be reused; the
+    /// wait is outside the lock, so a dropped read never waits for it.
     fn reap(&self) -> std::io::Result<Option<ExitStatus>> {
-        let child = {
-            let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
-            child.as_mut().map(kill);
-            child.take()
+        let server = {
+            let mut server = self.child.lock().unwrap_or_else(PoisonError::into_inner);
+            server.as_mut().map(kill);
+            server.take()
         };
-        child.map(|mut child| child.wait()).transpose()
+        server.map(Server::wait).transpose()
     }
 }
 
@@ -732,14 +797,16 @@ impl Drop for Rclone {
     }
 }
 
+/// Kills the process group `id`. A group already gone has nothing left to
+/// kill.
 #[cfg(unix)]
-fn kill_group(id: u32) -> bool {
+fn kill_group(id: u32) {
     use nix::sys::signal::{Signal, killpg};
     use nix::unistd::Pid;
 
-    i32::try_from(id)
-        .ok()
-        .is_some_and(|pid| killpg(Pid::from_raw(pid), Signal::SIGKILL).is_ok())
+    if let Ok(pid) = i32::try_from(id) {
+        let _ = killpg(Pid::from_raw(pid), Signal::SIGKILL);
+    }
 }
 
 /// Fails unless `rclone`, run as `rclone version`, is [`OLDEST_VERSION`] or
@@ -758,7 +825,7 @@ fn supported_version(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let version = Rclone::spawn(&mut rclone, read_servers, version_failed)?;
+    let version = Rclone::spawn(&mut rclone, read_servers, deadline, version_failed)?;
     let first = first_line(
         version.take(|child| child.stdout.take()),
         &version,
@@ -1797,7 +1864,7 @@ mod tests {
     fn a_start_that_races_shutdown_is_refused_and_stopped() {
         let closed = Groups(Mutex::new(None));
         let mut command = rclone_version("exec sleep 5");
-        let rclone = Rclone::spawn(&mut command, &servers(), version_failed).unwrap();
+        let rclone = Rclone::spawn(&mut command, &servers(), in_time(), version_failed).unwrap();
         let refused = rclone
             .register(&closed)
             .expect_err("closed groups take no command");
@@ -1810,32 +1877,6 @@ mod tests {
         );
     }
 
-    /// A child whose group can't be signaled (here, one that leads no group
-    /// of its own) is still killed, by itself, and its ID leaves the
-    /// registry before anyone can reap it, so a later sweep can't signal a
-    /// reused ID.
-    #[cfg(unix)]
-    #[test]
-    fn a_child_whose_group_cannot_be_signaled_is_killed_alone() {
-        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
-        let groups = Groups(Mutex::new(Some(BTreeSet::new())));
-        assert!(groups.register(child.id()));
-        groups.kill(&mut child);
-        assert_eq!(
-            *groups.lock(),
-            Some(BTreeSet::new()),
-            "the killed child's ID is still registered"
-        );
-        let since = Instant::now();
-        while child.try_wait().unwrap().is_none() {
-            assert!(
-                since.elapsed() < Duration::from_secs(5),
-                "the child outlived a failed group kill"
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-
     /// A server starts in the group its guard leads, not in one of its own,
     /// and that group is what the registry holds until the server is
     /// stopped (#2042).
@@ -1846,7 +1887,7 @@ mod tests {
 
         let mut command = Command::new("sleep");
         let _ = command.arg("600");
-        let rclone = Rclone::spawn(&mut command, &servers(), version_failed).unwrap();
+        let rclone = Rclone::spawn(&mut command, &servers(), in_time(), version_failed).unwrap();
         let (group, pid) = (rclone.group().unwrap(), rclone.pid().unwrap());
         assert_ne!(group, pid, "the server leads a group of its own");
         assert_eq!(
@@ -1887,7 +1928,7 @@ mod tests {
             .args(["-c", r#"sleep 600 & echo "$!" > "$1"; wait"#, "sh"])
             .arg(&child);
         let (stop, read_servers) = stop_read();
-        let rclone = Rclone::spawn(&mut command, &read_servers, version_failed).unwrap();
+        let rclone = Rclone::spawn(&mut command, &read_servers, in_time(), version_failed).unwrap();
         let since = Instant::now();
         while std::fs::read_to_string(&child).map_or(true, |pid| !pid.ends_with('\n')) {
             assert!(

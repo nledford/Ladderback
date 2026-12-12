@@ -10,6 +10,10 @@ use domain::planning::RetentionPolicy;
 use domain::secrets::SecretValue;
 use engine::{RusticRetention, stop_retention_commands};
 
+// A retention read starts its `rclone` behind a lifeline guard: this
+// test binary, run again as one.
+testkit::guard_entry!();
+
 static READING: AtomicBool = AtomicBool::new(false);
 
 struct OutputObserver;
@@ -52,7 +56,7 @@ async fn shutdown_stops_wrapped_retention_commands_and_prevents_new_starts() {
     });
     let running = Arc::clone(&access);
     let evaluation = tokio::spawn(async move {
-        RusticRetention
+        RusticRetention::new(lifeline_guard())
             .removes(&running, &RetentionPolicy::default(), &[])
             .await
     });
@@ -76,7 +80,7 @@ async fn shutdown_stops_wrapped_retention_commands_and_prevents_new_starts() {
     std::fs::remove_file(&started).unwrap();
     let _ = tokio::time::timeout(
         Duration::from_secs(1),
-        RusticRetention.removes(&access, &RetentionPolicy::default(), &[]),
+        RusticRetention::new(lifeline_guard()).removes(&access, &RetentionPolicy::default(), &[]),
     )
     .await
     .expect("a late start is refused immediately")
@@ -93,7 +97,7 @@ async fn shutdown_stops_wrapped_retention_commands_and_prevents_new_starts() {
         .into(),
         ..(*access).clone()
     };
-    let refused = RusticRetention
+    let refused = RusticRetention::new(lifeline_guard())
         .removes(&missing, &RetentionPolicy::default(), &[])
         .await
         .expect_err("no rclone starts after shutdown");

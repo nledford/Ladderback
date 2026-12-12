@@ -18,16 +18,20 @@ use app::ports::{RepositoryAccess, Retention, RetentionError};
 
 /// Evaluates retention exactly as rustic's `forget` does, on the repository
 /// the use case already resolved.
-#[derive(Default)]
-pub struct RusticRetention;
+pub struct RusticRetention {
+    /// What starts the lifeline guard of each `rclone` a read starts.
+    guard: std::sync::Arc<lifeline::Guard>,
+}
 
 impl RusticRetention {
     /// Starts each `rclone` it reads a repository through behind a guard
-    /// `guard` starts (§16, decision 219).
+    /// `guard` starts, which stops it if this process dies (§16, decision
+    /// 219).
     #[must_use]
     pub fn new(guard: lifeline::Guard) -> Self {
-        let _ = guard;
-        todo!()
+        Self {
+            guard: std::sync::Arc::new(guard),
+        }
     }
 }
 
@@ -39,7 +43,8 @@ impl Retention for RusticRetention {
         policy: &RetentionPolicy,
         group: &[Snapshot],
     ) -> Result<Vec<SnapshotId>, RetentionError> {
-        let (_stop_read, servers) = crate::rclone::StopRead::new();
+        let (_stop_read, servers) =
+            crate::rclone::StopRead::new(std::sync::Arc::clone(&self.guard));
         let access = RepositorySpec::of(repository);
         let server = crate::rclone::ServerCredentials::random();
         let redactor = redactor_of(repository, &server);

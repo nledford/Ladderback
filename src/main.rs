@@ -1528,6 +1528,10 @@ async fn received(signal: Option<Signal>) {
 mod tests {
     use super::*;
 
+    // A retention read starts its `rclone` behind a lifeline guard: this
+    // test binary, run again as one, for every test of this crate.
+    testkit::guard_entry!();
+
     #[test]
     fn a_line_the_program_says_is_its_name_and_a_sentence() {
         let line = said(
@@ -1929,7 +1933,7 @@ mod tests {
         };
         let evaluating = tokio::runtime::Runtime::new().unwrap();
         let _evaluation = evaluating.spawn(async move {
-            engine::RusticRetention
+            engine::RusticRetention::new(crate::tests::lifeline_guard())
                 .removes(&access, &RetentionPolicy::default(), &[])
                 .await
         });

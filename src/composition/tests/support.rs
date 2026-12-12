@@ -180,7 +180,7 @@ pub(super) async fn runner_at_a_gate() -> (
         agent_id: agent_id::load_or_create(&data_dir).expect("an agent ID"),
         engine: Arc::new(ParkedEngine),
         locations: None,
-        retention: Arc::new(engine::RusticRetention),
+        retention: Arc::new(engine::RusticRetention::new(crate::tests::lifeline_guard())),
         store: Arc::new(
             SqliteStore::open(&data_dir.join("ladderback.db"))
                 .await
