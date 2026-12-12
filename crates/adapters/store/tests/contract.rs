@@ -298,6 +298,40 @@ impl contract::agent_registry::AgentRegistryHarness for SqliteFiles {
         let id = agent_id.as_uuid().hyphenated().to_string();
         self.plant_intake_row(&id, key.as_bytes(), entered_at).await;
     }
+
+    async fn plant_agent(&self, agent: &domain::fleet::AgentRecord) {
+        let (status, status_at) = match agent.status {
+            domain::fleet::AgentStatus::Pending { since } => ("pending", since),
+            domain::fleet::AgentStatus::Approved { at } => ("approved", at),
+        };
+        let path = self
+            .0
+            .lock()
+            .unwrap()
+            .last()
+            .expect("a store was opened")
+            .path();
+        let mut raw = raw_connection(&path).await;
+        sqlx::query(
+            "INSERT INTO machines (id, pubkey, hostname, hostname_key, status, status_at, \
+             counter, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(agent.agent_id.as_uuid().hyphenated().to_string())
+        .bind(agent.key.as_bytes().as_slice())
+        .bind(agent.hostname.as_str())
+        .bind(
+            domain::fleet::HostnameKey::of(&agent.hostname)
+                .as_str()
+                .to_owned(),
+        )
+        .bind(status)
+        .bind(status_at.as_millisecond())
+        .bind(format!("{:020}", agent.counter))
+        .bind(agent.last_seen.as_millisecond())
+        .execute(&mut raw)
+        .await
+        .expect("the agent is planted");
+    }
 }
 
 impl SqliteFiles {

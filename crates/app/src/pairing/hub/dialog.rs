@@ -14,7 +14,7 @@ use domain::access::Token;
 use domain::access::step_up::{StepUpConfirmation, StepUpFor};
 use domain::fleet::{
     AgentRecord, ApprovalRefused, Fingerprint, HubAddress, Leaving, ListedAgent, PairingToken,
-    PublicKey, RemovalRefused, TokenId, TokenRecord, TokenTls, Tombstone, needs_sign_in,
+    PublicKey, RemovalRefused, TokenId, TokenRecord, TokenTls, needs_sign_in,
 };
 use domain::{AgentId, SignedDuration, Timestamp};
 
@@ -285,7 +285,7 @@ impl HubPairing {
     pub async fn remove_asked(
         &self,
         ask: RemovalAsk,
-    ) -> Result<Result<Tombstone, RemovalRefused>, TokenAskRefused> {
+    ) -> Result<Result<domain::fleet::Removal, RemovalRefused>, TokenAskRefused> {
         if needs_sign_in(self.access.is_some(), ask.beyond_loopback) {
             return Err(TokenAskRefused::NeedsSignIn);
         }

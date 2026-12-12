@@ -14,6 +14,9 @@ fn paired_machine_keeps_its_last_row_and_stops_acting_when_no_longer_waiting() {
         second_machine_at: None,
         old_hub_gone: None,
         held_after_leaving: None,
+        recovered: false,
+        shares_name: false,
+        shares_id: false,
     };
     let mut retained = None;
     assert!(!paired_gone(retained.is_some(), paired_waits(&[], "one")));

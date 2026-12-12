@@ -446,6 +446,7 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 | ErrorCode::PairingTokenUnknown
                 | ErrorCode::MachineUnknown
                 | ErrorCode::MachineApprovedAlready
+                | ErrorCode::WaitingNameTaken
                 | ErrorCode::RecoveryNeedsHandover
                 | ErrorCode::HubUnavailable
                 | ErrorCode::MachineOffline

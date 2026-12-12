@@ -333,3 +333,27 @@ Feature: Recovering the hub with its recovery seed
     Then the command refuses for want of a terminal, naming the hub's data folder and the user the hub runs as
     And the command made no file
     And the hub's data folder holds no key file, no recovery and no hold
+
+  # A hub rebuilt on an empty data folder from its kit knows none of its
+  # machines. Each one that follows the recovery waits for approval under
+  # its own machine ID and key, with no pairing token, and syncs once a
+  # person approves it on the hub's page (§16, decision 185). It waits under
+  # the name its computer gives, not the one it paired under, which the
+  # rebuilt hub never heard of.
+  @e2e
+  Scenario: A machine follows a hub rebuilt on an empty data folder, waits, and is approved on the hub's page
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    And the hub's recovery seed is kept from its kit
+    And a machine named "e2e-laptop" paired with the token from its terminal
+    And the hub has stopped
+    And the person approved "e2e-laptop" at the hub's terminal
+    And the hub serves again on the same address
+    And the machine's daemon starts
+    And the hub soon shows "e2e-laptop" online
+    When the hub stops, its data folder is replaced with an empty one, and the hub's terminal runs the hub-recover command with --yes, --number 0, the kit's --fingerprint, --out and a new file, the seed on standard input in groups
+    And the hub serves again on the same address
+    Then the hub soon lists the machine waiting after the recovery, under its own machine ID and the key it showed
+    When the person approves the waiting machine on the hub's page, confirming with the hub key's fingerprint
+    Then the hub soon shows the machine it approved online
+    And the hub's page lists the machine approved, no longer waiting after the recovery

@@ -5,11 +5,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use async_trait::async_trait;
 use domain::fleet::{
     AgentRecord, AgentStatus, ApprovalRefused, BindingKind, Fingerprint, HostnameKey, Intake,
-    IntakeEntry, IntakeRead, IntakeRequest, IntakeView, Leaving, MachineCheck, MachineFingerprint,
-    MachineVersion, MachineZone, PENDING_LIFE, PairRefusal, PairRequest, Pairing, PairingView,
-    ProofRefusal, ProofRequest, ProofView, Proved, PublicKey, RemovalRefused, SecondMachine,
-    TokenId, TokenRecord, TokenUse, Tombstone, admits_unused_token, decide_approval, decide_intake,
-    decide_pairing, decide_proof, decide_removal, voids_tokens_for_new_key,
+    IntakeApproval, IntakeApprovalView, IntakeEntry, IntakeRead, IntakeRequest, IntakeView,
+    Leaving, MachineCheck, MachineFingerprint, MachineVersion, MachineZone, PENDING_LIFE,
+    PairRefusal, PairRequest, Pairing, PairingView, ProofRefusal, ProofRequest, ProofView, Proved,
+    PublicKey, RemovalRefused, SecondMachine, TokenId, TokenRecord, TokenUse, Tombstone,
+    admits_unused_token, decide_approval, decide_intake, decide_intake_approval, decide_pairing,
+    decide_proof, decide_removal, voids_tokens_for_new_key,
 };
 use domain::maintenance::{HeardOldHubGone, OldHubGone};
 use domain::{AgentId, SignedDuration, Timestamp};
@@ -63,6 +64,9 @@ struct Kept {
     intake: Vec<IntakeEntry>,
     /// The entries of the intake that can't be read.
     unreadable_intake: Vec<UnreadableIntake>,
+    /// Per agent ID approved from the intake, the binding kind it came on,
+    /// dropped with the agent.
+    bindings: HashMap<AgentId, BindingKind>,
 }
 
 /// An entry of the intake that can't be read: when it began waiting, and
@@ -400,6 +404,7 @@ impl AgentRegistry for InMemoryAgentRegistry {
                     }
             })
             .map(|token| token.kind)
+            .chain(kept.bindings.get(&request.agent_id).copied())
             .collect();
         let decided = decide_proof(
             &ProofView {
@@ -583,6 +588,7 @@ impl AgentRegistry for InMemoryAgentRegistry {
         );
         if let Ok(tombstone) = &decided {
             kept.agents.retain(|a| a.agent_id != agent_id);
+            kept.bindings.remove(&agent_id);
             kept.machines.remove(&agent_id);
             kept.old_hubs_gone.remove(&agent_id);
             kept.tombstones.retain(|t| t.agent_id != agent_id);
@@ -607,6 +613,7 @@ impl AgentRegistry for InMemoryAgentRegistry {
             .partition(|a| a.lapsed_at(now));
         kept.agents = left;
         for agent in &lapsed {
+            kept.bindings.remove(&agent.agent_id);
             kept.machines.remove(&agent.agent_id);
             kept.old_hubs_gone.remove(&agent.agent_id);
         }
@@ -684,5 +691,62 @@ impl AgentRegistry for InMemoryAgentRegistry {
                 .filter(|unreadable| !unreadable.lapsed_at(now))
                 .count(),
         })
+    }
+
+    async fn approve_intake(
+        &self,
+        agent_id: AgentId,
+        key: PublicKey,
+        now: Timestamp,
+    ) -> Result<IntakeApproval, StoreError> {
+        let now = to_the_millisecond(now);
+        let mut kept = self.kept();
+        let decided = {
+            let view = IntakeApprovalView {
+                entries: &kept.intake,
+                agents: &kept.agents,
+                tombstone: kept.tombstones.iter().find(|t| t.agent_id == agent_id),
+                key_tombstone: kept.tombstones.iter().find(|t| t.key == key),
+            };
+            decide_intake_approval(&view, agent_id, &key, now)
+        };
+        let approved = decided.approved.as_ref().ok();
+        kept.intake.retain(|entry| {
+            let under = |id, held| entry.agent_id == id && entry.key == held;
+            !approved.is_some_and(|approved| under(approved.record.agent_id, approved.record.key))
+                && !decided
+                    .dropped
+                    .iter()
+                    .any(|dropped| under(dropped.agent_id, dropped.key))
+        });
+        if let Some(approved) = approved {
+            kept.agents.push(kept_agent(approved.record.clone()));
+            kept.bindings.insert(agent_id, approved.kind);
+            kept.machines.insert(agent_id, (approved.machine, None));
+        }
+        Ok(decided)
+    }
+
+    async fn reject_intake(
+        &self,
+        agent_id: AgentId,
+        key: PublicKey,
+        now: Timestamp,
+    ) -> Result<Option<IntakeEntry>, StoreError> {
+        let mut kept = self.kept();
+        // An entry it can't read under the ID and key fails the rejection,
+        // which deletes nothing, as the store's rolls back.
+        if kept.unreadable_intake.iter().any(|unreadable| {
+            unreadable.under == Some((agent_id, key)) && !unreadable.lapsed_at(now)
+        }) {
+            return Err(StoreError::Corrupt {
+                detail: "an entry of the intake under the machine ID and key can't be read"
+                    .to_owned(),
+            });
+        }
+        let at = kept.intake.iter().position(|entry| {
+            entry.agent_id == agent_id && entry.key == key && !entry.lapsed_at(now)
+        });
+        Ok(at.map(|at| kept.intake.remove(at)))
     }
 }

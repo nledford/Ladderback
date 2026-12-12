@@ -752,6 +752,15 @@ cli-pairing-token-approve-unknown = no { -machine } named { $hostname } has pair
 # $hostname (text): the machine's hostname as it paired. It is shown as it came.
 cli-pairing-token-approve-already = { $hostname } is approved already: nothing changed.
 
+# A machine waiting for approval after the hub was rebuilt from its Recovery Kit has the name of a machine the hub already holds, one paired since the rebuild, so the hub approved nothing; the waiting machine stays waiting. The two names compare equal on the hub though they may differ in case.
+# $hostname (text): the hostname as given. It is shown as it came.
+# $holder (text): the hostname of the machine the hub holds, as it paired. It is shown as it came.
+cli-pairing-token-approve-hostname-taken = { $hostname } waits for approval after the { -hub }'s rebuild, but the { -hub } already has a { -machine } named { $holder }, so nothing was approved and { $hostname } stays waiting. If { $holder } is the same { -machine }, paired again with a token, reject the waiting one on the { -hub }'s page; otherwise remove { $holder } there first, then approve { $hostname }.
+
+# Two or more machines named alike wait for approval, at least one of them since the hub was rebuilt from its Recovery Kit (the other may have paired with a token), so the terminal can't tell which one the person means: the hub's page shows each one's machine ID and key, which tell them apart.
+# $hostname (text): the hostname as given. It is shown as it came.
+cli-pairing-token-approve-shared = more than one { -machine } named { $hostname } waits for approval, at least one of them since the { -hub }'s rebuild, so nothing was approved. Start the { -hub }'s daemon again and approve the right one on the { -hub }'s page, in Settings on the Machines tab, where each shows its machine ID and key.
+
 # `ladderback pairing-token --forget-computer` forgot the computer the hub took under the machine: the next computer to connect as it is the one the hub takes from then on (the way back for a machine refused as a second computer under one machine ID).
 # $hostname (text): the machine's hostname as it paired. It is shown as it came.
 cli-pairing-token-forgot-computer = The { -hub } forgot the computer it took as { $hostname }: the next computer to connect as that { -machine } is the one it takes from then on.

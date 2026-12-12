@@ -23,6 +23,17 @@ error-token-unsupported = This token was made by a newer { -brand-name } than th
 # `--hostname` is typed as it is: keep it a string literal.
 error-hostname-taken = The { -hub } already has a { -machine } named { $hostname } (last seen { $last_seen }). If this is a different { -machine }, pair under another name: add { "--hostname" }. If it is the same { -machine } and its data folder was lost, don't rename it: remove the old { -machine } on the { -hub }, then pair with this same token.
 
+# A person approved, on the hub's page, a machine waiting for approval after
+# the hub was rebuilt from its Recovery Kit, but a machine the hub has
+# registered, pending or approved, already has its name, so nothing was
+# approved and the waiting machine stays waiting. If the registered one is
+# the same machine, paired again with a token since the rebuild, the waiting
+# one is rejected; otherwise the registered one is removed first. Shown in
+# the waiting machine's approval on the Machines tab.
+# $holder (text): the hostname of the registered machine, as it paired.
+# $last_seen (instant): when the hub last heard from it, read in the viewer's zone.
+error-waiting-name-taken = Nothing was approved: the { -hub } already has a { -machine } named { $holder }, last seen { DATETIME($last_seen, dateStyle: "medium", timeStyle: "short") }, so this { -machine } stays waiting. If { $holder } is this same { -machine }, paired again with a token, reject this one. Otherwise remove { $holder } on this page first, then approve this one.
+
 # The hub has another machine under this machine's ID.
 error-machine-key-mismatch = The { -hub } has another { -machine } under this { -machine }'s ID. Don't pair again; ask whoever runs the { -hub }.
 

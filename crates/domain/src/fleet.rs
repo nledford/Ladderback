@@ -59,8 +59,9 @@ pub use high_impact::needs_sign_in;
 pub use hostname::{Hostname, InvalidHostname, MAX_HOSTNAME_BYTES};
 pub use hub_contact::{HUB_UNREACHABLE_ALERT_AFTER, HubContact};
 pub use intake::{
-    INTAKE_LIMIT, INTAKE_PER_ADDRESS, Intake, IntakeEntry, IntakeFlags, IntakeFrom, IntakeRead,
-    IntakeRefusal, IntakeRequest, IntakeView, InvalidIntakeFrom, decide_intake, intake_flags,
+    INTAKE_LIMIT, INTAKE_PER_ADDRESS, Intake, IntakeApproval, IntakeApprovalView, IntakeApproved,
+    IntakeEntry, IntakeFlags, IntakeFrom, IntakeRead, IntakeRefusal, IntakeRequest, IntakeView,
+    InvalidIntakeFrom, decide_intake, decide_intake_approval, intake_flags,
 };
 pub use key_files::{
     COUNTER_LOCK_FILE, ConnectionCounter, CounterRefused, KeyFile, LEFT_OUT_OF_BACKUPS,
@@ -112,7 +113,7 @@ pub use recovery_kit::{
 pub use registry::{
     AgentRecord, AgentStatus, ApprovalRefused, HostnameKey, HostnameSkeleton, HubModeOffRefused,
     LONGEST_TOKEN_LIFE, Leaving, ListedAgent, Lookalike, PENDING_LIFE, PENDING_LIMIT, PairRefusal,
-    PairRequest, Pairing, PairingView, ProofRefusal, ProofRequest, ProofView, Proved,
+    PairRequest, Pairing, PairingView, ProofRefusal, ProofRequest, ProofView, Proved, Removal,
     RemovalRefused, SHORTEST_TOKEN_LIFE, TOKEN_LIFE, TokenLifeRefused, TokenRecord, TokenUse,
     Tombstone, UNUSED_TOKEN_LIMIT, UnusedTokensFull, admits_unused_token, decide_approval,
     decide_hub_mode_off, decide_pairing, decide_proof, decide_removal, list_agents, token_life,

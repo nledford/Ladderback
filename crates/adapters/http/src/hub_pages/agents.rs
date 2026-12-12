@@ -94,6 +94,7 @@ pub(super) async fn approve(
                 second_machine_at: None,
                 old_hub_gone: None,
                 held_after_leaving,
+                intake: None,
             };
             let at = approved_at(&listed.record);
             axum::Json(agent_dto(&listed, at)).into_response()
@@ -104,13 +105,32 @@ pub(super) async fn approve(
         Ok(Err(ApprovalRefused::AlreadyApproved)) => {
             crate::refused(StatusCode::CONFLICT, ErrorCode::MachineApprovedAlready)
         }
+        // A machine waiting after a recovery whose name an agent the
+        // registry holds has, named so the person finds it, with when the
+        // hub last heard from it as an instant the page writes in its
+        // viewer's zone (decision 185).
+        Ok(Err(ApprovalRefused::HostnameTaken { holder, last_seen })) => crate::refused_with(
+            StatusCode::CONFLICT,
+            ErrorCode::WaitingNameTaken,
+            vec![
+                ("holder", api::MsgArg::Text(holder.as_str().to_owned())),
+                (
+                    "last_seen",
+                    api::MsgArg::Timestamp {
+                        utc_ms: last_seen.as_millisecond(),
+                        zone: None,
+                    },
+                ),
+            ],
+        ),
         Err(refused) => ask_refusal(refused),
     }
 }
 
 /// The agent the path names removed, waiting or approved, under the key the
-/// [`api::RemoveAgentDto`] holds: the one the person saw. Answered `204 No
-/// Content`; no step-up is asked.
+/// [`api::RemoveAgentDto`] holds: the one the person saw, or the machine
+/// waiting after a recovery under them, dropped with no tombstone. Answered
+/// `204 No Content` either way; no step-up is asked.
 pub(super) async fn remove(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -235,5 +255,8 @@ fn agent_dto(listed: &ListedAgent, now: Timestamp) -> api::HubAgentDto {
                 until: until.to_string(),
                 held_for: shown_for(until, now),
             }),
+        recovered: listed.intake.is_some(),
+        shares_name: listed.intake.is_some_and(|flags| flags.shares_name),
+        shares_id: listed.intake.is_some_and(|flags| flags.shares_id),
     }
 }

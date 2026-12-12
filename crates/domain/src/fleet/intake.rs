@@ -18,7 +18,9 @@ use super::handshake::BindingKind;
 use super::hostname::Hostname;
 use super::keys::PublicKey;
 use super::machine::{MachineCheck, MachineFingerprint};
-use super::registry::{AgentRecord, HostnameKey, PENDING_LIFE, PairRefusal, Tombstone};
+use super::registry::{
+    AgentRecord, AgentStatus, ApprovalRefused, HostnameKey, PENDING_LIFE, PairRefusal, Tombstone,
+};
 use super::signed::WireName;
 use crate::AgentId;
 use crate::access::Client;
@@ -328,6 +330,120 @@ pub fn intake_flags(entries: &[IntakeEntry], registered: &[AgentRecord]) -> Vec<
             shares_id: by_id.get(&entry.agent_id).is_some_and(|count| *count > 1),
         })
         .collect()
+}
+
+/// What the hub holds that bears on a person's approval of one waiting
+/// machine, read in the step that applies the decision.
+#[derive(Clone, Copy, Debug)]
+pub struct IntakeApprovalView<'a> {
+    /// The entries waiting.
+    pub entries: &'a [IntakeEntry],
+    /// The agents the registry holds, pending or approved: at least any
+    /// under the approved machine's agent ID or with its hostname's
+    /// [`HostnameKey`].
+    pub agents: &'a [AgentRecord],
+    /// The tombstone kept under the approved machine's agent ID.
+    pub tombstone: Option<&'a Tombstone>,
+    /// A tombstone kept with the approved machine's key, under any agent
+    /// ID.
+    pub key_tombstone: Option<&'a Tombstone>,
+}
+
+/// A waiting machine a person approved: the agent it becomes, the binding
+/// kind of the connection it entered on, the one it may connect with from
+/// then on, since it spent no token (decision 185), and the computer the
+/// entry held, which the registry takes under the machine ID in the same
+/// step, so a copy of its data folder on another computer stays the
+/// second computer it was while it waited (decision 150).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IntakeApproved {
+    pub record: AgentRecord,
+    pub kind: BindingKind,
+    pub machine: Option<MachineFingerprint>,
+}
+
+/// What a person's approval of a waiting machine does: the approval, or
+/// why it approves nothing, and the entries it drops, which the hub logs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IntakeApproval {
+    pub approved: Result<IntakeApproved, ApprovalRefused>,
+    /// The entries the decision drops: on an approval, every other entry
+    /// under its machine ID or its hostname; on a refusal because the
+    /// machine ID is registered or a person removed the ID or the key on
+    /// this hub, the entry itself; none otherwise.
+    pub dropped: Vec<IntakeEntry>,
+}
+
+/// The decision a person's approval of the machine waiting under
+/// `agent_id` and `key`, the key they compared, gets at `now` (decision
+/// 185): it becomes an approved agent at `now`, keeping its hostname,
+/// counter and when the hub last heard from it, and every other entry
+/// under its machine ID or its hostname is dropped, so at most one is
+/// approved under each. Refused `Unknown` when no entry that hasn't
+/// lapsed waits under that ID and key, or when the registry holds the ID
+/// or a person removed the ID or the key on this hub, which drops the
+/// entry; refused `HostnameTaken` when a registered agent holds its
+/// hostname, the entry waiting on.
+pub fn decide_intake_approval(
+    view: &IntakeApprovalView<'_>,
+    agent_id: AgentId,
+    key: &PublicKey,
+    now: Timestamp,
+) -> IntakeApproval {
+    let refused = |refusal, dropped| IntakeApproval {
+        approved: Err(refusal),
+        dropped,
+    };
+    let waiting = || view.entries.iter().filter(|entry| !entry.lapsed_at(now));
+    let Some(entry) = waiting().find(|entry| entry.agent_id == agent_id && entry.key == *key)
+    else {
+        return refused(ApprovalRefused::Unknown, Vec::new());
+    };
+    // The registry and the tombstones first, as `decide_pairing` reads
+    // them: an entry under an ID the registry holds now, or that a person
+    // removed, can never be approved, so it is dropped.
+    if view.agents.iter().any(|agent| agent.agent_id == agent_id)
+        || view.tombstone.is_some()
+        || view.key_tombstone.is_some()
+    {
+        return refused(ApprovalRefused::Unknown, vec![entry.clone()]);
+    }
+    let name = entry.hostname_key();
+    if let Some(holder) = view
+        .agents
+        .iter()
+        .find(|agent| HostnameKey::of(&agent.hostname) == name)
+    {
+        return refused(
+            ApprovalRefused::HostnameTaken {
+                holder: holder.hostname.clone(),
+                last_seen: holder.last_seen,
+            },
+            Vec::new(),
+        );
+    }
+    let dropped = waiting()
+        .filter(|other| other.agent_id != agent_id || other.key != *key)
+        .filter(|other| other.agent_id == agent_id || other.hostname_key() == name)
+        .cloned()
+        .collect();
+    IntakeApproval {
+        approved: Ok(IntakeApproved {
+            record: AgentRecord {
+                agent_id,
+                key: *key,
+                hostname: entry.hostname.clone(),
+                status: AgentStatus::Approved { at: now },
+                counter: entry.counter,
+                last_seen: entry.last_seen,
+                zone: None,
+                version: None,
+            },
+            kind: entry.kind,
+            machine: entry.machine,
+        }),
+        dropped,
+    }
 }
 
 #[cfg(test)]

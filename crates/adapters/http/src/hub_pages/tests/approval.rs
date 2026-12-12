@@ -374,3 +374,126 @@ async fn approving_a_held_machine_answers_it_with_its_hold() {
         })
     );
 }
+
+/// Machine `n` waiting after a recovery from the Recovery Kit under the
+/// name `hostname`, taken in at `at`, as the record a person sees in its
+/// row: its machine ID and key.
+async fn waiting_after_recovery(
+    daemon: &Daemon,
+    n: u8,
+    hostname: &str,
+    at: Timestamp,
+) -> AgentRecord {
+    let record = agent(n, hostname, false, at);
+    let taken = daemon
+        .registry
+        .take_intake(
+            &domain::fleet::IntakeRequest {
+                agent_id: record.agent_id,
+                key: record.key,
+                hostname: record.hostname.clone(),
+                kind: domain::fleet::BindingKind::TlsExporter,
+                from: domain::fleet::IntakeFrom::Proxied,
+                counter: 1,
+                machine: None,
+            },
+            at,
+        )
+        .await
+        .unwrap();
+    assert!(taken.decided.is_ok(), "{taken:?}");
+    record
+}
+
+/// A machine waiting after a recovery is approved on the hub's page by its
+/// machine ID and key, as a paired one is, through the same route and
+/// step-up: the hub answers it approved and keeps it in its registry, and
+/// it no longer waits.
+#[tokio::test]
+async fn a_machine_waiting_after_a_recovery_is_approved_by_its_machine_id_and_key() {
+    let daemon = Daemon::hub(false);
+    let fingerprint = daemon.fingerprint().await;
+    let waiting = waiting_after_recovery(&daemon, 2, "laptop", now()).await;
+    let response = daemon
+        .send(approve(LOOPBACK, &[], &waiting, &fingerprint))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let answered: api::HubAgentDto = serde_json::from_value(json(response).await).unwrap();
+    assert_eq!(answered.status, api::AgentStatusDto::Approved);
+    assert_eq!(answered.hostname, "laptop");
+    assert_eq!(answered.key, waiting.key.to_hex());
+    assert!(!answered.recovered, "approved, it waits no more");
+    let kept = daemon.registry.agent(waiting.agent_id).await.unwrap();
+    assert!(kept.is_some_and(|kept| !kept.is_pending()));
+    assert_eq!(daemon.registry.intake(now()).await.unwrap().entries, []);
+}
+
+/// A waiting machine whose name a registered machine holds is refused on
+/// the page with `waiting-name-taken`, a code of its own, not pairing's
+/// `hostname-taken`: it names the machine holding the name, with when the
+/// hub last heard from it as an instant the page writes as it writes its
+/// other times, and the waiting machine stays waiting.
+#[tokio::test]
+async fn approving_a_waiting_machine_whose_name_is_taken_is_refused_naming_the_holder() {
+    let daemon = Daemon::hub(false);
+    let fingerprint = daemon.fingerprint().await;
+    let holder = agent(1, "Laptop", true, now());
+    daemon.registry.hold(holder.clone());
+    let waiting = waiting_after_recovery(&daemon, 2, "laptop", now()).await;
+    let response = daemon
+        .send(approve(LOOPBACK, &[], &waiting, &fingerprint))
+        .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let body: api::ErrorDto = serde_json::from_value(json(response).await).unwrap();
+    assert_eq!(body.code, api::ErrorCode::WaitingNameTaken, "{body:?}");
+    assert_eq!(
+        body.args,
+        std::collections::BTreeMap::from([
+            ("holder".to_owned(), api::MsgArg::Text("Laptop".to_owned())),
+            (
+                "last_seen".to_owned(),
+                api::MsgArg::Timestamp {
+                    utc_ms: holder.last_seen.as_millisecond(),
+                    zone: None,
+                }
+            ),
+        ])
+    );
+    let still = daemon.registry.intake(now()).await.unwrap();
+    assert_eq!(still.entries.len(), 1);
+}
+
+/// Rejecting or removing a machine waiting after a recovery, by its
+/// machine ID and key, drops it with no tombstone and answers as for a
+/// paired one; under another key it is unknown and stays.
+#[tokio::test]
+async fn rejecting_or_removing_a_waiting_machine_drops_it_and_keeps_no_tombstone() {
+    let daemon = Daemon::hub(false);
+    let laptop = waiting_after_recovery(&daemon, 2, "laptop", now()).await;
+    let nas = waiting_after_recovery(&daemon, 3, "nas", now()).await;
+    let rekeyed = AgentRecord {
+        key: agent(4, "laptop", false, now()).key,
+        ..laptop.clone()
+    };
+    assert_eq!(
+        refusal(daemon.send(reject(LOOPBACK, &[], &rekeyed)).await).await,
+        (StatusCode::NOT_FOUND, "machine-unknown".to_owned()),
+        "another key rejects nothing"
+    );
+    let rejected = daemon.send(reject(LOOPBACK, &[], &laptop)).await;
+    assert_eq!(rejected.status(), StatusCode::NO_CONTENT);
+    let removed = daemon.send(remove(LOOPBACK, &[], &nas)).await;
+    assert_eq!(removed.status(), StatusCode::NO_CONTENT);
+    assert_eq!(daemon.registry.intake(now()).await.unwrap().entries, []);
+    for gone in [&laptop, &nas] {
+        assert_eq!(
+            daemon.registry.tombstone(gone.agent_id).await.unwrap(),
+            None
+        );
+        assert_eq!(daemon.registry.agent(gone.agent_id).await.unwrap(), None);
+    }
+    assert_eq!(
+        refusal(daemon.send(reject(LOOPBACK, &[], &laptop)).await).await,
+        (StatusCode::NOT_FOUND, "machine-unknown".to_owned())
+    );
+}

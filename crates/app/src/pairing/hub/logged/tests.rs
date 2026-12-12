@@ -8,8 +8,8 @@ use domain::maintenance::OldHubGone;
 
 use super::{
     approved as approved_line, connected, lapsed, old_hub_gone, paired, recovered, recovering,
-    removed, second_waiting, unreadable_lapsed, unreadable_waiting, waiting_after_recovery,
-    waiting_lapsed,
+    removed, second_waiting, unreadable_lapsed, unreadable_listed, unreadable_waiting,
+    waiting_after_recovery, waiting_lapsed,
 };
 
 fn key(byte: u8) -> PublicKey {
@@ -359,4 +359,17 @@ fn lapsed_entries_that_couldnt_be_read_are_counted_when_there_are_some() {
         "{line}"
     );
     assert!(unreadable_lapsed(1).is_some());
+}
+
+/// Entries the hub couldn't read as it listed the waiting machines are
+/// logged by their count, with the place each still holds, and not at all
+/// when there are none.
+#[test]
+fn listed_entries_that_couldnt_be_read_are_counted_when_there_are_some() {
+    assert_eq!(unreadable_listed(0), None);
+    let line = unreadable_listed(2).expect("a line for two");
+    for said in ["can't read 2 entries", "holds a place", "until it lapses"] {
+        assert!(line.contains(said), "{said}: {line}");
+    }
+    assert!(unreadable_listed(1).is_some());
 }

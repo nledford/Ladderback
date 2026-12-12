@@ -10,8 +10,8 @@ use std::sync::PoisonError;
 use domain::fleet::{
     AgentEnvelope, AgentRecord, Approval, EpochSeconds, FIRST_SEQUENCE, Hello, HubEnvelope, Intake,
     IntakeFrom, IntakeRefusal, IntakeRequest, ListedAgent, MachineCheck, MachineVersion,
-    PairRefusal, PayloadDigest, PublicKey, SignedMessage, Welcome, hello_kind, list_agents,
-    starts_new_epoch, welcome_kind,
+    PairRefusal, PayloadDigest, PublicKey, SignedMessage, Welcome, hello_kind, intake_flags,
+    list_agents, starts_new_epoch, welcome_kind,
 };
 use domain::maintenance::{Heard, HeardOldHubGone, OldHubGone, ReportedHold};
 use domain::{AgentId, Timestamp};
@@ -29,9 +29,18 @@ impl HubPairing {
     /// with when the hub last refused a second computer under its ID
     /// (decision 150), what its person said of the hub it left while the
     /// hub shows it, and when the hold after leaving it told the hub of
-    /// ends while it runs (#2078).
+    /// ends while it runs (#2078); then each machine waiting after a
+    /// recovery from the Recovery Kit, oldest first, as the agent it waits
+    /// to become, with what the hub flags on its row (decision 185).
     pub async fn agents(&self) -> Result<Vec<ListedAgent>, HubPairingError> {
-        let mut listed = list_agents(self.registered().await?);
+        // The waiting machines are read before the registry: an approval or
+        // a token pairing that moves one into the registry between the two
+        // reads lists it twice for this one read, never not at all. Neither
+        // read touches the other's table (plan review 1).
+        let waiting = self.waiting().await?;
+        let registered = self.registered().await?;
+        let flags = intake_flags(&waiting, &registered);
+        let mut listed = list_agents(registered);
         for second in self.registry.second_machines().await? {
             if let Some(agent) = listed
                 .iter_mut()
@@ -60,6 +69,14 @@ impl HubPairing {
                 }
             }
         }
+        listed.extend(waiting.iter().zip(flags).map(|(entry, flags)| ListedAgent {
+            record: super::approval::waiting_record(entry),
+            looks_like: None,
+            second_machine_at: None,
+            old_hub_gone: None,
+            held_after_leaving: None,
+            intake: Some(flags),
+        }));
         Ok(listed)
     }
 

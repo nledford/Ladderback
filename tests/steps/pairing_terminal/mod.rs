@@ -77,6 +77,9 @@ pub struct PairingTerminal {
     said: Option<Said>,
     /// The status and body of the hub's answer to the page's last request.
     page_answer: Option<(u16, String)>,
+    /// The machine ID the hub's page listed the machine under before the
+    /// hub was rebuilt on an empty data folder.
+    listed_id: Option<String>,
     /// What a hub that didn't start said before it ended.
     refused_start: Option<String>,
     /// The machine's daemon, ended when the scenario ends or a step stops

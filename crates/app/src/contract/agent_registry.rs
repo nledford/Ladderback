@@ -19,6 +19,7 @@ use domain::{AgentId, Timestamp, Uuid};
 use crate::ports::{Added, AgentRegistry};
 
 mod intake;
+mod intake_approval;
 
 /// Opens a registry: a new, empty one, or the one before opened again on
 /// the same place.
@@ -42,6 +43,11 @@ pub trait AgentRegistryHarness: Send + Sync {
         key: PublicKey,
         entered_at: Timestamp,
     );
+    /// Keeps `agent` in the registry [`empty`](Self::empty) last gave,
+    /// leaving the intake as it is: a pairing that landed between a waiting
+    /// machine's entry and its approval, as no write through the port
+    /// leaves it, since a pairing drops the entries under its machine ID.
+    async fn plant_agent(&self, agent: &AgentRecord);
 }
 
 pub async fn run(harness: &dyn AgentRegistryHarness) {
@@ -50,6 +56,7 @@ pub async fn run(harness: &dyn AgentRegistryHarness) {
     removals_and_lapses(harness).await;
     statements_heard(harness).await;
     intake::intake(harness).await;
+    intake_approval::intake_approval(harness).await;
 }
 
 async fn removals_and_lapses(harness: &dyn AgentRegistryHarness) {

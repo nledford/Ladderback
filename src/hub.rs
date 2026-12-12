@@ -12,8 +12,9 @@ use app::leases::MaintenanceLeases;
 use app::ownership::RepositoryOwners;
 use app::pairing::{
     AgentPairing, AgentPairingError, ConnectFailure, ConnectToHub, Connected, Followed,
-    HubModeRefused, HubPairing, HubPairingError, HubStart, NotAHostname, PairFromPage, PairWithHub,
-    PairingAs, Refusal, Unconnected, Unpaired, forked_after, hostname_or_own,
+    HubModeRefused, HubPairing, HubPairingError, HubStart, NamedForApproval, NotAHostname,
+    PairFromPage, PairWithHub, PairingAs, Refusal, Unconnected, Unpaired, forked_after,
+    hostname_or_own,
 };
 use app::ports::{
     AgentRegistry as _, EventBus, Identity as _, IdentityError, Signing as _, StoreError,
@@ -670,7 +671,10 @@ const APPROVE: Question = Question {
 /// `pairing-token --approve`: names the machine with its agent ID and key
 /// fingerprint, for the person to compare with that machine's screen, and
 /// once they confirm approves it as named (decision 120, "Pending
-/// approval").
+/// approval"): the one machine waiting after a recovery under the name,
+/// even beside an approved machine holding it, or else a registered
+/// agent; a name two waiting machines share, or one waiting and a pending
+/// machine share, is refused (decision 185).
 async fn approve(
     localizer: &Localizer,
     pairing: &HubPairing,
@@ -678,14 +682,22 @@ async fn approve(
     yes: bool,
 ) -> io::Result<ExitCode> {
     let found = match Hostname::parse(hostname) {
-        Ok(name) => match pairing.agent_named(&name).await {
+        Ok(name) => match pairing.named_for_approval(&name).await {
             Ok(found) => found,
             Err(error) => return hub_refused(localizer, &error),
         },
-        Err(_) => None,
+        Err(_) => NamedForApproval::Nobody,
     };
-    let Some(agent) = found else {
-        return approval_refused(localizer, ApprovalRefused::Unknown, hostname);
+    let agent = match found {
+        NamedForApproval::One(agent) => agent,
+        NamedForApproval::Nobody => {
+            return approval_refused(localizer, ApprovalRefused::Unknown, hostname);
+        }
+        NamedForApproval::Shared => {
+            let (message, args) = shared_name_refusal(hostname);
+            say(localizer, message, &args)?;
+            return Ok(ExitCode::FAILURE);
+        }
     };
     let name = agent.hostname.to_string();
     if !agent.is_pending() {
@@ -757,12 +769,40 @@ fn approval_refused(
     refused: ApprovalRefused,
     hostname: &str,
 ) -> io::Result<ExitCode> {
+    let (message, args) = approval_refusal(&refused, hostname);
+    say(localizer, message, &args)?;
+    Ok(ExitCode::FAILURE)
+}
+
+/// What `pairing-token --approve` says when the hub approved nothing of
+/// the machine named `hostname`: a machine waiting after a recovery whose
+/// name a registered machine holds is refused naming that machine, as the
+/// hub's page refuses it (decision 185).
+fn approval_refusal(
+    refused: &ApprovalRefused,
+    hostname: &str,
+) -> (MessageId, Vec<(&'static str, MsgArg)>) {
     let message = match refused {
         ApprovalRefused::Unknown => msg::CLI_PAIRING_TOKEN_APPROVE_UNKNOWN,
         ApprovalRefused::AlreadyApproved => msg::CLI_PAIRING_TOKEN_APPROVE_ALREADY,
+        ApprovalRefused::HostnameTaken { holder, .. } => {
+            return (
+                msg::CLI_PAIRING_TOKEN_APPROVE_HOSTNAME_TAKEN,
+                vec![("hostname", text(hostname)), ("holder", text(holder))],
+            );
+        }
     };
-    say(localizer, message, &[("hostname", text(hostname))])?;
-    Ok(ExitCode::FAILURE)
+    (message, vec![("hostname", text(hostname))])
+}
+
+/// What `pairing-token --approve` says when two or more machines wait
+/// under `hostname` after a recovery: only the hub's page, which shows each
+/// one's machine ID and key, tells them apart (§5, Q7).
+fn shared_name_refusal(hostname: &str) -> (MessageId, Vec<(&'static str, MsgArg)>) {
+    (
+        msg::CLI_PAIRING_TOKEN_APPROVE_SHARED,
+        vec![("hostname", text(hostname))],
+    )
 }
 
 fn hub_refused(localizer: &Localizer, error: &HubPairingError) -> io::Result<ExitCode> {
@@ -1932,6 +1972,53 @@ mod tests {
             );
             assert!(text.text().contains(name), "{name}: {text}");
         }
+    }
+
+    /// The line `id` says with `args`, in English.
+    fn line_in_english(said: &(MessageId, Vec<(&'static str, MsgArg)>)) -> String {
+        Localizer::new(&["en-US".parse().expect("a locale")])
+            .message(said.0, &said.1)
+            .into_text()
+    }
+
+    /// `--approve` keeps its words for a machine nobody registered and one
+    /// approved already, and refuses a waiting machine whose name a
+    /// registered machine holds in words of its own, naming that machine,
+    /// and saying the waiting one stays waiting (decision 185).
+    #[test]
+    fn an_approval_refused_for_a_taken_name_names_the_machine_holding_it() {
+        assert_eq!(
+            approval_refusal(&ApprovalRefused::Unknown, "laptop").0,
+            msg::CLI_PAIRING_TOKEN_APPROVE_UNKNOWN
+        );
+        assert_eq!(
+            approval_refusal(&ApprovalRefused::AlreadyApproved, "laptop").0,
+            msg::CLI_PAIRING_TOKEN_APPROVE_ALREADY
+        );
+        let taken = approval_refusal(
+            &ApprovalRefused::HostnameTaken {
+                holder: Hostname::parse("LAPTOP").unwrap(),
+                last_seen: at("2026-12-10T09:00:00Z"),
+            },
+            "laptop",
+        );
+        assert_ne!(taken.0, msg::CLI_PAIRING_TOKEN_APPROVE_UNKNOWN);
+        assert_ne!(taken.0, msg::CLI_PAIRING_TOKEN_APPROVE_ALREADY);
+        let line = line_in_english(&taken);
+        assert!(line.contains("laptop"), "{line}");
+        assert!(line.contains("LAPTOP"), "{line}");
+    }
+
+    /// Two machines waiting under one name after a recovery are refused at
+    /// the terminal, naming it and pointing to the hub's page, where each
+    /// shows its machine ID and key (§5, Q7).
+    #[test]
+    fn a_name_two_waiting_machines_share_is_refused_pointing_to_the_hubs_page() {
+        let shared = shared_name_refusal("laptop");
+        assert_ne!(shared.0, msg::CLI_PAIRING_TOKEN_APPROVE_UNKNOWN);
+        let line = line_in_english(&shared);
+        assert!(line.contains("laptop"), "{line}");
+        assert!(line.contains("page"), "{line}");
     }
 
     /// While the daemon holds the data folder, `--forget-computer` is

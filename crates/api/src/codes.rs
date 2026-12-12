@@ -716,6 +716,12 @@ pub enum ErrorCode {
     /// `hostname`, last heard from as the argument `last_seen` says. The
     /// token stays good.
     HostnameTaken,
+    /// A person approved a machine waiting after the hub's recovery from
+    /// its Recovery Kit whose hostname a machine the hub registered holds,
+    /// named by the argument `holder`, last heard from at the instant
+    /// `last_seen`: nothing was approved, and it stays waiting (decision
+    /// 185).
+    WaitingNameTaken,
     /// The hub has another key under this agent's ID.
     MachineKeyMismatch,
     /// The hub's key isn't the one the agent trusts, or the one its token
@@ -1442,6 +1448,18 @@ impl ErrorCode {
                 ArgSpec {
                     name: "last_seen",
                     kind: ArgKind::Text,
+                    optional: false,
+                },
+            ],
+            Self::WaitingNameTaken => &[
+                ArgSpec {
+                    name: "holder",
+                    kind: ArgKind::Text,
+                    optional: false,
+                },
+                ArgSpec {
+                    name: "last_seen",
+                    kind: ArgKind::Timestamp,
                     optional: false,
                 },
             ],

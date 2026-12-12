@@ -233,6 +233,16 @@ pub(crate) fn held_machine(row: &SqliteRow) -> Result<Option<MachineFingerprint>
     .machine()
 }
 
+/// The `kind` column of a row of `machine_bindings`: the binding kind a
+/// machine approved from the intake came on (decision 185).
+pub(crate) fn machine_binding(row: &SqliteRow) -> Result<BindingKind, StoreError> {
+    Reader {
+        row,
+        scope: "a machine's binding kind".to_owned(),
+    }
+    .kind()
+}
+
 /// A row of `hub_intake`: a machine waiting after a recovery (decision
 /// 185). The intake skips and counts a row this fails on, rather than
 /// failing on it.

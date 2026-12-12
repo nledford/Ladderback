@@ -41,6 +41,7 @@ mod removal;
 mod tests;
 mod welcome;
 
+pub use approval::NamedForApproval;
 pub use commands::{CommandAsk, CommandAskRefused};
 pub use dialog::{
     AgentsListed, ApprovalAsk, MadeToken, RecoveryAsk, RemovalAsk, TokenAsk, TokenAskRefused,
@@ -99,6 +100,10 @@ pub struct HubPairing {
     /// started, and why: it warns of each once for each reason (decisions
     /// 150 and 185).
     warned_refused: Mutex<HashSet<(Warned, AgentId)>>,
+    /// How many entries of machines waiting after a recovery the hub
+    /// couldn't read the last time it listed them: it warns of them again
+    /// only once the count changes.
+    warned_unreadable: Mutex<usize>,
     /// Whether the hub warned it is in recovery mode since it entered it.
     warned_recovering: Mutex<bool>,
     /// Whether the hub warned, since its start, that its recovery hold
@@ -324,6 +329,7 @@ impl HubPairing {
             warned_behind: Mutex::default(),
             events: None,
             warned_refused: Mutex::default(),
+            warned_unreadable: Mutex::default(),
             warned_recovering: Mutex::default(),
             warned_held: Mutex::default(),
             granting: futures::lock::Mutex::new(()),

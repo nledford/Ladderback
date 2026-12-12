@@ -189,6 +189,10 @@ Each of those caps raises `let_go`, so the page can say how many were let go, an
 
 `AgentRegistry::take_intake` drops the rows that lapsed by `entered_at`, reads the agent and both tombstones, counts the rows, decides with `domain::fleet::decide_intake` and keeps the entry, in one `BEGIN IMMEDIATE` transaction. A row this build can't read is skipped and counted, never `store-corrupt`: it holds its place toward the 20 and lapses by `entered_at`, which deletes it unread. A token pairing deletes the rows under its machine ID in its own transaction, without reading them, and a registered machine's proof never reads the table. Any row makes the registry used.
 
+`0023_machine_bindings.sql` adds `machine_bindings`, one row per machine a person approved from `hub_intake`, which spent no pairing token to name its binding kind: `machine_id`, referencing `machines` with `ON DELETE CASCADE`, so a removal drops it with the machine; and `kind`, the binding kind of the connection it entered on. A proof under the machine's ID holds under this kind beside the kinds of the tokens it spent.
+
+`AgentRegistry::approve_intake` reads the entries that haven't lapsed, the agent under the ID, the agent holding the entry's hostname and both tombstones, decides with `domain::fleet::decide_intake_approval`, and in the same `BEGIN IMMEDIATE` transaction inserts the agent approved with its `machine_bindings` row, takes the computer fingerprint the entry held as the machine's (`machines.machine`), and deletes the approved entry and every entry the decision drops, each by machine ID and key. `reject_intake` deletes one entry that hasn't lapsed by machine ID and key with `RETURNING`, and answers it; a row it can't read fails the rejection and stays.
+
 **The hub's tables ship in every build,** as the hub does from the MVP's release; a release before it held them empty (§16, decision 122).
 
 The tables:

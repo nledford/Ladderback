@@ -7,13 +7,13 @@ use app::pairing::{ConnectFailure, RemovalAsk, TokenAskRefused};
 use app::ports::{AgentRegistry as _, Clock as _, Signing as _};
 use cucumber::{given, then, when};
 use domain::SignedDuration;
-use domain::fleet::{AgentStatus, Leaving, PublicKey, RemovalRefused, SigningSeed, Tombstone};
+use domain::fleet::{AgentStatus, Leaving, PublicKey, RemovalRefused, SigningSeed};
 
 use super::{Agent, PairingWorld};
 use app::fakes::FakeSigning;
 
 /// What the hub answered the last removal asked for on its page.
-pub(super) type Removal = Result<Result<Tombstone, RemovalRefused>, TokenAskRefused>;
+pub(super) type Removal = Result<Result<domain::fleet::Removal, RemovalRefused>, TokenAskRefused>;
 
 impl PairingWorld {
     /// The person rejects or removes the agent named `hostname` on the

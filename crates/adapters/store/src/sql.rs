@@ -806,6 +806,31 @@ pub(crate) mod hub {
     /// with no row read. Parameter: the agent ID.
     pub(crate) const DROP_INTAKE_OF: &str = "DELETE FROM hub_intake WHERE machine_id = ?";
 
+    /// Drops the machine waiting under an agent ID and key. Parameters, in
+    /// order: the agent ID, the key.
+    pub(crate) const DROP_INTAKE_ENTRY: &str =
+        "DELETE FROM hub_intake WHERE machine_id = ? AND pubkey = ?";
+
+    /// Drops the machine waiting under an agent ID and key that began
+    /// waiting after a moment, and answers it in the columns
+    /// `row::intake_entry` reads. Parameters, in order: the agent ID, the
+    /// key, the moment, in Unix milliseconds.
+    pub(crate) const REJECT_INTAKE: &str = concat!(
+        "DELETE FROM hub_intake WHERE machine_id = ? AND pubkey = ? AND entered_at > ? ",
+        "RETURNING machine_id, pubkey, hostname, kind, address, counter, entered_at, ",
+        "last_seen, machine"
+    );
+
+    /// The binding kind of an agent approved from the intake, which the
+    /// `kind` column of `machine_bindings` keeps. Parameter: the agent ID.
+    pub(crate) const MACHINE_BINDING: &str =
+        "SELECT kind FROM machine_bindings WHERE machine_id = ?";
+
+    /// Keeps the binding kind of an agent approved from the intake.
+    /// Parameters, in order: the agent ID, the kind's byte.
+    pub(crate) const KEEP_MACHINE_BINDING: &str =
+        "INSERT INTO machine_bindings (machine_id, kind) VALUES (?, ?)";
+
     /// Whether the registry holds an agent ID. Parameter: the ID.
     pub(crate) const AGENT_REGISTERED: &str = "SELECT EXISTS (SELECT 1 FROM machines WHERE id = ?)";
 
