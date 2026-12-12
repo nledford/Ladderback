@@ -15,7 +15,7 @@ use api::{AgentStatusDto, HubAgentDto, IanaZone, LookalikeDto, MsgArg, OldHubGon
 use l10n::msg;
 use leptos::prelude::*;
 
-use crate::components::State;
+use crate::components::{State, fingerprint};
 use crate::wording::Words;
 
 /// The lists as they were when the reader paused them.
@@ -555,8 +555,34 @@ pub(crate) enum RowAction {
 /// shares is told apart by its key fingerprint's first group, as its Key
 /// cell shows it, so no two controls in the Tab order share a name.
 pub(crate) fn action_words(row: &HubAgentDto, action: RowAction) -> Words {
-    let _ = (row, action);
-    todo!()
+    let hostname = ("hostname", MsgArg::Text(row.hostname.clone()));
+    let (plain, keyed) = match action {
+        RowAction::Approve => (
+            msg::UI_MACHINES_APPROVE,
+            Some(msg::UI_MACHINES_APPROVE_KEYED),
+        ),
+        RowAction::Reject => (msg::UI_MACHINES_REJECT, Some(msg::UI_MACHINES_REJECT_KEYED)),
+        // An approved row shares nothing: its approval dropped the others.
+        RowAction::Remove => (msg::UI_MACHINES_REMOVE, None),
+    };
+    let keyed = keyed
+        .filter(|_| row.shares_name || row.shares_id)
+        .and_then(|id| {
+            let first = fingerprint::rules::groups(&row.fingerprint)
+                .into_iter()
+                .next();
+            first.map(|key| (id, key))
+        });
+    match keyed {
+        Some((id, key)) => Words {
+            id,
+            args: vec![hostname, ("key", MsgArg::Text(key))],
+        },
+        None => Words {
+            id: plain,
+            args: vec![hostname],
+        },
+    }
 }
 
 /// The notes in `row`'s Note column, in order: that it came back after the
@@ -564,16 +590,43 @@ pub(crate) fn action_words(row: &HubAgentDto, action: RowAction) -> Words {
 /// hostname looks like, and the second computer the hub refused under its
 /// ID (decision 150).
 pub(crate) fn row_notes(row: &HubAgentDto) -> Vec<Words> {
-    let _ = row;
-    todo!()
+    let bare = |id| Words { id, args: vec![] };
+    [
+        row.recovered.then(|| bare(msg::UI_MACHINES_RECOVERED)),
+        row.shares_id.then(|| bare(msg::UI_MACHINES_SHARES_ID)),
+        row.shares_name.then(|| bare(msg::UI_MACHINES_SHARES_NAME)),
+        row.looks_like.as_ref().map(|like| Words {
+            id: msg::UI_MACHINES_LOOKS_LIKE,
+            args: vec![("hostname", MsgArg::Text(like.hostname.clone()))],
+        }),
+        second_computer(row),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// The warnings the review of approving `row` shows after its fingerprint,
 /// in order: that another machine waits under its machine ID, that another
 /// has its name, and the machine its hostname looks like.
 pub(crate) fn review_warnings(row: &HubAgentDto) -> Vec<Words> {
-    let _ = row;
-    todo!()
+    [
+        row.shares_id.then(|| Words {
+            id: msg::UI_MACHINES_REVIEW_SHARES_ID,
+            args: vec![("hostname", MsgArg::Text(row.hostname.clone()))],
+        }),
+        row.shares_name.then(|| Words {
+            id: msg::UI_MACHINES_REVIEW_SHARES_NAME,
+            args: vec![],
+        }),
+        row.looks_like.as_ref().map(|like| Words {
+            id: msg::UI_MACHINES_REVIEW_LOOKALIKE,
+            args: vec![("hostname", MsgArg::Text(like.hostname.clone()))],
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// What the row's note says of the second computer the hub last refused

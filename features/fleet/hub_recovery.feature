@@ -354,6 +354,7 @@ Feature: Recovering the hub with its recovery seed
     When the hub stops, its data folder is replaced with an empty one, and the hub's terminal runs the hub-recover command with --yes, --number 0, the kit's --fingerprint, --out and a new file, the seed on standard input in groups
     And the hub serves again on the same address
     Then the hub soon lists the machine waiting after the recovery, under its own machine ID and the key it showed
+    And the machine's page says it waits for approval, with the fingerprint the hub's page shows
     When the person approves the waiting machine on the hub's page, confirming with the hub key's fingerprint
     Then the hub soon shows the machine it approved online
     And the hub's page lists the machine approved, no longer waiting after the recovery
