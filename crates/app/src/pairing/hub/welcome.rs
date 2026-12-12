@@ -69,14 +69,21 @@ impl HubPairing {
                 }
             }
         }
-        listed.extend(waiting.iter().zip(flags).map(|(entry, flags)| ListedAgent {
-            record: super::approval::waiting_record(entry),
-            looks_like: None,
-            second_machine_at: None,
-            old_hub_gone: None,
-            held_after_leaving: None,
-            intake: Some(flags),
-        }));
+        // A waiting machine's lookalike is listed where a pending agent's
+        // is, so the page flags both alike.
+        listed.extend(
+            waiting
+                .iter()
+                .zip(flags)
+                .map(|(entry, mut flags)| ListedAgent {
+                    record: super::approval::waiting_record(entry),
+                    looks_like: flags.looks_like.take(),
+                    second_machine_at: None,
+                    old_hub_gone: None,
+                    held_after_leaving: None,
+                    intake: Some(flags),
+                }),
+        );
         Ok(listed)
     }
 

@@ -227,7 +227,9 @@ pub struct Lookalike {
 }
 
 /// A registered agent as the hub lists it: its record, and, while it is
-/// pending, the agent its hostname looks like, if one does.
+/// pending, the agent its hostname looks like, if one does; a machine
+/// waiting after a recovery is listed alike, with the machine, registered
+/// or waiting, its hostname looks like ([`intake_flags`](super::intake_flags)).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListedAgent {
     pub record: AgentRecord,
