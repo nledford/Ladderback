@@ -281,6 +281,33 @@ async fn the_hub_lists_the_waiting_machines_after_the_registered_ones_with_their
     );
 }
 
+/// A machine paired with a token and still pending isn't flagged against
+/// a machine waiting after the recovery whose name looks like its own: its
+/// token vouched for it. The waiting machine is flagged with it.
+#[tokio::test]
+async fn a_pending_machine_is_not_flagged_against_a_waiting_lookalike() {
+    let (hub, _) = waiting_hub().await;
+    let now = hub.clock.now();
+    hub.registry.hold(AgentRecord {
+        hostname: Hostname::parse("desk").unwrap(),
+        status: AgentStatus::Pending { since: now },
+        ..row(7)
+    });
+    waits_as(&hub, 8, "d\u{435}sk").await;
+    let listed = hub.pairing.agents().await.unwrap();
+    let looks_like: Vec<(AgentId, Option<AgentId>)> = listed
+        .iter()
+        .map(|listed| {
+            let like = listed.looks_like.as_ref().map(|like| like.agent_id);
+            (listed.record.agent_id, like)
+        })
+        .collect();
+    assert_eq!(
+        looks_like,
+        [(agent_id(7), None), (agent_id(8), Some(agent_id(7)))]
+    );
+}
+
 /// At the terminal a name finds the registered machine first, else the
 /// one machine waiting under it, as the agent it would become; two waiting
 /// under it are told apart only on the hub's page.
