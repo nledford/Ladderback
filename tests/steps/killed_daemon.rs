@@ -1,0 +1,218 @@
+//! Steps for a daemon that dies without its orderly stop (#2042): it is
+//! sent a signal it doesn't handle, by its process ID alone, and what it
+//! had started must be gone. What it had started is its process tree just
+//! before the signal, by process ID and command line, so the check names
+//! no mechanism, and a process ID the system gives another process since
+//! is never taken for one of them.
+
+use std::time::{Duration, Instant};
+
+use cucumber::{given, then, when};
+
+use super::events_steps::{Events, send};
+use super::{Agent, blocking};
+
+/// How long what the daemon started has to be gone once it has ended: the
+/// guard's 250 ms check, a hook's 5 s grace, and slack.
+const GONE_WITHIN: Duration = Duration::from_secs(10);
+
+/// The daemon's processes, recorded before it was sent its signal. Dropped
+/// with the world, it kills those still running, so a scenario that fails
+/// leaves nothing behind.
+#[derive(Default)]
+pub(crate) struct KilledDaemon {
+    /// Each by its process ID and command line.
+    started: Vec<(u32, String)>,
+    /// The scenario was skipped: the daemon ignores the signal it is sent,
+    /// as whatever started this run (`nohup`) does, or this system's
+    /// `nohup` doesn't make it ignore one.
+    pub(crate) skipped: bool,
+}
+
+impl Drop for KilledDaemon {
+    fn drop(&mut self) {
+        if self.started.is_empty() {
+            return;
+        }
+        for (pid, _) in still_running(&self.started) {
+            if let Ok(pid) = i32::try_from(pid) {
+                let _ = nix::sys::signal::kill(
+                    nix::unistd::Pid::from_raw(pid),
+                    nix::sys::signal::Signal::SIGKILL,
+                );
+            }
+        }
+    }
+}
+
+#[when(expr = "the daemon is sent {word}, and has ended")]
+async fn sent_and_ended(agent: &mut Agent, signal: String) {
+    let name = signal
+        .strip_prefix("SIG")
+        .expect("a signal's name, such as SIGKILL")
+        .to_owned();
+    let pid = agent.events.pid();
+    if name == "HUP" && blocking(hangup_ignored).await {
+        agent.killed_daemon.skipped = true;
+        testkit::skip!(
+            "the daemon ignores SIGHUP, as whatever started this run (nohup) does, so a hangup doesn't end it"
+        );
+    }
+    let started = blocking(move || tree_of(pid)).await;
+    assert!(
+        !started.is_empty(),
+        "the daemon had started nothing to be left running"
+    );
+    agent.killed_daemon.started = started;
+    blocking(move || send(pid, &name)).await;
+    let status = Events::ended(agent).await;
+    assert!(
+        status.code().is_none(),
+        "the daemon exited by itself: {status}"
+    );
+}
+
+#[given("the daemon is started under nohup")]
+async fn started_under_nohup(agent: &mut Agent) {
+    if !blocking(nohup_ignores_hangup).await {
+        agent.killed_daemon.skipped = true;
+        testkit::skip!(
+            "this system's nohup leaves SIGHUP as it was, so nohup changes nothing here"
+        );
+    }
+    agent.events.under_nohup = true;
+}
+
+#[when("the daemon is sent a hangup")]
+async fn sent_a_hangup(agent: &mut Agent) {
+    if agent.killed_daemon.skipped {
+        return;
+    }
+    let pid = agent.events.pid();
+    blocking(move || send(pid, "HUP")).await;
+    // Long enough for a hangup that ends it to have ended it.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+}
+
+#[then("the daemon has outlived the hangup")]
+fn still_serving(agent: &mut Agent) {
+    if agent.killed_daemon.skipped {
+        return;
+    }
+    assert!(agent.events.running(), "the hangup ended the daemon");
+    testkit::net::connect(agent.events.addr()).expect("the daemon still takes connections");
+}
+
+#[then("nothing the daemon started is left running")]
+async fn nothing_left_running(agent: &mut Agent) {
+    if agent.killed_daemon.skipped {
+        return;
+    }
+    let started = agent.killed_daemon.started.clone();
+    let since = Instant::now();
+    loop {
+        let started = started.clone();
+        let left = blocking(move || still_running(&started)).await;
+        if left.is_empty() {
+            return;
+        }
+        assert!(
+            since.elapsed() < GONE_WITHIN,
+            "what the daemon started is still running: {left:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// Whether a process this runner starts ignores SIGHUP, as the daemon it
+/// started does then: an ignored signal stays ignored through `exec`, and
+/// the daemon handles only SIGINT and SIGTERM.
+fn hangup_ignored() -> bool {
+    survives_hangup(std::process::Command::new("sleep"))
+}
+
+/// Whether `nohup` leaves what it runs ignoring SIGHUP, as POSIX has it; a
+/// system whose `nohup` doesn't has nothing for the scenario to check.
+fn nohup_ignores_hangup() -> bool {
+    let mut nohup = std::process::Command::new("nohup");
+    let _ = nohup
+        .arg("sleep")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    survives_hangup(nohup)
+}
+
+/// Whether `command`, run with `30` after its arguments, outlives a hangup
+/// sent a moment after it starts. Neither system shows another process's
+/// ignored signals the same way (Linux in `/proc`, macOS's `ps` not at
+/// all), so the signal is sent and watched.
+fn survives_hangup(mut command: std::process::Command) -> bool {
+    let _ = command.arg("30").stdin(std::process::Stdio::null());
+    let mut probe = spawn_gate::hold(|| command.spawn()).expect("the probe starts");
+    // Time for `nohup` to set the signal aside and exec `sleep`.
+    std::thread::sleep(Duration::from_millis(200));
+    send(probe.id(), "HUP");
+    let since = Instant::now();
+    let ended = loop {
+        if probe.try_wait().expect("the probe's end is read").is_some() {
+            break true;
+        }
+        if since.elapsed() > Duration::from_secs(1) {
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let _ = probe.kill();
+    let _ = probe.wait();
+    !ended
+}
+
+/// Every process running now: its ID, its parent's and its command line.
+fn processes() -> Vec<(u32, u32, String)> {
+    ps(&["-A", "-o", "pid=,ppid=,args="])
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let pid = fields.next()?.parse().ok()?;
+            let parent = fields.next()?.parse().ok()?;
+            Some((pid, parent, fields.collect::<Vec<_>>().join(" ")))
+        })
+        .collect()
+}
+
+/// The processes `pid` started, and theirs, by ID and command line.
+fn tree_of(pid: u32) -> Vec<(u32, String)> {
+    let processes = processes();
+    let mut parents = vec![pid];
+    let mut tree = Vec::new();
+    while let Some(parent) = parents.pop() {
+        for (child, _, args) in processes.iter().filter(|(_, of, _)| *of == parent) {
+            tree.push((*child, args.clone()));
+            parents.push(*child);
+        }
+    }
+    tree
+}
+
+/// Those of `started` that still run, the same process ID with the same
+/// command line.
+fn still_running(started: &[(u32, String)]) -> Vec<(u32, String)> {
+    let running = processes();
+    started
+        .iter()
+        .filter(|(pid, args)| {
+            running
+                .iter()
+                .any(|(now, _, now_args)| now == pid && now_args == args)
+        })
+        .cloned()
+        .collect()
+}
+
+/// What `ps` says with `arguments`.
+fn ps(arguments: &[&str]) -> String {
+    let mut ps = std::process::Command::new("ps");
+    let _ = ps.args(arguments);
+    let output = spawn_gate::hold(|| ps.output()).expect("ps runs");
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}

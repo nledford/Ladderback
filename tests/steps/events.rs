@@ -71,6 +71,9 @@ pub struct Events {
     /// Arguments added after `serve` for the daemons the scenario starts,
     /// as `--service-managed`, which a service file passes.
     pub(crate) args: Vec<String>,
+    /// The daemons the scenario starts run under `nohup`, which leaves
+    /// them ignoring SIGHUP, as a terminal's user may start one.
+    pub(crate) under_nohup: bool,
 }
 
 /// A running daemon, ended when the scenario ends or the run stops at its
@@ -191,6 +194,21 @@ impl Events {
         drop(daemon);
     }
 
+    /// Whether the daemon that is serving is still running: not ended, not
+    /// even unreaped.
+    pub(crate) fn running(&self) -> bool {
+        matches!(self.daemon().child.try_wait(), Ok(None))
+    }
+
+    /// Waits for the daemon that is serving to end by itself, a signal
+    /// sent to it included, and lets go of it: nothing more is sent to it
+    /// or to the groups its children lead. Runs on a blocking thread: see
+    /// [`blocking`].
+    pub(crate) async fn ended(agent: &mut Agent) -> ExitStatus {
+        let daemon = agent.events.daemon.take().expect("Ladderback is serving");
+        blocking(move || daemon.child.wait().expect("the daemon's end is read")).await
+    }
+
     /// Tells the daemon to stop, with the SIGTERM systemd and launchd send,
     /// and waits for it to exit and for its log to end. Runs on a blocking
     /// thread: see [`blocking`].
@@ -222,14 +240,20 @@ impl Events {
         let root = Self::root(agent);
         let env = agent.events.env.clone();
         let args = agent.events.args.clone();
-        let (status, took, log) = blocking(move || match spawn_daemon(&root, &env, &args, true) {
-            (Some(daemon), _) => exited(daemon, None),
-            (None, Outcome::Exited(status, log)) => {
-                panic!("ladderback exited with {status}: {log}")
-            }
-            (None, Outcome::Listening(addr)) => panic!("ladderback listened on {addr} unkept"),
-        })
-        .await;
+        let nohup = agent.events.under_nohup;
+        let (status, took, log) =
+            blocking(
+                move || match spawn_daemon(&root, &env, &args, nohup, true) {
+                    (Some(daemon), _) => exited(daemon, None),
+                    (None, Outcome::Exited(status, log)) => {
+                        panic!("ladderback exited with {status}: {log}")
+                    }
+                    (None, Outcome::Listening(addr)) => {
+                        panic!("ladderback listened on {addr} unkept")
+                    }
+                },
+            )
+            .await;
         agent.events.stopped = Some(status);
         agent.events.stop_took = Some(took);
         agent.events.stopped_log = Some(log);
@@ -351,7 +375,8 @@ async fn start(agent: &mut Agent) -> Outcome {
     let root = Events::root(agent);
     let env = agent.events.env.clone();
     let args = agent.events.args.clone();
-    let (daemon, outcome) = blocking(move || spawn_daemon(&root, &env, &args, false)).await;
+    let nohup = agent.events.under_nohup;
+    let (daemon, outcome) = blocking(move || spawn_daemon(&root, &env, &args, nohup, false)).await;
     if daemon.is_some() {
         agent.events.daemon = daemon;
     }
@@ -394,7 +419,8 @@ pub(crate) async fn start_second(agent: &mut Agent) {
     let root = Events::root(agent);
     let env = agent.events.env.clone();
     let args = agent.events.args.clone();
-    let (daemon, outcome) = blocking(move || spawn_daemon(&root, &env, &args, false)).await;
+    let nohup = agent.events.under_nohup;
+    let (daemon, outcome) = blocking(move || spawn_daemon(&root, &env, &args, nohup, false)).await;
     agent.events.second = daemon;
     agent.events.asked_to_serve = Some(outcome);
 }
@@ -413,15 +439,23 @@ pub(crate) fn refusal(agent: &mut Agent) -> (ExitStatus, String) {
 
 /// Starts the daemon, with `args` after `serve`'s own, and reads its log
 /// until it says where it listens or exits; the daemon is there when it
-/// listens. With `stop_when_listening`, it is sent SIGTERM as soon as that
-/// line is read.
+/// listens. With `nohup`, it runs under `nohup`, which execs it, so its
+/// process ID is the one started. With `stop_when_listening`, it is sent
+/// SIGTERM as soon as that line is read.
 fn spawn_daemon(
     root: &std::path::Path,
     env: &[(String, String)],
     args: &[String],
+    nohup: bool,
     stop_when_listening: bool,
 ) -> (Option<Daemon>, Outcome) {
-    let mut command = Command::new(super::LADDERBACK);
+    let mut command = if nohup {
+        let mut nohup = Command::new("nohup");
+        nohup.arg(super::LADDERBACK);
+        nohup
+    } else {
+        Command::new(super::LADDERBACK)
+    };
     testkit::daemon::isolate(&mut command, root);
     command.envs(env.iter().map(|(name, value)| (name, value)));
     command

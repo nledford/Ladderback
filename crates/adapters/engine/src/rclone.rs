@@ -33,6 +33,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use domain::secrets::{Redactor, SecretValue};
+use lifeline::Guard;
 use rustic_backend::choose::{BackendChoice, SupportedBackend};
 use rustic_backend::util::location_to_type_and_path;
 use rustic_backend::{BackendOptions, RestBackend};
@@ -514,6 +515,13 @@ impl Default for ReadServers {
 }
 
 impl ReadServers {
+    /// The servers of one read, none yet, each to be started behind a
+    /// guard `guard` starts.
+    pub(crate) fn new(guard: Arc<Guard>) -> Self {
+        let _ = guard;
+        todo!()
+    }
+
     fn spawn(
         &self,
         command: &mut Command,
@@ -674,6 +682,18 @@ impl Rclone {
         } else {
             Err(stopping())
         }
+    }
+
+    /// The group its guard leads.
+    #[cfg(test)]
+    fn group(&self) -> Option<u32> {
+        todo!()
+    }
+
+    /// Its process ID.
+    #[cfg(test)]
+    fn pid(&self) -> Option<u32> {
+        todo!()
     }
 
     /// One of its pipes, taken from the child.
@@ -1051,6 +1071,20 @@ fn masked(line: &[u8], cut: bool, redactor: &Redactor) -> String {
 mod tests {
     use super::*;
 
+    testkit::guard_entry!();
+
+    /// The servers of a read, each started behind a guard that is this
+    /// test binary.
+    fn servers() -> ReadServers {
+        ReadServers::new(Arc::new(lifeline_guard()))
+    }
+
+    /// [`servers`], and what stops them.
+    fn stop_read() -> (StopRead, ReadServers) {
+        let servers = servers();
+        (StopRead(servers.clone()), servers)
+    }
+
     #[test]
     fn the_version_is_read_from_its_first_digit_without_its_pre_release() {
         assert_eq!(version_of("rclone v1.65.0\n"), Some((1, 65, 0)));
@@ -1138,9 +1172,8 @@ mod tests {
         // `version` follows the file as `$2`.
         let mut command = rclone_version("echo $$ > \"$1\"; exec sleep 10");
         let _ = command.arg(&pid);
-        let given_up =
-            supported_version(command, Deadline::from_now(START), &ReadServers::default())
-                .expect_err("a version that never answers is no version");
+        let given_up = supported_version(command, Deadline::from_now(START), &servers())
+            .expect_err("a version that never answers is no version");
         assert!(
             given_up.to_string().contains("did not answer within 3s"),
             "{given_up}"
@@ -1162,7 +1195,7 @@ mod tests {
             rclone_version("echo $$ > \"$1\"; echo \"rclone v1.65.0\"; exec sleep 10");
         let _ = command.arg(&pid);
         let since = std::time::Instant::now();
-        supported_version(command, Deadline::from_now(START), &ReadServers::default()).unwrap();
+        supported_version(command, Deadline::from_now(START), &servers()).unwrap();
         assert!(
             since.elapsed() < START,
             "the answer was taken only once the stand-in exited"
@@ -1192,13 +1225,8 @@ mod tests {
             .options(BTreeMap::from([("rclone-command".to_owned(), stand_in)]));
         let credentials = ServerCredentials::random();
         let redactor = Redactor::new(credentials.secrets());
-        let Err(given_up) = backends_within(
-            &options,
-            &credentials,
-            &redactor,
-            START,
-            &ReadServers::default(),
-        ) else {
+        let Err(given_up) = backends_within(&options, &credentials, &redactor, START, &servers())
+        else {
             panic!("an rclone that never says where it serves serves nothing");
         };
         assert!(
@@ -1323,13 +1351,8 @@ mod tests {
             let credentials = ServerCredentials::random();
             let redactor = Redactor::new(credentials.secrets());
             let result = (|| {
-                let backends = backends_within(
-                    &options,
-                    &credentials,
-                    &redactor,
-                    START,
-                    &ReadServers::default(),
-                )?;
+                let backends =
+                    backends_within(&options, &credentials, &redactor, START, &servers())?;
                 backends.backends.repository().list_with_size(FileType::Key)
             })();
             finished.send(result).ok();
@@ -1410,7 +1433,7 @@ mod tests {
     /// by its own drop (#346).
     #[test]
     fn a_dropped_read_takes_no_more_servers() {
-        let (stop, read_servers) = StopRead::new();
+        let (stop, read_servers) = stop_read();
         let child: Arc<ServerChild> = Arc::new(Mutex::new(None));
         read_servers.register(&child).unwrap();
         drop(stop);
@@ -1435,7 +1458,7 @@ mod tests {
         let pid = scratch.path().join("pid");
         let mut command = rclone_version("echo $$ > \"$1\"; exec sleep 60");
         let _ = command.arg(&pid);
-        let (stop, read_servers) = StopRead::new();
+        let (stop, read_servers) = stop_read();
         let (finished, answer) = channel();
         let checking = std::thread::spawn(move || {
             finished
@@ -1517,7 +1540,8 @@ mod tests {
             .unwrap();
         runtime.block_on(async {
             let policy = RetentionPolicy::default();
-            let mut read = Box::pin(crate::RusticRetention.removes(&access, &policy, &[]));
+            let retention = crate::RusticRetention::new(lifeline_guard());
+            let mut read = Box::pin(retention.removes(&access, &policy, &[]));
             let asked = scratch.path().join("asked");
             tokio::select! {
                 result = &mut read => panic!("retention ended before cancellation: {result:?}"),
@@ -1564,7 +1588,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
-        let (stop, read_servers) = StopRead::new();
+        let (stop, read_servers) = stop_read();
         let backend = Served {
             location: "rclone:demo-remote:repo".to_owned(),
             // Long enough that the request never times out before the test
@@ -1624,7 +1648,7 @@ mod tests {
         // and holds it open until it dies. On failure it expires on its own.
         let command = rclone_version("sleep 5 & wait");
         let deadline = Deadline::from_now(START);
-        let error = supported_version(command, deadline, &ReadServers::default())
+        let error = supported_version(command, deadline, &servers())
             .expect_err("the wrapper never answers");
         assert!(
             error.to_string().contains("did not answer within 3s"),
@@ -1672,7 +1696,7 @@ mod tests {
             rclone_version(r#"sleep 5 >/dev/null & echo "$!" > "$1"; echo "rclone v1.65.0"; wait"#);
         let _ = command.arg(&pid);
         let since = Instant::now();
-        supported_version(command, in_time(), &ReadServers::default()).unwrap();
+        supported_version(command, in_time(), &servers()).unwrap();
         wait_for_process_state(&pid, since, |state| {
             state.is_empty() || state.starts_with('Z')
         });
@@ -1695,13 +1719,8 @@ mod tests {
         let credentials = ServerCredentials::random();
         let redactor = Redactor::new(credentials.secrets());
         let since = Instant::now();
-        let Err(error) = backends_within(
-            &options,
-            &credentials,
-            &redactor,
-            START,
-            &ReadServers::default(),
-        ) else {
+        let Err(error) = backends_within(&options, &credentials, &redactor, START, &servers())
+        else {
             panic!("the wrapper never says where it serves");
         };
         assert!(
@@ -1729,8 +1748,7 @@ mod tests {
         ));
         let credentials = ServerCredentials::random();
         let redactor = Redactor::new(credentials.secrets());
-        let backends =
-            backends(&options, &credentials, &redactor, &ReadServers::default()).unwrap();
+        let backends = backends(&options, &credentials, &redactor, &servers()).unwrap();
         wait_for_process_state(&leader, Instant::now(), |state| state.starts_with('Z'));
         let since = Instant::now();
         drop(backends);
@@ -1760,7 +1778,7 @@ mod tests {
         ));
         let credentials = ServerCredentials::random();
         let redactor = Redactor::new(credentials.secrets());
-        let (stop, read_servers) = StopRead::new();
+        let (stop, read_servers) = stop_read();
         let backends = backends(&options, &credentials, &redactor, &read_servers).unwrap();
         wait_for_process_state(&leader, Instant::now(), |state| state.starts_with('Z'));
         let since = Instant::now();
@@ -1779,7 +1797,7 @@ mod tests {
     fn a_start_that_races_shutdown_is_refused_and_stopped() {
         let closed = Groups(Mutex::new(None));
         let mut command = rclone_version("exec sleep 5");
-        let rclone = Rclone::spawn(&mut command, &ReadServers::default(), version_failed).unwrap();
+        let rclone = Rclone::spawn(&mut command, &servers(), version_failed).unwrap();
         let refused = rclone
             .register(&closed)
             .expect_err("closed groups take no command");
@@ -1818,20 +1836,141 @@ mod tests {
         }
     }
 
+    /// A server starts in the group its guard leads, not in one of its own,
+    /// and that group is what the registry holds until the server is
+    /// stopped (#2042).
+    #[cfg(unix)]
+    #[test]
+    fn a_server_starts_in_the_group_its_guard_leads_which_the_registry_holds() {
+        use nix::unistd::{Pid, getpgid};
+
+        let mut command = Command::new("sleep");
+        let _ = command.arg("600");
+        let rclone = Rclone::spawn(&mut command, &servers(), version_failed).unwrap();
+        let (group, pid) = (rclone.group().unwrap(), rclone.pid().unwrap());
+        assert_ne!(group, pid, "the server leads a group of its own");
+        assert_eq!(
+            getpgid(Some(Pid::from_raw(i32::try_from(pid).unwrap()))),
+            Ok(Pid::from_raw(i32::try_from(group).unwrap())),
+            "the server is not in its guard's group"
+        );
+        assert!(
+            ACTIVE
+                .lock()
+                .as_ref()
+                .is_some_and(|groups| groups.contains(&group) && !groups.contains(&pid)),
+            "the registry doesn't hold the guard's group alone"
+        );
+        drop(rclone);
+        assert!(
+            ACTIVE
+                .lock()
+                .as_ref()
+                .is_some_and(|groups| !groups.contains(&group)),
+            "a stopped server's group is still registered"
+        );
+    }
+
+    /// A guard killed alone (`kill -9` by its ID) leaves its zombie holding
+    /// its group, so dropping the read still stops the server and what it
+    /// started (#2042).
+    #[cfg(unix)]
+    #[test]
+    fn a_read_stops_its_server_after_the_guard_was_killed_alone() {
+        use nix::sys::signal::{Signal, kill};
+        use nix::unistd::Pid;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let child = scratch.path().join("child");
+        let mut command = Command::new("sh");
+        let _ = command
+            .args(["-c", r#"sleep 600 & echo "$!" > "$1"; wait"#, "sh"])
+            .arg(&child);
+        let (stop, read_servers) = stop_read();
+        let rclone = Rclone::spawn(&mut command, &read_servers, version_failed).unwrap();
+        let since = Instant::now();
+        while std::fs::read_to_string(&child).map_or(true, |pid| !pid.ends_with('\n')) {
+            assert!(
+                since.elapsed() < REACHED,
+                "the server's child never started"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let guard = Pid::from_raw(i32::try_from(rclone.group().unwrap()).unwrap());
+        kill(guard, Signal::SIGKILL).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        let since = Instant::now();
+        drop(stop);
+        wait_for_process_state(&child, since, |state| {
+            state.is_empty() || state.starts_with('Z')
+        });
+        drop(rclone);
+    }
+
+    /// A process killed while it starts a server leaves neither the server
+    /// nor what the server started running: its guard stops them. The
+    /// process is this test binary, run again (#2042).
+    #[cfg(unix)]
+    #[test]
+    fn a_killed_starter_leaves_no_server_running() {
+        const NAME: &str = "rclone::tests::a_killed_starter_leaves_no_server_running";
+        const STARTER: &str = "LADDERBACK_TEST_RCLONE_STARTER";
+        if let Some(scratch) = std::env::var_os(STARTER) {
+            let child = std::path::Path::new(&scratch).join("child");
+            // The wrapper's child never says where it serves, so the open
+            // waits for it until this process is killed.
+            let options = wrapped_server(&format!(
+                r#"sleep 600 & echo "$!" > "{}"; wait"#,
+                child.display()
+            ));
+            let credentials = ServerCredentials::random();
+            let redactor = Redactor::new(credentials.secrets());
+            let _ = backends(&options, &credentials, &redactor, &servers());
+            return;
+        }
+        let scratch = tempfile::tempdir().unwrap();
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        let _ = command
+            .args(["--exact", NAME, "--nocapture"])
+            .env(STARTER, scratch.path())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut starter = spawn_gate::hold(|| command.spawn()).unwrap();
+        let child = scratch.path().join("child");
+        let since = Instant::now();
+        while std::fs::read_to_string(&child).map_or(true, |pid| !pid.ends_with('\n')) {
+            assert!(
+                since.elapsed() < REACHED && starter.try_wait().unwrap().is_none(),
+                "the starter never started its server"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        starter.kill().unwrap();
+        let _ = starter.wait();
+        let since = Instant::now();
+        while alive(&child) {
+            assert!(
+                since.elapsed() < Duration::from_secs(5),
+                "the server's child outlived its killed starter"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn an_rclone_older_than_1_52_2_is_refused() {
         let refused = supported_version(
             rclone_version("echo \"rclone v1.52.1\""),
             in_time(),
-            &ReadServers::default(),
+            &servers(),
         )
         .expect_err("rclone 1.52.1 serves without a password");
         assert!(refused.to_string().contains("rclone v1.52.1"), "{refused}");
         supported_version(
             rclone_version("echo \"rclone v1.52.2\"; echo \"- os/version: demo\""),
             in_time(),
-            &ReadServers::default(),
+            &servers(),
         )
         .unwrap();
     }
@@ -1839,13 +1978,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn an_rclone_whose_version_is_not_one_is_refused() {
-        supported_version(
-            rclone_version("echo \"rclone $1\""),
-            in_time(),
-            &ReadServers::default(),
-        )
-        .expect_err("`version` is no version");
-        supported_version(rclone_version("exit 0"), in_time(), &ReadServers::default())
+        supported_version(rclone_version("echo \"rclone $1\""), in_time(), &servers())
+            .expect_err("`version` is no version");
+        supported_version(rclone_version("exit 0"), in_time(), &servers())
             .expect_err("no answer is no version");
     }
 
@@ -1864,9 +1999,8 @@ mod tests {
             ": > \"$1\"; n=0; while [ ! -e \"$2\" ] && [ $n -lt 600 ]; do sleep 0.05; n=$((n + 1)); done; echo \"rclone v1.65.0\"",
         );
         let _ = command.arg(&started).arg(&let_go);
-        let checking = std::thread::spawn(move || {
-            supported_version(command, in_time(), &ReadServers::default())
-        });
+        let checking =
+            std::thread::spawn(move || supported_version(command, in_time(), &servers()));
         let waiting_since = Instant::now();
         while !started.exists() {
             assert!(

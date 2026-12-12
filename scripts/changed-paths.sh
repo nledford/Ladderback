@@ -144,11 +144,13 @@ while IFS= read -r -d '' file; do
     crates/web/* | ui-tests/*) ui=true ;;
   esac
   # What macOS builds differently from Linux: the platform and secrets
-  # adapters (launchd, the keychain), the install-service code and the
+  # adapters (launchd, the keychain), the lifeline guard (process groups and
+  # parents behave as each system's kernel has them), the install-service
+  # code and the
   # composition root, the dependencies and the toolchain, Cargo's settings,
   # and any Rust file that names an operating system.
   case "$file" in
-    crates/adapters/platform/* | crates/adapters/secrets/* | src/service.rs | src/main.rs) macos=true ;;
+    crates/adapters/platform/* | crates/adapters/secrets/* | crates/lifeline/* | src/service.rs | src/main.rs) macos=true ;;
     # What cargo-mutants skips, not what Cargo builds: the mutation shards
     # run on Linux alone, so it changes nothing macOS builds.
     .cargo/mutants.toml) ;;

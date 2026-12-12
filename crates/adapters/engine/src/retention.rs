@@ -21,6 +21,16 @@ use app::ports::{RepositoryAccess, Retention, RetentionError};
 #[derive(Default)]
 pub struct RusticRetention;
 
+impl RusticRetention {
+    /// Starts each `rclone` it reads a repository through behind a guard
+    /// `guard` starts (§16, decision 219).
+    #[must_use]
+    pub fn new(guard: lifeline::Guard) -> Self {
+        let _ = guard;
+        todo!()
+    }
+}
+
 #[async_trait]
 impl Retention for RusticRetention {
     async fn removes(

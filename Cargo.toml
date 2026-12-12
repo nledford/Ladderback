@@ -19,6 +19,7 @@ members = [
     "crates/adapters/signing",
     "crates/adapters/store",
     "crates/adapters/tls",
+    "crates/lifeline",
     "crates/spawn-gate",
     "crates/testkit",
 ]
@@ -42,6 +43,7 @@ default-members = [
     "crates/adapters/signing",
     "crates/adapters/store",
     "crates/adapters/tls",
+    "crates/lifeline",
     "crates/spawn-gate",
     "crates/testkit",
 ]
@@ -80,6 +82,8 @@ signing-adapter = { path = "crates/adapters/signing" }
 tls-adapter = { path = "crates/adapters/tls" }
 secrets = { path = "crates/adapters/secrets" }
 spawn-gate = { path = "crates/spawn-gate" }
+# A guard per child that must not outlive its starter (§16, decision 219).
+lifeline = { path = "crates/lifeline" }
 testkit = { path = "crates/testkit" }
 
 # The admin password's hash, argon2id (security §10.1, decision 70).

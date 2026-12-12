@@ -77,6 +77,8 @@ mod install_script_steps;
 mod interop_steps;
 #[path = "steps/key_files.rs"]
 mod key_files_steps;
+#[path = "steps/killed_daemon.rs"]
+mod killed_daemon_steps;
 #[path = "steps/locations.rs"]
 mod locations_steps;
 #[path = "steps/maintenance.rs"]
@@ -179,6 +181,7 @@ struct Agent {
     pairing_terminal: pairing_terminal_steps::PairingTerminal,
     upgrade: upgrade_steps::UpgradeE2e,
     priority: priority_steps::PriorityE2e,
+    killed_daemon: killed_daemon_steps::KilledDaemon,
     /// The daemon's answer to an API token setting the dry-run allowlist.
     dry_run_refusal: Option<request_checks_steps::Response>,
 }
@@ -241,6 +244,7 @@ impl Agent {
             core_dumps: core_dumps_steps::CoreDumpsE2e::default(),
             restore: restore_steps::RestoreE2e::default(),
             download: download_steps::DownloadE2e::default(),
+            killed_daemon: killed_daemon_steps::KilledDaemon::default(),
             pairing_terminal: pairing_terminal_steps::PairingTerminal::default(),
             upgrade: upgrade_steps::UpgradeE2e::default(),
             priority: priority_steps::PriorityE2e::default(),

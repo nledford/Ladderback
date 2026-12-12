@@ -26,12 +26,16 @@
 //! [`inheritable::InheritablePipe`] is how a test shows that what starts a
 //! child waits for the spawn gate.
 //!
+//! [`guard_entry!`] is how a crate's tests start a lifeline guard: the test
+//! binary, run again to run the guard ([`guard`]).
+//!
 //! [`net::connect`] is how a test opens a TCP connection to a daemon: one
 //! that is open when it is returned, which `TcpStream::connect` on macOS is
 //! not when a signal interrupts it.
 
 pub mod children;
 pub mod daemon;
+pub mod guard;
 #[cfg(unix)]
 pub mod inheritable;
 pub mod net;
