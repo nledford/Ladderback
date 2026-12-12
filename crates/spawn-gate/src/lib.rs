@@ -69,8 +69,7 @@ pub struct Held<'a> {
 
 /// [`hold`], lending `start` the proof that it holds the gate.
 pub fn hold_with<T>(start: impl FnOnce(&Held<'_>) -> T) -> T {
-    let _ = start;
-    todo!()
+    hold(|| start(&Held { _held: PhantomData }))
 }
 
 /// [`hold`] if the gate is free now: `None`, without waiting and without
