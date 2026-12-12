@@ -560,6 +560,7 @@ async fn checked(
     check.start(started).expect("a queued check starts");
     check.succeed(finished).expect("a running check succeeds");
     let summary = CheckSummary {
+        index: Default::default(),
         repository: repository_id(&repository),
         errors,
         warnings,

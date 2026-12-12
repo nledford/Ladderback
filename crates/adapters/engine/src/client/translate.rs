@@ -1,7 +1,7 @@
 //! The anti-corruption layer for the worker's protocol: each event a worker
 //! sends as the engine's, with the job's secrets masked (invariant I4).
 
-use api::{ErrorCode, PackFinding, WarningCode};
+use api::{ErrorCode, IndexFinding, PackFinding, WarningCode};
 #[cfg(test)]
 use app::ports::FolderAnswer;
 use app::ports::{
@@ -82,6 +82,8 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 WarningCode::CheckPacksUnindexed => WarningKind::CheckPacksUnindexed,
                 WarningCode::CheckIndexMismatch => WarningKind::CheckIndexMismatch,
                 WarningCode::CheckPackTimeUnset => WarningKind::CheckPackTimeUnset,
+                WarningCode::RepositoryIndexIncomplete => todo!("#2165"),
+                WarningCode::RepositoryDataAwaitingRecovery => todo!("#2165"),
                 WarningCode::MaintenanceOtherHosts => WarningKind::OtherHosts,
                 // The daemon's choice of location says it, never a worker.
                 WarningCode::LocationSkipped => WarningKind::LocationSkipped,
@@ -498,9 +500,13 @@ fn facts_or_level(warning: Warning) -> Warning {
         WarningKind::CheckPackTimeUnset => {
             (WarningCode::CheckPackTimeUnset, WarningKind::CheckError)
         }
+        WarningKind::RepositoryIndexIncomplete => todo!("#2165"),
+        WarningKind::RepositoryDataAwaitingRecovery => todo!("#2165"),
         _ => return warning,
     };
-    if PackFinding::parse(code, &warning.detail).is_some() {
+    if PackFinding::parse(code, &warning.detail).is_some()
+        || IndexFinding::parse(code, &warning.detail).is_some()
+    {
         warning
     } else {
         Warning {
@@ -886,6 +892,16 @@ mod tests {
                 WarningKind::CheckPackTimeUnset,
                 "5ca1ab1e",
             ),
+            (
+                WarningCode::RepositoryIndexIncomplete,
+                WarningKind::RepositoryIndexIncomplete,
+                "2: dir \"x\" subtree blob 5ca1ab1e is missing in index",
+            ),
+            (
+                WarningCode::RepositoryDataAwaitingRecovery,
+                WarningKind::RepositoryDataAwaitingRecovery,
+                "1: file \"y\" blob 5ca1ab1e is missing in index",
+            ),
         ] {
             let found = WorkerEvent::Warning {
                 item: None,
@@ -948,6 +964,26 @@ mod tests {
                 "5ca1ab1e",
                 WarningKind::CheckWarning,
                 "***",
+            ),
+            (
+                WarningCode::RepositoryIndexIncomplete,
+                "5ca1ab1e: words",
+                WarningKind::CheckError,
+                "***: words",
+            ),
+            (
+                WarningCode::RepositoryDataAwaitingRecovery,
+                "5ca1ab1e:",
+                WarningKind::CheckError,
+                "***:",
+            ),
+            // A mask in rustic's words leaves the count, so the finding
+            // keeps its code.
+            (
+                WarningCode::RepositoryIndexIncomplete,
+                "2: blob 5ca1ab1e is missing in index",
+                WarningKind::RepositoryIndexIncomplete,
+                "2: blob *** is missing in index",
             ),
         ] {
             let found = WorkerEvent::Warning {

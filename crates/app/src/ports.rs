@@ -59,8 +59,8 @@ pub use drive_flush::DriveFlush;
 pub use engine::{
     BackupJob, BackupSummary, BrowseJob, CheckJob, CheckSummary, Deletion, DeletionAnswer,
     DeletionAsk, DumpAnswer, DumpHeader, DumpJob, Engine, EngineError, EngineEvent, EngineResult,
-    FakeEnd, FakeJob, FindJob, FolderAnswer, ForgetJob, ForgetSummary, Job, JobControl,
-    MAX_JOB_IDS, OperationStep, ProbeAnswer, ProgressEvent, ProgressKind, PruneJob,
+    FakeEnd, FakeJob, FindJob, FolderAnswer, ForgetJob, ForgetSummary, IndexFindings, Job,
+    JobControl, MAX_JOB_IDS, OperationStep, ProbeAnswer, ProgressEvent, ProgressKind, PruneJob,
     PrunePlanSummary, PruneSummary, RepositoryAccess, RestoreJob, RestorePlanSummary,
     RestoreSummary, RestoreTarget, RewriteJob, RewriteSummary, RunningJob, SavedEntry,
     SnapshotSummary,

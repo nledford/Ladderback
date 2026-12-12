@@ -116,6 +116,7 @@ impl Engine for Scripted {
                 })
             }
             Job::Check(_) => EngineEvent::Succeeded(EngineResult::Check(CheckSummary {
+                index: Default::default(),
                 read: domain::planning::DataRead::Structure,
                 repository: repository_id(),
                 errors: 0,

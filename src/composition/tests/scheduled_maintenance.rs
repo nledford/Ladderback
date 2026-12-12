@@ -51,6 +51,7 @@ impl Engine for EchoesItsRead {
         match job {
             Job::Check(check) => {
                 let summary = app::ports::CheckSummary {
+                    index: Default::default(),
                     repository: demo_repository(),
                     errors: 0,
                     warnings: 0,

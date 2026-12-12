@@ -103,6 +103,16 @@ ui-machine-warnings-check-pack-time-unset = { $count ->
    *[other] { $count } packs marked without a time, found by the check
 }
 # $count (number): how many warnings of this kind.
+ui-machine-warnings-repository-index-incomplete = { $count ->
+    [one] { $count } note of data no index lists, found by the check
+   *[other] { $count } notes of data no index lists, found by the check
+}
+# $count (number): how many warnings of this kind.
+ui-machine-warnings-repository-data-awaiting-recovery = { $count ->
+    [one] { $count } note of data waiting for a prune to bring it back, found by the check
+   *[other] { $count } notes of data waiting for a prune to bring it back, found by the check
+}
+# $count (number): how many warnings of this kind.
 ui-machine-warnings-check-index-mismatch = { $count ->
     [one] { $count } pack the index and the repository disagree about, found by the check
    *[other] { $count } packs the index and the repository disagree about, found by the check

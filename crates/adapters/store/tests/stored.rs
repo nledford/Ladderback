@@ -538,6 +538,11 @@ async fn every_result_is_stored_as_json_of_its_type() {
         ),
         (
             EngineResult::Check(CheckSummary {
+                index: app::ports::IndexFindings {
+                    incomplete: 2,
+                    awaiting_recovery: 1,
+                    trees_walked: true,
+                },
                 read: domain::planning::DataRead::Structure,
                 repository: repository(),
                 errors: 1,
@@ -545,12 +550,14 @@ async fn every_result_is_stored_as_json_of_its_type() {
             }),
             json!({
                 "type": "check", "repository": REPOSITORY_HEX, "errors": 1, "warnings": 2,
-                "read": "structure"
+                "read": "structure",
+                "index_incomplete": 2, "awaiting_recovery": 1, "trees_walked": true
             }),
             None,
         ),
         (
             EngineResult::Check(CheckSummary {
+                index: Default::default(),
                 read: data_read("12.5%"),
                 repository: repository(),
                 errors: 0,
@@ -558,12 +565,14 @@ async fn every_result_is_stored_as_json_of_its_type() {
             }),
             json!({
                 "type": "check", "repository": REPOSITORY_HEX, "errors": 0, "warnings": 0,
-                "read": "12.5%"
+                "read": "12.5%",
+                "index_incomplete": 0, "awaiting_recovery": 0, "trees_walked": false
             }),
             None,
         ),
         (
             EngineResult::Check(CheckSummary {
+                index: Default::default(),
                 read: data_read("2/7"),
                 repository: repository(),
                 errors: 0,
@@ -571,12 +580,14 @@ async fn every_result_is_stored_as_json_of_its_type() {
             }),
             json!({
                 "type": "check", "repository": REPOSITORY_HEX, "errors": 0, "warnings": 0,
-                "read": "2/7"
+                "read": "2/7",
+                "index_incomplete": 0, "awaiting_recovery": 0, "trees_walked": false
             }),
             None,
         ),
         (
             EngineResult::Check(CheckSummary {
+                index: Default::default(),
                 read: data_read("all"),
                 repository: repository(),
                 errors: 0,
@@ -584,7 +595,8 @@ async fn every_result_is_stored_as_json_of_its_type() {
             }),
             json!({
                 "type": "check", "repository": REPOSITORY_HEX, "errors": 0, "warnings": 0,
-                "read": "all"
+                "read": "all",
+                "index_incomplete": 0, "awaiting_recovery": 0, "trees_walked": false
             }),
             None,
         ),
@@ -610,7 +622,9 @@ fn data_read(text: &str) -> domain::planning::DataRead {
 }
 
 /// A check's result reads back with what it read, and one an earlier build
-/// logged, which kept no `read`, reads back as a check of the structure.
+/// logged, which kept no `read`, reads back as a check of the structure;
+/// one that kept no count of data the index doesn't list reads back as none
+/// found by a walk not known to be whole (#2165).
 #[tokio::test]
 async fn a_check_reads_back_with_what_it_read() {
     use app::ports::OperationStore;
@@ -620,6 +634,7 @@ async fn a_check_reads_back_with_what_it_read() {
     let mut raw = scratch.raw().await;
     let check = |read| {
         EngineResult::Check(CheckSummary {
+            index: Default::default(),
             read,
             repository: repository(),
             errors: 1,
@@ -646,7 +661,8 @@ async fn a_check_reads_back_with_what_it_read() {
     )
     .await;
     sqlx::query(
-        "UPDATE operations SET summary_json = json_remove(summary_json, '$.read') WHERE id = ?",
+        "UPDATE operations SET summary_json = json_remove(summary_json, '$.read', \
+         '$.index_incomplete', '$.awaiting_recovery', '$.trees_walked') WHERE id = ?",
     )
     .bind(id_text(0x3ff))
     .execute(&mut raw)

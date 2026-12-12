@@ -201,6 +201,40 @@ fn a_finding_ladderback_words_is_listed_with_its_arguments_by_its_kind() {
     );
 }
 
+/// Data the index doesn't list is listed first among the errors, with its
+/// count and rustic's words for the first (#2165).
+#[test]
+fn data_the_index_doesnt_list_is_listed_with_its_count_among_the_errors() {
+    let detail = ended_check(
+        3,
+        0,
+        vec![
+            found(
+                WarningCode::RepositoryIndexIncomplete,
+                "2: dir \"x\" subtree blob 5ca1ab1e is missing in index",
+            ),
+            found(WarningCode::RepositoryDataAwaitingRecovery, "1:"),
+            found(WarningCode::RepositoryIndexIncomplete, "***: x"),
+        ],
+    );
+    assert_eq!(
+        Findings::of(&detail).listed,
+        [
+            Finding {
+                code: WarningCode::RepositoryIndexIncomplete,
+                args: vec![("count", MsgArg::Count(2))],
+                detail: Some("dir \"x\" subtree blob 5ca1ab1e is missing in index".to_owned()),
+            },
+            Finding {
+                code: WarningCode::RepositoryDataAwaitingRecovery,
+                args: vec![("count", MsgArg::Count(1))],
+                detail: None,
+            },
+            in_rustics_words(WarningCode::CheckError, "***: x"),
+        ]
+    );
+}
+
 /// A worded finding whose detail doesn't read, as when a secret's mask
 /// changed it, is listed as its level's finding in the words recorded, not
 /// as a message missing its arguments.

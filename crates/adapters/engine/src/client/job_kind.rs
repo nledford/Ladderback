@@ -165,6 +165,8 @@ pub(super) fn job_kind(job: Job) -> Result<JobKind, EngineError> {
                         WarningKind::CheckPacksUnindexed => WarningCode::CheckPacksUnindexed,
                         WarningKind::CheckIndexMismatch => WarningCode::CheckIndexMismatch,
                         WarningKind::CheckPackTimeUnset => WarningCode::CheckPackTimeUnset,
+                        WarningKind::RepositoryIndexIncomplete => todo!("#2165"),
+                        WarningKind::RepositoryDataAwaitingRecovery => todo!("#2165"),
                         WarningKind::OtherHosts => WarningCode::MaintenanceOtherHosts,
                         WarningKind::LocationSkipped => WarningCode::LocationSkipped,
                         WarningKind::SecretFileReadable => WarningCode::SecretFileReadable,

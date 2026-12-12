@@ -832,6 +832,12 @@ pub struct CheckResult {
     pub read: domain::planning::DataRead,
     pub errors: u64,
     pub warnings: u64,
+    /// The pieces of data snapshots use that no index file lists (#2165).
+    pub index_incomplete: u64,
+    /// The pieces of data snapshots use that only packs a prune marked hold.
+    pub awaiting_recovery: u64,
+    /// Whether the walk through the snapshots' trees ran to its end.
+    pub trees_walked: bool,
 }
 
 /// What a [`JobKind::Stats`] read: the snapshots, counted and their sources'

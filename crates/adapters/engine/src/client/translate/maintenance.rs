@@ -1,7 +1,9 @@
 //! Result translation for maintenance jobs.
 
 use app::ports::EngineResult;
-use app::ports::{CheckSummary, ForgetSummary, PrunePlanSummary, PruneSummary, RewriteSummary};
+use app::ports::{
+    CheckSummary, ForgetSummary, IndexFindings, PrunePlanSummary, PruneSummary, RewriteSummary,
+};
 use domain::maintenance::RepositoryStats;
 
 pub(super) fn rewrite(r: crate::job::RewriteResult) -> EngineResult {
@@ -43,6 +45,11 @@ pub(super) fn check(r: crate::job::CheckResult) -> EngineResult {
         repository: r.repository,
         errors: r.errors,
         warnings: r.warnings,
+        index: IndexFindings {
+            incomplete: r.index_incomplete,
+            awaiting_recovery: r.awaiting_recovery,
+            trees_walked: r.trees_walked,
+        },
     })
 }
 

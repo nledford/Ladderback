@@ -8,7 +8,7 @@
 
 use app::ports::{
     BackupSummary, CheckSummary, DumpAnswer, EngineResult, FolderAnswer, ForgetSummary,
-    ProbeAnswer, PrunePlanSummary, PruneSummary, RestorePlanSummary, RestoreSummary,
+    IndexFindings, ProbeAnswer, PrunePlanSummary, PruneSummary, RestorePlanSummary, RestoreSummary,
     RewriteSummary, SnapshotSummary,
 };
 use domain::browse::FolderPage;
@@ -65,6 +65,15 @@ pub(crate) enum Summary {
         /// read only the structure, and read as that.
         #[serde(default)]
         read: DataRead,
+        /// What it found of the data snapshots use that the index doesn't
+        /// list (#2165). Absent from a summary an earlier build wrote, and
+        /// read as none found by a walk not known to have run to its end.
+        #[serde(default)]
+        index_incomplete: u64,
+        #[serde(default)]
+        awaiting_recovery: u64,
+        #[serde(default)]
+        trees_walked: bool,
     },
     Forget {
         repository: RepositoryId,
@@ -209,6 +218,9 @@ impl From<&EngineResult> for Summary {
                 errors: summary.errors,
                 warnings: summary.warnings,
                 read: summary.read,
+                index_incomplete: 0,
+                awaiting_recovery: 0,
+                trees_walked: false,
             },
             EngineResult::Snapshots(snapshots) => Self::Snapshots {
                 snapshots: snapshots
@@ -333,11 +345,19 @@ impl From<Summary> for EngineResult {
                 errors,
                 warnings,
                 read,
+                index_incomplete,
+                awaiting_recovery,
+                trees_walked,
             } => Self::Check(CheckSummary {
                 repository,
                 errors,
                 warnings,
                 read,
+                index: IndexFindings {
+                    incomplete: index_incomplete,
+                    awaiting_recovery,
+                    trees_walked,
+                },
             }),
             Summary::Stats {
                 snapshots,

@@ -2,7 +2,8 @@
 //! what a check found (technical design §4.4).
 
 use api::{
-    MsgArg, OperationDetailDto, OperationResultDto, OperationSummaryDto, PackFinding, WarningCode,
+    IndexFinding, MsgArg, OperationDetailDto, OperationResultDto, OperationSummaryDto, PackFinding,
+    WarningCode,
 };
 
 use super::request::Kind;
@@ -99,7 +100,9 @@ impl Finding {
         match code {
             WarningCode::CheckError
             | WarningCode::CheckIndexMismatch
-            | WarningCode::CheckPackTimeUnset => Some(true),
+            | WarningCode::CheckPackTimeUnset
+            | WarningCode::RepositoryIndexIncomplete
+            | WarningCode::RepositoryDataAwaitingRecovery => Some(true),
             WarningCode::CheckWarning | WarningCode::CheckPacksUnindexed => Some(false),
             _ => None,
         }
@@ -111,6 +114,13 @@ impl Finding {
     /// finding in the words recorded, not as a message missing its
     /// arguments.
     fn of(code: WarningCode, error: bool, detail: &str) -> Finding {
+        if let Some(index) = IndexFinding::parse(code, detail) {
+            return Finding {
+                code,
+                args: index.args(),
+                detail: (!index.first.is_empty()).then_some(index.first),
+            };
+        }
         match PackFinding::parse(code, detail) {
             Some(worded) => Finding {
                 code,

@@ -469,6 +469,7 @@ async fn checked(log: &mut Log, read: &str) {
         .succeed(at)
         .unwrap_or_else(|e| panic!("a running check succeeds: {e:?}"));
     let summary = crate::ports::CheckSummary {
+        index: Default::default(),
         repository: domain::RepositoryId::parse(&"a".repeat(64))
             .unwrap_or_else(|e| panic!("a repository ID: {e:?}")),
         errors: 0,

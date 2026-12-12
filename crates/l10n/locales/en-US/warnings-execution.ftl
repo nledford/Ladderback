@@ -103,6 +103,30 @@ warning-check-index-mismatch = { $what ->
 # $pack (text): the pack's ID, 8 hex digits. Keep it as it is.
 warning-check-pack-time-unset = The { -index } marks { -pack } { $pack } without the time it was marked. Nothing is lost: the next prune of the repository sets the time, and the wait before the { -pack } can be deleted starts then.
 
+# A check found data (folders' listings and files' contents) that snapshots use and that no index file lists, so the snapshots that use it may not restore whole. Said once per check, with their number. The message must not name a command of another program to repair the index: the repository is maintained by this program.
+# $count (count): how many pieces of data no index lists.
+# $detail (text): the first of them, in the words of the program that checked the repository. It is shown as it came.
+warning-repository-index-incomplete = { $count ->
+    [one] The check found { $count } piece of data that a { -snapshot } uses and that no { -index } lists, so the { -snapshot(form: "other") } that use it may not restore whole. Restoring it needs the { -index } repaired; until then, keep the repository's files as they are.
+   *[other] The check found { $count } pieces of data that { -snapshot(form: "other") } use and that no { -index } lists, so the { -snapshot(form: "other") } that use them may not restore whole. Restoring them needs the { -index } repaired; until then, keep the repository's files as they are.
+  }
+    .with-detail = { $count ->
+    [one] The check found { $count } piece of data that a { -snapshot } uses and that no { -index } lists, so the { -snapshot(form: "other") } that use it may not restore whole. Restoring it needs the { -index } repaired; until then, keep the repository's files as they are. What it found: { $detail }
+   *[other] The check found { $count } pieces of data that { -snapshot(form: "other") } use and that no { -index } lists, so the { -snapshot(form: "other") } that use them may not restore whole. Restoring them needs the { -index } repaired; until then, keep the repository's files as they are. The first it found: { $detail }
+  }
+
+# A check found data that snapshots use and that the index lists only in packs a prune marked for deletion, because a backup ran while that prune did. Nothing is lost: a later prune brings the data back, after the wait a prune keeps before it deletes anything. Said once per check, with their number.
+# $count (count): how many pieces of data wait to be brought back.
+# $detail (text): the first of them, in the words of the program that checked the repository. It is shown as it came.
+warning-repository-data-awaiting-recovery = { $count ->
+    [one] The check found { $count } piece of data that a { -snapshot } uses and that is marked for deletion, because a backup ran while a prune did. Nothing is lost: a later prune brings it back, once the wait before deleting has passed. Until then the { -snapshot(form: "other") } that use it can't be restored whole.
+   *[other] The check found { $count } pieces of data that { -snapshot(form: "other") } use and that are marked for deletion, because a backup ran while a prune did. Nothing is lost: a later prune brings them back, once the wait before deleting has passed. Until then the { -snapshot(form: "other") } that use them can't be restored whole.
+  }
+    .with-detail = { $count ->
+    [one] The check found { $count } piece of data that a { -snapshot } uses and that is marked for deletion, because a backup ran while a prune did. Nothing is lost: a later prune brings it back, once the wait before deleting has passed. Until then the { -snapshot(form: "other") } that use it can't be restored whole. What it found: { $detail }
+   *[other] The check found { $count } pieces of data that { -snapshot(form: "other") } use and that are marked for deletion, because a backup ran while a prune did. Nothing is lost: a later prune brings them back, once the wait before deleting has passed. Until then the { -snapshot(form: "other") } that use them can't be restored whole. The first it found: { $detail }
+  }
+
 # A repository this program maintains itself (forgets and prunes from this machine) holds snapshots that other machines made. Any of them may maintain it too, which the program cannot tell.
 # $count (count): how many other hosts there are.
 # $hosts (text): the names of the first five of them, separated by commas. Keep them as they are.
