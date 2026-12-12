@@ -138,13 +138,42 @@ mod unix {
         }
     }
 
+    /// The first signal a stop sends its group: SIGTERM when it has a
+    /// grace to act on it, SIGKILL at once when it has none.
+    pub(super) fn first_signal(grace: Duration) -> Signal {
+        if grace.is_zero() {
+            Signal::SIGKILL
+        } else {
+            Signal::SIGTERM
+        }
+    }
+
     /// Stops the guard's group, itself included: SIGTERM, which the guard
-    /// outlives, then SIGKILL once `grace` has passed.
+    /// outlives, then SIGKILL once `grace` has passed; with no grace,
+    /// SIGKILL alone.
     fn stop(grace: Duration) -> u8 {
         let group = getpid();
-        let _ = killpg(group, Signal::SIGTERM);
+        let _ = killpg(group, first_signal(grace));
         thread::sleep(grace);
         let _ = killpg(group, Signal::SIGKILL);
         STOPPED
+    }
+}
+
+#[cfg(test)]
+#[cfg(unix)]
+mod tests {
+    use std::time::Duration;
+
+    use nix::sys::signal::Signal;
+
+    use super::unix::first_signal;
+
+    /// With a grace, the group is warned with SIGTERM first; with none, it
+    /// is killed at once, with no SIGTERM it would have no time to act on.
+    #[test]
+    fn only_a_grace_gives_the_group_a_sigterm_first() {
+        assert_eq!(first_signal(Duration::from_millis(1)), Signal::SIGTERM);
+        assert_eq!(first_signal(Duration::ZERO), Signal::SIGKILL);
     }
 }
