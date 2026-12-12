@@ -228,24 +228,42 @@ async fn the_hub_lists_the_waiting_machines_after_the_registered_ones_with_their
     waits_as(&hub, 1, "laptop").await;
     waits_as(&hub, 2, "LAPTOP").await;
     waits_as(&hub, 3, "nas").await;
+    waits_as(&hub, 6, "n\u{430}s").await;
     let listed = hub.pairing.agents().await.unwrap();
     let rows: Vec<(AgentId, Option<IntakeFlags>)> = listed
         .iter()
-        .map(|listed| (listed.record.agent_id, listed.intake))
+        .map(|listed| (listed.record.agent_id, listed.intake.clone()))
         .collect();
     let shared = IntakeFlags {
         shares_name: true,
         shares_id: false,
+        looks_like: None,
     };
     assert_eq!(
         rows,
         [
             (agent_id(5), None),
-            (agent_id(1), Some(shared)),
+            (agent_id(1), Some(shared.clone())),
             (agent_id(2), Some(shared)),
             (agent_id(3), Some(IntakeFlags::default())),
+            (agent_id(6), Some(IntakeFlags::default())),
         ]
     );
+    // The lookalike a waiting machine is flagged with is listed where a
+    // pending agent's is, for the page to show as it does a pending one's.
+    let looks_like: Vec<Option<AgentId>> = listed
+        .iter()
+        .map(|listed| listed.looks_like.as_ref().map(|like| like.agent_id))
+        .collect();
+    assert_eq!(
+        looks_like,
+        [None, None, None, Some(agent_id(6)), Some(agent_id(3))]
+    );
+    let nas = listed
+        .get(4)
+        .and_then(|listed| listed.looks_like.as_ref())
+        .expect("the lookalike's flag");
+    assert_eq!((nas.hostname.as_str(), nas.last_seen), ("nas", now));
     let waiting = listed.get(1).expect("the laptop's row");
     assert_eq!(waiting.record.status, AgentStatus::Pending { since: now });
     assert_eq!(waiting.record.key, agent_key(&machine_seed(1)));
@@ -257,7 +275,37 @@ async fn the_hub_lists_the_waiting_machines_after_the_registered_ones_with_their
         .iter()
         .map(|record| record.agent_id)
         .collect();
-    assert_eq!(pending, [agent_id(1), agent_id(2), agent_id(3)]);
+    assert_eq!(
+        pending,
+        [agent_id(1), agent_id(2), agent_id(3), agent_id(6)]
+    );
+}
+
+/// A machine paired with a token and still pending isn't flagged against
+/// a machine waiting after the recovery whose name looks like its own: its
+/// token vouched for it. The waiting machine is flagged with it.
+#[tokio::test]
+async fn a_pending_machine_is_not_flagged_against_a_waiting_lookalike() {
+    let (hub, _) = waiting_hub().await;
+    let now = hub.clock.now();
+    hub.registry.hold(AgentRecord {
+        hostname: Hostname::parse("desk").unwrap(),
+        status: AgentStatus::Pending { since: now },
+        ..row(7)
+    });
+    waits_as(&hub, 8, "d\u{435}sk").await;
+    let listed = hub.pairing.agents().await.unwrap();
+    let looks_like: Vec<(AgentId, Option<AgentId>)> = listed
+        .iter()
+        .map(|listed| {
+            let like = listed.looks_like.as_ref().map(|like| like.agent_id);
+            (listed.record.agent_id, like)
+        })
+        .collect();
+    assert_eq!(
+        looks_like,
+        [(agent_id(7), None), (agent_id(8), Some(agent_id(7)))]
+    );
 }
 
 /// At the terminal a name finds the registered machine first, else the

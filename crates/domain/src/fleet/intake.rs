@@ -19,7 +19,8 @@ use super::hostname::Hostname;
 use super::keys::PublicKey;
 use super::machine::{MachineCheck, MachineFingerprint};
 use super::registry::{
-    AgentRecord, AgentStatus, ApprovalRefused, HostnameKey, PENDING_LIFE, PairRefusal, Tombstone,
+    AgentRecord, AgentStatus, ApprovalRefused, HostnameKey, HostnameSkeleton, Lookalike,
+    PENDING_LIFE, PairRefusal, Tombstone,
 };
 use super::signed::WireName;
 use crate::AgentId;
@@ -295,17 +296,24 @@ pub struct IntakeRead {
 
 /// What the hub flags on a waiting machine's row, for the person to compare
 /// its key fingerprint with the machine's own before approving it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct IntakeFlags {
     /// Another waiting machine, or a registered one, has its hostname's
     /// [`HostnameKey`].
     pub shares_name: bool,
     /// Another waiting machine has its machine ID.
     pub shares_id: bool,
+    /// The machine, registered or waiting, whose hostname looks like this
+    /// one's, if one does.
+    pub looks_like: Option<Lookalike>,
 }
 
 /// The flags of each of `entries`, in order, beside the other entries and
-/// `registered`, the agents the registry holds.
+/// `registered`, the agents the registry holds. An entry looks like the
+/// first machine, of `registered` in the order given and then of the other
+/// entries, whose hostname has its [`HostnameSkeleton`] but not its
+/// [`HostnameKey`]: one under its own key already shares its name, as the
+/// entry itself does (decision 120, "Hostnames"; decision 185).
 pub fn intake_flags(entries: &[IntakeEntry], registered: &[AgentRecord]) -> Vec<IntakeFlags> {
     let names: Vec<HostnameKey> = entries.iter().map(IntakeEntry::hostname_key).collect();
     let mut by_name: HashMap<&HostnameKey, usize> = HashMap::new();
@@ -322,12 +330,49 @@ pub fn intake_flags(entries: &[IntakeEntry], registered: &[AgentRecord]) -> Vec<
         let count = by_id.entry(entry.agent_id).or_default();
         *count = count.saturating_add(1);
     }
+    // Each machine an entry may look like, registered first: its ID,
+    // hostname, when last seen, name key and skeleton.
+    let machines: Vec<(
+        AgentId,
+        &Hostname,
+        Timestamp,
+        &HostnameKey,
+        HostnameSkeleton,
+    )> = registered
+        .iter()
+        .zip(&held)
+        .map(|(record, name)| (record.agent_id, &record.hostname, record.last_seen, name))
+        .chain(
+            entries
+                .iter()
+                .zip(&names)
+                .map(|(entry, name)| (entry.agent_id, &entry.hostname, entry.last_seen, name)),
+        )
+        .map(|(agent_id, hostname, last_seen, name)| {
+            (
+                agent_id,
+                hostname,
+                last_seen,
+                name,
+                HostnameSkeleton::of(hostname),
+            )
+        })
+        .collect();
+    let waiting = machines.get(registered.len()..).unwrap_or_default();
     entries
         .iter()
-        .zip(&names)
-        .map(|(entry, name)| IntakeFlags {
+        .zip(waiting)
+        .map(|(entry, (_, _, _, name, own))| IntakeFlags {
             shares_name: by_name.get(name).is_some_and(|count| *count > 1) || held.contains(name),
             shares_id: by_id.get(&entry.agent_id).is_some_and(|count| *count > 1),
+            looks_like: machines
+                .iter()
+                .find(|(_, _, _, theirs, skeleton)| theirs != name && skeleton == own)
+                .map(|(agent_id, hostname, last_seen, _, _)| Lookalike {
+                    agent_id: *agent_id,
+                    hostname: (*hostname).clone(),
+                    last_seen: *last_seen,
+                }),
         })
         .collect()
 }

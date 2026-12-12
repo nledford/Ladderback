@@ -59,9 +59,9 @@ use crate::components::{
 };
 use crate::live::{reply, say};
 use crate::machines_list::{
-    Heard, Listed, WaysBack, heard, held_after_leaving, in_viewer_zone, newly_noted, newly_refused,
-    old_hub_gone, read_again_in, reject_body, review_body, row_control_id, second_computer,
-    shown_ms, ways_back,
+    Heard, Listed, RowAction, WaysBack, action_words, heard, held_after_leaving, in_viewer_zone,
+    newly_noted, newly_refused, old_hub_gone, read_again_in, reject_body, review_body,
+    review_warnings, row_control_id, row_notes, shown_ms, ways_back,
 };
 use crate::pairing::unused::UnusedTokens;
 use crate::pairing::{Paired, paired};
@@ -126,7 +126,7 @@ fn leave_id(row: &HubAgentDto) -> String {
 /// the page asks for it: a rejection takes only a machine that still waits,
 /// so one another tab approved meanwhile stays (decision 154, as amended).
 struct LeaveWords {
-    button: l10n::MessageId,
+    action: RowAction,
     title: l10n::MessageId,
     body: l10n::MessageId,
     working: l10n::MessageId,
@@ -139,7 +139,7 @@ impl LeaveWords {
     fn of(row: &HubAgentDto) -> Self {
         match row.status {
             AgentStatusDto::Pending => Self {
-                button: msg::UI_MACHINES_REJECT,
+                action: RowAction::Reject,
                 title: msg::UI_MACHINES_REJECT_TITLE,
                 body: reject_body(row),
                 working: msg::UI_MACHINES_REJECTING,
@@ -148,7 +148,7 @@ impl LeaveWords {
                 path: machine_rejection_path,
             },
             AgentStatusDto::Approved => Self {
-                button: msg::UI_MACHINES_REMOVE,
+                action: RowAction::Remove,
                 title: msg::UI_MACHINES_REMOVE_TITLE,
                 body: msg::UI_MACHINES_REMOVE_BODY,
                 working: msg::UI_MACHINES_REMOVING,
@@ -490,8 +490,15 @@ pub(crate) fn Machines(
         });
     });
 
-    let (waiting_header, waiting_columns) = waiting_columns(&localizer, choose, choose_leave);
-    let (approved_header, approved_columns) = approved_columns(&localizer, choose_leave);
+    // Each table's rows, which a row's button names are told apart beside.
+    let (waiting_rows, approved_rows) = (
+        listed.of(AgentStatusDto::Pending),
+        listed.of(AgentStatusDto::Approved),
+    );
+    let (waiting_header, waiting_columns) =
+        waiting_columns(&localizer, choose, choose_leave, waiting_rows);
+    let (approved_header, approved_columns) =
+        approved_columns(&localizer, choose_leave, approved_rows);
     let (waiting_note, approved_note) = (leaving_note(&localizer), leaving_note(&localizer));
     let review_localizer = Arc::clone(&localizer);
     let leave_review_localizer = Arc::clone(&localizer);
@@ -504,10 +511,7 @@ pub(crate) fn Machines(
     // Drawn again only when they change, so a read that changes none keeps
     // a selection of the command, or a screen reader's place in it.
     let warnings = {
-        let (waiting, approved) = (
-            listed.of(AgentStatusDto::Pending),
-            listed.of(AgentStatusDto::Approved),
-        );
+        let (waiting, approved) = (waiting_rows, approved_rows);
         let warned = Memo::new(move |_| {
             let (waiting, approved) = (waiting.get(), approved.get());
             ways_back(waiting.iter().chain(&approved))
@@ -598,6 +602,7 @@ pub(crate) fn Machines(
                     review(
                         &review_localizer,
                         agent,
+                        &waiting_rows.get_untracked(),
                         Review {
                             open,
                             step_up: step_up.clone(),
@@ -614,9 +619,14 @@ pub(crate) fn Machines(
             leaving
                 .get()
                 .map(|agent| {
+                    let rows = match agent.status {
+                        AgentStatusDto::Pending => waiting_rows,
+                        AgentStatusDto::Approved => approved_rows,
+                    };
                     leave_review(
                         &leave_review_localizer,
                         agent,
+                        &rows.get_untracked(),
                         LeaveReview {
                             open: leave_open,
                             problem: leave_problem,
@@ -838,21 +848,30 @@ struct Review {
     busy: RwSignal<bool>,
 }
 
-/// The review of approving `agent`: its fingerprint in full, a warning when
-/// its hostname looks like another machine's, and the step-up.
-fn review(localizer: &Arc<Localizer>, agent: HubAgentDto, review: Review) -> impl IntoView + use<> {
+/// The review of approving `agent`: its fingerprint in full, a warning for
+/// each flag on its row, its machine ID or name shared or its hostname
+/// looking like another machine's, and the step-up.
+fn review(
+    localizer: &Arc<Localizer>,
+    agent: HubAgentDto,
+    rows: &[HubAgentDto],
+    review: Review,
+) -> impl IntoView + use<> {
     let hostname = &agent.hostname;
-    let lookalike = agent.looks_like.as_ref().map(|like| {
-        let words = of_machine(localizer, msg::UI_MACHINES_REVIEW_LOOKALIKE, &like.hostname);
-        let localizer = Arc::clone(localizer);
-        view! {
-            <Alert localizer=localizer tone=AlertTone::Warning>
-                {words}
-            </Alert>
-        }
-    });
+    let warnings = review_warnings(&agent)
+        .into_iter()
+        .map(|words| {
+            let words = text_with(localizer, words.id, &words.args);
+            view! {
+                <Alert localizer=Arc::clone(localizer) tone=AlertTone::Warning>
+                    {words}
+                </Alert>
+            }
+        })
+        .collect_view();
     let title = of_machine(localizer, msg::UI_MACHINES_REVIEW_TITLE, hostname);
-    let label = of_machine(localizer, msg::UI_MACHINES_APPROVE, hostname);
+    let approve = action_words(&agent, RowAction::Approve, rows);
+    let label = text_with(localizer, approve.id, &approve.args);
     let body = of_machine(localizer, review_body(&agent), hostname);
     let fingerprint_name = of_machine(localizer, msg::UI_MACHINES_FINGERPRINT, hostname);
     let returns_to = approve_id(&agent);
@@ -881,7 +900,7 @@ fn review(localizer: &Arc<Localizer>, agent: HubAgentDto, review: Review) -> imp
         >
             <p id=REVIEW_BODY_ID>{body}</p>
             <Fingerprint value=fingerprint name=fingerprint_name />
-            {lookalike}
+            {warnings}
             {move || {
                 problem.get().map(|sentence| dialog_refusal_alert(&problem_localizer, sentence))
             }}
@@ -911,6 +930,7 @@ struct LeaveReview {
 fn leave_review(
     localizer: &Arc<Localizer>,
     agent: HubAgentDto,
+    rows: &[HubAgentDto],
     review: LeaveReview,
 ) -> impl IntoView + use<> {
     let hostname = &agent.hostname;
@@ -921,6 +941,7 @@ fn leave_review(
     };
     let fingerprint_name = of_machine(localizer, msg::UI_MACHINES_FINGERPRINT, hostname);
     let body = of_machine(localizer, words.body, hostname);
+    let button = action_words(&agent, words.action, rows);
     let problem_localizer = Arc::clone(localizer);
     let problem = review.problem;
     view! {
@@ -929,7 +950,7 @@ fn leave_review(
             title=of_machine(localizer, words.title, hostname)
             dismiss_label=text(localizer, msg::UI_REVIEW_CANCEL)
             confirm=Some(Confirmation {
-                label: of_machine(localizer, words.button, hostname),
+                label: text_with(localizer, button.id, &button.args),
                 tone: Tone::Error,
                 action: review.leave,
             })
@@ -947,20 +968,37 @@ fn leave_review(
     }
 }
 
+/// The name of `row`'s button that does `action` beside `rows`, its table's:
+/// a signal, so a read that flags the row, or brings another under its
+/// name, renames the button in place and focus stays on it.
+fn action_label(
+    localizer: &Arc<Localizer>,
+    row: Signal<HubAgentDto>,
+    rows: Signal<Vec<HubAgentDto>>,
+    action: fn(&HubAgentDto) -> RowAction,
+) -> Signal<String> {
+    let localizer = Arc::clone(localizer);
+    Signal::derive(move || {
+        let words = row.with(|row| rows.with(|rows| action_words(row, action(row), rows)));
+        text_with(&localizer, words.id, &words.args)
+    })
+}
+
 /// A cell of the row's Reject or Remove button, which `choose` opens the
-/// review with. Drawn once, as the Approve button is; focus goes to its
+/// review with, named beside `rows`, its table's. Drawn once, as the
+/// Approve button is, its name following the row; focus goes to its
 /// table's heading as its row leaves the table (the table's
 /// `row_focus_fallback`).
 fn leave_button(
-    localizer: &Localizer,
+    localizer: &Arc<Localizer>,
     row: Signal<HubAgentDto>,
+    rows: Signal<Vec<HubAgentDto>>,
     choose: Callback<HubAgentDto>,
 ) -> AnyView {
-    let (hostname, id, words) =
-        row.with_untracked(|row| (row.hostname.clone(), leave_id(row), LeaveWords::of(row)));
-    let label = of_machine(localizer, words.button, &hostname);
+    let id = row.with_untracked(leave_id);
+    let label = action_label(localizer, row, rows, |row| LeaveWords::of(row).action);
     let press = Callback::new(move |()| choose.run(row.get_untracked()));
-    view! { <Button id=id content=Content::Text(label.into()) size=Size::Small on_press=press /> }
+    view! { <Button id=id content=Content::Text(label) size=Size::Small on_press=press /> }
         .into_any()
 }
 
@@ -1070,11 +1108,12 @@ fn ways_back_alert(localizer: &Arc<Localizer>, ways: WaysBack) -> impl IntoView 
     }
 }
 
-/// A cell of the row's notes, each a paragraph: the machine its hostname
-/// looks like, which only a waiting machine has, and the second computer
-/// the hub refused under its ID, with how long ago and where the warning
-/// with the ways back is (decision 150). Each read of the list draws them
-/// again: they hold no control.
+/// A cell of the row's notes, each a paragraph, as `row_notes` gives them:
+/// a waiting machine's flags after the recovery (decision 185), the machine
+/// its hostname looks like, and the second computer the hub refused under
+/// its ID, with how long ago and where the warning with the ways back is
+/// (decision 150). Each read of the list draws them again: they hold no
+/// control.
 fn note_column(localizer: &Arc<Localizer>) -> Column<HubAgentDto> {
     let notes = Arc::clone(localizer);
     Column::new(
@@ -1085,15 +1124,14 @@ fn note_column(localizer: &Arc<Localizer>) -> Column<HubAgentDto> {
             let notes = Arc::clone(&notes);
             (move || {
                 row.with(|row| {
-                    let like = row.looks_like.as_ref().map(|like| {
-                        view! { <p>{of_machine(&notes, msg::UI_MACHINES_LOOKS_LIKE, &like.hostname)}</p> }
-                    });
-                    let refused = second_computer(row)
-                        .map(|words| view! { <p>{text_with(&notes, words.id, &words.args)}</p> });
+                    let paragraphs = row_notes(row)
+                        .into_iter()
+                        .map(|words| view! { <p>{text_with(&notes, words.id, &words.args)}</p> })
+                        .collect_view();
                     // The paragraphs' own margins go: the cell's padding and
                     // the gap set them apart, so the first starts at the
                     // row's top, level with the cells beside it.
-                    view! { <div class="flex flex-col gap-2 [&>p]:my-0">{like}{refused}</div> }
+                    view! { <div class="flex flex-col gap-2 [&>p]:my-0">{paragraphs}</div> }
                 })
             })
             .into_any()
@@ -1144,6 +1182,7 @@ fn waiting_columns(
     localizer: &Arc<Localizer>,
     choose: Callback<HubAgentDto>,
     leave: Callback<HubAgentDto>,
+    rows: Signal<Vec<HubAgentDto>>,
 ) -> (Column<HubAgentDto>, Vec<Column<HubAgentDto>>) {
     let labels = Arc::clone(localizer);
     let action = Column::new(
@@ -1152,20 +1191,16 @@ fn waiting_columns(
         Rem::tenths(70),
         move |row: Signal<HubAgentDto>| {
             // Drawn once, so a read of the list every few seconds never
-            // replaces the button focus is on; focus goes to the heading as
-            // its row leaves the table (the table's `row_focus_fallback`).
-            let (hostname, id) = row.with_untracked(|row| (row.hostname.clone(), approve_id(row)));
-            let label = of_machine(&labels, msg::UI_MACHINES_APPROVE, &hostname);
+            // replaces the button focus is on, only its name; focus goes to
+            // the heading as its row leaves the table (the table's
+            // `row_focus_fallback`).
+            let id = row.with_untracked(approve_id);
+            let label = action_label(&labels, row, rows, |_| RowAction::Approve);
             let press = Callback::new(move |()| choose.run(row.get_untracked()));
-            let reject = leave_button(&labels, row, leave);
+            let reject = leave_button(&labels, row, rows, leave);
             view! {
                 <div class=ACTIONS>
-                    <Button
-                        id=id
-                        content=Content::Text(label.into())
-                        size=Size::Small
-                        on_press=press
-                    />
+                    <Button id=id content=Content::Text(label) size=Size::Small on_press=press />
                     {reject}
                 </div>
             }
@@ -1196,13 +1231,14 @@ fn waiting_columns(
 fn approved_columns(
     localizer: &Arc<Localizer>,
     leave: Callback<HubAgentDto>,
+    rows: Signal<Vec<HubAgentDto>>,
 ) -> (Column<HubAgentDto>, Vec<Column<HubAgentDto>>) {
     let labels = Arc::clone(localizer);
     let action = Column::new(
         "action",
         text(localizer, msg::UI_MACHINES_ACTION),
         Rem::tenths(70),
-        move |row: Signal<HubAgentDto>| leave_button(&labels, row, leave),
+        move |row: Signal<HubAgentDto>| leave_button(&labels, row, rows, leave),
     );
     (
         hostname_column(localizer),

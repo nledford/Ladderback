@@ -59,6 +59,7 @@ async fn the_page_lists_each_agent_with_its_key_its_wait_its_lookalike_a_second_
     let expected = |record: &AgentRecord, status, looks_like| api::HubAgentDto {
         machine_id: record.agent_id.as_uuid().to_string(),
         hostname: record.hostname.as_str().to_owned(),
+        name_key: record.hostname_key().as_str().to_owned(),
         key: record.key.to_hex(),
         fingerprint: Fingerprint::of_key(&record.key).to_string(),
         status,
