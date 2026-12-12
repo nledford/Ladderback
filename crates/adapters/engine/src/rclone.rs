@@ -545,16 +545,12 @@ impl ReadServers {
     /// and waited for outside it. Its grace is none: rclone holds nothing
     /// a SIGTERM would let it put right.
     #[cfg(unix)]
-    fn guard(
-        &self,
-        deadline: Deadline,
-        error: &impl Fn(std::io::Error) -> Box<RusticError>,
-    ) -> RusticResult<lifeline::Guarded> {
+    fn guard(&self, deadline: Deadline) -> RusticResult<lifeline::Guarded> {
         let starting = spawn_gate::hold_with(|held| {
             self.may_start()?;
-            self.guard.spawn(held, Duration::ZERO).map_err(error)
+            self.guard.spawn(held, Duration::ZERO).map_err(guard_failed)
         })?;
-        starting.ready(deadline.left()).map_err(error)
+        starting.ready(deadline.left()).map_err(guard_failed)
     }
 
     fn spawn(
@@ -692,18 +688,18 @@ impl Rclone {
         command: &mut Command,
         read_servers: &ReadServers,
         deadline: Deadline,
-        error: impl Fn(std::io::Error) -> Box<RusticError>,
+        error: impl FnOnce(std::io::Error) -> Box<RusticError>,
     ) -> RusticResult<Self> {
         #[cfg(unix)]
         let server = {
             use std::os::unix::process::CommandExt;
-            let guard = read_servers.guard(deadline, &error)?;
+            let guard = read_servers.guard(deadline)?;
             let group = i32::try_from(guard.group())
-                .map_err(|group| error(std::io::Error::other(group)))?;
+                .map_err(|group| guard_failed(std::io::Error::other(group)))?;
             let _ = command.process_group(group);
             // Failed, the guard is dropped, which kills its group.
             Server {
-                child: read_servers.spawn(command, &error)?,
+                child: read_servers.spawn(command, error)?,
                 guard,
             }
         };
@@ -917,6 +913,17 @@ pub(crate) fn without_command(error: Box<RusticError>) -> Box<RusticError> {
         }
         _ => error,
     }
+}
+
+/// The failure of a lifeline guard that could not start, or didn't say it
+/// was ready in time: Ladderback's own, not the person's `rclone`.
+#[cfg(unix)]
+fn guard_failed(error: std::io::Error) -> Box<RusticError> {
+    RusticError::with_source(
+        ErrorKind::ExternalCommand,
+        "Could not start Ladderback's guard for rclone, which stops rclone if Ladderback ends without stopping it. Please check that Ladderback's program is still where it was started from, then try again.",
+        error,
+    )
 }
 
 /// The failure of an `rclone version` that could not be run or read.
@@ -1939,6 +1946,66 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         true
+    }
+
+    /// A guard that can't start fails the open with words of its own: the
+    /// person's rclone is not what is wrong (#2042).
+    #[cfg(unix)]
+    #[test]
+    fn a_guard_that_cannot_start_fails_the_open_as_the_guard_s() {
+        let servers = ReadServers::new(Arc::new(Guard::new(
+            "/nonexistent/ladderback",
+            Vec::<std::ffi::OsString>::new(),
+        )));
+        let mut command = Command::new("sleep");
+        let _ = command.arg("600");
+        let Err(error) = Rclone::spawn(&mut command, &servers, in_time(), |error| {
+            RusticError::with_source(ErrorKind::ExternalCommand, NOT_STARTED, error)
+        }) else {
+            panic!("rclone started with no guard");
+        };
+        let error = error.to_string();
+        assert!(error.contains("guard"), "{error}");
+        assert!(!error.contains("rclone is installed"), "{error}");
+    }
+
+    /// A guard that never says it is ready fails the open at the deadline,
+    /// with words of its own, and is reaped (#2042).
+    #[cfg(unix)]
+    #[test]
+    fn a_guard_that_is_never_ready_fails_the_open_as_the_guard_s() {
+        let scratch = tempfile::tempdir().unwrap();
+        let noted = scratch.path().join("guard");
+        let servers = ReadServers::new(Arc::new(Guard::new(
+            "sh",
+            [
+                "-c",
+                r#"echo $$ > "$0"; exec sleep 30"#,
+                noted.to_str().unwrap(),
+            ],
+        )));
+        let mut command = Command::new("sleep");
+        let _ = command.arg("600");
+        let since = Instant::now();
+        let Err(error) = Rclone::spawn(
+            &mut command,
+            &servers,
+            Deadline::from_now(Duration::from_millis(500)),
+            version_failed,
+        ) else {
+            panic!("rclone started behind a guard that never was ready");
+        };
+        assert!(
+            since.elapsed() < Duration::from_secs(5),
+            "the wait outlived its deadline"
+        );
+        let error = error.to_string();
+        assert!(error.contains("guard"), "{error}");
+        assert!(!error.contains("rclone is installed"), "{error}");
+        assert!(
+            gone(&noted),
+            "the guard that was never ready is still there"
+        );
     }
 
     /// A server whose start fails leaves its guard reaped, not running
