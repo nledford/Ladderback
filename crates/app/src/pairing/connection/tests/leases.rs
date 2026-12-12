@@ -363,3 +363,132 @@ async fn i1_a_session_takes_the_hubs_grants_on_its_time_and_releases_what_isnt_a
     let ended = owners.ownership(&photos()).await.unwrap();
     assert_eq!(ended.binding(hub.clock.now()), None);
 }
+
+/// The repository numbered `n`, whose IDs sort as their numbers do.
+fn numbered(n: u8) -> domain::RepositoryId {
+    domain::RepositoryId::parse(&format!("{n:064x}")).unwrap()
+}
+
+/// `leasing`'s machine keeps `hub-0` to `hub-2`, the repositories with the
+/// 3 lowest IDs, for the hub to maintain, and asks to maintain `local-3`
+/// to `local-12` itself, each listed and holding no other machine's
+/// snapshots; its configuration.
+async fn ten_of_its_own(leasing: &Leasing) -> domain::planning::AgentConfig {
+    use std::collections::BTreeMap;
+
+    use domain::planning::{
+        AgentConfig, AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig,
+        RepositorySettings,
+    };
+    use domain::secrets::{SecretRef, SecretValue};
+
+    use crate::ports::ConfigStore as _;
+
+    let entry = |n: u8, maintenance| RepositoryConfig {
+        locations: Default::default(),
+        id: Some(numbered(n)),
+        settings: RepositorySettings {
+            repository: format!("/srv/{n}"),
+            repo_hot: None,
+            password: SecretRef::Inline(SecretValue::new("demo-password")),
+            options: BTreeMap::new(),
+            options_hot: BTreeMap::new(),
+            options_cold: BTreeMap::new(),
+        },
+        maintenance,
+        group_by: GroupBy::default(),
+        hooks: Hooks::default(),
+        schedules: Default::default(),
+    };
+    let repositories = (0..3)
+        .map(|n| (format!("hub-{n}"), entry(n, Maintenance::Hub)))
+        .chain((3..13).map(|n| (format!("local-{n}"), entry(n, Maintenance::Local))))
+        .map(|(name, entry)| (domain::RepositoryAlias::parse(&name).unwrap(), entry))
+        .collect();
+    let config = AgentConfig::new(
+        AgentSettings::default(),
+        Hooks::default(),
+        repositories,
+        Vec::new(),
+    )
+    .unwrap();
+    leasing.configs.save(&config).await.unwrap();
+    for n in 0..13 {
+        leasing
+            .others
+            .listed(numbered(n), agent_id(1), leasing.machine_clock.now(), &[]);
+    }
+    config
+}
+
+/// A machine that gives the 3 repositories with the lowest IDs to the hub
+/// and maintains 10 others itself reports the first 9 of its own by ID,
+/// which the hub grants, and the 10th's standing says it was left out of
+/// the report: the report and the pause agree (#2046).
+#[tokio::test]
+async fn a_session_reports_the_repositories_the_machine_maintains_ahead_of_the_hubs() {
+    use domain::maintenance::{MaintenanceStanding, PauseReason};
+
+    use crate::sync::Synced;
+
+    let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    let config = ten_of_its_own(&leasing).await;
+    assert_eq!(
+        leasing.sync.sync_once().await,
+        Ok(Synced::Replayed { sent: 0 })
+    );
+    let held: Vec<domain::RepositoryId> = leasing
+        .leases
+        .held()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(repository, _)| repository)
+        .collect();
+    assert_eq!(held, (3..12).map(numbered).collect::<Vec<_>>());
+    let standings = leasing
+        .leases
+        .standings(&config, Some(true), &Default::default())
+        .await;
+    let alias = |name: &str| domain::RepositoryAlias::parse(name).unwrap();
+    assert!(matches!(
+        standings.get(&alias("local-11")),
+        Some(MaintenanceStanding::Maintaining { .. })
+    ));
+    assert_eq!(
+        standings.get(&alias("local-12")),
+        Some(&MaintenanceStanding::Paused {
+            reason: PauseReason::LeftOutOfReport,
+            since: None
+        })
+    );
+}
+
+/// Each repository the machine gives to the hub that its report leaves out
+/// is warned of once a daemon run, by its alias, as nothing on its page
+/// says the hub doesn't know the machine uses it; a claim left out isn't,
+/// as its standing says so (#2046).
+#[tokio::test]
+async fn a_repository_given_to_the_hub_and_left_out_of_the_report_is_warned_of_once() {
+    use crate::sync::Synced;
+
+    let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    ten_of_its_own(&leasing).await;
+    crate::test_log::capture_the_log();
+    for _ in 0..2 {
+        assert_eq!(
+            leasing.sync.sync_once().await,
+            Ok(Synced::Replayed { sent: 0 })
+        );
+    }
+    let logged = crate::test_log::logged_by("app::sync");
+    let left_out: Vec<_> = logged
+        .iter()
+        .filter(|(_, line)| line.starts_with("the report to the hub leaves out"))
+        .collect();
+    assert_eq!(left_out.len(), 3, "{logged:?}");
+    for (n, (level, line)) in left_out.iter().enumerate() {
+        assert_eq!(*level, log::Level::Warn);
+        assert!(line.contains(&format!("\"hub-{n}\"")), "{line}");
+    }
+}

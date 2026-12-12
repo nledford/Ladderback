@@ -11,6 +11,7 @@
 //! while it runs, telling the hub each of these as it comes, with a
 //! heartbeat every [`HEARTBEAT_EVERY`] (decision 159).
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -23,10 +24,10 @@ use domain::fleet::{
     MachineZone, PairRefusal, PlansReport, ReportedProgress, SEND_WINDOW, WarningCounts, WireName,
     check_ack,
 };
-use domain::maintenance::RepositoryReports;
+use domain::maintenance::{ReportPlan, RepositoryReports};
 use domain::notifications::Event;
 use domain::planning::{AgentConfig, Maintenance};
-use domain::{AgentId, OperationId, SignedDuration, Timestamp, Uuid};
+use domain::{AgentId, OperationId, RepositoryId, SignedDuration, Timestamp, Uuid};
 
 use crate::conditions;
 use crate::hub_commands::{AnswerHubCommands, Heard};
@@ -259,6 +260,9 @@ struct Told {
     plans_unreadable: bool,
     /// The progress last sent, and when.
     progress: Option<(ReportedProgress, SignedDuration)>,
+    /// The repositories used without a claim that a report left out and
+    /// the log warned of, each once while the daemon runs.
+    left_out_uses: BTreeSet<RepositoryId>,
 }
 
 impl SyncWithHub {
@@ -409,23 +413,28 @@ impl SyncWithHub {
             .load()
             .await
             .map_err(|error| SyncFailure::Config(Box::new(error)))?;
-        let mut reports = Vec::new();
-        let mut local = Vec::new();
-        // Each repository's recent snapshots of other agents are judged on
-        // the machine's clock now, from its last listing (decision 62).
+        let local: Vec<_> = config
+            .repositories()
+            .values()
+            .filter(|repository| repository.maintenance == Maintenance::Local)
+            .filter_map(|repository| repository.id.clone())
+            .collect();
+        // The report names what the plan names, the repositories this
+        // machine maintains itself first, as each one's standing says
+        // (#2046). Each one's recent snapshots of other agents are judged
+        // on the machine's clock now, from its last listing (decision 62).
         let now = self.clock.now();
-        for repository in config.repositories().values() {
-            let Some(id) = &repository.id else { continue };
-            if repository.maintenance == Maintenance::Local {
-                local.push(id.clone());
-            }
-            reports.push(leasing.others.report(
-                id.clone(),
-                repository.maintenance,
-                &self.agent_id,
-                now,
-            ));
-        }
+        let plan = crate::leases::report_plan(&config);
+        self.warn_of_left_out_uses(&config, &plan);
+        let reports: Vec<_> = plan
+            .reported()
+            .iter()
+            .map(|(id, request)| {
+                leasing
+                    .others
+                    .report(id.clone(), *request, &self.agent_id, now)
+            })
+            .collect();
         let held = leasing.leases.held().await.map_err(SyncFailure::Store)?;
         for (repository, epoch) in held {
             if local.contains(&repository) {
@@ -756,6 +765,32 @@ impl SyncWithHub {
 
     fn told(&self) -> std::sync::MutexGuard<'_, Told> {
         self.told.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Warns, once while the daemon runs, of each repository `config` uses
+    /// without asking to maintain it that `plan` leaves out of the report:
+    /// the hub doesn't know this machine uses it, and nothing on the page
+    /// says so, where a claim left out shows its pause (#2046).
+    fn warn_of_left_out_uses(&self, config: &AgentConfig, plan: &ReportPlan) {
+        let mut told = self.told();
+        for (alias, entry) in config.repositories() {
+            let Some(id) = &entry.id else { continue };
+            if entry.maintenance == Maintenance::Local || !plan.leaves_out(id) {
+                continue;
+            }
+            if told.left_out_uses.insert(id.clone()) {
+                log::warn!(
+                    "the report to the hub leaves out the repository \"{}\", whose entry \
+                     asks for maintenance \"{}\": a report names at most {} \
+                     repositories, those this machine maintains itself first, so the hub \
+                     doesn't know this machine uses it, and refuses another machine's claim \
+                     on it only when that machine's own listing finds this one's snapshots",
+                    alias.as_str(),
+                    entry.maintenance.as_str(),
+                    crate::pairing::MAX_REPORTED_REPOSITORIES,
+                );
+            }
+        }
     }
 
     /// The agent's plans as they stand now, when they differ from those the

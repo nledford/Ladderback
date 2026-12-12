@@ -12,12 +12,13 @@
 //! §16, decision 166), in memory only: a paired machine starts no prune the
 //! answer holds, nor one when it heard no answer in the last 90 seconds.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use domain::maintenance::{
     EpochLower, HOLD_AFTER_LEAVING, HeldLeases, LeaseEpoch, MaintenanceStanding, NoLease,
-    OldHubGone, Ownership, PruneHolds, RepoGrants, ReportedHold, RepositoryReport, StandingFacts,
+    OldHubGone, Ownership, PruneHolds, RepoGrants, ReportPlan, ReportedHold, RepositoryReport,
+    StandingFacts,
 };
 use domain::planning::AgentConfig;
 use domain::{RepositoryAlias, RepositoryId, SignedDuration, Timestamp};
@@ -26,6 +27,12 @@ use futures::future::join_all;
 use crate::notifications::{Notify, Report};
 use crate::ports::{Clock, ConfigStore, Identity, LeaseCache, StoreError};
 use crate::recovery_hold::{CountedHold, HoldStanding};
+/// Which repositories `config` uses that a report to the hub names, and
+/// which it leaves out: the sync's report and the pause each repository's
+/// standing shows come from this one plan (#2046).
+pub fn report_plan(config: &AgentConfig) -> ReportPlan {
+    ReportPlan::of(config, crate::pairing::MAX_REPORTED_REPOSITORIES)
+}
 
 /// The machine's leases.
 pub struct MaintenanceLeases {
@@ -302,9 +309,8 @@ impl MaintenanceLeases {
     /// whether its hub last said it holds the
     /// machine approved, none before it said; `listing_failing` is since
     /// when each repository's listing has failed, while it does. A
-    /// repository past the first
-    /// [`MAX_REPORTED_REPOSITORIES`](crate::pairing::MAX_REPORTED_REPOSITORIES)
-    /// by ID is left out of the report, as the sync leaves it out.
+    /// repository its [`report_plan`] leaves out says so, as the sync
+    /// leaves it out of the report.
     pub async fn standings(
         &self,
         config: &AgentConfig,
@@ -329,15 +335,7 @@ impl MaintenanceLeases {
             Err(_) if holding => HeldLeases::default(),
             Err(_) => return BTreeMap::new(),
         };
-        let reported: BTreeSet<&RepositoryId> = config
-            .repositories()
-            .values()
-            .filter_map(|entry| entry.id.as_ref())
-            .collect();
-        let reported: BTreeSet<&RepositoryId> = reported
-            .into_iter()
-            .take(crate::pairing::MAX_REPORTED_REPOSITORIES)
-            .collect();
+        let plan = report_plan(config);
         config
             .repositories()
             .iter()
@@ -346,7 +344,7 @@ impl MaintenanceLeases {
                 let facts = StandingFacts {
                     request: entry.maintenance,
                     approved,
-                    left_out: repository.is_some_and(|id| !reported.contains(id)),
+                    left_out: repository.is_some_and(|id| plan.leaves_out(id)),
                     listing_failing_since: repository
                         .and_then(|id| listing_failing.get(id))
                         .copied(),
