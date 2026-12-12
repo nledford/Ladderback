@@ -632,11 +632,14 @@ impl Groups {
 
     /// Kills `server`'s group, its guard included, and takes the group out
     /// of the registry before letting go of it, so no caller can reap the
-    /// guard while a sweep may still signal its ID.
-    fn kill(&self, server: &Server) {
+    /// guard while a sweep may still signal its ID. The server itself is
+    /// killed by its own ID too, in case it left the group (`setsid`): it
+    /// is this process's child, unreaped, so its ID is still its own.
+    fn kill(&self, server: &mut Server) {
         let mut groups = self.lock();
         let id = server.guard.group();
         kill_group(id);
+        let _ = server.child.kill();
         if let Some(groups) = groups.as_mut() {
             let _ = groups.remove(&id);
         }
@@ -2036,6 +2039,41 @@ mod tests {
         supported_version(command, in_time(), &servers_noting(&noted)).unwrap();
         assert!(gone(&version), "rclone version is still there");
         assert!(gone(&noted), "its guard is still there");
+    }
+
+    /// A server that left its guard's group (`setsid`) is still the
+    /// daemon's own child, unreaped, so its stop kills it by its process
+    /// ID too: the stop doesn't wait for it to end by itself (#2042).
+    #[cfg(unix)]
+    #[test]
+    fn a_server_that_left_its_guard_s_group_is_still_stopped() {
+        use nix::sys::signal::{Signal, kill};
+        use nix::unistd::{Pid, getpgid};
+
+        let mut command = Command::new("perl");
+        let _ = command.args(["-MPOSIX", "-e", "POSIX::setsid(); exec 'sleep', '600'"]);
+        let rclone = Rclone::spawn(&mut command, &servers(), in_time(), version_failed).unwrap();
+        let pid = Pid::from_raw(i32::try_from(rclone.pid().unwrap()).unwrap());
+        let since = Instant::now();
+        while getpgid(Some(pid)) != Ok(pid) {
+            assert!(
+                since.elapsed() < REACHED,
+                "the server never left its guard's group"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (stopped, ended) = std::sync::mpsc::channel();
+        let stopping = std::thread::spawn(move || {
+            drop(rclone);
+            let _ = stopped.send(());
+        });
+        let ended = ended.recv_timeout(Duration::from_secs(5)).is_ok();
+        let _ = kill(pid, Signal::SIGKILL);
+        stopping.join().unwrap();
+        assert!(
+            ended,
+            "the stop waited for a server outside its guard's group"
+        );
     }
 
     /// A guard killed alone (`kill -9` by its ID) leaves its zombie holding
