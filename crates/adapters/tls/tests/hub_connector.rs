@@ -93,7 +93,10 @@ where
         return;
     };
     let connection = CONNECTIONS.fetch_add(1, Ordering::SeqCst);
-    let mut session = pairing.session(exporter).await.unwrap();
+    let mut session = pairing
+        .session(exporter, domain::fleet::IntakeFrom::Proxied)
+        .await
+        .unwrap();
     // The agent whose handshake ended, and whether its connection is live.
     let mut syncing = None;
     let mut live = false;

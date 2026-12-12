@@ -1,8 +1,9 @@
 use async_trait::async_trait;
 use domain::fleet::{
-    AgentRecord, ApprovalRefused, Fingerprint, Leaving, MachineCheck, MachineFingerprint,
-    MachineVersion, MachineZone, PairRefusal, PairRequest, Pairing, ProofRefusal, ProofRequest,
-    Proved, PublicKey, RemovalRefused, SecondMachine, TokenId, TokenRecord, Tombstone,
+    AgentRecord, ApprovalRefused, Fingerprint, Intake, IntakeRead, IntakeRefusal, IntakeRequest,
+    Leaving, MachineCheck, MachineFingerprint, MachineVersion, MachineZone, PairRefusal,
+    PairRequest, Pairing, ProofRefusal, ProofRequest, Proved, PublicKey, RemovalRefused,
+    SecondMachine, TokenId, TokenRecord, Tombstone,
 };
 use domain::maintenance::HeardOldHubGone;
 use domain::{AgentId, Timestamp};
@@ -54,7 +55,8 @@ pub trait AgentRegistry: Send + Sync {
     /// records it holds at `now`, and applies the decision, in one step: a
     /// new agent is kept and the token spent together, so of two pairings
     /// on one token, one is paired and the other refused `token-used`. A
-    /// refusal changes nothing.
+    /// pairing drops, in the same step, every machine waiting after a
+    /// recovery under its agent ID, read or not. A refusal changes nothing.
     async fn pair(
         &self,
         request: &PairRequest,
@@ -178,9 +180,45 @@ pub trait AgentRegistry: Send + Sync {
     async fn drop_lapsed(&self, now: Timestamp) -> Result<Vec<AgentRecord>, StoreError>;
 
     /// Whether the hub has ever used its registry: it holds an agent,
-    /// pending or approved, or a tombstone, or a token was spent. A hub
+    /// pending or approved, or a tombstone, or a token was spent, or a
+    /// machine waits after a recovery, its entry read or not. A hub
     /// started on an empty disk that never paired a machine answers
     /// `false`, so `hub-recover` may replace its unused keys from the
     /// Recovery Kit (§16, decision 185, "What counts as empty").
     async fn used(&self) -> Result<bool, StoreError>;
+
+    /// Decides `request`, a waiting machine's `Hello` after a recovery from
+    /// the Recovery Kit, with [`domain::fleet::decide_intake`] on what it
+    /// holds at `now`, and applies the decision, in one step: entries that
+    /// lapsed at `now` are dropped first, by when they began waiting alone,
+    /// so an entry it can't read lapses too; then the agent registered
+    /// under the request's ID, the tombstone under that ID and one holding
+    /// its key under any ID are read, and the entries are counted, those it
+    /// can't read among them, and whether one of those is under the
+    /// request's ID and key, so of takes racing for the last place one is
+    /// kept, and a removal kept after the machine's proof was read is seen
+    /// (§16, decision 185). A refusal changes nothing but the lapse. Only
+    /// the intake's paths lapse its entries: a registered machine's proof,
+    /// a token pairing and the registry's own lapse never read the intake
+    /// (plan review 1).
+    async fn take_intake(
+        &self,
+        request: &IntakeRequest,
+        now: Timestamp,
+    ) -> Result<IntakeTaken, StoreError>;
+
+    /// The machines waiting after a recovery that haven't lapsed at `now`,
+    /// oldest first, and how many stored entries it couldn't read, which
+    /// it skips rather than fails on.
+    async fn intake(&self, now: Timestamp) -> Result<IntakeRead, StoreError>;
+}
+
+/// What [`AgentRegistry::take_intake`] did in its one step: the entries
+/// that lapsed and were dropped, those it could read oldest first, with how
+/// many it couldn't, so the hub logs them; and the decision on the
+/// request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IntakeTaken {
+    pub lapsed: IntakeRead,
+    pub decided: Result<Intake, IntakeRefusal>,
 }

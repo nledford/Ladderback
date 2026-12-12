@@ -420,6 +420,7 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 | ErrorCode::HubProofInvalid
                 | ErrorCode::ProofRefused
                 | ErrorCode::PendingLimit
+                | ErrorCode::WaitingListFull
                 | ErrorCode::MachineRemoved
                 | ErrorCode::MachineKeyRemoved
                 | ErrorCode::BindingUnavailable

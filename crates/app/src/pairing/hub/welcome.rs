@@ -8,15 +8,17 @@
 use std::sync::PoisonError;
 
 use domain::fleet::{
-    AgentEnvelope, AgentRecord, Approval, EpochSeconds, FIRST_SEQUENCE, HubEnvelope, ListedAgent,
-    MachineCheck, MachineVersion, PayloadDigest, PublicKey, SignedMessage, Welcome, hello_kind,
-    list_agents, starts_new_epoch, welcome_kind,
+    AgentEnvelope, AgentRecord, Approval, EpochSeconds, FIRST_SEQUENCE, Hello, HubEnvelope, Intake,
+    IntakeFrom, IntakeRefusal, IntakeRequest, ListedAgent, MachineCheck, MachineVersion,
+    PairRefusal, PayloadDigest, PublicKey, SignedMessage, Welcome, hello_kind, list_agents,
+    starts_new_epoch, welcome_kind,
 };
 use domain::maintenance::{Heard, HeardOldHubGone, OldHubGone, ReportedHold};
 use domain::{AgentId, Timestamp};
 
 use super::{
-    HelloAnswer, HubHandshake, HubKeys, HubPairing, HubPairingError, MessageRefused, known, logged,
+    HelloAnswer, HubHandshake, HubKeys, HubPairing, HubPairingError, MessageRefused, Warned, fleet,
+    known, logged,
 };
 use crate::pairing::wire::{read_hello, welcome_payload};
 
@@ -161,37 +163,18 @@ impl HubPairing {
         agent: &AgentRecord,
         hello: &AgentEnvelope,
     ) -> Result<Result<HelloAnswer, MessageRefused>, HubPairingError> {
-        let signed = SignedMessage::AgentMessage {
-            hub_key: keys.key,
-            agent_id: handshake.agent_id,
-            agent_nonce: handshake.agent_nonce,
-            hub_nonce: handshake.hub_nonce,
-            binding: handshake.binding,
-            sequence: hello.seq,
-            kind: &hello.kind,
-            payload: PayloadDigest::of(&hello.payload),
-        };
-        if !self
-            .signing
-            .verify(&agent.key, &signed.to_bytes(), &hello.signature)
-        {
-            return Ok(Err(MessageRefused::Unsigned));
-        }
-        if hello.seq != FIRST_SEQUENCE {
-            return Ok(Err(MessageRefused::OutOfSequence));
-        }
-        if hello.kind != hello_kind() {
-            return Ok(Err(MessageRefused::Unexpected));
-        }
-        let Ok(read) = read_hello(&hello.payload) else {
-            return Ok(Err(MessageRefused::Unexpected));
+        let read = match self.first_hello(keys, handshake, &agent.key, hello) {
+            Ok(read) => read,
+            Err(refused) => return Ok(Err(refused)),
         };
         let check = self
             .registry
             .check_machine(agent.agent_id, read.machine.as_ref(), self.clock.now())
             .await?;
         if check.is_some_and(|check| !check.takes()) {
-            self.warn_second(agent);
+            self.warn_refused(Warned::SecondComputer, agent.agent_id, || {
+                logged::second_machine(agent)
+            });
             let refused = self.signed_refusal(keys, handshake, MachineCheck::refusal(), None)?;
             return Ok(Ok(HelloAnswer::Refused(refused)));
         }
@@ -249,18 +232,161 @@ impl HubPairing {
         if new_epoch {
             log::warn!("{}", logged::new_epoch(agent.agent_id));
         }
-        let signed_at =
-            EpochSeconds::from_timestamp(self.clock.now()).unwrap_or(EpochSeconds::from_seconds(0));
         let welcome = Welcome {
             new_epoch,
             ..Welcome::answering(
                 &read,
                 Approval::of(agent.status),
                 self.version.clone(),
-                signed_at,
+                self.signed_at(),
             )
         };
-        let payload = welcome_payload(&welcome);
+        Ok(Ok(HelloAnswer::Welcome {
+            envelope: self.signed_welcome(keys, handshake, &welcome)?,
+            outbox_stated: read.outbox.is_some(),
+        }))
+    }
+
+    /// The hub's answer to `hello`, the first message of a machine waiting
+    /// after a recovery from the Recovery Kit, whose proof with `counter`
+    /// held under `key` on a connection from `from` (§16, decision 185):
+    /// checked as [`welcome`](Self::welcome) checks a `Hello`, then taken to
+    /// the intake while the hold still runs, and answered with a signed
+    /// `Welcome` that says it waits; a signed refusal when the hold has run
+    /// since its proof, or the intake is full, holds another computer under
+    /// its ID and key, or a person removed it; and no answer when the
+    /// registry took its ID meanwhile, whose next connection takes the
+    /// registry's path. Nothing else its `Hello` says is kept: a waiting
+    /// machine is granted nothing and its reports are acted on in no way
+    /// (I1), so neither a hold after leaving nor a statement that the hub it
+    /// left is gone is heard.
+    pub async fn welcome_waiting(
+        &self,
+        keys: &HubKeys,
+        handshake: &HubHandshake,
+        key: PublicKey,
+        counter: u64,
+        from: IntakeFrom,
+        hello: &AgentEnvelope,
+    ) -> Result<Result<HelloAnswer, MessageRefused>, HubPairingError> {
+        let read = match self.first_hello(keys, handshake, &key, hello) {
+            Ok(read) => read,
+            Err(refused) => return Ok(Err(refused)),
+        };
+        // The proof only chose this path: the hold may have run since, and
+        // then the `Hello` is refused as a proof the hub no longer takes.
+        if !self.intake_open(keys) {
+            let refused = self.refuse(keys, handshake, &PairRefusal::ProofRefused)?;
+            return Ok(Ok(HelloAnswer::Refused(refused)));
+        }
+        let now = self.clock.now();
+        let request = IntakeRequest {
+            agent_id: handshake.agent_id,
+            key,
+            hostname: read.hostname.clone(),
+            kind: handshake.kind,
+            from,
+            counter,
+            machine: read.machine,
+        };
+        let taken = self.registry.take_intake(&request, now).await?;
+        // The take dropped what lapsed in its own step, which only the
+        // intake's paths run, so an entry that can't be read never stops a
+        // registered machine's proof or a token pairing.
+        for entry in &taken.lapsed.entries {
+            log::info!("{}", logged::waiting_lapsed(entry));
+        }
+        if let Some(line) = logged::unreadable_lapsed(taken.lapsed.unreadable) {
+            log::warn!("{line}");
+        }
+        let intake = match taken.decided {
+            Ok(intake) => intake,
+            Err(refusal) => {
+                if matches!(refusal, IntakeRefusal::SecondComputer) {
+                    self.warn_refused(Warned::SecondWaiting, request.agent_id, || {
+                        logged::second_waiting(&request)
+                    });
+                }
+                if matches!(refusal, IntakeRefusal::Unreadable) {
+                    self.warn_refused(Warned::UnreadableWaiting, request.agent_id, || {
+                        logged::unreadable_waiting(&request)
+                    });
+                }
+                // Registered since the proof: the connection's binding kind
+                // may not be the one the registry holds, so it is closed
+                // unanswered, never told to pair again.
+                let Some(code) = refusal.code() else {
+                    return Ok(Err(MessageRefused::Unexpected));
+                };
+                let refused = self.signed_refusal(keys, handshake, code, None)?;
+                return Ok(Ok(HelloAnswer::Refused(refused)));
+            }
+        };
+        if let Intake::Entered(entry) = &intake {
+            log::info!("{}", logged::waiting_after_recovery(entry));
+            self.tell(fleet::waiting_after_recovery(entry)).await;
+        }
+        let welcome = Welcome::answering(
+            &read,
+            Approval::Pending,
+            self.version.clone(),
+            self.signed_at(),
+        );
+        Ok(Ok(HelloAnswer::Welcome {
+            envelope: self.signed_welcome(keys, handshake, &welcome)?,
+            outbox_stated: read.outbox.is_some(),
+        }))
+    }
+
+    /// `hello`, read, when it holds as the first message on the connection
+    /// `handshake` names: signed by `key` on that connection, sequence
+    /// number 1, kind `Hello`, a payload that reads.
+    fn first_hello(
+        &self,
+        keys: &HubKeys,
+        handshake: &HubHandshake,
+        key: &PublicKey,
+        hello: &AgentEnvelope,
+    ) -> Result<Hello, MessageRefused> {
+        let signed = SignedMessage::AgentMessage {
+            hub_key: keys.key,
+            agent_id: handshake.agent_id,
+            agent_nonce: handshake.agent_nonce,
+            hub_nonce: handshake.hub_nonce,
+            binding: handshake.binding,
+            sequence: hello.seq,
+            kind: &hello.kind,
+            payload: PayloadDigest::of(&hello.payload),
+        };
+        if !self
+            .signing
+            .verify(key, &signed.to_bytes(), &hello.signature)
+        {
+            return Err(MessageRefused::Unsigned);
+        }
+        if hello.seq != FIRST_SEQUENCE {
+            return Err(MessageRefused::OutOfSequence);
+        }
+        if hello.kind != hello_kind() {
+            return Err(MessageRefused::Unexpected);
+        }
+        read_hello(&hello.payload).map_err(|_| MessageRefused::Unexpected)
+    }
+
+    /// Now on the hub's clock, as a `Welcome` carries it.
+    fn signed_at(&self) -> EpochSeconds {
+        EpochSeconds::from_timestamp(self.clock.now()).unwrap_or(EpochSeconds::from_seconds(0))
+    }
+
+    /// `welcome`, signed as the hub's first message on the connection
+    /// `handshake` names.
+    fn signed_welcome(
+        &self,
+        keys: &HubKeys,
+        handshake: &HubHandshake,
+        welcome: &Welcome,
+    ) -> Result<HubEnvelope, HubPairingError> {
+        let payload = welcome_payload(welcome);
         let kind = welcome_kind();
         let expires_at = welcome.expires_at();
         let answer = SignedMessage::HubMessage {
@@ -275,28 +401,26 @@ impl HubPairing {
             payload: PayloadDigest::of(&payload),
         };
         let signature = self.signing.sign(&keys.seed, &answer.to_bytes())?;
-        Ok(Ok(HelloAnswer::Welcome {
-            envelope: HubEnvelope {
-                kind,
-                seq: FIRST_SEQUENCE,
-                expires_at,
-                payload,
-                signature,
-            },
-            outbox_stated: read.outbox.is_some(),
-        }))
+        Ok(HubEnvelope {
+            kind,
+            seq: FIRST_SEQUENCE,
+            expires_at,
+            payload,
+            signature,
+        })
     }
 
-    /// Warns, once per agent while the hub runs, that it refused a second
-    /// computer under `agent`'s ID; the ones after are refused unlogged.
-    fn warn_second(&self, agent: &AgentRecord) {
+    /// Warns with `line`, once per machine ID and `why` while the hub runs,
+    /// that it refused a computer under `agent`; the ones after are refused
+    /// unlogged.
+    fn warn_refused(&self, why: Warned, agent: AgentId, line: impl FnOnce() -> String) {
         let first = self
-            .warned_second
+            .warned_refused
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(agent.agent_id);
+            .insert((why, agent));
         if first {
-            log::warn!("{}", logged::second_machine(agent));
+            log::warn!("{}", line());
         }
     }
 }

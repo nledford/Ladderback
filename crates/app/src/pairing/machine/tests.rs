@@ -347,6 +347,23 @@ fn a_refusal_a_proof_cannot_get_names_the_hubs_code() {
     }
 }
 
+/// A machine a recovered hub turned away because its list of machines
+/// waiting after the recovery is full is told it waits and tries again,
+/// in words of its own, never pairing's advice to pair again with a token
+/// (§16, decision 185; #1468).
+#[test]
+fn a_full_waiting_list_says_the_machine_waits_and_never_pairs_again() {
+    let failure = ConnectFailure::Refused(signed("waiting-list-full", None));
+    let said = failure.refusal(ADDRESS);
+    assert_eq!(
+        serde_json::to_value(said.code).unwrap(),
+        "waiting-list-full",
+        "{said:?}"
+    );
+    assert_eq!(said.args, Vec::new());
+    assert!(!failure.pairs_again());
+}
+
 /// A connection that failed in the machine itself is said as unknown with
 /// what went wrong as its detail.
 #[test]

@@ -306,7 +306,7 @@ Feature: Recovering the hub with its recovery seed
   Scenario: The hub's hub-recover command recovers a hub onto an empty data folder from its kit, and the seed reaches nothing else
     Given an empty data folder for the hub, and a Recovery Kit that shows recovery number 2
     When the hub's terminal runs the hub-recover command with --yes, --number 2, the kit's --fingerprint, --out and a new file, the seed on standard input in groups
-    Then the command says one kit recovers once, names the hub's data folder, and says each machine leaves the old hub before it pairs again
+    Then the command says one kit recovers once, names the hub's data folder, and says each machine that follows the recovery waits for approval, with no token
     And the file holds the hub's new recovery seed in 13 groups of four, with the recovery number 3
     And the hub's data folder keeps recovery 3, signed by the kit's recovery key, and a recovery hold that hasn't run
     And the hub's data folder records this computer's machine identifier

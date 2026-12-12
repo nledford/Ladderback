@@ -29,7 +29,7 @@ fn an_approval_and_a_report_read_the_machines_again() {
         UiEvent::MachinePending {
             machine: agent(),
             hostname: "demo-laptop".to_owned(),
-            token: "3F9A8B21".to_owned(),
+            token: Some("3F9A8B21".to_owned()),
             at: AT.to_owned(),
         },
         UiEvent::ProposalChanged {

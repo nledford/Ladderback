@@ -748,7 +748,7 @@ mod tests {
         let pending = UiEvent::MachinePending {
             machine: "agent-demo-laptop".to_owned(),
             hostname: "demo-laptop".to_owned(),
-            token: "3F9A8B21".to_owned(),
+            token: Some("3F9A8B21".to_owned()),
             at: at(),
         };
         assert_eq!(heard(&pending), Heard::Waiting("demo-laptop".to_owned()));

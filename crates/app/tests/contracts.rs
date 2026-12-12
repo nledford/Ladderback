@@ -224,6 +224,29 @@ impl contract::agent_registry::AgentRegistryHarness for InMemoryRegistries {
             .clone()
             .expect("a registry was opened")
     }
+
+    async fn plant_unreadable_intake(&self, entered_at: domain::Timestamp) {
+        self.0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .expect("a registry was opened")
+            .plant_unreadable_intake(entered_at);
+    }
+
+    async fn plant_unreadable_intake_under(
+        &self,
+        agent_id: domain::AgentId,
+        key: domain::fleet::PublicKey,
+        entered_at: domain::Timestamp,
+    ) {
+        self.0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .expect("a registry was opened")
+            .plant_unreadable_intake_under(agent_id, key, entered_at);
+    }
 }
 
 #[tokio::test]

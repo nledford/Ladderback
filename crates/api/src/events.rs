@@ -125,13 +125,16 @@ pub enum UiEvent {
     /// A machine paired with this hub and waits for a person's approval
     /// (§16, decision 121, "Waiting for approval"). `token` is the token ID
     /// of the pairing token it used, so the dialog that shows that token
-    /// follows it, and no other (decision 193). Told only to a browser that
-    /// sees the hub's machines; a page that lists them reads them again on
-    /// hearing it.
+    /// follows it, and no other (decision 193); it is left out for a
+    /// machine that waits after the hub's recovery from its Recovery Kit,
+    /// which used none (decision 185). Told only to a browser that sees the
+    /// hub's machines; a page that lists them reads them again on hearing
+    /// it.
     MachinePending {
         machine: String,
         hostname: String,
-        token: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<String>,
         at: String,
     },
     /// A person approved the machine `machine`.

@@ -4,17 +4,18 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use domain::fleet::{
-    AgentRecord, AgentStatus, ApprovalRefused, BindingKind, Fingerprint, HostnameKey, Leaving,
-    MachineCheck, MachineFingerprint, MachineVersion, MachineZone, PairRefusal, PairRequest,
-    Pairing, PairingView, ProofRefusal, ProofRequest, ProofView, Proved, PublicKey, RemovalRefused,
-    SecondMachine, TokenId, TokenRecord, TokenUse, Tombstone, admits_unused_token, decide_approval,
+    AgentRecord, AgentStatus, ApprovalRefused, BindingKind, Fingerprint, HostnameKey, Intake,
+    IntakeEntry, IntakeRead, IntakeRequest, IntakeView, Leaving, MachineCheck, MachineFingerprint,
+    MachineVersion, MachineZone, PENDING_LIFE, PairRefusal, PairRequest, Pairing, PairingView,
+    ProofRefusal, ProofRequest, ProofView, Proved, PublicKey, RemovalRefused, SecondMachine,
+    TokenId, TokenRecord, TokenUse, Tombstone, admits_unused_token, decide_approval, decide_intake,
     decide_pairing, decide_proof, decide_removal, voids_tokens_for_new_key,
 };
 use domain::maintenance::{HeardOldHubGone, OldHubGone};
 use domain::{AgentId, SignedDuration, Timestamp};
 
 use super::FakeClock;
-use crate::ports::{Added, AgentRegistry, StoreError};
+use crate::ports::{Added, AgentRegistry, IntakeTaken, StoreError};
 
 /// The hub's registry in memory, for use-case tests and acceptance
 /// scenarios. It keeps times to the millisecond, as the real store does.
@@ -58,6 +59,25 @@ struct Kept {
     tombstones: Vec<Tombstone>,
     /// Per agent ID, what its machine said of the hub it left (#2078).
     old_hubs_gone: HashMap<AgentId, HeardOldHubGone>,
+    /// The machines waiting after a recovery (decision 185).
+    intake: Vec<IntakeEntry>,
+    /// The entries of the intake that can't be read.
+    unreadable_intake: Vec<UnreadableIntake>,
+}
+
+/// An entry of the intake that can't be read: when it began waiting, and
+/// the agent ID and key it is kept under, when it is under a request's.
+#[derive(Debug)]
+struct UnreadableIntake {
+    under: Option<(AgentId, PublicKey)>,
+    entered_at: Timestamp,
+}
+
+impl UnreadableIntake {
+    /// Whether it lapsed at `now`, by when it began waiting alone.
+    fn lapsed_at(&self, now: Timestamp) -> bool {
+        now.duration_since(self.entered_at) >= PENDING_LIFE
+    }
 }
 
 impl InMemoryAgentRegistry {
@@ -83,6 +103,30 @@ impl InMemoryAgentRegistry {
                 agent.status = AgentStatus::Pending { since };
             }
         }
+    }
+
+    /// The registry holds an entry of the intake that can't be read, which
+    /// began waiting at `entered_at`, as a damaged database holds one: it
+    /// holds a place and lapses, and is never answered (plan review 1).
+    pub fn plant_unreadable_intake(&self, entered_at: Timestamp) {
+        self.kept().unreadable_intake.push(UnreadableIntake {
+            under: None,
+            entered_at: to_the_millisecond(entered_at),
+        });
+    }
+
+    /// [`Self::plant_unreadable_intake`], the entry kept under `agent_id`
+    /// and `key`, as a damaged row of a machine waiting holds them.
+    pub fn plant_unreadable_intake_under(
+        &self,
+        agent_id: AgentId,
+        key: PublicKey,
+        entered_at: Timestamp,
+    ) {
+        self.kept().unreadable_intake.push(UnreadableIntake {
+            under: Some((agent_id, key)),
+            entered_at: to_the_millisecond(entered_at),
+        });
     }
 
     /// Keeping a token takes `by` from now on: `clock`, the hub's, moves on
@@ -140,6 +184,25 @@ fn kept_agent(mut agent: AgentRecord) -> AgentRecord {
 }
 
 impl Kept {
+    /// Drops the entries of the intake that lapsed at `now`, those it
+    /// can't read by when they began waiting alone, and answers those it
+    /// could read, oldest first, with how many it couldn't.
+    fn drop_lapsed_intake(&mut self, now: Timestamp) -> IntakeRead {
+        let (mut lapsed, waiting): (Vec<IntakeEntry>, Vec<IntakeEntry>) = self
+            .intake
+            .drain(..)
+            .partition(|entry| entry.lapsed_at(now));
+        self.intake = waiting;
+        lapsed.sort_by_key(|entry| entry.entered_at);
+        let before = self.unreadable_intake.len();
+        self.unreadable_intake
+            .retain(|unreadable| !unreadable.lapsed_at(now));
+        IntakeRead {
+            entries: lapsed,
+            unreadable: before.saturating_sub(self.unreadable_intake.len()),
+        }
+    }
+
     fn spend(&mut self, request: &PairRequest) {
         for token in &mut self.tokens {
             if token.pairing_key == request.pairing_key {
@@ -259,6 +322,10 @@ impl AgentRegistry for InMemoryAgentRegistry {
             Ok(Pairing::New(agent)) => {
                 kept.agents.push(kept_agent(agent.clone()));
                 kept.spend(request);
+                // Nothing waits under a registered ID, so only a new agent
+                // has entries to drop.
+                kept.intake
+                    .retain(|entry| entry.agent_id != request.agent_id);
             }
             Ok(Pairing::Again(agent)) => {
                 for kept_one in &mut kept.agents {
@@ -553,9 +620,69 @@ impl AgentRegistry for InMemoryAgentRegistry {
         let kept = self.kept();
         Ok(!kept.agents.is_empty()
             || !kept.tombstones.is_empty()
+            || !kept.intake.is_empty()
+            || !kept.unreadable_intake.is_empty()
             || kept
                 .tokens
                 .iter()
                 .any(|token| matches!(token.state, TokenUse::Used { .. })))
+    }
+
+    async fn take_intake(
+        &self,
+        request: &IntakeRequest,
+        now: Timestamp,
+    ) -> Result<IntakeTaken, StoreError> {
+        let now = to_the_millisecond(now);
+        let mut kept = self.kept();
+        let lapsed = kept.drop_lapsed_intake(now);
+        let decided = {
+            let view = IntakeView {
+                entries: &kept.intake,
+                unreadable: kept.unreadable_intake.len(),
+                unreadable_own: kept
+                    .unreadable_intake
+                    .iter()
+                    .any(|unreadable| unreadable.under == Some((request.agent_id, request.key))),
+                registered: kept.agents.iter().any(|a| a.agent_id == request.agent_id),
+                tombstone: kept
+                    .tombstones
+                    .iter()
+                    .find(|t| t.agent_id == request.agent_id),
+                key_tombstone: kept.tombstones.iter().find(|t| t.key == request.key),
+            };
+            decide_intake(&view, request, now)
+        };
+        match &decided {
+            Ok(Intake::Entered(entry)) => kept.intake.push(entry.clone()),
+            Ok(Intake::Again(entry)) => {
+                for kept_one in &mut kept.intake {
+                    if kept_one.agent_id == entry.agent_id && kept_one.key == entry.key {
+                        *kept_one = entry.clone();
+                    }
+                }
+            }
+            Err(_) => {}
+        }
+        Ok(IntakeTaken { lapsed, decided })
+    }
+
+    async fn intake(&self, now: Timestamp) -> Result<IntakeRead, StoreError> {
+        let kept = self.kept();
+        let mut entries: Vec<IntakeEntry> = kept
+            .intake
+            .iter()
+            .filter(|entry| !entry.lapsed_at(now))
+            .cloned()
+            .collect();
+        entries.sort_by_key(|entry| entry.entered_at);
+        Ok(IntakeRead {
+            entries,
+            unreadable: kept
+                .unreadable_intake
+                .iter()
+                .filter(|unreadable| !unreadable.lapsed_at(now))
+                .count(),
+        })
     }
 }

@@ -79,6 +79,8 @@ mod second_machine;
 mod staying_connected;
 #[path = "sync_replay.rs"]
 mod sync_replay;
+#[path = "waiting_after_a_recovery.rs"]
+mod waiting_after_a_recovery;
 #[path = "waiting_for_approval.rs"]
 mod waiting_for_approval;
 
@@ -461,6 +463,9 @@ pub struct PairingWorld {
     /// The hub's answer to a proof the agent made with its registered key,
     /// naming another key (`fleet/connecting.feature`).
     proved: Option<ProofAnswer>,
+    /// The machines waiting after a recovery from the Recovery Kit
+    /// (`fleet/waiting_after_a_recovery.feature`).
+    intake: waiting_after_a_recovery::IntakeWorld,
 }
 
 impl std::fmt::Debug for PairingWorld {

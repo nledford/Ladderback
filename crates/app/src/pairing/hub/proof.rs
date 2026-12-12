@@ -134,7 +134,11 @@ impl HubPairing {
     /// `proof-refused` for every other cause (decision 120, "The
     /// handshake"). The key the proof names is ignored: the registered key
     /// alone decides, and a proof that holds under it is taken whatever
-    /// key it names (decision 203, item 4).
+    /// key it names (decision 203, item 4). Only for a machine the registry
+    /// doesn't know and holds no tombstone of, while the hub's recovery from
+    /// its Recovery Kit holds, is a proof that holds under the key it names
+    /// answered `Waiting`: its `Hello` decides whether it waits (§16,
+    /// decision 185).
     pub async fn prove(
         &self,
         keys: &HubKeys,
@@ -165,6 +169,11 @@ impl HubPairing {
         let Some(agent) = self.registry.agent(handshake.agent_id).await? else {
             return match self.registry.tombstone(handshake.agent_id).await? {
                 Some(tombstone) if holds(&tombstone.key) => refused(&PairRefusal::AgentRemoved),
+                // A tombstone under the key at another ID is read where the
+                // `Hello` is taken, in the step that decides.
+                None if self.intake_open(keys) && holds(&proof.agent_key) => {
+                    Ok(ProofAnswer::Waiting(proof.agent_key))
+                }
                 _ => refused(&PairRefusal::ProofRefused),
             };
         };

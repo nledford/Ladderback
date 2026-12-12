@@ -49,6 +49,12 @@ error-proof-refused = The { -hub } refused this { -machine }. It may have been r
 # token stays good.
 error-pending-limit = The { -hub } already has 20 { -machine(form: "other") } waiting for approval. Approve or reject some, then pair again with this token.
 
+# The hub was rebuilt from its Recovery Kit, and its list of machines waiting
+# for approval after that recovery is full: 20 in all, or 4 from this
+# machine's address (every machine behind a proxy shares one). The machine
+# keeps backing up and tries again by itself; it doesn't pair again.
+error-waiting-list-full = The { -hub } was rebuilt from its Recovery Kit, and its list of { -machine(form: "other") } waiting for approval is full. This { -machine } keeps backing up and tries again by itself. To make room, approve or reject the waiting { -machine(form: "other") } on the { -hub }'s page.
+
 # The hub removed this machine, or someone rejected it while it waited for
 # approval: it refuses the machine's connections and any token under its ID.
 # The way back is a new machine ID, taken from the start page and paired

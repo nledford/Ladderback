@@ -174,6 +174,7 @@ code_messages!(ERRORS, error_message, ErrorCode {
     HubProofInvalid => msg::ERROR_HUB_PROOF_INVALID,
     ProofRefused => msg::ERROR_PROOF_REFUSED,
     PendingLimit => msg::ERROR_PENDING_LIMIT,
+    WaitingListFull => msg::ERROR_WAITING_LIST_FULL,
     MachineRemoved => msg::ERROR_MACHINE_REMOVED,
     MachineKeyRemoved => msg::ERROR_MACHINE_KEY_REMOVED,
     BindingUnavailable => msg::ERROR_BINDING_UNAVAILABLE,

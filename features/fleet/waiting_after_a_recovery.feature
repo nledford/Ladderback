@@ -1,0 +1,115 @@
+Feature: A hub rebuilt from its Recovery Kit takes its machines back waiting
+  After a hub is recovered onto an empty data folder, and while its recovery
+  hold runs, a machine that follows the recovery and that the hub doesn't
+  know waits for approval under its own machine ID and key, with no pairing
+  token (§16, decisions 185 and 203; I1). Nothing a waiting machine says is
+  acted on until a person approves it.
+
+  Background:
+    Given a hub recovered onto an empty data folder from its Recovery Kit an hour ago
+
+  Scenario: A machine that follows the recovery waits under its own machine ID and key
+    Given a laptop that followed the recovery handover
+    When the laptop connects to the rebuilt hub
+    Then the rebuilt hub holds the laptop waiting for approval under its machine ID and key, and made no pairing token
+    And the laptop is told it waits for approval on the rebuilt hub
+
+  Scenario: Nothing a waiting machine reports is acted on
+    Given the laptop waits after the recovery
+    When the laptop connects to the rebuilt hub, its Hello saying it is held after leaving another hub and that hub is gone
+    Then the rebuilt hub keeps neither the hold nor the statement
+    And the laptop is told it waits for approval on the rebuilt hub
+
+  Scenario: A waiting machine that connects again keeps its place and its name
+    Given the laptop waits after the recovery under the name "laptop"
+    When a minute passes and the laptop connects to the rebuilt hub again naming itself "laptop-2"
+    Then the rebuilt hub holds one laptop waiting, named "laptop", waiting since it first connected
+
+  Scenario: Two machines under one name both wait, flagged
+    Given a stranger that followed the recovery handover naming itself "laptop"
+    When the laptop and the stranger connect to the rebuilt hub
+    Then both wait, each flagged as sharing its name
+
+  Scenario: Two machines under one machine ID both wait, flagged
+    Given a stranger that followed the recovery handover under the laptop's machine ID with a key of its own
+    When the laptop and the stranger connect to the rebuilt hub
+    Then both wait, each flagged as sharing its machine ID
+
+  Scenario: A second computer under one machine ID and key is refused, as for a paired machine
+    Given the laptop waits after the recovery
+    When a copy of the laptop's data folder on another computer connects to the rebuilt hub
+    Then the copy is refused as another computer under the laptop's machine ID
+    And the rebuilt hub holds only the laptop waiting
+
+  Scenario: A 21st machine is turned away and told it waits, and comes in once there is room
+    Given 20 machines wait after the recovery, the first since 7 days ago less a minute
+    When a 21st machine connects to the rebuilt hub
+    Then it is refused because the rebuilt hub's list is full, and is not told to pair again
+    When a minute passes and the 21st machine connects to the rebuilt hub again
+    Then the 21st machine waits
+
+  Scenario: A fifth machine from one address is turned away
+    Given 4 machines from one address wait after the recovery
+    When a fifth machine from that address connects to the rebuilt hub
+    Then it is refused because the rebuilt hub's list is full, and is not told to pair again
+    And a machine from another address waits once it connects
+
+  Scenario: Machines behind a proxy come in 4 at a time
+    Given 4 machines wait after the recovery that connected through the proxy
+    When a fifth machine connects to the rebuilt hub through the proxy
+    Then it is refused because the rebuilt hub's list is full, and is not told to pair again
+
+  Scenario: A waiting machine lapses 7 days after it began waiting
+    Given the laptop began waiting after the recovery 7 days ago
+    When a NAS that followed the recovery handover connects to the rebuilt hub
+    Then the rebuilt hub holds only the NAS waiting
+
+  Scenario: After the hold the hub takes no machine it doesn't know, which pairs with a token
+    Given the recovery hold has run
+    When the laptop connects to the rebuilt hub
+    Then it is refused proof-refused, and is told to pair again with a token
+    And no machine waits on the rebuilt hub
+
+  Scenario: A machine a person removed on this hub doesn't wait again
+    Given the laptop was approved and then removed on the rebuilt hub
+    When the laptop connects to the rebuilt hub
+    Then it is told it was removed
+    And no machine waits on the rebuilt hub
+
+  Scenario: A key a person removed doesn't wait under a fresh machine ID
+    Given the laptop was approved and then removed on the rebuilt hub
+    When a machine with the laptop's key and a new machine ID connects to the rebuilt hub
+    Then it is refused proof-refused, and is told to pair again with a token
+    And no machine waits on the rebuilt hub
+
+  Scenario: A machine rejected after a token paired it, between its proof and its Hello, doesn't wait
+    Given the laptop's Hello to the rebuilt hub is held after its proof was taken for the intake
+    When the laptop pairs with a token on another connection and a person rejects it
+    And the laptop's Hello reaches the rebuilt hub
+    Then it is told it was removed
+    And no machine waits on the rebuilt hub
+
+  Scenario: A waiting machine that can't be read doesn't stop registered machines from connecting
+    Given an approved NAS on the rebuilt hub
+    And a waiting machine whose stored entry can't be read, which began waiting 8 days ago
+    When the NAS connects to the rebuilt hub
+    Then the NAS is told the rebuilt hub approved it
+    And a token pairing on the rebuilt hub still pairs
+
+  Scenario: A registered machine whose proof names another key is judged by its registered key alone
+    Given the laptop is approved on the rebuilt hub
+    When the agent proves itself with its registered key, naming another key
+    Then the hub takes the proof under the agent's registered key
+    And no machine waits on the rebuilt hub
+
+  Scenario: An ordinary recovery opens no intake
+    Given a hub recovered with its recovery seed from its own data folder instead
+    When a NAS that followed the recovery handover connects to the rebuilt hub
+    Then it is refused proof-refused, and is told to pair again with a token
+    And no machine waits on the rebuilt hub
+
+  Scenario: A hold the hub can't read opens no intake
+    Given the rebuilt hub's recovery hold file can't be read
+    When a NAS that followed the recovery handover connects to the rebuilt hub
+    Then it is refused proof-refused, and is told to pair again with a token
+    And no machine waits on the rebuilt hub

@@ -10,7 +10,7 @@ use std::cmp::Ordering;
 use api::{MachineOutcomeDto, UiEvent};
 use domain::fleet::{
     Accepts, AgentRecord, AgentReport, AgentStatus, Coverage, CoveredMachine, CoveredPlan,
-    Happening, MachineVersion, OPERATIONS_SHOWN, Pairing, PlansReport, REPORTS_READ,
+    Happening, IntakeEntry, MachineVersion, OPERATIONS_SHOWN, Pairing, PlansReport, REPORTS_READ,
     ReportedOperation, ReportedProgress, TokenId, Tombstone, coverage, latest_operations,
     progress_shown,
 };
@@ -164,9 +164,22 @@ pub(super) fn waiting(pairing: &Pairing, token: TokenId, at: Timestamp) -> Optio
     (record.is_pending() && !again).then(|| UiEvent::MachinePending {
         machine: record.agent_id.as_uuid().to_string(),
         hostname: record.hostname.to_string(),
-        token: token.to_string(),
+        token: Some(token.to_string()),
         at: at.to_string(),
     })
+}
+
+/// What the browsers hear of `entry`, a machine that began waiting after
+/// the hub's recovery from its Recovery Kit (§16, decision 185): that it
+/// waits, with no token, since it used none, so no pairing dialog follows
+/// it (decision 193).
+pub(super) fn waiting_after_recovery(entry: &IntakeEntry) -> UiEvent {
+    UiEvent::MachinePending {
+        machine: entry.agent_id.as_uuid().to_string(),
+        hostname: entry.hostname.to_string(),
+        token: None,
+        at: entry.entered_at.to_string(),
+    }
 }
 
 /// What the browsers hear of `agent`, approved at `at`.

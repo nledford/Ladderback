@@ -299,13 +299,16 @@ impl ConnectFailure {
             }
             Self::Welcome(WelcomeRefused::GenerationLower) => refused(ErrorCode::GenerationLower),
             // A hub refuses a proof only as `proof-refused`, a second
-            // computer under the ID as `identity-conflict`, and a removed
-            // machine as `machine-removed`; any other code, pairing's among
-            // them, would show advice for something else.
+            // computer under the ID as `identity-conflict`, a removed
+            // machine as `machine-removed`, and a machine its list of those
+            // waiting after a recovery has no room for as
+            // `waiting-list-full` (§16, decision 185); any other code,
+            // pairing's among them, would show advice for something else.
             Self::Refused(refusal) => match api::sync::refusal_code(refusal.code.as_str()) {
                 code @ (ErrorCode::ProofRefused
                 | ErrorCode::IdentityConflict
-                | ErrorCode::MachineRemoved) => refused(code),
+                | ErrorCode::MachineRemoved
+                | ErrorCode::WaitingListFull) => refused(code),
                 _ => Unconnected::Refused(Refusal {
                     code: ErrorCode::HubLinkLost,
                     args: Vec::new(),

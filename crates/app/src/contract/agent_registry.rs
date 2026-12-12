@@ -18,6 +18,8 @@ use domain::{AgentId, Timestamp, Uuid};
 
 use crate::ports::{Added, AgentRegistry};
 
+mod intake;
+
 /// Opens a registry: a new, empty one, or the one before opened again on
 /// the same place.
 #[async_trait]
@@ -27,6 +29,19 @@ pub trait AgentRegistryHarness: Send + Sync {
     /// The registry [`empty`](Self::empty) last gave, opened again, as
     /// after a restart of the hub.
     async fn reopened(&self) -> Arc<dyn AgentRegistry>;
+    /// Keeps, in the registry [`empty`](Self::empty) last gave, an entry
+    /// of the intake that can't be read, which began waiting at
+    /// `entered_at`, as a damaged database holds (plan review 1).
+    async fn plant_unreadable_intake(&self, entered_at: Timestamp);
+    /// [`plant_unreadable_intake`](Self::plant_unreadable_intake), the
+    /// entry kept under `agent_id` and `key`, as a damaged row of a machine
+    /// waiting holds them.
+    async fn plant_unreadable_intake_under(
+        &self,
+        agent_id: AgentId,
+        key: PublicKey,
+        entered_at: Timestamp,
+    );
 }
 
 pub async fn run(harness: &dyn AgentRegistryHarness) {
@@ -34,6 +49,7 @@ pub async fn run(harness: &dyn AgentRegistryHarness) {
     proofs_approvals_and_machines(harness).await;
     removals_and_lapses(harness).await;
     statements_heard(harness).await;
+    intake::intake(harness).await;
 }
 
 async fn removals_and_lapses(harness: &dyn AgentRegistryHarness) {
