@@ -120,7 +120,7 @@ where
             HubStep::Close(reason) => {
                 let frame = CloseFrame {
                     code: CloseCode::Policy,
-                    reason: reason.into(),
+                    reason: reason.as_str().to_owned().into(),
                 };
                 let _ = socket.close(Some(frame)).await;
                 break;

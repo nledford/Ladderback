@@ -443,6 +443,7 @@ fn reads_the_same(a: &HubAgentDto, b: &HubAgentDto) -> bool {
         second_machine_at,
         old_hub_gone,
         held_after_leaving,
+        refused_connection,
         recovered,
         shares_name,
         shares_id,
@@ -457,6 +458,7 @@ fn reads_the_same(a: &HubAgentDto, b: &HubAgentDto) -> bool {
         && said_the_same(old_hub_gone.as_ref(), b.old_hub_gone.as_ref())
         && held_after_leaving.as_ref().map(|held| &held.until)
             == b.held_after_leaving.as_ref().map(|held| &held.until)
+        && *refused_connection == b.refused_connection
         && *recovered == b.recovered
         && *shares_name == b.shares_name
         && *shares_id == b.shares_id
@@ -1044,6 +1046,7 @@ mod tests {
             second_machine_at: None,
             old_hub_gone: None,
             held_after_leaving: None,
+            refused_connection: None,
             recovered: false,
             shares_name: false,
             shares_id: false,

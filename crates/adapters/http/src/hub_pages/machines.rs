@@ -31,6 +31,10 @@ pub(super) async fn machines(State(state): State<AppState>) -> Response {
 fn machine_dto(machine: &Machine) -> api::HubMachineDto {
     let record = &machine.record;
     api::HubMachineDto {
+        refused_connection: machine
+            .refused_connection
+            .as_ref()
+            .map(refused_connection_dto),
         machine_id: record.agent_id.as_uuid().to_string(),
         hostname: record.hostname.as_str().to_owned(),
         last_seen: record.last_seen.to_string(),
@@ -168,5 +172,26 @@ pub(super) fn plans_dto(plans: &PlansReport) -> api::MachinePlansDto {
                 })
             })
             .collect(),
+    }
+}
+
+/// A machine's refused connection as the hub's pages show it (#2031).
+pub(super) fn refused_connection_dto(
+    refused: &domain::fleet::RefusedConnection,
+) -> api::RefusedConnectionDto {
+    use domain::fleet::Older;
+    let shown = |version: Option<&domain::fleet::MachineVersion>| {
+        version.map(|version| version.as_str().to_owned())
+    };
+    api::RefusedConnectionDto {
+        at: refused.at.to_string(),
+        hub_version: shown(refused.mismatch.hub.as_ref()),
+        machine_version: shown(refused.mismatch.machine.as_ref()),
+        older: match refused.mismatch.older() {
+            Older::Machine => api::RefusedOlderDto::Machine,
+            Older::Hub => api::RefusedOlderDto::Hub,
+            Older::AnotherBuild => api::RefusedOlderDto::AnotherBuild,
+            Older::BeforeTheCheck => api::RefusedOlderDto::BeforeTheCheck,
+        },
     }
 }

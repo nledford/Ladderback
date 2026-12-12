@@ -44,11 +44,16 @@ pub const MAX_HANDSHAKE_FRAME_BYTES: usize = 8192;
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum AgentFrame {
     /// Who the agent says it is, its fresh nonce, and the binding kind it
-    /// signs under (0 none, 1 `tls-exporter`).
+    /// signs under (0 none, 1 `tls-exporter`). `version` is its build, as
+    /// `--version` names it, at most 64 bytes; a build before #2031 sends
+    /// none. It isn't signed: the hub only names it when a frame doesn't
+    /// read.
     Connect {
         machine_id: String,
         machine_nonce: String,
         binding_kind: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
     },
     /// The pairing, in place of `Proof`. `zone` is the agent's IANA time
     /// zone name, absent when its zone has no such name.
@@ -92,7 +97,9 @@ pub enum HubFrame {
     /// isn't built, so a hub sends an empty list. `recoveries` is the list
     /// the hub keeps, oldest first, at most 8 (`MAX_RECOVERIES` in the
     /// domain): empty on a hub never recovered. Both are always sent (§16,
-    /// decision 203), and a frame without either doesn't read.
+    /// decision 203), and a frame without either doesn't read. `version` is
+    /// the hub's build, as `Connect`'s is the agent's (#2031): unsigned, and
+    /// none from a hub before it.
     Challenge {
         hub_nonce: String,
         hub_key: String,
@@ -100,6 +107,8 @@ pub enum HubFrame {
         hub_proof: String,
         handovers: Vec<HandoverFrame>,
         recoveries: Vec<RecoveryFrame>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
     },
     /// The pairing was accepted: the hub's recovery key, signed. `hostname`
     /// is the hostname the hub holds the agent under, which may not be the
@@ -526,6 +535,25 @@ impl AgentFrame {
     /// The frame's text.
     pub fn to_text(&self) -> String {
         written(self)
+    }
+}
+
+/// What the hub reads of a first frame that doesn't read as a `Connect`
+/// (#2031): the machine ID and the build it names, each when it is there as
+/// text, so a `Connect` of a newer shape still says who sent it and which
+/// build it runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ConnectHead {
+    pub machine_id: Option<String>,
+    pub version: Option<String>,
+}
+
+impl ConnectHead {
+    /// The head of `text`, when it is a JSON object whose `type` is
+    /// `connect`.
+    pub fn from_text(text: &str) -> Option<Self> {
+        let _ = text;
+        todo!()
     }
 }
 

@@ -28,6 +28,7 @@ mod recovery;
 mod recovery_chain;
 mod recovery_hold;
 mod recovery_kit;
+mod refusal;
 mod registry;
 mod reported;
 mod route;
@@ -110,6 +111,7 @@ pub use recovery_kit::{
     MAX_UNTOLD_KIT_VIEWS, MAX_WRONG_KIT_GROUPS, OsUserName, SEED_CHARACTERS, SEED_GROUPS,
     SeedGroup, SeedText, TypedGroup, kit_shown_in_browser,
 };
+pub use refusal::{Older, RefusedConnection, VersionMismatch};
 pub use registry::{
     AgentRecord, AgentStatus, ApprovalRefused, HostnameKey, HostnameSkeleton, HubModeOffRefused,
     LONGEST_TOKEN_LIFE, Leaving, ListedAgent, Lookalike, PENDING_LIFE, PENDING_LIMIT, PairRefusal,

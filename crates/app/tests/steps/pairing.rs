@@ -67,6 +67,8 @@ mod page;
 mod recovery_followed;
 #[path = "recovery_kit.rs"]
 mod recovery_kit;
+#[path = "refused_connections.rs"]
+mod refused_connections;
 #[path = "removed_new_id.rs"]
 mod removed_new_id;
 #[path = "removing.rs"]
@@ -417,6 +419,9 @@ pub struct PairingWorld {
     /// The first agent's own notification rules, for its alerts of its hub
     /// unreachable (`fleet/hub_unreachable_alerts.feature`).
     own_alerts: Option<offline_alerts::Alerting>,
+    /// How the hub closed the last connection whose frame it couldn't read
+    /// (`fleet/refused_connections.feature`).
+    refused_close: Option<String>,
     /// The first agent's scheduler pulse (`fleet/scheduler_pulse.feature`).
     pulse: scheduler_pulse::PulseWorld,
     /// The hub the first agent paired with after its own

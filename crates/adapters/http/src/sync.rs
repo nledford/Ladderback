@@ -115,8 +115,8 @@ mod served {
 
     use api::sync::{AgentFrame, MAX_FRAME_BYTES, MAX_HANDSHAKE_FRAME_BYTES, PATH};
     use app::pairing::{
-        CloseConnection, CommandQueue, HubPairing, HubSession, HubStep, OutgoingCommand,
-        PROTOCOL_ERROR,
+        CloseConnection, CloseReason, CommandQueue, HubPairing, HubSession, HubStep,
+        OutgoingCommand, PROTOCOL_ERROR,
     };
     use axum::Router;
     use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade, close_code};
@@ -330,7 +330,7 @@ mod served {
         /// The pairing was answered.
         Answered,
         /// Closed with this reason, unanswered.
-        Refused(&'static str),
+        Refused(CloseReason),
         /// Closed with no reason: the agent left, the time ran out, it was
         /// evicted, a newer connection of the agent replaced it, or the hub
         /// couldn't take a step.
@@ -391,9 +391,9 @@ mod served {
                 }
             };
             let (code, reason) = match end {
-                End::Answered => (close_code::NORMAL, ""),
-                End::Refused(reason) => (close_code::POLICY, reason),
-                End::Dropped => (close_code::POLICY, ""),
+                End::Answered => (close_code::NORMAL, String::new()),
+                End::Refused(reason) => (close_code::POLICY, reason.as_str().to_owned()),
+                End::Dropped => (close_code::POLICY, String::new()),
             };
             let close = CloseFrame {
                 code,
@@ -570,7 +570,7 @@ mod served {
         ) -> Option<End> {
             let frame = match read {
                 Next::Frame(frame) => frame,
-                Next::Unreadable => return Some(End::Refused(PROTOCOL_ERROR)),
+                Next::Unreadable => return Some(End::Refused(PROTOCOL_ERROR.into())),
                 Next::Gone => return Some(End::Dropped),
             };
             match self.pairing.step(session, &frame).await {

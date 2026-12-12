@@ -9,6 +9,7 @@ mod hub_commands;
 mod intake;
 mod leases;
 mod recovery;
+mod refused_connections;
 mod repin;
 mod reports;
 mod stalls;
@@ -556,7 +557,7 @@ fn keeping_reports(seed: u64) -> Hub {
 struct Watching {
     hub: Option<Arc<HubPairing>>,
     syncing: Arc<std::sync::Mutex<Vec<bool>>>,
-    closes: Arc<std::sync::Mutex<Vec<&'static str>>>,
+    closes: Arc<std::sync::Mutex<Vec<String>>>,
     twice: bool,
     /// The hub's answer to a release is lost on the way, as when the
     /// connection drops after the hub took it.
@@ -568,7 +569,7 @@ struct WatchingLink {
     session: crate::pairing::HubSession,
     answers: std::collections::VecDeque<HubFrame>,
     syncing: Arc<std::sync::Mutex<Vec<bool>>>,
-    closes: Arc<std::sync::Mutex<Vec<&'static str>>>,
+    closes: Arc<std::sync::Mutex<Vec<String>>>,
     twice: bool,
     drop_released: bool,
 }
@@ -620,7 +621,9 @@ impl HubLink for WatchingLink {
             match self.hub.step(&mut self.session, frame).await {
                 HubStep::Reply(_) | HubStep::Last(_) if self.drop_released && release => {}
                 HubStep::Reply(answer) | HubStep::Last(answer) => self.answers.push_back(answer),
-                HubStep::Close(reason) => self.closes.lock().unwrap().push(reason),
+                HubStep::Close(reason) => {
+                    self.closes.lock().unwrap().push(reason.as_str().to_owned())
+                }
                 HubStep::Wait | HubStep::Fail(_) => {}
             }
         }

@@ -77,6 +77,7 @@ pub fn connect_frame(connect: &Connect) -> AgentFrame {
         machine_id: connect.agent_id.as_uuid().hyphenated().to_string(),
         machine_nonce: encoded(connect.agent_nonce.as_bytes()),
         binding_kind: connect.binding_kind.byte(),
+        version: None,
     }
 }
 
@@ -101,6 +102,7 @@ pub fn challenge_frame(challenge: &Challenge) -> HubFrame {
         // Ordinary rotation isn't built, so a hub has no handover to send.
         handovers: Vec::new(),
         recoveries: recovery_frames(&challenge.recoveries),
+        version: None,
     }
 }
 
@@ -860,6 +862,7 @@ pub fn agent_message(frame: &AgentFrame) -> Result<AgentMessage, WireRefused> {
             machine_id: agent_id,
             machine_nonce: agent_nonce,
             binding_kind,
+            ..
         } => Ok(AgentMessage::Connect(Connect {
             agent_id: AgentId::from_uuid(Uuid::try_parse(agent_id).map_err(|_| WireRefused)?),
             agent_nonce: Nonce::from_bytes(decoded(agent_nonce)?),
@@ -915,6 +918,7 @@ pub fn hub_message(frame: &HubFrame) -> Result<HubMessage, WireRefused> {
             hub_proof,
             handovers,
             recoveries,
+            ..
         } => {
             handovers_read(handovers)?;
             Ok(HubMessage::Challenge(Challenge {

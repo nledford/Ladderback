@@ -60,6 +60,7 @@ fn connect(binding_kind: u8) -> Message {
             machine_id: "00000000-0000-0000-0000-000000000001".to_owned(),
             machine_nonce: "A".repeat(43),
             binding_kind,
+            version: None,
         }
         .to_text(),
     )
@@ -150,6 +151,44 @@ async fn a_frame_that_isnt_one_closes_protocol_error() {
         .await
         .unwrap();
     assert_eq!(closed_with(&mut socket).await, PROTOCOL_ERROR);
+}
+
+/// A `Connect` naming `version`, then a `Proof` without `machine_key`, as a
+/// build before decision 203 sends it; the hub's close reason.
+async fn unreadable_proof_after(version: &str) -> String {
+    let address = serve(&SyncHub::serving(pairing())).await;
+    let mut socket = open(&address).await;
+    let connect = AgentFrame::Connect {
+        machine_id: "00000000-0000-0000-0000-000000000001".to_owned(),
+        machine_nonce: "A".repeat(43),
+        binding_kind: 0,
+        version: Some(version.to_owned()),
+    };
+    socket.send(Message::text(connect.to_text())).await.unwrap();
+    let challenge = next(&mut socket).await;
+    assert!(
+        matches!(&challenge, Some(Message::Text(text)) if text.contains("challenge")),
+        "{challenge:?}"
+    );
+    socket
+        .send(Message::text(
+            r#"{"type":"proof","counter":1,"machine_proof":"AAAA"}"#,
+        ))
+        .await
+        .unwrap();
+    closed_with(&mut socket).await
+}
+
+/// A frame the hub can't read from a machine whose `Connect` named another
+/// build closes `version-mismatch` with the hub's build; from one that
+/// named the hub's own, `protocol-error` (#2031).
+#[tokio::test]
+async fn a_frame_the_hub_cant_read_closes_naming_the_hubs_build_unless_the_builds_match() {
+    assert_eq!(
+        unreadable_proof_after("0.0.0-older").await,
+        "version-mismatch 0.0.0-test"
+    );
+    assert_eq!(unreadable_proof_after("0.0.0-test").await, PROTOCOL_ERROR);
 }
 
 /// A frame over the handshake's bound ends the connection before it is read

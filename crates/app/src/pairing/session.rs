@@ -1,6 +1,8 @@
 use api::sync::{AgentFrame, HubFrame};
 use domain::AgentId;
-use domain::fleet::{Accepts, AgentRecord, IntakeFrom, KEY_BYTES, PublicKey, WireName};
+use domain::fleet::{
+    Accepts, AgentRecord, IntakeFrom, KEY_BYTES, MachineVersion, PublicKey, WireName,
+};
 
 use super::hub::{
     HelloAnswer, HubHandshake, HubKeys, HubPairing, HubPairingError, MessageRefused, ProofAnswer,
@@ -28,6 +30,36 @@ pub const SEQUENCE_ERROR: &str = "sequence-error";
 /// agent reconnects, and its next `Hello` is told to start a new epoch
 /// (decision 177).
 pub const OUTBOX_DIVERGED: &str = "outbox-diverged";
+/// The close reason of a frame that doesn't read from a machine whose build
+/// isn't the hub's, followed by the hub's build when it reads as one
+/// (#2031): the two builds don't read each other's frames, and a person
+/// upgrades one of them.
+pub const VERSION_MISMATCH: &str = "version-mismatch";
+
+/// Why the hub closes a connection unanswered: one of the codes above, and
+/// after `version-mismatch` the hub's build. At most 81 bytes, a code and a
+/// build of at most [`MAX_VERSION_BYTES`](domain::fleet::MAX_VERSION_BYTES),
+/// within the 123 a WebSocket close frame carries.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CloseReason(String);
+
+impl CloseReason {
+    /// `version-mismatch`, naming `hub`'s build when it has one.
+    pub(super) fn version_mismatch(hub: Option<&MachineVersion>) -> Self {
+        let _ = hub;
+        todo!()
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&'static str> for CloseReason {
+    fn from(code: &'static str) -> Self {
+        Self(code.to_owned())
+    }
+}
 
 /// One connection on the hub's `/sync/v1`, from the agent's `Connect` to
 /// the hub's answer to its `Pair`, or to its `Welcome` once the agent
@@ -40,6 +72,13 @@ pub struct HubSession {
     /// decision 185).
     from: IntakeFrom,
     stage: Stage,
+    /// The machine ID the agent's `Connect` named, once it read.
+    pub(super) machine: Option<AgentId>,
+    /// The build the agent's `Connect` named, when it named one that reads
+    /// as a version (#2031).
+    pub(super) machine_version: Option<MachineVersion>,
+    /// The hub sent this connection its `Welcome`: the handshake is over.
+    pub(super) welcomed: bool,
 }
 
 impl HubSession {
@@ -95,7 +134,7 @@ pub enum HubStep {
     /// Send the frame and close: the pairing or the greeting is answered.
     Last(HubFrame),
     /// Close with this reason, unanswered.
-    Close(&'static str),
+    Close(CloseReason),
     /// Close: the hub couldn't take the step. The transport logs the error.
     Fail(HubPairingError),
 }
@@ -116,6 +155,9 @@ impl HubPairing {
             exporter,
             from,
             stage: Stage::Opened,
+            machine: None,
+            machine_version: None,
+            welcomed: false,
         })
     }
 
@@ -125,17 +167,27 @@ impl HubPairing {
     /// `Hello`, and a closed connection for a message out of turn.
     pub async fn step(&self, session: &mut HubSession, frame: &AgentFrame) -> HubStep {
         let Ok(message) = agent_message(frame) else {
-            return HubStep::Close(PROTOCOL_ERROR);
+            return HubStep::Close(PROTOCOL_ERROR.into());
         };
         let stage = std::mem::replace(&mut session.stage, Stage::Done);
         match (message, stage) {
             (AgentMessage::Connect(connect), Stage::Opened) => {
+                session.machine = Some(connect.agent_id);
+                if let AgentFrame::Connect {
+                    version: Some(version),
+                    ..
+                } = frame
+                {
+                    session.machine_version = MachineVersion::parse(version).ok();
+                }
                 match self.challenge(&session.keys, &connect, session.exporter) {
                     Ok((challenge, handshake)) => {
                         session.stage = Stage::Challenged(handshake);
                         HubStep::Reply(challenge_frame(&challenge))
                     }
-                    Err(HubPairingError::BindingUnavailable) => HubStep::Close(BINDING_UNAVAILABLE),
+                    Err(HubPairingError::BindingUnavailable) => {
+                        HubStep::Close(BINDING_UNAVAILABLE.into())
+                    }
                     Err(error) => HubStep::Fail(error),
                 }
             }
@@ -181,7 +233,7 @@ impl HubPairing {
                     Ok(Ok(HelloAnswer::Refused(refused))) => {
                         HubStep::Last(answer_frame(&PairAnswer::Refused(refused)))
                     }
-                    Ok(Err(refused)) => HubStep::Close(close_reason(refused)),
+                    Ok(Err(refused)) => HubStep::Close(close_reason(refused).into()),
                     Err(error) => HubStep::Fail(error),
                 }
             }
@@ -210,7 +262,7 @@ impl HubPairing {
                             None => HubStep::Last(hub_envelope_frame(&envelope)),
                         }
                     }
-                    Ok(Err(refused)) => HubStep::Close(close_reason(refused)),
+                    Ok(Err(refused)) => HubStep::Close(close_reason(refused).into()),
                     Err(error) => HubStep::Fail(error),
                 }
             }
@@ -225,11 +277,11 @@ impl HubPairing {
                             HubStep::Reply(hub_envelope_frame(&answer))
                         })
                     }
-                    Ok(Err(refused)) => HubStep::Close(close_reason(refused)),
+                    Ok(Err(refused)) => HubStep::Close(close_reason(refused).into()),
                     Err(error) => HubStep::Fail(error),
                 }
             }
-            _ => HubStep::Close(PROTOCOL_ERROR),
+            _ => HubStep::Close(PROTOCOL_ERROR.into()),
         }
     }
 

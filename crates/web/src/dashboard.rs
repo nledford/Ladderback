@@ -421,6 +421,7 @@ fn reads_the_same(a: &HubMachineDto, b: &HubMachineDto) -> bool {
         accepts,
         coverage,
         refused_claims,
+        refused_connection,
     } = a;
     *machine_id == b.machine_id
         && *hostname == b.hostname
@@ -434,6 +435,7 @@ fn reads_the_same(a: &HubMachineDto, b: &HubMachineDto) -> bool {
         && *progress == b.progress
         && *accepts == b.accepts
         && *refused_claims == b.refused_claims
+        && *refused_connection == b.refused_connection
         && shown(coverage.as_ref()) == shown(b.coverage.as_ref())
 }
 
@@ -1334,6 +1336,7 @@ pub(crate) fn own_machine(
         accepts: Vec::new(),
         coverage: status.coverage.clone(),
         refused_claims: Vec::new(),
+        refused_connection: None,
     })
 }
 

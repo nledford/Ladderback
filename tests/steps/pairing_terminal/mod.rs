@@ -45,6 +45,7 @@ mod old_hub_gone;
 mod one_hub;
 mod recovery_hold;
 mod recovery_kit;
+mod refused;
 mod staying_connected;
 
 /// What the scenarios keep between steps.
@@ -117,6 +118,8 @@ pub struct PairingTerminal {
     /// When the scenario wrote the hub's recovery hold, before the hub
     /// started.
     hold_written: Option<std::time::Instant>,
+    /// The reason the hub closed the last raw sync connection with.
+    refused_close: Option<String>,
 }
 
 /// What a command said, and whether it succeeded.

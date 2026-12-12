@@ -9,6 +9,11 @@ use crate::pairing::tests::{EXPORTER, Hub, agent, agent_id, laptop};
 use crate::pairing::wire::{connect_frame, pair_frame};
 use crate::ports::AgentRegistry;
 
+/// Whether `step` closes the connection with `reason`.
+fn closes(step: &HubStep, reason: &str) -> bool {
+    matches!(step, HubStep::Close(closed) if closed.as_str() == reason)
+}
+
 fn connect_of(kind: u8) -> AgentFrame {
     connect_frame(&Connect {
         agent_id: agent_id(),
@@ -80,7 +85,7 @@ async fn a_message_out_of_turn_closes_the_connection() {
         .await
         .unwrap();
     let step = hub.pairing.step(&mut session, &pair_frame(&pair)).await;
-    assert!(matches!(step, HubStep::Close(PROTOCOL_ERROR)), "{step:?}");
+    assert!(closes(&step, PROTOCOL_ERROR), "{step:?}");
 
     let mut session = hub
         .pairing
@@ -89,7 +94,7 @@ async fn a_message_out_of_turn_closes_the_connection() {
         .unwrap();
     hub.pairing.step(&mut session, &connect_of(0)).await;
     let step = hub.pairing.step(&mut session, &connect_of(0)).await;
-    assert!(matches!(step, HubStep::Close(PROTOCOL_ERROR)), "{step:?}");
+    assert!(closes(&step, PROTOCOL_ERROR), "{step:?}");
 
     let mut session = hub
         .pairing
@@ -108,9 +113,10 @@ async fn a_message_out_of_turn_closes_the_connection() {
         machine_id: "not-a-uuid".to_owned(),
         machine_nonce: agent_nonce,
         binding_kind,
+        version: None,
     };
     let step = hub.pairing.step(&mut session, &unreadable).await;
-    assert!(matches!(step, HubStep::Close(PROTOCOL_ERROR)), "{step:?}");
+    assert!(closes(&step, PROTOCOL_ERROR), "{step:?}");
     assert!(hub.registry.agents().await.unwrap().is_empty());
 }
 
@@ -125,10 +131,7 @@ async fn the_hub_binds_only_where_its_own_tls_is() {
         .await
         .unwrap();
     let step = hub.pairing.step(&mut session, &connect_of(1)).await;
-    assert!(
-        matches!(step, HubStep::Close(BINDING_UNAVAILABLE)),
-        "{step:?}"
-    );
+    assert!(closes(&step, BINDING_UNAVAILABLE), "{step:?}");
     let mut session = hub
         .pairing
         .session(Some(EXPORTER), domain::fleet::IntakeFrom::Proxied)
@@ -138,5 +141,24 @@ async fn the_hub_binds_only_where_its_own_tls_is() {
     assert!(
         matches!(step, HubStep::Reply(HubFrame::Challenge { .. })),
         "{step:?}"
+    );
+}
+
+/// A `version-mismatch` close names the hub's build within the 123 bytes a
+/// WebSocket close frame carries, at the longest build (#2031).
+#[test]
+fn a_version_mismatch_close_names_the_hubs_build_within_a_close_frame() {
+    use domain::fleet::{MAX_VERSION_BYTES, MachineVersion};
+
+    let longest = MachineVersion::parse(&"1".repeat(MAX_VERSION_BYTES)).unwrap();
+    let reason = CloseReason::version_mismatch(Some(&longest));
+    assert_eq!(
+        reason.as_str(),
+        format!("version-mismatch {}", longest.as_str())
+    );
+    assert!(reason.as_str().len() <= 123, "{}", reason.as_str().len());
+    assert_eq!(
+        CloseReason::version_mismatch(None).as_str(),
+        "version-mismatch"
     );
 }

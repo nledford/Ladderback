@@ -37,7 +37,7 @@ struct LoopLink {
     tap: Arc<Wiretap>,
     session: Option<crate::pairing::HubSession>,
     inbox: VecDeque<String>,
-    closed: Option<&'static str>,
+    closed: Option<String>,
 }
 
 #[async_trait]
@@ -85,7 +85,7 @@ impl HubLink for LoopLink {
         match self.hub.pairing.step(session, &read).await {
             HubStep::Reply(frame) | HubStep::Last(frame) => self.inbox.push_back(frame.to_text()),
             HubStep::Wait => {}
-            HubStep::Close(reason) => self.closed = Some(reason),
+            HubStep::Close(reason) => self.closed = Some(reason.as_str().to_owned()),
             HubStep::Fail(error) => panic!("the hub failed: {error:?}"),
         }
         Ok(())
@@ -95,7 +95,7 @@ impl HubLink for LoopLink {
         match self.inbox.pop_front() {
             Some(text) => HubFrame::from_text(&text).map_err(|_| LinkError::Unreadable),
             None => Err(LinkError::Closed {
-                reason: self.closed.map(str::to_owned),
+                reason: self.closed.clone(),
             }),
         }
     }
@@ -257,6 +257,7 @@ async fn a_hub_answering_out_of_turn_is_a_dropped_connection() {
         hub_proof: String::new(),
         handovers: Vec::new(),
         recoveries: Vec::new(),
+        version: None,
     };
     for frame in [out_of_turn, unreadable] {
         let identity = Arc::new(InMemoryIdentity::default());

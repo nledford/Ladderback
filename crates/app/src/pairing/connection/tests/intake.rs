@@ -1015,7 +1015,7 @@ async fn a_waiting_machines_session_ends_at_its_welcome() {
         hub.pairing
             .step(&mut session, &agent_envelope_frame(&next))
             .await,
-        HubStep::Close(PROTOCOL_ERROR)
+        HubStep::Close(reason) if reason.as_str() == PROTOCOL_ERROR
     ));
     let read = hub.registry.intake(hub.clock.now()).await.unwrap();
     let [entry] = read.entries.as_slice() else {
@@ -1041,7 +1041,7 @@ async fn a_waiting_machines_session_ends_at_its_welcome() {
         .step(&mut session, &agent_envelope_frame(&first))
         .await;
     assert!(
-        matches!(step, HubStep::Close(PROTOCOL_ERROR)),
+        matches!(&step, HubStep::Close(reason) if reason.as_str() == PROTOCOL_ERROR),
         "closed unanswered: {step:?}"
     );
 }

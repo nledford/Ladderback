@@ -24,6 +24,7 @@ use crate::ports::{
 
 mod approval;
 mod commands;
+mod connections_refused;
 mod dialog;
 mod fleet;
 mod kit;

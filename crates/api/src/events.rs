@@ -180,6 +180,11 @@ pub enum UiEvent {
     /// when it hears one again. A page that lists the hub's machines reads
     /// them again on hearing it.
     MachineNoted { machine: String },
+    /// The hub refused the machine `machine`'s connection because their
+    /// builds don't read each other's frames, or one of its connections got
+    /// past the handshake since it did (#2031). A page that shows the
+    /// hub's machines reads them again on hearing it.
+    MachineRefused { machine: String },
     /// A proposal's status changed (decision 89, point 14): facts only,
     /// never its rationale, its changes or its proposer's label. A page
     /// that shows proposals reads them again on hearing it.

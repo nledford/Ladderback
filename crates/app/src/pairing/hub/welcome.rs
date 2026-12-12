@@ -81,6 +81,7 @@ impl HubPairing {
                     second_machine_at: None,
                     old_hub_gone: None,
                     held_after_leaving: None,
+                    refused_connection: None,
                     intake: Some(flags),
                 }),
         );
