@@ -1912,6 +1912,65 @@ mod tests {
         );
     }
 
+    /// The servers of a read whose guards are this test binary, each run
+    /// through `sh`, which writes the guard's process ID to `noted` and
+    /// then becomes it.
+    #[cfg(unix)]
+    fn servers_noting(noted: &std::path::Path) -> ReadServers {
+        let mut arguments: Vec<std::ffi::OsString> = vec![
+            "-c".into(),
+            r#"echo $$ > "$0"; exec "$@""#.into(),
+            noted.into(),
+            testkit::guard::program().into(),
+        ];
+        arguments.extend(testkit::guard::entry_arguments(module_path!()));
+        ReadServers::new(Arc::new(Guard::new("sh", arguments)))
+    }
+
+    /// Waits up to 2 s for the process whose ID `pid` holds to be gone,
+    /// reaped included.
+    #[cfg(unix)]
+    fn gone(pid: &std::path::Path) -> bool {
+        let since = Instant::now();
+        while alive(pid) {
+            if since.elapsed() > Duration::from_secs(2) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        true
+    }
+
+    /// A server whose start fails leaves its guard reaped, not running
+    /// (#2042).
+    #[cfg(unix)]
+    #[test]
+    fn a_server_whose_start_fails_leaves_its_guard_reaped() {
+        let scratch = tempfile::tempdir().unwrap();
+        let noted = scratch.path().join("guard");
+        let mut command = Command::new("/nonexistent/rclone");
+        let started = Rclone::spawn(&mut command, &servers_noting(&noted), in_time(), |error| {
+            RusticError::with_source(ErrorKind::ExternalCommand, NOT_STARTED, error)
+        });
+        assert!(started.is_err(), "a missing rclone started");
+        assert!(gone(&noted), "the guard of a failed start is still there");
+    }
+
+    /// Once an evaluation's `rclone version` has answered, neither it nor
+    /// its guard is left, running or unreaped (#2042).
+    #[cfg(unix)]
+    #[test]
+    fn after_rclone_version_answers_neither_it_nor_its_guard_is_left() {
+        let scratch = tempfile::tempdir().unwrap();
+        let noted = scratch.path().join("guard");
+        let version = scratch.path().join("version");
+        let mut command = rclone_version(r#"echo $$ > "$1"; echo "rclone v1.65.0""#);
+        let _ = command.arg(&version);
+        supported_version(command, in_time(), &servers_noting(&noted)).unwrap();
+        assert!(gone(&version), "rclone version is still there");
+        assert!(gone(&noted), "its guard is still there");
+    }
+
     /// A guard killed alone (`kill -9` by its ID) leaves its zombie holding
     /// its group, so dropping the read still stops the server and what it
     /// started (#2042).
