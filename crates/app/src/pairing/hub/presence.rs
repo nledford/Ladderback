@@ -153,6 +153,10 @@ impl HubPairing {
                 },
             );
         let was_online = replaced.is_some();
+        // A live connection proves the builds read each other's frames: a
+        // refusal recorded under the machine's ID goes, under the lock a
+        // refusal is recorded under, so none lands after it (#2031).
+        let was_refused = self.forget_refused(agent);
         // Closed outside the lock: what closes it may take its own.
         if let Some(older) = replaced {
             #[cfg(test)]
@@ -175,6 +179,10 @@ impl HubPairing {
                 true
             }
         };
+        if was_refused {
+            self.tell(super::connections_refused::refused_event(agent))
+                .await;
+        }
         if !approved {
             self.let_go(agent);
         } else if !was_online {

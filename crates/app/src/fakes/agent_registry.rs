@@ -33,6 +33,9 @@ pub struct InMemoryAgentRegistry {
     /// How long reading one agent waits on its clock, as a store slow to
     /// answer does.
     slow_reads: Mutex<Option<Keeping>>,
+    /// The gate the next read of one agent waits on: it reads once the
+    /// test lets the gate's lock go.
+    held_read: Mutex<Option<Arc<futures::lock::Mutex<()>>>>,
 }
 
 /// How long a call takes on `clock`, as a real store's reads and writes
@@ -157,6 +160,15 @@ impl InMemoryAgentRegistry {
     /// Reading one agent fails with `error` from now on.
     pub fn fails_to_read(&self, error: StoreError) {
         *self.unread.lock().unwrap_or_else(PoisonError::into_inner) = Some(error);
+    }
+
+    /// The next read of one agent waits until `gate`, which the test holds
+    /// locked, is let go; the reads after it don't.
+    pub fn hold_next_read(&self, gate: Arc<futures::lock::Mutex<()>>) {
+        *self
+            .held_read
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(gate);
     }
 
     /// Reading one agent waits `by` on `clock` from now on, as a store
@@ -352,6 +364,14 @@ impl AgentRegistry for InMemoryAgentRegistry {
     }
 
     async fn agent(&self, agent_id: AgentId) -> Result<Option<AgentRecord>, StoreError> {
+        let held = self
+            .held_read
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(gate) = held {
+            drop(gate.lock().await);
+        }
         let slow = self
             .slow_reads
             .lock()

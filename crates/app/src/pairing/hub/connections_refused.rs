@@ -41,30 +41,36 @@ impl HubPairing {
     /// the registry holds `agent`; nothing of a machine ID it doesn't. The
     /// first refusal of a streak is logged.
     pub(in crate::pairing) async fn refused(&self, agent: AgentId, mismatch: VersionMismatch) {
-        // A live connection of the machine proves its build and the hub's
-        // read each other's frames: a refusal under its ID then came from
-        // another device naming it, unauthenticated (decision 182).
-        if self.is_online(agent) {
-            return;
-        }
-        match self.registry.agent(agent).await {
-            Ok(Some(_)) => {}
-            Ok(None) => return,
-            Err(error) => {
-                log::warn!("the hub couldn't read the machine it refused: {error:?}");
-                return;
-            }
-        }
         let refused = RefusedConnection {
             at: self.clock.now(),
             mismatch,
         };
         let line = super::logged::refused_connection(agent, &refused.mismatch);
-        let before = self
-            .refused_connections
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(agent, refused.clone());
+        let before = {
+            // Held as going live and a removal hold it, from the check to
+            // the insert, so neither lands between them: a machine that
+            // went live, or was removed, meanwhile keeps no refusal.
+            let _telling = self.presence.telling.lock().await;
+            // A live connection of the machine proves its build and the
+            // hub's read each other's frames: a refusal under its ID then
+            // came from another device naming it, unauthenticated
+            // (decision 182).
+            if self.is_online(agent) {
+                return;
+            }
+            match self.registry.agent(agent).await {
+                Ok(Some(_)) => {}
+                Ok(None) => return,
+                Err(error) => {
+                    log::warn!("the hub couldn't read the machine it refused: {error:?}");
+                    return;
+                }
+            }
+            self.refused_connections
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(agent, refused.clone())
+        };
         if before.is_none() {
             log::warn!("{line}");
         }
@@ -75,13 +81,15 @@ impl HubPairing {
         }
     }
 
-    /// Forgets the refused connection of `agent`, whom a person removed:
-    /// its removal tells the browsers.
-    pub(super) fn forget_refused(&self, agent: AgentId) {
+    /// Forgets the refused connection of `agent`, whom a person removed or
+    /// whose connection went live: whether there was one. The caller tells
+    /// the browsers.
+    pub(super) fn forget_refused(&self, agent: AgentId) -> bool {
         self.refused_connections
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .remove(&agent);
+            .remove(&agent)
+            .is_some()
     }
 
     /// Forgets the refused connection of `agent`, whose connection got past
@@ -100,7 +108,7 @@ impl HubPairing {
     }
 }
 
-fn refused_event(agent: AgentId) -> UiEvent {
+pub(super) fn refused_event(agent: AgentId) -> UiEvent {
     UiEvent::MachineRefused {
         machine: agent.as_uuid().to_string(),
     }

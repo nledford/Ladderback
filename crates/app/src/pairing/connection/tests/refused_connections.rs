@@ -175,3 +175,68 @@ async fn a_forged_refusal_of_an_online_machine_is_not_kept() {
     channel.receive_heartbeat_ack().await.unwrap();
     assert_eq!(hub.pairing.refused_connection(agent_id(1)), None);
 }
+
+/// A forged refusal whose read of the registry is still under way when the
+/// machine's connection goes live keeps nothing: the refusal is decided
+/// after the read, under the lock going live takes (#2031).
+#[tokio::test]
+async fn a_forged_refusal_still_reading_when_the_machine_goes_live_is_not_kept() {
+    let leasing = super::leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    let hub = &leasing.hub;
+    let (_, mut channel) = connecting(
+        leasing.identity.clone(),
+        Arc::new(LoopbackHubConnector::to(hub.pairing.clone())),
+    )
+    .connect_channel(agent_id(1), hostname(1), None, None)
+    .await
+    .unwrap();
+    let gate = Arc::new(futures::lock::Mutex::new(()));
+    let held = gate.lock().await;
+    hub.registry.hold_next_read(gate.clone());
+    let forging = forge_refusal(hub);
+    futures::pin_mut!(forging);
+    assert!(
+        futures::poll!(forging.as_mut()).is_pending(),
+        "the read is held"
+    );
+    let live = async {
+        channel.send_heartbeat(None).await.unwrap();
+        channel.receive_heartbeat_ack().await.unwrap();
+    };
+    futures::pin_mut!(live);
+    // The machine's first message after its `Welcome` is on its way while
+    // the forged refusal reads the registry.
+    let _ = futures::poll!(live.as_mut());
+    drop(held);
+    futures::join!(forging, live);
+    assert!(hub.pairing.is_online(agent_id(1)));
+    assert_eq!(hub.pairing.refused_connection(agent_id(1)), None);
+}
+
+/// A forged refusal whose read of the registry is under way when a person
+/// removes the machine keeps nothing (#2031).
+#[tokio::test]
+async fn a_forged_refusal_still_reading_when_the_machine_is_removed_is_not_kept() {
+    let hub = hub(1);
+    let _identity = approved(&hub).await;
+    let key = hub.registry.agent(agent_id(1)).await.unwrap().unwrap().key;
+    let gate = Arc::new(futures::lock::Mutex::new(()));
+    let held = gate.lock().await;
+    hub.registry.hold_next_read(gate.clone());
+    let forging = forge_refusal(&hub);
+    futures::pin_mut!(forging);
+    assert!(
+        futures::poll!(forging.as_mut()).is_pending(),
+        "the read is held"
+    );
+    let removing = hub
+        .pairing
+        .remove_now(agent_id(1), key, domain::fleet::Leaving::Removed);
+    futures::pin_mut!(removing);
+    // The removal is asked while the forged refusal reads the registry.
+    let _ = futures::poll!(removing.as_mut());
+    drop(held);
+    let ((), removed) = futures::join!(forging, removing);
+    removed.unwrap().unwrap();
+    assert_eq!(hub.pairing.refused_connection(agent_id(1)), None);
+}
