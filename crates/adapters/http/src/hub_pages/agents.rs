@@ -226,6 +226,7 @@ fn agent_dto(listed: &ListedAgent, now: Timestamp) -> api::HubAgentDto {
     api::HubAgentDto {
         machine_id: record.agent_id.as_uuid().to_string(),
         hostname: record.hostname.as_str().to_owned(),
+        name_key: record.hostname_key().as_str().to_owned(),
         key: record.key.to_hex(),
         fingerprint: Fingerprint::of_key(&record.key).to_string(),
         status,
@@ -256,7 +257,10 @@ fn agent_dto(listed: &ListedAgent, now: Timestamp) -> api::HubAgentDto {
                 held_for: shown_for(until, now),
             }),
         recovered: listed.intake.is_some(),
-        shares_name: listed.intake.is_some_and(|flags| flags.shares_name),
-        shares_id: listed.intake.is_some_and(|flags| flags.shares_id),
+        shares_name: listed
+            .intake
+            .as_ref()
+            .is_some_and(|flags| flags.shares_name),
+        shares_id: listed.intake.as_ref().is_some_and(|flags| flags.shares_id),
     }
 }

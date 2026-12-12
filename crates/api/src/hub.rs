@@ -387,12 +387,15 @@ pub struct LookalikeDto {
 /// from the Recovery Kit is `recovered`, waiting under its own machine ID
 /// and key with no token, and flagged when another waiting machine, or a
 /// registered one, `shares-name` with it, or another waiting machine
-/// `shares-id` with it (§16, decision 185).
+/// `shares-id` with it (§16, decision 185). Its `name-key` is what the hub
+/// compares hostnames by (decision 120, "Hostnames"): two rows with one are
+/// one name on the hub, however their hostnames are written.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct HubAgentDto {
     pub machine_id: String,
     pub hostname: String,
+    pub name_key: String,
     pub key: String,
     pub fingerprint: String,
     pub status: AgentStatusDto,

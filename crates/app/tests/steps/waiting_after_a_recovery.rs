@@ -789,7 +789,10 @@ async fn one_laptop_named(agent: &mut Agent, name: String) {
 /// recovery, in the order they began waiting.
 async fn flags(world: &PairingWorld) -> Vec<IntakeFlags> {
     let listed = world.listed().await;
-    let flags: Vec<IntakeFlags> = listed.iter().filter_map(|agent| agent.intake).collect();
+    let flags: Vec<IntakeFlags> = listed
+        .iter()
+        .filter_map(|agent| agent.intake.clone())
+        .collect();
     assert_eq!(flags.len(), 2, "{listed:?}");
     flags
 }
@@ -799,8 +802,9 @@ async fn both_share_name(agent: &mut Agent) {
     let shared = IntakeFlags {
         shares_name: true,
         shares_id: false,
+        looks_like: None,
     };
-    assert_eq!(flags(&agent.pairing).await, [shared, shared]);
+    assert_eq!(flags(&agent.pairing).await, [shared.clone(), shared]);
 }
 
 #[then("both wait, each flagged as sharing its machine ID")]
@@ -808,8 +812,139 @@ async fn both_share_id(agent: &mut Agent) {
     let shared = IntakeFlags {
         shares_name: false,
         shares_id: true,
+        looks_like: None,
     };
-    assert_eq!(flags(&agent.pairing).await, [shared, shared]);
+    assert_eq!(flags(&agent.pairing).await, [shared.clone(), shared]);
+}
+
+#[given(expr = "an approved machine named {string}")]
+async fn approved_named(agent: &mut Agent, name: String) {
+    let world = &mut agent.pairing;
+    let machine = Machine::new(21, &name);
+    world.pairs_with_token(&machine).await;
+    let key = PairingWorld::key_held(&machine).await;
+    let hub = world.hub();
+    hub.registry
+        .approve(machine.agent_id, key, hub.clock.now())
+        .await
+        .unwrap()
+        .expect("the machine is approved");
+}
+
+#[when(expr = "a machine named {string} follows the recovery and connects")]
+async fn named_follows_and_connects(agent: &mut Agent, name: String) {
+    let world = &mut agent.pairing;
+    let machine = world.following(22, &name).await;
+    world.connect_from(&machine, Some(address(3))).await;
+    world.told_waiting();
+}
+
+#[given(
+    expr = "a machine named {string} and one named {string}, with a Cyrillic а, that both follow the recovery"
+)]
+async fn two_lookalikes_follow(agent: &mut Agent, first: String, second: String) {
+    let world = &mut agent.pairing;
+    let one = world.following(23, &first).await;
+    let other = world.following(24, &second).await;
+    world.intake.others.extend([one, other]);
+}
+
+#[given(
+    expr = "a laptop and a stranger that both name themselves {string}, and a machine named {string}, with a Cyrillic а, that follows the recovery"
+)]
+async fn laptop_stranger_and_lookalike(agent: &mut Agent, name: String, lookalike: String) {
+    let world = &mut agent.pairing;
+    let laptop = world.first().clone();
+    assert_eq!(laptop.hostname.as_str(), name);
+    let stranger = world.following(2, &name).await;
+    let other = world.following(25, &lookalike).await;
+    world.intake.others.extend([laptop, stranger, other]);
+}
+
+/// The machines the scenario named, in the order it named them, connect
+/// from addresses of their own and wait.
+async fn all_connect(world: &mut PairingWorld) {
+    let machines = world.intake.others.clone();
+    for (n, machine) in (5..).zip(&machines) {
+        world.connect_from(machine, Some(address(n))).await;
+        world.told_waiting();
+    }
+}
+
+#[when("both connect")]
+async fn both_connect(agent: &mut Agent) {
+    all_connect(&mut agent.pairing).await;
+}
+
+#[when("the three connect")]
+async fn three_connect(agent: &mut Agent) {
+    all_connect(&mut agent.pairing).await;
+}
+
+/// The machines waiting after the recovery, as the rebuilt hub's page
+/// lists them, in the order they began waiting.
+async fn waiting_rows(world: &PairingWorld) -> Vec<ListedAgent> {
+    world
+        .listed()
+        .await
+        .into_iter()
+        .filter(|listed| listed.intake.is_some())
+        .collect()
+}
+
+#[then(expr = "the hub lists {string} waiting after the recovery, looking like {string}")]
+async fn listed_looking_like(agent: &mut Agent, name: String, like: String) {
+    let rows = waiting_rows(&agent.pairing).await;
+    let [row] = rows.as_slice() else {
+        panic!("one machine waits: {rows:?}");
+    };
+    assert_eq!(row.record.hostname.as_str(), name);
+    assert_eq!(
+        row.looks_like.as_ref().map(|other| other.hostname.as_str()),
+        Some(like.as_str()),
+        "{row:?}"
+    );
+}
+
+#[then("each waits, looking like the other")]
+async fn each_looks_like_the_other(agent: &mut Agent) {
+    let rows = waiting_rows(&agent.pairing).await;
+    let looked: Vec<(AgentId, Option<AgentId>)> = rows
+        .iter()
+        .map(|row| {
+            (
+                row.record.agent_id,
+                row.looks_like.as_ref().map(|other| other.agent_id),
+            )
+        })
+        .collect();
+    let [(one, _), (other, _)] = looked.as_slice() else {
+        panic!("two machines wait: {rows:?}");
+    };
+    assert_eq!(looked, [(*one, Some(*other)), (*other, Some(*one))]);
+}
+
+#[then(
+    expr = "the two named {string} wait, each flagged as sharing its name and looking like {string}, not like each other"
+)]
+async fn namesakes_look_like_the_lookalike(agent: &mut Agent, name: String, like: String) {
+    let rows = waiting_rows(&agent.pairing).await;
+    let namesakes: Vec<&ListedAgent> = rows
+        .iter()
+        .filter(|row| row.record.hostname.as_str() == name)
+        .collect();
+    assert_eq!(namesakes.len(), 2, "{rows:?}");
+    for row in namesakes {
+        assert!(
+            row.intake.as_ref().is_some_and(|flags| flags.shares_name),
+            "{row:?}"
+        );
+        assert_eq!(
+            row.looks_like.as_ref().map(|other| other.hostname.as_str()),
+            Some(like.as_str()),
+            "{row:?}"
+        );
+    }
 }
 
 #[then("the copy is refused as another computer under the laptop's machine ID")]
@@ -981,7 +1116,8 @@ async fn laptop_waits_listed(agent: &mut Agent) {
         row.intake,
         Some(IntakeFlags {
             shares_name: false,
-            shares_id: false
+            shares_id: false,
+            looks_like: None,
         })
     );
 }

@@ -107,6 +107,42 @@ async fn page_says_waiting(agent: &mut Agent) {
     assert_eq!(machine.fingerprint, paired.fingerprint);
 }
 
+// What the review of a machine waiting after a recovery sends the person
+// to compare: the fingerprint the machine's own page shows, waiting, once
+// the rebuilt hub has said so (decision 185).
+#[then("the machine's page says it waits for approval, with the fingerprint the hub's page shows")]
+async fn page_says_waiting_after_recovery(agent: &mut Agent) {
+    let (status, listed) = page_asks(agent, "GET", api::HUB_MACHINES_PATH, String::new()).await;
+    assert_eq!(status, 200, "{listed}");
+    let listed: api::HubAgentsDto =
+        serde_json::from_str(&listed).unwrap_or_else(|error| panic!("{error}: {listed}"));
+    let [machine] = listed.machines.as_slice() else {
+        panic!("one machine: {listed:?}");
+    };
+    let address = agent
+        .pairing_terminal
+        .machine_address
+        .expect("the machine's daemon serves");
+    let started = std::time::Instant::now();
+    let within = super::staying_connected::SHOWN_WITHIN;
+    let mut last = None;
+    while started.elapsed() < within {
+        let (status, body) =
+            blocking(move || exchange_at(address, "GET", api::MACHINE_PAIRING_PATH, "")).await;
+        assert_eq!(status, 200, "{body}");
+        let pairing: api::MachinePairingDto =
+            serde_json::from_str(&body).unwrap_or_else(|error| panic!("{error}: {body}"));
+        // The old hub's approval stands until the rebuilt hub has answered.
+        if let Some(heard) = pairing.heard.as_ref().filter(|heard| !heard.approved) {
+            assert_eq!(heard.fingerprint, machine.fingerprint, "{body}");
+            return;
+        }
+        last = Some(body);
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    panic!("the machine's page said nothing of the hub within {within:?}: {last:?}");
+}
+
 // The machine's daemon took the token in its page's requests, so its log,
 // not only the hub's, holds nothing of it (I4).
 #[then("the machine's log holds nothing of the token")]

@@ -1090,7 +1090,7 @@ fn the_hubs_machines_go_by_machine_on_the_wire() {
     );
     assert_eq!(HUB_DASHBOARD_PATH, "/api/v1/hub/dashboard");
     let listed = serde_json::json!({"machines": [{
-        "machine-id": "m", "hostname": "h", "key": "k", "fingerprint": "f",
+        "machine-id": "m", "hostname": "h", "name-key": "h", "key": "k", "fingerprint": "f",
         "status": "pending", "since": "s", "seconds-ago": 1,
         "looks-like": {"machine-id": "o", "hostname": "h2", "last-seen": "t"},
     }]});

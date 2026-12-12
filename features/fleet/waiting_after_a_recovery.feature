@@ -35,6 +35,21 @@ Feature: A hub rebuilt from its Recovery Kit takes its machines back waiting
     When the laptop and the stranger connect to the rebuilt hub
     Then both wait, each flagged as sharing its machine ID
 
+  Scenario: A waiting machine whose name looks like a registered machine's is flagged with it
+    Given an approved machine named "macbook"
+    When a machine named "rnacbook" follows the recovery and connects
+    Then the hub lists "rnacbook" waiting after the recovery, looking like "macbook"
+
+  Scenario: Two waiting machines whose names look alike flag each other
+    Given a machine named "laptop" and one named "lаptop", with a Cyrillic а, that both follow the recovery
+    When both connect
+    Then each waits, looking like the other
+
+  Scenario: A waiting machine that shares a name is flagged as looking like a lookalike, not like its namesake
+    Given a laptop and a stranger that both name themselves "laptop", and a machine named "lаptop", with a Cyrillic а, that follows the recovery
+    When the three connect
+    Then the two named "laptop" wait, each flagged as sharing its name and looking like "lаptop", not like each other
+
   Scenario: A second computer under one machine ID and key is refused, as for a paired machine
     Given the laptop waits after the recovery
     When a copy of the laptop's data folder on another computer connects to the rebuilt hub

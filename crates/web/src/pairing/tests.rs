@@ -5,6 +5,7 @@ fn paired_machine_keeps_its_last_row_and_stops_acting_when_no_longer_waiting() {
     let agent = |id: &str, status| HubAgentDto {
         machine_id: id.to_owned(),
         hostname: id.to_owned(),
+        name_key: id.to_owned(),
         key: format!("key-{id}"),
         fingerprint: format!("fingerprint-{id}"),
         status,

@@ -4,7 +4,7 @@ use jiff::SignedDuration;
 use uuid::Uuid;
 
 use super::*;
-use crate::fleet::{AgentStatus, KEY_BYTES};
+use crate::fleet::{AgentStatus, KEY_BYTES, Lookalike};
 
 fn key(byte: u8) -> PublicKey {
     PublicKey::from_bytes([byte; KEY_BYTES]).unwrap()
@@ -550,19 +550,23 @@ fn shared_names_and_ids_are_flagged() {
         [
             IntakeFlags {
                 shares_name: true,
-                shares_id: false
+                shares_id: false,
+                looks_like: None,
             },
             IntakeFlags {
                 shares_name: true,
-                shares_id: false
+                shares_id: false,
+                looks_like: None,
             },
             IntakeFlags {
                 shares_name: false,
-                shares_id: true
+                shares_id: true,
+                looks_like: None,
             },
             IntakeFlags {
                 shares_name: false,
-                shares_id: true
+                shares_id: true,
+                looks_like: None,
             },
             IntakeFlags::default(),
         ]
@@ -587,9 +591,154 @@ fn a_name_a_registered_machine_holds_is_flagged() {
         [
             IntakeFlags {
                 shares_name: true,
-                shares_id: false
+                shares_id: false,
+                looks_like: None,
             },
             IntakeFlags::default(),
+        ]
+    );
+}
+
+/// A waiting machine whose name only looks like a registered machine's is
+/// flagged with that machine, as a pending one is (decision 120); a name
+/// whose skeleton differs is flagged with nothing.
+#[test]
+fn an_entry_whose_name_looks_like_a_registered_agents_is_flagged_with_it() {
+    let rnacbook = IntakeEntry {
+        hostname: name("rnacbook"),
+        ..entry(0, -60, IntakeFrom::Proxied)
+    };
+    let nas = IntakeEntry {
+        hostname: name("nas"),
+        ..entry(1, -30, IntakeFrom::Proxied)
+    };
+    let flags = intake_flags(
+        &[rnacbook, nas],
+        &[record(500, "desktop"), record(501, "macbook")],
+    );
+    assert_eq!(
+        flags,
+        [
+            IntakeFlags {
+                looks_like: Some(Lookalike {
+                    agent_id: id(501),
+                    hostname: name("macbook"),
+                    last_seen: at(-50),
+                }),
+                ..IntakeFlags::default()
+            },
+            IntakeFlags::default(),
+        ]
+    );
+}
+
+/// Two waiting machines whose names look alike flag each other; a
+/// registered lookalike comes before a waiting one, and of waiting ones
+/// the oldest comes first.
+#[test]
+fn entries_whose_names_look_alike_flag_each_other() {
+    let laptop = IntakeEntry {
+        hostname: name("laptop"),
+        ..entry(0, -60, IntakeFrom::Proxied)
+    };
+    let cyrillic = IntakeEntry {
+        hostname: name("l\u{430}ptop"),
+        ..entry(1, -30, IntakeFrom::Proxied)
+    };
+    let third = IntakeEntry {
+        hostname: name("Iaptop"),
+        last_seen: at(-5),
+        ..entry(2, -10, IntakeFrom::Proxied)
+    };
+    let of = |entry: &IntakeEntry| Lookalike {
+        agent_id: entry.agent_id,
+        hostname: entry.hostname.clone(),
+        last_seen: entry.last_seen,
+    };
+    let looked: Vec<Option<Lookalike>> =
+        intake_flags(&[laptop.clone(), cyrillic.clone(), third.clone()], &[])
+            .into_iter()
+            .map(|flags| flags.looks_like)
+            .collect();
+    assert_eq!(
+        looked,
+        [Some(of(&cyrillic)), Some(of(&laptop)), Some(of(&laptop))]
+    );
+    let registered: Vec<Option<AgentId>> = intake_flags(
+        &[laptop, cyrillic],
+        &[
+            record(500, "nas"),
+            record(501, "IAPTOP"),
+            record(502, "lapt\u{43e}p"),
+        ],
+    )
+    .into_iter()
+    .map(|flags| flags.looks_like.map(|like| like.agent_id))
+    .collect();
+    assert_eq!(registered, [Some(id(501)), Some(id(501))]);
+}
+
+/// A machine whose name shares a hostname key with another, waiting or
+/// registered, is flagged as sharing it, never as looking like it: it
+/// looks like the next lookalike instead.
+#[test]
+fn an_entry_sharing_a_name_key_is_not_flagged_as_looking_like_it() {
+    let laptop = IntakeEntry {
+        hostname: name("Laptop"),
+        ..entry(0, -60, IntakeFrom::Proxied)
+    };
+    let stranger = IntakeEntry {
+        hostname: name("laptop"),
+        ..entry(1, -30, IntakeFrom::Proxied)
+    };
+    let shared = |like: u128, hostname: &str| IntakeFlags {
+        shares_name: true,
+        shares_id: false,
+        looks_like: Some(Lookalike {
+            agent_id: id(like),
+            hostname: name(hostname),
+            last_seen: at(-50),
+        }),
+    };
+    assert_eq!(
+        intake_flags(&[laptop.clone(), stranger], &[record(501, "IAPTOP")]),
+        [shared(501, "IAPTOP"), shared(501, "IAPTOP")]
+    );
+    assert_eq!(
+        intake_flags(
+            &[laptop],
+            &[record(500, "LAPTOP"), record(502, "lapt\u{43e}p")]
+        ),
+        [shared(502, "lapt\u{43e}p")]
+    );
+}
+
+/// An entry never looks like itself, nor like its twin under its ID and
+/// name, which comes before it: it looks like the later lookalike.
+#[test]
+fn an_entry_never_looks_like_itself_or_its_twin_under_its_id_and_name() {
+    let laptop = IntakeEntry {
+        hostname: name("laptop"),
+        ..entry(0, -60, IntakeFrom::Proxied)
+    };
+    let twin = IntakeEntry {
+        key: key(77),
+        ..laptop.clone()
+    };
+    let cyrillic = IntakeEntry {
+        hostname: name("l\u{430}ptop"),
+        ..entry(1, -30, IntakeFrom::Proxied)
+    };
+    let looked: Vec<Option<AgentId>> = intake_flags(&[laptop.clone(), twin, cyrillic.clone()], &[])
+        .into_iter()
+        .map(|flags| flags.looks_like.map(|like| like.agent_id))
+        .collect();
+    assert_eq!(
+        looked,
+        [
+            Some(cyrillic.agent_id),
+            Some(cyrillic.agent_id),
+            Some(laptop.agent_id)
         ]
     );
 }
