@@ -19,7 +19,7 @@ A bug fix starts with a test that reproduces the bug.
 **How CI makes skipping it visible.** No tool can prove a test was written before the code. These checks make skipping test-first visible and costly:
 
 1. **Red-first check**, for pull requests labeled `behaviour`.
-   - **What it runs.** The pull request's first commit is a `test:` commit that adds the new tests and scenarios, with `todo!()` stubs for any new API so that it compiles. CI checks out that commit and runs exactly the tests it added, by name (`cargo test -- --exact`, and the new scenarios by name in both the Rust and the `@ui` runner).
+   - **What it runs.** The pull request's first commit is a `test:` commit that adds the new tests and scenarios, with `todo!()` stubs for any new API so that it compiles. CI checks out that commit and runs exactly the tests it added, by name (`cargo test -- --exact`, and the new scenarios by name in both the Rust and the `@ui` runner). An `#[ignore]`d test isn't one of them: it never runs, so it can't be red.
    - **Each one must fail at run time.** A compile error doesn't count, because it would pass vacuously. A test that already passes specifies nothing new.
    - **Why each scenario is red.** Under each red scenario the log prints `failed at:`, its first failing step and the error's message on one line, cut at 200 characters, so a reviewer can tell the expected assertion from a page that never loaded or a server error. A report the script can't read prints `no failing step in the runner's output`; the scenario still counts as red.
    - **An undefined step.** A step with no definition is red in the Rust runners and shows as such; in the `@ui` runner it is reported as undefined, which is not a failure, so the check says `GREEN`.

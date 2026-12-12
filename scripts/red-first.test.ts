@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { needsBrowsers, parseScenarios } from "./red-first.ts";
+import { needsBrowsers, parseScenarios, runTests } from "./red-first.ts";
 
 const plain = `Feature: Shifts
 
@@ -103,4 +103,11 @@ test("--plan prints whether the first commit after the base needs browsers", () 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("an ignored test is not one the check runs", () => {
+  const listed = "tests::a_new_test: test\ntests::guard_entry: test\ntests::a_bench: benchmark\n\n2 tests, 1 benchmark\n";
+  const ignored = "tests::guard_entry: test\n";
+  assert.deepEqual(runTests(listed, ignored), ["tests::a_new_test"]);
+  assert.deepEqual(runTests(listed, ""), ["tests::a_new_test", "tests::guard_entry"]);
 });
