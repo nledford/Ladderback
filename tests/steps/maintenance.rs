@@ -671,6 +671,19 @@ async fn check_warnings_name_the_pack(agent: &mut Agent) {
     );
 }
 
+/// No finding sends the person to another program, or to a command that
+/// repairs or prunes the repository from outside Ladderback (I5).
+#[then("no warning of the check names another program or a repair command")]
+async fn check_names_no_command(agent: &mut Agent) {
+    let detail = operation_detail(agent, &started(agent)).await;
+    for warning in &detail.warnings {
+        let words = warning.detail.to_lowercase();
+        for named in ["rustic", "restic", "repair index", "run prune", "to repair"] {
+            assert!(!words.contains(named), "{named} named: {warning:?}");
+        }
+    }
+}
+
 #[then("the operation log holds no maintenance operation")]
 async fn log_holds_no_maintenance(agent: &mut Agent) {
     api_get(agent, "/api/v1/operations?limit=50").await;

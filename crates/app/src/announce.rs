@@ -135,6 +135,19 @@ pub fn warning_args(warning: &Warning) -> Vec<MsgArg> {
     }
 }
 
+/// `warning` as a page, a program or an MCP client reads it in an
+/// operation's detail. A check's finding in rustic's words keeps them
+/// without any advice to run a command, which a check recorded before
+/// #2180 still holds in the log (I5).
+pub fn warning_dto(warning: &Warning) -> api::OperationWarningDto {
+    api::OperationWarningDto {
+        code: warning_code(warning.kind),
+        item: warning.item.clone(),
+        during: warning.during.clone(),
+        detail: warning.detail.clone(),
+    }
+}
+
 /// The news that `operation` met `warning`, as a page is told of it while
 /// the operation runs.
 pub(crate) fn operation_warning(operation: OperationId, warning: &Warning) -> UiEvent {
@@ -648,6 +661,37 @@ mod tests {
         assert_eq!(
             warning_args(&warning(WarningKind::Hook, None, "exit 3")),
             []
+        );
+    }
+
+    /// A check recorded before #2180 kept rustic's advice to run `rustic
+    /// repair index` in its log; an operation's detail never hands it on
+    /// (I5), and leaves another warning's words as they are.
+    #[test]
+    fn an_operations_detail_leaves_out_rustics_advice_a_stored_finding_holds() {
+        let stored = |kind, detail: &str| Warning {
+            kind,
+            item: None,
+            during: "check".to_owned(),
+            detail: detail.to_owned(),
+        };
+        let old = "pack abababab not referenced in index. Can be a parallel backup job. To repair: 'rustic repair index'.";
+        for kind in [WarningKind::CheckWarning, WarningKind::CheckError] {
+            assert_eq!(
+                warning_dto(&stored(kind, old)),
+                api::OperationWarningDto {
+                    code: warning_code(kind),
+                    item: None,
+                    during: "check".to_owned(),
+                    detail: "pack abababab not referenced in index. Can be a parallel backup job."
+                        .to_owned(),
+                }
+            );
+        }
+        let words = "permission denied. To repair: nothing";
+        assert_eq!(
+            warning_dto(&stored(WarningKind::SourceUnreadable, words)).detail,
+            words
         );
     }
 
