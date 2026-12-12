@@ -22,8 +22,6 @@
 //! stopping it (§16, decision 219).
 
 use std::collections::BTreeMap;
-#[cfg(unix)]
-use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Stdio};
 #[cfg(unix)]
@@ -597,18 +595,19 @@ impl ReadServers {
 /// and not yet stopped, until shutdown closes them: then `None`, and no
 /// command starts any more. Each is the group of a command's lifeline
 /// guard, named by the guard's ID, which no other process can take while
-/// the guard is unreaped.
+/// the guard is unreaped, with the ID of the command started in it, which
+/// is its own while the command is unreaped.
 #[cfg(unix)]
-struct Groups(Mutex<Option<BTreeSet<u32>>>);
+struct Groups(Mutex<Option<BTreeMap<u32, u32>>>);
 
 // The process runs at most one daemon. These groups belong to that process,
 // not to the retention calls (whose blocking tasks can outlive shutdown).
 #[cfg(unix)]
-static ACTIVE: Groups = Groups(Mutex::new(Some(BTreeSet::new())));
+static ACTIVE: Groups = Groups(Mutex::new(Some(BTreeMap::new())));
 
 #[cfg(unix)]
 impl Groups {
-    fn lock(&self) -> MutexGuard<'_, Option<BTreeSet<u32>>> {
+    fn lock(&self) -> MutexGuard<'_, Option<BTreeMap<u32, u32>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -616,16 +615,23 @@ impl Groups {
         self.lock().is_none()
     }
 
-    /// Whether the group `id` leads is taken: not once they are closed.
-    fn register(&self, id: u32) -> bool {
-        self.lock().as_mut().is_some_and(|groups| groups.insert(id))
+    /// Whether the group `id` leads, and the server `server` started in
+    /// it, are taken: not once they are closed.
+    fn register(&self, id: u32, server: u32) -> bool {
+        self.lock()
+            .as_mut()
+            .is_some_and(|groups| groups.insert(id, server).is_none())
     }
 
-    /// Kills every group still registered and takes no more.
+    /// Kills every group still registered, and its server by its own ID,
+    /// in case it left the group, and takes no more. A server is
+    /// registered until its stop has killed it, before it is reaped, so
+    /// its ID is still its own.
     fn close(&self) {
         if let Some(groups) = self.lock().take() {
-            for id in groups {
+            for (id, server) in groups {
                 kill_group(id);
+                kill_process(server);
             }
         }
     }
@@ -725,16 +731,17 @@ impl Rclone {
         Ok(rclone)
     }
 
-    /// Registers its group with `groups`, or fails once they are closed.
+    /// Registers its group and its server with `groups`, or fails once
+    /// they are closed.
     #[cfg(unix)]
     fn register(&self, groups: &Groups) -> RusticResult<()> {
-        let id = self
+        let ids = self
             .child
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
-            .map(|server| server.guard.group());
-        if id.is_some_and(|id| groups.register(id)) {
+            .map(|server| (server.guard.group(), server.child.id()));
+        if ids.is_some_and(|(id, server)| groups.register(id, server)) {
             Ok(())
         } else {
             Err(stopping())
@@ -793,6 +800,17 @@ impl Drop for Rclone {
         if let Some(reader) = self.reader.take() {
             let _ = reader.join();
         }
+    }
+}
+
+/// Kills the process `id`. One already gone has nothing left to kill.
+#[cfg(unix)]
+fn kill_process(id: u32) {
+    use nix::sys::signal::{Signal, kill};
+    use nix::unistd::Pid;
+
+    if let Ok(pid) = i32::try_from(id) {
+        let _ = kill(Pid::from_raw(pid), Signal::SIGKILL);
     }
 }
 
@@ -1909,15 +1927,15 @@ mod tests {
             ACTIVE
                 .lock()
                 .as_ref()
-                .is_some_and(|groups| groups.contains(&group) && !groups.contains(&pid)),
-            "the registry doesn't hold the guard's group alone"
+                .is_some_and(|groups| groups.get(&group) == Some(&pid)),
+            "the registry doesn't hold the guard's group, with the server"
         );
         drop(rclone);
         assert!(
             ACTIVE
                 .lock()
                 .as_ref()
-                .is_some_and(|groups| !groups.contains(&group)),
+                .is_some_and(|groups| !groups.contains_key(&group)),
             "a stopped server's group is still registered"
         );
     }
