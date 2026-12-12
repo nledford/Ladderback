@@ -2048,20 +2048,12 @@ mod tests {
     #[test]
     fn a_server_that_left_its_guard_s_group_is_still_stopped() {
         use nix::sys::signal::{Signal, kill};
-        use nix::unistd::{Pid, getpgid};
 
-        let mut command = Command::new("perl");
-        let _ = command.args(["-MPOSIX", "-e", "POSIX::setsid(); exec 'sleep', '600'"]);
+        let Some(mut command) = leaving_its_group() else {
+            testkit::skip!("perl isn't installed: nothing here leaves its group");
+        };
         let rclone = Rclone::spawn(&mut command, &servers(), in_time(), version_failed).unwrap();
-        let pid = Pid::from_raw(i32::try_from(rclone.pid().unwrap()).unwrap());
-        let since = Instant::now();
-        while getpgid(Some(pid)) != Ok(pid) {
-            assert!(
-                since.elapsed() < REACHED,
-                "the server never left its guard's group"
-            );
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        let pid = left_its_group(&rclone);
         let (stopped, ended) = std::sync::mpsc::channel();
         let stopping = std::thread::spawn(move || {
             drop(rclone);
@@ -2073,6 +2065,84 @@ mod tests {
         assert!(
             ended,
             "the stop waited for a server outside its guard's group"
+        );
+    }
+
+    /// A server that leaves its guard's group (`setsid`) and then lives,
+    /// run through `perl`, which every Unix this builds on has but which
+    /// a system may lack: `None` without it.
+    #[cfg(unix)]
+    fn leaving_its_group() -> Option<Command> {
+        let mut probe = Command::new("perl");
+        let _ = probe
+            .args(["-e", "1"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let found = spawn_gate::hold(|| probe.status()).is_ok_and(|status| status.success());
+        found.then(|| {
+            let mut command = Command::new("perl");
+            let _ = command.args(["-MPOSIX", "-e", "POSIX::setsid(); exec 'sleep', '600'"]);
+            command
+        })
+    }
+
+    /// Waits until `rclone`'s server has left its guard's group, and
+    /// returns its process ID.
+    #[cfg(unix)]
+    fn left_its_group(rclone: &Rclone) -> nix::unistd::Pid {
+        use nix::unistd::{Pid, getpgid};
+
+        let pid = Pid::from_raw(i32::try_from(rclone.pid().unwrap()).unwrap());
+        let since = Instant::now();
+        while getpgid(Some(pid)) != Ok(pid) {
+            assert!(
+                since.elapsed() < REACHED,
+                "the server never left its guard's group"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        pid
+    }
+
+    /// Shutdown's sweep (`stop_retention_commands`, which closes the
+    /// registry) kills a server that left its guard's group as well:
+    /// shutdown may abandon the evaluation that would stop it (#2042).
+    #[cfg(unix)]
+    #[test]
+    fn shutdown_kills_a_server_that_left_its_guard_s_group() {
+        use nix::sys::signal::{Signal, kill};
+
+        let Some(mut command) = leaving_its_group() else {
+            testkit::skip!("perl isn't installed: nothing here leaves its group");
+        };
+        let rclone = Rclone::spawn(&mut command, &servers(), in_time(), version_failed).unwrap();
+        let pid = left_its_group(&rclone);
+        // A registry of its own: closing the process's would refuse every
+        // other test's start.
+        let groups = Groups(Mutex::new(Some(Default::default())));
+        rclone.register(&groups).unwrap();
+        groups.close();
+        let since = Instant::now();
+        let killed = loop {
+            let status = rclone
+                .child
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_mut()
+                .map(|server| server.child.try_wait().unwrap());
+            if let Some(Some(status)) = status {
+                break Some(status);
+            }
+            if since.elapsed() > Duration::from_secs(5) {
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let _ = kill(pid, Signal::SIGKILL);
+        drop(rclone);
+        assert!(
+            killed.is_some(),
+            "the sweep left a server outside its guard's group running"
         );
     }
 
