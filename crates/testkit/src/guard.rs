@@ -29,8 +29,21 @@ pub fn program() -> PathBuf {
 /// libtest's test names leave out) and nothing else.
 #[must_use]
 pub fn entry_arguments(module: &str) -> Vec<OsString> {
-    let _ = module;
-    todo!()
+    let entry = match module.split_once("::") {
+        Some((_, path)) => format!("{path}::lifeline_guard_entry"),
+        None => "lifeline_guard_entry".to_owned(),
+    };
+    [
+        "--ignored",
+        "--exact",
+        &entry,
+        "--nocapture",
+        "--",
+        SENTINEL,
+    ]
+    .into_iter()
+    .map(OsString::from)
+    .collect()
 }
 
 /// The guard's arguments, when this run of the test binary is a guard's.

@@ -14,13 +14,18 @@ spawn-gate.workspace = true
 # (technical design §1); elsewhere nothing here is built.
 [target.'cfg(unix)'.dependencies]
 # `process` for the group and, on Linux, the guard's name; `poll` for the
-# ready line's deadline; `fs` for `/dev/null` in place of the guard's stderr.
-nix = { workspace = true, features = ["fs", "poll", "process", "signal"] }
+# ready line's deadline.
+nix = { workspace = true, features = ["poll", "process", "signal"] }
 # The guard outlives every signal its group is sent but SIGKILL.
 signal-hook.workspace = true
 
+[dev-dependencies]
+# A test binary run again as a guard.
+testkit.workspace = true
+
 [target.'cfg(unix)'.dev-dependencies]
-nix = { workspace = true, features = ["fs", "poll", "process", "signal"] }
+# `pthread` interrupts one thread's wait.
+nix = { workspace = true, features = ["poll", "process", "pthread", "signal"] }
 tempfile.workspace = true
 
 [lints]

@@ -9,11 +9,135 @@
 //! is gone, nobody is left to read it.
 
 use std::ffi::OsString;
+#[cfg(unix)]
+use std::time::Duration;
+
+/// What it exits with when its arguments or its group are not a guard's.
+const REFUSED: u8 = 2;
+
+/// The most grace a guard takes between its group's SIGTERM and SIGKILL.
+const MOST_GRACE_MS: u64 = 60_000;
 
 /// Runs the guard on `arguments` (those after `guard`), and returns what it
-/// exits with: 0 once released, [`REFUSED`] when it won't run. When it stops
+/// exits with: 0 once released, 2 when it won't run. When it stops
 /// its group it ends with it, by SIGKILL.
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> u8 {
-    let _ = arguments.into_iter();
-    todo!()
+    let Some((starter, grace_ms)) = parse(arguments) else {
+        return REFUSED;
+    };
+    #[cfg(unix)]
+    return unix::watch(starter, Duration::from_millis(grace_ms));
+    #[cfg(not(unix))]
+    {
+        let _ = (starter, grace_ms);
+        REFUSED
+    }
+}
+
+/// The starter's process ID and the grace in milliseconds, from exactly
+/// `--v1 --starter <pid> --grace-ms <n>`, the grace at most
+/// [`MOST_GRACE_MS`].
+fn parse(arguments: impl IntoIterator<Item = OsString>) -> Option<(u32, u64)> {
+    // One more than a guard's, so a longer list is refused unread.
+    let arguments: Vec<OsString> = arguments.into_iter().take(6).collect();
+    let [version, starter_flag, starter, grace_flag, grace] = arguments.as_slice() else {
+        return None;
+    };
+    if version != "--v1" || starter_flag != "--starter" || grace_flag != "--grace-ms" {
+        return None;
+    }
+    let starter = starter.to_str()?.parse().ok()?;
+    let grace = grace
+        .to_str()?
+        .parse()
+        .ok()
+        .filter(|grace| *grace <= MOST_GRACE_MS)?;
+    Some((starter, grace))
+}
+
+#[cfg(unix)]
+mod unix {
+    use std::io::{self, Read, Write};
+    use std::os::unix::process::parent_id;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::mpsc::{RecvTimeoutError, channel};
+    use std::thread;
+    use std::time::Duration;
+
+    use nix::sys::signal::{Signal, killpg};
+    use nix::unistd::{getpgrp, getpid};
+
+    use super::REFUSED;
+    use crate::{READY, RELEASE};
+
+    /// How often the guard checks that its parent is still the starter.
+    const PARENT_CHECK: Duration = Duration::from_millis(250);
+
+    /// What it exits with once released.
+    const RELEASED: u8 = 0;
+
+    /// What it exits with if its group's SIGKILL somehow left it running.
+    const STOPPED: u8 = 1;
+
+    /// Set by the signals the guard outlives; never read: what matters is
+    /// that they no longer end it.
+    static SIGNALED: AtomicBool = AtomicBool::new(false);
+
+    /// Watches for `starter` to go, and stops its group with `grace` when
+    /// it has.
+    pub(super) fn watch(starter: u32, grace: Duration) -> u8 {
+        if getpgrp() != getpid() {
+            return REFUSED;
+        }
+        // Not matched by `pkill ladderback`, which looks at this name.
+        #[cfg(target_os = "linux")]
+        let _ = nix::sys::prctl::set_name(c"ladderback-gd");
+        for signal in [
+            signal_hook::consts::SIGTERM,
+            signal_hook::consts::SIGINT,
+            signal_hook::consts::SIGHUP,
+            signal_hook::consts::SIGQUIT,
+        ] {
+            if signal_hook::flag::register(signal, &SIGNALED).is_err() {
+                return REFUSED;
+            }
+        }
+        let (said, heard) = channel();
+        let reading = thread::Builder::new()
+            .name("lifeline".to_owned())
+            .spawn(move || {
+                let mut byte = [0];
+                let read = io::stdin().read(&mut byte);
+                let _ = said.send(read.ok().filter(|read| *read == 1).map(|_| byte));
+            });
+        if reading.is_err() {
+            return REFUSED;
+        }
+        if parent_id() != starter {
+            return stop(grace);
+        }
+        // The last it says: the starter reads no further.
+        let _ = io::stderr().write_all(READY);
+        loop {
+            match heard.recv_timeout(PARENT_CHECK) {
+                Ok(Some([RELEASE])) => return RELEASED,
+                Ok(_) | Err(RecvTimeoutError::Disconnected) => return stop(grace),
+                Err(RecvTimeoutError::Timeout) => {
+                    if parent_id() != starter {
+                        return stop(grace);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Stops the guard's group, itself included: SIGTERM, which the guard
+    /// outlives, then SIGKILL once `grace` has passed.
+    fn stop(grace: Duration) -> u8 {
+        let group = getpid();
+        let _ = killpg(group, Signal::SIGTERM);
+        thread::sleep(grace);
+        let _ = killpg(group, Signal::SIGKILL);
+        STOPPED
+    }
 }
