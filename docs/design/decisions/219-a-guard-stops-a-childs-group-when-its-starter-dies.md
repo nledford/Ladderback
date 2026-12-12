@@ -1,0 +1,34 @@
+# Decision 219: A guard stops a child's group when its starter dies
+
+**On Unix, each `rclone version` and `rclone serve` the daemon starts to evaluate retention starts in the process group of a lifeline guard, started first: `ladderback guard --v1 --starter <pid> --grace-ms <n>`, the daemon run again with an empty environment. The guard holds the read end of a pipe only the daemon writes to, and stops its group (SIGTERM, then SIGKILL once the grace has passed) when that pipe ends or carries anything but the release byte, or when its parent is no longer the daemon. The `rclone` is still the daemon's own child, started into the guard's group; the registry of [decision 206](206-rclone-stops-with-its-process-group.md) holds the guard's group** (recorded 2026-12-12, #2042).
+
+## Why
+
+- **A daemon that dies without its sweep left `rclone` running.** Decision 206's sweep runs only on an orderly stop. A daemon ended by `SIGKILL`, the out-of-memory killer, a crash, or a `SIGHUP` from a closed terminal left a wrapped `rclone`'s group serving the repository. Something has to outlive the daemon to stop it, and the only thing that can is another process.
+- **One guard per child, not one per daemon.** A guard per child needs no protocol for adding and removing groups, and its group is its own: its process ID names the group, and while the daemon holds it unreaped no other process can take that ID, so a kill never reaches a stranger.
+- **The pipe's end isn't enough on its own.** A start forked by another thread holds a copy of every descriptor until its `exec`, the lifeline's write end included ([decision 58](58-one-child-starts-at-a-time.md)), so the pipe can stay open a moment after the daemon died. The guard also checks every 250 ms that its parent is still the daemon: a dead parent's children are given to another.
+- **The child stays the daemon's.** The daemon starts `rclone` into the guard's group with `process_group`, so its pipes, exit status and start errors are what they were. A guard that ran the child itself would have to pass all of that through.
+- **The guard is this program.** The daemon starts its workers by running itself; a guard is started the same way, so nothing more is installed. A test binary runs the guard through `testkit::guard_entry!`, since a library's tests can't reach the `ladderback` binary.
+
+## Consequences
+
+- **A crate of its own, `lifeline`,** beside `spawn-gate`: shared infrastructure, not an adapter. `engine` depends on it; the composition builds the `Guard` and hands it to `RusticRetention::new`. It is mutation-gated on pull requests: no child the daemon guards outlives it, and the guard gets none of the daemon's environment (I4).
+- **Started under the gate, waited for outside it.** The guard's start takes `spawn_gate::Held`, which only `spawn_gate::hold_with` makes, so its lifeline is close-on-exec before any other start can inherit it. Its ready line is waited for within the open's start deadline, outside the gate. A guard that doesn't start or isn't ready fails the open: `rclone` never starts unguarded.
+- **What the guard refuses.** It exits 2 and signals nothing unless its arguments are exactly a guard's (`--v1`, a starter ID, a grace of at most 60 s) and it leads its own group, so a stray run can't reach its caller's group. It outlives SIGTERM, SIGINT, SIGHUP and SIGQUIT sent to its group, and dies with its group's SIGKILL.
+- **No grace for `rclone`.** It holds nothing a SIGTERM would let it put right, so its guard kills at once.
+- **Stopping and reaping.** The daemon's stop kills the guard's group, waits for `rclone`, and then lets go of the guard: a reaper thread reaps it, so a drop never waits. Decision 206's fallback that killed the child alone when its group couldn't be signaled is gone: the guard's group can always be signaled while the daemon holds the guard.
+- **A daemon run under `nohup`** ignores a hangup, as the person meant it to: it keeps serving, and its `rclone` keeps running.
+
+## Known limits
+
+- **Off Unix, nothing changes:** there is no guard, and only the direct child is stopped.
+- **Up to 250 ms** after the daemon dies, and longer if the system is starved, `rclone` still runs.
+- **A guard killed alone** (`kill -9` by its ID) stops nothing if the daemon then dies too; while the daemon lives, its own stop still kills the group, which the guard's unreaped zombie keeps valid.
+- **A descendant that leaves the group** (`setsid`) is not stopped, as under decision 206.
+- **Hooks and password commands** aren't guarded yet; they follow in #2042's next pull requests.
+
+## Considered
+
+- **One guard for the whole daemon,** told of each group over a pipe: a protocol, and a guard that has to track groups whose IDs can be reused.
+- **Linux's `PR_SET_PDEATHSIG` on the child:** it fires when the thread that forked the child exits, not the process; it is Linux-only, and setting it in the child needs `pre_exec`, which needs `unsafe`, which the workspace forbids.
+- **The guard as the child's parent,** running `rclone` itself: the daemon would lose the child's pipes, status and start errors, and the guard would have to carry them.
