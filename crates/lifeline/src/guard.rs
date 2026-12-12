@@ -58,6 +58,7 @@ fn parse(arguments: impl IntoIterator<Item = OsString>) -> Option<(u32, u64)> {
 #[cfg(unix)]
 mod unix {
     use std::io::{self, Read, Write};
+    use std::os::fd::{AsFd, OwnedFd};
     use std::os::unix::process::parent_id;
     use std::sync::atomic::AtomicBool;
     use std::sync::mpsc::{RecvTimeoutError, channel};
@@ -116,14 +117,19 @@ mod unix {
         if reading.is_err() {
             return REFUSED;
         }
+        // Its stderr goes to `/dev/null` before it says it is ready, and
+        // the ready line goes through a copy it then lets go of, so once
+        // it has said it, nothing of it holds the starter's pipe open. One
+        // that can't refuses, before it has said a word.
+        let Some(ready) = off_stderr() else {
+            return REFUSED;
+        };
         if parent_id() != starter {
             return stop(grace);
         }
-        // All it says: its stderr is closed then, which ends what the
-        // starter reads.
-        let _ = io::stderr().write_all(READY);
-        if let Ok(null) = std::fs::File::options().write(true).open("/dev/null") {
-            let _ = nix::unistd::dup2_stderr(null);
+        // All it says.
+        if std::fs::File::from(ready).write_all(READY).is_err() {
+            return stop(grace);
         }
         loop {
             match heard.recv_timeout(PARENT_CHECK) {
@@ -136,6 +142,18 @@ mod unix {
                 }
             }
         }
+    }
+
+    /// Points stderr at `/dev/null` and returns what it was: `None` if
+    /// either can't be done.
+    fn off_stderr() -> Option<OwnedFd> {
+        let null = std::fs::File::options()
+            .write(true)
+            .open("/dev/null")
+            .ok()?;
+        let stderr = io::stderr().as_fd().try_clone_to_owned().ok()?;
+        nix::unistd::dup2_stderr(null).ok()?;
+        Some(stderr)
     }
 
     /// The first signal a stop sends its group: SIGTERM when it has a
