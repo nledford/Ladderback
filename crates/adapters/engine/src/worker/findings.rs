@@ -16,6 +16,8 @@
 use std::collections::BTreeSet;
 use std::fmt::{Debug, Display};
 
+use rustic_core::Id;
+
 use api::{
     IndexFinding, IndexGap, PackFinding, PackMark, SHORT_PACK_ID, WarningCode, without_advice,
 };
@@ -38,16 +40,27 @@ pub(crate) enum Finding {
     /// command.
     Passed(String),
     /// Data a snapshot uses that the index the check walked doesn't list
-    /// (#2165): rustic's `SubTreeMissingInIndex` or `FileBlobNotInIndex`,
-    /// with the blob's full ID, or its `ErrorCheckingTrees` whose cause is a
-    /// tree the index doesn't list, with the first [`SHORT_PACK_ID`] hex
-    /// digits of the tree's ID, rustic's only words for it. That error
-    /// stopped the walk through the snapshots' trees, `stopped`.
-    NotInIndex { id: String, stopped: bool },
+    /// (#2165).
+    NotInIndex(Missing),
     /// rustic's `ErrorCheckingTrees` for any other cause: the walk through
     /// the snapshots' trees stopped there, in rustic's words without the
     /// advice.
     WalkStopped(String),
+}
+
+/// A piece of data a snapshot uses that the index the check walked doesn't
+/// list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Missing {
+    /// A tree, rustic's `SubTreeMissingInIndex`, by its full ID.
+    Tree(Id),
+    /// A file's data, rustic's `FileBlobNotInIndex`, by its full ID.
+    Data(Id),
+    /// The tree that stopped rustic's walk through the snapshots' trees,
+    /// its `ErrorCheckingTrees` whose cause is a tree the index doesn't
+    /// list, by the first [`SHORT_PACK_ID`] hex digits of its ID, rustic's
+    /// only words for it.
+    Stopped(String),
 }
 
 /// rustic 0.14's words for a tree the index doesn't list, as its `Debug`
@@ -62,28 +75,38 @@ const TREE_ID_CONTEXT: (&str, &str) = ("context: [(\"tree_id\", \"", "\")], sour
 /// How `found`, one of rustic's check findings, is sent. A finding whose
 /// fields don't read as rustic 0.14 writes them goes in rustic's words,
 /// without the advice.
-pub(crate) fn finding(found: &(impl Debug + Display)) -> Finding {
-    let debug = format!("{found:?}");
-    let variant = debug.split([' ', '{', '(']).next().unwrap_or_default();
-    let worded = match variant {
-        "SubTreeMissingInIndex" | "FileBlobNotInIndex" => {
-            return blob_id(&debug).map_or_else(
+#[cfg(test)]
+fn finding(found: &(impl Debug + Display)) -> Finding {
+    finding_of(&format!("{found:?}"), found)
+}
+
+/// How `found`, whose `Debug` form is `debug`, is sent, as `finding` says.
+fn finding_of(debug: &str, found: &impl Display) -> Finding {
+    let worded = match variant(debug) {
+        "SubTreeMissingInIndex" => {
+            return blob_id(debug, "TreeId(").map_or_else(
                 || Finding::Passed(without_advice(&found.to_string())),
-                |id| Finding::NotInIndex { id, stopped: false },
+                |id| Finding::NotInIndex(Missing::Tree(id)),
+            );
+        }
+        "FileBlobNotInIndex" => {
+            return blob_id(debug, "DataId(").map_or_else(
+                || Finding::Passed(without_advice(&found.to_string())),
+                |id| Finding::NotInIndex(Missing::Data(id)),
             );
         }
         "ErrorCheckingTrees" => {
-            return tree_not_in_index(&debug).map_or_else(
+            return tree_not_in_index(debug).map_or_else(
                 || Finding::WalkStopped(without_advice(&found.to_string())),
-                |id| Finding::NotInIndex { id, stopped: true },
+                |short| Finding::NotInIndex(Missing::Stopped(short)),
             );
         }
         "PackNotReferenced" | "HotPackNotReferenced" => return Finding::Unindexed,
-        "PackSizeMismatchIndex" => sized(&debug, false),
-        "HotPackSizeMismatchIndex" => sized(&debug, true),
-        "NoPack" => missing(&debug, false),
-        "NoHotPack" => missing(&debug, true),
-        "PackTimeNotSet" => pack(&debug).map(|pack| PackFinding::TimeUnset { pack }),
+        "PackSizeMismatchIndex" => sized(debug, false),
+        "HotPackSizeMismatchIndex" => sized(debug, true),
+        "NoPack" => missing(debug, false),
+        "NoHotPack" => missing(debug, true),
+        "PackTimeNotSet" => pack(debug).map(|pack| PackFinding::TimeUnset { pack }),
         _ => None,
     };
     worded.map_or_else(
@@ -92,18 +115,33 @@ pub(crate) fn finding(found: &(impl Debug + Display)) -> Finding {
     )
 }
 
+/// The name of the variant a finding's `Debug` form starts with.
+fn variant(debug: &str) -> &str {
+    debug.split([' ', '{', '(']).next().unwrap_or_default()
+}
+
 /// The full ID of the blob a `SubTreeMissingInIndex` or `FileBlobNotInIndex`
 /// names, from its `Debug` form, whose last field is `blob_id: TreeId(…)`
-/// or `blob_id: DataId(…)`. It is read from the end, since the path before
-/// it is the snapshot's and may hold anything.
-fn blob_id(debug: &str) -> Option<String> {
+/// or `blob_id: DataId(…)`, `newtype` saying which. It is read from the
+/// end, since the path before it is the snapshot's and may hold anything.
+fn blob_id(debug: &str, newtype: &str) -> Option<Id> {
     let at = debug.rfind(" blob_id: ")?;
-    let value = debug.get(at.saturating_add(" blob_id: ".len())..)?;
-    let hex = value
-        .strip_prefix("TreeId(")
-        .or_else(|| value.strip_prefix("DataId("))?
+    let hex = debug
+        .get(at.saturating_add(" blob_id: ".len())..)?
+        .strip_prefix(newtype)?
         .strip_suffix(") }")?;
-    full_hex(hex).then(|| hex.to_owned())
+    full_id(hex)
+}
+
+/// The full ID of the cold half's pack a `NoPack` or `PackSizeMismatchIndex`
+/// names, from its `Debug` form: a pack the storage doesn't hold as the
+/// index lists it, so its data can't be read. The hot half's are left out:
+/// the cold half holds the same data.
+fn pack_gone(debug: &str) -> Option<Id> {
+    match variant(debug) {
+        "NoPack" | "PackSizeMismatchIndex" => full_id(pack_hex(debug)?),
+        _ => None,
+    }
 }
 
 /// The short ID of the tree an `ErrorCheckingTrees` names, when its cause is
@@ -128,6 +166,15 @@ fn full_hex(hex: &str) -> bool {
         && hex
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// The ID `hex` writes, when it is a full ID.
+fn full_id(hex: &str) -> Option<Id> {
+    if full_hex(hex) {
+        hex.parse().ok()
+    } else {
+        None
+    }
 }
 
 /// A pack the storage holds at another size than the index lists, read
@@ -169,16 +216,22 @@ fn mark(debug: &str) -> Option<PackMark> {
 /// the full ID, bare or as `PackId(…)`: its first [`SHORT_PACK_ID`] hex
 /// digits.
 fn pack(debug: &str) -> Option<String> {
-    let id = field(debug, "id")?;
-    let hex = id
-        .strip_prefix("PackId(")
-        .and_then(|inner| inner.strip_suffix(')'))
-        .unwrap_or(id);
+    let hex = pack_hex(debug)?;
     if full_hex(hex) {
         hex.get(..SHORT_PACK_ID).map(str::to_owned)
     } else {
         None
     }
+}
+
+/// The pack's ID in a finding's `Debug` form, bare or as `PackId(…)`.
+fn pack_hex(debug: &str) -> Option<&str> {
+    let id = field(debug, "id")?;
+    Some(
+        id.strip_prefix("PackId(")
+            .and_then(|inner| inner.strip_suffix(')'))
+            .unwrap_or(id),
+    )
 }
 
 /// The value of the field `name` in a derived `Debug` form: what follows
@@ -218,57 +271,86 @@ pub(crate) struct CheckReport {
 }
 
 /// The data snapshots use that the index the check walked doesn't list,
-/// each piece counted once, by kind.
+/// each piece once, in the order found, with rustic's words for it.
 #[derive(Default)]
 struct Gaps {
-    /// The IDs counted: full, or rustic's short form of a tree whose full ID
-    /// wasn't counted before.
-    counted: BTreeSet<String>,
-    incomplete: (u64, Option<String>),
-    awaiting: (u64, Option<String>),
+    found: Vec<(Missing, String)>,
+    /// The full IDs of the trees found, which the tree that stopped the
+    /// walk repeats by its short ID.
+    trees: BTreeSet<Id>,
+    data: BTreeSet<Id>,
 }
 
+/// How many pieces of data of one kind, and rustic's words for the first.
+type Tally = (u64, Option<String>);
+
 impl Gaps {
-    /// Counts the piece of data `id`, its full ID or a prefix of it, which
-    /// rustic found in `words`, unless it was counted already: rustic names
-    /// a tree two folders hold, or a blob two files hold, once for each, and
-    /// the tree that stopped its walk again, by its short ID.
-    fn add(&mut self, id: String, words: &str, scan: &IndexScan) {
-        let counted = self
-            .counted
-            .range(id.clone()..)
-            .next()
-            .is_some_and(|known| known.starts_with(&id));
-        if counted {
-            return;
-        }
-        let (count, first) = if scan.marked(&id) {
-            &mut self.awaiting
-        } else {
-            &mut self.incomplete
+    /// Keeps `missing`, which rustic found in `words`, unless it was kept
+    /// already: rustic names a tree two folders hold, or a blob two files
+    /// hold, once for each, and the tree that stopped its walk again, by its
+    /// short ID, after its full ID. A short ID repeats only a tree's.
+    fn add(&mut self, missing: Missing, words: String) {
+        let new = match &missing {
+            Missing::Tree(id) => self.trees.insert(*id),
+            Missing::Data(id) => self.data.insert(*id),
+            Missing::Stopped(short) => {
+                !self.trees.iter().any(|tree| tree.to_string() == *short)
+                    && !self.found.iter().any(|(kept, _)| *kept == missing)
+            }
         };
-        *count = count.saturating_add(1);
-        first.get_or_insert_with(|| words.to_owned());
-        self.counted.insert(id);
+        if new {
+            self.found.push((missing, words));
+        }
     }
 
-    /// One warning for each kind found, the data no index file lists first.
-    fn sent(&self) -> impl Iterator<Item = (WarningCode, String)> + '_ {
-        [
-            (IndexGap::Incomplete, &self.incomplete),
-            (IndexGap::AwaitingRecovery, &self.awaiting),
-        ]
-        .into_iter()
-        .filter(|(_, (count, _))| *count > 0)
-        .map(|(gap, (count, first))| {
-            let found = IndexFinding {
-                gap,
-                count: *count,
-                first: first.clone().unwrap_or_default(),
+    /// Each piece of data as no index file lists it or as awaiting
+    /// recovery. It awaits recovery when a marked pack lists it that the
+    /// storage still holds: one `gone` from the storage holds nothing a
+    /// prune can bring back. `scan` is read only when something is missing.
+    fn tally(self, scan: impl FnOnce() -> IndexScan, gone: &BTreeSet<Id>) -> (Tally, Tally) {
+        let mut incomplete: Tally = (0, None);
+        let mut awaiting: Tally = (0, None);
+        if self.found.is_empty() {
+            return (incomplete, awaiting);
+        }
+        let scan = scan();
+        for (missing, words) in self.found {
+            let held = |mut packs: Box<dyn Iterator<Item = &Id> + '_>| {
+                packs.any(|pack| !gone.contains(pack))
             };
-            (found.code(), found.detail())
-        })
+            let recoverable = match &missing {
+                Missing::Tree(id) | Missing::Data(id) => held(Box::new(scan.holders(*id))),
+                Missing::Stopped(short) => held(Box::new(scan.tree_holders(short))),
+            };
+            let (count, first) = if recoverable {
+                &mut awaiting
+            } else {
+                &mut incomplete
+            };
+            *count = count.saturating_add(1);
+            first.get_or_insert(words);
+        }
+        (incomplete, awaiting)
     }
+}
+
+/// One warning for each kind found, the data no index file lists first.
+fn summaries(incomplete: &Tally, awaiting: &Tally) -> Vec<(WarningCode, String)> {
+    [
+        (IndexGap::Incomplete, incomplete),
+        (IndexGap::AwaitingRecovery, awaiting),
+    ]
+    .into_iter()
+    .filter(|(_, (count, _))| *count > 0)
+    .map(|(gap, (count, first))| {
+        let found = IndexFinding {
+            gap,
+            count: *count,
+            first: first.clone().unwrap_or_default(),
+        };
+        (found.code(), found.detail())
+    })
+    .collect()
 }
 
 /// What a check that found `findings`, each with its rustic level, sends
@@ -278,26 +360,30 @@ impl Gaps {
 /// so a level rustic raises is never lowered.
 ///
 /// Data a snapshot uses that the index doesn't list is folded into one
-/// warning for each kind, sent before everything else: `scan` tells data no
-/// index file lists from data only marked packs hold (#2165). The error
-/// that stopped the walk through the trees is sent as well, in rustic's
-/// words, since it says the walk stopped.
+/// warning for each kind, sent before everything else: `scan`, run only
+/// when there is such data, tells data no index file lists from data only
+/// marked packs hold (#2165). The error that stopped the walk through the
+/// trees is sent as well, in rustic's words, since it says the walk
+/// stopped.
 pub(crate) fn check_report<L: Debug, F: Debug + Display>(
     findings: &[(L, F)],
-    scan: &IndexScan,
+    scan: impl FnOnce() -> IndexScan,
 ) -> CheckReport {
     let mut errors = Vec::new();
     let mut rest = Vec::new();
     let mut unindexed = 0_u64;
     let mut gaps = Gaps::default();
+    let mut gone = BTreeSet::new();
     let mut trees_walked = true;
     for (level, found) in findings {
         let code = finding_code(level);
         let is_error = code == WarningCode::CheckError;
-        let found_as = finding(found);
+        let debug = format!("{found:?}");
+        gone.extend(pack_gone(&debug));
+        let found_as = finding_of(&debug, found);
         if matches!(
             found_as,
-            Finding::NotInIndex { stopped: true, .. } | Finding::WalkStopped(_)
+            Finding::NotInIndex(Missing::Stopped(_)) | Finding::WalkStopped(_)
         ) {
             trees_walked = false;
         }
@@ -306,9 +392,10 @@ pub(crate) fn check_report<L: Debug, F: Debug + Display>(
                 unindexed = unindexed.saturating_add(1);
                 continue;
             }
-            Finding::NotInIndex { id, stopped } if is_error => {
+            Finding::NotInIndex(missing) if is_error => {
                 let words = without_advice(&found.to_string());
-                gaps.add(id, &words, scan);
+                let stopped = matches!(missing, Missing::Stopped(_));
+                gaps.add(missing, words.clone());
                 if !stopped {
                     continue;
                 }
@@ -319,7 +406,7 @@ pub(crate) fn check_report<L: Debug, F: Debug + Display>(
                 (worded.code(), worded.detail())
             }
             Finding::Passed(words) => (code, words),
-            Finding::Unindexed | Finding::Worded(_) | Finding::NotInIndex { .. } => {
+            Finding::Unindexed | Finding::Worded(_) | Finding::NotInIndex(_) => {
                 (code, without_advice(&found.to_string()))
             }
         };
@@ -334,7 +421,8 @@ pub(crate) fn check_report<L: Debug, F: Debug + Display>(
         (note.code(), note.detail())
     });
     let count = |sent: &[(WarningCode, String)]| u64::try_from(sent.len()).unwrap_or(u64::MAX);
-    let summaries: Vec<_> = gaps.sent().collect();
+    let (incomplete, awaiting) = gaps.tally(scan, &gone);
+    let summaries = summaries(&incomplete, &awaiting);
     CheckReport {
         errors: count(&errors).saturating_add(count(&summaries)),
         warnings: count(&rest).saturating_add(u64::from(note.is_some())),
@@ -344,8 +432,8 @@ pub(crate) fn check_report<L: Debug, F: Debug + Display>(
             .chain(note)
             .chain(rest)
             .collect(),
-        index_incomplete: gaps.incomplete.0,
-        awaiting_recovery: gaps.awaiting.0,
+        index_incomplete: incomplete.0,
+        awaiting_recovery: awaiting.0,
         trees_walked,
     }
 }
@@ -642,7 +730,7 @@ mod tests {
             (Level::Warn, Found::Other("c")),
         ];
         assert_eq!(
-            check_report(&found, &IndexScan::default()),
+            check_report(&found, IndexScan::default),
             CheckReport {
                 index_incomplete: 0,
                 awaiting_recovery: 0,
@@ -680,7 +768,7 @@ mod tests {
             ),
         ];
         assert_eq!(
-            check_report(&found, &IndexScan::default()),
+            check_report(&found, IndexScan::default),
             CheckReport {
                 index_incomplete: 0,
                 awaiting_recovery: 0,
@@ -699,7 +787,7 @@ mod tests {
     fn a_check_without_unindexed_packs_sends_no_note_of_them() {
         let found = [(Level::Warn, Found::Other("a"))];
         assert_eq!(
-            check_report(&found, &IndexScan::default()),
+            check_report(&found, IndexScan::default),
             CheckReport {
                 index_incomplete: 0,
                 awaiting_recovery: 0,
@@ -736,6 +824,22 @@ mod tests {
         ErrorCheckingTrees {
             source: Box<rustic_core::RusticError>,
         },
+        NoPack {
+            id: PackId,
+            mark: Mark,
+            size: u32,
+        },
+        NoHotPack {
+            id: PackId,
+            mark: Mark,
+            size: u32,
+        },
+        PackSizeMismatchIndex {
+            id: Hex,
+            mark: Mark,
+            index_size: u32,
+            size: u32,
+        },
         Other(&'static str),
     }
 
@@ -751,9 +855,34 @@ mod tests {
                 Self::ErrorCheckingTrees { source } => {
                     write!(f, "error checking trees : {source}")
                 }
+                Self::NoPack { .. }
+                | Self::NoHotPack { .. }
+                | Self::PackSizeMismatchIndex { .. } => f.write_str("pack 5ca1ab1e."),
                 Self::Other(words) => f.write_str(words),
             }
         }
+    }
+
+    /// The marked pack the scans in these tests list the data in.
+    const PACK: &str = "fa11fa1100112233445566778899aabbccddeeff00112233445566778899aabb";
+    const OTHER_PACK: &str = "0f0f0f0f00112233445566778899aabbccddeeff00112233445566778899aabb";
+
+    fn id(hex: &str) -> Id {
+        hex.parse().unwrap()
+    }
+
+    /// The storage doesn't hold the cold half's `pack`.
+    fn pack_gone(pack: &'static str) -> Walked {
+        Walked::NoPack {
+            id: PackId(Hex(pack)),
+            mark: Mark::Delete,
+            size: 4096,
+        }
+    }
+
+    /// A scan that must not be read: nothing missing asks for it.
+    fn unscanned() -> IndexScan {
+        panic!("the index files were scanned")
     }
 
     const TREE: &str = "5ca1ab1e00112233445566778899aabbccddeeff00112233445566778899aabb";
@@ -789,28 +918,21 @@ mod tests {
         }
     }
 
-    fn not_in_index(id: &str, stopped: bool) -> Finding {
-        Finding::NotInIndex {
-            id: id.to_owned(),
-            stopped,
-        }
-    }
-
     #[test]
     fn data_the_walked_index_doesnt_list_is_told_by_its_full_id() {
         assert_eq!(
             finding(&subtree("/home/demo/x", TREE)),
-            not_in_index(TREE, false)
+            Finding::NotInIndex(Missing::Tree(id(TREE)))
         );
         assert_eq!(
             finding(&blob("/home/demo/c.bin", DATA)),
-            not_in_index(DATA, false)
+            Finding::NotInIndex(Missing::Data(id(DATA)))
         );
         // The path is the snapshot's and may hold anything; the ID is read
         // from the end.
         assert_eq!(
             finding(&blob("/home/demo/ blob_id: DataId(feed) }", DATA)),
-            not_in_index(DATA, false)
+            Finding::NotInIndex(Missing::Data(id(DATA)))
         );
     }
 
@@ -827,6 +949,41 @@ mod tests {
                 "{id}"
             );
         }
+        // Each finding names the newtype of its own kind of blob.
+        assert_eq!(
+            finding(&Walked::SubTreeMissingInIndex {
+                dir: "x".into(),
+                blob_id: TreeId(Hex(DATA)),
+            }),
+            Finding::NotInIndex(Missing::Tree(id(DATA)))
+        );
+        #[derive(Debug)]
+        #[expect(dead_code, reason = "only the Debug and Display forms are read")]
+        enum Crossed {
+            SubTreeMissingInIndex { dir: String, blob_id: DataId },
+            FileBlobNotInIndex { file: String, blob_id: TreeId },
+        }
+        impl Display for Crossed {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("crossed")
+            }
+        }
+        for crossed in [
+            Crossed::SubTreeMissingInIndex {
+                dir: "x".to_owned(),
+                blob_id: DataId(Hex(DATA)),
+            },
+            Crossed::FileBlobNotInIndex {
+                file: "x".to_owned(),
+                blob_id: TreeId(Hex(DATA)),
+            },
+        ] {
+            assert_eq!(
+                finding(&crossed),
+                Finding::Passed("crossed".to_owned()),
+                "{crossed:?}"
+            );
+        }
     }
 
     /// A tree the index doesn't list stops rustic's walk through the trees,
@@ -835,7 +992,7 @@ mod tests {
     fn a_tree_the_index_doesnt_list_that_stopped_the_walk_is_told_by_its_short_id() {
         assert_eq!(
             finding(&stopped(tree_not_in_index("5ca1ab1e"))),
-            not_in_index("5ca1ab1e", true)
+            Finding::NotInIndex(Missing::Stopped("5ca1ab1e".to_owned()))
         );
     }
 
@@ -897,7 +1054,7 @@ mod tests {
             (Level::Error, Walked::Other("b")),
         ];
         found.extend(damage());
-        let report = check_report(&found, &IndexScan::default());
+        let report = check_report(&found, IndexScan::default);
         assert_eq!(report.index_incomplete, 2);
         assert_eq!(report.awaiting_recovery, 0);
         assert!(!report.trees_walked);
@@ -933,8 +1090,9 @@ mod tests {
     /// the short one that stopped the walk.
     #[test]
     fn data_only_marked_packs_hold_is_told_apart() {
-        let walked = |found: Vec<(Level, Walked)>, scan: &IndexScan| check_report(&found, scan);
-        let report = walked(damage(), &IndexScan::marking(&[DATA]));
+        let walked =
+            |found: Vec<(Level, Walked)>, scan: IndexScan| check_report(&found, move || scan);
+        let report = walked(damage(), IndexScan::marking(&[(DATA, PACK, false)]));
         assert_eq!((report.index_incomplete, report.awaiting_recovery), (1, 1));
         assert_eq!(
             report.sent.get(..2),
@@ -956,15 +1114,148 @@ mod tests {
         // is named by its short ID alone.
         let root = walked(
             vec![(Level::Error, stopped(tree_not_in_index("5ca1ab1e")))],
-            &IndexScan::marking(&[TREE]),
+            IndexScan::marking(&[(TREE, PACK, true)]),
         );
         assert_eq!((root.index_incomplete, root.awaiting_recovery), (0, 1));
         assert!(!root.trees_walked);
         let lost = walked(
             vec![(Level::Error, stopped(tree_not_in_index("5ca1ab1e")))],
-            &IndexScan::marking(&[DATA]),
+            IndexScan::marking(&[(DATA, PACK, false)]),
         );
         assert_eq!((lost.index_incomplete, lost.awaiting_recovery), (1, 0));
+    }
+
+    /// The short ID of the tree that stopped the walk is a tree's: a marked
+    /// file's data whose ID starts alike doesn't make it awaiting recovery,
+    /// and a file's data counted by its full ID isn't the same piece
+    /// (#2165, reviews Claude L1 and Kimi 3).
+    #[test]
+    fn the_tree_that_stopped_the_walk_is_matched_against_trees_only() {
+        let found = [
+            (Level::Error, blob("c.bin", DATA)),
+            (Level::Error, stopped(tree_not_in_index("0dd0dd0d"))),
+        ];
+        let report = check_report(&found, || IndexScan::marking(&[(DATA, PACK, false)]));
+        assert_eq!((report.index_incomplete, report.awaiting_recovery), (1, 1));
+        let report = check_report(&found, IndexScan::default);
+        assert_eq!((report.index_incomplete, report.awaiting_recovery), (2, 0));
+    }
+
+    /// Two trees whose IDs share their first 8 digits are two pieces of
+    /// data; the short ID of the tree that stopped the walk repeats a tree
+    /// counted by its full ID, never a file's data (#2165, review Kimi 3).
+    #[test]
+    fn trees_that_share_a_short_id_count_apart() {
+        const TWIN: &str = "5ca1ab1effffffffffffffffffffffffffffffffffffffffffffffffffffffff";
+        let found = [
+            (Level::Error, subtree("x", TREE)),
+            (Level::Error, subtree("y", TWIN)),
+            (Level::Error, stopped(tree_not_in_index("5ca1ab1e"))),
+        ];
+        let report = check_report(&found, IndexScan::default);
+        assert_eq!(report.index_incomplete, 2);
+        let found = [
+            (Level::Error, blob("c.bin", DATA)),
+            (Level::Error, stopped(tree_not_in_index("0dd0dd0d"))),
+            (Level::Error, stopped(tree_not_in_index("0dd0dd0d"))),
+        ];
+        let report = check_report(&found, IndexScan::default);
+        assert_eq!(report.index_incomplete, 2);
+    }
+
+    /// Data only marked packs hold awaits recovery only while the storage
+    /// holds one of those packs: a marked pack gone from the cold half, or
+    /// of another size than the index lists, brings nothing back, so its
+    /// data is lost. The hot half's are left out: the cold half holds the
+    /// same data (#2165, review Claude M1).
+    #[test]
+    fn data_only_marked_packs_the_storage_lost_hold_is_no_index_listing() {
+        let marked = || IndexScan::marking(&[(DATA, PACK, false), (TREE, PACK, true)]);
+        let missing = || {
+            vec![
+                (Level::Error, blob("c.bin", DATA)),
+                (Level::Error, stopped(tree_not_in_index("5ca1ab1e"))),
+            ]
+        };
+        let counts = |found: Vec<(Level, Walked)>, scan: IndexScan| {
+            let report = check_report(&found, move || scan);
+            (report.index_incomplete, report.awaiting_recovery)
+        };
+        assert_eq!(counts(missing(), marked()), (0, 2));
+        for gone in [
+            pack_gone(PACK),
+            Walked::PackSizeMismatchIndex {
+                id: Hex(PACK),
+                mark: Mark::Recover,
+                index_size: 4096,
+                size: 100,
+            },
+        ] {
+            let mut found = vec![(Level::Error, gone)];
+            found.extend(missing());
+            assert_eq!(counts(found, marked()), (2, 0));
+        }
+        // Found after the data, as rustic never does, it still counts.
+        let mut found = missing();
+        found.push((Level::Error, pack_gone(PACK)));
+        assert_eq!(counts(found, marked()), (2, 0));
+        let hot = vec![(
+            Level::Error,
+            Walked::NoHotPack {
+                id: PackId(Hex(PACK)),
+                mark: Mark::Delete,
+                size: 4096,
+            },
+        )];
+        assert_eq!(
+            counts(hot.into_iter().chain(missing()).collect(), marked()),
+            (0, 2)
+        );
+        // Another marked pack the storage holds still lists it.
+        let both = IndexScan::marking(&[(DATA, PACK, false), (DATA, OTHER_PACK, false)]);
+        let found = vec![
+            (Level::Error, pack_gone(PACK)),
+            (Level::Error, blob("c.bin", DATA)),
+        ];
+        assert_eq!(counts(found, both), (0, 1));
+        let found = vec![
+            (Level::Error, pack_gone(OTHER_PACK)),
+            (Level::Error, pack_gone(PACK)),
+            (Level::Error, blob("c.bin", DATA)),
+        ];
+        assert_eq!(
+            counts(
+                found,
+                IndexScan::marking(&[(DATA, PACK, false), (DATA, OTHER_PACK, false)])
+            ),
+            (1, 0)
+        );
+    }
+
+    /// A healthy check, and one whose findings miss no data, never read the
+    /// index files a second time.
+    #[test]
+    fn a_check_that_finds_no_data_missing_doesnt_scan_the_index() {
+        let found = [
+            (Level::Warn, Walked::Other("a")),
+            (Level::Error, pack_gone(PACK)),
+            (
+                Level::Warn,
+                Walked::SubTreeMissingInIndex {
+                    dir: "x".into(),
+                    blob_id: TreeId(Hex(TREE)),
+                },
+            ),
+        ];
+        let report = check_report(&found, unscanned);
+        assert_eq!((report.index_incomplete, report.awaiting_recovery), (0, 0));
+        assert_eq!(
+            check_report::<Level, Walked>(&[], unscanned),
+            CheckReport {
+                trees_walked: true,
+                ..CheckReport::default()
+            }
+        );
     }
 
     /// A check whose walk stopped for another reason found no data missing,
@@ -976,11 +1267,11 @@ mod tests {
             "Failed to deserialize tree from JSON.",
         );
         let found = [(Level::Error, stopped(*other))];
-        let report = check_report(&found, &IndexScan::default());
+        let report = check_report(&found, IndexScan::default);
         assert_eq!((report.index_incomplete, report.awaiting_recovery), (0, 0));
         assert!(!report.trees_walked);
         assert_eq!(report.errors, 1);
-        let whole = check_report(&[(Level::Warn, Walked::Other("a"))], &IndexScan::default());
+        let whole = check_report(&[(Level::Warn, Walked::Other("a"))], unscanned);
         assert!(whole.trees_walked);
     }
 
@@ -990,7 +1281,7 @@ mod tests {
     fn data_missing_at_another_level_keeps_its_level_in_rustics_words() {
         let words = "dir \"x\" subtree blob 5ca1ab1e is missing in index";
         let found = [(Level::Warn, subtree("x", TREE))];
-        let report = check_report(&found, &IndexScan::default());
+        let report = check_report(&found, IndexScan::default);
         assert_eq!((report.index_incomplete, report.awaiting_recovery), (0, 0));
         assert_eq!(report.sent, [(WarningCode::CheckWarning, words.to_owned())]);
         assert!(report.trees_walked);

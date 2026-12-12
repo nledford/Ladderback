@@ -28,6 +28,7 @@ use super::listing;
 use super::repository::{self as location, new_repository, open, open_to_prune, repository_id};
 use super::{Context, Done};
 use crate::job::DeleteAnswer;
+use crate::job::Level;
 use crate::job::{
     BackupJobSpec, BrowseJobSpec, CheckJobSpec, FindJobSpec, FolderResult, ForgetJobSpec,
     ForgetResult, OpResult, ProbeResult, PruneJobSpec, RepositorySpec, StatsResult, WorkerEvent,
@@ -507,16 +508,33 @@ pub(crate) fn prune_plan(ctx: &Context, job: &PruneJobSpec) -> Result<Done, JobE
 /// Checks the repository. A check that ran to its end succeeded, whatever it
 /// found: its findings go to the daemon as warnings, the errors first, as
 /// [`check_report`] sends them (`emit` masks the job's secrets in them and
-/// cuts a long one), and the result counts them as it does. The index files
-/// are scanned first, to tell data no index file lists from data a prune
-/// marked that a later prune brings back (#2165).
+/// cuts a long one), and the result counts them as it does. When it found
+/// data missing from the index, the index files are scanned, to tell data
+/// no index file lists from data a prune marked that a later prune brings
+/// back (#2165); an index file the scan can't read is logged and left out.
 pub(crate) fn check(ctx: &Context, job: &CheckJobSpec) -> Result<Done, JobError> {
     let repository = open(ctx, &job.repo)?;
     let id = repository_id(&repository)?;
     ctx.start(None, Some(&id))?;
-    let scan = IndexScan::read(&repository)?;
     let results = repository.check(check_options(job.read))?;
-    let report = check_report(&results.0, &scan);
+    let mut unread = None;
+    let report = check_report(&results.0, || {
+        let scan = IndexScan::read(&repository);
+        unread = scan
+            .unread()
+            .map(|(count, first)| (count, first.to_owned()));
+        scan
+    });
+    if let Some((count, first)) = unread {
+        ctx.log(
+            Level::Warn,
+            format!(
+                "the check couldn't read {count} index file(s) again to tell data a prune marked \
+                 from data no index file lists, so the data only they list counts as listed \
+                 nowhere; the first: {first}"
+            ),
+        )?;
+    }
     for (code, detail) in &report.sent {
         ctx.events.emit(&WorkerEvent::Warning {
             item: None,
