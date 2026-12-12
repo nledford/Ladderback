@@ -3,6 +3,8 @@
 //! a person upgrades. The hub decides it where a frame doesn't read, from
 //! the build the machine's `Connect` named and its own.
 
+use std::cmp::Ordering;
+
 use crate::Timestamp;
 
 use super::MachineVersion;
@@ -35,12 +37,22 @@ impl VersionMismatch {
     /// when both named the same build: a frame that doesn't read between
     /// two of the same build is a fault, not a skew.
     pub fn between(hub: Option<MachineVersion>, machine: Option<MachineVersion>) -> Option<Self> {
-        todo!()
+        if hub.is_some() && hub == machine {
+            return None;
+        }
+        Some(Self { hub, machine })
     }
 
     /// Which side runs the older build.
     pub fn older(&self) -> Older {
-        todo!()
+        let Some(machine) = &self.machine else {
+            return Older::BeforeTheCheck;
+        };
+        match self.hub.as_ref().and_then(|hub| machine.against(hub)) {
+            Some(Ordering::Less) => Older::Machine,
+            Some(Ordering::Greater) => Older::Hub,
+            Some(Ordering::Equal) | None => Older::AnotherBuild,
+        }
     }
 }
 

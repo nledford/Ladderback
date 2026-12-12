@@ -552,8 +552,22 @@ impl ConnectHead {
     /// The head of `text`, when it is a JSON object whose `type` is
     /// `connect`.
     pub fn from_text(text: &str) -> Option<Self> {
-        let _ = text;
-        todo!()
+        let serde_json::Value::Object(fields) = serde_json::from_str(text).ok()? else {
+            return None;
+        };
+        if fields.get("type").and_then(serde_json::Value::as_str) != Some("connect") {
+            return None;
+        }
+        let text_of = |name: &str| {
+            fields
+                .get(name)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        };
+        Some(Self {
+            machine_id: text_of("machine_id"),
+            version: text_of("version"),
+        })
     }
 }
 
