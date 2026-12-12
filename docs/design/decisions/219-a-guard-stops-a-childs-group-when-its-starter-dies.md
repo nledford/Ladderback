@@ -15,8 +15,11 @@
 - **A crate of its own, `lifeline`,** beside `spawn-gate`: shared infrastructure, not an adapter. `engine` depends on it; the composition builds the `Guard` and hands it to `RusticRetention::new`. It is mutation-gated on pull requests: no child the daemon guards outlives it, and the guard gets none of the daemon's environment (I4).
 - **Started under the gate, waited for outside it.** The guard's start takes `spawn_gate::Held`, which only `spawn_gate::hold_with` makes, so its lifeline is close-on-exec before any other start can inherit it. Its ready line is waited for within the open's start deadline, outside the gate. A guard that doesn't start or isn't ready fails the open: `rclone` never starts unguarded.
 - **What the guard refuses.** It exits 2 and signals nothing unless its arguments are exactly a guard's (`--v1`, a starter ID, a grace of at most 60 s) and it leads its own group, so a stray run can't reach its caller's group. It outlives SIGTERM, SIGINT, SIGHUP and SIGQUIT sent to its group, and dies with its group's SIGKILL.
-- **No grace for `rclone`.** It holds nothing a SIGTERM would let it put right, so its guard kills at once.
-- **Stopping and reaping.** The daemon's stop kills the guard's group, waits for `rclone`, and then lets go of the guard: a reaper thread reaps it, so a drop never waits. Decision 206's fallback that killed the child alone when its group couldn't be signaled is gone: the guard's group can always be signaled while the daemon holds the guard.
+- **No grace for `rclone`.** It holds nothing a SIGTERM would let it put right, so its guard kills at once: SIGKILL alone, with no SIGTERM first, as for any guard with no grace.
+- **Only the ready line.** The guard writes its ready line on stderr and closes it; the starter reads to that end and refuses anything more, so a program that only looks like a guard isn't taken for one.
+- **Its own failure.** A guard that can't start, or isn't ready within the open's start deadline, fails the open with words of its own ("Could not start Ladderback's guard for rclone …"), not rclone's, since the person's rclone is not what failed: on Linux, an upgrade that replaced the program under a running daemon is the likely cause.
+- **On Linux the guard is named `lb-lifeline`,** without "ladderback" in it, so `pkill ladderback` and `killall ladderback`, which match the daemon by its name, leave the guard to stop what the daemon started.
+- **Stopping and reaping.** The daemon's stop kills the guard's group, waits for `rclone`, and then lets go of the guard: a reaper thread reaps it, so a drop never waits. Decision 206's fallback that killed the child alone only when its group couldn't be signaled is gone: the guard's group can always be signaled while the daemon holds the guard. In its place the stop always kills the child by its own ID too, after the group: the child is no longer a group leader, so it can leave the group (`setsid`), and its unreaped ID is still its own.
 - **A daemon run under `nohup`** ignores a hangup, as the person meant it to: it keeps serving, and its `rclone` keeps running.
 
 ## Known limits
@@ -24,7 +27,10 @@
 - **Off Unix, nothing changes:** there is no guard, and only the direct child is stopped.
 - **Up to 250 ms** after the daemon dies, and longer if the system is starved, `rclone` still runs.
 - **A guard killed alone** (`kill -9` by its ID) stops nothing if the daemon then dies too; while the daemon lives, its own stop still kills the group, which the guard's unreaped zombie keeps valid.
-- **A descendant that leaves the group** (`setsid`) is not stopped, as under decision 206.
+- **A descendant that leaves the group** (`setsid`) is not stopped by the guard, as under decision 206. The daemon's own stop still kills `rclone` itself by its ID, but a daemon that dies leaves one that left the group running.
+- **`pkill -9 ladderback` on macOS** matches the guards as well as the daemon, since `pkill` matches any process whose name holds the word, and macOS takes a process's name from its executable, which can't change safely. The guards die with the daemon, and a wrapped `rclone` in their groups runs on: nothing is left to stop it. A plain `pkill ladderback` (SIGTERM) does no harm: the guards outlive SIGTERM, and the daemon's orderly stop kills the groups. Only an exact match, `pkill -9 -x ladderback` or `killall -9 ladderback`, spares the guards. On Linux the guard's own name keeps it out of both.
+- **A member that runs as another user** (a wrapper that runs `rclone` through `sudo`) refuses the guard's signals, as it refuses the daemon's.
+- **On macOS a process forked by a member while `killpg` runs may escape the signal** [INFERENCE: not shown, the kernel doesn't promise otherwise]; on Linux `kill` of a group reaches a child forked meanwhile.
 - **Hooks and password commands** aren't guarded yet; they follow in #2042's next pull requests.
 
 ## Considered
