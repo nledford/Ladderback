@@ -27,16 +27,32 @@ pub(crate) struct IndexScan {
 impl IndexScan {
     /// Reads every index file of `repository` once.
     pub(crate) fn read<S: Open>(repository: &Repository<S>) -> Result<IndexScan, JobError> {
-        let _ = repository;
-        todo!("#2165")
+        let mut files = Vec::new();
+        for file in repository.stream_files::<IndexFile>()? {
+            files.push(file?.1);
+        }
+        Ok(IndexScan::of(files))
     }
 
     /// The scan of `files`. A pack listed unmarked in any of them is live,
     /// and its blobs are read whatever another file marks it as; the blobs
     /// of a pack listed only marked are kept.
     pub(crate) fn of(files: impl IntoIterator<Item = IndexFile>) -> IndexScan {
-        let _ = files.into_iter();
-        todo!("#2165")
+        let mut live: HashSet<PackId> = HashSet::new();
+        let mut marked = Vec::new();
+        for file in files {
+            live.extend(file.packs.iter().map(|pack| pack.id));
+            marked.extend(file.packs_to_delete);
+            marked.extend(file.packs_to_recover);
+        }
+        IndexScan {
+            marked: marked
+                .into_iter()
+                .filter(|pack| !live.contains(&pack.id))
+                .flat_map(|pack| pack.blobs)
+                .map(|blob| blob.id.to_hex().to_string())
+                .collect(),
+        }
     }
 
     /// A scan whose marked packs hold exactly the blobs `ids`, full IDs in
@@ -54,8 +70,12 @@ impl IndexScan {
     /// marked; at 8 hex digits that is about one in 2³² for each marked
     /// blob.
     pub(crate) fn marked(&self, id: &str) -> bool {
-        let _ = id;
-        todo!("#2165")
+        !id.is_empty()
+            && self
+                .marked
+                .range(id.to_owned()..)
+                .next()
+                .is_some_and(|found| found.starts_with(id))
     }
 }
 

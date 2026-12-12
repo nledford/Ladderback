@@ -97,8 +97,13 @@ pub(crate) fn finding(found: &(impl Debug + Display)) -> Finding {
 /// or `blob_id: DataId(…)`. It is read from the end, since the path before
 /// it is the snapshot's and may hold anything.
 fn blob_id(debug: &str) -> Option<String> {
-    let _ = debug;
-    todo!("#2165")
+    let at = debug.rfind(" blob_id: ")?;
+    let value = debug.get(at.saturating_add(" blob_id: ".len())..)?;
+    let hex = value
+        .strip_prefix("TreeId(")
+        .or_else(|| value.strip_prefix("DataId("))?
+        .strip_suffix(") }")?;
+    full_hex(hex).then(|| hex.to_owned())
 }
 
 /// The short ID of the tree an `ErrorCheckingTrees` names, when its cause is
@@ -106,8 +111,15 @@ fn blob_id(debug: &str) -> Option<String> {
 /// nothing else: a tree that couldn't be read, decrypted or parsed is no
 /// finding of the index.
 fn tree_not_in_index(debug: &str) -> Option<String> {
-    let _ = (debug, TREE_NOT_IN_INDEX, TREE_ID_CONTEXT);
-    todo!("#2165")
+    let rest = debug.strip_prefix(TREE_NOT_IN_INDEX)?;
+    let (start, end) = TREE_ID_CONTEXT;
+    let at = rest.find(" context: ")?;
+    let context = rest.get(at.saturating_add(1)..)?.strip_prefix(start)?;
+    let short = context.get(..SHORT_PACK_ID)?;
+    let hex = short
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    (hex && context.get(SHORT_PACK_ID..)?.starts_with(end)).then(|| short.to_owned())
 }
 
 /// Whether `hex` is a full ID: 64 lowercase hex digits.
@@ -222,8 +234,22 @@ impl Gaps {
     /// a tree two folders hold, or a blob two files hold, once for each, and
     /// the tree that stopped its walk again, by its short ID.
     fn add(&mut self, id: String, words: &str, scan: &IndexScan) {
-        let _ = (id, words, scan, &mut self.counted);
-        todo!("#2165")
+        let counted = self
+            .counted
+            .range(id.clone()..)
+            .next()
+            .is_some_and(|known| known.starts_with(&id));
+        if counted {
+            return;
+        }
+        let (count, first) = if scan.marked(&id) {
+            &mut self.awaiting
+        } else {
+            &mut self.incomplete
+        };
+        *count = count.saturating_add(1);
+        first.get_or_insert_with(|| words.to_owned());
+        self.counted.insert(id);
     }
 
     /// One warning for each kind found, the data no index file lists first.

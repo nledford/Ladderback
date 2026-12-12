@@ -218,9 +218,9 @@ impl From<&EngineResult> for Summary {
                 errors: summary.errors,
                 warnings: summary.warnings,
                 read: summary.read,
-                index_incomplete: 0,
-                awaiting_recovery: 0,
-                trees_walked: false,
+                index_incomplete: summary.index.incomplete,
+                awaiting_recovery: summary.index.awaiting_recovery,
+                trees_walked: summary.index.trees_walked,
             },
             EngineResult::Snapshots(snapshots) => Self::Snapshots {
                 snapshots: snapshots
