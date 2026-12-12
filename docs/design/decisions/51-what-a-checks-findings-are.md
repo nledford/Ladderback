@@ -11,3 +11,9 @@ Nor do they send the user to `rustic repair`, which rewrites the index or snapsh
 The domain has no `CheckFoundErrors` event yet, and the notifications are M2's. The result's `errors` count is kept so that M2 can raise the event from it, without a second reading of the findings.
 
 Findings travel as warnings rather than as a list in the result, so no one message grows with the repository: the Operation already counts every warning and keeps the first 10,000, each cut to 4 KiB. rustic finds the packs to tidy before the damage in the trees, so the worker sends every error first: those an operation keeps hold every error up to the cap, and the page never announces errors over a list with none in it. An older reader reads the two codes as `unknown`, so nothing a 0.1 record or response meant changes.
+
+## Amended: no finding advises a command (2026-12-12, #2180)
+
+Seven of rustic 0.14's `CheckError` findings tell the person to run a command that I5 forbids on a repository Ladderback maintains. Six end "To repair: 'rustic repair index'", and `PackTimeNotSet` ends "Run prune to correct this!". An error of rustic_core's written out whole inside a finding can say "try to run `rustic check`" too, and links to rustic's documentation. The worker sends every finding in rustic's words without that advice (`api::without_advice`): it cuts what follows "To repair:", keeps only the message of an error of rustic_core's, and drops any sentence that names rustic or restic or says to run something.
+
+Levels and counts are unchanged, one warning per finding. An operation's detail applies the same cut when it is read, because checks recorded before this change still hold the advice; no migration rewrites them. Tests pin the six templates against rustic_core in a real repository. Ladderback's own wording of these findings is a later change.
