@@ -184,7 +184,7 @@ fn releasing_a_guard_killed_alone_has_it_reaped() {
 fn the_guard_starts_with_no_environment_and_a_guard_s_arguments() {
     let scratch = tempfile::tempdir().unwrap();
     let script = format!(
-        r#"env > '{0}/env'; echo "$@" > '{0}/arguments'; printf 'ladderback-guard v1 ready\n' >&2; exec cat > /dev/null"#,
+        r#"env > '{0}/env'; echo "$@" > '{0}/arguments'; printf 'ladderback-guard v1 ready\n' >&2; exec 2>&-; exec cat > /dev/null"#,
         scratch.path().display()
     );
     let stand_in = Guard::new("sh", ["-c", script.as_str(), "sh", "first"]);
@@ -231,6 +231,11 @@ fn a_program_that_is_not_a_guard_fails_its_start_and_is_reaped() {
         ("head -c 5000 /dev/zero >&2; exec sleep 600", InvalidData),
         (
             "printf 'ladderback-guard v2 ready\\n' >&2; exec sleep 600",
+            InvalidData,
+        ),
+        // The ready line, and then more: a guard says nothing after it.
+        (
+            "printf 'ladderback-guard v1 ready\\nunexpected' >&2; exec cat > /dev/null",
             InvalidData,
         ),
         (

@@ -147,12 +147,14 @@ mod unix {
         }
     }
 
-    /// Reads [`READY`] from `ready` by `deadline` (none: no limit), and no
-    /// byte past it. A wait a signal handler interrupts is taken up again.
+    /// Reads `ready` to its end by `deadline` (none: no limit), and fails
+    /// unless all it said is [`READY`]: the guard closes its stderr once it
+    /// has said it, and says nothing more. A wait a signal handler
+    /// interrupts is taken up again.
     fn read_ready(ready: &mut ChildStderr, deadline: Option<Instant>) -> io::Result<()> {
         let mut said = Vec::with_capacity(READY.len());
         let mut buffer = [0; READY.len()];
-        while said.len() < READY.len() {
+        loop {
             let timeout = deadline.map_or(PollTimeout::NONE, |deadline| {
                 PollTimeout::try_from(deadline.saturating_duration_since(Instant::now()))
                     .unwrap_or(PollTimeout::MAX)
@@ -169,13 +171,16 @@ mod unix {
                 Err(error) => return Err(error.into()),
                 Ok(_) => {}
             }
-            let wanted = READY.len().saturating_sub(said.len());
-            let read = ready.read(buffer.get_mut(..wanted).unwrap_or_default())?;
+            let read = ready.read(&mut buffer)?;
             if read == 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "the guard ended before it said it was ready",
-                ));
+                return if said == READY {
+                    Ok(())
+                } else {
+                    Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "the guard ended before it said it was ready",
+                    ))
+                };
             }
             said.extend_from_slice(buffer.get(..read).unwrap_or_default());
             if !READY.starts_with(&said) {
@@ -185,7 +190,6 @@ mod unix {
                 ));
             }
         }
-        Ok(())
     }
 
     /// A guard that is ready, and the group G it leads. G stays valid while
@@ -357,7 +361,7 @@ mod tests {
             "sh",
             [
                 "-c",
-                "sleep 1; printf 'ladderback-guard v1 ready\\n' >&2; exec cat > /dev/null",
+                "sleep 1; printf 'ladderback-guard v1 ready\\n' >&2; exec 2>&-; exec cat > /dev/null",
                 "sh",
             ],
         );

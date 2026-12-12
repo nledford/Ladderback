@@ -116,8 +116,12 @@ mod unix {
         if parent_id() != starter {
             return stop(grace);
         }
-        // The last it says: the starter reads no further.
+        // All it says: its stderr is closed then, which ends what the
+        // starter reads.
         let _ = io::stderr().write_all(READY);
+        if let Ok(null) = std::fs::File::options().write(true).open("/dev/null") {
+            let _ = nix::unistd::dup2_stderr(null);
+        }
         loop {
             match heard.recv_timeout(PARENT_CHECK) {
                 Ok(Some([RELEASE])) => return RELEASED,
