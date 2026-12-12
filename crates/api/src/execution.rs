@@ -263,7 +263,9 @@ pub struct OperationWarningDto {
     /// The engine's own message, verbatim, which can name a file: empty for
     /// a program without the permission Snapshot contents. For some codes it
     /// is a closed reason code instead, never the system's words: for
-    /// `priority-not-lowered`, `refused`, `timed-out` or `tool-missing`.
+    /// `priority-not-lowered`, `refused`, `timed-out` or `tool-missing`. For
+    /// `check-warning` and `check-error` it is rustic's words without any
+    /// advice to run a command (`without_advice`).
     pub detail: String,
 }
 

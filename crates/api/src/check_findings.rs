@@ -31,8 +31,17 @@ const ADVICE: [&str; 9] = [
 /// A finding whose every sentence is advice comes out empty, and a message
 /// that shows a detail then shows none.
 pub fn without_advice(text: &str) -> String {
-    let _ = (text, ADVICE, rustic_message, sentences);
-    todo!()
+    let text = text
+        .find("To repair:")
+        .map_or(text, |at| text.get(..at).unwrap_or(text));
+    let text = rustic_message(text);
+    sentences(&text)
+        .filter(|sentence| {
+            let lower = sentence.to_lowercase();
+            !ADVICE.iter().any(|advice| lower.contains(advice))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// `text` with an error of rustic_core's written out whole, which runs to

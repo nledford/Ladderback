@@ -140,11 +140,15 @@ pub fn warning_args(warning: &Warning) -> Vec<MsgArg> {
 /// without any advice to run a command, which a check recorded before
 /// #2180 still holds in the log (I5).
 pub fn warning_dto(warning: &Warning) -> api::OperationWarningDto {
+    let detail = match warning.kind {
+        WarningKind::CheckWarning | WarningKind::CheckError => api::without_advice(&warning.detail),
+        _ => warning.detail.clone(),
+    };
     api::OperationWarningDto {
         code: warning_code(warning.kind),
         item: warning.item.clone(),
         during: warning.during.clone(),
-        detail: warning.detail.clone(),
+        detail,
     }
 }
 

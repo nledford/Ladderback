@@ -35,7 +35,6 @@ use uuid::Uuid;
 use super::key_files::{KeyFilesLeftOut, left_out_of};
 use super::{
     CancelRegistry, maintenance, new_operation, refusal_redactor, refusal_with, runs, summary,
-    warning_code,
 };
 use app::ports::config_unusable;
 
@@ -1376,12 +1375,7 @@ impl Operations for PlanRunner {
             warnings: detail
                 .warnings
                 .iter()
-                .map(|warning| api::OperationWarningDto {
-                    code: warning_code(warning.kind),
-                    item: warning.item.clone(),
-                    during: warning.during.clone(),
-                    detail: warning.detail.clone(),
-                })
+                .map(app::announce::warning_dto)
                 .collect(),
         })
     }
