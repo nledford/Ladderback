@@ -542,6 +542,40 @@ pub(crate) fn row_control_id(action: &str, row: &HubAgentDto) -> String {
     format!("machines-{action}-{}-{}", row.machine_id, row.key)
 }
 
+/// What a row's button does, which its name says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RowAction {
+    Approve,
+    Reject,
+    Remove,
+}
+
+/// The name of `row`'s button that does `action`, which its review's button
+/// shares. A machine whose name or machine ID another waiting machine
+/// shares is told apart by its key fingerprint's first group, as its Key
+/// cell shows it, so no two controls in the Tab order share a name.
+pub(crate) fn action_words(row: &HubAgentDto, action: RowAction) -> Words {
+    let _ = (row, action);
+    todo!()
+}
+
+/// The notes in `row`'s Note column, in order: that it came back after the
+/// recovery, that it shares its machine ID or its name, the machine its
+/// hostname looks like, and the second computer the hub refused under its
+/// ID (decision 150).
+pub(crate) fn row_notes(row: &HubAgentDto) -> Vec<Words> {
+    let _ = row;
+    todo!()
+}
+
+/// The warnings the review of approving `row` shows after its fingerprint,
+/// in order: that another machine waits under its machine ID, that another
+/// has its name, and the machine its hostname looks like.
+pub(crate) fn review_warnings(row: &HubAgentDto) -> Vec<Words> {
+    let _ = row;
+    todo!()
+}
+
 /// What the row's note says of the second computer the hub last refused
 /// under its machine ID (decision 150): that the hub refused it, how long
 /// ago, and that the ways back are in the warning about the machine above
@@ -2236,6 +2270,142 @@ mod tests {
         assert_eq!(
             row_control_id("approve", &first),
             row_control_id("approve", &first.clone())
+        );
+    }
+
+    fn words(id: l10n::MessageId, args: &[(&'static str, &str)]) -> Words {
+        Words {
+            id,
+            args: args
+                .iter()
+                .map(|(name, value)| (*name, MsgArg::Text((*value).to_owned())))
+                .collect(),
+        }
+    }
+
+    /// A machine waiting after the recovery, its fingerprint grouped as the
+    /// Key cell shows it.
+    fn back(hostname: &str) -> HubAgentDto {
+        let mut row = agent(hostname, AgentStatusDto::Pending, 5);
+        row.recovered = true;
+        row.fingerprint = "7K3Q-PX2M-9ABC".to_owned();
+        row
+    }
+
+    fn lookalike(hostname: &str) -> LookalikeDto {
+        LookalikeDto {
+            machine_id: format!("agent-{hostname}"),
+            hostname: hostname.to_owned(),
+            last_seen: "2026-11-21T09:00:00Z".to_owned(),
+        }
+    }
+
+    /// Each state a waiting row can be in notes what it is, in the table's
+    /// order: back after the recovery, its machine ID shared, its name
+    /// shared, the machine it looks like, a second computer refused.
+    #[test]
+    fn a_rows_notes_say_each_flag_in_order() {
+        let plain = agent("laptop", AgentStatusDto::Pending, 5);
+        assert_eq!(row_notes(&plain), []);
+        let mut paired_lookalike = plain.clone();
+        paired_lookalike.looks_like = Some(lookalike("lapt0p"));
+        assert_eq!(
+            row_notes(&paired_lookalike),
+            [words(
+                msg::UI_MACHINES_LOOKS_LIKE,
+                &[("hostname", "lapt0p")]
+            )]
+        );
+        assert_eq!(
+            row_notes(&back("laptop")),
+            [words(msg::UI_MACHINES_RECOVERED, &[])]
+        );
+        let mut both = back("laptop");
+        both.shares_name = true;
+        both.shares_id = true;
+        both.looks_like = Some(lookalike("lapt0p"));
+        assert_eq!(
+            row_notes(&both),
+            [
+                words(msg::UI_MACHINES_RECOVERED, &[]),
+                words(msg::UI_MACHINES_SHARES_ID, &[]),
+                words(msg::UI_MACHINES_SHARES_NAME, &[]),
+                words(msg::UI_MACHINES_LOOKS_LIKE, &[("hostname", "lapt0p")]),
+            ]
+        );
+        let mut refused = plain;
+        refused.second_machine_at = Some("2026-11-21T10:00:00Z".to_owned());
+        let notes = row_notes(&refused);
+        assert_eq!(
+            notes,
+            [second_computer(&refused).expect("the refusal's note")]
+        );
+    }
+
+    /// A row whose name or machine ID another shares has buttons named by
+    /// its key's first group, as its Key cell shows it; any other row's are
+    /// named by its hostname alone.
+    #[test]
+    fn a_shared_rows_buttons_are_told_apart_by_its_keys_first_group() {
+        let plain = back("laptop");
+        assert_eq!(
+            action_words(&plain, RowAction::Approve),
+            words(msg::UI_MACHINES_APPROVE, &[("hostname", "laptop")])
+        );
+        assert_eq!(
+            action_words(&plain, RowAction::Reject),
+            words(msg::UI_MACHINES_REJECT, &[("hostname", "laptop")])
+        );
+        let mut looks = back("laptop");
+        looks.looks_like = Some(lookalike("lapt0p"));
+        assert_eq!(
+            action_words(&looks, RowAction::Approve),
+            words(msg::UI_MACHINES_APPROVE, &[("hostname", "laptop")])
+        );
+        for flag in [0, 1] {
+            let mut shared = back("laptop");
+            shared.shares_name = flag == 0;
+            shared.shares_id = flag == 1;
+            let keyed = [("hostname", "laptop"), ("key", "7K3Q")];
+            assert_eq!(
+                action_words(&shared, RowAction::Approve),
+                words(msg::UI_MACHINES_APPROVE_KEYED, &keyed)
+            );
+            assert_eq!(
+                action_words(&shared, RowAction::Reject),
+                words(msg::UI_MACHINES_REJECT_KEYED, &keyed)
+            );
+        }
+        let approved = agent("nas", AgentStatusDto::Approved, 5);
+        assert_eq!(
+            action_words(&approved, RowAction::Remove),
+            words(msg::UI_MACHINES_REMOVE, &[("hostname", "nas")])
+        );
+    }
+
+    /// The review warns, after the fingerprint, of a machine ID shared
+    /// before a name shared, and of the lookalike last; a row with no flag
+    /// gets no warning.
+    #[test]
+    fn a_review_warns_of_each_flag_id_first() {
+        assert_eq!(review_warnings(&back("laptop")), []);
+        let mut all = back("laptop");
+        all.shares_name = true;
+        all.shares_id = true;
+        all.looks_like = Some(lookalike("lapt0p"));
+        assert_eq!(
+            review_warnings(&all),
+            [
+                words(msg::UI_MACHINES_REVIEW_SHARES_ID, &[("hostname", "laptop")]),
+                words(msg::UI_MACHINES_REVIEW_SHARES_NAME, &[]),
+                words(msg::UI_MACHINES_REVIEW_LOOKALIKE, &[("hostname", "lapt0p")]),
+            ]
+        );
+        let mut name = back("laptop");
+        name.shares_name = true;
+        assert_eq!(
+            review_warnings(&name),
+            [words(msg::UI_MACHINES_REVIEW_SHARES_NAME, &[])]
         );
     }
 }

@@ -19,7 +19,8 @@ use super::hostname::Hostname;
 use super::keys::PublicKey;
 use super::machine::{MachineCheck, MachineFingerprint};
 use super::registry::{
-    AgentRecord, AgentStatus, ApprovalRefused, HostnameKey, PENDING_LIFE, PairRefusal, Tombstone,
+    AgentRecord, AgentStatus, ApprovalRefused, HostnameKey, Lookalike, PENDING_LIFE, PairRefusal,
+    Tombstone,
 };
 use super::signed::WireName;
 use crate::AgentId;
@@ -295,13 +296,16 @@ pub struct IntakeRead {
 
 /// What the hub flags on a waiting machine's row, for the person to compare
 /// its key fingerprint with the machine's own before approving it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct IntakeFlags {
     /// Another waiting machine, or a registered one, has its hostname's
     /// [`HostnameKey`].
     pub shares_name: bool,
     /// Another waiting machine has its machine ID.
     pub shares_id: bool,
+    /// The machine, registered or waiting, whose hostname looks like this
+    /// one's, if one does.
+    pub looks_like: Option<Lookalike>,
 }
 
 /// The flags of each of `entries`, in order, beside the other entries and
@@ -328,6 +332,7 @@ pub fn intake_flags(entries: &[IntakeEntry], registered: &[AgentRecord]) -> Vec<
         .map(|(entry, name)| IntakeFlags {
             shares_name: by_name.get(name).is_some_and(|count| *count > 1) || held.contains(name),
             shares_id: by_id.get(&entry.agent_id).is_some_and(|count| *count > 1),
+            looks_like: None,
         })
         .collect()
 }

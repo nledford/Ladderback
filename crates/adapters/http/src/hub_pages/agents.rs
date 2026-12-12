@@ -256,7 +256,10 @@ fn agent_dto(listed: &ListedAgent, now: Timestamp) -> api::HubAgentDto {
                 held_for: shown_for(until, now),
             }),
         recovered: listed.intake.is_some(),
-        shares_name: listed.intake.is_some_and(|flags| flags.shares_name),
-        shares_id: listed.intake.is_some_and(|flags| flags.shares_id),
+        shares_name: listed
+            .intake
+            .as_ref()
+            .is_some_and(|flags| flags.shares_name),
+        shares_id: listed.intake.as_ref().is_some_and(|flags| flags.shares_id),
     }
 }

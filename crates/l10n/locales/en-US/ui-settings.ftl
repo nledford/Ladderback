@@ -695,6 +695,15 @@ ui-machines-fingerprint = { $hostname }'s key fingerprint
 # $hostname (text): the other machine's hostname.
 ui-machines-looks-like = Looks like { $hostname }
 
+# The note on a machine that came back waiting by itself after this hub was rebuilt from its Recovery Kit (decision 185), with no pairing token. Kept short: it stands in a narrow column.
+ui-machines-recovered = Back after the recovery
+
+# The note on a machine waiting after the recovery whose hostname another machine of this hub has too, waiting or approved. Kept short: it stands in a narrow column.
+ui-machines-shares-name = Shares its name
+
+# The note on a machine waiting after the recovery under whose machine ID another machine waits with another key. Kept short: it stands in a narrow column.
+ui-machines-shares-id = Shares its machine ID
+
 # The note on a machine under whose machine ID the hub refused another computer that connected, as a copied data folder makes it do (decision 150): how long ago it last did, by the hub's clock, and that the machine's warning above the Machines tab's tables says what to do. Kept short: it stands in a narrow column.
 # $hostname (text): the machine's hostname.
 # $duration (duration): that length of time, such as 1 min 5 s.
@@ -734,6 +743,16 @@ ui-machines-second-computer-said = The { -hub } refused another computer as { $h
 # $hostname (text): the machine's hostname.
 ui-machines-approve = Approve { $hostname }
 
+# The Approve button of a machine whose name or machine ID another waiting machine shares, told apart by the first group of its key fingerprint, as its Key cell shows it, and the review's button that approves it.
+# $hostname (text): the machine's hostname.
+# $key (text): the first four characters of its key fingerprint, as "7K3Q".
+ui-machines-approve-keyed = Approve { $hostname }, key { $key }
+
+# The Reject button of a machine whose name or machine ID another waiting machine shares, told apart by the first group of its key fingerprint, and the review's button that rejects it.
+# $hostname (text): the machine's hostname.
+# $key (text): the first four characters of its key fingerprint, as "7K3Q".
+ui-machines-reject-keyed = Reject { $hostname }, key { $key }
+
 # The title of the review of approving a waiting machine.
 # $hostname (text): the machine's hostname.
 ui-machines-review-title = Approve { $hostname }?
@@ -749,6 +768,13 @@ ui-machines-review-body-recovered = { $hostname } came back by itself after this
 # The warning in the review when the machine's hostname looks like another machine's.
 # $hostname (text): the other machine's hostname.
 ui-machines-review-lookalike = This hostname looks like { $hostname }, another { -machine } of this { -hub }. Check that it is the { -machine } you paired.
+
+# The warning in the review of a machine waiting after the recovery when another machine waits under its machine ID with another key: only one of them is the machine, and approving one drops the other.
+# $hostname (text): the machine's hostname.
+ui-machines-review-shares-id = Another { -machine } waits under this machine ID with another key, and only one of them can be { $hostname }. Approving this one drops the other.
+
+# The warning in the review of a machine waiting after the recovery when another machine of this hub has its hostname: approving it drops the others waiting under the name, and a registered machine holding the name refuses it.
+ui-machines-review-shares-name = Another { -machine } of this { -hub } has this name. Approving this one drops every other { -machine } waiting under this name. If an approved or paired { -machine } holds it, nothing is approved until you remove that one or reject this one.
 
 # Said on the page once a machine is approved.
 # $hostname (text): the machine's hostname.
