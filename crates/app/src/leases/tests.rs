@@ -1910,3 +1910,88 @@ impl LeaseCache for StatementUnreadable {
         Ok(())
     }
 }
+
+/// A configuration whose entries `hub-0` to `hub-2` give the repositories
+/// with the 3 lowest IDs to the hub, and `local-3` onward ask to maintain
+/// the next `local` IDs; each alias sorts ahead of the ID order.
+fn hub_first(local: u8) -> domain::planning::AgentConfig {
+    use std::collections::BTreeMap;
+
+    use domain::planning::{
+        AgentConfig, AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig,
+        RepositorySettings,
+    };
+    use domain::secrets::SecretRef;
+    let entry = |n: u8, maintenance| RepositoryConfig {
+        locations: Default::default(),
+        id: Some(numbered(n)),
+        settings: RepositorySettings {
+            repository: format!("/srv/{n}"),
+            repo_hot: None,
+            password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
+            options: BTreeMap::new(),
+            options_hot: BTreeMap::new(),
+            options_cold: BTreeMap::new(),
+        },
+        maintenance,
+        group_by: GroupBy::default(),
+        hooks: Hooks::default(),
+        schedules: Default::default(),
+    };
+    let repositories = (0..3)
+        .map(|n| (format!("hub-{n}"), entry(n, Maintenance::Hub)))
+        .chain((3..3 + local).map(|n| (format!("local-{n}"), entry(n, Maintenance::Local))))
+        .map(|(name, entry)| (alias(&name), entry))
+        .collect();
+    AgentConfig::new(
+        AgentSettings::default(),
+        Hooks::default(),
+        repositories,
+        vec![],
+    )
+    .unwrap()
+}
+
+/// The repositories a machine maintains itself come first in its report:
+/// with 3 it gives to the hub, lowest by ID, and 10 of its own, the first
+/// 9 of its own wait for a grant and only the 10th, and the hub's, are
+/// left out (#2046).
+#[tokio::test]
+async fn a_repository_given_to_the_hub_never_leaves_out_one_the_machine_maintains() {
+    use domain::maintenance::{MaintenanceStanding, PauseReason};
+
+    let machine = machine(paired().await);
+    let standings = machine
+        .leases
+        .standings(&hub_first(10), Some(true), &Default::default())
+        .await;
+    let reason = |name: &str| match standings.get(&alias(name)) {
+        Some(MaintenanceStanding::Paused { reason, .. }) => reason.clone(),
+        other => panic!("{name} paused, not {other:?}"),
+    };
+    for n in 3..12 {
+        assert_eq!(reason(&format!("local-{n}")), PauseReason::AwaitingGrant);
+    }
+    assert_eq!(reason("local-12"), PauseReason::LeftOutOfReport);
+    assert_eq!(
+        standings.get(&alias("hub-0")),
+        Some(&MaintenanceStanding::NotOurs)
+    );
+}
+
+/// The plan names the machine's own repositories, by ID, ahead of those it
+/// gives to the hub, and leaves out what's past 9.
+#[test]
+fn the_report_plan_names_the_machines_own_repositories_first() {
+    use domain::planning::Maintenance;
+
+    let plan = report_plan(&hub_first(10));
+    assert_eq!(
+        plan.reported().to_vec(),
+        (3..12)
+            .map(|n| (numbered(n), Maintenance::Local))
+            .collect::<Vec<_>>()
+    );
+    assert!(plan.leaves_out(&numbered(12)));
+    assert!(plan.leaves_out(&numbered(0)));
+}

@@ -17,7 +17,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use domain::maintenance::{
     EpochLower, HOLD_AFTER_LEAVING, HeldLeases, LeaseEpoch, MaintenanceStanding, NoLease,
-    OldHubGone, Ownership, PruneHolds, RepoGrants, ReportedHold, RepositoryReport, StandingFacts,
+    OldHubGone, Ownership, PruneHolds, RepoGrants, ReportPlan, ReportedHold, RepositoryReport,
+    StandingFacts,
 };
 use domain::planning::AgentConfig;
 use domain::{RepositoryAlias, RepositoryId, SignedDuration, Timestamp};
@@ -26,6 +27,12 @@ use futures::future::join_all;
 use crate::notifications::{Notify, Report};
 use crate::ports::{Clock, ConfigStore, Identity, LeaseCache, StoreError};
 use crate::recovery_hold::{CountedHold, HoldStanding};
+/// Which repositories `config` uses that a report to the hub names, and
+/// which it leaves out: the sync's report and the pause each repository's
+/// standing shows come from this one plan (#2046).
+pub fn report_plan(config: &AgentConfig) -> ReportPlan {
+    todo!()
+}
 
 /// The machine's leases.
 pub struct MaintenanceLeases {

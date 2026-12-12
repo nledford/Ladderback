@@ -327,10 +327,7 @@ impl OwnershipWorld {
         let next = self.repositories.len();
         self.repositories
             .entry(name.to_owned())
-            .or_insert_with(|| {
-                let digit = char::from_digit(u32::try_from(next + 10).unwrap(), 16).unwrap();
-                RepositoryId::parse(&digit.to_string().repeat(64)).unwrap()
-            })
+            .or_insert_with(|| RepositoryId::parse(&format!("{:064x}", next + 10)).unwrap())
             .clone()
     }
 
@@ -536,22 +533,53 @@ impl OwnershipWorld {
     /// machine's snapshots when `shared`, takes the hub's answer, and tells
     /// its notification rules of each refusal, as its sync does.
     async fn hear_shared(&mut self, machine: &str, repository: &str, shared: bool) {
-        let id = self.repository(repository);
-        let agent = self.machine(machine);
-        let asked_at = self.holder(machine).await.clock.now();
         let report = RepositoryReport {
-            repository: id,
+            repository: self.repository(repository),
             request: Maintenance::Local,
             holds_other_agents_snapshots: shared,
             floor: None,
         };
+        self.hear_reports(machine, vec![report]).await;
+    }
+
+    /// `machine` reports the repositories its report plan names, holding
+    /// no other machine's snapshots, takes the hub's answer, and tells its
+    /// notification rules of each refusal, as its sync does.
+    async fn hear_planned(&mut self, machine: &str) {
+        let config = self
+            .watchers
+            .get(machine)
+            .expect("a machine the scenario named")
+            .config
+            .load()
+            .await
+            .expect("the config reads");
+        let reports = app::leases::report_plan(&config)
+            .reported()
+            .iter()
+            .map(|(repository, request)| RepositoryReport {
+                repository: repository.clone(),
+                request: *request,
+                holds_other_agents_snapshots: false,
+                floor: None,
+            })
+            .collect();
+        self.hear_reports(machine, reports).await;
+    }
+
+    /// `machine` reports `reports`, with the floors it holds unless it
+    /// sends none, takes the hub's answer, and tells its notification
+    /// rules of each refusal.
+    async fn hear_reports(&mut self, machine: &str, reports: Vec<RepositoryReport>) {
+        let agent = self.machine(machine);
+        let asked_at = self.holder(machine).await.clock.now();
         let reports = if self.floorless.contains(machine) {
-            vec![report]
+            reports
         } else {
             self.holder(machine)
                 .await
                 .leases
-                .with_floors(vec![report])
+                .with_floors(reports)
                 .await
                 .expect("the cache answers")
         };
@@ -1680,23 +1708,7 @@ async fn asks_to_maintain_with(
     maintenance: Maintenance,
     rule: Option<(&str, EventKind)>,
 ) {
-    let id = world.ownership.repository(repository);
-    let entry = RepositoryConfig {
-        locations: Default::default(),
-        id: Some(id),
-        settings: RepositorySettings {
-            repository: format!("/srv/{repository}"),
-            repo_hot: None,
-            password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
-            options: BTreeMap::new(),
-            options_hot: BTreeMap::new(),
-            options_cold: BTreeMap::new(),
-        },
-        maintenance,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
-    };
+    let entry = repository_entry(world, repository, maintenance);
     let mut config = AgentConfig::new(
         AgentSettings::default(),
         Hooks::default(),
@@ -1726,8 +1738,44 @@ async fn asks_to_maintain_with(
         .unwrap();
         config = config.with_notifications(notifications).unwrap();
     }
+    keeps_config(world, machine, &config, secrets).await;
+}
+
+/// The entry of `repository`, of its ID on the hub, asking `maintenance`
+/// of it.
+fn repository_entry(
+    world: &mut Agent,
+    repository: &str,
+    maintenance: Maintenance,
+) -> RepositoryConfig {
+    RepositoryConfig {
+        locations: Default::default(),
+        id: Some(world.ownership.repository(repository)),
+        settings: RepositorySettings {
+            repository: format!("/srv/{repository}"),
+            repo_hot: None,
+            password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
+            options: BTreeMap::new(),
+            options_hot: BTreeMap::new(),
+            options_cold: BTreeMap::new(),
+        },
+        maintenance,
+        group_by: GroupBy::default(),
+        hooks: Hooks::default(),
+        schedules: Default::default(),
+    }
+}
+
+/// `machine` keeps `config`, its secrets from `secrets`, and tells its
+/// notification rules through it.
+async fn keeps_config(
+    world: &mut Agent,
+    machine: &str,
+    config: &AgentConfig,
+    secrets: Arc<FakeSecrets>,
+) {
     let store = InMemoryConfigStore::new();
-    store.save(&config).await.unwrap();
+    store.save(config).await.unwrap();
     let config: Arc<dyn ConfigStore> = Arc::new(store);
     let notifier = Arc::new(RecordingNotifier::new());
     let notify = Arc::new(Notify::new(
@@ -2881,4 +2929,51 @@ async fn lease_runs_out(world: &mut Agent, holder: String, repository: String) {
     let until = lease_of(world, &holder, &repository).await.binds_until();
     let left = until.duration_since(world.ownership.clock.now());
     world.ownership.pass(left);
+}
+
+/// `machine` asks to maintain `local` repositories itself and gives
+/// `hub` others to the hub, whose IDs are lower than its own (#2046).
+#[given(
+    expr = "{string} asks to maintain {int} repositories and gives {int} others, of lower IDs, to the hub"
+)]
+async fn asks_to_maintain_many(world: &mut Agent, machine: String, local: usize, hub: usize) {
+    let entries: BTreeMap<RepositoryAlias, RepositoryConfig> = (0..hub)
+        .map(|n| (format!("hub-{n}"), Maintenance::Hub))
+        .chain((0..local).map(|n| (format!("own-{n}"), Maintenance::Local)))
+        .map(|(name, maintenance)| {
+            let entry = repository_entry(world, &name, maintenance);
+            (RepositoryAlias::parse(&name).unwrap(), entry)
+        })
+        .collect();
+    let config =
+        AgentConfig::new(AgentSettings::default(), Hooks::default(), entries, vec![]).unwrap();
+    keeps_config(world, &machine, &config, Arc::new(FakeSecrets::new())).await;
+}
+
+#[when(expr = "{string} reports its repositories and hears the hub's grants")]
+async fn reports_and_hears(world: &mut Agent, machine: String) {
+    world.ownership.hear_planned(&machine).await;
+}
+
+#[then(expr = "{string} maintains the first {int} repositories it asks to maintain, by ID")]
+async fn maintains_the_first(world: &mut Agent, machine: String, count: usize) {
+    for n in 0..count {
+        let repository = format!("own-{n}");
+        let standing = standing(world, &machine, &repository).await;
+        assert!(
+            matches!(standing, MaintenanceStanding::Maintaining { .. }),
+            "{repository}: {standing:?}"
+        );
+    }
+}
+
+#[then(
+    expr = "the maintenance standing of the repository {string} asks to maintain {int}th by ID is left out of its report"
+)]
+async fn left_out_of_report(world: &mut Agent, machine: String, nth: usize) {
+    let repository = format!("own-{}", nth - 1);
+    assert_eq!(
+        pause_reason(world, &machine, &repository).await,
+        PauseReason::LeftOutOfReport
+    );
 }

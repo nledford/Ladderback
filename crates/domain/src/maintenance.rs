@@ -28,6 +28,7 @@ mod others_snapshots;
 mod properties;
 mod prune_guard;
 mod recovery;
+mod report;
 mod standing;
 mod start_window;
 mod stats;
@@ -51,6 +52,7 @@ pub use prune_guard::{
     HOLDS_STAND_FOR, MAX_RUNNING_BACKUPS, PruneHolds, RunningBackup, held_prunes,
 };
 pub use recovery::{HubRecovery, ProvenFloor, ReportedFloor, held_epoch};
+pub use report::ReportPlan;
 pub use standing::{
     KeptVerdict, MAX_HELD_BY_BYTES, MaintenanceStanding, PauseReason, Refusal, StandingFacts,
     Verdict,
