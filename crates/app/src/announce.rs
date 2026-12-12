@@ -108,8 +108,8 @@ pub fn warning_code(kind: WarningKind) -> WarningCode {
         WarningKind::CheckPacksUnindexed => WarningCode::CheckPacksUnindexed,
         WarningKind::CheckIndexMismatch => WarningCode::CheckIndexMismatch,
         WarningKind::CheckPackTimeUnset => WarningCode::CheckPackTimeUnset,
-        WarningKind::RepositoryIndexIncomplete => todo!("#2165"),
-        WarningKind::RepositoryDataAwaitingRecovery => todo!("#2165"),
+        WarningKind::RepositoryIndexIncomplete => WarningCode::RepositoryIndexIncomplete,
+        WarningKind::RepositoryDataAwaitingRecovery => WarningCode::RepositoryDataAwaitingRecovery,
         WarningKind::OtherHosts => WarningCode::MaintenanceOtherHosts,
         WarningKind::LocationSkipped => WarningCode::LocationSkipped,
         WarningKind::SecretFileReadable => WarningCode::SecretFileReadable,
@@ -133,7 +133,10 @@ pub fn warning_args(warning: &Warning) -> Vec<MsgArg> {
             PackFinding::parse(warning_code(warning.kind), &warning.detail)
                 .map_or_default(|finding| finding.args().into_iter().map(|(_, arg)| arg).collect())
         }
-        WarningKind::RepositoryIndexIncomplete | WarningKind::RepositoryDataAwaitingRecovery => todo!("#2165"),
+        WarningKind::RepositoryIndexIncomplete | WarningKind::RepositoryDataAwaitingRecovery => {
+            IndexFinding::parse(warning_code(warning.kind), &warning.detail)
+                .map_or_default(|finding| finding.args().into_iter().map(|(_, arg)| arg).collect())
+        }
         WarningKind::SecretFileReadable
         | WarningKind::SecretFileWritable
         | WarningKind::PriorityNotLowered => warning

@@ -82,8 +82,10 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 WarningCode::CheckPacksUnindexed => WarningKind::CheckPacksUnindexed,
                 WarningCode::CheckIndexMismatch => WarningKind::CheckIndexMismatch,
                 WarningCode::CheckPackTimeUnset => WarningKind::CheckPackTimeUnset,
-                WarningCode::RepositoryIndexIncomplete => todo!("#2165"),
-                WarningCode::RepositoryDataAwaitingRecovery => todo!("#2165"),
+                WarningCode::RepositoryIndexIncomplete => WarningKind::RepositoryIndexIncomplete,
+                WarningCode::RepositoryDataAwaitingRecovery => {
+                    WarningKind::RepositoryDataAwaitingRecovery
+                }
                 WarningCode::MaintenanceOtherHosts => WarningKind::OtherHosts,
                 // The daemon's choice of location says it, never a worker.
                 WarningCode::LocationSkipped => WarningKind::LocationSkipped,
@@ -500,8 +502,14 @@ fn facts_or_level(warning: Warning) -> Warning {
         WarningKind::CheckPackTimeUnset => {
             (WarningCode::CheckPackTimeUnset, WarningKind::CheckError)
         }
-        WarningKind::RepositoryIndexIncomplete => todo!("#2165"),
-        WarningKind::RepositoryDataAwaitingRecovery => todo!("#2165"),
+        WarningKind::RepositoryIndexIncomplete => (
+            WarningCode::RepositoryIndexIncomplete,
+            WarningKind::CheckError,
+        ),
+        WarningKind::RepositoryDataAwaitingRecovery => (
+            WarningCode::RepositoryDataAwaitingRecovery,
+            WarningKind::CheckError,
+        ),
         _ => return warning,
     };
     if PackFinding::parse(code, &warning.detail).is_some()

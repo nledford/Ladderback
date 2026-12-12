@@ -218,27 +218,48 @@ pub struct IndexFinding {
 impl IndexFinding {
     /// The warning code the finding travels under.
     pub fn code(&self) -> WarningCode {
-        todo!("#2165")
+        match self.gap {
+            IndexGap::Incomplete => WarningCode::RepositoryIndexIncomplete,
+            IndexGap::AwaitingRecovery => WarningCode::RepositoryDataAwaitingRecovery,
+        }
     }
 
     /// The warning's detail, which [`IndexFinding::parse`] reads back:
     /// `<count>: <first>`, or `<count>:` when there are no words.
     pub fn detail(&self) -> String {
-        todo!("#2165")
+        if self.first.is_empty() {
+            format!("{}:", self.count)
+        } else {
+            format!("{}: {}", self.count, self.first)
+        }
     }
 
     /// The finding a warning of `code` carries in `detail`, as
     /// [`IndexFinding::detail`] writes it; `None` for another code or a
     /// detail whose count doesn't read, such as one a secret's mask changed.
     pub fn parse(code: WarningCode, detail: &str) -> Option<IndexFinding> {
-        let _ = (code, detail);
-        todo!("#2165")
+        let gap = match code {
+            WarningCode::RepositoryIndexIncomplete => IndexGap::Incomplete,
+            WarningCode::RepositoryDataAwaitingRecovery => IndexGap::AwaitingRecovery,
+            _ => return None,
+        };
+        let (count, words) = detail.split_once(':')?;
+        let first = if words.is_empty() {
+            ""
+        } else {
+            words.strip_prefix(' ')?
+        };
+        Some(IndexFinding {
+            gap,
+            count: number(count)?,
+            first: first.to_owned(),
+        })
     }
 
     /// The arguments of the finding's message, named as
     /// [`WarningCode::args`] declares them.
     pub fn args(&self) -> Vec<(&'static str, MsgArg)> {
-        todo!("#2165")
+        vec![("count", MsgArg::Count(self.count))]
     }
 }
 
