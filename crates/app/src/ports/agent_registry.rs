@@ -1,9 +1,10 @@
 use async_trait::async_trait;
 use domain::fleet::{
-    AgentRecord, ApprovalRefused, Fingerprint, Intake, IntakeApproval, IntakeEntry, IntakeRead,
-    IntakeRefusal, IntakeRequest, Leaving, MachineCheck, MachineFingerprint, MachineVersion,
-    MachineZone, PairRefusal, PairRequest, Pairing, ProofRefusal, ProofRequest, Proved, PublicKey,
-    RemovalRefused, SecondMachine, TokenId, TokenRecord, Tombstone,
+    AgentRecord, ApprovalRefused, ApprovalSelection, Fingerprint, Intake, IntakeApproval,
+    IntakeApprovals, IntakeEntry, IntakeRead, IntakeRefusal, IntakeRequest, Leaving, MachineCheck,
+    MachineFingerprint, MachineVersion, MachineZone, PairRefusal, PairRequest, Pairing,
+    ProofRefusal, ProofRequest, Proved, PublicKey, RemovalRefused, SecondMachine, TokenId,
+    TokenRecord, Tombstone,
 };
 use domain::maintenance::HeardOldHubGone;
 use domain::{AgentId, Timestamp};
@@ -230,6 +231,25 @@ pub trait AgentRegistry: Send + Sync {
         key: PublicKey,
         now: Timestamp,
     ) -> Result<IntakeApproval, StoreError>;
+
+    /// Approves the machines waiting after a recovery that a person chose
+    /// in one list, each under its machine ID and the key they compared, at
+    /// `now`, all or none, with [`domain::fleet::decide_intake_approvals`]
+    /// on the entries that haven't lapsed, the agents under each chosen ID
+    /// and each chosen entry's name, and the tombstones under each chosen
+    /// ID and of each chosen key, all read in the same step that applies
+    /// it: each machine approved is kept approved with the binding kind it
+    /// entered on and the computer its entry held, and its entry and those
+    /// the decision drops are deleted. A refusal deletes only its chosen
+    /// entries that can never be approved. Of two lists at once that share
+    /// a machine, one approves and the other is refused `NotWaiting`; a
+    /// removal kept before the step is seen. A write that fails leaves
+    /// everything as it was.
+    async fn approve_intake_list(
+        &self,
+        chosen: &ApprovalSelection,
+        now: Timestamp,
+    ) -> Result<IntakeApprovals, StoreError>;
 
     /// Deletes the machine waiting after a recovery under `agent_id` with
     /// `key`, the key the person saw, keeping no tombstone (decision 185),

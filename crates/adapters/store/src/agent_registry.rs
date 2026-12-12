@@ -5,13 +5,13 @@
 use app::ports::{Added, AgentRegistry, IntakeTaken, StoreError};
 use async_trait::async_trait;
 use domain::fleet::{
-    AgentRecord, AgentStatus, ApprovalRefused, BindingKind, Fingerprint, HostnameKey,
-    IntakeApproval, IntakeApprovalView, IntakeEntry, IntakeRead, IntakeRequest, IntakeView,
-    KEY_BYTES, Leaving, MachineCheck, MachineFingerprint, MachineVersion, MachineZone,
-    PENDING_LIFE, PairRefusal, PairRequest, Pairing, PairingView, ProofRefusal, ProofRequest,
-    ProofView, Proved, PublicKey, RemovalRefused, SecondMachine, TokenId, TokenRecord, TokenUse,
-    Tombstone, admits_unused_token, decide_approval, decide_intake, decide_intake_approval,
-    decide_pairing, decide_proof, decide_removal, voids_tokens_for_new_key,
+    AgentRecord, AgentStatus, ApprovalRefused, ApprovalSelection, BindingKind, Fingerprint,
+    HostnameKey, IntakeApproval, IntakeApprovalView, IntakeApprovals, IntakeEntry, IntakeRead,
+    IntakeRequest, IntakeView, KEY_BYTES, Leaving, MachineCheck, MachineFingerprint,
+    MachineVersion, MachineZone, PENDING_LIFE, PairRefusal, PairRequest, Pairing, PairingView,
+    ProofRefusal, ProofRequest, ProofView, Proved, PublicKey, RemovalRefused, SecondMachine,
+    TokenId, TokenRecord, TokenUse, Tombstone, admits_unused_token, decide_approval, decide_intake,
+    decide_intake_approval, decide_pairing, decide_proof, decide_removal, voids_tokens_for_new_key,
 };
 use domain::maintenance::HeardOldHubGone;
 use domain::{AgentId, Timestamp};
@@ -878,6 +878,14 @@ impl AgentRegistry for SqliteStore {
         }
         tx.commit().await.map_err(unavailable)?;
         Ok(decided)
+    }
+
+    async fn approve_intake_list(
+        &self,
+        chosen: &ApprovalSelection,
+        now: Timestamp,
+    ) -> Result<IntakeApprovals, StoreError> {
+        todo!("{chosen:?} {now}")
     }
 
     /// One transaction, so an entry that can't be read is left as it was:

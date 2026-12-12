@@ -26,6 +26,13 @@ use super::signed::WireName;
 use crate::AgentId;
 use crate::access::Client;
 
+mod approvals;
+
+pub use approvals::{
+    ApprovalSelection, ApprovalsRefused, DroppedBy, IntakeApprovals, IntakeApprovalsView,
+    SelectionInvalid, decide_intake_approvals,
+};
+
 /// The most machines that may wait after a recovery at once, apart from
 /// the [`PENDING_LIMIT`](super::registry::PENDING_LIMIT) that pairing with
 /// tokens may hold.

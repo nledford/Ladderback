@@ -4,13 +4,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use domain::fleet::{
-    AgentRecord, AgentStatus, ApprovalRefused, BindingKind, Fingerprint, HostnameKey, Intake,
-    IntakeApproval, IntakeApprovalView, IntakeEntry, IntakeRead, IntakeRequest, IntakeView,
-    Leaving, MachineCheck, MachineFingerprint, MachineVersion, MachineZone, PENDING_LIFE,
-    PairRefusal, PairRequest, Pairing, PairingView, ProofRefusal, ProofRequest, ProofView, Proved,
-    PublicKey, RemovalRefused, SecondMachine, TokenId, TokenRecord, TokenUse, Tombstone,
-    admits_unused_token, decide_approval, decide_intake, decide_intake_approval, decide_pairing,
-    decide_proof, decide_removal, voids_tokens_for_new_key,
+    AgentRecord, AgentStatus, ApprovalRefused, ApprovalSelection, BindingKind, Fingerprint,
+    HostnameKey, Intake, IntakeApproval, IntakeApprovalView, IntakeApprovals, IntakeEntry,
+    IntakeRead, IntakeRequest, IntakeView, Leaving, MachineCheck, MachineFingerprint,
+    MachineVersion, MachineZone, PENDING_LIFE, PairRefusal, PairRequest, Pairing, PairingView,
+    ProofRefusal, ProofRequest, ProofView, Proved, PublicKey, RemovalRefused, SecondMachine,
+    TokenId, TokenRecord, TokenUse, Tombstone, admits_unused_token, decide_approval, decide_intake,
+    decide_intake_approval, decide_pairing, decide_proof, decide_removal, voids_tokens_for_new_key,
 };
 use domain::maintenance::{HeardOldHubGone, OldHubGone};
 use domain::{AgentId, SignedDuration, Timestamp};
@@ -725,6 +725,14 @@ impl AgentRegistry for InMemoryAgentRegistry {
             kept.machines.insert(agent_id, (approved.machine, None));
         }
         Ok(decided)
+    }
+
+    async fn approve_intake_list(
+        &self,
+        chosen: &ApprovalSelection,
+        now: Timestamp,
+    ) -> Result<IntakeApprovals, StoreError> {
+        todo!("{chosen:?} {now}")
     }
 
     async fn reject_intake(
