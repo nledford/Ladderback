@@ -237,10 +237,9 @@ function seedFirstTarget(): void {
  * left out, rather than reported GREEN.
  */
 export function runTests(listed: string, ignored: string): string[] {
-  const names = (output: string) =>
-    output.split("\n").flatMap((entry) => entry.match(/^(.+): test$/)?.[1] ?? []);
-  void ignored;
-  return names(listed);
+  const names = (output: string) => output.split("\n").flatMap((entry) => entry.match(/^(.+): test$/)?.[1] ?? []);
+  const skipped = new Set(names(ignored));
+  return names(listed).filter((name) => !skipped.has(name));
 }
 
 function rustTests(dir: string): Tests {
