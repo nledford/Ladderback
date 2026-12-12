@@ -1169,8 +1169,9 @@ pub enum WarningCode {
     /// ([`IndexFinding`](crate::IndexFinding)).
     RepositoryIndexIncomplete,
     /// A check found data that snapshots use and that the index lists only in
-    /// packs a prune marked, because a backup overlapped that prune (#2165;
-    /// §16, decision 51). Nothing is lost: a later prune brings it back, and
+    /// packs a prune marked, for deletion or for recovery, that the storage
+    /// still holds, because a backup overlapped that prune (#2165; §16,
+    /// decision 220). Nothing is lost: a later prune brings it back, and
     /// until then it can't be restored. A check-error, one per check; its
     /// argument and detail are as for [`Self::RepositoryIndexIncomplete`].
     RepositoryDataAwaitingRecovery,

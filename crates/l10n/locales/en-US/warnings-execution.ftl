@@ -119,12 +119,12 @@ warning-repository-index-incomplete = { $count ->
 # $count (count): how many pieces of data wait to be brought back.
 # $detail (text): the first of them, in the words of the program that checked the repository. It is shown as it came.
 warning-repository-data-awaiting-recovery = { $count ->
-    [one] The check found { $count } piece of data that a { -snapshot } uses and that is marked for deletion, because a backup ran while a prune did. Nothing is lost: a later prune brings it back, once the wait before deleting has passed. Until then the { -snapshot(form: "other") } that use it can't be restored whole.
-   *[other] The check found { $count } pieces of data that { -snapshot(form: "other") } use and that are marked for deletion, because a backup ran while a prune did. Nothing is lost: a later prune brings them back, once the wait before deleting has passed. Until then the { -snapshot(form: "other") } that use them can't be restored whole.
+    [one] The check found { $count } piece of data that a { -snapshot } uses and that only packs a prune marked hold, because a backup ran while a prune did. Nothing is lost: a later prune brings it back, once the wait before deleting has passed. Until then the { -snapshot(form: "other") } that use it can't be restored whole.
+   *[other] The check found { $count } pieces of data that { -snapshot(form: "other") } use and that only packs a prune marked hold, because a backup ran while a prune did. Nothing is lost: a later prune brings them back, once the wait before deleting has passed. Until then the { -snapshot(form: "other") } that use them can't be restored whole.
   }
     .with-detail = { $count ->
-    [one] The check found { $count } piece of data that a { -snapshot } uses and that is marked for deletion, because a backup ran while a prune did. Nothing is lost: a later prune brings it back, once the wait before deleting has passed. Until then the { -snapshot(form: "other") } that use it can't be restored whole. What it found: { $detail }
-   *[other] The check found { $count } pieces of data that { -snapshot(form: "other") } use and that are marked for deletion, because a backup ran while a prune did. Nothing is lost: a later prune brings them back, once the wait before deleting has passed. Until then the { -snapshot(form: "other") } that use them can't be restored whole. The first it found: { $detail }
+    [one] The check found { $count } piece of data that a { -snapshot } uses and that only packs a prune marked hold, because a backup ran while a prune did. Nothing is lost: a later prune brings it back, once the wait before deleting has passed. Until then the { -snapshot(form: "other") } that use it can't be restored whole. What it found: { $detail }
+   *[other] The check found { $count } pieces of data that { -snapshot(form: "other") } use and that only packs a prune marked hold, because a backup ran while a prune did. Nothing is lost: a later prune brings them back, once the wait before deleting has passed. Until then the { -snapshot(form: "other") } that use them can't be restored whole. The first it found: { $detail }
   }
 
 # A repository this program maintains itself (forgets and prunes from this machine) holds snapshots that other machines made. Any of them may maintain it too, which the program cannot tell.
