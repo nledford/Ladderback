@@ -4,11 +4,12 @@ use api::{ErrorCode, MsgArg, UiEvent, WarningCode};
 use domain::fleet::{
     AgentReport, EpochSeconds, Happening, MAX_OUTBOX_REPORTS, OutboxEpoch, ReportSeq, WireName,
 };
-use domain::{OperationId, SignedDuration, Uuid};
+use domain::{OperationId, SignedDuration, Timestamp, Uuid};
 
 use super::*;
+use crate::conditions;
 use crate::fakes::InMemoryOutbox;
-use crate::ports::Outbox;
+use crate::ports::{Appended, Outbox};
 
 const OP: &str = "0190f3a0-0000-7000-8000-000000000001";
 
