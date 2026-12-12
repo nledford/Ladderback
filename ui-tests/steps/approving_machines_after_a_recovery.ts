@@ -15,13 +15,14 @@ import { focusComesTo, ISOLATION, journey, namePattern, pressUntilFocused } from
 import { patienceMs } from "../support/patience.ts";
 import type { BrowserWorld } from "../support/world.ts";
 import { pressUntilFocusIsOn } from "./accessibility.ts";
-import { table } from "./approving_machines.ts";
+import { shownKey, table } from "./approving_machines.ts";
 import { ISOLATION_MARKS } from "./pairing_dialog.ts";
 
 /** A listed machine, as far as these steps read and change it. */
 interface Listed {
   "machine-id": string;
   hostname: string;
+  "name-key": string;
   key: string;
   fingerprint: string;
   status: string;
@@ -40,6 +41,10 @@ interface Shaping {
   /** The name every waiting machine is listed under, each flagged as
    *  sharing it. */
   sharedName?: string;
+  /** Machines paired with a token listed under another machine's name, by
+   *  their own: a machine waiting after the recovery under that name is
+   *  flagged as sharing it once such a one is listed, as the hub flags it. */
+  pairedUnder: Map<string, string>;
 }
 
 const shapings = new WeakMap<BrowserWorld, Shaping>();
@@ -53,7 +58,7 @@ const secondFingerprints = new WeakMap<BrowserWorld, string>();
 function shaping(world: BrowserWorld): Shaping {
   const known = shapings.get(world);
   if (known !== undefined) return known;
-  const given: Shaping = { recovered: new Set() };
+  const given: Shaping = { recovered: new Set(), pairedUnder: new Map() };
   shapings.set(world, given);
   world.contextRoutes.push(async (context) => {
     await context.route("**/api/v1/hub/machines", async (route) => {
@@ -67,9 +72,22 @@ function shaping(world: BrowserWorld): Shaping {
       for (const agent of machines) {
         if (given.recovered.has(agent.hostname)) agent.recovered = true;
       }
+      for (const agent of machines) {
+        const under = given.pairedUnder.get(agent.hostname);
+        if (under === undefined || agent.recovered) continue;
+        // Its name key is the hub's own for the name it takes.
+        const named = machines.find((other) => other.hostname === under);
+        agent.hostname = under;
+        agent["name-key"] = named?.["name-key"] ?? agent["name-key"];
+        for (const waiting of machines.filter((other) => other.recovered && other.hostname === under)) {
+          waiting["shares-name"] = true;
+        }
+      }
       if (given.sharedName !== undefined) {
+        const named = machines.find((other) => other.hostname === given.sharedName);
         for (const agent of machines.filter((agent) => agent.status === "pending")) {
           agent.hostname = given.sharedName;
+          agent["name-key"] = named?.["name-key"] ?? agent["name-key"];
           agent.recovered = true;
           agent["shares-name"] = true;
         }
@@ -98,6 +116,42 @@ Given(
   "the hub lists a second {string} under its machine ID with another key, both waiting after the recovery",
   function (this: BrowserWorld, hostname: string) {
     shaping(this).doubled = hostname;
+  },
+);
+
+Given(
+  "the hub lists {string} under the name {string}, paired with a token",
+  function (this: BrowserWorld, hostname: string, name: string) {
+    shaping(this).pairedUnder.set(hostname, name);
+  },
+);
+
+// Every button of the table, read by its accessible name past the isolation
+// marks, once the table holds `count` of them: no two are the same.
+Then(
+  "no two of the {int} buttons of the table {string} share a name",
+  async function (this: BrowserWorld, count: number, name: string) {
+    const names = async (): Promise<string[]> =>
+      (
+        await table(this, name)
+          .getByRole("button")
+          .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label") ?? button.textContent ?? ""))
+      ).map((text) => text.replace(ISOLATION_MARKS, "").trim());
+    await expect.poll(async () => (await names()).length).toBe(count);
+    const read = await names();
+    expect(new Set(read).size, `the buttons' names: ${JSON.stringify(read)}`).toBe(count);
+  },
+);
+
+Then(
+  "focus is on the button {string} with the first group of the key {string} showed",
+  async function (this: BrowserWorld, name: string, hostname: string) {
+    const whole = `${name} ${shownKey(this, hostname).split("-")[0]}`;
+    await focusComesTo(
+      this.page,
+      journey(this.page).byRole("button", { name: namePattern(whole) }),
+      `the button ${JSON.stringify(whole)}`,
+    );
   },
 );
 

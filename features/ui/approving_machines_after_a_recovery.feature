@@ -34,6 +34,19 @@ Feature: Approving a machine waiting after the hub's recovery, on the hub's page
     Then focus is on the button "Approve demo-laptop, key" of the second key
     And the page has no accessibility violations
 
+  Scenario: A waiting machine's buttons are renamed by key when a machine paired with a token takes its name, focus staying on them
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" waits for approval on the hub
+    And the hub lists "demo-laptop" as waiting after the recovery
+    And the hub lists "demo-desktop" under the name "demo-laptop", paired with a token
+    When I open the address "/settings#machines"
+    And I skip to the content
+    And I press Tab until focus is on the button "Approve demo-laptop"
+    And a machine named "demo-desktop" waits for approval on the hub
+    Then the table "Waiting for approval" says "Shares its name" on 1 rows
+    And focus is on the button "Approve demo-laptop, key" with the first group of the key "demo-laptop" showed
+    And no two of the 4 buttons of the table "Waiting for approval" share a name
+
   Scenario: Two machines waiting under one name are noted, and approving one says it drops the other
     Given a hub with sign-in off
     And a machine named "demo-laptop" waits for approval on the hub

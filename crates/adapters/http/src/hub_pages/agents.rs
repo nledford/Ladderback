@@ -226,6 +226,7 @@ fn agent_dto(listed: &ListedAgent, now: Timestamp) -> api::HubAgentDto {
     api::HubAgentDto {
         machine_id: record.agent_id.as_uuid().to_string(),
         hostname: record.hostname.as_str().to_owned(),
+        name_key: record.hostname_key().as_str().to_owned(),
         key: record.key.to_hex(),
         fingerprint: Fingerprint::of_key(&record.key).to_string(),
         status,

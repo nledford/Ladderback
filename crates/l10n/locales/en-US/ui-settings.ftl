@@ -753,6 +753,18 @@ ui-machines-approve-keyed = Approve { $hostname }, key { $key }
 # $key (text): the first four characters of its key fingerprint, as "7K3Q".
 ui-machines-reject-keyed = Reject { $hostname }, key { $key }
 
+# The Approve button of a machine waiting under the very key fingerprint another machine of its name has, as a copy under another machine ID does, told apart by the first groups of its machine ID, and the review's button that approves it.
+# $hostname (text): the machine's hostname.
+# $key (text): its key fingerprint, as "7K3Q-PX2M-9ABC".
+# $id (text): the first groups of its machine ID, as "0192ab34-5c6d".
+ui-machines-approve-keyed-id = Approve { $hostname }, key { $key }, machine ID { $id }
+
+# The Reject button of a machine waiting under the very key fingerprint another machine of its name has, told apart by the first groups of its machine ID, and the review's button that rejects it.
+# $hostname (text): the machine's hostname.
+# $key (text): its key fingerprint, as "7K3Q-PX2M-9ABC".
+# $id (text): the first groups of its machine ID, as "0192ab34-5c6d".
+ui-machines-reject-keyed-id = Reject { $hostname }, key { $key }, machine ID { $id }
+
 # The title of the review of approving a waiting machine.
 # $hostname (text): the machine's hostname.
 ui-machines-review-title = Approve { $hostname }?
@@ -769,12 +781,16 @@ ui-machines-review-body-recovered = { $hostname } came back by itself after this
 # $hostname (text): the other machine's hostname.
 ui-machines-review-lookalike = This hostname looks like { $hostname }, another { -machine } of this { -hub }. Check that it is the { -machine } you paired.
 
-# The warning in the review of a machine waiting after the recovery when another machine waits under its machine ID with another key: only one of them is the machine, and approving one drops the other.
+# The warning in the review of a machine waiting after the recovery when another machine waits under its machine ID with another key: only one of them is the machine, and approving one drops every other waiting under the ID, however many.
 # $hostname (text): the machine's hostname.
-ui-machines-review-shares-id = Another { -machine } waits under this machine ID with another key, and only one of them can be { $hostname }. Approving this one drops the other.
+ui-machines-review-shares-id = Another { -machine } waits under this machine ID with another key, and only one of them can be { $hostname }. Approving this one drops every other { -machine } waiting under this machine ID.
 
-# The warning in the review of a machine waiting after the recovery when another machine of this hub has its hostname: approving it drops the others waiting under the name, and a registered machine holding the name refuses it.
-ui-machines-review-shares-name = Another { -machine } of this { -hub } has this name. Approving this one drops every other { -machine } waiting under this name. If an approved or paired { -machine } holds it, nothing is approved until you remove that one or reject this one.
+# The warning in the review of a machine waiting after the recovery when another machine of this hub has its hostname: approving it drops the others waiting under the name, and a machine paired with a token or approved that holds the name refuses it. Such a holder still waiting has a Reject button, one approved a Remove button.
+ui-machines-review-shares-name = Another { -machine } of this { -hub } has this name. Approving this one drops every other { -machine } waiting under this name. If a { -machine } paired with a token or already approved holds the name, nothing is approved until you reject that one while it waits, remove it once it is approved, or reject this one.
+
+# The warning in the review of a machine waiting after the recovery when its hostname looks like another machine's. It was never paired here, so the warning sends the person to the machine's own screen.
+# $hostname (text): the other machine's hostname.
+ui-machines-review-lookalike-recovered = This hostname looks like { $hostname }, another { -machine } on this page. Approve it only if its fingerprint is the one this { -machine } shows on its own screen.
 
 # Said on the page once a machine is approved.
 # $hostname (text): the machine's hostname.

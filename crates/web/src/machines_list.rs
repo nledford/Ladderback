@@ -417,6 +417,8 @@ fn mark_approved(agents: &mut [HubAgentDto], agent_id: &str, key: &str) {
         agent.recovered = false;
         agent.shares_name = false;
         agent.shares_id = false;
+        // The hub lists an approved machine with no lookalike.
+        agent.looks_like = None;
     }
 }
 
@@ -431,6 +433,7 @@ fn reads_the_same(a: &HubAgentDto, b: &HubAgentDto) -> bool {
     let HubAgentDto {
         machine_id: agent_id,
         hostname,
+        name_key: _,
         key,
         fingerprint,
         status,
@@ -551,38 +554,133 @@ pub(crate) enum RowAction {
 }
 
 /// The name of `row`'s button that does `action`, which its review's button
-/// shares. A machine whose name or machine ID another waiting machine
-/// shares is told apart by its key fingerprint's first group, as its Key
-/// cell shows it, so no two controls in the Tab order share a name.
-pub(crate) fn action_words(row: &HubAgentDto, action: RowAction) -> Words {
+/// shares, beside the other `rows` of its table. A machine whose name or
+/// machine ID another waiting machine shares is told apart by its key
+/// fingerprint's first groups, as its Key cell shows them: as few as make
+/// its name differ from every other row's of its hostname, at least one, so
+/// no two controls in the Tab order share a name. A fingerprint the page
+/// can't read gives no group, and the name is the hostname's alone.
+pub(crate) fn action_words(row: &HubAgentDto, action: RowAction, rows: &[HubAgentDto]) -> Words {
     let hostname = ("hostname", MsgArg::Text(row.hostname.clone()));
     let (plain, keyed) = match action {
         RowAction::Approve => (
             msg::UI_MACHINES_APPROVE,
-            Some(msg::UI_MACHINES_APPROVE_KEYED),
+            Some((
+                msg::UI_MACHINES_APPROVE_KEYED,
+                msg::UI_MACHINES_APPROVE_KEYED_ID,
+            )),
         ),
-        RowAction::Reject => (msg::UI_MACHINES_REJECT, Some(msg::UI_MACHINES_REJECT_KEYED)),
+        RowAction::Reject => (
+            msg::UI_MACHINES_REJECT,
+            Some((
+                msg::UI_MACHINES_REJECT_KEYED,
+                msg::UI_MACHINES_REJECT_KEYED_ID,
+            )),
+        ),
         // An approved row shares nothing: its approval dropped the others.
         RowAction::Remove => (msg::UI_MACHINES_REMOVE, None),
     };
     let keyed = keyed
         .filter(|_| row.shares_name || row.shares_id)
-        .and_then(|id| {
-            let first = fingerprint::rules::groups(&row.fingerprint)
-                .into_iter()
-                .next();
-            first.map(|key| (id, key))
-        });
+        .and_then(|ids| told_apart(row, rows).map(|told| (ids, told)));
     match keyed {
-        Some((id, key)) => Words {
+        Some((
+            (id, _),
+            ToldApart {
+                key,
+                id_groups: None,
+            },
+        )) => Words {
             id,
             args: vec![hostname, ("key", MsgArg::Text(key))],
+        },
+        Some((
+            (_, with_id),
+            ToldApart {
+                key,
+                id_groups: Some(groups),
+            },
+        )) => Words {
+            id: with_id,
+            args: vec![
+                hostname,
+                ("key", MsgArg::Text(key)),
+                ("id", MsgArg::Text(groups)),
+            ],
         },
         None => Words {
             id: plain,
             args: vec![hostname],
         },
     }
+}
+
+/// What tells a flagged row's buttons apart from every other row's of its
+/// name, by the hub's name key: the first groups of its key fingerprint,
+/// and, when another row
+/// has the very fingerprint, as a copy under another machine ID has, the
+/// first groups of its machine ID too.
+#[derive(Debug, PartialEq, Eq)]
+struct ToldApart {
+    key: String,
+    id_groups: Option<String>,
+}
+
+/// The fewest first groups of `row`'s fingerprint, at least one, that no
+/// other of `rows` under its name key begins with, joined as the
+/// fingerprint writes them. Two rows that take as many groups each differ
+/// in them, and two that take a different number differ in length, so no
+/// two keyed names of one hostname are the same. Rows under one fingerprint
+/// take it whole, and as few first groups of the machine ID as differ. None
+/// when the fingerprint gives no group.
+fn told_apart(row: &HubAgentDto, rows: &[HubAgentDto]) -> Option<ToldApart> {
+    let groups = fingerprint::rules::groups(&row.fingerprint);
+    if groups.is_empty() {
+        return None;
+    }
+    let others: Vec<(&HubAgentDto, Vec<String>)> = rows
+        .iter()
+        .filter(|other| other.name_key == row.name_key)
+        .filter(|other| !(other.machine_id == row.machine_id && other.key == row.key))
+        .map(|other| (other, fingerprint::rules::groups(&other.fingerprint)))
+        .collect();
+    let (key, twins) = match fewest_apart(&groups, others.iter().map(|(_, theirs)| theirs)) {
+        Some(key) => (key, None),
+        None => {
+            let twins = others
+                .iter()
+                .filter(|(_, theirs)| *theirs == groups)
+                .map(|(other, _)| split_id(&other.machine_id));
+            (groups.join("-"), Some(twins.collect::<Vec<_>>()))
+        }
+    };
+    let id_groups = twins.map(|twins| {
+        let own = split_id(&row.machine_id);
+        fewest_apart(&own, twins.iter()).unwrap_or_else(|| own.join("-"))
+    });
+    Some(ToldApart { key, id_groups })
+}
+
+/// The groups of a machine ID, as its hyphens part them.
+fn split_id(machine_id: &str) -> Vec<String> {
+    machine_id.split('-').map(str::to_owned).collect()
+}
+
+/// The fewest first of `own` groups, at least one, that none of `others`
+/// begins with, joined by hyphens; none when every group of `own` is
+/// another's too.
+fn fewest_apart<'a>(
+    own: &[String],
+    others: impl Iterator<Item = &'a Vec<String>> + Clone,
+) -> Option<String> {
+    (1..=own.len())
+        .find(|n| {
+            others
+                .clone()
+                .all(|theirs| theirs.get(..*n) != own.get(..*n))
+        })
+        .and_then(|n| own.get(..n))
+        .map(|taken| taken.join("-"))
 }
 
 /// The notes in `row`'s Note column, in order: that it came back after the
@@ -619,8 +717,14 @@ pub(crate) fn review_warnings(row: &HubAgentDto) -> Vec<Words> {
             id: msg::UI_MACHINES_REVIEW_SHARES_NAME,
             args: vec![],
         }),
+        // A machine back after the recovery was never paired here, so its
+        // warning doesn't say to check the pairing.
         row.looks_like.as_ref().map(|like| Words {
-            id: msg::UI_MACHINES_REVIEW_LOOKALIKE,
+            id: if row.recovered {
+                msg::UI_MACHINES_REVIEW_LOOKALIKE_RECOVERED
+            } else {
+                msg::UI_MACHINES_REVIEW_LOOKALIKE
+            },
             args: vec![("hostname", MsgArg::Text(like.hostname.clone()))],
         }),
     ]
@@ -930,6 +1034,7 @@ mod tests {
         HubAgentDto {
             machine_id: format!("agent-{hostname}"),
             hostname: hostname.to_owned(),
+            name_key: hostname.to_lowercase(),
             key: format!("key-{hostname}"),
             fingerprint: format!("fingerprint-{hostname}"),
             status,
@@ -2402,17 +2507,17 @@ mod tests {
     fn a_shared_rows_buttons_are_told_apart_by_its_keys_first_group() {
         let plain = back("laptop");
         assert_eq!(
-            action_words(&plain, RowAction::Approve),
+            action_words(&plain, RowAction::Approve, &[]),
             words(msg::UI_MACHINES_APPROVE, &[("hostname", "laptop")])
         );
         assert_eq!(
-            action_words(&plain, RowAction::Reject),
+            action_words(&plain, RowAction::Reject, &[]),
             words(msg::UI_MACHINES_REJECT, &[("hostname", "laptop")])
         );
         let mut looks = back("laptop");
         looks.looks_like = Some(lookalike("lapt0p"));
         assert_eq!(
-            action_words(&looks, RowAction::Approve),
+            action_words(&looks, RowAction::Approve, &[]),
             words(msg::UI_MACHINES_APPROVE, &[("hostname", "laptop")])
         );
         for flag in [0, 1] {
@@ -2421,17 +2526,17 @@ mod tests {
             shared.shares_id = flag == 1;
             let keyed = [("hostname", "laptop"), ("key", "7K3Q")];
             assert_eq!(
-                action_words(&shared, RowAction::Approve),
+                action_words(&shared, RowAction::Approve, &[]),
                 words(msg::UI_MACHINES_APPROVE_KEYED, &keyed)
             );
             assert_eq!(
-                action_words(&shared, RowAction::Reject),
+                action_words(&shared, RowAction::Reject, &[]),
                 words(msg::UI_MACHINES_REJECT_KEYED, &keyed)
             );
         }
         let approved = agent("nas", AgentStatusDto::Approved, 5);
         assert_eq!(
-            action_words(&approved, RowAction::Remove),
+            action_words(&approved, RowAction::Remove, &[]),
             words(msg::UI_MACHINES_REMOVE, &[("hostname", "nas")])
         );
     }
@@ -2451,7 +2556,10 @@ mod tests {
             [
                 words(msg::UI_MACHINES_REVIEW_SHARES_ID, &[("hostname", "laptop")]),
                 words(msg::UI_MACHINES_REVIEW_SHARES_NAME, &[]),
-                words(msg::UI_MACHINES_REVIEW_LOOKALIKE, &[("hostname", "lapt0p")]),
+                words(
+                    msg::UI_MACHINES_REVIEW_LOOKALIKE_RECOVERED,
+                    &[("hostname", "lapt0p")]
+                ),
             ]
         );
         let mut name = back("laptop");
@@ -2459,6 +2567,141 @@ mod tests {
         assert_eq!(
             review_warnings(&name),
             [words(msg::UI_MACHINES_REVIEW_SHARES_NAME, &[])]
+        );
+        // A machine paired with a token is warned to check the pairing.
+        let mut paired = agent("laptop", AgentStatusDto::Pending, 5);
+        paired.looks_like = Some(lookalike("lapt0p"));
+        assert_eq!(
+            review_warnings(&paired),
+            [words(
+                msg::UI_MACHINES_REVIEW_LOOKALIKE,
+                &[("hostname", "lapt0p")]
+            )]
+        );
+    }
+
+    /// Two flagged rows of one hostname whose fingerprints begin alike take
+    /// groups until their names differ; a row of another fingerprint takes
+    /// one, and a row of another hostname doesn't count.
+    #[test]
+    fn flagged_rows_whose_keys_begin_alike_take_more_groups() {
+        let flagged = |machine_id: &str, key: &str, fingerprint: &str| {
+            let mut row = back("laptop");
+            row.machine_id = machine_id.to_owned();
+            row.key = key.to_owned();
+            row.fingerprint = fingerprint.to_owned();
+            row.shares_id = true;
+            row
+        };
+        let first = flagged("agent-twin", "key-1", "7K3Q-PX2M-9ABC");
+        let second = flagged("agent-twin", "key-2", "7K3Q-PX2N-9ABC");
+        let third = flagged("agent-other", "key-3", "M4RT-PX2M-9ABC");
+        let mut elsewhere = flagged("agent-nas", "key-4", "7K3Q-PX2M-9ABD");
+        elsewhere.hostname = "nas".to_owned();
+        elsewhere.name_key = "nas".to_owned();
+        let rows = [first.clone(), second.clone(), third.clone(), elsewhere];
+        let key = |row: &HubAgentDto| {
+            let said = action_words(row, RowAction::Approve, &rows);
+            assert_eq!(said.id, msg::UI_MACHINES_APPROVE_KEYED);
+            said.args
+                .into_iter()
+                .find(|(name, _)| *name == "key")
+                .map(|(_, key)| key)
+        };
+        let text = |key: &str| Some(MsgArg::Text(key.to_owned()));
+        assert_eq!(key(&first), text("7K3Q-PX2M"));
+        assert_eq!(key(&second), text("7K3Q-PX2N"));
+        assert_eq!(key(&third), text("M4RT"));
+        // Two rows under one key, as a copy under another machine ID is,
+        // take the whole fingerprint and the first groups of the machine ID
+        // that tell them apart.
+        let one = flagged(
+            "0192ab34-5c6d-7e8f-9a0b-1c2d3e4f5a6b",
+            "key-1",
+            "7K3Q-PX2M-9ABC",
+        );
+        let copy = flagged(
+            "0192ab34-ffff-7e8f-9a0b-1c2d3e4f5a6b",
+            "key-1",
+            "7K3Q-PX2M-9ABC",
+        );
+        let both = [one.clone(), copy.clone()];
+        let reject = |id: &str| {
+            words(
+                msg::UI_MACHINES_REJECT_KEYED_ID,
+                &[
+                    ("hostname", "laptop"),
+                    ("key", "7K3Q-PX2M-9ABC"),
+                    ("id", id),
+                ],
+            )
+        };
+        assert_eq!(
+            action_words(&one, RowAction::Reject, &both),
+            reject("0192ab34-5c6d")
+        );
+        assert_eq!(
+            action_words(&copy, RowAction::Reject, &both),
+            reject("0192ab34-ffff")
+        );
+        assert_ne!(
+            action_words(&one, RowAction::Approve, &both),
+            action_words(&copy, RowAction::Approve, &both)
+        );
+    }
+
+    /// Two flagged rows whose hostnames are written apart but are one name
+    /// on the hub, by its name key, as "Café" composed and decomposed are,
+    /// are told apart as rows of one hostname are.
+    #[test]
+    fn rows_of_one_name_key_are_told_apart_however_written() {
+        let cafe = |hostname: &str, machine_id: &str, fingerprint: &str| {
+            let mut row = back(hostname);
+            row.name_key = "caf\u{e9}".to_owned();
+            row.machine_id = machine_id.to_owned();
+            row.fingerprint = fingerprint.to_owned();
+            row.shares_name = true;
+            row
+        };
+        let composed = cafe("Caf\u{e9}", "agent-1", "7K3Q-PX2M-9ABC");
+        let decomposed = cafe("Cafe\u{301}", "agent-2", "7K3Q-PX2N-9ABC");
+        let rows = [composed.clone(), decomposed.clone()];
+        let key = |row: &HubAgentDto| {
+            action_words(row, RowAction::Approve, &rows)
+                .args
+                .into_iter()
+                .find(|(name, _)| *name == "key")
+                .map(|(_, key)| key)
+        };
+        assert_eq!(key(&composed), Some(MsgArg::Text("7K3Q-PX2M".to_owned())));
+        assert_eq!(key(&decomposed), Some(MsgArg::Text("7K3Q-PX2N".to_owned())));
+    }
+
+    /// A flagged row whose fingerprint gives no group keeps the plain
+    /// name: there is no group to tell it apart by.
+    #[test]
+    fn a_flagged_row_whose_fingerprint_does_not_read_keeps_the_plain_name() {
+        let mut row = back("laptop");
+        row.shares_name = true;
+        row.fingerprint = String::new();
+        assert_eq!(
+            action_words(&row, RowAction::Approve, std::slice::from_ref(&row)),
+            words(msg::UI_MACHINES_APPROVE, &[("hostname", "laptop")])
+        );
+    }
+
+    /// An approval made on the page drops the row's lookalike, as the hub
+    /// lists an approved machine with none.
+    #[test]
+    fn an_approval_on_the_page_drops_the_rows_lookalike() {
+        let mut row = agent("lapt0p", AgentStatusDto::Pending, 5);
+        row.looks_like = Some(lookalike("laptop"));
+        let listed = listed(vec![row]);
+        listed.approved("agent-lapt0p", "key-lapt0p");
+        let shown = listed.of(AgentStatusDto::Approved).get_untracked();
+        assert!(
+            matches!(shown.as_slice(), [row] if row.looks_like.is_none()),
+            "{shown:?}"
         );
     }
 }
