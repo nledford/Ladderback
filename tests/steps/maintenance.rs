@@ -767,7 +767,11 @@ async fn index_lost_a_tree_and_data(agent: &mut Agent) {
     source_with_a_folder(agent);
     finished_backups(agent, 1, "home".to_owned()).await;
     let root = agent.backup.repository.clone().expect("a repository");
-    let first = (files_in(&root, "index"), files_in(&root, "snapshots"));
+    let first = blocking({
+        let root = root.clone();
+        move || (files_in(&root, "index"), files_in(&root, "snapshots"))
+    })
+    .await;
     let source = agent.backup.source.clone().expect("a plan source");
     std::fs::write(source.join("b.bin"), "the data of b.bin\n").expect("b.bin");
     finished_backups(agent, 1, "home".to_owned()).await;
@@ -785,7 +789,11 @@ async fn index_lost_a_root_tree(agent: &mut Agent) {
     change_source(agent);
     finished_backups(agent, 1, "home".to_owned()).await;
     let root = agent.backup.repository.clone().expect("a repository");
-    let first = files_in(&root, "index");
+    let first = blocking({
+        let root = root.clone();
+        move || files_in(&root, "index")
+    })
+    .await;
     change_source(agent);
     finished_backups(agent, 1, "home".to_owned()).await;
     blocking(move || remove_files(&root, &first)).await;
@@ -800,24 +808,32 @@ async fn snapshot_saved_after_a_prune_marked_its_packs(agent: &mut Agent) {
     change_source(agent);
     finished_backups(agent, 1, "home".to_owned()).await;
     let root = agent.backup.repository.clone().expect("a repository");
-    let before = files_in(&root, "snapshots");
+    let before = blocking({
+        let root = root.clone();
+        move || files_in(&root, "snapshots")
+    })
+    .await;
     change_source(agent);
     finished_backups(agent, 1, "home".to_owned()).await;
-    let newest: Vec<String> = files_in(&root, "snapshots")
-        .difference(&before)
-        .cloned()
-        .collect();
-    let [newest] = newest.as_slice() else {
-        panic!("one snapshot was added: {newest:?}");
-    };
-    let path = root.join(newest);
-    let saved = std::fs::read(&path).expect("the snapshot's file");
-    std::fs::remove_file(&path).expect("the snapshot's file is set aside");
+    let (path, saved) = blocking(move || {
+        let newest: Vec<String> = files_in(&root, "snapshots")
+            .difference(&before)
+            .cloned()
+            .collect();
+        let [newest] = newest.as_slice() else {
+            panic!("one snapshot was added: {newest:?}");
+        };
+        let path = root.join(newest);
+        let saved = std::fs::read(&path).expect("the snapshot's file");
+        std::fs::remove_file(&path).expect("the snapshot's file is set aside");
+        (path, saved)
+    })
+    .await;
     start_run(agent, r#"{"kind":"prune"}"#).await;
     let id = started(agent);
     wait_ended(agent, &id).await;
     assert_eq!(operation_status(agent, &id).await, "succeeded");
-    std::fs::write(&path, saved).expect("the snapshot's file is put back");
+    blocking(move || std::fs::write(&path, saved).expect("the snapshot's file is put back")).await;
 }
 
 #[then(expr = "the check's first warning is {string}, counting {int}")]
