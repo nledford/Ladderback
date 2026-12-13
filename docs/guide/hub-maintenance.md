@@ -34,7 +34,7 @@ On the hub's **Dashboard**, the card of a machine whose claims the hub refused s
 
 Upgrade the hub before its machines: a machine refuses the leases of a hub that runs an older Ladderback, keeps its maintenance paused, and says so in its log, while its backups and their reports go on as usual.
 
-`maintenance = "hub"` in a repository's entry leaves it to the hub, and the Repositories page says **Left to the hub to maintain.** The hub doesn't maintain repositories itself yet, so nothing maintains such a repository. Since it is left to Ladderback, its **Snapshots** page still warns not to run `forget`, `prune`, `rewrite` or `repair` on it with restic or the rustic command line ([Getting started](getting-started.md#5-restore-a-file)).
+`maintenance = "hub"` in a repository's entry leaves it to the hub, and the Repositories page says **Left to the hub to maintain.** A machine paired with a hub names at most 9 repositories in a report, its own claims first, so on a machine with more, a `hub` or `none` row the report leaves out adds a note: **Not in the report to the hub, so the hub doesn't know this machine uses it.** The hub doesn't maintain repositories itself yet, so nothing maintains such a repository. Since it is left to Ladderback, its **Snapshots** page still warns not to run `forget`, `prune`, `rewrite` or `repair` on it with restic or the rustic command line ([Getting started](getting-started.md#5-restore-a-file)).
 
 ## When a prune waits for another machine's backup
 

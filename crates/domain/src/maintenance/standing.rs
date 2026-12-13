@@ -56,8 +56,12 @@ pub enum MaintenanceStanding {
         reason: PauseReason,
         since: Option<Timestamp>,
     },
-    /// Its configuration doesn't ask it to maintain the repository.
-    NotOurs,
+    /// Its configuration doesn't ask it to maintain the repository; with
+    /// `left_out`, its report to the hub is past the most one names and
+    /// leaves the repository out, so the hub doesn't know the machine uses
+    /// it, and refuses no other machine's claim on it as shared for this
+    /// one (decision 156).
+    NotOurs { left_out: bool },
 }
 
 /// Why a paired machine's maintenance of a repository is paused.
@@ -138,7 +142,9 @@ impl MaintenanceStanding {
         now: Timestamp,
     ) -> Self {
         if facts.request != Maintenance::Local {
-            return Self::NotOurs;
+            return Self::NotOurs {
+                left_out: facts.left_out,
+            };
         }
         if facts.hold_unreadable {
             return Self::Paused {

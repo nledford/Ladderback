@@ -308,9 +308,10 @@ impl MaintenanceLeases {
     /// [`permits`](Self::permits) refuses (decision 213). `approved` is
     /// whether its hub last said it holds the
     /// machine approved, none before it said; `listing_failing` is since
-    /// when each repository's listing has failed, while it does. A
-    /// repository its [`report_plan`] leaves out says so, as the sync
-    /// leaves it out of the report.
+    /// when each repository's listing has failed, while it does. While the
+    /// machine is paired, a repository its [`report_plan`] leaves out says
+    /// so, as the sync leaves it out of the report; unpaired, it sends no
+    /// report, so it leaves nothing out.
     pub async fn standings(
         &self,
         config: &AgentConfig,
@@ -323,7 +324,8 @@ impl MaintenanceLeases {
         let left = left.ok().flatten();
         let holding = hold_unreadable || left.and_then(|hold| hold.holds(now)).is_some();
         let pin = self.identity.pin().await;
-        if !holding && !matches!(pin, Ok(Some(_))) {
+        let reports = matches!(pin, Ok(Some(_)));
+        if !holding && !reports {
             return BTreeMap::new();
         }
         let forked_since = pin
@@ -344,7 +346,7 @@ impl MaintenanceLeases {
                 let facts = StandingFacts {
                     request: entry.maintenance,
                     approved,
-                    left_out: repository.is_some_and(|id| plan.leaves_out(id)),
+                    left_out: reports && repository.is_some_and(|id| plan.leaves_out(id)),
                     listing_failing_since: repository
                         .and_then(|id| listing_failing.get(id))
                         .copied(),

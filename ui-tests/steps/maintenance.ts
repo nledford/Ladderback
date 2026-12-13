@@ -796,7 +796,7 @@ Then("no live alert on the page contains {string}", async function (this: Browse
 // writes it: on every read, or, as the daemon does, only once the row says
 // this machine maintains it. One route serves every row: of several routes on
 // one address Playwright runs only the newest, which answers alone.
-function saysStanding(world: BrowserWorld, standings: Map<string, Record<string, string>>, onceMaintained: boolean) {
+function saysStanding(world: BrowserWorld, standings: Map<string, Record<string, string | boolean>>, onceMaintained: boolean) {
   world.contextRoutes.push(async (context) => {
     await context.route(
       (url) => url.pathname === "/api/v1/repositories",
@@ -804,7 +804,7 @@ function saysStanding(world: BrowserWorld, standings: Map<string, Record<string,
         if (route.request().method() !== "GET") return route.continue();
         const response = await route.fetch();
         const body = (await response.json()) as {
-          repositories: { alias: string; "maintained-here"?: boolean; "maintenance-standing"?: Record<string, string> }[];
+          repositories: { alias: string; "maintained-here"?: boolean; "maintenance-standing"?: Record<string, string | boolean> }[];
         };
         for (const row of body.repositories) {
           const standing = standings.get(row.alias);
@@ -851,13 +851,30 @@ Given(
 Given(
   "the daemon says maintenance of these repositories from this machine is paused:",
   function (this: BrowserWorld, rows: { hashes(): Record<string, string>[] }) {
-    const standings = new Map<string, Record<string, string>>();
+    const standings = new Map<string, Record<string, string | boolean>>();
     for (const row of rows.hashes()) {
       const { repository, reason } = row;
       assert.ok(repository !== undefined && reason !== undefined, "each row names a repository and a reason");
       standings.set(repository, { state: "paused", reason });
     }
     saysStanding(this, standings, false);
+  },
+);
+
+// #2211: the repository's entry doesn't ask this machine to maintain it,
+// and the machine's report to its hub leaves it out.
+Given(
+  "the daemon says this machine's report to its hub leaves out {string} and {string}",
+  function (this: BrowserWorld, first: string, second: string) {
+    const leftOut = { state: "not-ours", "left-out": true };
+    saysStanding(
+      this,
+      new Map([
+        [first, leftOut],
+        [second, leftOut],
+      ]),
+      false,
+    );
   },
 );
 

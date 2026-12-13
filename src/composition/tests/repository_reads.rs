@@ -152,21 +152,15 @@ async fn the_plans_list_carries_the_planned_run_of_each_scheduled_plan() {
     );
 }
 
-/// On a paired machine, the repositories list says since when the
-/// maintenance of each repository maintained here is paused for want of a
-/// lease, as RFC 3339, and nothing for a repository maintained elsewhere or
-/// one whose pause isn't noted yet: a read notes none, as turning
-/// maintenance on does (#1671; decision 158).
-#[tokio::test]
-async fn the_repositories_list_says_since_when_maintenance_here_is_paused() {
-    use domain::fleet::{HubAddress, HubPin, PublicKey, TokenTls};
-    use domain::maintenance::{HeldLeases, Pause};
-    use domain::planning::Maintenance;
-    let id =
-        |digit: char| domain::RepositoryId::parse(&digit.to_string().repeat(64)).expect("an ID");
-    let entry = |digit, maintenance| domain::planning::RepositoryConfig {
+/// A repository with the ID made of `digit`, whose maintenance is
+/// `maintenance`.
+fn numbered_entry(
+    digit: char,
+    maintenance: domain::planning::Maintenance,
+) -> domain::planning::RepositoryConfig {
+    domain::planning::RepositoryConfig {
         locations: Default::default(),
-        id: Some(id(digit)),
+        id: Some(numbered_id(digit)),
         settings: RepositorySettings {
             repository: format!("/srv/{digit}"),
             repo_hot: None,
@@ -179,19 +173,28 @@ async fn the_repositories_list_says_since_when_maintenance_here_is_paused() {
         group_by: Default::default(),
         hooks: Default::default(),
         schedules: Default::default(),
-    };
-    let alias = |name| RepositoryAlias::parse(name).expect("an alias");
+    }
+}
+
+fn numbered_id(digit: char) -> domain::RepositoryId {
+    domain::RepositoryId::parse(&digit.to_string().repeat(64)).expect("an ID")
+}
+
+/// The catalog of a machine paired with a hub, keeping `repositories`,
+/// whose lease cache is `cache`, at `now`.
+async fn paired_catalog(
+    repositories: std::collections::BTreeMap<RepositoryAlias, domain::planning::RepositoryConfig>,
+    cache: Arc<app::fakes::InMemoryLeaseCache>,
+    now: domain::Timestamp,
+) -> ConfigCatalog {
+    use domain::fleet::{HubAddress, HubPin, PublicKey, TokenTls};
     let config = Arc::new(InMemoryConfigStore::new());
     config
         .save(
             &domain::planning::AgentConfig::new(
                 Default::default(),
                 Default::default(),
-                std::collections::BTreeMap::from([
-                    (alias("photos"), entry('a', Maintenance::Local)),
-                    (alias("music"), entry('b', Maintenance::None)),
-                    (alias("docs"), entry('c', Maintenance::Local)),
-                ]),
+                repositories,
                 Vec::new(),
             )
             .expect("a valid configuration"),
@@ -209,20 +212,8 @@ async fn the_repositories_list_says_since_when_maintenance_here_is_paused() {
     app::ports::Identity::write_pin(identity.as_ref(), &pin)
         .await
         .expect("the pin is kept");
-    let since = domain::Timestamp::from_second(1_800_000_000).expect("a time");
-    let pause = Pause {
-        since,
-        alerted: false,
-    };
-    let cache = Arc::new(app::fakes::InMemoryLeaseCache::default());
-    app::ports::LeaseCache::save_pauses(
-        cache.as_ref(),
-        &HeldLeases::default().with_pauses([(id('a'), pause), (id('b'), pause)]),
-    )
-    .await
-    .expect("the pauses are kept");
-    let clock = Arc::new(app::fakes::FakeClock::new(since));
-    let catalog = ConfigCatalog {
+    let clock = Arc::new(app::fakes::FakeClock::new(now));
+    ConfigCatalog {
         config: Arc::clone(&config) as _,
         engine: engine(),
         operations: Arc::new(app::fakes::InMemoryOperationStore::new()),
@@ -258,7 +249,41 @@ async fn the_repositories_list_says_since_when_maintenance_here_is_paused() {
             Arc::new(app::fakes::FakeNetworkLink::new()),
             || {},
         )),
+    }
+}
+
+/// On a paired machine, the repositories list says since when the
+/// maintenance of each repository maintained here is paused for want of a
+/// lease, as RFC 3339, and nothing for a repository maintained elsewhere or
+/// one whose pause isn't noted yet: a read notes none, as turning
+/// maintenance on does (#1671; decision 158).
+#[tokio::test]
+async fn the_repositories_list_says_since_when_maintenance_here_is_paused() {
+    use domain::maintenance::{HeldLeases, Pause};
+    use domain::planning::Maintenance;
+    let alias = |name| RepositoryAlias::parse(name).expect("an alias");
+    let since = domain::Timestamp::from_second(1_800_000_000).expect("a time");
+    let pause = Pause {
+        since,
+        alerted: false,
     };
+    let cache = Arc::new(app::fakes::InMemoryLeaseCache::default());
+    app::ports::LeaseCache::save_pauses(
+        cache.as_ref(),
+        &HeldLeases::default().with_pauses([(numbered_id('a'), pause), (numbered_id('b'), pause)]),
+    )
+    .await
+    .expect("the pauses are kept");
+    let catalog = paired_catalog(
+        std::collections::BTreeMap::from([
+            (alias("photos"), numbered_entry('a', Maintenance::Local)),
+            (alias("music"), numbered_entry('b', Maintenance::None)),
+            (alias("docs"), numbered_entry('c', Maintenance::Local)),
+        ]),
+        cache,
+        since,
+    )
+    .await;
     let listed = catalog.repositories().await.expect("the list");
     let shown: Vec<(&str, Option<&api::MaintenanceStandingDto>)> = listed
         .repositories
@@ -275,9 +300,46 @@ async fn the_repositories_list_says_since_when_maintenance_here_is_paused() {
         shown,
         vec![
             ("docs", Some(&awaiting(None))),
-            ("music", Some(&api::MaintenanceStandingDto::NotOurs)),
+            (
+                "music",
+                Some(&api::MaintenanceStandingDto::NotOurs { left_out: false })
+            ),
             ("photos", Some(&awaiting(Some("2027-01-15T08:00:00Z")))),
         ]
+    );
+}
+
+/// On a paired machine with 9 repositories of its own, a repository it
+/// gives to the hub is past what a report names, and its row says it is
+/// left out of the report (#2211).
+#[tokio::test]
+async fn the_repositories_list_says_a_repository_left_out_of_the_report_is() {
+    use domain::planning::Maintenance;
+    let alias = |name: &str| RepositoryAlias::parse(name).expect("an alias");
+    let repositories = ('1'..='9')
+        .map(|digit| {
+            (
+                alias(&format!("local-{digit}")),
+                numbered_entry(digit, Maintenance::Local),
+            )
+        })
+        .chain([(alias("given"), numbered_entry('a', Maintenance::Hub))])
+        .collect();
+    let catalog = paired_catalog(
+        repositories,
+        Arc::default(),
+        domain::Timestamp::from_second(1_800_000_000).expect("a time"),
+    )
+    .await;
+    let listed = catalog.repositories().await.expect("the list");
+    let given = listed
+        .repositories
+        .iter()
+        .find(|row| row.alias.as_str() == "given")
+        .expect("the hub's row");
+    assert_eq!(
+        given.maintenance_standing,
+        Some(api::MaintenanceStandingDto::NotOurs { left_out: true })
     );
 }
 

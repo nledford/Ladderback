@@ -71,7 +71,7 @@ impl PairingWorld {
             .standings(&asking(&alias), Some(true), &BTreeMap::new())
             .await
             .remove(&alias)
-            .unwrap_or(MaintenanceStanding::NotOurs)
+            .unwrap_or(MaintenanceStanding::NotOurs { left_out: false })
     }
 }
 
@@ -363,7 +363,7 @@ async fn maintains_alone(agent: &mut Agent, alias: String) {
     assert!(!leases.prune_held(Some(&repository())).await);
     assert_eq!(
         world.standing(&alias).await,
-        MaintenanceStanding::NotOurs,
+        MaintenanceStanding::NotOurs { left_out: false },
         "a machine that stands alone says nothing of where it stands"
     );
 }

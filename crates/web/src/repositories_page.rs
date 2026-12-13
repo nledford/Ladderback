@@ -30,10 +30,10 @@ use crate::components::{
 use crate::live::reply;
 use crate::repositories::{
     Action, Field, Form, Outcome, RowCreated, Sentence, advises_retry, create_label,
-    create_saved_path, error_of, field_of, found_at, lists_locations, location_heading,
-    location_option, location_rule, location_tested, locations_label, locations_tested,
-    maintainer_note, password_source, problems_of, repository_notes, rereads_list, row_refusal,
-    test_locations_label, test_locations_path, tested_announcement,
+    create_saved_path, error_of, field_of, found_at, left_out_note, lists_locations,
+    location_heading, location_option, location_rule, location_tested, locations_label,
+    locations_tested, maintainer_note, password_source, problems_of, repository_notes,
+    rereads_list, row_refusal, test_locations_label, test_locations_path, tested_announcement,
 };
 use crate::routes::{PAGE_HEADING_ID, PageHeading, refusal, refused_sentence, text_with};
 use crate::text;
@@ -648,14 +648,22 @@ fn place_view(
 }
 
 /// Who maintains a repository (§7.3), in words, never a color alone
-/// (#1548).
-fn maintainer_view(localizer: &Localizer, row: &RepositoryDto) -> AnyView {
+/// (#1548), and, as a muted note like the row's other notes, when the
+/// report to the hub leaves it out (#2211).
+fn maintainer_view(localizer: &Arc<Localizer>, row: &RepositoryDto) -> AnyView {
     let (id, args) = maintainer_note(
         row.maintenance,
         row.maintenance_standing.as_ref(),
         l10n::viewer_zone().as_ref(),
     );
-    text_with(localizer, id, &args).into_any()
+    let note = text_with(localizer, id, &args);
+    let left_out = left_out_note(row.maintenance_standing.as_ref())
+        .map(|id| view! { <div class="text-muted">{runs_view(&text(localizer, id))}</div> });
+    view! {
+        {note}
+        {left_out}
+    }
+    .into_any()
 }
 
 /// Where a repository's password comes from, and what the page notes of
