@@ -79,6 +79,17 @@ pub(crate) fn fork_said(
     Some((id, args))
 }
 
+/// What the tab says of the pinned hub refusing this machine's build:
+/// `hub-version-mismatch`'s words, which name the older side and both
+/// builds, the hub's when it named one (#2031). None while it isn't
+/// refused.
+pub(crate) fn refused_said(
+    pairing: &MachinePairingDto,
+) -> Option<(MessageId, Vec<(&'static str, MsgArg)>)> {
+    let _ = pairing;
+    todo!()
+}
+
 /// Whether the tab tells the screen reader of one part of what it shows,
 /// known by `now`, after it last showed the part known by `before`: `now`
 /// when it is new or changed, none on a reread that shows the same, or when

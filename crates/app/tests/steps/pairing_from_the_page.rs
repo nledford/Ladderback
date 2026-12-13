@@ -19,7 +19,7 @@ use super::{Agent, Hub, Machine, PairingWorld};
 /// The machine whose page pairs, and what its page last came to.
 #[derive(Default)]
 pub struct PageWorld {
-    machine: Option<Machine>,
+    pub(super) machine: Option<Machine>,
     connector: Option<Arc<LoopbackHubConnector>>,
     read: Option<Result<PairedHubDto, Unpaired>>,
     paired: Option<Result<MachinePairedDto, PageRefused>>,
@@ -30,7 +30,7 @@ pub struct PageWorld {
 impl PairingWorld {
     /// The machine's page's pairing, with sign-in off, through a
     /// connector to the world's hub.
-    fn page(&mut self) -> PairFromPage {
+    pub(super) fn page(&mut self) -> PairFromPage {
         let machine = self
             .page
             .machine

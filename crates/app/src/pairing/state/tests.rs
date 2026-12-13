@@ -195,6 +195,7 @@ async fn the_page_shows_the_pinned_hub_and_what_it_said_of_the_machine() {
             hub: None,
             heard: None,
             fork: None,
+            refused: None,
         })
     );
     identity
@@ -212,6 +213,7 @@ async fn the_page_shows_the_pinned_hub_and_what_it_said_of_the_machine() {
             hub: Some(pinned.clone()),
             heard: None,
             fork: None,
+            refused: None,
         }),
         "pinned, and nothing heard since the daemon started"
     );
@@ -226,6 +228,7 @@ async fn the_page_shows_the_pinned_hub_and_what_it_said_of_the_machine() {
                 held_as: Some("old-laptop".to_owned()),
             }),
             fork: None,
+            refused: None,
         })
     );
     heard.paired(&heard_from(key(3), true));
@@ -235,6 +238,7 @@ async fn the_page_shows_the_pinned_hub_and_what_it_said_of_the_machine() {
             hub: Some(pinned),
             heard: None,
             fork: None,
+            refused: None,
         }),
         "what a hub the machine doesn't pin said isn't shown"
     );
@@ -281,4 +285,39 @@ async fn the_page_names_the_two_hubs_of_a_forked_recovery() {
     identity.write_pin(&neither).await.expect("the pin is kept");
     let read = state.machine().await.expect("an answer").expect("a page");
     assert_eq!(read.fork, fork(6, 4, 5, 9, true));
+}
+
+/// The page says the hub refuses this machine's build while the machine
+/// pins a hub; once unpaired, it says nothing of it (#2031).
+#[tokio::test]
+async fn the_page_says_the_hub_refuses_the_machines_build_while_it_pins_one() {
+    let identity = Arc::new(InMemoryIdentity::default());
+    let heard = Arc::new(crate::pairing::HeardFromHub::default());
+    let state =
+        PairingState::new(identity.clone()).with_page(page_on(identity.clone(), heard.clone()));
+    heard.refused(
+        &crate::pairing::BuildMismatch {
+            hub: crate::pairing::HubBuild::Named(
+                domain::fleet::MachineVersion::parse("0.7.0").expect("a version"),
+            ),
+            machine: domain::fleet::MachineVersion::parse("0.6.0").expect("a version"),
+        },
+        domain::Timestamp::from_second(1_800_000_000).expect("a moment"),
+    );
+    let read = state.machine().await.expect("an answer").expect("a page");
+    assert_eq!(read.refused, None, "no hub pinned");
+    identity
+        .write_pin(&pin(TokenTls::Ca))
+        .await
+        .expect("the pin is kept");
+    let read = state.machine().await.expect("an answer").expect("a page");
+    assert_eq!(
+        read.refused,
+        Some(api::MachineRefusedDto {
+            older: api::OlderBuildDto::Machine,
+            hub: Some("0.7.0".to_owned()),
+            machine: "0.6.0".to_owned(),
+            since: "2027-01-15T08:00:00Z".to_owned(),
+        })
+    );
 }

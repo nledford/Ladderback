@@ -85,6 +85,8 @@ fn standing_after(done: MachinePairedDto) -> MachinePairingDto {
         }),
         // A token ends a fork the machine kept (decision 212).
         fork: None,
+        // A pairing that passed reads the hub's frames.
+        refused: None,
     }
 }
 
@@ -375,7 +377,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                             let localizer = Arc::clone(&standing_localizer);
                             let words = standing_words(&localizer, &pairing)?;
                             let forked = fork_said(&pairing, viewer.as_ref());
-                            let MachinePairingDto { hub, heard, fork } = pairing;
+                            let MachinePairingDto { hub, heard, fork, .. } = pairing;
                             let forked = forked
                                 .zip(fork)
                                 .map(|((id, args), fork)| {

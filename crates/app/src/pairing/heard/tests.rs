@@ -120,3 +120,61 @@ fn a_connection_under_another_key_forgets_the_hostname_held() {
         }
     }
 }
+
+fn version(text: &str) -> domain::fleet::MachineVersion {
+    domain::fleet::MachineVersion::parse(text).unwrap()
+}
+
+fn mismatch(hub: super::super::proven::HubBuild) -> BuildMismatch {
+    BuildMismatch {
+        hub,
+        machine: version("0.6.0"),
+    }
+}
+
+fn moment(second: i64) -> Timestamp {
+    Timestamp::from_second(second).unwrap()
+}
+
+/// A refusal of the machine's build says which side is older, both
+/// builds, and when the streak began: a later refusal names the builds it
+/// saw but keeps the streak's first moment.
+#[test]
+fn a_refusal_names_the_older_side_and_dates_the_streak_from_its_first() {
+    use super::super::proven::HubBuild;
+    use api::{MachineRefusedDto, OlderBuildDto};
+
+    let from_hub = HeardFromHub::default();
+    assert_eq!(from_hub.refusal(), None, "nothing refused yet");
+    from_hub.refused(&mismatch(HubBuild::Named(version("0.7.0"))), moment(1_800_000_000));
+    from_hub.refused(&mismatch(HubBuild::Named(version("0.5.0"))), moment(1_800_000_600));
+    assert_eq!(
+        from_hub.refusal(),
+        Some(MachineRefusedDto {
+            older: OlderBuildDto::Hub,
+            hub: Some("0.5.0".to_owned()),
+            machine: "0.6.0".to_owned(),
+            since: "2027-01-15T08:00:00Z".to_owned(),
+        })
+    );
+    from_hub.refused(&mismatch(HubBuild::Unnamed), moment(1_800_000_900));
+    assert_eq!(
+        from_hub.refusal().map(|refused| (refused.older, refused.hub)),
+        Some((OlderBuildDto::UnnamedHub, None))
+    );
+}
+
+/// A connection the hub took, or a pairing, ends the refusal: the builds
+/// read each other's frames again.
+#[test]
+fn a_connection_or_a_pairing_ends_the_refusal() {
+    use super::super::proven::HubBuild;
+
+    let from_hub = HeardFromHub::default();
+    from_hub.refused(&mismatch(HubBuild::Unknown), moment(1_800_000_000));
+    from_hub.connected(&connected(1, 2, Approval::Approved));
+    assert_eq!(from_hub.refusal(), None, "a connection passed");
+    from_hub.refused(&mismatch(HubBuild::Unknown), moment(1_800_000_000));
+    from_hub.paired(&paired(1, 2, true, None));
+    assert_eq!(from_hub.refusal(), None, "the machine paired again");
+}

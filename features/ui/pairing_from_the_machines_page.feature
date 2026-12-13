@@ -76,6 +76,15 @@ Feature: Pairing a machine from its own page
     And the page has no live region but the announcer's
     And the page has no accessibility violations
 
+  Scenario: A machine its hub refuses for its build says which side to upgrade
+    Given a daemon with sign-in off
+    And the daemon says its hub, running Ladderback "0.7.0", refuses its machine's "0.6.0"
+    When I open the address "/settings#pair-with-a-hub"
+    Then the page's warning says "older than the hub's 0.7.0" and "Upgrade this machine to 0.7.0."
+    And the polite region comes to contain "Upgrade this machine to 0.7.0."
+    And the page has no live region but the announcer's
+    And the page has no accessibility violations
+
   Scenario: A machine that follows neither hub says so
     Given a daemon with sign-in off
     And the daemon says its machine saw hubs under recoveries 3 and 9 from one Recovery Kit and follows neither
