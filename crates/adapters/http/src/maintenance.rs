@@ -516,7 +516,12 @@ fn answer(alias: &str, error: MaintenanceRefusal) -> (StatusCode, api::ErrorDto)
             Vec::new(),
             Some(detail),
         ),
-        MaintenanceRefusal::Unprocessable { .. } => todo!(),
+        MaintenanceRefusal::Unprocessable { code, detail } => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            code,
+            Vec::new(),
+            Some(detail),
+        ),
         MaintenanceRefusal::TimedOut => (
             StatusCode::GATEWAY_TIMEOUT,
             ErrorCode::RepositoryReadTimedOut,

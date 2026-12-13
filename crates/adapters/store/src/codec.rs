@@ -264,7 +264,9 @@ pub(crate) fn encode_failure(
             Vec::new(),
             Some(detail),
         ),
-        FailureReason::PruneRefusedDamaged { .. } => todo!(),
+        FailureReason::PruneRefusedDamaged { detail } => {
+            ("prune-refused-repository-damaged", Vec::new(), Some(detail))
+        }
         FailureReason::NoLocationRuleHolds => ("no-location-rule-holds", Vec::new(), None),
         FailureReason::PasswordNotAccepted => ("password-not-accepted", Vec::new(), None),
         FailureReason::LeaseLapsed => ("maintenance-lease-lapsed", Vec::new(), None),
@@ -404,6 +406,9 @@ pub(crate) fn decode_failure(
         "repository-index-incomplete" => Ok(FailureReason::IndexIncomplete { detail: detail()? }),
         "repository-data-awaiting-recovery" => {
             Ok(FailureReason::DataAwaitingRecovery { detail: detail()? })
+        }
+        "prune-refused-repository-damaged" => {
+            Ok(FailureReason::PruneRefusedDamaged { detail: detail()? })
         }
         "no-location-rule-holds" => Ok(FailureReason::NoLocationRuleHolds),
         "password-not-accepted" => Ok(FailureReason::PasswordNotAccepted),

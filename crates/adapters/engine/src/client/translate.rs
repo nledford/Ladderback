@@ -215,7 +215,10 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 ErrorCode::RepositoryDataAwaitingRecovery => {
                     FailureReason::DataAwaitingRecovery { detail }
                 }
-                ErrorCode::PruneRefusedRepositoryDamaged => todo!(),
+                // A prune refused before it wrote anything (#2230).
+                ErrorCode::PruneRefusedRepositoryDamaged => {
+                    FailureReason::PruneRefusedDamaged { detail }
+                }
                 // A repository that already exists where one was to be
                 // initialized, and a location with no repository at all
                 // (decision 53), are the failures the agent reports as codes

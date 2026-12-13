@@ -809,7 +809,9 @@ pub(super) fn failed(reason: FailureReason) -> MaintenanceRefusal {
             MaintenanceRefusal::RepositoryConfigNotFound { detail }
         }
         FailureRefusal::SecretRefused(refusal) => MaintenanceRefusal::SecretRefused(refusal),
-        FailureRefusal::Unprocessable { .. } => todo!(),
+        FailureRefusal::Unprocessable { code, detail } => {
+            MaintenanceRefusal::Unprocessable { code, detail }
+        }
         FailureRefusal::Unavailable { code, args, detail } => unavailable(code, args, detail),
     }
 }

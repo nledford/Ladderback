@@ -264,7 +264,9 @@ pub fn failure(reason: &FailureReason) -> ErrorDto {
         F::DataAwaitingRecovery { detail } => {
             ErrorDto::new(ErrorCode::RepositoryDataAwaitingRecovery, [], said(detail))
         }
-        F::PruneRefusedDamaged { .. } => todo!(),
+        F::PruneRefusedDamaged { detail } => {
+            ErrorDto::new(ErrorCode::PruneRefusedRepositoryDamaged, [], said(detail))
+        }
         F::EngineStartTimedOut => ErrorDto::new(ErrorCode::EngineStartTimedOut, [], None),
         F::EngineExitTimedOut => ErrorDto::new(ErrorCode::EngineExitTimedOut, [], None),
         F::RepositoryExists => ErrorDto::new(ErrorCode::RepositoryExists, [], None),

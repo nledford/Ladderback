@@ -12,9 +12,11 @@
 use std::collections::BTreeSet;
 use std::fmt::Display;
 
+use api::ErrorCode;
 use rustic_core::{Id, RusticError};
 
 use super::convert::JobError;
+use super::index_missing::GUIDANCE;
 
 /// rustic 0.14's errors in a prune's plan for data no index file lists, by
 /// their templates, each with the key of the context that names the data.
@@ -29,7 +31,25 @@ const TEMPLATES: [(&str, &str); 2] = [
 /// data no index file lists, exactly as rustic raises it: an error with a
 /// cause, another kind or other context is another.
 pub(crate) fn damaged(error: &RusticError) -> bool {
-    todo!("{error:?} {TEMPLATES:?}")
+    let debug = format!("{error:?}");
+    let Some(rest) = debug.strip_prefix(GUIDANCE) else {
+        return false;
+    };
+    TEMPLATES.into_iter().any(|(template, key)| {
+        rest.strip_prefix(template)
+            .and_then(|after| after.strip_prefix("\", "))
+            .and_then(|after| after.split_once(" context: [(\""))
+            .and_then(|(_, context)| context.strip_prefix(key)?.strip_prefix("\", \""))
+            .is_some_and(|context| {
+                context.get(..8).is_some_and(|short| {
+                    short
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                }) && context
+                    .get(8..)
+                    .is_some_and(|tail| tail.starts_with("\")], source: None, "))
+            })
+    })
 }
 
 /// The failure of a prune's plan that stopped on `error`, `start` being the
@@ -43,13 +63,34 @@ pub(crate) fn refused<E: Display>(
     start: &BTreeSet<Id>,
     now: impl FnOnce() -> Result<BTreeSet<Id>, E>,
 ) -> JobError {
-    let _ = (start, now);
-    todo!("{error:?}")
+    let detail = error.display_log();
+    if !damaged(error) {
+        // Any other error of the plan stays `operation-failed`, even one a
+        // read would judge (review H2).
+        return JobError::failed(detail);
+    }
+    // A backup saves its index file before its snapshot, so one that ended
+    // while the plan was worked out left an index file rustic never read,
+    // and the set differs (a file another program removed does too). Only
+    // the same set means the data is listed nowhere.
+    match now() {
+        Ok(now) if now == *start => JobError::Failed {
+            code: ErrorCode::PruneRefusedRepositoryDamaged,
+            detail: api::without_advice(&detail),
+        },
+        Ok(_) => JobError::failed(format!(
+            "{detail}; the index changed while the prune worked out its plan, as a backup \
+             that ends meanwhile changes it, so nothing is judged damaged: prune again"
+        )),
+        Err(why) => JobError::failed(format!(
+            "{detail}; the index files couldn't be listed again, so nothing is judged \
+             damaged: {why}"
+        )),
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use api::ErrorCode;
     use rustic_core::ErrorKind;
 
     use super::*;
