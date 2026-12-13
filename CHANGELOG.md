@@ -7,7 +7,7 @@ All notable changes to Ladderback are listed here. The format follows
 
 ## [Unreleased]
 
-## [0.9.0](https://github.com/nledford/Ladderback/compare/v0.8.0...v0.9.0) - 2026-12-13
+## [0.9.0-rc.1](https://github.com/nledford/Ladderback/compare/v0.8.0...v0.9.0-rc.1) - 2026-12-13
 
 ### Breaking
 
