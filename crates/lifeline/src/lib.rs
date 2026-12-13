@@ -132,6 +132,13 @@ mod unix {
     }
 
     impl Starting {
+        /// G: the guard's process ID, which names its group while this
+        /// holds the guard unreaped.
+        #[must_use]
+        pub fn group(&self) -> u32 {
+            self.guarded.group()
+        }
+
         /// Waits up to `within` for the guard to say it is ready, outside
         /// any hold of the gate: then a child may start into its group.
         ///

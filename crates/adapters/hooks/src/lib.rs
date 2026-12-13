@@ -240,8 +240,13 @@ impl ProcessHookRunner {
     /// this process's environment, each started behind a guard `guard`
     /// starts.
     pub fn new(guard: Guard) -> Self {
-        let _ = guard;
-        todo!("#2252")
+        Self {
+            guard: Arc::new(guard),
+            timeout: HOOK_TIMEOUT,
+            gate_limit: HOOK_TIMEOUT,
+            environment: None,
+            priority: None,
+        }
     }
 
     /// Starts each hook at the priority `current` says, through `port`, as
@@ -478,8 +483,35 @@ async fn guard(
     spawn: impl FnOnce(&Held<'_>) -> std::io::Result<Starting> + Send + 'static,
     limit: Duration,
 ) -> std::io::Result<Option<(Guarded, Pid)>> {
-    let _ = (spawn, limit);
-    todo!("#2252")
+    let begun = Instant::now();
+    let (handed, mut taken) = tokio::sync::oneshot::channel();
+    let gate = tokio::task::spawn_blocking(move || {
+        spawn_gate::hold_with(|held| {
+            if !handed.is_closed() {
+                hand_over_guard(spawn(held), handed);
+            }
+        });
+    });
+    let waited = tokio::time::timeout(limit, gate).await;
+    taken.close();
+    let Ok(starting) = taken.try_recv() else {
+        // The limit passed first, or the runtime shut down first.
+        waited.map_or(Ok(()), |gate| gate.map_err(std::io::Error::other))?;
+        return Ok(None);
+    };
+    let starting = starting?;
+    // Dropped, as the `?` does, a guard is killed.
+    let group = i32::try_from(starting.group())
+        .map(Pid::from_raw)
+        .map_err(std::io::Error::other)?;
+    let left = limit.saturating_sub(begun.elapsed());
+    // Its own deadline is later than the call's, whose kill ends the read.
+    let within = left.saturating_add(READY_SLACK);
+    let readying = Readying {
+        group: Some(group),
+        ready: tokio::task::spawn_blocking(move || starting.ready(within)),
+    };
+    Ok(readying.within(left).await?.map(|guarded| (guarded, group)))
 }
 
 /// Hands a guard that started to the call that waits for it. One the call
@@ -488,8 +520,7 @@ fn hand_over_guard(
     started: std::io::Result<Starting>,
     to: tokio::sync::oneshot::Sender<std::io::Result<Starting>>,
 ) {
-    let _ = (started, to);
-    todo!("#2252")
+    let _ = to.send(started);
 }
 
 /// How much longer than the call a guard's own wait for its ready line
@@ -551,8 +582,40 @@ async fn start(
     group: Pid,
     stop: &'static Stop<'static>,
 ) -> std::io::Result<Option<Running<'static>>> {
-    let _ = (build, limit, guarded, group, stop);
-    todo!("#2252")
+    let guarded = GuardSlot(Arc::new(Mutex::new(Some(guarded))));
+    let taken_by_start = GuardSlot(Arc::clone(&guarded.0));
+    let (handed, mut taken) = tokio::sync::oneshot::channel();
+    let gate = spawn_gate::hold_blocking(move || {
+        if handed.is_closed() {
+            return;
+        }
+        let Some(guarded) = taken_by_start.take() else {
+            return;
+        };
+        let built = build();
+        if !handed.is_closed() {
+            hand_over(
+                built.and_then(|mut command| command.spawn()),
+                guarded,
+                group,
+                handed,
+                stop,
+            );
+        }
+    });
+    let waited = tokio::time::timeout(limit, gate).await;
+    // A start handed over before this is the caller's, however late; one
+    // handed over after it is the gate's to kill.
+    taken.close();
+    // Not taken yet, the guard is killed now.
+    drop(guarded);
+    if let Ok(started) = taken.try_recv() {
+        return started.map(Some);
+    }
+    // Nothing handed over: the limit passed first, or the runtime shut down
+    // before the start ran.
+    waited.unwrap_or(Ok(()))?;
+    Ok(None)
 }
 
 /// Hands a start to the call that waits for it, as a hook that is killed
@@ -568,8 +631,8 @@ fn hand_over(
     to: tokio::sync::oneshot::Sender<std::io::Result<Running<'static>>>,
     stop: &'static Stop<'static>,
 ) {
-    let _ = (started, guarded, group, to, stop);
-    todo!("#2252")
+    // A start that bounces is dropped, and so killed, right here.
+    let _ = to.send(started.map(|child| Running::new(child, guarded, group, stop)));
 }
 
 /// The guard of a start the gate has not taken yet, shared by the start
