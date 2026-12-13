@@ -703,7 +703,9 @@ pub struct ApproveAgentsDto {
 
 impl std::fmt::Debug for ApproveAgentsDto {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        todo!("{f:p}")
+        f.debug_struct("ApproveAgentsDto")
+            .field("machines", &self.machines)
+            .finish_non_exhaustive()
     }
 }
 

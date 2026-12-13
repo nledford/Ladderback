@@ -2,14 +2,14 @@
 //! 120 and 193; #2075).
 
 use api::ErrorCode;
-use app::pairing::{ApprovalAsk, RemovalAsk};
+use app::pairing::{ApprovalAsk, ApprovalsAsk, RemovalAsk};
 use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use domain::access::step_up::StepUpConfirmation;
 use domain::fleet::{
-    AgentRecord, AgentStatus, ApprovalRefused, Fingerprint, Leaving, ListedAgent, PublicKey,
-    RemovalRefused,
+    AgentRecord, AgentStatus, ApprovalRefused, ApprovalSelection, ApprovalsRefused, Fingerprint,
+    Leaving, ListedAgent, PublicKey, RemovalRefused,
 };
 use domain::{AgentId, Timestamp, Uuid};
 
@@ -133,8 +133,120 @@ pub(super) async fn approve(
 /// chose, each under the key the person compared, approved together with
 /// one step-up, or none (decision 185, item 4). Answered with a
 /// [`api::HubAgentsDto`] of the machines approved, in the order chosen.
-pub(super) async fn approve_list(State(_state): State<AppState>, _request: Request) -> Response {
-    todo!()
+pub(super) async fn approve_list(State(state): State<AppState>, request: Request) -> Response {
+    let Some(pairing) = pairing_of(&state) else {
+        return not_a_hub();
+    };
+    let peer = match peer_of(&request) {
+        Ok(peer) => peer,
+        Err(refused) => return *refused,
+    };
+    let beyond = beyond_loopback(request.headers(), peer);
+    // Bounded by the API's body limit, as a token's ask is.
+    let Ok(body) = axum::body::to_bytes(request.into_body(), usize::MAX).await else {
+        return crate::refused(StatusCode::BAD_REQUEST, ErrorCode::InvalidBody);
+    };
+    let Ok(api::ApproveAgentsDto {
+        machines,
+        confirmation,
+    }) = serde_json::from_slice(&body)
+    else {
+        return crate::refused(StatusCode::BAD_REQUEST, ErrorCode::InvalidBody);
+    };
+    let chosen = machines
+        .iter()
+        .map(|machine| {
+            let agent_id = Uuid::parse_str(&machine.machine_id).ok()?;
+            let key = PublicKey::from_hex(&machine.key).ok()?;
+            Some((AgentId::from_uuid(agent_id), key))
+        })
+        .collect::<Option<Vec<_>>>()
+        .and_then(|chosen| ApprovalSelection::new(chosen).ok());
+    let Some(chosen) = chosen else {
+        return crate::refused(StatusCode::BAD_REQUEST, ErrorCode::InvalidBody);
+    };
+    let ask = ApprovalsAsk {
+        chosen,
+        peer,
+        beyond_loopback: beyond,
+        confirmation: StepUpConfirmation::parse(confirmation).ok(),
+    };
+    // Run on its own task: a browser that goes away midway, as on a
+    // reload, drops this request, and the list may be applied by then, so
+    // it goes on to be logged and told.
+    match tokio::spawn(async move { pairing.approve_list_asked(ask).await }).await {
+        Ok(Ok(Ok(approved))) => axum::Json(api::HubAgentsDto {
+            machines: approved
+                .into_iter()
+                .map(|record| {
+                    let at = approved_at(&record);
+                    let listed = ListedAgent {
+                        record,
+                        looks_like: None,
+                        second_machine_at: None,
+                        old_hub_gone: None,
+                        // A machine back after a recovery never told this
+                        // hub of a hold.
+                        held_after_leaving: None,
+                        // A waiting machine isn't in the registry until the
+                        // list commits, so the hub holds no refused
+                        // connection for it.
+                        refused_connection: None,
+                        intake: None,
+                    };
+                    agent_dto(&listed, at)
+                })
+                .collect(),
+        })
+        .into_response(),
+        Ok(Ok(Err(refused))) => list_refusal(refused),
+        Ok(Err(refused)) => ask_refusal(refused),
+        Err(stopped) => {
+            log::error!("the approval of a list stopped before its end: {stopped}");
+            crate::refused(StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::InternalError)
+        }
+    }
+}
+
+/// The answer to a list the hub refused, naming the first machine that
+/// blocks it.
+fn list_refusal(refused: ApprovalsRefused) -> Response {
+    let machine_id = |agent_id: AgentId| {
+        (
+            "machine_id",
+            api::MsgArg::Text(agent_id.as_uuid().to_string()),
+        )
+    };
+    let (code, args) = match refused {
+        ApprovalsRefused::NotWaiting { agent_id } => {
+            (ErrorCode::ApprovalNotWaiting, vec![machine_id(agent_id)])
+        }
+        ApprovalsRefused::Shared { hostname } => (
+            ErrorCode::ApprovalSelectionShared,
+            vec![("hostname", api::MsgArg::Text(hostname.as_str().to_owned()))],
+        ),
+        ApprovalsRefused::HostnameTaken {
+            agent_id,
+            hostname,
+            holder,
+            last_seen,
+        } => (
+            ErrorCode::ApprovalNameTaken,
+            vec![
+                machine_id(agent_id),
+                ("hostname", api::MsgArg::Text(hostname.as_str().to_owned())),
+                ("holder", api::MsgArg::Text(holder.as_str().to_owned())),
+                (
+                    "last_seen",
+                    api::MsgArg::Timestamp {
+                        utc_ms: last_seen.as_millisecond(),
+                        zone: None,
+                    },
+                ),
+            ],
+        ),
+    };
+    crate::refused_with(StatusCode::CONFLICT, code, args)
 }
 
 /// The agent the path names removed, waiting or approved, under the key the
