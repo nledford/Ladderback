@@ -1072,6 +1072,13 @@ cli-pair-address-not-kept = This { -machine } kept the { -hub } addresses it had
 # `ladderback pair` is a command: keep it a string literal.
 cli-hub-status-not-paired = This machine isn't paired with a { -hub }. Pair it with { "ladderback pair" } and a token made on the { -hub }.
 
+# `ladderback hub-status --hostname`, said before it connects, on a machine
+# whose hub pin keeps the name it paired under: that name goes in its place.
+# $asked (text): the name given with --hostname, as it was typed.
+# $paired (text): the name the machine paired under.
+# `--hostname` is typed as it is: keep it a string literal.
+cli-hub-status-hostname-set-aside = This { -machine } connects under { $paired }, the name it paired under, not { $asked }: { "--hostname" } names only a { -machine } paired before it kept that name.
+
 # `ladderback hub-status`: the hub proved itself and holds this machine
 # waiting until a person approves it there.
 # $fingerprint (text): this machine's own key's fingerprint, to compare on the hub.
@@ -1308,8 +1315,8 @@ cli-help-pair = Pair this { -machine } with a { -hub }. The token is pasted at t
 # The address `pair` takes.
 cli-help-pair-address = The { -hub }'s address, when this { -machine } reaches it another way than the token's. On a { -machine } that paired, the { -hub }'s new address, which needs no token
 
-# What `pair --hostname` does.
-cli-help-pair-hostname = Pair under this hostname instead of the { -machine }'s
+# What `pair --hostname` does. `[agent] hostname` is a config.toml setting, typed as it is: keep it a string literal.
+cli-help-pair-hostname = Pair under this hostname instead of the configured { "[agent] hostname" } or the computer's name
 
 # What `pair --yes` does.
 cli-help-pair-yes = Pair without asking, when standard input is the token
@@ -1318,7 +1325,7 @@ cli-help-pair-yes = Pair without asking, when standard input is the token
 cli-help-hub-status = Check this { -machine }'s link to the { -hub } it paired with: connect, prove who it is, and say whether the { -hub } holds it waiting for approval or has approved it
 
 # What `hub-status --hostname` does. `pair` is the command, typed as it is: keep it a string literal.
-cli-help-hub-status-hostname = Connect under this hostname instead of the { -machine }'s, as { "pair" } takes it
+cli-help-hub-status-hostname = Connect under this hostname, as { "pair" } takes it, when this { -machine } keeps no name it paired under; one it keeps goes first
 
 # What `unpair` does.
 cli-help-unpair = Leave the { -hub } this { -machine } is paired with, while its daemon is stopped: drop the leases it holds from the { -hub } and forget the { -hub }'s key; it maintains nothing for 7 days and an hour, until every lease that { -hub } granted has run out

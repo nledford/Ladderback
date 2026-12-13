@@ -121,7 +121,7 @@ Paste the token at `Paste the pairing token:`; it isn't shown as you paste. `pai
 
 Once the hub has taken the pairing, `pair` says `Paired. The hub holds this machine pending until someone approves it there.` and prints this machine's key fingerprint. Keep it on screen: it is what you compare on the hub. Ladderback can run on the machine meanwhile; it finds the pairing within 30 seconds.
 
-- **The hostname.** The machine pairs under its computer's name, or the one `--hostname` gives. The hub refuses a name another machine holds, naming that machine, and keeps the name a machine first paired under.
+- **The hostname.** The machine pairs under the one `--hostname` gives, or else the `[agent] hostname` its `config.toml` sets, or else its computer's name. It keeps that name, `paired-as` in its `hub-pin` file, and connects under it from then on, even after a hub recovery; pairing the same hub again without `--hostname` or `[agent] hostname` keeps it. The hub refuses a name another machine holds, naming that machine, and keeps the name a machine first paired under.
 - **The address.** An address after `pair`, as in `ladderback pair https://192.0.2.10:9898`, replaces the token's when the machine reaches the hub another way. `pair` refuses a plain `http://` address on another computer, which would show the token to the network.
 - **In a script.** `pair` reads the token as standard input too; `--yes` then answers its question, once you have compared the fingerprint.
 

@@ -66,6 +66,9 @@ pub struct AgentHandshake {
     token: PairingToken,
     agent_id: AgentId,
     hostname: Hostname,
+    /// Whether the person chose `hostname`, which a pin of the same hub
+    /// then keeps in place of the name it holds (#2179).
+    chosen: bool,
     zone: Option<MachineZone>,
     agent_nonce: Nonce,
     kind: BindingKind,
@@ -323,11 +326,13 @@ impl AgentPairing {
         zone: Option<MachineZone>,
     ) -> Result<(Connect, AgentHandshake), AgentPairingError> {
         self.pins_no_other(&token).await?;
+        let asked = hostname.into();
         let handshake = AgentHandshake {
             kind: BindingKind::of_token(token.tls()),
             token,
             agent_id,
-            hostname: hostname.into().into_hostname(),
+            chosen: matches!(asked, AskedName::Chosen(_)),
+            hostname: asked.into_hostname(),
             zone,
             agent_nonce: Nonce::from_bytes(self.random.token()?),
         };
@@ -490,7 +495,16 @@ impl AgentPairing {
                 // Kit (decision 212).
                 let ended = kept.end_fork();
                 let learned = kept.learn_followed_from(&recoveries).unwrap_or(false);
-                if given || marked || ended || learned {
+                // The name the machine asked for in its own signed `Pair`,
+                // which its `Hello` carries from now on (#2179), never the
+                // `Paired` answer's, which the hub's signature doesn't cover
+                // (decision 120). The computer's own name, which nobody
+                // chose, leaves a name the pin keeps as it is, one this
+                // build can't read included, for a release that can.
+                let unnamed = kept.paired_as().is_none() && kept.paired_as_unread().is_none();
+                let named = (handshake.chosen || unnamed)
+                    && kept.pair_as(handshake.hostname.clone()).unwrap_or(false);
+                if given || marked || ended || learned || named {
                     self.identity.write_pin(&kept).await?;
                 }
                 kept
@@ -533,6 +547,7 @@ impl AgentPairing {
                 // A new pin has room for these.
                 pin.paired_at = Some(now);
                 pin.learn_followed_from(&recoveries).unwrap_or(false);
+                pin.pair_as(handshake.hostname.clone()).unwrap_or(false);
                 if let Some(before) = &before {
                     pin.moved_from(before);
                 }

@@ -11,10 +11,10 @@ use app::hub_tls::{HubTlsKey, TlsKeyRefusal};
 use app::leases::MaintenanceLeases;
 use app::ownership::RepositoryOwners;
 use app::pairing::{
-    AgentPairing, AgentPairingError, ConnectFailure, ConnectToHub, Connected, Followed,
-    HubModeRefused, HubPairing, HubPairingError, HubStart, NamedForApproval, NotAHostname,
-    PairFromPage, PairWithHub, PairingAs, Refusal, Unconnected, Unpaired, forked_after,
-    hostname_or_own,
+    AgentPairing, AgentPairingError, AskedName, ConnectFailure, ConnectToHub, Connected, Followed,
+    HelloName, HubModeRefused, HubPairing, HubPairingError, HubStart, NamedForApproval,
+    NotAHostname, PairFromPage, PairWithHub, PairingAs, Refusal, Unconnected, Unpaired,
+    forked_after, hello_name, hostname_or_own,
 };
 use app::ports::{
     AgentRegistry as _, EventBus, Identity as _, IdentityError, Signing as _, StoreError,
@@ -23,8 +23,9 @@ use app::ports::{
 use app::sync::{LiveProgress, ReadPlans, RecordReports, SyncWithHub};
 use domain::execution::data_folder::DATABASE_FILE;
 use domain::fleet::{
-    AgentStatus, Approval, ApprovalRefused, Fingerprint, Hostname, HubAddress, HubRoute, HubScheme,
-    KeyFile, MachineZone, PairingToken, RouteRefused, RouteSession, TokenId, TokenTls, is_loopback,
+    AgentStatus, Approval, ApprovalRefused, Fingerprint, Hostname, HubAddress, HubPin, HubRoute,
+    HubScheme, KeyFile, MachineZone, PairingToken, RouteRefused, RouteSession, TokenId, TokenTls,
+    is_loopback,
 };
 use domain::{SignedDuration, Timestamp};
 use futures::StreamExt as _;
@@ -1005,7 +1006,7 @@ async fn on_the_agent(
     localizer: &Localizer,
     data_dir: &Path,
     token: PairingToken,
-    hostname: Hostname,
+    hostname: AskedName,
 ) -> io::Result<ExitCode> {
     let agent_id = match platform::agent_id::load_or_create(data_dir) {
         Ok(id) => id,
@@ -1042,7 +1043,7 @@ async fn on_the_agent(
         }
     };
     let address = token.address().as_str().to_owned();
-    let asked = hostname.clone();
+    let asked = hostname.clone().into_hostname();
     let outcome = PairWithHub::new(pairing, Arc::new(connector))
         .with_version(own_build())
         .pair(token, agent_id, hostname, machine_zone())
@@ -1101,7 +1102,7 @@ fn follow(
         agent_id,
         address,
         hostname,
-        computers_name,
+        own_name,
         machine_zone(),
     ));
     match followed {
@@ -1144,9 +1145,9 @@ fn follow(
 fn hostname_or_said(
     localizer: &Localizer,
     hostname: Option<String>,
-) -> io::Result<Option<Hostname>> {
-    match hostname_or_own(hostname, computers_name) {
-        Ok(hostname) => Ok(Some(hostname.into_hostname())),
+) -> io::Result<Option<AskedName>> {
+    match hostname_or_own(hostname, own_name) {
+        Ok(hostname) => Ok(Some(hostname)),
         Err(name) => {
             say_not_a_hostname(localizer, name)?;
             Ok(None)
@@ -1154,12 +1155,19 @@ fn hostname_or_said(
     }
 }
 
-/// The computer's own name, when a hub takes it.
-fn computers_name() -> Result<app::pairing::AskedName, NotAHostname> {
-    let name = platform::hostname();
-    Hostname::parse(&name)
-        .map(app::pairing::AskedName::Computers)
-        .map_err(|_| NotAHostname(name))
+/// The name this machine goes by when the person gives none: the
+/// configured `[agent] hostname`, or else the computer's own (#2179). A
+/// config.toml that can't be read names none here; what reads it for its
+/// own use says why.
+fn own_name() -> Result<AskedName, NotAHostname> {
+    let configured = dirs::config_dir()
+        .and_then(|folder| crate::check_keyring::read_config(&folder.join("config.toml")).ok());
+    app::pairing::own_name(
+        configured
+            .as_ref()
+            .and_then(|config| config.agent().hostname.as_ref()),
+        platform::hostname,
+    )
 }
 
 /// Says that `name` isn't a hostname a hub takes.
@@ -1223,7 +1231,7 @@ pub(crate) fn page_pairing(
             agent_id: Box::new(move || {
                 platform::agent_id::load_or_create(&ids).map_err(|error| error.to_string())
             }),
-            hostname: Box::new(computers_name),
+            hostname: Box::new(own_name),
             zone: machine_zone(),
         },
         Arc::new(move || paired.notify_one()),
@@ -1308,11 +1316,11 @@ pub(crate) async fn reporting(
     } = maintained;
     let identity = Arc::new(FileIdentity::in_data_dir(&data_dir));
     let mut early = Some(early);
-    let agent_id = loop {
+    let (agent_id, pin) = loop {
         if let Ok(Some(agent_id)) = platform::agent_id::load(&data_dir)
-            && matches!(identity.pin().await, Ok(Some(_)))
+            && let Ok(Some(pin)) = identity.pin().await
         {
-            break agent_id;
+            break (agent_id, pin);
         }
         early = None;
         tokio::select! {
@@ -1320,7 +1328,26 @@ pub(crate) async fn reporting(
             () = paired.notified() => {}
         }
     };
-    let Ok(hostname) = Hostname::parse(&platform::hostname()) else {
+    // The name the pin keeps, which the machine paired under, or for a pin
+    // kept before it held one, the name the machine goes by, worked out
+    // only then (#2179).
+    if let Some(unread) = pin.paired_as_unread() {
+        log::warn!(
+            "the name this machine paired under, {unread:?}, isn't one this release reads, so its hub hears the name it goes by"
+        );
+    }
+    let configured = match pin.paired_as() {
+        Some(_) => None,
+        None => config
+            .load()
+            .await
+            .ok()
+            .and_then(|config| config.agent().hostname.clone()),
+    };
+    let Ok(hostname) = hello_name(pin.paired_as(), None, || {
+        app::pairing::own_name(configured.as_ref(), platform::hostname)
+    })
+    .map(HelloName::into_hostname) else {
         log::warn!(
             "this machine's name isn't one a hub takes, so its reports aren't sent to its hub"
         );
@@ -1449,9 +1476,6 @@ fn run_hub_status(localizer: &Localizer, hostname: Option<String>) -> io::Result
         say(localizer, msg::CLI_NO_DATA_DIR, &[])?;
         return Ok(ExitCode::FAILURE);
     };
-    let Some(hostname) = hostname_or_said(localizer, hostname)? else {
-        return Ok(ExitCode::from(2));
-    };
     let runtime = match runtime(localizer)? {
         Ok(runtime) => runtime,
         Err(code) => return Ok(code),
@@ -1462,7 +1486,7 @@ fn run_hub_status(localizer: &Localizer, hostname: Option<String>) -> io::Result
 async fn connect_to_hub(
     localizer: &Localizer,
     data_dir: &Path,
-    hostname: Hostname,
+    hostname: Option<String>,
 ) -> io::Result<ExitCode> {
     // A folder an earlier release left has its key files upgraded first, or
     // the check is refused while they can't be; the operation log, which
@@ -1484,12 +1508,35 @@ async fn connect_to_hub(
     let identity = Arc::new(FileIdentity::in_data_dir(data_dir));
     // The address a failure names, the first tried; the use case reads the
     // pin it trusts.
-    let address = match identity.pin().await {
-        Ok(Some(pin)) => pin
-            .addresses()
-            .next()
-            .map_or_else(String::new, |address| address.as_str().to_owned()),
-        Ok(None) | Err(_) => String::new(),
+    let pin = identity.pin().await.ok().flatten();
+    let address = pin
+        .as_ref()
+        .and_then(|pin| pin.addresses().next())
+        .map_or_else(String::new, |address| address.as_str().to_owned());
+    // The name the pin keeps goes before `--hostname`, which is said to be
+    // set aside (#2179); the name the machine goes by is worked out only
+    // for a pin that keeps none.
+    let paired_as = pin.as_ref().and_then(HubPin::paired_as);
+    let hostname = match hello_name(paired_as, hostname, own_name) {
+        Ok(HelloName::Paired {
+            hostname,
+            set_aside: Some(asked),
+        }) => {
+            say(
+                localizer,
+                msg::CLI_HUB_STATUS_HOSTNAME_SET_ASIDE,
+                &[
+                    ("asked", text(escaped(&asked))),
+                    ("paired", text(escaped(hostname.as_str()))),
+                ],
+            )?;
+            hostname
+        }
+        Ok(name) => name.into_hostname(),
+        Err(name) => {
+            say_not_a_hostname(localizer, name)?;
+            return Ok(ExitCode::from(2));
+        }
     };
     let outcome = connecting(Arc::clone(&identity), data_dir)
         .connect(agent_id, hostname, machine_zone())

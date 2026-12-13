@@ -35,6 +35,10 @@ const GIVEN_TLS: &str = "given-tls";
 /// When a token last paired this machine with the hub; optional, as a pin
 /// written before it was kept has none, so not in `KNOWN`.
 const PAIRED_AT: &str = "paired-at";
+/// The name the hub registered this machine under when a token last paired
+/// it, which its `Hello` carries (#2179); optional, as a pin written before
+/// it was kept has none, so not in `KNOWN`.
+const PAIRED_AS: &str = "paired-as";
 /// The recovery key the machine followed from, then the one it led to,
 /// then the number of the recovery that led to it; optional, so not in
 /// `KNOWN`. A reader uses it only while the second is the pin's
@@ -106,6 +110,13 @@ pub struct HubPin {
     /// When a token last paired this machine with this hub, on the
     /// machine's clock; none in a pin kept before it was.
     pub paired_at: Option<Timestamp>,
+    /// The name the hub registered this machine under when a token last
+    /// paired it; none in a pin kept before it was.
+    paired_as: Option<Hostname>,
+    /// A `paired-as` value this build doesn't read as a hostname, as a
+    /// later build's rules may name none: read as no name, and written back
+    /// as it was until the machine pairs under another.
+    paired_as_unread: Option<String>,
     /// The recovery key the machine followed from, bound to the recovery
     /// key it led to, with the number of the recovery that led to it:
     /// [`HubPin::followed_from`] reads it only while that is the pinned
@@ -205,6 +216,8 @@ impl HubPin {
             given_address: None,
             given_tls: None,
             paired_at: None,
+            paired_as: None,
+            paired_as_unread: None,
             followed_from: None,
             fork: None,
             fork_beside: None,
@@ -265,6 +278,12 @@ impl HubPin {
             .map(|address| (GIVEN_ADDRESS, address.as_str().to_owned()));
         let given_tls = self.given_tls.iter().map(|key| (GIVEN_TLS, key.full_hex()));
         let paired = self.paired_at.iter().map(|at| (PAIRED_AT, at.to_string()));
+        let paired_as = self
+            .paired_as
+            .as_ref()
+            .map(|name| name.as_str().to_owned())
+            .or_else(|| self.paired_as_unread.clone())
+            .map(|name| (PAIRED_AS, name));
         let followed_from = self.followed_from.iter().map(|(from, to, number)| {
             let value = format!("{} {} {number}", from.to_hex(), to.to_hex());
             (FOLLOWED_FROM, value)
@@ -307,6 +326,7 @@ impl HubPin {
             .chain(given)
             .chain(given_tls)
             .chain(paired)
+            .chain(paired_as)
             .chain(followed_from)
             .chain(fork)
             .chain(beside)
@@ -637,20 +657,29 @@ impl HubPin {
     /// paired it, which its `Hello` carries (#2179); none in a pin kept
     /// before it was.
     pub fn paired_as(&self) -> Option<&Hostname> {
-        todo!()
+        self.paired_as.as_ref()
     }
 
-    /// The `paired-as` value this build doesn't read as a hostname (#2179).
+    /// The `paired-as` value this build doesn't read as a hostname, which
+    /// [`HubPin::paired_as`] then reads as none, so the machine keeps its
+    /// pin over a name (#2179).
     pub fn paired_as_unread(&self) -> Option<&str> {
-        todo!()
+        self.paired_as_unread.as_deref()
     }
 
     /// Keeps `hostname` as the name the hub registered this machine under.
     /// Says whether the pin changed; one that would be written past
     /// [`MAX_PIN_BYTES`] is refused and kept as it was.
     pub fn pair_as(&mut self, hostname: Hostname) -> Result<bool, PinRefused> {
-        let _ = hostname;
-        todo!()
+        if self.paired_as.as_ref() == Some(&hostname) {
+            return Ok(false);
+        }
+        self.replace_with(Self {
+            paired_as: Some(hostname),
+            paired_as_unread: None,
+            ..self.clone()
+        })?;
+        Ok(true)
     }
 
     /// Whether the pairing is fresh at `now`: less than [`FRESH_PAIRING`]
@@ -727,6 +756,8 @@ struct Read {
     given_address: Option<HubAddress>,
     given_tls: Option<Fingerprint>,
     paired_at: Option<Timestamp>,
+    paired_as: Option<Hostname>,
+    paired_as_unread: Option<String>,
     followed_from: Option<(PublicKey, PublicKey, u32)>,
     fork: Option<Box<KeptFork>>,
     fork_beside: Option<Box<Recovery>>,
@@ -756,6 +787,19 @@ impl Read {
             let unreadable = PinRefused::Unreadable { name: PAIRED_AT };
             let at = value.parse().map_err(|_| unreadable)?;
             return set(&mut self.paired_at, PAIRED_AT, at);
+        }
+        if name == PAIRED_AS {
+            if self.paired_as_unread.is_some() {
+                return Err(PinRefused::Repeated { name: PAIRED_AS });
+            }
+            return match Hostname::parse(value) {
+                Ok(hostname) => set(&mut self.paired_as, PAIRED_AS, hostname),
+                Err(_) if self.paired_as.is_some() => Err(PinRefused::Repeated { name: PAIRED_AS }),
+                Err(_) => {
+                    self.paired_as_unread = Some(value.to_owned());
+                    Ok(())
+                }
+            };
         }
         if name == FOLLOWED_FROM {
             let unreadable = PinRefused::Unreadable {
@@ -851,6 +895,8 @@ impl Read {
             given_address: self.given_address,
             given_tls: self.given_tls,
             paired_at: self.paired_at,
+            paired_as: self.paired_as,
+            paired_as_unread: self.paired_as_unread,
             followed_from: self.followed_from,
             fork: self.fork,
             fork_beside: self.fork_beside,

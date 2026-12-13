@@ -61,35 +61,65 @@ pub fn hostname_or_own(
 
 /// The name this machine goes by when the person gives none: the
 /// configured `[agent] hostname`, or else `computer`, the computer's own
-/// (#2179).
+/// (#2179). A configured name a hub doesn't take is passed over for the
+/// computer's, with a warning naming the setting: it names nothing then.
 pub fn own_name(
     configured: Option<&domain::planning::Hostname>,
     computer: impl FnOnce() -> String,
 ) -> Result<AskedName, NotAHostname> {
-    let _ = (configured, computer);
-    todo!()
+    if let Some(configured) = configured {
+        match Hostname::parse(configured.as_str()) {
+            Ok(hostname) => return Ok(AskedName::Chosen(hostname)),
+            Err(_) => log::warn!(
+                "[agent] hostname {:?} in config.toml isn't a name a hub takes, so this machine goes by its computer's name",
+                configured.as_str()
+            ),
+        }
+    }
+    let name = computer();
+    Hostname::parse(&name)
+        .map(AskedName::Computers)
+        .map_err(|_| NotAHostname(name))
 }
 
 /// The name a connection's `Hello` carries (#2179).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HelloName {
-    /// The name the pin keeps; `set_aside` the name the person asked for.
+    /// The name the pin keeps, which the machine paired under; `set_aside`
+    /// the name the person asked for, as they gave it, when it is
+    /// another, which the kept one goes before.
     Paired {
         hostname: Hostname,
         set_aside: Option<String>,
     },
-    /// The name asked for, or the one the machine goes by.
+    /// The name asked for, or the one the machine goes by, for a pin kept
+    /// before it held the name it paired under.
     Own(Hostname),
 }
 
-/// The name a connection's `Hello` carries (#2179).
+impl HelloName {
+    pub fn into_hostname(self) -> Hostname {
+        match self {
+            Self::Paired { hostname, .. } | Self::Own(hostname) => hostname,
+        }
+    }
+}
+
+/// The name a connection's `Hello` carries: `paired_as`, the one the pin
+/// keeps, or else `asked`, or else `own`, worked out only then, so a name
+/// that can't be used stops nothing while the pin keeps one (#2179).
 pub fn hello_name(
     paired_as: Option<&Hostname>,
     asked: Option<String>,
     own: impl FnOnce() -> Result<AskedName, NotAHostname>,
 ) -> Result<HelloName, NotAHostname> {
-    let _ = (paired_as, asked, own);
-    todo!()
+    match paired_as {
+        Some(hostname) => Ok(HelloName::Paired {
+            hostname: hostname.clone(),
+            set_aside: asked.filter(|asked| Hostname::parse(asked).ok().as_ref() != Some(hostname)),
+        }),
+        None => hostname_or_own(asked, own).map(|name| HelloName::Own(name.into_hostname())),
+    }
 }
 
 /// A name a hub doesn't take as a hostname, as it was given.
@@ -137,13 +167,15 @@ impl ConnectToHub {
         let Some(agent_id) = agent_id else {
             return Followed::NeedsToken;
         };
-        if matches!(self.identity.pin().await, Ok(None)) {
-            return Followed::NeedsToken;
-        }
+        let paired_as = match self.identity.pin().await {
+            Ok(None) => return Followed::NeedsToken,
+            Ok(Some(pin)) => pin.paired_as().cloned(),
+            Err(_) => None,
+        };
         let Ok(address) = HubAddress::parse(address) else {
             return Followed::NotAnAddress;
         };
-        let hostname = match hostname_or_own(hostname, own) {
+        let hostname = match hello_name(paired_as.as_ref(), hostname, own) {
             Ok(hostname) => hostname.into_hostname(),
             Err(name) => return Followed::NotAHostname(name),
         };
