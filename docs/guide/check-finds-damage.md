@@ -1,0 +1,23 @@
+# When a check finds damage
+
+A check reads the repository and says what it found on the **Snapshots** page, under **Maintenance of** the repository: nothing wrong, things to tidy, or errors. The repository is checked every Sunday at 03:00 by the machine that maintains it, and **Check the repository** runs one now.
+
+## What the check found
+
+- **Things to tidy.** Something the next prune removes, such as packs no index lists, which a backup that stopped before it saved its index leaves. No snapshot's data depends on them unless the check also found an error. A pack no index lists can also belong to a backup still running during the check; the backup lists it when it ends. Nothing to do: let the next prune run.
+- **Data waiting for a prune to bring it back.** Snapshots use data that only packs a prune marked for deletion hold, because a backup ran while that prune did. Nothing is lost, but until then the snapshots that use it can't be restored whole. Let the next prune run after the wait before deleting has passed; it brings the data back.
+- **Data no index lists.** Snapshots use data that no index of the repository lists, so they may not restore whole. This is damage, and restoring that data needs the index repaired.
+- **Another error.** A part of the repository, or of this machine's copy of it, that couldn't be read or didn't match. Check the disk or the service the repository is on, then check the repository again: a network that dropped during the check gives an error that the next check doesn't find.
+
+## What to do about damage
+
+Keep the repository's files as they are, and keep its backups running: a backup saves again any data the index doesn't list, so new snapshots don't depend on what is damaged.
+
+Don't repair the repository with the rustic command line or restic, and don't prune or forget on it with them either ([decision 222](https://github.com/nledford/Ladderback/blob/main/docs/design/decisions/222-no-program-but-the-owner-maintains-a-repository.md)). The obvious command is the dangerous one: `rustic repair index` rebuilds the index from what each pack holds, and after a prune that stopped partway, when a pack is listed both as kept and as marked for deletion, it keeps the mark and loses the data for good. The check's own advice from rustic, "To repair: rustic repair index", isn't shown for that reason.
+
+Instead, [open an issue](https://github.com/nledford/Ladderback/issues/new/choose) with what the check found, the check's entry on the **Operations** page, and whether a prune ran or stopped recently. Don't attach the repository's password or a backend key.
+
+## Known limits
+
+- **Ladderback can't repair a repository yet.** A guarded repair run by the repository's maintenance owner, with its backups and maintenance held, is planned ([#2172](https://github.com/nledford/Ladderback/issues/2172)), and this page will then say how to run it ([#2166](https://github.com/nledford/Ladderback/issues/2166)).
+- **A prune still runs on a damaged repository.** Refusing it until the damage is repaired is planned ([#2167](https://github.com/nledford/Ladderback/issues/2167)).
