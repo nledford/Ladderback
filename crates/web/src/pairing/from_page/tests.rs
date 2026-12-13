@@ -311,3 +311,322 @@ fn an_approved_machine_whose_hub_refuses_its_build_is_read_again() {
     };
     assert!(still_waiting(&refused));
 }
+
+/// A machine paired with `hub()`, approved or waiting.
+fn paired(approved: bool) -> MachinePairingDto {
+    MachinePairingDto {
+        hub: Some(hub()),
+        heard: heard(approved, None),
+        fork: None,
+        refused: None,
+    }
+}
+
+/// How the pairing stands, as the tab words it.
+fn standing_words(approved: bool) -> Words {
+    let id = if approved {
+        msg::UI_PAIR_WITH_HUB_APPROVED
+    } else {
+        msg::UI_PAIR_WITH_HUB_WAITING
+    };
+    Words {
+        id,
+        args: vec![("held", text(""))],
+    }
+}
+
+/// What the resume says first: how many parts changed.
+fn resumed(count: u64) -> Words {
+    Words {
+        id: msg::UI_PAIR_WITH_HUB_RESUMED,
+        args: vec![("count", MsgArg::Count(count))],
+    }
+}
+
+/// A machine paired with `hub()` and approved, whose hub refuses its build.
+fn refused() -> MachinePairingDto {
+    MachinePairingDto {
+        refused: Some(api::MachineRefusedDto {
+            older: api::OlderBuildDto::Machine,
+            hub: Some("0.7.0".to_owned()),
+            machine: "0.6.0".to_owned(),
+            since: "2027-01-15T08:00:00Z".to_owned(),
+        }),
+        ..paired(true)
+    }
+}
+
+/// Unpaused, the tab shows each read and tells each part once, as it
+/// changes.
+#[test]
+fn an_unpaused_tab_shows_each_read_and_tells_it_once() {
+    let standing = Standing::new();
+    assert_eq!(standing.news(None), Vec::new());
+    standing.live().set(Some(paired(false)));
+    assert_eq!(standing.shown(), Some(paired(false)));
+    assert_eq!(standing.news(None), vec![standing_words(false)]);
+    assert_eq!(standing.news(None), Vec::new());
+    assert!(!standing.paused());
+    assert_eq!(standing.pending(), 0);
+}
+
+/// Paused, the approval a read brings changes nothing the tab shows or
+/// says, and the banner counts it; the resume shows it, says how many
+/// parts changed and then the approval, once, and tells it no more.
+#[test]
+fn a_paused_tab_holds_the_approval_until_the_resume_says_it_once() {
+    let standing = Standing::new();
+    standing.live().set(Some(paired(false)));
+    let _ = standing.news(None);
+    standing.pause();
+    assert!(standing.paused());
+    assert_eq!(standing.pending(), 0);
+    standing.live().set(Some(paired(true)));
+    assert_eq!(standing.shown(), Some(paired(false)));
+    assert_eq!(standing.pending(), 1);
+    assert_eq!(standing.news(None), Vec::new());
+    assert_eq!(
+        standing.resume(None),
+        vec![resumed(1), standing_words(true)]
+    );
+    assert!(!standing.paused());
+    assert_eq!(standing.shown(), Some(paired(true)));
+    assert_eq!(standing.pending(), 0);
+    assert_eq!(standing.news(None), Vec::new());
+}
+
+/// A second press of pause while paused keeps the copy of the first.
+#[test]
+fn a_tab_paused_twice_keeps_its_first_copy() {
+    let standing = Standing::new();
+    standing.live().set(Some(paired(false)));
+    standing.pause();
+    standing.live().set(Some(paired(true)));
+    standing.pause();
+    assert_eq!(standing.shown(), Some(paired(false)));
+    assert_eq!(standing.pending(), 1);
+}
+
+/// A resume after nothing changed says so, and nothing more.
+#[test]
+fn a_resume_after_nothing_changed_says_so() {
+    let standing = Standing::new();
+    standing.live().set(Some(paired(false)));
+    let _ = standing.news(None);
+    standing.pause();
+    standing.live().set(Some(paired(false)));
+    assert_eq!(standing.resume(None), vec![resumed(0)]);
+}
+
+/// A resume of a tab that isn't paused says nothing.
+#[test]
+fn a_resume_of_an_unpaused_tab_says_nothing() {
+    let standing = Standing::new();
+    standing.live().set(Some(paired(false)));
+    let _ = standing.news(None);
+    assert_eq!(standing.resume(None), Vec::new());
+}
+
+/// Paused, the hub's refusal stays on the tab after a connection passes;
+/// the resume counts its going, and says nothing of a part that is gone.
+#[test]
+fn a_paused_tab_keeps_the_refusal_until_the_resume() {
+    let standing = Standing::new();
+    standing.live().set(Some(refused()));
+    let told = standing.news(None);
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert_eq!(
+        told.first().map(|words| words.id),
+        Some(msg::ERROR_HUB_VERSION_MISMATCH)
+    );
+    standing.pause();
+    standing.live().set(Some(paired(true)));
+    assert_eq!(standing.shown(), Some(refused()));
+    assert_eq!(standing.pending(), 1);
+    assert_eq!(standing.resume(None), vec![resumed(1)]);
+    assert_eq!(standing.shown(), Some(paired(true)));
+}
+
+/// Two hubs from one Recovery Kit seen while paused are counted, then told
+/// on the resume, before how the pairing stands.
+#[test]
+fn a_fork_seen_while_paused_is_told_on_the_resume() {
+    let standing = Standing::new();
+    standing.live().set(Some(paired(false)));
+    let _ = standing.news(None);
+    standing.pause();
+    let forked = forked(false, "2027-01-15T08:00:00Z");
+    standing.live().set(Some(forked.clone()));
+    assert_eq!(standing.pending(), 2);
+    let fork = fork_said(&forked, None).map(|(id, args)| Words { id, args });
+    assert_eq!(
+        standing.resume(None),
+        [Some(resumed(2)), fork, Some(standing_words(true))]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+    );
+}
+
+/// A pause taken before the first read answered holds an empty tab; the
+/// resume shows the read and says how the pairing stands.
+#[test]
+fn a_pause_before_the_first_read_holds_an_empty_tab() {
+    let standing = Standing::new();
+    standing.pause();
+    standing.live().set(Some(paired(false)));
+    assert_eq!(standing.shown(), None);
+    assert_eq!(standing.pending(), 1);
+    assert_eq!(
+        standing.resume(None),
+        vec![resumed(1), standing_words(false)]
+    );
+}
+
+/// The reader's own Pair shows its pairing at once even while paused, and
+/// says it as the answer to the press, which the resume then neither
+/// counts nor says again.
+#[test]
+fn a_pairing_made_while_paused_shows_at_once_and_is_said_once() {
+    let standing = Standing::new();
+    standing.pause();
+    assert_eq!(
+        standing.paired(paired(false), None),
+        vec![standing_words(false)]
+    );
+    assert_eq!(standing.shown(), Some(paired(false)));
+    assert_eq!(standing.pending(), 0);
+    assert_eq!(standing.news(None), Vec::new());
+    assert_eq!(standing.resume(None), vec![resumed(0)]);
+}
+
+/// Unpaused, the reader's own Pair shows its pairing, which `news` says,
+/// once.
+#[test]
+fn a_pairing_made_unpaused_is_said_by_the_news() {
+    let standing = Standing::new();
+    assert_eq!(standing.paired(paired(false), None), Vec::new());
+    assert_eq!(standing.shown(), Some(paired(false)));
+    assert_eq!(standing.news(None), vec![standing_words(false)]);
+}
+
+/// How the pairing stands names the hostname the hub holds the machine
+/// under, when it holds it under another than its own.
+#[test]
+fn how_the_pairing_stands_names_the_hostname_the_hub_holds_it_under() {
+    let standing = Standing::new();
+    standing.live().set(Some(MachinePairingDto {
+        heard: heard(false, Some("old-laptop")),
+        ..paired(false)
+    }));
+    assert_eq!(
+        standing.news(None),
+        vec![Words {
+            id: msg::UI_PAIR_WITH_HUB_WAITING_HELD,
+            args: vec![("held", text("old-laptop"))],
+        }]
+    );
+}
+
+/// A machine that isn't paired.
+fn unpaired() -> MachinePairingDto {
+    MachinePairingDto {
+        hub: None,
+        heard: None,
+        fork: None,
+        refused: None,
+    }
+}
+
+/// The read that answers the reader's Pair, whose own answer was lost,
+/// shows at once even while paused and is said as the answer to the
+/// press, which the resume then neither counts nor says again.
+#[test]
+fn a_read_after_a_lost_answer_shows_at_once_while_paused_and_is_said_once() {
+    let standing = Standing::new();
+    assert_eq!(standing.land(unpaired(), None), Some(Vec::new()));
+    assert_eq!(standing.news(None), Vec::new());
+    standing.pause();
+    standing.await_answer();
+    assert_eq!(
+        standing.land(paired(false), None),
+        Some(vec![standing_words(false)])
+    );
+    assert_eq!(standing.shown(), Some(paired(false)));
+    assert_eq!(standing.pending(), 0);
+    assert_eq!(standing.news(None), Vec::new());
+    assert_eq!(standing.resume(None), vec![resumed(0)]);
+    assert_eq!(standing.news(None), Vec::new());
+}
+
+/// Only the first read after a lost answer answers the press: the next
+/// one, while paused, is held, counted and said on the resume.
+#[test]
+fn only_the_first_read_after_a_lost_answer_answers_the_press() {
+    let standing = Standing::new();
+    standing.pause();
+    standing.await_answer();
+    assert_eq!(
+        standing.land(paired(false), None),
+        Some(vec![standing_words(false)])
+    );
+    assert_eq!(standing.land(paired(true), None), Some(Vec::new()));
+    assert_eq!(standing.shown(), Some(paired(false)));
+    assert_eq!(standing.pending(), 1);
+    assert_eq!(
+        standing.resume(None),
+        vec![resumed(1), standing_words(true)]
+    );
+}
+
+/// Unpaused, the read after a lost answer shows as any read does, which
+/// `news` says, and answers the press: a pause after it holds the next.
+#[test]
+fn a_read_after_a_lost_answer_unpaused_is_said_by_the_news() {
+    let standing = Standing::new();
+    standing.await_answer();
+    assert_eq!(standing.land(paired(false), None), Some(Vec::new()));
+    assert_eq!(standing.shown(), Some(paired(false)));
+    assert_eq!(standing.news(None), vec![standing_words(false)]);
+    standing.pause();
+    assert_eq!(standing.land(paired(true), None), Some(Vec::new()));
+    assert_eq!(standing.shown(), Some(paired(false)));
+    assert_eq!(standing.pending(), 1);
+}
+
+/// A read no press awaits lands in the last read alone: paused, the tab
+/// holds its copy and counts it.
+#[test]
+fn a_read_no_press_awaits_is_held_while_paused() {
+    let standing = Standing::new();
+    assert_eq!(standing.land(paired(false), None), Some(Vec::new()));
+    assert_eq!(standing.shown(), Some(paired(false)));
+    let _ = standing.news(None);
+    standing.pause();
+    assert_eq!(standing.land(paired(true), None), Some(Vec::new()));
+    assert_eq!(standing.shown(), Some(paired(false)));
+    assert_eq!(standing.pending(), 1);
+}
+
+/// A Pair answered after an earlier one's answer was lost is the answer to
+/// the press itself: the read after it, while paused, is held.
+#[test]
+fn a_pair_answered_after_a_lost_one_leaves_no_read_awaited() {
+    let standing = Standing::new();
+    standing.pause();
+    standing.await_answer();
+    let _ = standing.paired(paired(false), None);
+    assert_eq!(standing.land(paired(true), None), Some(Vec::new()));
+    assert_eq!(standing.shown(), Some(paired(false)));
+    assert_eq!(standing.pending(), 1);
+}
+
+/// A read that comes once the tab is gone lands nowhere, and says so, so
+/// the reads stop.
+#[test]
+fn a_read_after_the_tab_is_gone_lands_nowhere() {
+    let owner = Owner::new();
+    let standing = owner.with(Standing::new);
+    owner.cleanup();
+    assert_eq!(standing.land(paired(false), None), None);
+}

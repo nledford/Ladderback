@@ -6,7 +6,10 @@
 //! same use case as `ladderback pair`, and the section then says the
 //! machine waits for the hub's approval, with this machine's key
 //! fingerprint to compare on the hub's page; the announcer says how the
-//! pairing stands each time that changes (§4.5). With sign-in on, the review
+//! pairing stands each time that changes (§4.5). "Pause live updates" holds
+//! what the section shows while the reads go on, and its resume shows every
+//! change at once and says once what changed (A3, decision 65; #2285). With
+//! sign-in on, the review
 //! asks for the admin password; with it off, confirming the review sends
 //! the hub key fingerprint it showed as the step-up (decision 193,
 //! answer 2). The token is held only in its field and in the review's
@@ -18,11 +21,10 @@
 use std::sync::Arc;
 
 use api::{
-    ErrorCode, MACHINE_PAIRING_PATH, MachineForkDto, MachineHeardDto, MachinePairedDto,
-    MachinePairingDto, MsgArg, PAIRING_PATH, PAIRING_TOKEN_PATH, PairWithHubDto, PairedHubDto,
-    PairingTokenTextDto,
+    ErrorCode, MACHINE_PAIRING_PATH, MachineHeardDto, MachinePairedDto, MachinePairingDto,
+    PAIRING_PATH, PAIRING_TOKEN_PATH, PairWithHubDto, PairedHubDto, PairingTokenTextDto,
 };
-use l10n::{Localizer, MessageId, msg};
+use l10n::{Localizer, msg};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
@@ -31,20 +33,22 @@ use crate::components::alert::rules::AlertTone;
 use crate::components::button::Content;
 use crate::components::text_field::Kind;
 use crate::components::{
-    ACTIONS, Alert, Button, Confirmation, Fingerprint, ReviewDialog, StepUp, StepUpField,
-    TextField, Working, dialog_refusal_alert, focus_element, point_at_refusal, refusal_alert,
-    say_refusals,
+    ACTIONS, Alert, Button, Confirmation, Fingerprint, PauseUpdates, ReviewDialog, StepUp,
+    StepUpField, TextField, Working, dialog_refusal_alert, focus_element, point_at_refusal,
+    refusal_alert, say_refusals,
 };
-use crate::live::say;
+use crate::live::{reply, say};
 use crate::pairing::from_page::{
-    WAITING_READ_EVERY, certificate_said, fork_said, news, pairing_said, read_again, refused_said,
-    step_up_failed_said,
+    Standing, WAITING_READ_EVERY, certificate_said, fork_said, read_again, refused_said,
+    standing_said, step_up_failed_said,
 };
+use crate::pause;
 use crate::repositories::Sentence;
 use crate::routes::{refused_sentence, text_with};
 use crate::text;
 use crate::variants::Tone;
 use crate::visit::Visit;
+use crate::wording::Words;
 use crate::ws::{self, Posted};
 
 /// The `id` of the section's heading.
@@ -69,13 +73,14 @@ const READ_PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
 /// The `id` of what the section says of how the machine's pairing stands.
 const PAIRED_ID: &str = "pair-with-hub-paired";
 
+/// The `id` of the banner beside the pause button while the section is
+/// paused.
+const PAUSED_ID: &str = "pair-with-hub-paused";
+
 /// What the section says when the daemon gave no answer it reads.
 fn unanswered(localizer: &Localizer) -> Sentence {
     Sentence::new(&text(localizer, msg::UI_PAIR_WITH_HUB_UNANSWERED), None)
 }
-
-/// The hub refusing this machine's build, as the tab says it.
-type Refused = Option<(MessageId, Vec<(&'static str, MsgArg)>)>;
 
 /// How the machine's pairing stands after a pairing that came to `done`.
 fn standing_after(done: MachinePairedDto) -> MachinePairingDto {
@@ -96,26 +101,25 @@ fn standing_after(done: MachinePairedDto) -> MachinePairingDto {
 /// The words for how the machine's `pairing` stands, none while it isn't
 /// paired.
 fn standing_words(localizer: &Localizer, pairing: &MachinePairingDto) -> Option<String> {
-    let said = pairing_said(pairing)?;
-    let held = pairing
-        .heard
-        .as_ref()
-        .and_then(|heard| heard.held_as.clone());
-    Some(text_with(
-        localizer,
-        said,
-        &[("held", MsgArg::Text(held.unwrap_or_default()))],
-    ))
+    standing_said(pairing).map(|(id, args)| text_with(localizer, id, &args))
+}
+
+/// The text of `words`.
+fn worded(localizer: &Localizer, words: &Words) -> String {
+    text_with(localizer, words.id, &words.args)
 }
 
 /// Reads how the machine's pairing stands into `standing` while `visit`
 /// lasts: now, and again every [`WAITING_READ_EVERY`] while the machine
 /// waits for the hub's approval, so the tab says it once the machine hears
-/// of it. One read goes on at a time: `watching` holds whether it does.
+/// of it. A read that answers the reader's Pair is replied with
+/// (`Standing::land`). One read goes on at a time: `watching` holds
+/// whether it does.
 fn watch(
-    standing: RwSignal<Option<MachinePairingDto>>,
+    standing: Standing,
     watching: StoredValue<bool>,
     visit: &Visit,
+    localizer: &Arc<Localizer>,
 ) {
     if watching.try_get_value() != Some(false) {
         return;
@@ -123,6 +127,8 @@ fn watch(
     watching.set_value(true);
     let url = format!("{}{MACHINE_PAIRING_PATH}", ws::origin());
     let visit = visit.clone();
+    let localizer = Arc::clone(localizer);
+    let viewer = l10n::viewer_zone();
     spawn_local(async move {
         let _ = visit
             .during(async move {
@@ -131,13 +137,18 @@ fn watch(
                     let waiting = match read {
                         Some(read) => {
                             let waiting = read_again(Some(&read), None);
-                            if standing.try_set(Some(read)).is_some() {
+                            let Some(said) = standing.land(read, viewer.as_ref()) else {
                                 return;
+                            };
+                            for words in said {
+                                reply(Politeness::Polite, &worded(&localizer, &words));
                             }
                             waiting
                         }
                         None => {
-                            standing.try_with_untracked(|now| read_again(None, now.as_ref()))
+                            standing
+                                .live()
+                                .try_with_untracked(|now| read_again(None, now.as_ref()))
                                 == Some(true)
                         }
                     };
@@ -173,47 +184,42 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
     let dialog_problem = RwSignal::new(None::<Sentence>);
     let pairing = RwSignal::new(false);
     // How the machine's pairing stands, read as the tab opens, after a
-    // pairing, and while the machine waits for the hub's approval.
-    let standing = RwSignal::new(None::<MachinePairingDto>);
+    // pairing, and while the machine waits for the hub's approval, paused
+    // or not: a pause holds what the tab shows, not the reads.
+    let standing = Standing::new();
     let watching = StoredValue::new(false);
     let (visit, departure) = Visit::begin();
     on_cleanup(move || drop(departure));
-    watch(standing, watching, &visit);
+    watch(standing, watching, &visit, &localizer);
     // The page's one live region is the announcer's (§4.5): it says how the
     // pairing stands when that is first read and each time it changes, as
     // the hub approves the machine, and the warning of two hubs recovered
     // from one Recovery Kit, first, when it appears or the fork changes. The
-    // warning leaves the fingerprints to the list below it, so the fork is
-    // known by itself, its keys included, never by its words. The hub
-    // refusing this machine's build goes before all, known by the older
-    // side and both builds, never by when it began. A reread that shows the
-    // same says nothing again.
+    // hub refusing this machine's build goes before all. A reread that
+    // shows the same says nothing again, and while the tab is paused
+    // nothing is said: the resume says it (`Standing::news`).
     let said_localizer = Arc::clone(&localizer);
     let said_viewer = l10n::viewer_zone();
-    Effect::new(
-        move |before: Option<(Refused, Option<MachineForkDto>, Option<String>)>| {
-            let (refused_before, fork_before, words_before) = before.unwrap_or_default();
-            standing.with(|standing| {
-                let pairing = standing.as_ref();
-                let refused = pairing.and_then(refused_said);
-                if let Some((id, args)) = news(refused_before.as_ref(), refused.as_ref()) {
-                    say(Politeness::Polite, &text_with(&said_localizer, *id, args));
-                }
-                let fork = pairing.and_then(|pairing| pairing.fork.clone());
-                let words = pairing.and_then(|pairing| standing_words(&said_localizer, pairing));
-                if news(fork_before.as_ref(), fork.as_ref()).is_some()
-                    && let Some((id, args)) =
-                        pairing.and_then(|pairing| fork_said(pairing, said_viewer.as_ref()))
-                {
-                    say(Politeness::Polite, &text_with(&said_localizer, id, &args));
-                }
-                if let Some(said) = news(words_before.as_deref(), words.as_deref()) {
-                    say(Politeness::Polite, said);
-                }
-                (refused, fork, words)
-            })
-        },
+    Effect::new(move |_| {
+        for words in standing.news(said_viewer.as_ref()) {
+            say(Politeness::Polite, &worded(&said_localizer, &words));
+        }
+    });
+    let (pause_label, paused_said) = (
+        text(&localizer, msg::UI_LIVE_PAUSE),
+        text(&localizer, msg::UI_LIVE_PAUSED),
     );
+    let banner_localizer = Arc::clone(&localizer);
+    let resume_localizer = Arc::clone(&localizer);
+    let resume_viewer = l10n::viewer_zone();
+    let on_resume = Callback::new(move |()| {
+        standing
+            .resume(resume_viewer.as_ref())
+            .iter()
+            .map(|words| worded(&resume_localizer, words))
+            .collect::<Vec<_>>()
+            .join(" ")
+    });
 
     let read_localizer = Arc::clone(&localizer);
     let read =
@@ -300,6 +306,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
         pairing.set(true);
         let localizer = Arc::clone(&pair_localizer);
         let visit = visit.clone();
+        let viewer = l10n::viewer_zone();
         spawn_local(async move {
             let answer = ws::post(&format!("{}{PAIRING_PATH}", ws::origin()), &ask).await;
             if pairing.try_set(false).is_some() {
@@ -307,8 +314,10 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
             }
             // No answer the page reads: the daemon may have paired all the
             // same, so the review closes, its token leaves the page, and
-            // the section says what the daemon holds once it answers.
+            // the section says what the daemon holds once it answers, paused
+            // or not, since that answers the press (`Standing::land`).
             let lost = |localizer: &Localizer| {
+                standing.await_answer();
                 pasted.set(String::new());
                 shown.set(None);
                 open.set(false);
@@ -323,9 +332,13 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                         // Used: the token leaves the page (I4).
                         pasted.set(String::new());
                         shown.set(None);
-                        standing.set(Some(standing_after(done)));
+                        // The answer to the press shows paused or not, and
+                        // is said as a reply while paused (§4.5).
+                        for words in standing.paired(standing_after(done), viewer.as_ref()) {
+                            reply(Politeness::Polite, &worded(&localizer, &words));
+                        }
                         open.set(false);
-                        watch(standing, watching, &visit);
+                        watch(standing, watching, &visit, &localizer);
                         return;
                     }
                     Err(_) => lost(&localizer),
@@ -345,7 +358,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                 None => lost(&localizer),
             }
             // Whatever went wrong, the tab reads what the daemon holds now.
-            watch(standing, watching, &visit);
+            watch(standing, watching, &visit, &localizer);
         });
     });
 
@@ -377,11 +390,22 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                 {t(msg::UI_PAIR_WITH_HUB_HEADING)}
             </h2>
             <p>{t(msg::UI_PAIR_WITH_HUB_INTRO)}</p>
+            <PauseUpdates
+                label=pause_label
+                paused_said=paused_said
+                paused=Signal::derive(move || standing.paused())
+                banner=Signal::derive(move || {
+                    worded(&banner_localizer, &pause::banner(standing.pending()))
+                })
+                banner_id=PAUSED_ID
+                on_pause=Callback::new(move |()| standing.pause())
+                on_resume=on_resume
+            />
             {move || problem.get().map(|sentence| refusal_alert(&problem_localizer, sentence))}
             <div id=PAIRED_ID>
                 {move || {
                     standing
-                        .get()
+                        .shown()
                         .and_then(|pairing| {
                             let localizer = Arc::clone(&standing_localizer);
                             let words = standing_words(&localizer, &pairing)?;

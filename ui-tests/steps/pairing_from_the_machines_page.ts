@@ -264,6 +264,13 @@ Given(
   },
 );
 
+/** The scenarios whose scripted hub has taken a connection since it
+ *  refused the machine's build, so it refuses no more. */
+const passed = new WeakSet<BrowserWorld>();
+
+// The daemon answers the page's read of how its pairing stands with a
+// machine paired and approved, whose hub refuses its build, until a step
+// lets a connection pass (#2031).
 Given(
   "the daemon says its hub, running Ladderback {string}, refuses its machine's {string}",
   function (this: BrowserWorld, hub: string, machine: string) {
@@ -273,17 +280,37 @@ Given(
           await route.fallback();
           return;
         }
+        const refused = passed.has(this) ? {} : { refused: { older: "machine", hub, machine, since: "2027-01-15T08:00:00Z" } };
         await route.fulfill({
           json: {
             hub: { address: "https://hub.example:9443", fingerprint: FORKED_HUB, certificate: "pinned" },
             heard: { approved: true, fingerprint: "9Z8Y-7X6W-5V4T-3S2R-1Q0P" },
-            refused: { older: "machine", hub, machine, since: "2027-01-15T08:00:00Z" },
+            ...refused,
           },
         });
       });
     });
   },
 );
+
+// The machine's next connection passes, as after one side's upgrade: the
+// daemon's next answer names no refusal.
+When("the machine's next connection to its hub passes", function (this: BrowserWorld) {
+  passed.add(this);
+});
+
+// What the tab shows of how the pairing stands holds while it is paused:
+// the words it showed stay, and the new ones aren't there.
+Then("the tab says {string} and not {string}", async function (this: BrowserWorld, shown: string, unshown: string) {
+  const section = this.page.getByRole("region", { name: namePattern("Pair with a hub") });
+  await expect(section.getByText(shown)).toBeVisible();
+  await expect(section.getByText(unshown)).toHaveCount(0);
+});
+
+Then("the tab shows no warning", async function (this: BrowserWorld) {
+  const section = this.page.getByRole("region", { name: namePattern("Pair with a hub") });
+  await expect(section.locator(".alert").filter({ has: this.page.getByRole("img", { name: "Warning" }) })).toHaveCount(0);
+});
 
 /** The section's Warning alert, as its words read with the isolation marks
  *  around each argument taken out. An alert is no live region and has no

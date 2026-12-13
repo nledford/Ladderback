@@ -335,12 +335,21 @@
 # it reads the browser's secure context, sends the pasted token and the
 # pairing, keeps the token the review showed, places a refusal in the field
 # or the dialog, and reads how the pairing stands while the tab is open.
-# What it says of the pairing, of the hub's certificate and of a refused
-# step-up, and whether a successful or failed read calls for another, are
-# `pairing/from_page.rs`'s, mutated on the host; the daemon's answers are tested in
+# For "Pause live updates" (#2285) it places the control, says the resume's
+# words in one announcement, replies with what a Pair or the read after a
+# lost answer says, and marks that read awaited. What it says of the
+# pairing, of the hub's certificate and of a refused step-up, whether a
+# successful or failed read calls for another, and what the pause holds,
+# counts and says are `pairing/from_page.rs`'s, mutated on the host; the
+# daemon's answers are tested in
 # `crates/adapters/http/src/machine_pairing/tests.rs`. The `@ui` scenarios of
 # `features/ui/pairing_from_the_machines_page.feature` run the glue in
-# Chromium.
+# Chromium; its pause duties, by "Paused, the hub's approval leaves the tab
+# as it was, and the resume shows it and says it once", "Paused, the hub's
+# refusal stays on the tab after a connection passes, until the resume",
+# "Paused, a pairing made by keyboard shows and is said at once, and the
+# resume says nothing more of it" and "Paused, a pairing whose answer is
+# lost shows and says the pairing the daemon holds at once".
 #
 # `crates/web/src/recovery_kit_page.rs` is the DOM glue of the hub's Recovery
 # Kit (§16, decision 121): it reads how the kit stands, sends the password
