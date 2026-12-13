@@ -1302,20 +1302,18 @@ fn a_signed_refusal_or_a_read_welcome_ends_a_streak_and_a_dropped_link_doesnt() 
     use crate::pairing::ConnectFailure;
     use domain::fleet::{MachineCheck, Refused, Signature, WelcomeRefused};
 
-    let mismatch = SyncFailure::Connect(ConnectFailure::VersionMismatch(
-        crate::pairing::BuildMismatch {
-            hub_key: hub_key(1),
-            hub: crate::pairing::HubBuild::Unnamed,
-            machine: domain::fleet::MachineVersion::parse("0.6.0").unwrap(),
-        },
-    ));
+    let mismatch = ConnectFailure::VersionMismatch(crate::pairing::BuildMismatch {
+        hub_key: hub_key(1),
+        hub: crate::pairing::HubBuild::Unnamed,
+        machine: domain::fleet::MachineVersion::parse("0.6.0").unwrap(),
+    });
     let at = |second| Timestamp::from_second(second).unwrap();
-    let signed = SyncFailure::Connect(ConnectFailure::Refused(Refused {
+    let signed = ConnectFailure::Refused(Refused {
         code: MachineCheck::refusal(),
         holder: None,
         signature: Signature::from_bytes([0; 64]).unwrap(),
-    }));
-    let welcome = SyncFailure::Connect(ConnectFailure::Welcome(WelcomeRefused::Expiry));
+    });
+    let welcome = ConnectFailure::Welcome(WelcomeRefused::Expiry);
     for ended in [Ok(()), Err(&signed), Err(&welcome)] {
         let mut holding = Holding::default();
         holding.opened(Err(&mismatch), at(100));
@@ -1326,7 +1324,7 @@ fn a_signed_refusal_or_a_read_welcome_ends_a_streak_and_a_dropped_link_doesnt() 
     }
     let mut holding = Holding::default();
     holding.opened(Err(&mismatch), at(100));
-    holding.opened(Err(&SyncFailure::Stalled), at(200));
+    holding.opened(Err(&ConnectFailure::OutOfTurn), at(200));
     holding.opened(Err(&mismatch), at(300));
     assert_eq!(holding.refusal_due(), Some(at(100)));
 }

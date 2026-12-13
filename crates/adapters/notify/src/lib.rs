@@ -448,7 +448,13 @@ fn default_message(localizer: &Localizer, event: &Event) -> String {
                 ("at", instant(event)),
             ],
         ),
-        EventKind::HubRefused => todo!(),
+        EventKind::HubRefused => (
+            msg::NOTIFY_HUB_REFUSED,
+            vec![
+                ("machine", MsgArg::Text(machine(event))),
+                ("since", instant(event)),
+            ],
+        ),
         EventKind::HubForked => {
             let fork = event.fork;
             let fingerprint = |key: Option<domain::fleet::PublicKey>| {
@@ -524,7 +530,7 @@ fn title(localizer: &Localizer, kind: EventKind) -> String {
         EventKind::HubUnreachable => msg::NOTIFY_TITLE_HUB_UNREACHABLE,
         EventKind::HubReachable => msg::NOTIFY_TITLE_HUB_REACHABLE,
         EventKind::HubForked => msg::NOTIFY_TITLE_HUB_FORKED,
-        EventKind::HubRefused => todo!(),
+        EventKind::HubRefused => msg::NOTIFY_TITLE_HUB_REFUSED,
         EventKind::HubRecoveryKitViewed => msg::NOTIFY_TITLE_HUB_RECOVERY_KIT_VIEWED,
         EventKind::HubRecoveryKitConfirmed => msg::NOTIFY_TITLE_HUB_RECOVERY_KIT_CONFIRMED,
     };

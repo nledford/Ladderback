@@ -196,8 +196,8 @@ impl EventKind {
             | Self::MachineOffline
             | Self::HubUnreachable
             | Self::HubForked
+            | Self::HubRefused
             | Self::HubRecoveryKitViewed => Ping::Fail,
-            Self::HubRefused => todo!(),
         }
     }
 
@@ -481,8 +481,10 @@ impl Event {
     /// The event of the machine `machine`, whose pinned hub has refused its
     /// build since `since`, with the code `hub-version-mismatch`.
     pub fn hub_refused(machine: Hostname, since: Timestamp) -> Self {
-        let _ = (machine, since);
-        todo!()
+        Self {
+            codes: vec!["hub-version-mismatch"],
+            ..Self::of_machine(EventKind::HubRefused, machine, since)
+        }
     }
 
     /// The event of `view` of the hub's Recovery Kit, or of its

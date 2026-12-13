@@ -320,17 +320,22 @@ impl SyncWithHub {
     /// Tells the machine's rules `hub.unreachable` when it is due, then
     /// waits `next`, or until the alert falls due if sooner, while it tells
     /// them `hub.forked` of a fork the session found or one kept before
-    /// (decisions 199, 212 and 215). A channel slow to take `hub.forked`
+    /// (decisions 199, 212 and 215), then `hub.refused` of a streak of
+    /// refused sessions not yet told (#2031). A channel slow to take either
     /// holds up no alert due now. It holds up the next connection, and a
     /// `hub.unreachable` that falls due meanwhile or that no rule took, by
-    /// what the telling outlasts the wait: at most one channel's telling,
-    /// its secrets read and its delivery timeout, since the channels are
-    /// told together, once a fork.
+    /// what the tellings outlast the wait: at most one channel's telling
+    /// for each, its secrets read and its delivery timeout, since the
+    /// channels are told together, once a fork and once a streak.
     pub(super) async fn after_session(&self, holding: &mut Holding, next: SignedDuration) {
         // The loop wakes when the alert falls due, not at the next retry
         // only, which can be 5 minutes later.
         let until_due = self.alert_unreachable(holding).await;
         let wait = until_due.map_or(next, |until| until.min(next));
-        futures::join!(self.tell_fork(holding), self.clock.sleep(wait));
+        let tell = async {
+            self.tell_fork(holding).await;
+            self.tell_refused(holding).await;
+        };
+        futures::join!(tell, self.clock.sleep(wait));
     }
 }
