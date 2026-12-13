@@ -4,7 +4,8 @@
 //! them, and what it says once the hub approved them. Decided here, on the
 //! host; `settings/machines/several.rs` draws it.
 
-use api::HubAgentDto;
+use api::{HubAgentDto, MsgArg};
+use l10n::msg;
 
 use crate::wording::Words;
 
@@ -25,24 +26,38 @@ impl SeveralShown {
     /// Whether the line is drawn, and if so whether its button can be
     /// reached: `None` draws nothing, `Some(false)` keeps the room.
     pub(crate) fn reachable(self) -> Option<bool> {
-        todo!("{self:?}")
-}
+        match self {
+            Self::Hidden => None,
+            Self::KeptRoom => Some(false),
+            Self::Offered => Some(true),
+        }
+    }
 }
 
 /// How the line shows beside the waiting `rows` the page shows.
 pub(crate) fn several_shown(rows: &[HubAgentDto]) -> SeveralShown {
-    todo!("{rows:?}")
+    match rows.iter().filter(|row| row.recovered).take(2).count() {
+        0 => SeveralShown::Hidden,
+        1 => SeveralShown::KeptRoom,
+        _ => SeveralShown::Offered,
+    }
 }
 
 /// The rows the list's review holds: the machines back after the recovery
 /// among the waiting `rows`, in their order.
 pub(crate) fn choosable(rows: &[HubAgentDto]) -> Vec<HubAgentDto> {
-    todo!("{rows:?}")
+    rows.iter().filter(|row| row.recovered).cloned().collect()
 }
 
 /// What the page says once the hub approved `count` machines of the list.
 pub(crate) fn approved_many(count: usize) -> Words {
-    todo!("{count}")
+    Words {
+        id: msg::UI_MACHINES_SEVERAL_APPROVED,
+        args: vec![(
+            "count",
+            MsgArg::Count(u64::try_from(count).unwrap_or(u64::MAX)),
+        )],
+    }
 }
 
 /// The machines of the review's boxes, each beside whether it is ticked,
@@ -51,7 +66,11 @@ pub(crate) fn approved_many(count: usize) -> Words {
 pub(crate) fn ticked<'a>(
     choices: impl IntoIterator<Item = (&'a HubAgentDto, bool)>,
 ) -> Vec<HubAgentDto> {
-    todo!("{:?}", choices.into_iter().count())
+    choices
+        .into_iter()
+        .filter(|(_, ticked)| *ticked)
+        .map(|(row, _)| row.clone())
+        .collect()
 }
 
 /// What keeps the review from sending the boxes as they are ticked, before
@@ -71,13 +90,25 @@ impl ChoiceProblem {
     /// The box focus goes to, by its place in the review: the first box,
     /// or the later of the two under one machine ID.
     pub(crate) fn focused(&self) -> usize {
-        todo!("{self:?}")
-}
+        match self {
+            Self::Empty => 0,
+            Self::SharedId { later, .. } => *later,
+        }
+    }
 
     /// What the group of boxes says of it.
     pub(crate) fn words(&self) -> Words {
-        todo!("{self:?}")
-}
+        match self {
+            Self::Empty => Words {
+                id: msg::UI_MACHINES_CHOOSE_NONE,
+                args: Vec::new(),
+            },
+            Self::SharedId { hostname, .. } => Words {
+                id: msg::UI_MACHINES_CHOOSE_SHARED_ID,
+                args: vec![("hostname", MsgArg::Text(hostname.clone()))],
+            },
+        }
+    }
 }
 
 /// What keeps the review's boxes, each beside whether it is ticked, from
@@ -86,5 +117,18 @@ impl ChoiceProblem {
 pub(crate) fn choice_problem<'a>(
     choices: impl IntoIterator<Item = (&'a HubAgentDto, bool)>,
 ) -> Option<ChoiceProblem> {
-    todo!("{:?}", choices.into_iter().count())
+    let mut seen: Vec<&str> = Vec::new();
+    for (index, (row, ticked)) in choices.into_iter().enumerate() {
+        if !ticked {
+            continue;
+        }
+        if seen.contains(&row.machine_id.as_str()) {
+            return Some(ChoiceProblem::SharedId {
+                later: index,
+                hostname: row.hostname.clone(),
+            });
+        }
+        seen.push(&row.machine_id);
+    }
+    seen.is_empty().then_some(ChoiceProblem::Empty)
 }

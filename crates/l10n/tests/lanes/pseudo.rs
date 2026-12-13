@@ -371,7 +371,9 @@ fn every_message_is_transformed_in_every_branch_without_a_problem() {
                 // of the catalog's to transform. The gallery's names of languages
                 // (`ui-gallery-demo-english`, `-japanese`, `-arabic`) are
                 // string literals too, each written in its own language,
-                // which the radio group marks with its `lang`.
+                // which the radio group marks with its `lang`. A box of the
+                // Machines tab's list, `ui-machines-choose`, holds only its
+                // machine's hostname, as the machine named itself.
                 if id == msg::SIZE
                     || id == msg::DURATION
                     || id == msg::UI_INSTANT
@@ -386,6 +388,7 @@ fn every_message_is_transformed_in_every_branch_without_a_problem() {
                     || id == msg::UI_GALLERY_DEMO_ENGLISH
                     || id == msg::UI_GALLERY_DEMO_JAPANESE
                     || id == msg::UI_GALLERY_DEMO_ARABIC
+                    || id == msg::UI_MACHINES_CHOOSE
                 {
                     continue;
                 }

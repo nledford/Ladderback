@@ -47,6 +47,8 @@ pub(crate) enum RowAction {
     Approve,
     Reject,
     Remove,
+    /// A box of the list that approves several machines in one step.
+    Choose,
 }
 
 /// The name of `row`'s button that does `action`, which its review's button
@@ -71,6 +73,13 @@ pub(crate) fn action_words(row: &HubAgentDto, action: RowAction, rows: &[HubAgen
             Some((
                 msg::UI_MACHINES_REJECT_KEYED,
                 msg::UI_MACHINES_REJECT_KEYED_ID,
+            )),
+        ),
+        RowAction::Choose => (
+            msg::UI_MACHINES_CHOOSE,
+            Some((
+                msg::UI_MACHINES_CHOOSE_KEYED,
+                msg::UI_MACHINES_CHOOSE_KEYED_ID,
             )),
         ),
         // An approved row shares nothing: its approval dropped the others.
@@ -209,7 +218,7 @@ pub(crate) fn row_notes(row: &HubAgentDto) -> Vec<Words> {
 /// Approve button is, so no two boxes, and no box and its row's button,
 /// differ in how they tell a machine apart.
 pub(crate) fn choice_words(row: &HubAgentDto, rows: &[HubAgentDto]) -> Words {
-    todo!("{row:?} {rows:?}")
+    action_words(row, RowAction::Choose, rows)
 }
 
 /// What `row`'s checkbox in that review says under its name, whole
@@ -217,7 +226,11 @@ pub(crate) fn choice_words(row: &HubAgentDto, rows: &[HubAgentDto]) -> Words {
 /// gives ([`review_warnings`]). Every box is of a machine back after the
 /// recovery, so none notes it.
 pub(crate) fn choice_description(row: &HubAgentDto) -> Vec<Words> {
-    todo!("{row:?}")
+    let id = Words {
+        id: msg::UI_MACHINES_CHOOSE_ID,
+        args: vec![("id", MsgArg::Text(row.machine_id.clone()))],
+    };
+    std::iter::once(id).chain(review_warnings(row)).collect()
 }
 
 /// The warnings the review of approving `row` shows after its fingerprint,

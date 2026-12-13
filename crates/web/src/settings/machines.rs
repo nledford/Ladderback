@@ -34,6 +34,11 @@
 //! (decision 137). On another computer than its data folder records, the
 //! warning says so and names `ladderback hub-recover`, the only way out
 //! there, with no button.
+//!
+//! While two or more machines wait after the hub's recovery, "Approve
+//! several machines" above the waiting table opens a review of them all,
+//! each with a checkbox, that approves the ones chosen with one step-up
+//! (decision 185; `machines/several.rs`).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -75,6 +80,10 @@ use crate::variants::{Rem, Size, Tone};
 use crate::visit::Visit;
 use crate::wording::Words;
 use crate::ws::{self, Posted};
+
+mod several;
+
+use several::{SeveralReview, approve_several, open_review, several_line, several_review};
 
 /// The waiting machines' heading, which names their table and takes focus
 /// when the review's way back is gone: the machine it approved has left the
@@ -495,12 +504,20 @@ pub(crate) fn Machines(
         listed.of(AgentStatusDto::Pending),
         listed.of(AgentStatusDto::Approved),
     );
+    // The review of approving several machines back after the recovery,
+    // holding the rows shown as it opened (decision 185).
+    let several = SeveralReview::new();
+    let open_several = open_review(several, waiting_rows);
+    let approve_many = approve_several(&localizer, several, listed, said);
     let (waiting_header, waiting_columns) =
         waiting_columns(&localizer, choose, choose_leave, waiting_rows);
     let (approved_header, approved_columns) =
         approved_columns(&localizer, choose_leave, approved_rows);
     let (waiting_note, approved_note) = (leaving_note(&localizer), leaving_note(&localizer));
     let review_localizer = Arc::clone(&localizer);
+    let several_localizer = Arc::clone(&localizer);
+    let several_step_up = step_up.clone();
+    let several_button = several_line(&localizer, waiting_rows, open_several);
     let leave_review_localizer = Arc::clone(&localizer);
     let link_localizer = Arc::clone(&localizer);
     let dashboard_link = t(msg::UI_MACHINES_DASHBOARD_LINK);
@@ -562,6 +579,7 @@ pub(crate) fn Machines(
         <h3 id=WAITING_HEADING_ID tabindex="-1">
             {t(msg::UI_MACHINES_WAITING_HEADING)}
         </h3>
+        {several_button}
         <Table
             name=Name::Heading(WAITING_HEADING_ID.to_owned())
             row_header=waiting_header
@@ -612,6 +630,21 @@ pub(crate) fn Machines(
                             approve,
                             busy,
                         },
+                    )
+                })
+        }}
+        {move || {
+            several
+                .rows
+                .get()
+                .map(|rows| {
+                    several_review(
+                        &several_localizer,
+                        rows,
+                        &waiting_rows.get_untracked(),
+                        several,
+                        several_step_up.clone(),
+                        approve_many,
                     )
                 })
         }}
