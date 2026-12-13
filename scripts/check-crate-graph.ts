@@ -76,7 +76,7 @@ export const GRAPH: Readonly<Record<string, Row | typeof ANY>> = {
   "config-adapter": adapter(),
   engine: adapter("lifeline"),
   "http-adapter": adapter(),
-  hooks: adapter(),
+  hooks: adapter("lifeline"),
   interop: adapter(),
   mcp: adapter("l10n"),
   "notify-adapter": adapter("l10n"),

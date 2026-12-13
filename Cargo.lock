@@ -2473,6 +2473,7 @@ dependencies = [
  "app",
  "async-trait",
  "domain",
+ "lifeline",
  "log",
  "nix 0.32.0",
  "spawn-gate",

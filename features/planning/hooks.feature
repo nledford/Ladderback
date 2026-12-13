@@ -114,6 +114,23 @@ Feature: Hooks
     Then the operation ends as failed because a hook timed out
     And the operation never started
 
+  # A hook runs in the group of a guard that would stop it if the daemon
+  # died; a hook that ends lets the guard go, so what it started and left
+  # running runs on (decision 34).
+  @e2e
+  Scenario: A hook that ends by itself leaves the program it started running
+    Given a before hook at the plan level that starts a program of its own and exits 0
+    When the agent runs the operation
+    Then the operation ends as succeeded
+    And the program the hook started is still running
+
+  @e2e
+  Scenario: A hook that ends on its timeout's SIGTERM leaves the program that ignored it running
+    Given a before hook at the plan level that starts a program that ignores SIGTERM, then ends on its timeout's SIGTERM
+    When the agent runs the operation
+    Then the operation ends as failed because a hook timed out
+    And the program the hook started is still running
+
   @e2e @serial
   Scenario: A hook that can't start in time is timed out
     Given a before hook at the plan level that can't start in time, with on-failure error

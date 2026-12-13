@@ -291,3 +291,15 @@ fn a_guard_that_says_it_is_ready_is_ready() {
     );
     drop(guarded);
 }
+
+/// A starting guard names the group it leads before it is ready, and the
+/// ready guard leads the same one: a child can be put in it either way.
+#[test]
+fn a_starting_guard_names_the_group_it_leads() {
+    let starting = spawned(&guard(), Duration::ZERO).unwrap();
+    let named = starting.group();
+    let pid = Pid::from_raw(i32::try_from(named).unwrap());
+    assert_eq!(getpgid(Some(pid)).unwrap(), pid);
+    let guarded = starting.ready(SLACK * 5).unwrap();
+    assert_eq!(guarded.group(), named);
+}

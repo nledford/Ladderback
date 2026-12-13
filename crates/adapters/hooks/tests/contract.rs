@@ -16,6 +16,15 @@ use domain::secrets::Redactor;
 use domain::{OperationId, PlanId, RepositoryAlias};
 use hooks::ProcessHookRunner;
 
+// Each hook starts behind a lifeline guard: this test binary, run again as
+// one.
+testkit::guard_entry!();
+
+/// A runner whose hooks start behind this test binary's guard.
+fn runner() -> ProcessHookRunner {
+    ProcessHookRunner::new(lifeline_guard())
+}
+
 struct ProcessHooksHarness {
     runner: ProcessHookRunner,
     scratch: tempfile::TempDir,
@@ -38,7 +47,8 @@ impl ProcessHooksHarness {
             .filter(|(name, _)| name != "HTTPS_PROXY")
             .chain([("HTTPS_PROXY".into(), PROXY.into())]);
         Self {
-            runner: ProcessHookRunner::with_timeout(Duration::from_millis(500))
+            runner: runner()
+                .with_timeout(Duration::from_millis(500))
                 .with_environment(environment),
             log,
             scratch,
@@ -185,7 +195,7 @@ async fn a_hook_that_ignores_term_is_term_then_kill_stopped() {
     // A whole process to start, on a runner that may be loaded: the
     // harness's half second is not always enough for the shell to reach
     // its trap.
-    let runner = ProcessHookRunner::with_timeout(Duration::from_secs(5));
+    let runner = runner().with_timeout(Duration::from_secs(5));
     for attempt in 0..3 {
         std::fs::write(&harness.log, "").expect("the log is cleared");
         let started = std::time::Instant::now();

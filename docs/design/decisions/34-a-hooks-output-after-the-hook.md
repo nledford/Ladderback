@@ -12,3 +12,5 @@ Why: a pipe nobody reads blocks its writer once it is full, so the choices were:
 - or to read for as long as the descendant lives, which holds a task and a file descriptor for a daemon's lifetime and keeps its log in a field no one reads.
 
 The password-command runner already lets go of its pipes after a second. A hook that starts something long-lived redirects its output.
+
+A hook runs in the group of a lifeline guard ([decision 221](221-a-guard-stops-a-childs-group-when-its-starter-dies.md)), which stops that group if the daemon dies. A hook that ends by itself, or on its timeout's SIGTERM within the grace, lets its guard go, so what it started is left running as before (#2252).

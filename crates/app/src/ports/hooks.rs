@@ -137,8 +137,8 @@ impl HookOutcome {
 /// process spawner).
 ///
 /// Contract (checked by `contract::hooks`):
-/// - The command runs as parsed, without a shell, in a process group of its
-///   own, and is stopped the way the password-command runner stops one
+/// - The command runs as parsed, without a shell, in the process group of a
+///   guard that stops it once the daemon is gone (decision 221), and is stopped the way the password-command runner stops one
 ///   (SIGTERM to the group, then SIGKILL after 5 s) when it outlives its
 ///   timeout. A hook that ends on the SIGTERM is not signalled again, so a
 ///   process it started that ignored the SIGTERM can outlive it

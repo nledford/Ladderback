@@ -1,4 +1,4 @@
-//! Steps for a daemon that dies without its orderly stop (#2042): it is
+//! Steps for a daemon that dies without its orderly stop (#2042, #2252): it is
 //! sent a signal it doesn't handle, by its process ID alone, and what it
 //! had started must be gone. What it had started is its process tree just
 //! before the signal, by process ID and command line, so the check names
@@ -23,6 +23,9 @@ const GONE_WITHIN: Duration = Duration::from_secs(10);
 pub(crate) struct KilledDaemon {
     /// Each by its process ID and command line.
     started: Vec<(u32, String)>,
+    /// The after hook and the program it started, each by its process ID
+    /// and command line.
+    hook: Vec<(u32, String)>,
     /// The scenario was skipped: the daemon ignores the signal it is sent,
     /// as whatever started this run (`nohup`) does, or this system's
     /// `nohup` doesn't make it ignore one.
@@ -31,10 +34,11 @@ pub(crate) struct KilledDaemon {
 
 impl Drop for KilledDaemon {
     fn drop(&mut self) {
-        if self.started.is_empty() {
+        let recorded: Vec<_> = self.started.iter().chain(&self.hook).cloned().collect();
+        if recorded.is_empty() {
             return;
         }
-        for (pid, _) in still_running(&self.started) {
+        for (pid, _) in still_running(&recorded) {
             if let Ok(pid) = i32::try_from(pid) {
                 let _ = nix::sys::signal::kill(
                     nix::unistd::Pid::from_raw(pid),
@@ -119,6 +123,97 @@ async fn nothing_left_running(agent: &mut Agent) {
         assert!(
             since.elapsed() < GONE_WITHIN,
             "what the daemon started is still running: {left:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// The script of an after hook that starts `sleep 600`, writes its own
+/// process ID and the program's to `$3`, leaves the file `$2`, then waits
+/// while the file `$1` is there. Unlike the hook `operations.rs` holds, it
+/// doesn't end when its daemon does: its guard has to stop it.
+const STARTS_A_PROGRAM_AND_WAITS: &str = concat!(
+    "sleep 600 </dev/null >/dev/null 2>&1 &\n",
+    "echo \"$$ $!\" > \"$3\"\n",
+    ": > \"$2\"\n",
+    "while [ -e \"$1\" ]; do sleep 0.05; done",
+);
+
+#[given("the plan's after hook starts a program of its own and waits until it is let go")]
+async fn an_after_hook_that_starts_a_program(agent: &mut Agent) {
+    let [hold, mark, pids] = ["hook-holds", "hook-runs", "hook-pids"].map(|name| {
+        agent
+            .scratch()
+            .join(name)
+            .to_str()
+            .expect("a UTF-8 scratch path")
+            .to_owned()
+    });
+    std::fs::write(&hold, b"").expect("the file the after hook waits on");
+    let hook = domain::planning::HookEntry::new(
+        "/bin/sh",
+        [
+            "-c",
+            STARTS_A_PROGRAM_AND_WAITS,
+            "after-hook",
+            hold.as_str(),
+            mark.as_str(),
+            pids.as_str(),
+        ],
+        domain::planning::OnFailure::Error,
+    )
+    .expect("a hook that runs /bin/sh");
+    agent.backup.plan_hooks.run_after = vec![hook];
+    super::events_steps::save_daemon_config(agent, None).await;
+}
+
+#[when("the plan's after hook and its program are running")]
+async fn the_hook_and_its_program_run(agent: &mut Agent) {
+    let (mark, pids) = (
+        agent.scratch().join("hook-runs"),
+        agent.scratch().join("hook-pids"),
+    );
+    let hook = blocking(move || {
+        let since = Instant::now();
+        while !mark.exists() {
+            assert!(
+                since.elapsed() < Duration::from_secs(120),
+                "the after hook didn't run"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let pids: Vec<u32> = std::fs::read_to_string(pids)
+            .expect("the after hook wrote its process IDs")
+            .split_whitespace()
+            .map(|pid| pid.parse().expect("a process ID"))
+            .collect();
+        processes()
+            .into_iter()
+            .filter(|(pid, _, _)| pids.contains(pid))
+            .map(|(pid, _, args)| (pid, args))
+            .collect::<Vec<_>>()
+    })
+    .await;
+    assert_eq!(hook.len(), 2, "the after hook and its program: {hook:?}");
+    agent.killed_daemon.hook = hook;
+}
+
+#[then("within 10 s neither the hook nor its program is running")]
+async fn the_hook_and_its_program_are_gone(agent: &mut Agent) {
+    if agent.killed_daemon.skipped {
+        return;
+    }
+    let hook = agent.killed_daemon.hook.clone();
+    let since = Instant::now();
+    loop {
+        let hook = hook.clone();
+        let left = blocking(move || still_running(&hook)).await;
+        if left.is_empty() {
+            return;
+        }
+        assert!(
+            since.elapsed() < GONE_WITHIN,
+            "the hook or its program is still running: {left:?}"
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }

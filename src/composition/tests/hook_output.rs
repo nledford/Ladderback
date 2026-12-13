@@ -146,10 +146,10 @@ async fn what_hooks_printing_secrets_left(
         });
     }
     let hooks = if proxies.is_empty() {
-        ProcessHookRunner::new()
+        ProcessHookRunner::new(crate::tests::lifeline_guard())
     } else {
         let path = std::env::var_os("PATH").unwrap_or_default();
-        ProcessHookRunner::new().with_environment(
+        ProcessHookRunner::new(crate::tests::lifeline_guard()).with_environment(
             std::iter::once((std::ffi::OsString::from("PATH"), path)).chain(proxies.iter().map(
                 |(name, value)| {
                     (

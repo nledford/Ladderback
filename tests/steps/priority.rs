@@ -16,7 +16,6 @@ use cucumber::{given, then, when};
 use domain::execution::{Warning, WarningKind};
 use domain::planning::{Nice, Priority};
 use engine::WorkerEngine;
-use hooks::ProcessHookRunner;
 use platform::priority::SystemPriority;
 
 use super::events_steps::{connect_page, save_daemon_config};
@@ -422,7 +421,7 @@ fn hook_writes_its_priority(agent: &mut Agent) {
         Arc::new(SystemPriority)
     };
     agent.hooks.runner =
-        Arc::new(ProcessHookRunner::new().with_priority(port, agent.priority.current()));
+        Arc::new(super::hooks_steps::runner().with_priority(port, agent.priority.current()));
     let dir = agent.scratch().display().to_string();
     let path = agent.scratch().join("priority.sh");
     let ionice = IONICE.join(" ");
