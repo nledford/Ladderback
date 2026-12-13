@@ -222,6 +222,23 @@
 # catalog's. The `@ui` scenarios of `features/ui/approving_machines.feature`
 # run the glue in Chromium, Firefox and WebKit.
 #
+# `crates/web/src/settings/machines/several.rs` is the DOM glue of the
+# Machines tab's "Approve several machines" review (§16, decision 185): it
+# draws the line and the review, keeps each box's signals, applies what a
+# press and the hub's refusal decide, focuses the box concerned and sends
+# the list. What the line shows, which rows the review holds, which boxes a
+# press marks gone or clears, what keeps the list from being sent, when the
+# boxes are marked gone while the review is open and which box a refusal
+# falls on are `crates/web/src/machines_list/several.rs`'s, tested on the
+# host and gated. Its viable mutants are caught only in the browser:
+# `replace Choice::mark_gone with ()` and `replace gone_said -> String with
+# String::new()` or `with "xyzzy".into()` by "A machine another page
+# approved is marked in its place, and the list isn't sent while it is
+# chosen" and "While the lists are paused, a machine approved elsewhere is
+# marked on the press, and the hub is asked nothing", the scenarios of
+# `features/ui/approving_machines_in_one_list.feature` that run the glue in
+# Chromium, Firefox and WebKit.
+#
 # `crates/web/src/dashboard_page.rs` and its modules (`dashboard_page/`) are
 # the DOM glue of the hub's dashboard
 # (§4.3, #569): it reads the machines when the page opens, when the events
@@ -394,6 +411,7 @@ exclude_globs = [
     "crates/web/src/full_disk_access_warning.rs",
     "crates/web/src/settings/dry_run_allowlist.rs",
     "crates/web/src/settings/machines.rs",
+    "crates/web/src/settings/machines/several.rs",
     "crates/web/src/dashboard_page.rs",
     "crates/web/src/dashboard_page/*.rs",
     "crates/web/src/machine_page.rs",

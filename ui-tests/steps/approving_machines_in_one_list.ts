@@ -69,6 +69,29 @@ Given("the hub refuses the list because {string} no longer waits", function (thi
   });
 });
 
+// The hub's refusal names the waiting machine by its machine ID, and the
+// registered machine holding its name by its hostname.
+Given(
+  "the hub refuses the list because {string} holds the name of {string}",
+  function (this: BrowserWorld, holder: string, hostname: string) {
+    answerApprovals(this, async () => {
+      const machine = await listedMachine(this, hostname);
+      return {
+        status: 409,
+        json: {
+          code: "approval-name-taken",
+          args: {
+            machine_id: { type: "text", value: machine["machine-id"] },
+            hostname: { type: "text", value: hostname },
+            holder: { type: "text", value: holder },
+            last_seen: { type: "timestamp", value: { utc_ms: Date.UTC(2026, 10, 21, 9) } },
+          },
+        },
+      };
+    });
+  },
+);
+
 Then(
   "the hub was asked to approve {string} and {string} under the keys it listed, in one request",
   async function (this: BrowserWorld, first: string, second: string) {
@@ -183,4 +206,65 @@ Then("the dialog {string} doesn't scroll sideways", async function (this: Browse
   await expect(dialog).toBeVisible();
   const { scroll, client } = await dialog.evaluate((element) => ({ scroll: element.scrollWidth, client: element.clientWidth }));
   assert.ok(scroll <= client + 1, `the dialog "${name}" scrolls sideways: ${scroll}px of content in ${client}px`);
+});
+
+/** The review's box named `name`. */
+function reviewBox(world: BrowserWorld, name: string) {
+  return world.page.getByRole("dialog", { name: namePattern(TITLE) }).getByRole("checkbox", { name: namePattern(name) });
+}
+
+Then("focus is on the checkbox {string} in the dialog, which is invalid", async function (this: BrowserWorld, name: string) {
+  const box = journey(this.page).byRole("checkbox", { name: namePattern(name) });
+  await focusComesTo(this.page, box, `the checkbox ${JSON.stringify(name)}`);
+  await expect(reviewBox(this, name)).toHaveAttribute("aria-invalid", "true");
+});
+
+// What a screen reader hears after the box's name.
+Then(
+  "the checkbox {string} in the dialog is described as saying {string}",
+  async function (this: BrowserWorld, name: string, words: string) {
+    await expect(reviewBox(this, name)).toHaveAccessibleDescription(within(words));
+  },
+);
+
+// Marked while the review stays open, with nothing pressed.
+Then(
+  "the checkbox {string} in the dialog is invalid, described as saying {string}",
+  async function (this: BrowserWorld, name: string, words: string) {
+    const box = reviewBox(this, name);
+    await expect(box).toHaveAttribute("aria-invalid", "true");
+    await expect(box).toHaveAccessibleDescription(within(words));
+  },
+);
+
+// The boxes in the review's order, which is the table's: the later one is
+// the one the page names.
+Then("focus is on the later of the two {string} checkboxes, which is invalid", async function (this: BrowserWorld, hostname: string) {
+  const boxes = this.page
+    .getByRole("dialog", { name: namePattern(TITLE) })
+    .getByRole("checkbox", { name: new RegExp(`^${namePattern(hostname).source.slice(1, -1)}`) });
+  await expect(boxes).toHaveCount(2);
+  const later = boxes.nth(1);
+  await expect(later).toBeFocused();
+  await expect(later).toHaveAttribute("aria-invalid", "true");
+  await expect(boxes.nth(0)).not.toHaveAttribute("aria-invalid", "true");
+});
+
+// Nothing marks the box before the press while the lists are paused (A3).
+Then("the checkbox {string} in the dialog isn't invalid", async function (this: BrowserWorld, name: string) {
+  const box = reviewBox(this, name);
+  await expect(box).toBeVisible();
+  await expect(box).not.toHaveAttribute("aria-invalid", "true");
+});
+
+// A refusal a box says is drawn with no live region of its own: the box's
+// description says it as the box takes focus, once (A6).
+Then("the dialog {string} has no alert, so the box says it once", async function (this: BrowserWorld, name: string) {
+  await expect(this.page.getByRole("dialog", { name: namePattern(name) }).getByRole("alert")).toHaveCount(0);
+});
+
+// Focus a mark made in place didn't take away (WCAG 2.4.3).
+Then("focus stays on the textbox {string} in the dialog", async function (this: BrowserWorld, name: string) {
+  const field = this.page.getByRole("dialog", { name: namePattern(TITLE) }).getByRole("textbox", { name: namePattern(name) });
+  await expect(field).toBeFocused();
 });

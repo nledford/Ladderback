@@ -642,6 +642,7 @@ pub(crate) fn Machines(
                         &several_localizer,
                         rows,
                         &waiting_rows.get_untracked(),
+                        waiting_rows,
                         several,
                         several_step_up.clone(),
                         approve_many,

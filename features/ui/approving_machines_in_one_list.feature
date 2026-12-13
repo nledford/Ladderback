@@ -5,9 +5,13 @@ Feature: Approving several machines waiting after the hub's recovery in one list
   all, each with a checkbox, its machine ID, what is flagged about it and its
   key fingerprint, and approves the ones chosen with one step-up, all or none.
   The boxes start unchecked: each tick says its fingerprint was compared, and
-  only the ticked ones are sent. No box ticked, or two under one machine ID,
-  is said on the boxes and sends nothing. A list the hub refuses is said in
-  the review's alert, and nothing is approved (§16, decision 185).
+  only the ticked ones are sent. No box ticked, two under one machine ID or
+  name, or a ticked box whose machine no longer waits, checked against the
+  live list on the press whether paused or not, is said on the boxes and
+  sends nothing. A box whose machine leaves the list while the review is open
+  is marked in its place, unannounced. A list the hub refuses is said in the
+  review, and nothing is approved; a refusal that names a ticked machine is
+  said on its box, which takes focus (§16, decision 185).
 
   Scenario: Two of three machines are chosen and approved with one step-up, by keyboard
     Given a hub with sign-in off
@@ -125,7 +129,109 @@ Feature: Approving several machines waiting after the hub's recovery in one list
     And I press Enter
     Then the dialog "Approve machines back after the recovery" says "no longer waits"
     And the dialog "Approve machines back after the recovery" says "Clear the box of the machine with the machine ID"
+    And focus is on the checkbox "demo-desktop" in the dialog, which is invalid
+    And the checkbox "demo-desktop" in the dialog is described as saying "No longer waits"
+    And the dialog "Approve machines back after the recovery" has no alert, so the box says it once
     And the table "Waiting for approval" lists "demo-laptop" with the key fingerprint the machine showed
+
+  Scenario: Two machines under one name can't both be chosen
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" waits for approval on the hub
+    And a machine named "demo-desktop" waits for approval on the hub
+    And the hub lists both as waiting after the recovery under the name "demo-laptop"
+    And the hub approves the list of machines it is asked to
+    When I open the address "/settings#machines"
+    And I skip to the content
+    And I press Tab until focus is on the button "Approve several machines"
+    And I press Enter
+    And I check both "demo-laptop" checkboxes
+    And I press Tab until focus is on the textbox "Hub key fingerprint" in the dialog
+    And I type the hub key's fingerprint
+    And I press Tab until focus is on the button "Approve the chosen machines" in the dialog
+    And I press Enter
+    Then the group "Machines to approve" in the dialog is described as saying "Choose at most one machine named demo-laptop."
+    And focus is on the later of the two "demo-laptop" checkboxes, which is invalid
+    And the hub was asked nothing
+    And the page has no accessibility violations
+
+  Scenario: A machine another page approved is marked in its place, and the list isn't sent while it is chosen
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" waits for approval on the hub
+    And a machine named "demo-desktop" waits for approval on the hub
+    And the hub lists "demo-laptop" as waiting after the recovery
+    And the hub lists "demo-desktop" as waiting after the recovery
+    And the hub approves the list of machines it is asked to
+    When I open the address "/settings#machines"
+    And I skip to the content
+    And I press Tab until focus is on the button "Approve several machines"
+    And I press Enter
+    And I press Tab until focus is on the checkbox "demo-laptop" in the dialog
+    And I press Space
+    And I press Tab until focus is on the checkbox "demo-desktop" in the dialog
+    And I press Space
+    And I press Tab until focus is on the textbox "Hub key fingerprint" in the dialog
+    And I type the hub key's fingerprint
+    And a person approves "demo-desktop" on another page of the hub
+    Then the checkbox "demo-desktop" in the dialog is invalid, described as saying "No longer waits"
+    And focus stays on the textbox "Hub key fingerprint" in the dialog
+    And the table "Waiting for approval" no longer lists "demo-desktop"
+    When I press Tab until focus is on the button "Approve the chosen machines" in the dialog
+    And I press Enter
+    Then focus is on the checkbox "demo-desktop" in the dialog, which is invalid
+    And the hub was asked nothing
+    And the page has no accessibility violations
+
+  Scenario: A name a registered machine took marks the waiting machine's box
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" waits for approval on the hub
+    And a machine named "demo-desktop" waits for approval on the hub
+    And the hub lists "demo-laptop" as waiting after the recovery
+    And the hub lists "demo-desktop" as waiting after the recovery
+    And the hub refuses the list because "demo-nas" holds the name of "demo-desktop"
+    When I open the address "/settings#machines"
+    And I skip to the content
+    And I press Tab until focus is on the button "Approve several machines"
+    And I press Enter
+    And I press Tab until focus is on the checkbox "demo-laptop" in the dialog
+    And I press Space
+    And I press Tab until focus is on the checkbox "demo-desktop" in the dialog
+    And I press Space
+    And I press Tab until focus is on the textbox "Hub key fingerprint" in the dialog
+    And I type the hub key's fingerprint
+    And I press Tab until focus is on the button "Approve the chosen machines" in the dialog
+    And I press Enter
+    Then focus is on the checkbox "demo-desktop" in the dialog, which is invalid
+    And the checkbox "demo-desktop" in the dialog is described as saying "demo-nas holds this name"
+    And the dialog "Approve machines back after the recovery" has no alert, so the box says it once
+
+  Scenario: While the lists are paused, a machine approved elsewhere is marked on the press, and the hub is asked nothing
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" waits for approval on the hub
+    And a machine named "demo-desktop" waits for approval on the hub
+    And the hub lists "demo-laptop" as waiting after the recovery
+    And the hub lists "demo-desktop" as waiting after the recovery
+    And the hub approves the list of machines it is asked to
+    When I open the address "/settings#machines"
+    And I skip to the content
+    And I press Tab until focus is on the button "Pause live updates"
+    And I press Enter
+    And a person approves "demo-desktop" on another page of the hub
+    Then the button "Pause live updates" is described by "Live updates are paused. One change is waiting."
+    When I press Tab until focus is on the button "Approve several machines"
+    And I press Enter
+    And I press Tab until focus is on the checkbox "demo-laptop" in the dialog
+    And I press Space
+    And I press Tab until focus is on the checkbox "demo-desktop" in the dialog
+    And I press Space
+    And I press Tab until focus is on the textbox "Hub key fingerprint" in the dialog
+    And I type the hub key's fingerprint
+    Then the checkbox "demo-desktop" in the dialog isn't invalid
+    When I press Tab until focus is on the button "Approve the chosen machines" in the dialog
+    And I press Enter
+    Then focus is on the checkbox "demo-desktop" in the dialog, which is invalid
+    And the checkbox "demo-desktop" in the dialog is described as saying "No longer waits"
+    And the hub was asked nothing
+    And the textbox "Hub key fingerprint" in the dialog still holds the hub key's fingerprint
 
   Scenario: A wrong fingerprint approves nothing, and focus goes to the field
     Given a hub with sign-in off

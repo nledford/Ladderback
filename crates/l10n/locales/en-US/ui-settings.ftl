@@ -854,6 +854,17 @@ ui-machines-choose-none = Choose at least one machine to approve.
 # $hostname (text): the hostname of the later of the two machines.
 ui-machines-choose-shared-id = Choose at most one machine under the machine ID of { $hostname }.
 
+# Said under the legend of the list's boxes, and under the later box, when two boxes ticked are machines under one name: only one of them can be approved, so nothing is sent to the hub.
+# $hostname (text): the hostname of the later of the two machines.
+ui-machines-choose-shared-name = Choose at most one { -machine } named { $hostname }.
+
+# Said under a machine's box in the list's review once that machine no longer waits for approval. The box stays in its place; nothing is sent while it is ticked.
+ui-machines-choose-gone = No longer waits: it was approved, rejected or removed, or it lapsed. Clear its box to approve the others.
+
+# Said under a machine's box in the list's review when the hub refused the list because a machine it registered holds that machine's name: nothing was approved.
+# $holder (text): the hostname of the registered machine that holds the name.
+ui-machines-choose-name-taken = Not approved: { $holder } holds this name. Clear its box, reject this { -machine }, or remove { $holder } first.
+
 # Said in the list's review when the step-up is wrong or empty: none of the machines chosen was approved.
 ui-machines-several-step-up-failed = That isn't right, so no { -machine } was approved. Try again.
 
