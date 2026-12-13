@@ -137,6 +137,7 @@ impl Catalog for ConfigCatalog {
             })
             .collect();
         Ok(api::StatusDto {
+            untold_failures: None,
             plans,
             running: status.queue.iter().filter_map(summary).collect(),
             unreadable_repositories: status

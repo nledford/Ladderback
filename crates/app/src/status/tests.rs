@@ -21,7 +21,7 @@ use domain::secrets::{SecretRef, SecretValue};
 use domain::{OperationId, PlanId, RepositoryAlias, SignedDuration, TimeZone, Timestamp, Uuid};
 use serde_json::json;
 
-use super::{NextMaintenance, ReadStatus, Status, coverage_dto};
+use super::{NextMaintenance, ReadStatus, Status, coverage_dto, untold_failures_dto};
 use crate::fakes::{FakeClock, InMemoryConfigStore, InMemoryOperationStore};
 use crate::ports::{
     ConfigStore, HistoryPage, HistoryQuery, OperationDetail, OperationStore, Owing, Recovered,
@@ -1002,6 +1002,33 @@ fn the_coverage_goes_on_the_wire_with_its_reason_named() {
             "review-at": "2027-01-15T09:00:00Z",
         })
     );
+}
+
+/// Untold failures go on the wire by state, the plans by their IDs in the
+/// configuration's order (#1730).
+#[test]
+fn untold_failures_go_on_the_wire_by_state() {
+    use domain::notifications::Untold;
+    assert_eq!(
+        untold_failures_dto(&Untold::NoScheduledPlan),
+        api::UntoldFailuresDto::NoScheduledPlan
+    );
+    assert_eq!(
+        untold_failures_dto(&Untold::Covered),
+        api::UntoldFailuresDto::Covered
+    );
+    for every in [true, false] {
+        assert_eq!(
+            untold_failures_dto(&Untold::Untold {
+                plans: vec![plan_id("home"), plan_id("docs")],
+                every,
+            }),
+            api::UntoldFailuresDto::Untold {
+                plans: vec!["home".to_owned(), "docs".to_owned()],
+                every,
+            }
+        );
+    }
 }
 
 fn to_value(dto: &api::CoverageDto) -> serde_json::Value {

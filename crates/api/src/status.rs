@@ -101,6 +101,36 @@ pub struct StatusDto {
     /// Left out by a daemon before decision 198, read as none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_at: Option<String>,
+    /// Which scheduled plans no notification rule would tell anyone of a
+    /// failed backup (#1730). Left out by a daemon before #2298, read as
+    /// not said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub untold_failures: Option<UntoldFailuresDto>,
+}
+
+/// Whether a failed backup of each scheduled plan would be told by a
+/// notification rule (#1730): no plan has a schedule, so nothing is said;
+/// every scheduled plan's would be; or none would be of `plans`, by their
+/// IDs in the order the configuration writes them, `every` when they are all
+/// the scheduled plans.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "state",
+    rename_all = "kebab-case",
+    rename_all_fields = "kebab-case"
+)]
+pub enum UntoldFailuresDto {
+    NoScheduledPlan,
+    Covered,
+    Untold {
+        plans: Vec<String>,
+        every: bool,
+    },
+    /// A state a later daemon gives that this release doesn't know, read as
+    /// not said, so the rest of the status still reads.
+    #[serde(other)]
+    Unknown,
 }
 
 /// One plan in the status summary: the plans list's entry, its last

@@ -52,6 +52,7 @@ fn judged(mut machine: HubMachineDto, attention: Option<api::AttentionDto>) -> H
 /// verdict.
 fn bare_status() -> StatusDto {
     StatusDto {
+        untold_failures: None,
         read_at: None,
         plans: Vec::new(),
         running: Vec::new(),

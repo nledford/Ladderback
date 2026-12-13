@@ -82,6 +82,23 @@ ui-full-disk-access-banner = macOS hasn't given { -brand-name } { -full-disk-acc
 # The banner's link to the start page, where the steps to turn Full Disk Access on are.
 ui-full-disk-access-banner-link = How to fix this
 
+# The start page's warning, when no notification rule would tell anyone that a backup of any scheduled plan failed. The link to how notifications are set up follows it.
+ui-untold-failures = No notification rule tells anyone when a backup fails.
+
+# The same warning when some scheduled plans' failed backups would be told and others' wouldn't: it names the others.
+# $plans (text): the plans whose failures no rule tells, at most three, such as home, docs.
+ui-untold-failures-plans = No notification rule tells anyone when a backup of { $plans } fails.
+
+# The same warning when more than three plans' failed backups would go untold, while some other plan's would be told.
+# $count (number): how many scheduled plans' failures no rule tells.
+ui-untold-failures-count = { $count ->
+    [one] No notification rule tells anyone when a backup of { $count } plan fails.
+   *[other] No notification rule tells anyone when a backup of { $count } plans fails.
+}
+
+# The warning's link to where setting up notifications in config.toml is described: the project's technical design, on GitHub, outside this app.
+ui-untold-failures-link = Set up notifications
+
 # The heading of the start page's steps, shown on macOS while Ladderback hasn't been given Full Disk Access, under the banner that warns of it. It names the steps' region.
 ui-full-disk-access-heading = { -full-disk-access } is missing
 
