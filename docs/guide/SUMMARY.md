@@ -8,6 +8,7 @@
   - [Other Linux](install-linux.md)
   - [macOS](install-macos.md)
 - [Getting started](getting-started.md)
+- [When a check finds damage](check-finds-damage.md)
 
 # Advanced
 
