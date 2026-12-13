@@ -179,6 +179,8 @@ mod start_page;
 // What the start page's warning of plans whose failed backups no rule
 // would tell says, decided on the host.
 mod untold_failures;
+// Its DOM glue.
+mod untold_failures_notice;
 // The live pages' fetch and WebSocket glue; see `backend.rs` for why this
 // one is only covered by the browser journeys.
 mod ws;

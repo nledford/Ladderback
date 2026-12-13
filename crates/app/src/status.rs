@@ -546,8 +546,14 @@ pub fn coverage_dto(coverage: &Coverage) -> api::CoverageDto {
 
 /// `untold_failures` on the wire (#1730): the plans by their IDs.
 pub fn untold_failures_dto(untold: &Untold) -> api::UntoldFailuresDto {
-    let _ = untold;
-    todo!()
+    match untold {
+        Untold::NoScheduledPlan => api::UntoldFailuresDto::NoScheduledPlan,
+        Untold::Covered => api::UntoldFailuresDto::Covered,
+        Untold::Untold { plans, every } => api::UntoldFailuresDto::Untold {
+            plans: plans.iter().map(|plan| plan.as_str().to_owned()).collect(),
+            every: *every,
+        },
+    }
 }
 
 /// Why a machine needs attention, on the wire.

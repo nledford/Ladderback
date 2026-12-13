@@ -3,7 +3,7 @@
 //! on the host; `untold_failures_notice.rs` draws it.
 
 use api::{MsgArg, UntoldFailuresDto};
-use l10n::MessageId;
+use l10n::{MessageId, msg};
 
 /// Where setting up notifications in `config.toml` is described: §11 of the
 /// technical design, at the tag of the release this build is, so a reader
@@ -26,14 +26,30 @@ pub(crate) const MOST_NAMED: usize = 3;
 pub(crate) fn sentence(
     found: Option<&UntoldFailuresDto>,
 ) -> Option<(MessageId, Vec<(&'static str, MsgArg)>)> {
-    let _ = found;
-    todo!()
+    let Some(UntoldFailuresDto::Untold { plans, every }) = found else {
+        return None;
+    };
+    if plans.is_empty() {
+        return None;
+    }
+    if *every {
+        return Some((msg::UI_UNTOLD_FAILURES, Vec::new()));
+    }
+    if plans.len() > MOST_NAMED {
+        let count = u64::try_from(plans.len()).unwrap_or(u64::MAX);
+        return Some((
+            msg::UI_UNTOLD_FAILURES_COUNT,
+            vec![("count", MsgArg::Count(count))],
+        ));
+    }
+    Some((
+        msg::UI_UNTOLD_FAILURES_PLANS,
+        vec![("plans", MsgArg::Text(plans.join(", ")))],
+    ))
 }
 
 #[cfg(test)]
 mod tests {
-    use l10n::msg;
-
     use super::*;
 
     fn untold(plans: &[&str], every: bool) -> UntoldFailuresDto {
