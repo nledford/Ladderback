@@ -193,18 +193,7 @@ Until 1.0.0, a release may change how machines and the hub talk to each other, a
 
 **From 0.5.0 to 0.6.0,** install 0.6.0 and start it; there are no other steps. On its first start, each machine keeps its machine ID and key, and copies its operation log into the new schema. The old log is kept beside the new one as `ladderback.db.before-baseline`, which you can delete once you no longer want it. A log that can't be copied is left as it was, and Ladderback says why: a full disk or a busy file is tried again at the next start, while a log whose own rows can't be copied fails the same way every time, and the message asks you to report it. A command such as `ladderback pair` or `ladderback hub-status`, run while 0.5.0 still runs, is refused and changes nothing: stop 0.5.0 first.
 
-Snapshots 0.5.0 took carry the tag `ladderback-agent:<id>`, where 0.6.0 writes `ladderback-machine:<id>`; `<id>` is the content of `machine-id` in the data folder. Retag them once per machine and repository. rustic 0.11 refuses `--add` together with `--remove`, so this takes two passes. Run each with `--dry-run` first, then without it:
-
-```sh
-rustic -r <repository> tag --no-cache --filter-tags ladderback-agent:<id> --add ladderback-machine:<id> --dry-run
-rustic -r <repository> tag --no-cache --filter-tags ladderback-agent:<id> --add ladderback-machine:<id>
-rustic -r <repository> tag --no-cache --filter-tags ladderback-agent:<id> --remove ladderback-agent:<id> --dry-run
-rustic -r <repository> tag --no-cache --filter-tags ladderback-agent:<id> --remove ladderback-agent:<id>
-```
-
-Until they are retagged, those snapshots list as orphaned, and a repository holding recent ones counts as shared. A plan's next backup also finds no parent among them and reads its sources in full, so retag before the plan's next scheduled backup. The retag is quick: 136 snapshots on a REST server took about 45 seconds over both passes.
-
-rustic rewrites each snapshot it retags, so each gets a new ID. The history of operations from before the retag keeps naming the old IDs, which the repository no longer has; the snapshots themselves, and the backups that build on them, are unaffected.
+Snapshots 0.5.0 took carry the tag `ladderback-agent:<id>`, where 0.6.0 writes `ladderback-machine:<id>`. Those snapshots list as orphaned, and a repository holding recent ones counts as shared, and a plan's first backup on 0.6.0 finds no parent among them and reads its sources in full. Don't retag them with the rustic command line: retagging rewrites snapshots, and no program but Ladderback may rewrite a repository Ladderback maintains ([decision 222](https://github.com/nledford/Ladderback/blob/main/docs/design/decisions/222-no-program-but-the-owner-maintains-a-repository.md)).
 
 ## Known limits
 
